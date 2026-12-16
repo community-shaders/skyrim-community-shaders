@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/OwnedRows.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -72,7 +73,7 @@ namespace DCLF::GrassInstances
 		float distScale = 1.0f, minPixelScale = 1.0f;  // tier 0 mesh cost bias: 1/sqrt(cost) and sqrt(cost)
 		std::uint32_t pbrFlags = 0;
 		float scaleMask[3]{};
-		std::uint32_t pad = 0;
+		std::uint32_t layoutTexel = 0;  // PackLayoutTexel's, or 0: the shader reads the texel itself
 		DescriptorIndex normalIndex, rmaosIndex, featuresIndex, pbrSampler;
 		float pbrParams1[4]{};  // roughness scale, specular level, emissive scale, 0
 		float pbrParams2[4]{};  // subsurface colour rgb, opacity
@@ -91,11 +92,23 @@ namespace DCLF::GrassInstances
 				  offsetof(BucketRow, diffuseIndex) == 32 && offsetof(BucketRow, alphaRef) == 44 && offsetof(BucketRow, boundCenter) == 48 &&
 				  offsetof(BucketRow, modelRadius) == 60 && offsetof(BucketRow, wavePeriod) == 64 && offsetof(BucketRow, distScale) == 68 &&
 				  offsetof(BucketRow, minPixelScale) == 72 && offsetof(BucketRow, pbrFlags) == 76 && offsetof(BucketRow, scaleMask) == 80 &&
-				  offsetof(BucketRow, normalIndex) == 96 && offsetof(BucketRow, pbrSampler) == 108 && offsetof(BucketRow, pbrParams1) == 112 &&
+				  offsetof(BucketRow, layoutTexel) == 92 && offsetof(BucketRow, normalIndex) == 96 && offsetof(BucketRow, pbrSampler) == 108 && offsetof(BucketRow, pbrParams1) == 112 &&
 				  offsetof(BucketRow, pbrParams2) == 128 && offsetof(BucketRow, windDirection) == 144 &&
 				  offsetof(BucketRow, lodMeshCost) == 152 && offsetof(BucketRow, pbrParams3) == 160 && offsetof(BucketRow, pbrParams4) == 176 &&
 				  offsetof(BucketRow, fuzzIndex) == 192 && offsetof(BucketRow, emissiveIndex) == 196 && offsetof(BucketRow, canopyHeight) == 200 &&
 				  offsetof(BucketRow, fuzzRoughness) == 212 && offsetof(BucketRow, occlusionRadius) == 216);
+
+	/**
+	 * @brief The diffuse's texel that tells complex grass (a normal map in the lower half) from plain, as RunGrass.hlsl unpacks it: 10 bits
+	 * a channel, and the top bit set. A streamed texture's window has only an average of it.
+	 */
+	inline std::uint32_t PackLayoutTexel(const std::array<float, 4>& a_texel)
+	{
+		std::uint32_t packed = 1u << 31;
+		for (std::uint32_t c = 0; c < 3; ++c)
+			packed |= static_cast<std::uint32_t>(std::clamp(a_texel[c], 0.0f, 1.0f) * 1023.0f + 0.5f) << (10 * c);
+		return packed;
+	}
 
 	// InstanceFrame flags, stored in fadeFlags' high 16 bits.
 	inline constexpr std::uint32_t kFrameTierMask = 3u;
@@ -156,7 +169,8 @@ namespace DCLF::GrassInstances
 		std::uint32_t flags = 0;
 		std::array<std::byte, 64> collision{};  // GrassCollision::PerFrame
 		float eye[4]{};
-		std::uint32_t reserved[4]{};
+		RenderGraph::BufferRef feedback;  // TextureFeedback::Ref, or null
+		std::uint32_t reserved[2]{};
 		CullRow cull;
 		WindRow wind;
 	};
@@ -165,7 +179,7 @@ namespace DCLF::GrassInstances
 				  offsetof(DrawRow, windVector) == 64 && offsetof(DrawRow, timeBase) == 80 && offsetof(DrawRow, dirLightDirection) == 96 &&
 				  offsetof(DrawRow, dirLightColor) == 112 && offsetof(DrawRow, ambientColor) == 128 && offsetof(DrawRow, shadowMaskIndex) == 144 &&
 				  offsetof(DrawRow, collisionIndex) == 148 && offsetof(DrawRow, bucketSlots) == 152 && offsetof(DrawRow, flags) == 156 &&
-				  offsetof(DrawRow, collision) == 160 && offsetof(DrawRow, eye) == 224 && offsetof(DrawRow, cull) == 256 && offsetof(DrawRow, wind) == 384);
+				  offsetof(DrawRow, collision) == 160 && offsetof(DrawRow, eye) == 224 && offsetof(DrawRow, feedback) == 240 && offsetof(DrawRow, cull) == 256 && offsetof(DrawRow, wind) == 384);
 
 	// The draws buffer is fixed size, not versioned. A draw slot is bucket * 3 + tier. After the header come two count arrays,
 	// then four DrawArgs arrays: phase 1 depth, phase 2 depth, and one per colour program.

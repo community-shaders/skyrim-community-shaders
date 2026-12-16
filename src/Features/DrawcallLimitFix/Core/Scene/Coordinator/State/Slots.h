@@ -3,6 +3,11 @@
 // The slot tables, their indices by key, object indices, slot references and the geometry scan's index.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
+namespace DCLF::MeshDetail
+{
+	class Detail;
+}
+
 namespace DCLF::Scene
 {
 	struct CoordinatorSlots
@@ -61,6 +66,7 @@ namespace DCLF::Scene
 			std::uint32_t vertexCount = 0;
 			std::uint32_t indexCount = 0;
 			std::uint32_t firstIndex = 0;  // an index range (object LOD's visible ranges); 0: the whole
+			std::shared_ptr<MeshDetail::Detail> detail;
 			bool layer = false;            // a non-TriShape key (Tables::geometryLayerKey): a layer's second index list, particle quads
 
 			/**

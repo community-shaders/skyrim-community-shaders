@@ -18,6 +18,11 @@
 
 struct ID3D11Buffer;
 
+namespace DCLF::MeshDetail
+{
+	class Detail;
+}
+
 namespace DCLF::SceneCapture
 {
 	/**
@@ -176,6 +181,7 @@ namespace DCLF::SceneCapture
 		// Compared by triangles, since object LOD's rebuild moves run starts but not triangles.
 		std::vector<Api::EntryRange> ranges;
 		std::shared_ptr<const Api::GeometryCopy> copy;  // the type's feature's, of the renderer data (kRenderer)
+		std::shared_ptr<MeshDetail::Detail> detail;     // the renderer data's, for texture streaming (kRenderer). Not compared: its vertex buffer is
 		bool copyTaken = true;                          // false: a capture that skipped the copy, so copy is not compared
 		/** @brief A particle geometry's inputs to PaletteItemClassOf. */
 		struct Particles

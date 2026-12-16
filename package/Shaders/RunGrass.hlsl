@@ -17,6 +17,10 @@
 // No object rows: a family's push data is its own (below), not DCLFObjects.hlsli's, which Light Limit Fix's header would include.
 #	undef DCLF_BINDLESS
 #	undef DCLF_BINDLESS_DRAW
+// The depth stage tests depth after its alpha test, so it would report fragments that end up hidden.
+#	if defined(RENDER_DEPTH)
+#		undef DCLF_TEX_FEEDBACK
+#	endif
 // The draw's push data (DrawPipelines.h, kDrawPushBinding): the draw row's buffer view ref, the pass's phase and the colour program (0 base,
 // 1 TruePBR). The phase needs no reading: a phase-two draw's firstInstance already starts past phase one's instances.
 cbuffer DCLFGrassPush : register(b190)
@@ -41,14 +45,15 @@ float4 DCLFGrassDrawFloat4(uint a_offset) { return asfloat(DeviceLoad(uint4, Dev
 static const uint kDCLFGrassInstances = 0, kDCLFGrassShapes = 8, kDCLFGrassBuckets = 16, kDCLFGrassMeshes = 24, kDCLFGrassOwners = 32,
 				  kDCLFGrassFrame = 40, kDCLFGrassVisible = 48;
 static const uint kDCLFGrassWindVector = 64, kDCLFGrassTimeBase = 80, kDCLFGrassDirLightDirection = 96, kDCLFGrassDirLightColor = 112,
-				  kDCLFGrassAmbientColor = 128, kDCLFGrassShadowMaskIndex = 144, kDCLFGrassCollisionIndex = 148, kDCLFGrassCollisionPerFrame = 160;
+				  kDCLFGrassAmbientColor = 128, kDCLFGrassShadowMaskIndex = 144, kDCLFGrassCollisionIndex = 148, kDCLFGrassCollisionPerFrame = 160,
+				  kDCLFGrassFeedback = 240;
 // CullRow (at 256): AlphaParam1 and AlphaParam2 are its alphaParam1, alphaParam2 (words 9 and 10).
 static const uint kDCLFGrassAlphaParams = 256 + 36;
 // GrassInstances::BucketRow (224 bytes): mesh[3] by tier, flags, ..., diffuse, depth sampler, colour sampler, alpha reference at 32;
-// wavePeriod at 64, pbrFlags at 76, scaleMask at 80, normal, RMAOS, features textures and the PBR sampler at 96, pbrParams1 and 2,
+// wavePeriod at 64, pbrFlags at 76, scaleMask at 80, layoutTexel at 92, normal, RMAOS, features textures and the PBR sampler at 96, pbrParams1 and 2,
 // windDirection at 144, pbrParams3 and 4 at 160, fuzz and emissive textures at 192, canopyHeight[3] by tier at 200.
 static const uint kDCLFGrassBucketStride = 224, kDCLFGrassBucketFlags = 12, kDCLFGrassBucketTextures = 32, kDCLFGrassBucketWavePeriod = 64,
-				  kDCLFGrassBucketPbrFlags = 76, kDCLFGrassBucketScaleMask = 80, kDCLFGrassBucketPbrTextures = 96, kDCLFGrassBucketPbrParams1 = 112,
+				  kDCLFGrassBucketPbrFlags = 76, kDCLFGrassBucketScaleMask = 80, kDCLFGrassBucketLayoutTexel = 92, kDCLFGrassBucketPbrTextures = 96, kDCLFGrassBucketPbrParams1 = 112,
 				  kDCLFGrassBucketPbrParams2 = 128, kDCLFGrassBucketWindDirection = 144, kDCLFGrassBucketPbrParams3 = 160,
 				  kDCLFGrassBucketPbrParams4 = 176, kDCLFGrassBucketFuzzEmissive = 192, kDCLFGrassBucketCanopyHeight = 200,
 				  kDCLFGrassBucketFuzzRoughness = 212;
@@ -714,6 +719,17 @@ void DCLFGrassPixelStatics(uint a_bucket)
 	DCLFGrassEmissive = fuzzEmissive.y;
 #		endif
 }
+
+#		if defined(DCLF_TEX_FEEDBACK)
+#			include "Common/DCLFTextureFeedback.hlsli"
+// The bucket's word follows the material slots' (TextureFeedback::kSlots).
+void DCLFGrassFeedback(uint a_bucket, float2 a_uv, uint2 a_pixel)
+{
+	const float2 dx = ddx(a_uv), dy = ddy(a_uv);
+	if (DCLFTextureFeedbackPixel(a_pixel))
+		DCLFReportTexture(DeviceLoad(uint2, DeviceRefAdd(DCLFGrassDraw(), kDCLFGrassFeedback), 4), 65536 + a_bucket, dx, dy);
+}
+#		endif
 #	else
 SamplerState SampBaseSampler : register(s0);
 SamplerState SampShadowMaskSampler : register(s1);
@@ -847,6 +863,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	PS_OUTPUT psout = (PS_OUTPUT)0;
 #			if defined(DCLF_PULLED)
 	DCLFGrassPixelStatics(input.Bucket);
+#			endif
+#			if defined(DCLF_TEX_FEEDBACK)
+	DCLFGrassFeedback(input.Bucket, input.TexCoord.xy, uint2(input.HPosition.xy));
 #			endif
 #			if defined(RENDER_DEPTH)
 	float diffuseAlpha = input.Fade * TexBaseSampler.SampleBias(SampBaseSampler, input.TexCoord.xy, SharedData::MipBias).w;
@@ -1252,12 +1271,22 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	{
 		float x, y;
 		TexBaseSampler.GetDimensions(x, y);
-		const float3 complexTest = TexBaseSampler.Load(int3(0, (int)y - 1, 0)).xyz * 2.0 - 1.0;
+		float3 layoutTexel = TexBaseSampler.Load(int3(0, (int)y - 1, 0)).xyz;
+#			if defined(DCLF_PULLED)
+		// A streamed texture may hold only coarser mips, where this texel is an average (GrassInstances::PackLayoutTexel).
+		const uint packedTexel = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketLayoutTexel), 4);
+		if (packedTexel >> 31)
+			layoutTexel = float3(packedTexel & 1023u, (packedTexel >> 10) & 1023u, (packedTexel >> 20) & 1023u) / 1023.0;
+#			endif
+		const float3 complexTest = layoutTexel * 2.0 - 1.0;
 		// Reject diffuse texels that resemble unit normals but point below the surface.
 		complex = complexTest.z > 0.0 && abs(length(complexTest) - 1.0) < SharedData::grassLightingSettings.ComplexGrassThreshold;
 	}
 
 	const float2 diffuseUV = float2(input.TexCoord.x, input.TexCoord.y * (complex ? 0.5 : 1.0));
+#			if defined(DCLF_TEX_FEEDBACK)
+	DCLFGrassFeedback(input.Bucket, diffuseUV, uint2(input.HPosition.xy));
+#			endif
 #			if defined(RENDER_DEPTH)
 	const float baseAlpha = TexBaseSampler.SampleBias(SampBaseSampler, diffuseUV, SharedData::MipBias).w;
 	const float diffuseAlpha = input.Fade * baseAlpha;
@@ -1641,6 +1670,9 @@ PS_OUTPUT main(PS_INPUT input)
 	PS_OUTPUT psout;
 #		if defined(DCLF_PULLED)
 	DCLFGrassPixelStatics(input.Bucket);
+#		endif
+#		if defined(DCLF_TEX_FEEDBACK)
+	DCLFGrassFeedback(input.Bucket, input.TexCoord.xy, uint2(input.HPosition.xy));
 #		endif
 
 #		if defined(SKYLIGHTING_SHADOW_VIS)

@@ -26,7 +26,7 @@ namespace DCLF::TextureFeedback
 {
 	namespace
 	{
-		constexpr std::uint64_t kBytes = std::uint64_t(kSlots) * sizeof(std::uint32_t);
+		constexpr std::uint64_t kBytes = std::uint64_t(kWords) * sizeof(std::uint32_t);
 		// One region per stable run of the colour epoch, as the other DCLF readbacks.
 		constexpr std::uint32_t kRegions = 16;
 
@@ -34,6 +34,7 @@ namespace DCLF::TextureFeedback
 		std::shared_ptr<org::Buffer> buffer;         // kept for the process
 		std::shared_ptr<org::RunReadback> readback;  // kept across builds, since kept recordings name its regions
 		std::atomic<std::uint64_t> ref{ 0 };
+		std::atomic<std::shared_ptr<const GrassViews>> grassViews;
 
 		// Render thread. Whether each region has a copy, and the frame its last copy was recorded in.
 		std::array<bool, kRegions> copied{};
@@ -119,12 +120,16 @@ namespace DCLF::TextureFeedback
 			return;
 		}
 		// Zero words are empty. The next graph submission copies the zeros in before its own work.
-		const std::vector<std::uint32_t> zeros(kSlots, 0u);
+		const std::vector<std::uint32_t> zeros(kWords, 0u);
 		uploads->UploadData(zeros.data(), kBytes, org::runtime::UploadTarget::FromShared(made), 0, __FILE__, __LINE__);
 		buffer = std::move(made);
 		readback = std::move(into);
 		ref.store(bufferRef.Bits(), std::memory_order_release);
 	}
+
+	void PublishGrassViews(std::shared_ptr<const GrassViews> a_views) { grassViews.store(std::move(a_views), std::memory_order_release); }
+
+	std::shared_ptr<const GrassViews> PublishedGrassViews() { return grassViews.load(std::memory_order_acquire); }
 
 	RenderGraph::BufferRef Ref()
 	{

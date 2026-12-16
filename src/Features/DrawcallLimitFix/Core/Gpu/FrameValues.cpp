@@ -1,6 +1,7 @@
 // The render thread's Kick and the frame value producers it dispatches onto the preparation pool, one at a time.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/MeshDetail.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "RenderGraph/BufferRefs.h"
@@ -2207,6 +2208,11 @@ namespace DCLF
 			table->sphere.resize(a_out.size());
 			for (std::size_t i = 0; i < a_out.size(); ++i)
 				std::memcpy(table->sphere[i].data(), a_out[i].bound, sizeof(a_out[i].bound));
+			if (MeshDetail::Enabled()) {
+				table->world.resize(a_out.size());
+				for (std::size_t i = 0; i < a_out.size(); ++i)
+					std::memcpy(table->world[i].data(), a_out[i].world, sizeof(a_out[i].world));
+			}
 			table->owner.resize(a_out.size(), nullptr);
 			for (std::size_t i = 0; i < std::min(rowOwners.size(), a_out.size()); ++i)
 				table->owner[i] = rowOwners[i].geometry;

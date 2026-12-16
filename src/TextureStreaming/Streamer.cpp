@@ -159,6 +159,10 @@ namespace TextureStreaming
 			std::atomic<std::int64_t> pinAskedMs{ 0 };
 			std::atomic<std::uint64_t> nextRevision{ kBaseRevision + 1 };
 
+			std::atomic<bool> texelRequested{ false };
+			std::atomic<TexelState> texelState{ TexelState::Pending };
+			std::array<float, 4> texel{};  // written before texelState leaves Pending
+
 			std::mutex fillMutex;
 			std::vector<std::byte> fillBytes;  // while DXVK uploads a storage fill
 			std::vector<D3D11_SUBRESOURCE_DATA> fillData;
@@ -188,6 +192,9 @@ namespace TextureStreaming
 		std::vector<TextureId> g_retired;
 		std::mutex g_directMutex;
 		std::vector<std::pair<TextureId, std::uint32_t>> g_direct;  // builds with no scheduler: the tick runs them
+
+		std::mutex g_texelMutex;
+		std::vector<TextureId> g_texelRequests;  // FileTexel's, for the tick
 
 		std::atomic<int> g_forceTop{ -1 };
 		std::atomic<bool> g_ticking{ false };
@@ -301,6 +308,47 @@ namespace TextureStreaming
 			for (std::uint32_t mip = 0; mip < a_top; ++mip)
 				offset += MipBytes(a_texture.desc, mip);
 			return offset;
+		}
+
+		// Decodes the block that holds the first texel of mip 0's last row.
+		bool ReadFileTexel(const Texture& a_texture, std::array<float, 4>& a_out)
+		{
+			const auto& desc = a_texture.desc;
+			std::size_t row = 0, blockRow = 0, blockSlice = 0;
+			MipBytes(desc, 0, &row);
+			if (FAILED(DirectX::ComputePitch(desc.Format, 4, 4, blockRow, blockSlice)))
+				return false;
+			const std::uint32_t lastRow = desc.Height - 1;
+			std::vector<std::byte> block;
+			if (!ReadFile(a_texture.path, a_texture.headerBytes + std::uint64_t(lastRow / 4) * row, blockSlice, block))
+				return false;
+			const DirectX::Image compressed{ 4, 4, desc.Format, blockRow, blockSlice, reinterpret_cast<std::uint8_t*>(block.data()) };
+			DirectX::ScratchImage decoded;
+			if (FAILED(DirectX::Decompress(compressed, DXGI_FORMAT_R32G32B32A32_FLOAT, decoded)))
+				return false;
+			const auto* image = decoded.GetImage(0, 0, 0);
+			if (!image)
+				return false;
+			std::memcpy(a_out.data(), image->pixels + (lastRow % 4) * image->rowPitch, sizeof(a_out));
+			return true;
+		}
+
+		void ReadRequestedTexels()
+		{
+			std::vector<TextureId> requests;
+			{
+				std::scoped_lock lock(g_texelMutex);
+				requests.swap(g_texelRequests);
+			}
+			for (const auto id : requests) {
+				const auto texture = Find(id);
+				if (!texture)
+					continue;
+				const bool read = ReadFileTexel(*texture, texture->texel);
+				if (!read)
+					logger::warn("[TextureStreaming] {}: could not read its last row", texture->path);
+				texture->texelState.store(read ? TexelState::Ready : TexelState::NotStreamed, std::memory_order_release);
+			}
 		}
 
 		void Fail(Texture& a_texture, const char* a_why)
@@ -983,6 +1031,7 @@ namespace TextureStreaming
 			ZoneScopedN("CS.TextureStreaming.Tick");
 			DrainRetired();
 			RunDirectBuilds();
+			ReadRequestedTexels();
 			CheckWorld(a_controller);
 
 			std::vector<std::shared_ptr<Texture>> textures;
@@ -1295,6 +1344,23 @@ namespace TextureStreaming
 			return true;
 		const auto texture = FindShell(a_view);
 		return !texture || texture->baseReady.load(std::memory_order_acquire);
+	}
+
+	TexelState FileTexel(const ID3D11ShaderResourceView* a_view, std::array<float, 4>& a_out)
+	{
+		if (!Enabled() || !a_view)
+			return TexelState::NotStreamed;
+		const auto texture = FindShell(a_view);
+		if (!texture)
+			return TexelState::NotStreamed;
+		const auto state = texture->texelState.load(std::memory_order_acquire);
+		if (state == TexelState::Ready)
+			a_out = texture->texel;
+		else if (state == TexelState::Pending && !texture->texelRequested.exchange(true, std::memory_order_acq_rel)) {
+			std::scoped_lock lock(g_texelMutex);
+			g_texelRequests.push_back(texture->id);
+		}
+		return state;
 	}
 
 	void RequestBase(const ID3D11ShaderResourceView* a_view)

@@ -22,9 +22,9 @@ namespace TextureStreaming::Policy
 	}
 
 	/**
-	 * @brief The footprint a distance gives, assuming one UV repeat across the object's diameter: the floor (feedback corrects surfaces that
-	 * repeat more). a_pixelsPerRadian is screen height / (2 tan(vertical fov / 2)). The object's near side counts, never closer than a tenth of
-	 * its radius. a_scale above 1 asks for finer mips.
+	 * @brief The footprint a distance gives an object without chunks (MeshChunks.h), assuming one UV repeat across its diameter.
+	 * a_pixelsPerRadian is screen height / (2 tan(vertical fov / 2)). The object's near side counts, never closer than a tenth of its radius.
+	 * a_scale above 1 asks for finer mips.
 	 */
 	inline float FootprintForDistance(float a_distance, float a_radius, float a_pixelsPerRadian, float a_scale)
 	{
@@ -32,6 +32,15 @@ namespace TextureStreaming::Policy
 		const float nearSide = std::max(a_distance - radius, radius * 0.1f);
 		return std::log2(nearSide / (a_pixelsPerRadian * 2.0f * radius * std::max(a_scale, 0.01f)));
 	}
+
+	/** @brief The footprint of an object seen from a_radii of its bounding radii away, with one UV repeat across its diameter. */
+	inline float FootprintAtRadii(float a_radii, float a_pixelsPerRadian, float a_scale)
+	{
+		return std::log2(a_radii / (a_pixelsPerRadian * 2.0f * std::max(a_scale, 0.01f)));
+	}
+
+	/** @brief Whether the camera is inside a bounding sphere. The sphere then says nothing of how far the surface is. */
+	inline bool InsideSphere(float a_distance, float a_radius) { return a_distance < a_radius; }
 
 	inline constexpr std::uint32_t kSettleTicks = 1;         // an upgrade's demand holds this long first
 	inline constexpr std::uint32_t kUrgentMips = 3;          // this far short of what is wanted: at once

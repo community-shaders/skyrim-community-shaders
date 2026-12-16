@@ -50,7 +50,11 @@ That is the safety net, counted as `bound before their base`.
 A new window supersedes the import as a DXVK relocation does: `NoteWindowChanged` → `RelocatedViews` → `FollowRelocatedTextures`. The old
 window stays alive, held by the import's backing, until its last owner lets go. Objects never leave the set.
 
-Holders that do not follow swaps (grass, tree LOD, landscape seams, frame textures, which all use `ResolveBinding`) pin their texture at
+Grass follows swaps too: a bucket's row binds each texture's current window (`GrassTables.cpp`) and draws the old one until the new one binds.
+Its shader tells complex grass by one texel of the diffuse's finest mip, which a coarser window does not hold, so the streaming worker reads that
+texel from the file (`TextureStreaming::FileTexel`) and the row carries it.
+
+Holders that do not follow swaps (tree LOD, landscape seams, frame textures, which all use `ResolveBinding`) pin their texture at
 full resolution, and ask again until it is there.
 
 ### Demand
@@ -60,15 +64,29 @@ needs no texture's size, so one value serves every texture of a material: `top =
 
 | Source | Footprint | Toggle |
 | --- | --- | --- |
-| Distance (the floor) | Assumes one UV repeat across the object's diameter. Walks the published tables with bounds a `FrameValues` producer posts for the worker. Not limited to the frustum, so turning the camera streams nothing | Use Distance |
-| Feedback (the correction) | One value per material per colour pixel shader, from `ddx`/`ddy` of the base UV, with `MipBias` and the anisotropy ratio | Use Shader Feedback |
+| Distance (the estimate) | The distance to the object's bounding sphere, or with the opt-in chunks to its parts (below). Walks the published tables with transforms a `FrameValues` producer posts for the worker. Not limited to the frustum, so most surfaces are ready when the camera turns to them | Use Distance |
+| Feedback (the measurement) | One value per material from Lighting's colour pixel shaders, from `ddx`/`ddy` of the base UV, with `MipBias` and the anisotropy ratio | Use Shader Feedback |
+| Grass | Every texture of live grass asks, on screen, for what a plant 4 bounding radii from the camera needs (1 radius with feedback off). Its colour shader's measurement asks for more when a plant is nearer | Measurement: Use Shader Feedback |
 | Native binds | A shell bound on 4 ticks in a row (about 1 s) asks for full resolution, so engine-drawn objects look as they did | Always on |
 
 Each texture keeps two demands, because they give up detail in different orders:
 
--   **On screen:** what feedback reported in the last 8 s, native binds, and distance for a material in view that has never reported. That last
-    case covers what cannot report (alpha-tested Lighting, grass, Effect shaders), which would otherwise blur on screen when distance is pulled back.
--   **Distance only:** everything else, which is mostly surfaces out of view.
+-   **On screen:** what feedback reported in the last 8 s, native binds, and the estimate for an object in view whose shader cannot report
+    (Effect, water and particle shaders), which would otherwise blur on screen when estimates are pulled back.
+-   **Distance only:** the estimates of everything else: surfaces out of view, or not measured yet.
+
+A material measured in the last 8 s drops its estimates, since a wrong one would ask for more than any surface shows.
+
+**The estimate's bound.** An object's estimate takes the distance to its bounding sphere's near side and one UV repeat across the sphere's
+diameter. Inside the sphere that distance says nothing of how near the surface is, so there the object asks for nothing, unless feedback is
+off. A merged mesh is one shape over a whole cell, so the camera is inside its sphere nearly everywhere, and it waits for its measurement: blurred
+for a moment when it first comes into view.
+
+**Chunks** (`CS_DCLF_TEX_MESH_CHUNKS=1`, off by default) estimate by part of a mesh instead (`TextureStreaming/MeshChunks.h`). A shape's capture
+copies its positions and UVs, once per vertex buffer (`Core/Gpu/MeshDetail.cpp`), and the streaming worker splits the triangles by place into
+chunks of about 256, 64 at most, each with its box and its UV density. Each tick spends at most 100 ms on new meshes. The estimate takes every
+chunk's distance and density, and the finest wins. Inside a box the surface counts as half the box's thinnest side away. Skinned and dynamic
+shapes, and meshes whose chunks are not made yet, keep the sphere.
 
 With `CS_DCLF_FIRST_PERSON=0` first person is drawn by the engine, so the arms and weapon cannot report. Native binds are then their only on-screen
 demand, which is why that rule's wait is short. Their distance demand exists, but it is the third-person body's and proves nothing about what the view shows.
@@ -79,15 +97,17 @@ commit hook.
 **Feedback's path.** The shader writes a word per material slot in a video memory buffer, through a device address in the material row
 (`Core/Gpu/TextureFeedback.cpp`). Only one pixel in 64 writes, on a pattern that moves each frame. A word keeps the finest value of its epoch
 (64 frames, the pattern's period) and holds the epoch in its high 16 bits, so the CPU never clears it. Writes are not atomic: a value lost to
-a race comes back on a later frame. The colour epoch's last pass, `cs.dclf.texture-feedback-readback`, copies the 256 KiB of words into its
+a race comes back on a later frame. The colour epoch's last pass, `cs.dclf.texture-feedback-readback`, copies the words (256 KiB, and 4 KiB for grass) into its
 run's region of a readback buffer. At the next colour commit of that run the copy is done, and the worker reads the newest such copy at its
 tick. A surface reports when its word is of the copy's epoch, the one before or the one after (a later copy tearing the read). Nothing waits,
 and no copy needs a fence or an order with the draws, since each word is valid alone. `dclf:tex-stats` logs how many copies the worker read
 and how many frames old they were. Feedback is compiled in only when streaming is on, so a run without streaming keeps its shaders and
 pipelines. Both toggles apply live; with Use Shader Feedback off the shaders still write and the worker ignores the words.
 
-Feedback runs on opaque Lighting only. It needs `[earlydepthstencil]`, or the store turns off early depth testing, and a draw that writes
-depth in colour and alpha-tests would then write depth for a fragment it discards. Alpha-tested and other shaders stay on the distance floor.
+Feedback runs in every Lighting colour build, alpha-tested ones too. Most builds declare `[earlydepthstencil]` and test EQUAL against the Z-prepass,
+so only visible fragments report. A `DCLF_LATE_DEPTH` build (`ShaderPrograms::LateDepthOf`) tests after shading, so its hidden fragments report too.
+A surface whose UV does not change from pixel to pixel reports nothing: it would ask for full resolution to show one texel. Grass reports
+in its colour builds, a word per bucket after the material slots. Other shaders stay on the estimate.
 
 ### Residency rules
 
@@ -270,6 +290,7 @@ were the same defect.
 | `CS_DCLF_TEX_STREAM` | The master, read at startup: `0` turns it off. Shells exist only from the first load |
 | `CS_DCLF_TEX_STREAM_FULL` | Every window the full chain, made as the texture loads: the baseline. No policy, no feedback |
 | `CS_DCLF_TEX_DISTANCE`, `CS_DCLF_TEX_FEEDBACK` | Override the menu's setting; `0` turns one off |
+| `CS_DCLF_TEX_MESH_CHUNKS` | `1`: the estimate uses each mesh's own UV density, by chunk. Read at startup; off by default, since it copies each mesh's vertices once |
 | `CS_DCLF_TEX_STREAM_BASE`, `_BUDGET_MB`, `_RATE_MB`, `_DISTANCE_SCALE`, `_VISIBLE_OFFSET` | Override the menu's tuning. A set budget also overrides `dclf:tex-budget` |
 | `CS_DCLF_TEX_STREAM_DELAY_MS` | A delay before each background build. Shows what late windows look like |
 | `CS_TEX_CENSUS` | The survey, which changes nothing: `dclf:tex-census` writes `texture-census-<n>.json` |
@@ -293,10 +314,10 @@ example `CS_DCLF_TEX_STREAM_DELAY_MS=100`. A streaming-off baseline needs `CS_DC
     lets go. Most of its textures are held at base size.
 -   **Swap cost.** Each swap costs a publication, and `FollowRelocatedTextures` scans the material slots. No problem seen so far. If one shows in
     profiles, add a view-to-slots index.
--   **Distance floor.** One UV repeat per diameter is a guess. A per-geometry UV density computed on import would be better, and would reduce how much
-    feedback has to correct.
--   **Feedback coverage.** Alpha-tested materials, grass and Effect shaders have none, so what is in view stays on screen's demand by distance alone, and the
+-   **The estimate's limits.** A material's own UV scale is not in it. Without chunks neither is the mesh's, and an object whose shader cannot report
+    stays at what other demand gives it while the camera is inside its sphere.
+-   **Feedback coverage.** Effect, water and particle shaders have none, so what is in view stays on screen's demand by the estimate alone, and the
     view test ignores occlusion.
 -   **Device loss on the RX 6600.** See the note under Results: seen once, before the terrain seam fix, and not in three trips since. With `VK_KHR_device_fault` unavailable on this driver, little else shows the cause.
 -   **The budget in motion.** One walk was measured on the RX 6600, in one direction. Fights, fast travel and long play have not been.
--   **Static engine textures and small buffers.** They hold most of the shared blocks' free space: a block with one of them never empties.
+-   **Small buffers.** A shared block that holds one never empties. Textures the engine loads from files have blocks of their own, which the mover compacts (`org::MemoryGroup::StaticTextures`).

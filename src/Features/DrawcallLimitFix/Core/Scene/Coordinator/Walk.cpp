@@ -778,6 +778,8 @@ namespace DCLF::Scene
 		source.vertexDesc = a_partition ? a_partition->vertexDesc : a_geometry.vertexDesc;
 		source.vertexCount = a_partition ? a_partition->vertices : a_geometry.vertexCount;
 		source.indexCount = (a_partition ? a_partition->triangles : a_geometry.triangleCount) * 3u;
+		if (!a_partition)
+			source.detail = a_geometry.detail;
 		return ResolveGeometrySource(source, a_timer);
 	}
 
@@ -797,6 +799,7 @@ namespace DCLF::Scene
 			source.vertexCount = a_geometry.vertexCount;
 			source.indexCount = range.indexCount;
 			source.firstIndex = range.firstIndex;
+			source.detail = a_geometry.detail;
 			const std::uint32_t slot = range.key ? ResolveGeometrySource(source, a_timer) : Tables::kSlotFree;
 			if (slot == Tables::kSlotFree)
 				return Tables::kSlotFree;
@@ -831,6 +834,7 @@ namespace DCLF::Scene
 		source.vertexDesc = a_geometry.vertexDesc;
 		source.vertexCount = a_geometry.vertexCount;
 		source.indexCount = a_geometry.altPrimCount * 3;
+		source.detail = a_geometry.detail;
 		source.layer = true;
 		return ResolveGeometrySource(source, a_timer);
 	}
@@ -954,7 +958,7 @@ namespace DCLF::Scene
 				if (*owner)
 					retirement.Open().imports.push_back(std::move(*owner));
 			tables.geometryImports[slot] = vertexLease && indexLease ? Tables::GeometryImport{ vertexLease->generation, indexLease->generation,
-				vertexLease->owner, indexLease->owner } : Tables::GeometryImport{};
+				vertexLease->owner, indexLease->owner, a_source.detail } : Tables::GeometryImport{};
 			tables.NoteGeometry(slot);
 			tables.geometrySlotKey[slot] = a_source.key;
 			tables.geometryLayerKey[slot] = a_source.layer ? 1 : 0;

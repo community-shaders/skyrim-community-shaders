@@ -2,16 +2,20 @@
 
 #include "RenderGraph/BufferRef.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
+
+struct ID3D11ShaderResourceView;
 
 namespace org
 {
 	class RenderPass;
 }
 
-// Texture streaming's feedback. One word per material slot in video memory, which the colour pass's pixel stages write.
+// Texture streaming's feedback. One word per material slot, then one per grass bucket, in video memory, which the colour pass's pixel stages write.
 // The colour epoch copies the words into a readback region of its run, and the streaming worker reads the newest done copy.
 // Nothing waits, and the CPU never writes the buffer. A word carries the epoch it was written in, so each word of any copy is
 // valid on its own: a copy torn by a later one, or an older one, only gives older words.
@@ -19,6 +23,15 @@ namespace DCLF::TextureFeedback
 {
 	// A slot's word is at the slot. Slots are 16 bits.
 	inline constexpr std::uint32_t kSlots = 1u << 16;
+	// A grass bucket's word is at kSlots plus the bucket's slot (RunGrass.hlsl).
+	inline constexpr std::uint32_t kGrassSlots = 1024, kWords = kSlots + kGrassSlots;
+
+	/** @brief The textures of each live grass bucket, by slot: identities, never dereferenced. Null for an empty place. */
+	using GrassViews = std::vector<std::array<const ID3D11ShaderResourceView*, 6>>;
+	/** @brief Any thread. What the streaming worker asks resolution for, until the next call. */
+	void PublishGrassViews(std::shared_ptr<const GrassViews> a_views);
+	/** @brief Any thread. Null before the first grass. */
+	std::shared_ptr<const GrassViews> PublishedGrassViews();
 
 	// A word is the epoch in the high 16 bits and the value in the low 16. Epochs run from 1 to 0xFFFF, so a zero word is empty.
 	// An epoch is 64 frames, the period of Lighting.hlsl's pixel pattern, so each epoch's finest value covers every pixel once.
@@ -43,7 +56,7 @@ namespace DCLF::TextureFeedback
 	void NoteColourCommit();
 
 	/**
-	 * @brief The streaming worker. Calls a_read with the newest done copy's kSlots words, mapped only during the call, and the frame
+	 * @brief The streaming worker. Calls a_read with the newest done copy's kWords words, mapped only during the call, and the frame
 	 * it was recorded in, if no earlier call read that copy. Returns whether it did.
 	 */
 	bool ReadNewest(const std::function<void(const std::uint32_t*, std::uint32_t)>& a_read);

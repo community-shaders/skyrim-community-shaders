@@ -154,7 +154,7 @@ namespace DCLF::Features::Grass
 		bool lodPending = false;
 		OwnedRow<GrassInstances::BucketRow> row;
 		std::uint32_t bindingGeneration = ~0u;           // GpuTextures::Generation the bindings were resolved in
-		bool bound = false;
+		bool bound = false;  // the bindings name the textures' current windows
 		bool live = false;
 	};
 

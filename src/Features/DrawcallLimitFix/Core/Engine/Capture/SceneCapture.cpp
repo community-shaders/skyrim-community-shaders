@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "Snapshot/EngineReads.h"
 
+#include "Features/DrawcallLimitFix/Core/Gpu/MeshDetail.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -270,6 +271,7 @@ namespace DCLF::SceneCapture
 			triangleCount = a_o.triangleCount;
 			particles = a_o.particles;
 			copy = a_o.copy;
+			detail = a_o.detail;
 		}
 		if (a_f & kSkin) {
 			skin = a_o.skin;
@@ -683,6 +685,8 @@ namespace DCLF::SceneCapture
 			ranges(&a_geometry, r.ranges);
 		if (const auto copy = a_copy ? Extensions::GeometryTypeContributionOf(r.type).copy : nullptr)
 			r.copy = copy(&a_geometry);
+		if (a_copy)
+			r.detail = MeshDetail::Capture(a_geometry);
 		return r;
 	}
 

@@ -62,8 +62,9 @@ only `0` turns it off. Parity, diagnostic and test switches are off unless set.
 | `CS_DCLF_TREE_LIST_ALL` | **off** | `1`: the tree manager's list loop gets DCLF's verdict for every `BSTreeNode` DCLF lists; off: for the trees DCLF owns alone. |
 | `CS_DCLF_WORLD_MEMBRANES` | **on** | CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite; native from the game half's copy (`TicketPart::WorldMembranes`). `0`: graph modes draw none. |
 | `CS_DCLF_TEX_STREAM` | on (unless 0) | `0`: the game's textures stay whole, not shells with streamed mip windows. Read at the first texture load ([texture-streaming.md](./texture-streaming.md)). |
-| `CS_DCLF_TEX_DISTANCE` | the menu's | `0`: texture streaming has no distance floor, over the menu's setting. |
+| `CS_DCLF_TEX_DISTANCE` | the menu's | `0`: texture streaming has no distance estimate, over the menu's setting. |
 | `CS_DCLF_TEX_FEEDBACK` | the menu's | `0`: texture streaming has no shader feedback, over the menu's setting. |
+| `CS_DCLF_TEX_MESH_CHUNKS` | **off** | `1`: the distance estimate uses each mesh's own UV density and its nearest part, from a copy of its vertices. Read at startup. |
 
 ### Parity checks and observers
 
@@ -122,7 +123,7 @@ The other switches a test run sets:
 | `CS_DCLF_TEX_STREAM_BUDGET_MB` | none | A limit on memory use under the video memory target, in MiB, that texture streaming keeps to. |
 | `CS_DCLF_TEX_STREAM_RATE_MB` | 256 | Texture upgrades started per second, in MiB. |
 | `CS_DCLF_TEX_STREAM_VISIBLE_OFFSET` | 0 | Over the budget, how many mips what is on screen may step down (0: it loads what it asks for). |
-| `CS_DCLF_TEX_STREAM_DISTANCE_SCALE` | 1 | The distance floor's sharpness: above 1, finer mips. |
+| `CS_DCLF_TEX_STREAM_DISTANCE_SCALE` | 1 | The distance estimate's sharpness: above 1, finer mips. |
 
 ### Other switches DCLF runs depend on
 

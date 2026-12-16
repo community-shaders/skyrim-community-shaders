@@ -40,7 +40,7 @@ struct TextureStreamingFeature : Feature
 	{
 		bool Distance = true;          // resolution from the distance to a surface
 		bool Feedback = true;          // resolution the shaders report
-		float DistanceScale = 1.0f;    // the distance floor's sharpness: above 1 finer mips
+		float DistanceScale = 1.0f;    // the distance estimate's sharpness: above 1 finer mips
 		std::uint32_t BaseSize = 128;  // the smallest window's largest side. Read at the first texture load.
 		std::uint32_t RateMB = 256;    // detail started loading per second
 		std::uint32_t BudgetMB = 0;    // a limit on the process's memory use below the shared target (Vram/Target.h); 0 for none

@@ -16,6 +16,8 @@
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/GrassCollision.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
+#include "TextureStreaming/Streamer.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
@@ -51,6 +53,8 @@ namespace DCLF::Features::Grass
 		using namespace GrassInstances;
 
 		Api::SceneResourcesId tablesId;
+
+		static_assert(TextureFeedback::kGrassSlots == kMaxBuckets);
 
 		constexpr std::uint32_t kInitialInstances = 256 * 1024, kInitialShapes = 4096, kInitialMeshes = 256;
 
@@ -230,13 +234,27 @@ namespace DCLF::Features::Grass
 			return a_view && a_row.Bind(a_field, GpuTextures::Get().ResolveBinding(a_view, 0));
 		}
 
+		// A bucket's texture. It follows a streamed texture's window (FollowRelocatedTextures), and waits for the first one to be loaded
+		// in the background rather than load it here.
+		bool BindFollowing(OwnedRow<BucketRow>& a_row, DescriptorIndex BucketRow::*a_field, ID3D11ShaderResourceView* a_view)
+		{
+			if (!a_view)
+				return false;
+			if (!TextureStreaming::BaseReady(a_view)) {
+				TextureStreaming::RequestBase(a_view);
+				return false;
+			}
+			return a_row.Bind(a_field, GpuTextures::Get().ResolveFollowingWindow(a_view, 0));
+		}
+
 		template <class Row>
 		bool BindSampler(OwnedRow<Row>& a_row, DescriptorIndex Row::*a_field, std::uint32_t a_address, std::uint32_t a_filter)
 		{
 			return a_row.Bind(a_field, GpuTextures::Get().SamplerBinding(a_address, a_filter));
 		}
 
-		// Rebinds when the binding generation moves. Returns false while the diffuse has no view, and the row keeps its last bindings.
+		// Rebinds when the binding generation moves or a texture's window changed. Returns false while a texture is not there, and the row
+		// keeps its last bindings, which own the windows they name.
 		bool BindBucket(Bucket& a_bucket, std::uint32_t a_generation)
 		{
 			if (a_bucket.bound && a_bucket.bindingGeneration == a_generation)
@@ -249,16 +267,24 @@ namespace DCLF::Features::Grass
 			// Always clamp the diffuse, as BSGrassShader::SetupTechnique does. With wrap, the opposite edge's stems bleed into the
 			// card's corners and pass the alpha test.
 			constexpr std::uint32_t kDiffuseAddress = 0;
-			bool bound = Bind(row, &BucketRow::diffuseIndex, ViewOf(source.diffuse.get())) && BindSampler(row, &BucketRow::depthSampler, kDiffuseAddress, 2) &&
+			auto* diffuse = ViewOf(source.diffuse.get());
+			if (!a_bucket.key.pbr && diffuse) {
+				std::array<float, 4> texel{};
+				const auto state = TextureStreaming::FileTexel(diffuse, texel);
+				if (state == TextureStreaming::TexelState::Pending)
+					return false;
+				row.Plain().layoutTexel = state == TextureStreaming::TexelState::Ready ? PackLayoutTexel(texel) : 0u;
+			}
+			bool bound = BindFollowing(row, &BucketRow::diffuseIndex, diffuse) && BindSampler(row, &BucketRow::depthSampler, kDiffuseAddress, 2) &&
 			             BindSampler(row, &BucketRow::colourSampler, kDiffuseAddress, 3);
 			if (bound && a_bucket.key.pbr) {
 				auto viewOr = [](const RE::NiPointer<RE::NiSourceTexture>& a_texture, bool a_normal) {
 					auto* view = ViewOf(a_texture.get());
 					return view ? view : DefaultView(a_normal);
 				};
-				bound = Bind(row, &BucketRow::normalIndex, viewOr(source.normal, true)) && Bind(row, &BucketRow::rmaosIndex, viewOr(source.rmaos, false)) &&
-				        Bind(row, &BucketRow::featuresIndex, viewOr(source.features0, false)) && Bind(row, &BucketRow::fuzzIndex, viewOr(source.features1, false)) &&
-				        Bind(row, &BucketRow::emissiveIndex, viewOr(source.emissive, false)) && BindSampler(row, &BucketRow::pbrSampler, address, 3);
+				bound = BindFollowing(row, &BucketRow::normalIndex, viewOr(source.normal, true)) && BindFollowing(row, &BucketRow::rmaosIndex, viewOr(source.rmaos, false)) &&
+				        BindFollowing(row, &BucketRow::featuresIndex, viewOr(source.features0, false)) && BindFollowing(row, &BucketRow::fuzzIndex, viewOr(source.features1, false)) &&
+				        BindFollowing(row, &BucketRow::emissiveIndex, viewOr(source.emissive, false)) && BindSampler(row, &BucketRow::pbrSampler, address, 3);
 			}
 			if (!bound)
 				return false;
@@ -402,7 +428,23 @@ namespace DCLF::Features::Grass
 			       a_mirror.MeshSlots() <= a_sealed.Of(*a_tables.meshes).units;
 		}
 
-		// A bucket whose texture has no view yet is sent with no instances and retried at the next commit.
+		/** @brief Tells the streaming worker which textures grass draws, so it asks for their resolution. */
+		void PublishViews(Mirror& a_mirror)
+		{
+			auto views = std::make_shared<TextureFeedback::GrassViews>(a_mirror.BucketSlots());
+			for (std::uint32_t slot = 0; slot < a_mirror.BucketSlots(); ++slot)
+				if (const auto* bucket = a_mirror.SlotBucket(slot)) {
+					const auto& source = bucket->source;
+					(*views)[slot] = { ViewOf(source.diffuse.get()) };
+					if (bucket->key.pbr)
+						(*views)[slot] = { ViewOf(source.diffuse.get()), ViewOf(source.normal.get()), ViewOf(source.rmaos.get()), ViewOf(source.features0.get()),
+							ViewOf(source.features1.get()), ViewOf(source.emissive.get()) };
+				}
+			TextureFeedback::PublishGrassViews(std::move(views));
+		}
+
+		// A bucket that has never had all its textures is sent with no instances and retried at the next commit. One whose texture only
+		// changed its window draws the old one until the new one binds.
 		void SendChanges(const Draws::NamedVersions& a_sealed, Mirror& a_mirror, GrassTables& a_tables, Draws::LatchedUploads& a_uploads)
 		{
 			auto& filled = a_tables.filled;
@@ -453,12 +495,14 @@ namespace DCLF::Features::Grass
 					++a_tables.unboundBuckets;
 				}
 				OwnedRow<BucketRow> row = bucket->row;
-				if (!bucket->bound)
+				if (bucket->bindingGeneration != generation)
 					row.Plain().instanceCount = 0;
 				a_uploads(a_tables.buckets, row, offset);
 			}
 			for (std::size_t i = 0; const auto* named : { &instances, &owners, &shapes, &buckets, &meshes })
 				filled[i++].Filled(*named);
+			if (!changes.buckets.empty() && TextureStreaming::Enabled())
+				PublishViews(a_mirror);
 			a_tables.shapesSent += changes.shapes.size();
 			a_tables.bucketsSent += changes.buckets.size();
 		}
@@ -513,6 +557,7 @@ namespace DCLF::Features::Grass
 			row.owners = DCLF::RefOf(a_sealed.Of(*a_tables.owners));
 			row.frame = DCLF::RefOf(a_sealed.Of(*a_tables.frame));
 			row.visible = DCLF::RefOf(a_sealed.Of(*a_tables.visible));
+			row.feedback = TextureFeedback::Ref();
 			SampleWind(row.windVector);
 			// Each render's time is its own game time's, and the previous is what the last render drew. New tables start without motion.
 			if (const auto last = std::exchange(a_tables.timeFrame, a_frame); last != a_frame) {

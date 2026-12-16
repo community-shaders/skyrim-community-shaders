@@ -817,7 +817,7 @@
 			"choices": [],
 			"kind": "feature",
 			"family": "dclf",
-			"description": "0: no distance floor (over the menu's setting)"
+			"description": "0: no distance estimate (over the menu's setting)"
 		},
 		{
 			"name": "CS_DCLF_TEX_FEEDBACK",
@@ -828,6 +828,16 @@
 			"kind": "feature",
 			"family": "dclf",
 			"description": "0: no shader feedback (over the menu's setting)"
+		},
+		{
+			"name": "CS_DCLF_TEX_MESH_CHUNKS",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "other",
+			"family": "dclf",
+			"description": "1: the distance estimate uses each mesh's own UV density and the nearest part of it, from a copy of its vertices; read at start (default 0: the bounding sphere, with one UV repeat across it)"
 		},
 		{
 			"name": "CS_DCLF_TEX_STREAM",
@@ -877,7 +887,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "dclf",
-			"description": "the distance floor's sharpness: above 1 finer mips (default 1)"
+			"description": "the distance estimate's sharpness: above 1 finer mips (default 1)"
 		},
 		{
 			"name": "CS_DCLF_TEX_STREAM_FULL",

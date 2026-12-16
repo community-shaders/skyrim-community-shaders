@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -26,9 +27,9 @@ namespace TextureStreaming
 	/** @brief What the menu feature sets. A CS_DCLF_TEX_* switch that is set wins over its value here. */
 	struct Settings
 	{
-		bool distance = true;          // the distance floor
+		bool distance = true;          // estimates from distance
 		bool feedback = true;          // shaders report the resolution their surfaces want
-		float distanceScale = 1.0f;    // the distance floor's sharpness: above 1 finer mips
+		float distanceScale = 1.0f;    // the distance estimate's sharpness: above 1 finer mips
 		std::uint32_t baseSize = 128;  // the base window's largest side; read at the first texture load
 		std::uint32_t rateMB = 256;    // upgrades started per second
 		std::uint32_t budgetMB = 0;    // a limit on the process's memory use below the shared target (Vram/Target.h); 0 for none
@@ -74,8 +75,22 @@ namespace TextureStreaming
 	/** @brief Asks for a view's base window, once. Any thread, never blocks; nothing for a view that is not a shell. */
 	void RequestBase(const ID3D11ShaderResourceView* a_view);
 
+	/** @brief What FileTexel knows. */
+	enum class TexelState : std::uint8_t
+	{
+		NotStreamed,  // not a shell, or its file could not be read: the view itself has mip 0, or nothing better comes
+		Pending,      // asked for, a later call has it
+		Ready
+	};
+
 	/**
-	 * @brief A holder keeps this view's first import rather than follow swaps (grass, tree LOD): its texture stays at full resolution,
+	 * @brief The first texel of the last row of the file's mip 0, as a shader reads it, whatever window is there. Grass textures mark
+	 * their layout in it, and a coarser mip holds an average instead. Any thread, never blocks: the worker reads it once per texture.
+	 */
+	TexelState FileTexel(const ID3D11ShaderResourceView* a_view, std::array<float, 4>& a_out);
+
+	/**
+	 * @brief A holder keeps this view's first import rather than follow swaps (tree LOD, the engine draw families): its texture stays at full resolution,
 	 * from the first call on, and whether or not the full window is there already.
 	 * @return whether the full window is there; if not, it was asked for (again every second while it is missing, since the
 	 * controller's later requests replace the ask), and the holder asks again later. A pinned texture's upgrade counts as on screen.
@@ -140,7 +155,7 @@ namespace TextureStreaming
 	/** @brief Called on each tick on the worker's thread: reports the current demand. It may keep nothing from a_sink. */
 	void SetDemandSource(std::function<void(DemandSink& a_sink)> a_source);
 
-	/** @brief For the reports: the materials feedback reported on since the last tick, and how many of those asked finer than the distance floor. */
+	/** @brief For the reports: the materials feedback reported on since the last tick, and how many of those asked finer than the estimate. */
 	void NoteFeedback(std::uint64_t a_reported, std::uint64_t a_finer);
 
 	/** @brief Counts each change of worldspace the worker has seen. A demand source drops what it remembers of the last place when this moves. */

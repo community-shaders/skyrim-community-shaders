@@ -1860,16 +1860,10 @@ bool UseSkylightingShadowVisibility()
 
 #	include "Common/LightingEval.hlsli"
 
-#	if defined(DCLF_TEX_FEEDBACK) && !defined(DO_ALPHA_TEST)
-#		define DCLF_WRITES_TEX_FEEDBACK 1
-#	else
-#		define DCLF_WRITES_TEX_FEEDBACK 0
-#	endif
-
 // Drawcall Limit Fix's colour builds test depth before shading. The colour pass tests EQUAL against DCLF's Z-prepass and writes no
 // depth, so a fragment the test rejects was never visible, and a discard only drops its colour. Without the attribute, a stage that
 // may write memory (the device ref stores, texture streaming's feedback) is tested after shading, and the pass shades all its overdraw.
-// Texture streaming's feedback must also be the visible fragment's. A build for a pipeline that writes depth and may drop fragments
+// It also keeps hidden fragments out of texture streaming's feedback. A build for a pipeline that writes depth and may drop fragments
 // (DCLF_LATE_DEPTH: sparkle decals, blended terrain, forward draws) keeps the late test, or it would write depth for a dropped fragment.
 #	if defined(DCLF_ORG) && !defined(DCLF_DEPTH_ONLY) && !defined(DCLF_LATE_DEPTH)
 #		define DCLF_EARLY_DEPTH 1
@@ -1877,20 +1871,13 @@ bool UseSkylightingShadowVisibility()
 #		define DCLF_EARLY_DEPTH 0
 #	endif
 
-#	if DCLF_WRITES_TEX_FEEDBACK
-// Texture streaming's feedback (Core/Gpu/TextureFeedback.h): what this material's surface wants, one value however many textures it samples.
-// The footprint is log2 of the UV one pixel covers, which needs no texture's size: the worker turns it into each texture's mip. One pixel
-// in 64 writes, on a pattern that moves each frame. A word keeps its epoch's finest value with the epoch in its high 16 bits; an epoch is
-// the pattern's 64 frames. A write lost to a race comes back on a later frame.
+#	if defined(DCLF_TEX_FEEDBACK)
+#		include "Common/DCLFTextureFeedback.hlsli"
+// What this material's surface wants, one value however many textures it samples.
 void DCLFTextureFeedback(float2 a_uv, uint2 a_pixel)
 {
 	const float2 dx = ddx(a_uv), dy = ddy(a_uv);
-	// FrameCount stays 0 without temporal AA, and the epochs must move.
-	const uint frame = SharedData::FrameCountAlwaysActive;
-	if (((a_pixel.x + frame) & 7u) != 0u || ((a_pixel.y + (frame >> 3)) & 7u) != 0u)
-		return;
-	// Helper lanes report nothing.
-	if (IsHelperLane())
+	if (!DCLFTextureFeedbackPixel(a_pixel))
 		return;
 	// MaterialRowHeader (DrawPipelines.h, at kMaterialRowHeader 768): the animated row, the slot, the buffer's ref.
 #		if defined(DCLF_PULLED)
@@ -1899,21 +1886,7 @@ void DCLFTextureFeedback(float2 a_uv, uint2 a_pixel)
 	const DeviceRef row = DCLFMaterialRowRef(DCLFMaterialRowAddress);  // the push data's is the layout's device address
 #		endif
 	const uint3 feedback = DeviceLoad(uint3, DeviceRefAdd(row, 768 + 4), 4);
-	const DeviceRef buffer = feedback.yz;
-	if (DeviceRefIsNull(buffer))
-		return;
-	const float major = max(dot(dx, dx), dot(dy, dy)), minor = min(dot(dx, dx), dot(dy, dy));
-	// Anisotropic filtering reads the mip of the minor axis, within its ratio (16).
-	const float footprint = 0.5 * log2(max(max(minor, major / 256.0), 1e-16)) + SharedData::MipBias;
-	const uint value = min(uint(max(footprint + 32.0, 0.0) * 256.0), 0xFFFFu);
-	const uint epoch = (frame >> 6) % 0xFFFFu + 1u;  // TextureFeedback::EpochOf: 1 to 0xFFFF, so a zero word is empty
-	const uint packed = (epoch << 16) | value;
-	const DeviceRef word = DeviceRefAdd(buffer, 4 * feedback.x);
-	const uint held = DeviceLoad(uint, word, 4);
-	// The buffer is the frame's one (TextureFeedback::Ref), so every lane's ref names it. A store through a per-lane descriptor
-	// becomes a loop over the lanes on AMD's GCN Vulkan driver, which never ends for a helper lane its IsHelperLane misses.
-	if ((held >> 16) != epoch || packed < held)
-		DeviceStoreUniform(uint, word, packed);
+	DCLFReportTexture(feedback.yz, feedback.x, dx, dy);
 }
 #	endif
 
@@ -2071,7 +2044,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float2 uv = input.TexCoord0.xy;
 	float2 uvOriginal = uv;
-#	if DCLF_WRITES_TEX_FEEDBACK
+#	if defined(DCLF_TEX_FEEDBACK)
 	DCLFTextureFeedback(uv, uint2(input.Position.xy));
 #	endif
 

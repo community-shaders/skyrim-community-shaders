@@ -543,7 +543,7 @@ namespace DCLF
 				a_vertexAttributes = VertexAttributesOf(request.defines, a_sourceName == kSourcePath, a_lighting.shaderType.get());
 			}
 			// A define, so a run without streaming keeps the shaders and pipelines it had.
-			if (a_pixel && !a_depthOnly && a_sourceName == kSourcePath && TextureStreaming::Enabled() && !TextureStreaming::FullMode())
+			if (a_pixel && !a_depthOnly && (a_sourceName == kSourcePath || std::string_view(a_sourceName).ends_with("/RunGrass.hlsl")) && TextureStreaming::Enabled() && !TextureStreaming::FullMode())
 				request.defines.push_back({ L"DCLF_TEX_FEEDBACK", L"1" });
 			// Log the first few define sets, to reproduce builds with the DXC command line.
 			static std::atomic<std::uint32_t> logged = 0;

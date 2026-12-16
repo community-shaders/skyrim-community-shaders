@@ -257,6 +257,7 @@ namespace DCLF::Direct
 		std::vector<std::array<float, 4>> sphere;
 		std::vector<const void*> owner;
 		std::vector<std::uint8_t> moving;
+		std::vector<std::array<float, 12>> world;  // the streaming table's alone, while meshes have chunks: each slot's transform, 3x4 by rows
 	};
 
 	/** @brief One view's culling inputs, the CPU equivalent of BuildDrawsLatch. */
