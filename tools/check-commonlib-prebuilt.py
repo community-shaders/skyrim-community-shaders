@@ -2,6 +2,7 @@
 """Fail when CommonLib's prebuilt bundle would be rejected: submodule off a release tag, or spdlog differing from CommonLib's."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -54,8 +55,16 @@ def spdlog_mismatch(ours, theirs):
     )
 
 
+GIT_REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+
+
+def git_env():
+    """Return the environment without the variables that make Git ignore cwd."""
+    return {name: value for name, value in os.environ.items() if name not in GIT_REPOSITORY_VARIABLES}
+
+
 def git(*args, cwd=SUBMODULE):
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    result = subprocess.run(["git", *args], cwd=cwd, env=git_env(), capture_output=True, text=True)
     return result.returncode, result.stdout.strip()
 
 
@@ -64,9 +73,9 @@ RELEASE_TAG = re.compile(r"^v[0-9]")
 
 
 def tree_is_dirty(cwd=SUBMODULE):
-    """Return True when tracked files differ from HEAD, which makes Prebuilt.cmake's `git describe --dirty` reject the tag."""
+    """Return True when tracked files differ from HEAD, which makes Prebuilt.cmake's `git describe --dirty` reject the tag, or UNKNOWN when `git status` fails."""
     code, status = git("status", "--porcelain", "--untracked-files=no", cwd=cwd)
-    return code == 0 and bool(status)
+    return bool(status) if code == 0 else UNKNOWN
 
 
 def release_tag_at_head():
@@ -100,7 +109,10 @@ def main():
     if mismatch:
         errors.append(mismatch)
 
-    if tree_is_dirty():
+    dirty = tree_is_dirty()
+    if dirty is UNKNOWN:
+        errors.append("git status failed in extern/CommonLibSSE-NG, so local changes cannot be ruled out. Run it there to see why.")
+    elif dirty:
         errors.append(
             "extern/CommonLibSSE-NG has local changes to tracked files, so CMake rejects the prebuilt bundle "
             "and builds CommonLib from source. Commit or discard them in the submodule."

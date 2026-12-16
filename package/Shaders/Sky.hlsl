@@ -811,9 +811,9 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(EXP_HEIGHT_FOG)
 	if (inReflection && SharedData::exponentialHeightFogSettings.enabled) {
 		float skyFogDistance = SharedData::CameraData.x;
-#		if defined(HORIZON_FIX)
-		// Match the main view (ISSAOComposite.hlsl): fog the sky out to the HorizonFix far water's horizon
-		skyFogDistance = max(skyFogDistance, SharedData::horizonFixSettings.farWaterDistance);
+#		if defined(EXTENDED_HORIZON)
+		// Match the main view (ISSAOComposite.hlsl): fog the sky out to the distant water.
+		skyFogDistance = max(skyFogDistance, SharedData::extendedHorizonSettings.farWaterDistance);
 #		endif
 		float3 skyFogPosition = normalize(input.FogPosition.xyz) * skyFogDistance;
 		float4 exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFogNoVolumetric(skyFogPosition, FrameBuffer::CameraPosAdjust.xyz, psout.Color.xyz, float4(input.Position.xy * FrameBuffer::DynamicResolutionParams2.xy, input.Position.z, 1));
