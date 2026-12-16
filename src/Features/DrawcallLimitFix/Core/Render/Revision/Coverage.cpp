@@ -95,6 +95,8 @@ namespace DCLF
 			       a_next.resourceInputs == a_previous.resourceInputs && a_next.poolRows == a_previous.poolRows &&
 			       a_next.shadowSlots == a_previous.shadowSlots && a_next.asyncEpochs == a_previous.asyncEpochs && a_next.cpuPipeline == a_previous.cpuPipeline &&
 			       a_next.build == a_previous.build && a_next.frameVersionsSerial == a_previous.frameVersionsSerial &&
+			       // The set goes once its revision is adopted, under the same serial. Kept here, it would hold every texture the revision made.
+			       a_next.frameVersions == a_previous.frameVersions &&
 			       !a_next.uploads.owner_before(a_previous.uploads) && !a_previous.uploads.owner_before(a_next.uploads);
 		}
 	}

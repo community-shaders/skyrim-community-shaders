@@ -130,8 +130,16 @@ namespace DCLF::Draws
 	struct EpochRevisionData final : org::IHostExecutionData
 	{
 		std::shared_ptr<const NamedVersions> versions;
-		std::shared_ptr<const org::IResourceVersions> composed;
+		mutable std::shared_ptr<const org::IResourceVersions> composed;
 		RevisionShapes shapes;
+
+		/**
+		 * @brief Once everything asked for with it is recorded: lets go of the frame's versions. A recording keeps its data for as long as it
+		 * is used, and the frame's set names every texture its revision made, also those this epoch never binds. The recording itself
+		 * holds the versions it bound.
+		 */
+		void Recorded() const { composed.reset(); }
+
 		const void* TryGet(std::type_index a_type) const noexcept override
 		{
 			if (a_type == typeid(RevisionShapes))

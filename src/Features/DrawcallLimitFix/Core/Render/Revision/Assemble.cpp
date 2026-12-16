@@ -157,11 +157,13 @@ namespace DCLF
 				composed = std::make_shared<const org::services::ComposedVersions>(
 					std::initializer_list<std::shared_ptr<const org::IResourceVersions>>{ a_versions, a_frame.frameVersions });
 			std::vector<std::shared_ptr<const org::IHostExecutionData>> requests;
+			std::vector<std::shared_ptr<const EpochRevisionData>> recordedFor;
 			auto request = [&](auto&& a_fill) {
 				auto data = std::make_shared<EpochRevisionData>();
 				data->versions = a_versions;
 				data->composed = composed;
 				a_fill(data->shapes);
+				recordedFor.push_back(data);
 				requests.push_back(std::move(data));
 			};
 			const auto& traits = EpochTraitsOf(e);
@@ -211,7 +213,9 @@ namespace DCLF
 			// fragment still fails so nothing waits on it, and the cache keeps the drop until the inputs change. A real error already
 			// stopped the game in the service.
 			auto what = fmt::format("DCLF's {} epoch", traits.name);
-			auto settled = [fragment, hosted, &stats, &a_outstanding, what, buildGeneration, a_use](const RecordingCache::Status& a_status) {
+			auto settled = [fragment, hosted, &stats, &a_outstanding, what, buildGeneration, a_use, recordedFor = std::move(recordedFor)](const RecordingCache::Status& a_status) {
+				for (const auto& data : recordedFor)
+					data->Recorded();
 				if (a_status.Ready()) {
 					++stats.recorded;
 					stats.shapes += a_status.recordings.size();
