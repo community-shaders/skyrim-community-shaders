@@ -4245,8 +4245,6 @@
     "feature.terrain_shadows.name": "Terrängskuggor",
     "feature.terrain_shadows.view_resize": "Visningsstorlek",
     "feature.terrain_variation.always_enabled_note": "Terrängvariation är alltid aktiverad när den är installerad. Använd Inaktivera vid uppstart för att stänga av den.",
-    "feature.terrain_variation.apply_to_lod_terrain": "Tillämpa på LOD-terräng",
-    "feature.terrain_variation.apply_to_lod_terrain_tooltip": "Tillämpa korrigeringen av texturupprepning på LOD-terrängobjekt.\nDet minskar den synliga upprepningseffekten på terräng på långt håll.",
     "feature.terrain_variation.description": "Terrängvariation minskar effekten av upprepade mönster i terrängtexturer.\nTekniken skapar mer naturlig terräng genom att variera texturprovtagningen.",
     "feature.terrain_variation.enable_mesh_support": "Aktivera stöd för meshobjekt",
     "feature.terrain_variation.enable_mesh_support_tooltip": "Tillämpar åtgärden mot plattsättning på meshar som delar textur med landskapets yta, till exempel jordklippor, stenar och bergsplattor.\nTrädgrenar, rötter, lövverk och dekaler påverkas aldrig.",
