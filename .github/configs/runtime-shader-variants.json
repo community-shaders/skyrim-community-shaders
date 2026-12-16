@@ -202,6 +202,46 @@
             { "profile": "vs_5_0", "entry": "FullscreenVS", "defines": [] },
             { "profile": "ps_5_0", "entry": "InitializeDepthPS", "defines": [] },
             { "profile": "ps_5_0", "entry": "OpaqueCasterPS", "defines": [] }
+        ],
+        "Utility.hlsl": [
+            {
+                "profile": "ps_5_0",
+                "entry": "main",
+                "defines": [
+                    "INTERIOR_WINDOW_PANE",
+                    "RENDER_SHADOWMAP",
+                    "TEXTURE",
+                    "ALPHA_TEST",
+                    "SHADOWFILTER=0",
+                    "SHADOWSPLITCOUNT=3"
+                ]
+            },
+            {
+                "profile": "ps_5_0",
+                "entry": "main",
+                "defines": [
+                    "INTERIOR_WINDOW_CASTER",
+                    "RENDER_SHADOWMAP",
+                    "TEXTURE",
+                    "ALPHA_TEST",
+                    "SHADOWSPLITCOUNT=3"
+                ]
+            },
+            {
+                "profile": "ps_5_0",
+                "entry": "ClipWindowCaster",
+                "defines": ["INTERIOR_WINDOW_CASTER", "RENDER_SHADOWMAP", "SHADOWSPLITCOUNT=3"]
+            },
+            {
+                "profile": "ps_5_0",
+                "entry": "ClipWindowCaster",
+                "defines": [
+                    "INTERIOR_WINDOW_CASTER",
+                    "RENDER_SHADOWMAP",
+                    "SKINNED",
+                    "SHADOWSPLITCOUNT=3"
+                ]
+            }
         ]
     },
     "skip": {}
