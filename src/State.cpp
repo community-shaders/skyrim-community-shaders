@@ -46,6 +46,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
 #include "Utils/SphericalHarmonics.h"
+#include "Utils/VRMapGrass.h"
 #include "VanillaBinding.h"
 #include "Wind.h"
 
@@ -61,6 +62,9 @@ namespace
 	public:
 		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 		{
+			if (REL::Module::IsVR() && event && event->menuName == RE::MapMenu::MENU_NAME)
+				VRMapGrass::OnMenuEvent(event->opening);
+
 			if (event && event->menuName == RE::LoadingMenu::MENU_NAME) {
 				std::scoped_lock lock(mutex);
 				pending.push_back(event->opening);
@@ -391,6 +395,9 @@ void State::Reset()
 {
 	globals::profiler->EndFrame();
 
+	if (REL::Module::IsVR())
+		VRMapGrass::BeginSnapshot();
+
 	// Cache menu open states once per frame to avoid repeated IsMenuOpen calls
 	// (each call constructs a BSFixedString, which is expensive at scale).
 	if (auto ui = globals::game::ui) {
@@ -407,6 +414,8 @@ void State::Reset()
 		isMapMenuOpen = false;
 		isStatsMenuOpen = false;
 	}
+	if (REL::Module::IsVR())
+		VRMapGrass::snapshot.store(isMapMenuOpen, std::memory_order_relaxed);
 
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
 	LandscapeSeamsFix::GetInstance().Reset();

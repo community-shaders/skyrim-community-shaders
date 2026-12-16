@@ -15,6 +15,7 @@
 #include "TruePBR.h"
 #include "Util.h"
 #include "Utils/ShaderDescriptor.h"
+#include "Utils/VRMapGrass.h"
 #include "VanillaBinding.h"
 
 #include "CSEditor/SceneManager/WeatherTransition.h"
@@ -828,8 +829,7 @@ namespace Hooks
 		static thread_local bool skip = false;
 		const auto frame = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
 		if (lastFrame != frame) {
-			const auto ui = globals::game::ui;
-			skip = ui && ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
+			skip = globals::game::ui && VRMapGrass::IsOpen();
 			lastFrame = frame;
 		}
 		return skip;
