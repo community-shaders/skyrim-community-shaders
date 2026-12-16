@@ -1388,6 +1388,8 @@ class SceneSettingsCatalogGeneratorTests(unittest.TestCase):
         mapping = self.entries_by_id[("PostProcessing", "LUT/settings", "Mapping")]
         self.assertIn("Persisted", mapping["flags"])
         self.assertIn("SceneControllable", mapping["flags"])
+        self.assertTrue(mapping["addressable"])
+        self.assertEqual(mapping["access"], "settings.Mapping")
         self.assertEqual(mapping["editorSemantic"], "Choice")
         self.assertEqual([choice[0] for choice in mapping["choices"]], [0, 1])
 
