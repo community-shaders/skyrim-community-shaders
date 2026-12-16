@@ -68,7 +68,7 @@ Presets/MyModpack/
 
 ## Stacking scene packs
 
-At most one CS or Effects 11 pack is applied at a time: the **active** pack. Applying another replaces it. The active pack owns the post-processing pipeline, its `sceneControl` and its metadata, and it wins pack-relative file paths.
+At most one CS or Effects 11 pack is applied at a time: the **active** pack. Applying another replaces it. The active pack owns the post-processing pipeline and its metadata, and it wins pack-relative file paths and `sceneControl` entries.
 
 A pack declared `"type": "Baseline"` without an Effects 11 payload is pipeline-neutral: its CS Presets and form edits stack beside the active pack under any pipeline, but it never becomes the active pack or switches the pipeline. The active pack and the enabled pipeline-neutral packs are kept as `enabledScenePackIds` in the `Presets` section of `SettingsUser.json`, and the Scene Manager, weather and location overwrites, form edits and pack-relative file paths read from all of them.
 
@@ -87,4 +87,4 @@ Packs are found under both the Data (VFS) path and the Community Shaders mod's o
 
 When present, `<PackId>.json` can set name, author, version, description, tags, artwork paths (`logo` / `cover` / `screenshots`, relative to the pack folder), and backend paths (`effects11.path`, `backends`). `type` (`CS`, `E11` or `Baseline`) sets which group the pack is listed under; without it the group is inferred from the payloads found. Applying always loads every payload present. Without metadata the UI uses the folder name, ReadMe text, and inferred E11/CS Presets content and artwork.
 
-`sceneControl` (feature short name to `true`) hands features Effects 11 replaces back to Community Shaders. It is the pack's default: the user's own choice for the pack is kept in `SettingsUser.json`, and the manifest is never rewritten for it.
+`sceneControl` (feature short name to `true`) hands features Effects 11 replaces back to Community Shaders. It is the pack's default. The `sceneControl` of every enabled pack applies, the active pack's entries win, and the user's own choices for the active pack win over both. Those choices are kept in `SettingsUser.json`, and the manifest is never rewritten for them.
