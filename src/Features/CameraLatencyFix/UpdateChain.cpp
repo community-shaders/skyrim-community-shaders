@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <utility>
 
 namespace CameraLatency::UpdateChain
 {
@@ -17,7 +18,8 @@ namespace CameraLatency::UpdateChain
 			// The early poll ran in this update and the job has not run since. Set on the main thread, cleared by the job (serving
 			// thread) in the same update: Main::Update joins the frame jobs before the next one.
 			std::atomic<bool> polledEarly{ false };
-			std::atomic<std::uint64_t> earlyPolls{ 0 }, jobSkips{ 0 }, jobPolls{ 0 }, playerUpdates{ 0 };
+			std::atomic<std::uint64_t> earlyPolls{ 0 }, jobSkips{ 0 }, jobPolls{ 0 }, playerUpdates{ 0 }, lanePolls{ 0 };
+			bool polledForLane = false;  // main thread: the player's update polled in this pass, where no frame job does
 			// The Poll controls job's tail jump target before CS's branch replaced it: the game's PollInputDevices, or a hook CS drops.
 			std::uintptr_t jobOriginalTarget = 0;
 		};
@@ -77,6 +79,7 @@ namespace CameraLatency::UpdateChain
 				if (Simulation::Lane::MainPollsInput()) {
 					if (auto* manager = RE::BSInputDeviceManager::GetSingleton()) {
 						PollInputDevices(manager, *pollDelta);
+						state.polledForLane = true;
 						state.earlyPolls.fetch_add(1, std::memory_order_relaxed);
 					}
 				} else if (early && FrameJobsRun() && !state.polledEarly.load(std::memory_order_acquire)) {
@@ -115,6 +118,17 @@ namespace CameraLatency::UpdateChain
 		return g_installed.load(std::memory_order_acquire);
 	}
 
+	void PollIfPlayerDidNot(float a_delta)
+	{
+		auto& state = Get();
+		if (std::exchange(state.polledForLane, false) || !Installed() || !Simulation::Lane::MainPollsInput())
+			return;
+		if (auto* manager = RE::BSInputDeviceManager::GetSingleton()) {
+			PollInputDevices(manager, a_delta);
+			state.lanePolls.fetch_add(1, std::memory_order_relaxed);
+		}
+	}
+
 	ChainStats GetStats()
 	{
 		const auto& state = Get();
@@ -123,6 +137,7 @@ namespace CameraLatency::UpdateChain
 		stats.jobSkips = state.jobSkips.load(std::memory_order_relaxed);
 		stats.jobPolls = state.jobPolls.load(std::memory_order_relaxed);
 		stats.playerUpdates = state.playerUpdates.load(std::memory_order_relaxed);
+		stats.lanePolls = state.lanePolls.load(std::memory_order_relaxed);
 		return stats;
 	}
 

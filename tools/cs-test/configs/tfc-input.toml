@@ -1,0 +1,153 @@
+# Input in the free camera: W held and the mouse turned in tfc, in tfc 1 (the game frozen) and on foot. The "input-state" lines before
+# and after each must show the camera moved, then turned. Compose it with a native mode: native-vulkan+tfc-input. The "mouse"
+# step needs the input thread, which other modes do not have.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[expect]
+reach = "world-ready"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "input-state"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "input-state"
+arg = "tfc-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "dikey"
+arg = "17,mapped"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "dikey"
+arg = "17,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "input-state"
+arg = "tfc-moved"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "mouse"
+arg = "400,0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "input-state"
+arg = "tfc-turned"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "input-state"
+arg = "tfc1-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "dikey"
+arg = "17,mapped"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "dikey"
+arg = "17,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "input-state"
+arg = "tfc1-moved"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "mouse"
+arg = "400,0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "input-state"
+arg = "tfc1-turned"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "input-state"
+arg = "foot-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "dikey"
+arg = "17,mapped"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "dikey"
+arg = "17,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "input-state"
+arg = "foot-moved"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "mouse"
+arg = "400,0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "input-state"
+arg = "foot-turned"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"

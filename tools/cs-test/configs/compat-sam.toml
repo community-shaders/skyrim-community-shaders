@@ -1,0 +1,139 @@
+# Screen Archer Menu (Nexus) and the free camera: tfc alone, tfc with its menu open, and its menu opened in tfc. The "input-state" lines
+# must show context 13 (the free camera's) whenever the free camera is on and no menu is open, and every player handler enabled.
+# Its menu needs SkyUI. Compose it with a mode: native-vulkan+compat-sam, d3d11+compat-sam. The mod is
+# the lab folder "Compat - Screen Archer Menu".
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+mods_on = ["Compat - SkyUI", "Compat - Screen Archer Menu"]
+
+[expect]
+reach = "world-ready"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "input-state"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "console-tfc"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "console-tfc-off"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "menu"
+arg = "ScreenArcherMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "sam-open"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "sam-tfc"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "menu"
+arg = "ScreenArcherMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "sam-tfc-closed"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "after-off"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "menu"
+arg = "ScreenArcherMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "tfc-sam-open"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "menu"
+arg = "ScreenArcherMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "tfc-sam-closed"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "input-state"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"

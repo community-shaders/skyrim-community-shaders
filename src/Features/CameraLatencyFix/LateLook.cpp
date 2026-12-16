@@ -1030,7 +1030,7 @@ namespace CameraLatency::LateLook
 
 		const auto chain = UpdateChain::GetStats();
 		section("early poll (since start)");
-		line(fmt::format("early polls {}, Poll controls jobs skipped {}, polled {}; PlayerCharacter::Update calls {}", chain.earlyPolls, chain.jobSkips,
+		line(fmt::format("early polls {}, after the player's update {}, Poll controls jobs skipped {}, polled {}; PlayerCharacter::Update calls {}", chain.earlyPolls, chain.lanePolls, chain.jobSkips,
 			chain.jobPolls, chain.playerUpdates));
 
 		if (InputTap::Installed()) {

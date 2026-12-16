@@ -78,6 +78,7 @@ namespace Simulation::Lane
 				const auto playerBegin = std::chrono::steady_clock::now();
 				Physics::FrontBegin();
 				UpdatePlayerOriginal(g_pass.main);
+				CameraLatency::UpdateChain::PollIfPlayerDidNot(*g_realDelta);
 				const auto moveBegin = std::chrono::steady_clock::now();
 				PlayerMovementAndAnimation();
 				Physics::FrontEnd();
@@ -116,6 +117,7 @@ namespace Simulation::Lane
 				// The player phase does not run beside the tail's Havok step, and the step waits for it.
 				Physics::FrontBegin();
 				func(a_main);
+				CameraLatency::UpdateChain::PollIfPlayerDidNot(*g_realDelta);
 				PlayerMovementAndAnimation();
 				Physics::FrontEnd();
 			}

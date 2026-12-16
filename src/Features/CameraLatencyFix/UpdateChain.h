@@ -25,6 +25,13 @@ namespace CameraLatency::UpdateChain
 	/** @brief Whether Install ran: PlayerCharacter::Update polls input on a main-only pass of the simulation lane. Any thread. */
 	bool Installed();
 
+	/**
+	* @brief Main thread, right after the simulation lane's Main::UpdatePlayer. Polls the input when no frame job does and
+	* PlayerCharacter::Update did not run: in the free camera (tfc) Main::UpdatePlayer calls another function in its place, and it calls
+	* none while the player has no 3D. The camera's update comes later in the pass, so the free camera moves by this poll.
+	*/
+	void PollIfPlayerDidNot(float a_delta);
+
 	/** @brief Counters for the Debug section. Any thread. */
 	struct ChainStats
 	{
@@ -32,6 +39,7 @@ namespace CameraLatency::UpdateChain
 		std::uint64_t jobSkips = 0;       // Poll controls jobs that skipped their poll after an early one
 		std::uint64_t jobPolls = 0;       // Poll controls jobs that polled
 		std::uint64_t playerUpdates = 0;  // PlayerCharacter::Update calls that reached CS's hook
+		std::uint64_t lanePolls = 0;      // polls after Main::UpdatePlayer, where PlayerCharacter::Update did not run
 	};
 	ChainStats GetStats();
 
