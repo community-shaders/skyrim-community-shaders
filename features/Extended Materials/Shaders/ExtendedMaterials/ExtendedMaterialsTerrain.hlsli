@@ -172,23 +172,29 @@ float4 FinishTerrainHeightQuadBlend(float heightBlend, float4 w1, float2 w2,
 	return result;
 }
 
+// Per-layer height fetches for the six landscape layers. Texture registers cannot be indexed
+// by a loop variable, so EM_TERRAIN_FOREACH_LAYER(M) expands M once per layer with that layer's
+// textures and vertex weight. A layer is fetched only when its weight passes the 0.01 floor and
+// the layer gate; otherwise its height stays 0.
+// TRUE_PBR reads the PBR displacement maps of tiles that have one. The legacy path reads the
+// Terrain Helper displacement map when the permutation has it, else the color map's alpha.
 #if defined(TRUE_PBR)
 
 // Pass fully scoped PBR::TerrainFlags; FXC does not expand macros inside `::`.
-#	define EM_PBR_DISP_LAYER_SCALAR(N, TILEFLAG, TEX, WGT)                                                                    \
+#	define EM_TERRAIN_LAYER_SCALAR(N, TILEFLAG, TEX, WGT)                                                                     \
 		[branch] if ((PBRFlags & (TILEFLAG)) != 0 && (WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold)      \
 		{                                                                                                                      \
 			heights[N] = ScaleDisplacement(TerrainParallaxTexSample(TEX, coords, mipLevels[N], sharedOffset, N).x, params[N]); \
 		}
 
-#	define EM_PBR_DISP_LAYER_QUAD(N, TILEFLAG, TEX, WGT)                                                                        \
+#	define EM_TERRAIN_LAYER_QUAD(N, TILEFLAG, TEX, WGT)                                                                         \
 		[branch] if ((PBRFlags & (TILEFLAG)) != 0 && (WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold)        \
 		{                                                                                                                        \
 			[unroll] for (uint k = 0; k < 4; k++)                                                                                \
 				h4[k][N] = ScaleDisplacement(TerrainParallaxTexSample(TEX, uvs[k], mipLevels[N], sharedOffset, N).x, params[N]); \
 		}
 
-#	define EM_PBR_DISP_FOREACH(M)                                                           \
+#	define EM_TERRAIN_FOREACH_LAYER(M)                                                      \
 		M(0, PBR::TerrainFlags::LandTile0HasDisplacement, TexLandDisplacement0Sampler, w1.x) \
 		M(1, PBR::TerrainFlags::LandTile1HasDisplacement, TexLandDisplacement1Sampler, w1.y) \
 		M(2, PBR::TerrainFlags::LandTile2HasDisplacement, TexLandDisplacement2Sampler, w1.z) \
@@ -196,47 +202,9 @@ float4 FinishTerrainHeightQuadBlend(float heightBlend, float4 w1, float2 w2,
 		M(4, PBR::TerrainFlags::LandTile4HasDisplacement, TexLandDisplacement4Sampler, w2.x) \
 		M(5, PBR::TerrainFlags::LandTile5HasDisplacement, TexLandDisplacement5Sampler, w2.y)
 
-float GetTerrainHeight(float screenNoise, PS_INPUT input, float2 coords, float mipLevels[6], DisplacementParams params[6], float blendFactor, float4 w1, float2 w2,
-	StochasticOffsets sharedOffset,
-	out float weights[6])
-{
-	float heightBlend = 1 + blendFactor * HEIGHT_POWER;
-	float layerGateThreshold = TerrainLayerGateThreshold(heightBlend, w1, w2, params);
-	float heights[6] = { 0, 0, 0, 0, 0, 0 };
-
-	EM_PBR_DISP_FOREACH(EM_PBR_DISP_LAYER_SCALAR)
-
-	float total = 0.0;
-	ProcessTerrainHeightWeights(heightBlend, w1, w2, heights, weights, total);
-	return total;
-}
-
-float4 GetTerrainHeightQuadRayMarch(float screenNoise, PS_INPUT input,
-	float2 u0, float2 u1, float2 u2, float2 u3,
-	float mipLevels[6], DisplacementParams params[6], float blendFactor, float4 w1, float2 w2,
-	StochasticOffsets sharedOffset,
-	out float weights[6])
-{
-	float heightBlend = 1 + blendFactor * HEIGHT_POWER;
-	float layerGateThreshold = TerrainLayerGateThreshold(heightBlend, w1, w2, params);
-	float2 uvs[4] = { u0, u1, u2, u3 };
-	float h4[4][6];
-	[unroll] for (uint qi = 0; qi < 4; qi++)
-		[unroll] for (uint lj = 0; lj < 6; lj++)
-			h4[qi][lj] = 0;
-
-	EM_PBR_DISP_FOREACH(EM_PBR_DISP_LAYER_QUAD)
-
-	return FinishTerrainHeightQuadBlend(heightBlend, w1, w2, h4[0], h4[1], h4[2], h4[3], weights);
-}
-
-#	undef EM_PBR_DISP_LAYER_SCALAR
-#	undef EM_PBR_DISP_LAYER_QUAD
-#	undef EM_PBR_DISP_FOREACH
-
 #else
 
-#	define EM_LEGACY_LAYER_SCALAR(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                                                                 \
+#	define EM_TERRAIN_LAYER_SCALAR(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                                                                \
 		if ((WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold) {                                                        \
 			[branch] if ((Permutation::ExtraFeatureDescriptor & (THFLAG)) != 0)                                                           \
 			{                                                                                                                             \
@@ -248,7 +216,7 @@ float4 GetTerrainHeightQuadRayMarch(float screenNoise, PS_INPUT input,
 			}                                                                                                                             \
 		}
 
-#	define EM_LEGACY_LAYER_QUAD(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                                                                     \
+#	define EM_TERRAIN_LAYER_QUAD(N, THFLAG, THSAMPLER, COLSAMPLER, WGT)                                                                    \
 		if ((WGT) > 0.01 && (WGT) * params[N].HeightScale >= layerGateThreshold) {                                                          \
 			[branch] if ((Permutation::ExtraFeatureDescriptor & (THFLAG)) != 0)                                                             \
 			{                                                                                                                               \
@@ -262,13 +230,15 @@ float4 GetTerrainHeightQuadRayMarch(float screenNoise, PS_INPUT input,
 			}                                                                                                                               \
 		}
 
-#	define EM_LEGACY_FOREACH(M)                                                                                        \
+#	define EM_TERRAIN_FOREACH_LAYER(M)                                                                                 \
 		M(0, Permutation::ExtraFeatureFlags::THLand0HasDisplacement, TexLandTHDisp0Sampler, TexColorSampler, w1.x)      \
 		M(1, Permutation::ExtraFeatureFlags::THLand1HasDisplacement, TexLandTHDisp1Sampler, TexLandColor2Sampler, w1.y) \
 		M(2, Permutation::ExtraFeatureFlags::THLand2HasDisplacement, TexLandTHDisp2Sampler, TexLandColor3Sampler, w1.z) \
 		M(3, Permutation::ExtraFeatureFlags::THLand3HasDisplacement, TexLandTHDisp3Sampler, TexLandColor4Sampler, w1.w) \
 		M(4, Permutation::ExtraFeatureFlags::THLand4HasDisplacement, TexLandTHDisp4Sampler, TexLandColor5Sampler, w2.x) \
 		M(5, Permutation::ExtraFeatureFlags::THLand5HasDisplacement, TexLandTHDisp5Sampler, TexLandColor6Sampler, w2.y)
+
+#endif
 
 float GetTerrainHeight(float screenNoise, PS_INPUT input, float2 coords, float mipLevels[6], DisplacementParams params[6], float blendFactor, float4 w1, float2 w2,
 	StochasticOffsets sharedOffset,
@@ -278,7 +248,7 @@ float GetTerrainHeight(float screenNoise, PS_INPUT input, float2 coords, float m
 	float layerGateThreshold = TerrainLayerGateThreshold(heightBlend, w1, w2, params);
 	float heights[6] = { 0, 0, 0, 0, 0, 0 };
 
-	EM_LEGACY_FOREACH(EM_LEGACY_LAYER_SCALAR)
+	EM_TERRAIN_FOREACH_LAYER(EM_TERRAIN_LAYER_SCALAR)
 
 	float total = 0.0;
 	ProcessTerrainHeightWeights(heightBlend, w1, w2, heights, weights, total);
@@ -299,16 +269,15 @@ float4 GetTerrainHeightQuadRayMarch(float screenNoise, PS_INPUT input,
 		[unroll] for (uint lj = 0; lj < 6; lj++)
 			h4[qi][lj] = 0;
 
-	EM_LEGACY_FOREACH(EM_LEGACY_LAYER_QUAD)
+	EM_TERRAIN_FOREACH_LAYER(EM_TERRAIN_LAYER_QUAD)
 
 	return FinishTerrainHeightQuadBlend(heightBlend, w1, w2, h4[0], h4[1], h4[2], h4[3], weights);
 }
 
-#	undef EM_LEGACY_LAYER_SCALAR
-#	undef EM_LEGACY_LAYER_QUAD
-#	undef EM_LEGACY_FOREACH
+#undef EM_TERRAIN_LAYER_SCALAR
+#undef EM_TERRAIN_LAYER_QUAD
+#undef EM_TERRAIN_FOREACH_LAYER
 
-#endif
 #if defined(TRUE_PBR)
 static const uint TERRAIN_DISPLACEMENT_MASK = (1u << 6u) | (1u << 7u) | (1u << 8u) | (1u << 9u) | (1u << 10u) | (1u << 11u);
 #endif
