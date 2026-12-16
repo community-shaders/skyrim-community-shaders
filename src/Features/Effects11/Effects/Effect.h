@@ -289,7 +289,7 @@ public:
 	bool SetVectorVariable(const std::string& variableName, const void* data, uint32_t size);
 
 	void UpdateExternBindings();
-	void RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
+	bool RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
 
 	// UI annotation helpers (public for ENBExtender access)
 	std::string GetUIAnnotation(ID3DX11EffectVariable* variable, const std::string& annotationName);
@@ -318,7 +318,9 @@ private:
 
 	void LoadTechniques();
 	void LoadUITechniques();
-	ID3D11RenderTargetView* GetRenderTargetView(const std::string& renderTargetName, ID3D11RenderTargetView* fallback);
+	TextureManager::Texture* GetRenderTarget(const std::string& renderTargetName, TextureManager::Texture* fallback);
+	ID3D11ShaderResourceView* CopyPassInput(const TextureManager::Texture& input);
+	TextureManager::Texture passInputCopy;
 
 	void LoadUIVariableValue(UIVariable& uiVar);
 	void LoadVariableFromString(UIVariable& uiVar, const std::string& value);
