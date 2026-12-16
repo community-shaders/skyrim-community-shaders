@@ -659,7 +659,9 @@ void UnifiedPresetCatalog::DiscoverSceneActivation()
 			for (const auto& spec : SceneSettingsManager::kTransitionControlSpecs)
 				if (manifest.contains(spec.key))
 					footprint[std::string("transition/") + spec.key] = manifest.at(spec.key);
-			if (manifest.contains(kSceneControlKey))
+			// Only the active CS or Effects 11 pack sets handoffs (LoadSceneControl), so a pipeline-neutral pack's
+			// sceneControl is never applied and must not make it conflict.
+			if (!pack.IsPipelineNeutral() && manifest.contains(kSceneControlKey))
 				PresetActivation::CollectValues(manifest.at(kSceneControlKey), "handoff", footprint);
 		}
 		sceneFootprints[pack.id] = std::move(footprint);
@@ -1106,14 +1108,14 @@ void UnifiedPresetCatalog::EnableBaseline(const PackInfo& pack)
 
 void UnifiedPresetCatalog::LoadSceneControl() const
 {
-	// Stacked packs' handoffs are in their footprints, so ConflictsWithActivePack has already refused any that
-	// disagree with the active pack; Legacy Effects 11 has no pack folder and so supplies no defaults.
-	const auto sceneControl = PresetActivation::ResolveSceneControl(enabledScenePackIds, activePackId, sceneControlOverrides, [](const std::string& id) {
-		// Orphan ids carry a "source:" prefix, which no pack folder name can contain.
-		if (id.empty() || id.contains(':'))
-			return json::object();
-		return ReadPackManifest(Util::PathHelpers::GetUnifiedPackPath(id)).value(kSceneControlKey, json::object());
-	});
+	const auto packRoot = GetActivePackRoot();
+	const auto manifest = packRoot.empty() ? json::object() : ReadPackManifest(packRoot);
+	auto sceneControl = manifest.value(kSceneControlKey, json::object());
+	if (!sceneControl.is_object())
+		sceneControl = json::object();
+	// The pack's choices are its defaults; the user's own win.
+	if (const auto overrides = sceneControlOverrides.find(activePackId); overrides != sceneControlOverrides.end())
+		sceneControl.update(*overrides);
 	E11Handoff::ApplyManifest(sceneControl);
 }
 
