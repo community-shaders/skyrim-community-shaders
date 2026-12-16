@@ -1471,6 +1471,12 @@ namespace SIE
 			return {};
 		}
 
+		/** @brief The shader map key for `defines`, the feature defines GetShaderDefines wrote. */
+		static std::string MakeShaderKey(ShaderClass shaderClass, const RE::BSShader& shader, std::array<D3D_SHADER_MACRO, kMaxShaderDefines>& defines)
+		{
+			return fmt::format("{}:{}:{}", shader.fxpFilename, magic_enum::enum_name(shaderClass), MergeDefinesString(defines, true));
+		}
+
 		static std::string GetShaderString(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, bool hashkey)
 		{
 			auto sourceShaderFile = shader.fxpFilename;
@@ -1478,7 +1484,7 @@ namespace SIE
 			SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
 			std::string result;
 			if (hashkey)  // generate hashkey so don't include descriptor
-				result = fmt::format("{}:{}:{}", sourceShaderFile, magic_enum::enum_name(shaderClass), SIE::SShaderCache::MergeDefinesString(defines, true));
+				result = MakeShaderKey(shaderClass, shader, defines);
 			else
 				result = fmt::format("{}:{}:{:X}:{}", sourceShaderFile, magic_enum::enum_name(shaderClass), descriptor, SIE::SShaderCache::MergeDefinesString(defines, true));
 			return result;
@@ -1829,6 +1835,18 @@ namespace SIE
 			}
 			defines[lastIndex] = { nullptr, nullptr };  // do final entry
 			GetShaderDefines(shader, descriptor, std::span{ defines }.subspan(lastIndex));
+			// Feature defines can change at runtime (a feature's gate closing): a compile whose defines no longer
+			// match its claimed key fails that key rather than storing bytecode under it. The define change clears
+			// the cache, so the shader recompiles under its new key.
+			{
+				std::array<D3D_SHADER_MACRO, kMaxShaderDefines> featureDefines{};
+				std::ranges::copy(std::span{ defines }.subspan(lastIndex), featureDefines.begin());
+				if (MakeShaderKey(shaderClass, shader, featureDefines) != key) {
+					logger::debug("Shader defines changed while compiling {}; dropping it", key);
+					cache.AddCompletedShader(shaderClass, shader, descriptor, nullptr, false, key);
+					return nullptr;
+				}
+			}
 
 			const std::wstring path = GetShaderPath(
 				shader.shaderType == RE::BSShader::Type::ImageSpace ?
@@ -2473,6 +2491,8 @@ namespace SIE
 			*globals::game::currentPixelShader = nullptr;
 		state->customVertexShader = nullptr;
 		state->customPixelShader = nullptr;
+		for (auto& generation : clearGenerations)
+			++generation;
 		{
 			std::lock_guard lockGuardV(vertexShadersMutex);
 			for (auto& shaders : vertexShaders) {
@@ -2608,6 +2628,7 @@ namespace SIE
 	void ShaderCache::Clear(RE::BSShader::Type a_type)
 	{
 		logger::debug("Clearing cache for {}", magic_enum::enum_name(a_type));
+		++clearGenerations[static_cast<size_t>(a_type)];
 		ResetActiveShaderTracking();
 		std::lock_guard lockGuardV(vertexShadersMutex);
 		{
@@ -3118,6 +3139,8 @@ namespace SIE
 	RE::BSGraphics::VertexShader* ShaderCache::MakeAndAddVertexShader(const RE::BSShader& shader,
 		uint32_t descriptor)
 	{
+		const auto type = static_cast<size_t>(shader.shaderType.get());
+		const uint32_t generation = clearGenerations[type];
 		if (const auto shaderBlob =
 				SShaderCache::CompileShader(ShaderClass::Vertex, shader, descriptor, isDiskCache, dependencyTracker.get())) {
 			auto device = globals::d3d::device;
@@ -3135,6 +3158,10 @@ namespace SIE
 				}
 			} else {
 				std::lock_guard lockGuard(vertexShadersMutex);
+				if (clearGenerations[type] != generation) {
+					newShader->shader->Release();
+					return nullptr;
+				}
 				auto& entry = vertexShaders[static_cast<size_t>(shader.shaderType.get())][descriptor];
 				if (entry && entry->shader)
 					entry->shader->Release();
@@ -3148,6 +3175,8 @@ namespace SIE
 	RE::BSGraphics::PixelShader* ShaderCache::MakeAndAddPixelShader(const RE::BSShader& shader,
 		uint32_t descriptor)
 	{
+		const auto type = static_cast<size_t>(shader.shaderType.get());
+		const uint32_t generation = clearGenerations[type];
 		if (const auto shaderBlob =
 				SShaderCache::CompileShader(ShaderClass::Pixel, shader, descriptor, isDiskCache, dependencyTracker.get())) {
 			auto device = globals::d3d::device;
@@ -3166,6 +3195,10 @@ namespace SIE
 				}
 			} else {
 				std::lock_guard lockGuard(pixelShadersMutex);
+				if (clearGenerations[type] != generation) {
+					newShader->shader->Release();
+					return nullptr;
+				}
 				auto& entry = pixelShaders[static_cast<size_t>(shader.shaderType.get())][descriptor];
 				if (entry && entry->shader)
 					entry->shader->Release();
@@ -3179,6 +3212,8 @@ namespace SIE
 	RE::BSGraphics::ComputeShader* ShaderCache::MakeAndAddComputeShader(const RE::BSShader& shader,
 		uint32_t descriptor)
 	{
+		const auto type = static_cast<size_t>(shader.shaderType.get());
+		const uint32_t generation = clearGenerations[type];
 		if (const auto shaderBlob =
 				SShaderCache::CompileShader(ShaderClass::Compute, shader, descriptor, isDiskCache, dependencyTracker.get())) {
 			auto device = globals::d3d::device;
@@ -3197,6 +3232,10 @@ namespace SIE
 				}
 			} else {
 				std::lock_guard lockGuard(computeShadersMutex);
+				if (clearGenerations[type] != generation) {
+					newShader->shader->Release();
+					return nullptr;
+				}
 				auto& entry = computeShaders[static_cast<size_t>(shader.shaderType.get())][descriptor];
 				if (entry && entry->shader)
 					entry->shader->Release();

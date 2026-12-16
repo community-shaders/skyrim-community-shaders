@@ -982,6 +982,9 @@ namespace SIE
 		ShaderMapArray<RE::BSGraphics::VertexShader, SShaderCache::VertexShaderDeleter> vertexShaders;
 		ShaderMapArray<RE::BSGraphics::PixelShader> pixelShaders;
 		ShaderMapArray<RE::BSGraphics::ComputeShader> computeShaders;
+		/// Bumped per type by Clear: a compile that started before a clear drops its result instead of inserting a
+		/// shader built with defines from before it.
+		std::array<std::atomic<uint32_t>, RE::BSShader::Type::Total> clearGenerations{};
 
 		bool isEnabled = true;
 		bool isDiskCache = true;
