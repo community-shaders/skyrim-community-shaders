@@ -148,10 +148,7 @@ void SceneSettingsManager::SetSceneTimeOfDayEnabled(const SceneContextId& contex
 	} else if (context.type == SceneContextType::Location && !context.locationFormKey.empty() &&
 			   TryEnsureLocationDataLoaded()) {
 		PrepareLocationUserSettingsMutation(context.locationType, context.locationFormKey, false);
-		const auto& existing = GetLocationConfig(context.locationType, context.locationFormKey);
-		const auto name = existing.name;
-		const auto cocCode = existing.cocCode;
-		config = &EnsureAuthoredLocationConfig(context.locationType, context.locationFormKey, name, cocCode);
+		config = &EnsureAuthoredLocationConfig(context.locationType, context.locationFormKey);
 	}
 	if (!config)
 		return;

@@ -103,8 +103,8 @@ void ENBEffect::UpdateEffectVariables()
 	};
 
 	auto& effectManager = EffectManager::GetSingleton();
-	bindTextureIfEnabled(effectManager.enbBloom.IsCompiled() ? idEnableBloom : 0xFFFFFFFF, "TextureBloom", "TextureBloom");
-	bindTextureIfEnabled(effectManager.enbLens.IsCompiled() ? idEnableLens : 0xFFFFFFFF, "TextureLens", "TextureLens");
+	bindTextureIfEnabled(effectManager.enbBloom.IsCompiled() && effectManager.enbBloom.HasOutput() ? idEnableBloom : 0xFFFFFFFF, "TextureBloom", "TextureBloom");
+	bindTextureIfEnabled(effectManager.enbLens.IsCompiled() && effectManager.enbLens.HasOutput() ? idEnableLens : 0xFFFFFFFF, "TextureLens", "TextureLens");
 
 	const bool useAdaptation = idEnableAdaptation != 0xFFFFFFFF && settingManager.GetValue<bool>(idEnableAdaptation) && effectManager.enbAdaptation.IsCompiled();
 	SetShaderResourceVariable("TextureAdaptation", useAdaptation ? effectManager.enbAdaptation.GetOutputSRV() : nullptr);

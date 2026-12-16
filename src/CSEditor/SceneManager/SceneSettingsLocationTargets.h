@@ -55,6 +55,10 @@ namespace SceneSettingsLocationTargets
 	std::vector<SceneSettingsManager::LocationTarget> ResolveLocationTargetChain(
 		SceneSettingsManager::LocationTargetType type, std::string_view formKey);
 
+	/** @brief The described target within its resolved chain, or nothing when its form does not resolve. */
+	std::optional<SceneSettingsManager::LocationTarget> ResolveLocationTarget(
+		SceneSettingsManager::LocationTargetType type, std::string_view formKey);
+
 	/// Whether a chain describes an interior, or nothing when no link in it settles the question.
 	std::optional<bool> GetLocationChainInteriorState(
 		const std::vector<SceneSettingsManager::LocationTarget>& targets);

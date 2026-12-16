@@ -263,13 +263,15 @@ try {
 				return std::nullopt;
 			return source;
 		};
-		/// Calls back with each value of an entry that may name a file: the value itself, or the "Path" of each
-		/// blended state.
-		const auto forEachFileValue = [](auto& value, const auto& callback) {
+		/// Calls back with each part of an entry's value that may name a file: a plain value itself, or the
+		/// "Path" of each state of a LUT blend. Other blends hold no files.
+		const auto forEachFileValue = [](const SettingEntry& entry, auto& value, const auto& callback) {
 			if (!SceneBlend::IsValid(value)) {
 				callback(value);
 				return;
 			}
+			if (entry.featureShortName != "PostProcessing" || entry.settingKey != "LutBlend")
+				return;
 			for (auto& state : value["states"])
 				if (state["value"].contains("Path"))
 					callback(state["value"]["Path"]);
@@ -296,7 +298,7 @@ try {
 			if (entry->deleted)
 				return entry;
 			auto value = entry->value;
-			forEachFileValue(value, packValue);
+			forEachFileValue(*entry, value, packValue);
 			if (value == entry->value)
 				return entry;
 			auto& packed = packedFileEntries.emplace_back(*entry);
@@ -319,7 +321,7 @@ try {
 		};
 		const auto reserveInPackSource = [&](const SettingEntry* entry) {
 			if (!entry->deleted)
-				forEachFileValue(entry->value, reserveInPackValue);
+				forEachFileValue(*entry, entry->value, reserveInPackValue);
 		};
 
 		/// One output file: the root it must stay inside, the type description its metadata carries, and the
@@ -592,6 +594,7 @@ void SceneSettingsManager::DiscoverLocationOverwritesForTarget(const std::filesy
 
 	std::optional<LocationTargetType> resolvedType;
 	std::string resolvedName;
+	std::string resolvedEditorId;
 	std::string resolvedCocCode;
 	std::string canonicalFormKey = formKey;
 	if (const auto formId = Util::SpidToFormId(formKey); formId != 0) {
@@ -613,8 +616,9 @@ void SceneSettingsManager::DiscoverLocationOverwritesForTarget(const std::filesy
 				return;
 			}
 			resolvedName = Util::GetFormDisplayName(formId);
+			resolvedEditorId = Util::GetFormEditorID(form);
 			if (*resolvedType == LocationTargetType::Cell)
-				resolvedCocCode = Util::GetFormEditorID(form);
+				resolvedCocCode = resolvedEditorId;
 		}
 	}
 
@@ -675,6 +679,8 @@ void SceneSettingsManager::DiscoverLocationOverwritesForTarget(const std::filesy
 				// Created only once a file yields entries, so a rejected file leaves no empty target behind.
 				auto& config = GetLocationConfigMut(*targetType, canonicalFormKey,
 					!metadataName.empty() ? metadataName : resolvedName);
+				if (!resolvedEditorId.empty())
+					config.editorId = resolvedEditorId;
 				if (!metadataCocCode.empty())
 					config.cocCode = metadataCocCode;
 				else if (!resolvedCocCode.empty())

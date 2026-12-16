@@ -209,12 +209,7 @@ std::vector<SceneSettingsManager::SettingEntry>* SceneSettingsManager::EnsureCon
 			if (!TryEnsureLocationDataLoaded())
 				return nullptr;
 			// Adding the first setting authors the target, so the page survives a reload with no settings.
-			const auto& existing = GetLocationConfig(context.locationType, context.locationFormKey);
-			const auto name = existing.name;
-			const auto cocCode = existing.cocCode;
-			auto& config = EnsureAuthoredLocationConfig(context.locationType, context.locationFormKey,
-				name, cocCode);
-			return &config.entries;
+			return &EnsureAuthoredLocationConfig(context.locationType, context.locationFormKey).entries;
 		}
 	default:
 		return GetContextEntriesMut(context);

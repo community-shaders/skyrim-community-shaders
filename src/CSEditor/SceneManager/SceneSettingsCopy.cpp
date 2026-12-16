@@ -356,14 +356,9 @@ SceneSettingsManager::CopyResult SceneSettingsManager::CopySettingsToContext(con
 
 	std::optional<LocationTarget> destinationLocationTarget;
 	if (destination.type == SceneContextType::Location) {
-		const auto chain = ResolveLocationTargetChain(destination.locationType, destination.locationFormKey);
-		const auto destinationKey = GetLocationConfigKey(destination.locationType, destination.locationFormKey);
-		auto targetIt = std::find_if(chain.begin(), chain.end(), [&](const auto& target) {
-			return GetLocationConfigKey(target.type, target.formKey) == destinationKey;
-		});
-		if (targetIt == chain.end())
+		destinationLocationTarget = ResolveLocationTarget(destination.locationType, destination.locationFormKey);
+		if (!destinationLocationTarget)
 			return result;
-		destinationLocationTarget = *targetIt;
 	}
 
 	// The destination list is only created once the copy is known to produce entries.

@@ -24,6 +24,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	InputMin,
 	InputMax,
 	Strength,
+	Mapping,
 	LutBlend)
 
 namespace
@@ -75,7 +76,8 @@ void LUT::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextUnformatted(T("feature.post_processing.lut.relative_path_starts_from_game_executable_directory_supports", "Relative path starts from game executable directory. Supports dds/bmp/png format."));
 
-	if (!CustomSceneControls::DrawLutSceneControls(*this))
+	const bool editingScene = CustomSceneControls::DrawLutSceneControls(*this);
+	if (!editingScene)
 		DrawBaseLutControls(*this);
 	pagePath.typed = tempPath;
 
@@ -90,14 +92,16 @@ void LUT::DrawSettings()
 	}
 
 	ImGui::SeparatorText(T("feature.post_processing.lut.section_mapping", "Mapping"));
-	if (LutType == 0 || LutType == 1)
-		if (ImGui::BeginTable("##1d", 2)) {
-			ImGui::TableNextColumn();
-			ImGui::RadioButton(T("feature.post_processing.lut.map_luma", "Map Luma"), &LutType, 0);
-			ImGui::TableNextColumn();
-			ImGui::RadioButton(T("feature.post_processing.lut.map_per_channel", "Map Per Channel"), &LutType, 1);
-			ImGui::EndTable();
-		}
+	// An inactive scene can use a 1D LUT even when the live texture is a strip or volume.
+	if (editingScene)
+		ImGui::TextDisabled("%s", T("feature.post_processing.lut.1d_lut_n_x_1_sized_images", "1D LUT: N x 1 sized images."));
+	if ((editingScene || LutType == 0) && ImGui::BeginTable("##1d", 2)) {
+		ImGui::TableNextColumn();
+		ImGui::RadioButton(T("feature.post_processing.lut.map_luma", "Map Luma"), &settings.Mapping, 0);
+		ImGui::TableNextColumn();
+		ImGui::RadioButton(T("feature.post_processing.lut.map_per_channel", "Map Per Channel"), &settings.Mapping, 1);
+		ImGui::EndTable();
+	}
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_min", "Input Min"), &settings.InputMin.x);
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_max", "Input Max"), &settings.InputMax.x);
 	ImGui::SliderFloat(T("feature.post_processing.lut.strength", "Strength"), &settings.Strength, 0.f, 1.f, "%.2f");
@@ -116,6 +120,7 @@ void LUT::RestoreDefaultSettings()
 void LUT::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	settings.Mapping = std::clamp(settings.Mapping, 0, 1);
 }
 
 void LUT::UpdateTexture()
@@ -289,8 +294,12 @@ std::vector<LUT::BlendSlot> LUT::ResolveBlendSlots()
 		const auto& path = value["Path"].get_ref<const std::string&>();
 		if (path.empty())
 			continue;
-		states.emplace_back(path, weight);
 		total += weight;
+		// States can repeat a path; together they take one slot.
+		if (const auto same = std::ranges::find(states, path, &std::pair<std::string, float>::first); same != states.end())
+			same->second += weight;
+		else
+			states.emplace_back(path, weight);
 	}
 	if (states.empty())
 		return {};
@@ -364,11 +373,12 @@ void LUT::Draw(TextureInfo& inout_tex)
 	float2 res = { (float)texOutput->desc.Width, (float)texOutput->desc.Height };
 	res = Util::ConvertToDynamic(res);
 
+	const auto shaderType = [&](int type) { return type == 0 ? settings.Mapping : type; };
 	LUTCB data = {
 		.InputMin = settings.InputMin,
 		.Strength = settings.Strength,
 		.InputMax = settings.InputMax,
-		.LutType = LutType,
+		.LutType = shaderType(LutType),
 		.SlotWeights = { 0.f, 0.f, 0.f, 0.f },
 		.SlotTypes = { -1, -1, -1, -1 },
 		.BaseWeight = 1.f
@@ -382,7 +392,7 @@ void LUT::Draw(TextureInfo& inout_tex)
 	float* weights = &data.SlotWeights.x;
 	for (size_t i = 0; i < slots.size(); ++i) {
 		weights[i] = slots[i].weight;
-		data.SlotTypes[i] = slots[i].lut->type;
+		data.SlotTypes[i] = shaderType(slots[i].lut->type);
 		data.BaseWeight -= slots[i].weight;
 		srv[3 + i] = slots[i].lut->tex2D ? slots[i].lut->tex2D->srv.get() : nullptr;
 		srv[3 + kBlendSlots + i] = slots[i].lut->tex3D ? slots[i].lut->tex3D->srv.get() : nullptr;
