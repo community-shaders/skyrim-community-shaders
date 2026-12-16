@@ -1530,8 +1530,8 @@ namespace ENBExtender
 				continue;
 			const auto first = cost.begin() + rows.front() * uniqueCount;
 			if (*first != missCost || !std::ranges::all_of(rows, [&](size_t row) {
-				    return std::equal(first, first + uniqueCount, cost.begin() + row * uniqueCount);
-			    }))
+					return std::equal(first, first + uniqueCount, cost.begin() + row * uniqueCount);
+				}))
 				continue;
 			std::vector<size_t> hits;
 			for (size_t unique = 0; unique < uniqueCount; ++unique)
