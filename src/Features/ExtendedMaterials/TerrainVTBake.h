@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <d3d11_1.h>
 #include <functional>
 #include <future>
@@ -96,7 +97,8 @@ private:
 
 	ShaderFuture lodVS;
 	ShaderFuture lodPS;
-	bool lodFailed = false;
+	/// Written on the render thread, read by shader compile workers through Failed().
+	std::atomic<bool> lodFailed = false;
 	std::unordered_map<uint32_t, ShaderFuture> vertexShaders;
 	std::unordered_map<uint32_t, ShaderFuture> pixelShaders;
 

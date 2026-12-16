@@ -135,6 +135,14 @@ void ExtendedMaterials::EarlyPrepass()
 		++terrainVT.counters.lodUploads;
 		terrainVT.InvalidateWorldRect(x * kCell, y * kCell, (x + 1) * kCell, (y + 1) * kCell);
 	}
+	// The draw-time shader caches key on the descriptor alone, so a gate change must drop the variants compiled
+	// with the other EM_TERRAIN_VT state.
+	const bool vtActive = TerrainVTActive();
+	if (terrainVTWasActive && *terrainVTWasActive != vtActive) {
+		globals::shaderCache->Clear(RE::BSShader::Type::Lighting);
+		globals::shaderCache->Clear(RE::BSShader::Type::Utility);
+	}
+	terrainVTWasActive = vtActive;
 }
 
 void ExtendedMaterials::ClearShaderCache()

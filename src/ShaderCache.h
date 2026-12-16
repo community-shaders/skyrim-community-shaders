@@ -530,7 +530,12 @@ namespace SIE
 		*/
 		bool Clear(const std::string& a_path);
 
-		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false);
+		/**
+		 * @brief Publishes a compile result and wakes threads waiting on its key.
+		 * @param a_key The key ClaimCompilation was given; empty recomputes it from the current defines, which a
+		 *        runtime define change since the claim would make differ and leave the claimed key Pending.
+		 */
+		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false, const std::string& a_key = {});
 
 		enum class ClaimResult
 		{

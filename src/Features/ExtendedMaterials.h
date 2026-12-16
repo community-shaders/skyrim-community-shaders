@@ -99,6 +99,8 @@ struct ExtendedMaterials : Feature
 	void BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw);
 
 	LodTerrain lodTerrain;
+	/// TerrainVTActive() at the last EarlyPrepass; unset before the first.
+	std::optional<bool> terrainVTWasActive;
 
 	TerrainVT terrainVT;
 

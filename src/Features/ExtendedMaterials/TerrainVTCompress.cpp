@@ -34,6 +34,7 @@ void TerrainVTCompress::SetupResources()
 	} catch (...) {
 		logger::error("[Extended Materials] Terrain VT block texture creation failed; compression is off");
 		blocks.reset();
+		failed = true;
 		return;
 	}
 	StartCompile();
@@ -46,27 +47,25 @@ void TerrainVTCompress::ClearShaderCache()
 			compiled->Release();
 		shader = {};
 	}
+	failed = !blocks;
 	if (blocks)
 		StartCompile();
 }
 
-bool TerrainVTCompress::Ready() const
+bool TerrainVTCompress::Poll()
 {
-	if (!blocks || !shader.valid() || shader.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+	if (failed || !shader.valid() || shader.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
 		return false;
-	return shader.get() != nullptr;
-}
-
-bool TerrainVTCompress::Failed() const
-{
-	if (!blocks)
-		return true;
-	return shader.valid() && shader.wait_for(std::chrono::seconds(0)) == std::future_status::ready && shader.get() == nullptr;
+	if (!shader.get()) {
+		failed = true;
+		return false;
+	}
+	return true;
 }
 
 bool TerrainVTCompress::Compress(ID3D11ShaderResourceView* scratch, ID3D11Texture2D* pool, uint32_t tileX, uint32_t tileY)
 {
-	if (!Ready() || !scratch || !pool)
+	if (!Poll() || !scratch || !pool)
 		return false;
 
 	auto* context = globals::d3d::context;

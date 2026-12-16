@@ -193,6 +193,7 @@ void TerrainVT::Update()
 			slot.submitted = false;
 	}
 
+	compress.Poll();
 	ReadbackFeedback();
 
 	++counters.frames;
