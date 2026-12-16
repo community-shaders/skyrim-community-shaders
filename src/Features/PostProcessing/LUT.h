@@ -11,13 +11,14 @@ struct LUT : PostProcessFeature
 	virtual inline std::string GetDesc() const override { return T("feature.post_processing.lut.description", "Look-up table application."); }
 	virtual inline bool DrawAfterColorGrading() const override { return true; }
 
-	int LutType = -1;  // -1 - null, 0 - 1d luma, 1 - 1d per channel, 2 - 3d in 2d, 3 - 3d
+	int LutType = -1;  // -1 - null, 0 - 1d, 2 - 3d in 2d, 3 - 3d
 
 	std::string errMsg = "";
 	std::string tempPath = "";
-	/// Source of the last disk read, so scene applies reload only when the path or active pack changes.
+	/// Source of the last disk read, so scene applies reload only when the path or the packs it resolves against change.
 	std::string attemptedPath;
 	std::string attemptedPackId;
+	std::vector<std::string> attemptedScenePackIds;
 
 	struct Settings
 	{
@@ -25,6 +26,7 @@ struct LUT : PostProcessFeature
 		float3 InputMin{ 0.f };
 		float3 InputMax{ 1.f };
 		float Strength = 1.f;
+		int Mapping = 0;  // 1D LUTs only: 0 - luma, 1 - per channel
 	} settings;
 
 	struct alignas(16) LUTCB

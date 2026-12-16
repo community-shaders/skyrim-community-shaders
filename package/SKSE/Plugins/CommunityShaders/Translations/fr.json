@@ -5115,7 +5115,6 @@
     "menu.presets.compat_plugins_missing": "Créé avec un ou plusieurs plug-ins absents de votre ordre de chargement : {plugins}",
     "menu.presets.cs_layer_note": "Appliquer ce pack en fait le calque de scène actif, à la place de celui du pack précédent.",
     "menu.presets.disable": "Désactiver le preset",
-    "menu.presets.disable_tooltip": "Désactive ce preset. Les paramètres de scène et les modifications de formulaires reviennent aux vôtres, et un preset Effects 11 passe en Vanilla.",
     "menu.presets.effects11_library_description": "Preset de la bibliothèque Effects11",
     "menu.presets.empty": "Aucun preset trouvé. Déposez des packs dans le dossier Presets, installez des presets Effects 11 ou exportez depuis le Gestionnaire de scènes.",
     "menu.presets.filter_all": "Tous",
