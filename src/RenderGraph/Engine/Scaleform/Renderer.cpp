@@ -20,6 +20,7 @@
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/MemoryDemand.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Snapshot/Publication.h"
 #include "Snapshot/Retire.h"
@@ -2746,22 +2747,32 @@ namespace RenderGraph::Engine::Scaleform
 		* - BookMenu::PreDisplay (SE 50121 / AE 51052): the page copies into kBOOK_TEXT_n and the pages' displays.
 		* - MapMenu::PreDisplay (SE 52216 / AE 53103, vtable slot 7): the local map's render while the local map shows (LocalMapRenderer::
 		*   Render, SE 16094 / AE 16335): its land and objects and its fog of war into kLOCAL_MAP_SWAP, and ISLocalMap into kLOCAL_MAP.
+		*
+		* The targets have memory only while their menu is open (MemoryDemand). Both functions draw everything again in every call, and
+		* the loop calls them in every frame, so a call before the memory is there is left out and a later one draws it all.
 		*/
-		template <int Menu>
+		template <Frame::MemoryDemand::Use Memory>
 		struct OffscreenPreDisplay
 		{
 			static void thunk(void* a_menu)
 			{
 				if (running || (!FrameAnchors::IsRenderOwner() && !Native::RenderThread::InPreDisplay()))
 					return func(a_menu);
+				Frame::MemoryDemand::Want(Memory);
 				due = a_menu;
 			}
 
-			/** @brief DrawInterface's start: the call the loop left, under the movie lock its loop takes, with the target and depth put back. */
-			static void RunDue()
+			/**
+			 * @brief DrawInterface's start: the call the loop left, under the movie lock its loop takes, with the target and depth put back.
+			 * a_repeat: a repeated render, whose displays come from the first one's stream.
+			 */
+			static void RunDue(bool a_repeat = false)
 			{
 				auto* menu = std::exchange(due, nullptr);
-				if (!menu)
+				if (!Frame::MemoryDemand::Held(Memory))
+					drawn.store(false, std::memory_order_relaxed);
+				// A repeat's stream has no displays of a call that was left out.
+				if (!menu || !Frame::MemoryDemand::Held(Memory) || (a_repeat && !drawn.load(std::memory_order_relaxed)))
 					return;
 				// DrawInterface keeps the bound target and depth when one is set, so the pages' targets must not stay bound.
 				auto& shadow = CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
@@ -2776,6 +2787,7 @@ namespace RenderGraph::Engine::Scaleform
 				func(menu);
 				unlock(movies);
 				running = false;
+				drawn.store(true, std::memory_order_relaxed);
 				if (shadow.renderTargets[0] != target || shadow.depthStencil != depth || shadow.depthStencilSlice != slice) {
 					shadow.renderTargets[0] = target;
 					shadow.setRenderTargetMode[0] = RE::BSGraphics::SetRenderTargetMode::SRTM_NO_CLEAR;
@@ -2788,10 +2800,12 @@ namespace RenderGraph::Engine::Scaleform
 
 			static inline void* due = nullptr;
 			static inline bool running = false;
+			/** @brief Whether the menu drew into the memory its targets have now. */
+			static inline std::atomic<bool> drawn{ false };
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
-		using BookPreDisplay = OffscreenPreDisplay<0>;
-		using MapPreDisplay = OffscreenPreDisplay<1>;
+		using BookPreDisplay = OffscreenPreDisplay<Frame::MemoryDemand::Use::Book>;
+		using MapPreDisplay = OffscreenPreDisplay<Frame::MemoryDemand::Use::LocalMap>;
 
 		/**
 		 * @brief The UI point's render-side work, which the features' DrawInterface detours do outside native mode (in this order:
@@ -2909,8 +2923,8 @@ namespace RenderGraph::Engine::Scaleform
 				}
 				{
 					const UiModeScope mode(UiMode::PerDisplay);
-					BookPreDisplay::RunDue();
-					MapPreDisplay::RunDue();
+					BookPreDisplay::RunDue(repeat != nullptr);
+					MapPreDisplay::RunDue(repeat != nullptr);
 					func(a_manager);
 				}
 				if (repeat) {
@@ -3069,6 +3083,11 @@ namespace RenderGraph::Engine::Scaleform
 			if (!DrawInterface::func.address() || !BookPreDisplay::func.address())
 				RenderGraph::Fatal("Scaleform", "DrawInterface or BookMenu::PreDisplay could not be hooked");
 		}
+	}
+
+	bool BookPagesDrawn()
+	{
+		return !BookPreDisplay::func.address() || BookPreDisplay::drawn.load(std::memory_order_relaxed);
 	}
 
 	bool OwnsRenderer()

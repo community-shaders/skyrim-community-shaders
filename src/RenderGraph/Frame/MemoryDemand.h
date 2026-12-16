@@ -18,6 +18,8 @@ namespace RenderGraph::Frame::MemoryDemand
 	enum class Use : std::uint8_t
 	{
 		Lightning,  // Physical Sky's lightning masks and channels
+		Book,       // the book menu's page targets and their depth-stencil
+		LocalMap,   // the local map's two targets
 		Count
 	};
 

@@ -59,6 +59,12 @@ namespace RenderGraph::Engine::Scaleform
 	bool OwnsUiPoint();
 
 	/**
+	 * @brief Whether the open book's pages are in the memory their targets have now. False for the first frames of a book whose targets
+	 * had none (MemoryDemand::Use::Book). Render owner, after DrawInterface's start.
+	 */
+	bool BookPagesDrawn();
+
+	/**
 	 * @brief Engine render work other than GFx inside DrawInterface (a menu scene, an ImageSpace effect, the local map). In a
 	 * record-only DrawInterface it would draw out of order with the displays: counted and logged once. Any thread.
 	 */

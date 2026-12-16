@@ -19,8 +19,10 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/MemoryDemand.h"
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/Frame/ProgramSet.h"
+#include "RenderGraph/Frame/Revision.h"
 #include "RenderGraph/Frame/Transients.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameStaging.h"
@@ -1295,6 +1297,25 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		}
 
 		/**
+		 * @brief After an adoption: the book's surfaces take their targets' new versions once no book needs the old ones. A surface holds
+		 * its textures, and one nothing draws onto would keep the replaced versions until the next book. While a book has its memory
+		 * the display does this (SurfaceFor), since a repeated render can still name the version before.
+		 */
+		void ReleaseBookTextures(PathState& a_state)
+		{
+			if (::RenderGraph::Frame::MemoryDemand::Held(::RenderGraph::Frame::MemoryDemand::Use::Book))
+				return;
+			for (const auto role : kRoles) {
+				if (!IsBook(role))
+					continue;
+				DXGI_FORMAT format{};
+				const auto texture = RoleTexture(role, format);
+				if (texture && !Find(a_state, texture.get()))
+					(void)RefreshSurface(a_state, role, { texture.get(), format });
+			}
+		}
+
+		/**
 		 * @brief The surface a_display draws onto. A role whose texture was remade gets a new surface and a re-registration,
 		 * and the graph rebuilds at the next build point. Null with a_reason otherwise.
 		 */
@@ -1479,6 +1500,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		if (std::ranges::none_of(state.surfaces, [](const auto& a_surface) { return a_surface->Drawable(); }))
 			RenderGraph::Fatal("Scaleform", "none of the surfaces' targets can be imported");
 		DeclareInterfaceClient(state);
+		// After the engine target set's own listener, which points the engine's targets at the new versions.
+		::RenderGraph::Frame::Revision::OnVersionsAdopted([&state] { ReleaseBookTextures(state); });
 		state.setUp = true;
 		logger::info("[ORG] Scaleform: on; the client joins the Interface graph with the first revision");
 	}

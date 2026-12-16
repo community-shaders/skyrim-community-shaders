@@ -17,7 +17,10 @@ namespace RenderGraph::Frame::Revision
 			rhi::ResourceDesc desc{};
 			if (!a_resource.TryGetRHIResourceDesc(desc))
 				return 0;
-			const std::uint64_t texel = org::services::EncodedTexelBytes(desc.texture.format);
+			std::uint64_t texel = org::services::EncodedTexelBytes(desc.texture.format);
+			// No texel encoding covers the depth formats.
+			if (!texel && !rhi::helpers::IsBlockCompressed(desc.texture.format))
+				texel = rhi::helpers::BytesPerBlock(desc.texture.format);
 			bytes = texel * desc.texture.width * desc.texture.height * (std::max)(std::uint64_t(desc.texture.depthOrLayers), std::uint64_t(1)) *
 			        (std::max)(std::uint64_t(desc.texture.sampleCount), std::uint64_t(1));
 			return desc.texture.mipLevels > 1 ? bytes + bytes / 3 : bytes;

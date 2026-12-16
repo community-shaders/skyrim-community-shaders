@@ -6,6 +6,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraph/Engine/Targets/EngineTargetSetInternal.h"
+#include "RenderGraph/Frame/MemoryDemand.h"
 
 namespace RenderGraph::Engine::Targets
 {
@@ -125,6 +126,34 @@ namespace RenderGraph::Engine::Targets
 			return GraphResources::Lifetime::Persistent;
 		}
 
+		/**
+		* @brief What a colour target's memory waits for, or nothing for a target that always has it. A menu redraws these whole in every
+		* frame it shows them, so nothing in them has to last. Their shape in EngineTargetShapes stays the full one.
+		*/
+		std::optional<Frame::MemoryDemand::Use> ColourDemand(std::uint32_t a_index)
+		{
+			using Use = Frame::MemoryDemand::Use;
+			if (a_index >= RT::kBOOK_TEXT_0 && a_index <= RT::kBOOK_TEXT_3)
+				return Use::Book;
+			// Guest's Scaleform keeps a D3D11 view of the kLOCAL_MAP texture it finds when the map opens, and that view doesn't follow a new
+			// version. Native reads the target through the graph.
+			if (a_index == RT::kLOCAL_MAP_SWAP || (a_index == RT::kLOCAL_MAP && Native::Active()))
+				return Use::LocalMap;
+			return std::nullopt;
+		}
+
+		/** @brief ColourDemand for a depth target: the book's displays mask in kBOOK_TEXT. */
+		std::optional<Frame::MemoryDemand::Use> DepthDemand(std::uint32_t a_index)
+		{
+			return a_index == static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kBOOK_TEXT) ? std::optional(Frame::MemoryDemand::Use::Book) : std::nullopt;
+		}
+
+		/** @brief The existence rule for a_demand. Without one the target always exists. */
+		Frame::Existence ExistenceFor(const std::optional<Frame::MemoryDemand::Use>& a_demand)
+		{
+			return a_demand ? Frame::MemoryDemand::ExistsFor(*a_demand, {}) : Frame::Existence{};
+		}
+
 		template <class Twin>
 		void Publish(const Frame::DeclaredTexture<Twin>& a_twin, const std::string& a_name)
 		{
@@ -147,13 +176,17 @@ namespace RenderGraph::Engine::Targets
 			if (a_join)
 				options.nativeOwned = false;
 			options.joinSlot = std::move(a_join);
+			const auto demand = ColourDemand(a_index);
+			// The map's displays can read the target some frames before its memory is there: they show nothing then.
+			if (demand)
+				options.birth = Birth::Zero();
 			auto twin = DeclareTexture2D(
 				name, DependsOn(Vars::EngineTargetShapes()),
 				[a_index, a_copy, a_copyFormat](const Inputs& a_in) {
 					const auto shape = a_in.Get(Vars::EngineTargetShapes()).colours[a_index];
 					return Desc2D(a_copy ? CopyShape(shape, a_copyFormat) : shape);
 				},
-				options);
+				options, ExistenceFor(demand));
 			Publish(twin, name);
 			return twin;
 		}
@@ -385,7 +418,7 @@ namespace RenderGraph::Engine::Targets
 			record.main = Frame::DeclareTexture2D(
 				name, Frame::DependsOn(Frame::Vars::EngineTargetShapes()),
 				[i](const Frame::Inputs& a_in) { return Desc2D(a_in.Get(Frame::Vars::EngineTargetShapes()).depths[i]); },
-				TwinOptions(table.depths[i].bindFlags, DepthLifetime(i)));
+				TwinOptions(table.depths[i].bindFlags, DepthLifetime(i)), ExistenceFor(DepthDemand(i)));
 			Publish(record.main, name);
 			++declared;
 		}

@@ -43,10 +43,12 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
+#include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/MemoryDemand.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/PublishedResources.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
@@ -2177,7 +2179,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 	void RenderLocalMap(const void* a_renderer)
 	{
 		auto& state = GetLocalMap();
-		if (!SceneDraws::CanTake(View::LocalMap))
+		// Also asked for when the map opens (Scaleform's PreDisplay hook); here for a plugin that renders the map by itself.
+		using Memory = ::RenderGraph::Frame::MemoryDemand::Use;
+		::RenderGraph::Frame::MemoryDemand::Want(Memory::LocalMap);
+		if (!::RenderGraph::Frame::MemoryDemand::Held(Memory::LocalMap) || !SceneDraws::CanTake(View::LocalMap))
 			return;
 		const auto scene = CollectLocalMap(a_renderer);
 		if (!scene.camera)
@@ -2276,6 +2281,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return 0;
 		auto* root = a_manager->GetMenuObjects()[scheme].get();
 		if (!root)
+			return 0;
+		// The page targets get their memory once the book is open. Until its pages are drawn the book would show empty ones.
+		if (scheme == static_cast<std::int32_t>(RE::INTERFACE_LIGHT_SCHEME::kBook) && !::RenderGraph::Engine::Scaleform::BookPagesDrawn())
 			return 0;
 		// The journal's scheme (0) has no 3D scene, and no menu pushes scheme 5 (the light scheme push, AE 0x1409738f0, has callers for 0 to
 		// 4, 6 and 7 only). What the engine would set for a scene of theirs (its targets, its TAA) is not known here.
