@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <map>
+#include <span>
 #include <string>
 
 // Mirrors Open Shaders' PresetActivation.h and PresetContent::Describe: pipeline-neutral packs stack unless they set the same address differently.
@@ -143,5 +144,30 @@ namespace PresetActivation
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * @brief Merges the sceneControl handoff defaults of every enabled scene pack with the user's choices.
+	 * @param enabled Enabled scene pack ids; may include the active pack.
+	 * @param activePackId The pipeline owner. Its defaults go on last so they win over stacked packs'.
+	 * @param sceneControlOverrides The user's saved choices per pack id; only the active pack's apply, on top.
+	 * @param readDefaults Returns a pack's manifest sceneControl object for an id, or a non-object to skip it.
+	 */
+	inline nlohmann::json ResolveSceneControl(std::span<const std::string> enabled, const std::string& activePackId,
+		const nlohmann::json& sceneControlOverrides, auto readDefaults)
+	{
+		auto sceneControl = nlohmann::json::object();
+		const auto merge = [&](const std::string& id) {
+			if (const auto defaults = readDefaults(id); defaults.is_object())
+				sceneControl.update(defaults);
+		};
+		for (const auto& id : enabled)
+			if (id != activePackId)
+				merge(id);
+		merge(activePackId);
+		// The packs' choices are defaults; the user's own win.
+		if (const auto overrides = sceneControlOverrides.find(activePackId); overrides != sceneControlOverrides.end() && overrides->is_object())
+			sceneControl.update(*overrides);
+		return sceneControl;
 	}
 }

@@ -1106,14 +1106,14 @@ void UnifiedPresetCatalog::EnableBaseline(const PackInfo& pack)
 
 void UnifiedPresetCatalog::LoadSceneControl() const
 {
-	const auto packRoot = GetActivePackRoot();
-	const auto manifest = packRoot.empty() ? json::object() : ReadPackManifest(packRoot);
-	auto sceneControl = manifest.value(kSceneControlKey, json::object());
-	if (!sceneControl.is_object())
-		sceneControl = json::object();
-	// The pack's choices are its defaults; the user's own win.
-	if (const auto overrides = sceneControlOverrides.find(activePackId); overrides != sceneControlOverrides.end())
-		sceneControl.update(*overrides);
+	// Stacked packs' handoffs are in their footprints, so ConflictsWithActivePack has already refused any that
+	// disagree with the active pack; Legacy Effects 11 has no pack folder and so supplies no defaults.
+	const auto sceneControl = PresetActivation::ResolveSceneControl(enabledScenePackIds, activePackId, sceneControlOverrides, [](const std::string& id) {
+		// Orphan ids carry a "source:" prefix, which no pack folder name can contain.
+		if (id.empty() || id.contains(':'))
+			return json::object();
+		return ReadPackManifest(Util::PathHelpers::GetUnifiedPackPath(id)).value(kSceneControlKey, json::object());
+	});
 	E11Handoff::ApplyManifest(sceneControl);
 }
 

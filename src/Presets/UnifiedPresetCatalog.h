@@ -221,8 +221,8 @@ public:
 	 *  @return False when the pack is not enabled, is already at that end, or the new order could not be saved. */
 	bool MoveBaseline(const std::string& id, bool raise);
 
-	/** @brief Sets the Effects 11 handoff flags from the active pack's manifest sceneControl, overlaid with the
-	 *  user's choices for that pack; no active pack hands nothing off. */
+	/** @brief Sets the Effects 11 handoff flags from the enabled scene packs' manifest sceneControl, the active
+	 *  pack's winning, overlaid with the user's choices for the active pack. */
 	void LoadSceneControl() const;
 	/** @brief Sets a feature's Effects 11 handoff flag and, with a pack active, keeps it as the user's choice for
 	 *  that pack. The pack's manifest is never written. */
