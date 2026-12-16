@@ -45,10 +45,12 @@ struct PhysicalSky final : public Feature
 	void LoadSettings(json& o_json) override;
 	void SaveSettings(json& o_json) override;
 
-	/** @brief Whether Physical Sky is loaded, enabled, and not owned by Effects 11 (unless handed back through the Scene Manager). */
+	/** @brief Whether Physical Sky can run with the current lighting mode and cell settings. */
 	bool IsActive() const;
 	/** @brief Whether Physical Sky rendered this frame. */
 	bool IsRendering() const { return loaded && cbData.enabled; }
+	/** @brief Whether Physical Sky rendered this frame and Sky Sync steers the directional light, not the scene's own. */
+	bool OwnsDirectionalLight() const { return IsRendering() && cbData.directionalLightEnabled; }
 	/** @brief Whether volumetric clouds are enabled and their screen targets have not failed to allocate. */
 	bool VolumetricCloudsEnabled() const { return settings.enableVolumetricClouds && !volumetricScreenResourcesFailed; }
 
@@ -261,7 +263,7 @@ struct PhysicalSky final : public Feature
 
 		// GENERAL
 		uint enabled;  //
-		float pad;
+		uint directionalLightEnabled;
 		float vanillaMix;
 
 		// WORLD

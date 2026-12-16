@@ -22,7 +22,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	LUT::Settings,
 	LutPath,
 	InputMin,
-	InputMax)
+	InputMax,
+	Strength)
 
 namespace
 {
@@ -88,6 +89,9 @@ void LUT::DrawSettings()
 		}
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_min", "Input Min"), &settings.InputMin.x);
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_max", "Input Max"), &settings.InputMax.x);
+	ImGui::SliderFloat(T("feature.post_processing.lut.strength", "Strength"), &settings.Strength, 0.f, 1.f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("feature.post_processing.lut.strength_tooltip", "Mix between the ungraded image (0) and the full LUT result (1)."));
 }
 
 void LUT::RestoreDefaultSettings()
@@ -99,14 +103,17 @@ void LUT::RestoreDefaultSettings()
 
 void LUT::LoadSettings(json& o_json)
 {
+	const auto previousPath = settings.LutPath;
 	settings = o_json;
-	tempPath = settings.LutPath;
+	if (settings.LutPath != previousPath)
+		tempPath = settings.LutPath;
 }
 
 void LUT::UpdateTexture()
 {
-	// Scene blends reload every frame, so only hit the disk when the path or the pack it resolves against changes.
-	if (settings.LutPath == attemptedPath && UnifiedPresetCatalog::GetSingleton().GetActivePackId() == attemptedPackId)
+	// Scene blends reload every frame, so only hit the disk when the path or the packs it resolves against change.
+	const auto& catalog = UnifiedPresetCatalog::GetSingleton();
+	if (settings.LutPath == attemptedPath && catalog.GetActivePackId() == attemptedPackId && catalog.GetEnabledScenePackIds() == attemptedScenePackIds)
 		return;
 	try {
 		if (settings.LutPath.empty())
@@ -159,6 +166,7 @@ void LUT::ReadTexture(std::string requestedPath)
 	// Kept even when loading fails, so a scene entry's path still matches what the feature reports.
 	settings.LutPath = attemptedPath = requestedPath;
 	attemptedPackId = catalog.GetActivePackId();
+	attemptedScenePackIds = catalog.GetEnabledScenePackIds();
 
 	const auto path = catalog.ResolveActivePackPath(requestedPath);
 	errMsg = ValidateLutFile(path);
@@ -290,6 +298,7 @@ void LUT::Draw(TextureInfo& inout_tex)
 
 	LUTCB data = {
 		.InputMin = settings.InputMin,
+		.Strength = settings.Strength,
 		.InputMax = settings.InputMax,
 		.LutType = LutType
 	};

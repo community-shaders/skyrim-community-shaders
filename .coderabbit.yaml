@@ -25,6 +25,12 @@ reviews:
               Otherwise, use your standard review approach focusing on code quality.
     path_filters:
         - "**/*.hlsl"
+        - "!**/Translations/*.json"
+        - "!**/CORE"
+        - "!features/**/Shaders/Features/*.ini"
+        - "!**/*.json.example"
+        - "!features/**/SKSE/Plugins/CommunityShaders/Presets/**"
+        - "!**/*.esp"
     auto_review:
         ignore_title_keywords:
             - "Hosted Weblate"

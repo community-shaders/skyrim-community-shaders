@@ -66,9 +66,10 @@ public:
 	 * @param featureName The short name of the feature
 	 * @param featureJson The feature's JSON settings to modify; when non-empty it is taken as the
 	 *        canonical shape, and keys of files absent from it are dropped and reported
+	 * @param packIds Applies only these packs' files, in this order; empty applies every pack's in layering order
 	 * @return Number of files applied
 	 */
-	size_t ApplyBaselines(const std::string& featureName, json& featureJson);
+	size_t ApplyBaselines(const std::string& featureName, json& featureJson, std::span<const std::string> packIds = {});
 
 	/**
 	 * @brief Gets list of all discovered Baseline files

@@ -400,14 +400,14 @@ bool SkySync::Update(const RE::Sky* sky)
 	if (cellChanged || worldspaceListChanged.exchange(false))
 		worldspaceDisabled = IsWorldspaceDisabled(currentCellWorldspace);
 
-	auto& physicalSky = globals::features::physicalSky;
-	bool physicalSkyInteriorOverride = physicalSky.IsActive() && physicalSky.settings.forceEnableAllInteriorCells;
 	// Exterior worldspaces run unless listed as disabled; interior cells require the sunlight-shadows flag.
-	if (worldspaceDisabled || (cell && cell->IsInteriorCell() && !cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows)) && !physicalSkyInteriorOverride)) {
+	if (worldspaceDisabled) {
 		// Vanilla drives the sun in a disabled worldspace, so a pending transition has nothing to wait for
-		return worldspaceDisabled && std::exchange(immediateTransitionReady, false);
+		return std::exchange(immediateTransitionReady, false);
 	}
-	active = true;
+	active = !cell || !cell->IsInteriorCell() || cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows));
+	if (!active && !interiorCelestialsRequested.load(std::memory_order_relaxed))
+		return false;
 
 	const float hour = sky->currentGameHour;
 
@@ -421,6 +421,8 @@ bool SkySync::Update(const RE::Sky* sky)
 	ProcessMoon(sky, Caster::Masser, directions, intensities);
 	ProcessMoon(sky, Caster::Secunda, directions, intensities);
 	std::copy(std::begin(directions), std::end(directions), std::begin(rawDirections));
+	if (!active)
+		return false;
 
 	sunBelowHorizon = sunHeight < 0.0f;
 	// A sun below the horizon never casts, so skip the search
@@ -662,10 +664,11 @@ void SkySync::ProcessSun(const RE::Sky* sky, const RE::NiPoint3& sunDir, float s
 {
 	const auto sun = sky->sun;
 	// Vanilla's direction is replaced too: Sun::Update mirrors its night arc above the horizon, where a lowered effective horizon would reveal the disc
+	dirs[static_cast<int>(Caster::Sun)] = sunDir;
+	if (!sun->root || !sun->sunGlareNode || !sun->sunBase)
+		return;
 	SetSunPosition(sun, sunDir, GetSunDistance(sky));
 	FadeSunAtHorizon(sky, sunHeight);
-
-	dirs[static_cast<int>(Caster::Sun)] = sunDir;
 
 	if (const auto prop = skyrim_cast<RE::BSSkyShaderProperty*>(sun->sunBase->GetGeometryRuntimeData().shaderProperty.get()))
 		intensities[static_cast<int>(Caster::Sun)] = prop->kBlendColor.alpha;

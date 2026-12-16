@@ -17,9 +17,12 @@ jobs:
         if: ${{ !github.event.pull_request.draft }}
         runs-on: ubuntu-latest
         steps:
+            # No `ref:`: check out the PR merge commit, the same tree the
+            # workflow file itself is read from. Pinning the PR head breaks
+            # branches cut before a test or script was added to `dev`: the
+            # job names it, but the head checkout does not have it.
             - uses: actions/checkout@v6
               with:
-                  ref: ${{ github.event.pull_request.head.sha }}
                   persist-credentials: false
 
             - name: Fetch CommonLib submodule
