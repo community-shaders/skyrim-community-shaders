@@ -10,4 +10,8 @@ public:
 	virtual void Execute() override;
 
 	virtual void UpdateEffectVariables() override;
+	bool HasOutput() const { return hasOutput; }
+
+private:
+	bool hasOutput = false;
 };
