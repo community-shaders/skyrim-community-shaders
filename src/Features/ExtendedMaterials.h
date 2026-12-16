@@ -70,8 +70,9 @@ struct ExtendedMaterials : Feature
 	virtual std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override;
 
 	/**
-	 * @brief True while the terrain virtual texture has its resources and LOD terrain data, and Terrain Blending (which
-	 * supplies the passes the bake replays, and then blends objects through the RVT) is on.
+	 * @brief True while the terrain virtual texture has its resources and LOD terrain data, and Terrain Blending is
+	 * loaded: its hooks collect the passes the bake replays, whether or not its own toggle is on. That toggle only
+	 * decides whether objects also fade into the ground through the RVT.
 	 */
 	bool TerrainVTActive() const;
 

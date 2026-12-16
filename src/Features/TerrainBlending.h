@@ -76,9 +76,10 @@ public:
 	bool renderAltTerrain = false;
 
 	/**
-	 * True while objects fade into the ground through Extended Materials' terrain virtual texture (TerrainVTActive)
-	 * instead of terrain fading over them by depth: no terrain depth pass, no depth merge, terrain draws opaque.
-	 * Decided once a frame, at the depth prepass.
+	 * True while Extended Materials' terrain virtual texture is active (TerrainVTActive), with or without this
+	 * feature's toggle: terrain passes are collected for its bake and drawn opaque, with no terrain depth pass or
+	 * depth merge. With the toggle on, objects fade into the ground through the RVT instead of terrain fading over
+	 * them by depth. Decided once a frame, at the depth prepass.
 	 */
 	bool useTerrainVT = false;
 

@@ -148,7 +148,7 @@ std::vector<std::pair<std::string_view, std::string_view>> ExtendedMaterials::Ge
 bool ExtendedMaterials::TerrainVTActive() const
 {
 	const auto& terrainBlending = globals::features::terrainBlending;
-	return terrainVT.Enabled() && !lodTerrain.Failed() && terrainBlending.loaded && terrainBlending.settings.Enabled;
+	return terrainVT.Enabled() && !lodTerrain.Failed() && terrainBlending.loaded;
 }
 
 void ExtendedMaterials::BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw)

@@ -318,7 +318,7 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 
 	singleton.eyePosition = Util::GetEyePosition();
 	auto& extendedMaterials = globals::features::extendedMaterials;
-	singleton.useTerrainVT = singleton.settings.Enabled && extendedMaterials.loaded && extendedMaterials.TerrainVTActive();
+	singleton.useTerrainVT = extendedMaterials.loaded && extendedMaterials.TerrainVTActive();
 
 	if (shaderCache->IsEnabled() && singleton.BlendsDepth()) {
 		mainDepth.depthSRV = REX::W32::AsW32(singleton.blendedDepthTexture->srv.get());
@@ -356,7 +356,8 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 	auto& singleton = globals::features::terrainBlending;
 	auto shaderCache = globals::shaderCache;
 
-	if (shaderCache->IsEnabled() && singleton.settings.Enabled) {
+	// The terrain virtual texture needs the terrain passes collected even with blending off.
+	if (shaderCache->IsEnabled() && (singleton.settings.Enabled || singleton.useTerrainVT)) {
 		if (singleton.renderDepth) {
 			// Entering or exiting terrain depth section
 			const bool inTerrain = a_pass->shaderProperty && a_pass->shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape) &&
@@ -443,7 +444,7 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 	ZoneScoped;
 	DropStalePasses();
 
-	if (!settings.Enabled) {
+	if (!settings.Enabled && !useTerrainVT) {
 		renderDepth = false;
 		renderTerrainDepth = false;
 		renderAltTerrain = false;
