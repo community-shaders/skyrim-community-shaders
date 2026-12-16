@@ -110,6 +110,12 @@ void ExtendedMaterials::RestoreDefaultSettings()
 	settings = {};
 }
 
+void ExtendedMaterials::PostPostLoad()
+{
+	// The terrain virtual texture bakes from the terrain passes Terrain Blending's hooks collect.
+	TerrainBlending::Hooks::Install();
+}
+
 void ExtendedMaterials::SetupResources()
 {
 	heightPyramids.SetupResources();
@@ -147,8 +153,7 @@ std::vector<std::pair<std::string_view, std::string_view>> ExtendedMaterials::Ge
 
 bool ExtendedMaterials::TerrainVTActive() const
 {
-	const auto& terrainBlending = globals::features::terrainBlending;
-	return terrainVT.Enabled() && !lodTerrain.Failed() && terrainBlending.loaded;
+	return terrainVT.Enabled() && !lodTerrain.Failed() && TerrainBlending::Hooks::installed;
 }
 
 void ExtendedMaterials::BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw)

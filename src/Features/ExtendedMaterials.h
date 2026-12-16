@@ -52,6 +52,9 @@ struct ExtendedMaterials : Feature
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
 
+	/** @brief Installs Terrain Blending's hooks, which the terrain virtual texture needs even when that feature is not loaded. */
+	virtual void PostPostLoad() override;
+
 	/** @brief Creates the height pyramid array, the height cache, the LOD terrain and the terrain virtual texture resources. */
 	virtual void SetupResources() override;
 
@@ -70,9 +73,9 @@ struct ExtendedMaterials : Feature
 	virtual std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override;
 
 	/**
-	 * @brief True while the terrain virtual texture has its resources and LOD terrain data, and Terrain Blending is
-	 * loaded: its hooks collect the passes the bake replays, whether or not its own toggle is on. That toggle only
-	 * decides whether objects also fade into the ground through the RVT.
+	 * @brief True while the terrain virtual texture has its resources and LOD terrain data, and Terrain Blending's
+	 * hooks, which collect the passes the bake replays, are installed (PostPostLoad installs them either way).
+	 * Terrain Blending, when loaded and enabled, only decides whether objects also fade into the ground through the RVT.
 	 */
 	bool TerrainVTActive() const;
 

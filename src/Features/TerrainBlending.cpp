@@ -341,8 +341,11 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 
 		singleton.BlendPrepassDepths();
 	} else {
-		mainDepth.depthSRV = REX::W32::AsW32(singleton.depthSRVBackup);
-		zPrepassCopy.depthSRV = REX::W32::AsW32(singleton.prepassSRVBackup);
+		// Without this feature loaded there are no backups, and nothing replaced the SRVs.
+		if (singleton.loaded) {
+			mainDepth.depthSRV = REX::W32::AsW32(singleton.depthSRVBackup);
+			zPrepassCopy.depthSRV = REX::W32::AsW32(singleton.prepassSRVBackup);
+		}
 
 		{
 			ZoneScopedN("Terrain Depth - Game Render");
@@ -356,8 +359,8 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 	auto& singleton = globals::features::terrainBlending;
 	auto shaderCache = globals::shaderCache;
 
-	// The terrain virtual texture needs the terrain passes collected even with blending off.
-	if (shaderCache->IsEnabled() && (singleton.settings.Enabled || singleton.useTerrainVT)) {
+	// The terrain virtual texture needs the terrain passes collected even with blending off or not loaded.
+	if (shaderCache->IsEnabled() && ((singleton.loaded && singleton.settings.Enabled) || singleton.useTerrainVT)) {
 		if (singleton.renderDepth) {
 			// Entering or exiting terrain depth section
 			const bool inTerrain = a_pass->shaderProperty && a_pass->shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape) &&
@@ -444,7 +447,7 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 	ZoneScoped;
 	DropStalePasses();
 
-	if (!settings.Enabled && !useTerrainVT) {
+	if (!(loaded && settings.Enabled) && !useTerrainVT) {
 		renderDepth = false;
 		renderTerrainDepth = false;
 		renderAltTerrain = false;
@@ -454,8 +457,10 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 		auto renderer = globals::game::renderer;
 		auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-		mainDepth.depthSRV = REX::W32::AsW32(depthSRVBackup);
-		zPrepassCopy.depthSRV = REX::W32::AsW32(prepassSRVBackup);
+		if (loaded) {
+			mainDepth.depthSRV = REX::W32::AsW32(depthSRVBackup);
+			zPrepassCopy.depthSRV = REX::W32::AsW32(prepassSRVBackup);
+		}
 		return;
 	}
 
@@ -559,6 +564,9 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 			globals::state->EndPerfEvent();
 	}
 
+	// Without this feature loaded nothing replaced the SRVs, and there are no backups.
+	if (!loaded)
+		return;
 	auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 	mainDepth.depthSRV = REX::W32::AsW32(depthSRVBackup);
 	// Point the prepass copy back at its own texture: Deferred copies the final depth into it,

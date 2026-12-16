@@ -76,15 +76,15 @@ public:
 	bool renderAltTerrain = false;
 
 	/**
-	 * True while Extended Materials' terrain virtual texture is active (TerrainVTActive), with or without this
-	 * feature's toggle: terrain passes are collected for its bake and drawn opaque, with no terrain depth pass or
+	 * True while Extended Materials' terrain virtual texture is active (TerrainVTActive), whether this feature is
+	 * loaded and enabled or not: terrain passes are collected for its bake and drawn opaque, with no terrain depth pass or
 	 * depth merge. With the toggle on, objects fade into the ground through the RVT instead of terrain fading over
 	 * them by depth. Decided once a frame, at the depth prepass.
 	 */
 	bool useTerrainVT = false;
 
 	/** @brief True when terrain fades over objects by depth, so the blended depth textures are current. */
-	bool BlendsDepth() const { return settings.Enabled && !useTerrainVT; }
+	bool BlendsDepth() const { return loaded && settings.Enabled && !useTerrainVT; }
 
 	RE::NiPoint3 eyePosition;
 
@@ -164,8 +164,16 @@ public:
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/** True once the hooks are in. Extended Materials also installs them when this feature is not loaded, so the
+		 *  terrain virtual texture still gets its terrain passes; every blend path then also checks `loaded`. */
+		static inline bool installed = false;
+
 		static void Install()
 		{
+			if (installed)
+				return;
+			installed = true;
+
 			// To know when we are rendering z-prepass depth vs shadows depth
 			stl::write_thunk_call<Main_RenderDepth>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x395, 0x395, 0x3B3));
 
