@@ -400,12 +400,14 @@ bool SkySync::Update(const RE::Sky* sky)
 	if (cellChanged || worldspaceListChanged.exchange(false))
 		worldspaceDisabled = IsWorldspaceDisabled(currentCellWorldspace);
 
-	// Exterior worldspaces run unless listed as disabled; interior cells require the sunlight-shadows flag.
+	// Exterior worldspaces run unless listed as disabled. Interiors, including no-sky and fixed-dimension worldspaces,
+	// run only in interior cells with the sunlight-shadows flag.
 	if (worldspaceDisabled) {
 		// Vanilla drives the sun in a disabled worldspace, so a pending transition has nothing to wait for
 		return std::exchange(immediateTransitionReady, false);
 	}
-	active = !cell || !cell->IsInteriorCell() || cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows));
+	active = !cell || !Util::IsInterior() ||
+	         (cell->IsInteriorCell() && cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows)));
 	if (!active && !interiorCelestialsRequested.load(std::memory_order_relaxed))
 		return false;
 

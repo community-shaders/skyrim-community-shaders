@@ -55,7 +55,7 @@ public:
 		float CrescentMoonIntensity = 0.25f;
 		float FullMoonIntensity = 1.0f;
 		// Editor IDs; the defaults are realms whose weathers keep the same light around the clock
-		std::vector<std::string> DisabledWorldspaces = { "Blackreach", "AlftandWorld", "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
+		std::vector<std::string> DisabledWorldspaces = { "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
 	};
 
 	Settings settings;
