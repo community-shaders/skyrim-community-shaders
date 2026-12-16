@@ -281,12 +281,19 @@ namespace RenderGraph::Engine::Native
 					a_into.push_back(a_record);
 			};
 			for (const auto& use : a_uses) {
-				if (!use.record || !use.record->resource) {
+				// A texture wrapped over a graph image (WrapTexture), such as kFRAMEBUFFER, has no import of its own: only its ledger
+				// has a handle.
+				auto ledger = use.record ? LedgerResourceOf(*use.record) : nullptr;
+				if (!use.record || (!ledger && !use.record->resource)) {
+					// BasicRHI skips a command with an empty handle without a word.
+					static std::atomic_flag s_noHandle;
+					if (!s_noHandle.test_and_set())
+						logger::error("[ORG native] {}: \"{}\" has neither a graph resource nor an import, so the operation does nothing (logged once)", a_label,
+							use.record ? use.record->name : std::string("null"));
 					handles.emplace_back();
 					continue;
 				}
 				note(used, use.record);
-				auto ledger = LedgerResourceOf(*use.record);
 				if (ledger) {
 					handles.push_back(ledger->GetAPIResource());
 					// A copy leaves a tracked image in the layout its access names. Drawcall Limit Fix may read the image through a
