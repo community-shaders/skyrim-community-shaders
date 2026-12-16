@@ -833,10 +833,8 @@ ScreenSpaceGI::SSGICB ScreenSpaceGI::BuildConstants(float2 a_texDim)
 	return data;
 }
 
-void ScreenSpaceGI::DrawSSGI()
+void ScreenSpaceGI::ApplyVanillaSSAO()
 {
-	auto context = globals::d3d::context;
-
 	// A write: the vanilla SSAO's toggle on the ImageSpace manager's SAO blur shader. Only CS writes it. The blur shader is made with the
 	// ImageSpace manager and never replaced, so it is read once.
 	static std::remove_cvref_t<decltype(std::declval<RE::ImageSpaceManager&>().GetRuntimeData().BSImagespaceShaderISSAOBlurH)> saoBlur = nullptr;
@@ -844,9 +842,21 @@ void ScreenSpaceGI::DrawSSGI()
 		if (auto* imageSpaceManager = CS_ENGINE_READ(ImageSpace, Other, globals::game::imageSpaceManager))
 			saoBlur = imageSpaceManager->GetRuntimeData().BSImagespaceShaderISSAOBlurH;
 
-	// Toggle vanilla SSAO
 	if (saoBlur)
 		saoBlur->enableSAO = settings.EnableVanillaSSAO;
+}
+
+void ScreenSpaceGI::DataLoaded()
+{
+	// Before the first frame reads the toggle, or the INI's value would make the SAO's textures for the main menu.
+	ApplyVanillaSSAO();
+}
+
+void ScreenSpaceGI::DrawSSGI()
+{
+	auto context = globals::d3d::context;
+
+	ApplyVanillaSSAO();
 
 	// The graph path ran in the DeferredPasses anchor, just before this.
 	if (ORGScreenSpaceGI::Get().IsActive())

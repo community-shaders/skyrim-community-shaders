@@ -48,6 +48,8 @@ namespace RenderGraph::Engine::ImageSpace
 		Frame::Vars::Extent2D display{};
 		Frame::Vars::TargetIdentity hdr{};  // HDR Display's scene texture, the final target while HDR is on
 		std::uint32_t levels = 0, effects = 0, states = 0;
+		// The steps whose histories the revision makes at full size (TemporalOf).
+		bool taa = false, taaWater = false, saoCs = false;
 		friend bool operator==(const ChainKey&, const ChainKey&) = default;
 	};
 

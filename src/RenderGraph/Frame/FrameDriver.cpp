@@ -15,6 +15,7 @@
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"
+#include "RenderGraph/Frame/MemoryDemand.h"
 #include "RenderGraph/Frame/PostChain.h"
 #include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/Frame/Revision.h"
@@ -460,6 +461,7 @@ namespace RenderGraph::Frame::Driver
 		// A movie tick's work from here is the Bink frame's, which is now current.
 		t_movieFrameNext = false;
 		state.tapped.fill(false);
+		MemoryDemand::OnBegin(state.current.kind);
 		{
 			ZoneScopedN("CS.Frame.Begin.PostChain");
 			PostChain::OnBegin(state.current);

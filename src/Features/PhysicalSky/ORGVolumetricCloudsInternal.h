@@ -263,6 +263,7 @@ namespace ORGVolumetricCloudsDetail
 	{
 		RenderGraph::Frame::DeclaredTexture2D twin;
 		GraphResources::D3D11Wrapper<::Texture2D> wrapper;  // the object is owned by the feature's member
+		bool lightning = false;                             // exists around strikes only, so its versions say nothing about the clouds
 	};
 
 	/** @brief The 2D and 3D twins, their wrappers' registrations, and each twin by the feature's wrapper object. Render thread. */

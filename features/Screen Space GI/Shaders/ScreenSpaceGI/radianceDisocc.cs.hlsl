@@ -137,7 +137,9 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 #ifdef TEMPORAL_DENOISER
 		// GI's history clamp reads these as neighbours. On the graph path they can be aliased memory, so write them too.
 		outRemappedAo[pixCoord] = 0;
+#	ifdef GI_SPECULAR
 		outRemappedPrevGISpecular[pixCoord] = half4(0, 0, 0, 0);
+#	endif
 #endif
 		return;
 	}
@@ -207,6 +209,8 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 	outRemappedAo[pixCoord] = prev_ao;
 	outRemappedIlY[pixCoord] = prev_y;
 	outRemappedIlCoCg[pixCoord] = prev_co_cg;
+#	ifdef GI_SPECULAR
 	outRemappedPrevGISpecular[pixCoord] = prev_gi_specular;
+#	endif
 #endif
 }

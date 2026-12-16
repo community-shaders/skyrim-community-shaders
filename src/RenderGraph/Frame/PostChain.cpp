@@ -324,7 +324,7 @@ namespace RenderGraph::Frame::PostChain
 				break;
 			case Scope::Ssao:
 				// The native scope stages the same steps (NativeWorld's SsaoSteps).
-				a_fields.saoDraws = a_world.saoOn;
+				a_fields.saoDraws = Engine::ImageSpace::SaoDraws(a_world);
 				a_fields.saoFocus = !a_fields.saoDraws && a_inputs.FocusFromDepth();
 				a_fields.saoLevels = static_cast<std::uint8_t>(a_world.saoLevels);
 				a_fields.saoTemporal = a_world.saoTemporal;
@@ -334,7 +334,7 @@ namespace RenderGraph::Frame::PostChain
 			case Scope::SsaoComposite:
 				{
 					const bool fog = a_world.saoFog && a_world.portalFog;
-					a_fields.saoForm = static_cast<std::uint8_t>(a_world.saoOn ? (fog ? 1 : 0) : (fog ? 2 : 3));
+					a_fields.saoForm = static_cast<std::uint8_t>(Engine::ImageSpace::SaoDraws(a_world) ? (fog ? 1 : 0) : (fog ? 2 : 3));
 					a_fields.saoComposite = Engine::ImageSpace::WorldCompositeDraws(a_world);
 					break;
 				}

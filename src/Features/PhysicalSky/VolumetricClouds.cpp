@@ -693,10 +693,11 @@ static constexpr struct
 	const char* name;
 	std::string_view id = {};     // the graph twin's published id (ORGVolumetricClouds)
 	bool transmittance = false;  // neutral is kClearTransmittance, else kClearLuminance (ClearVolumetricToNeutral)
+	bool lightning = false;      // the graph twin has memory only around strikes (MemoryDemand::Use::Lightning)
 } kScreenTargets[] = {
-	{ &PhysicalSky::texLightningMask, DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::LightningMask" },
-	{ &PhysicalSky::texLightningHistory, DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::LightningHistory" },
-	{ &PhysicalSky::texLightningChannels, kHistoryRadianceFormat, "PhysicalSky::LightningChannels", ORGVolumetricClouds::kLightningChannelsId },
+	{ &PhysicalSky::texLightningMask, DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::LightningMask", {}, false, true },
+	{ &PhysicalSky::texLightningHistory, DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::LightningHistory", {}, false, true },
+	{ &PhysicalSky::texLightningChannels, kHistoryRadianceFormat, "PhysicalSky::LightningChannels", ORGVolumetricClouds::kLightningChannelsId, false, true },
 	{ &PhysicalSky::texVolFilteredTr, DXGI_FORMAT_R16_FLOAT, "PhysicalSky::CloudFilteredTr", ORGVolumetricClouds::kVolTrId, true },
 	{ &PhysicalSky::texVolFilteredLum, kHistoryRadianceFormat, "PhysicalSky::CloudFilteredLum", ORGVolumetricClouds::kVolLumId },
 	{ &PhysicalSky::texVolFilteredAux, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::CloudFilteredAux", ORGVolumetricClouds::kVolAuxId },
@@ -731,7 +732,7 @@ bool PhysicalSky::EnsureVolumetricScreenResources()
 					.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS };
 				// Null without an active render graph: a D3D11 texture then.
 				const auto& neutral = target.transmittance ? kClearTransmittance : kClearLuminance;
-				if (auto* twin = ORGVolumetricClouds::MakeScreenTarget(desc, target.name, target.id, { neutral[0], neutral[1], neutral[2], neutral[3] })) {
+				if (auto* twin = ORGVolumetricClouds::MakeScreenTarget(desc, target.name, target.id, { neutral[0], neutral[1], neutral[2], neutral[3] }, target.lightning)) {
 					(this->*target.texture).reset(twin);
 					continue;
 				}

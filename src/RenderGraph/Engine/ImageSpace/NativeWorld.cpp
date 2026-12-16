@@ -257,7 +257,7 @@ namespace RenderGraph::Engine::ImageSpace
 				in.contrast = s.saoContrast;
 				in.cameraZw = s.saoCameraZw;
 				in.angle = SsaoAngle();
-				in.draws = s.saoOn;
+				in.draws = SaoDraws(s);
 				const auto* inputs = SnapshotInputs();
 				in.focus = !in.draws && inputs && inputs->FocusFromDepth();
 				in.normals = EngineNormalsParity();
@@ -349,8 +349,8 @@ namespace RenderGraph::Engine::ImageSpace
 				const auto& w = WG();
 				const auto s = WorldSettingsNow();
 				CompositeInputs in;
-				// The SAO flag and the portal fog: the snapshot's (WorldSettingsNow).
-				const bool sao = s.saoOn;
+				// The portal fog is the snapshot's (WorldSettingsNow).
+				const bool sao = SaoDraws(s);
 				const bool fogged = s.portalFog && s.saoFog;
 				const auto& fog = s.portalFogValues;
 				in.form = static_cast<std::uint8_t>(sao ? (fogged ? 1 : 0) : 2);

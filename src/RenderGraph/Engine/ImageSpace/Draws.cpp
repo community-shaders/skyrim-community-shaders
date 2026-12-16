@@ -39,6 +39,9 @@ namespace RenderGraph::Engine::ImageSpace
 				return shape;
 			shape.luminanceLevels = Frame::PostChain::LuminanceLevels();
 			shape.saoLevels = EngineSaoLevels();
+			shape.taaWater = TaaWaterNow();
+			shape.saoCs = IS().saoCsRan;
+			shape.sao = SaoWanted();
 			WaterShapeNow(shape);
 			// The manager makes some effects after the first lookups, and each one it makes can take its pass.
 			for (std::size_t i = 0; i < kEffects.size(); ++i)
@@ -122,14 +125,29 @@ namespace RenderGraph::Engine::ImageSpace
 		a_shape.heightmapSteps = HeightmapStepBound();
 	}
 
+	bool TaaWaterNow()
+	{
+		const auto* manager = CS_ENGINE_READ(ImageSpace, RecordTime, RE::ImageSpaceManager::GetSingleton());
+		const auto taa = manager ? *reinterpret_cast<const std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(manager) + 0x1f0) : 0;
+		return taa && *reinterpret_cast<const bool*>(taa + 0x38);
+	}
+
+	bool SaoWanted()
+	{
+		// Frames whose snapshot has no world settings, such as a loading screen's, keep the last raised value.
+		const auto* world = SnapshotWorld();
+		return world ? world->saoOn : RaisedShape().sao;
+	}
+
 	void RaiseShape(std::string_view a_writer)
 	{
 		const auto shape = EngineShapeNow();
 		if (!Frame::Vars::Set(Frame::Vars::EngineImageSpace(), shape, a_writer))
 			return;
 		logger::info("[ORG] ImageSpace: the engine's shape changed ({}): luminance {}, SAO {}, displacement {}, flow copies {}, effects {}, states {}, "
-					 "heightmap steps {}",
-			a_writer, shape.luminanceLevels, shape.saoLevels, shape.displacementSize, shape.flowCopySize, shape.effects, shape.states, shape.heightmapSteps);
+					 "heightmap steps {}, TAA water {}, compute SAO {}, SAO on {}",
+			a_writer, shape.luminanceLevels, shape.saoLevels, shape.displacementSize, shape.flowCopySize, shape.effects, shape.states, shape.heightmapSteps,
+			shape.taaWater, shape.saoCs, shape.sao);
 		// The composites' programs build from the first shape with their effects, not from their first revision.
 		WantMenuPrograms(shape);
 	}

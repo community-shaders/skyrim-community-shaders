@@ -29,6 +29,7 @@ void ORGVolumetricClouds::SetInputSource(InputSource a_source) { inputs = std::m
 #include "RenderGraph/Engine/Targets/TargetRef.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Declare.h"
+#include "RenderGraph/Frame/MemoryDemand.h"
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -344,11 +345,11 @@ bool ORGVolumetricClouds::OutputsWritten()
 	if (screens.empty())
 		return false;
 	const auto& adopted = RenderGraph::Frame::Revision::Adopted();
-	return std::ranges::all_of(screens, [&](const auto& a_entry) { return adopted.Written(a_entry.second.twin); });
+	return std::ranges::all_of(screens, [&](const auto& a_entry) { return a_entry.second.lightning || adopted.Written(a_entry.second.twin); });
 }
 
 Texture2D* ORGVolumetricClouds::MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_desc, const char* a_name, std::string_view a_publishedId,
-	const std::array<float, 4>& a_neutral)
+	const std::array<float, 4>& a_neutral, bool a_lightning)
 {
 	if (!On())
 		return nullptr;
@@ -367,7 +368,10 @@ Texture2D* ORGVolumetricClouds::MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_d
 	const GraphResources::Options options{ .lifetime = GraphResources::Lifetime::History,
 		.d3d11 = CloudExports(desc.BindFlags),
 		.birth = a_neutral == std::array<float, 4>{} ? Birth::Zero() : Birth::Value(a_neutral) };
-	auto declared = DeclareTexture2D(name, DisplaySized(desc), options, ExistsWhen(settings.enabled, settings.enableVolumetricClouds));
+	auto exists = ExistsWhen(settings.enabled, settings.enableVolumetricClouds);
+	if (a_lightning)
+		exists = MemoryDemand::ExistsFor(MemoryDemand::Use::Lightning, std::move(exists));
+	auto declared = DeclareTexture2D(name, DisplaySized(desc), options, std::move(exists));
 	if (!declared->D3D11() || !declared->SRV() || !declared->UAV())
 		Fatal(fmt::format("{} could not be made on the render graph", name));
 	// Published once, for the session. Readers follow the versions.
@@ -377,7 +381,7 @@ Texture2D* ORGVolumetricClouds::MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_d
 	auto wrapper = GraphResources::MakeWrapper(declared, a_name);
 	auto* object = wrapper.Get();
 	twins.byWrapper[static_cast<const void*>(object)] = declared.Get();
-	twins.screens.emplace(name, CloudScreenTarget{ std::move(declared), std::move(wrapper) });
+	twins.screens.emplace(name, CloudScreenTarget{ std::move(declared), std::move(wrapper), a_lightning });
 	++twins.generation;
 	return object;
 }
@@ -388,7 +392,7 @@ void ORGVolumetricClouds::FollowVersions(PhysicalSky& a_feature)
 	bool changed = false;
 	const auto& adopted = RenderGraph::Frame::Revision::Adopted();
 	for (const auto& [_, screen] : Twins().screens)
-		if (screen.twin)
+		if (screen.twin && !screen.lightning)
 			changed |= !adopted.Written(screen.twin);
 	if (changed) {
 		// New targets are born neutral, as D3D11 clears new ones (EnsureVolumetricScreenResources). The history restarts.

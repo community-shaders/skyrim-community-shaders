@@ -127,6 +127,9 @@ namespace RenderGraph::Frame::Vars
 		std::uint32_t effects = 0;           // the covered effects the engine has made, 0 before its ImageSpace manager exists
 		std::uint32_t states = 0;            // the engine blend states the steps use that it has made
 		std::uint32_t heightmapSteps = 0;    // the most wading heightmap steps one water update runs, from the engine timer
+		bool taaWater = false;               // TAA draws its water form (bTAAWater, or the console's ttaaw)
+		bool saoCs = false;                  // the compute SAO has run this session (bSAO_CS_Enable, or the console's ToggleSAOCS)
+		bool sao = false;                    // the vanilla SSAO is on (Screen Space GI's Vanilla SSAO, or the INI's without the feature)
 		friend bool operator==(const ImageSpaceShape&, const ImageSpaceShape&) = default;
 	};
 
@@ -191,6 +194,7 @@ namespace RenderGraph::Frame::Vars
 		// Every engine target's recorded shape. The engine target set writes it at each set; the targets' declarations depend on it.
 		Detail::Row<::RenderGraph::Engine::Targets::ShapeTable>{ "EngineTargetShapes" },
 		Detail::Row<Extent3D>{ "VolumetricLightingSize" },
+		Detail::Row<std::uint32_t>{ "MemoryDemands" },
 	};
 
 	inline constexpr std::size_t kTableSize = std::tuple_size_v<std::remove_cvref_t<decltype(kTable)>>;
@@ -276,6 +280,8 @@ namespace RenderGraph::Frame::Vars
 	* Later only a quality change sets it: the console's volumetric lighting command, or CS's feature while it is on.
 	*/
 	constexpr Var<Extent3D> VolumetricLightingSize() { return Detail::TableVar<Extent3D>("VolumetricLightingSize"); }
+	/** @brief The uses whose on-demand memory exists, one bit each. Only MemoryDemand writes and reads it (Frame/MemoryDemand.h). */
+	constexpr Var<std::uint32_t> MemoryDemands() { return Detail::TableVar<std::uint32_t>("MemoryDemands"); }
 
 	/** @brief Any thread. Writes a_value to a row of kTable. Returns whether it changed, which is an event. */
 	template <class T>
@@ -429,8 +435,9 @@ struct std::formatter<RenderGraph::Frame::Vars::ImageSpaceShape> : std::formatte
 {
 	auto format(const RenderGraph::Frame::Vars::ImageSpaceShape& a_value, std::format_context& a_context) const
 	{
-		return std::format_to(a_context.out(), "luminance {} SAO {} displacement {} flow copies {} flow map {:#x} effects {} states {}", a_value.luminanceLevels,
-			a_value.saoLevels, a_value.displacementSize, a_value.flowCopySize, a_value.flowMap, a_value.effects, a_value.states);
+		return std::format_to(a_context.out(), "luminance {} SAO {} displacement {} flow copies {} flow map {:#x} effects {} states {}{}{}{}", a_value.luminanceLevels,
+			a_value.saoLevels, a_value.displacementSize, a_value.flowCopySize, a_value.flowMap, a_value.effects, a_value.states,
+			a_value.taaWater ? " TAA water" : "", a_value.saoCs ? " compute SAO" : "", a_value.sao ? " SAO on" : "");
 	}
 };
 

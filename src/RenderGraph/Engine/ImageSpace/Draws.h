@@ -28,6 +28,12 @@ namespace RenderGraph::Engine::ImageSpace
 	*/
 	void RaiseShape(std::string_view a_writer);
 
+	/** @brief Whether the engine's TAA has its water form on, which the console can change at any time. */
+	bool TaaWaterNow();
+
+	/** @brief Whether the snapshot's frame has the SAO on (ImageSpaceShape::sao). Frames draw it once a revision with it is adopted (SaoDraws). */
+	bool SaoWanted();
+
 	/** @brief The shape the hooks last raised. */
 	Frame::Vars::ImageSpaceShape RaisedShape();
 

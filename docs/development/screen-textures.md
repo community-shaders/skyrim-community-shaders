@@ -11,40 +11,56 @@ The architectural side, why so much of this is kept whole for the session, is in
 
 RX 7800 XT, native Vulkan, 3440x1440, Whiterun, no upscaler, HDR off (HDR on adds its four textures, 100 MiB). Every graph and engine texture of screen size or a
 fixed fraction of it, from the VRAM attribution (`end/vram.json` in a diagnostic capture). Sizes scale with the pixel count:
-about 0.42 times these at 1920x1080 and 1.67 times at 3840x2160.
+about 0.42 times these at 1920x1080 and 1.67 times at 3840x2160. The engine's TAA histories (`TAAHistory`, `TAAWaterHistory`)
+and the compute SAO's (`SAOCSRawAO`), 237 MiB together, are left out: they are one texel until TAA, its water form or the compute
+SAO runs (`HistoryDescLike`, `ChainSteps.cpp`).
 
 | Kind | MiB | Textures |
 | --- | ---: | ---: |
-| Read in a later frame (history) | 712 | 30 |
+| Read in a later frame (history) | 634 | 28 |
 | Already transient and aliased | 372 | 24 |
 | Transient, but with memory of its own | 302 | 16 |
 | Used within a frame, kept for the session | 296 | 16 |
-| Unused while a setting is off | 159 | 6 |
 | Called history, read only within the frame | 154 | 16 |
 | Read outside the graph (swap chain, frame generation inputs, kMAIN) | 107 | 5 |
 | Persistent by default, not looked at one by one | 92 | 18 |
 | Used in several stages, transient | 26 | 2 |
 | Unattributed (one image, 12 mips) | 28 | 1 |
-| **All** | **2,247** | **134** |
+| **All** | **2,010** | **126** |
 
-Without what is already aliased, 1,876 MiB.
+Without what is already aliased, 1,638 MiB.
+
+The table still counts 262 MiB that a default session does not hold, so the totals are that much too high:
+
+| Textures | MiB | When they have memory |
+| --- | ---: | --- |
+| `PhysicalSky::LightningMask`, `LightningHistory`, `LightningChannels` | 81 | around strikes (below) |
+| `SSGI::GiSpecular` and its partner | 81 | specular GI is on |
+| `ImageSpace::SAO`, `SAORawAO0/1`, `SAOBlurTemp` | 81 | the vanilla SSAO is on (`ImageSpaceShape::sao`); the fog-only composite does not bind them. Once on, `SAOBlurTemp` (20) stays for the session |
+| `kMAIN_ONLY_ALPHA` | 20 | never: nothing draws into it, and SSR reads black in its place |
+
+`kIMAGESPACE_TEMP_COPY` (40), `kSCREENSHOT` (20) and `kSNOW_SPECALPHA` (10) have none either: no pass uses them
+(`kUnbackedColours`, `EngineTargetSetInternal.h`).
+
+## Memory on demand
+
+`Frame/MemoryDemand.h` is for textures that a rare event needs. Their declarations are one texel until the user calls `Want`, and
+the user holds its work until `Held`, when a revision with the full-size textures is adopted. They go again after three minutes
+without use, or at a loading screen. The lightning uses it: a strike asks once its source is found in the clouds, and its masks
+gather frames only from the adoption on. Clouds without a source for a strike cost nothing.
 
 ## Candidates
 
-Largest first, sizes at 3440x1440. Some overlap: Scaleform's scratch is among the transient textures, and SSGI's specular
-among its outputs. Without frame placement the candidates come to about 470 MiB.
+Largest first, sizes at 3440x1440. Scaleform's scratch is also among the transient textures.
 
 ### Transient textures with memory of their own (302 MiB)
 
 The G-buffer's indirect targets (`kINDIRECT`, `kRAWINDIRECT` and their downscaled and previous forms), `kSHADOW_MASK`,
 `kSNOW_SWAP`, the per-frame copies of `kMAIN` and `kREFRACTION_NORMALS`, `kPOST_ZPREPASS_COPY` and Scaleform's four scratch
 textures. Each is written and read within one frame, but a graph aliases only its own transients, and these are shared by
-several epochs or exported to D3D11. ORG's frame placement (`ORG_FRAME_PLACEMENT=1`) places them over the whole frame and
-would alias them; it is off because a placement change corrupts the image (dclf-open-defects.md). The peak of live
-candidates is about 500 MiB, in the Deferred stage, so placement would save about 190-250 MiB.
-
-**To find out:** whether placement made a frame-revision input, adopted whole at one Begin, removes the corruption, and what
-a layout change then costs (a timeline wait per queue, or disjoint bytes for a few frames).
+several epochs or exported to D3D11. The D3D11 handles do not stop it: in native these are ORG images, and the handle follows a
+move at the seal. ORG's frame placement (`ORG_FRAME_PLACEMENT=1`, off by default)
+places them over the whole frame and aliases them. That saves about 60 MB at 1920x1080 and 205 MB at 3440x1440.
 
 ### SSGI's outputs below full resolution (108 MiB)
 
@@ -58,27 +74,6 @@ Four screen-sized scratch textures kept across the UI runs of a frame, declared 
 **To find out:** how many a frame's menus actually use, and whether they can be made on first use and sized to the menu's
 rectangle.
 
-### Compute SAO histories (81 MiB)
-
-`ImageSpace::SAOCSRawAO0` to `3`. Nothing reads the result of the compute form. **To find out:** when the compute form
-runs at all, and whether gating the textures on its flag leaves a reader without input.
-
-### Lightning (78 MiB)
-
-`PhysicalSky::LightningHistory` and `LightningMask` (history) and `LightningChannels` (per frame) exist with no storm.
-**To find out:** what decides that a storm is possible, and how many frames of history the first lightning needs.
-
-### TAA water history (78 MiB)
-
-`ImageSpace::TAAWaterHistory0` and `1`. Only TAA's water form reads them (`taa+0x38`, `bTAAWater`, console `ttaaw`).
-**To find out:** a frame variable for the water form, and what the first frames after it turns on read (one texel, or a
-reset).
-
-### SSGI specular while specular is off (78 MiB)
-
-Its specular output and history are written under `GI_SPECULAR` only, but always allocated. **To find out:** whether
-anything samples them with specular off. The known change is two writes put under `#ifdef GI_SPECULAR`.
-
 ### Terrain Blending while off (51 MiB, and 20 MiB of mask)
 
 `TerrainBlending::TerrainDepth`, `BlendedDepth`, `BlendedDepth16` and `Mask` are allocated with the feature off, read across
@@ -91,15 +86,10 @@ one-texel texture, and whether `Mask` can be read from depth.
 History and exported only because `MakeTexture2D` makes every texture that way. **To find out:** whether any of them is read
 after PreMain, by D3D11 among others.
 
-### ImageSpace::SAO (20 MiB)
-
-Kept for the fog-only composite, which ignores its value. **To find out:** whether it can be per frame, with a stand-in
-for the fog-only form.
-
 ### Not looked at yet
 
 -   **Persistent by default (92 MiB):** 18 textures that were never given a lifetime. Each needs its readers listed.
--   **Used within a frame, kept for the session (296 MiB):** among them `kIMAGESPACE_TEMP_COPY`, the volumetric lighting
+-   **Used within a frame, kept for the session (296 MiB):** among them the volumetric lighting
     composite inputs, Screen-Space Shadows' texture and the screenshot's `CleanScene`. Physical Sky's `Vol*` textures are read
     by the next frame's reflections, so they are history in practice.
 -   **`kMAIN_COPY` (20 MiB):** the world chain no longer writes it, but refraction and the menus route the scene through it

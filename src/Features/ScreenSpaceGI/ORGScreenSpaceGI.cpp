@@ -101,9 +101,6 @@ namespace
 		bool operator==(const Config&) const = default;
 
 		bool FullRes() const { return resolutionMode == 0; }
-		// The shaders touch the specular textures with specular GI or the temporal denoiser on.
-		bool SpecularTextures() const { return specular || temporal; }
-
 		/** @brief From a revision's values (or the newest written ones, with Inputs(nullptr)). */
 		static Config For(const Frame::Inputs& a_in)
 		{
@@ -521,7 +518,7 @@ struct ORGScreenSpaceGI::Impl
 			state->aoScratch = scratch[kAo].Get();
 			state->yScratch = scratch[kY].Get();
 			state->coCgScratch = scratch[kCoCg].Get();
-			if (config.SpecularTextures()) {
+			if (config.specular) {
 				state->spec = history[kSpecular].Get();
 				state->specScratch = scratch[kSpecular].Get();
 			}
@@ -657,7 +654,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 				a_name, std::move(dependencies),
 				[a_format, a_specular, a_partner](const Frame::Inputs& a_in) {
 					const auto config = Config::For(a_in);
-					const bool exists = config.enabled && (!a_specular || config.SpecularTextures()) && (!a_partner || !config.FullRes());
+					const bool exists = config.enabled && (!a_specular || config.specular) && (!a_partner || !config.FullRes());
 					return TextureDesc(a_format, 1, exists ? SizeFor(a_in) : Vars::Extent2D{ 1, 1 });
 				},
 				options,
@@ -681,7 +678,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 				a_name, DependsOn(Vars::DisplaySize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode, s.EnableTemporalDenoiser),
 				[a_format, a_specular](const Frame::Inputs& a_in) {
 					const auto config = Config::For(a_in);
-					const bool exists = config.enabled && config.FullRes() && (!a_specular || config.SpecularTextures());
+					const bool exists = config.enabled && config.FullRes() && (!a_specular || config.specular);
 					return TextureDesc(a_format, 1, exists ? SizeFor(a_in) : Vars::Extent2D{ 1, 1 });
 				},
 				GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });

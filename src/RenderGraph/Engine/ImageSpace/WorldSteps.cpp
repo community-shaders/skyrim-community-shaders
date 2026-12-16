@@ -64,7 +64,7 @@ namespace RenderGraph::Engine::ImageSpace
 			// ENABLESSR is in the engine's SSR defines only while Dynamic Cubemaps is loaded.
 			const auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 			const std::uint32_t ssr = dynamicCubemaps.loaded && a_values.Get(dynamicCubemaps.settings.EnabledSSR) ? 1u : 0u;
-			return WorldKey{ a_values.Get(Frame::Vars::DisplaySize()), shape->saoLevels, shape->effects, shape->states, ssr };
+			return WorldKey{ a_values.Get(Frame::Vars::DisplaySize()), shape->saoLevels, shape->effects, shape->states, ssr, shape->sao };
 		}
 
 		void BuildWorldSteps(WorldBuild& a_build);
@@ -188,7 +188,8 @@ namespace RenderGraph::Engine::ImageSpace
 					d.inputs[0] = v == 2 ? Owned(world.ssrMask) : Normals(v);
 					d.inputs[1] = Engine(T::kMAIN);
 					d.inputs[2] = mainDepth;
-					d.inputs[3] = Engine(T::kMAIN_ONLY_ALPHA);
+					// The engine binds kMAIN_ONLY_ALPHA, last frame's alpha draws, which nothing draws into here.
+					d.inputs[3] = StepTexture::Engine(kDefaultTextureInput | 0);
 					d.inputs[4] = reflections;
 					d.samplers[1] = { 0, 1 };
 					d.samplers[3] = { 0, 1 };
@@ -231,6 +232,9 @@ namespace RenderGraph::Engine::ImageSpace
 					d.inputs[0] = depthCopy;
 					Add(WorldScope::Ssao, kFocusDepthEffect, 0, std::move(d));
 				}
+				// Without SAO its textures are one texel, so no build may hold a pass that writes them.
+				if (!key.sao)
+					return;
 				// Variant bit 0 is the normals parity, bit 1 the history written. The temporal form reads the other history.
 				for (const bool temporal : { true, false })
 					for (std::uint16_t h = 0; h < 2; ++h)
@@ -275,15 +279,16 @@ namespace RenderGraph::Engine::ImageSpace
 				// Form 3, with neither SAO nor fog, is a copy of kMAIN to itself and has no pass.
 				// Variant: form in the high byte, blur in bit 1, normals parity in bit 0.
 				constexpr std::array<E::ImageSpaceEffectEnum, 3> kComposite{ E::ISSAOCompositeSAO, E::ISSAOCompositeSAOFog, E::ISSAOCompositeFog };
-				for (std::uint16_t form = 0; form < 3; ++form)
+				for (std::uint16_t form = key.sao ? 0 : 2; form < 3; ++form)
 					for (std::uint16_t blur = 0; blur < 2; ++blur)
 						for (std::uint16_t p = 0; p < 2; ++p) {
 							StepDesc d{ .name = fmt::format("sao.composite{}{}.n{}", form, blur ? ".blurred" : "", p), .output = Engine(T::kMAIN), .area = StepArea::Render };
 							d.inputs[0] = Engine(T::kSNOW_SWAP);
-							d.inputs[1] = Owned(world.sao);
+							if (form < 2)
+								d.inputs[1] = Owned(world.sao);
 							d.inputs[2] = depthCopy;
 							d.inputs[3] = Normals(p);
-							d.inputs[4] = Engine(T::kSNOW_SPECALPHA);
+							// t4, the engine's kSNOW_SPECALPHA, stays empty: the shader does not read it.
 							d.inputs[5] = Engine(T::kSHADOW_MASK);
 							d.inputs[6] = Engine(blur ? T::kSSR : T::kSSR_RAW);
 							d.samplers[6] = { 0, 1 };
@@ -356,7 +361,8 @@ namespace RenderGraph::Engine::ImageSpace
 			a_build.saoLevels = a_key.saoLevels;
 			a_build.contrastLevel = ContrastLevel(a_build.saoLevels, main);
 			MakeTransient(world.ssrMask, RE::RENDER_TARGET::kNORMAL_TAAMASK_SSRMASK_DOWNSAMPLED, "ImageSpace::SSRMaskDownsampled");
-			MakeTransient(world.saoTemp, RE::RENDER_TARGET::kSAO_TEMP_BLUR, "ImageSpace::SAOBlurTemp");
+			if (a_key.sao)
+				MakeTransient(world.saoTemp, RE::RENDER_TARGET::kSAO_TEMP_BLUR, "ImageSpace::SAOBlurTemp");
 			KeptExtentLike(world.sao, RE::RENDER_TARGET::kSAO);
 			for (auto& history : world.saoHistory)
 				KeptExtentLike(history, RE::RENDER_TARGET::kSAO_RAWAO);
@@ -485,6 +491,15 @@ namespace RenderGraph::Engine::ImageSpace
 		return true;
 	}
 
+	bool HistoryDescLike(std::int32_t a_like, bool a_kept, D3D11_TEXTURE2D_DESC& a_desc, const Frame::Inputs& a_in)
+	{
+		if (!OwnedDescLike(a_like, a_desc, &a_in))
+			return false;
+		if (!a_kept)
+			a_desc.Width = a_desc.Height = 1;
+		return true;
+	}
+
 	void MakeTransient(OwnedTarget& a_out, const D3D11_TEXTURE2D_DESC& a_desc, std::string_view a_name)
 	{
 		a_out.transient = Frame::Resources::Texture2D(a_name, a_desc);
@@ -552,10 +567,17 @@ namespace RenderGraph::Engine::ImageSpace
 	void DeclareWorldSteps()
 	{
 		auto& world = World();
-		// The fog-only composite reads the blurred AO in frames where SAO drew nothing, so it is kept across frames.
-		DeclareKept(world.sao, RE::RENDER_TARGET::kSAO, "ImageSpace::SAO");
-		DeclareKept(world.saoHistory[0], RE::RENDER_TARGET::kSAO_RAWAO, "ImageSpace::SAORawAO0");
-		DeclareKept(world.saoHistory[1], RE::RENDER_TARGET::kSAO_RAWAO, "ImageSpace::SAORawAO1");
+		// One texel until the SAO is on. Its steps and the composites that read it switch in with the same revision.
+		const auto declareSao = [](OwnedTarget& a_out, RE::RENDER_TARGET a_like, std::string_view a_name) {
+			const auto like = static_cast<std::int32_t>(a_like);
+			DeclareKept(a_out, a_name, Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineImageSpace()),
+				[like](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) {
+					return HistoryDescLike(like, a_in.Get(Frame::Vars::EngineImageSpace()).sao, a_desc, a_in);
+				});
+		};
+		declareSao(world.sao, RE::RENDER_TARGET::kSAO, "ImageSpace::SAO");
+		declareSao(world.saoHistory[0], RE::RENDER_TARGET::kSAO_RAWAO, "ImageSpace::SAORawAO0");
+		declareSao(world.saoHistory[1], RE::RENDER_TARGET::kSAO_RAWAO, "ImageSpace::SAORawAO1");
 		// EnabledSSR picks the SSR raymarch's program, so its change registers the clients again with a revision. The ratios are no
 		// dependency: the render-size viewports are latched at each draw.
 		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineImageSpace(), globals::features::dynamicCubemaps.settings.EnabledSSR);

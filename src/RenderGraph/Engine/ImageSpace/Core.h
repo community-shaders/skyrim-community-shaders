@@ -185,9 +185,9 @@ namespace RenderGraph::Engine::ImageSpace
 		{ Effects::ISSAOBlurV, "ISSAOBlurV", "ISSAOBlur.hlsl", 1, 0b1, 1 },
 		// t0 source, t1 kSAO, t2 depth, t3 SSR mask, t4 snow specular alpha, t5 shadow mask, t6 reflections.
 		// CS's IBL and fog headers also read their features' outputs.
-		{ Effects::ISSAOCompositeSAO, "ISSAOCompositeSAO", "ISSAOComposite.hlsl", 7, 0b1111111, 7, 0, false, 1, true },
-		{ Effects::ISSAOCompositeFog, "ISSAOCompositeFog", "ISSAOComposite.hlsl", 7, 0b1111111, 7, 0, false, 1, true },
-		{ Effects::ISSAOCompositeSAOFog, "ISSAOCompositeSAOFog", "ISSAOComposite.hlsl", 7, 0b1111111, 7, 0, false, 1, true },
+		{ Effects::ISSAOCompositeSAO, "ISSAOCompositeSAO", "ISSAOComposite.hlsl", 7, 0b1101111, 7, 0, false, 1, true },
+		{ Effects::ISSAOCompositeFog, "ISSAOCompositeFog", "ISSAOComposite.hlsl", 7, 0b1101101, 7, 0, false, 1, true },
+		{ Effects::ISSAOCompositeSAOFog, "ISSAOCompositeSAOFog", "ISSAOComposite.hlsl", 7, 0b1101111, 7, 0, false, 1, true },
 		// The compute SAO (Main::Draw, SE 100526 / AE 107252). Depth to the first three camera Z mips (u0 to u2), the raw AO from
 		// t0 camera Z, t1 the other history and t2 motion vectors, then the two blur passes.
 		{ Effects::ISSAOCameraZAndMipsCS, "ISSAOCameraZAndMipsCS", "ISSAOCameraZAndMipsCS.hlsl", 1, 0b1, 0, 0, true, 3 },
@@ -413,6 +413,8 @@ namespace RenderGraph::Engine::ImageSpace
 		bool executed = false;
 		// The engine has made its ImageSpace manager, effects and blend states. Until then each Begin raises the shape (RaiseShape).
 		bool shapeMade = false;
+		// The compute SAO has run, so its textures stay for the session (ImageSpaceShape::saoCs).
+		bool saoCsRan = false;
 		std::array<PostClient, 10> post{};
 		std::vector<std::shared_ptr<const void>> postKeep;
 		std::uint64_t taken = 0, batches = 0, lost = 0;

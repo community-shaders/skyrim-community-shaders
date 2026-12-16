@@ -81,10 +81,11 @@ public:
 	/**
 	* @brief In place of a full-resolution target's creation (EnsureVolumetricScreenResources), at setup. A twin declared on the
 	* display size and the sky's and the clouds' toggles: the display size while both are on, one texel otherwise. Every version
-	* is born a_neutral. Null outside graph mode: make a D3D11 texture. In graph mode a failure is fatal.
+	* is born a_neutral. With a_lightning it also needs the lightning's memory demand, and its versions neither restart the
+	* clouds' history nor count in OutputsWritten. Null outside graph mode: make a D3D11 texture. In graph mode a failure is fatal.
 	*/
 	static Texture2D* MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_desc, const char* a_name, std::string_view a_publishedId,
-		const std::array<float, 4>& a_neutral);
+		const std::array<float, 4>& a_neutral, bool a_lightning);
 
 	/**
 	* @brief ORGPhysicalSky::BeginFrame's. Points the screen targets' D3D11 wrappers at their bound versions. A new version is born

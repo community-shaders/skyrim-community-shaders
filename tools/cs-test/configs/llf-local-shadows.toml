@@ -137,8 +137,8 @@ frames = 300
 do = "shot"
 arg = "on"
 
-# The slot count goes back first: 32 slots at the engine's 4096 resolution are 2 GiB of R32F, which
-# native Vulkan cannot make on an 8 GB card.
+# The slot count goes back first: 32 slots at the engine's 4096 resolution are 1 GiB of R16_UNORM, a lot
+# for an 8 GB card.
 [[steps]]
 at = "previous"
 frames = 1

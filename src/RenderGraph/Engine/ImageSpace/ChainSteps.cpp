@@ -20,6 +20,7 @@
 #include "Deferred.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "Features/Upscaling.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
@@ -162,6 +163,25 @@ namespace RenderGraph::Engine::ImageSpace
 			return kFirst + static_cast<std::int32_t>(a_levels) - 1 + 2 * static_cast<std::int32_t>(a_parity);
 		}
 
+		/** @brief Which of the chain's temporal steps can run at a revision's values. */
+		struct Temporal
+		{
+			bool taa = false, taaWater = false, saoCs = false;
+		};
+
+		/**
+		* @brief The steps left out have histories of one texel, so no build may hold a pass that writes them. TAA runs only while the adopted
+		* revision's method is TAA (PostChain::Read), so its steps and histories switch in with it. Without Upscaling the game's setting decides,
+		* which nothing here follows.
+		*/
+		template <class Values>
+		Temporal TemporalOf(const Values& a_values)
+		{
+			const auto shape = a_values.Get(Frame::Vars::EngineImageSpace());
+			const bool taa = !globals::features::upscaling.loaded || a_values.Get(Frame::Vars::UpscaleMethod()) == Frame::Vars::Upscaler::TAA;
+			return { .taa = taa, .taaWater = taa && shape.taaWater, .saoCs = shape.saoCs };
+		}
+
 		/** @brief The chain's key at a revision's values, or none while the engine is not ready for it. */
 		template <class Values>
 		std::optional<ChainKey> ChainKeyOf(const Values& a_values)
@@ -169,8 +189,9 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto shape = ReadyShape(a_values);
 			if (!shape || !IS().on)
 				return std::nullopt;
+			const auto temporal = TemporalOf(a_values);
 			return ChainKey{ a_values.Get(Frame::Vars::DisplaySize()), a_values.Get(Frame::Vars::HdrOutputTarget()), shape->luminanceLevels, shape->effects,
-				shape->states };
+				shape->states, temporal.taa, temporal.taaWater, temporal.saoCs };
 		}
 
 		void BuildChainSteps(ChainBuild& a_build);
@@ -335,12 +356,14 @@ namespace RenderGraph::Engine::ImageSpace
 		class ChainStepList
 		{
 		public:
-			explicit ChainStepList(const ChainSteps& a_chain) :
-				chain(a_chain), kFinal(a_chain.final) {}
+			ChainStepList(const ChainSteps& a_chain, const ChainKey& a_key) :
+				chain(a_chain), key(a_key), kFinal(a_chain.final) {}
 
 			/** @brief The compute SAO, which Main::Draw runs before the chain. Part 0. */
 			void AddSaoCs()
 			{
+				if (!key.saoCs)
+					return;
 				// The compute SAO (100526 / 107252), which Main::Draw runs after the world render and before RenderWorldPostProcess. The
 				// camera Z pass is half the render size in groups and writes the first three mips of kSAO_CAMERAZ. With bSAO_CS_Downscaled
 				// the later passes use the half-size targets (DS, + 1). The raw AO writes kSAO_RAWAO + DS + 2 x parity and reads the other
@@ -473,11 +496,20 @@ namespace RenderGraph::Engine::ImageSpace
 			/** @brief TAA, direct with its copy back and routed, and the routed build's pass-through copy. Part 2. */
 			void AddTaa()
 			{
+				if (key.taa)
+					AddTaaSteps();
+				AddTaaThrough();
+			}
+
+			void AddTaaSteps()
+			{
 				// CS's history pair replaces kTEMPORAL_AA_ACCUMULATION_1/2. t2 motion vectors, t3 depth, t4 TAA mask, t5 the frame's normals target.
 				// The water form (bTAAWater) draws in the world form's place. Its water history stands in for the engine's pair
 				// (taaWaterHistory): at the frame's history parity h it writes kTEMPORAL_AA_WATER_1 + h and reads the other at t6.
 				for (const bool routed : { false, true }) {
-					for (const bool water : { false, true })
+					for (const bool water : { false, true }) {
+						if (water && !key.taaWater)
+							continue;
 						for (std::uint16_t h = 0; h < 2; ++h)
 							for (std::uint16_t n = 0; n < 2; ++n) {
 								StepDesc d{ .name = fmt::format("taa{}.h{}.n{}{}", water ? ".water" : "", h, n, routed ? ".routed" : ""),
@@ -502,13 +534,18 @@ namespace RenderGraph::Engine::ImageSpace
 									static_cast<std::uint16_t>(Variant::Taa(h, n) | (routed ? Variant::kTaaRouted : 0)), std::move(d), !routed);
 								steps.back().route = routed ? ChainRoute::kRouted : ChainRoute::kDirect;
 							}
+					}
 					if (!routed) {
 						CopyBack(2, ChainGroup::kTaa, true, "taa.copyback");
 						steps.back().route = ChainRoute::kDirect;
 					}
 				}
+			}
+
+			/** @brief The copy for a routed build's frame whose tonemap wrote the scratch but drew no TAA. Part 2. */
+			void AddTaaThrough()
+			{
 				{
-					// Used in a routed build's frame whose tonemap wrote the scratch but drew no TAA.
 					ChainStep pending{ .part = 2, .group = ChainGroup::kTonemap, .key = { WorldScope::None, E::ISCopy, 2 }, .copy = true, .ldr = true, .through = true,
 						.route = ChainRoute::kRouted };
 					pending.desc.name = "taa.through";
@@ -747,6 +784,7 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 
 			const ChainSteps& chain;
+			const ChainKey& key;
 			const std::int32_t kFinal;
 			const StepTexture mainDepth = StepTexture::Engine(kDepthInput | 0);
 		};
@@ -984,7 +1022,7 @@ namespace RenderGraph::Engine::ImageSpace
 			if (!MakeChainTargets(a_build))
 				return;
 			const auto& chain = Chain();
-			ChainStepList list(chain);
+			ChainStepList list(chain, a_build.key);
 			list.AddSaoCs();
 			list.AddLensFlares();
 			list.AddComposites();
@@ -1308,18 +1346,26 @@ namespace RenderGraph::Engine::ImageSpace
 		auto& chain = Chain();
 		// Kept across frames so a frame whose bloom lags reads the last bloom, not an unwritten transient.
 		DeclareKept(chain.bloom, T::kHDR_BLOOM, "ImageSpace::Bloom");
-		DeclareKept(chain.taaHistory[0], T::kTEMPORAL_AA_ACCUMULATION_1, "ImageSpace::TAAHistory0");
-		DeclareKept(chain.taaHistory[1], T::kTEMPORAL_AA_ACCUMULATION_1, "ImageSpace::TAAHistory1");
+		const auto temporalDependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineImageSpace(), Frame::Vars::UpscaleMethod());
+		for (std::uint32_t i = 0; i < chain.taaHistory.size(); ++i)
+			DeclareKept(chain.taaHistory[i], fmt::format("ImageSpace::TAAHistory{}", i), temporalDependencies,
+				[](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) {
+					return HistoryDescLike(static_cast<std::int32_t>(T::kTEMPORAL_AA_ACCUMULATION_1), TemporalOf(a_in).taa, a_desc, a_in);
+				});
 		for (std::uint32_t i = 0; i < chain.taaWaterHistory.size(); ++i) {
 			const auto like = static_cast<std::int32_t>(T::kTEMPORAL_AA_WATER_1) + static_cast<std::int32_t>(i);
-			DeclareKept(chain.taaWaterHistory[i], fmt::format("ImageSpace::TAAWaterHistory{}", i), Frame::DependsOn(Frame::Vars::DisplaySize()),
-				[like](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) { return OwnedDescLike(OwnedLike(like, T::kTEMPORAL_AA_ACCUMULATION_1, &a_in), a_desc, &a_in); });
+			DeclareKept(chain.taaWaterHistory[i], fmt::format("ImageSpace::TAAWaterHistory{}", i), temporalDependencies,
+				[like](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) {
+					return HistoryDescLike(OwnedLike(like, T::kTEMPORAL_AA_ACCUMULATION_1, &a_in), TemporalOf(a_in).taaWater, a_desc, a_in);
+				});
 		}
 		for (std::uint32_t i = 0; i < chain.saoCsHistory.size(); ++i) {
 			const auto like = static_cast<std::int32_t>(T::kSAO_RAWAO) + static_cast<std::int32_t>(i);
 			const auto full = static_cast<std::int32_t>(T::kSAO_RAWAO) + static_cast<std::int32_t>(i & 2);
-			DeclareKept(chain.saoCsHistory[i], fmt::format("ImageSpace::SAOCSRawAO{}", i), Frame::DependsOn(Frame::Vars::DisplaySize()),
-				[like, full](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) { return OwnedDescLike(OwnedLike(like, full, &a_in), a_desc, &a_in); });
+			DeclareKept(chain.saoCsHistory[i], fmt::format("ImageSpace::SAOCSRawAO{}", i), temporalDependencies,
+				[like, full](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) {
+					return HistoryDescLike(OwnedLike(like, full, &a_in), TemporalOf(a_in).saoCs, a_desc, a_in);
+				});
 		}
 		// The pair follows the luminance chain's last level. One texel like the first level while the levels have no pair.
 		for (std::uint32_t parity = 0; parity < 2; ++parity)
@@ -1337,7 +1383,7 @@ namespace RenderGraph::Engine::ImageSpace
 		for (const auto& target : chain.adapt)
 			PublishedResources::Publish(*target.texture);
 		// The ratios are no dependency: the VL composite's render-size viewport is latched at each draw.
-		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::HdrOutputTarget(), Frame::Vars::EngineImageSpace());
+		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::HdrOutputTarget(), Frame::Vars::EngineImageSpace(), Frame::Vars::UpscaleMethod());
 		chain.group.Declare(kChainParts, dependencies, [](const Frame::Inputs& a_in) { return ChainKeyOf(a_in); },
 			[](ChainBuild& a_build) { BuildChainSteps(a_build); });
 	}
@@ -1499,6 +1545,9 @@ namespace RenderGraph::Engine::ImageSpace
 		using E = Effects;
 		auto& state = IS();
 		auto& chain = Chain();
+		// The first run asks for the textures and steps. Until the revision with them is adopted, the draws below are lag.
+		if (!std::exchange(state.saoCsRan, true))
+			RaiseShape("ImageSpace: the compute SAO ran");
 		const auto id = kEffects[a_effect].id;
 		constexpr auto segment = Frame::SegmentId::Post;
 		const auto downscaled = static_cast<std::uint16_t>(SaoCsDownscaled() ? 1u : 0u);

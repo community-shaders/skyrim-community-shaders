@@ -583,8 +583,9 @@ void RenderUpperViewPixel(uint2 tid)
 	RWTexTr[pixel] = saturate(result.transmittance);
 	RWTexLum[pixel] = float4(clamp(result.color.rgb, 0.0, 65504.0), saturate(result.color.a));
 	RWTexAux[pixel] = result.metadata;
-	// A new source invalidates only its mask, not the cloud's color history.
-	RWLightningMask[pixel] = Lightning::ResolveMasks(result.lightning, currentValid ? current.lightning : float2(0, 0));
+	// A new source invalidates only its mask, not the cloud's color history. Without a source the masks may be one texel.
+	if (Lightning::HasAnySource())
+		RWLightningMask[pixel] = Lightning::ResolveMasks(result.lightning, currentValid ? current.lightning : float2(0, 0));
 }
 
 float3 CloudCubeDirection(float2 pixel, uint face, uint size)

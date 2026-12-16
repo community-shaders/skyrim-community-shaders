@@ -120,15 +120,25 @@ namespace
 		return LightLimitFix::LocalShadowSlotsFor(a_values.Get(LocalShadowSettings().LocalShadowSlots));
 	}
 
-	/** @brief The graph's copy writes the cache as a 32-bit float storage image. */
-	D3D11_TEXTURE2D_DESC LocalShadowCacheDesc(std::uint32_t a_resolution, std::uint32_t a_slots)
+	/**
+	* @brief The format that holds the engine map's depths exactly: a 16-bit map's values encode unchanged as R16_UNORM, and
+	* the copy only takes their minimum. Anything else keeps 32-bit floats.
+	*/
+	DXGI_FORMAT LocalShadowCacheFormat(DXGI_FORMAT a_engine)
+	{
+		const bool sixteenBits = a_engine == DXGI_FORMAT_R16_TYPELESS || a_engine == DXGI_FORMAT_D16_UNORM || a_engine == DXGI_FORMAT_R16_UNORM;
+		return sixteenBits ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R32_FLOAT;
+	}
+
+	/** @brief The graph's copy writes the cache as a storage image. */
+	D3D11_TEXTURE2D_DESC LocalShadowCacheDesc(std::uint32_t a_resolution, std::uint32_t a_slots, DXGI_FORMAT a_format)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = a_resolution;
 		desc.Height = a_resolution;
 		desc.MipLevels = 1;
 		desc.ArraySize = a_slots;
-		desc.Format = DXGI_FORMAT_R32_FLOAT;
+		desc.Format = a_format;
 		desc.SampleDesc.Count = 1;
 		desc.Usage = D3D11_USAGE_DEFAULT;
 		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
@@ -144,12 +154,17 @@ namespace
 		using namespace RenderGraph::Frame;
 		const auto& settings = LocalShadowSettings();
 		auto made = std::make_shared<LocalShadowCache>();
+		// The engine's shadow maps exist by now, and neither their format nor a declared texture's changes in a session.
+		const auto engine = Inputs(nullptr).Get(Vars::EngineShadowMap());
+		if (!engine.format)
+			RenderGraph::Fatal(ORGLocalShadows::kName, "the engine's shadow maps have no format yet");
+		const auto format = LocalShadowCacheFormat(static_cast<DXGI_FORMAT>(engine.format));
 		// Never aliased, and exported for the engine's pixel shaders at t103.
 		const GraphResources::Options exported{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV };
 		// One texel per slot while the cache is off (the existence rule). Named apart from the published id, as before.
 		made->texture = DeclareTexture2D(fmt::format("{} (cache)", ORGLocalShadows::kCacheId),
 			DependsOn(settings.LocalShadowResolution, settings.LocalShadowSlots, Vars::EngineShadowMap()),
-			[](const Inputs& a_in) { return LocalShadowCacheDesc(LocalShadowCacheResolution(a_in), LocalShadowCacheSlots(a_in)); },
+			[format](const Inputs& a_in) { return LocalShadowCacheDesc(LocalShadowCacheResolution(a_in), LocalShadowCacheSlots(a_in), format); },
 			exported, ExistsWhen(DependsOn(settings.EnableLocalShadows, Vars::EngineShadowMap()), [](const Inputs& a_in) { return LocalShadowCacheOn(a_in); }));
 		if (!made->texture->SRV())
 			RenderGraph::Fatal(ORGLocalShadows::kName, "the cache could not be made and exported");
@@ -399,6 +414,7 @@ ORGLocalShadows::Shape ORGLocalShadows::Adopted() const
 	Shape shape;
 	shape.slots = extent[2];
 	shape.resolution = extent[0];
+	shape.format = impl->cache->texture->Desc().Format;
 	shape.engineResolution = engine.size.width;
 	shape.engineSlices = engine.slices;
 	// The copy tree-reduces the engine's texels, so the ratio must be a power of two. A cache made for newer values waits for them.

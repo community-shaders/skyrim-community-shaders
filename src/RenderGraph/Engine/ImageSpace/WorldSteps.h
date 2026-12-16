@@ -24,6 +24,7 @@ namespace RenderGraph::Engine::ImageSpace
 		Frame::Vars::Extent2D display{};
 		std::uint32_t saoLevels = 0, effects = 0, states = 0;
 		std::uint32_t ssr = 0;  // Dynamic Cubemaps' EnabledSSR: the SSR raymarch's ENABLESSR permutation
+		bool sao = false;       // the SAO's textures, its steps and the composites that read it (ImageSpaceShape::sao)
 		friend bool operator==(const WorldKey&, const WorldKey&) = default;
 	};
 
@@ -57,6 +58,9 @@ namespace RenderGraph::Engine::ImageSpace
 	* version until that revision is adopted. With no values, the adopted version's.
 	*/
 	bool OwnedDescLike(std::int32_t a_like, D3D11_TEXTURE2D_DESC& a_desc, const Frame::Inputs* a_in = ProgramInputs());
+
+	/** @brief OwnedDescLike a_like at a_in's values while a_kept, else one texel of its format. */
+	bool HistoryDescLike(std::int32_t a_like, bool a_kept, D3D11_TEXTURE2D_DESC& a_desc, const Frame::Inputs& a_in);
 
 	/** @brief A registration's transient texture of a_desc. Fatal when it cannot be made. Render thread. */
 	void MakeTransient(OwnedTarget& a_out, const D3D11_TEXTURE2D_DESC& a_desc, std::string_view a_name);

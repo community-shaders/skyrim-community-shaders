@@ -90,7 +90,7 @@ Features also declare textures History or Persistent by default (`MakeTexture2D`
 exist.
 
 **What it costs.** Video memory on every card, most felt on small ones: about 190-250 MiB that placement would alias, and
-about 470 MiB that per-setting existence rules would free, at 3440x1440 (0.42 times that at 1080p, 1.67 times at 4K).
+about 130 MiB that per-setting existence rules would still free, at 3440x1440 (0.42 times that at 1080p, 1.67 times at 4K).
 
 **What would remove it.** Frame placement adopted whole at a frame revision, so shared transients alias safely; a lifetime
 and an existence condition stated for every texture a feature declares, with transient the default; and each candidate in

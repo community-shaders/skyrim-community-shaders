@@ -51,7 +51,7 @@ namespace RenderGraph::Engine::Targets
 		*   DOWNSCALED), kSHADOW_MASK, kSNOW_SWAP, the kMAIN, kREFRACTION_NORMALS and kUNDERWATER_MASK copies, and depth
 		*   kPOST_ZPREPASS_COPY. Guest mode keeps them Persistent: DXVK owns the images, so nothing could place them.
 		* - History: read in a later frame. kMAIN_COPY, kREFRACTION_NORMALS, kUNDERWATER_MASK, kWATER_DISPLACEMENT and its SWAP,
-		*   depth kMAIN_COPY (the next frame reads them); kMAIN_ONLY_ALPHA (SSR reads it before its clear); kNORMAL_TAAMASK_SSRMASK
+		*   depth kMAIN_COPY (the next frame reads them); kNORMAL_TAAMASK_SSRMASK
 		*   and its SWAP (parity); the temporal accumulations (kTEMPORAL_AA_ACCUMULATION, _UI_ACCUMULATION and _WATER, 1 and 2),
 		*   kWATER_1/2, and the _PREVIOUS targets kSAO_RAWAO_PREVIOUS (and DOWNSCALED) and kIMAGESPACE_VOLUMETRIC_LIGHTING_PREVIOUS.
 		*   They are born undefined, as the Persistent ones are: the engine writes each before it reads it in a new frame.
@@ -91,7 +91,6 @@ namespace RenderGraph::Engine::Targets
 			case RT::kSNOW_SWAP:
 				return Lifetime::Transient;
 			case RT::kMAIN_COPY:
-			case RT::kMAIN_ONLY_ALPHA:
 			case RT::kNORMAL_TAAMASK_SSRMASK:
 			case RT::kNORMAL_TAAMASK_SSRMASK_SWAP:
 			case RT::kWATER_DISPLACEMENT:

@@ -20,6 +20,7 @@
 	X(ImageSpaceShape)              \
 	X(FrameGen::PresentationConfig) \
 	X(::RenderGraph::Engine::Targets::ShapeTable) \
+	X(std::uint32_t)                \
 	X(std::uint64_t)
 
 #include "RenderGraph/Frame/VariablesLane.h"

@@ -47,6 +47,7 @@ public:
 	{
 		std::uint32_t slots = 0;
 		std::uint32_t resolution = 0;        // the cache's, square
+		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 		std::uint32_t engineResolution = 0;  // the engine's shadow maps', a power of two times the cache's
 		std::uint32_t engineSlices = 0;
 		explicit operator bool() const { return slots != 0; }

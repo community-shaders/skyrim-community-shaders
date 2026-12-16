@@ -127,6 +127,10 @@ namespace RenderGraph::Engine::ImageSpace
 			RaiseShape("ImageSpace at Begin, until the engine has made its ImageSpace");
 			const auto shape = RaisedShape();
 			state.shapeMade = shape.effects > 0 && shape.states == kShapeBlends.size();
+		} else if (TaaWaterNow() != RaisedShape().taaWater) {
+			RaiseShape("ImageSpace at Begin: TAA's water form changed");
+		} else if (SaoWanted() != RaisedShape().sao) {
+			RaiseShape("ImageSpace at Begin: the SAO was switched");
 		}
 	}
 
@@ -243,12 +247,17 @@ namespace RenderGraph::Engine::ImageSpace
 		return block ? &block->world : nullptr;
 	}
 
+	bool SaoDraws(const WorldSettings& a_world)
+	{
+		return a_world.saoOn && Frame::Vars::Adopted(Frame::Vars::EngineImageSpace()).sao;
+	}
+
 	bool WorldCompositeDraws(const WorldSettings& a_world)
 	{
 		// ISSAOComposite.hlsl's terms. Its snow term is off (CompositeInputs' row 5), and it adds SSR only where the normals target's z is 0
 		// and its w is not: the deferred composite writes both as 0 everywhere, and only the water's mask, with w 0, is drawn after it.
 		// Without SAO and fog the engine only copies.
-		if (a_world.saoOn)
+		if (SaoDraws(a_world))
 			return true;
 		// With the fog in Atmosphere and Fog's composite after the water, the shader leaves it out (SharedData::PostWaterComposite).
 		return a_world.saoFog && a_world.portalFog && (a_world.sparkleOnly || !globals::features::viewAtmosphere.CompositeEnabled());

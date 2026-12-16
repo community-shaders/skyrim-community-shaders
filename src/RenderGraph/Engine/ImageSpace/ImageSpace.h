@@ -63,6 +63,12 @@ namespace RenderGraph::Engine::ImageSpace
 	bool WorldCompositeDraws(const WorldSettings& a_world);
 
 	/**
+	* @brief Whether the frame draws the SAO: it is on, and the adopted revision has its textures and steps. Until then a frame is
+	* drawn without it. Render owner.
+	*/
+	bool SaoDraws(const WorldSettings& a_world);
+
+	/**
 	* @brief Whether a save's screenshot is due, that is the snapshot's save screenshot count is ahead of the last copy.
 	* False before the first snapshot. Render owner.
 	*/

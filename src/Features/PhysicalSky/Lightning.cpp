@@ -3,6 +3,7 @@
 #include "Snapshot/FrameCamera.h"
 
 #include "Features/PhysicalSky/ORGVolumetricClouds.h"
+#include "RenderGraph/Frame/MemoryDemand.h"
 #include "Util.h"
 #include "Utils/GameThread.h"
 #include "Utils/ThreadSide.h"
@@ -442,8 +443,18 @@ void SkyLightning::StartFlash(const PhysicalSky& physicalSky)
 	thunder.push_back(sound);
 }
 
+/** @brief Whether the frame's masks and channels have their memory. The D3D11 textures always do. Render thread. */
+static bool HasMemory()
+{
+	using namespace RenderGraph::Frame;
+	return !ORGVolumetricClouds::On() || MemoryDemand::Held(MemoryDemand::Use::Lightning);
+}
+
 void SkyLightning::CloudFrameComplete(bool historyValid)
 {
+	// Without its memory a mask keeps nothing, so no frame prepared a source yet.
+	if (!HasMemory())
+		return;
 	if (HasSource())
 		preparedFrames = historyValid ? preparedFrames + 1u : 1u;
 	if (pendingPhase == Phase::Preparing)
@@ -490,6 +501,14 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 	if (const double elapsed = physicalSky.frameGameDelta; std::isfinite(elapsed))
 		time += std::clamp(elapsed, 0.0, 0.25);
 	color = settings.lightning.color;
+	// A loading screen can take the memory from under a source. It is prepared again, and a discharge is over.
+	if (!HasMemory()) {
+		preparedFrames = pendingFrames = 0;
+		if (phase == Phase::Flashing) {
+			phase = Phase::Idle;
+			replay = false;
+		}
+	}
 	if (pendingPhase == Phase::Readback) {
 		ReadSource(physicalSky);
 		if (pendingPhase == Phase::Readback && time - queryStart > 2.0) {
@@ -547,6 +566,9 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 			replay = false;
 		}
 	}
+	// Asked for once a source was found: in weather without one the queries go on, and need none of it.
+	if (HasSource() || pendingPhase == Phase::Preparing)
+		RenderGraph::Frame::MemoryDemand::Want(RenderGraph::Frame::MemoryDemand::Use::Lightning);
 	for (auto& sound : thunder) {
 		if (!sound.played && time >= sound.time) {
 			// Engine audio is the game thread's: the play is posted to the main tick, after the frame's jobs.

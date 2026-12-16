@@ -58,8 +58,11 @@ public:
 
 	/** @brief Registers the loading screen listener that resets the temporal history. */
 	virtual void PostPostLoad() override;
+	virtual void DataLoaded() override;
 	/** @brief Creates GPU textures, samplers, constant buffers, and compiles compute shaders. */
 	virtual void SetupResources() override;
+	/** @brief Writes the Vanilla SSAO setting to the engine's toggle, once the engine has made its ImageSpace. */
+	void ApplyVanillaSSAO();
 	/** @brief Creates the D3D11 path's textures, sized as kMAIN (SetupResources, or the first D3D11 frame). */
 	void CreateTextures();
 	/** @brief Before the DeferredPasses anchor: the graph path notes new engine inputs. Its programs, textures and client follow the frame revisions. */

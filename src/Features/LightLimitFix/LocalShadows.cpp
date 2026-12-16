@@ -474,15 +474,15 @@ void LightLimitFix::FollowLocalShadowGraph()
 	localShadowCacheResolution = shape.resolution;
 	localShadowEngineResolution = shape.engineResolution;
 	localShadowEngineSlices = shape.engineSlices;
-	localShadowCacheFormat = shape.slots ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN;
+	localShadowCacheFormat = shape.format;
 	localShadowSliceOwner.assign(shape.slots, nullptr);
 	for (auto& caster : localShadowCasters) {
 		caster.slice = -1;
 		caster.lastRenderedFrame = 0;
 	}
 	if (shape.slots)
-		logger::info("[LLF] Local shadow cache: {} slots at {}x{} (R32_FLOAT), engine shadow maps {}x{} ({} slices), render graph copy, from the adopted frame revision",
-			shape.slots, shape.resolution, shape.resolution, shape.engineResolution, shape.engineResolution, shape.engineSlices);
+		logger::info("[LLF] Local shadow cache: {} slots at {}x{} ({}), engine shadow maps {}x{} ({} slices), render graph copy, from the adopted frame revision",
+			shape.slots, shape.resolution, shape.resolution, shape.format == DXGI_FORMAT_R16_UNORM ? "R16_UNORM" : "R32_FLOAT", shape.engineResolution, shape.engineResolution, shape.engineSlices);
 	else
 		logger::info("[LLF] Local shadow cache: off in the adopted frame revision");
 }
