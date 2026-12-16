@@ -8,3 +8,7 @@
 	path = extern/FidelityFX-SDK
 	url = https://github.com/alandtse/FidelityFX-SDK-DX11
 	branch = optiscaler-build
+[submodule "extern/CS-LOD"]
+	path = extern/CS-LOD
+	url = https://github.com/panthuncia/CS-LOD.git
+	branch = dynamic-lod

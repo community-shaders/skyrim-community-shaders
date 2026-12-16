@@ -15,6 +15,27 @@ if(DEVBENCH_BRIDGE)
     list(APPEND VCPKG_MANIFEST_FEATURES "devbench-bridge")
 endif()
 
+# CS-LOD, which makes the LOD of the Runtime Dynamic LOD feature; before project() for the same reason.
+# Without its submodules, the feature only fixes large references.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/extern/CS-LOD/external/tesworld/CMakeLists.txt")
+    set(_cslod_present ON)
+else()
+    set(_cslod_present OFF)
+endif()
+option(
+    RUNTIME_LOD
+    "Make LOD at the game's start (requires the extern/CS-LOD submodule and its own)"
+    ${_cslod_present}
+)
+if(RUNTIME_LOD)
+    list(APPEND VCPKG_MANIFEST_FEATURES "runtime-lod")
+    list(
+        APPEND
+        VCPKG_OVERLAY_PORTS
+        "${CMAKE_CURRENT_LIST_DIR}/extern/CS-LOD/ports/meshoptimizer"
+    )
+endif()
+
 project(
     # gersemi: ignore
     CommunityShaders
@@ -72,6 +93,7 @@ message("\tZip to dist: ${ZIP_TO_DIST}")
 message("\tAIO Zip to dist: ${AIO_ZIP_TO_DIST}")
 message("\tTracy profiler: ${TRACY_SUPPORT}")
 message("\tNsight Perf: ${NVPERF_SUPPORT}")
+message("\tRuntime LOD: ${RUNTIME_LOD}")
 
 # #######################################################################################################################
 # # Build version info from git
@@ -229,6 +251,13 @@ target_link_libraries(
 if(DEVBENCH_BRIDGE)
     target_link_libraries(${PROJECT_NAME} PRIVATE DevBench::API)
     target_compile_definitions(${PROJECT_NAME} PRIVATE DEVBENCH_BRIDGE_ENABLED)
+endif()
+
+if(RUNTIME_LOD)
+    set(CSLOD_BUILD_INGAME ON CACHE BOOL "" FORCE)
+    add_subdirectory(extern/CS-LOD EXCLUDE_FROM_ALL)
+    target_link_libraries(${PROJECT_NAME} PRIVATE cslod::ingame)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE RUNTIME_LOD)
 endif()
 
 # Nsight Perf: opt-in via -DNVPERF_SUPPORT=ON -DNVPERF_SDK_ROOT=<sdk>. The SDK is a login-gated NVIDIA

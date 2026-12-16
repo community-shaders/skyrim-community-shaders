@@ -20,6 +20,18 @@
         "devbench-bridge": {
             "description": "Register the plugin's tools into the devbench test bench (selected by the DEVBENCH_BRIDGE CMake option).",
             "dependencies": ["devbench-api"]
+        },
+        "runtime-lod": {
+            "description": "Dependencies of CS-LOD, for the Runtime Dynamic LOD feature (selected by the RUNTIME_LOD CMake option).",
+            "dependencies": [
+                "lz4",
+                {
+                    "name": "meshoptimizer",
+                    "version>=": "1.3"
+                },
+                "tbb",
+                "zlib"
+            ]
         }
     },
     "default-features": ["commonlibsse-ng"],
