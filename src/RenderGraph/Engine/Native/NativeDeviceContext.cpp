@@ -847,6 +847,33 @@ namespace RenderGraph::Engine::Native
 		struct GraphWaits
 		{
 			std::atomic<uint64_t> count{ 0 };
+		/** @brief Whether Map keeps a_record mapped for its whole life. Staging, readback and image memory is mapped per call. */
+		bool MappedForLife(const NativeResource& a_record)
+		{
+			return a_record.kind == NativeResource::Kind::Buffer && a_record.hostVisible && !a_record.readback;
+		}
+
+		/**
+		 * @brief An upload buffer's memory, mapped on first use and never unmapped. BufferContents reads a buffer's last mapping after
+		 * Unmap, and the engine writes some constants after it, but vkUnmapMemory may take the address away (Mesa's drivers do).
+		 * Upload memory is coherent, so nothing needs the Unmap. Null when the memory cannot be mapped.
+		 */
+		void* MapForLife(NativeResource& a_record)
+		{
+			if (void* const mapping = a_record.lifeMapping.load(std::memory_order_acquire))
+				return mapping;
+			void* data = nullptr;
+			a_record.resource->Map(&data);
+			if (!data)
+				return nullptr;
+			void* first = nullptr;
+			if (a_record.lifeMapping.compare_exchange_strong(first, data, std::memory_order_acq_rel))
+				return data;
+			// Another thread mapped it first. Maps are counted, so this gives back only ours.
+			a_record.resource->Unmap(0, 0);
+			return first;
+		}
+
 			std::atomic<uint64_t> microseconds{ 0 };
 		};
 
@@ -1296,7 +1323,10 @@ namespace RenderGraph::Engine::Native
 			if (cpu->kind == NativeResource::Kind::Staging && a_type != D3D11_MAP_WRITE_NO_OVERWRITE)
 				UnpackStagingIfNewer(*cpu);
 			void* data = nullptr;
-			cpu->resource->Map(&data);
+			if (MappedForLife(*record))
+				data = MapForLife(*record);
+			else
+				cpu->resource->Map(&data);
 			if (!data)
 				return E_FAIL;
 			if (cpu->kind == NativeResource::Kind::Staging) {
@@ -1317,7 +1347,7 @@ namespace RenderGraph::Engine::Native
 			if (!record)
 				return;
 			NativeResource* cpu = CpuSide(*record);
-			if (!cpu)
+			if (!cpu || MappedForLife(*record))
 				return;
 			// Readback memory flushes nothing back. Upload memory flushes what the CPU wrote.
 			cpu->resource->Unmap(0, cpu->readback ? 0 : cpu->size);

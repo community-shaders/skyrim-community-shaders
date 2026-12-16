@@ -43,7 +43,8 @@ namespace DCLF
 	std::span<const std::byte> ConstantMirror::Contents(const ID3D11Buffer* a_buffer)
 	{
 		auto* entry = Find(reinterpret_cast<const ID3D11Resource*>(a_buffer));
-		// DXVK keeps the mapping's slice until it is reused, so it still holds the writer's last contents after Unmap.
+		// The mapping outlives Unmap (DXVK keeps its slice until reused, native mode keeps the buffer mapped), so it
+		// still holds the writer's last contents.
 		return entry ? entry->contents.Settled(entry->byteWidth) : std::span<const std::byte>{};
 	}
 

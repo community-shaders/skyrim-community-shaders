@@ -15,9 +15,9 @@ namespace RenderGraph::Engine::Constants
 	/**
 	* @brief What the last writer left in one D3D11 buffer, as the Map, Unmap and UpdateSubresource hooks see it.
 	*
-	* Mapped buffers are read from their last mapping with no copy. DXVK keeps it valid until the next Map, and the engine writes
-	* some constants after Unmap, such as BSLightingShader's VPOSOffset. UpdateSubresource's data is only valid during the call,
-	* so it is copied. Immediate context thread only.
+	* Mapped buffers are read from their last mapping with no copy. DXVK keeps it valid until the next Map, native mode for the
+	* buffer's life, and the engine writes some constants after Unmap, such as BSLightingShader's VPOSOffset. UpdateSubresource's
+	* data is only valid during the call, so it is copied. Immediate context thread only.
 	*/
 	class BufferContents
 	{

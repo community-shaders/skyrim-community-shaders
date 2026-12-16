@@ -27,7 +27,7 @@ namespace DCLF
 		bool Watch(ID3D11Buffer* a_buffer);
 
 		/**
-		 * @brief The buffer's current contents, or empty. A mapped buffer is re-read from its last mapping, which DXVK keeps valid until the
+		 * @brief The buffer's current contents, or empty. A mapped buffer is re-read from its last mapping, which stays valid until the
 		 * next Map, because the engine writes some constants after Unmap.
 		 */
 		std::span<const std::byte> Contents(const ID3D11Buffer* a_buffer);

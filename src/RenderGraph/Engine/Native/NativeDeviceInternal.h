@@ -158,6 +158,8 @@ namespace RenderGraph::Engine::Native
 			uint64_t size = 0;
 			bool hostVisible = false;
 			bool readback = false;
+			// An upload buffer's mapping (MapForLife). Destroying the resource ends it.
+			std::atomic<void*> lifeMapping{ nullptr };
 			// Set once the graph imports the buffer. The CPU must then wait for graph work before touching its memory.
 			std::atomic<bool> graphShared{ false };
 			D3D11_BUFFER_DESC bufferDesc{};
