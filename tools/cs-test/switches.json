@@ -350,7 +350,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "basicrhi",
-			"description": "1: native Vulkan keeps the transfer family's queue 0 for ORG's uploader and folds the graph's copies into the graphics queue on any device, as it does where that family has one queue (the RX 9070 XT)"
+			"description": "1: native Vulkan keeps the transfer family's queue 0 for ORG's uploader and folds the graph's copies into the graphics queue on any device, as it does where that family has one queue (the RX 9070 XT); compute: the device is taken to have no transfer-only family, so the uploader gets a compute queue, as on RADV; compute1: and one compute queue, which the uploader takes while the graph's compute passes run on the graphics queue"
 		},
 		{
 			"name": "BASICRHI_VK_VALIDATE_LOWERING",
