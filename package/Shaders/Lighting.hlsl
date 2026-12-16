@@ -177,16 +177,12 @@ VS_OUTPUT main(VS_INPUT input)
 #	if defined(EM_LOD_TERRAIN_VS)
 	{
 		// LOD meshes carry simplified, rounded heights, so where they meet the loaded cells their edge steps away from
-		// the loaded land's. A vertex over a cell with LAND data takes its height from it, so a boundary vertex on the
-		// 128-unit LAND grid lands on the loaded land's edge. The vanilla drop below still sinks the vertices inside
-		// the loaded cells.
+		// the loaded land's. A vertex near the loaded cells takes its height from the LAND data (LodTerrainSnap), so a
+		// boundary vertex on the 128-unit LAND grid lands on the loaded land's edge. The vanilla drop below still sinks
+		// the vertices inside the loaded cells. Utility.hlsl mirrors this for the depth prepass.
 		// shortcut: between LOD edge vertices coarser than the grid the LOD edge stays a chord of the loaded land's;
 		// add a skirt if those slivers show.
-		const float3 lodWorld = mul(World, inputPosition).xyz;
-		float landZ;
-		float3 unusedNormal;
-		[branch] if (LodTerrainElevation(lodWorld.xy + LodTerrainEye.xy, landZ, unusedNormal))
-			inputPosition.z += (landZ - LodTerrainEye.z - lodWorld.z) * rcp(World[2][2]);
+		inputPosition.z += LodTerrainSnap(mul(World, inputPosition).xyz, HighDetailRange) * rcp(World[2][2]);
 	}
 #	endif
 #	if defined(LODLANDNOISE) || defined(LODLANDSCAPE)
@@ -837,7 +833,8 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 #	endif
 
 // Terrain Blending through the terrain virtual texture: static objects fade into the ground material they stand on.
-// Actors walk over the ground, so skinned meshes keep their own.
+// Actors walk over the ground, so skinned meshes keep their own. Skinned tangent-space meshes reach the pixel shader
+// without SKINNED; TerrainBlending flags those, and loose items, TerrainNoBlend per draw.
 #	if defined(TERRAIN_BLENDING_OBJECTS) && defined(EM_TERRAIN_VT) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(LOD) && !defined(SKINNED)
 #		define EM_TERRAIN_VT_OBJECTS
 // World units above the ground over which an object fades into it.
@@ -1161,7 +1158,7 @@ struct VTBakeOutput
 /// Extended Materials terrain virtual texture bake (ExtendedMaterials TerrainVT, entry point compiled
 /// with EM_VT_BAKE): the landscape material of the page texel with the same layer blend, Terrain
 /// Variation, height blend and landscape seams as shading uses, stored as TerrainVT documents:
-/// albedo (TerrainVT::EncodeAlbedo), tangent-space normal xy * 0.5 + 0.5 with specular power / 255 and gloss,
+/// albedo (TerrainVT::EncodeAlbedo), tangent-space normal xy * 0.5 + 0.5 with specular power (TerrainVT::EncodeSpecPower) and gloss,
 /// TruePBR RMAOS, and the raw blended height the parallax trace reads (TerrainVT::EncodeHeight).
 /// Albedo carries the vertex tint (colour over its brightest channel), as the LOD background and the LOD
 /// diffuse do; shading keeps only the vertex brightness where the page shows.
@@ -1231,7 +1228,7 @@ VTBakeOutput TerrainVTBakePS(PS_INPUT input)
 		specPower += dot(LandscapeSeams::ExtraWeights, LandscapeSeams::Data.SpecPower);
 	const float toksvig = normalLength / lerp(specPower, 1.0, normalLength);
 	const float gloss = saturate(blend.normalAlpha) * (1.0 + toksvig * specPower) / (1.0 + specPower);
-	output.Normal = float4(blend.normalRGB.xy, toksvig * specPower / 255.0, gloss);
+	output.Normal = float4(blend.normalRGB.xy, TerrainVT::EncodeSpecPower(toksvig * specPower), gloss);
 	output.Rmaos = float4(1.0, 0.0, 1.0, 0.04);
 #		endif
 	return output;
@@ -1442,7 +1439,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (SharedData::extendedMaterialSettings.EnableParallaxWarpingFix
 #			if defined(LANDSCAPE)
-	    && LANDSCAPE_PARALLAX_ENABLED
+		&& LANDSCAPE_PARALLAX_ENABLED
 #			endif
 	) {
 		float3 ndx = ddx(vertexNormal);
@@ -1899,9 +1896,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			TerrainVT::LegacySpecular(lodTerrain, pageShininess, pageGloss);
 			shininess = lerp(shininess, pageShininess, coverage);
 			glossiness = lerp(glossiness, pageGloss, coverage);
-			// A legacy page stores its specular power in normalGloss.z; a TruePBR page leaves it 0 (TerrainVT::PbrRmaos).
+			// A legacy page stores its specular power in normalGloss.z; a TruePBR page leaves it 0 (TerrainVT::PbrShare).
 			lodPbrRmaos = lodTerrain.rmaos;
-			lodPbrWeight = lodTerrain.normalGloss.z <= 0.0 ? coverage : 0.0;
+			lodPbrWeight = TerrainVT::PbrShare(lodTerrain.normalGloss.z) * coverage;
 #		endif
 		}
 	}
@@ -2226,8 +2223,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		[branch] if (LodTerrainElevation(absolutePosition.xy, groundZ, groundNormal))
 		{
 			// A face parallel to the ground meets it along its edges, not across its area: measured by height, a full
-			// band would cover a flat rock lying on the ground, so such faces get a quarter of it.
-			const float band = EM_TERRAIN_OBJECT_BLEND * lerp(1.0, 0.25, smoothstep(0.7, 0.95, dot(surfaceNormal, groundNormal)));
+			// band would cover a flat rock lying on the ground, so faces within ~8 degrees of the ground get a quarter of
+			// it. Embedded rocks meet the ground on shallow faces (20-30 degrees), which keep the full band.
+			const float band = EM_TERRAIN_OBJECT_BLEND * lerp(1.0, 0.25, smoothstep(0.95, 0.99, dot(surfaceNormal, groundNormal)));
 			const float height = absolutePosition.z - groundZ;
 			const float edgeNoise = Random::ValueNoise2D(absolutePosition.xy * (1.0 / 24.0)) * 0.67 + Random::ValueNoise2D(absolutePosition.xy * (1.0 / 6.0)) * 0.33;
 			const float aboveGround = height - (edgeNoise - 0.5) * band;
@@ -3375,7 +3373,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (any(indirectLobeWeights.specular > 0)
 #		if defined(WETNESS_EFFECTS)
-	    || any(wetnessReflectance > 0)
+		|| any(wetnessReflectance > 0)
 #		endif
 	)
 #		if defined(DYNAMIC_CUBEMAPS)

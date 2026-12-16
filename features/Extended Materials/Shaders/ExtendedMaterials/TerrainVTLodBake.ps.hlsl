@@ -1,7 +1,8 @@
 // Terrain RVT bake of LOD land: blends the LAND layers (C++: LodTerrain) into a page's scratch tile, in the
 // layer diffuse's own encoding. Albedo alpha is coverage: 0 where no LAND data is loaded.
 // LodTerrainData: ExtendedMaterialsLodTerrain.hlsli. LodTerrainPalette (t108): slice 2p diffuse, 2p + 1 normal (gloss in alpha) of palette entry p.
-// Texel rows grow with world y. Targets as TerrainVTBakePS; RMAOS gets defaults.
+// Texel rows grow with world y. Targets as TerrainVTBakePS: a texel with a TruePBR layer (LodTerrainPbr) is encoded as
+// TruePBR land bakes, else as legacy land with RMAOS defaults.
 
 #define EM_LOD_TERRAIN_TILE_UNITS 128.0
 // Palette texels per layer UV tile.
@@ -107,14 +108,17 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			w45 = smoothstep(0, 1, w45);
 		}
 		float weights[6] = { w03.x, w03.y, w03.z, w03.w, w45.x, w45.y };
-		float4 diffuse[6], normals[6];
+		float4 diffuse[6], normals[6], rmaosLayers[6];
 		float specPowers[6];
+		bool pbrLayers[6];
 		float logMax = -1e30;
 		[unroll] for (uint layer = 0; layer < 6; layer++)
 		{
 			diffuse[layer] = 0;
 			normals[layer] = 0;
+			rmaosLayers[layer] = 0;
 			specPowers[layer] = 0;
+			pbrLayers[layer] = false;
 			const uint slice = ((layer < 4 ? slices.x : slices.y) >> ((layer & 3) * 8)) & 0xFF;
 			[branch] if (weights[layer] > (heightBlend ? 1e-3 : 0.5) && slice != 0xFF)
 			{
@@ -128,6 +132,16 @@ PSOut TerrainVTLodBakePS(VSOut input)
 				normals[layer] = LodTerrainPalette.SampleLevel(BakeSampler, float3(frac(uv), slice * 2 + 1), lod);
 #endif
 				specPowers[layer] = LodTerrainSpecPower[slice >> 2][slice & 3];
+				// As loaded TruePBR land: a TruePBR set's RMAOS, two-channel normal; a legacy set beside one gets
+				// roughness 1 - gloss and no specular.
+				rmaosLayers[layer] = LodTerrainPbr[slice];
+				pbrLayers[layer] = any(rmaosLayers[layer] != 0.0);
+				if (pbrLayers[layer]) {
+					const float2 xy = normals[layer].xy * 2.0 - 1.0;
+					normals[layer].z = sqrt(saturate(1.0 - dot(xy, xy))) * 0.5 + 0.5;
+				} else {
+					rmaosLayers[layer] = float4(1.0 - normals[layer].w, 0.0, 1.0, 0.0);
+				}
 				if (heightBlend) {
 					// log2 of pow(w * hb^(HEIGHT_MULT * h), hb), hb = 1 + HEIGHT_POWER
 					weights[layer] = (1 + HEIGHT_POWER) * (log2(weights[layer]) + HEIGHT_MULT * diffuse[layer].a * log2(1 + HEIGHT_POWER));
@@ -142,6 +156,8 @@ PSOut TerrainVTLodBakePS(VSOut input)
 		float3 blended = 0;
 		float4 normalGloss = 0;
 		float specPower = 0;
+		float4 rmaos = 0;
+		bool pbr = false;
 		float height = 0;
 		float total = 0;
 		[unroll] for (uint k = 0; k < 6; k++)
@@ -150,6 +166,8 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			blended += diffuse[k].rgb * w;
 			normalGloss += normals[k] * w;
 			specPower += specPowers[k] * w;
+			rmaos += rmaosLayers[k] * w;
+			pbr = pbr || (pbrLayers[k] && w > 0.0);
 			height += (diffuse[k].a - 0.5) * w;
 			total += w;
 		}
@@ -164,8 +182,20 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			normalGloss /= total;
 			specPower /= total;
 			const float normalLength = clamp(length(normalGloss.xyz * 2.0 - 1.0), 0.05, 1.0);
-			const float toksvig = normalLength / lerp(specPower, 1.0, normalLength);
-			o.normal = float4(normalGloss.xy, toksvig * specPower / 255.0, normalGloss.w * (1.0 + toksvig * specPower) / (1.0 + specPower));
+			[branch] if (pbr)
+			{
+				// Toksvig on the roughness, as TerrainVTBakePS bakes TruePBR land.
+				rmaos /= total;
+				const float alpha = rmaos.x * rmaos.x;
+				rmaos.x = sqrt(sqrt(alpha * alpha + rcp(normalLength) - 1.0));
+				o.normal = float4(normalGloss.xy, 0.0, saturate(normalGloss.w));
+				o.rmaos = saturate(rmaos);
+			}
+			else
+			{
+				const float toksvig = normalLength / lerp(specPower, 1.0, normalLength);
+				o.normal = float4(normalGloss.xy, TerrainVT::EncodeSpecPower(toksvig * specPower), normalGloss.w * (1.0 + toksvig * specPower) / (1.0 + specPower));
+			}
 		}
 	}
 	return o;

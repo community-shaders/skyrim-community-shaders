@@ -1,5 +1,5 @@
 // BC3 encoder for the terrain RVT bake, one thread per 4x4 block, z = slice. Bounding-box fit (van Waveren,
-// "Real-Time DXT Compression"): endpoints are the inset min/max; alpha uses the 8-value mode.
+// "Real-Time DXT Compression"): endpoints are the inset min/max on the block's diagonal; alpha uses the 8-value mode.
 // Output: one block per uint4, alpha in xy, colour in zw.
 
 Texture2DArray<float4> Scratch : register(t0);
@@ -32,10 +32,30 @@ uint Quantise565(float3 c)
 		hi = max(hi, texel[i]);
 	}
 
-	// Colour: inset the box, quantise, order so colour0 > colour1 (4-colour mode).
-	float3 inset = (hi.rgb - lo.rgb) / 16.0;
-	uint c0 = Quantise565(hi.rgb - inset);
-	uint c1 = Quantise565(lo.rgb + inset);
+	// Colour: run the line along the block's diagonal: red and blue flip against green where they fall as it
+	// rises (a normal's x against y), else every texel lands far off the line.
+	float3 c0rgb = hi.rgb;
+	float3 c1rgb = lo.rgb;
+	const float3 mid = (hi.rgb + lo.rgb) * 0.5;
+	float2 covariance = 0.0;
+	[unroll] for (uint n = 0; n < 16; ++n)
+	{
+		const float3 d = texel[n].rgb - mid;
+		covariance += d.xz * d.y;
+	}
+	if (covariance.x < 0.0) {
+		c0rgb.r = lo.r;
+		c1rgb.r = hi.r;
+	}
+	if (covariance.y < 0.0) {
+		c0rgb.b = lo.b;
+		c1rgb.b = hi.b;
+	}
+
+	// Inset the box, quantise, order so colour0 > colour1 (BC3 colour is always 4-colour).
+	float3 inset = (c0rgb - c1rgb) / 16.0;
+	uint c0 = Quantise565(c0rgb - inset);
+	uint c1 = Quantise565(c1rgb + inset);
 	if (c0 < c1) {
 		uint t = c0;
 		c0 = c1;

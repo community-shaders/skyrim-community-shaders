@@ -162,6 +162,12 @@ void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)
 {
 	auto* state = globals::state;
 	auto* shader = state->currentShader;
+	if (shader && shader->shaderType.get() == RE::BSShader::Type::Utility) {
+		// LOD land's depth pass snaps its vertices as the Lighting pass does (Utility.hlsl).
+		if ((state->currentVertexDescriptor & static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::LodLandscape)) && TerrainVTActive())
+			lodTerrain.BindForLodLand(context);
+		return;
+	}
 	if (!shader || shader->shaderType.get() != RE::BSShader::Type::Lighting)
 		return;
 

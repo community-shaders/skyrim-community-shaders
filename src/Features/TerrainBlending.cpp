@@ -387,7 +387,9 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 					}
 
 					// Detect meshes which should not get terrain blending using an unused flag (kNoTransparencyMultiSample)
-					if (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kNoTransparencyMultiSample) && singleton.useTerrainVT) {
+					// and, with the virtual texture, anything that moves over the ground: actors (skinned tangent-space
+					// meshes reach the pixel shader without SKINNED) and loose items.
+					if (singleton.useTerrainVT && (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kNoTransparencyMultiSample) || IsMovable(a_pass))) {
 						// They draw in place; the flag tells their shader not to fade into the ground.
 						auto& descriptor = globals::state->permutationData.ExtraFeatureDescriptor;
 						descriptor |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::TerrainNoBlend);
@@ -405,6 +407,17 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 		}
 	}
 	func(a_pass, a_technique, a_alphaTest, a_renderFlags);
+}
+
+bool TerrainBlending::IsMovable(const RE::BSRenderPass* a_pass)
+{
+	const auto* ref = a_pass->geometry ? a_pass->geometry->GetUserData() : nullptr;
+	if (!ref)
+		return false;
+	if (ref->IsActor())
+		return true;
+	const auto* base = ref->GetBaseObject();
+	return base && base->IsInventoryObject();
 }
 
 bool TerrainBlending::IsNearTerrain(const RE::BSRenderPass* a_pass) const

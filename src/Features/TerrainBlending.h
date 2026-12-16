@@ -104,6 +104,9 @@ public:
 	 */
 	bool IsNearTerrain(const RE::BSRenderPass* a_pass) const;
 
+	/** @brief True when a pass's geometry belongs to an actor or a loose inventory item, which move over the ground. */
+	static bool IsMovable(const RE::BSRenderPass* a_pass);
+
 	std::vector<RenderPass> renderPasses;
 	/** Landscape passes within kBlendDistance, drawn with alpha blending. */
 	std::vector<RenderPass> terrainRenderPasses;

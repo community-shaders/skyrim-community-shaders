@@ -3,7 +3,7 @@
 // TerrainVTPageTable (t75), 64 x 64 x mips, toroidal at (p & 63, m): [0..7] tile x, [8..15] tile y,
 //   [16..22] tag x = (p.x >> 6) & 0x7F, [23..29] tag y, [31] valid; a stale entry's tag misses.
 // TerrainVTPool (t105): bordered tiles, slices 0 albedo (display gamma) + coverage, 1 normal xy, specular
-//   power / 255, gloss, 2 RMAOS, 3 height in alpha (EncodeHeight). Sample takes gradients of absolute world xy; MipLevel is shared with
+//   power (EncodeSpecPower, 0 on TruePBR land), gloss, 2 RMAOS, 3 height in alpha (EncodeHeight). Sample takes gradients of absolute world xy; MipLevel is shared with
 //   TerrainVTFeedback.cs.hlsl.
 
 #ifndef EM_TERRAIN_VT_HLSLI
@@ -47,6 +47,23 @@ namespace TerrainVT
 #else
 		return stored;
 #endif
+	}
+
+	/// Smallest stored legacy specular power: two 5-bit steps of the BC3 blue channel, so block compression never
+	/// rounds a legacy texel to 0, the TruePBR marker.
+#define EM_VT_LEGACY_POWER_MIN (2.0 / 31.0)
+
+	/// Stored specular power of a legacy texel: sqrt(power / 255) keeps the 5-bit channel's steps fine at the
+	/// broad low powers Toksvig gives coarse pages. TruePBR texels store 0.
+	float EncodeSpecPower(float power)
+	{
+		return max(sqrt(saturate(power / 255.0)), EM_VT_LEGACY_POWER_MIN);
+	}
+
+	/// Share of a filtered texel baked from TruePBR land: 1 at 0, 0 from the legacy minimum up.
+	float PbrShare(float storedPower)
+	{
+		return saturate(1.0 - storedPower / EM_VT_LEGACY_POWER_MIN);
 	}
 
 	/// Stored height of a raw blended landscape height (HeightScale 1, TruePBR layer scales kept), clamped to +-1.
@@ -163,27 +180,32 @@ namespace TerrainVT
 		return r;
 	}
 
-	/// Blinn-Phong specular power and gloss of a page texel. A TruePBR page stores no power, so its roughness becomes
-	/// the power (inverse of ShininessToRoughness) and its specular level the gloss, scaled by the Blinn-Phong
+	/// Specular power of a page texel's legacy share; the floor keeps a texel filtered against TruePBR from
+	/// decoding a near-zero power (a lobe as wide as the hemisphere).
+	float LegacyPower(Result r)
+	{
+		const float stored = max(r.normalGloss.z, EM_VT_LEGACY_POWER_MIN);
+		return stored * stored * 255.0;
+	}
+
+	/// Blinn-Phong specular power and gloss of a page texel. On the TruePBR share (PbrShare) the roughness becomes
+	/// the power (inverse of ShininessToRoughness) and the specular level the gloss, scaled by the Blinn-Phong
 	/// normalization (s + 8) / 8 to keep the lobe's energy.
 	void LegacySpecular(Result r, out float shininess, out float gloss)
 	{
-		shininess = r.normalGloss.z * 255.0;
-		gloss = r.normalGloss.w;
-		if (shininess <= 0.0) {
-			const float roughness = clamp(r.rmaos.x, 0.05, 1.0);
-			shininess = 2.0 / (roughness * roughness * roughness * roughness) - 2.0;
-			gloss = r.rmaos.w * (shininess + 8.0) / 8.0;
-		}
+		const float roughness = clamp(r.rmaos.x, 0.05, 1.0);
+		const float pbrShininess = 2.0 / (roughness * roughness * roughness * roughness) - 2.0;
+		const float pbr = PbrShare(r.normalGloss.z);
+		shininess = lerp(LegacyPower(r), pbrShininess, pbr);
+		gloss = lerp(r.normalGloss.w, r.rmaos.w * (pbrShininess + 8.0) / 8.0, pbr);
 	}
 
-	/// TruePBR RMAOS of a page texel. A legacy page stores the defaults there, so its specular power becomes the
-	/// roughness (ShininessToRoughness), dielectric, with its gloss scaling the specular level.
+	/// TruePBR RMAOS of a page texel. A legacy page stores the defaults there, so on its share the specular power
+	/// becomes the roughness (ShininessToRoughness), dielectric, with its gloss scaling the specular level.
 	float4 PbrRmaos(Result r)
 	{
-		const float shininess = r.normalGloss.z * 255.0;
-		[flatten] if (shininess <= 0.0) return r.rmaos;
-		return float4(sqrt(sqrt(2.0 / (shininess + 2.0))), 0.0, 1.0, 0.04 * r.normalGloss.w);
+		const float4 legacy = float4(sqrt(sqrt(2.0 / (LegacyPower(r) + 2.0))), 0.0, 1.0, 0.04 * r.normalGloss.w);
+		return lerp(legacy, r.rmaos, PbrShare(r.normalGloss.z));
 	}
 
 	/// The page a height trace last resolved: traces and shadow rays walk a few texels, so most samples share it

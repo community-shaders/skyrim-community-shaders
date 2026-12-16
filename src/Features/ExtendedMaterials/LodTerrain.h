@@ -81,6 +81,7 @@ private:
 		float4 VTBakeEyeRect;                // VTBakeRect with xy minus the camera
 		float4 CameraPosAdjust;              // the draws' camera offset, for LOD land's vertex shader
 		float4 SpecPower[kPaletteSize / 4];  // specular power of palette slice s in [s / 4][s % 4]
+		float4 Pbr[kPaletteSize];            // TruePBR palette slice s: its RMAOS map's mean times (roughness scale, 1, 1, specular level); 0 for a legacy set
 	};
 	STATIC_ASSERT_ALIGNAS_16(WindowCB);
 
@@ -104,6 +105,7 @@ private:
 	{
 		uint32_t slice;
 		uint8_t specularExponent;
+		float4 pbr;
 		std::vector<uint8_t> pixels;
 	};
 	/// A cell's texels: kSlotTexels^2 vertex texels and 2x2 quads of two texels each, as the shader reads them.

@@ -22,6 +22,7 @@ cbuffer LodTerrain : register(b13)
 	float4 VTBakeRect;               // LodBakeRect with xy minus the camera, for the replayed passes' vertex shader
 	float4 LodTerrainEye;            // xyz: the draws' camera offset (FrameBuffer::CameraPosAdjust), for LOD land's vertex shader
 	float4 LodTerrainSpecPower[32];  // specular power of palette slice p in [p / 4][p % 4]
+	float4 LodTerrainPbr[128];       // TruePBR palette slice p: RMAOS as loaded TruePBR land scales it (map mean); 0 for a legacy set
 };
 
 /// Data texel of vertex `v` (0-16) of absolute quad `quad`, and the quad's layer slices; false when its cell is not loaded.
@@ -65,6 +66,25 @@ bool LodTerrainElevation(float2 world, out float z, out float3 normal)
 		found = min(min(h00, h10), min(h01, h11)) > -1e30;
 	}
 	return found;
+}
+
+/// World-space z offset that moves LOD land vertex `world` (camera-relative) onto the LAND surface, so the LOD edge
+/// meets the loaded land. `highDetailRange` is the loaded cells' centre (xy, camera-relative) and half size (zw), as
+/// LodLandscape takes it. The snap fades out over one cell beyond the loaded area: farther LOD keeps its own heights,
+/// which would otherwise pop as cells stream into and out of the LAND window while the camera moves.
+float LodTerrainSnap(float3 world, float4 highDetailRange)
+{
+	const float2 outside = abs(world.xy - highDetailRange.xy) - highDetailRange.zw;
+	const float weight = saturate(1.0 - max(outside.x, outside.y) / EM_LOD_TERRAIN_CELL_UNITS);
+	float offset = 0.0;
+	[branch] if (weight > 0.0)
+	{
+		float landZ;
+		float3 unusedNormal;
+		if (LodTerrainElevation(world.xy + LodTerrainEye.xy, landZ, unusedNormal))
+			offset = (landZ - LodTerrainEye.z - world.z) * weight;
+	}
+	return offset;
 }
 
 #endif  // EM_LOD_TERRAIN_HLSLI
