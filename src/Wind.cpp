@@ -3,8 +3,8 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Globals.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
-#include "State.h"
 
 namespace Wind
 {
@@ -293,7 +293,11 @@ namespace Wind
 		DCLF_ZONE("CS.Wind.Update");
 		const auto& snapshot = Snapshot::Current();
 		const std::uint64_t id = snapshot ? snapshot->id : 0;
-		if (id == updatedSnapshot && !tuningChanged)
+		// The pause-aware clock: gusts and shifts stop while the game is paused (menus, console, loading). With motion interpolation it
+		// moves on every render, also between two game updates, and grass draws its base wave on the same time. So a render that repeats
+		// a snapshot still updates, or the gusts and flutter would hold and then jump while the wave moves on.
+		const double seconds = snapshot ? Snapshot::PresentationClock::GameTime(*snapshot) : 0.0;
+		if (id == updatedSnapshot && seconds == lastSeconds && !tuningChanged)
 			return;
 		updatedSnapshot = id;
 		tuningChanged = false;
@@ -310,8 +314,6 @@ namespace Wind
 			next.snow = blend(sky->current.snow ? 1.0f : 0.0f, sky->last.snow ? 1.0f : 0.0f);
 			next.storminess = blend(GetStorminess(sky->current), GetStorminess(sky->last));
 		}
-		// CS's pause-aware clock: gusts and shifts stop while the game is paused (menus, console, loading).
-		const double seconds = globals::state ? static_cast<double>(globals::state->Timer()) : 0.0;
 		lastSeconds = seconds;
 
 		next.gust = GustAt(seconds, next.storminess);

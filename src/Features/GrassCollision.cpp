@@ -392,8 +392,7 @@ GrassCollision::GrassWindCB GrassCollision::StepWindConstants(const RE::NiPoint3
 
 	// Whole turns are dropped so the phase stays small as a float; the shader uses only whole multiples of the phase.
 	constexpr double twoPi = 6.283185307179586;
-	// The wind's pause-aware clock, so the flutter stops while the game is paused and steps with the gusts. It is a float, so its steps
-	// get coarser over long sessions.
+	// The wind's pause-aware clock, so the flutter stops while the game is paused and moves with the gusts.
 	const double seconds = Wind::GetSeconds();
 	const double rate = static_cast<double>(std::clamp(settings.WindFlutterSpeed, 2.0f, 15.0f)) * twoPi;
 	const double phase = std::fmod(seconds * rate, twoPi * 4096.0);

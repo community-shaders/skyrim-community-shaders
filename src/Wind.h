@@ -120,10 +120,10 @@ namespace Wind
 	/** @brief The gust (0-1) at the camera now, in step with the grass around it. */
 	[[nodiscard]] float GetCameraGust();
 
-	/** @brief Refreshes the state once per new snapshot, or when a tuning changed. Called by State::UpdateSharedData every frame and by any consumer that needs it first. Render thread. */
+	/** @brief Refreshes the state when the game time shown has moved (every render with motion interpolation, else once per new snapshot), or when a tuning changed. Called by State::UpdateSharedData every frame and by any consumer that needs it first. Render thread. */
 	void Update();
 
-	/** @brief The pause-aware game time the current state was computed for, in seconds. It steps with the snapshots, as the state does. */
+	/** @brief The pause-aware game time the current state was computed for, in seconds: the render's (Snapshot::PresentationClock::GameTime). */
 	[[nodiscard]] double GetSeconds();
 
 	/** @brief The state of the current frame. Zero wind (direction +X) before the first update or without a sky. */
