@@ -519,14 +519,12 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 	auto* cachedVar = GetCachedVariable("TextureColor");
 	auto sourceTexture = cachedVar ? cachedVar->AsShaderResource() : nullptr;
 
-	uint32_t swapCounter = 0;
 	uint32_t passOffset = 0;
 	bool wroteChain = false;
 	bool targetInOutput = false;
 	bool targetInTemp = false;
 
-	ID3D11ShaderResourceView* inputSRV = nullptr;
-	ID3D11RenderTargetView* outputRTV = nullptr;
+	auto* inputSRV = a_input;
 
 	for (size_t i = 0; i < sequence.size(); ++i) {
 		auto& techniqueInfo = sequence[i];
@@ -537,38 +535,24 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 		if (!IsTechniqueEnabled(techniqueInfo))
 			continue;
 
-		if (sequence.size() == 1 || swapCounter == 0) {
-			inputSRV = a_input;
-			outputRTV = a_output.rtv.get();
-		} else {
-			bool useTemp = (swapCounter & 1) == 0;
-			if (useTemp) {
-				inputSRV = a_temp.srv.get();
-				outputRTV = a_output.rtv.get();
-			} else {
-				inputSRV = a_output.srv.get();
-				outputRTV = a_temp.rtv.get();
-			}
-		}
-
-		if (!techniqueInfo.renderTargetName.empty()) {
+		auto* outputRTV = targetInOutput ? a_temp.rtv.get() : a_output.rtv.get();
+		if (!techniqueInfo.renderTargetName.empty())
 			outputRTV = GetRenderTargetView(techniqueInfo.renderTargetName, outputRTV);
-		} else {
-			swapCounter++;
-		}
 
 		if (sourceTexture && sourceTexture->IsValid())
 			sourceTexture->AsShaderResource()->SetResource(inputSRV);
 
-		RenderPasses(techniqueInfo.technique.get(), outputRTV, passOffset);
+		const bool rendered = RenderPasses(techniqueInfo.technique.get(), outputRTV, passOffset);
 		passOffset += techniqueInfo.passCount;
+		if (!rendered)
+			continue;
 
-		// A technique with a RenderTarget annotation writes a side target and leaves the chain result
-		// where it was. Callers swap textures on this result, so report only chain writes.
+		// An unresolved RenderTarget falls back to the regular output.
 		if (outputRTV == a_output.rtv.get() || outputRTV == a_temp.rtv.get()) {
 			wroteChain = true;
 			targetInOutput = (outputRTV == a_output.rtv.get());
 			targetInTemp = !targetInOutput;
+			inputSRV = targetInOutput ? a_output.srv.get() : a_temp.srv.get();
 		}
 	}
 
@@ -584,8 +568,7 @@ bool Effect::ExecuteTechnique(const std::string& techniqueName, TextureManager::
 	if (!technique || !technique->IsValid())
 		return false;
 
-	RenderPasses(technique, output.rtv.get());
-	return true;
+	return RenderPasses(technique, output.rtv.get());
 }
 
 void Effect::SetupCustomTextures()
@@ -1219,10 +1202,14 @@ void Effect::UpdateExternBindings()
 	}
 }
 
-void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset)
+bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset)
 {
 	if (!technique || !outputRTV || !effect)
-		return;
+		return false;
+
+	D3DX11_TECHNIQUE_DESC techDesc;
+	if (FAILED(technique->GetDesc(&techDesc)) || !techDesc.Passes)
+		return false;
 
 	auto context = globals::d3d::context;
 
@@ -1251,7 +1238,7 @@ void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 	}
 
 	if (outputWidth == 0 || outputHeight == 0)
-		return;
+		return false;
 
 	float aspect = static_cast<float>(outputWidth) / static_cast<float>(outputHeight);
 	float screenSize[4] = { static_cast<float>(outputWidth), 1.0f / outputWidth, aspect, 1.0f / aspect };
@@ -1263,15 +1250,17 @@ void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 	viewport.MaxDepth = 1.0f;
 	context->RSSetViewports(1, &viewport);
 
-	D3DX11_TECHNIQUE_DESC techDesc;
-	technique->GetDesc(&techDesc);
-
+	bool rendered = false;
 	for (UINT p = 0; p < techDesc.Passes; p++) {
 		if (profiler)
 			profiler->BeginPass(std::format("Effects11::{} Pass {}", GetName(), passOffset + p));
-		technique->GetPassByIndex(p)->Apply(0, context);
-		context->Draw(4, 0);
+		auto* pass = technique->GetPassByIndex(p);
+		if (pass && pass->IsValid() && SUCCEEDED(pass->Apply(0, context))) {
+			context->Draw(4, 0);
+			rendered = true;
+		}
 		if (profiler)
 			profiler->EndPass();
 	}
+	return rendered;
 }
