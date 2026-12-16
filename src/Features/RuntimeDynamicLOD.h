@@ -43,6 +43,7 @@ struct RuntimeDynamicLOD : Feature
 		bool GlowingWindows = false;
 		bool DynamicLOD = true;
 		bool FakeLights = false;
+		bool LargeTrees = false;  ///< big trees become large references
 		std::string Worldspaces;  ///< EditorIDs separated by commas; empty for every worldspace that has LOD
 		bool FixLargeReferences = true;
 	} settings;

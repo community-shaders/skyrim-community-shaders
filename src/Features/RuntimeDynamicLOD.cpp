@@ -28,6 +28,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	GlowingWindows,
 	DynamicLOD,
 	FakeLights,
+	LargeTrees,
 	Worldspaces,
 	FixLargeReferences)
 
@@ -49,6 +50,7 @@ namespace
 		RESTART_FIELD(GlowingWindows, "Glowing Windows"),
 		RESTART_FIELD(DynamicLOD, "Dynamic LOD"),
 		RESTART_FIELD(FakeLights, "Fake Lights"),
+		RESTART_FIELD(LargeTrees, "Full Trees in the Distance"),
 		RESTART_FIELD(FixLargeReferences, "Fix Large References")
 	};
 #undef RESTART_FIELD
@@ -115,6 +117,7 @@ namespace
 		request["objects"]["windows"] = a_settings.GlowingWindows;
 		request["objects"]["windowsHigh"] = a_settings.GlowingWindows && a_settings.DynamicLOD;
 		request["objects"]["fakeLights"] = a_settings.FakeLights && a_settings.DynamicLOD;
+		request["objects"]["treeLargeReferences"] = a_settings.LargeTrees && a_settings.Objects && a_settings.DynamicLOD;
 		request["trees"]["enabled"] = a_settings.Trees;
 		request["grass"]["enabled"] = a_settings.Grass;
 		request["occlusion"]["enabled"] = a_settings.Occlusion;
@@ -331,6 +334,10 @@ void RuntimeDynamicLOD::DrawSettings()
 		T(TKEY("dynamic_lod_tooltip"), "Adds references that appear and disappear with distance. DynDOLOD NG's runtime shows them, so without it only static LOD is made."));
 	ImGui::BeginDisabled(!settings.DynamicLOD);
 	checkbox(T(TKEY("fake_lights"), "Fake Lights"), settings.FakeLights, T(TKEY("fake_lights_tooltip"), "Adds a glow at distant lights that reach far. Needs DynDOLOD Resources."));
+	ImGui::BeginDisabled(!settings.Objects);
+	checkbox(T(TKEY("large_trees"), "Full Trees in the Distance"), settings.LargeTrees,
+		T(TKEY("large_trees_tooltip"), "Makes big trees large references, so their full models show as far as uLargeRefLODGridSize reaches.\nMany more full trees are drawn, which costs performance."));
+	ImGui::EndDisabled();
 	ImGui::EndDisabled();
 
 	ImGui::InputText(T(TKEY("worldspaces"), "Worldspaces"), &settings.Worldspaces);

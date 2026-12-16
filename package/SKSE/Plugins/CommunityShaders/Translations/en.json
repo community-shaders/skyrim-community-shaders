@@ -3814,6 +3814,8 @@
     "feature.runtime_dynamic_lod.key_feature_2": "Dynamic LOD when DynDOLOD NG's runtime is installed",
     "feature.runtime_dynamic_lod.key_feature_3": "Loads its plugins last, without sorting them",
     "feature.runtime_dynamic_lod.key_feature_4": "Fixes the large reference bugs that leave LOD visible on top of full models",
+    "feature.runtime_dynamic_lod.large_trees": "Full Trees in the Distance",
+    "feature.runtime_dynamic_lod.large_trees_tooltip": "Makes big trees large references, so their full models show as far as uLargeRefLODGridSize reaches.\nMany more full trees are drawn, which costs performance.",
     "feature.runtime_dynamic_lod.make_lod": "Make LOD When the Game Starts",
     "feature.runtime_dynamic_lod.make_lod_tooltip": "Makes LOD before the game loads its plugins, if the load order, its files or a setting below changed.\nThe first time takes longest. It's left alone while DynDOLOD's or Oculory's plugins are active.\nKeep this on in a game with dynamic LOD, since its saves need the plugins.",
     "feature.runtime_dynamic_lod.name": "Runtime Dynamic LOD",
