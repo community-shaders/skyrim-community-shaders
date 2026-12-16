@@ -23,7 +23,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	LutPath,
 	InputMin,
 	InputMax,
-	Strength)
+	Strength,
+	Mapping)
 
 namespace
 {
@@ -79,12 +80,12 @@ void LUT::DrawSettings()
 	}
 
 	ImGui::SeparatorText(T("feature.post_processing.lut.section_mapping", "Mapping"));
-	if (LutType == 0 || LutType == 1)
+	if (LutType == 0)
 		if (ImGui::BeginTable("##1d", 2)) {
 			ImGui::TableNextColumn();
-			ImGui::RadioButton(T("feature.post_processing.lut.map_luma", "Map Luma"), &LutType, 0);
+			ImGui::RadioButton(T("feature.post_processing.lut.map_luma", "Map Luma"), &settings.Mapping, 0);
 			ImGui::TableNextColumn();
-			ImGui::RadioButton(T("feature.post_processing.lut.map_per_channel", "Map Per Channel"), &LutType, 1);
+			ImGui::RadioButton(T("feature.post_processing.lut.map_per_channel", "Map Per Channel"), &settings.Mapping, 1);
 			ImGui::EndTable();
 		}
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_min", "Input Min"), &settings.InputMin.x);
@@ -105,6 +106,7 @@ void LUT::LoadSettings(json& o_json)
 {
 	const auto previousPath = settings.LutPath;
 	settings = o_json;
+	settings.Mapping = std::clamp(settings.Mapping, 0, 1);
 	if (settings.LutPath != previousPath)
 		tempPath = settings.LutPath;
 }
@@ -300,7 +302,7 @@ void LUT::Draw(TextureInfo& inout_tex)
 		.InputMin = settings.InputMin,
 		.Strength = settings.Strength,
 		.InputMax = settings.InputMax,
-		.LutType = LutType
+		.LutType = LutType == 0 ? settings.Mapping : LutType
 	};
 	lutCB->Update(data);
 
