@@ -859,9 +859,59 @@ struct IDXGISwapChain_Present
 
 decltype(&CreateDXGIFactory) ptrCreateDXGIFactory;
 
+/**
+ * @brief Turns exclusive fullscreen off when the engine's adapter has no monitor.
+ *
+ * In fullscreen the engine asks the adapter's first output for its display modes without checking that there is one, and crashes.
+ * Wrappers such as OptiScaler can leave an adapter without outputs, as can laptops whose screen is wired to the other GPU.
+ */
+static void LeaveFullscreenWithoutOutput(IDXGIFactory* a_factory)
+{
+	auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, RE::BSGraphics::Renderer::GetSingleton());
+	if (!renderer)
+		return;
+	auto& data = renderer->GetRuntimeData();
+	if (!data.fullScreen)
+		return;
+
+	winrt::com_ptr<IDXGIAdapter> adapter;
+	if (FAILED(a_factory->EnumAdapters(data.uiAdapter, adapter.put())) || !adapter)
+		return;
+	winrt::com_ptr<IDXGIOutput> output;
+	const HRESULT hr = adapter->EnumOutputs(0, output.put());
+	if (SUCCEEDED(hr) && output)
+		return;
+
+	DXGI_ADAPTER_DESC desc{};
+	adapter->GetDesc(&desc);
+	logger::warn("[Display] Adapter {} ({}) reports no monitor (0x{:08X}): starting borderless instead of fullscreen, which would crash. "
+				 "A dxgi.dll in the game folder, such as OptiScaler's, can cause this",
+		data.uiAdapter, Util::WStringToString(desc.Description), static_cast<std::uint32_t>(hr));
+	data.fullScreen = false;
+
+	// The engine has already made its window, with a title bar unless bBorderless is set. Remove it and keep the client size.
+	auto& window = data.renderWindows[0];
+	const auto hwnd = reinterpret_cast<HWND>(window.hWnd);
+	const auto style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
+	if (!hwnd || (style & WS_CAPTION) != WS_CAPTION)
+		return;
+	RECT frame{};
+	::AdjustWindowRect(&frame, WS_CAPTION, FALSE);
+	window.windowWidth -= frame.right - frame.left;
+	window.windowHeight -= frame.bottom - frame.top;
+	data.borderlessDisplay = true;
+	::SetWindowLongPtrW(hwnd, GWL_STYLE, (style & ~static_cast<LONG_PTR>(WS_CAPTION)) | WS_POPUP);
+	::SetWindowPos(hwnd, nullptr, window.windowX, window.windowY, window.windowWidth, window.windowHeight,
+		SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+/** @brief The game's only call is in its device creation, which reads the fullscreen setting after it. */
 HRESULT WINAPI hk_CreateDXGIFactory(REFIID, void** ppFactory)
 {
-	return ptrCreateDXGIFactory(__uuidof(IDXGIFactory4), ppFactory);
+	const HRESULT hr = ptrCreateDXGIFactory(__uuidof(IDXGIFactory4), ppFactory);
+	if (SUCCEEDED(hr) && ppFactory && *ppFactory)
+		LeaveFullscreenWithoutOutput(static_cast<IDXGIFactory4*>(*ppFactory));
+	return hr;
 }
 
 decltype(&D3D11CreateDeviceAndSwapChain) ptrD3D11CreateDeviceAndSwapChain;
