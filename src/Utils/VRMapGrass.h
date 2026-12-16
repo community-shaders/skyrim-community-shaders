@@ -7,7 +7,12 @@ namespace VRMapGrass
 {
 	// The render thread already samples MapMenu in State::Reset. Events
 	// arriving after that snapshot take precedence until the next sample.
-	enum class Edge : uint8_t { None, Open, Close };
+	enum class Edge : uint8_t
+	{
+		None,
+		Open,
+		Close
+	};
 	inline std::atomic<Edge> pending{ Edge::None };
 
 	inline void OnMenuEvent(bool opening)
