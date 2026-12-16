@@ -1728,7 +1728,7 @@ namespace SIE
 		 *
 		 * @return Compiled shader blob, or nullptr if compilation failed or source file not found.
 		 */
-		static winrt::com_ptr<ID3DBlob> CompileShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, bool useDiskCache, ShaderFileDependencyTracker* dependencyTracker)
+		static winrt::com_ptr<ID3DBlob> CompileShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, bool useDiskCache, ShaderFileDependencyTracker* dependencyTracker, std::string* a_key = nullptr)
 		{
 			if (!SShaderCache::ResolveImageSpaceDescriptor(shader, descriptor)) {
 				return nullptr;
@@ -1739,6 +1739,8 @@ namespace SIE
 			std::array<D3D_SHADER_MACRO, kMaxShaderDefines> keyDefines{};
 			GetShaderDefines(shader, descriptor, std::span{ keyDefines });
 			auto key = MakeShaderKey(shaderClass, shader, keyDefines);
+			if (a_key)
+				*a_key = key;
 
 			// Atomically check the shaderMap and either:
 			//  - return the blob if already Completed (cache hit),
@@ -3147,13 +3149,22 @@ namespace SIE
 		return !modifiedShaderMap.empty() && modifiedShaderMap.contains(a_type) && modifiedShaderMap.at(a_type) > a_current;
 	}
 
+	bool ShaderCache::IsStaleCompile(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, uint32_t generation, const std::string& compiledKey) const
+	{
+		// After a clear, a compile is stale only if its defines changed: one with unchanged defines is the shader the
+		// next request would build, and its published blob already stops CompilationSet::Add from queueing another.
+		return clearGenerations[static_cast<size_t>(shader.shaderType.get())] != generation &&
+		       compiledKey != SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, true);
+	}
+
 	RE::BSGraphics::VertexShader* ShaderCache::MakeAndAddVertexShader(const RE::BSShader& shader,
 		uint32_t descriptor)
 	{
 		const auto type = static_cast<size_t>(shader.shaderType.get());
 		const uint32_t generation = clearGenerations[type];
+		std::string compiledKey;
 		if (const auto shaderBlob =
-				SShaderCache::CompileShader(ShaderClass::Vertex, shader, descriptor, isDiskCache, dependencyTracker.get())) {
+				SShaderCache::CompileShader(ShaderClass::Vertex, shader, descriptor, isDiskCache, dependencyTracker.get(), &compiledKey)) {
 			auto device = globals::d3d::device;
 
 			auto newShader = SShaderCache::CreateVertexShader(*shaderBlob, shader,
@@ -3169,7 +3180,7 @@ namespace SIE
 				}
 			} else {
 				std::lock_guard lockGuard(vertexShadersMutex);
-				if (clearGenerations[type] != generation) {
+				if (IsStaleCompile(ShaderClass::Vertex, shader, descriptor, generation, compiledKey)) {
 					newShader->shader->Release();
 					return nullptr;
 				}
@@ -3188,8 +3199,9 @@ namespace SIE
 	{
 		const auto type = static_cast<size_t>(shader.shaderType.get());
 		const uint32_t generation = clearGenerations[type];
+		std::string compiledKey;
 		if (const auto shaderBlob =
-				SShaderCache::CompileShader(ShaderClass::Pixel, shader, descriptor, isDiskCache, dependencyTracker.get())) {
+				SShaderCache::CompileShader(ShaderClass::Pixel, shader, descriptor, isDiskCache, dependencyTracker.get(), &compiledKey)) {
 			auto device = globals::d3d::device;
 
 			auto newShader = SShaderCache::CreatePixelShader(*shaderBlob, shader,
@@ -3206,7 +3218,7 @@ namespace SIE
 				}
 			} else {
 				std::lock_guard lockGuard(pixelShadersMutex);
-				if (clearGenerations[type] != generation) {
+				if (IsStaleCompile(ShaderClass::Pixel, shader, descriptor, generation, compiledKey)) {
 					newShader->shader->Release();
 					return nullptr;
 				}
@@ -3225,8 +3237,9 @@ namespace SIE
 	{
 		const auto type = static_cast<size_t>(shader.shaderType.get());
 		const uint32_t generation = clearGenerations[type];
+		std::string compiledKey;
 		if (const auto shaderBlob =
-				SShaderCache::CompileShader(ShaderClass::Compute, shader, descriptor, isDiskCache, dependencyTracker.get())) {
+				SShaderCache::CompileShader(ShaderClass::Compute, shader, descriptor, isDiskCache, dependencyTracker.get(), &compiledKey)) {
 			auto device = globals::d3d::device;
 
 			auto newShader = SShaderCache::CreateComputeShader(*shaderBlob, shader,
@@ -3243,7 +3256,7 @@ namespace SIE
 				}
 			} else {
 				std::lock_guard lockGuard(computeShadersMutex);
-				if (clearGenerations[type] != generation) {
+				if (IsStaleCompile(ShaderClass::Compute, shader, descriptor, generation, compiledKey)) {
 					newShader->shader->Release();
 					return nullptr;
 				}
