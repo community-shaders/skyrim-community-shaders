@@ -51,7 +51,7 @@ bool Effect::Load()
 	}
 
 	auto findIniKey = [&](const std::string& key) -> const std::string* {
-		auto it = normalizedIniKeys.find(key);
+		auto it = normalizedIniKeys.find(NormalizeIniKey(key));
 		return (it != normalizedIniKeys.end()) ? &it->second : nullptr;
 	};
 
@@ -956,7 +956,7 @@ std::string Effect::NormalizeIniKey(std::string_view key)
 			++i;
 			continue;
 		}
-		normalized += key[i];
+		normalized += static_cast<char>(std::toupper(static_cast<unsigned char>(key[i])));
 	}
 	return normalized;
 }

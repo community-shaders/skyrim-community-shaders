@@ -1418,21 +1418,6 @@ namespace ENBExtender
 			logger::warn("[ENBEXTENDER] Could not hook MessageBoxW ({}); KiLoader will still prompt about ENBHelperSE.dll", result);
 	}
 
-	/** @brief Drops spaces around '.' so "Group . Name" and "Group.Name" compare equal. */
-	static std::string NormalizeIniKey(std::string_view key)
-	{
-		std::string normalized;
-		normalized.reserve(key.size());
-		for (size_t i = 0; i < key.size(); ++i) {
-			if (key[i] == ' ' && i + 1 < key.size() && key[i + 1] == '.')
-				continue;
-			normalized += key[i];
-			if (key[i] == '.' && i + 1 < key.size() && key[i + 1] == ' ')
-				++i;
-		}
-		return normalized;
-	}
-
 	/** @brief Collects the normalized keys of one ini section (case-insensitive section match). */
 	static std::unordered_set<std::string> ReadIniSectionKeys(const std::filesystem::path& iniPath, const std::string& section)
 	{
@@ -1455,7 +1440,7 @@ namespace ENBExtender
 			std::string key = line.substr(0, equals);
 			Trim(key);
 			if (!key.empty())
-				keys.insert(NormalizeIniKey(key));
+				keys.insert(Effect::NormalizeIniKey(key));
 		}
 		return keys;
 	}
@@ -1523,27 +1508,61 @@ namespace ENBExtender
 		const size_t varCount = vars.size(), scopeCount = scopes.size(), uniqueCount = uniqueScopes.size();
 		std::vector<uint8_t> cost(varCount * uniqueCount);
 		for (size_t var = 0; var < varCount; ++var) {
+			const auto& field = *vars[var];
+			const int components = Effect::IsPerComponentVector(field) ? Effect::GetComponentCount(field.type) : 0;
 			for (size_t unique = 0; unique < uniqueCount; ++unique) {
 				const auto& scope = *uniqueScopes[unique];
-				auto key = NormalizeIniKey(scope.empty() ? vars[var]->displayName : scope + "." + vars[var]->displayName);
-				bool found = keys.contains(key) || keys.contains(key + "X");
+				auto key = Effect::NormalizeIniKey(scope.empty() ? field.displayName : scope + "." + field.displayName);
+				bool found = components == 0 && keys.contains(key);
+				for (int c = 0; c < components && !found; ++c)
+					found = keys.contains(key + Effect::kComponentSuffixes[c]);
 				cost[var * uniqueCount + unique] = found ? (scope.empty() ? rootHitCost : scopedHitCost) : missCost;
 			}
 		}
 
+		// Break ties only when each repeated label has a distinct matching group.
+		std::vector<size_t> preferred(varCount, uniqueCount);
+		std::unordered_map<std::string, std::vector<size_t>> occurrences;
+		for (size_t var = 0; var < varCount; ++var)
+			occurrences[Effect::NormalizeIniKey(vars[var]->displayName)].push_back(var);
+		for (const auto& [label, rows] : occurrences) {
+			if (rows.size() < 2)
+				continue;
+			const auto first = cost.begin() + rows.front() * uniqueCount;
+			if (*first != missCost || !std::ranges::all_of(rows, [&](size_t row) {
+				    return std::equal(first, first + uniqueCount, cost.begin() + row * uniqueCount);
+			    }))
+				continue;
+			std::vector<size_t> hits;
+			for (size_t unique = 0; unique < uniqueCount; ++unique)
+				if (first[unique] == scopedHitCost)
+					hits.push_back(unique);
+			if (hits.size() == rows.size())
+				for (size_t i = 0; i < rows.size(); ++i)
+					preferred[rows[i]] = hits[i];
+		}
+
+		// All preferences together must cost less than one point in the original search.
+		auto score = [&](size_t var, size_t scope) {
+			const auto id = scopeIdOf[scope];
+			const bool penalty = preferred[var] != uniqueCount && preferred[var] != id;
+			return cost[var * uniqueCount + id] * (varCount + 1) + penalty;
+		};
+
 		// Variables and group markers share declaration order, so pick the cheapest non-decreasing scope sequence
-		std::vector<uint32_t> total(scopeCount), next(scopeCount);
+		std::vector<size_t> total(scopeCount), next(scopeCount);
 		std::vector<uint32_t> from(varCount * scopeCount);
 		for (size_t scope = 0; scope < scopeCount; ++scope)
-			total[scope] = cost[scopeIdOf[scope]];
+			total[scope] = score(0, scope);
 		for (size_t var = 1; var < varCount; ++var) {
-			uint32_t best = UINT32_MAX, bestScope = 0;
+			size_t best = SIZE_MAX;
+			uint32_t bestScope = 0;
 			for (size_t scope = 0; scope < scopeCount; ++scope) {
 				if (total[scope] < best) {
 					best = total[scope];
 					bestScope = static_cast<uint32_t>(scope);
 				}
-				next[scope] = best + cost[var * uniqueCount + scopeIdOf[scope]];
+				next[scope] = best + score(var, scope);
 				from[var * scopeCount + scope] = bestScope;
 			}
 			std::swap(total, next);
