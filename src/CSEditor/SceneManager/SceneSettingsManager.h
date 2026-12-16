@@ -1428,6 +1428,8 @@ private:
 	/// Upserts a target's identity and claims it for the user, shared by adding a target and its first setting.
 	LocationSceneConfig& EnsureAuthoredLocationConfig(LocationTargetType type, const std::string& formKey,
 		const std::string& name, const std::string& cocCode, const std::string& editorId = {});
+	/** @brief Claims a target on its first edit, keeping any identity its config holds and filling the rest from the live form. */
+	LocationSceneConfig& EnsureAuthoredLocationConfig(LocationTargetType type, const std::string& formKey);
 	/// Raw user-document keys that resolve to one target: a form can be spelled several ways in the file.
 	static std::vector<std::string> MatchingRawLocationKeys(const json& section, LocationTargetType type,
 		std::string_view formKey);

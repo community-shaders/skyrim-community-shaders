@@ -262,6 +262,17 @@ namespace SceneSettingsLocationTargets
 		}
 	}
 
+	std::optional<SceneSettingsManager::LocationTarget> ResolveLocationTarget(
+		LocationTargetType type, std::string_view formKey)
+	{
+		const auto chain = ResolveLocationTargetChain(type, formKey);
+		const auto normalizedKey = NormalizeLocationFormKey(formKey);
+		const auto target = std::ranges::find_if(chain, [&](const auto& link) {
+			return link.type == type && NormalizeLocationFormKey(link.formKey) == normalizedKey;
+		});
+		return target != chain.end() ? std::optional(*target) : std::nullopt;
+	}
+
 	std::optional<bool> GetLocationChainInteriorState(
 		const std::vector<SceneSettingsManager::LocationTarget>& targets)
 	{
