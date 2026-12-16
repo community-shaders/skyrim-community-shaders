@@ -149,6 +149,7 @@ public:
 		bool isDefine = false;
 		bool isHidden = false;
 		bool isTopLevel = false;
+		bool hasRootAlias = false;  ///< Unambiguous ungrouped address for weather files and overlays after group recovery.
 		std::string uniqueName;
 		std::vector<UIBindingInfo> uiBindings;
 		bool ignorePerfMode = false;
@@ -174,7 +175,7 @@ public:
 	static int GetComponentCount(UIVariableType type);
 	/** @brief The ini key a variable is saved under: its UniqueName, else Group.UIName. */
 	static std::string GetVariableIniKey(const UIVariable& uiVar);
-	/** @brief Removes spaces around dots, which D3DPreprocess and ENB's #x place differently. */
+	/** @brief Matches INI keys regardless of case and spaces around dots. */
 	static std::string NormalizeIniKey(std::string_view key);
 	static void CaptureBaseValue(UIVariable& uiVar);
 	/** @brief Records the current value as the shader default. Only meaningful before the ini is applied. */
