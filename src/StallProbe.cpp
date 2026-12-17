@@ -90,7 +90,7 @@ namespace StallProbe
 			std::int64_t renderCycles = 0, submitCycles = 0;
 		};
 		constexpr const char* kPointNames[static_cast<std::size_t>(WatchedPoint::kCount)] = { "plight", "plight0", "nlight", "nlight0", "pgrass",
-			"pgrass0", "ngrass", "ngrass0" };
+			"pgrass0", "ngrass", "ngrass0", "pivot", "pivot0", "eye0" };
 
 		constexpr auto kWatched = static_cast<std::size_t>(WatchedRow::kCount);
 		/** @brief One upload job's watched rows, by its sequence in a ring. Written by the job, read by the report. */

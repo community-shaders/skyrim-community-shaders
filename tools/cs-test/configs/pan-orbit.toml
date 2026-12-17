@@ -1,0 +1,253 @@
+# Horizontal pans in third person with the weapon sheathed, where the camera orbits a character that keeps its facing (the game's
+# free rotation): steady pans at three rates both ways, then the same with the weapon drawn, where the character turns with the
+# camera. The boom (the eye's distance from the pivot and its offset in the camera's axes) should not change with a horizontal pan.
+# Read it with tools/cs-test/boom.py <run>. Needs the stall probe. Compose it with a mode: native-vulkan+pan-orbit+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[env]
+CS_STALL_PROBE = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "draw"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "sheathed-still"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "sheathed-slow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:-800"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "sheathed-mid"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:2500"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:-2500"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "sheathed-fast"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:-6000"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "sheathed"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "drawn-still"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "drawn-slow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:800"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:-800"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "drawn-mid"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:2500"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:-2500"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "drawn-fast"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:-6000"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "drawn"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mark"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"

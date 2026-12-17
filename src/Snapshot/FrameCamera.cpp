@@ -464,6 +464,11 @@ namespace Snapshot::FrameCamera
 			}
 			if (StallProbe::On()) {
 				StallProbe::OnDrawnCamera(a_drawn.rotation, a_drawn.position);
+				if (const auto& sample = GameCameraAccess::Sample(*snapshot); sample.hasPivot) {
+					StallProbe::OnDrawnPoint(StallProbe::WatchedPoint::CameraPivot, hasPivot ? pivot : sample.pivot);
+					StallProbe::OnDrawnPoint(StallProbe::WatchedPoint::CameraPivotNewest, sample.pivot);
+					StallProbe::OnDrawnPoint(StallProbe::WatchedPoint::CameraEyeNewest, sample.view.position);
+				}
 				// The camera's blend factor, and the lane clock's on its newest step pair.
 				if (const auto& frame = PresentationClock::Current(); frame.active)
 					StallProbe::OnPresentationAlpha(PresentationClock::CameraAlpha(), frame.NewestAlpha(PresentationClock::Clock::Lane));

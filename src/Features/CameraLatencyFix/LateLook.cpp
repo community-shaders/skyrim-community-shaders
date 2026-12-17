@@ -513,7 +513,7 @@ namespace CameraLatency::LateLook
 				block.cameraYaw = Util::CameraAngles::Heading(view.rotation.entry);
 				block.cameraElevation = Util::CameraAngles::Elevation(view.rotation.entry);
 				if (const auto* anchor = target.third ? target.third->thirdPersonCameraObj : nullptr) {
-					const auto& p = anchor->world.translate;
+					const auto p = Snapshot::GameCameraAccess::OrbitPivot(*anchor, target.actor.get());
 					block.pivot = { p.x, p.y, p.z };
 					const float dx = view.position.x - p.x, dy = view.position.y - p.y, dz = view.position.z - p.z;
 					block.orbit = dx * dx + dy * dy + dz * dz < 3000.0f * 3000.0f;

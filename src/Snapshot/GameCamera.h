@@ -31,5 +31,22 @@ namespace Snapshot
 		static CameraView& MainForCapture(FrameSnapshot& a_snapshot) { return a_snapshot.cameras.current[static_cast<std::size_t>(ViewId::Main)]; }
 		static CameraSample& SampleForCapture(FrameSnapshot& a_snapshot) { return a_snapshot.camera; }
 		static CameraSample& PreviousSampleForCapture(FrameSnapshot& a_snapshot) { return a_snapshot.previousCamera; }
+
+		/**
+		* @brief The point third person's camera turns around: the camera's target actor's position across, the camera anchor's
+		* height. The game turns the camera's heading about a vertical axis through the target actor. The anchor
+		* (ThirdPersonState::thirdPersonCameraObj) is on that axis only while the actor turns with the camera: in free rotation
+		* (the weapon sheathed) it stands over the shoulder, about 50 units off, and a turn about it moves the eye in and out.
+		* Measured on foot only: on a mount the anchor stays the pivot. Game thread.
+		*/
+		static RE::NiPoint3 OrbitPivot(const RE::NiAVObject& a_anchor, const RE::Actor* a_target)
+		{
+			RE::NiPoint3 pivot = a_anchor.world.translate;
+			if (a_target && a_target->IsPlayerRef()) {
+				pivot.x = a_target->data.location.x;
+				pivot.y = a_target->data.location.y;
+			}
+			return pivot;
+		}
 	};
 }

@@ -176,7 +176,7 @@ namespace Snapshot
 		std::int64_t timeNs = 0;  // steady_clock (QPC) nanoseconds at the capture
 		CameraView view{};
 		CameraMode mode = CameraMode::Locked;
-		bool hasPivot = false;  // third person: the state's camera anchor (late look's orbit pivot) was captured
+		bool hasPivot = false;  // third person: the camera's orbit pivot (GameCameraAccess::OrbitPivot) was captured
 		RE::NiPoint3 pivot{};
 	};
 

@@ -320,7 +320,8 @@ namespace Snapshot
 				return;
 			sample.mode = CameraMode::ThirdPerson;
 			if (const auto* anchor = third->thirdPersonCameraObj) {
-				sample.pivot = anchor->world.translate;
+				const auto target = camera->cameraTarget.get();
+				sample.pivot = GameCameraAccess::OrbitPivot(*anchor, target.get());
 				sample.hasPivot = true;
 			}
 		}

@@ -191,7 +191,8 @@ namespace StallProbe
 
 	/**
 	* @brief Points on the watched actors each render records beside their bodies: a light the
-	* actor carries and the centre of its grass collision bodies, each as drawn and as its newest sample.
+	* actor carries and the centre of its grass collision bodies, each as drawn and as its newest sample. Then third person's
+	* camera: the pivot the drawn camera orbits, and the newest snapshot's pivot and eye.
 	*/
 	enum class WatchedPoint : std::uint8_t
 	{
@@ -203,6 +204,9 @@ namespace StallProbe
 		PlayerGrassNewest,
 		NpcGrass,
 		NpcGrassNewest,
+		CameraPivot,
+		CameraPivotNewest,
+		CameraEyeNewest,
 		kCount
 	};
 
