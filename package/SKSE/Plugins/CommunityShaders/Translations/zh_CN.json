@@ -2815,6 +2815,7 @@
     "feature.post_processing.color_grading.lut_scene_inherit": "恢复继承",
     "feature.post_processing.color_grading.lut_scene_inherited_status": "已继承",
     "feature.post_processing.color_grading.lut_scene_overridden": "已在此场景覆盖",
+    "feature.post_processing.color_grading.lut_shadowed_path_error": "“{path}”被更高优先级 LUTs 目录中的同名文件遮蔽。",
     "feature.post_processing.color_grading.lut_unsupported_dimension": "仅支持 2D 和 3D LUT 纹理。",
     "feature.post_processing.color_grading.max_brightness": "最大亮度",
     "feature.post_processing.color_grading.maximum_hdr_value": "最大 HDR 值",

@@ -2817,6 +2817,7 @@
     "feature.post_processing.color_grading.lut_scene_inherit": "Volver a heredado",
     "feature.post_processing.color_grading.lut_scene_inherited_status": "Heredado",
     "feature.post_processing.color_grading.lut_scene_overridden": "Sobrescrito en esta escena",
+    "feature.post_processing.color_grading.lut_shadowed_path_error": "'{path}' queda oculto por un archivo con la misma ruta relativa en un directorio LUTs de mayor prioridad.",
     "feature.post_processing.color_grading.lut_unsupported_dimension": "Solo se admiten texturas LUT 2D y 3D.",
     "feature.post_processing.color_grading.max_brightness": "Brillo máximo",
     "feature.post_processing.color_grading.maximum_hdr_value": "Valor HDR máximo",

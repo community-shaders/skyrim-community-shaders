@@ -2815,6 +2815,7 @@
     "feature.post_processing.color_grading.lut_scene_inherit": "継承に戻す",
     "feature.post_processing.color_grading.lut_scene_inherited_status": "継承中",
     "feature.post_processing.color_grading.lut_scene_overridden": "このシーンで上書き中",
+    "feature.post_processing.color_grading.lut_shadowed_path_error": "「{path}」はより優先度の高い LUTs ディレクトリ内の同名ファイルによって上書きされています。",
     "feature.post_processing.color_grading.lut_unsupported_dimension": "2D および 3D LUT テクスチャのみ対応しています。",
     "feature.post_processing.color_grading.max_brightness": "最大の明るさ",
     "feature.post_processing.color_grading.maximum_hdr_value": "HDR の最大値",

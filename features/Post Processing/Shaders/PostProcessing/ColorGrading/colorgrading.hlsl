@@ -868,9 +868,18 @@ float3 ColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBalance, b
 
 	[branch] if (finishingLutCount > 0)
 	{
+		float hdrScale = 1.0;
+		float3 finishingInput = graded;
+		if (enableHDR) {
+			float maxChannel = max(graded.r, max(graded.g, graded.b));
+			if (maxChannel > 1.0) {
+				hdrScale = maxChannel;
+				finishingInput = graded / maxChannel;
+			}
+		}
 		float3 finished = graded * finishingIdentityWeight;
 		[loop] for (uint i = 0; i < finishingLutCount; ++i)
-			finished += SampleFinishingLutSlot(i, graded, finishingLuts[i].dimsAndWeight.xyz) * finishingLuts[i].dimsAndWeight.w;
+			finished += (SampleFinishingLutSlot(i, finishingInput, finishingLuts[i].dimsAndWeight.xyz) * hdrScale) * finishingLuts[i].dimsAndWeight.w;
 		graded = CorrectOutOfRangeColor(finished, luminanceVectorOutSpace);
 	}
 

@@ -2817,6 +2817,7 @@
     "feature.post_processing.color_grading.lut_scene_inherit": "Вернуть наследование",
     "feature.post_processing.color_grading.lut_scene_inherited_status": "Унаследовано",
     "feature.post_processing.color_grading.lut_scene_overridden": "Переопределено в этой сцене",
+    "feature.post_processing.color_grading.lut_shadowed_path_error": "«{path}» перекрывается файлом с таким же относительным путём в каталоге LUTs с более высоким приоритетом.",
     "feature.post_processing.color_grading.lut_unsupported_dimension": "Поддерживаются только 2D и 3D текстуры LUT.",
     "feature.post_processing.color_grading.max_brightness": "Максимальная яркость",
     "feature.post_processing.color_grading.maximum_hdr_value": "Максимальное значение HDR",

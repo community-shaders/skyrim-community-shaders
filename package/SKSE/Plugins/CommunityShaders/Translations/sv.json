@@ -2817,6 +2817,7 @@
     "feature.post_processing.color_grading.lut_scene_inherit": "Återgå till ärvd",
     "feature.post_processing.color_grading.lut_scene_inherited_status": "Ärvd",
     "feature.post_processing.color_grading.lut_scene_overridden": "Åsidosatt i denna scen",
+    "feature.post_processing.color_grading.lut_shadowed_path_error": "'{path}' skuggas av en fil med samma relativa sökväg i en LUTs-katalog med högre prioritet.",
     "feature.post_processing.color_grading.lut_unsupported_dimension": "Endast 2D- och 3D-LUT-texturer stöds.",
     "feature.post_processing.color_grading.max_brightness": "Högsta ljusstyrka",
     "feature.post_processing.color_grading.maximum_hdr_value": "Högsta HDR-värde",

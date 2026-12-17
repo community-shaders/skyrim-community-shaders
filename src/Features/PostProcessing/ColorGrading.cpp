@@ -1525,9 +1525,10 @@ void ColorGrading::RefreshDiscoveredLuts()
 		std::error_code ec;
 		if (!std::filesystem::is_directory(root, ec))
 			return;
-		for (const auto& entry : std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied, ec)) {
-			if (ec)
-				break;
+		std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec);
+		const std::filesystem::recursive_directory_iterator end;
+		for (; !ec && it != end; it.increment(ec)) {
+			const auto& entry = *it;
 			std::error_code fileEc;
 			if (!entry.is_regular_file(fileEc) || !IsSupportedLutExtension(entry.path()))
 				continue;
@@ -1567,8 +1568,8 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 	const bool sameSource = entry.resolvedPath == resolved &&
 	                        entry.attemptedPackId == activePackId &&
 	                        entry.attemptedScenePackIds == scenePackIds &&
-	                        (!exists || entry.lastWriteTime == writeTime) &&
-	                        (entry.texture != nullptr || !entry.error.empty());
+	                        ((exists && entry.texture != nullptr && entry.lastWriteTime == writeTime) ||
+								(!exists && entry.texture == nullptr && !entry.error.empty()));
 	if (sameSource)
 		return &entry;
 
@@ -1955,10 +1956,19 @@ bool ColorGrading::DrawLutFilePicker(const char* popupId, std::string& path, std
 		});
 		if (!dialogResult.paths.empty()) {
 			if (auto rel = TryMakeRelativeToLutRoots(dialogResult.paths.front())) {
-				path = *rel;
-				pickerError.clear();
-				lutListDirty = true;
-				changed = true;
+				std::error_code eqEc;
+				const auto resolvedChoice = ResolveLutFilePath(*rel);
+				if (std::filesystem::equivalent(resolvedChoice, dialogResult.paths.front(), eqEc) && !eqEc) {
+					path = *rel;
+					pickerError.clear();
+					lutListDirty = true;
+					changed = true;
+				} else {
+					pickerError = I18n::GetSingleton()->Format(
+						TKEY("lut_shadowed_path_error"),
+						{ { "path", *rel } },
+						"'{path}' is shadowed by a file with the same relative path in a higher-priority LUTs directory.");
+				}
 			} else {
 				pickerError = T(TKEY("lut_outside_directory_error"),
 					"Selected file must be inside Data/SKSE/Plugins/CommunityShaders/LUTs (or the active preset pack's LUTs folder).");

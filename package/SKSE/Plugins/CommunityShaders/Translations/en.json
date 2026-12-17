@@ -2862,6 +2862,7 @@
     "feature.post_processing.color_grading.lut_scene_inherit": "Revert to Inherited",
     "feature.post_processing.color_grading.lut_scene_inherited_status": "Inherited",
     "feature.post_processing.color_grading.lut_scene_overridden": "Overridden in this scene",
+    "feature.post_processing.color_grading.lut_shadowed_path_error": "'{path}' is shadowed by a file with the same relative path in a higher-priority LUTs directory.",
     "feature.post_processing.color_grading.lut_unsupported_dimension": "Only 2D and 3D LUT textures are supported.",
     "feature.post_processing.color_grading.max_brightness": "Max Brightness",
     "feature.post_processing.color_grading.maximum_hdr_value": "Maximum HDR Value",
