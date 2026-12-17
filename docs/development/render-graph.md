@@ -1135,6 +1135,41 @@ shaders build to DXIL. The rest of native mode is the same code, except:
 
 cs-test configs: `native-d3d12-tour`, and `native-validation` with the debug layer and GPU-based validation.
 
+### Memory write validation
+
+Memcheck (`BasicRHI::MemCheck`, `extern/BasicRHI/memcheck/`) checks that each pass writes only what it declares. It is built
+with `CS_ORG_MEMCHECK` (on in Dev-Fast and ALL, off in the Release and PR presets) and does nothing until `ORG_MEMCHECK` turns it
+on, in native mode on Vulkan only. `src/RenderGraph/Validation/Memcheck.cpp` installs it on the device in `NativeDevice.cpp`,
+right after the device is made: the layer replaces the device's table, logs every command list's copies, clears and attachment
+writes, and reads the pass annotations ORG attaches to each list (`Render/Validation/Memcheck.h`).
+
+-   `ORG_MEMCHECK=guards`: ORG's allocator leaves `ORG_MEMCHECK_GUARD` bytes (4096) after every allocation in its blocks. The
+    layer fills them with a pattern that names the allocation and hashes them on the GPU once per frame, at the present. A
+    damaged pad is read back and reported with the allocation it follows and the one above it. Each list's commands with an
+    exact destination (copies, clears, attachments) are checked at submission against the pass they are recorded in. Execution
+    is unchanged.
+-   `ORG_MEMCHECK=content`: the same, and while armed (`ORG_MEMCHECK_FRAMES=<from>-<to>`, or the test command
+    `org.memcheck=<frames>`) every submission goes through a serializer thread that runs one list at a time, waits for it and
+    hashes every device-local buffer in 4 KiB tiles. A tile that changed without a declared write of that range is a finding.
+    The graph runs one pass per batch and no async compute (`onePassPerBatch`, `useAsyncCompute`), so a finding names one pass.
+    Armed frames take seconds each.
+
+Findings are log lines, `[MEMCHECK] error: <kind> in pass '<pass>' ...` (the first of each kind, pass and resource, the rest
+counted), and `findings.jsonl` and `summary.json` in `CommunityShaders-Memcheck\<time>` beside the log (`ORG_MEMCHECK_DIR`).
+The kinds: `command-undeclared` (a copy, clear or attachment outside the pass's declared writes, or in a skipped pass),
+`undeclared-write` (a tile changed outside them), `static-write` (a sealed resource changed), `third-party-write` (the same in
+a pass marked third-party), `guard` (a damaged pad), and `unannotated-write`, a warning unless `ORG_MEMCHECK_STRICT=1`, for lists
+that declare nothing (work outside ORG's passes). `ORG_MEMCHECK_STOP=first` ends the game at the first error with
+`fatal: memcheck: <kind> in '<pass>'`. In a test run, the status report's `memcheck` object has the counts.
+
+`ORG_MEMCHECK_SELFTEST=1` submits one pass that declares bytes 0-4096 of the layer's own buffer and also writes bytes
+8192-12288, at the first present (the first armed one in content mode). It logs `[MEMCHECK] self-test found: command-undeclared`
+and, in content mode, `[MEMCHECK] self-test found: undeclared-write`; these are not errors. The cs-test config `memcheck`
+(`native-vulkan+memcheck`) runs content checks with the self-test; `memcheck-guards` adds guards to another config.
+
+Not covered yet: textures' contents (only their copies, clears and attachments), host-visible memory, pads around committed
+allocations and sub-allocators' ranges, native D3D12 and guest mode.
+
 ### Known gaps
 
 -   **The ports' D3D11 sides.** Every P4 port makes DXVK objects of ORG resources (`WrapTexture`, `WrapBuffer`,
@@ -1232,6 +1267,9 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | `CS_ORG_TRIPWIRE_WATCH_ALL=1` | Guest resource, view, shader, state and query handles log the first use of every method per call site. |
 | `CS_ORG_TRIPWIRE_SELFTEST=1` | At startup, make every handle type standalone and check refcounting, `QueryInterface`, `GetDesc`, debug names, forbidden calls (fail, zeroed outputs, counted), guest forwarding and unwrapping (handle arguments recorded at their site), refusal of other D3D11 object interfaces without a trip, device and context pairing, `AttachGraphResource` lifetime, Release from several threads, and caller naming. Logs `[ORG] tripwire self-test: PASS (<n> checks, 20 interfaces)` or a `FAIL` line per check. |
 | `CS_ORG_BUFFER_CENSUS=1` | Graph modes: counts, per thread, the calls of the engine's eight vertex and index buffer creators (`src/RenderGraph/Engine/Buffers/`), the buffers served on ORG, and the engine's releases (`ReleaseTriShape`, `ReleaseDynamicTriShapeData`, `ReleaseSharedVertexBuffer`) with those that drop the last reference of a shape whose buffers ORG owns. Logs `[ORG] engine buffers census:` lines every 600 frames when something changed. |
+| `ORG_MEMCHECK=guards\|content` | Native Vulkan, builds with `CS_ORG_MEMCHECK`: memory write validation ("Memory write validation"). `guards`: allocation pads and command checks; `content`: also, while armed, one list at a time and every device-local buffer hashed after each. |
+| `ORG_MEMCHECK_FRAMES=<from>-<to>`, `ORG_MEMCHECK_STOP=collect\|first\|break`, `ORG_MEMCHECK_GUARD=<bytes>`, `ORG_MEMCHECK_STRICT=1`, `ORG_MEMCHECK_SELFTEST=1` | Memcheck's arming window (presents from the first), what an error does, the pad size (4096), writes of undeclared lists as errors, and the self-test pass. |
+| `ORG_MEMCHECK_RESOURCES`, `ORG_MEMCHECK_EXCLUDE`, `ORG_MEMCHECK_DIR` | Memcheck's content checks only on, or never on, buffers whose names match these comma-separated globs; the folder for its findings. |
 | `CS_ORG_DEFRAG` | Native: ORG's mover (`org::relocation::Mover`) compacts the allocator's shared blocks while video memory use is over the target (`src/Vram/Target.h`); `1`: always, `0`: never. Textures the engine loads from files are sealed and have blocks of their own (`org::MemoryGroup::StaticTextures`), which are compacted too. A block that holds a buffer or a written texture never empties. A worker prepares moves out of the sparsest blocks, and each frame's relocation commit copies and switches up to 32 MB and 64 of them. Only Static textures move; they take new bindless indices, and their native records follow through the relocation journal (`Native::FollowRelocations`). Logs `ORG relocation: mover batch` for the first batches and a `mover, last 10 s` line while anything happens. |
 | `CS_ORG_RAW_ACCESS_CHECK=1` | Native: logs `[ORG raw access] ...` for each raw use of an image the graph tracks (the immediate context's own path, DCLF's GENERAL views), flags races, and logs counts every 600 frames. |
 | `CS_ORG_BINK_SHOT=<n>[,<n>...]` | Saves the Present of each listed decoded Bink frame (main thread, either path) as `dclf-shots/bink-<n>.png`. |

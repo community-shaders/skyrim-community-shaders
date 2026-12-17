@@ -3,6 +3,7 @@
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
+#include "RenderGraph/Validation/Memcheck.h"
 #include "Utils/VulkanLayers.h"
 
 #include <OpenRenderGraph/Host/HostOptions.h>
@@ -318,6 +319,7 @@ namespace RenderGraph::Engine::Native
 				if (!Engine::CreateD3D12Device(options, a_out, a_reason))
 					return false;
 				::RenderGraph::Backend::SetActive(rhi::Backend::D3D12);
+				::RenderGraph::Memcheck::Unsupported("D3D12");
 				Stage("device", fmt::format("BasicRHI D3D12 device on '{}' (debug layer {}, GPU-based validation {}, DRED {})",
 									stl::utf16_to_utf8(adapter.Description).value_or("?"), options.debug,
 									options.debug && Switches::On("SARP_D3D12_GPU_VALIDATION"), options.debug || options.crashMarkers));
@@ -369,6 +371,8 @@ namespace RenderGraph::Engine::Native
 				return false;
 			}
 			::RenderGraph::Backend::SetActive(rhi::Backend::Vulkan);
+			// Before anything copies the device: the layer replaces its table.
+			::RenderGraph::Memcheck::Install(a_out->Get());
 			const bool debugUtils = ci.enableDebug;
 			Stage("device", fmt::format("BasicRHI Vulkan device on '{}' ({}; validation {}, crash markers {})", stl::utf16_to_utf8(adapter.Description).value_or("?"),
 								hook.summary.empty() ? std::string("BasicRHI's own feature set") : hook.summary, debugUtils, ci.enableCrashMarkers));

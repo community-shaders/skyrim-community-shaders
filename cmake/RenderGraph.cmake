@@ -41,6 +41,9 @@ set(BASICRHI_ENABLE_TRACY_GPU_PROFILING OFF CACHE BOOL "" FORCE)
 set(BASICRHI_ENABLE_TRACY_CPU_PROFILING ${TRACY_SUPPORT} CACHE BOOL "" FORCE)
 set(BASICRHI_ENABLE_IMGUI OFF CACHE BOOL "" FORCE)
 set(BASICRHI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+# Memory write validation (CS_ORG_MEMCHECK): the layer, and ORG's pass annotations that feed it.
+set(BASICRHI_ENABLE_MEMCHECK ${CS_ORG_MEMCHECK} CACHE BOOL "" FORCE)
+set(OPENRENDERGRAPH_ENABLE_MEMCHECK ${CS_ORG_MEMCHECK} CACHE BOOL "" FORCE)
 # CS links the compiled spdlog library (SPDLOG_COMPILED_LIB); header-only copies would collide.
 set(BASICRHI_SPDLOG_TARGET spdlog::spdlog CACHE STRING "" FORCE)
 set(OPENRENDERGRAPH_SPDLOG_TARGET spdlog::spdlog CACHE STRING "" FORCE)
@@ -99,6 +102,9 @@ endif()
 # The render-graph compute passes compile their HLSL at runtime through ORGModuleServices' programs
 # (ORGModuleServices/Programs/ComputeProgram.h), like Drawcall Limit Fix's Lighting builds; the sources ship with the other shaders.
 target_link_libraries(${PROJECT_NAME} PRIVATE OpenRenderGraph::OpenRenderGraph OpenRenderGraph::ScheduleUI OpenRenderGraph::MemoryUI BasicRHI::BasicRHI)
+if(CS_ORG_MEMCHECK)
+    target_link_libraries(${PROJECT_NAME} PRIVATE BasicRHI::MemCheck)
+endif()
 # Unbounded lock-free queues (tbb::concurrent_queue): the render graph's compute submitter. Static, as CS's scheduler's.
 if(NOT TARGET TBB::tbb)
     find_package(TBB CONFIG REQUIRED)

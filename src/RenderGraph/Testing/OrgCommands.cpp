@@ -13,6 +13,7 @@
 #	include "RenderGraph/BuildManager.h"
 #	include "RenderGraph/PipelineVersions.h"
 #	include "RenderGraph/RenderGraphRuntime.h"
+#	include "RenderGraph/Validation/Memcheck.h"
 
 #	include <ORGModuleServices/PipelineRegistry.h>
 #	include <OpenRenderGraph/Host/GraphHostClass.h>
@@ -207,6 +208,11 @@ namespace RenderGraph::TestSupport
 				rhi::DiagnosticSkipGlobalBarriers().store(a_arg == "0", std::memory_order_relaxed);
 				OrgRebuildForSwitch("rhi-globals");
 				return true;
+			});
+			// "<frames>": memcheck's content checks for that many presents (ORG_MEMCHECK=content).
+			AddOrgCommand("memcheck", [](const std::string& a_arg, std::string& a_error) {
+				const auto frames = std::strtoul(a_arg.c_str(), nullptr, 10);
+				return RenderGraph::Memcheck::Arm(frames ? static_cast<std::uint32_t>(frames) : 1u, a_error);
 			});
 			AddOrgCommand("queue-boundary", [](const std::string& a_arg, std::string& a_error) {
 				auto* host = RenderGraphRuntime::Get().Host();

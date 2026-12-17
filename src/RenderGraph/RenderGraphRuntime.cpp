@@ -2,6 +2,7 @@
 // the graph host, its epochs and build manager, the shader compiler), Shutdown, and the runtime's state accessors.
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include <rhi_memcheck.h>
 #include <OpenRenderGraph/Host/EpochBuilds.h>
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <OpenRenderGraph/Host/HostFramePlacement.h>
@@ -619,8 +620,14 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			settings.useAsyncCompute = asyncCompute;
 			settings.passShuffleSeed = std::strtoull(Switches::Value("CS_ORG_SHUFFLE_PASSES").c_str(), nullptr, 10);
 			settings.passOrder = Switches::Off("CS_ORG_LEVEL_ORDER") ? org::runtime::PassOrder::Authored : org::runtime::PassOrder::ByLevel;
+			// Memcheck's content checks look between passes: one pass per batch, and the compute queue's passes on the graphics queue.
+			if (const auto* memcheck = rhi::memcheck::Active(); memcheck && memcheck->serial) {
+				settings.useAsyncCompute = false;
+				settings.onePassPerBatch = true;
+				logger::info("[ORG] memcheck: one pass per batch, no async compute");
+			}
 			org::runtime::SetOpenRenderGraphSettings(settings);
-			logger::info("[ORG] passes for the compute queue run on the {} queue", asyncCompute ? "compute" : "graphics");
+			logger::info("[ORG] passes for the compute queue run on the {} queue", settings.useAsyncCompute ? "compute" : "graphics");
 			logger::info("[ORG] passes run {}", settings.passOrder == org::runtime::PassOrder::ByLevel ? "by level" : "in authored order");
 			if (settings.passShuffleSeed)
 				logger::info("[ORG] passes that nothing orders are shuffled by seed {}", settings.passShuffleSeed);
