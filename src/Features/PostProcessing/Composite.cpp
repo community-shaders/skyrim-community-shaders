@@ -9,6 +9,7 @@
 #include "LocalExposure.h"
 #include "PhysicalGlare.h"
 #include "PhysicalLens.h"
+#include "SoftGlow.h"
 
 #include "RasterPass.h"
 
@@ -28,7 +29,9 @@ void Composite::UpdateAutoEnabled()
 	auto* exposure = owner->GetPipelineFeature<HistogramAutoExposure>(PostProcessing::FeaturePipelineIndex::AutoExposure);
 	auto* localExposure = owner->GetPipelineFeature<LocalExposure>(PostProcessing::FeaturePipelineIndex::LocalExposure);
 
-	enabled = globals::state->preExposure != 1.0f || (bloom && bloom->enabled) || (flare && flare->enabled) || (glare && glare->enabled) || (physicalLens && physicalLens->enabled) || (exposure && exposure->IsActive()) || (localExposure && localExposure->enabled);
+	auto* softGlow = owner->GetPipelineFeature<SoftGlow>(PostProcessing::FeaturePipelineIndex::SoftGlow);
+
+	enabled = globals::state->preExposure != 1.0f || (softGlow && softGlow->HasEffect()) || (bloom && bloom->enabled) || (flare && flare->enabled) || (glare && glare->enabled) || (physicalLens && physicalLens->enabled) || (exposure && exposure->IsActive()) || (localExposure && localExposure->enabled);
 }
 
 void Composite::SetupResources()
@@ -79,6 +82,8 @@ void Composite::CompileRasterShaders(uint firstFlags, uint endFlags, Output outp
 			defines.push_back({ "HAS_LOCAL_EXPOSURE", "" });
 		if (flags & PHYSICAL_LENS)
 			defines.push_back({ "HAS_PHYSICAL_LENS", "" });
+		if (flags & SOFT_GLOW)
+			defines.push_back({ "HAS_SOFT_GLOW", "" });
 		if (output == Output::Graded)
 			defines.push_back({ "COMPOSITE_APPLY_LUT", "" });
 		if (output == Output::Converted)
@@ -108,6 +113,9 @@ Composite::Output Composite::Draw(TextureInfo& inout_tex, ColorGrading* grading,
 	auto* exposure = owner->GetPipelineFeature<HistogramAutoExposure>(PostProcessing::FeaturePipelineIndex::AutoExposure);
 	auto* localExposure = owner->GetPipelineFeature<LocalExposure>(PostProcessing::FeaturePipelineIndex::LocalExposure);
 
+	auto* softGlow = owner->GetPipelineFeature<SoftGlow>(PostProcessing::FeaturePipelineIndex::SoftGlow);
+
+	bool hasSoftGlow = softGlow && softGlow->HasEffect() && softGlow->GetOutput().srv;
 	bool hasBloom = bloom && bloom->enabled && bloom->GetBloomOutput().srv;
 	bool hasFlare = flare && flare->enabled && flare->GetGhostHaloOutput().srv;
 	bool hasPhysicalFlare = physicalLens && physicalLens->enabled && physicalLens->GetOutput().srv;
@@ -118,7 +126,16 @@ Composite::Output Composite::Draw(TextureInfo& inout_tex, ColorGrading* grading,
 	bool hasLocalExposure = localExposure && localExposure->enabled && localExposure->GetLogLuminanceSRV();
 	bool hasPhysical = hasPhysicalFlare || hasPhysicalLens || hasPhysicalWave;
 
-	uint flags = (hasBloom ? BLOOM : 0) | (hasFlare ? FLARE : 0) | (hasGlare ? GLARE : 0) | (hasExposure ? EXPOSURE : 0) | (hasLocalExposure ? LOCAL_EXPOSURE : 0) | (hasPhysical ? PHYSICAL_LENS : 0);
+	uint flags = (hasBloom ? BLOOM : 0) | (hasFlare ? FLARE : 0) | (hasGlare ? GLARE : 0) | (hasExposure ? EXPOSURE : 0) | (hasLocalExposure ? LOCAL_EXPOSURE : 0) | (hasPhysical ? PHYSICAL_LENS : 0) | (hasSoftGlow ? SOFT_GLOW : 0);
+
+	if (hasSoftGlow) {
+		CompileRasterShaders(flags, flags + 1);
+		if (!AllShadersReady({ &compositeShaders[flags] })) {
+			// The other effects stay on screen while this variant compiles.
+			hasSoftGlow = false;
+			flags &= ~SOFT_GLOW;
+		}
+	}
 
 	if (hasPhysical) {
 		CompileRasterShaders(flags, flags + 1);
@@ -195,15 +212,16 @@ Composite::Output Composite::Draw(TextureInfo& inout_tex, ColorGrading* grading,
 	//   t9 = spectral image mapping and transmission
 	//   t10-t14 = diffraction core, ownership, sources, tile masks, PSF
 	//   t15/b0/s2 = fused color grading LUT, constants and sampler
+	//   t16 = half-resolution soft glow (if available)
 	//   b0 = final output conversion constants on the conversion variant
 	//   b4 = physical diffraction sampling (zeroed when inactive)
 	//   rtv0 = output
 	//   b1 = auto exposure constant buffer (if exposure enabled)
 	//   b2 = local exposure constant buffer (if local exposure enabled)
-	//   b3 = final bloom/flare sampling parameters
-	//   s0 = linear clamp (local exposure and flare), s1 = linear border (bloom)
-	std::array<ID3D11ShaderResourceView*, 16> srvs = {};
-	const uint srvCount = applyLUT ? 16 : (hasPhysical ? 15 : 8);
+	//   b3 = final bloom/flare sampling and soft glow parameters
+	//   s0 = linear clamp (local exposure and flare), s1 = linear border (bloom), s3 = linear clamp (soft glow)
+	std::array<ID3D11ShaderResourceView*, 17> srvs = {};
+	const uint srvCount = hasSoftGlow ? 17 : applyLUT ? 16 : (hasPhysical ? 15 : 8);
 
 	srvs[0] = inout_tex.srv;
 	if (applyLUT)
@@ -217,6 +235,8 @@ Composite::Output Composite::Draw(TextureInfo& inout_tex, ColorGrading* grading,
 	if (hasPhysicalFlare)
 		srvs[8] = physicalLens->GetOutput().srv;
 
+	if (hasSoftGlow)
+		srvs[16] = softGlow->GetOutput().srv;
 	if (hasBloom) {
 		auto bloomOutput = bloom->GetBloomOutput();
 		srvs[1] = bloomOutput.srv;
@@ -256,6 +276,14 @@ Composite::Output Composite::Draw(TextureInfo& inout_tex, ColorGrading* grading,
 	}
 	cbData.HasPhysicalFlare = hasPhysicalFlare ? 1.f : 0.f;
 	cbData.HasPhysicalLens = hasPhysicalLens ? 1.f : 0.f;
+	if (hasSoftGlow) {
+		const auto tint = SoftGlowKernel::TintColor(softGlow->settings.Tint);
+		std::copy(tint.begin(), tint.end(), cbData.SoftGlowTint);
+		cbData.SoftGlowAmount = SoftGlowKernel::Amount(softGlow->settings.Strength);
+		cbData.SoftGlowBrightsOnly = std::clamp(softGlow->settings.BrightsOnly, 0.0f, 1.0f);
+		cbData.SoftGlowLift = SoftGlowKernel::Lift(softGlow->settings.Strength, softGlow->settings.ShadowLift);
+		cbData.SoftGlowManualExposure = softGlow->GetManualExposure();
+	}
 	compositeCB->Update(cbData);
 	std::array<ID3D11SamplerState*, 2> samplers = {
 		hasLocalExposure ? localExposure->linearSampler.get() : (hasFlare ? flare->colorSampler.get() : ((hasPhysicalFlare || hasPhysicalLens || hasPhysicalWave) ? physicalLens->sampler.get() : nullptr)),
@@ -263,7 +291,7 @@ Composite::Output Composite::Draw(TextureInfo& inout_tex, ColorGrading* grading,
 	};
 
 	{
-		PostProcessingRaster::RasterPass pass(context, srvCount, applyLUT ? 3 : 2);
+		PostProcessingRaster::RasterPass pass(context, srvCount, hasSoftGlow ? 4 : (applyLUT ? 3 : 2));
 
 		if (hasExposure) {
 			ID3D11Buffer* cb = exposure->GetConstantBuffer();
@@ -280,6 +308,10 @@ Composite::Output Composite::Draw(TextureInfo& inout_tex, ColorGrading* grading,
 			context->PSSetConstantBuffers(4, 1, &cb);
 		}
 		context->PSSetSamplers(0, (uint)samplers.size(), samplers.data());
+		if (hasSoftGlow) {
+			ID3D11SamplerState* sampler = softGlow->GetSampler();
+			context->PSSetSamplers(3, 1, &sampler);
+		}
 		if (applyLUT) {
 			cb = grading->colorCB->CB();
 			context->PSSetConstantBuffers(0, 1, &cb);

@@ -1398,6 +1398,14 @@ class SceneSettingsCatalogGeneratorTests(unittest.TestCase):
         self.assertEqual(enabled["type"], "Boolean")
         self.assertIn("SceneControllable", enabled["flags"])
 
+    def test_soft_glow_sliders_blend_between_scenes(self):
+        for key in ("Strength", "Spread", "BrightsOnly", "ShadowLift", "Tint"):
+            with self.subTest(key=key):
+                entry = self.entries_by_id[("PostProcessing", "Soft Glow/settings", key)]
+                self.assertEqual(entry["type"], "Float")
+                self.assertIn("Transitionable", entry["flags"])
+                self.assertIn("SceneControllable", entry["flags"])
+
     def test_cinematic_camera_controls_have_owned_storage_and_serialized_paths(self):
         entries = [entry for entry in self.entries
                    if entry["feature"] == "PostProcessing" and

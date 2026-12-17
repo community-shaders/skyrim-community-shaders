@@ -17,6 +17,7 @@
 #include "PostProcessing/MotionBlur.h"
 #include "PostProcessing/PhysicalGlare.h"
 #include "PostProcessing/PhysicalLens.h"
+#include "PostProcessing/SoftGlow.h"
 #include "PostProcessing/Vignette.h"
 
 #include <chrono>
@@ -104,6 +105,7 @@ struct PostProcessing : Feature
 		MotionBlur,
 		PhysicalGlare,
 		CODBloom,
+		SoftGlow,
 		LensFlare,
 		PhysicalLens,
 		Composite,
