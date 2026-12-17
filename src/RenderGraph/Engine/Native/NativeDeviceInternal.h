@@ -858,8 +858,9 @@ namespace RenderGraph::Engine::Native
 			 * frame latency + 1 back must have finished on the GPU (its copy is that frame's last work). The swap chain allows one frame
 			 * more (SetSwapchainLatency), so its own wait on the submission thread never blocks the epochs queued behind a present.
 			 * QueuePresent calls it; the native render thread calls it earlier too, before it takes Renderer::Lock for the frame's end.
+			 * a_freeSlice (the render thread's call): queued driver frees run in the frame latency wait first (FreeSlice.h).
 			 */
-			void PaceQueuedPresent();
+			void PaceQueuedPresent(bool a_freeSlice = false);
 
 			HRESULT QueuePresent(UINT a_syncInterval);
 

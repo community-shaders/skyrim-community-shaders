@@ -1,5 +1,6 @@
 #include "Vram/BlockTrim.h"
 
+#include "RenderGraph/Engine/Native/FreeSlice.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Vram/Target.h"
 
@@ -56,8 +57,14 @@ namespace Vram::BlockTrim
 		rhi::ma::Budget local{}, system{};
 		if (!org::memory::AllocatorBudget(local, system))
 			return;
+		// Memory waiting in the deferred free queue is still counted by the driver. It goes soon, so it does not make use over the
+		// target; but when it alone pushes use past the limit, the next slice frees it all.
+		const std::uint64_t pending = Target::PendingFrees();
+		RenderGraph::Engine::Native::FreeSlice::NoteBudget(local.budgetBytes);
+		if (pending && local.usageBytes > Target::Limit(local.budgetBytes))
+			RenderGraph::Engine::Native::FreeSlice::RequestDrain();
 		const bool was = Target::Over();
-		const bool over = Target::Follow(local.usageBytes, local.budgetBytes);
+		const bool over = Target::Follow(local.usageBytes > pending ? local.usageBytes - pending : 0, local.budgetBytes);
 		if (over != was)
 			logger::info("[VRAM] video memory use is {}: {:.0f} MB, target {:.0f} of a {:.0f} MB budget", over ? "over the target" : "back under the target",
 				static_cast<double>(local.usageBytes) / kMiB, static_cast<double>(Target::Limit(local.budgetBytes)) / kMiB,

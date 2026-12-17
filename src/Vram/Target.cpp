@@ -11,6 +11,7 @@ namespace Vram::Target
 	{
 		std::atomic<float> g_percent{ kDefaultPercent };
 		std::atomic<std::uint64_t> g_releasing{ 0 };
+		std::atomic<std::uint64_t> g_pendingFrees{ 0 };
 		std::atomic<bool> g_over{ false };
 
 		std::atomic<std::uint64_t>& TestBudget()
@@ -69,6 +70,16 @@ namespace Vram::Target
 	std::uint64_t Releasing()
 	{
 		return g_releasing.load(std::memory_order_relaxed);
+	}
+
+	void SetPendingFrees(std::uint64_t a_bytes)
+	{
+		g_pendingFrees.store(a_bytes, std::memory_order_relaxed);
+	}
+
+	std::uint64_t PendingFrees()
+	{
+		return g_pendingFrees.load(std::memory_order_relaxed);
 	}
 
 	bool Follow(std::uint64_t a_usage, std::uint64_t a_driverBudget)

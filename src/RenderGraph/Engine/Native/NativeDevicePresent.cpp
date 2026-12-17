@@ -2,6 +2,7 @@
 // methods, kFRAMEBUFFER's slot and back buffer, and the present itself (queued on the submission thread, paced, timed).
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "RenderGraph/Engine/Native/FreeSlice.h"
 #include "RenderGraph/SubmitTraceFile.h"
 
 namespace RenderGraph::Engine::Native
@@ -374,7 +375,7 @@ namespace RenderGraph::Engine::Native
 			return swapchain && swapchain->SetMaximumFrameLatency(frameLatency + 1) == rhi::Result::Ok;
 		}
 
-		void NativeState::PaceQueuedPresent()
+		void NativeState::PaceQueuedPresent(bool a_freeSlice)
 		{
 			// Pace before taking presentLock. The previous present holds it through its frame latency wait.
 			const uint64_t queued = queuedPresents.load(std::memory_order_relaxed);
@@ -392,11 +393,28 @@ namespace RenderGraph::Engine::Native
 			}
 			if (queued > latency) {
 				const uint64_t paced = queued - 1 - latency;
-				if (const uint64_t copy = pacedCopies[paced % kPacedPresents].load(std::memory_order_acquire);
-					copy && presentTimeline && presentTimeline->GetCompletedValue() < copy) {
+				const uint64_t copy = pacedCopies[paced % kPacedPresents].load(std::memory_order_acquire);
+				// The wait's first part frees queued driver memory, in a budget under the wait the slice predicts. The submission
+				// thread has finished the previous present by now, so the frees overlap no present recording.
+				const bool slice = a_freeSlice && copy && presentTimeline;
+				if (slice) {
+					FreeSlice::Begin(FreeSlice::Window::Pace);
+					struct Ready
+					{
+						rhi::Timeline* timeline;
+						uint64_t copy;
+					} ready{ &presentTimeline.Get(), copy };
+					FreeSlice::Run([](void* a_ctx) {
+						const auto& r = *static_cast<Ready*>(a_ctx);
+						return r.timeline->GetCompletedValue() >= r.copy;
+					}, &ready);
+				}
+				if (copy && presentTimeline && presentTimeline->GetCompletedValue() < copy) {
 					ZoneScopedN("CS.Native.FrameLatencyWait");
 					(void)presentTimeline->HostWait(copy);
 				}
+				if (slice)
+					FreeSlice::End();
 			}
 		}
 
@@ -760,7 +778,7 @@ namespace RenderGraph::Engine::Native
 	void PacePresent()
 	{
 		if (g_device && RenderGraphRuntime::Get().QueuesPresent())
-			g_device->PaceQueuedPresent();
+			g_device->PaceQueuedPresent(FreeSlice::On());
 	}
 
 	bool EmitCommands(void (*a_record)(void*, rhi::CommandList&), void* a_user, const rhi::TimelinePoint* a_waits, std::uint32_t a_waitCount,

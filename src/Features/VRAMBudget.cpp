@@ -253,7 +253,9 @@ bool VRAMBudget::Sample()
 	DXGI_QUERY_VIDEO_MEMORY_INFO info{};
 	if (!adapter || FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
 		return false;
-	usage = info.CurrentUsage;
+	// Memory released and waiting to be freed is about to go: no cell is unloaded for it.
+	const std::uint64_t pending = Vram::Target::PendingFrees();
+	usage = info.CurrentUsage > pending ? info.CurrentUsage - pending : 0;
 	budget = Vram::Target::Budget(info.Budget);
 	return true;
 }
