@@ -492,6 +492,16 @@
 			"description": "1: native keeps the engine's main camera walk and its world bound refreshes"
 		},
 		{
+			"name": "CS_DCLF_FV_PREWARM",
+			"key": "dclf.fv_prewarm",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "0: a new size of the frame values scatter staging makes its chunks when the render thread first asks for them. 1 (default): past three quarters of a size, the next size's chunks are made ahead on a background worker (FrameValues::ReserveStaging, org::FrameArena::Prewarm)"
+		},
+		{
 			"name": "CS_DCLF_FV_STAGING",
 			"key": "dclf.fv_staging",
 			"type": "enum",
@@ -1109,6 +1119,16 @@
 			"description": "<presents>: a queued driver free this many presents old makes the next free slice free the oldest entry even when it does not fit the slice's budget"
 		},
 		{
+			"name": "CS_FREE_SLICE_INACTIVE",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: the deactivated game's 50 ms render pace frees no queued driver memory (FreeSlice::Window::Inactive)"
+		},
+		{
 			"name": "CS_FREE_SLICE_MIN_MS",
 			"key": "",
 			"type": "string",
@@ -1117,6 +1137,26 @@
 			"kind": "diagnostic",
 			"family": "cs",
 			"description": "<ms>: the free slice's budget when the render thread has no wait to free in (Floor); only frees estimated to fit it run"
+		},
+		{
+			"name": "CS_FREE_SLICE_PRESENT_WAIT",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: the render thread frees no queued driver memory while it waits for the previous present (FreeSlice::Window::PresentWait), only in the frame latency wait and the limiter's sleep"
+		},
+		{
+			"name": "CS_FREE_SLICE_REFLEX",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: the render thread frees no queued driver memory before Reflex's sleep (FreeSlice::Window::Reflex)"
 		},
 		{
 			"name": "CS_FXC_REQUEST_DUMP",
@@ -1347,6 +1387,16 @@
 			"kind": "diagnostic",
 			"family": "cs",
 			"description": "0: a frame-rate limiter another plugin runs inside Renderer::End (SSE Display Tweaks) holds native's recorded frames there, instead of the render thread sleeping that long before the next frame"
+		},
+		{
+			"name": "CS_NATIVE_UPLOAD_SEGMENTS",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: each native texture's initial data is staged in an upload buffer of its own (power-of-two sizes, idle ones kept up to 64 MB) instead of a range of a 64 MB upload segment"
 		},
 		{
 			"name": "CS_NVPERF_BASELINE",
@@ -1630,7 +1680,17 @@
 			],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "native mode: where inline late batches whose passes opt in (DCLF's CPU-pipeline sites) are recorded. inline: on the render thread after the commit; worker-join: on a late recording worker while the render thread waits (finds code bound to the render thread); worker (default): on a worker while the render thread goes on, the submission thread waiting for it"
+			"description": "native mode: where inline late batches whose passes opt in (DCLF's CPU-pipeline sites, and with org.late_record_anchors the anchor families and late anchor passes) are recorded. inline: on the render thread after the commit; worker-join: on a late recording worker while the render thread waits (finds code bound to the render thread); worker (default): on a worker while the render thread goes on, the submission thread waiting for it"
+		},
+		{
+			"name": "CS_ORG_LATE_RECORD_ANCHORS",
+			"key": "org.late_record_anchors",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "native mode, with org.late_record worker or worker-join. 1 (default): the anchor families (sky, water, precipitation, shadow mask, blood splatter) and the late anchor passes (fullscreen, dispatch, copy and depth copy steps, deferred clears and ranges, skeleton clears, terrain blending, grass collision, terrain shadows, dynamic cubemaps) may be recorded on a late recording worker. 0: they record on the thread that committed their run, and their batches stay there"
 		},
 		{
 			"name": "CS_ORG_LATE_RECORD_WORKERS",
