@@ -17,8 +17,10 @@ cbuffer ShoreCausticsParams : register(b1)
 {
 	// x = flowmap width, y = height, z = offsetX, w = offsetY
 	float4 ShoreCausticsFlowMap;
-	// x = sun shadow bound, y = world-locked data bound (both 0/1)
-	float2 ShoreCausticsFrame;
+	// x = sun shadow bound, y = world-locked data bound (both 0/1); z,w are layout padding
+	float4 ShoreCausticsFrame;
+	// x = occluder BVH ready (0/1), y = triangle count, z = node count, w = padding
+	float4 ShoreBvhParams;
 };
 // b7. Absolute world space; the shader adds CameraPosAdjust.
 cbuffer ShorePointLightParams : register(b7)
@@ -30,10 +32,18 @@ cbuffer ShorePointLightParams : register(b7)
 	// xyz = linear colour times fade
 	float4 ShorePointLightColor[4];
 	// x = surface centre X, y = centre Y, z = half extent X, w = half extent Y
-	float4 ShorePointSurface[4];
+	float4 ShorePointSurface[8];
 	// One absolute water surface Z per component.
-	float4 ShorePointSurfaceHeights;
+	float ShorePointSurfaceHeights[8];
+	// Per-surface kind: 0 = rectangle (bounds are half extents), 1 = disc (bounds.z == bounds.w == radius),
+	// 2 = oriented rectangle (bounds are LOCAL half extents).
+	float ShorePointSurfaceKinds[8];
+	// Per oriented surface: local X axis (xy) and local Y axis (zw) in world XY.
+	float4 ShorePointSurfaceRot[8];
+	// Per light: bit j is set when that light can reach surface j (above it, inside capped reach).
+	uint4 ShorePointSurfaceMask;
 };
+
 #	include "WaterEffects/ShoreCaustics.hlsli"
 #endif
 
@@ -151,24 +161,30 @@ float ShoreDirectionalShadow(float3 positionWS)
 	ShoreDirShadowLightData data = ShoreShadowLights[0];
 	float3 absolutePositionWS = positionWS + FrameBuffer::CameraPosAdjust.xyz;
 
-	// Light-space cascade pick: camera-independent, unlike view depth.
-	for (uint cascade = 0; cascade < 2; ++cascade) {
-		float3 positionLS = mul(data.ShadowProj[cascade], float4(absolutePositionWS, 1.0)).xyz;
-		bool inside = all(positionLS.xy >= 0.0) && all(positionLS.xy <= 1.0) &&
-		              positionLS.z >= 0.0 && positionLS.z <= 1.0;
-		if (!inside)
-			continue;
+	// Cascade by linear view depth, like Skylighting probes (UpdateProbesCS.hlsl).
+	// A containment-first pick can sample a neighbouring cascade slice for a point
+	// outside that slice. positionWS is camera-relative, as GetShadowDepth expects.
+	const float shadowMapDepth = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(positionWS));
+	if (shadowMapDepth >= data.EndSplitDistances.y)
+		return 1.0;
 
-		float compareDepth = positionLS.z - 0.0015;
-		float shadow = ShoreShadowMap.SampleCmpLevelZero(ShoreShadowSampler, float3(positionLS.xy, cascade), compareDepth);
-
-		// Distance fade (not view depth): turning must not move it.
-		float fade = saturate(length(positionWS) / max(data.EndSplitDistances.y, 1.0));
-		float fadeFactor = 1.0 - pow(fade * fade, 8.0);
-		return lerp(1.0, shadow, fadeFactor);
+	uint cascade = shadowMapDepth >= data.EndSplitDistances.x ? 1u : 0u;
+	float3 positionLS = mul(data.ShadowProj[cascade], float4(absolutePositionWS, 1.0)).xyz;
+	bool inside = all(positionLS.xy > 0.0) && all(positionLS.xy < 1.0) && positionLS.z > 0.0 && positionLS.z < 1.0;
+	if (!inside && cascade == 0u) {
+		cascade = 1u;
+		positionLS = mul(data.ShadowProj[cascade], float4(absolutePositionWS, 1.0)).xyz;
+		inside = all(positionLS.xy > 0.0) && all(positionLS.xy < 1.0) && positionLS.z > 0.0 && positionLS.z < 1.0;
 	}
+	if (!inside)
+		return 1.0;
 
-	return 1.0;
+	const float compareDepth = positionLS.z - 0.0015;
+	const float shadow = ShoreShadowMap.SampleCmpLevelZero(ShoreShadowSampler, float3(positionLS.xy, cascade), compareDepth);
+
+	const float fade = saturate(shadowMapDepth / max(data.EndSplitDistances.y, 1.0));
+	const float fadeFactor = 1.0 - pow(fade * fade, 8.0);
+	return lerp(1.0, shadow, fadeFactor);
 }
 #endif
 
@@ -390,29 +406,16 @@ float ShoreDirectionalShadow(float3 positionWS)
 #endif
 
 #if defined(WATER_EFFECTS)
-	// Added in linear space before LinearToScene and scaled by the linear
-	// albedo. The albedo conversion runs only for pixels with a non-zero term.
-	// Exterior only: interiors have no world water data and the
-	// flowmap fallback would read exterior water at interior coordinates.
+	// Exterior only: interiors have no world water data, and the flowmap fallback would read exterior water at interior coordinates.
 	if (depth < 1.0 && !SharedData::InInterior) {
-		float3 sunTerm;
-		float3 sunWaterPos;
-		float3 shoreCaustics = WaterEffects::ComputeCausticsAboveWater(
-			positionWS.xyz,
-			normalWS,
-			sunTerm,
-			sunWaterPos);
-
-		if (any(shoreCaustics > 0.0) || any(sunTerm > 0.0)) {
-			// A shadow sample cannot change a negligible term enough to see. Skip it below this luminance.
-			if (dot(sunTerm, float3(0.2126, 0.7152, 0.0722)) > 0.02)
-				sunTerm *= ShoreDirectionalShadow(sunWaterPos);
-			color += (shoreCaustics + sunTerm) * ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
+		float3 shadowWaterPos;
+		float3 shoreCaustics = WaterEffects::ComputeCausticsAboveWater(positionWS.xyz, normalWS, shadowWaterPos);
+		if (any(shoreCaustics > 0.0)) {
+			shoreCaustics *= ShoreDirectionalShadow(shadowWaterPos);
+			color += shoreCaustics * ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
 		}
 	}
 
-	// After the sun shadow gate so the shadow map does not multiply this
-	// albedo-scaled linear term.
 	if (depth < 1.0) {
 		float3 pointCaustics = WaterEffects::ComputePointLightCaustics(positionWS.xyz, normalWS);
 		if (any(pointCaustics > 0.0))

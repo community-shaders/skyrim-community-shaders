@@ -3,14 +3,20 @@
 #include <DDSTextureLoader.h>
 
 #include "Deferred.h"
+#include "Features/SkySync.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "LinearLighting.h"
+#include "RE/B/BSMultiBoundOBB.h"
+#include "RE/B/BSShaderProperty.h"
+#include "RE/N/NiAlphaProperty.h"
+#include "RE/N/NiDirectionalLight.h"
+#include "RE/T/TESObjectACTI.h"
 #include "UnifiedWater.h"
 #include "Utils/Game.h"
 
-#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <span>
 
@@ -43,7 +49,106 @@ void WaterEffects::SetupResources()
 	frameCB = new ConstantBuffer(ConstantBufferDesc<FrameCB>(), "WaterEffects::FrameCB");
 	pointLightCB = new ConstantBuffer(ConstantBufferDesc<PointLightCB>(), "WaterEffects::PointLightCB");
 
+	SetupCausticVisibility();
 	SetupWaterMask();
+}
+
+void WaterEffects::SetupCausticVisibility()
+{
+	auto device = globals::d3d::device;
+
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = CausticVisibilityResolution;
+	desc.Height = CausticVisibilityResolution;
+	desc.MipLevels = 1;
+	desc.ArraySize = CausticVisibilityLayers;
+	desc.Format = DXGI_FORMAT_R32G32_FLOAT;
+	desc.SampleDesc = { 1, 0 };
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+	if (FAILED(device->CreateTexture2D(&desc, nullptr, causticVisibilityTex.put()))) {
+		logger::warn("[WaterEffects] Failed to create caustic visibility texture");
+		return;
+	}
+	Util::SetResourceName(causticVisibilityTex.get(), "WaterEffects::CausticVisibility");
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = DXGI_FORMAT_R32G32_FLOAT;
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+	srvDesc.Texture2DArray.MostDetailedMip = 0;
+	srvDesc.Texture2DArray.MipLevels = 1;
+	srvDesc.Texture2DArray.FirstArraySlice = 0;
+	srvDesc.Texture2DArray.ArraySize = CausticVisibilityLayers;
+	if (FAILED(device->CreateShaderResourceView(causticVisibilityTex.get(), &srvDesc, causticVisibilitySRV.put()))) {
+		logger::warn("[WaterEffects] Failed to create caustic visibility SRV");
+		return;
+	}
+	Util::SetResourceName(causticVisibilitySRV.get(), "WaterEffects::CausticVisibility SRV");
+
+	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+	uavDesc.Format = DXGI_FORMAT_R32G32_FLOAT;
+	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
+	uavDesc.Texture2DArray.MipSlice = 0;
+	uavDesc.Texture2DArray.FirstArraySlice = 0;
+	uavDesc.Texture2DArray.ArraySize = CausticVisibilityLayers;
+	if (FAILED(device->CreateUnorderedAccessView(causticVisibilityTex.get(), &uavDesc, causticVisibilityUAV.put()))) {
+		logger::warn("[WaterEffects] Failed to create caustic visibility UAV");
+		return;
+	}
+	Util::SetResourceName(causticVisibilityUAV.get(), "WaterEffects::CausticVisibility UAV");
+
+	D3D11_SAMPLER_DESC samplerDesc{};
+	samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+	samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+	samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+	samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+	samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+	samplerDesc.MinLOD = 0.0f;
+	samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+	if (FAILED(device->CreateSamplerState(&samplerDesc, causticVisibilitySampler.put()))) {
+		logger::warn("[WaterEffects] Failed to create caustic visibility sampler");
+		return;
+	}
+	Util::SetResourceName(causticVisibilitySampler.get(), "WaterEffects::CausticVisibility Sampler");
+
+	if (auto* shader = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\WaterEffects\\ShoreCausticVisibilityCS.hlsl", {}, "cs_5_0"))) {
+		causticVisibilityCS.attach(shader);
+		Util::SetResourceName(shader, "WaterEffects::CausticVisibility CS");
+	} else {
+		logger::warn("[WaterEffects] Failed to compile ShoreCausticVisibilityCS");
+	}
+}
+
+void WaterEffects::BakeCausticVisibility()
+{
+	if (!causticVisibilityDirty)
+		return;
+	if (!bvhReady || !bvhTriBuffer || !bvhNodeBuffer || !causticVisibilityCS || !causticVisibilityUAV || !frameCB || !pointLightCB ||
+		activePointSurfaceCount <= 0) {
+		if (!bvhReady || activePointSurfaceCount <= 0)
+			causticVisibilityReady = false;
+		return;
+	}
+
+	auto context = globals::d3d::context;
+	ID3D11ShaderResourceView* triSrv = bvhTriBuffer->SRV();
+	ID3D11ShaderResourceView* nodeSrv = bvhNodeBuffer->SRV();
+	context->CSSetShaderResources(107, 1, &triSrv);
+	context->CSSetShaderResources(108, 1, &nodeSrv);
+	ID3D11Buffer* frameBuffer = frameCB->CB();
+	ID3D11Buffer* pointBuffer = pointLightCB->CB();
+	context->CSSetConstantBuffers(1, 1, &frameBuffer);
+	context->CSSetConstantBuffers(7, 1, &pointBuffer);
+	ID3D11UnorderedAccessView* uav = causticVisibilityUAV.get();
+	context->CSSetUnorderedAccessViews(4, 1, &uav, nullptr);
+	context->CSSetShader(causticVisibilityCS.get(), nullptr, 0);
+	const UINT groups = static_cast<UINT>(CausticVisibilityResolution / 8);
+	context->Dispatch(groups, groups, static_cast<UINT>(CausticVisibilityLayers));
+	ID3D11UnorderedAccessView* nullUav = nullptr;
+	context->CSSetUnorderedAccessViews(4, 1, &nullUav, nullptr);
+
+	causticVisibilityDirty = false;
+	causticVisibilityReady = true;
 }
 
 namespace
@@ -62,6 +167,12 @@ namespace
 
 	// 5 m cap: a light radius alone would dominate the room.
 	constexpr float kPointLightReachCapUnits = 5.0f * 70.0f;
+
+	// A water activator's water sits at its record bounds, not at a plane. Bounds deeper than this
+	// describe a volume whose surface is somewhere else, so those are left alone.
+	constexpr float kWaterActivatorMaxThickness = 96.0f;
+	constexpr std::size_t kWaterActivatorMaxSurfaces = 64;
+	constexpr std::uint32_t kWaterActivatorRefreshFrames = 300;
 
 	std::int64_t MaskCellKey(int a_cellX, int a_cellY)
 	{
@@ -260,13 +371,49 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 		auto raiseTexel = [&](int a_localX, int a_localY, float a_z) {
 			auto& texel = waterMaskData[static_cast<size_t>(texelY0 + a_localY) * MaskResolution + texelX0 + a_localX];
 			if (a_z > texel) {
-				// Dry texels must pass the terrain test too.
+				// Dry texels must pass the ground test too. The heightmap cannot see built basins, so probe the
+				// collision geometry first and fall back to the heightmap when the pick hits nothing.
 				if (texel <= kHeightNone) {
-					float landZ = 0.0f;
 					const float wx = cellOriginX + (a_localX + 0.5f) * 64.0f;
 					const float wy = cellOriginY + (a_localY + 0.5f) * 64.0f;
-					if (tes->GetLandHeight(RE::NiPoint3{ wx, wy, a_z }, landZ) && landZ >= a_z - kMaskExposureBias)
-						return;  // the terrain rises through this surface: no water here
+					bool resolved = false;
+					{
+						RE::bhkPickData pick{};
+						const float havok = RE::bhkWorld::GetWorldScale();
+						const float fromZ = a_z + 128.0f;
+						const float toZ = a_z - 2048.0f;
+						pick.rayInput.from = RE::hkVector4(wx * havok, wy * havok, fromZ * havok, 0.f);
+						pick.rayInput.to = RE::hkVector4(wx * havok, wy * havok, toZ * havok, 0.f);
+						tes->Pick(pick);
+						if (pick.rayOutput.rootCollidable) {
+							const float groundZ = fromZ + (toZ - fromZ) * pick.rayOutput.hitFraction;
+							// A hit at the plane itself is the water surface, not ground. Only geometry clearly above it is dry.
+							if (groundZ <= a_z + kMaskExposureBias) {
+								resolved = true;
+							} else if (groundZ <= a_z + 64.0f) {
+								return;  // geometry at the plane rises through this surface: no water here
+							} else {
+								// High hit: overhead cover (walkway, bridge). Re-pick from just above the plane, below the cover.
+								RE::bhkPickData pickLow{};
+								const float lowFromZ = a_z + 16.0f;
+								pickLow.rayInput.from = RE::hkVector4(wx * havok, wy * havok, lowFromZ * havok, 0.f);
+								pickLow.rayInput.to = RE::hkVector4(wx * havok, wy * havok, toZ * havok, 0.f);
+								tes->Pick(pickLow);
+								if (pickLow.rayOutput.rootCollidable) {
+									const float lowGroundZ = lowFromZ + (toZ - lowFromZ) * pickLow.rayOutput.hitFraction;
+									if (lowGroundZ > a_z + kMaskExposureBias)
+										return;
+									resolved = true;
+								}
+								// No hit below the cover: the heightmap test decides below.
+							}
+						}
+					}
+					if (!resolved) {
+						float landZ = 0.0f;
+						if (tes->GetLandHeight(RE::NiPoint3{ wx, wy, a_z }, landZ) && landZ >= a_z - kMaskExposureBias)
+							return;  // the terrain rises through this surface: no water here
+					}
 				}
 				texel = a_z;
 			}
@@ -288,20 +435,164 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 			}
 		};
 
-		for (const auto& rect : surface.rects)
-			rasterize(rect.centerX, rect.centerY, rect.halfX, rect.halfY,
-				[&](float a_wx, float a_wy) { return std::abs(a_wx - rect.centerX) <= rect.halfX && std::abs(a_wy - rect.centerY) <= rect.halfY; });
+		bool meshRasterized = false;
+		if (const auto* mesh = GetWaterMeshEntry(surface.shape); mesh && !mesh->triangles.empty()) {
+			meshRasterized = true;
+			const float cellMaxX = cellOriginX + 4096.0f;
+			const float cellMaxY = cellOriginY + 4096.0f;
+			if (mesh->maxX >= cellOriginX && mesh->minX <= cellMaxX && mesh->maxY >= cellOriginY && mesh->minY <= cellMaxY) {
+				// Only the water mesh's surface triangles describe exposed water. Side and bottom
+				// geometry of a water volume can sit far below the plane.
+				constexpr float kSurfaceZTolerance = 32.0f;
+				for (const auto& tri : mesh->triangles) {
+					if (std::abs(tri.a[2] - surfaceZ) > kSurfaceZTolerance ||
+						std::abs(tri.b[2] - surfaceZ) > kSurfaceZTolerance ||
+						std::abs(tri.c[2] - surfaceZ) > kSurfaceZTolerance)
+						continue;
 
-		if (surface.hasSphere)
-			rasterize(surface.sphereX, surface.sphereY, surface.sphereRadius, surface.sphereRadius,
-				[&](float a_wx, float a_wy) {
-					const float dx = a_wx - surface.sphereX;
-					const float dy = a_wy - surface.sphereY;
-					return dx * dx + dy * dy <= surface.sphereRadius * surface.sphereRadius;
-				});
+					const float minX = std::min({ tri.a[0], tri.b[0], tri.c[0] });
+					const float maxX = std::max({ tri.a[0], tri.b[0], tri.c[0] });
+					const float minY = std::min({ tri.a[1], tri.b[1], tri.c[1] });
+					const float maxY = std::max({ tri.a[1], tri.b[1], tri.c[1] });
+					if (maxX < cellOriginX || minX > cellMaxX || maxY < cellOriginY || minY > cellMaxY)
+						continue;
+
+					const int x0 = std::max(0, static_cast<int>(std::ceil((minX - cellOriginX) / 64.0f - 0.5f)));
+					const int x1 = std::min(MaskTexelsPerCell - 1, static_cast<int>(std::floor((maxX - cellOriginX) / 64.0f - 0.5f)));
+					const int y0 = std::max(0, static_cast<int>(std::ceil((minY - cellOriginY) / 64.0f - 0.5f)));
+					const int y1 = std::min(MaskTexelsPerCell - 1, static_cast<int>(std::floor((maxY - cellOriginY) / 64.0f - 0.5f)));
+					if (x0 > x1 || y0 > y1)
+						continue;
+
+					const float den = (tri.b[1] - tri.c[1]) * (tri.a[0] - tri.c[0]) + (tri.c[0] - tri.b[0]) * (tri.a[1] - tri.c[1]);
+					if (std::abs(den) < 1e-6f)
+						continue;
+					const float invDen = 1.0f / den;
+					for (int y = y0; y <= y1; ++y) {
+						const float wy = cellOriginY + (y + 0.5f) * 64.0f;
+						for (int x = x0; x <= x1; ++x) {
+							const float wx = cellOriginX + (x + 0.5f) * 64.0f;
+							const float u = ((tri.b[1] - tri.c[1]) * (wx - tri.c[0]) + (tri.c[0] - tri.b[0]) * (wy - tri.c[1])) * invDen;
+							const float v = ((tri.c[1] - tri.a[1]) * (wx - tri.c[0]) + (tri.a[0] - tri.c[0]) * (wy - tri.c[1])) * invDen;
+							if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0f + 1e-4f)
+								raiseTexel(x, y, surfaceZ);
+						}
+					}
+				}
+			}
+		}
+
+		if (!meshRasterized) {
+			for (const auto& rect : surface.rects) {
+				// Candidate range needs world extents. The inside test stays in the local frame.
+				const float worldHalfX = std::abs(rect.rot[0]) * rect.halfX + std::abs(rect.rot[2]) * rect.halfY;
+				const float worldHalfY = std::abs(rect.rot[1]) * rect.halfX + std::abs(rect.rot[3]) * rect.halfY;
+				rasterize(rect.centerX, rect.centerY, worldHalfX, worldHalfY,
+					[&](float a_wx, float a_wy) {
+						const float dx = a_wx - rect.centerX;
+						const float dy = a_wy - rect.centerY;
+						const float lx = dx * rect.rot[0] + dy * rect.rot[1];
+						const float ly = dx * rect.rot[2] + dy * rect.rot[3];
+						return std::abs(lx) <= rect.halfX && std::abs(ly) <= rect.halfY;
+					});
+			}
+
+			if (surface.hasSphere)
+				rasterize(surface.sphereX, surface.sphereY, surface.sphereRadius, surface.sphereRadius,
+					[&](float a_wx, float a_wy) {
+						const float dx = a_wx - surface.sphereX;
+						const float dy = a_wy - surface.sphereY;
+						return dx * dx + dy * dy <= surface.sphereRadius * surface.sphereRadius;
+					});
+		}
 	}
 
 	return true;
+}
+
+const WaterEffects::WaterMeshCacheEntry* WaterEffects::GetWaterMeshEntry(const RE::BSTriShape* a_shape)
+{
+	if (!a_shape)
+		return nullptr;
+
+	const auto& geometry = a_shape->GetGeometryRuntimeData();
+	auto* renderer = geometry.rendererData;
+	const auto counts = a_shape->GetTrishapeRuntimeData();
+	const void* rawVertex = renderer ? renderer->rawVertexData : nullptr;
+	const void* rawIndex = renderer ? renderer->rawIndexData : nullptr;
+
+	WaterMeshCacheEntry* entry = nullptr;
+	for (auto& candidate : waterMeshCache) {
+		if (candidate.shape != a_shape)
+			continue;
+		if (candidate.rendererData == renderer &&
+			candidate.rawVertexData == rawVertex &&
+			candidate.rawIndexData == rawIndex &&
+			candidate.vertexCount == counts.vertexCount &&
+			candidate.triangleCount == counts.triangleCount)
+			return &candidate;
+		entry = &candidate;
+		break;
+	}
+
+	if (!renderer || !rawVertex || !rawIndex)
+		return nullptr;
+	const std::uint32_t stride = renderer->vertexDesc.GetSize();
+	if (stride < 12 || counts.vertexCount == 0 || counts.triangleCount == 0)
+		return nullptr;
+
+	if (!entry) {
+		waterMeshCache.push_back({});
+		entry = &waterMeshCache.back();
+	}
+	entry->shape = a_shape;
+	entry->rendererData = renderer;
+	entry->rawVertexData = rawVertex;
+	entry->rawIndexData = rawIndex;
+	entry->vertexCount = counts.vertexCount;
+	entry->triangleCount = counts.triangleCount;
+	entry->triangles.clear();
+	entry->triangles.reserve(std::min<std::uint32_t>(counts.triangleCount, 65536u));
+	entry->minX = entry->minY = std::numeric_limits<float>::max();
+	entry->maxX = entry->maxY = -std::numeric_limits<float>::max();
+
+	std::vector<std::array<float, 3>> vertices(counts.vertexCount);
+	for (std::uint32_t i = 0; i < counts.vertexCount; ++i) {
+		RE::NiPoint3 local{};
+		std::memcpy(&local, renderer->rawVertexData + static_cast<size_t>(i) * stride, sizeof(local));
+		const auto world = a_shape->world * local;
+		vertices[i] = { world.x, world.y, world.z };
+	}
+
+	const auto* indices = renderer->rawIndexData;
+	for (std::uint32_t t = 0; t < counts.triangleCount; ++t) {
+		const std::uint32_t i0 = indices[t * 3 + 0];
+		const std::uint32_t i1 = indices[t * 3 + 1];
+		const std::uint32_t i2 = indices[t * 3 + 2];
+		if (i0 >= counts.vertexCount || i1 >= counts.vertexCount || i2 >= counts.vertexCount)
+			continue;
+		const auto& a = vertices[i0];
+		const auto& b = vertices[i1];
+		const auto& c = vertices[i2];
+		WaterMeshTriangle tri{};
+		for (int k = 0; k < 3; ++k) {
+			tri.a[k] = a[k];
+			tri.b[k] = b[k];
+			tri.c[k] = c[k];
+		}
+		entry->triangles.push_back(tri);
+		for (const auto* v : { &a, &b, &c }) {
+			entry->minX = std::min(entry->minX, (*v)[0]);
+			entry->maxX = std::max(entry->maxX, (*v)[0]);
+			entry->minY = std::min(entry->minY, (*v)[1]);
+			entry->maxY = std::max(entry->maxY, (*v)[1]);
+		}
+	}
+	if (entry->triangles.empty()) {
+		entry->minX = entry->maxX = entry->minY = entry->maxY = 0.0f;
+		return nullptr;
+	}
+	return entry;
 }
 
 void WaterEffects::SnapshotWaterSurfaces()
@@ -314,36 +605,43 @@ void WaterEffects::SnapshotWaterSurfaces()
 		return;
 	snapshotFrame = frameCounter;
 	waterSurfaceSnapshot.clear();
+	waterShapeSnapshot.clear();
+	waterRootSnapshot = nullptr;
 
 	// Engine mutates this list: take its lock (as UnifiedWater does).
 	RE::BSSpinLockGuard guard(waterSystem->lock);
 
+	waterRootSnapshot = waterSystem->waterRoot.get();
 	waterSurfaceSnapshot.reserve(waterSystem->waterObjects.size());
+	SnapshotWaterActivators();
 
 	for (auto& objectPtr : waterSystem->waterObjects) {
 		auto* object = objectPtr.get();
 		if (!object)
 			continue;
 
+		if (auto* waterShape = object->shape.get())
+			waterShapeSnapshot.push_back(waterShape);
+
 		const float normalZ = object->plane.normal.z;
 		if (std::abs(normalZ) < 0.5f)
 			continue;  // not a horizontal reflecting surface
 
-		// Shape transform arbitrates the plane sign (seen both ways).
+		// Shape transform arbitrates the plane sign (seen both ways). The plane equation gives the height;
+		// the shape origin can sit off-surface (e.g. at the basin floor), so it only picks the sign.
 		float surfaceZ = -object->plane.constant / normalZ;
 		if (object->shape) {
 			const float shapeZ = object->shape->world.translate.z;
 			const float planePlusZ = object->plane.constant / normalZ;
-			if (std::abs(shapeZ - surfaceZ) >= 1.0f && std::abs(shapeZ - planePlusZ) < 1.0f)
-				surfaceZ = planePlusZ;  // the plane uses the opposite constant sign
-			else
-				surfaceZ = shapeZ;
+			if (std::abs(shapeZ - planePlusZ) < std::abs(shapeZ - surfaceZ))
+				surfaceZ = planePlusZ;
 		}
 
 		if (!std::isfinite(surfaceZ) || surfaceZ < -1.0e6f || surfaceZ > 1.0e6f)
 			continue;  // never let a bogus surface stomp the heightfield
 
-		WaterSurfaceSnapshot snapshot{ surfaceZ, {}, 0.0f, 0.0f, 0.0f, false };
+		WaterSurfaceSnapshot snapshot{ surfaceZ, {}, 0.0f, 0.0f, 0.0f, false, nullptr };
+		snapshot.shape = object->shape.get();
 
 		for (auto& boundPtr : object->multiBounds) {
 			auto* aabb = boundPtr.get();
@@ -353,17 +651,40 @@ void WaterEffects::SnapshotWaterSurfaces()
 			const RE::NiPoint3& center = aabb->center;
 			const RE::NiPoint3& size = aabb->size;
 
-			// `size` may be full or half extent: probe at 0.75 settles it.
 			float halfX = std::abs(size.x);
 			float halfY = std::abs(size.y);
-			const float probeX = center.x + 0.75f * size.x;
-			const float probeY = center.y + 0.75f * size.y;
-			if (!aabb->GetWithinPoint(RE::NiPoint3{ probeX, center.y, center.z }))
-				halfX *= 0.5f;
-			if (!aabb->GetWithinPoint(RE::NiPoint3{ center.x, probeY, center.z }))
-				halfY *= 0.5f;
+			WaterSurfaceSnapshot::Rect rect{ center.x, center.y, halfX, halfY };
+			if (aabb->GetType() == 2) {
+				// Oriented bound: size is in the bound's rotated local frame. Keep the local extents
+				// and the rotation. A world AABB conversion invents corner triangles outside the mesh.
+				const auto* obb = static_cast<const RE::BSMultiBoundOBB*>(aabb);
+				const RE::NiMatrix3 rot = obb->rotation;
+				const float probeLocalX = 0.75f * size.x;
+				const float probeLocalY = 0.75f * size.y;
+				const RE::NiPoint3 probeX{ center.x + rot.entry[0][0] * probeLocalX, center.y + rot.entry[1][0] * probeLocalX, center.z + rot.entry[2][0] * probeLocalX };
+				const RE::NiPoint3 probeY{ center.x + rot.entry[0][1] * probeLocalY, center.y + rot.entry[1][1] * probeLocalY, center.z + rot.entry[2][1] * probeLocalY };
+				if (!aabb->GetWithinPoint(probeX))
+					halfX *= 0.5f;
+				if (!aabb->GetWithinPoint(probeY))
+					halfY *= 0.5f;
+				rect.kind = 2.0f;
+				rect.rot[0] = rot.entry[0][0];
+				rect.rot[1] = rot.entry[1][0];
+				rect.rot[2] = rot.entry[0][1];
+				rect.rot[3] = rot.entry[1][1];
+			} else {
+				// `size` may be full or half extent: probe at 0.75 settles it.
+				const float probeX = center.x + 0.75f * size.x;
+				const float probeY = center.y + 0.75f * size.y;
+				if (!aabb->GetWithinPoint(RE::NiPoint3{ probeX, center.y, center.z }))
+					halfX *= 0.5f;
+				if (!aabb->GetWithinPoint(RE::NiPoint3{ center.x, probeY, center.z }))
+					halfY *= 0.5f;
+			}
 
-			snapshot.rects.push_back({ center.x, center.y, halfX, halfY });
+			rect.halfX = halfX;
+			rect.halfY = halfY;
+			snapshot.rects.push_back(rect);
 		}
 
 		// Rects far below mesh bound: writer stored unit sizes, use a disc.
@@ -378,9 +699,11 @@ void WaterEffects::SnapshotWaterSurfaces()
 
 		float rectUnion = 0.0f;
 		for (const auto& rect : snapshot.rects) {
+			const float worldHalfX = std::abs(rect.rot[0]) * rect.halfX + std::abs(rect.rot[2]) * rect.halfY;
+			const float worldHalfY = std::abs(rect.rot[1]) * rect.halfX + std::abs(rect.rot[3]) * rect.halfY;
 			const float reach = std::max(
-				std::abs(rect.centerX - meshCenterX) + rect.halfX,
-				std::abs(rect.centerY - meshCenterY) + rect.halfY);
+				std::abs(rect.centerX - meshCenterX) + worldHalfX,
+				std::abs(rect.centerY - meshCenterY) + worldHalfY);
 			rectUnion = std::max(rectUnion, reach);
 		}
 
@@ -400,6 +723,219 @@ void WaterEffects::SnapshotWaterSurfaces()
 
 		if (!snapshot.rects.empty() || snapshot.hasSphere)
 			waterSurfaceSnapshot.push_back(std::move(snapshot));
+	}
+
+	// An activator surface and a waterObjects surface can describe the same water. The activator
+	// bounds centre can differ from the engine water mesh plane by up to half the bounds thickness,
+	// so match with a height tolerance and overlapping footprints; prefer the engine water object.
+	constexpr float kActivatorDuplicateZTolerance = 64.0f;
+	auto coversPoint = [](const WaterSurfaceSnapshot& a_surface, float a_x, float a_y) {
+		for (const auto& rect : a_surface.rects) {
+			const float dx = a_x - rect.centerX;
+			const float dy = a_y - rect.centerY;
+			if (rect.kind > 1.5f) {
+				const float localX = dx * rect.rot[0] + dy * rect.rot[1];
+				const float localY = dx * rect.rot[2] + dy * rect.rot[3];
+				if (std::abs(localX) <= rect.halfX && std::abs(localY) <= rect.halfY)
+					return true;
+			} else if (rect.kind > 0.5f) {
+				if (dx * dx + dy * dy <= rect.halfX * rect.halfX)
+					return true;
+			} else if (std::abs(dx) <= rect.halfX && std::abs(dy) <= rect.halfY) {
+				return true;
+			}
+		}
+		if (a_surface.hasSphere) {
+			const float dx = a_x - a_surface.sphereX;
+			const float dy = a_y - a_surface.sphereY;
+			return dx * dx + dy * dy <= a_surface.sphereRadius * a_surface.sphereRadius;
+		}
+		return false;
+	};
+
+	auto representativePoint = [](const WaterSurfaceSnapshot& a_surface, float& a_x, float& a_y) {
+		if (!a_surface.rects.empty()) {
+			a_x = a_surface.rects.front().centerX;
+			a_y = a_surface.rects.front().centerY;
+			return true;
+		}
+		if (a_surface.hasSphere) {
+			a_x = a_surface.sphereX;
+			a_y = a_surface.sphereY;
+			return true;
+		}
+		return false;
+	};
+
+	for (const auto& surface : waterActivatorSurfaces) {
+		float x = 0.0f;
+		float y = 0.0f;
+		if (!representativePoint(surface, x, y))
+			continue;
+		bool duplicate = false;
+		for (const auto& existing : waterSurfaceSnapshot) {
+			if (std::abs(existing.surfaceZ - surface.surfaceZ) > kActivatorDuplicateZTolerance)
+				continue;
+			float existingX = 0.0f;
+			float existingY = 0.0f;
+			if (!representativePoint(existing, existingX, existingY))
+				continue;
+			if (coversPoint(existing, x, y) || coversPoint(surface, existingX, existingY)) {
+				duplicate = true;
+				break;
+			}
+		}
+		if (!duplicate)
+			waterSurfaceSnapshot.push_back(surface);
+	}
+}
+
+// A water activator is an activator form with a water type (the CK's Water1024). It is a fallback
+// for water the engine does not expose through waterObjects. The surface is the centre of the
+// form's object bounds, carried by the reference transform.
+void WaterEffects::SnapshotWaterActivators()
+{
+	auto* tes = globals::game::tes;
+	if (!tes)
+		return;
+
+	const auto& camPos = globals::game::frameBufferCached.GetCameraPosAdjust();
+	const int camCellX = static_cast<int>(std::floor(camPos.x / 4096.0f));
+	const int camCellY = static_cast<int>(std::floor(camPos.y / 4096.0f));
+	if (camCellX == waterActivatorCellX && camCellY == waterActivatorCellY &&
+		frameCounter - waterActivatorScanFrame < kWaterActivatorRefreshFrames)
+		return;
+
+	waterActivatorCellX = camCellX;
+	waterActivatorCellY = camCellY;
+	waterActivatorScanFrame = frameCounter;
+
+	std::vector<WaterSurfaceSnapshot> found;
+
+	for (int offsetY = -1; offsetY <= 1; ++offsetY) {
+		for (int offsetX = -1; offsetX <= 1; ++offsetX) {
+			const RE::NiPoint3 centre{
+				static_cast<float>(camCellX + offsetX) * 4096.0f + 2048.0f,
+				static_cast<float>(camCellY + offsetY) * 4096.0f + 2048.0f,
+				camPos.z
+			};
+			auto* cell = tes->GetCell(centre);
+			if (!cell || !cell->IsAttached())
+				continue;
+
+			cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+				if (!a_ref || found.size() >= kWaterActivatorMaxSurfaces)
+					return RE::BSContainer::ForEachResult::kStop;
+				if (a_ref->IsDeleted() || a_ref->IsDisabled())
+					return RE::BSContainer::ForEachResult::kContinue;
+
+				auto* base = a_ref->GetBaseObject();
+				auto* activ = base ? base->As<RE::TESObjectACTI>() : nullptr;
+				if (!activ || !activ->waterForm)
+					return RE::BSContainer::ForEachResult::kContinue;
+
+				const auto& bounds = activ->boundData;
+				const float minX = static_cast<float>(bounds.boundMin.x);
+				const float minY = static_cast<float>(bounds.boundMin.y);
+				const float minZ = static_cast<float>(bounds.boundMin.z);
+				const float maxX = static_cast<float>(bounds.boundMax.x);
+				const float maxY = static_cast<float>(bounds.boundMax.y);
+				const float maxZ = static_cast<float>(bounds.boundMax.z);
+				// No footprint: no plane to place.
+				if (maxX - minX < 8.0f || maxY - minY < 8.0f)
+					return RE::BSContainer::ForEachResult::kContinue;
+
+				const float scale = a_ref->GetScale();
+				// A deep volume puts its surface somewhere the bounds do not name.
+				if (!(scale > 0.0f) || (maxZ - minZ) * scale > kWaterActivatorMaxThickness)
+					return RE::BSContainer::ForEachResult::kContinue;
+
+				const RE::NiPoint3 localCentre{ (minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f };
+
+				RE::NiPoint3 worldCentre;
+				float axisX[2] = { 1.0f, 0.0f };
+				float axisY[2] = { 0.0f, 1.0f };
+				if (auto* node = a_ref->Get3D()) {
+					worldCentre = node->world * localCentre;
+					// The rotation columns carry the reference scale; the rect keeps unscaled half extents.
+					const auto& rot = node->world.rotate;
+					const float ax = rot.entry[0][0];
+					const float ay = rot.entry[1][0];
+					const float bx = rot.entry[0][1];
+					const float by = rot.entry[1][1];
+					const float lenX = std::sqrt(ax * ax + ay * ay);
+					const float lenY = std::sqrt(bx * bx + by * by);
+					if (lenX > 1e-4f && lenY > 1e-4f) {
+						axisX[0] = ax / lenX;
+						axisX[1] = ay / lenX;
+						axisY[0] = bx / lenY;
+						axisY[1] = by / lenY;
+					}
+				} else {
+					// No 3D: the engine keeps water activators axis-aligned in practice.
+					worldCentre = a_ref->GetPosition() + localCentre * scale;
+				}
+
+				if (!std::isfinite(worldCentre.z))
+					return RE::BSContainer::ForEachResult::kContinue;
+
+				WaterSurfaceSnapshot::Rect rect{};
+				rect.centerX = worldCentre.x;
+				rect.centerY = worldCentre.y;
+				rect.halfX = (maxX - minX) * 0.5f;
+				rect.halfY = (maxY - minY) * 0.5f;
+				rect.kind = 2.0f;
+				rect.rot[0] = axisX[0];
+				rect.rot[1] = axisX[1];
+				rect.rot[2] = axisY[0];
+				rect.rot[3] = axisY[1];
+
+				WaterSurfaceSnapshot snapshot{ worldCentre.z, { rect }, 0.0f, 0.0f, 0.0f, false, nullptr };
+				found.push_back(std::move(snapshot));
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		}
+	}
+
+	for (const auto& surface : found) {
+		bool known = false;
+		for (const auto& cached : waterActivatorSurfaces) {
+			if (std::abs(cached.surfaceZ - surface.surfaceZ) > 2.0f ||
+				cached.rects.empty() || surface.rects.empty())
+				continue;
+			const auto& before = cached.rects.front();
+			const auto& after = surface.rects.front();
+			if (std::abs(before.centerX - after.centerX) <= 4.0f && std::abs(before.centerY - after.centerY) <= 4.0f) {
+				known = true;
+				break;
+			}
+		}
+		if (known)
+			continue;
+		// The tile was built before this surface was known: rebuild the slots it covers.
+		InvalidateWaterMaskAt(surface);
+	}
+
+	waterActivatorSurfaces = std::move(found);
+}
+
+void WaterEffects::InvalidateWaterMaskAt(const WaterSurfaceSnapshot& a_surface)
+{
+	for (const auto& rect : a_surface.rects) {
+		const float worldHalfX = std::abs(rect.rot[0]) * rect.halfX + std::abs(rect.rot[2]) * rect.halfY;
+		const float worldHalfY = std::abs(rect.rot[1]) * rect.halfX + std::abs(rect.rot[3]) * rect.halfY;
+		const int cellX0 = static_cast<int>(std::floor((rect.centerX - worldHalfX) / 4096.0f));
+		const int cellX1 = static_cast<int>(std::floor((rect.centerX + worldHalfX) / 4096.0f));
+		const int cellY0 = static_cast<int>(std::floor((rect.centerY - worldHalfY) / 4096.0f));
+		const int cellY1 = static_cast<int>(std::floor((rect.centerY + worldHalfY) / 4096.0f));
+		for (int cellY = cellY0; cellY <= cellY1; ++cellY) {
+			for (int cellX = cellX0; cellX <= cellX1; ++cellX) {
+				// Clear the slot only while it still holds this cell: another cell's tile must stay uploaded.
+				const int index = MaskSlotOf(cellY) * MaskSlots + MaskSlotOf(cellX);
+				if (waterMaskSlotCell[static_cast<size_t>(index)] == MaskCellKey(cellX, cellY))
+					waterMaskSlotCell[static_cast<size_t>(index)] = kMaskSlotEmpty;
+			}
+		}
 	}
 }
 
@@ -422,6 +958,7 @@ void WaterEffects::UpdateWaterMask()
 			if (worldSpace && worldSpace != maskWorldSpace) {
 				maskWorldSpace = worldSpace;
 				waterMaskReady = false;
+				waterMeshCache.clear();
 			}
 		}
 	}
@@ -440,6 +977,9 @@ void WaterEffects::UpdateWaterMask()
 		waterMaskSlotCursor = 0;
 		waterMaskReady = true;
 	}
+
+	// Runs the activator scan, which can invalidate the slots it covers, so it precedes the missing count.
+	SnapshotWaterSurfaces();
 
 	const auto& camPos = globals::game::frameBufferCached.GetCameraPosAdjust();
 	const int camCellX = static_cast<int>(std::floor(camPos.x / 4096.0f));
@@ -464,9 +1004,16 @@ void WaterEffects::UpdateWaterMask()
 	if (missing == 0)
 		return;
 
-	SnapshotWaterSurfaces();
-
 	const int budget = missing > slotCount / 2 ? kMaskTilesPerFrameCatchUp : kMaskTilesPerFrame;
+
+	// Start the sweep at the camera cell: unloaded slots ahead of it in cursor order otherwise starve its tile for seconds.
+	{
+		const int camSlot = MaskSlotOf(camCellY) * MaskSlots + MaskSlotOf(camCellX);
+		const std::int64_t camKey = MaskCellKey(camCellX, camCellY);
+		if (waterMaskSlotCell[static_cast<size_t>(camSlot)] != camKey ||
+			(hasHeight && waterCellHeightSlotCell[static_cast<size_t>(camSlot)] != camKey))
+			waterMaskSlotCursor = MaskRadius * MaskSlots + MaskRadius;
+	}
 
 	int attempts = 0;
 	int heightsFilled = 0;
@@ -533,6 +1080,456 @@ void WaterEffects::UpdateWaterMask()
 	}
 }
 
+namespace
+{
+	// Occluder set covers every active point light out to its reach plus this margin, so the bound BVH stays
+	// complete while a light drifts and the worker rebuilds in the background.
+	constexpr float kBvhMargin = 256.0f;
+	constexpr float kBvhTriggerDist = 128.0f;
+	constexpr float kBvhCameraTriggerDist = 512.0f;
+	// Must match SHORE_REACH_METRES in ShoreCaustics.hlsli.
+	constexpr float kBvhDirectionalReachMetres = 20.0f;
+	constexpr float kBvhDirectionalRadius = kBvhDirectionalReachMetres * 70.0f + kBvhCameraTriggerDist + kBvhMargin;
+	constexpr std::uint32_t kBvhRefreshFrames = 120;
+	constexpr float kBvhMaxEdge = 4096.0f;
+	constexpr std::uint32_t kBvhMaxTris = 262144;
+	constexpr std::uint32_t kBvhLeafSize = 4;
+	constexpr std::uint32_t kBvhRetryFrames = 60;
+
+	std::uint32_t NextPow2(std::uint32_t a_value)
+	{
+		std::uint32_t result = 64;
+		while (result < a_value)
+			result <<= 1;
+		return result;
+	}
+}
+
+WaterEffects::~WaterEffects()
+{
+	StopBvhWorker();
+}
+
+void WaterEffects::EnsureBvhWorker()
+{
+	if (bvhWorker.joinable())
+		return;
+	bvhWorkerRunning = true;
+	bvhWorker = std::thread(&WaterEffects::BvhWorkerLoop, this);
+}
+
+void WaterEffects::StopBvhWorker()
+{
+	{
+		std::lock_guard<std::mutex> lock(bvhMutex);
+		bvhWorkerRunning = false;
+	}
+	bvhCv.notify_all();
+	if (bvhWorker.joinable())
+		bvhWorker.join();
+}
+
+void WaterEffects::BuildBvhCpu(std::vector<BvhTriGpu>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes)
+{
+	const auto count = static_cast<std::uint32_t>(a_tris.size());
+	std::vector<std::array<float, 3>> centroids(count);
+	for (std::uint32_t i = 0; i < count; ++i) {
+		const auto& t = a_tris[i];
+		for (int k = 0; k < 3; ++k)
+			centroids[i][k] = (t.a[k] + t.b[k] + t.c[k]) / 3.0f;
+	}
+	std::vector<std::uint32_t> order(count);
+	for (std::uint32_t i = 0; i < count; ++i)
+		order[i] = i;
+	a_outNodes.clear();
+	a_outNodes.reserve(count / 2 + 2);
+
+	std::function<std::uint32_t(std::uint32_t, std::uint32_t)> build = [&](std::uint32_t a_start, std::uint32_t a_count) -> std::uint32_t {
+		const auto nodeIndex = static_cast<std::uint32_t>(a_outNodes.size());
+		a_outNodes.emplace_back();
+
+		float mn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+		float mx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+		float cmn[3] = { mn[0], mn[1], mn[2] };
+		float cmx[3] = { mx[0], mx[1], mx[2] };
+		for (std::uint32_t i = a_start; i < a_start + a_count; ++i) {
+			const auto& tri = a_tris[order[i]];
+			const auto& centroid = centroids[order[i]];
+			for (int k = 0; k < 3; ++k) {
+				mn[k] = std::min({ mn[k], tri.a[k], tri.b[k], tri.c[k] });
+				mx[k] = std::max({ mx[k], tri.a[k], tri.b[k], tri.c[k] });
+				cmn[k] = std::min(cmn[k], centroid[k]);
+				cmx[k] = std::max(cmx[k], centroid[k]);
+			}
+		}
+		for (int k = 0; k < 3; ++k) {
+			a_outNodes[nodeIndex].mn[k] = mn[k];
+			a_outNodes[nodeIndex].mx[k] = mx[k];
+		}
+
+		if (a_count <= kBvhLeafSize) {
+			// High bit marks a leaf; low 3 bits hold the triangle count and the rest the first triangle.
+			a_outNodes[nodeIndex].info = 0x80000000u | (a_start << 3) | a_count;
+			a_outNodes[nodeIndex].escape = static_cast<std::uint32_t>(a_outNodes.size());
+			return nodeIndex;
+		}
+
+		int axis = 0;
+		for (int k = 1; k < 3; ++k) {
+			if (cmx[k] - cmn[k] > cmx[axis] - cmn[axis])
+				axis = k;
+		}
+		const std::uint32_t mid = a_start + a_count / 2;
+		std::nth_element(order.begin() + a_start, order.begin() + mid, order.begin() + a_start + a_count,
+			[&](std::uint32_t l, std::uint32_t r) { return centroids[l][axis] < centroids[r][axis]; });
+		build(a_start, mid - a_start);
+		build(mid, a_start + a_count - mid);
+		a_outNodes[nodeIndex].info = 0;
+		a_outNodes[nodeIndex].escape = static_cast<std::uint32_t>(a_outNodes.size());
+		return nodeIndex;
+	};
+	build(0, count);
+
+	a_outTris.resize(count);
+	for (std::uint32_t i = 0; i < count; ++i)
+		a_outTris[i] = a_tris[order[i]];
+}
+
+void WaterEffects::BvhWorkerLoop()
+{
+	while (true) {
+		std::vector<BvhTriGpu> input;
+		{
+			std::unique_lock<std::mutex> lock(bvhMutex);
+			bvhCv.wait(lock, [this] { return !bvhWorkerRunning || bvhJobPending; });
+			if (!bvhWorkerRunning)
+				break;
+			input = std::move(bvhJobTris);
+			bvhJobPending = false;
+		}
+
+		std::vector<BvhTriGpu> outTris;
+		std::vector<BvhNodeGpu> outNodes;
+		BuildBvhCpu(std::move(input), outTris, outNodes);
+
+		std::lock_guard<std::mutex> lock(bvhMutex);
+		bvhResultTris = std::move(outTris);
+		bvhResultNodes = std::move(outNodes);
+		bvhResultReady = true;
+	}
+}
+
+void WaterEffects::PumpBvhResult()
+{
+	std::vector<BvhTriGpu> gpuTris;
+	std::vector<BvhNodeGpu> nodes;
+	{
+		std::lock_guard<std::mutex> lock(bvhMutex);
+		if (!bvhResultReady)
+			return;
+		gpuTris = std::move(bvhResultTris);
+		nodes = std::move(bvhResultNodes);
+		bvhResultReady = false;
+	}
+	bvhJobInFlight = false;
+
+	const auto triCapacity = NextPow2(static_cast<std::uint32_t>(gpuTris.size()));
+	const auto nodeCapacity = NextPow2(static_cast<std::uint32_t>(nodes.size()));
+	if (!bvhTriBuffer || bvhTriCapacity < triCapacity) {
+		bvhTriBuffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<BvhTriGpu>(static_cast<uint64_t>(triCapacity), false, true), triCapacity, "WaterEffects::BvhTris");
+		bvhTriBuffer->CreateSRV();
+		bvhTriCapacity = triCapacity;
+	}
+	if (!bvhNodeBuffer || bvhNodeCapacity < nodeCapacity) {
+		bvhNodeBuffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<BvhNodeGpu>(static_cast<uint64_t>(nodeCapacity), false, true), nodeCapacity, "WaterEffects::BvhNodes");
+		bvhNodeBuffer->CreateSRV();
+		bvhNodeCapacity = nodeCapacity;
+	}
+	bvhTriBuffer->UpdatePartial(gpuTris.data(), gpuTris.size() * sizeof(BvhTriGpu));
+	bvhNodeBuffer->UpdatePartial(nodes.data(), nodes.size() * sizeof(BvhNodeGpu));
+
+	bvhTriCount = static_cast<std::uint32_t>(gpuTris.size());
+	bvhNodeCount = static_cast<std::uint32_t>(nodes.size());
+	bvhLights = bvhPendingLights;
+	bvhLightCount = bvhPendingLightCount;
+	bvhCameraPos[0] = bvhPendingCameraPos[0];
+	bvhCameraPos[1] = bvhPendingCameraPos[1];
+	bvhCameraPos[2] = bvhPendingCameraPos[2];
+	bvhHasCameraCoverage = true;
+	bvhBuiltFrame = frameCounter;
+	bvhReady = true;
+	causticVisibilityDirty = true;
+}
+
+void WaterEffects::RebuildBvhIfNeeded()
+{
+	PumpBvhResult();
+
+	if (bvhJobInFlight)
+		return;
+
+	const int lightCount = activePointLightCount;
+	const bool directionalCoverage = !Util::IsInterior();
+	if (lightCount == 0 && (!directionalCoverage || activePointSurfaceCount == 0)) {
+		bvhReady = false;
+		bvhTriCount = 0;
+		bvhNodeCount = 0;
+		bvhLastAttemptFrame = 0;
+		causticVisibilityReady = false;
+		causticVisibilityDirty = true;
+		return;
+	}
+
+	const auto& cameraPos = globals::game::frameBufferCached.GetCameraPosAdjust();
+	const float camDx = cameraPos.x - bvhCameraPos[0];
+	const float camDy = cameraPos.y - bvhCameraPos[1];
+	const float camDz = cameraPos.z - bvhCameraPos[2];
+	const bool cameraMoved = directionalCoverage && (!bvhHasCameraCoverage || camDx * camDx + camDy * camDy + camDz * camDz > kBvhCameraTriggerDist * kBvhCameraTriggerDist);
+	bool needsBuild = !bvhReady || bvhLightCount != lightCount || frameCounter - bvhBuiltFrame >= kBvhRefreshFrames || cameraMoved;
+	for (int i = 0; i < lightCount && !needsBuild; ++i) {
+		const auto& cur = activePointLights[i];
+		const auto& old = bvhLights[i];
+		const float dx = cur.x - old.x;
+		const float dy = cur.y - old.y;
+		const float dz = cur.z - old.z;
+		if (cur.light != old.light ||
+			dx * dx + dy * dy + dz * dz > kBvhTriggerDist * kBvhTriggerDist ||
+			std::abs(cur.reach - old.reach) > 32.0f)
+			needsBuild = true;
+	}
+	if (!needsBuild)
+		return;
+	if (!bvhReady && bvhLastAttemptFrame != 0 && frameCounter - bvhLastAttemptFrame < kBvhRetryFrames)
+		return;
+	bvhLastAttemptFrame = frameCounter;
+
+	SnapshotWaterSurfaces();
+	if (waterSurfaceSnapshot.empty())
+		return;
+
+	std::vector<BvhTriGpu> tris;
+	tris.reserve(4096);
+	bool triLimitHit = false;
+
+	auto nearAnyOccluderTarget = [&](float a_x, float a_y, float a_z, float a_extraRadius) {
+		if (directionalCoverage) {
+			const float cr = kBvhDirectionalRadius + a_extraRadius;
+			const float cdx = a_x - cameraPos.x;
+			const float cdy = a_y - cameraPos.y;
+			const float cdz = a_z - cameraPos.z;
+			if (cdx * cdx + cdy * cdy + cdz * cdz <= cr * cr)
+				return true;
+		}
+		for (int i = 0; i < lightCount; ++i) {
+			const auto& light = activePointLights[i];
+			const float r = light.reach + kBvhMargin + a_extraRadius;
+			const float dx = a_x - light.x;
+			const float dy = a_y - light.y;
+			const float dz = a_z - light.z;
+			if (dx * dx + dy * dy + dz * dz <= r * r)
+				return true;
+		}
+		return false;
+	};
+
+	// Occluders come from the rendered scene graph, not from cell reference lists: a static can be owned by a
+	// cell far from the geometry it draws, and then a local cell search never sees it.
+	auto* sceneRoot = globals::game::smState ? globals::game::smState->shadowSceneNode[0] : nullptr;
+	if (!sceneRoot)
+		return;
+	auto* grassRoot = globals::game::grassManager ? globals::game::grassManager->grassNode.get() : nullptr;
+
+	struct ShapeCandidate
+	{
+		RE::BSTriShape* shape;
+		float nearDist;
+		float radius;
+	};
+	std::vector<ShapeCandidate> shapeCandidates;
+	std::vector<std::pair<RE::NiAVObject*, bool>> stack;
+	stack.push_back({ sceneRoot, false });
+
+	auto isWaterShape = [&](const RE::NiAVObject* a_node) {
+		return std::find(waterShapeSnapshot.begin(), waterShapeSnapshot.end(), a_node) != waterShapeSnapshot.end();
+	};
+
+	while (!stack.empty()) {
+		auto [node, inWater] = stack.back();
+		stack.pop_back();
+		if (!node || node == grassRoot)
+			continue;
+		if (node == waterRootSnapshot)
+			inWater = true;
+		inWater = inWater || isWaterShape(node);
+		if (auto* childNode = node->AsNode()) {
+			for (auto& child : childNode->GetChildren())
+				stack.push_back({ child.get(), inWater });
+		}
+		auto* shape = node->AsTriShape();
+		if (!shape || inWater)
+			continue;
+		const auto& geometryData = shape->GetGeometryRuntimeData();
+		if (geometryData.skinInstance)
+			continue;
+		// Fog, cloud and other visual-effect meshes do not block light. They are large, often
+		// invisible, and sit in open air, so leaving them in the occluder set blocks open paths.
+		const auto* shaderProperty = geometryData.shaderProperty.get();
+		if (!shaderProperty || shaderProperty->GetRTTI() != globals::rtti::BSLightingShaderPropertyRTTI.get())
+			continue;
+		if (shaderProperty->flags.any(
+				RE::BSShaderProperty::EShaderPropertyFlag::kLODLandscape,
+				RE::BSShaderProperty::EShaderPropertyFlag::kLODObjects,
+				RE::BSShaderProperty::EShaderPropertyFlag::kHDLODObjects,
+				RE::BSShaderProperty::EShaderPropertyFlag::kCloudLOD,
+				RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting,
+				RE::BSShaderProperty::EShaderPropertyFlag::kDecal))
+			continue;
+		if (const char* shapeName = shape->name.c_str();
+			shapeName && std::string_view(shapeName) == "obj-LargeRef" && static_cast<float>(shape->worldBound.radius) > 4096.0f)
+			continue;  // generated large-reference object LOD mesh
+		const auto* alphaProperty = geometryData.alphaProperty.get();
+		if (alphaProperty && alphaProperty->GetAlphaBlending())
+			continue;
+
+		const auto& bound = shape->worldBound;
+		if (!nearAnyOccluderTarget(bound.center.x, bound.center.y, bound.center.z, bound.radius))
+			continue;
+
+		auto* rd = geometryData.rendererData;
+		if (!rd || !rd->rawVertexData || !rd->rawIndexData)
+			continue;
+		// Positions are the first 12 bytes of each vertex, as TreeShapes reads them.
+		const uint32_t stride = rd->vertexDesc.GetSize();
+		const auto counts = shape->GetTrishapeRuntimeData();
+		if (stride < 12 || counts.triangleCount == 0 || counts.vertexCount == 0)
+			continue;
+
+		const float scx = static_cast<float>(bound.center.x) - cameraPos.x;
+		const float scy = static_cast<float>(bound.center.y) - cameraPos.y;
+		const float scz = static_cast<float>(bound.center.z) - cameraPos.z;
+		const float nearDist = std::max(0.0f, std::sqrt(scx * scx + scy * scy + scz * scz) - static_cast<float>(bound.radius));
+		shapeCandidates.push_back({ shape, nearDist, static_cast<float>(bound.radius) });
+	}
+
+	// A dense scene can exceed the triangle budget. Keep the geometry nearest the camera first so a
+	// high-poly foliage or rope shape farther away cannot evict the building around the camera.
+	std::stable_sort(shapeCandidates.begin(), shapeCandidates.end(), [](const ShapeCandidate& a_lhs, const ShapeCandidate& a_rhs) {
+		if (a_lhs.nearDist != a_rhs.nearDist)
+			return a_lhs.nearDist < a_rhs.nearDist;
+		return a_lhs.radius > a_rhs.radius;
+	});
+
+	std::vector<std::array<float, 3>> worldVerts;
+	for (const auto& candidate : shapeCandidates) {
+		if (triLimitHit)
+			break;
+		auto* shape = candidate.shape;
+		auto* rd = shape->GetGeometryRuntimeData().rendererData;
+		const auto& bound = shape->worldBound;
+		const auto counts = shape->GetTrishapeRuntimeData();
+		const uint32_t stride = rd->vertexDesc.GetSize();
+
+		worldVerts.resize(counts.vertexCount);
+		for (uint32_t i = 0; i < counts.vertexCount; ++i) {
+			RE::NiPoint3 local{};
+			std::memcpy(&local, rd->rawVertexData + static_cast<size_t>(i) * stride, sizeof(local));
+			const auto w = shape->world * local;
+			worldVerts[i] = { w.x, w.y, w.z };
+		}
+
+		// Positions outside the shape's own bound mean the vertex layout is not what we assumed: skip the shape.
+		const float limit = static_cast<float>(bound.radius) * 1.05f + 64.0f;
+		const float centerX = static_cast<float>(bound.center.x);
+		const float centerY = static_cast<float>(bound.center.y);
+		const float centerZ = static_cast<float>(bound.center.z);
+		bool outlier = false;
+		for (const auto& v : worldVerts) {
+			const float ox = v[0] - centerX;
+			const float oy = v[1] - centerY;
+			const float oz = v[2] - centerZ;
+			if (ox * ox + oy * oy + oz * oz > limit * limit) {
+				outlier = true;
+				break;
+			}
+		}
+		if (outlier)
+			continue;
+
+		const auto* indices = rd->rawIndexData;
+		for (uint32_t t = 0; t < counts.triangleCount; ++t) {
+			if (tris.size() >= kBvhMaxTris) {
+				triLimitHit = true;
+				break;
+			}
+			const uint32_t i0 = indices[t * 3 + 0];
+			const uint32_t i1 = indices[t * 3 + 1];
+			const uint32_t i2 = indices[t * 3 + 2];
+			if (i0 >= counts.vertexCount || i1 >= counts.vertexCount || i2 >= counts.vertexCount)
+				continue;
+			const auto& a = worldVerts[i0];
+			const auto& b = worldVerts[i1];
+			const auto& c = worldVerts[i2];
+
+			const float cx = (a[0] + b[0] + c[0]) / 3.0f;
+			const float cy = (a[1] + b[1] + c[1]) / 3.0f;
+			const float cz = (a[2] + b[2] + c[2]) / 3.0f;
+			float triRadius = 0.0f;
+			for (const auto* v : { &a, &b, &c }) {
+				const float dx = (*v)[0] - cx;
+				const float dy = (*v)[1] - cy;
+				const float dz = (*v)[2] - cz;
+				triRadius = std::max(triRadius, std::sqrt(dx * dx + dy * dy + dz * dz));
+			}
+			if (!nearAnyOccluderTarget(cx, cy, cz, triRadius))
+				continue;
+			auto edgeSq = [](const std::array<float, 3>& p, const std::array<float, 3>& q) {
+				const float ex = p[0] - q[0], ey = p[1] - q[1], ez = p[2] - q[2];
+				return ex * ex + ey * ey + ez * ez;
+			};
+			if (edgeSq(a, b) > kBvhMaxEdge * kBvhMaxEdge || edgeSq(b, c) > kBvhMaxEdge * kBvhMaxEdge || edgeSq(a, c) > kBvhMaxEdge * kBvhMaxEdge)
+				continue;
+
+			BvhTriGpu tri{};
+			for (int k = 0; k < 3; ++k) {
+				tri.a[k] = a[k];
+				tri.b[k] = b[k];
+				tri.c[k] = c[k];
+			}
+			tris.push_back(tri);
+		}
+	}
+
+	if (tris.empty()) {
+		bvhReady = false;
+		bvhTriCount = 0;
+		bvhNodeCount = 0;
+		bvhLights = activePointLights;
+		bvhLightCount = lightCount;
+		bvhCameraPos[0] = cameraPos.x;
+		bvhCameraPos[1] = cameraPos.y;
+		bvhCameraPos[2] = cameraPos.z;
+		bvhHasCameraCoverage = true;
+		bvhBuiltFrame = frameCounter;
+		causticVisibilityReady = false;
+		causticVisibilityDirty = true;
+		return;
+	}
+
+	EnsureBvhWorker();
+	bvhPendingLights = activePointLights;
+	bvhPendingLightCount = lightCount;
+	bvhPendingCameraPos[0] = cameraPos.x;
+	bvhPendingCameraPos[1] = cameraPos.y;
+	bvhPendingCameraPos[2] = cameraPos.z;
+	{
+		std::lock_guard<std::mutex> lock(bvhMutex);
+		bvhJobTris = std::move(tris);
+		bvhJobPending = true;
+	}
+	bvhJobInFlight = true;
+	bvhCv.notify_one();
+}
+
 void WaterEffects::Prepass()
 {
 	auto context = globals::d3d::context;
@@ -543,6 +1540,7 @@ void WaterEffects::Prepass()
 void WaterEffects::UpdatePointLightCB()
 {
 	PointLightCB data{};
+	activePointLightCount = 0;
 
 	const auto& camPos = globals::game::frameBufferCached.GetCameraPosAdjust();
 
@@ -599,10 +1597,9 @@ void WaterEffects::UpdatePointLightCB()
 	std::sort(candidates.begin(), candidates.begin() + candidateCount,
 		[](const Candidate& a, const Candidate& b) { return a.dist2 < b.dist2; });
 
-	// Snapshot before selection: the mask path never runs indoors or when settled,
-	// and the reach test below needs the surface heights.
-	if (candidateCount > 0)
-		SnapshotWaterSurfaces();
+	// Snapshot before selection: the reach test below needs the surface heights, and the
+	// directional visibility map needs the nearest water surfaces even with no point lights.
+	SnapshotWaterSurfaces();
 
 	int lightCount = 0;
 	for (int i = 0; i < candidateCount && lightCount < PointLightSlots; ++i) {
@@ -629,6 +1626,7 @@ void WaterEffects::UpdatePointLightCB()
 		if (!reachesSurface)
 			continue;
 
+		activePointLights[lightCount] = { light, translate.x, translate.y, translate.z, reach };
 		data.Lights[lightCount][0] = translate.x;
 		data.Lights[lightCount][1] = translate.y;
 		data.Lights[lightCount][2] = translate.z;
@@ -639,84 +1637,160 @@ void WaterEffects::UpdatePointLightCB()
 		++lightCount;
 	}
 
-	if (lightCount == 0) {
-		pointLightCB->Update(data);
-		return;
-	}
+	struct RankedRect
+	{
+		float dist2;
+		float centerX;
+		float centerY;
+		float halfX;
+		float halfY;
+		float surfaceZ;
+		float kind;
+		float rot[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+		std::uint32_t lightMask = 0;
+	};
+	// Bit li is set when active light li can reach this surface rect (above it, inside capped reach).
+	auto surfaceLightMask = [&](float a_x, float a_y, float a_halfX, float a_halfY, float a_surfaceZ) {
+		std::uint32_t mask = 0;
+		for (int li = 0; li < lightCount; ++li) {
+			const auto& light = activePointLights[li];
+			const float dz = light.z - a_surfaceZ;
+			if (dz <= 0.0f || dz > light.reach)
+				continue;
+			const float dx = std::max(std::abs(light.x - a_x) - a_halfX, 0.0f);
+			const float dy = std::max(std::abs(light.y - a_y) - a_halfY, 0.0f);
+			const float remaining = light.reach * light.reach - dz * dz;
+			if (dx * dx + dy * dy <= remaining)
+				mask |= 1u << li;
+		}
+		return mask;
+	};
 
-	std::vector<std::pair<float, size_t>> ranked;
+	std::vector<RankedRect> ranked;
 	ranked.reserve(waterSurfaceSnapshot.size());
-	for (size_t i = 0; i < waterSurfaceSnapshot.size(); ++i) {
-		const auto& surface = waterSurfaceSnapshot[i];
-		if (surface.rects.empty())
-			continue;  // sphere-only surfaces have no box to test against
-		const auto& rect = surface.rects.front();
-		const float dx = std::max(std::abs(rect.centerX - camPos.x) - rect.halfX, 0.0f);
-		const float dy = std::max(std::abs(rect.centerY - camPos.y) - rect.halfY, 0.0f);
-		ranked.emplace_back(dx * dx + dy * dy, i);
+	for (const auto& surface : waterSurfaceSnapshot) {
+		if (!surface.rects.empty()) {
+			for (const auto& rect : surface.rects) {
+				// Ranking distance uses world extents. Entry bounds stay local for the shader test.
+				const float worldHalfX = std::abs(rect.rot[0]) * rect.halfX + std::abs(rect.rot[2]) * rect.halfY;
+				const float worldHalfY = std::abs(rect.rot[1]) * rect.halfX + std::abs(rect.rot[3]) * rect.halfY;
+				const std::uint32_t lightMask = surfaceLightMask(rect.centerX, rect.centerY, worldHalfX, worldHalfY, surface.surfaceZ);
+				const float dx = std::max(std::abs(rect.centerX - camPos.x) - worldHalfX, 0.0f);
+				const float dy = std::max(std::abs(rect.centerY - camPos.y) - worldHalfY, 0.0f);
+				RankedRect entry{ dx * dx + dy * dy, rect.centerX, rect.centerY, rect.halfX, rect.halfY, surface.surfaceZ, rect.kind };
+				for (int i = 0; i < 4; ++i)
+					entry.rot[i] = rect.rot[i];
+				entry.lightMask = lightMask;
+				ranked.push_back(std::move(entry));
+			}
+		} else if (surface.hasSphere) {
+			// The shader tests this entry as a disc, so use the full sphere radius.
+			const float sphereHalf = surface.sphereRadius;
+			const std::uint32_t lightMask = surfaceLightMask(surface.sphereX, surface.sphereY, sphereHalf, sphereHalf, surface.surfaceZ);
+			const float dx = std::max(std::abs(surface.sphereX - camPos.x) - sphereHalf, 0.0f);
+			const float dy = std::max(std::abs(surface.sphereY - camPos.y) - sphereHalf, 0.0f);
+			RankedRect entry{ dx * dx + dy * dy, surface.sphereX, surface.sphereY, sphereHalf, sphereHalf, surface.surfaceZ, 1.0f, { 1.0f, 0.0f, 0.0f, 1.0f } };
+			entry.lightMask = lightMask;
+			ranked.push_back(std::move(entry));
+		}
 	}
-	std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+	std::sort(ranked.begin(), ranked.end(), [](const RankedRect& a, const RankedRect& b) { return a.dist2 < b.dist2; });
 
 	int surfaceCount = 0;
 	for (size_t k = 0; k < ranked.size() && surfaceCount < PointLightSurfaceSlots; ++k) {
-		const auto& surface = waterSurfaceSnapshot[ranked[k].second];
-		const auto& rect = surface.rects.front();
-		data.Surfaces[surfaceCount][0] = rect.centerX;
-		data.Surfaces[surfaceCount][1] = rect.centerY;
-		data.Surfaces[surfaceCount][2] = rect.halfX;
-		data.Surfaces[surfaceCount][3] = rect.halfY;
-		data.SurfaceHeights[surfaceCount] = surface.surfaceZ;
+		const auto& entry = ranked[k];
+		data.Surfaces[surfaceCount][0] = entry.centerX;
+		data.Surfaces[surfaceCount][1] = entry.centerY;
+		data.Surfaces[surfaceCount][2] = entry.halfX;
+		data.Surfaces[surfaceCount][3] = entry.halfY;
+		data.SurfaceHeights[surfaceCount][0] = entry.surfaceZ;
+		data.SurfaceKinds[surfaceCount][0] = entry.kind;
+		for (int i = 0; i < 4; ++i)
+			data.SurfaceRot[surfaceCount][i] = entry.rot[i];
+		for (int li = 0; li < lightCount; ++li) {
+			if (entry.lightMask & (1u << li))
+				data.SurfaceMask[li] |= 1u << surfaceCount;
+		}
 		++surfaceCount;
 	}
 
-	data.Counts[0] = surfaceCount > 0 ? static_cast<float>(lightCount) : 0.0f;
+	activePointLightCount = lightCount;
+	activePointSurfaceCount = surfaceCount;
+	data.Counts[0] = static_cast<float>(lightCount);
 	data.Counts[1] = static_cast<float>(surfaceCount);
 	pointLightCB->Update(data);
+
+	std::uint64_t inputHash = 1469598103934665603ull;
+	auto mixHash = [&](std::uint64_t a_value) {
+		inputHash ^= a_value + 0x9e3779b97f4a7c15ull + (inputHash << 6) + (inputHash >> 2);
+	};
+	auto mixFloat = [&](float a_value) { mixHash(static_cast<std::uint64_t>(std::hash<float>{}(a_value))); };
+	mixHash(static_cast<std::uint64_t>(lightCount));
+	mixHash(static_cast<std::uint64_t>(surfaceCount));
+	for (int i = 0; i < lightCount; ++i) {
+		const auto& light = activePointLights[i];
+		mixHash(static_cast<std::uint64_t>(std::llround(light.x / 8.0f)));
+		mixHash(static_cast<std::uint64_t>(std::llround(light.y / 8.0f)));
+		mixHash(static_cast<std::uint64_t>(std::llround(light.z / 8.0f)));
+		mixHash(static_cast<std::uint64_t>(std::llround(light.reach / 16.0f)));
+	}
+	for (int i = 0; i < surfaceCount; ++i) {
+		mixFloat(data.SurfaceKinds[i][0]);
+		for (int k = 0; k < 4; ++k) {
+			mixFloat(data.Surfaces[i][k]);
+			mixFloat(data.SurfaceRot[i][k]);
+		}
+		mixFloat(data.SurfaceHeights[i][0]);
+	}
+	if (inputHash != causticInputHash) {
+		causticInputHash = inputHash;
+		causticVisibilityDirty = true;
+	}
 }
 
 void WaterEffects::BindCompute()
 {
-	if (!loaded || causticsView == nullptr || causticsSampler == nullptr) {
-		auto context = globals::d3d::context;
+	auto context = globals::d3d::context;
 
+	if (!loaded || causticsView == nullptr || causticsSampler == nullptr) {
 		if (frameCB) {
 			FrameCB data{};
-			data.Frame[0] = 0.0f;
-			data.Frame[1] = 0.0f;
 			frameCB->Update(data);
-
 			auto buffer = frameCB->CB();
 			context->CSSetConstantBuffers(1, 1, &buffer);
 		}
-
 		if (pointLightCB) {
 			PointLightCB data{};
 			pointLightCB->Update(data);
-
 			auto buffer = pointLightCB->CB();
 			context->CSSetConstantBuffers(7, 1, &buffer);
 		}
-
-		ID3D11ShaderResourceView* nullSrvs[] = { nullptr };
-		context->CSSetShaderResources(65, 1, nullSrvs);
-		context->CSSetShaderResources(66, 1, nullSrvs);
-		context->CSSetShaderResources(75, 1, nullSrvs);
-		context->CSSetShaderResources(76, 1, nullSrvs);
-
+		ID3D11ShaderResourceView* nullSrv = nullptr;
+		for (UINT slot : { 65u, 66u, 75u, 76u, 104u, 107u, 108u })
+			context->CSSetShaderResources(slot, 1, &nullSrv);
+		ID3D11SamplerState* nullSampler = nullptr;
+		context->CSSetSamplers(5, 1, &nullSampler);
 		return;
 	}
-	auto context = globals::d3d::context;
+
 	auto srv = causticsView.get();
 	context->CSSetShaderResources(65, 1, &srv);
 
 	++frameCounter;
 	UpdateWaterMask();
+	// Light selection runs first: the occluder set is collected around the lights it is built for.
+	if (pointLightCB)
+		UpdatePointLightCB();
+	RebuildBvhIfNeeded();
 
-	// Bind t75/t76 together, only when current. Null clears last frame.
 	ID3D11ShaderResourceView* maskSrv = (waterMaskReady && waterMaskView) ? waterMaskView.get() : nullptr;
 	context->CSSetShaderResources(75, 1, &maskSrv);
 	ID3D11ShaderResourceView* heightSrv = (waterMaskReady && waterCellHeightView) ? waterCellHeightView.get() : nullptr;
 	context->CSSetShaderResources(76, 1, &heightSrv);
+	ID3D11ShaderResourceView* bvhTriSrv = (bvhReady && bvhTriBuffer) ? bvhTriBuffer->SRV() : nullptr;
+	context->CSSetShaderResources(107, 1, &bvhTriSrv);
+	ID3D11ShaderResourceView* bvhNodeSrv = (bvhReady && bvhNodeBuffer) ? bvhNodeBuffer->SRV() : nullptr;
+	context->CSSetShaderResources(108, 1, &bvhNodeSrv);
 
 	auto sampler = causticsSampler.get();
 	context->CSSetSamplers(2, 1, &sampler);
@@ -728,6 +1802,52 @@ void WaterEffects::BindCompute()
 	if (hasFlowmap)
 		context->CSSetSamplers(4, 1, &sampler);
 
+	// Celestial light directions (sun, masser, secunda) as flat reflected rays from water to receiver.
+	float dirToLight[DirectionalLightSlots][3] = {};
+	if (auto* smState = globals::game::smState) {
+		if (auto* shadowSceneNode = smState->shadowSceneNode[0]) {
+			if (auto* sunLight = shadowSceneNode->GetRuntimeData().sunLight) {
+				if (auto* dirLight = skyrim_cast<RE::NiDirectionalLight*>(sunLight->light.get())) {
+					const auto& d = dirLight->GetWorldDirection();
+					dirToLight[0][0] = -d.x;
+					dirToLight[0][1] = -d.y;
+					dirToLight[0][2] = -d.z;
+				}
+			}
+		}
+	}
+	if (auto* sky = globals::game::sky) {
+		const auto& skySync = globals::features::skySync;
+		const auto masserDir = skySync.GetCelestialDirection(sky, SkySync::Caster::Masser);
+		const auto secundaDir = skySync.GetCelestialDirection(sky, SkySync::Caster::Secunda);
+		dirToLight[1][0] = masserDir.x;
+		dirToLight[1][1] = masserDir.y;
+		dirToLight[1][2] = masserDir.z;
+		dirToLight[2][0] = secundaDir.x;
+		dirToLight[2][1] = secundaDir.y;
+		dirToLight[2][2] = secundaDir.z;
+	}
+	float causticDir[DirectionalLightSlots][3] = {};
+	for (int di = 0; di < DirectionalLightSlots; ++di) {
+		const float x = -dirToLight[di][0];
+		const float y = -dirToLight[di][1];
+		const float z = dirToLight[di][2];
+		const float len = std::sqrt(x * x + y * y + z * z);
+		if (len > 1e-4f) {
+			causticDir[di][0] = x / len;
+			causticDir[di][1] = y / len;
+			causticDir[di][2] = z / len;
+		}
+		const float dot = causticDir[di][0] * lastBakeDir[di][0] + causticDir[di][1] * lastBakeDir[di][1] + causticDir[di][2] * lastBakeDir[di][2];
+		if (!hasBakeDir[di] || dot < 0.99995f) {
+			hasBakeDir[di] = true;
+			lastBakeDir[di][0] = causticDir[di][0];
+			lastBakeDir[di][1] = causticDir[di][1];
+			lastBakeDir[di][2] = causticDir[di][2];
+			causticVisibilityDirty = true;
+		}
+	}
+
 	FrameCB data{};
 	data.FlowMap[0] = flowParams.x;
 	data.FlowMap[1] = flowParams.y;
@@ -738,17 +1858,32 @@ void WaterEffects::BindCompute()
 	                          globals::deferred->directionalShadowLights != nullptr;
 	data.Frame[0] = hasSunShadow ? 1.0f : 0.0f;
 	data.Frame[1] = (waterMaskReady && waterMaskView && waterCellHeightView) ? 1.0f : 0.0f;
+	data.Bvh[0] = (bvhReady && bvhTriBuffer && bvhNodeBuffer) ? 1.0f : 0.0f;
+	data.Bvh[1] = static_cast<float>(bvhTriCount);
+	data.Bvh[2] = static_cast<float>(bvhReady ? bvhNodeCount : 0);
+	for (int di = 0; di < DirectionalLightSlots; ++di) {
+		data.CausticDir[di][0] = causticDir[di][0];
+		data.CausticDir[di][1] = causticDir[di][1];
+		data.CausticDir[di][2] = causticDir[di][2];
+	}
 	frameCB->Update(data);
-
 	auto buffer = frameCB->CB();
 	context->CSSetConstantBuffers(1, 1, &buffer);
-
-	// b7 every frame; zero counts exit early in the shader.
 	if (pointLightCB) {
-		UpdatePointLightCB();
 		auto pointBuffer = pointLightCB->CB();
 		context->CSSetConstantBuffers(7, 1, &pointBuffer);
 	}
+
+	BakeCausticVisibility();
+	const bool visibilityReady = bvhReady && causticVisibilityReady && causticVisibilitySRV && causticVisibilitySampler;
+	data.Bvh[3] = visibilityReady ? 1.0f : 0.0f;
+	frameCB->Update(data);
+	buffer = frameCB->CB();
+	context->CSSetConstantBuffers(1, 1, &buffer);
+	ID3D11ShaderResourceView* visibilitySrv = visibilityReady ? causticVisibilitySRV.get() : nullptr;
+	context->CSSetShaderResources(104, 1, &visibilitySrv);
+	ID3D11SamplerState* visibilitySampler = causticVisibilitySampler.get();
+	context->CSSetSamplers(5, 1, &visibilitySampler);
 }
 
 bool WaterEffects::HasShaderDefine(RE::BSShader::Type)
