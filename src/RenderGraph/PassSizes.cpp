@@ -39,11 +39,14 @@ namespace RenderGraph::PassSizes
 		class Recorder final : public rhi::notes::Sink
 		{
 		public:
+			/** @brief Starts a note. The note's and source's storage is reused: kept recordings are noted every frame. */
 			void Start(std::string_view a_pass, bool a_live, bool a_kept)
 			{
-				note = {};
-				source = {};
-				note.pass = a_pass;
+				ResetSource();
+				note.commands.clear();
+				note.constants.clear();
+				note.cut = false;
+				note.pass.assign(a_pass);
 				note.ran = !a_live;
 				note.kept = a_kept;
 				note.frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
@@ -56,8 +59,21 @@ namespace RenderGraph::PassSizes
 				auto& store = Get();
 				const std::lock_guard lock(store.mutex);
 				auto& variants = store.passes[note.pass];
-				std::erase_if(variants, [&](const Note& a_old) { return a_old.commands == note.commands; });
-				variants.insert(variants.begin(), std::move(note));
+				// Mostly the pass recorded what it did last time: that variant moves to the front and takes this note's values.
+				const auto same = std::ranges::find_if(variants, [&](const Note& a_old) { return a_old.commands == note.commands; });
+				if (same != variants.end()) {
+					std::rotate(variants.begin(), same, std::next(same));
+					auto& front = variants.front();
+					front.kept = note.kept;
+					front.ran = note.ran;
+					front.frame = note.frame;
+					front.render = note.render;
+					front.display = note.display;
+					front.constants = note.constants;
+					front.cut = note.cut;
+					return;
+				}
+				variants.insert(variants.begin(), note);
 				if (variants.size() > kVariants)
 					variants.resize(kVariants);
 			}
@@ -88,16 +104,32 @@ namespace RenderGraph::PassSizes
 			void Copy(std::uint32_t a_width, std::uint32_t a_height) noexcept override { Add({ .kind = Command::Kind::Copy, .a = a_width, .b = a_height }); }
 			void Source(std::string_view a_block, std::uint32_t a_offset, bool a_draw) noexcept override
 			{
-				source = { .kind = Command::Kind::Indirect, .draw = a_draw, .offset = a_offset, .block = std::string(a_block) };
+				ResetSource();
+				source.kind = Command::Kind::Indirect;
+				source.draw = a_draw;
+				source.offset = a_offset;
+				source.block.assign(a_block);
 			}
 			void Indirect() noexcept override
 			{
 				source.kind = Command::Kind::Indirect;
-				Add(std::exchange(source, {}));
+				Add(source);
+				ResetSource();
 			}
 
 		private:
-			void Add(Command a_command)
+			/** @brief source back to a default command, keeping its block's storage. */
+			void ResetSource()
+			{
+				source.kind = Command::Kind::Area;
+				source.draw = false;
+				source.x = source.y = 0;
+				source.a = source.b = source.c = 0;
+				source.offset = 0;
+				source.block.clear();
+			}
+
+			void Add(const Command& a_command)
 			{
 				// A pass with many draws repeats its areas.
 				if (std::ranges::find(note.commands, a_command) != note.commands.end())
@@ -106,7 +138,7 @@ namespace RenderGraph::PassSizes
 					note.cut = true;
 					return;
 				}
-				note.commands.push_back(std::move(a_command));
+				note.commands.push_back(a_command);
 			}
 
 			Note note;
