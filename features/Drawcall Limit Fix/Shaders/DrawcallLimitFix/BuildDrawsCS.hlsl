@@ -591,7 +591,12 @@ static const uint kCountDeferredTested = 176;
 static const uint kCountDeferredInView = 180;
 static const uint kCountDeferredOccluded = 184;
 static const uint kCountDeferredDropped = 188;
-// Words 192-207 are unused.
+// Main phase 1's member stamp rejections: inputs under a fade root with no result for this frame, other inputs with none, and
+// results whose test said not visible.
+static const uint kCountMemberStaleRooted = 192;
+static const uint kCountMemberStale = 196;
+static const uint kCountMemberRejected = 200;
+// Word 204 is unused.
 // Casters a shadow view dropped for want of a caster row.
 static const uint kCountCasterRowsLost = 208;
 
@@ -1035,6 +1040,19 @@ bool StampFrustum(ByteAddressBuffer a_inputs, uint a_inputOffset, uint a_flags, 
 	return fadeHidden;
 }
 
+// Counts whether phase 1's member stamp rejected an input for want of this frame's result, or by the result.
+void CountMemberRejection(uint objectIndex, bool a_rooted)
+{
+	RWByteAddressBuffer count = ResourceDescriptorHeap[CountIndex];
+	uint scratch;
+	bool stale = MemberResultsIndex == 0;
+	if (!stale) {
+		StructuredBuffer<uint2> results = ResourceDescriptorHeap[MemberResultsIndex];
+		stale = results[objectIndex].x != VisibilityStamp;
+	}
+	count.InterlockedAdd(stale ? (a_rooted ? kCountMemberStaleRooted : kCountMemberStale) : kCountMemberRejected, 1, scratch);
+}
+
 // The main camera's cull before the HZB. The frustum, then the portals and occluders its root is culled through.
 bool MainFrustumRejected(uint objectIndex)
 {
@@ -1425,6 +1443,8 @@ void BuildInput(uint draw, DrawInputWords a_words)
 			frustumRejected = StrictGateRejects(StrictGatesIndex, LightContextsIndex, ObjectGatesIndex, StrictContext - 1, objectIndex, bound.xyz, bound.w + CullMargin);
 		if (frustumRejected) {
 			count.InterlockedAdd(kCountCulled, 1, scratch);
+			if (phase == kPhaseOne)
+				CountMemberRejection(objectIndex, inputs.Load(inputOffset + 48) != 0xFFFFFFFFu);
 		} else if (CullMode() >= 2 && Occluded(bound.xyz, bound.w)) {
 			occlusionRejected = true;
 			count.InterlockedAdd(kCountOccluded, 1, scratch);

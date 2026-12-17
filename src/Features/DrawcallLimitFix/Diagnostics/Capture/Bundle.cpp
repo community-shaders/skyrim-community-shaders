@@ -681,6 +681,14 @@ namespace DCLF::Capture
 			s.portalHistory.reset();
 		} else
 			s.Note("portals/", "skipped: no portal history was recorded");
+		// The main camera's culling per frame, from before the capture's start to its end.
+		if (!s.cullHistory.empty()) {
+			std::error_code error;
+			std::filesystem::create_directories(s.dir / "cull", error);
+			for (const auto& [name, text] : s.cullHistory)
+				Write(s, s.dir / "cull" / name, text, "cull/" + name);
+			s.cullHistory = {};
+		}
 		// The screen buffers' sizes and pictures, the findings in screen/summary.txt.
 		if (s.screen) {
 			std::error_code error;

@@ -115,7 +115,11 @@ namespace DCLF::Draws
 	constexpr std::uint32_t kCountDeferredInViewWord = 45;
 	constexpr std::uint32_t kCountDeferredOccludedWord = 46;
 	constexpr std::uint32_t kCountDeferredDroppedWord = 47;
-	// Words 48-51 are unused.
+	// Main phase 1's member stamp rejections: inputs under a fade root with no result for this frame, other inputs with none, and
+	// results whose test said not visible. Word 51 is unused. Must match BuildDrawsCS.hlsl.
+	constexpr std::uint32_t kCountMemberStaleRootedWord = 48;
+	constexpr std::uint32_t kCountMemberStaleWord = 49;
+	constexpr std::uint32_t kCountMemberRejectedWord = 50;
 	// Phase 2's dispatch reset value. Phase 1 adds one group per 64 retests.
 	inline constexpr std::uint32_t kRetestDispatchReset[4] = { 0, 1, 1, 0 };
 	// Byte offset of a count word the indirect draws read. Must match BuildDrawsCS.hlsl.

@@ -133,6 +133,8 @@ namespace DCLF::Capture
 		std::string portals, portalsAbsent;
 		// The portals/ folder's rows, taken at the finish (Features/Portals/Diagnostics/PortalHistory.h). Null when none were recorded.
 		std::shared_ptr<Features::Portals::History::Recording> portalHistory;
+		// The cull/ folder's files (Diagnostics/Draws/CullHistory.h), taken at the finish. They reach back before the start.
+		std::vector<std::pair<std::string, std::string>> cullHistory;
 		// The screen/ folder's recording (Diagnostics/Screen/ScreenCapture.h), taken while Priming. Null when none was begun.
 		bool screenPending = false;
 		std::shared_ptr<Screen::Recording> screen;

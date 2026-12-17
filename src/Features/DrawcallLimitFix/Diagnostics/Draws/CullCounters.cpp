@@ -2,16 +2,19 @@
 // every 120th epoch, then compared with the CPU's side of the sun test. Set parity adds the terrain near test.
 
 #include "CullCounters.h"
+#include "CullHistory.h"
 #include "DrawsState.h"
 #include "DrawsView.h"
 #include "Events.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Observers.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/CopyGroup.h"
+#include "State.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/RenderGraph/RenderGraphExtension.h>
@@ -99,11 +102,45 @@ namespace DCLF::Diagnostics
 			bool colourNoted = false;
 			std::optional<ColourSample> sample;
 			std::uint32_t epochs = 0;
+			// The cull history's row for each range's last execution, read at the range's next colour commit.
+			std::weak_ptr<Draws::CounterReadback> historyOn;
+			std::vector<std::optional<CullHistory::CounterRow>> historyPending;
 		};
 		CullCounterState& State()
 		{
 			static auto* state = new CullCounterState();
 			return *state;
+		}
+	}
+
+	namespace
+	{
+		/** @brief Hands the range's last execution to the cull history, and holds this one's row until the range comes round again. */
+		void NoteHistory(CullCounterState& a_counters, const std::shared_ptr<Draws::CounterReadback>& a_readback, const Draws::BuildDrawsLatch& a_latch)
+		{
+			bool rebuilt = false;
+			if (a_counters.historyOn.lock() != a_readback) {
+				// A graph build made another readback, so the executions still pending are lost.
+				rebuilt = !a_counters.historyOn.expired() || !a_counters.historyPending.empty();
+				a_counters.historyPending.clear();
+				a_counters.historyOn = a_readback;
+			}
+			const std::uint32_t range = a_counters.colourSlot;
+			if (!a_readback || range == org::RunReadback::kNoRegion)
+				return;
+			auto& pending = a_counters.historyPending;
+			if (range >= pending.size())
+				pending.resize(range + 1);
+			if (auto& last = pending[range]) {
+				last->read = a_readback->Read(range, 0, last->stamp, [&](const std::uint32_t* a_words) { std::copy_n(a_words, Draws::kCountWords, last->words.begin()); });
+				CullHistory::NoteCounters(*last);
+			}
+			auto& row = pending[range].emplace();
+			row.renderFrame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
+			row.sceneStep = Scene::FrameView::Get().SceneStep();
+			row.stamp = a_latch.visibilityStamp;
+			row.inputs = a_latch.drawCount;
+			row.rebuilt = rebuilt;
 		}
 	}
 
@@ -145,6 +182,7 @@ namespace DCLF::Diagnostics
 		counters.colourSlot = readback ? readback->RangeOf(org::host::CurrentRun(*host)) : org::RunReadback::kNoRegion;
 		counters.colourStamp = a_written.latch.visibilityStamp;
 		counters.colourNoted = true;
+		NoteHistory(counters, readback, a_written.latch);
 		auto& sample = counters.sample;
 		if (!readback || !readback->armed.armed || readback->armed.range != counters.colourSlot || !sample || sample->read || sample->on.lock() != readback)
 			return;

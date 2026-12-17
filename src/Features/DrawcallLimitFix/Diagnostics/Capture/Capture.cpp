@@ -17,6 +17,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/CullHistory.h"
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCapture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
@@ -828,6 +829,7 @@ namespace DCLF::Capture
 			s.portals = std::move(portals.text);
 			s.portalsAbsent = std::move(portals.absent);
 			s.portalHistory = Features::Portals::History::Take();
+			s.cullHistory = Diagnostics::CullHistory::Files(s.startFrame, s.endFrame);
 			// The flushed reports have run on both threads, so statistics go quiet again. The window's epochs are in.
 			Reports::captureStatistics.store(false, std::memory_order_relaxed);
 			if (s.gpuTiming) {
