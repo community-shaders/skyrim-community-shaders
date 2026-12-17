@@ -226,7 +226,15 @@ namespace FrameAnchors
 							anchors.built[i].store(serial == UINT64_MAX ? 0 : serial, std::memory_order_release);
 						}
 				};
-				const auto onFailed = [declared, built = snapshot](const std::string& a_error) { FailBuild(declared, *built, a_error); };
+				tapped = std::make_shared<std::atomic<bool>>(false);
+				const auto onFailed = [declared, epoch, built = snapshot, held = tapped](const std::string& a_error) {
+					// A diagnostic capture's taps are not worth the game: the stage is built again without them.
+					if (held->load(std::memory_order_acquire) && RenderGraph::ScreenTaps::Drop(a_error)) {
+						RenderGraph::Builds::Ask({ .epochs = { epoch } }, "a diagnostic capture dropped its screen taps");
+						return;
+					}
+					FailBuild(declared, *built, a_error);
+				};
 				// A staged build: its snapshot and passes describe the frames it is recorded for before its attach.
 				(void)RenderGraph::Builds::DeferStaged([declared, built = snapshot, passes = declaredPasses, built_key = key] {
 					auto& anchors = Anchors();
@@ -296,12 +304,20 @@ namespace FrameAnchors
 				}
 				// A diagnostic capture's pictures, right before or after the pass whose textures they show.
 				const auto tap = [&](std::string_view a_pass, bool a_before) {
-					if (auto made = RenderGraph::ScreenTaps::TapAt(a_graph, a_epoch, a_pass, a_before)) {
-						auto desc = org::ExternalPassDesc::Compute(fmt::format("cs.capture.tap.{}.{}", a_before ? "before" : "after", a_pass), std::move(made));
-						desc.PreferQueue(org::QueueKind::Graphics);
-						desc.RecordAtExecution();
-						a_out.push_back(std::move(desc.Epoch(a_epoch)));
-					}
+					auto made = RenderGraph::ScreenTaps::TapAt(a_graph, a_epoch, a_pass, a_before);
+					if (!made.tap)
+						return;
+					if (tapped)
+						tapped->store(true, std::memory_order_release);
+					const auto name = fmt::format("cs.capture.tap.{}.{}", a_before ? "before" : "after", a_pass);
+					auto desc = org::ExternalPassDesc::Compute(name, std::move(made.tap));
+					desc.PreferQueue(org::QueueKind::Graphics);
+					desc.RecordAtExecution();
+					a_out.push_back(std::move(desc.Epoch(a_epoch)));
+					auto copy = org::ExternalPassDesc::Copy(name + ".copy", std::move(made.copy));
+					copy.PreferQueue(org::QueueKind::Graphics);
+					copy.RecordAtExecution();
+					a_out.push_back(std::move(copy.Epoch(a_epoch)));
 				};
 				for (std::uint32_t k = 0; k < info.stepCount; ++k) {
 					const auto& step = info.steps[k];
@@ -375,6 +391,7 @@ namespace FrameAnchors
 
 			// The passes and key a declared segment's build was made with.
 			std::shared_ptr<std::vector<std::weak_ptr<org::RenderPass>>> declaredPasses;
+			std::shared_ptr<std::atomic<bool>> tapped;  // this build holds a diagnostic capture's screen taps
 			std::shared_ptr<const BuildKey> key;
 			std::shared_ptr<const Snapshot> snapshot;
 		};

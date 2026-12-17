@@ -67,15 +67,19 @@ namespace RenderGraph::ScreenTaps
 			Shape shape;
 		};
 
-		/** @brief One tap of one build: the pass writes it, the render thread reads it once the GPU is done. */
+		/**
+		* @brief One tap of one build: the tap pass writes texels, the copy pass copies them to host, and the render thread reads host
+		* once the GPU is done. D3D12 allows no unordered access to a readback buffer, so the shader cannot write host itself.
+		*/
 		struct Tap
 		{
 			std::size_t want = 0;
 			std::vector<Item> items;
-			std::shared_ptr<org::Buffer> texels;
+			std::shared_ptr<org::Buffer> texels, host;
 			std::shared_ptr<const ComputeProgram> program;
-			std::atomic<bool> reached{ false };        // a frame asked its pass, so its build runs
-			std::atomic<std::uint64_t> recorded{ 0 };  // the frame it copied in, plus one
+			std::atomic<bool> reached{ false };          // a frame asked its pass, so its build runs
+			std::atomic<std::uint64_t> dispatched{ 0 };  // the frame the tap wrote texels in, plus one
+			std::atomic<bool> copied{ false };           // the copy to host is recorded
 		};
 
 		struct Plan
@@ -85,9 +89,11 @@ namespace RenderGraph::ScreenTaps
 			RenderGraph::Programs::Fixed<ComputeProgram> program;
 			std::set<std::uint32_t> epochs;
 			std::atomic<bool> armed{ false };
+			std::atomic<bool> dropped{ false };  // a tap could not be built; the stages run without taps
 
 			std::mutex mutex;
 			std::vector<std::shared_ptr<Tap>> taps;  // every build's
+			std::string droppedWhy;                  // under mutex
 
 			// Render thread.
 			enum class Phase : std::uint8_t
@@ -154,7 +160,7 @@ namespace RenderGraph::ScreenTaps
 			static bool SkipsAtExecution(const TapBindings&, const TapFrame& a_frame, const org::PassRecordContext&)
 			{
 				a_frame.tap->reached.store(true, std::memory_order_relaxed);
-				return !a_frame.plan->armed.load(std::memory_order_acquire) || a_frame.tap->recorded.load(std::memory_order_relaxed) != 0;
+				return !a_frame.plan->armed.load(std::memory_order_acquire) || a_frame.tap->dispatched.load(std::memory_order_relaxed) != 0;
 			}
 
 			static void Record(const TapBindings& a_bindings, const TapFrame& a_frame, org::PassRecordContext& a_recording)
@@ -168,7 +174,55 @@ namespace RenderGraph::ScreenTaps
 					block.firstWord = static_cast<std::uint32_t>(i) * kWordsEach;
 					tap.program->Dispatch(a_recording, ShaderBindings::Data(block), (kWidth + 7) / 8, (kHeight + 7) / 8, 1);
 				}
-				a_frame.tap->recorded.store(FrameNow() + 1, std::memory_order_release);
+				a_frame.tap->dispatched.store(FrameNow() + 1, std::memory_order_release);
+			}
+
+		private:
+			std::shared_ptr<Plan> plan;
+			std::shared_ptr<Tap> tap;
+		};
+
+		struct CopyBindings
+		{
+			org::ResourceBindingToken texels;
+		};
+
+		/**
+		* @brief Copies a tap's texels to its host buffer, once, after the tap wrote them. The skip is asked before the list is begun,
+		* possibly before the tap's Record in the same run, so the copy may come a frame later. texels keeps its contents until then.
+		*/
+		class TapCopyPass final : public org::TypedRenderGraphPass<TapCopyPass, TapFrame, CopyBindings>
+		{
+		public:
+			TapCopyPass(std::shared_ptr<Plan> a_plan, std::shared_ptr<Tap> a_tap) :
+				plan(std::move(a_plan)), tap(std::move(a_tap)) {}
+
+			CopyBindings Declare(org::PassBuilder& a_builder)
+			{
+				a_builder.PreferQueue(org::QueueKind::Graphics);
+				CopyBindings bindings{};
+				bindings.texels = a_builder.CopySource(tap->texels);
+				a_builder.CopyDestination(tap->host);
+				return bindings;
+			}
+
+			void Revision(std::vector<std::uint64_t>&) const {}
+
+			TapFrame Prepare(const CopyBindings&, const org::PassPrepareContext&) const { return { plan, tap }; }
+
+			static bool SkipsAtExecution(const CopyBindings&, const TapFrame& a_frame, const org::PassRecordContext&)
+			{
+				return !a_frame.plan->armed.load(std::memory_order_acquire) || a_frame.tap->dispatched.load(std::memory_order_acquire) == 0 ||
+				       a_frame.tap->copied.load(std::memory_order_relaxed);
+			}
+
+			static void Record(const CopyBindings& a_bindings, const TapFrame& a_frame, org::PassRecordContext& a_recording)
+			{
+				const auto& tap = *a_frame.tap;
+				a_recording.Retain(a_frame.tap);
+				a_recording.Commands().CopyBufferRegion(tap.host->GetAPIResource().GetHandle(), 0, a_recording.Resolve(a_bindings.texels).GetHandle(), 0,
+					std::uint64_t(tap.items.size()) * kWordsEach * sizeof(std::uint32_t));
+				a_frame.tap->copied.store(true, std::memory_order_release);
 			}
 
 		private:
@@ -289,6 +343,11 @@ namespace RenderGraph::ScreenTaps
 		if (!plan)
 			return true;
 		using Phase = Plan::Phase;
+		if (plan->dropped.load(std::memory_order_acquire)) {
+			plan->armed.store(false, std::memory_order_release);
+			plan->phase = Phase::Done;
+			return true;
+		}
 		const auto now = std::chrono::steady_clock::now();
 		const auto taps = [&] {
 			const std::lock_guard lock(plan->mutex);
@@ -330,7 +389,7 @@ namespace RenderGraph::ScreenTaps
 		case Phase::Copying:
 			{
 				const auto all = taps();
-				const bool done = std::ranges::all_of(all, [](const auto& a_tap) { return !a_tap->reached.load() || a_tap->recorded.load(std::memory_order_acquire) != 0; });
+				const bool done = std::ranges::all_of(all, [](const auto& a_tap) { return !a_tap->reached.load() || a_tap->copied.load(std::memory_order_acquire); });
 				if (!done && now <= plan->deadline)
 					return false;
 				plan->armed.store(false, std::memory_order_release);
@@ -371,14 +430,15 @@ namespace RenderGraph::ScreenTaps
 		if (plan->phase != Plan::Phase::Compiling)
 			RenderGraph::Builds::Ask({ .epochs = { plan->epochs.begin(), plan->epochs.end() } }, "a diagnostic capture took its pictures");
 		std::set<std::pair<std::size_t, std::string>> have;
-		if (plan->phase == Plan::Phase::Done) {
+		const bool dropped = plan->dropped.load(std::memory_order_acquire);
+		if (plan->phase == Plan::Phase::Done && !dropped) {
 			const std::lock_guard lock(plan->mutex);
 			for (const auto& tap : plan->taps) {
-				const auto recorded = tap->recorded.load(std::memory_order_acquire);
-				if (!recorded)
+				const auto recorded = tap->dispatched.load(std::memory_order_acquire);
+				if (!recorded || !tap->copied.load(std::memory_order_acquire))
 					continue;
 				void* mapped = nullptr;
-				tap->texels->GetAPIResource().Map(&mapped);
+				tap->host->GetAPIResource().Map(&mapped);
 				if (!mapped)
 					continue;
 				for (std::size_t i = 0; i < tap->items.size(); ++i) {
@@ -391,24 +451,44 @@ namespace RenderGraph::ScreenTaps
 					std::memcpy(picture.texels.data(), words, std::size_t{ kWordsEach } * 4);
 					pictures.push_back(std::move(picture));
 				}
-				tap->texels->GetAPIResource().Unmap(0, 0);
+				tap->host->GetAPIResource().Unmap(0, 0);
 			}
+		}
+		std::string droppedWhy;
+		if (dropped) {
+			const std::lock_guard lock(plan->mutex);
+			droppedWhy = fmt::format("the taps could not be built: {}", plan->droppedWhy);
 		}
 		for (std::size_t i = 0; i < plan->wants.size(); ++i)
 			for (const auto& name : plan->wants[i].textures)
 				if (plan->textures.contains(name) && !have.contains({ i, name }))
-					a_left.push_back(fmt::format("{} {} {}: the frames did not run that pass in time", name, plan->wants[i].before ? "before" : "after", plan->wants[i].pass));
+					a_left.push_back(fmt::format("{} {} {}: {}", name, plan->wants[i].before ? "before" : "after", plan->wants[i].pass,
+						dropped ? droppedWhy : std::string("the frames did not run that pass in time")));
 		return pictures;
 	}
 
-	std::shared_ptr<org::RenderPass> TapAt(org::RenderGraph& a_graph, std::uint32_t a_epoch, std::string_view a_pass, bool a_before)
+	bool Drop(std::string_view a_why)
 	{
 		const auto plan = CurrentPlan();
-		if (!plan || !plan->epochs.contains(a_epoch) || !plan->program.Ready())
-			return nullptr;
+		if (!plan || plan->dropped.load(std::memory_order_acquire))
+			return false;
+		{
+			const std::lock_guard lock(plan->mutex);
+			plan->droppedWhy = a_why;
+		}
+		plan->dropped.store(true, std::memory_order_release);
+		logger::warn("[DCLF] capture: the screen taps are dropped, the capture goes on without them: {}", a_why);
+		return true;
+	}
+
+	TapPasses TapAt(org::RenderGraph& a_graph, std::uint32_t a_epoch, std::string_view a_pass, bool a_before)
+	{
+		const auto plan = CurrentPlan();
+		if (!plan || plan->dropped.load(std::memory_order_acquire) || !plan->epochs.contains(a_epoch) || !plan->program.Ready())
+			return {};
 		const auto want = std::ranges::find_if(plan->wants, [&](const Want& a_want) { return a_want.epoch == a_epoch && a_want.before == a_before && a_want.pass == a_pass; });
 		if (want == plan->wants.end())
-			return nullptr;
+			return {};
 		auto tap = std::make_shared<Tap>();
 		tap->want = static_cast<std::size_t>(want - plan->wants.begin());
 		for (const auto& name : want->textures) {
@@ -426,16 +506,24 @@ namespace RenderGraph::ScreenTaps
 			tap->items.push_back({ name, texture, found->second.shape });
 		}
 		if (tap->items.empty())
-			return nullptr;
+			return {};
 		tap->program = plan->program.Get();
-		tap->texels = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, static_cast<std::uint32_t>(tap->items.size()) * kWordsEach,
-			sizeof(std::uint32_t), true, false, false, rhi::HeapType::Readback);
-		tap->texels->SetName(fmt::format("cs.capture.taps.{}.{}", a_epoch, tap->want));
-		tap->texels->Materialize();
+		const auto words = static_cast<std::uint32_t>(tap->items.size()) * kWordsEach;
+		try {
+			tap->texels = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, words, sizeof(std::uint32_t), true);
+			tap->texels->SetName(fmt::format("cs.capture.taps.{}.{}", a_epoch, tap->want));
+			tap->texels->Materialize();
+			tap->host = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::Readback, std::uint64_t(words) * sizeof(std::uint32_t));
+			tap->host->SetName(fmt::format("cs.capture.taps.{}.{}.host", a_epoch, tap->want));
+		} catch (const std::exception& e) {
+			// A diagnostic is not worth the stage's build: the build goes on without the tap.
+			Drop(e.what());
+			return {};
+		}
 		{
 			const std::lock_guard lock(plan->mutex);
 			plan->taps.push_back(tap);
 		}
-		return std::make_shared<TapPass>(plan, tap);
+		return { std::make_shared<TapPass>(plan, tap), std::make_shared<TapCopyPass>(plan, tap) };
 	}
 }

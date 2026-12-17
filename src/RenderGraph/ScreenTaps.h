@@ -79,6 +79,21 @@ namespace RenderGraph::ScreenTaps
 	/** @brief Ends the plan and asks for its stages' builds without it. Returns the pictures. a_left: what it did not get and why. Render thread. */
 	std::vector<Picture> Take(std::vector<std::string>& a_left);
 
-	/** @brief In a stage's build: the tap right before or right after a_pass of epoch a_epoch (kEnd: after the last), or null. Build threads. */
-	std::shared_ptr<org::RenderPass> TapAt(org::RenderGraph& a_graph, std::uint32_t a_epoch, std::string_view a_pass, bool a_before);
+	/** @brief A tap's two passes, in order: the compute pass that takes the picture, then the copy of it to host memory. */
+	struct TapPasses
+	{
+		std::shared_ptr<org::RenderPass> tap, copy;
+	};
+
+	/**
+	* @brief In a stage's build: the tap right before or right after a_pass of epoch a_epoch (kEnd: after the last), or none. A tap whose
+	* buffers cannot be made drops the plan's taps and returns none. Build threads.
+	*/
+	TapPasses TapAt(org::RenderGraph& a_graph, std::uint32_t a_epoch, std::string_view a_pass, bool a_before);
+
+	/**
+	* @brief Drops the current plan's taps: no build takes them again, Poll ends the plan, and Take names a_why for every picture.
+	* False when there is no plan or it was dropped already. Any thread.
+	*/
+	bool Drop(std::string_view a_why);
 }
