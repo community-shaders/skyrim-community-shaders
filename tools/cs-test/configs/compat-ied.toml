@@ -1,0 +1,56 @@
+# Immersive Equipment Displays' ImGui menu (Backspace, its ToggleKeys in the mod folder's ImmersiveEquipmentDisplays.ini). It draws
+# with its own imgui_impl_dx11 in its hook on Renderer::End's timer call and reads keys in the device poll's input dispatch, like
+# Open Animation Replacer (compat-imgui). Its blend writes alpha as a * (1 - a), so the menu shows only if native's overlay gives
+# it coverage. A shot while it is open and a presented shot. Compose it with a mode: d3d11+compat-ied, native-vulkan+compat-ied.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_on = ["Compat - Immersive Equipment Displays"]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "14"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "14,up"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "ied"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "ied-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["ied", "ied-presented"]
