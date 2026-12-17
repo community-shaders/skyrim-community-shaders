@@ -888,15 +888,15 @@ public:
 		std::array<std::optional<json>, kPeriodCount> previousWeatherValues{};
 	};
 
-	/// One location float transition mid-flight, sampled for the debug UI.
+	/// One location transition mid-flight, sampled for the debug UI.
 	struct DebugLocationTransition
 	{
 		std::string feature;
 		std::string path;
 		std::string key;
-		float startValue = 0.0f;
-		float targetValue = 0.0f;
-		float currentValue = 0.0f;
+		std::string startValue;
+		std::string targetValue;
+		std::string currentValue;
 		float progress = 0.0f;
 		float duration = 0.0f;
 		bool restoreAtEnd = false;
@@ -1128,11 +1128,11 @@ private:
 	mutable std::vector<LocationTarget> cachedLocationTargets;
 	mutable std::optional<std::vector<LocationTarget>> cachedLocationCatalog;
 
-	/// One float easing from its pre-location value to the location override, or back.
+	/// One blendable value easing from its pre-location value to the location override, or back.
 	struct LocationTransition
 	{
-		float startValue = 0.0f;
-		float targetValue = 0.0f;
+		json startValue;
+		json targetValue;
 		float startTime = 0.0f;
 		float duration = 0.0f;
 		bool restoreAtEnd = false;
@@ -1385,11 +1385,11 @@ private:
 	/// Seconds on the game clock, so transitions freeze with the game rather than the wall clock.
 	float GetPauseAwareTime() const;
 	/// Eased position of a transition at the given time.
-	float EaseLocationTransition(const LocationTransition& transition, float now) const;
+	json EaseLocationTransition(const LocationTransition& transition, float now) const;
 	/** @brief Whether the transition has run its full duration. */
 	static bool IsLocationTransitionFinished(const LocationTransition& transition, float now);
 	/** @brief Whether two transition values differ by less than kBlendEpsilon of their magnitude, so small-range settings still fade. */
-	static bool IsWithinTransitionTolerance(float lhs, float rhs);
+	static bool IsWithinTransitionTolerance(const json& lhs, const json& rhs);
 	/** @brief Starts a transition for each location-driven address whose value or membership changed. */
 	void StartLocationTransitions(const ResolvedSettingMap& resolved, float now, bool animateChanges);
 	/// Re-reads each in-flight transition's endpoint so one crossing a time-of-day or weather
