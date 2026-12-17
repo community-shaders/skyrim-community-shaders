@@ -1,6 +1,7 @@
 #include "Utils/ThreadSide.h"
 
 #include "RenderGraph/Engine/Native/RenderThread.h"
+#include "Render/Runtime/LateRecordingThread.h"
 
 #include <algorithm>
 #include <mutex>
@@ -37,7 +38,10 @@ namespace ThreadSide
 
 	void ExpectRender(std::string_view a_what, std::source_location a_where)
 	{
-		if (GameSideOfRunningSplit()) [[unlikely]]
+		// A late recording worker records the render thread's passes, but its state is not the worker's to read.
+		if (org::runtime::OnLateRecordingWorker()) [[unlikely]]
+			Note(a_what, a_where, "render thread's (reached on a late recording worker)");
+		else if (GameSideOfRunningSplit()) [[unlikely]]
 			Note(a_what, a_where, "render");
 	}
 

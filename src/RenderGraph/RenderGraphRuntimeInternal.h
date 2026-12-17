@@ -448,6 +448,9 @@ struct RenderGraphRuntime::Impl
 	};
 	std::vector<CompletedEpoch> hostPending;  // the host's thread only
 	std::atomic<std::shared_ptr<std::vector<CompletedEpoch>>> completedInbox;
+	// Set after a batch is published to completedInbox: TakeCompletedEpochs, called at every epoch, looks at the inbox (an
+	// atomic shared_ptr, which takes a lock) only then.
+	std::atomic<bool> completedPublished{ false };
 
 	void Aggregate(CompletedEpoch& a_epoch);
 

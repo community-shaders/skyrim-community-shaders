@@ -1,4 +1,5 @@
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "Render/Runtime/LateRecordingThread.h"
 
 #include "Features/DrawcallLimitFix.h"
 #include "Features/Upscaling.h"
@@ -231,6 +232,8 @@ namespace RenderGraph::Frame::Driver
 	void StartRendererFrame()
 	{
 		ZoneScopedN("CS.Frame.RendererBegin");
+		// The last frame's late recordings are done before this frame adopts a new snapshot and changes what they could read.
+		RenderGraphRuntime::Get().JoinLateRecording();
 		if (Engine::GraphMode())
 			FrameAnchors::ClaimRenderOwnership();
 		RenderGraphRuntime::OnRendererBegin();
@@ -483,6 +486,9 @@ namespace RenderGraph::Frame::Driver
 
 	const Description& Current()
 	{
+		// The render thread's frame: a pass recorded on a late recording worker reads its run instead.
+		if (org::runtime::OnLateRecordingWorker()) [[unlikely]]
+			org::runtime::NoteOnLateRecordingWorker("Frame::Driver::Current()");
 		return Get().current;
 	}
 

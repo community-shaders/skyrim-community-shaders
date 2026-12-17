@@ -3,6 +3,7 @@
 
 // Main/Resources.h first: volk must precede every Vulkan header of the translation unit.
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "Render/Runtime/LateRecordingThread.h"
 #include "RenderGraph/BufferRefs.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
@@ -843,14 +844,19 @@ namespace DCLF::Direct::detail
 			if (run && run->site != a_site)
 				run = nullptr;
 		}
-		if (!callback && !adopted && SitesInline() && s.pending && s.pending->site == a_site && s.pending->slot->ownsEpochs)
+		// The pending run is the render thread's: a late recording worker takes its run only from the table the commit filled.
+		const bool worker = org::runtime::OnLateRecordingWorker();
+		if (worker && !callback && !adopted)
+			org::runtime::NoteOnLateRecordingWorker("DCLF's site run fallback (S().pending) in RecordExecutingSite");
+		if (!worker && !callback && !adopted && SitesInline() && s.pending && s.pending->site == a_site && s.pending->slot->ownsEpochs)
 			run = s.pending;
 		if (!run && !adopted) {
 			run = s.handedOff.load(std::memory_order_acquire);
 			if (run && run->site == a_site)
 				s.handedOff.store(nullptr, std::memory_order_release);
 		}
-		if (!run || run->site != a_site || !run->valid)
+		// valid and recordedDraws are shared with the render thread when a worker records the run.
+		if (!run || run->site != a_site || !std::atomic_ref<bool>(run->valid).load(std::memory_order_acquire))
 			return false;
 		const bool water = run->site == Site::WaterMask || run->site == Site::WaterSurface;
 		if (a_images && !water)
@@ -902,7 +908,7 @@ namespace DCLF::Direct::detail
 		}
 		out.Flush();
 		SiteStats::End(a_list, statsSlot);
-		run->recordedDraws = true;
+		std::atomic_ref<bool>(run->recordedDraws).store(true, std::memory_order_release);
 		if (!callback) {
 			auto& slot = *run->slot;
 			Add(slot.siteRuns[siteIndex], 1u);
@@ -1596,12 +1602,13 @@ namespace DCLF::Direct
 			// Checked only for a host without a submission thread.
 			const auto* host = RenderGraphRuntime::Get().Host();
 			const bool recordedBySubmission = !host || !host->SubmissionThreadOn();
-			if (recordedBySubmission && executed && run->valid && !run->recordedDraws && !std::exchange(s.loggedNoLatePass, true))
+			if (recordedBySubmission && executed && std::atomic_ref<bool>(run->valid).load(std::memory_order_acquire) &&
+				!std::atomic_ref<bool>(run->recordedDraws).load(std::memory_order_acquire) && !std::exchange(s.loggedNoLatePass, true))
 				logger::error("[DCLF] CPU pipeline: the {} site's epoch was submitted without recording its late pass (no draws pass in its graph): it draws nothing",
 					static_cast<std::uint32_t>(run->site));
 			// A submitted run's late pass may still read it (guest: in DXVK's stream).
 			if (!executed)
-				run->valid = false;
+				std::atomic_ref<bool>(run->valid).store(false, std::memory_order_release);
 			return executed;
 		}
 	}

@@ -48,6 +48,10 @@ namespace DCLF::Direct
 		public:
 			using Textures = std::vector<FrameAnchors::Texture>;
 
+			// A late recording worker may record it (GraphHost::SetLateRecording): Record takes its run from the table its commit
+			// filled (TakeSiteRun), and the draws from the cull workers' batches of that run.
+			static constexpr bool kRecordOnWorker = true;
+
 			// Only in a GPU-driven graph, where ORG alone places the barriers. An external epoch's barriers are full anyway.
 			using Reads = std::function<void(org::PassBuilder&)>;
 			// a_order: the recording's colours as indices into a_colours, for a site that draws one of several target sets sharing

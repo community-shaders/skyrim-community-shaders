@@ -157,6 +157,11 @@ public:
 	/** @brief The persistent graph host; null when inactive. */
 	org::GraphHost* Host();
 
+	/** @brief Render thread, before it blocks: records the late recording jobs no worker took yet (GraphHost::HelpLateRecording). */
+	void HelpLateRecording();
+	/** @brief Render thread: waits for every late recording handed out so far (GraphHost::JoinLateRecording). */
+	void JoinLateRecording();
+
 	/** @brief Where the engine's static vertex and index buffers lie (Engine/Buffers/EngineBuffers.h). Null while inactive. Any thread. */
 	org::RangePool* GeometryPool();
 
