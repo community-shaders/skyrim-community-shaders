@@ -918,11 +918,18 @@ void UnifiedWater::BSWaterShader_SetupGeometry::thunk(RE::BSShader* waterShader,
 {
 	auto& singleton = globals::features::unifiedWater;
 
-	// The water vertex shader reads unifiedWaterRuntime to choose unified or vanilla UVs and fog, so every water draw needs the feature buffer, ready or not
-	auto* featureBuffer = globals::state->featureDataCB->CB();
-	globals::d3d::context->VSSetConstantBuffers(6, 1, &featureBuffer);
+	// Both water stages read WaterFlowmapAtlas to choose atlas or vanilla UVs and fog. Only draws whose ObjectUV and
+	// CellTexCoordOffset are rewritten below set it, so interior water keeps vanilla UVs while the atlas is loaded.
+	auto* state = globals::state;
+	constexpr auto atlas = static_cast<uint32_t>(State::ExtraShaderDescriptors::WaterFlowmapAtlas);
+	auto& descriptor = state->permutationData.ExtraShaderDescriptor;
+	descriptor &= ~atlas;
+	auto* permutationBuffer = state->permutationCB->CB();
+	globals::d3d::context->VSSetConstantBuffers(4, 1, &permutationBuffer);
 
 	if (singleton.IsWaterDataReady() && singleton.IsExteriorWorldspaceActive() && pass && pass->geometry) {
+		descriptor |= atlas;
+
 		// ObjectUV.xyz below, xy contains width and height, z contains mesh scale
 		// Previously flowmap size was in x, yz contained flowmap offset for water displacement mesh
 		*singleton.gFlowMapSize = singleton.flowmap->GetWidth();                                            // ObjectUV.x

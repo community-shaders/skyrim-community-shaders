@@ -73,15 +73,21 @@ PS_OUTPUT main(PS_INPUT input)
 #		include "Common/ExtendedHorizon.hlsli"
 #	endif
 
-/** Unified Water resources are validated at runtime, so the permutation alone does not mean they are active. */
-bool UseUnifiedWater()
-{
+// UNIFIED_WATER only means the feature is loaded. WaterFlowmapAtlas is set per draw once its ObjectUV and
+// CellTexCoordOffset hold flowmap atlas values, so interior water and draws before the atlas loads keep vanilla UVs.
 #	if defined(UNIFIED_WATER)
-	return SharedData::unifiedWaterRuntime.x != 0;
+static const bool useFlowmapAtlas = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::WaterFlowmapAtlas) != 0;
 #	else
-	return false;
+static const bool useFlowmapAtlas = false;
 #	endif
-}
+
+#	if defined(VC)
+// Vertex-coloured streams keep native distance blending and per-vertex fog.
+static const bool useUnifiedSurface = false;
+#	else
+// Native and replacement tiles meet at cell edges and must share distance and fog interpolation.
+static const bool useUnifiedSurface = useFlowmapAtlas;
+#	endif
 
 #	if defined(VSHADER)
 struct VS_INPUT
@@ -201,11 +207,9 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.PreviousWorldPosition = mul(PreviousWorld, inputPosition);
 #		else
 
-	if (!UseUnifiedWater()) {
-		float fogDistanceFactor = min(VSFogFarColor.w, pow(saturate(length(worldViewPos.xyz) * VSFogParam.y - VSFogParam.x), NormalsScale.w));
-		vsout.FogParam.xyz = lerp(ColorManagement::SRGBToWorking(VSFogNearColor.xyz), ColorManagement::SRGBToWorking(VSFogFarColor.xyz), fogDistanceFactor);
-		vsout.FogParam.w = fogDistanceFactor;
-	}
+	float fogDistanceFactor = min(VSFogFarColor.w, pow(saturate(length(worldViewPos.xyz) * VSFogParam.y - VSFogParam.x), NormalsScale.w));
+	vsout.FogParam.xyz = lerp(ColorManagement::SRGBToWorking(VSFogNearColor.xyz), ColorManagement::SRGBToWorking(VSFogFarColor.xyz), fogDistanceFactor);
+	vsout.FogParam.w = fogDistanceFactor;
 
 	vsout.WPosition.xyz = worldPos.xyz;
 	vsout.WPosition.w = length(worldPos.xyz);
@@ -269,7 +273,7 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.TexCoord3 = 0.0;
 #					elif defined(WADING)
 #						if defined(UNIFIED_WATER)
-	if (UseUnifiedWater()) {
+	if (useFlowmapAtlas) {
 		float2 wadingUV = (input.TexCoord0.xy - 0.5f) * 0.5f;
 		vsout.TexCoord2.zw = (CellTexCoordOffset.xy + wadingUV) / ObjectUV.xy;
 		vsout.TexCoord3.xy = CellTexCoordOffset.zw + wadingUV;
@@ -283,7 +287,7 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.TexCoord3.zw = input.TexCoord0.xy;
 #					elif (defined(REFRACTIONS) || NUM_SPECULAR_LIGHTS == 0 || defined(BLEND_NORMALS))
 #						if defined(UNIFIED_WATER)
-	if (UseUnifiedWater()) {
+	if (useFlowmapAtlas) {
 		float2 dims = float2(ObjectUV.x, ObjectUV.y);
 		vsout.TexCoord2.zw = (CellTexCoordOffset.xy + scaledUV) / dims;
 		vsout.TexCoord3.xy = CellTexCoordOffset.zw + scaledUV;
@@ -766,7 +770,7 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 
 #			if defined(FLOWMAP)
 #				if defined(UNIFIED_WATER)
-	float2 flowmapDimensions = UseUnifiedWater() ? input.TexCoord4.xy : input.TexCoord4.xx;
+	float2 flowmapDimensions = useFlowmapAtlas ? input.TexCoord4.xy : input.TexCoord4.xx;
 #				else
 	float2 flowmapDimensions = input.TexCoord4.xx;
 #				endif
@@ -1042,6 +1046,8 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	float4 refractionNormal = mul(transpose(TextureProj), float4((VarAmounts.w * refractionsDepthFactor * normal.xy) + input.MPosition.xy, input.MPosition.z, 1));
 
 	float2 refractionUvRaw = float2(refractionNormal.x, refractionNormal.w - refractionNormal.y) / refractionNormal.ww;
+	// Tested before the clamp below, which would turn a NaN coordinate into a bound and hide it.
+	bool refractionUvFinite = all(isfinite(refractionUvRaw));
 	// Keep the refracted UV half a texel inside the rendered region of both the refraction and depth
 	// targets: under dynamic resolution or upscaling, reads past it hit stale texels or out-of-range loads.
 	uint2 refractionDimensions;
@@ -1071,10 +1077,11 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	float4 refractionSamplePosition = mul(FrameBuffer::CameraViewProjInverse, float4((refractionUvRaw * 2 - 1) * float2(1, -1), refractionRawDepth, 1));
 	float3 refractionSampleWorldPosition = refractionSamplePosition.xyz / refractionSamplePosition.w;
 
-	// Depth, distance and position are committed together from the distorted sample only when it lies
-	// behind the water plane and every derived value is finite. Otherwise the undistorted scene colour is
-	// used and the caller's depth, distance and position stay, so shading never mixes two pixels' inputs.
-	bool refractionSampleValid = refractionPlaneMul >= 0.0 && isfinite(refractionDepth) && isfinite(refractionPlaneMul) &&
+	// Coordinates, depth, distance and position are committed together from the distorted sample only when
+	// it lies behind the water plane and its coordinates and every derived value are finite. Otherwise the
+	// undistorted scene colour is used and the caller's depth, distance and position stay, so shading never
+	// mixes two pixels' inputs.
+	bool refractionSampleValid = refractionUvFinite && refractionPlaneMul >= 0.0 && isfinite(refractionDepth) && isfinite(refractionPlaneMul) &&
 	                             all(isfinite(refractionDistanceMul)) && abs(refractionSamplePosition.w) > 1e-6 && all(isfinite(refractionSampleWorldPosition));
 	[branch] if (refractionSampleValid)
 	{
@@ -1192,11 +1199,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float distanceFactor = saturate(lerp(FrameBuffer::FrameParams.w, 1, (length(input.WPosition.xyz) - 8192) / (WaterParams.x - 8192)));
 	float4 distanceMul = saturate(lerp(VarAmounts.z, 1, -(distanceFactor - 1))).xxxx;
-	float distanceBlendFactor = distanceFactor;
-#			if defined(UNIFIED_WATER)
-	if (UseUnifiedWater())
-		distanceBlendFactor = 1.0f;
-#			endif
+	float distanceBlendFactor = useUnifiedSurface ? 1.0 : distanceFactor;
 
 	bool isSpecular = false;
 
@@ -1429,12 +1432,10 @@ PS_OUTPUT main(PS_INPUT input)
 	if (!SharedData::PostWaterComposite) {
 		float fogDistanceFactor = input.FogParam.w;
 		float3 fogColor = input.FogParam.xyz;
-#						if defined(UNIFIED_WATER)
-		if (UseUnifiedWater()) {
+		if (useUnifiedSurface) {
 			fogDistanceFactor = min(FogFarColor.w, pow(saturate(length(input.WPosition.xyz) * FogParam.y - FogParam.x), FresnelRI.y));
 			fogColor = lerp(ColorManagement::SRGBToWorking(FogNearColor.xyz), ColorManagement::SRGBToWorking(FogFarColor.xyz), fogDistanceFactor);
 		}
-#						endif
 
 #						if defined(IBL)
 		if (SharedData::iblSettings.EnableIBL) {
@@ -1504,12 +1505,10 @@ PS_OUTPUT main(PS_INPUT input)
 	if (!SharedData::PostWaterComposite) {
 		float fogDistanceFactor = input.FogParam.w;
 		float3 preFogColor = input.FogParam.xyz;
-#						if defined(UNIFIED_WATER)
-		if (UseUnifiedWater()) {
+		if (useUnifiedSurface) {
 			fogDistanceFactor = min(FogFarColor.w, pow(saturate(length(input.WPosition.xyz) * FogParam.y - FogParam.x), FresnelRI.y));
 			preFogColor = lerp(ColorManagement::SRGBToWorking(FogNearColor.xyz), ColorManagement::SRGBToWorking(FogFarColor.xyz), fogDistanceFactor);
 		}
-#						endif
 
 #						if defined(IBL)
 		if (SharedData::iblSettings.EnableIBL) {

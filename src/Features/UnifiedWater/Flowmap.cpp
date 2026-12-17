@@ -9,9 +9,12 @@
 #include "WaterCache.h"
 #include <DDSTextureLoader.h>
 #include <DirectXTex.h>
-#include <array>
-#include <charconv>
-#include <sstream>
+
+namespace
+{
+	// Generated atlases never extend past the cache's worldspace bound, so neither may a parsed offset.
+	constexpr auto kMaxCellRadius = WaterCache::kMaxWorldspaceCells / 2;
+}
 
 bool Flowmap::IsValid() const
 {
@@ -81,8 +84,8 @@ bool Flowmap::FindFlowmaps(std::vector<std::filesystem::path>& paths)
 	fs::directory_iterator entry(dir, ec);
 	const fs::directory_iterator end;
 	for (; !ec && entry != end; entry.increment(ec)) {
-		const auto name = Util::ToLower(entry->path().filename().string());
-		if (!name.starts_with("tamriel-flowmap.") || !name.ends_with(".dds"))
+		// Only generated atlases are candidates, so a stray or hand-renamed file never blocks reuse or gets deleted.
+		if (!WaterFlowmapLayout::ParseFilename(entry->path().filename().string(), kMaxCellRadius))
 			continue;
 		if (entry->is_regular_file(ec))
 			paths.push_back(entry->path());
@@ -138,42 +141,21 @@ bool Flowmap::LoadFlowmap()
 
 bool Flowmap::LoadFlowmap(const std::filesystem::path& file)
 {
-	std::vector<std::string> tokens;
-	const auto stem = file.filename().stem().string();
-	std::istringstream iss(stem);
-	std::string token;
-	while (std::getline(iss, token, '.')) {
-		tokens.push_back(token);
-	}
-
-	if ((tokens.size() != 5 && tokens.size() != 6) || stem.ends_with('.') || Util::ToLower(tokens[0]) != "tamriel-flowmap" ||
-		!Util::IEquals(file.extension().string(), ".dds")) {
+	const auto layout = WaterFlowmapLayout::ParseFilename(file.filename().string(), kMaxCellRadius);
+	if (!layout) {
 		logger::error("[Unified Water] [Flowmap] Invalid file name '{}'", file.string());
 		return false;
 	}
 
-	if (tokens.size() == 6) {
-		uint64_t generation;
-		const auto& value = tokens.back();
-		const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), generation, 16);
-		if (ec != std::errc{} || ptr != value.data() + value.size()) {
-			logger::error("[Unified Water] [Flowmap] Invalid generation ID in '{}'", file.string());
-			return false;
-		}
-	}
-
-	std::array<int32_t, 4> dimensions;
-	for (size_t i = 0; i < dimensions.size(); ++i) {
-		const auto& value = tokens[i + 1];
-		const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), dimensions[i]);
-		if (ec != std::errc{} || ptr != value.data() + value.size()) {
-			logger::error("[Unified Water] [Flowmap] Invalid dimensions in '{}'", file.string());
-			return false;
-		}
-	}
-	static_assert(WaterFlowmapLayout::MaxCells == D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / WaterFlowmapLayout::TexelsPerCell);
-	if (!WaterFlowmapLayout::ValidCells(dimensions[0], dimensions[1])) {
-		logger::error("[Unified Water] [Flowmap] Unsupported dimensions in '{}'", file.string());
+	// Check the header before the engine's loader sees the file: a mismatched or oversized DDS is rejected here
+	// instead of being decoded and uploaded first.
+	DirectX::TexMetadata meta{};
+	if (FAILED(DirectX::GetMetadataFromDDSFile(file.c_str(), DirectX::DDS_FLAGS_NONE, meta)) ||
+		meta.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || meta.arraySize != 1 || meta.IsCubemap() ||
+		meta.width != static_cast<size_t>(layout->width) * WaterFlowmapLayout::TexelsPerCell ||
+		meta.height != static_cast<size_t>(layout->height) * WaterFlowmapLayout::TexelsPerCell ||
+		meta.format != DXGI_FORMAT_B8G8R8A8_UNORM || meta.mipLevels == 0 || meta.mipLevels > WaterFlowmapLayout::MipCount) {
+		logger::error("[Unified Water] [Flowmap] DDS header does not match a {}x{} cell flowmap: {}", layout->width, layout->height, file.string());
 		return false;
 	}
 
@@ -201,24 +183,25 @@ bool Flowmap::LoadFlowmap(const std::filesystem::path& file)
 	D3D11_TEXTURE2D_DESC desc;
 	static_cast<ID3D11Texture2D*>(REX::W32::AsReal(sourceTex->rendererTexture->texture))->GetDesc(&desc);
 	// Texture quality may strip top mips; normalized UVs still cover the same cells.
-	const bool sizeMatches = WaterFlowmapLayout::MatchesTexture(desc.Width, desc.Height, dimensions[0], dimensions[1]);
+	const bool sizeMatches = WaterFlowmapLayout::MatchesTexture(desc.Width, desc.Height, layout->width, layout->height);
 	if (!sizeMatches || desc.ArraySize != 1 || desc.SampleDesc.Count != 1) {
-		logger::error("[Unified Water] [Flowmap] Texture size/type does not match cell dimensions: {} ({}x{}, cells {}x{})", path, desc.Width, desc.Height, dimensions[0], dimensions[1]);
+		logger::error("[Unified Water] [Flowmap] Texture size/type does not match cell dimensions: {} ({}x{}, cells {}x{})", path, desc.Width, desc.Height, layout->width, layout->height);
 		return false;
 	}
 
 	D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc;
 	REX::W32::AsReal(sourceTex->rendererTexture->resourceView)->GetDesc(&viewDesc);
-	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || viewDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
-		logger::error("[Unified Water] [Flowmap] Texture view must expose a linear BGRA8 2D map: {}", path);
+	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || viewDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM ||
+		viewDesc.Texture2D.MostDetailedMip >= desc.MipLevels) {
+		logger::error("[Unified Water] [Flowmap] Texture view must expose a linear BGRA8 2D map with a loaded mip: {}", path);
 		return false;
 	}
 
 	flowmapTex = RE::NiPointer(sourceTex);
-	width = dimensions[0];
-	height = dimensions[1];
-	offsetX = dimensions[2];
-	offsetY = dimensions[3];
+	width = layout->width;
+	height = layout->height;
+	offsetX = layout->offsetX;
+	offsetY = layout->offsetY;
 	invWidth = 1.0f / static_cast<float>(width);
 	invHeight = 1.0f / static_cast<float>(height);
 
@@ -257,7 +240,6 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 	worldMaxY -= 1;
 
 	// Every cell in the bounds is probed for a flow file, so absurd bounds would never finish
-	constexpr auto kMaxCellRadius = WaterCache::kMaxWorldspaceCells / 2;
 	if (worldMinX < -kMaxCellRadius || worldMinY < -kMaxCellRadius || worldMaxX > kMaxCellRadius || worldMaxY > kMaxCellRadius) {
 		logger::warn("[Unified Water] [Flowmap] Tamriel bounds ({},{} to {},{} cells) are implausible, a plugin edits them; clamping to +-{}",
 			worldMinX, worldMinY, worldMaxX, worldMaxY, kMaxCellRadius);
