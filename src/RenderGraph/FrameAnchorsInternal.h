@@ -332,7 +332,7 @@ namespace FrameAnchors
 
 		/**
 		* @brief Gates of a registration that left the graphs. Older graphs still hold its passes and replay them,
-		* so every run closes these gates to stop them reading latch slots nobody wrote.
+		* so the gates stay alive while those graphs run. Each stage's staging run is zeroed at its start, so the gates read closed.
 		*/
 		struct RetiredGates
 		{

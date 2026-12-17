@@ -389,22 +389,6 @@ namespace FrameAnchors
 			a_state.stagesOpen.store(mask != 0, std::memory_order_release);
 		}
 
-		/** @brief Every run gate a stage's graph holds, including those of departed registrations. */
-		template <class F>
-		void ForEachStageGate(const State& a_state, std::uint32_t a_declared, const Snapshot& a_built, F&& a_do)
-		{
-			const auto anchors = StepAnchorsOf(a_declared);
-			for (const auto& client : SegmentClients(a_built, a_declared))
-				for (const auto& gate : client->gates)
-					if (gate)
-						a_do(*gate);
-			for (const auto& retired : a_state.retired)
-				if ((retired.mask & anchors) && a_built.serial < retired.serial)
-					for (const auto& gate : retired.gates)
-						if (gate)
-							a_do(*gate);
-		}
-
 		/** @brief Empties a present stage's frame inputs for this slot. Waits for nothing, since the GPU never reads the staging run. */
 		void OpenInputs(State& a_state, std::uint32_t a_declared, std::uint32_t a_slot)
 		{
@@ -418,12 +402,12 @@ namespace FrameAnchors
 			ZoneScopedN("CS.Stage.OpenInputs");
 			const auto staging = host.EpochStagingRun(EpochOfDeclared(a_declared), a_slot);
 			a_state.stagingRun[a_declared] = staging;
-			// A gate its client does not list reads closed too, unless a tap opens it.
+			// Every gate reads closed, its client's or not, unless a tap opens it: the zeroed regions hold no counts, and the open bits
+			// of every gate opened at the lease are cleared. So no gate needs a Close of its own.
 			org::LatchBlock::ZeroStableRun(staging.lease);
 			// A value a commit stored when its submission never came (a tap error, a lost build) would move onto a later frame's run.
 			RenderGraph::RunSlotsRegistry::DropAll(staging);
 			RenderGraph::RunGate::ClearOpenAll(staging);
-			ForEachStageGate(a_state, a_declared, *built, [&](const RenderGraph::RunGate& a_gate) { a_gate.Close(staging); });
 		}
 
 		/** @brief A stage's one commit. Copies the staged values into the slot's copy and submits its ticket. Render owner, under the mutex. */
