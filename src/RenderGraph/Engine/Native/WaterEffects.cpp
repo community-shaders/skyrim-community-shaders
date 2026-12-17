@@ -15,6 +15,7 @@
 #include "Snapshot/Retire.h"
 #include "Utils/Runtime.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <deque>
@@ -96,6 +97,82 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			next.copies.insert(next.copies.begin(), std::make_move_iterator(oldest.copies.begin()), std::make_move_iterator(oldest.copies.end()));
 			next.clearCube |= oldest.clearCube;
 			next.displacement.clear |= oldest.displacement.clear;
+		}
+
+		/**
+		* @brief The reflection faces updates asked for and no frame has drawn yet. Render thread.
+		*
+		* An update asks for two faces, and all six under a menu. Several updates can come between two rendered frames, so a slow
+		* frame would draw all six every time and be slower still. A frame draws no more faces than one update asks for, the
+		* longest-waiting first, each as the newest update placed it.
+		*/
+		class FaceQueue
+		{
+		public:
+			/** @brief The cube is cleared: what waits belongs to the old scene, and no face has contents. */
+			void Reset()
+			{
+				waiting = {};
+				filled = 0;
+			}
+
+			/** @brief Adds an update's faces. A face that already waits keeps its turn. */
+			void Add(std::span<const Face> a_faces)
+			{
+				for (const auto& face : a_faces) {
+					auto& entry = waiting[face.face];
+					if (!entry.face)
+						entry.since = ++turn;
+					entry.face = face;
+				}
+			}
+
+			/**
+			* @brief The faces to draw this frame: the longest-waiting, and every one the cube has no contents for.
+			* @param a_most The most faces one of the frame's updates asked for. 0 keeps the last count, so waiting faces are still drawn.
+			*/
+			std::vector<Face> Take(std::size_t a_most)
+			{
+				if (a_most)
+					most = a_most;
+				std::vector<Waiting*> order;
+				for (auto& entry : waiting)
+					if (entry.face)
+						order.push_back(&entry);
+				std::ranges::sort(order, {}, &Waiting::since);
+				std::vector<Face> taken;
+				for (auto* entry : order) {
+					if (taken.size() >= most && (filled >> entry->face->face & 1u))
+						continue;
+					taken.push_back(*entry->face);
+					entry->face.reset();
+				}
+				return taken;
+			}
+
+			/** @brief The taken faces were drawn, so the cube has contents for them. */
+			void Drawn(std::span<const Face> a_faces)
+			{
+				for (const auto& face : a_faces)
+					filled |= 1u << face.face;
+			}
+
+		private:
+			struct Waiting
+			{
+				std::optional<Face> face;
+				std::uint64_t since = 0;
+			};
+			std::array<Waiting, 6> waiting{};
+			std::uint64_t turn = 0;
+			std::size_t most = 0;
+			std::uint32_t filled = 0;  // a bit per face drawn since the last clear
+		};
+
+		FaceQueue& Faces()
+		{
+			static FaceQueue queue;
+			return queue;
 		}
 
 		struct Stats
@@ -648,16 +725,19 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		if (ready.empty())
 			return;
 		Counts().rendered.fetch_add(1, std::memory_order_relaxed);
-		// Several updates since the last render point (replaced snapshots): each face as the newest update placed it, the newest update's
-		// displacement steps (the engine stepped none on updates it did not render either) after any restart's clear, every flow copy.
+		// Several updates since the last render point (replaced snapshots): the faces FaceQueue picks, the newest update's displacement
+		// steps (the engine stepped none on updates it did not render either) after any restart's clear, every flow copy.
 		auto merged = std::make_shared<Work>();
-		std::array<const Face*, 6> newest{};
+		std::size_t mostFaces = 0;
 		bool clear = false;
 		for (auto& work : ready) {
-			merged->clearCube |= work.clearCube;
+			if (work.clearCube) {
+				merged->clearCube = true;
+				Faces().Reset();
+			}
 			clear |= work.displacement.clear;
-			for (const auto& face : work.faces)
-				newest[face.face] = &face;
+			Faces().Add(work.faces);
+			mostFaces = std::max(mostFaces, work.faces.size());
 			if (!work.displacement.steps.empty())
 				merged->displacement = std::move(work.displacement);
 			std::move(work.copies.begin(), work.copies.end(), std::back_inserter(merged->copies));
@@ -667,11 +747,13 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		merged->displacement.clear = clear;
 		if (merged->clearCube)
 			WaterReflectionCubemapFix::ClearCubemap();
-		for (const auto* face : newest)
-			if (face)
-				merged->faces.push_back(*face);
-		if (!merged->faces.empty())
-			Counts().drawnFaces.fetch_add(DCLF::Features::Reflection::ReflectionFaces::DrawRecorded(merged->faces), std::memory_order_relaxed);
+		merged->faces = Faces().Take(mostFaces);
+		if (!merged->faces.empty()) {
+			const auto drawn = DCLF::Features::Reflection::ReflectionFaces::DrawRecorded(merged->faces);
+			if (drawn == merged->faces.size())
+				Faces().Drawn(merged->faces);
+			Counts().drawnFaces.fetch_add(drawn, std::memory_order_relaxed);
+		}
 		ImageSpace::StageNativeWater(*merged);
 		// The flow copies' sources stay alive until the GPU finished this frame.
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Render, std::move(merged));
