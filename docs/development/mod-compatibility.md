@@ -541,6 +541,11 @@ In guest and native CS runs the frame itself: it does the work of `Main::RenderP
 inside those functions, on the batches and passes they draw, or on the engine's shadow caster selection does not run. Plain d3d11
 renders with the engine, and every hook runs there.
 
+The call of `RenderShadowMaps` is the exception: the game half calls its chain on the game thread with CS's hook doing nothing,
+and the render half calls CS's hook alone (`RenderScene.cpp`). Plugins hook it to change the player's scene graph (Improved Camera
+shrinks the first-person body there and updates its nodes, which moves the player's collision objects in Havok), and that must
+not run on the render thread beside the world's step.
+
 | Plugin | Hook | In the graph modes |
 | --- | --- | --- |
 | Improved Camera SE | the call of `RenderShadowMaps` and the first-person view's shift | run |

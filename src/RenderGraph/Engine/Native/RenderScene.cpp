@@ -287,10 +287,18 @@ namespace RenderGraph::Engine::Native::Scene
 				const StallProbe::SlowScope slow("scene prepare: LLF light capture");
 				p.pointLights = globals::features::lightLimitFix.CaptureLights(a_snapshot);
 			}
-			// +0x2EC, RenderShadowMaps: the plugins' detours on its call run here, on the game thread, with CS's hook doing nothing; the
-			// render half calls CS's hook alone. Improved Camera's shrinks the first-person body's nodes and updates them, which moves
-			// the player's collision objects in Havok. On the render thread that ran beside the world's step, with no Havok memory
-			// router there.
+			// The first-person depth epoch takes the camera the shift placed, before the port below (as RenderDepth saw it).
+			if (p.firstPerson) {
+				ShiftFirstPerson(a_player, false);
+				p.firstPersonCamera = TakeFirstPersonCamera(*a_camera, a_snapshot.id);
+				// RenderDepth's first-person cull: its hidden bits are taken here, on the game thread, where the game half stands in for it.
+				if (firstPersonRoot->AsNode())
+					DCLF::Features::FirstPerson::CullPoint();
+			}
+			// +0x2EC, RenderShadowMaps, comes after the first-person shift, as in the game, and after the first-person cull above. The
+			// plugins' detours on its call run here, on the game thread, with CS's hook doing nothing; the render half calls CS's hook
+			// alone. Improved Camera's shrinks the first-person body's nodes and updates them, which moves the player's collision objects
+			// in Havok. On the render thread that ran beside the world's step, with no Havok memory router there.
 			{
 				using ShadowMaps = void (*)();
 				const auto chain = Point<ShadowMaps>(0x2EC, 0x2EC, 0x30A, "RenderShadowMaps");
@@ -299,14 +307,6 @@ namespace RenderGraph::Engine::Native::Scene
 					const Deferred::Hooks::Main_RenderShadowMaps::PluginsOnly pluginsOnly;
 					chain();
 				}
-			}
-			// The first-person depth epoch takes the camera the shift placed, before the port below (as RenderDepth saw it).
-			if (p.firstPerson) {
-				ShiftFirstPerson(a_player, false);
-				p.firstPersonCamera = TakeFirstPersonCamera(*a_camera, a_snapshot.id);
-				// RenderDepth's first-person cull: its hidden bits are taken here, on the game thread, where the game half stands in for it.
-				if (firstPersonRoot->AsNode())
-					DCLF::Features::FirstPerson::CullPoint();
 			}
 			CopySkyColours();
 			// The first-person camera's port, when 411491 is set (SE 525010; the constant SE 259744, AE 207173).
