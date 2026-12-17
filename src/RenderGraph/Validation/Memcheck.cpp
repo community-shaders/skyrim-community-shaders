@@ -129,6 +129,18 @@ namespace RenderGraph::Memcheck
 	}
 #endif
 
+	void DeclareFeedback(const rhi::ResourceHandle& a_buffer)
+	{
+		if (const auto* hooks = rhi::memcheck::Active(); hooks && hooks->declareFeedback)
+			hooks->declareFeedback(a_buffer);
+	}
+
+	void DeclareOwner(const rhi::ResourceHandle& a_resource, const char* a_pass)
+	{
+		if (const auto* hooks = rhi::memcheck::Active(); hooks && hooks->declareOwner)
+			hooks->declareOwner(a_resource, a_pass);
+	}
+
 	void Unsupported(std::string_view a_backend)
 	{
 		if (const auto mode = Switches::Value("ORG_MEMCHECK"); !mode.empty() && mode != "0")

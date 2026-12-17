@@ -7,10 +7,7 @@
 #include <string>
 #include <string_view>
 
-namespace rhi
-{
-	class Device;
-}
+#include <rhi.h>
 
 namespace RenderGraph::Memcheck
 {
@@ -25,4 +22,16 @@ namespace RenderGraph::Memcheck
 
 	/** @brief The test command org.memcheck=<frames>: content checks for that many presents. False with a reason when it can't. */
 	bool Arm(std::uint32_t a_frames, std::string& a_error);
+
+	/**
+	 * @brief Tells the layer a_buffer is a feedback buffer: any pass's shaders write it unordered and only a copy reads it
+	 * (UndeclaredAccess::NoteHostFeedback's contract). Does nothing when the layer is off. Any thread.
+	 */
+	void DeclareFeedback(const rhi::ResourceHandle& a_buffer);
+
+	/**
+	 * @brief Tells the layer a_resource is outside the graph and only pass a_pass uses it, starting its contents each time.
+	 * Writes to it in other passes stay findings. Does nothing when the layer is off. Any thread.
+	 */
+	void DeclareOwner(const rhi::ResourceHandle& a_resource, const char* a_pass);
 }
