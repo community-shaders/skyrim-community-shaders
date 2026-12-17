@@ -73,6 +73,7 @@ namespace DCLF::Features::Fades
 				void* node = nullptr;
 				std::uint32_t flags = 0;  // fade bits only (kFadeFlagMask)
 				float fade = 0.0f;
+				float amountFade = 1.0f;
 				// LOD state of a leaf or tree root at +0x152, +0x153, +0x14C. Plain fade roots keep their own levels.
 				bool lod = false;
 				std::uint32_t levels = 0;

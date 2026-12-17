@@ -382,6 +382,7 @@ namespace DCLF::Features::Fades
 				event.currentFade = a_state.currentFade;
 				event.levels = a_state.levels;
 				event.blend = a_state.blend;
+				event.amountFade = a_state.amountFade;
 				a_context.events.push_back(event);
 			}
 			last = { a_row.generation, milestone };

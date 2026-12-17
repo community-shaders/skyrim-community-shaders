@@ -32,7 +32,8 @@ namespace DCLF
 		float currentFade = 0.0f;
 		std::uint32_t levels = 0;      // node +0x152 | +0x153 << 8
 		float blend = 0.0f;            // node +0x14C, the LOD cross-fade
-		std::uint32_t padding[2]{};
+		float amountFade = 1.0f;       // node +0x140, so a seed read from the node later matches currentFade
+		std::uint32_t padding = 0;
 	};
 	static_assert(sizeof(FadeEvent) == 32);
 	inline constexpr std::uint32_t kFadeEventWords = sizeof(FadeEvent) / sizeof(std::uint32_t);

@@ -197,6 +197,31 @@ namespace DCLF
 					});
 				return true;
 			}
+			// "dclf:actor-alpha=<alpha>:<n>" calls Actor::SetAlpha on the n nearest loaded actors other than the player, as a script's
+			// SetAlpha does. On the main thread.
+			if (command.rfind("dclf:actor-alpha=", 0) == 0) {
+				char* end = nullptr;
+				const float alpha = std::strtof(command.c_str() + 17, &end);
+				const auto wanted = end && *end == ':' ? static_cast<std::uint32_t>(std::strtoul(end + 1, nullptr, 10)) : 1u;
+				if (auto* tasks = SKSE::GetTaskInterface())
+					tasks->AddTask([alpha, wanted] {
+						auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
+						auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+						if (!tes || !player)
+							return;
+						std::uint32_t set = 0;
+						tes->ForEachReferenceInRange(player, 4096.0f, [&](RE::TESObjectREFR* a_reference) {
+							auto* actor = a_reference && a_reference != player ? a_reference->As<RE::Actor>() : nullptr;
+							if (!actor || !actor->Get3D())
+								return RE::BSContainer::ForEachResult::kContinue;
+							actor->SetAlpha(alpha);
+							logger::info("[DCLF] test command: alpha {:.2f} on actor {:08X}", alpha, actor->GetFormID());
+							++set;
+							return set < wanted ? RE::BSContainer::ForEachResult::kContinue : RE::BSContainer::ForEachResult::kStop;
+						});
+					});
+				return true;
+			}
 			// "dclf:script-fade=disable:<n>" disables the n nearest static references with a fade node through Papyrus Disable's
 			// implementation with a fade (SE 56037 / AE 56491); "dclf:script-fade=enable" enables them through Papyrus Enable's
 			// (SE 56038 / AE 56492), which resets the 3D's LOD type of 9 inline, and logs each root's type after it. On the main thread.
