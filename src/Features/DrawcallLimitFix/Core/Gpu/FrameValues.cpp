@@ -392,6 +392,21 @@ namespace DCLF
 			                                                                                 org::FrameArena::OversizeMemory::Arena;
 			return memory;
 		}
+
+		/**
+		 * @brief The bytes to ask the arena for a scatter region of @p a_bytes: past 4 MB the next step of a x1.5 ladder from 1 MB.
+		 * The bound grows a little with each load, and a region of a new size fits none of the arena's empty chunks: a burst of
+		 * frames would make one chunk per frame in flight. On the ladder the last burst's chunks fit until the bound grows past the step.
+		 */
+		std::uint64_t StagingBytes(std::uint64_t a_bytes)
+		{
+			if (a_bytes <= org::FrameArena::kLargeOversizeBytes)
+				return a_bytes;
+			std::uint64_t size = 1ull << 20;
+			while (size < a_bytes)
+				size += size / 2;
+			return size;
+		}
 	}
 
 	struct FrameValues::Impl
@@ -3292,12 +3307,13 @@ namespace DCLF
 		}
 		const bool lend = !overflowLentTo && Retirement::Clock()->Completed() >= overflowBusyUntil;
 		if (lend) {
-			// Made again when the set outgrew it or shrank to under half of it. A free one is not read any more. It is in host memory:
-			// it holds the bound, about the scattered versions' size, and only a load's whole writes or a burst use it.
+			// Made again with half again the bound when the set outgrew it, or when it is over three times the bound. A free one is not
+			// read any more. It is in host memory: it holds the bound, about the scattered versions' size, and only a load's whole
+			// writes or a burst use it.
 			const bool outgrown = overflowLayout.tableEntries < full.entries || overflowLayout.dataBytes < full.dataBytes;
-			const bool oversized = overflowLayout.Bytes() > 2 * LayoutAt(0, full.entries, full.dataBytes).Bytes();
+			const bool oversized = overflowLayout.Bytes() > 3 * LayoutAt(0, full.entries, full.dataBytes).Bytes();
 			if (!overflow || outgrown || oversized) {
-				overflowLayout = LayoutAt(0, full.entries, full.dataBytes);
+				overflowLayout = LayoutAt(0, full.entries + full.entries / 2, full.dataBytes + full.dataBytes / 2);
 				overflow = ::RenderGraph::AcquireStaging("frame values scatter overflow", overflowLayout.Bytes(), org::FrameArena::OversizeMemory::Host);
 				overflowSize.store(overflowLayout.Bytes(), std::memory_order_relaxed);
 			}
@@ -3323,7 +3339,7 @@ namespace DCLF
 			entries = std::clamp<std::uint64_t>(2 * peakEntries, std::min<std::uint64_t>(1024, full.entries), full.entries);
 		}
 		a_job.layout = LayoutAt(headerBytes, entries, dataBytes);
-		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", a_job.layout.Bytes(), StagingMemory());
+		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", StagingBytes(a_job.layout.Bytes()), StagingMemory());
 		const Header written{ .targets = static_cast<std::uint32_t>(a_job.targets.size()) };
 		std::memcpy(a_job.header->mapped, &written, sizeof(written));
 		auto* refs = reinterpret_cast<RenderGraph::BufferRef*>(a_job.header->mapped + sizeof(Header));
