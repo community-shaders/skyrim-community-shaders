@@ -201,8 +201,11 @@ namespace FrameAnchors
 			std::uint64_t serial = 0;   // keys are numbered as they are made
 			std::uint64_t frame = 0;    // the frame whose Begin made it
 
-			const Client* Find(const ClientDesc* a_desc) const
+			/** @brief a_hint is where the client likely is: keys list clients in the stage's order. */
+			const Client* Find(const ClientDesc* a_desc, std::size_t a_hint = SIZE_MAX) const
 			{
+				if (a_hint < clients.size() && clients[a_hint].desc.get() == a_desc)
+					return &clients[a_hint];
 				for (const auto& client : clients)
 					if (client.desc.get() == a_desc)
 						return &client;
@@ -433,7 +436,7 @@ namespace FrameAnchors
 		bool PointEnded(std::uint32_t a_declared);
 		std::uint32_t EpochOfDeclared(std::uint32_t a_declared);
 		std::array<std::uint64_t, 4> RowsOf(const ClientDesc& a_client);
-		std::pair<bool, std::array<std::uint64_t, 4>> KeyPart(const BuildKey* a_key, const ClientDesc& a_client);
+		std::pair<bool, std::array<std::uint64_t, 4>> KeyPart(const BuildKey* a_key, const ClientDesc& a_client, std::size_t a_hint = SIZE_MAX);
 		std::string DiffKeys(const BuildKey* a_before, const BuildKey* a_after, const std::vector<std::shared_ptr<const ClientDesc>>& a_clients);
 		bool KeyCovers(const BuildKey* a_outer, const BuildKey* a_inner, const std::vector<std::shared_ptr<const ClientDesc>>& a_clients);
 		bool KeyProvisional(const BuildKey* a_key, const std::vector<std::shared_ptr<const ClientDesc>>& a_clients);

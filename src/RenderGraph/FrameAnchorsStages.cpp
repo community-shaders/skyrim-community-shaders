@@ -112,8 +112,8 @@ namespace FrameAnchors
 			if (!a_key || a_key->all)
 				return;
 			for (std::size_t i = 0; i < a_clients.size(); ++i) {
-				const auto [present, rows] = KeyPart(a_key, *a_clients[i]);
-				const auto own = RowsOf(*a_clients[i]);
+				const auto [present, rows] = KeyPart(a_key, *a_clients[i], i);
+				const auto& own = a_clients[i]->passRows;
 				for (std::size_t w = 0; w < 4; ++w)
 					a_fields.rows[w] &= ~(own[w] & ~rows[w]);
 				if (!present && i < RenderGraph::Frame::kSegmentClients) {

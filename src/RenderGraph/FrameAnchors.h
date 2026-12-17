@@ -266,6 +266,8 @@ namespace FrameAnchors
 		// a run commits the newest registration's callbacks for the one the schedule holds, and the commit finds that one's state
 		// with DeclaredClientOf::Held (Placement::generation).
 		std::uint64_t generation = 0;
+		// The rows the passes carry, a bit each. Set when the client registers; leave it empty.
+		std::array<std::uint64_t, 4> passRows{};
 	};
 
 	/** @brief An anchor's name, as the logs and docs give it ("DeferredPasses"). */

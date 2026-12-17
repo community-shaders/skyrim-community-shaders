@@ -489,20 +489,16 @@ namespace FrameAnchors
 		/** @brief The rows a client's passes carry, a bit each. */
 		std::array<std::uint64_t, 4> RowsOf(const ClientDesc& a_client)
 		{
-			std::array<std::uint64_t, 4> rows{};
-			for (const auto& pass : a_client.passes)
-				if (pass.row >= 0 && pass.row < 256)
-					rows[static_cast<std::size_t>(pass.row) / 64] |= 1ull << (static_cast<std::uint32_t>(pass.row) % 64);
-			return rows;
+			return a_client.passRows;
 		}
 
 		/** @brief A client's part of a key, whether it is present and which rows. */
-		std::pair<bool, std::array<std::uint64_t, 4>> KeyPart(const BuildKey* a_key, const ClientDesc& a_client)
+		std::pair<bool, std::array<std::uint64_t, 4>> KeyPart(const BuildKey* a_key, const ClientDesc& a_client, std::size_t a_hint)
 		{
-			const auto own = RowsOf(a_client);
+			const auto& own = a_client.passRows;
 			if (!a_key || a_key->all)
 				return { true, own };
-			const auto* client = a_key->Find(&a_client);
+			const auto* client = a_key->Find(&a_client, a_hint);
 			if (!client)
 				return { true, own };
 			if (!client->present)
@@ -546,9 +542,10 @@ namespace FrameAnchors
 		/** @brief Whether every pass a_inner has present is present in a_outer too, over a_clients. */
 		bool KeyCovers(const BuildKey* a_outer, const BuildKey* a_inner, const std::vector<std::shared_ptr<const ClientDesc>>& a_clients)
 		{
-			for (const auto& client : a_clients) {
-				const auto [outerOn, outerRows] = KeyPart(a_outer, *client);
-				const auto [innerOn, innerRows] = KeyPart(a_inner, *client);
+			for (std::size_t i = 0; i < a_clients.size(); ++i) {
+				const auto& client = a_clients[i];
+				const auto [outerOn, outerRows] = KeyPart(a_outer, *client, i);
+				const auto [innerOn, innerRows] = KeyPart(a_inner, *client, i);
 				if (innerOn && !outerOn)
 					return false;
 				for (std::size_t w = 0; w < 4; ++w)
@@ -829,6 +826,10 @@ namespace FrameAnchors
 		// The shared constants are made at setup (Engine::Setup), before any client registers. No client waits for them.
 		if (a_client.sharedConstants && !SharedConstants::Ready())
 			RenderGraph::Fatal("frame anchors", fmt::format("the client '{}' reads the shared constants, which were not made at setup", a_client.id));
+		a_client.passRows = {};
+		for (const auto& pass : a_client.passes)
+			if (pass.row >= 0 && pass.row < 256)
+				a_client.passRows[static_cast<std::size_t>(pass.row) / 64] |= 1ull << (static_cast<std::uint32_t>(pass.row) % 64);
 		Client client;
 		client.desc = std::make_shared<const ClientDesc>(std::move(a_client));
 		client.frames = RenderGraph::TestSupport::GraphFrames::CountsOf(client.desc->id);
