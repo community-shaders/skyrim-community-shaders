@@ -692,9 +692,9 @@ namespace RenderGraph::Engine::Native
 				rhi::CopyableFootprint footprint;
 			};
 
-			/** @brief Stages a new image's initial data in an upload buffer. False when it cannot be staged. */
+			/** @brief Stages a new image's initial data in a pooled upload buffer. Null without data. False when it cannot be staged. */
 			bool StageInitialData(rhi::ResourceHandle a_texture, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers,
-				uint32_t a_depth, rhi::ResourcePtr& a_upload, std::vector<InitialCopy>& a_copies, rhi::TextureSubresourceRange& a_all);
+				uint32_t a_depth, std::shared_ptr<rhi::ResourcePtr>& a_upload, std::vector<InitialCopy>& a_copies, rhi::TextureSubresourceRange& a_all);
 
 			/** @brief Records the first barrier from Undefined, the initial copies, and the move into a_layout. */
 			static void RecordInitialize(rhi::CommandList& a_list, rhi::ResourceHandle a_texture, const rhi::TextureSubresourceRange& a_all,

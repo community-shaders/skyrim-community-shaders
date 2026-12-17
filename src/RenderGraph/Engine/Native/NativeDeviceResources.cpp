@@ -153,6 +153,99 @@ namespace RenderGraph::Engine::Native
 			*a_out = a_factory(desc, std::move(options), nullptr).detach();
 			return S_OK;
 		}
+
+	/**
+	 * @brief Upload buffers for new textures' initial data, kept mapped and reused. Streaming makes and drops one per texture, and
+	 * each new buffer is a driver allocation and each drop a driver free, which takes the driver's locks for long enough to stall
+	 * the render thread's recording. Sizes round up to a power of two; idle buffers past a budget are freed.
+	 */
+	class TextureUploadPool
+	{
+	public:
+		static TextureUploadPool& Get()
+		{
+			// Never destroyed: the native device is not either, and buffers returned after exit would find a dead pool.
+			static auto* pool = new TextureUploadPool();
+			return *pool;
+		}
+
+		/** @brief A mapped buffer of at least a_bytes. It comes back here when the last holder drops it. Any thread. */
+		std::shared_ptr<rhi::ResourcePtr> Take(rhi::Device a_device, uint64_t a_bytes, std::byte*& a_mapped)
+		{
+			a_mapped = nullptr;
+			const uint32_t size = SizeClass(a_bytes);
+			Entry* entry = nullptr;
+			if (size < kClasses) {
+				std::scoped_lock lock(mutex);
+				if (!idle[size].empty()) {
+					entry = idle[size].back();
+					idle[size].pop_back();
+					idleBytes -= entry->bytes;
+				}
+			}
+			if (!entry) {
+				const uint64_t bytes = size < kClasses ? (kSmallest << size) : a_bytes;
+				auto made = std::make_unique<Entry>();
+				rhi::ResourceDesc desc{};
+				desc.contentLifetime = rhi::ContentLifetime::Transient;
+				desc.type = rhi::ResourceType::Buffer;
+				desc.heapType = rhi::HeapType::Upload;
+				desc.resourceFlags = rhi::RF_None;
+				desc.debugName = "CS native texture upload";
+				desc.buffer.sizeBytes = bytes;
+				if (a_device.CreateCommittedResource(desc, made->buffer) != rhi::Result::Ok || !made->buffer)
+					return nullptr;
+				void* mapped = nullptr;
+				made->buffer->Map(&mapped);
+				if (!mapped)
+					return nullptr;
+				made->mapped = static_cast<std::byte*>(mapped);
+				made->bytes = bytes;
+				made->size = size;
+				entry = made.release();
+			}
+			a_mapped = entry->mapped;
+			return std::shared_ptr<rhi::ResourcePtr>(&entry->buffer, [this, entry](rhi::ResourcePtr*) { Give(entry); });
+		}
+
+	private:
+		static constexpr uint64_t kSmallest = 64ull << 10;
+		static constexpr uint32_t kClasses = 10;  // 64 KB to 32 MB; larger buffers are made and freed each time
+		static constexpr uint64_t kIdleBudget = 64ull << 20;
+
+		struct Entry
+		{
+			rhi::ResourcePtr buffer;
+			std::byte* mapped = nullptr;
+			uint64_t bytes = 0;
+			uint32_t size = kClasses;
+		};
+
+		static uint32_t SizeClass(uint64_t a_bytes)
+		{
+			uint32_t size = 0;
+			while (size < kClasses && (kSmallest << size) < a_bytes)
+				++size;
+			return size;
+		}
+
+		void Give(Entry* a_entry)
+		{
+			{
+				std::scoped_lock lock(mutex);
+				if (a_entry->size < kClasses && idleBytes + a_entry->bytes <= kIdleBudget) {
+					idle[a_entry->size].push_back(a_entry);
+					idleBytes += a_entry->bytes;
+					return;
+				}
+			}
+			delete a_entry;
+		}
+
+		std::mutex mutex;
+		std::array<std::vector<Entry*>, kClasses> idle;
+		uint64_t idleBytes = 0;
+	};
 	}
 
 	namespace detail
@@ -703,7 +796,7 @@ namespace RenderGraph::Engine::Native
 		}
 
 		bool NativeState::StageInitialData(rhi::ResourceHandle a_texture, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers,
-			uint32_t a_depth, rhi::ResourcePtr& a_upload, std::vector<InitialCopy>& a_copies, rhi::TextureSubresourceRange& a_all)
+			uint32_t a_depth, std::shared_ptr<rhi::ResourcePtr>& a_upload, std::vector<InitialCopy>& a_copies, rhi::TextureSubresourceRange& a_all)
 		{
 			const rhi::ResourceHandle texture = a_texture;
 			a_copies.clear();
@@ -729,18 +822,9 @@ namespace RenderGraph::Engine::Native
 						offset = (placed.totalBytes + range.baseOffset + 511) & ~uint64_t(511);
 					}
 				}
-				rhi::ResourceDesc desc{};
-				desc.contentLifetime = rhi::ContentLifetime::Transient;
-				desc.type = rhi::ResourceType::Buffer;
-				desc.heapType = rhi::HeapType::Upload;
-				desc.resourceFlags = rhi::RF_None;
-				desc.debugName = "CS native texture upload";
-				desc.buffer.sizeBytes = (std::max)(offset, uint64_t(1));
-				if (Rhi().CreateCommittedResource(desc, a_upload) != rhi::Result::Ok || !a_upload)
-					return false;
-				void* mapped = nullptr;
-				a_upload->Map(&mapped);
-				if (!mapped)
+				std::byte* mapped = nullptr;
+				a_upload = TextureUploadPool::Get().Take(Rhi(), (std::max)(offset, uint64_t(1)), mapped);
+				if (!a_upload || !mapped)
 					return false;
 				const bool blocks = rhi::helpers::IsBlockCompressed(a_format);
 				const uint32_t blockBytes = rhi::helpers::BytesPerBlock(a_format);
@@ -757,12 +841,11 @@ namespace RenderGraph::Engine::Native
 						for (uint32_t row = 0; row < rows; ++row) {
 							const auto* from = static_cast<const std::byte*>(source.pSysMem) + static_cast<size_t>(z) * source.SysMemSlicePitch +
 							                   static_cast<size_t>(row) * source.SysMemPitch;
-							auto* to = static_cast<std::byte*>(mapped) + copy.footprint.offset + (static_cast<uint64_t>(z) * rows + row) * copy.footprint.rowPitch;
+							auto* to = mapped + copy.footprint.offset + (static_cast<uint64_t>(z) * rows + row) * copy.footprint.rowPitch;
 							std::memcpy(to, from, (std::min)(rowBytes, copy.footprint.rowPitch));
 						}
 					}
 				}
-				a_upload->Unmap(0, desc.buffer.sizeBytes);
 			}
 
 			return true;
@@ -804,11 +887,11 @@ namespace RenderGraph::Engine::Native
 		bool NativeState::Initialize(NativeResource& a_record, const rhi::Resource& a_texture, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips,
 			uint32_t a_layers, uint32_t a_depth)
 		{
-			auto upload = std::make_shared<rhi::ResourcePtr>();
+			std::shared_ptr<rhi::ResourcePtr> upload;
 			std::vector<InitialCopy> copies;
 			rhi::TextureSubresourceRange all{};
 			const rhi::ResourceHandle handle = a_texture.GetHandle();
-			if (!StageInitialData(handle, a_request, a_format, a_mips, a_layers, a_depth, *upload, copies, all))
+			if (!StageInitialData(handle, a_request, a_format, a_mips, a_layers, a_depth, upload, copies, all))
 				return false;
 			// Without contents it is zeroed in the same submission.
 			ZeroWork zero;
@@ -819,7 +902,8 @@ namespace RenderGraph::Engine::Native
 			const uint64_t value = immediate.RunUntracked(
 				label,
 				[&](rhi::CommandList& a_list, const Immediate::Descriptors& a_descriptors) {
-					RecordInitialize(a_list, handle, all, *upload, copies, rhi::ResourceLayout::Common, rhi::ResourceAccessType::Common);
+					const rhi::ResourcePtr none;
+					RecordInitialize(a_list, handle, all, upload ? *upload : none, copies, rhi::ResourceLayout::Common, rhi::ResourceAccessType::Common);
 					if (!a_request.data)
 						RecordZero(a_list, a_descriptors, a_record, a_texture, zero, rhi::ResourceAccessType::Common, rhi::ResourceSyncState::All);
 				},
@@ -981,10 +1065,10 @@ namespace RenderGraph::Engine::Native
 			uint32_t a_depth)
 		{
 			const rhi::ResourceHandle texture = a_record.resource->GetHandle();
-			auto upload = std::make_shared<rhi::ResourcePtr>();
+			std::shared_ptr<rhi::ResourcePtr> upload;
 			std::vector<InitialCopy> copies;
 			rhi::TextureSubresourceRange all{};
-			if (!StageInitialData(texture, a_request, a_format, a_mips, a_layers, a_depth, *upload, copies, all) || copies.empty())
+			if (!StageInitialData(texture, a_request, a_format, a_mips, a_layers, a_depth, upload, copies, all) || copies.empty())
 				return 0;
 			NativeResource* const used[] = { &a_record };
 			return immediate.RunUntracked(
