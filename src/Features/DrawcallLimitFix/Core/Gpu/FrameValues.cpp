@@ -66,6 +66,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameStaging.h"
+#include "Utils/Switches.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Step.h"
@@ -398,6 +399,13 @@ namespace DCLF
 		 * The bound grows a little with each load, and a region of a new size fits none of the arena's empty chunks: a burst of
 		 * frames would make one chunk per frame in flight. On the ladder the last burst's chunks fit until the bound grows past the step.
 		 */
+		/** @brief CS_DCLF_FV_PREWARM: the next ladder step's staging chunks are made ahead on a worker (default), or 0: when a step first asks. */
+		bool PrewarmOn()
+		{
+			static const bool s_on = !::Switches::Off("CS_DCLF_FV_PREWARM");
+			return s_on;
+		}
+
 		std::uint64_t StagingBytes(std::uint64_t a_bytes)
 		{
 			if (a_bytes <= org::FrameArena::kLargeOversizeBytes)
@@ -949,6 +957,8 @@ namespace DCLF
 		std::uint64_t overflowLentTo = 0, overflowBusyUntil = 0;
 		// Render thread: the kicks in the current window of upload needs, and the last window's peaks.
 		std::uint32_t needWindowKicks = 0;
+		// The ladder step whose next step's chunks were last asked for ahead (PrewarmNextStep), so each step asks once.
+		std::uint64_t prewarmedStep = 0;
 		std::uint64_t needDataLast = 0, needEntriesLast = 0;
 		// Chain: the upload that wrote the overflow region last, and this window's peak need.
 		std::atomic<std::uint64_t> overflowUsedBy{ 0 }, needData{ 0 }, needEntries{ 0 };
@@ -3339,7 +3349,14 @@ namespace DCLF
 			entries = std::clamp<std::uint64_t>(2 * peakEntries, std::min<std::uint64_t>(1024, full.entries), full.entries);
 		}
 		a_job.layout = LayoutAt(headerBytes, entries, dataBytes);
-		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", StagingBytes(a_job.layout.Bytes()), StagingMemory());
+		const std::uint64_t step = StagingBytes(a_job.layout.Bytes());
+		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", step, StagingMemory());
+		// Past three quarters of a ladder step, the next step's chunks are made ahead on a background worker, as many as this step
+		// has. A new step then takes chunks that exist, and its driver allocations (several ms each on D3D12) leave this thread.
+		if (step > org::FrameArena::kLargeOversizeBytes && a_job.layout.Bytes() * 4 > step * 3 && step != prewarmedStep && PrewarmOn()) {
+			prewarmedStep = step;
+			(void)::RenderGraph::PrewarmStaging("frame values scatter", step + step / 2, step, StagingMemory());
+		}
 		const Header written{ .targets = static_cast<std::uint32_t>(a_job.targets.size()) };
 		std::memcpy(a_job.header->mapped, &written, sizeof(written));
 		auto* refs = reinterpret_cast<RenderGraph::BufferRef*>(a_job.header->mapped + sizeof(Header));

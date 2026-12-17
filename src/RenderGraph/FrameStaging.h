@@ -28,6 +28,15 @@ namespace RenderGraph
 	Staging AcquireStaging(std::string_view a_area, std::uint64_t a_bytes,
 		org::FrameArena::OversizeMemory a_memory = org::FrameArena::OversizeMemory::Arena);
 
+	/**
+	 * @brief Makes a client's staging chunks for its next, larger size ahead, off the thread that will ask for them: on a background
+	 * worker, as many chunks for regions of a_bytes as the arena holds for regions of a_likeBytes (org::FrameArena::Prewarm). The
+	 * driver allocations run there instead of in the later AcquireStaging. False when nothing was posted (no runtime, or the
+	 * executor refused). Any thread, in graph mode.
+	 */
+	bool PrewarmStaging(std::string_view a_area, std::uint64_t a_bytes, std::uint64_t a_likeBytes,
+		org::FrameArena::OversizeMemory a_memory = org::FrameArena::OversizeMemory::Arena);
+
 	/** @brief Every live RunSlots, so a stage's commit can move its staging run's values onto the run it submits. Thread-safe. */
 	using RunSlotsRegistry = org::RunSlotsRegistry;
 
