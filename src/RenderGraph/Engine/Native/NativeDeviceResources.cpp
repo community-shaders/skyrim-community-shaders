@@ -250,6 +250,76 @@ namespace RenderGraph::Engine::Native
 
 	namespace detail
 	{
+		/**
+		 * @brief Upload buffers for context writes (UpdateSubresource), as records, kept and reused like TextureUploadPool's: each
+		 * new one is a driver allocation and each drop a driver free. Sizes round up to a power of two; idle ones past a budget are
+		 * freed. A record's size is the size asked for; its buffer may be larger.
+		 */
+		class UploadRecordPool
+		{
+		public:
+			static UploadRecordPool& Get()
+			{
+				// Never destroyed, as TextureUploadPool.
+				static auto* pool = new UploadRecordPool();
+				return *pool;
+			}
+
+			/** @brief A record of at least a_bytes; a_make(record, capacity) makes a new one's buffer. Any thread. */
+			template <class Make>
+			std::shared_ptr<NativeResource> Take(uint64_t a_bytes, Make&& a_make)
+			{
+				const uint32_t size = SizeClass(a_bytes);
+				NativeResource* record = nullptr;
+				if (size < kClasses) {
+					std::scoped_lock lock(mutex);
+					if (!idle[size].empty()) {
+						record = idle[size].back();
+						idle[size].pop_back();
+						idleBytes -= kSmallest << size;
+					}
+				}
+				if (!record) {
+					auto made = std::make_unique<NativeResource>();
+					if (!a_make(*made, size < kClasses ? (kSmallest << size) : a_bytes))
+						return nullptr;
+					record = made.release();
+				}
+				record->size = a_bytes;
+				return std::shared_ptr<NativeResource>(record, [this, size](NativeResource* a_record) { Give(a_record, size); });
+			}
+
+		private:
+			static constexpr uint64_t kSmallest = 4ull << 10;
+			static constexpr uint32_t kClasses = 14;  // 4 KB to 32 MB; larger records are made and freed each time
+			static constexpr uint64_t kIdleBudget = 32ull << 20;
+
+			static uint32_t SizeClass(uint64_t a_bytes)
+			{
+				uint32_t size = 0;
+				while (size < kClasses && (kSmallest << size) < a_bytes)
+					++size;
+				return size;
+			}
+
+			void Give(NativeResource* a_record, uint32_t a_size)
+			{
+				if (a_size < kClasses) {
+					std::scoped_lock lock(mutex);
+					if (idleBytes + (kSmallest << a_size) <= kIdleBudget) {
+						idle[a_size].push_back(a_record);
+						idleBytes += kSmallest << a_size;
+						return;
+					}
+				}
+				delete a_record;
+			}
+
+			std::mutex mutex;
+			std::array<std::vector<NativeResource*>, kClasses> idle;
+			uint64_t idleBytes = 0;
+		};
+
 		rhi::ResourcePtr NativeResource::Rebind(rhi::ResourcePtr a_next, const DxvkOrgInteropImageInfo& a_image)
 		{
 			std::lock_guard guard(graphLock);
@@ -788,11 +858,11 @@ namespace RenderGraph::Engine::Native
 
 		std::shared_ptr<NativeResource> NativeState::MakeUpload(uint64_t a_size)
 		{
-			auto record = std::make_shared<NativeResource>();
-			record->name = "Native::Upload";
-			if (!MakeBufferResource(*record, (std::max)(a_size, uint64_t(1)), rhi::HeapType::Upload, false))
-				return nullptr;
-			return record;
+			const uint64_t bytes = (std::max)(a_size, uint64_t(1));
+			return UploadRecordPool::Get().Take(bytes, [&](NativeResource& a_record, uint64_t a_capacity) {
+				a_record.name = "Native::Upload";
+				return MakeBufferResource(a_record, a_capacity, rhi::HeapType::Upload, false);
+			});
 		}
 
 		bool NativeState::StageInitialData(rhi::ResourceHandle a_texture, const TextureRequest& a_request, rhi::Format a_format, uint32_t a_mips, uint32_t a_layers,
