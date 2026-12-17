@@ -1,0 +1,60 @@
+# Memory write validation (render-graph.md, "Memory write validation"). Guards and command checks run from the start. The
+# content check is armed for 60 presents at the start location and 30 in Dragonsreach: each list then runs alone and every
+# device-local buffer is hashed after it, so armed frames take seconds each. The self-test pass writes outside its declared
+# range once, at the first armed present; its "[MEMCHECK] self-test found:" lines show the checks work and are not errors.
+# Any "[MEMCHECK] error" fails the run. Async compute and defragmentation are off. Native Vulkan only: compose it as
+# native-vulkan+memcheck. Don't compose it with frame generation.
+extends = ["base"]
+
+[run]
+timeout_s = 1500
+
+[timeouts]
+step_wait = 900
+
+[org]
+memcheck = "content"
+memcheck_stop = "collect"
+memcheck_selftest = true
+async_compute = false
+defrag = false
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "call"
+arg = "org.memcheck=60"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "call"
+arg = "org.memcheck=30"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "dragonsreach"]
+no_log = ["[MEMCHECK] error"]

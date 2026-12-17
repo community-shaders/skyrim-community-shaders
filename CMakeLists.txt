@@ -60,6 +60,11 @@ option(
     ON
 )
 option(
+    CS_ORG_MEMCHECK
+    "Build the render graph's memory write validation (BasicRHI::MemCheck, ORG_MEMCHECK at run time). It does nothing until ORG_MEMCHECK turns it on. The Release and PR presets turn it off."
+    ON
+)
+option(
     AUTO_PLUGIN_DEPLOYMENT
     "Copy the build output and addons to env:CommunityShadersOutputDir."
     OFF

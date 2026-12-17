@@ -2529,6 +2529,104 @@
 			"description": "log each resource kept across frames (History or Persistent) that the frame writes before reading, so a Transient lifetime would do"
 		},
 		{
+			"name": "ORG_MEMCHECK",
+			"key": "org.memcheck",
+			"type": "enum",
+			"default": "0",
+			"choices": [
+				"0",
+				"guards",
+				"content"
+			],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "native Vulkan, builds with CS_ORG_MEMCHECK: memory write validation. guards: pads after every allocation, checked once per frame, and each list's copies, clears and attachments checked against its passes; content: also, while armed, one GPU operation at a time and every device-local buffer hashed after each list (render-graph.md, \"Memory write validation\")"
+		},
+		{
+			"name": "ORG_MEMCHECK_DIR",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "<dir>: where memcheck writes findings.jsonl and summary.json, instead of CommunityShaders-Memcheck\\<time> beside the log"
+		},
+		{
+			"name": "ORG_MEMCHECK_EXCLUDE",
+			"key": "org.memcheck_exclude",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "comma-separated resource name globs ('*', '?') that memcheck's content checks skip"
+		},
+		{
+			"name": "ORG_MEMCHECK_FRAMES",
+			"key": "org.memcheck_frames",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "<from>-<to>: memcheck's content checks run for those presents, counted from the first; the test command org.memcheck=<n> arms them too"
+		},
+		{
+			"name": "ORG_MEMCHECK_GUARD",
+			"key": "org.memcheck_guard",
+			"type": "int",
+			"default": "4096",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "bytes of pad memcheck keeps after every allocation in ORG's allocator blocks, rounded up to 256 (0: no pads)"
+		},
+		{
+			"name": "ORG_MEMCHECK_RESOURCES",
+			"key": "org.memcheck_resources",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "comma-separated resource name globs: memcheck's content checks look at these buffers only"
+		},
+		{
+			"name": "ORG_MEMCHECK_SELFTEST",
+			"key": "org.memcheck_selftest",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "true: memcheck submits one pass that declares bytes 0-4096 of its own buffer and also writes bytes 8192-12288, and logs what it finds as \"[MEMCHECK] self-test found:\" lines, not errors"
+		},
+		{
+			"name": "ORG_MEMCHECK_STOP",
+			"key": "org.memcheck_stop",
+			"type": "enum",
+			"default": "collect",
+			"choices": [
+				"collect",
+				"first",
+				"break"
+			],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "collect: memcheck logs findings and keeps going; first: the first error ends the game (fatal: memcheck: ...); break: as first, after breaking into an attached debugger"
+		},
+		{
+			"name": "ORG_MEMCHECK_STRICT",
+			"key": "org.memcheck_strict",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "true: writes by command lists that declare nothing are memcheck errors, not warnings"
+		},
+		{
 			"name": "ORG_RELOCATION_OVERLAP_CHECK",
 			"key": "org.relocation_overlap_check",
 			"type": "bool",

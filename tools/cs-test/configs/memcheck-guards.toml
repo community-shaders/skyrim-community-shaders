@@ -1,0 +1,7 @@
+# Memcheck's cheap mode: pads after every allocation in ORG's allocator blocks, checked once per frame, and each list's copies,
+# clears and attachment writes checked against its passes. Execution is unchanged. Add it after another native Vulkan config:
+# native-vulkan+cellfly+memcheck-guards. It sets no expectations, since arrays replace the config's own: errors are the log's
+# "[MEMCHECK] error" lines and the status report's memcheck.errors count.
+[org]
+memcheck = "guards"
+memcheck_selftest = true

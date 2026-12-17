@@ -132,7 +132,8 @@
                 "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "OFF",
                 "SC_COMPILE_PDB": "OFF",
                 "ZIP_TO_DIST": "OFF",
-                "AIO_ZIP_TO_DIST": "OFF"
+                "AIO_ZIP_TO_DIST": "OFF",
+                "CS_ORG_MEMCHECK": "OFF"
             }
         },
         {
@@ -142,6 +143,7 @@
             "cacheVariables": {
                 "CS_RELEASE_PROFILE": "ON",
                 "CS_DCLF_DIAGNOSTICS": "OFF",
+                "CS_ORG_MEMCHECK": "OFF",
                 "AFTERMATH": "ON",
                 "DEVBENCH_BRIDGE": "OFF",
                 "NVPERF_SUPPORT": "OFF",
