@@ -95,7 +95,7 @@ namespace PublishedResources
 			std::uint64_t entriesSerial = 0;
 			// Which entry exports a view, for ExportedId and IsExport: they are asked per draw and per texture slot. A versioned
 			// twin's export changes only when a version is adopted, at a frame's Begin, so the answers hold for one frame and one
-			// entriesSerial. Render owner.
+			// entriesSerial. One walk over the entries answers every view: a view missing from the map exports nothing. Render owner.
 			struct ExportAnswer
 			{
 				std::uint32_t first = UINT32_MAX;  // the first entry whose export it is
@@ -525,36 +525,42 @@ namespace PublishedResources
 
 	namespace
 	{
-		/** @brief Which entries export a view (State::exportAnswers). A cached entry is checked again before it is used. */
+		/** @brief Fills State::exportAnswers with every entry's export, in one walk over the entries. */
+		void BuildExportAnswers(State& a_state)
+		{
+			a_state.exportAnswers.clear();
+			for (std::uint32_t i = 0; i < a_state.entries.size(); ++i) {
+				const auto* view = ExportOf(a_state.entries[i]);
+				if (!view)
+					continue;
+				auto& answer = a_state.exportAnswers[view];
+				if (answer.first == UINT32_MAX)
+					answer.first = i;
+				if (answer.named == UINT32_MAX && !a_state.entries[i].id.empty())
+					answer.named = i;
+			}
+		}
+
+		/** @brief Which entries export a view (State::exportAnswers). A found answer is checked again before it is used. */
 		State::ExportAnswer ExportAnswerOf(const ID3D11ShaderResourceView* a_view)
 		{
 			CheckThread();
 			auto& state = Published();
 			const std::uint64_t frame = RenderGraph::Frame::Driver::Current().frame;
 			if (state.exportAnswersFrame != frame || state.exportAnswersSerial != state.entriesSerial) {
-				state.exportAnswers.clear();
+				BuildExportAnswers(state);
 				state.exportAnswersFrame = frame;
 				state.exportAnswersSerial = state.entriesSerial;
 			}
-			if (const auto found = state.exportAnswers.find(a_view); found != state.exportAnswers.end()) {
-				const auto answer = found->second;
-				const bool current = answer.first == UINT32_MAX || ExportOf(state.entries[answer.first]) == a_view;
-				if (current)
-					return answer;
-			}
-			State::ExportAnswer answer;
-			for (std::uint32_t i = 0; i < state.entries.size(); ++i) {
-				if (ExportOf(state.entries[i]) != a_view)
-					continue;
-				if (answer.first == UINT32_MAX)
-					answer.first = i;
-				if (!state.entries[i].id.empty()) {
-					answer.named = i;
-					break;
-				}
-			}
-			state.exportAnswers[a_view] = answer;
-			return answer;
+			const auto found = state.exportAnswers.find(a_view);
+			if (found == state.exportAnswers.end())
+				return {};
+			if (ExportOf(state.entries[found->second.first]) == a_view)
+				return found->second;
+			// An export changed inside the frame: walk again.
+			BuildExportAnswers(state);
+			const auto again = state.exportAnswers.find(a_view);
+			return again != state.exportAnswers.end() ? again->second : State::ExportAnswer{};
 		}
 	}
 
