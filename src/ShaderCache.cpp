@@ -2174,6 +2174,7 @@ namespace SIE
 		{
 			std::unique_lock lockM{ mapMutex };
 			shaderMap.clear();
+			++shaderMapChanges;
 		}
 		{
 			std::unique_lock lockH{ hlslMapMutex };
@@ -2234,6 +2235,7 @@ namespace SIE
 			{
 				std::unique_lock lockM{ mapMutex };
 				shaderMap.erase(entry.key);
+				++shaderMapChanges;
 			}
 
 			// Handle vertex, pixel, and compute shaders (each will lock)
@@ -2308,6 +2310,7 @@ namespace SIE
 		{
 			std::unique_lock lockM{ mapMutex };
 			shaderMap.insert_or_assign(key, ShaderCacheResult{ std::move(shared), status, system_clock::now(), fromDisk });
+			++shaderMapChanges;
 		}
 		mapCV.notify_all();  // wake threads waiting on a Pending→Completed/Failed transition
 		const std::wstring path = SIE::SShaderCache::GetShaderPath(SIE::SShaderCache::GetSourceName(shader));
@@ -2373,6 +2376,7 @@ namespace SIE
 
 		// Claim the slot as Pending before releasing the lock
 		shaderMap.insert_or_assign(key, ShaderCacheResult{ nullptr, ShaderCompilationTask::Status::Pending, system_clock::now() });
+		++shaderMapChanges;
 		return { ClaimResult::Claimed, nullptr };
 	}
 
@@ -2384,6 +2388,7 @@ namespace SIE
 			auto it = shaderMap.find(key);
 			if (it != shaderMap.end() && it->second.status == ShaderCompilationTask::Status::Pending) {
 				it->second = ShaderCacheResult{ nullptr, ShaderCompilationTask::Status::Failed, system_clock::now() };
+				++shaderMapChanges;
 				changed = true;
 			}
 		}
@@ -2922,13 +2927,17 @@ namespace SIE
 	uint64_t ShaderCache::GetCurrentFailedCount()
 	{
 		std::scoped_lock lock(mapMutex);
-		uint64_t count = 0;
-		for (const auto& [key, result] : shaderMap) {
-			if (result.status == ShaderCompilationTask::Status::Failed) {
-				++count;
+		// Counted again only after the map changed.
+		if (failedCountChanges != shaderMapChanges) {
+			failedCount = 0;
+			for (const auto& [key, result] : shaderMap) {
+				if (result.status == ShaderCompilationTask::Status::Failed) {
+					++failedCount;
+				}
 			}
+			failedCountChanges = shaderMapChanges;
 		}
-		return count;
+		return failedCount;
 	}
 
 	uint64_t ShaderCache::GetTotalTasks()
@@ -3045,6 +3054,7 @@ namespace SIE
 
 		std::unique_lock lockM{ SIE::ShaderCache::mapMutex };
 		logger::debug("Clearing shaderMap of {}", shaderTypeStr);
+		++shaderMapChanges;
 		for (auto it = shaderMap.begin(); it != shaderMap.end();) {
 			auto typeInKey = SIE::SShaderCache::GetTypeFromShaderString(it->first);
 			if (typeInKey == shaderTypeStr) {

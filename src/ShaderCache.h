@@ -979,6 +979,11 @@ namespace SIE
 		bool compilationStopped = false;
 		ankerl::unordered_dense::map<std::string, ShaderCacheResult> shaderMap{};
 		std::mutex mapMutex;                                                                      // guard for shaderMap
+		// Under mapMutex: bumped by every change of shaderMap, and the failed count as of the last GetCurrentFailedCount, which the
+		// overlay asks every frame.
+		std::uint64_t shaderMapChanges = 0;
+		std::uint64_t failedCountChanges = UINT64_MAX;
+		std::uint64_t failedCount = 0;
 		std::condition_variable mapCV;                                                            // signalled when a Pending entry transitions to Completed/Failed
 		ankerl::unordered_dense::map<std::string, system_clock::time_point> modifiedShaderMap{};  // hashmap when a shader source file last modified
 		std::mutex modifiedMapMutex;                                                              // guard for modifiedShaderMap
