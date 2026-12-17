@@ -1,5 +1,6 @@
 #include "RuntimeDynamicLOD.h"
 
+#include "LinearLighting.h"
 #include "Menu.h"
 #include "RuntimeDynamicLOD/LargeReferenceFix.h"
 #include "Utils/FileSystem.h"
@@ -121,6 +122,15 @@ namespace
 		request["trees"]["enabled"] = a_settings.Trees;
 		request["grass"]["enabled"] = a_settings.Grass;
 		request["occlusion"]["enabled"] = a_settings.Occlusion;
+		// LOD shaders draw every texture as a legacy diffuse: True PBR materials are baked to the one that shows the same
+		// colour under the lighting CS draws with now, Linear Lighting's or the gamma pipeline's.
+		const auto& linearLighting = globals::features::linearLighting;
+		auto& materials = request["materials"];
+		materials["model"] = "communityShaders";
+		materials["linearLighting"] = linearLighting.IsLinearLightingActive();
+		materials["diffuseGamma"] = linearLighting.settings.diffuseGamma;
+		materials["diffuseMidReflectance"] = linearLighting.settings.diffuseMidReflectance;
+		materials["diffuseWhiteReflectance"] = linearLighting.settings.diffuseWhiteReflectance;
 		if (const auto worldspaces = SplitNames(a_settings.Worldspaces); !worldspaces.empty())
 			request["worldspaces"] = worldspaces;
 
