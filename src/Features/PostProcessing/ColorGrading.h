@@ -59,6 +59,8 @@ struct ColorGrading : public PostProcessFeature
 		uint32_t height = 0;
 		uint32_t depth = 0;
 		bool from2D = false;
+		bool attempted = false;
+		bool attemptedExists = false;
 		std::string error;
 		std::filesystem::path resolvedPath;
 		std::filesystem::file_time_type lastWriteTime{};
@@ -69,7 +71,7 @@ struct ColorGrading : public PostProcessFeature
 
 	struct ResolvedDisplayLutSlot
 	{
-		ID3D11ShaderResourceView* srv = nullptr;
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
 		uint32_t width = 0;
 		uint32_t height = 0;
 		uint32_t depth = 0;
@@ -83,7 +85,7 @@ struct ColorGrading : public PostProcessFeature
 
 	struct ResolvedFinishingLutSlot
 	{
-		ID3D11ShaderResourceView* srv = nullptr;
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
 		uint32_t width = 0;
 		uint32_t height = 0;
 		uint32_t depth = 0;

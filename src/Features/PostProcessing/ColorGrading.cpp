@@ -1308,7 +1308,7 @@ void ColorGrading::UpdateConstantsAndLUT()
 		cbSlot.logMode = static_cast<uint>(slot.logMode);
 		cbSlot.supportsHDR = slot.supportsHDR ? 1u : 0u;
 		currentExternalVersions[i] = slot.resourceVersion;
-		externalLutSRVs[i] = slot.srv;
+		externalLutSRVs[i] = slot.srv.get();
 	}
 
 	for (size_t i = 0; i < activeFinishingLuts.size(); ++i) {
@@ -1320,7 +1320,7 @@ void ColorGrading::UpdateConstantsAndLUT()
 			slot.effectiveWeight
 		};
 		currentExternalVersions[kMaxExternalLuts + i] = slot.resourceVersion;
-		externalLutSRVs[kMaxExternalLuts + i] = slot.srv;
+		externalLutSRVs[kMaxExternalLuts + i] = slot.srv.get();
 	}
 
 	colorCB->Update(colorCBData);
@@ -1389,9 +1389,9 @@ void ColorGrading::Draw(TextureInfo& inout_tex)
 		srvs[1] = texLUT->srv.get();
 		if (settings.skipLUT) {
 			for (size_t i = 0; i < activeDisplayLuts.size(); ++i)
-				srvs[2 + i] = activeDisplayLuts[i].srv;
+				srvs[2 + i] = activeDisplayLuts[i].srv.get();
 			for (size_t i = 0; i < activeFinishingLuts.size(); ++i)
-				srvs[2 + kMaxExternalLuts + i] = activeFinishingLuts[i].srv;
+				srvs[2 + kMaxExternalLuts + i] = activeFinishingLuts[i].srv.get();
 		}
 
 		ID3D11Buffer* psCB = colorCB->CB();
@@ -1449,9 +1449,9 @@ void ColorGrading::FinishDraw(const Texture2D& colorOutput)
 		curveSRVs[1] = texLUT ? texLUT->srv.get() : nullptr;
 		if (settings.skipLUT) {
 			for (size_t i = 0; i < activeDisplayLuts.size(); ++i)
-				curveSRVs[2 + i] = activeDisplayLuts[i].srv;
+				curveSRVs[2 + i] = activeDisplayLuts[i].srv.get();
 			for (size_t i = 0; i < activeFinishingLuts.size(); ++i)
-				curveSRVs[2 + kMaxExternalLuts + i] = activeFinishingLuts[i].srv;
+				curveSRVs[2 + kMaxExternalLuts + i] = activeFinishingLuts[i].srv.get();
 		}
 
 		const auto restoreVertexCB = BindVertexConstants(context, curveCB);
@@ -1565,17 +1565,20 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 	const bool exists = std::filesystem::is_regular_file(resolved, ec);
 	const auto writeTime = exists ? std::filesystem::last_write_time(resolved, ec) : std::filesystem::file_time_type{};
 
-	const bool sameSource = entry.resolvedPath == resolved &&
+	const bool sameSource = entry.attempted &&
+	                        entry.attemptedExists == exists &&
+	                        entry.resolvedPath == resolved &&
 	                        entry.attemptedPackId == activePackId &&
 	                        entry.attemptedScenePackIds == scenePackIds &&
-	                        ((exists && entry.texture != nullptr && entry.lastWriteTime == writeTime) ||
-								(!exists && entry.texture == nullptr && !entry.error.empty()));
+	                        (!exists || entry.lastWriteTime == writeTime);
 	if (sameSource)
 		return &entry;
 
 	entry.texture.reset();
 	entry.width = entry.height = entry.depth = 0;
 	entry.from2D = false;
+	entry.attempted = false;
+	entry.attemptedExists = exists;
 	entry.error.clear();
 	entry.resolvedPath = resolved;
 	entry.lastWriteTime = writeTime;
@@ -1587,10 +1590,12 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 			TKEY("lut_invalid_extension"),
 			{ { "extension", resolved.extension().string() } },
 			"Invalid extension: {extension}. Only DDS, PNG and BMP are supported.");
+		entry.attempted = true;
 		return &entry;
 	}
 	if (!exists) {
 		entry.error = T(TKEY("lut_file_not_found"), "LUT file not found.");
+		entry.attempted = true;
 		return &entry;
 	}
 
@@ -1599,6 +1604,7 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 		entry.error = T(TKEY("lut_device_unavailable"), "Graphics device unavailable.");
 		return &entry;
 	}
+	entry.attempted = true;
 
 	DirectX::ScratchImage loaded;
 	const auto ext = Util::ToLower(resolved.extension().string());
@@ -1785,7 +1791,7 @@ void ColorGrading::ResolveActiveExternalLuts()
 				continue;
 
 			activeDisplayLuts.push_back({
-				.srv = loaded->texture->srv.get(),
+				.srv = loaded->texture->srv,
 				.width = loaded->width,
 				.height = loaded->height,
 				.depth = loaded->depth,
@@ -1848,7 +1854,7 @@ void ColorGrading::ResolveActiveExternalLuts()
 				continue;
 
 			activeFinishingLuts.push_back({
-				.srv = loaded->texture->srv.get(),
+				.srv = loaded->texture->srv,
 				.width = loaded->width,
 				.height = loaded->height,
 				.depth = loaded->depth,
