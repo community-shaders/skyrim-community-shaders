@@ -16,6 +16,7 @@
 // - strict-lights.txt: every portal-strict light (Light Limit Fix's strict flag) whose engine rooms changed in the window, with
 //   the rooms holding its position.
 // - shadow-picks.csv: the render side's shadow lights per render frame (NoteShadowPicks): candidates, picks, mask, slices, drawn.
+// - local-shadows.csv: Light Limit Fix's local shadow cache per frame (NoteLocalShadows): each light's copy, slices and radii.
 // Recording costs one relaxed load per call site when no capture records. Producers copy values on their own thread; nothing
 // here dereferences an engine pointer after the call. The packaging worker evaluates the roots against held contexts.
 
@@ -154,6 +155,28 @@ namespace DCLF::Features::Portals::History
 	};
 	/** @brief The render frame's shadow lights. a_source says who picked: "game half", "render pick". */
 	void NoteShadowPicks(std::uint64_t a_renderFrame, std::uint32_t a_sceneFrame, std::string_view a_source, std::span<const ShadowPick> a_picks);
+
+	/**
+	 * @brief One light Light Limit Fix's local shadow cache looked at in a frame: whether it copied the light's map, from and to
+	 * which slice, and the radii a lookup depends on. A paraboloid map stores distance / radius, so the lookup must divide by the
+	 * radius the map was drawn with; the tracked radius is the one the cache's caster tracking read with its other inputs.
+	 */
+	struct LocalShadowRow
+	{
+		const void* light = nullptr;  // a key
+		const char* type = "";        // "spot", "hemisphere", "omni", empty when not read
+		const char* outcome = "";     // "copied", or why not
+		std::uint32_t claims = 0;     // casters claiming its engine slice this frame
+		std::int32_t target = -1;
+		std::uint32_t engineSlice = ~0u;
+		std::int32_t cacheSlice = -1;
+		float mapRadius = 0.0f;      // the draw's
+		float lookupRadius = 0.0f;   // what the cache's data holds for the lookup (Params.y), 0 when it holds none
+		float trackedRadius = 0.0f;  // the caster tracking's
+		float depthBias = 0.0f;      // the lookup's bias (Params.z), in the map's depth units
+	};
+	/** @brief The cache's lights of one frame. a_inputs is the snapshot id of the caster tracking's inputs, 0 when read live. */
+	void NoteLocalShadows(std::uint64_t a_renderFrame, std::uint32_t a_cacheFrame, std::uint64_t a_inputs, std::span<const LocalShadowRow> a_rows);
 
 	// --- The shadow light selection (its game half in native) ---
 

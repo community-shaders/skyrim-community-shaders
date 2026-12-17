@@ -58,12 +58,20 @@ namespace DCLF::Features::Portals::History
 			std::vector<ShadowPick> picks;
 		};
 		std::vector<PickFrame> picks;
+		struct LocalShadowFrame
+		{
+			std::uint64_t renderFrame = 0;
+			std::uint32_t cacheFrame = 0;
+			std::uint64_t inputs = 0;
+			std::vector<LocalShadowRow> rows;
+		};
+		std::vector<LocalShadowFrame> localShadows;
 		std::vector<LightRow> lights;
 		std::size_t lightsDropped = 0;
 		std::vector<std::string> strict;
 		ankerl::unordered_dense::map<const void*, std::vector<std::int32_t>> strictLast;
 		std::vector<std::string> timeline;
-		std::size_t dropped = 0;  // walk, view and pick rows past kMaxFrames
+		std::size_t dropped = 0;  // walk, view, pick and local shadow rows past kMaxFrames
 	};
 
 	namespace
@@ -482,6 +490,39 @@ namespace DCLF::Features::Portals::History
 			return out;
 		}
 
+		std::string LocalShadowsCsv(const Recording& a_r)
+		{
+			std::string out =
+				"render_frame,cache_frame,inputs_snapshot,light,type,outcome,claims,target,engine_slice,cache_slice,map_radius,lookup_radius,"
+				"tracked_radius,depth_bias,lookup_error,tracked_error,flags\n";
+			auto it = std::back_inserter(out);
+			// The depth error at the light's radius when a lookup divides by a_radius instead of the map's, in bias units: past 1 the
+			// lookup shadows the surface itself (a smaller radius) or loses the shadow (a larger one) before the radius is reached.
+			const auto error = [](const LocalShadowRow& a_row, float a_radius) {
+				if (a_row.mapRadius <= 0.0f || a_radius <= 0.0f || a_row.depthBias <= 0.0f)
+					return 0.0f;
+				return std::abs(a_row.mapRadius / a_radius - 1.0f) / a_row.depthBias;
+			};
+			for (const auto& frame : a_r.localShadows)
+				for (const auto& row : frame.rows) {
+					const float lookup = error(row, row.lookupRadius);
+					const float tracked = error(row, row.trackedRadius);
+					std::string flags;
+					if (lookup > 1.0f)
+						flags += "LOOKUP-DIFFERS ";
+					if (tracked > 1.0f)
+						flags += "TRACKED-DIFFERS ";
+					if (row.claims > 1)
+						flags += "SLICE-SHARED ";
+					if (!flags.empty())
+						flags.pop_back();
+					fmt::format_to(it, "{},{},{},{},{},{},{},{},{},{},{:.2f},{:.2f},{:.2f},{:.6f},{:.2f},{:.2f},{}\n", frame.renderFrame, frame.cacheFrame, frame.inputs,
+						row.light, row.type, Csv(row.outcome), row.claims, row.target, row.engineSlice == ~0u ? std::string() : std::to_string(row.engineSlice),
+						row.cacheSlice, row.mapRadius, row.lookupRadius, row.trackedRadius, row.depthBias, lookup, tracked, flags);
+				}
+			return out;
+		}
+
 		std::string GraphText(const Recording& a_r)
 		{
 			std::string out = fmt::format("DCLF capture {}: the portal graph at the window's first walk and at each change in it, read by the walk's thread.\n", a_r.capture);
@@ -540,7 +581,15 @@ namespace DCLF::Features::Portals::History
 			"                  no engine room holds the light.\n"
 			"strict-lights.txt every portal-strict light (Light Limit Fix's strict flag) when its engine rooms change, with the holding rooms.\n"
 			"shadow-picks.csv  the render side's shadow lights per render frame: candidates, which were picked and why, mask and slices, and\n"
-			"                  whether DCLF drew their maps.\n";
+			"                  whether DCLF drew their maps.\n"
+			"local-shadows.csv Light Limit Fix's local shadow cache per frame: every light it looked at, whether it copied the light's map and\n"
+			"                  why not, the engine and cache slices, and the radii a lookup depends on. A paraboloid map stores distance /\n"
+			"                  radius, so a lookup must divide by the radius the map was drawn with (map_radius); lookup_radius is what\n"
+			"                  the cache's data holds, tracked_radius the caster tracking's. The errors are the depth error at the light's\n"
+			"                  radius, in units of the lookup's bias. flags: LOOKUP-DIFFERS the lookup's radius is not the map's by more\n"
+			"                  than the bias (shadows that flicker with the light's radius: whole surfaces dark past a sphere, or shadows\n"
+			"                  gone); TRACKED-DIFFERS the tracking's radius is not the map's, so its inputs and the light set come from\n"
+			"                  different moments; SLICE-SHARED more than one caster named the engine slice, and none was copied.\n";
 	}
 
 	void Begin(std::uint32_t a_capture)
@@ -604,6 +653,7 @@ namespace DCLF::Features::Portals::History
 		files.emplace_back("lights.csv", LightsCsv(a_r));
 		files.emplace_back("strict-lights.txt", StrictText(a_r));
 		files.emplace_back("shadow-picks.csv", PicksCsv(a_r));
+		files.emplace_back("local-shadows.csv", LocalShadowsCsv(a_r));
 		// The contexts are not needed past this.
 		a_r.contexts.clear();
 		return files;
@@ -689,6 +739,17 @@ namespace DCLF::Features::Portals::History
 				return;
 			}
 			a_r.picks.push_back({ a_renderFrame, a_sceneFrame, std::string(a_source), { a_picks.begin(), a_picks.end() } });
+		});
+	}
+
+	void NoteLocalShadows(std::uint64_t a_renderFrame, std::uint32_t a_cacheFrame, std::uint64_t a_inputs, std::span<const LocalShadowRow> a_rows)
+	{
+		WithRecording([&](Recording& a_r) {
+			if (a_r.localShadows.size() >= kMaxFrames) {
+				++a_r.dropped;
+				return;
+			}
+			a_r.localShadows.push_back({ a_renderFrame, a_cacheFrame, a_inputs, { a_rows.begin(), a_rows.end() } });
 		});
 	}
 
