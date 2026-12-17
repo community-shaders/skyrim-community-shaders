@@ -2896,6 +2896,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 	GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material,
 		uvOriginal);
+#	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
+	// Multi-bounce AO exceeds 1 on bright base colors; Masks2 is UNORM, so only the part it can store is taken out.
+	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material)) : 1.0f;
+#	endif
 
 #	if defined(WETNESS_EFFECTS)
 #		if defined(DYNAMIC_CUBEMAPS)
@@ -3295,23 +3299,37 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float masksZ = Color::RGBToYCoCg(directionalAmbientColor).x;
 #		endif
 
+	float masks2AO = vertexAO;
 #		if defined(SSS) && defined(SKIN)
 	float skinSSSAmount = baseColor.a;
 #			if defined(CS_SKIN_SHADING)
 	if (skinEnabled)
 		skinSSSAmount *= skinData.sssParams.z;
 #			endif
-	psout.Masks = float4(saturate(skinSSSAmount), !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsBeastRace), masksZ, psout.Diffuse.w);
+	// Amounts below the smallest normal R11G11B10_FLOAT value are snapped to 0, so the stored amount is nonzero
+	// exactly where this pass takes the AO out of the albedo.
+	skinSSSAmount = skinSSSAmount < 6.103515625e-5 ? 0.0 : saturate(skinSSSAmount);
+	if (skinSSSAmount > 0.0) {
+		// Post-scatter SSS divides the lit color by the albedo, and direct light never gets the skin AO map. Keep that
+		// AO out of the albedo, or occluded texels scatter amplified light into their neighbours. Masks2.x carries it
+		// for the composite to put back.
+		masks2AO = 1.0;
+#			if defined(CS_SKIN_SHADING)
+		masks2AO = skinDiffuseAO;
+		psout.Albedo.xyz /= max(skinDiffuseAO, EPSILON_DIVISION);
+#			endif
+	}
+	psout.Masks = float4(skinSSSAmount, !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsBeastRace), masksZ, psout.Diffuse.w);
 #		else
 	psout.Masks = float4(0, 0, masksZ, psout.Diffuse.w);
 #		endif
 
-	// Stored as 1 - vertexAO so the cleared default (0) means no occlusion
-	// for pixels that do not write to this RT (sky, water, grass, effects).
+	// Stored as 1 - AO so the cleared default (0) means no occlusion
+	// for pixels nothing writes (sky, water).
 #		if defined(LANDSCAPE) || defined(LODLANDSCAPE) || defined(LODLANDNOISE)
 	psout.Masks2 = float4(1.0 - vertexAO, GBuffer::LandscapeMask, 0, psout.Diffuse.w);
 #		else
-	psout.Masks2 = float4(1.0 - vertexAO, 0, 0, psout.Diffuse.w);
+	psout.Masks2 = float4(1.0 - masks2AO, 0, 0, psout.Diffuse.w);
 #		endif
 
 	// Additive layers (e.g. weapon blood sheen) only add light, so keep the normals and glossiness beneath them

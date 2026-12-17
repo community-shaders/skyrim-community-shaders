@@ -110,6 +110,14 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 	float3 diffuseColor = PreExposure::Decode(MainRW[dispatchID.xy].xyz);
 	float3 specularColor = PreExposure::Decode(SpecularTexture[dispatchID.xy]);
 	float3 albedo = AlbedoTexture[dispatchID.xy];
+#if defined(SSGI) || defined(DEBUG)
+	// Masks2.x stores 1 - AO. Subsurface skin (Masks.x > 0) stores the skin AO that Lighting kept out of its albedo
+	// for SSS; every other surface stores vertex AO.
+	const bool subsurfaceSkin = MasksTexture[dispatchID.xy].x > 0.0;
+	const float masks2AO = 1.0 - Masks2Texture[dispatchID.xy].x;
+	if (subsurfaceSkin)
+		albedo *= masks2AO;
+#endif
 
 	float depth = DepthTexture[dispatchID.xy];
 	float4 positionWS = float4(2 * float2(uv.x, -uv.y + 1) - 1, depth, 1);
@@ -141,9 +149,9 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 	float3 ssgiIl;
 	SampleSSGI(dispatchID.xy, normalWS, ssgiAo, ssgiIl);
 
-	// Masks2.x stores 1 - vertexAO (Lighting.hlsl only); cleared to 0 for
-	// pixels with no vertex AO contribution, so vertexAO defaults to 1.
-	float vertexAO = 1.0 - Masks2Texture[dispatchID.xy].x;
+	// Masks2 is cleared to 0 for pixels with no vertex AO contribution, so vertexAO defaults to 1. Subsurface skin keeps
+	// its skin AO there instead, and as FaceGen it has no vertex AO.
+	float vertexAO = subsurfaceSkin ? 1.0 : masks2AO;
 	ssgiAo = saturate(ssgiAo / max(vertexAO, EPSILON_DIVISION));
 
 	float3 linAlbedo = ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
