@@ -129,6 +129,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_NATIVE_D3D11" },
 			{ .name = "CS_NATIVE_INACTIVE_PACE", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: native's render thread keeps rendering at full rate while the game is deactivated (Main::SetActive(false)) instead of once every 50 ms, as the engine's loop passes" },
 			{ .name = "CS_NATIVE_MOVE_END_WAIT", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: a frame-rate limiter another plugin runs inside Renderer::End (SSE Display Tweaks) holds native's recorded frames there, instead of the render thread sleeping that long before the next frame" },
+			{ .name = "CS_NATIVE_UPLOAD_SEGMENTS", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: each native texture's initial data is staged in an upload buffer of its own (power-of-two sizes, idle ones kept up to 64 MB) instead of a range of a 64 MB upload segment" },
 			{ .name = "CS_NVPERF_BASELINE" },
 			{ .name = "CS_NVPERF_HALF_WIDTH" },
 			{ .name = "CS_NVPERF_LABEL" },
