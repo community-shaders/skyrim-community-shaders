@@ -10,9 +10,9 @@
 namespace SoftGlow
 {
 	// Scene luminance after exposure, where middle grey is 0.18.
-	static const float kBrightStart = 0.35;   // Brights Only starts to let light through
-	static const float kBrightStops = 2.0;    // and passes all of it this many stops higher
-	static const float kMaxLuminance = 8.0;   // brighter light gives up no more than this
+	static const float kBrightStart = 0.35;  // Brights Only starts to let light through
+	static const float kBrightStops = 2.0;   // and passes all of it this many stops higher
+	static const float kMaxLuminance = 8.0;  // brighter light gives up no more than this
 
 	bool3 IsFinitePositive(float3 value)
 	{

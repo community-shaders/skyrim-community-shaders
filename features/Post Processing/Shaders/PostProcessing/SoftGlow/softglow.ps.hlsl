@@ -52,10 +52,10 @@ float4 PS_Source(FullscreenTriangleVSOutput input) : SV_Target
 	float3 result = 0.0;
 	[unroll] for (int y = 0; y < 4; ++y)
 		[unroll] for (int x = 0; x < 4; ++x)
-		{
-			float3 color = PreExposure::Decode(TexInput.Load(int3(clamp(corner + int2(x, y), 0, last), 0)).rgb);
-			result += weights[x] * weights[y] * SoftGlow::Source(color, exposure, BrightsOnly);
-		}
+	{
+		float3 color = PreExposure::Decode(TexInput.Load(int3(clamp(corner + int2(x, y), 0, last), 0)).rgb);
+		result += weights[x] * weights[y] * SoftGlow::Source(color, exposure, BrightsOnly);
+	}
 	return float4(min(PreExposure::Encode(result), 65504.0), 1.0);
 }
 

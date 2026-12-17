@@ -221,7 +221,8 @@ Composite::Output Composite::Draw(TextureInfo& inout_tex, ColorGrading* grading,
 	//   b3 = final bloom/flare sampling and soft glow parameters
 	//   s0 = linear clamp (local exposure and flare), s1 = linear border (bloom), s3 = linear clamp (soft glow)
 	std::array<ID3D11ShaderResourceView*, 17> srvs = {};
-	const uint srvCount = hasSoftGlow ? 17 : applyLUT ? 16 : (hasPhysical ? 15 : 8);
+	const uint srvCount = hasSoftGlow ? 17 : applyLUT ? 16 :
+	                                                    (hasPhysical ? 15 : 8);
 
 	srvs[0] = inout_tex.srv;
 	if (applyLUT)
