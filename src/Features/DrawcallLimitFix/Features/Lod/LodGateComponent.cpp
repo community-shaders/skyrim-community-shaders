@@ -5,6 +5,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
+#include "Features/DrawcallLimitFix/Features/Lod/LodGateTrace.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
 
 #include <algorithm>
@@ -163,6 +164,7 @@ namespace DCLF::Features::Lod::Gates
 			} else {
 				++gateStats.retiredFlipped;
 			}
+			Trace::NoteRetired(a_token, a_forced);
 			lodGates.erase(it);
 			a_context.SetCommitLive(!lodGates.empty());
 		}
@@ -282,6 +284,9 @@ namespace DCLF::Features::Lod::Gates
 			gateStats.requestToFlipFrames.push_back(gate.flipFrame >= gate.stampFrame ? gate.flipFrame - gate.stampFrame : 0u);
 			a_context.PublishDelta(std::make_shared<const GateFlip>(std::move(flip)));
 		}
+		if (Trace::Active())
+			for (const auto& [token, gate] : state.lodGates)
+				Trace::NoteGate(token, gate);
 	}
 
 	void Take(const Api::CoordinatorComponentContext& a_context)

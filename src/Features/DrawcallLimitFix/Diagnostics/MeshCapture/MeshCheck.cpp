@@ -331,6 +331,34 @@ namespace DCLF::Diagnostics::MeshCapture
 		mesh.pixels += a_pixels;
 	}
 
+	void WaitForGpu(const char* a_why)
+	{
+		auto& runtime = RenderGraphRuntime::Get();
+		auto* host = runtime.Host();
+		if (!host)
+			throw std::runtime_error("the render graph is gone");
+		runtime.FlushPendingStreamWork();
+		runtime.DrainSubmissions(a_why, true);
+		if (!org::host::SubmittedPoint(*host).Wait(kGpuTimeoutMs))
+			throw std::runtime_error("the GPU did not finish its work in time");
+	}
+
+	std::vector<std::byte> ReadBuffer(const std::shared_ptr<org::Buffer>& a_buffer, std::uint64_t a_offset, std::uint64_t a_bytes)
+	{
+		std::vector<std::byte> out;
+		if (!a_buffer || !a_bytes)
+			return out;
+		if (a_offset + a_bytes > a_buffer->GetSize())
+			throw std::runtime_error("the read runs past the buffer");
+		const auto host = HostBuffer(a_bytes, rhi::HeapType::Readback, "cs.dclf.capture.read");
+		const Copier::Region region{ host->GetAPIResource().GetHandle(), a_buffer->GetAPIResource().GetHandle(), 0, a_offset, a_bytes };
+		Copier().Copy({ &region, 1 });
+		out.resize(a_bytes);
+		std::memcpy(out.data(), Map(host), a_bytes);
+		host->GetAPIResource().Unmap(0, 0);
+		return out;
+	}
+
 	bool IsObjectLod(const RE::BSGeometry* a_geometry)
 	{
 		return a_geometry && a_geometry->GetType().get() == RE::BSGeometry::Type::kSubIndexTriShape;

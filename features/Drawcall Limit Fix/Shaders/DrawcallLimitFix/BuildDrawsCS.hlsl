@@ -470,6 +470,11 @@ static const uint kVisibilityVerdictMask = 3;
 static const uint kVisibilityDepthDrawn = 4;
 static const uint kVisibilityColourDrawn = 8;
 static const uint kVisibilityStampShift = 4;
+// A deferred range object's (water's) verdict. Visible means appended; the others name the test that dropped it. Nothing on the GPU
+// reads these words back. The diagnostic capture reads them (Features/Water/Diagnostics/WaterShapes.h).
+static const uint kDeferredFrustum = kVisibilityRejectedFinal;
+static const uint kDeferredOccluded = kVisibilityOccludedRetest;  // the HZB. Final: no phase 2 runs over deferred inputs
+static const uint kDeferredUndrawable = kVisibilityUnpublished;   // the input has no drawable key
 // A clamped shadow view pancakes casters in front of its near plane onto it, so keep them.
 bool NoNearPlane() { return (CullFlags & 0x200) != 0; }
 // The volumetric lighting copy's views draw only volumetric-only casters, every other shadow view the rest.
@@ -1402,20 +1407,22 @@ void BuildInput(uint draw, DrawInputWords a_words)
 	if (keyWord == 0 && (a_words.words[1].x & kViewWater) != 0) {
 		if (phase != kPhaseColour)
 			return;  // the depth segment never submits one
-		bool deferredCulled = !drawable;
+		uint deferredVerdict = drawable ? kVisibilityVisible : kDeferredUndrawable;
 		if (drawable && CullMode() != 0) {
 			count.InterlockedAdd(kCountDeferredTested, 1, scratch);
 			const float4 bound = ObjectRow(objectIndex, kObjectBoundRow);
-			deferredCulled = Culled(bound.xyz, bound.w);
-			if (!deferredCulled) {
+			if (Culled(bound.xyz, bound.w)) {
+				deferredVerdict = kDeferredFrustum;
+			} else {
 				count.InterlockedAdd(kCountDeferredInView, 1, scratch);
 				if (CullMode() >= 2 && Occluded(bound.xyz, bound.w)) {
-					deferredCulled = true;
+					deferredVerdict = kDeferredOccluded;
 					count.InterlockedAdd(kCountDeferredOccluded, 1, scratch);
 				}
 			}
 		}
-		visibility.Store(objectIndex * 4, (VisibilityStamp << kVisibilityStampShift) | (deferredCulled ? kVisibilityRejectedFinal : (kVisibilityVisible | kVisibilityColourDrawn)));
+		const bool deferredCulled = deferredVerdict != kVisibilityVisible;
+		visibility.Store(objectIndex * 4, (VisibilityStamp << kVisibilityStampShift) | deferredVerdict | (deferredCulled ? 0u : kVisibilityColourDrawn));
 		if (!deferredCulled)
 			AppendDeferred(input.x, RowsOf(rowsWord), objectWord, input.z, a_words.words[2].w);
 		return;

@@ -1,13 +1,16 @@
 // The water census: every water shape DCLF tracks, how the port classified it, and Core's verdict now.
 // The port's derive queues each classification. The census component takes the queue at the end of each walk, files each tracked
 // shape by where it hangs (WaterLOD, the water system's root, or a cell's category nodes) and reads Core's verdict back. A report
-// line, at the report schedule, counts them. Each shape is also logged once.
+// line, at the report schedule, counts them. Each shape is also logged once. While a capture records, each walk also samples every
+// tracked shape for its water/shapes files (Diagnostics/WaterShapes.h).
 
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Features/DrawcallLimitFix/Features/Lod/LodGateComponent.h"
+#include "Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterShapes.h"
 
 #include <array>
 #include <memory>
@@ -21,14 +24,9 @@ namespace DCLF::Features::Water::WaterScene
 {
 	namespace
 	{
-		enum class Placement : std::uint8_t
-		{
-			Tile,          // under WaterLOD without the LOD bit: Unified Water's tiles
-			Lod,           // under WaterLOD with the LOD bit: vanilla LOD water
-			Procedural,    // under the water system's root
-			CellOrStatic,  // under a cell's category nodes: cell water and water inside statics
-			Count
-		};
+		// Tile: under WaterLOD without the LOD bit (Unified Water's tiles). Lod: under WaterLOD with it (vanilla LOD water).
+		// Procedural: under the water system's root. CellOrStatic: under a cell's category nodes.
+		using Placement = Shapes::Placement;
 		constexpr std::array<const char*, static_cast<std::size_t>(Placement::Count)> kPlacementNames{ "tile", "LOD", "procedural", "cell or static" };
 		constexpr std::array<const char*, static_cast<std::size_t>(Classification::Refusal::Count)> kRefusalNames{ "plain", "wading", "stencil bit",
 			"no Light Limit Fix", "skinned", "not captured" };
@@ -96,6 +94,55 @@ namespace DCLF::Features::Water::WaterScene
 				kRefusalNames[static_cast<std::size_t>(c.refusal)]);
 		}
 
+		/** @brief A shape's sample for the capture: its ancestors from the mirror, the nearest hidden one and the LOD gate marking one. */
+		Shapes::Sample SampleOf(const Api::CoordinatorComponentContext& a_context, const SceneMirror& a_mirror, const Roots& a_roots, const void* a_geometry,
+			const Entry& a_entry)
+		{
+			constexpr std::uint32_t kMaxDepth = 64;
+			constexpr std::uint32_t kAppCulled = 1u;  // NiAVObject +0xF4 bit 0, as the node record keeps it
+			Shapes::Sample out;
+			out.geometry = a_geometry;
+			out.placement = a_entry.placement;
+			out.refusal = kRefusalNames[static_cast<std::size_t>(a_entry.classification.refusal)];
+			const auto state = a_context.TrackedStateOf(a_geometry);
+			out.slot = state.slot;
+			out.layerSlot = state.layerSlot;
+			out.reason = state.reason;
+			out.veto = state.veto;
+			out.waitCause = state.waitCause;
+			out.waitWhy = state.waitWhy;
+			out.classified = state.classified;
+			out.leafWaiting = state.leafWaiting;
+			out.resident = state.resident;
+			const void* at = a_geometry;
+			for (std::uint32_t depth = 0; at && depth < kMaxDepth && at != a_roots.waterLod && at != a_roots.waterSystem; ++depth) {
+				const auto* node = a_mirror.Node(at);
+				if (!node)
+					break;
+				const char* name = node->name && *node->name ? node->name : "?";
+				if (depth == 0)
+					out.name = name;
+				else {
+					if (depth == 1)
+						out.parent = name;
+					out.chain += out.chain.empty() ? "" : " < ";
+					out.chain += name;
+				}
+				if (node->userData && !out.reference)
+					out.reference = name;
+				if ((node->flags & kAppCulled) && !out.hidden) {
+					out.hidden = name;
+					out.hiddenDepth = depth;
+				}
+				if (const auto mark = a_context.MarkOf(at); !out.gate && mark && Lod::Gates::IsGateMark(mark)) {
+					out.gate = mark.token;
+					out.gateIncoming = mark.side == Lod::Gates::kGateIncoming;
+				}
+				at = node->parent;
+			}
+			return out;
+		}
+
 		std::shared_ptr<void> MakeCensusComponent() { return std::make_shared<int>(0); }
 
 		void WalkEnded(const Api::CoordinatorComponentContext& a_context)
@@ -127,6 +174,13 @@ namespace DCLF::Features::Water::WaterScene
 				}
 				it->second.reason = state.reason;
 				++it;
+			}
+			if (Shapes::Active()) {
+				std::vector<Shapes::Sample> samples;
+				samples.reserve(census.entries.size());
+				for (const auto& [geometry, entry] : census.entries)
+					samples.push_back(SampleOf(a_context, mirror, roots, geometry, entry));
+				Shapes::NoteWalk(samples);
 			}
 		}
 

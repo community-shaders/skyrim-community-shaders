@@ -94,20 +94,9 @@ namespace DCLF::Diagnostics::MeshCapture
 			"meshes of every object in a draw set are checked. A mesh outside the geometry pool, as a face, has no checksum to check.\n"
 			"While the picture is taken the geometry pool moves nothing.\n";
 
-		std::uint64_t RenderFrame() { return globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0; }
+		constexpr const char* kWhy = "the capture's mesh check";
 
-		/** @brief Waits until the GPU has done everything submitted so far. Throws when it does not. */
-		void WaitForGpu()
-		{
-			auto& runtime = RenderGraphRuntime::Get();
-			auto* host = runtime.Host();
-			if (!host)
-				throw std::runtime_error("the render graph is gone");
-			runtime.FlushPendingStreamWork();
-			runtime.DrainSubmissions("the capture's mesh check", true);
-			if (!org::host::SubmittedPoint(*host).Wait(kGpuTimeoutMs))
-				throw std::runtime_error("the GPU did not finish its work in time");
-		}
+		std::uint64_t RenderFrame() { return globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0; }
 
 		/** @brief Gives back what the picture and the checks hold. */
 		void Release()
@@ -230,7 +219,7 @@ namespace DCLF::Diagnostics::MeshCapture
 			const auto* pool = RenderGraphRuntime::Get().GeometryPool();
 			if (pool && pool->GetBatchState() != org::RangePool::BatchState::None && !late)
 				return;
-			WaitForGpu();
+			WaitForGpu(kWhy);
 			if (run->picture) {
 				TakePicture();
 				return;
@@ -242,7 +231,7 @@ namespace DCLF::Diagnostics::MeshCapture
 
 		void Look()
 		{
-			WaitForGpu();
+			WaitForGpu(kWhy);
 			ObjectPicture::Picture picture;
 			if (!ObjectPicture::Read(picture, run->noPicture)) {
 				if (run->takes < kMaxTakes) {

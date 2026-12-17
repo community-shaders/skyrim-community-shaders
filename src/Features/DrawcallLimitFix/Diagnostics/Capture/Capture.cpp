@@ -28,6 +28,7 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeCensus.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
+#include "Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterShapes.h"
 #include "Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterTrace.h"
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
 #include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
@@ -58,7 +59,9 @@
 
 #include <spdlog/sinks/basic_file_sink.h>
 
+#include <algorithm>
 #include <ctime>
+#include <iterator>
 #include <optional>
 #include <thread>
 #include <utility>
@@ -174,14 +177,19 @@ namespace DCLF::Capture
 			write("firstperson.csv", trace.firstPerson, trace.firstPersonDropped);
 		}
 
-		/** @brief water/: what moves the water's surface, over the window, with the findings first in summary.txt. Render thread. */
+		/**
+		 * @brief water/: what moves the water's surface (summary.txt first), and every tracked water shape with why one was not drawn
+		 * (shapes.txt first). Render thread: the shapes wait for the GPU once.
+		 */
 		void WriteWater(Session& a_session)
 		{
-			const auto files = Features::Water::Trace::End();
+			auto files = Features::Water::Trace::End();
 			if (!Dclf().installed) {
+				Features::Water::Shapes::Cancel();
 				a_session.Note("water/", "skipped: DCLF is not installed");
 				return;
 			}
+			std::ranges::move(Features::Water::Shapes::End(), std::back_inserter(files));
 			for (const auto& [name, text] : files)
 				WriteText(a_session, a_session.dir / "water" / name, text, "water/" + name);
 		}
@@ -522,6 +530,7 @@ namespace DCLF::Capture
 			Diagnostics::TelemetryPhase("capture", s.dir / "telemetry");
 			Snapshot::MotionTrace::Begin();
 			Features::Water::Trace::Begin();
+			Features::Water::Shapes::Begin();
 			WriteRenderSnapshot(s, "start");
 			WriteLateLook(s, "start", false);
 			WalkAddressSpace(a_session, "start");
@@ -930,6 +939,7 @@ namespace DCLF::Capture
 		(void)CameraLatency::LateLook::EndTrace();
 		(void)Snapshot::MotionTrace::End();
 		(void)Features::Water::Trace::End();
+		Features::Water::Shapes::Cancel();
 		Diagnostics::MeshCapture::Cancel();
 		DetachTee(*session);
 		std::error_code error;

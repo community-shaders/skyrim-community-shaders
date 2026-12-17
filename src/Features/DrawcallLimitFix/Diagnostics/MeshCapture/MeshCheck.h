@@ -84,6 +84,12 @@ namespace DCLF::Diagnostics::MeshCapture
 		double copyMs = 0.0, checkMs = 0.0;
 	};
 
+	/** @brief Render thread. Submits the graph's pending work and waits until the GPU has done it. Throws when it does not. */
+	void WaitForGpu(const char* a_why);
+
+	/** @brief Render thread, with the GPU idle. a_bytes of a_buffer from a_offset, copied to the host. Throws when the copy fails. */
+	std::vector<std::byte> ReadBuffer(const std::shared_ptr<org::Buffer>& a_buffer, std::uint64_t a_offset, std::uint64_t a_bytes);
+
 	/** @brief Object LOD: a BSSubIndexTriShape, of which the drawn segments change. */
 	bool IsObjectLod(const RE::BSGeometry* a_geometry);
 
