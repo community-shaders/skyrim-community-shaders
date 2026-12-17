@@ -251,11 +251,21 @@ namespace RenderGraph::Frame::Recipes
 		return static_cast<std::uint32_t>(a_stage) < kStages ? Table::StageOf(a_stage).name.data() : "?";
 	}
 
+	bool WaterInDeferredStage()
+	{
+		static const bool on = !Switches::Off("CS_DCLF_WATER_STAGE");
+		return on;
+	}
+
 	std::vector<PositionedEpoch> PositionedEpochs()
 	{
 		std::vector<PositionedEpoch> out;
+		// DCLF's water epochs are not in the frame while the deferred+water stage draws the water.
+		const bool waterEpochs = !WaterInDeferredStage();
 		// A stage's own graphs only. HDR output and frame generation keep their own tickets and stay outside the frame arena.
 		ForCheckedEpochs([&](std::uint32_t a_stage, const Table::Epoch& a_epoch) {
+			if (!waterEpochs && (a_epoch.segment == Segment::WaterMask || a_epoch.segment == Segment::WaterSurface))
+				return;
 			if (!FrameAnchors::IsUnusedSegment(static_cast<std::uint32_t>(a_epoch.segment)))
 				out.push_back({ EpochOfSegment(a_epoch.segment), Table::kStageTable[a_stage].id, Table::kStageTable[a_stage].owner });
 		});

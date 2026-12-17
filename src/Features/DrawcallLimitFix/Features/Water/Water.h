@@ -25,6 +25,11 @@
 #include <string_view>
 #include <vector>
 
+namespace DCLF::Draws
+{
+	struct GpuRange;
+}
+
 namespace DCLF::Features::Water
 {
 	enum class View : std::uint8_t
@@ -153,6 +158,18 @@ namespace DCLF::Features::Water
 		bool operator==(const Shape&) const = default;
 	};
 
+	/**
+	 * @brief A batch's water that DCLF claims: the colour commit's draws of the batch's deferred range, which the anchor's pass draws
+	 * into target set variant, before the batch's draws it computes. Empty for none.
+	 */
+	struct ClaimedWater
+	{
+		void* cpuRun = nullptr;                           // a CPU-driven frame's (Draws::TakeCpuRange)
+		std::shared_ptr<const Draws::GpuRange> gpuRange;  // a GPU-driven frame's, while the stage draws the water (Draws::TakeGpuRange)
+		std::uint32_t variant = 0;
+		explicit operator bool() const { return cpuRun || gpuRange; }
+	};
+
 	/** @brief A batch's draws, as the anchor's pass records them. */
 	struct Run
 	{
@@ -161,13 +178,11 @@ namespace DCLF::Features::Water
 		std::array<std::uint32_t, kHeaderRegisters.size()> headerIndices{};  // every header's heap index (an import, a published id's, a null view)
 		Integrations::PhysicalSky::OrgHandles physSky{};                     // Physical Sky's resources and samplers, latched with every draw
 		Family::Owners owners;                                               // the textures' imports and the buffers' leases
-		// A CPU-driven frame's DCLF water draws of the batch (Draws::TakeCpuRange), drawn before the latched ones into target set
-		// cpuVariant. Null for none.
-		void* cpuWater = nullptr;
-		std::uint32_t cpuVariant = 0;
-		// Set by the first commit that hands cpuWater on. The site run belongs to that frame, so a later commit of the same run
-		// (no new batch) must not hand it on again.
-		mutable std::atomic<bool> cpuHanded{ false };
+		// DCLF's water of the batch. Its owners are in owners.
+		ClaimedWater claimed;
+		// Set by the first commit that hands claimed on. It belongs to that frame, so a later commit of the same run (no new batch)
+		// must not hand it on again.
+		mutable std::atomic<bool> claimedHanded{ false };
 	};
 
 	Api::Feature Feature();
@@ -184,6 +199,8 @@ namespace DCLF::Features::Water
 		void Setup();
 		/** @brief Whether a_view's batch is taken now. A tap error when not. */
 		bool CanTake(View a_view);
+		/** @brief Whether a frame revision registered a_view's client, so the stages that hold it can draw DCLF's water. */
+		bool Registered(View a_view);
 		/** @brief How a_view's client reads the published id a bound header or slot exports. */
 		Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index);
 		/** @brief The program for a key, or null. a_building is set true when null means it is still building on the program service. */

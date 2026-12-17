@@ -102,6 +102,9 @@ namespace DCLF::Family
 			                Family::HeldForBatch(family, "its undeclared client", false, a_segment, FrameAnchors::Anchor::EngineDraws);
 		}
 
+		/** @brief Any thread. Whether a frame revision registered the client at a_index, so its passes are in the graphs. */
+		bool Registered(std::size_t a_index) const { return At(a_index) && declarations[a_index].Registered(); }
+
 		/** @brief Keeps the imports and leases of a batch that ran nothing for the next frame's batch (RecentOwners). */
 		void Keep(Owners&& a_owners) { recent.Add(std::make_shared<const Owners>(std::move(a_owners))); }
 

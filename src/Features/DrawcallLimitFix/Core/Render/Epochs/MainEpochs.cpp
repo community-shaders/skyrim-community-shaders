@@ -137,6 +137,47 @@ namespace DCLF
 		return result;
 	}
 
+	ColourCommit IndirectDraws::TakeColourCommit(std::uint32_t a_range)
+	{
+		ColourCommit out;
+		if (!impl)
+			return out;
+		const std::uint32_t frame = Scene::FrameView::Get().SceneStep();
+		const MainPayload* shared = impl->committedPayload[kAsyncColour];
+		if (!shared || impl->committedFrame[kAsyncColour] != frame || Scene::FrameView::Get().NotDrawingYet() || AttachedGraphConditions().cpuPipeline)
+			return out;
+		// The revision the colour epoch was submitted from: the frame adopts one only at its start.
+		using R = Impl::SceneRevisions;
+		const auto& active = impl->revisions.active;
+		const auto revision = impl->RevisionOf(EpochOfShape(ShapeKind::Main, static_cast<std::uint32_t>(kColourShape)));
+		const auto& versionsFragment = active ? active->Fragment(R::kVersionsSlot) : nullptr;
+		out.shape = revision.shape ? revision.shape->Value<PassFrame>() : nullptr;
+		out.versions = versionsFragment ? versionsFragment->Value<NamedVersions>() : nullptr;
+		out.resources = impl->resources;
+		if (!out.shape || !out.versions || !out.resources) {
+			out.missing = ColourCommit::Missing::NoShape;
+			return out;
+		}
+		// Without buckets nothing is drawn, so nothing is held.
+		if (!out.shape->indirect.valid || !DeferredRangeDrawn(*out.shape, a_range)) {
+			out.missing = ColourCommit::Missing::Empty;
+			return out;
+		}
+		const std::array<const MainPayload*, 1> payloads{ shared };
+		auto owners = impl->EpochOwners(payloads);
+		if (!owners) {
+			out.missing = ColourCommit::Missing::NoOwners;
+			return out;
+		}
+		owners.Add(out.shape);
+		owners.Add(out.versions);
+		owners.Add(out.resources);
+		owners.Seal(impl->scene.get());
+		out.owners = owners.Handle();
+		out.missing = ColourCommit::Missing::None;
+		return out;
+	}
+
 	void IndirectDraws::RunEpoch(bool a_depthOnly)
 	{
 		const auto segment = a_depthOnly ? RenderGraphRuntime::Segment::ZPrepass : RenderGraphRuntime::Segment::MainOpaque;

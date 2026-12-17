@@ -3,6 +3,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
+#include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/BuildState.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
@@ -207,6 +208,8 @@ namespace DCLF
 		bool main = true;
 		for (std::uint32_t e = 0, epochs = EpochCount(); e < epochs && main; ++e)
 			main = !EpochTraitsOf(e).claims || EpochTraitsOf(e).dormant || rv.covered[e];
+		// A deferred range a CS stage's pass draws has no epoch, so that pass must be in the frame's graphs instead.
+		main = main && Draws::GpuRangeHostsReady();
 		rv.uncoveredFrames += main ? 0 : 1;
 		const std::uint32_t frame = Scene::FrameView::Get().SceneStep();
 		if (!main && rv.firstUncovered.empty())

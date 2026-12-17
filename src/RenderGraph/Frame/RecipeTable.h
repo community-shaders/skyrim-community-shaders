@@ -188,8 +188,9 @@ namespace RenderGraph::Frame::Recipes::Table
 			.epochs = { Own(StageSegment(SegmentId::PreMain)) } },
 		{ .id = StageId::Opaque, .owner = Owner::Fragment, .name = "opaque", .commit = "the main pass's opaque batches", .epochs = { Covered(Segment::MainOpaque) } },
 		// Deferred+water: the deferred passes, composite, membranes, water mask, reflections, SSAO, kMAIN copy and water, after DCLF's main opaque.
-		// Commits just before DCLF's water mask epoch, else just before DCLF's forward epoch. The water steps are gated and do nothing
-		// when no water is in view. It keeps every step to the water's end, for the frames DCLF submits no water epoch.
+		// Its water passes draw DCLF's claimed water too (Recipes::WaterInDeferredStage), so it commits just before DCLF's forward epoch.
+		// With CS_DCLF_WATER_STAGE=0 it commits just before DCLF's water mask epoch when there is one. The water steps are gated and do
+		// nothing when no water is in view. It keeps every step to the water's end, for the frames DCLF submits no water epoch.
 		{ .id = StageId::Deferred,
 			.owner = Owner::Cs,
 			.name = "deferred+water",
@@ -216,6 +217,8 @@ namespace RenderGraph::Frame::Recipes::Table
 			.commit = "just before DCLF's water mask epoch, else the main pass's blended draw (just before DCLF's forward epoch)",
 			.commitSite = "BeforeGpuWork before DCLF's water mask epoch, else the main pass's blended draw (Features/Forward's NativeBlendedDraw)",
 			.epochs = { Own(StageSegment(SegmentId::Deferred)) } },
+		// The water mask, water, water surface, post-water and sun water stages exist only with CS_DCLF_WATER_STAGE=0, where DCLF's water
+		// epochs split the deferred+water and sun stages (FrameAnchors::AddToFrame leaves the CS ones out otherwise).
 		// DCLF's water mask, at the main pass's mask batch, in frames where DCLF has water to draw.
 		{ .id = StageId::WaterMask, .owner = Owner::Fragment, .name = "water mask", .commit = "the main pass's water mask batch", .epochs = { Covered(Segment::WaterMask) } },
 		// Water: the deferred+water stage's steps after the mask, once DCLF's mask epoch ended that stage. The engine's mask of the water
