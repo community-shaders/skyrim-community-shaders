@@ -228,6 +228,7 @@ after loads.
 | 19 | In a menu scheme CS draws, a draw CS cannot compute is fatal, not skipped. A draw whose shader or buffers are not ready yet is left out of that render. | Skipping hides real port gaps; compiling and streaming are normal. |
 | 20 | No new switch that only brings back an old path. A diagnostic that only counts or logs may have one. | Old paths rot. |
 | 21 | No bounds checks in shaders to hide a CPU-side mismatch. | They would only hide the next mismatch. Fix the producer. |
+| 22 | A run's latches and gates have one writer: the thread holding the lease's write window (a commit, or a stage's staging window from `OpenInputs` to its commit). Take the run inside the window, never store it to write later. A route change moves the staging windows with `TransferWrites`. | Latch writes take no lock. A write from another thread tears values or loses them, and shows as a one-frame flicker. `ORG_LATCH_OWNER_CHECK` finds it. |
 
 When you add a feature or a capture:
 
