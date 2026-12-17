@@ -3315,8 +3315,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// for the composite to put back.
 		masks2AO = 1.0;
 #			if defined(CS_SKIN_SHADING)
-		masks2AO = skinDiffuseAO;
-		psout.Albedo.xyz /= max(skinDiffuseAO, EPSILON_DIVISION);
+		// Where the AO-free albedo would exceed the UNORM range (base color multiplier above 1), divide by less AO so
+		// it stays at 1 and the composite still rebuilds the stored albedo exactly.
+		masks2AO = saturate(max(skinDiffuseAO, max3(psout.Albedo.xyz)));
+		psout.Albedo.xyz /= max(masks2AO, EPSILON_DIVISION);
 #			endif
 	}
 	psout.Masks = float4(skinSSSAmount, !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsBeastRace), masksZ, psout.Diffuse.w);
