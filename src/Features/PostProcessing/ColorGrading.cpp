@@ -1335,12 +1335,22 @@ void ColorGrading::UpdateConstantsAndLUT()
 	// The LUT depends only on ColorCB and the generator shader, so regenerate it only when either changed.
 	const uint64_t generation = shaderGeneration.load(std::memory_order_relaxed);
 	if (!settings.skipLUT && (!lutValid || lutShader != lutgenCS.get() || lutGeneration != generation || externalVersionsChanged || memcmp(&colorCBData, lutKey.data(), sizeof(ColorCB)) != 0)) {
+		const bool hasExternalLuts = !activeDisplayLuts.empty() || !activeFinishingLuts.empty();
+		std::array<ID3D11ShaderResourceView*, kMaxExternalLuts * 2> savedCSSRVs = {};
+		ID3D11SamplerState* savedCSSampler = nullptr;
+		if (hasExternalLuts) {
+			context->CSGetShaderResources(2, static_cast<UINT>(savedCSSRVs.size()), savedCSSRVs.data());
+			context->CSGetSamplers(0, 1, &savedCSSampler);
+		}
+
 		// LUT Gen
 		ID3D11Buffer* cb = colorCB->CB();
 		context->CSSetConstantBuffers(1, 1, &cb);
-		ID3D11SamplerState* csSampler = linearSampler.get();
-		context->CSSetSamplers(0, 1, &csSampler);
-		context->CSSetShaderResources(2, static_cast<UINT>(externalLutSRVs.size()), externalLutSRVs.data());
+		if (hasExternalLuts) {
+			ID3D11SamplerState* csSampler = linearSampler.get();
+			context->CSSetSamplers(0, 1, &csSampler);
+			context->CSSetShaderResources(2, static_cast<UINT>(externalLutSRVs.size()), externalLutSRVs.data());
+		}
 		ID3D11UnorderedAccessView* uav = texLUT->uav.get();
 		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 		context->CSSetShader(lutgenCS.get(), nullptr, 0);
@@ -1348,10 +1358,16 @@ void ColorGrading::UpdateConstantsAndLUT()
 
 		uav = nullptr;
 		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		externalLutSRVs.fill(nullptr);
-		context->CSSetShaderResources(2, static_cast<UINT>(externalLutSRVs.size()), externalLutSRVs.data());
-		csSampler = nullptr;
-		context->CSSetSamplers(0, 1, &csSampler);
+		if (hasExternalLuts) {
+			context->CSSetShaderResources(2, static_cast<UINT>(savedCSSRVs.size()), savedCSSRVs.data());
+			context->CSSetSamplers(0, 1, &savedCSSampler);
+			for (auto*& srv : savedCSSRVs) {
+				if (srv)
+					srv->Release();
+			}
+			if (savedCSSampler)
+				savedCSSampler->Release();
+		}
 		context->CSSetShader(nullptr, nullptr, 0);
 		cb = nullptr;
 		context->CSSetConstantBuffers(1, 1, &cb);
@@ -1382,8 +1398,6 @@ void ColorGrading::Draw(TextureInfo& inout_tex)
 
 	// Apply Color Grading (via LUT or direct)
 	{
-		PostProcessingRaster::RasterPass pass(context);
-
 		std::array<ID3D11ShaderResourceView*, 2 + kMaxExternalLuts * 2> srvs = {};
 		srvs[0] = inout_tex.srv;
 		srvs[1] = texLUT->srv.get();
@@ -1394,12 +1408,14 @@ void ColorGrading::Draw(TextureInfo& inout_tex)
 				srvs[2 + kMaxExternalLuts + i] = activeFinishingLuts[i].srv.get();
 		}
 
+		const UINT srvCount = settings.skipLUT ? static_cast<UINT>(srvs.size()) : 2u;
+		PostProcessingRaster::RasterPass pass(context, srvCount);
+
 		ID3D11Buffer* psCB = colorCB->CB();
 		std::array<ID3D11SamplerState*, 1> psSamplers = { linearSampler.get() };
 		const auto restoreVertexCB = BindVertexConstants(context, psCB);
 		context->PSSetConstantBuffers(1, 1, &psCB);
 		context->PSSetSamplers(0, 1, psSamplers.data());
-		const UINT srvCount = settings.skipLUT ? static_cast<UINT>(srvs.size()) : 2u;
 		context->PSSetShaderResources(0, srvCount, srvs.data());
 		pass.SetTargets({ texColor->rtv.get() }, (float)texColor->desc.Width, (float)texColor->desc.Height);
 		pass.SetShaders(colorgradingVS.get(), colorgradingPS.get());
@@ -1440,8 +1456,6 @@ void ColorGrading::FinishDraw(const Texture2D& colorOutput)
 	if (curveReadbackActive && curveNeedsUpdate && texCurveInput && texCurveOutput && colorgradingVS && colorgradingPS) {
 		curveNeedsUpdate = false;
 		// Render the curve with the same PS on the 256x1 ramp input (same CB, same LUT)
-		PostProcessingRaster::RasterPass pass(context);
-
 		ID3D11Buffer* curveCB = colorCB->CB();
 		std::array<ID3D11SamplerState*, 1> curveSamplers = { linearSampler.get() };
 		std::array<ID3D11ShaderResourceView*, 2 + kMaxExternalLuts * 2> curveSRVs = {};
@@ -1454,10 +1468,12 @@ void ColorGrading::FinishDraw(const Texture2D& colorOutput)
 				curveSRVs[2 + kMaxExternalLuts + i] = activeFinishingLuts[i].srv.get();
 		}
 
+		const UINT curveSrvCount = settings.skipLUT ? static_cast<UINT>(curveSRVs.size()) : 2u;
+		PostProcessingRaster::RasterPass pass(context, curveSrvCount);
+
 		const auto restoreVertexCB = BindVertexConstants(context, curveCB);
 		context->PSSetConstantBuffers(1, 1, &curveCB);
 		context->PSSetSamplers(0, 1, curveSamplers.data());
-		const UINT curveSrvCount = settings.skipLUT ? static_cast<UINT>(curveSRVs.size()) : 2u;
 		context->PSSetShaderResources(0, curveSrvCount, curveSRVs.data());
 		pass.SetTargets({ texCurveOutput->rtv.get() }, (float)CurveSamples, 1.f);
 		pass.SetShaders(colorgradingVS.get(), colorgradingPS.get());
