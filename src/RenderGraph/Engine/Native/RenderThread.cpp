@@ -8,6 +8,7 @@
 #include "Features/Upscaling/Streamline.h"
 #include "RenderGraph/Engine/Native/EndWaitMover.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
+#include "RenderGraph/Engine/Native/FreeSlice.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -288,8 +289,14 @@ namespace RenderGraph::Engine::Native::RenderThread
 				if (sleepMs <= 0.0)
 					return;
 				ZoneScopedN("CS.Native.MovedEndWait");
+				const auto until = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(sleepMs));
+				// Queued driver frees run first, in the sleep's known length; the sleep is shorter by what they took.
+				if (FreeSlice::On()) {
+					FreeSlice::Begin(FreeSlice::Window::Limiter, sleepMs);
+					FreeSlice::Run();
+					FreeSlice::End();
+				}
 				const auto start = Clock::now();
-				const auto until = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(sleepMs));
 				// The timer may wake late by up to about a millisecond: the rest is spun.
 				constexpr auto kSpin = std::chrono::milliseconds(1);
 				if (until - start > kSpin) {

@@ -48,6 +48,14 @@ namespace Vram::Target
 	void SetReleasing(std::uint64_t a_bytes);
 	std::uint64_t Releasing();
 
+	/**
+	 * @brief Video memory already released and waiting in BasicRHI's deferred free queue (Native/FreeSlice.h). The driver still
+	 * counts it as used until the render thread frees it, soon. Cell unloading, texture streaming and the block trim leave it out
+	 * of the use they compare with the target. Any thread.
+	 */
+	void SetPendingFrees(std::uint64_t a_bytes);
+	std::uint64_t PendingFrees();
+
 	/** @brief Notes the process's use and returns whether it is over the target: from above Limit() until at or under Aim(). Render owner. */
 	bool Follow(std::uint64_t a_usage, std::uint64_t a_driverBudget);
 	/** @brief Follow's last answer. Any thread. */

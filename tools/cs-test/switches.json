@@ -1069,6 +1069,36 @@
 			"description": ""
 		},
 		{
+			"name": "CS_FREE_SLICE",
+			"key": "cs.free_slice",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: native's driver memory frees run where the memory is released (the deleter thread, list resets) instead of waiting in BasicRHI's queue for the render thread's waits (RenderGraph/Engine/Native/FreeSlice.h)"
+		},
+		{
+			"name": "CS_FREE_SLICE_FORCE_PRESENTS",
+			"key": "",
+			"type": "int",
+			"default": "60",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "<presents>: a queued driver free this many presents old makes the next free slice free the oldest entry even when it does not fit the slice's budget"
+		},
+		{
+			"name": "CS_FREE_SLICE_MIN_MS",
+			"key": "",
+			"type": "string",
+			"default": "0.25",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "<ms>: the free slice's budget when the render thread has no wait to free in (Floor); only frees estimated to fit it run"
+		},
+		{
 			"name": "CS_FXC_REQUEST_DUMP",
 			"key": "cs.fxc_request_dump",
 			"type": "string",

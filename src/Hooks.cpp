@@ -41,6 +41,7 @@
 #include "Globals.h"
 #include "Menu.h"
 #include "Menu/HardwareCursor.h"
+#include "RenderGraph/Engine/Native/FreeSlice.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
 #include "ShaderCache.h"
@@ -738,6 +739,8 @@ struct IDXGISwapChain_Present
 				FrameTiming::OnPresented();
 				FrameTiming::AddWaitMs(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - presentCall).count());
 			}
+			// Native: queued driver frees. A present the render thread did not make (a menu's, a loading screen's) frees some here.
+			RenderGraph::Engine::Native::FreeSlice::AfterPresent(!RenderGraph::Engine::Native::RenderThread::InRoutedRender());
 			GpuEventTimers::BeginEvent("mark after native present");
 			GpuEventTimers::EndEvent();
 			return presented;
