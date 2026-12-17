@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Api/Views.h"
 #include "Features/DrawcallLimitFix/Schedule/Schedule.h"
 
+#include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 namespace DCLF::Schedule
@@ -146,6 +147,15 @@ namespace DCLF::Schedule
 			{ .id = "water.surface", .label = "water surface", .trigger = "water.surface-batch", .segment = SegmentOf(Segment::WaterSurface), .shape = Api::EpochShape::Main, .shapeIndex = MainOf(Api::MainShape::Colour), .sharesWith = "main.colour", .claims = true, .passes = kWaterSurface },
 		};
 
+		// The same epochs without the water's two, which are the table's last rows, for a frame whose deferred+water stage draws the water
+		// ranges itself (RenderGraph::Frame::Recipes::WaterInDeferredStage).
+		constexpr std::size_t kWaterEpochRows = 2;
+		static_assert(std::string_view(kEpochs[std::size(kEpochs) - 2].id) == "water.mask" && std::string_view(kEpochs[std::size(kEpochs) - 1].id) == "water.surface",
+			"the water epochs are the last rows");
+		// Its triggers: a trigger no epoch names fails the install.
+		constexpr Api::TriggerDef kTriggersWithoutWater[] = { kTriggers[0], kTriggers[1], kTriggers[2], kTriggers[5], kTriggers[6] };
+		static_assert(std::string_view(kTriggers[3].id) == "water.mask-batch" && std::string_view(kTriggers[4].id) == "water.surface-batch", "the water triggers' rows");
+
 		// The order a frame runs them, and the host's async ticket loop's: shadows at AfterShadowMaps, the Z-prepass at the depth pass,
 		// colour where the opaque batches end, the water mask and surface at their batches, forward at the blended draw after the
 		// composite, then first person's colour. Under water the blended draw comes before the water surface; the order stays this one.
@@ -159,11 +169,19 @@ namespace DCLF::Schedule
 			"forward",
 			"fp.colour",
 		};
+		constexpr std::string_view kFrameOrderWithoutWater[] = {
+			"shadow",
+			"main.depth",
+			"main.colour",
+			"forward",
+			"fp.colour",
+		};
 	}
 
 	const Api::FrameSchedule& Frame()
 	{
 		static constexpr Api::FrameSchedule kFrame{ kTriggers, kEpochs, kFrameOrder };
-		return kFrame;
+		static constexpr Api::FrameSchedule kFrameWithoutWater{ kTriggersWithoutWater, std::span(kEpochs).first(std::size(kEpochs) - kWaterEpochRows), kFrameOrderWithoutWater };
+		return ::RenderGraph::Frame::Recipes::WaterInDeferredStage() ? kFrameWithoutWater : kFrame;
 	}
 }
