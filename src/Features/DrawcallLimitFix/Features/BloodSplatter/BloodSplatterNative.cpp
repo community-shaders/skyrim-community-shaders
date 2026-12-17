@@ -270,7 +270,8 @@ namespace DCLF::Features::BloodSplatter
 		/** @brief This frame's run. Null when there is nothing to draw. A draw that cannot be made is left out, logged once. */
 		std::shared_ptr<Run> BuildRun()
 		{
-			std::vector<DrawInputs> inputs;
+			// Reused: the hook runs on the render thread every frame the flare or blood shows.
+			thread_local std::vector<DrawInputs> inputs;
 			std::string why;
 			if (!CollectDraws(inputs, why)) {
 				Refusals().Report(why);
@@ -306,26 +307,54 @@ namespace DCLF::Features::BloodSplatter
 			Family::Viewport viewport;
 			viewport.rect = { 0, 0, display.width, display.height };
 			auto run = std::make_shared<Run>();
+			run->draws.reserve(inputs.size());
+			// Every draw holds its own geometry and textures, and the run keeps them, also for a draw left out.
+			auto& owners = run->owners;
+			owners.reserve(inputs.size() * 6 + 1);
+			// One sampler serves every slot of every draw.
+			const std::uint32_t sampler = Family::SlotSampler(kAddress, kFilter, owners);
+			if (sampler == GpuTextures::kInvalid) {
+				Refusals().Report("no graph sampler for CLAMP, LINEAR");
+				return run;
+			}
+			// What depends only on the technique (0 splatter, 1 flare) is worked out once per run: the key and its program.
+			struct Technique
+			{
+				bool tried = false;
+				Family::ProgramKey key;
+				std::shared_ptr<const void> program;
+			};
+			std::array<Technique, 2> techniques{};
+			// The flare's t3 is the same target for every flare of the run.
+			std::int32_t luminanceTarget = 0;
+			std::uint32_t luminanceIndex = GpuTextures::kInvalid;
+			Family::InputResult luminanceResult = Family::InputResult::NotListed;
+			std::string luminanceId;
 			for (const auto& input : inputs) {
 				const std::uint32_t technique = input.flare ? 1u : 0u;
+				auto& prepared = techniques[technique];
+				if (!prepared.tried) {
+					prepared.tried = true;
+					std::uint32_t vertexDescriptor = technique, pixelDescriptor = technique;
+					state->ModifyShaderLookup(*shader, vertexDescriptor, pixelDescriptor);
+					prepared.key.descriptor = pixelDescriptor;
+					prepared.key.defineStage = Family::DefineStage::Pixel;
+					if (!Family::DescribeStates(prepared.key, Pipeline::EngineBlendState(input.flare ? kFlareBlend : kSplatterBlend, 0, kWriteMode, 0), nullptr,
+							Pipeline::EngineRasterState(kFill, kCull, 0, 0))) {
+						Refusals().Report("a blend or rasterizer state with no description");
+					} else {
+						prepared.key.colourFormats[0] = format;
+						bool building = false;
+						prepared.program = BloodSplatterDraws::Program(prepared.key, *shader, &building);
+						if (!prepared.program)
+							Refusals().Report(std::format("descriptor {:#x}", pixelDescriptor), building ? Family::kProgramBuilding : "its program cannot be built");
+					}
+				}
+				if (!prepared.program)
+					continue;
 				Draw draw{};
-				std::uint32_t vertexDescriptor = technique, pixelDescriptor = technique;
-				state->ModifyShaderLookup(*shader, vertexDescriptor, pixelDescriptor);
-				draw.key.descriptor = pixelDescriptor;
-				draw.key.defineStage = Family::DefineStage::Pixel;
-				if (!Family::DescribeStates(draw.key, Pipeline::EngineBlendState(input.flare ? kFlareBlend : kSplatterBlend, 0, kWriteMode, 0), nullptr,
-						Pipeline::EngineRasterState(kFill, kCull, 0, 0))) {
-					Refusals().Report("a blend or rasterizer state with no description");
-					continue;
-				}
-				draw.key.colourFormats[0] = format;
-				bool building = false;
-				draw.program = BloodSplatterDraws::Program(draw.key, *shader, &building);
-				if (!draw.program) {
-					Refusals().Report(std::format("descriptor {:#x}", pixelDescriptor), building ? Family::kProgramBuilding : "its program cannot be built");
-					continue;
-				}
-				Family::Owners owners;
+				draw.key = prepared.key;
+				draw.program = prepared.program;
 				Family::Geometry geometry;
 				std::string detail;
 				if (const auto result = Family::LatchGeometry(input.shape, 0, input.triangles, VertexDescOf(*shader, technique), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
@@ -348,18 +377,19 @@ namespace DCLF::Features::BloodSplatter
 				draw.indexCount = geometry.indexCount;
 				bool texturesOk = true;
 				for (std::uint32_t t = 0; t < 4 && texturesOk; ++t) {
-					c.samplers[t] = Family::SlotSampler(kAddress, kFilter, owners);
-					if (c.samplers[t] == GpuTextures::kInvalid) {
-						Refusals().Report("no graph sampler for CLAMP, LINEAR");
-						texturesOk = false;
-						break;
-					}
+					c.samplers[t] = sampler;
 					// The flare's t3 is the adapted luminance, an engine target the graph publishes: read by its published id.
 					if (t == 3 && input.flare && input.hdrTarget > 0) {
-						const auto id = Family::EngineTargetId(static_cast<RE::RENDER_TARGET>(input.hdrTarget));
-						if (const auto result = BloodSplatterDraws::ReadPublished(id, c.textures[t]); result != Family::InputResult::Graph) {
-							Refusals().Report(std::format("the flare's luminance {}: {}", id, Family::ReasonOf(result)));
+						if (luminanceId.empty() || luminanceTarget != input.hdrTarget) {
+							luminanceTarget = input.hdrTarget;
+							luminanceId = Family::EngineTargetId(static_cast<RE::RENDER_TARGET>(input.hdrTarget));
+							luminanceResult = BloodSplatterDraws::ReadPublished(luminanceId, luminanceIndex);
+						}
+						if (luminanceResult != Family::InputResult::Graph) {
+							Refusals().Report(std::format("the flare's luminance {}: {}", luminanceId, Family::ReasonOf(luminanceResult)));
 							texturesOk = false;
+						} else {
+							c.textures[t] = luminanceIndex;
 						}
 						continue;
 					}
@@ -370,7 +400,6 @@ namespace DCLF::Features::BloodSplatter
 						texturesOk = false;
 					}
 				}
-				run->owners.insert(run->owners.end(), owners.begin(), owners.end());
 				if (!texturesOk)
 					continue;
 				draw.viewport = viewport;
