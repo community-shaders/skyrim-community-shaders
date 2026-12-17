@@ -4,6 +4,7 @@
 #include "Vram/Target.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
+#include <Resources/RangePool.h>
 
 #include <atomic>
 #include <chrono>
@@ -61,8 +62,12 @@ namespace Vram::BlockTrim
 			logger::info("[VRAM] video memory use is {}: {:.0f} MB, target {:.0f} of a {:.0f} MB budget", over ? "over the target" : "back under the target",
 				static_cast<double>(local.usageBytes) / kMiB, static_cast<double>(Target::Limit(local.budgetBytes)) / kMiB,
 				static_cast<double>(Target::Budget(local.budgetBytes)) / kMiB);
-		if (over)
+		if (over) {
+			// The range pool's emptied pages kept for its next ones go too.
+			if (auto* pool = org::RangePool::Active())
+				pool->ReleaseKeptPages();
 			TrimGroup(rhi::MemorySegmentGroup::Local, local, why);
+		}
 		if (system.budgetBytes && static_cast<double>(system.usageBytes) >= kNearSystemBudget * static_cast<double>(system.budgetBytes))
 			TrimGroup(rhi::MemorySegmentGroup::NonLocal, system, why);
 	}
