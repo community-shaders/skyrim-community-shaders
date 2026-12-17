@@ -1519,6 +1519,10 @@ void ColorGrading::RefreshDiscoveredLuts()
 {
 	discoveredLutPaths.clear();
 	lutListDirty = false;
+	for (auto& [_, cached] : lutCache) {
+		if (!cached.texture)
+			cached.attempted = false;
+	}
 
 	std::set<std::string> uniquePaths;
 	auto scanRoot = [&](const std::filesystem::path& root) {
