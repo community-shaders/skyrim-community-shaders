@@ -611,7 +611,17 @@ namespace RenderGraph::Engine::Native::RenderThread
 		if (t_renderThread) {
 			const StallProbe::RenderScope probe(StallProbe::RenderPart::Reflex);
 			EndWait::Sleep();
+			// Reflex's wake time is absolute: queued driver frees run first, in a budget under the sleeps it predicts, and the sleep is
+			// shorter by what they took.
+			static const bool s_reflexSlice = !Switches::Off("CS_FREE_SLICE_REFLEX");
+			const bool slice = s_reflexSlice && FreeSlice::On() && Streamline::GetSingleton()->ReflexSleepsRender();
+			if (slice) {
+				FreeSlice::Begin(FreeSlice::Window::Reflex);
+				FreeSlice::Run();
+			}
 			Streamline::GetSingleton()->ReflexSleepRender();
+			if (slice)
+				FreeSlice::End();
 		}
 		// A deactivated game (Main::SetActive(false), which bAlwaysActive prevents) draws nothing: the engine's message loop skips
 		// Main::Update and sleeps 50 ms a pass. The render thread renders the last snapshot at that pace instead of at full rate.
@@ -623,7 +633,17 @@ namespace RenderGraph::Engine::Native::RenderThread
 				logger::info("[ORG native] render thread: the game is {}", inactive ? "deactivated; rendering every 50 ms, as the engine's loop passes" : "active again");
 			if (inactive) {
 				const StallProbe::RenderScope probe(StallProbe::RenderPart::Reflex);
-				::Sleep(50);
+				constexpr double kInactiveMs = 50.0;
+				// Queued driver frees run first, in the pace's known length; the sleep is shorter by what they took.
+				static const bool s_inactiveSlice = !Switches::Off("CS_FREE_SLICE_INACTIVE");
+				double sliceMs = 0.0;
+				if (s_inactiveSlice && FreeSlice::On()) {
+					FreeSlice::Begin(FreeSlice::Window::Inactive, kInactiveMs);
+					FreeSlice::Run();
+					sliceMs = FreeSlice::End();
+				}
+				if (const double rest = kInactiveMs - sliceMs; rest >= 1.0)
+					::Sleep(static_cast<DWORD>(rest));
 			}
 		}
 		const auto start = std::chrono::steady_clock::now();
@@ -803,6 +823,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 		const auto start = std::chrono::steady_clock::now();
 		thread.parkAsked = true;
 		thread.changed.wait(lock, [&] { return thread.parked; });
+		// Another thread presents meanwhile: the render thread's waits are measured again once it resumes.
+		FreeSlice::ResetHistory();
 		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		++thread.parks;
 		thread.parkWaitMs += ms;

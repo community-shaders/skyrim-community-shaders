@@ -573,6 +573,12 @@ namespace RenderGraph::Engine::Native
 			// render thread paces on them (QueuePresent), so the submission thread's present never waits for frame latency.
 			static constexpr uint32_t kPacedPresents = 16;
 			std::array<std::atomic<uint64_t>, kPacedPresents> pacedCopies{};
+			// The queued present whose closure is in its own waits (the present waits, the swap chain slot, D3D12's frame latency), as
+			// its number in queuedPresents plus one; 0 once it starts the copy or finished. The render thread frees queued driver
+			// memory only meanwhile (FreeSlice::Window::PresentWait).
+			std::atomic<uint64_t> waitingPresent = 0;
+			// When each queued present's closure left its waits, in steady_clock nanoseconds, by its number in queuedPresents.
+			std::array<std::atomic<int64_t>, kPacedPresents> leftWaitingNs{};
 		};
 
 		/** @brief NativeState's part: the validation switch and the D3D11 and DXGI handles the engine holds. */
@@ -832,6 +838,8 @@ namespace RenderGraph::Engine::Native
 			 */
 			bool WindowDrawable() const;
 
+			/** @brief The queued present's closure left its own waits (waitingPresent): notes when, and clears waitingPresent. Submission thread. */
+			void LeaveWaiting();
 			/** @brief Publishes what the swap chain is now. Under presentLock. */
 			void PublishPresentation(uint64_t a_serial, bool a_vsync);
 

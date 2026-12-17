@@ -287,8 +287,20 @@ namespace RenderGraph::Engine::Native
 			ResizeSwapchain(swapBufferCount, w, h);
 		}
 
+		void NativeState::LeaveWaiting()
+		{
+			const uint64_t waiting = waitingPresent.load(std::memory_order_relaxed);
+			if (!waiting)
+				return;
+			leftWaitingNs[(waiting - 1) % kPacedPresents].store(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+			waitingPresent.store(0, std::memory_order_release);
+		}
+
 		void NativeState::PublishPresentation(uint64_t a_serial, bool a_vsync)
 		{
+			// Another swap chain or vsync: the render thread's waits before a frame change length.
+			FreeSlice::ResetHistory();
 			const bool hdr10 = swapchain->ColorSpace() == rhi::SwapchainColorSpace::Hdr10St2084;
 			const bool layer = swapchain->Caps().presentationLayer;
 			// HDR10's images are 10-bit, and the present copies kFRAMEBUFFER bit for bit: a kFRAMEBUFFER the surface made 8-bit has no HDR10.
@@ -382,9 +394,31 @@ namespace RenderGraph::Engine::Native
 			// The submissions this waits for may wait for late recordings nobody took yet.
 			RenderGraphRuntime::Get().HelpLateRecording();
 			if (donePresents.load(std::memory_order_acquire) < queued) {
-				ZoneScopedN("CS.Native.PresentPace");
-				for (auto done = donePresents.load(std::memory_order_acquire); done < queued; done = donePresents.load(std::memory_order_acquire))
-					donePresents.wait(done, std::memory_order_acquire);
+				// The wait's first part frees queued driver memory while the submission thread is still in the present's own waits. Once
+				// it starts the present's copy, a free would delay that copy: the slice stops there.
+				static const bool s_presentWait = !Switches::Off("CS_FREE_SLICE_PRESENT_WAIT");
+				const bool slice = a_freeSlice && s_presentWait;
+				if (slice) {
+					FreeSlice::Begin(FreeSlice::Window::PresentWait);
+					struct Ready
+					{
+						NativeState* state;
+						uint64_t queued;
+					} ready{ this, queued };
+					FreeSlice::Run([](void* a_ctx) {
+						const auto& r = *static_cast<Ready*>(a_ctx);
+						return r.state->donePresents.load(std::memory_order_acquire) >= r.queued || r.state->waitingPresent.load(std::memory_order_acquire) != r.queued;
+					}, &ready, true);
+				}
+				{
+					ZoneScopedN("CS.Native.PresentPace");
+					for (auto done = donePresents.load(std::memory_order_acquire); done < queued; done = donePresents.load(std::memory_order_acquire))
+						donePresents.wait(done, std::memory_order_acquire);
+				}
+				if (slice)
+					FreeSlice::End(leftWaitingNs[(queued - 1) % kPacedPresents].load(std::memory_order_acquire));
+			} else if (a_freeSlice) {
+				FreeSlice::NoWait(FreeSlice::Window::PresentWait);
 			}
 			uint32_t latency = 0;
 			{
@@ -437,6 +471,7 @@ namespace RenderGraph::Engine::Native
 															  asked = std::chrono::steady_clock::now(),
 															  markerFrame = Streamline::PresentMarkersOnSubmit() ? Streamline::GetSingleton()->MarkerFrameId() : 0u] {
 				ZoneScopedN("CS.Native.QueuedPresent");
+				waitingPresent.store(queued + 1, std::memory_order_release);
 				const auto start = std::chrono::steady_clock::now();
 				presentLagStats.Add(start - asked);
 				for (const auto& wait : waits)
@@ -454,6 +489,7 @@ namespace RenderGraph::Engine::Native
 					LogPresentStats();
 					pacedCopies[queued % kPacedPresents].store(presentValue != before ? presentValue : 0, std::memory_order_release);
 				}
+				LeaveWaiting();
 				donePresents.fetch_add(1, std::memory_order_release);
 				donePresents.notify_all();
 			});
@@ -510,6 +546,8 @@ namespace RenderGraph::Engine::Native
 			}
 			const uint32_t index = swapchain->CurrentImageIndex();
 			const rhi::ResourceHandle target = swapchain->Image(index);
+			// The present's own waits are over: from here the submission thread records the copy and presents.
+			LeaveWaiting();
 			// The slot is the graph's, so the copy always goes through the ledger. A refusal has no other path.
 			return PresentThroughLedger(*a_source.graph, a_source.graph, a_source.width, a_source.height, slot, target, a_syncInterval);
 		}

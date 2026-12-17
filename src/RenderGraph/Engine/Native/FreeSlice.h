@@ -8,9 +8,10 @@
  * BasicRHI queues every driver memory free (Device::SetDeferredFrees): Vulkan's vkFreeMemory, D3D12's last release of a heap or a
  * committed resource. On NVIDIA such a free takes a driver lock that command recording on every other thread needs, so a free on
  * the deleter thread stalled the render thread's recording for as long as it took. Here the render thread frees the queue itself,
- * while it waits for the GPU before its next frame (the frame latency wait), or while it sleeps for a frame limiter, inside a time
- * budget a little under the wait it predicts. A thread that presents without the render thread (menus, loading screens) frees in
- * a fixed budget after its present.
+ * in the waits before its next frame, inside a time budget a little under the wait it predicts: the wait for the previous present
+ * while the submission thread is still in that present's own waits, the frame latency wait for the GPU, a frame limiter's sleep,
+ * Reflex's sleep, and the deactivated game's 50 ms pace. A thread that presents without the render thread (menus, loading
+ * screens) frees in a fixed budget after its present.
  *
  * Levels, chosen at each window from the queue's size and age and from memory pressure:
  * - Slack: the queue is small. The budget is the predicted wait less a margin, and the slice stops once the wait is over. A
@@ -33,6 +34,10 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		Limiter,   // a frame limiter's sleep moved before the render thread's next frame (exact length)
 		Unrouted,  // after a present the render thread did not make (menus, loading screens)
 		Present,   // after a routed present when no Pace window ran since the last (a present not queued): Floor, Force or Drain only
+		PresentWait,  // the render thread's wait for the previous present, while the submission thread is still in that present's own
+		              // waits (its frame latency on D3D12, the swap chain slot). It ends when the submission thread starts the present's copy.
+		Reflex,       // before Reflex's sleep: its wake time is absolute, so the sleep is shorter by what the slice took
+		Inactive,     // the deactivated game's 50 ms pace (exact length)
 		Count
 	};
 
@@ -46,11 +51,19 @@ namespace RenderGraph::Engine::Native::FreeSlice
 	void Begin(Window a_window, double a_exactMs = -1.0);
 	/**
 	 * @brief Frees queued items while they fit the budget. a_ready (with a_ctx) is the wait's own condition: once true the wait is
-	 * over, so Slack stops; Floor and Force still spend their budget. Null: no condition (a fixed-length window).
+	 * over, so Slack stops; Floor and Force still spend their budget, unless a_stopWhenReady (the PresentWait window, where freeing
+	 * after its end would delay the present's copy). Null: no condition (a fixed-length window).
 	 */
-	void Run(bool (*a_ready)(void*) = nullptr, void* a_ctx = nullptr);
-	/** @brief Ends the window, after the wait that followed the slice. Records the would-be wait and plots. Returns the slice's ms. */
-	double End();
+	void Run(bool (*a_ready)(void*) = nullptr, void* a_ctx = nullptr, bool a_stopWhenReady = false);
+	/**
+	 * @brief Ends the window, after the wait that followed the slice. Records the would-be wait and plots. Returns the slice's ms.
+	 * a_readyAtNs: when the wait's condition turned true (steady_clock nanoseconds), if the caller knows and the slice did not see it.
+	 */
+	double End(std::int64_t a_readyAtNs = 0);
+	/** @brief A window that had nothing to wait for this frame: its history records a wait of 0. The consuming thread. */
+	void NoWait(Window a_window);
+	/** @brief The waits change (a new swap chain, vsync, a parked render thread): the windows' histories start again. Any thread. */
+	void ResetHistory();
 
 	/** @brief After every present, on the presenting thread: the queue's epoch, the pending bytes the VRAM target's readers subtract, the stats line. a_unrouted runs an Unrouted window. */
 	void AfterPresent(bool a_unrouted);

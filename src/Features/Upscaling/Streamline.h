@@ -138,6 +138,8 @@ public:
 	 * pacing to renders. The game thread's input poll does not sleep while the render thread runs.
 	 */
 	void ReflexSleepRender();
+	/** @brief Whether ReflexSleepRender sleeps now (Reflex on and pacing renders). Render thread. */
+	bool ReflexSleepsRender() const;
 	/** @brief Whether native's render thread marks each render frame's simulation for Reflex (ReflexSleepRender). */
 	static bool RenderThreadSimulationMarkers();
 

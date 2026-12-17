@@ -167,6 +167,11 @@ bool Streamline::RenderThreadSimulationMarkers()
 	return RenderGraph::Engine::Native::RenderThread::Running();
 }
 
+bool Streamline::ReflexSleepsRender() const
+{
+	return initialized && featureReflex && g_sl.reflexSleeps.load(std::memory_order_acquire);
+}
+
 void Streamline::ReflexSleepRender()
 {
 	if (!initialized)
