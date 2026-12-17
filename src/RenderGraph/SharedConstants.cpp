@@ -89,8 +89,7 @@ namespace SharedConstants
 				if (a_point < Table::CsStage(static_cast<std::uint32_t>(SegmentId::Ui)).worldSteps)
 					return Snapshot::FrameCamera::Post().data;
 				return CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
-			case SegmentId::Start:     // the reflection faces' cameras
-			case SegmentId::PreDepth:  // the last shadow view's camera
+			case SegmentId::PreDepth:  // the reflection faces' cameras, then the last shadow view's camera
 				return CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
 			case SegmentId::Sun:  // the engine sets the main camera unjittered for the sun's query
 				return Snapshot::FrameCamera::Post().data;

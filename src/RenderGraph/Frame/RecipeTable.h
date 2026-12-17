@@ -124,40 +124,27 @@ namespace RenderGraph::Frame::Recipes::Table
 
 	/** @brief The world's stages in frame order. Recipe order is pass order. Each CS stage's comment names its commit point. */
 	inline constexpr std::array<Stage, kStages> kStageTable{ {
-		// The frame's start: the face tint at a load, the cubemap faces, water effects and the shadow map clears DCLF does not host.
-		// Commits just before the next GPU work, DCLF's shadow view or a later stage, at the latest when Main::RenderShadowMaps returns.
-		{ .id = StageId::Start,
-			.owner = Owner::Cs,
-			.name = "start",
-			.segment = SegmentId::Start,
-			.names = { "CS stage: start", "CS stage: start inputs", "FrameSegments::Start / " },
-			.steps = { {
-				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.facetint" } },
-				{ .anchor = Anchor::ReflectionsPrepass, .clients = { "cs.cloud-shadows", "cs.cloud-shadows.layers", "cs.view-atmosphere.reflection" }, .whole = true },
-				{ .anchor = Anchor::SkyReflections, .clients = { "cs.sky.faces", "cs.cloud-shadows.layers" }, .whole = true },
-				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.start" } },
-				{ .anchor = Anchor::EngineShadowClear, .clients = { "cs.engine.skeleton.shadow@start" } },
-				{ .point = true },
-			} },
-			.commitBefore = Segments({ Segment::ShadowView, Segment::SkyOcclusion, Segment::ZPrepass, Segment::FirstPersonDepth, Segment::MainOpaque,
-				StageSegment(SegmentId::PreDepth), StageSegment(SegmentId::PreMain), StageSegment(SegmentId::Deferred), kWaterEpochs[0], kWaterEpochs[1], kWaterEpochs[2],
-				kWaterEpochs[3], kEndsWorld[0], kEndsWorld[1], kEndsWorld[2] }),
-			.commit = "just before DCLF's shadow view epoch, or Main::RenderShadowMaps' return",
-			.commitSite = "BeforeGpuWork, before DCLF's shadow view epoch or later GPU work; at the latest the EarlyPrepass hook's start (Deferred::EarlyPrepasses)",
-			.epochs = { Own(StageSegment(SegmentId::Start)) } },
 		{ .id = StageId::Shadows,
 			.owner = Owner::Fragment,
 			.name = "shadows",
 			.commit = "Drawcall Limit Fix's shadow views",
 			.epochs = { Covered(Segment::ShadowView), Covered(Segment::SkyOcclusion) } },
-		// Pre-depth: the EarlyPrepass clients, then the main depth clear when DCLF's Z-prepass does not host it.
-		// Commits before DCLF's Z-prepass or a later stage, since the clear must reach the GPU before the Z-prepass draws.
+		// Pre-depth: the frame's start (the face tint at a load, the cubemap faces, water effects and the shadow map clears DCLF does not host,
+		// tapped before Main::RenderShadowMaps), the EarlyPrepass clients, then the main depth clear when DCLF's Z-prepass does not host it.
+		// The start's steps neither read nor write what DCLF's shadow view draws, so they run after it. Commits before DCLF's Z-prepass or a
+		// later stage, since the clear must reach the GPU before the Z-prepass draws.
 		{ .id = StageId::PreDepth,
 			.owner = Owner::Cs,
 			.name = "pre-depth",
 			.segment = SegmentId::PreDepth,
 			.names = { "CS segment: pre-depth", "CS segment: pre-depth inputs", "FrameSegments::PreDepth / " },
 			.steps = { {
+				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.facetint" } },
+				{ .anchor = Anchor::ReflectionsPrepass, .clients = { "cs.cloud-shadows", "cs.cloud-shadows.layers", "cs.view-atmosphere.reflection" }, .whole = true },
+				{ .anchor = Anchor::SkyReflections, .clients = { "cs.sky.faces", "cs.cloud-shadows.layers" }, .whole = true },
+				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.start" } },
+				// Shadow map clears DCLF's shadow view does not host, in frames where it draws none of them. Before the volumetric shadows read them.
+				{ .anchor = Anchor::EngineShadowClear, .clients = { "cs.engine.skeleton.shadow@pre-depth-shadows" } },
 				{ .anchor = Anchor::EarlyPrepass,
 					.clients = { "cs.cloud-shadows.layers", "cs.grass-collision", "cs.llf.local-shadows", "cs.physical-sky.luts", "cs.terrain-blending.terrain-depth-clear",
 						"cs.terrain-shadows", "cs.true-pbr.glints", "cs.volumetric-shadows" },
@@ -407,7 +394,7 @@ namespace RenderGraph::Frame::Recipes::Table
 		std::uint32_t count = 0;
 	};
 
-	inline constexpr std::array<StageId, kStages> kWorldStages{ StageId::Start, StageId::Shadows, StageId::PreDepth, StageId::Depth, StageId::PreMain, StageId::Opaque,
+	inline constexpr std::array<StageId, kStages> kWorldStages{ StageId::Shadows, StageId::PreDepth, StageId::Depth, StageId::PreMain, StageId::Opaque,
 		StageId::Deferred, StageId::WaterMask, StageId::Water, StageId::WaterSurface, StageId::PostWater, StageId::Forward, StageId::Sun, StageId::SunWater,
 		StageId::FirstPerson, StageId::Ui };
 

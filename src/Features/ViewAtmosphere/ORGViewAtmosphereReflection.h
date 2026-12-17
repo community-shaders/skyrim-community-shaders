@@ -8,7 +8,7 @@
 /**
 * @brief Atmosphere and Fog's reflection medium on the render graph, in guest and native mode.
 *
-* Client "cs.view-atmosphere.reflection" at the ReflectionsPrepass anchor (start stage), declared at Setup. Each cubemap render
+* Client "cs.view-atmosphere.reflection" at the ReflectionsPrepass anchor (pre-depth stage), declared at Setup. Each cubemap render
 * it runs what ViewAtmosphere::RenderReflection runs on D3D11, on the same conditions: the sky SH (Reflection.cs.hlsl with
 * REFLECTION_SKY_SH, one group), then the 32^3 omnidirectional medium (16x32 groups). It reads Physical Sky's LUTs and cloud
 * outputs, IBL, Skylighting, Terrain Shadows and Cloud Shadows by their published ids.

@@ -7,12 +7,11 @@
 namespace RenderGraph::Frame
 {
 	/**
-	 * @brief The declared frame's segments, in frame order. PreDepth holds the EarlyPrepass clients. PreMain holds the depth
+	 * @brief The declared frame's segments, in frame order. PreDepth holds the frame's start (cubemap faces, face tint, water effects) and the EarlyPrepass clients. PreMain holds the depth
 	 * copy, Terrain Blending, the shadow mask, light culling and the Prepass clients.
 	 */
 	enum class SegmentId : std::uint8_t
 	{
-		Start,           // reflections prepass and reflection faces' sky, up to DCLF's shadow view
 		PreDepth,
 		PreMain,
 		Deferred,        // deferred passes, composite, water mask, RenderWorld scopes, kMAIN copy and water

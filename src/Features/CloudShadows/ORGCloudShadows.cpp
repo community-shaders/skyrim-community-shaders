@@ -412,7 +412,7 @@ struct ORGCloudShadows::LayerOps
 	std::array<FrameAnchors::Texture, kLayers> layers;
 	UINT width = 0;
 	UINT height = 0;
-	// One tap per reflection face when the start stage holds SkyReflections, else 1. Sets no tap opened stay closed.
+	// One tap per reflection face when the pre-depth stage holds SkyReflections, else 1. Sets no tap opened stay closed.
 	std::uint32_t instances = 1;
 	// Taps of one run need distinct slots, since every gather runs before every scatter.
 	std::uint32_t slotsUsed = 0;
@@ -592,7 +592,7 @@ void ORGCloudShadows::SetupLayerOps()
 	next->gather = RenderGraph::Programs::Queue("CloudShadows",
 		ComputeProgram::Desc{ .source = kLayerShader, .constantWords = ShaderBindings::Words<LayerOpsBlock>(), .defines = { { L"LAYER_GATHER", L"" } } });
 	next->scatter = RenderGraph::Programs::Queue("CloudShadows", ComputeProgram::Desc{ .source = kLayerShader, .constantWords = ShaderBindings::Words<LayerOpsBlock>() });
-	// One entry set per reflection face: the start stage holds the faces' sky.
+	// One entry set per reflection face: the pre-depth stage holds the faces' sky.
 	next->instances = kFaces;
 	next->gate = RenderGraph::RunGate::Create("CloudShadows::LayerOpsGate", static_cast<std::uint32_t>(kLayerAnchors.size()) * next->instances * kLayerEntries);
 	next->latch = RenderGraph::MakeLatch(std::string(kLayersClientId) + ".latch", next->instances * kLatchBytes);
@@ -629,7 +629,7 @@ void ORGCloudShadows::SetupLayerOps()
 	client.commit = [next](const FrameAnchors::Point& a_point) { CommitLayerOps(*next, a_point.anchor); };
 	client.active = [next] { return !next->ops.empty(); };
 	client.gates = { next->gate };
-	// The start stage taps once per reflection face.
+	// The pre-depth stage taps once per reflection face.
 	client.repeats = next->instances > 1;
 	layerOps = next;
 	// Registered at the next revision start, which waits for the stage builds that hold it.

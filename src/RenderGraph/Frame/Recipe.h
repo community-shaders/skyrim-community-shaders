@@ -29,9 +29,8 @@ namespace RenderGraph::Frame::Recipes
 	/** @brief The world recipe's stages, in frame order. */
 	enum class StageId : std::uint8_t
 	{
-		Start,        // CS: the decal tests, the face tint, the reflection faces' sky, the water effects, the shadow clears DCLF does not host
 		Shadows,      // Drawcall Limit Fix's shadow views and Skylighting's occlusion
-		PreDepth,     // CS: the EarlyPrepass clients, the main depth's clear DCLF's Z-prepass does not host
+		PreDepth,     // CS: the face tint, the reflection faces' sky, the water effects, the shadow clears DCLF does not host, the EarlyPrepass clients, the main depth's clear DCLF's Z-prepass does not host
 		Depth,        // Drawcall Limit Fix's Z-prepass and first-person depth
 		PreMain,      // CS: the depth copy, Terrain Blending, the shadow mask, light culling, the Prepass clients and the main pass's sky
 		Opaque,       // Drawcall Limit Fix's main opaque pass

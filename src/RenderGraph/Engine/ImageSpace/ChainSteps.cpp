@@ -660,7 +660,7 @@ namespace RenderGraph::Engine::ImageSpace
 			{
 				CopyBack(a_part, SlotGroup(a_slot, a_ldr), a_ldr, fmt::format("{}.copyback", a_name));
 			}
-			// Depth of field with its compute blur. The masked composites (under water) read the underwater mask at t4, which the start stage's
+			// Depth of field with its compute blur. The masked composites (under water) read the underwater mask at t4, which the pre-depth stage's
 			// underwater mask step writes. The raster blur has no CS pass.
 			void Dof(std::uint8_t a_part, bool a_ldr)
 			{

@@ -23,6 +23,9 @@ namespace RenderGraph::Engine::Skeleton
 	/** @brief At each Renderer::Begin. A clear or copy still waiting for its host from the last frame is a tap error and is dropped. */
 	void BeginFrame();
 
+	/** @brief Main::RenderShadowMaps returned this frame. A main depth copy before it is the reflection cubemap's render's. Render owner. */
+	void ShadowMapsReturned();
+
 	/** @brief Deferred::DeferredPasses. False means the caller copies with D3D11. */
 	bool CopyPostZPrepassDepth();
 

@@ -288,13 +288,8 @@ void Deferred::EarlyPrepasses()
 	const GpuFrameTimer::Section gpuSection("Early prepass");
 	CS_GPU_ZONE(globals::state->tracyCtx, "Early Prepass");
 
-	// Main::RenderShadowMaps returned: every step of the start stage has tapped (its last, the shadow maps' clears, are inside it). The
-	// stage ends here at the latest. In a frame without Drawcall Limit Fix's shadow view epoch (a load hold) it would otherwise stay open
-	// until the pre-depth stage's first tap, after the D3D11 work below.
-	{
-		ZoneScopedN("CS.Deferred.TapStart");
-		(void)FrameAnchors::TapPoint(RenderGraph::Frame::SegmentId::Start);
-	}
+	// Main::RenderShadowMaps returned: a main depth copy from here on is RenderDepth's, not the reflection cubemap's.
+	RenderGraph::Engine::Skeleton::ShadowMapsReturned();
 
 	sceneDepthFinal = false;
 

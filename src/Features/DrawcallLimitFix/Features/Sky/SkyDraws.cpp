@@ -530,7 +530,7 @@ namespace DCLF::Features::Sky::SkyDraws
 				if (!host)
 					return;
 				const org::RunRef latchRun = org::host::CurrentRun(*host);
-				// The k-th face the start stage's run draws this frame, 0 on an anchor's own epoch.
+				// The k-th face the pre-depth stage's run draws this frame, 0 on an anchor's own epoch.
 				const std::uint32_t instance = (std::min)(FrameAnchors::TapInstance(), client->instances - 1);
 				client->draws[instance].Commit(client->id, latchRun, run, [](const Draw& a_draw) -> const DrawConstants& { return a_draw.constants; });
 				if (!run)
@@ -607,7 +607,7 @@ namespace DCLF::Features::Sky::SkyDraws
 	bool CanTake(View a_view)
 	{
 		namespace RF = ::RenderGraph::Frame;
-		const auto segment = a_view == View::Face ? RF::SegmentId::Start : a_view == View::Main ? RF::SegmentId::PreMain :
+		const auto segment = a_view == View::Face ? RF::SegmentId::PreDepth : a_view == View::Main ? RF::SegmentId::PreMain :
 		                                                                                          RF::SegmentId::Sun;
 		return GetState().clients.CanTake(static_cast<std::size_t>(a_view), static_cast<std::uint32_t>(segment));
 	}
