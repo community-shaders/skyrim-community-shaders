@@ -1173,6 +1173,8 @@ writes, and reads the pass annotations ORG attaches to each list (`Render/Valida
 
 Findings are log lines, `[MEMCHECK] error: <kind> in pass '<pass>' ...` (the first of each kind, pass and resource, the rest
 counted), and `findings.jsonl` and `summary.json` in `CommunityShaders-Memcheck\<time>` beside the log (`ORG_MEMCHECK_DIR`).
+`findings.jsonl` gets each new finding as it is found, and `summary.json` is rewritten every 300 frames and at exit. cs-test
+copies the session folders into the run folder's `memcheck`.
 The kinds: `command-undeclared` (a copy, clear or attachment outside the pass's declared writes, or in a skipped pass),
 `undeclared-write` (a tile changed outside them), `static-write` (a sealed resource changed), `third-party-write` (the same in
 a pass marked third-party), `guard` (a damaged pad), and `unannotated-write`, a warning unless `ORG_MEMCHECK_STRICT=1`, for lists

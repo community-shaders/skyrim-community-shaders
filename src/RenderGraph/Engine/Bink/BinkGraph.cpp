@@ -271,7 +271,8 @@ namespace RenderGraph::Engine::Bink::Graph
 
 		/**
 		 * @brief Draws the movie onto one target chunk by chunk, copying each chunk from staging and drawing from it.
-		 * The pass returns the texture to shader-resource after each chunk, as declared. An empty slot records nothing.
+		 * The texture is a shader resource for each chunk's draws and ends as a copy destination, as declared. An empty slot records only
+		 * that transition.
 		 */
 		class DrawPass final : public org::TypedRenderGraphPass<DrawPass, PassFrame, DrawBindings>
 		{
@@ -279,7 +280,15 @@ namespace RenderGraph::Engine::Bink::Graph
 			DrawPass(FrameAnchors::Texture a_target, std::shared_ptr<org::Resource> a_atlas, std::shared_ptr<const RunSlots<Frame>> a_slots) :
 				target(std::move(a_target)), atlas(std::move(a_atlas)), slots(std::move(a_slots)) {}
 
-			DrawBindings Declare(org::PassBuilder& a_builder) { return { a_builder.RenderTarget(target).View(), a_builder.ShaderResource(atlas).View() }; }
+			// The pass copies into the atlas between its draws, so it declares the atlas a shader resource on entry and leaves it as a copy
+			// destination. The copy-destination exit is the declared write.
+			DrawBindings Declare(org::PassBuilder& a_builder)
+			{
+				DrawBindings bindings{ a_builder.RenderTarget(target).View(), a_builder.ShaderResource(atlas).View() };
+				a_builder.InternalTransition(atlas,
+					org::ResourceState{ rhi::ResourceAccessType::CopyDest, rhi::ResourceLayout::CopyDest, rhi::ResourceSyncState::All });
+				return bindings;
+			}
 
 			// Recorded late in the UI stage, the slot is read at record time so the kept recording stays current.
 			void Revision(std::vector<std::uint64_t>&) const {}
@@ -288,13 +297,19 @@ namespace RenderGraph::Engine::Bink::Graph
 
 			static void Record(const DrawBindings& a_bindings, const PassFrame& a_pass, org::PassRecordContext& a_recording)
 			{
-				const auto frame = a_pass.slots->Take(a_recording.Run());
-				if (!frame || !frame->program || !frame->movie || !frame->staging)
-					return;
-				// The staging buffer stays until this recording's GPU work retires.
-				a_recording.Retain(frame);
 				auto& commands = a_recording.Commands();
 				const auto atlasTexture = a_recording.Resolve(a_bindings.atlas).GetHandle();
+				const auto toCopy = [&] {
+					auto barrier = AtlasBarrier(atlasTexture, true);
+					commands.Barriers(rhi::BarrierBatch{ { &barrier, 1 }, {}, {} });
+				};
+				const auto frame = a_pass.slots->Take(a_recording.Run());
+				if (!frame || !frame->program || !frame->movie || !frame->staging) {
+					toCopy();
+					return;
+				}
+				// The staging buffer stays until this recording's GPU work retires.
+				a_recording.Retain(frame);
 				const auto staging = frame->staging->buffer->GetAPIResource().GetHandle();
 				// The engine's tick cleared the target before this run, so the tiles draw over it.
 				rhi::ColorAttachment colour{};
@@ -311,8 +326,7 @@ namespace RenderGraph::Engine::Bink::Graph
 				block.texture = a_recording.Index(a_bindings.atlas);
 				block.sampler = frame->sampler;
 				for (const auto& chunk : frame->movie->chunks) {
-					auto toCopy = AtlasBarrier(atlasTexture, true);
-					commands.Barriers(rhi::BarrierBatch{ { &toCopy, 1 }, {}, {} });
+					toCopy();
 					for (const auto index : chunk) {
 						const auto& tile = frame->movie->tiles[index];
 						rhi::BufferTextureCopyFootprint copy{};
@@ -343,6 +357,7 @@ namespace RenderGraph::Engine::Bink::Graph
 					}
 					commands.EndPass();
 				}
+				toCopy();
 			}
 
 		private:

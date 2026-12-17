@@ -238,6 +238,29 @@ def game_dir_from_log(log):
     return None
 
 
+MEMCHECK_FOLDER = "CommunityShaders-Memcheck"
+
+
+def collect_memcheck(skse, run_dir, start_ts, log=print):
+    """Copies the memory write validation sessions this run wrote (<SKSE>\\CommunityShaders-Memcheck\\<time>: findings.jsonl,
+    summary.json) into <run_dir>\\memcheck. The next run in the slot empties the SKSE folder, so they are kept only here."""
+    sessions = Path(skse) / MEMCHECK_FOLDER
+    kept = []
+    if not sessions.is_dir():
+        return kept
+    for session in sorted(sessions.iterdir()):
+        if not session.is_dir() or not any(new_since(f, start_ts) for f in session.iterdir() if f.is_file()):
+            continue
+        try:
+            shutil.copytree(session, Path(run_dir) / "memcheck" / session.name, dirs_exist_ok=True)
+            kept.append(session.name)
+        except OSError as error:
+            log(f"Could not collect memcheck session {session.name}: {error}")
+    if kept:
+        log(f"Memcheck findings kept in {Path(run_dir) / 'memcheck'}: {', '.join(kept)}")
+    return kept
+
+
 def collect(skse, run_dir, start_ts, game_dir=None, log=print):
     """Copies or moves this run's files from the slot's SKSE folder (and the slot's game folder: DXVK logs, the crash dump) into
     run_dir."""
@@ -278,6 +301,7 @@ def collect(skse, run_dir, start_ts, game_dir=None, log=print):
             if shot.is_file() and new_since(shot, start_ts):
                 (run_dir / "shots").mkdir(exist_ok=True)
                 shutil.copy2(shot, run_dir / "shots" / shot.name)
+    collected["memcheck"] = collect_memcheck(skse, run_dir, start_ts, log=log)
     game_dir = game_dir or game_dir_from_log(run_dir / "CommunityShaders.log")
     if game_dir:
         # DXVK writes its logs beside the game unless DXVK_LOG_PATH moves them.
