@@ -251,6 +251,9 @@ namespace FrameAnchors
 			}
 			a_state.frameRecording[a_declared] = active.recording;
 			a_state.frameBuilt[a_declared] = active.built;
+			// The slot's copy, named now: a stage that does not run every frame (shadow, first person) would otherwise find the ticket
+			// prepared for another copy at its commit and wait while the host's thread prepares it again.
+			host.SetEpochCopy(EpochOfDeclared(a_declared), slot);
 			return active.fields;
 		}
 
