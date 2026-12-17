@@ -8,6 +8,7 @@
 #include <atomic>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <utility>
@@ -299,9 +300,17 @@ namespace DCLF::Scene
 		 * @brief Import leases of cleared geometry slots, held until the GPU retires the execution. In-flight frames read those
 		 * buffers by device address, which DXVK cannot see, so it would otherwise reuse the memory.
 		 */
-		std::vector<std::shared_ptr<const void>> TakeRetiredImports() { return std::exchange(frameRetiredImports, {}); }
+		std::vector<std::shared_ptr<const void>> TakeRetiredImports()
+		{
+			const std::scoped_lock lock(retiredImportsLock);
+			return std::exchange(frameRetiredImports, {});
+		}
 		/** @brief Released with the next main commit's imports. */
-		void RetireImport(std::shared_ptr<const void> a_owner) { frameRetiredImports.push_back(std::move(a_owner)); }
+		void RetireImport(std::shared_ptr<const void> a_owner)
+		{
+			const std::scoped_lock lock(retiredImportsLock);
+			frameRetiredImports.push_back(std::move(a_owner));
+		}
 		std::vector<FadeSeedItem> TakeComponentSeeds(Api::CoordinatorComponentId a_component)
 		{
 			return a_component.index < frameComponentSeeds.size() ? std::exchange(frameComponentSeeds[a_component.index], {}) : std::vector<FadeSeedItem>{};
@@ -359,6 +368,8 @@ namespace DCLF::Scene
 		std::vector<const RE::NiAVObject*> frameSwitchChanges;
 		bool frameSwitchResync = true;
 		bool switchResyncNext = false;  // NoteLoadingScreen: EntryOwnership rereads every switch from the next frame start
+		// The game half's frame start adds to the list and the render thread's commits take it, so both go through the lock.
+		std::mutex retiredImportsLock;
 		std::vector<std::shared_ptr<const void>> frameRetiredImports;
 		std::vector<std::shared_ptr<const PlacementPlan>> framePlans;
 		std::vector<ShadingItem> frameShading;
