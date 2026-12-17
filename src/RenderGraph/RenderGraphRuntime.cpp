@@ -680,11 +680,11 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// The build manager makes every rebuild off the render thread and attaches it at a frame boundary.
 		// An epoch with no graph is still built at its first submission.
 		state->host->SetExplicitBuilds(true);
-		// Whole-frame placement of graph transients (ORG_FRAME_PLACEMENT). Off by default.
+		// Whole-frame placement of graph transients (ORG_FRAME_PLACEMENT, 0 turns it off).
 		// The host packs every epoch's transients over the frame instead of each graph packing its own.
 		{
 			org::FramePlacementSettings placement{};
-			placement.enabled = Switches::On("ORG_FRAME_PLACEMENT");
+			placement.enabled = !Switches::Off("ORG_FRAME_PLACEMENT");
 			placement.logLifetimes = Switches::On("ORG_FRAME_PLACEMENT_LOG");
 			placement.checkUses = placement.logLifetimes;
 			// Fragment epochs (DCLF's) can run more than once a frame.

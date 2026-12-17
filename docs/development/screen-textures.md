@@ -59,7 +59,7 @@ The G-buffer's indirect targets (`kINDIRECT`, `kRAWINDIRECT` and their downscale
 `kSNOW_SWAP`, the per-frame copies of `kMAIN` and `kREFRACTION_NORMALS`, `kPOST_ZPREPASS_COPY` and Scaleform's four scratch
 textures. Each is written and read within one frame, but a graph aliases only its own transients, and these are shared by
 several epochs or exported to D3D11. The D3D11 handles do not stop it: in native these are ORG images, and the handle follows a
-move at the seal. ORG's frame placement (`ORG_FRAME_PLACEMENT=1`, off by default)
+move at the seal. ORG's frame placement (on by default, `ORG_FRAME_PLACEMENT=0` turns it off)
 places them over the whole frame and aliases them. That saves about 60 MB at 1920x1080 and 205 MB at 3440x1440.
 
 ### SSGI's outputs below full resolution (108 MiB)

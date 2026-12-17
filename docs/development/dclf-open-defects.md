@@ -161,7 +161,7 @@ Known gaps in the ORG ports of Community Shaders features.
     water reflects the mill: guest's Skylighting specular visibility there is higher, so the reflection takes more of the
     sky cube. **Next:** compare the sky-direction occlusion map (not the zenith capture) and the probe SH at the mill,
     guest against native. With upscaling off guest water still has about 8% more fine detail.
--   **`ORG_FRAME_PLACEMENT=1`: an epoch's first use of a placed texture can mix one to four submissions.** When an epoch starts to use a
+-   **Frame placement: an epoch's first use of a placed texture can mix one to four submissions.** When an epoch starts to use a
     texture that the layout in use places for other epochs, the texture leaves its place at once, while the others still run
     (`moves '...' out of frame placement`, and "Frame placement check" with `org.frame_placement_log`). Layouts keep uses that an
     epoch had before, so this takes a use not seen earlier in the session, for example a feature turned on for the first time.

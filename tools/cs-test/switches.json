@@ -2389,11 +2389,11 @@
 			"name": "ORG_FRAME_PLACEMENT",
 			"key": "org.frame_placement",
 			"type": "bool",
-			"default": "0",
+			"default": "1",
 			"choices": [],
 			"kind": "other",
 			"family": "org",
-			"description": "true: ORG places graph transients across the whole frame"
+			"description": "false: each graph packs its own transients, instead of ORG placing them across the whole frame"
 		},
 		{
 			"name": "ORG_FRAME_PLACEMENT_LOG",

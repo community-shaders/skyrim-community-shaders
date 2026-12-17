@@ -231,7 +231,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "DXVK_SHADER_DUMP_PATH" },
 			{ .name = "DXVK_VIEW_TRACE" },
 			{ .name = "ORG_BLOCK_REPORT", .key = "org.block_report", .type = Int, .defaultValue = "0", .kind = Diagnostic, .description = "seconds between logs of what each block of ORG's video memory holds, what keeps it there, and which blocks more movable memory would free (0: none). The frame that logs takes milliseconds longer" },
-			{ .name = "ORG_FRAME_PLACEMENT", .key = "org.frame_placement", .type = Bool, .defaultValue = "0", .description = "true: ORG places graph transients across the whole frame" },
+			{ .name = "ORG_FRAME_PLACEMENT", .key = "org.frame_placement", .type = Bool, .defaultValue = "1", .description = "false: each graph packs its own transients, instead of ORG placing them across the whole frame" },
 			{ .name = "ORG_FRAME_PLACEMENT_LOG", .key = "org.frame_placement_log", .type = Bool, .defaultValue = "0", .description = "true: log every frame-placement resource and slot" },
 			{ .name = "ORG_GRAPH_REPLAY_OUTPUT" },
 			{ .name = "ORG_LATCH_WRITE_CHECK", .key = "org.latch_write_check", .type = Int, .defaultValue = "0", .description = "1: log a host write into a stable run's latch or gate region while its last submission may still read it; 2: also end the process" },
