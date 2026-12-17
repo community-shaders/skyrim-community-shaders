@@ -776,6 +776,8 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 		// The CS stages are revision-driven and recorded per description. Their entry barriers come from the ledgers at each submission.
 		if (const auto segments = FrameAnchors::SegmentEpochs(); !segments.empty()) {
 			revisionEpochs.insert(revisionEpochs.end(), segments.begin(), segments.end());
+			// Each stage submission copies its staging run over the whole run (FrameAnchors' commit), so the host skips its clear.
+			state->host->SetStagedEpochs(segments);
 			// Stage transients go in the frame arena, each stage in its own reserved range, so alias plans repeat every frame.
 			// In a shared arena another epoch took their memory between frames, and every admission replanned at about twice the cost.
 			if (!RenderGraph::Frame::Transients::Install(*state->host))
