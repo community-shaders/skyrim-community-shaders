@@ -207,7 +207,14 @@ namespace DCLF::Features::Fades
 					sent.resize(std::min(sent.size(), rootCount));
 				auto& batch = a_buffers.fadeRootProgramsBatch;
 				CollectRootsToJudge(Draws::RootFamilyOf(rootTables), incremental, judged.rootsEpoch, sent.size(), rootCount, batch.roots);
-				JudgeRootPrograms(*input, rootList.nodes, batch);
+				// The CPU stage judges the same roots under the same key once a frame. Judge here only without its answers.
+				if (const auto shared = JudgedRootPrograms(rootTables); shared && shared->size() == rootCount) {
+					batch.programs.resize(batch.roots.size());
+					for (std::size_t k = 0; k < batch.roots.size(); ++k)
+						batch.programs[k] = (*shared)[batch.roots[k]];
+				} else {
+					JudgeRootPrograms(*input, rootList.nodes, batch);
+				}
 				// Upload only words that differ from the mirror.
 				std::vector<std::uint32_t> differing;
 				for (std::size_t k = 0; k < batch.roots.size(); ++k) {

@@ -223,6 +223,11 @@ namespace DCLF::Features::Fades
 	void RegisterPasses(Api::InstallContext& a_context);
 	/** @brief The CPU pipeline's fade stage. It steps every root on the CPU in FadeStateCS's order. */
 	void RegisterCpuStage(Api::InstallContext& a_context);
+	/**
+	 * @brief Render thread. Each root's portal program, by root slot, judged once per root list and portal programs version; the CPU
+	 * stage and the depth commit both read it. Empty when no main cull input judges roots.
+	 */
+	std::shared_ptr<const std::vector<std::uint32_t>> JudgedRootPrograms(const SceneTables& a_tables);
 	/** @brief Render thread. Descriptor of the CPU stage's states for this frame, or 0 if none. */
 	std::uint32_t CpuStatesIndex();
 	/** @brief Pushes CPU stage events to the write-back the same way the GPU harvest does. Any thread. */

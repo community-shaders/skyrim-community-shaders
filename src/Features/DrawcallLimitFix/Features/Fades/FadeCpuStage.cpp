@@ -74,7 +74,7 @@ namespace DCLF::Features::Fades
 			mutable std::shared_ptr<const std::vector<std::uint32_t>> routedRoots;
 		};
 
-		// Render thread. Kept apart from FadeCommit.cpp's mirror of the same programs. Frames share the vector, so it is replaced, never edited.
+		// Render thread. Frames and the depth commit share the vector, so it is replaced, never edited.
 		struct ProgramsMirror
 		{
 			std::shared_ptr<const std::vector<std::uint32_t>> programs = std::make_shared<std::vector<std::uint32_t>>();
@@ -146,6 +146,7 @@ namespace DCLF::Features::Fades
 			const std::uint64_t key = list.contentEpoch * 0x9E3779B97F4A7C15ull ^ inputVersion;
 			if (m.judged && m.key == key)
 				return m.programs;
+			DCLF_ZONE("CS.DCLF.Fade.JudgeRoots");
 			const std::size_t count = list.nodes.size();
 			auto programs = std::make_shared<std::vector<std::uint32_t>>(*m.programs);
 			const bool incremental = m.judged && m.inputVersion == inputVersion && programs->size() <= count;
@@ -243,10 +244,7 @@ namespace DCLF::Features::Fades
 			input->frame.lodAdjust = input->fadeEye[3];
 			(void)FadeState::MainCameraFrustum(input->camera);
 			TakeAnimated(*input);
-			{
-				DCLF_ZONE("CS.DCLF.FV.Kick.Fade.RootPrograms");
-				input->rootPrograms = RootPrograms(*tables);
-			}
+			input->rootPrograms = RootPrograms(*tables);
 			if (const auto* cull = Extensions::MainCullInput(); cull && cull->contribution.programWords) {
 				DCLF_ZONE("CS.DCLF.FV.Kick.Fade.ProgramWords");
 				const auto words = cull->contribution.programWords();
@@ -581,6 +579,11 @@ namespace DCLF::Features::Fades
 		{
 			a_producer.Send(cpuStates);
 		}
+	}
+
+	std::shared_ptr<const std::vector<std::uint32_t>> JudgedRootPrograms(const SceneTables& a_tables)
+	{
+		return RootPrograms(a_tables);
 	}
 
 	void RegisterCpuStage(Api::InstallContext& a_context)
