@@ -5,6 +5,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
+#include "RenderGraph/Validation/Memcheck.h"
 #include "State.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
@@ -114,6 +115,7 @@ namespace DCLF::TextureFeedback
 		// Shaders write it unordered and only the readback pass reads it, which needs no order with them.
 		if (RenderGraph::UndeclaredAccess::On())
 			RenderGraph::UndeclaredAccess::NoteHostFeedback(made);
+		RenderGraph::Memcheck::DeclareFeedback(made->GetAPIResource().GetHandle());
 		const auto bufferRef = RenderGraph::BufferRefOf(*made);
 		if (!into || !bufferRef) {
 			logger::warn("[DCLF] Texture streaming's feedback buffer has no {}: no feedback", into ? "buffer view ref" : "readback");

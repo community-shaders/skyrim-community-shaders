@@ -14,6 +14,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Direct/SiteFrame.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/ViewSites.h"
 #include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
+#include "RenderGraph/Validation/Memcheck.h"
 
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/PixelBuffer.h>
@@ -222,6 +223,9 @@ namespace DCLF::Direct::detail
 			}
 			if (ok) {
 				targets->depthResource = targets->depth->GetHandle();
+				// The graph doesn't know this depth: only the depth site's pass (SitePasses' core.z.direct) records the faces, and
+				// each face discards it first.
+				RenderGraph::Memcheck::DeclareOwner(targets->depthResource, "cs.dclf.z.direct");
 				targets->dsv = rhi::DescriptorSlot(targets->dsvHeap->GetHandle(), 0);
 				ok = device.CreateDepthStencilView(targets->dsv, targets->depthResource, rhi::DsvDesc{}) == rhi::Result::Ok;
 			}
