@@ -794,13 +794,13 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 				"inline into their epoch's command list");
 			// CS_ORG_LATE_RECORD: where the late batches whose passes opt in are recorded (DCLF's CPU-pipeline sites).
 			using LateRecording = org::GraphHost::LateRecording;
-			auto lateRecording = LateRecording::Inline;
-			if (Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker"))
-				lateRecording = LateRecording::Worker;
+			auto lateRecording = LateRecording::Worker;
+			if (Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "inline"))
+				lateRecording = LateRecording::Inline;
 			else if (Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker-join"))
 				lateRecording = LateRecording::WorkerJoin;
-			else if (Switches::IsSet("CS_ORG_LATE_RECORD") && !Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "inline"))
-				logger::warn("[ORG] CS_ORG_LATE_RECORD={} is not inline, worker-join or worker; late batches stay inline", Switches::Value("CS_ORG_LATE_RECORD"));
+			else if (Switches::IsSet("CS_ORG_LATE_RECORD") && !Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker"))
+				logger::warn("[ORG] CS_ORG_LATE_RECORD={} is not inline, worker-join or worker; late batches are recorded on a worker", Switches::Value("CS_ORG_LATE_RECORD"));
 			if (lateRecording != LateRecording::Inline) {
 				const auto workers = static_cast<std::uint32_t>((std::max<std::uint64_t>)(Switches::Number("CS_ORG_LATE_RECORD_WORKERS", 1), 1));
 				state->host->SetLateRecordingConcurrency(workers);

@@ -1622,7 +1622,7 @@
 			"name": "CS_ORG_LATE_RECORD",
 			"key": "org.late_record",
 			"type": "enum",
-			"default": "inline",
+			"default": "worker",
 			"choices": [
 				"inline",
 				"worker-join",
@@ -1630,7 +1630,7 @@
 			],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "native mode: where inline late batches whose passes opt in (DCLF's CPU-pipeline sites) are recorded. inline (default): on the render thread after the commit; worker-join: on a late recording worker while the render thread waits (finds code bound to the render thread); worker: on a worker while the render thread goes on, the submission thread waiting for it"
+			"description": "native mode: where inline late batches whose passes opt in (DCLF's CPU-pipeline sites) are recorded. inline: on the render thread after the commit; worker-join: on a late recording worker while the render thread waits (finds code bound to the render thread); worker (default): on a worker while the render thread goes on, the submission thread waiting for it"
 		},
 		{
 			"name": "CS_ORG_LATE_RECORD_WORKERS",
