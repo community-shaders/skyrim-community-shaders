@@ -2425,6 +2425,16 @@
 			"description": ""
 		},
 		{
+			"name": "ORG_LATCH_OWNER_CHECK",
+			"key": "org.latch_owner_check",
+			"type": "int",
+			"default": "",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "1: log the first latch writes from a thread without the lease's write window; 2: log every distinct one with its stack; 3: also end the process. Default 1 in builds without NDEBUG, else 0"
+		},
+		{
 			"name": "ORG_LATCH_WRITE_CHECK",
 			"key": "org.latch_write_check",
 			"type": "int",

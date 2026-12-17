@@ -235,6 +235,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "ORG_FRAME_PLACEMENT", .key = "org.frame_placement", .type = Bool, .defaultValue = "1", .description = "false: each graph packs its own transients, instead of ORG placing them across the whole frame" },
 			{ .name = "ORG_FRAME_PLACEMENT_LOG", .key = "org.frame_placement_log", .type = Bool, .defaultValue = "0", .description = "true: log every frame-placement resource and slot" },
 			{ .name = "ORG_GRAPH_REPLAY_OUTPUT" },
+			{ .name = "ORG_LATCH_OWNER_CHECK", .key = "org.latch_owner_check", .type = Int, .description = "1: log the first latch writes from a thread without the lease's write window; 2: log every distinct one with its stack; 3: also end the process. Default 1 in builds without NDEBUG, else 0" },
 			{ .name = "ORG_LATCH_WRITE_CHECK", .key = "org.latch_write_check", .type = Int, .defaultValue = "0", .description = "1: log a host write into a stable run's latch or gate region while its last submission may still read it; 2: also end the process" },
 			{ .name = "ORG_LIFETIME_CHECK", .key = "org.lifetime_check", .type = Bool, .defaultValue = "0", .description = "log each resource kept across frames (History or Persistent) that the frame writes before reading, so a Transient lifetime would do" },
 			{ .name = "ORG_RELOCATION_OVERLAP_CHECK", .key = "org.relocation_overlap_check", .type = Bool, .defaultValue = "0", .description = "log every relocation batch admitted out of GPU order, taken without waiting for an earlier access on another queue, or raced by an uploader copy" },

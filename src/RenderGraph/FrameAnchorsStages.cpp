@@ -389,6 +389,13 @@ namespace FrameAnchors
 			a_state.stagesOpen.store(mask != 0, std::memory_order_release);
 		}
 
+		/** @brief Gives up the staging run's latch write window, once its values are committed or dropped. */
+		void CloseStagingWindow(State& a_state, std::uint32_t a_declared)
+		{
+			if (std::exchange(a_state.stagingWindow[a_declared], false))
+				org::LatchBlock::CloseWrites(a_state.stagingRun[a_declared].lease);
+		}
+
 		/** @brief Empties a present stage's frame inputs for this slot. Waits for nothing, since the GPU never reads the staging run. */
 		void OpenInputs(State& a_state, std::uint32_t a_declared, std::uint32_t a_slot)
 		{
@@ -401,7 +408,10 @@ namespace FrameAnchors
 				return;
 			ZoneScopedN("CS.Stage.OpenInputs");
 			const auto staging = host.EpochStagingRun(EpochOfDeclared(a_declared), a_slot);
+			CloseStagingWindow(a_state, a_declared);
 			a_state.stagingRun[a_declared] = staging;
+			org::LatchBlock::OpenWrites(staging.lease);
+			a_state.stagingWindow[a_declared] = true;
 			// Every gate reads closed, its client's or not, unless a tap opens it: the zeroed regions hold no counts, and the open bits
 			// of every gate opened at the lease are cleared. So no gate needs a Close of its own.
 			org::LatchBlock::ZeroStableRun(staging.lease);
@@ -475,6 +485,7 @@ namespace FrameAnchors
 			}
 			// Submitted or not, the frame's inputs of the stage are spent.
 			a_state.stagedFrame[a_declared] = 0;
+			CloseStagingWindow(a_state, a_declared);
 			UpdateStagesOpen(a_state);
 			if (result == RenderGraphRuntime::EpochResult::Skipped) {
 				// A stage runs once a frame on its slot's copy, sealed at present, so a busy copy is a pacing defect. Fatal in every build.
@@ -830,6 +841,7 @@ namespace FrameAnchors
 		void DropStaged(State& a_state, std::uint32_t a_declared)
 		{
 			a_state.stagedFrame[a_declared] = 0;
+			CloseStagingWindow(a_state, a_declared);
 			a_state.stagedExecuted[a_declared].clear();
 			a_state.stagedOwners[a_declared].reset();
 			UpdateStagesOpen(a_state);

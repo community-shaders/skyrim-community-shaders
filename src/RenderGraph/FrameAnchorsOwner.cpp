@@ -133,6 +133,11 @@ namespace FrameAnchors
 		renderOwner.store(self, std::memory_order_release);
 		const auto changes = ownerChanges.fetch_add(1, std::memory_order_acq_rel) + 1;
 		RenderGraphRuntime::Get().MoveOwnerThread();
+		// A stage the last owner opened and did not commit keeps its staging run's write window; it moves with ownership.
+		auto& state = Anchors();
+		for (std::uint32_t d = 0; d < kDeclared; ++d)
+			if (state.stagingWindow[d])
+				org::LatchBlock::TransferWrites(state.stagingRun[d].lease);
 		if (changes <= 32 || changes % 1000 == 0)
 			logger::info("[ORG] render ownership: thread {} begins a frame and takes it from thread {} (change {})", self, previous, changes);
 	}

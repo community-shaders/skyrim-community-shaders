@@ -385,6 +385,8 @@ namespace FrameAnchors
 			// Each stage's frame inputs, staged by its taps until the commit. stagedFrame is 0 when nothing is staged. Render owner.
 			std::array<std::uint64_t, kDeclared> stagedFrame{};
 			std::array<org::RunRef, kDeclared> stagingRun{};
+			// The render owner holds the staging run's latch write window (org::LatchBlock::OpenWrites) from OpenInputs to the commit.
+			std::array<bool, kDeclared> stagingWindow{};
 			std::array<std::vector<std::pair<std::shared_ptr<const ClientDesc>, Point>>, kDeclared> stagedExecuted{};
 			// What each stage's commits hold for the run (HoldForRun). Submitted with it as its resource owner. Null without any.
 			std::array<std::shared_ptr<std::vector<std::shared_ptr<const void>>>, kDeclared> stagedOwners{};
