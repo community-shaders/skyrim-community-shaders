@@ -792,6 +792,22 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 			logger::info(
 				"[ORG] native: no external epochs; every epoch submits directly, and passes recorded at execution are recorded "
 				"inline into their epoch's command list");
+			// CS_ORG_LATE_RECORD: where the late batches whose passes opt in are recorded (DCLF's CPU-pipeline sites).
+			using LateRecording = org::GraphHost::LateRecording;
+			auto lateRecording = LateRecording::Inline;
+			if (Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker"))
+				lateRecording = LateRecording::Worker;
+			else if (Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker-join"))
+				lateRecording = LateRecording::WorkerJoin;
+			else if (Switches::IsSet("CS_ORG_LATE_RECORD") && !Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "inline"))
+				logger::warn("[ORG] CS_ORG_LATE_RECORD={} is not inline, worker-join or worker; late batches stay inline", Switches::Value("CS_ORG_LATE_RECORD"));
+			if (lateRecording != LateRecording::Inline) {
+				const auto workers = static_cast<std::uint32_t>((std::max<std::uint64_t>)(Switches::Number("CS_ORG_LATE_RECORD_WORKERS", 1), 1));
+				state->host->SetLateRecordingConcurrency(workers);
+				state->host->SetLateRecording(lateRecording);
+				logger::info("[ORG] late batches whose passes opt in are recorded on {} late recording worker(s){}", workers,
+					lateRecording == LateRecording::WorkerJoin ? ", the render thread waiting for each (worker-join)" : "");
+			}
 		}
 		if (!state->native) {
 			state->inStreamEpochs = epochs;
@@ -1012,6 +1028,18 @@ const std::string& RenderGraphRuntime::GetDisabledReason() const
 org::GraphHost* RenderGraphRuntime::Host()
 {
 	return IsActive() ? impl->host.get() : nullptr;
+}
+
+void RenderGraphRuntime::HelpLateRecording()
+{
+	if (auto* host = Host())
+		host->HelpLateRecording();
+}
+
+void RenderGraphRuntime::JoinLateRecording()
+{
+	if (auto* host = Host())
+		host->JoinLateRecording();
 }
 
 org::RangePool* RenderGraphRuntime::GeometryPool()

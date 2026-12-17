@@ -16,6 +16,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/FrameSnapshot.h"
@@ -116,6 +117,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 					std::unique_lock lock(thread.mutex);
 					if (thread.parkAsked) {
 						const StallProbe::RenderScope probe(StallProbe::RenderPart::Park);
+						// Another thread drives the host while this one is parked: no late recording may still run.
+						RenderGraphRuntime::Get().JoinLateRecording();
 						thread.parked = true;
 						thread.running.store(false, std::memory_order_release);
 						thread.changed.notify_all();

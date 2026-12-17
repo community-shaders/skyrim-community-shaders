@@ -378,6 +378,8 @@ namespace RenderGraph::Engine::Native
 		{
 			// Pace before taking presentLock. The previous present holds it through its frame latency wait.
 			const uint64_t queued = queuedPresents.load(std::memory_order_relaxed);
+			// The submissions this waits for may wait for late recordings nobody took yet.
+			RenderGraphRuntime::Get().HelpLateRecording();
 			if (donePresents.load(std::memory_order_acquire) < queued) {
 				ZoneScopedN("CS.Native.PresentPace");
 				for (auto done = donePresents.load(std::memory_order_acquire); done < queued; done = donePresents.load(std::memory_order_acquire))
