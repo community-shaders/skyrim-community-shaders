@@ -600,6 +600,11 @@ void PhysicalSky::SaveSettings(json& o_json)
 	o_json = settings;
 }
 
+json PhysicalSky::GetSettingMapEntrySchemas() const
+{
+	return { { "worldspaceWhitelist", WorldspaceInfo{} } };
+}
+
 Aerosol::Optics PhysicalSky::Settings::GetAerosolOptics() const
 {
 	if (aerosolType > Aerosol::Type::Custom && aerosolType < Aerosol::Type::Count)
