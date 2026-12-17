@@ -6,6 +6,7 @@
 
 #include "RenderGraph/Engine/Native/RenderScene.h"
 
+#include "Deferred.h"
 #include "EngineZones.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
@@ -286,6 +287,19 @@ namespace RenderGraph::Engine::Native::Scene
 				const StallProbe::SlowScope slow("scene prepare: LLF light capture");
 				p.pointLights = globals::features::lightLimitFix.CaptureLights(a_snapshot);
 			}
+			// +0x2EC, RenderShadowMaps: the plugins' detours on its call run here, on the game thread, with CS's hook doing nothing; the
+			// render half calls CS's hook alone. Improved Camera's shrinks the first-person body's nodes and updates them, which moves
+			// the player's collision objects in Havok. On the render thread that ran beside the world's step, with no Havok memory
+			// router there.
+			{
+				using ShadowMaps = void (*)();
+				const auto chain = Point<ShadowMaps>(0x2EC, 0x2EC, 0x30A, "RenderShadowMaps");
+				if (chain != &Deferred::Hooks::Main_RenderShadowMaps::thunk) {
+					const StallProbe::SlowScope slow("scene prepare: plugins' shadow map hooks");
+					const Deferred::Hooks::Main_RenderShadowMaps::PluginsOnly pluginsOnly;
+					chain();
+				}
+			}
 			// The first-person depth epoch takes the camera the shift placed, before the port below (as RenderDepth saw it).
 			if (p.firstPerson) {
 				ShiftFirstPerson(a_player, false);
@@ -376,8 +390,8 @@ namespace RenderGraph::Engine::Native::Scene
 			} rendering(a_frame);
 			// The shadow maps, masks and lens flares draw from the game half's light set.
 			DCLF::Features::Shadows::Native::AdoptSet(a_frame.shadowLights);
-			// +0x2EC, the shadow maps.
-			Point<void (*)()>(0x2EC, 0x2EC, 0x30A, "RenderShadowMaps")();
+			// +0x2EC, the shadow maps: CS's hook only. The game half ran the plugins' detours around it.
+			Deferred::Hooks::Main_RenderShadowMaps::thunk();
 			// +0x395, +0x39C, +0x3A1: the depth pass, the masks, the precipitation.
 			Point<void (*)(bool, bool)>(0x395, 0x395, 0x3B3, "RenderDepth")(a_frame.firstPerson, a_frame.controlDriven);
 			// Guest: the engine signals these after the world and after the first person, whose draws read the live scene. Here the last walk of

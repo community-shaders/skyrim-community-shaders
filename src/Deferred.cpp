@@ -947,6 +947,8 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 
 void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
+	if (PluginsOnly::active)
+		return;
 	globals::state->DispatchSceneTransitions();
 	// Pair setup and cleanup even if the toggle changes during rendering.
 	const bool enabled = globals::shaderCache->IsEnabled();
