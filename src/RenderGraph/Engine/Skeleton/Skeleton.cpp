@@ -303,6 +303,7 @@ namespace RenderGraph::Engine::Skeleton
 		{
 			std::shared_ptr<const ClearSpec> spec;
 			std::uint32_t width = 0, height = 0;  // the version the frame binds
+			bool loadClears = false;              // ClearPass's
 		};
 
 		/**
@@ -318,12 +319,26 @@ namespace RenderGraph::Engine::Skeleton
 			return { a_spec.width, a_spec.height };
 		}
 
-		/** @brief Each draw clears only when the commit opened its gate entry. */
+		/** @brief Whether the host records every pass that asks for it after its run's commit, in the pass's own list. Native mode. */
+		bool RecordsInline()
+		{
+			const auto* host = RenderGraphRuntime::Get().Host();
+			return host && host->InlineAtExecution();
+		}
+
+		/**
+		* @brief Each draw clears only when the commit opened its gate entry.
+		*
+		* A depth clear recorded after the commit knows which entries are open, so it clears with the render pass's load
+		* operations. The GPU then resets the depth compression data and writes no pixels. A clear recorded before the commit
+		* draws a triangle through the gate, and that writes every pixel. Colour clears always draw, since their colour is latched.
+		*/
 		class ClearPass final : public org::TypedRenderGraphPass<ClearPass, ClearFrame, ClearBindings>
 		{
 		public:
-			explicit ClearPass(std::shared_ptr<const ClearSpec> a_spec) :
-				spec(std::move(a_spec)) {}
+			/** @param a_atExecution The pass is recorded after its run's commit (ExternalPassDesc::RecordAtExecution). */
+			ClearPass(std::shared_ptr<const ClearSpec> a_spec, bool a_atExecution) :
+				spec(std::move(a_spec)), loadClears(a_atExecution && spec->depth) {}
 
 			ClearBindings Declare(org::PassBuilder& a_builder)
 			{
@@ -355,10 +370,10 @@ namespace RenderGraph::Engine::Skeleton
 			ClearFrame Prepare(const ClearBindings&, const org::PassPrepareContext& a_context) const
 			{
 				const auto [width, height] = ClearExtent(*spec, a_context);
-				return { spec, width, height };
+				return { spec, width, height, loadClears };
 			}
 
-			// A kept late batch keeps its list while SkipsAtExecution's answer holds.
+			// A kept late batch keeps its list while SkipsAtExecution's answer and the key hold.
 			static constexpr bool kRecordKeyedBySkip = true;
 
 			// A view none of whose clears were opened this run is not recorded.
@@ -368,9 +383,37 @@ namespace RenderGraph::Engine::Skeleton
 				return std::ranges::none_of(clear.draws, [&](const ClearDraw& a_draw) { return clear.gate->IsOpen(a_recording.Run(), a_draw.entry); });
 			}
 
+			// A load clear's commands depend on which entries are open.
+			static std::uint64_t RecordKeyAtExecution(const ClearBindings&, const ClearFrame& a_frame, const org::PassRecordContext& a_recording)
+			{
+				return a_frame.loadClears ? OpenFlags(*a_frame.spec, a_recording) : 0u;
+			}
+
 			static void Record(const ClearBindings& a_bindings, const ClearFrame& a_frame, org::PassRecordContext& a_recording)
 			{
 				const auto& clear = *a_frame.spec;
+				if (a_frame.loadClears) {
+					const auto flags = OpenFlags(clear, a_recording);
+					rhi::DepthAttachment depth{};
+					depth.dsv = a_recording.View(a_bindings.view);
+					depth.resource = a_recording.Resolve(a_bindings.view).GetHandle();
+					depth.depthLoad = flags & D3D11_CLEAR_DEPTH ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+					depth.depthStore = rhi::StoreOp::Store;
+					depth.stencilLoad = flags & D3D11_CLEAR_STENCIL ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+					depth.stencilStore = rhi::StoreOp::Store;
+					// The engine's only depth and stencil clear values.
+					depth.clear.type = rhi::ClearValueType::DepthStencil;
+					depth.clear.depthStencil = { 1.0f, 0 };
+					rhi::PassBeginInfo begin{};
+					begin.depth = &depth;
+					begin.width = a_frame.width;
+					begin.height = a_frame.height;
+					begin.debugName = clear.name.c_str();
+					auto& commands = a_recording.Commands();
+					commands.BeginPass(begin);
+					commands.EndPass();
+					return;
+				}
 				for (const auto& variant : clear.draws) {
 					RasterProgram::DrawDesc draw{};
 					draw.viewport = { .x = 0, .y = 0, .width = a_frame.width, .height = a_frame.height };
@@ -392,7 +435,18 @@ namespace RenderGraph::Engine::Skeleton
 			}
 
 		private:
+			/** @brief The clear flags of every draw the run's commit opened. */
+			static std::uint32_t OpenFlags(const ClearSpec& a_clear, const org::PassRecordContext& a_recording)
+			{
+				std::uint32_t flags = 0;
+				for (const auto& draw : a_clear.draws)
+					if (a_clear.gate->IsOpen(a_recording.Run(), draw.entry))
+						flags |= draw.flags;
+				return flags;
+			}
+
 			std::shared_ptr<const ClearSpec> spec;
+			bool loadClears = false;
 		};
 
 		struct Pending
@@ -1007,10 +1061,13 @@ namespace RenderGraph::Engine::Skeleton
 						continue;
 					std::array<std::uint32_t, kGroups> built{};
 					for (std::size_t g = 0; g < kGroups; ++g) {
-						for (const auto& spec : set->specs[g][h])
-							a_out.push_back(org::ExternalPassDesc::Render(spec->name, std::make_shared<ClearPass>(spec))
-									.At(org::ExternalInsertPoint::Begin())
-									.Epoch(epoch));
+						for (const auto& spec : set->specs[g][h]) {
+							const bool atExecution = spec->depth && RecordsInline();
+							auto desc = org::ExternalPassDesc::Render(spec->name, std::make_shared<ClearPass>(spec, atExecution));
+							if (atExecution)
+								desc.RecordAtExecution();
+							a_out.push_back(std::move(desc.At(org::ExternalInsertPoint::Begin()).Epoch(epoch)));
+						}
 						built[g] = set->specs[g][h].empty() ? 0 : set->generation[g];
 					}
 					const auto attached = [h, built] {
@@ -1136,17 +1193,19 @@ namespace RenderGraph::Engine::Skeleton
 		void HostedClient(const GroupBuild& a_build, Host a_host, FrameAnchors::ClientDesc& a_client)
 		{
 			const auto h = HostIndex(a_host);
+			// In these stages the engine's call stages the entry before the commit, so the CPU gate answer decides at record time.
+			const bool gpuGated = !(a_host == Host::DeferredPasses || a_host == Host::ImageSpace || a_host == Host::PostChain || a_host == Host::Start ||
+									a_host == Host::PreDepth);
+			const bool atExecution = !gpuGated && RecordsInline();
 			for (const auto& spec : a_build.hosted[h]) {
 				std::shared_ptr<const ClearSpec> pass = spec;
 				a_client.passes.push_back({ .name = spec->name,
 					.anchor = kHostInfo[h].anchor,
 					.order = std::numeric_limits<std::int32_t>::min() + static_cast<std::int32_t>(spec->draws.front().entry),
 					.kind = FrameAnchors::PassKind::Render,
-					.make = [pass] { return std::static_pointer_cast<org::RenderPass>(std::make_shared<ClearPass>(pass)); },
+					.make = [pass, atExecution] { return std::static_pointer_cast<org::RenderPass>(std::make_shared<ClearPass>(pass, atExecution)); },
 					.atExecution = true,
-					// In these stages the engine's call stages the entry before the commit, so the CPU gate answer decides at record time.
-					.gpuGated = !(a_host == Host::DeferredPasses || a_host == Host::ImageSpace || a_host == Host::PostChain || a_host == Host::Start ||
-								  a_host == Host::PreDepth) });
+					.gpuGated = gpuGated });
 			}
 			a_client.active = [] { return false; };
 			a_client.segmentOnly = true;
@@ -1242,13 +1301,14 @@ namespace RenderGraph::Engine::Skeleton
 		/** @brief A place's client: segment-only, since the engine's call stages the entry and colour and the step has no tap. */
 		void PlaceClient(const GroupBuild& a_build, std::size_t a_place, FrameAnchors::ClientDesc& a_client)
 		{
+			const bool atExecution = RecordsInline();
 			for (const auto& [target, placed] : a_build.placeSpecs[a_place]) {
 				const std::shared_ptr<const ClearSpec> pass = placed;
 				a_client.passes.push_back({ .name = placed->name,
 					.anchor = Anchor::EngineFrameClear,
 					.order = static_cast<std::int32_t>(placed->draws.front().entry),
 					.kind = FrameAnchors::PassKind::Render,
-					.make = [pass] { return std::static_pointer_cast<org::RenderPass>(std::make_shared<ClearPass>(pass)); },
+					.make = [pass, atExecution] { return std::static_pointer_cast<org::RenderPass>(std::make_shared<ClearPass>(pass, atExecution)); },
 					// The engine's call stages the entry before the commit. A clear not asked for skips and folds its barriers.
 					.atExecution = true });
 			}
