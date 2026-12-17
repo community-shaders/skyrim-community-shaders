@@ -609,6 +609,10 @@ namespace FrameAnchors
 				}
 				committed[committedCount++] = { static_cast<std::uint32_t>(i), found->frames };
 			}
+			// The stage runs this frame: its ticket is prepared now if it is not ready, since a stage that skips frames had its copy
+			// named at the frame's start (Schedule) and the host's thread may not have woken since.
+			if (a_state.stagedFrame[a_declared] != frame.frame)
+				a_state.host->HurryEpoch(EpochOfDeclared(a_declared));
 			// Nothing on the GPU reads the staging run the commits write.
 			a_state.stagedFrame[a_declared] = frame.frame;
 			UpdateStagesOpen(a_state);
