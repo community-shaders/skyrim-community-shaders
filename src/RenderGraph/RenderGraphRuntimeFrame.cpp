@@ -420,11 +420,19 @@ void RenderGraphRuntime::ServiceD3D11Releases()
 	if (impl->native) {
 		const std::uint64_t retired = impl->retiredSubmissions.load(std::memory_order_acquire);
 		const std::size_t before = impl->nativeReleases.size();
+		std::vector<std::shared_ptr<const void>> done;
 		while (!impl->nativeReleases.empty() && impl->nativeReleases.front().submissions <= retired) {
 			auto& queue = impl->nativeReleases.front().queue;
 			if (queue.timeline && queue.submitted && queue.timeline.GetCompletedValue() < queue.submitted)
 				break;
+			done.push_back(std::move(impl->nativeReleases.front().owner));
 			impl->nativeReleases.pop_front();
+		}
+		// The owners' driver frees run on the runtime's deleter thread: they can block on the device's memory locks, which
+		// streaming holds while it creates resources.
+		if (!done.empty()) {
+			if (auto* runtime = org::Runtime::Current())
+				runtime->DestroyDetached(std::make_shared<std::vector<std::shared_ptr<const void>>>(std::move(done)), "native releases");
 		}
 		if (impl->nativeReleases.empty() || impl->nativeReleases.size() != before)
 			impl->nativeHeadWaits = 0;

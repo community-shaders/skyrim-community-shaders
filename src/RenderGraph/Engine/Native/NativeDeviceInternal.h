@@ -5,6 +5,8 @@
 
 #include "RenderGraph/Engine/Native/Native.h"
 
+#include <OpenRenderGraph/Runtime.h>
+
 #include <mutex>
 #include <set>
 // Records mirror D3D11 description member names, and locals that copy them keep those names.
@@ -348,9 +350,17 @@ namespace RenderGraph::Engine::Native
 				if (!timeline)
 					return;
 				const uint64_t completed = timeline->GetCompletedValue();
+				std::vector<std::shared_ptr<const void>> done;
 				for (auto& slot : slots)
-					if (slot.value && slot.value <= completed && !slot.keep.empty())
+					if (slot.value && slot.value <= completed && !slot.keep.empty()) {
+						std::move(slot.keep.begin(), slot.keep.end(), std::back_inserter(done));
 						slot.keep.clear();
+					}
+				// The kept objects' driver frees run on the runtime's deleter thread, off the render thread.
+				if (!done.empty()) {
+					if (auto* runtime = org::Runtime::Current())
+						runtime->DestroyDetached(std::make_shared<std::vector<std::shared_ptr<const void>>>(std::move(done)), "native immediate");
+				}
 			}
 
 			/** @brief The next slot once the GPU is done with it. Releases what its last work kept. Call with the lock. */
