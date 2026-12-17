@@ -12,4 +12,10 @@ namespace DCLF::Features::HiddenNodes
 
 	/** @brief Subscribes to SWF's hidden stores and registers the show filter. Main thread, at PostPostLoad. */
 	void InstallStores();
+
+	/**
+	* @brief Detours the hair visibility function (SE 24220, AE 24724) after every plugin's kDataLoaded hooks, if InstallStores ran.
+	* Main thread, at kDataLoaded.
+	*/
+	void InstallHairVisibility();
 }

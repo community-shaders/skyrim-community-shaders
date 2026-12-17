@@ -17,6 +17,8 @@ namespace DCLF::Features::HiddenNodes
 		const Api::ShowVeto* showVeto = nullptr;
 		// The site id for plugins' writes through SWF. It comes right after SWF's own stores.
 		std::uint32_t writeSite = 0;
+		// InstallStores ran, so the hair detour goes in once the data has loaded.
+		bool storesInstalled = false;
 
 		void OnHidden(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
@@ -90,8 +92,26 @@ namespace DCLF::Features::HiddenNodes
 		SceneWriter::Follow(SWF_EVENT_HIDDEN, &OnHidden);
 		SceneWriter::Follow(SWF_EVENT_SCENE_WRITE, &OnSceneWrite);
 		SceneWriter::Follow(SWF_EVENT_WRITTEN, &OnWritten);
-		stl::detour_thunk<HairVisibility>(REL::RelocationID(24220, 24724));
-		HookSites::NoteDetour("hair visibility for worn headgear (Hair Suppression Fix)", HairVisibility::func.address());
+		storesInstalled = true;
 		logger::info("[DCLF] hidden events: {} SceneWriterFramework stores", writeSite);
+	}
+
+	void InstallHairVisibility()
+	{
+		if (!storesInstalled)
+			return;
+		auto* tasks = SKSE::GetTaskInterface();
+		if (!tasks) {
+			logger::warn("[DCLF] hidden events: no SKSE task interface, so hair hidden by Hair Suppression Fix is not reported");
+			return;
+		}
+		// Other plugins hook this function's prologue at kDataLoaded too, and some copy its first bytes into their own trampoline
+		// as they are (po3's FEC copies 8). A rel32 jump copied that way leads nowhere, so CS's detour must come after theirs:
+		// SKSE runs this task on the main thread once every plugin has handled kDataLoaded. Detours relocates a jump it finds there.
+		tasks->AddTask([] {
+			stl::detour_thunk<HairVisibility>(REL::RelocationID(24220, 24724));
+			if (HairVisibility::func.address())
+				HookSites::NoteDetour("hair visibility for worn headgear (Hair Suppression Fix)", HairVisibility::func.address());
+		});
 	}
 }
