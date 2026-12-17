@@ -669,6 +669,8 @@ namespace RenderGraph::Engine::Native
 			 * the caller then makes a committed buffer.
 			 */
 			bool MakePlacedBuffer(NativeResource& a_record, const rhi::ResourceDesc& a_desc);
+			/** @brief A small exempt image made with contents, placed in ORG's allocator blocks instead of an allocation of its own. Vulkan only. */
+			bool MakePlacedImage(NativeResource& a_record, const rhi::ResourceDesc& a_desc);
 
 			/** @brief Fills a buffer record's handle and address. On D3D12 the VkBuffer field holds the ID3D12Resource. */
 			static bool DescribeBuffer(NativeResource& a_record, const rhi::Resource& a_buffer);

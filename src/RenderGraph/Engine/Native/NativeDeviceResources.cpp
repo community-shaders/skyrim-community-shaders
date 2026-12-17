@@ -491,7 +491,8 @@ namespace RenderGraph::Engine::Native
 			auto record = std::make_shared<NativeResource>();
 			record->name = a_request.name;
 			NoteRequest(*record, a_request);
-			if (Rhi().CreateCommittedResource(desc, record->resource) != rhi::Result::Ok || !record->resource) {
+			if (!(exempt && a_request.data && MakePlacedImage(*record, desc)) &&
+				(Rhi().CreateCommittedResource(desc, record->resource) != rhi::Result::Ok || !record->resource)) {
 				LogRefused(a_request, fmt::format("BasicRHI could not create the image (resource format {}, flags {:#x})", static_cast<int>(format),
 											  static_cast<uint32_t>(desc.resourceFlags)));
 				return E_OUTOFMEMORY;
@@ -820,6 +821,36 @@ namespace RenderGraph::Engine::Native
 			if (!DescribeBuffer(a_record, handle.Get()))
 				return refused("its placed range has no address");
 			a_record.resource = std::move(handle);
+			return true;
+		}
+
+		bool NativeState::MakePlacedImage(NativeResource& a_record, const rhi::ResourceDesc& a_desc)
+		{
+			// Streaming makes and drops engine textures all the time. An allocation of their own each is a driver allocation and a
+			// driver free, and NVIDIA's free holds a lock that command recording on every thread waits for. Only images made with
+			// contents: placed memory is not zeroed, and these are written whole before any read.
+			constexpr uint64_t kPlacedImageMaxBytes = 2ull << 20;
+			if (OnD3D12())
+				return false;
+			rhi::ResourceAllocationInfo info{};
+			Rhi().GetResourceAllocationInfo(&a_desc, 1, &info);
+			if (!info.sizeInBytes || info.sizeInBytes > kPlacedImageMaxBytes)
+				return false;
+			rhi::ma::AllocationDesc allocation{};
+			allocation.heapType = a_desc.heapType;
+			allocation.owner = "Native engine textures";
+			std::shared_ptr<org::memory::AllocatedResource> placed;
+			if (org::memory::CreateAllocatedResource(a_desc, allocation, placed) != rhi::Result::Ok || !placed) {
+				static Util::OnceFlag logged;
+				if (logged.First())
+					logger::warn("[ORG native] engine texture '{}' ({} bytes) is not placed: the allocator could not place it; it and later refusals get images of their own",
+						a_record.name, info.sizeInBytes);
+				return false;
+			}
+			rhi::Resource resource = placed->Resource();
+			auto* allocated = placed.get();
+			std::shared_ptr<void> keep(allocated, [placed = std::move(placed)](void*) mutable { RenderGraphRuntime::Get().ReleaseAtFrameEnd(std::move(placed)); });
+			a_record.resource = rhi::ResourcePtr(Rhi(), resource, nullptr, std::move(keep));
 			return true;
 		}
 
