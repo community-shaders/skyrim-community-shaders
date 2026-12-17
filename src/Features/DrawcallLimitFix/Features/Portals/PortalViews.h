@@ -114,6 +114,8 @@ namespace DCLF
 		 * The chain comes from the scene family's records (Portals::GateFactsOf), so any thread; a node with no record has no program.
 		 */
 		std::uint32_t ProgramOf(const void* a_node) const;
+		/** @brief ProgramOf for each of a_nodes, into a_out (as long), from one version of the scene tree, each chain walked once. */
+		void ProgramsOf(std::span<const void* const> a_nodes, std::span<std::uint32_t> a_out) const;
 		/** @brief A walked room's program (1 + its room index), else kPortalNoProgram. FrameContext's rooms. */
 		std::uint32_t ProgramOfRoom(const void* a_room) const;
 		/** @brief Changes whenever ProgramOf's or Portals::ChainOf's answers may have changed. Read it before them, so that they are never older than it. */

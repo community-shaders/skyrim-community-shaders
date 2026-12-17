@@ -1733,6 +1733,43 @@ namespace DCLF
 		return 0;
 	}
 
+	void PortalViews::ProgramsOf(std::span<const void* const> a_nodes, std::span<std::uint32_t> a_out) const
+	{
+		const auto* context = FrameContext();
+		if (!context || !context->rooms) {
+			std::fill(a_out.begin(), a_out.end(), kPortalNoProgram);
+			return;
+		}
+		// The nearest room or portal shared node decides, as in ProgramOf.
+		const auto test = [](const void* a_context, const void* a_node) -> std::uint32_t {
+			const auto& c = *static_cast<const Portals::Context*>(a_context);
+			if (const auto it = c.rooms->find(a_node); it != c.rooms->end())
+				return 1 + it->second;
+			if (c.sharedPrograms)
+				if (const auto it = c.sharedPrograms->find(a_node); it != c.sharedPrograms->end())
+					return it->second;
+			return ScenePublish::kNoGateHit;
+		};
+		thread_local std::vector<ScenePublish::NearestGate> answers;
+		answers.resize(a_nodes.size());
+		ScenePublish::NearestGatesOf(a_nodes, test, context, answers);
+		for (std::size_t i = 0; i < a_nodes.size(); ++i) {
+			const auto& answer = answers[i];
+			using ScenePublish::ChainState;
+			if (answer.state == ChainState::Unknown && a_nodes[i]) {
+				// ProgramOf's path counts and names the miss.
+				a_out[i] = ProgramOf(a_nodes[i]);
+				continue;
+			}
+			if (answer.state != ChainState::Known && answer.state != ChainState::OutOfWorld)
+				a_out[i] = kPortalNoProgram;
+			else if (answer.hit != ScenePublish::kNoGateHit)
+				a_out[i] = answer.hit;
+			else
+				a_out[i] = context->alwaysRender && context->alwaysRender->contains(answer.top) ? context->alwaysRenderProgram : 0;
+		}
+	}
+
 	std::uint32_t PortalViews::ProgramOfRoom(const void* a_room) const
 	{
 		const auto* context = FrameContext();

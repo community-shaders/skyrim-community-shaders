@@ -216,8 +216,16 @@ namespace DCLF::Features::Portals
 		void Judge(Api::RootProgramsJudge& a_roots)
 		{
 			const auto& portals = PortalViews::Get();
-			for (std::size_t i = 0, count = a_roots.Count(); i < count; ++i)
-				a_roots.Put(i, portals.ProgramOf(a_roots.Root(i)));
+			const std::size_t count = a_roots.Count();
+			thread_local std::vector<const void*> nodes;
+			thread_local std::vector<std::uint32_t> programs;
+			nodes.resize(count);
+			programs.resize(count);
+			for (std::size_t i = 0; i < count; ++i)
+				nodes[i] = a_roots.Root(i);
+			portals.ProgramsOf(nodes, programs);
+			for (std::size_t i = 0; i < count; ++i)
+				a_roots.Put(i, programs[i]);
 			PortalViews::Get().DumpJudgedRoots(a_roots);
 		}
 

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -274,6 +275,23 @@ namespace DCLF::ScenePublish
 	* asked for again.
 	*/
 	ChainState GateFactsOf(const void* a_object, GateFacts& a_out);
+
+	/** @brief One object's answer from NearestGatesOf. */
+	struct NearestGate
+	{
+		ChainState state = ChainState::Unknown;
+		std::uint32_t hit = 0;     // the first a_test answer that isn't kNoGateHit on GateFactsOf's chain, nearest first, else kNoGateHit
+		const void* top = nullptr;  // the chain's last node, as GateFactsOf gives it: a_object itself when out of the world
+	};
+	inline constexpr std::uint32_t kNoGateHit = ~std::uint32_t{ 0 };
+
+	/**
+	* @brief Any thread: GateFactsOf's chain for each of a_objects, reduced to the nearest gate a_test accepts and the chain's top. One tree
+	* version answers them all, and each ancestor is walked once for the batch. a_test(a_context, node) is asked only about chain nodes that
+	* are gates (GateNode), and gives kNoGateHit to pass one by. a_out is as long as a_objects.
+	*/
+	void NearestGatesOf(std::span<const void* const> a_objects, std::uint32_t (*a_test)(const void* a_context, const void* a_node), const void* a_context,
+		std::span<NearestGate> a_out);
 
 	/** @brief Diagnostics, the main thread: the newest table, or null. */
 	std::shared_ptr<const SceneTable> NewestTable();

@@ -1220,6 +1220,93 @@ namespace DCLF::ScenePublish
 		return ChainState::Known;
 	}
 
+	void NearestGatesOf(std::span<const void* const> a_objects, std::uint32_t (*a_test)(const void* a_context, const void* a_node), const void* a_context,
+		std::span<NearestGate> a_out)
+	{
+		// What GateFactsOf's walk finds from an entry up: the nearest hit and the farthest node it visits (the entry included), the steps
+		// to the top, and whether the top is in the world.
+		struct Above
+		{
+			const void* last = nullptr;
+			std::uint32_t hit = kNoGateHit;
+			std::uint32_t steps = 0;
+			bool world = false;
+		};
+		thread_local ankerl::unordered_dense::map<std::uint32_t, Above> memo;
+		thread_local std::vector<std::uint32_t> walk;
+		memo.clear();
+		// Before the version, as in GateFactsOf.
+		const bool applied = TreeLane::Applied() >= g_cutNumber.load(std::memory_order_acquire);
+		const auto tree = TreeLane::Read();
+		const auto testOf = [&](const auto& a_entry) { return a_entry.gate ? a_test(a_context, a_entry.key) : kNoGateHit; };
+		const auto aboveOf = [&](std::uint32_t a_at) {
+			walk.clear();
+			for (auto at = a_at; at != kNoEntry && !memo.contains(at); at = tree->entries[at].parent)
+				walk.push_back(at);
+			for (auto it = walk.rbegin(); it != walk.rend(); ++it) {
+				const auto& entry = tree->entries[*it];
+				const std::uint32_t own = entry.world ? kNoGateHit : testOf(entry);
+				Above above;
+				if (entry.parent == kNoEntry) {
+					above = { entry.world ? nullptr : entry.key, own, 0, entry.world };
+				} else {
+					const Above up = memo.find(entry.parent)->second;
+					above = { up.last ? up.last : (entry.world ? nullptr : entry.key), own != kNoGateHit ? own : up.hit, up.steps + 1, up.world };
+				}
+				memo.emplace(*it, above);
+			}
+			return memo.find(a_at)->second;
+		};
+		std::uint64_t known = 0, left = 0, pending = 0;
+		for (std::size_t i = 0; i < a_objects.size(); ++i) {
+			const void* object = a_objects[i];
+			auto& out = a_out[i];
+			out = { ChainState::Unknown, kNoGateHit, object };
+			const auto* entry = object && tree ? tree->Find(object) : nullptr;
+			if (!entry) {
+				if (object && !applied) {
+					out.state = ChainState::Pending;
+					++pending;
+				}
+				continue;
+			}
+			// The object itself is always on its chain, in the world or not.
+			const std::uint32_t own = testOf(*entry);
+			out.hit = own;
+			bool world = entry->world;
+			if (entry->parent != kNoEntry) {
+				const Above up = aboveOf(entry->parent);
+				world = up.world;
+				if (up.steps + 1 > Engine::kMaxParentDepth) {
+					// The chain is cut short of the top: walk it as GateFactsOf does.
+					world = tree->Above(*entry, Engine::kMaxParentDepth, [&](const auto& a_node) {
+						if (out.hit == kNoGateHit)
+							out.hit = testOf(a_node);
+						out.top = a_node.key;
+					});
+				} else if (world) {
+					if (own == kNoGateHit)
+						out.hit = up.hit;
+					if (up.last)
+						out.top = up.last;
+				}
+			}
+			if (!world) {
+				out = { ChainState::OutOfWorld, own, object };
+				++left;
+				continue;
+			}
+			out.state = ChainState::Known;
+			++known;
+		}
+		if (known)
+			g_stats.gates.fetch_add(known, std::memory_order_relaxed);
+		if (left)
+			g_leftReads.fetch_add(left, std::memory_order_relaxed);
+		if (pending)
+			g_stats.gatesPending.fetch_add(pending, std::memory_order_relaxed);
+	}
+
 	void Keep(std::shared_ptr<const Kept> a_kept)
 	{
 		if (!a_kept)
