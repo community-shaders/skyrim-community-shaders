@@ -16,6 +16,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include <rhi_helpers.h>
+#include <rhi_memcheck.h>
 
 #include <d3d11_1.h>
 #include <functional>
@@ -289,6 +290,13 @@ namespace RenderGraph::Engine::Native
 				const bool submitted = ::RenderGraph::ExternalWork::Submit(
 					a_label, a_work.accesses,
 					[&](rhi::CommandList& a_list) {
+						// Memcheck: work that declares no accesses (initial contents, zeroing, transfers) is named as an upload by its label.
+						if (const auto* memcheck = rhi::memcheck::Active(); memcheck && a_work.accesses.empty()) {
+							auto annotation = std::make_shared<rhi::memcheck::ListAnnotation>();
+							annotation->kind = rhi::memcheck::ListKind::Upload;
+							annotation->label = a_label;
+							memcheck->annotate(a_list, std::move(annotation));
+						}
 						BeginLabel(a_list, a_label);
 						if (a_work.bindHeaps)
 							BindHeaps(a_list);
