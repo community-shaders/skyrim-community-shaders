@@ -5,17 +5,21 @@
 // - The family's keys come from the water port (Features/Water/Scene). Each key gets one plain pipeline per range, with the engine's
 //   blend, depth and stencil state (DrawPipelines' TryRequestDeferred and BuildDeferred).
 // - A key DCLF cannot draw in both ranges fails its build, so its objects stay the water batches' (WaterBatches.cpp).
-// - The ranges are culled in the colour segment and drawn by the water.mask and water.surface epochs (WaterEpochs.cpp), triggered
-//   at the main pass's two water batches. Each range picks its targets by frame: the normals mask or its swap, kMAIN or kRAW_WATER.
+// - The ranges are culled in the colour segment. The deferred+water stage's water passes draw them (WaterDraws.cpp), or with
+//   CS_DCLF_WATER_STAGE=0 the water.mask and water.surface epochs (WaterEpochs.cpp), triggered at the main pass's two water batches.
+//   Each range picks its targets by frame: the normals mask or its swap, kMAIN or kRAW_WATER.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 namespace DCLF::Features::Water
 {
 	enum class View : std::uint8_t;
+	struct ClaimedWater;
 }
 
 namespace DCLF::Features::Water::Indirect
@@ -56,16 +60,17 @@ namespace DCLF::Features::Water::Indirect
 	 */
 	void Register(Api::InstallContext& a_context);
 
-	/** @brief Install time. Finds the water epochs' triggers and registers their report lines. Only with Register. */
+	/** @brief Install time. Finds the water epochs' triggers, if the schedule has the epochs, and registers the report lines. Only with Register. */
 	void RegisterEpochs(Api::InstallContext& a_context);
 
 	/**
-	 * @brief Render thread, at the main pass's mask or water batch: submits the view's epoch inside its trigger. The batch draws the rest
-	 * of its water after it. In a CPU-driven frame it submits nothing and hands the colour commit's water draws to a_cpuRun (set set
-	 * a_cpuVariant), for the water family's run to carry into its anchor pass.
+	 * @brief Render thread, at the main pass's mask or water batch. Takes the colour commit's water draws of the view's range for the
+	 * water family's run to carry into its anchor pass (a_claimed): in a CPU-driven frame always, in a GPU-driven one while the
+	 * deferred+water stage draws the water (RenderGraph::Frame::Recipes::WaterInDeferredStage), whose owners go to a_owners.
+	 * Otherwise it submits the view's epoch inside its trigger, and the batch draws the rest of its water after it.
 	 */
-	void ReachBatch(View a_view, void*& a_cpuRun, std::uint32_t& a_cpuVariant);
+	void ReachBatch(View a_view, ClaimedWater& a_claimed, std::vector<std::shared_ptr<const void>>& a_owners);
 
-	/** @brief Render thread. Whether the mask batch must run: the mask epoch is live. */
+	/** @brief Render thread. Whether the mask batch must run: DCLF draws water mask range, by its epoch or by the stage. */
 	bool MaskBatchWanted();
 }

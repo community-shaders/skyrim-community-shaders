@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
+#include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 
@@ -59,11 +60,16 @@ namespace DCLF::Features::Water::WaterDraws
 		};
 		static_assert(sizeof(WaterBlock) == 112, "Water.hlsl's push block is 112 bytes");
 
-		/** @brief A commit's DCLF water draws (Draws::TakeCpuRange) and their target set. */
-		struct CpuWater
+		/**
+		 * @brief A commit's DCLF water (Run::claimed) and its range. It is drawn just before the committed run's draw number at, which
+		 * is the first draw of its own batch, so the draws of a batch committed earlier into the same run (geometry group 10's wading
+		 * surface) come first, as they do in the engine.
+		 */
+		struct ClaimedDraws
 		{
-			void* run = nullptr;
-			std::uint32_t range = 0, variant = 0;
+			ClaimedWater water;
+			std::uint32_t range = 0;
+			std::size_t at = 0;
 		};
 
 		const std::array<std::int32_t, 3>& TargetListOf(const Shape& a_shape) { return a_shape.view == View::Mask ? kMaskTargets : kSurfaceTargets; }
@@ -77,8 +83,8 @@ namespace DCLF::Features::Water::WaterDraws
 			Family::PublishedInputs inputs;
 			// The run each commit drew. The pass may record after the render thread published the next run (guest mode: in DXVK's stream).
 			Family::RunDraws<Run> draws;
-			// The DCLF water draws each commit took (Run::cpuWater), by the same runs.
-			::RenderGraph::RunSlots<CpuWater> cpuRuns;
+			// The DCLF water each commit took (Run::claimed), by the same runs.
+			::RenderGraph::RunSlots<ClaimedDraws> claimedRuns;
 			// The draws committed into the declared segment's run so far this frame.
 			std::shared_ptr<const Run> committed;
 			std::uint64_t committedFrame = UINT64_MAX;
@@ -134,26 +140,30 @@ namespace DCLF::Features::Water::WaterDraws
 			/** @brief A run whose commit opened no draw and took no DCLF water records only the pass's barriers. */
 			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
-				return !a_frame.client || (!a_frame.client->cpuRuns.Holds(a_recording.Run()) && a_frame.client->draws.Skips(a_recording.Run()));
+				return !a_frame.client || (!a_frame.client->claimedRuns.Holds(a_recording.Run()) && a_frame.client->draws.Skips(a_recording.Run()));
 			}
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
 				if (!a_frame.client)
 					return;
-				// DCLF's claimed water first, as the GPU-driven frame's epoch draws it before the engine's batch.
-				// Taken: its site run is drawn once, and its frame slot may retire after this run's submission.
-				if (const auto cpu = a_frame.client->cpuRuns.Take(a_recording.Run()))
-					RecordCpuWater(a_bindings, *a_frame.client, *cpu, a_recording);
+				// DCLF's claimed water before the batch's own draws, as its epoch draws it before the engine's batch.
+				// Taken: it is drawn once, and a CPU-driven frame's slot may retire after this run's submission.
+				const auto claimed = a_frame.client->claimedRuns.Take(a_recording.Run());
 				const org::RunRef latchRun = a_recording.Run();
 				const auto committed = a_frame.client->draws.Find(latchRun);
-				if (!committed)
+				if (!committed) {
+					if (claimed)
+						RecordClaimed(a_bindings, *a_frame.client, *claimed, a_recording);
 					return;
+				}
 				const auto& run = *committed->run;
 				const auto& storage = *committed->storage;
 				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
 				const auto& headers = run.headerIndices;
 				for (std::uint32_t i = 0; i < run.draws.size(); ++i) {
+					if (claimed && i == claimed->at)
+						RecordClaimed(a_bindings, *a_frame.client, *claimed, a_recording);
 					const auto& draw = run.draws[i];
 					if (!draw.program)
 						continue;
@@ -189,19 +199,21 @@ namespace DCLF::Features::Water::WaterDraws
 												  .indirect = &storage.gate->Latch(),
 												  .indirectOffset = storage.gate->Offset(i) });
 				}
+				if (claimed && claimed->at >= run.draws.size())
+					RecordClaimed(a_bindings, *a_frame.client, *claimed, a_recording);
 			}
 
 		private:
-			/** @brief The CPU-culled draws of a_cpu's range, into its target set: each target found among the pass's declared ones. */
-			static void RecordCpuWater(const Bindings& a_bindings, const Client& a_client, const CpuWater& a_cpu, org::PassRecordContext& a_recording)
+			/** @brief DCLF's draws of a_claimed's range, into its target set: each target found among the pass's declared ones. */
+			static void RecordClaimed(const Bindings& a_bindings, const Client& a_client, const ClaimedDraws& a_claimed, org::PassRecordContext& a_recording)
 			{
-				const auto& entry = Extensions::DeferredRanges()[a_cpu.range];
+				const auto& entry = Extensions::DeferredRanges()[a_claimed.range];
 				if (!entry.taken || !entry.contribution.target)
 					return;
 				std::array<Direct::WaterTarget, Api::kDeferredRangeTargets> colours{};
 				std::uint32_t count = 0;
 				for (std::uint32_t i = 0; i < Api::kDeferredRangeTargets; ++i) {
-					const auto target = entry.contribution.target(a_cpu.variant, i);
+					const auto target = entry.contribution.target(a_claimed.water.variant, i);
 					if (!target)
 						break;
 					std::size_t k = 0;
@@ -211,13 +223,16 @@ namespace DCLF::Features::Water::WaterDraws
 						static std::atomic<bool> logged{ false };
 						if (!logged.exchange(true))
 							logger::error("[DCLF] water: the {} pass does not declare target {} of deferred range {}'s set {}; its DCLF water draws nothing <- WATER TARGETS",
-								a_client.id, i, entry.name, a_cpu.variant);
+								a_client.id, i, entry.name, a_claimed.water.variant);
 						return;
 					}
 					colours[count++] = { a_recording.View(a_bindings.colours[k]), a_recording.Resolve(a_bindings.colours[k].Resource()).GetHandle() };
 				}
 				const Direct::WaterTarget depth{ a_recording.View(a_bindings.depth), a_recording.Resolve(a_bindings.depth.Resource()).GetHandle() };
-				(void)Direct::RecordWaterDraws(a_cpu.run, a_recording.Commands(), std::span(colours.data(), count), depth);
+				if (a_claimed.water.gpuRange)
+					Draws::RecordGpuRange(*a_claimed.water.gpuRange, a_recording.Commands(), std::span<const Direct::WaterTarget>(colours.data(), count), depth);
+				else
+					(void)Direct::RecordWaterDraws(a_claimed.water.cpuRun, a_recording.Commands(), std::span(colours.data(), count), depth);
 			}
 
 			std::shared_ptr<Client> client;
@@ -336,8 +351,8 @@ namespace DCLF::Features::Water::WaterDraws
 				client->committed = drawn;
 				client->committedFrame = frame;
 				client->draws.Commit(client->id, latchRun, drawn, [](const Draw& a_draw) -> const DrawLatch& { return a_draw.latch; }, written);
-				if (run && run->cpuWater && !run->cpuHanded.exchange(true, std::memory_order_acq_rel))
-					client->cpuRuns.Store(latchRun, std::make_shared<const CpuWater>(CpuWater{ run->cpuWater, client->shape.view == View::Mask ? 0u : 1u, run->cpuVariant }));
+				if (run && run->claimed && !run->claimedHanded.exchange(true, std::memory_order_acq_rel))
+					client->claimedRuns.Store(latchRun, std::make_shared<const ClaimedDraws>(ClaimedDraws{ run->claimed, client->shape.view == View::Mask ? 0u : 1u, written }));
 			};
 			a_desc.repeats = true;
 			a_desc.executed = [client = a_client](const FrameAnchors::Point&) {
@@ -371,6 +386,11 @@ namespace DCLF::Features::Water::WaterDraws
 	{
 		// The mask and the above-water surface are the deferred+water stage's. Under water the surface is the sun stage's.
 		return GetState().clients.CanTake(static_cast<std::size_t>(a_view), static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Deferred));
+	}
+
+	bool Registered(View a_view)
+	{
+		return GetState().clients.Registered(static_cast<std::size_t>(a_view));
 	}
 
 	Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index)

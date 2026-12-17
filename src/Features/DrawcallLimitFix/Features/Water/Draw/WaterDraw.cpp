@@ -118,6 +118,10 @@ namespace DCLF::Features::Water::Indirect
 			return ::RenderGraph::Engine::Native::WorldPass::RawWater() ? 1u : 0u;
 		}
 
+		/** @brief While the deferred+water stage draws the water, whether the view's water pass, which draws its range, is in the graphs. */
+		bool MaskHostReady() { return WaterDraws::Registered(View::Mask); }
+		bool SurfaceHostReady() { return WaterDraws::Registered(View::Surface); }
+
 		void* ColourView(RE::RENDER_TARGET a_target)
 		{
 			return CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer) ? static_cast<void*>(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[a_target].SRV) : nullptr;
@@ -210,7 +214,8 @@ namespace DCLF::Features::Water::Indirect
 			.variants = 2,
 			.variant = &MaskVariant,
 			.programKey = &MaskProgramKey,
-			.state = &MaskState });
+			.state = &MaskState,
+			.hostReady = &MaskHostReady });
 		a_context.RegisterDeferredRange({ .slot = Api::DeferredRangeSlot::Range1,
 			.name = "water-surface",
 			.family = Api::ProgramFamily::Water,
@@ -218,7 +223,8 @@ namespace DCLF::Features::Water::Indirect
 			.target = &SurfaceTarget,
 			.variants = 2,
 			.variant = &SurfaceVariant,
-			.state = &SurfaceState });
+			.state = &SurfaceState,
+			.hostReady = &SurfaceHostReady });
 		// The engine's targets are graph textures written by CS passes, published under their declared names. Their D3D11 views hold
 		// nothing, so each frame texture reads its graph resource, as the batch hooks read them by published id.
 		a_context.RegisterFrameTexture({ .name = "water refraction",

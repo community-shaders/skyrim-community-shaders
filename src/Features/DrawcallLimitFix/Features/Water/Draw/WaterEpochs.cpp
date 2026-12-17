@@ -1,11 +1,15 @@
-// The water's two DCLF epochs: water.mask at the main pass's mask batch and water.surface at its water batch. Each shares main.colour's
-// shape and draws one deferred range of what this frame's colour commit culled (Core/Render/Passes/DeferredRanges.cpp).
-// - WaterBatches.cpp triggers them. It submits a batch's epoch first and draws the water DCLF does not claim right after it.
-// - The recipe ends CS's open stage just before each epoch and opens the next (RecipeTable.h: water, post-water, sun water).
-// - Geometry group 10's batch, just before the water batch, triggers no epoch. Its water (the wading surface) is the water family's, before DCLF's surface.
+// DCLF's water at the main pass's mask and water batches: one deferred range each of what this frame's colour commit culled
+// (Core/Render/Passes/DeferredRanges.cpp), range 0 the mask and range 1 the surface. WaterBatches.cpp reaches them first at each batch.
+// - By default the water family's anchor pass draws them in the stage that holds the batch (deferred+water, under water the sun
+//   stage's surface), as the CPU-driven pipeline always does: the batch takes the range (Draws::TakeGpuRange) for its run.
+// - With CS_DCLF_WATER_STAGE=0, a GPU-driven frame submits them as DCLF's water.mask and water.surface epochs, which share
+//   main.colour's shape, and the recipe ends CS's open stage just before each and opens the next (RecipeTable.h: water, post-water,
+//   sun water). The batch draws the water DCLF does not claim right after its epoch.
+// - Geometry group 10's batch, just before the water batch, reaches neither. Its water (the wading surface) is the water family's, before DCLF's surface.
 
 // Main/Resources.h first: volk must precede every Vulkan header of the translation unit.
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
@@ -14,6 +18,7 @@
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 
+#include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/FrameAnchors.h"
 
 #include <array>
@@ -46,8 +51,14 @@ namespace DCLF::Features::Water::Indirect
 			return a_site.epoch;
 		}
 
+		bool EpochsScheduled() { return !::RenderGraph::Frame::Recipes::WaterInDeferredStage(); }
+
 		void WaterEpochReportLines(std::string& a_text)
 		{
+			if (!EpochsScheduled()) {
+				a_text += Draws::TakeGpuRangeReport();
+				return;
+			}
 			const auto unchosen = Draws::TakeDeferredRunsWithoutChoice();
 			for (auto& site : waterEpochSites) {
 				const std::uint32_t epoch = WaterEpochOfSite(site);
@@ -66,8 +77,10 @@ namespace DCLF::Features::Water::Indirect
 
 	void RegisterEpochs(Api::InstallContext& a_context)
 	{
-		for (auto& site : waterEpochSites)
-			site.trigger = a_context.FindTrigger(site.triggerId);
+		// Without the epochs the schedule has no water triggers either.
+		if (EpochsScheduled())
+			for (auto& site : waterEpochSites)
+				site.trigger = a_context.FindTrigger(site.triggerId);
 		a_context.RegisterReportLines({ .name = "water epochs", .point = Api::ReportPoint::AsyncWorkForward, .text = &WaterEpochReportLines });
 	}
 
@@ -75,21 +88,32 @@ namespace DCLF::Features::Water::Indirect
 	{
 		if (!FrameAnchors::IsRenderOwner())
 			return false;
+		if (!EpochsScheduled())
+			return Extensions::DeferredRanges()[0].taken;
 		auto& site = WaterSiteOf(View::Mask);
 		const std::uint32_t epoch = WaterEpochOfSite(site);
 		return site.trigger && epoch != Draws::kNoEpoch && !Draws::EpochTraitsOf(epoch).dormant;
 	}
 
-	void ReachBatch(View a_view, void*& a_cpuRun, std::uint32_t& a_cpuVariant)
+	void ReachBatch(View a_view, ClaimedWater& a_claimed, std::vector<std::shared_ptr<const void>>& a_owners)
 	{
-		a_cpuRun = nullptr;
+		a_claimed = {};
 		if (!FrameAnchors::IsRenderOwner())
 			return;
+		const std::uint32_t range = a_view == View::Mask ? 0u : 1u;
 		// A CPU-driven frame draws claimed water in the water family's anchor pass, so the stage needs no epoch of its own.
-		std::uint32_t variant = 0;
-		if (void* run = Draws::TakeCpuRange(a_view == View::Mask ? 0u : 1u, variant)) {
-			a_cpuRun = run;
-			a_cpuVariant = variant;
+		if (void* run = Draws::TakeCpuRange(range, a_claimed.variant)) {
+			a_claimed.cpuRun = run;
+			return;
+		}
+		if (!EpochsScheduled()) {
+			DCLF_ZONE("CS.DCLF.Water.TakeRange");
+			std::shared_ptr<const void> owners;
+			a_claimed.gpuRange = Draws::TakeGpuRange(range, a_claimed.variant, owners);
+			if (a_claimed.gpuRange) {
+				a_owners.push_back(std::move(owners));
+				a_owners.push_back(a_claimed.gpuRange);
+			}
 			return;
 		}
 		auto& site = WaterSiteOf(a_view);
@@ -98,6 +122,6 @@ namespace DCLF::Features::Water::Indirect
 			return;
 		DCLF_ZONE("CS.DCLF.Water.Epoch");
 		Extensions::TriggerScope trigger(site.trigger);
-		(void)Draws::SubmitDeferredEpoch(epoch, a_view == View::Mask ? 0u : 1u);
+		(void)Draws::SubmitDeferredEpoch(epoch, range);
 	}
 }

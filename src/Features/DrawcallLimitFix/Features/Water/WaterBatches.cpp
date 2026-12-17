@@ -1,7 +1,8 @@
 // The water family's batches at the driver's water points, in RenderWorld. Render thread.
-// Each batch first submits DCLF's water epoch for the water the scene path claims (Indirect::ReachBatch). The tracked water shapes the
-// epochs do not draw (the wading displacement mesh, and any water the scene path refuses) are computed here (WaterNative.cpp) and drawn
-// by the anchor's pass (WaterDraws.cpp). A batch that cannot be computed is not drawn: a family defect, its reason logged once.
+// Each batch first reaches DCLF's water for the water the scene path claims (Indirect::ReachBatch): it takes the colour commit's draws
+// for the anchor's pass, or with CS_DCLF_WATER_STAGE=0 submits DCLF's water epoch in a GPU-driven frame. The tracked water shapes DCLF
+// does not draw (the wading displacement mesh, and any water the scene path refuses) are computed here (WaterNative.cpp) and drawn by
+// the anchor's pass (WaterDraws.cpp). A batch that cannot be computed is not drawn: a family defect, its reason logged once.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
@@ -111,14 +112,14 @@ namespace DCLF::Features::Water
 		}
 
 		/**
-		 * @brief Draws a batch's computed draws as one run, which carries the batch's headers' owners and the CPU-driven frame's DCLF
-		 * water. Nothing is submitted when there is nothing to draw.
+		 * @brief Draws a batch's computed draws as one run, which carries the batch's headers' owners and DCLF's claimed water.
+		 * Nothing is submitted when there is nothing to draw.
 		 */
-		void SubmitDraws(Run& a_shape, std::vector<Draw>&& a_draws, Family::Owners&& a_owners, void* a_cpuWater, std::uint32_t a_cpuVariant)
+		void SubmitDraws(Run& a_shape, std::vector<Draw>&& a_draws, Family::Owners&& a_owners, ClaimedWater&& a_claimed)
 		{
 			for (auto& owner : a_owners)
 				a_shape.owners.push_back(std::move(owner));
-			if (a_draws.empty() && !a_cpuWater) {
+			if (a_draws.empty() && !a_claimed) {
 				WaterDraws::Keep(std::move(a_shape.owners));
 				return;
 			}
@@ -128,8 +129,7 @@ namespace DCLF::Features::Water
 			run->headerIndices = a_shape.headerIndices;
 			run->physSky = a_shape.physSky;
 			run->owners = std::move(a_shape.owners);
-			run->cpuWater = a_cpuWater;
-			run->cpuVariant = a_cpuVariant;
+			run->claimed = std::move(a_claimed);
 			WaterDraws::Submit(std::move(run));
 		}
 
@@ -142,25 +142,26 @@ namespace DCLF::Features::Water
 		};
 
 		/**
-		 * @brief A water batch. a_epoch: the batch first submits DCLF's water epoch for what it claims (the mask and the surface; geometry
+		 * @brief A water batch. a_claims: the batch first reaches DCLF's water for what it claims (the mask and the surface; geometry
 		 * group 10 just before the surface has none). The rest of the batch's water is computed and drawn here.
 		 */
-		void BatchPoint(const Batch& a_batch, bool a_epoch)
+		void BatchPoint(const Batch& a_batch, bool a_claims)
 		{
 			const auto view = a_batch.view;
-			void* cpuWater = nullptr;
-			std::uint32_t cpuVariant = 0;
-			if (a_epoch)
-				Indirect::ReachBatch(view, cpuWater, cpuVariant);
+			ClaimedWater claimed;
+			Family::Owners claimedOwners;
+			if (a_claims)
+				Indirect::ReachBatch(view, claimed, claimedOwners);
 			const ::RenderGraph::Engine::Native::WorldPass::Scope world(
 				view == View::Mask ? ::RenderGraph::Engine::Native::WorldPass::Point::WaterMask : ::RenderGraph::Engine::Native::WorldPass::Point::WaterSurface);
 			Native::BatchInputs inputs{ .view = view, .first = a_batch.first, .last = a_batch.last, .group = a_batch.group };
 			// Claimed water leaves nothing to compute.
-			if (!cpuWater && !Native::SceneHasPasses(inputs))
+			if (!claimed && !Native::SceneHasPasses(inputs))
 				return;
 			Family::BeginBatch();
 			Run run;
 			run.view = view;
+			run.owners = std::move(claimedOwners);
 			if (!ReadInputs(view, run, inputs.depthFormat) || !WaterDraws::CanTake(view)) {
 				WaterDraws::Keep(std::move(run.owners));
 				return;
@@ -178,7 +179,7 @@ namespace DCLF::Features::Water
 				Refusals().Report(std::format("a {} batch's water", NameOf(view)), why);
 				draws.clear();
 			}
-			SubmitDraws(run, std::move(draws), std::move(owners), cpuWater, cpuVariant);
+			SubmitDraws(run, std::move(draws), std::move(owners), std::move(claimed));
 		}
 	}
 
