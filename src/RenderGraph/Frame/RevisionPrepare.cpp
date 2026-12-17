@@ -320,7 +320,9 @@ namespace RenderGraph::Frame::Revision
 				return;
 			// Without a graph (plain D3D11, or before the graph is up) a revision carries only variables.
 			auto* host = RenderGraphRuntime::Get().Host();
-			auto job = std::make_shared<PreparedRevision>();
+			// Most frames start nothing: the job they made is kept, still empty, for the next one.
+			static std::shared_ptr<PreparedRevision> s_spare;
+			auto job = s_spare ? std::move(s_spare) : std::make_shared<PreparedRevision>();
 			job->firstInput = UINT64_MAX;
 			// The declarations follow the values this revision starts with. Their new extents are collected below.
 			if (host && a_coordinator.variables) {
@@ -389,8 +391,10 @@ namespace RenderGraph::Frame::Revision
 				if (auto layout = LayoutToAdopt(*host))
 					PlanLayout(*job, *host, std::move(layout));
 			const bool lane = !job->plans.empty() || !job->bufferRequests.empty() || !job->textureRequests.empty();
-			if (!lane && !(host && FrameAnchors::StagedStages()) && !variablesChanged && job->needs.empty() && !job->layout)
+			if (!lane && !(host && FrameAnchors::StagedStages()) && !variablesChanged && job->needs.empty() && !job->layout) {
+				s_spare = std::move(job);
 				return;
+			}
 			if (job->firstInput == UINT64_MAX)
 				job->firstInput = a_frame;
 			if (variablesChanged)

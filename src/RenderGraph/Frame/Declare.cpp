@@ -212,6 +212,8 @@ namespace RenderGraph::Frame
 			std::vector<std::weak_ptr<Detail::ClientDeclaration>> clients;
 			std::vector<std::weak_ptr<Detail::ProgramDeclaration>> programs;
 			bool dirty = false;
+			// The values the last Evaluate saw: their change serial and count. Set once an evaluation ran.
+			std::optional<std::pair<std::uint64_t, std::size_t>> evaluated;
 		};
 
 		/** @brief How many keys a program declaration remembers. The revision being prepared needs the newest; the adopted values' key is kept apart. */
@@ -907,6 +909,12 @@ namespace RenderGraph::Frame
 		{
 			RequireRenderOwner("the evaluation of the declarations");
 			auto& registry = DeclarationsOf();
+			// The same values as the last evaluation, with no declaration made since: every dependency saw them already, so nothing
+			// changes. Revisions start this every frame.
+			const std::pair<std::uint64_t, std::size_t> values{ a_values.Serial(), a_values.Size() };
+			if (!registry.dirty && registry.evaluated == values)
+				return {};
+			registry.evaluated = values;
 			registry.dirty = false;
 			const Inputs inputs(&a_values);
 			std::erase_if(registry.textures, [](const auto& a_weak) { return a_weak.expired(); });
