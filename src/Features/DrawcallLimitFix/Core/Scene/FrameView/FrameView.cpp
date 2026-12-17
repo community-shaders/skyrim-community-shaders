@@ -182,7 +182,10 @@ namespace DCLF::Scene
 				append(frameComponentSeeds[c], deltas.componentSeeds[c]);
 			append(frameSwitchChanges, deltas.switches);
 			frameSwitchResync = frameSwitchResync || std::exchange(deltas.switchResync, false);
-			append(frameRetiredImports, deltas.retiredImports);
+			{
+				const std::scoped_lock lock(retiredImportsLock);
+				append(frameRetiredImports, deltas.retiredImports);
+			}
 			for (std::size_t c = 0; c < deltas.classMembers.size(); ++c) {
 				if (!deltas.classMembers[c].empty())
 					Extensions::ForwardClassMembers(static_cast<Api::EntryClass>(c), deltas.classMembers[c]);

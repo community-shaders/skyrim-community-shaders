@@ -232,9 +232,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 		}
 
 		/**
-		 * @brief a_blend as the overlay needs it. A back buffer's alpha is never read, so a plugin's blend may leave it alone, but the
-		 * overlay is laid over the frame by its alpha: colour blended by the source's alpha has to add its coverage too, or it is
-		 * transparent. Returns a_blend itself when it writes alpha or does not layer colour that way.
+		 * @brief a_blend as the overlay needs it. A back buffer's alpha is never read, so a plugin's blend may leave it alone or write
+		 * anything there, but the overlay is laid over the frame by its alpha: colour blended by the source's alpha has to add its
+		 * coverage (ONE, INV_SRC_ALPHA), or it is transparent. Immersive Equipment Displays' ImGui writes a * (1 - a), which gives an
+		 * opaque window an alpha of zero. Returns a_blend itself when it already adds coverage or does not layer colour that way.
 		 */
 		winrt::com_ptr<ID3D11BlendState> WithCoverage(const winrt::com_ptr<ID3D11BlendState>& a_blend)
 		{
@@ -250,10 +251,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			a_blend->GetDesc(&desc);
 			auto& target = desc.RenderTarget[0];
 			const bool layers = target.BlendEnable && target.DestBlend == D3D11_BLEND_INV_SRC_ALPHA && target.BlendOp == D3D11_BLEND_OP_ADD;
-			const bool keepsAlpha = !(target.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_ALPHA) ||
-			                        (target.SrcBlendAlpha == D3D11_BLEND_ZERO && target.DestBlendAlpha == D3D11_BLEND_ONE);
+			const bool covers = (target.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_ALPHA) && target.SrcBlendAlpha == D3D11_BLEND_ONE &&
+			                    target.DestBlendAlpha == D3D11_BLEND_INV_SRC_ALPHA && target.BlendOpAlpha == D3D11_BLEND_OP_ADD;
 			auto made = a_blend;
-			if (layers && keepsAlpha) {
+			if (layers && !covers) {
 				target.SrcBlendAlpha = D3D11_BLEND_ONE;
 				target.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
 				target.BlendOpAlpha = D3D11_BLEND_OP_ADD;

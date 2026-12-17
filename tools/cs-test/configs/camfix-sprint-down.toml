@@ -1,0 +1,107 @@
+# Camera Latency Fix's late look while sprinting in third person with the camera pitched to its limit, one way and the other: W and
+# Sprint held through the control map, a shot and a three-second DCLF capture (late-look tables) at each pitch. Looking straight
+# down, the drawn camera must not spin about the view axis. Compose it with a mode and Camera Latency Fix:
+# native-vulkan+camfix-sprint-down+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dikey"
+arg = "17,mapped"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "dikey"
+arg = "56,mapped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "sprint-a"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mouse"
+arg = "rate:0,-1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "sprint-b"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dikey"
+arg = "56,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dikey"
+arg = "17,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["sprint-a", "sprint-b"]

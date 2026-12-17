@@ -12,6 +12,7 @@
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/GameCamera.h"
 #include "Snapshot/Publication.h"
+#include "Testing/Testing.h"
 #include "Utils/CameraAngles.h"
 #include "Utils/ThreadSide.h"
 
@@ -428,7 +429,11 @@ namespace CameraLatency::LateLook
 		{
 			const auto& angle = a_target.actor->data.angle;
 			float heading = angle.z, pitch = angle.x;
-			if (a_target.Free()) {
+			if (a_target.Mounted() && a_target.third) {
+				// HorseCameraState::UpdateRotation (vtable slot 0xE): yaw is the mount's heading plus freeRotation.x whether
+				// or not free rotation is on, and pitch is freeRotation.y negated, which its HandleLookInput sets from the mount's pitch.
+				heading += a_target.third->freeRotation.x;
+			} else if (a_target.Free()) {
 				heading += a_target.third->freeRotation.x;
 				pitch -= a_target.third->freeRotation.y;
 			}
@@ -637,6 +642,50 @@ namespace CameraLatency::LateLook
 	{
 		g_trueDirectionalMovement.store(GetModuleHandleW(L"TrueDirectionalMovement.dll") != nullptr, std::memory_order_release);
 		Snapshot::RegisterCapture(&Capture);
+#if !defined(CS_RELEASE_PROFILE)
+		// For test runs, the horse camera: the first "call camfix.mount" places a horse at the player, the next has the player mount it,
+		// once the horse's 3D has loaded.
+		::Testing::RegisterFeatureCommand("camfix", "mount", [](const std::string&, std::string& a_error) {
+			auto* tasks = SKSE::GetTaskInterface();
+			if (!tasks) {
+				a_error = "no SKSE task interface";
+				return false;
+			}
+			tasks->AddTask([] {
+				static RE::ObjectRefHandle placed;
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				auto* data = RE::TESDataHandler::GetSingleton();
+				if (!player || !data)
+					return;
+				if (const auto horse = placed.get()) {
+					const bool loaded = horse->Get3D() != nullptr;
+					if (loaded)
+						horse->ActivateRef(player, 0, nullptr, 1, false);
+					logger::info("[CameraLatencyFix] test mount: {} {:08X}", loaded ? "activated" : "no 3D yet for", horse->GetFormID());
+					return;
+				}
+				const RE::TESRace* horseRace = nullptr;
+				for (const auto* race : data->GetFormArray<RE::TESRace>())
+					if (race && race->formEditorID == "HorseRace")
+						horseRace = race;
+				RE::TESNPC* base = nullptr;
+				for (auto* npc : data->GetFormArray<RE::TESNPC>())
+					if (npc && horseRace && npc->race == horseRace && !npc->IsUnique()) {
+						base = npc;
+						break;
+					}
+				if (!base) {
+					logger::warn("[CameraLatencyFix] test mount: no horse to place");
+					return;
+				}
+				if (const auto horse = player->PlaceObjectAtMe(base, false)) {
+					placed = horse->GetHandle();
+					logger::info("[CameraLatencyFix] test mount: placed {:08X}", horse->GetFormID());
+				}
+			});
+			return true;
+		});
+#endif
 		logger::info("[CameraLatencyFix] late look: the look capture is registered{}",
 			TrueDirectionalMovementLoaded() ? "; True Directional Movement is loaded: third person's yaw is unlocked" : "");
 	}
@@ -674,10 +723,12 @@ namespace CameraLatency::LateLook
 		// From here the camera follows CS: no one else turns it by this poll's look vector.
 		RE::PlayerControls::GetSingleton()->data.lookInputVec = {};
 		auto* third = target.third;
-		if (third && YawUnlocked())
+		const bool mounted = target.Mounted();
+		// The horse camera keeps its own yaw offset (HandleLookInput below), so the unlock has nothing to free there.
+		if (third && !mounted && YawUnlocked())
 			third->freeRotationEnabled = true;
 		auto gains = ReadGains();
-		gains.mounted = target.Mounted();
+		gains.mounted = mounted;
 		{
 			auto& diagnostics = GameDiagnostics();
 			std::scoped_lock lock(diagnostics.mutex);
@@ -689,7 +740,7 @@ namespace CameraLatency::LateLook
 		row.third = third != nullptr;
 		row.free = target.Free();
 		row.unlocked = row.third && YawUnlocked();
-		row.mounted = target.Mounted();
+		row.mounted = mounted;
 		row.yawAsked = static_cast<float>(row.counts.x) * yawPerCount;
 		row.elevationAsked = static_cast<float>(row.counts.y) * pitchPerCount;
 		float yawBefore = 0.0f, elevationBefore = 0.0f;
@@ -697,13 +748,17 @@ namespace CameraLatency::LateLook
 		auto* actor = target.actor.get();
 		if (row.yawAsked != 0.0f) {
 			// Free rotation turns the camera around its target (ThirdPersonState::HandleLookInput's free rotation), else the target turns.
-			if (row.free)
+			// The horse camera's HandleLookInput (slot 0xF) always turns freeRotation.x: the mouse turns the camera around the mount,
+			// not the mount.
+			if (row.free || (mounted && third))
 				third->freeRotation.x += row.yawAsked;
 			else
 				actor->SetHeading(actor->data.angle.z + row.yawAsked);
 		}
 		if (row.elevationAsked != 0.0f) {
-			if (row.free) {
+			// The horse camera's HandleLookInput sets freeRotation.y from the mount's pitch at each call, so a rider's pitch goes to the
+			// mount (below) even with free rotation on.
+			if (row.free && !mounted) {
 				// HandleLookInput's limit: the camera's pitch (the target's less freeRotation.y) stays within 90 degrees.
 				const float pitch = actor->data.angle.x;
 				third->freeRotation.y = std::clamp(third->freeRotation.y + row.elevationAsked, pitch - kPi * 0.5f, pitch + kPi * 0.5f);
@@ -711,7 +766,7 @@ namespace CameraLatency::LateLook
 				// PlayerCamera::ApplyPitchInput: the target's pitch within its limits (Actor::SetLooking clamps); a rider looks where the
 				// mount does.
 				actor->SetLooking(actor->data.angle.x - row.elevationAsked);
-				if (target.Mounted())
+				if (mounted)
 					target.player->SetLooking(actor->data.angle.x);
 			}
 		}

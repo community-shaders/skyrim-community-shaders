@@ -1,0 +1,101 @@
+# Camera Latency Fix's late look on a horse: a horse placed at the player and, once loaded, mounted (two "call camfix.mount"),
+# then the camera pitched one way to its limit and the other, a shot and a three-second DCLF capture (late-look tables) at each.
+# The horse camera keeps yaw as a free offset and pitch as the mount's pitch: the drawn camera must reach both pitch limits.
+# Compose it with a mode and Camera Latency Fix: native-vulkan+camfix-horse+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "camfix.mount"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "call"
+arg = "camfix.mount"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "mounted"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "horse-a"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mouse"
+arg = "rate:0,-1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "horse-b"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["mounted", "horse-a", "horse-b"]

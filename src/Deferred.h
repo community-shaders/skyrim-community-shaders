@@ -192,6 +192,18 @@ public:
 		{
 			static void thunk();
 			static inline REL::Relocation<decltype(thunk)> func;
+			/**
+			* @brief While one lives, thunk returns at once on this thread. Native's game half calls the call site's chain under it, so
+			* the plugins' detours around CS's run on the game thread and CS's shadow maps run only in the render half.
+			*/
+			struct PluginsOnly
+			{
+				PluginsOnly() { active = true; }
+				~PluginsOnly() { active = false; }
+				PluginsOnly(const PluginsOnly&) = delete;
+				PluginsOnly& operator=(const PluginsOnly&) = delete;
+				static inline thread_local bool active = false;
+			};
 		};
 
 		struct Main_RenderWorld

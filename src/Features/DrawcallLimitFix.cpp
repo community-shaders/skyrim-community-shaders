@@ -31,6 +31,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DeclaredTargets.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Features/HiddenNodes/HiddenNodes.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
@@ -108,6 +109,7 @@ void DrawcallLimitFix::DataLoaded()
 	// Patches another plugin rewrote after SWF's install, each logged with its module, kept for the menu.
 	DCLF::SceneWriter::CheckIntegrity();
 	DCLF::DeclaredTargets::InitShadows();
+	DCLF::Features::HiddenNodes::InstallHairVisibility();
 }
 
 void DrawcallLimitFix::GameReset()
