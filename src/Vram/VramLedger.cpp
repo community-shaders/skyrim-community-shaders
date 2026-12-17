@@ -774,7 +774,7 @@ namespace Vram
 			// The memory groups with pools of their own. Only StaticTextures' blocks hold relocation sources and targets.
 			json["memoryGroups"] = nlohmann::json::object();
 			for (const auto group : { org::MemoryGroup::PerFrame, org::MemoryGroup::Mapped, org::MemoryGroup::MappedLarge, org::MemoryGroup::StaticTextures,
-					 org::MemoryGroup::EngineTextures }) {
+					 org::MemoryGroup::EngineTextures, org::MemoryGroup::PinnedBuffers }) {
 				rhi::ma::Statistics groupStats{};
 				if (org::memory::MemoryGroupStatistics(group, groupStats))
 					json["memoryGroups"][org::MemoryGroupName(group)] = { { "blocks", groupStats.blockCount }, { "blockBytes", groupStats.blockBytes },
