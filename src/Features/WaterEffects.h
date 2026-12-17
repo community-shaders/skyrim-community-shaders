@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include <array>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <limits>
@@ -68,6 +69,19 @@ public:
 			// Local axes in world XY for oriented rects (kind 2): rot = {axisX.x, axisX.y, axisY.x, axisY.y}.
 			// Half extents stay in the local frame. No world AABB conversion: it invents corner triangles.
 			float rot[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+
+			float WorldHalfX() const { return std::abs(rot[0]) * halfX + std::abs(rot[2]) * halfY; }
+			float WorldHalfY() const { return std::abs(rot[1]) * halfX + std::abs(rot[3]) * halfY; }
+			bool Contains(float a_x, float a_y) const
+			{
+				const float dx = a_x - centerX;
+				const float dy = a_y - centerY;
+				if (kind > 1.5f)
+					return std::abs(dx * rot[0] + dy * rot[1]) <= halfX && std::abs(dx * rot[2] + dy * rot[3]) <= halfY;
+				if (kind > 0.5f)
+					return dx * dx + dy * dy <= halfX * halfX;
+				return std::abs(dx) <= halfX && std::abs(dy) <= halfY;
+			}
 		};
 		float surfaceZ;
 		std::vector<Rect> rects;
@@ -76,6 +90,20 @@ public:
 		float sphereRadius = 0.0f;
 		bool hasSphere = false;
 		const RE::BSTriShape* shape = nullptr;
+
+		bool Contains(float a_x, float a_y) const
+		{
+			for (const auto& rect : rects) {
+				if (rect.Contains(a_x, a_y))
+					return true;
+			}
+			if (hasSphere) {
+				const float dx = a_x - sphereX;
+				const float dy = a_y - sphereY;
+				return dx * dx + dy * dy <= sphereRadius * sphereRadius;
+			}
+			return false;
+		}
 	};
 	struct WaterMeshTriangle
 	{
@@ -128,10 +156,8 @@ public:
 		float FlowMap[4];
 		// x = sun shadow bound, y = world-locked data bound (both 0/1); z,w are layout padding
 		float Frame[4];
-		// x = BVH ready (0/1), y = triangle count, z = node count, w = visibility map ready (0/1)
+		// x = BVH ready (0/1), y = triangle count, z = node count, w = padding
 		float Bvh[4];
-		// Per celestial body (sun, masser, secunda): xyz = flat reflected direction from water to receiver.
-		float CausticDir[3][4];
 	};
 	STATIC_ASSERT_ALIGNAS_16(FrameCB);
 
@@ -162,24 +188,7 @@ public:
 
 	static constexpr int PointLightSlots = 4;
 	static constexpr int PointLightSurfaceSlots = 8;
-
-	static constexpr int DirectionalLightSlots = 3;
-	// Baked point-light and directional (sun, masser, secunda) visibility layers.
-	static constexpr int CausticVisibilityResolution = 128;
-	static constexpr int CausticVisibilityLayers = PointLightSlots * PointLightSurfaceSlots + DirectionalLightSlots * PointLightSurfaceSlots;
-	winrt::com_ptr<ID3D11Texture2D> causticVisibilityTex;
-	winrt::com_ptr<ID3D11ShaderResourceView> causticVisibilitySRV;
-	winrt::com_ptr<ID3D11UnorderedAccessView> causticVisibilityUAV;
-	winrt::com_ptr<ID3D11ComputeShader> causticVisibilityCS;
-	winrt::com_ptr<ID3D11SamplerState> causticVisibilitySampler;
-	bool causticVisibilityDirty = true;
-	bool causticVisibilityReady = false;
-	std::uint64_t causticInputHash = 0;
 	int activePointSurfaceCount = 0;
-	bool hasBakeDir[DirectionalLightSlots] = {};
-	float lastBakeDir[DirectionalLightSlots][3] = {};
-	void SetupCausticVisibility();
-	void BakeCausticVisibility();
 
 	// One active point light as the occluder set was collected for it.
 	struct BvhLight
