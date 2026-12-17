@@ -95,6 +95,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_DISABLE_FEATURES", .key = "cs.disable_features", .description = "comma-separated feature short names disabled at boot (write [features] instead)" },
 			{ .name = "CS_ENABLE_FEATURES" },
 			{ .name = "CS_ENGINE_JOBS", .key = "cs.engine_jobs", .type = Bool, .defaultValue = "1", .kind = Test, .description = "0: Skyrim's JobThreads run its job lists instead of CS's scheduler (Scheduling/EngineJobs.h), to tell a fault of the takeover from the engine's own; needs CS_SIM_LANE=off" },
+			{ .name = "CS_ENGINE_TEXTURE_POOL", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: native engine textures with contents are placed only up to 2 MB, on Vulkan only, in the allocator's shared blocks, instead of up to 16 MB on both backends in ORG's EngineTextures pool" },
 			{ .name = "CS_ENGINE_ZONES", .type = Bool, .kind = Diagnostic, .description = "1: the engine-render detector's call sites without its log (EngineZones.h): Tracy zones around the engine's render function calls in Tracy builds (AE 1.6.1170; SE 1.5.97 for sites with an SE match)" },
 			{ .name = "CS_FEATURE_GPU_ZONES", .type = Bool, .kind = Diagnostic, .description = "1: Tracy GPU zones on CS's D3D11 work and each feature's frame callbacks (a D3D11 query pair each, Tracy builds)" },
 			{ .name = "CS_FORCE_FSR_FG" },

@@ -828,17 +828,27 @@ namespace RenderGraph::Engine::Native
 		{
 			// Streaming makes and drops engine textures all the time. An allocation of their own each is a driver allocation and a
 			// driver free, and NVIDIA's free holds a lock that command recording on every thread waits for. Only images made with
-			// contents: placed memory is not zeroed, and these are written whole before any read.
-			constexpr uint64_t kPlacedImageMaxBytes = 2ull << 20;
-			if (OnD3D12())
+			// contents: placed memory is not zeroed, and these are written whole by a copy before any read, which D3D12 also
+			// accepts as a placed texture's first use when it is neither a render target nor a depth target.
+			// They go in ORG's EngineTextures pool: blocks of their own (sampled textures only, which D3D12 resource heap tier 1
+			// needs), so a placed texture without a relocation record never keeps a shared block from being drained. Up to 16 MB,
+			// a quarter of a block (a 2k BC7 with mips is about 5.6 MB). CS_ENGINE_TEXTURE_POOL=0: up to 2 MB, Vulkan only, in the
+			// shared blocks.
+			static const bool s_pool = !Switches::Off("CS_ENGINE_TEXTURE_POOL");
+			const uint64_t maxBytes = s_pool ? 16ull << 20 : 2ull << 20;
+			if (!s_pool && OnD3D12())
+				return false;
+			if (a_desc.resourceFlags & (rhi::RF_AllowRenderTarget | rhi::RF_AllowDepthStencil))
 				return false;
 			rhi::ResourceAllocationInfo info{};
 			Rhi().GetResourceAllocationInfo(&a_desc, 1, &info);
-			if (!info.sizeInBytes || info.sizeInBytes > kPlacedImageMaxBytes)
+			if (!info.sizeInBytes || info.sizeInBytes > maxBytes)
 				return false;
 			rhi::ma::AllocationDesc allocation{};
 			allocation.heapType = a_desc.heapType;
 			allocation.owner = "Native engine textures";
+			if (s_pool && a_desc.heapType == rhi::HeapType::DeviceLocal)
+				allocation.customPool = org::memory::MemoryGroupPool(org::MemoryGroup::EngineTextures, rhi::HeapType::DeviceLocal);
 			std::shared_ptr<org::memory::AllocatedResource> placed;
 			if (org::memory::CreateAllocatedResource(a_desc, allocation, placed) != rhi::Result::Ok || !placed) {
 				static Util::OnceFlag logged;

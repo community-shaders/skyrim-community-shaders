@@ -1019,6 +1019,16 @@
 			"description": "0: Skyrim's JobThreads run its job lists instead of CS's scheduler (Scheduling/EngineJobs.h), to tell a fault of the takeover from the engine's own; needs CS_SIM_LANE=off"
 		},
 		{
+			"name": "CS_ENGINE_TEXTURE_POOL",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: native engine textures with contents are placed only up to 2 MB, on Vulkan only, in the allocator's shared blocks, instead of up to 16 MB on both backends in ORG's EngineTextures pool"
+		},
+		{
 			"name": "CS_ENGINE_ZONES",
 			"key": "",
 			"type": "bool",
