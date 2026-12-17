@@ -58,6 +58,9 @@ void RenderGraphRuntime::Impl::Aggregate(CompletedEpoch& a_epoch)
 
 void RenderGraphRuntime::Impl::TakeCompletedEpochs()
 {
+	if (!completedPublished.load(std::memory_order_acquire))
+		return;
+	completedPublished.store(false, std::memory_order_relaxed);
 	if (auto batch = completedInbox.exchange(nullptr, std::memory_order_acq_rel))
 		for (auto& epoch : *batch)
 			Aggregate(epoch);
@@ -76,8 +79,10 @@ void RenderGraphRuntime::Impl::OnCompletedFrame(std::uint64_t a_frameNumber, con
 	auto batch = std::make_shared<std::vector<CompletedEpoch>>(std::move(hostPending));
 	if (!completedInbox.compare_exchange_strong(expected, batch, std::memory_order_acq_rel))
 		hostPending = std::move(*batch);  // not taken yet: publish with the next one
-	else
+	else {
 		hostPending.clear();
+		completedPublished.store(true, std::memory_order_release);
+	}
 }
 
 void RenderGraphRuntime::Impl::ReadCompletedEpoch(std::uint64_t a_frameNumber, const org::runtime::IStatisticsService& a_stats, CompletedEpoch& a_out)
