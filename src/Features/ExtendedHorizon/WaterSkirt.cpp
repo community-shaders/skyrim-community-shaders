@@ -17,10 +17,63 @@ namespace
 {
 	using namespace HorizonWater;
 
+	size_t VertexStride(const RE::BSGraphics::TriShape* data)
+	{
+		return (std::bit_cast<uint64_t>(data->vertexDesc) & 0xF) * sizeof(uint32_t);
+	}
+
+	bool IsFullPrecision(const RE::BSGraphics::TriShape* data)
+	{
+		return data->vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_FULLPREC) || std::bit_cast<uint64_t>(data->vertexDesc) == 0x0000100000000004ULL;
+	}
+
+	RE::NiPoint3 ReadPosition(const uint8_t* vertex, bool full)
+	{
+		RE::NiPoint3 p;
+		if (full) {
+			std::memcpy(&p.x, vertex, 3 * sizeof(float));
+		} else {
+			using DirectX::PackedVector::XMConvertHalfToFloat;
+			uint16_t halves[3];
+			std::memcpy(halves, vertex, sizeof(halves));
+			p = { XMConvertHalfToFloat(halves[0]), XMConvertHalfToFloat(halves[1]), XMConvertHalfToFloat(halves[2]) };
+		}
+		return p;
+	}
+
+	void WritePosition(uint8_t* vertex, const RE::NiPoint3& p, bool full)
+	{
+		if (full) {
+			std::memcpy(vertex, &p.x, 3 * sizeof(float));
+		} else {
+			using DirectX::PackedVector::XMConvertFloatToHalf;
+			const uint16_t halves[3] = { XMConvertFloatToHalf(p.x), XMConvertFloatToHalf(p.y), XMConvertFloatToHalf(p.z) };
+			std::memcpy(vertex, halves, sizeof(halves));
+		}
+	}
+
+	// Mirrors the engine's renderer data release.
+	void ReleaseTriShape(RE::BSGraphics::TriShape* data)
+	{
+		if (!data || _InterlockedDecrement(reinterpret_cast<volatile long*>(&data->refCount)) != 0)
+			return;
+		if (data->indexBuffer)
+			reinterpret_cast<ID3D11Buffer*>(data->indexBuffer)->Release();
+		if (data->vertexBuffer)
+			reinterpret_cast<ID3D11Buffer*>(data->vertexBuffer)->Release();
+		if (data->rawVertexData)
+			RE::free(data->rawVertexData);
+		if (data->rawIndexData)
+			RE::free(data->rawIndexData);
+		RE::free(data);
+	}
+
 	// Repeating a river rectangle or a shoreline mesh would leave stripes across the horizon.
 	// Check flatness, aspect ratio and projected triangle area against the bounding rectangle.
-	bool IsSolidWater(RE::BSTriShape* shape)
+	bool IsSolidWater(RE::BSTriShape* shape, bool* verified = nullptr)
 	{
+		if (verified)
+			*verified = false;
 		if (shape->GetType() == RE::BSGeometry::Type::kDynamicTriShape ||
 			shape->GetType() == RE::BSGeometry::Type::kParticleShaderDynamicTriShape)
 			return false;
@@ -35,9 +88,8 @@ namespace
 		const bool quad = mesh.vertexCount == 4 && mesh.triangleCount == 2;
 		if (!data->rawVertexData || !data->rawIndexData)
 			return quad;
-		const auto desc = std::bit_cast<uint64_t>(data->vertexDesc);
-		const size_t stride = (desc & 0xF) * sizeof(uint32_t);
-		const bool full = data->vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_FULLPREC) || desc == 0x0000100000000004ULL;
+		const size_t stride = VertexStride(data);
+		const bool full = IsFullPrecision(data);
 		if (stride < (full ? 3 * sizeof(float) : 3 * sizeof(uint16_t)))
 			return false;
 
@@ -46,14 +98,7 @@ namespace
 		RE::NiPoint3 hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
 		const auto* vertex = data->rawVertexData;
 		for (auto& p : positions) {
-			if (full) {
-				std::memcpy(&p.x, vertex, 3 * sizeof(float));
-			} else {
-				using DirectX::PackedVector::XMConvertHalfToFloat;
-				uint16_t halves[3];
-				std::memcpy(halves, vertex, sizeof(halves));
-				p = { XMConvertHalfToFloat(halves[0]), XMConvertHalfToFloat(halves[1]), XMConvertHalfToFloat(halves[2]) };
-			}
+			p = ReadPosition(vertex, full);
 			vertex += stride;
 			lo.x = std::min(lo.x, p.x);
 			lo.y = std::min(lo.y, p.y);
@@ -81,7 +126,10 @@ namespace
 			const auto b = positions[indices[2]] - positions[indices[0]];
 			twiceArea += std::abs(double(a.x) * b.y - double(a.y) * b.x);
 		}
-		return twiceArea >= 2.0 * 0.98 * extent.x * extent.y;
+		const bool solid = twiceArea >= 2.0 * 0.98 * extent.x * extent.y;
+		if (verified)
+			*verified = solid;
+		return solid;
 	}
 
 	RE::BSTriShape* FindDonor(RE::NiNode* waterRoot)
@@ -119,6 +167,110 @@ namespace
 		}
 	};
 
+	// Half positions are exact for integers up to 2048; the shape scales them back.
+	float PositionDivisor(std::span<const Tile> tiles, bool full)
+	{
+		if (full)
+			return 1.0f;
+		float extent = 0.0f;
+		for (const auto& tile : tiles)
+			extent = std::max({ extent, std::abs(tile.x) + tile.size, std::abs(tile.y) + tile.size });
+		float divisor = 1.0f;
+		while (extent / divisor > 2048.0f)
+			divisor *= 2.0f;
+		return divisor;
+	}
+
+	// Far tiles are never hidden by coverage, so they share one engine-owned renderer data.
+	RE::NiPointer<RE::BSGeometry> CreateMergedTiles(RE::BSTriShape* donor, std::span<const Tile> tiles,
+		const RE::NiPoint3& modelCenter, float side, float divisor)
+	{
+		const auto* source = donor->GetGeometryRuntimeData().rendererData;
+		if (donor->GetType() != RE::BSGeometry::Type::kTriShape || !source || !source->rawVertexData || !source->rawIndexData)
+			return nullptr;
+		const auto& mesh = donor->GetTrishapeRuntimeData();
+		const size_t stride = VertexStride(source);
+		const bool full = IsFullPrecision(source);
+		const size_t vertexCount = tiles.size() * mesh.vertexCount;
+		const size_t triangleCount = tiles.size() * mesh.triangleCount;
+		if (tiles.empty() || vertexCount > UINT16_MAX || triangleCount > UINT16_MAX)
+			return nullptr;
+
+		const size_t vertexBytes = vertexCount * stride;
+		const size_t indexBytes = triangleCount * 3 * sizeof(uint16_t);
+		auto* data = static_cast<RE::BSGraphics::TriShape*>(RE::malloc(sizeof(RE::BSGraphics::TriShape)));
+		if (!data)
+			return nullptr;
+		std::memset(data, 0, sizeof(*data));
+		data->vertexDesc = source->vertexDesc;
+		data->refCount = 1;
+		data->rawVertexData = static_cast<uint8_t*>(RE::malloc(vertexBytes));
+		data->rawIndexData = static_cast<uint16_t*>(RE::malloc(indexBytes));
+		if (!data->rawVertexData || !data->rawIndexData) {
+			ReleaseTriShape(data);
+			return nullptr;
+		}
+
+		const auto& rotate = donor->local.rotate;
+		auto* vertex = data->rawVertexData;
+		auto* index = data->rawIndexData;
+		for (size_t t = 0; t < tiles.size(); ++t) {
+			const auto& tile = tiles[t];
+			const float scale = tile.size / side;
+			const RE::NiPoint3 offset = RE::NiPoint3{ tile.x, tile.y, 0.0f } - modelCenter * scale;
+			std::memcpy(vertex, source->rawVertexData, mesh.vertexCount * stride);
+			for (uint16_t v = 0; v < mesh.vertexCount; ++v, vertex += stride)
+				WritePosition(vertex, ((rotate * ReadPosition(vertex, full)) * scale + offset) / divisor, full);
+			const auto base = static_cast<uint16_t>(t * mesh.vertexCount);
+			for (uint32_t i = 0; i < mesh.triangleCount * 3u; ++i)
+				*index++ = static_cast<uint16_t>(source->rawIndexData[i] + base);
+		}
+
+		auto device = globals::d3d::device;
+		const D3D11_BUFFER_DESC vertexDesc{ static_cast<UINT>(vertexBytes), D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0 };
+		const D3D11_BUFFER_DESC indexDesc{ static_cast<UINT>(indexBytes), D3D11_USAGE_IMMUTABLE, D3D11_BIND_INDEX_BUFFER, 0, 0, 0 };
+		const D3D11_SUBRESOURCE_DATA vertexData{ data->rawVertexData, 0, 0 };
+		const D3D11_SUBRESOURCE_DATA indexData{ data->rawIndexData, 0, 0 };
+		ID3D11Buffer* vertexBuffer = nullptr;
+		ID3D11Buffer* indexBuffer = nullptr;
+		if (FAILED(device->CreateBuffer(&vertexDesc, &vertexData, &vertexBuffer)) ||
+			FAILED(device->CreateBuffer(&indexDesc, &indexData, &indexBuffer))) {
+			if (vertexBuffer)
+				vertexBuffer->Release();
+			ReleaseTriShape(data);
+			return nullptr;
+		}
+		Util::SetResourceName(vertexBuffer, "ExtendedHorizon::WaterSkirt Vertices");
+		Util::SetResourceName(indexBuffer, "ExtendedHorizon::WaterSkirt Indices");
+		data->vertexBuffer = reinterpret_cast<REX::W32::ID3D11Buffer*>(vertexBuffer);
+		data->indexBuffer = reinterpret_cast<REX::W32::ID3D11Buffer*>(indexBuffer);
+
+		RE::NiCloningProcess cloning{};
+		cloning.scale = { 1.0f, 1.0f, 1.0f };
+		const RE::NiPointer<RE::NiObject> clone{ donor->CreateClone(cloning) };
+		if (!clone) {
+			ReleaseTriShape(data);
+			return nullptr;
+		}
+		donor->ProcessClone(cloning);
+		const RE::NiPointer<RE::BSGeometry> shape{ clone->AsGeometry() };
+		if (!shape || shape->GetType() != RE::BSGeometry::Type::kTriShape) {
+			ReleaseTriShape(data);
+			return nullptr;
+		}
+		ReleaseTriShape(std::exchange(shape->GetGeometryRuntimeData().rendererData, data));
+		auto& shapeMesh = shape->AsTriShape()->GetTrishapeRuntimeData();
+		shapeMesh.vertexCount = static_cast<uint16_t>(vertexCount);
+		shapeMesh.triangleCount = static_cast<uint16_t>(triangleCount);
+		shape->name = ExtendedHorizon::kTileName;
+		shape->GetFlags().set(RE::NiAVObject::Flag::kAlwaysDraw);
+		shape->GetModelData().modelBound.radius = 1.0e9f;
+		shape->local.rotate = RE::NiMatrix3{};
+		shape->local.scale = divisor;
+		shape->local.translate = {};
+		return shape;
+	}
+
 	struct Request
 	{
 		RE::TESWorldSpace* world = nullptr;
@@ -138,7 +290,10 @@ namespace
 		RE::NiPointer<RE::NiNode> root;
 		RE::NiPointer<RE::BSPortalGraph> graph;
 		RE::NiPointer<RE::BSTriShape> donor;
+		// Root children: tile clones first, then the merged far tiles.
 		std::vector<Tile> tiles;
+		std::vector<Tile> farTiles;
+		size_t clones = 0;
 		Coverage map;
 		RE::NiPoint3 center{};
 		int radius = 0;
@@ -166,6 +321,8 @@ namespace
 			root.reset();
 			donor.reset();
 			tiles.clear();
+			farTiles.clear();
+			clones = 0;
 			radius = 0;
 			nextSearch = {};
 		}
@@ -199,13 +356,13 @@ namespace
 			};
 			if (!splits) {
 				if (inside(dx, dy))
-					tiles.push_back({ x, y, size });
+					farTiles.push_back({ x, y, size });
 				return;
 			}
 			if (!inside(std::max(0.0f, dx - half), std::max(0.0f, dy - half)))
 				return;
 			if (inside(dx + half, dy + half)) {
-				tiles.push_back({ x, y, size });
+				farTiles.push_back({ x, y, size });
 				return;
 			}
 			// Only tiles straddling the circular rim need subdivision.
@@ -220,6 +377,7 @@ namespace
 			radius = request.radius;
 			quality = request.quality;
 			tiles.clear();
+			farTiles.clear();
 			const int span = static_cast<int>(std::ceil(radius / kTileSize)) + 1;
 			for (int y = -span; y <= span; ++y) {
 				for (int x = -span; x <= span; ++x) {
@@ -239,14 +397,52 @@ namespace
 			}
 		}
 
+		std::vector<RE::NiPointer<RE::BSGeometry>> MergeFarTiles(const RE::NiPoint3& modelCenter, float side)
+		{
+			std::vector<RE::NiPointer<RE::BSGeometry>> shapes;
+			bool verified = false;
+			if (farTiles.empty() || !IsSolidWater(donor.get(), &verified) || !verified)
+				return shapes;
+			const auto& mesh = donor->GetTrishapeRuntimeData();
+			const size_t perShape = std::min(UINT16_MAX / mesh.vertexCount, UINT16_MAX / mesh.triangleCount);
+			if (!perShape)
+				return shapes;
+			const float divisor = PositionDivisor(farTiles, IsFullPrecision(donor->GetGeometryRuntimeData().rendererData));
+			const std::span<const Tile> all{ farTiles };
+			for (size_t first = 0; first < all.size(); first += perShape) {
+				auto shape = CreateMergedTiles(donor.get(), all.subspan(first, std::min(perShape, all.size() - first)), modelCenter, side, divisor);
+				if (!shape)
+					return {};
+				shapes.push_back(std::move(shape));
+			}
+			return shapes;
+		}
+
 		bool ResizeSkirt()
 		{
+			// BTR water is axis-aligned; its model radius is the square's half-diagonal.
+			const float invScale = 1.0f / donor->world.scale;
+			const auto modelCenter = (donor->worldBound.center - donor->world.translate) * invScale;
+			const float side = donor->worldBound.radius * invScale * std::numbers::sqrt2_v<float>;
+			if (!(side >= 1.0f))
+				return false;
+
+			auto merged = MergeFarTiles(modelCenter, side);
+			if (merged.empty())
+				tiles.insert(tiles.end(), farTiles.begin(), farTiles.end());
+			const size_t total = tiles.size() + merged.size();
+			if (total > UINT16_MAX)
+				return false;
+
+			if (root)
+				for (auto count = root->GetChildren().size(); count > clones; --count)
+					root->DetachChildAt(count - 1);
+			clones = 0;
+
 			// NiTArray can grow by a single element at a time. Reserve the full new layout
 			// in one allocation, moving existing clones when increasing the rim quality.
-			if (tiles.size() > UINT16_MAX)
-				return false;
-			if (!root || root->GetChildren().capacity() < tiles.size()) {
-				RE::NiPointer<RE::NiNode> replacement{ RE::NiNode::Create(static_cast<uint16_t>(tiles.size())) };
+			if (!root || root->GetChildren().capacity() < total) {
+				RE::NiPointer<RE::NiNode> replacement{ RE::NiNode::Create(static_cast<uint16_t>(total)) };
 				if (!replacement)
 					return false;
 				if (root) {
@@ -282,18 +478,15 @@ namespace
 				tile->GetModelData().modelBound.radius = 1.0e9f;
 				root->AttachChild(tile, false);
 			}
+			clones = tiles.size();
 
-			// BTR water is axis-aligned; its model radius is the square's half-diagonal.
-			const float invScale = 1.0f / donor->world.scale;
-			const auto modelCenter = (donor->worldBound.center - donor->world.translate) * invScale;
-			const float side = donor->worldBound.radius * invScale * std::numbers::sqrt2_v<float>;
-			if (!(side >= 1.0f))
-				return false;
 			for (uint16_t i = 0; i < tiles.size(); ++i) {
 				auto& local = children[i]->local;
 				local.scale = tiles[i].size / side;
 				local.translate = RE::NiPoint3{ tiles[i].x, tiles[i].y, 0.0f } - modelCenter * local.scale;
 			}
+			for (auto& shape : merged)
+				root->AttachChild(shape.get(), false);
 			return true;
 		}
 
