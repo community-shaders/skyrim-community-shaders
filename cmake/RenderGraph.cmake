@@ -64,6 +64,9 @@ add_subdirectory("${CS_ORG_ROOT}/OpenRenderGraph" "${CMAKE_BINARY_DIR}/extern/Op
 set(ORG_MODULE_SERVICES_ENABLE_DXC ON CACHE BOOL "" FORCE)
 set(ORG_MODULE_SERVICES_ENABLE_VULKAN ON CACHE BOOL "" FORCE)
 set(ORG_MODULE_SERVICES_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+# The named-slot shader scanner is for hosts of render graph modules, which CS is not. It wants tree-sitter from vcpkg; CS
+# builds its own from extern/.
+set(ORG_MODULE_SERVICES_SHADER_SLOTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CS_ORG_ROOT}/ORGModuleServices" "${CMAKE_BINARY_DIR}/extern/ORGModuleServices" EXCLUDE_FROM_ALL)
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::ORGModuleServices)
 # OMS's Dear ImGui renderer backend (src/RenderGraph/ImGuiBasicRHI.h is CS's adapter), on CS's imgui::imgui.
