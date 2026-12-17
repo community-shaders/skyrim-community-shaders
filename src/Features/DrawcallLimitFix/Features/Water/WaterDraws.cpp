@@ -134,7 +134,7 @@ namespace DCLF::Features::Water::WaterDraws
 			/** @brief A run whose commit opened no draw and took no DCLF water records only the pass's barriers. */
 			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
-				return !a_frame.client || (!a_frame.client->cpuRuns.Find(a_recording.Run()) && a_frame.client->draws.Skips(a_recording.Run()));
+				return !a_frame.client || (!a_frame.client->cpuRuns.Holds(a_recording.Run()) && a_frame.client->draws.Skips(a_recording.Run()));
 			}
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)

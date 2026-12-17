@@ -184,7 +184,7 @@ namespace
 
 		static bool SkipsAtExecution(const CaptureBindings&, const CaptureFrame& a_frame, const org::PassRecordContext& a_recording)
 		{
-			return !a_frame.shared || !a_frame.shared->runs.Find(a_recording.Run());
+			return !a_frame.shared || !a_frame.shared->runs.Holds(a_recording.Run());
 		}
 
 		static void Record(const CaptureBindings& a_bindings, const CaptureFrame& a_frame, org::PassRecordContext& a_recording)

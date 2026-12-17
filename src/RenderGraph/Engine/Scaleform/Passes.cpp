@@ -514,8 +514,9 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			{
 				if (!a_pass.slots || !a_pass.gate)
 					return true;
-				const auto frame = a_pass.slots->Find(a_recording.Run());
-				return !frame || !frame->staging || (frame->commands.empty() && !frame->clear);
+				return a_pass.slots->Test(a_recording.Run(), [](const Frame* a_frame) {
+					return !a_frame || !a_frame->staging || (a_frame->commands.empty() && !a_frame->clear);
+				});
 			}
 
 			static void Record(const PassBindings& a_bindings, const PassFrame& a_pass, org::PassRecordContext& a_recording)

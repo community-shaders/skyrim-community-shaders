@@ -396,7 +396,7 @@ namespace
 
 		static bool SkipsAtExecution(const EvaluateBindings&, const EvaluateFrame& a_frame, const org::PassRecordContext& a_recording)
 		{
-			return !a_frame.shared || !a_frame.shared->runs.Find(a_recording.Run());
+			return !a_frame.shared || !a_frame.shared->runs.Holds(a_recording.Run());
 		}
 
 		static void Record(const EvaluateBindings& a_bindings, const EvaluateFrame& a_frame, org::PassRecordContext& a_recording)
@@ -486,7 +486,7 @@ namespace
 
 		static bool SkipsAtExecution(const InputsBindings&, const InputsFrame& a_frame, const org::PassRecordContext& a_recording)
 		{
-			return !a_frame.shared || !a_frame.shared->runs.Find(a_recording.Run());
+			return !a_frame.shared || !a_frame.shared->runs.Holds(a_recording.Run());
 		}
 
 		static void Record(const InputsBindings& a_bindings, const InputsFrame& a_frame, org::PassRecordContext& a_recording)
