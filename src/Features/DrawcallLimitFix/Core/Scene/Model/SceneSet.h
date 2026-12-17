@@ -54,8 +54,11 @@ namespace DCLF
 		/** @brief A member's phases, or a pending object's. */
 		std::uint8_t ClaimedPhasesOf(const RE::BSGeometry* a_geometry) const
 		{
+			const auto phasesOf = PhasesOf(a_geometry);
+			if (pending.empty())
+				return phasesOf;
 			const auto it = pending.find(a_geometry);
-			return static_cast<std::uint8_t>(PhasesOf(a_geometry) | (it != pending.end() ? it->second : std::uint8_t{ 0 }));
+			return static_cast<std::uint8_t>(phasesOf | (it != pending.end() ? it->second : std::uint8_t{ 0 }));
 		}
 	};
 }
