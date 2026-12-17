@@ -11,4 +11,4 @@
 [submodule "extern/CS-LOD"]
 	path = extern/CS-LOD
 	url = https://github.com/panthuncia/CS-LOD.git
-	branch = dynamic-lod
+	branch = dev
