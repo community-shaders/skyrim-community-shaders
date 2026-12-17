@@ -24,7 +24,9 @@ namespace RenderGraph
 	 * @brief CS's run gate: org::RunGate with the host's current run and ComputeProgram dispatches.
 	 *
 	 * The frame anchors close every gate of a client at the start of each run, so work only happens through entries the
-	 * client's commit opened. Open and Close run on the render thread, record helpers on the host's thread.
+	 * client's commit opened. Open and Close write the run's lease, so they run on the thread that holds its latch write
+	 * window (org::LatchBlock's class comment): inside a commit, or in a stage's staging window from OpenInputs to the stage's
+	 * commit. Both are the render owner's. Record helpers run on the recording thread.
 	 */
 	class RunGate : public org::RunGate
 	{

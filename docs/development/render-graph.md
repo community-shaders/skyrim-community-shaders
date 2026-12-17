@@ -764,6 +764,23 @@ two numbers instead of watching passes prepare.
     runs the anchor. The anchors keep its gates and close them at every such run, until each of its anchors is built from a
     snapshot without it. So an old pass never draws with open entries or reads latch slots nobody wrote for that run.
 
+Who writes a run's latches and gates: one thread per lease, the one holding the lease's write window (ORG's
+`org::LatchBlock` class comment has the full rule).
+
+-   A stage's staging run: the render owner, from `OpenInputs` at `FrameAnchors::BeginFrame` to the stage's commit
+    (`SubmitSegment`) or `DropStaged`. Every tap's client commit, `StageInputs` and `RunDraws::Commit` write it there.
+-   A run's own copy: the render owner, inside `CommitTicket` from the copy's reset to the end of `beforeSubmit`. The DCLF epoch
+    commits and the stage's `CopyStableRun` write it there.
+-   A live epoch's kept copy: the host's thread clears it in `PrepareTicket`. The ticket then goes through the host's mailbox to
+    the render owner, which writes it in `CommitTicket`.
+-   When render ownership changes (park, loading screen, Bink, pausing menus), the new owner takes the staging windows
+    (`FrameAnchors::ClaimRenderOwnership` calls `TransferWrites`). The old owner is parked, so the hand-off is ordered.
+-   Recorders only read: `At` to locate a region on any thread, and `RunGate::IsOpen` once the run's window closed. A late
+    recording worker starts after its commit, so it reads what the commit wrote.
+-   Never keep a `RunRef` to write later, and never write from another thread. Take the run from `CurrentRun()` or
+    `RunGate::Current()` inside the window. `ORG_LATCH_OWNER_CHECK=1` logs a write from the wrong thread, 2 logs every distinct
+    place with its stack, and 3 also ends the process.
+
 ### Joining, running and withholding
 
 The one pattern for a family that computes the engine's work and draws it on the graph (sky, water, blood, ImageSpace, Bink,
