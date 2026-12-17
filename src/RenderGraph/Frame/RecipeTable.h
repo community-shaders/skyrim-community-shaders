@@ -27,7 +27,7 @@ namespace RenderGraph::Frame::Recipes::Table
 
 	// Prepass holds eleven with Physical Sky's cloud clients (cs.physical-sky.cloud-maps and cs.physical-sky.clouds) and Light Limit Fix's culling.
 	inline constexpr std::size_t kMaxNames = 11;
-	inline constexpr std::size_t kMaxSteps = 26;
+	inline constexpr std::size_t kMaxSteps = 36;
 	inline constexpr std::size_t kMaxEpochs = 10;
 	inline constexpr std::size_t kMaxCommitBefore = 20;
 
@@ -98,6 +98,9 @@ namespace RenderGraph::Frame::Recipes::Table
 		bool opensLast = false;
 		// A new description switches every frame slot at once, when all are ready. For the UI stage, whose description follows the frame kind.
 		bool switchesEverySlot = false;
+		// The stage's first steps that belong to world frames: they take taps only in a kind whose recipe draws the world, and only until
+		// the world's part of the stage ends (FrameAnchors::EndWorldSteps). The post chain's steps of the post+UI stage.
+		std::uint8_t worldSteps = 0;
 		// A point-ended stage commits just before any of these epochs is submitted (FrameAnchors::BeforeGpuWork), if it has not ended yet.
 		SegmentList commitBefore = Segments({});
 		// The same, but only while the stage holds staged work. A stage that staged nothing stays open, so its later steps take what
@@ -115,46 +118,33 @@ namespace RenderGraph::Frame::Recipes::Table
 	constexpr Epoch Covered(Segment a_segment) { return { a_segment, true }; }
 
 	// Epochs whose submission commits the point-ended world stages when their usual next GPU work does not come.
-	inline constexpr Segment kEndsWorld[] = { Segment::Forward, Segment::FirstPerson, StageSegment(SegmentId::Post) };
+	inline constexpr Segment kEndsWorld[] = { Segment::Forward, Segment::FirstPerson, StageSegment(SegmentId::Ui) };
 	// The epochs around the water: DCLF's water mask, the water stage, DCLF's water surface and the post-water stage.
 	inline constexpr Segment kWaterEpochs[] = { Segment::WaterMask, StageSegment(SegmentId::Water), Segment::WaterSurface, StageSegment(SegmentId::PostWater) };
 
 	/** @brief The world's stages in frame order. Recipe order is pass order. Each CS stage's comment names its commit point. */
 	inline constexpr std::array<Stage, kStages> kStageTable{ {
-		// The frame's start: the face tint at a load, the cubemap faces, water effects and the shadow map clears DCLF does not host.
-		// Commits just before the next GPU work, DCLF's shadow view or a later stage, at the latest when Main::RenderShadowMaps returns.
-		{ .id = StageId::Start,
-			.owner = Owner::Cs,
-			.name = "start",
-			.segment = SegmentId::Start,
-			.names = { "CS stage: start", "CS stage: start inputs", "FrameSegments::Start / " },
-			.steps = { {
-				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.facetint" } },
-				{ .anchor = Anchor::ReflectionsPrepass, .clients = { "cs.cloud-shadows", "cs.cloud-shadows.layers", "cs.view-atmosphere.reflection" }, .whole = true },
-				{ .anchor = Anchor::SkyReflections, .clients = { "cs.sky.faces", "cs.cloud-shadows.layers" }, .whole = true },
-				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.start" } },
-				{ .anchor = Anchor::EngineShadowClear, .clients = { "cs.engine.skeleton.shadow@start" } },
-				{ .point = true },
-			} },
-			.commitBefore = Segments({ Segment::ShadowView, Segment::SkyOcclusion, Segment::ZPrepass, Segment::FirstPersonDepth, Segment::MainOpaque,
-				StageSegment(SegmentId::PreDepth), StageSegment(SegmentId::PreMain), StageSegment(SegmentId::Deferred), kWaterEpochs[0], kWaterEpochs[1], kWaterEpochs[2],
-				kWaterEpochs[3], kEndsWorld[0], kEndsWorld[1], kEndsWorld[2] }),
-			.commit = "just before DCLF's shadow view epoch, or Main::RenderShadowMaps' return",
-			.commitSite = "BeforeGpuWork, before DCLF's shadow view epoch or later GPU work; at the latest the EarlyPrepass hook's start (Deferred::EarlyPrepasses)",
-			.epochs = { Own(StageSegment(SegmentId::Start)) } },
 		{ .id = StageId::Shadows,
 			.owner = Owner::Fragment,
 			.name = "shadows",
 			.commit = "Drawcall Limit Fix's shadow views",
 			.epochs = { Covered(Segment::ShadowView), Covered(Segment::SkyOcclusion) } },
-		// Pre-depth: the EarlyPrepass clients, then the main depth clear when DCLF's Z-prepass does not host it.
-		// Commits before DCLF's Z-prepass or a later stage, since the clear must reach the GPU before the Z-prepass draws.
+		// Pre-depth: the frame's start (the face tint at a load, the cubemap faces, water effects and the shadow map clears DCLF does not host,
+		// tapped before Main::RenderShadowMaps), the EarlyPrepass clients, then the main depth clear when DCLF's Z-prepass does not host it.
+		// The start's steps neither read nor write what DCLF's shadow view draws, so they run after it. Commits before DCLF's Z-prepass or a
+		// later stage, since the clear must reach the GPU before the Z-prepass draws.
 		{ .id = StageId::PreDepth,
 			.owner = Owner::Cs,
 			.name = "pre-depth",
 			.segment = SegmentId::PreDepth,
 			.names = { "CS segment: pre-depth", "CS segment: pre-depth inputs", "FrameSegments::PreDepth / " },
 			.steps = { {
+				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.facetint" } },
+				{ .anchor = Anchor::ReflectionsPrepass, .clients = { "cs.cloud-shadows", "cs.cloud-shadows.layers", "cs.view-atmosphere.reflection" }, .whole = true },
+				{ .anchor = Anchor::SkyReflections, .clients = { "cs.sky.faces", "cs.cloud-shadows.layers" }, .whole = true },
+				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.start" } },
+				// Shadow map clears DCLF's shadow view does not host, in frames where it draws none of them. Before the volumetric shadows read them.
+				{ .anchor = Anchor::EngineShadowClear, .clients = { "cs.engine.skeleton.shadow@pre-depth-shadows" } },
 				{ .anchor = Anchor::EarlyPrepass,
 					.clients = { "cs.cloud-shadows.layers", "cs.grass-collision", "cs.llf.local-shadows", "cs.physical-sky.luts", "cs.terrain-blending.terrain-depth-clear",
 						"cs.terrain-shadows", "cs.true-pbr.glints", "cs.volumetric-shadows" },
@@ -289,7 +279,7 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::EngineQueries, .clients = { "cs.sky.sun" }, .instanceCount = 2 },
 				{ .point = true },
 			} },
-			.commitBefore = Segments({ Segment::FirstPerson, StageSegment(SegmentId::Post) }),
+			.commitBefore = Segments({ Segment::FirstPerson, StageSegment(SegmentId::Ui) }),
 			// Above water the surface epoch comes before this stage opens, so the stage must not end there while it holds nothing.
 			.commitBeforeIfStaged = Segments({ kWaterEpochs[2] }),
 			.commit = "just before DCLF's first-person epoch, or RenderWorldPostProcess' entry",
@@ -310,19 +300,23 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::EngineQueries, .clients = { "cs.sky.sun" }, .instanceCount = 2 },
 				{ .point = true },
 			} },
-			.commitBefore = Segments({ Segment::FirstPerson, StageSegment(SegmentId::Post) }),
+			.commitBefore = Segments({ Segment::FirstPerson, StageSegment(SegmentId::Ui) }),
 			.commit = "just before DCLF's first-person epoch, or RenderWorldPostProcess' entry",
 			.commitSite = "BeforeGpuWork, before DCLF's first-person epoch or later GPU work; at the latest RenderWorldPostProcess' entry (Frame/PostChain.cpp)",
 			.epochs = { Own(StageSegment(SegmentId::SunWater)) } },
 		{ .id = StageId::FirstPerson, .owner = Owner::Fragment, .name = "first person", .commit = "Main::RenderFirstPersonView", .epochs = { Covered(Segment::FirstPerson) } },
-		// Post: RenderWorldPostProcess (SE 100430, AE 107148). First person's sun glare and sun query, VL, the pre-tonemap composite, upscale and tonemap.
-		// Ends at a point at RenderEndOfFrameEffects' return. The upscaler's evaluate is recorded at execution in both modes.
-		{ .id = StageId::Post,
+		// Post and UI, one stage. In world frames it starts with RenderWorldPostProcess (SE 100430, AE 107148): first person's sun glare
+		// and sun query, VL, the pre-tonemap composite, upscale and tonemap; the upscaler's evaluate is recorded at execution in both modes.
+		// Then, in every frame kind: frame generation's hudless copy and the screenshot's clean scene, screen blood, menu scenes, Scaleform
+		// displays, clears at three places, the present's clients, overlay, HDR output and capture. Ends at a point just before the present.
+		// Outside world frames the post steps' clients have no passes.
+		{ .id = StageId::Ui,
 			.owner = Owner::Cs,
-			.name = "post",
-			.segment = SegmentId::Post,
-			.names = { "CS stage: post", "CS stage: post inputs", "FrameSegments::Post / " },
+			.name = "post+UI",
+			.segment = SegmentId::Ui,
+			.names = { "CS stage: post+UI", "CS stage: post+UI inputs", "FrameSegments::Ui / " },
 			.steps = { {
+				// The kMAIN copy before the post chain. A menu scene's copy after the chain is the main-copy@ui client's, further down.
 				{ .anchor = Anchor::EngineCopy, .clients = { "cs.engine.skeleton.main-copy" } },
 				// First person's sun glare, drawn over the first-person view.
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.sky.glare" }, .instanceCount = 2 },
@@ -334,19 +328,6 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.post.hdr" } },
 				{ .anchor = Anchor::Tonemap, .clients = { "cs.effects11", "cs.pp" } },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.post.final", "cs.engine.skeleton.frame@post-chain" } },
-				{ .point = true },
-			} },
-			.commit = "RenderEndOfFrameEffects' return",
-			.commitSite = "RenderEndOfFrameEffects' return (Frame/PostChain.cpp)",
-			.epochs = { Own(StageSegment(SegmentId::Post)) } },
-		// UI, in every frame kind: frame generation's hudless copy and the screenshot's clean scene, screen blood, menu scenes, Scaleform
-		// displays, clears at three places, the present's clients, overlay, HDR output and capture. Ends at a point just before the present.
-		{ .id = StageId::Ui,
-			.owner = Owner::Cs,
-			.name = "UI",
-			.segment = SegmentId::Ui,
-			.names = { "CS stage: UI", "CS stage: UI inputs", "FrameSegments::Ui / " },
-			.steps = { {
 				// Main_PostProcessing after the post chain: kFRAMEBUFFER without the HUD, with the pre-exposure divided out. Then frame
 				// generation's inputs pass, which reads the hudless copy (a whole anchor's taps all reach its first step).
 				// FlickerScope's instances (test runs only) read the clean scene here too.
@@ -365,7 +346,7 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-depth" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.shadow-mask.menu" } },
 				{ .anchor = Anchor::EngineDepthCopy, .clients = { "cs.engine.skeleton.depth-copy@ui" } },
-				{ .anchor = Anchor::EngineCopy, .clients = { "cs.engine.skeleton.main-copy" } },
+				{ .anchor = Anchor::EngineCopy, .clients = { "cs.engine.skeleton.main-copy@ui" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.local-map", "cs.menu-scenes.local-map-fog" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.menu-scenes.menu-colour" }, .nextWhenFull = true, .firstInstance = 0, .instanceCount = 1 },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.menu" } },
@@ -387,6 +368,7 @@ namespace RenderGraph::Frame::Recipes::Table
 			} },
 			.opensLast = true,
 			.switchesEverySlot = true,
+			.worldSteps = 10,
 			.commit = "just before the present",
 			.commitSite = "the present hook, after the capture and before the present (Hooks.cpp)",
 			.epochs = { Own(StageSegment(SegmentId::Ui)) } },
@@ -412,9 +394,9 @@ namespace RenderGraph::Frame::Recipes::Table
 		std::uint32_t count = 0;
 	};
 
-	inline constexpr std::array<StageId, kStages> kWorldStages{ StageId::Start, StageId::Shadows, StageId::PreDepth, StageId::Depth, StageId::PreMain, StageId::Opaque,
+	inline constexpr std::array<StageId, kStages> kWorldStages{ StageId::Shadows, StageId::PreDepth, StageId::Depth, StageId::PreMain, StageId::Opaque,
 		StageId::Deferred, StageId::WaterMask, StageId::Water, StageId::WaterSurface, StageId::PostWater, StageId::Forward, StageId::Sun, StageId::SunWater,
-		StageId::FirstPerson, StageId::Post, StageId::Ui };
+		StageId::FirstPerson, StageId::Ui };
 
 	/** @brief The frame kinds' recipes. A world frame and a frozen world's capture frame have every stage.
 	*  Every other kind has the UI stage alone. A stage a kind does not list is absent from its frames. */
@@ -525,6 +507,9 @@ namespace RenderGraph::Frame::Recipes::Table
 				for (std::uint32_t k = steps; k < kMaxSteps; ++k)
 					if (!stage.steps[k].Empty())
 						return false;
+				// The world steps leave at least the stage's end after them.
+				if (stage.worldSteps != 0 && stage.worldSteps + 1u >= steps)
+					return false;
 				// Exactly one epoch, the stage's own.
 				if (EpochCount(stage) != 1 || stage.epochs[0].segment != StageSegment(stage.segment))
 					return false;

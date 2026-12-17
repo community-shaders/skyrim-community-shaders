@@ -565,7 +565,7 @@ namespace RenderGraph::Engine::ImageSpace
 		Start,        // displacement simulation and flow copies
 		Menu,         // menu scene composites
 		Frozen,
-		FaceTint,     // start stage in a world frame, UI stage at a loading screen
+		FaceTint,     // pre-depth stage in a world frame, UI stage at a loading screen
 		BookPages,    // the book menu's page copies, before the pages' displays
 		Count
 	};

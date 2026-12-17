@@ -1,6 +1,6 @@
-// The start stage's water effects as CS passes, in graph mode.
+// The pre-depth stage's water effects as CS passes, in graph mode.
 //
-// Main::RenderWaterEffects runs the displacement simulation, the flow copies and the underwater mask inside the start stage's window.
+// Main::RenderWaterEffects runs the displacement simulation, the flow copies and the underwater mask inside the pre-depth stage's window.
 // How many ripples, heightmap steps and flow copies a frame makes is the engine's late decision. So each is a set of
 // instances, all on, and the k-th draw of its kind is instance k. Unused instances stay closed in the run gate.
 // The heightmap steps' count is the engine's bound from its timer settings (HeightmapStepBound), part of the shape.
@@ -165,7 +165,7 @@ namespace RenderGraph::Engine::ImageSpace
 			// An empty client is no client. Its declaration then registers none.
 			if (!desc.passes.empty())
 				a_build.descs[0] = std::move(desc);
-			logger::info("[ORG] ImageSpace: the water effects are start stage passes: {} passes ({} ripples and {} heightmap steps per target, {} flow copies, "
+			logger::info("[ORG] ImageSpace: the water effects are pre-depth stage passes: {} passes ({} ripples and {} heightmap steps per target, {} flow copies, "
 						 "{} underwater mask draws), displacement {}x{}, flow map {}x{}, built for the revision starting now",
 				part.count, kRippleInstances, a_build.heightmapInstances, a_build.flowSize ? kFlowInstances : 0, kUnderwaterMaskInstances, a_build.displacementSize,
 				a_build.displacementSize, a_build.flowSize, a_build.flowSize);
@@ -239,7 +239,7 @@ namespace RenderGraph::Engine::ImageSpace
 		auto& start = Start();
 		const auto id = kEffects[a_effect].id;
 		using E = Effects;
-		const auto segment = Frame::SegmentId::Start;
+		const auto segment = Frame::SegmentId::PreDepth;
 		const auto frame = Frame::Driver::Current().frame;
 		if (start.frame != frame) {
 			start.frame = frame;
@@ -304,7 +304,7 @@ namespace RenderGraph::Engine::ImageSpace
 				return true;
 			}
 			Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,
-				fmt::format("{} instance {} of the frame is past the start stage's {} instances; it draws nothing", kEffects[a_effect].effectName, instance, limit));
+				fmt::format("{} instance {} of the frame is past the pre-depth stage's {} instances; it draws nothing", kEffects[a_effect].effectName, instance, limit));
 			return true;
 		}
 		const StepKey key{ scope, id, variant };

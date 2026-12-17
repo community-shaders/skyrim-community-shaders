@@ -32,7 +32,7 @@ namespace RenderGraph::Engine::ImageSpace
 		Upsample,
 		LensFlare,   // BSLensFlare's frame function (SE 100274), before the composites
 		SaoCs,       // the compute SAO (100526 / 107252), from Main::Draw before the post chain
-		// The start stage's water effects (StartSteps.cpp).
+		// The pre-depth stage's water effects (StartSteps.cpp).
 		WaterDisplacement,  // 31385 / 32176
 		FlowCopy,           // 35561 / 36560
 		UnderwaterMask,     // ISUnderwaterMask over each water shape near the camera (AE 32225, from Main::RenderWaterEffects)
@@ -146,7 +146,7 @@ namespace RenderGraph::Engine::ImageSpace
 			return static_cast<std::uint16_t>(a_downscaled | (a_parity << 1));
 		}
 
-		// The start stage's water steps (StartSteps.cpp).
+		// The pre-depth stage's water steps (StartSteps.cpp).
 
 		/** @brief A water displacement step: the target it writes in the high byte, its instance in the frame in the low byte. */
 		constexpr std::uint16_t Displacement(std::int32_t a_target, std::uint32_t a_instance)

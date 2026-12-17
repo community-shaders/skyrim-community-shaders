@@ -62,7 +62,7 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto runs = [&](Frame::SegmentId a_stage) {
 			return std::ranges::find(epochs, RenderGraphRuntime::EpochOf(RenderGraphRuntime::StageSegment(static_cast<std::uint32_t>(a_stage)))) != epochs.end();
 		};
-		if (!runs(Frame::SegmentId::Post) || !runs(Frame::SegmentId::Deferred) || !runs(Frame::SegmentId::Start) || !runs(Frame::SegmentId::Ui))
+		if (!runs(Frame::SegmentId::Deferred) || !runs(Frame::SegmentId::PreDepth) || !runs(Frame::SegmentId::Ui))
 			RenderGraph::Fatal("ImageSpace", "not every CS stage with ImageSpace steps runs in this mode");
 		for (std::size_t p = 0; p < state.post.size(); ++p) {
 			auto& client = state.post[p];

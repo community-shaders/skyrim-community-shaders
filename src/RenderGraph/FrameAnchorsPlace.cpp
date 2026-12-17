@@ -106,12 +106,12 @@ namespace FrameAnchors
 		}
 
 		/** @brief The steps of a_declared at a_anchor, a bit per step. Every step for Count. */
-		std::uint32_t StepsAtAnchor(std::uint32_t a_declared, Anchor a_anchor)
+		StepMask StepsAtAnchor(std::uint32_t a_declared, Anchor a_anchor)
 		{
-			std::uint32_t mask = 0;
+			StepMask mask = 0;
 			for (std::uint32_t k = 0; k < declaredInfo[a_declared].stepCount; ++k)
 				if (a_anchor == Anchor::Count || declaredInfo[a_declared].steps[k].anchor == a_anchor)
-					mask |= 1u << k;
+					mask |= StepMask{ 1 } << k;
 			return mask;
 		}
 
@@ -228,6 +228,9 @@ namespace FrameAnchors
 			for (std::uint32_t d = 0; d < kDeclared; ++d) {
 				if (!state.declaredEpochs[d] || !ClientHolds(*client, d) || !WindowOpen(state, d))
 					continue;
+				// A client only at world steps that are closed now is not the stage's.
+				if (const auto closed = ClosedSteps(state, d); closed && !(client->steps[d] & ~closed))
+					continue;
 				const auto& built = state.frameBuilt[d];
 				const bool holds = built && built->HoldsDesc(client->desc);
 				if (found == kDeclared || holds)
@@ -249,6 +252,15 @@ namespace FrameAnchors
 			const auto& fields = frame.Segment(static_cast<SegmentId>(declared));
 			if (!fields.declared)
 				return place;
+			// The anchor is at world steps that are closed now: outside world frames as in a kind without the stage, after the world's part
+			// as a stage that passed.
+			if (const auto closed = ClosedSteps(state, declared); closed && !(StepsAtAnchor(declared, a_anchor) & ~closed)) {
+				if (!WorldStepsEnded(state, declared))
+					return place;
+				place.stage = declared;
+				place.reason = Reason::Passed;
+				return place;
+			}
 			if (state.endedFrame[declared] == frame.frame) {
 				place.stage = declared;
 				place.reason = Reason::Passed;
@@ -278,8 +290,14 @@ namespace FrameAnchors
 			const auto& fields = frame.Segment(static_cast<SegmentId>(d));
 			if (!state.declaredEpochs[d] || !fields.declared || !StepAtHolds(d, a_anchor, *client->desc))
 				continue;
+			bool stageEnded = state.endedFrame[d] == frame.frame;
+			// Only closed world steps hold the client here: outside world frames as in a kind without them, after the world's part as ended.
+			if (const auto closed = ClosedSteps(state, d); closed && !(client->steps[d] & StepsAtAnchor(d, a_anchor) & ~closed)) {
+				if (!WorldStepsEnded(state, d))
+					continue;
+				stageEnded = true;
+			}
 			steps = true;
-			const bool stageEnded = state.endedFrame[d] == frame.frame;
 			ended = ended && stageEnded;
 			if (!fields.graph && !stageEnded) {
 				place.stage = d;

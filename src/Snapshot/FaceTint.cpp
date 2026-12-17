@@ -288,7 +288,7 @@ namespace Snapshot::FaceTint
 						return bake.get();
 			return nullptr;
 		};
-		// The bake drawn in an earlier frame: that frame's start stage is submitted, so the copy reads what it drew.
+		// The bake drawn in an earlier frame: that frame's pre-depth stage is submitted, so the copy reads what it drew.
 		if (render.staged && frame > render.stagedFrame) {
 			if (const auto* bake = find(render.staged)) {
 				// The copy's extent is the source's, so a smaller destination would be written past its end.

@@ -144,7 +144,7 @@ namespace RenderGraph::Engine::ImageSpace
 	/**
 	* @brief Native: stages one face tint bake as the face tint step (ISAlphaBlend into kPLAYER_FACEGEN_TINT), from the bake's sixteen
 	* mask views (null reads the null texture) and rows, with no engine call. False when the frame holds no build with the step yet.
-	* Render owner, inside the start stage.
+	* Render owner, inside the pre-depth stage.
 	*/
 	bool StageFaceTint(const std::array<ID3D11ShaderResourceView*, 16>& a_masks, const TintRows& a_rows);
 

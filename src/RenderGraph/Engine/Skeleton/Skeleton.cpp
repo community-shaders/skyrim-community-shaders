@@ -116,7 +116,7 @@ namespace RenderGraph::Engine::Skeleton
 		};
 
 		/**
-		* @brief Each group has its own anchor, so a run declares only its group's views. The cube group has none: the start stage's
+		* @brief Each group has its own anchor, so a run declares only its group's views. The cube group has none: the pre-depth stage's
 		* face sky clears the faces.
 		*/
 		enum class Group : std::uint8_t
@@ -142,8 +142,11 @@ namespace RenderGraph::Engine::Skeleton
 		constexpr std::array<const char*, kCopies> kCopyIds{ "cs.engine.skeleton.depth-copy", "cs.engine.skeleton.main-copy" };
 		constexpr std::array<const char*, kCopies> kCopySteps{ "post-zprepass", "main" };
 		constexpr std::array<const char*, kCopies> kCopyNames{ "the depth copy (kMAIN into kPOST_ZPREPASS_COPY)", "the kMAIN copy (kMAIN into kMAIN Copy)" };
-		// The UI stage runs every frame but the engine copies only when a scene draws, so this client is gated.
+		// The UI stage runs every frame but the engine copies only when a scene draws, so these clients are gated. The kMAIN copy's own
+		// client is the post chain's step of the post+UI stage, so a menu scene's copy after the chain needs a client of its own.
 		constexpr const char* kUiDepthCopyId = "cs.engine.skeleton.depth-copy@ui";
+		constexpr std::array<const char*, kCopies> kUiCopyIds{ kUiDepthCopyId, "cs.engine.skeleton.main-copy@ui" };
+		constexpr std::array<const char*, kCopies> kUiCopySteps{ "post-zprepass@ui", "main@ui" };
 
 		/**
 		* @brief Where a world frame's clear or copy runs. Own means the skeleton's own anchor.
@@ -160,7 +163,7 @@ namespace RenderGraph::Engine::Skeleton
 			ImageSpace,      // the water targets, cleared after the water draws. Also the TAA
 			                 // mask and kMAIN_ONLY_ALPHA, cleared after the water blend
 			PostChain,       // the TAA mask, cleared inside the post chain when TAA is turned on
-			Start,           // shadow slices when DCLF's shadow view does not host them
+			PreDepthShadows, // shadow slices in a frame where DCLF's shadow view draws none of them, first in the pre-depth stage
 			PreDepth,        // the main depth clear when DCLF's Z-prepass does not host it
 			Count
 		};
@@ -183,7 +186,7 @@ namespace RenderGraph::Engine::Skeleton
 			{ "deferred-passes", false, RenderGraphRuntime::StageSegment(static_cast<std::uint32_t>(RenderGraph::Frame::SegmentId::Deferred)), Anchor::DeferredPasses },
 			{ "image-space", false, RenderGraphRuntime::Segment::Count, Anchor::ImageSpace },
 			{ "post-chain", false, RenderGraphRuntime::Segment::Count, Anchor::ImageSpace },
-			{ "start", false, RenderGraphRuntime::Segment::Count, Anchor::EngineShadowClear },
+			{ "pre-depth-shadows", false, RenderGraphRuntime::Segment::Count, Anchor::EngineShadowClear },
 			{ "pre-depth", false, RenderGraphRuntime::Segment::Count, Anchor::EngineFrameClear },
 		} };
 
@@ -210,14 +213,14 @@ namespace RenderGraph::Engine::Skeleton
 		bool StageHost(Host a_host)
 		{
 			return a_host == Host::Prepass || a_host == Host::EngineDraws || a_host == Host::DeferredPasses || a_host == Host::ImageSpace || a_host == Host::PostChain ||
-			       a_host == Host::Start || a_host == Host::PreDepth;
+			       a_host == Host::PreDepthShadows || a_host == Host::PreDepth;
 		}
 
 		/** @brief The CS stage place a DCLF host's clears fall back to in a frame where that host does not draw. */
 		Host StagePlaceFor(Host a_host)
 		{
 			if (a_host == Host::ShadowView)
-				return Host::Start;
+				return Host::PreDepthShadows;
 			if (a_host == Host::ZPrepass)
 				return Host::PreDepth;
 			return StageHost(a_host) ? a_host : Host::Own;
@@ -559,6 +562,7 @@ namespace RenderGraph::Engine::Skeleton
 			// Keys known at setup join CS's setup batch. A new format is wanted at a frame start, and the revision waits for it.
 			std::unique_ptr<RF::ProgramSet<ProgramKey, RasterProgram>> programs;
 			std::map<Target, std::string> noClearPass;  // why a known view has no clear pass, logged once each
+			std::uint64_t shadowMapsFrame = 0;          // the frame whose Main::RenderShadowMaps returned (ShadowMapsReturned)
 		};
 
 		SkeletonState& Skel()
@@ -953,7 +957,7 @@ namespace RenderGraph::Engine::Skeleton
 		/** @brief The epoch that runs next after the engine's call and writes the target first. */
 		Host HostFor(const Target& a_target, std::uint32_t a_flags)
 		{
-			// In a world frame the start stage's sky draws clear the reflection faces with load operations, so the engine's clears drop.
+			// In a world frame the pre-depth stage's sky draws clear the reflection faces with load operations, so the engine's clears drop.
 			if (a_target.kind == Kind::Cube)
 				return Host::Own;
 			if (a_target.kind == Kind::Depth) {
@@ -989,7 +993,7 @@ namespace RenderGraph::Engine::Skeleton
 			case ColourTarget::kRAW_WATER:
 				return Host::ImageSpace;
 			// The underwater depth of field (ImageSpaceEffectDepthOfField::Render, inside the post chain) clears the mask once its
-			// masked composites read it, so the start stage's mask draws begin the next frame on an empty mask.
+			// masked composites read it, so the pre-depth stage's mask draws begin the next frame on an empty mask.
 			case ColourTarget::kUNDERWATER_MASK:
 				return Host::PostChain;
 			// Cleared after the water blend every frame, at the deferred+water stage's last ImageSpace step.
@@ -1194,7 +1198,7 @@ namespace RenderGraph::Engine::Skeleton
 		{
 			const auto h = HostIndex(a_host);
 			// In these stages the engine's call stages the entry before the commit, so the CPU gate answer decides at record time.
-			const bool gpuGated = !(a_host == Host::DeferredPasses || a_host == Host::ImageSpace || a_host == Host::PostChain || a_host == Host::Start ||
+			const bool gpuGated = !(a_host == Host::DeferredPasses || a_host == Host::ImageSpace || a_host == Host::PostChain || a_host == Host::PreDepthShadows ||
 									a_host == Host::PreDepth);
 			const bool atExecution = !gpuGated && RecordsInline();
 			for (const auto& spec : a_build.hosted[h]) {
@@ -1534,11 +1538,11 @@ namespace RenderGraph::Engine::Skeleton
 		{
 			const Group group = GroupFor(a_target);
 			auto& state = GroupOf(group);
-			// In world frames the start stage's face sky clears the faces. Other frame kinds never read them, and the next world frame's
+			// In world frames the pre-depth stage's face sky clears the faces. Other frame kinds never read them, and the next world frame's
 			// sky clears them. Setup leaves the cube group without passes for this.
 			if (group == Group::Cube && state.failed) {
 				if (state.dropped++ == 0)
-					logger::info("[ORG] engine skeleton: reflection face clears are dropped; the start stage's face sky clears each face and its depth");
+					logger::info("[ORG] engine skeleton: reflection face clears are dropped; the pre-depth stage's face sky clears each face and its depth");
 				return true;
 			}
 			// Only the engine's own calls: a clear at the native context may be CS's.
@@ -1584,6 +1588,13 @@ namespace RenderGraph::Engine::Skeleton
 			const auto unplaced = [&](std::string_view a_why) { return NoPlace(a_target, a_flags, a_why); };
 			if (!WorldFrame())
 				return unplaced("no open stage has a place for it");
+			// The pre-depth stage's place comes after DCLF's shadow view. In a frame where that view draws the slices but its build does
+			// not host their clears yet, a clear there would wipe what it drew, so the clear lags instead.
+			if (host == Host::ShadowView && RenderGraph::Frame::Driver::Current().sceneDraws && DCLF::EpochsRun() && DCLF::DrawsShadowViews()) {
+				static Util::ReasonLog s_hostLag("[ORG] engine skeleton: a shadow map clear lags (DCLF's shadow view draws the slices, and its build does not host the clear yet); nothing clears it this frame");
+				s_hostLag.Report(TargetName(a_target));
+				return true;
+			}
 			const auto place = StagePlaceFor(host);
 			if (place == Host::Own || build->hosted[HostIndex(place)].empty())
 				return unplaced("no stage of the world recipe clears it");
@@ -1649,13 +1660,13 @@ namespace RenderGraph::Engine::Skeleton
 				}
 				return table;
 			}();
-			static const std::string ui = kUiDepthCopyId;
+			static const std::array<std::string, kCopies> ui{ kUiCopyIds[0], kUiCopyIds[1] };
 			const auto index = static_cast<std::size_t>(a_kind);
 			switch (a_at) {
 			case CopyAt::Hosted:
 				return ids[index][1];
 			case CopyAt::Ui:
-				return ui;
+				return ui[index];
 			default:
 				return ids[index][0];
 			}
@@ -1698,10 +1709,9 @@ namespace RenderGraph::Engine::Skeleton
 				step = fmt::format("{}@{}", step, hostInfo.name);
 				break;
 			case CopyAt::Ui:
-				anchor = Anchor::EngineDepthCopy;
 				gate = copy.uiGate;
 				entry = 0u;
-				step = "post-zprepass@ui";
+				step = kUiCopySteps[index];
 				break;
 			}
 			AnchorPasses::Builder builder(anchor, id, order, {}, gate);
@@ -1732,8 +1742,19 @@ namespace RenderGraph::Engine::Skeleton
 		bool CopyDeclared(CopyKind a_kind, bool a_hostable, const char*& a_where)
 		{
 			auto& copy = CopyOf(a_kind);
-			if (a_kind != CopyKind::Depth)
-				return false;
+			using RenderGraph::Frame::SegmentId;
+			if (a_kind != CopyKind::Depth) {
+				// While the post chain's steps take taps the copy is theirs (the own client). After them, or in a frame without the world,
+				// it is a menu scene's.
+				if (!copy.uiClient.Registered() || FrameAnchors::WorldStepsOpen(SegmentId::Ui) || !FrameAnchors::Stage(static_cast<std::uint32_t>(SegmentId::Ui)).InStage())
+					return false;
+				a_where = "UI stage";
+				if (!FrameAnchors::StageInputs(kUiCopyIds[static_cast<std::size_t>(a_kind)], [&] { copy.uiGate->OpenDispatch(RunGate::Current(), 0, 1); })) {
+					static Util::ReasonLog s_lag("[ORG] engine skeleton: a menu scene's copy lags (the UI stage's schedule does not have it on yet); nothing copies this frame");
+					s_lag.Report(kCopyNames[static_cast<std::size_t>(a_kind)]);
+				}
+				return true;
+			}
 			// The UI stage opens after every world stage ends, so the pre-main copy never finds it open.
 			if (copy.uiClient.Registered() && FrameAnchors::StageInputs(kUiDepthCopyId, [&] { copy.uiGate->OpenDispatch(RunGate::Current(), 0, 1); })) {
 				a_where = "UI stage";
@@ -1760,8 +1781,10 @@ namespace RenderGraph::Engine::Skeleton
 			auto& copy = CopyOf(a_kind);
 			if (!Usable())
 				return false;
+			// The reflection cubemap's render, before Main::RenderShadowMaps returns, copies the main depth too.
+			const bool cubemapCopy = a_kind == CopyKind::Depth && !a_hostable && WorldFrame() && Skel().shadowMapsFrame != RenderGraph::Frame::Driver::Current().frame;
 			// RenderDepth's copy is its last act, so the pre-depth stage commits here at the latest.
-			if (a_kind == CopyKind::Depth && !a_hostable && WorldFrame())
+			if (a_kind == CopyKind::Depth && !a_hostable && WorldFrame() && !cubemapCopy)
 				(void)FrameAnchors::TapPoint(RenderGraph::Frame::SegmentId::PreDepth);
 			// CS's depth copy is the deferred+water stage's first pass, so the pre-main stage ends here at the latest.
 			if (a_kind == CopyKind::Depth && a_hostable && WorldFrame())
@@ -1784,12 +1807,10 @@ namespace RenderGraph::Engine::Skeleton
 				return true;
 			}
 			using RenderGraph::Frame::SegmentId;
-			const auto start = static_cast<std::uint32_t>(SegmentId::Start);
-			// The reflection cubemap's render copies the main depth while the start stage is open.
-			// The pre-main copy overwrites kPOST_ZPREPASS_COPY before anyone reads it, so drop this one.
-			if (a_kind == CopyKind::Depth && WorldFrame() && FrameAnchors::Stage(start).InStage()) {
+			// The pre-main copy overwrites kPOST_ZPREPASS_COPY before anyone reads it, so the cubemap render's copy is dropped.
+			if (cubemapCopy) {
 				if (copy.dropped++ == 0)
-					logger::info("[ORG] engine skeleton: {} while the start stage is open (the cubemap's render) is dropped: pre-main's copy writes it again before any reader",
+					logger::info("[ORG] engine skeleton: {} before Main::RenderShadowMaps returns (the cubemap's render) is dropped: pre-main's copy writes it again before any reader",
 						kCopyNames[index]);
 				return true;
 			}
@@ -1810,9 +1831,8 @@ namespace RenderGraph::Engine::Skeleton
 				}
 				const auto isOpen = [](std::uint32_t a_segment) { return FrameAnchors::Stage(a_segment).reason == FrameAnchors::Reason::None; };
 				RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::NotDeclared, RenderGraph::Frame::SegmentId::Count,
-					fmt::format("{} in a {} frame came while no open stage holds it (open: start {}, pre-depth {}, pre-main {}, deferred+water {}; hostable {})",
-						kCopyNames[index], RenderGraph::Frame::KindName(frame.kind), isOpen(start),
-						isOpen(static_cast<std::uint32_t>(SegmentId::PreDepth)), isOpen(static_cast<std::uint32_t>(SegmentId::PreMain)),
+					fmt::format("{} in a {} frame came while no open stage holds it (open: pre-depth {}, pre-main {}, deferred+water {}; hostable {})",
+						kCopyNames[index], RenderGraph::Frame::KindName(frame.kind), isOpen(static_cast<std::uint32_t>(SegmentId::PreDepth)), isOpen(static_cast<std::uint32_t>(SegmentId::PreMain)),
 						isOpen(static_cast<std::uint32_t>(SegmentId::Deferred)), a_hostable));
 				return true;
 			}
@@ -1979,10 +1999,8 @@ namespace RenderGraph::Engine::Skeleton
 			// A load started this frame abandons its waiting world work at the next Begin.
 			if (!FrameAnchors::IsRenderOwner() || RenderGraph::Frame::Driver::LoadStartedThisFrame())
 				return;
-			// The start stage commits just before the shadow view epoch and the pre-depth stage just before the Z-prepass.
-			// Neither touches the targets those epochs host, so the order is safe.
-			if (a_segment == RenderGraphRuntime::StageSegment(static_cast<std::uint32_t>(RenderGraph::Frame::SegmentId::Start)) ||
-				a_segment == RenderGraphRuntime::StageSegment(static_cast<std::uint32_t>(RenderGraph::Frame::SegmentId::PreDepth)))
+			// The pre-depth stage commits just before the Z-prepass. It does not touch the targets that epoch hosts, so the order is safe.
+			if (a_segment == RenderGraphRuntime::StageSegment(static_cast<std::uint32_t>(RenderGraph::Frame::SegmentId::PreDepth)))
 				return;
 			const auto segment = static_cast<std::uint32_t>(a_segment);
 			auto& state = Skel();
@@ -2057,7 +2075,7 @@ namespace RenderGraph::Engine::Skeleton
 		// Everything is declared here, so a clear never registers anything. A remade target registers with a revision.
 		state.programs = std::make_unique<RF::ProgramSet<ProgramKey, RasterProgram>>("EngineSkeleton.Clears", &DescribeClear);
 		for (std::size_t i = 0; i < kGroups; ++i) {
-			// The start stage's face sky clears the reflection faces, so the cube group has no anchor and no passes.
+			// The pre-depth stage's face sky clears the reflection faces, so the cube group has no anchor and no passes.
 			if (static_cast<Group>(i) == Group::Cube) {
 				state.groups[i].failed = true;
 				continue;
@@ -2067,8 +2085,7 @@ namespace RenderGraph::Engine::Skeleton
 		for (std::size_t i = 0; i < kCopies; ++i) {
 			auto& copy = state.copies[i];
 			copy.gate = RunGate::Create(kCopyIds[i], 1);
-			if (static_cast<CopyKind>(i) == CopyKind::Depth)
-				copy.uiGate = RunGate::Create(kUiDepthCopyId, 1);
+			copy.uiGate = RunGate::Create(kUiCopyIds[i], 1);
 			copy.facts = std::make_unique<RF::Observed<CopyFacts>>(fmt::format("EngineSkeleton.{}", kCopyIds[i]));
 		}
 		// The setup's clear programs join CS's setup batch, and the first revision registers every client.
@@ -2087,8 +2104,7 @@ namespace RenderGraph::Engine::Skeleton
 				logger::info("[ORG] engine skeleton: in a world frame {} runs first at the {} anchor", kCopyNames[i],
 					FrameAnchors::Name(kHostInfo[HostIndex(Host::DeferredPasses)].anchor));
 			}
-			if (kind == CopyKind::Depth)
-				copy.uiClient = DeclareCopy(kind, CopyAt::Ui);
+			copy.uiClient = DeclareCopy(kind, CopyAt::Ui);
 		}
 		state.setUp = true;
 		// Native mode answers its own copies before the hook is asked.
@@ -2096,6 +2112,12 @@ namespace RenderGraph::Engine::Skeleton
 			Tripwire::SetGuestCopyHook(&Sites::TakeContextCopy);
 		RenderGraphRuntime::SetEpochHooks({ .starting = &EpochStarting, .commit = &EpochCommit });
 		logger::info("[ORG] engine skeleton: on; the engine's clears and its main depth copy are declared and register with the first revision");
+	}
+
+	void ShadowMapsReturned()
+	{
+		if (FrameAnchors::IsRenderOwner())
+			Skel().shadowMapsFrame = RenderGraph::Frame::Driver::Current().frame;
 	}
 
 	bool CopyPostZPrepassDepth()

@@ -136,9 +136,9 @@ namespace RenderGraph::Frame::PostChain
 	{
 		auto& state = Get();
 		state.inChain = true;
-		// End the sun stages here at the latest, before the chain's D3D11 work reaches the GPU. Sun water follows sun.
-		(void)FrameAnchors::TapPoint(SegmentId::Sun);
-		(void)FrameAnchors::TapPoint(SegmentId::SunWater);
+		// The world stages end here at the latest, in frame order, so the post+UI stage, which opens last, takes the chain's taps.
+		for (std::uint32_t segment = 0; segment < static_cast<std::uint32_t>(SegmentId::Ui); ++segment)
+			(void)FrameAnchors::TapPoint(static_cast<SegmentId>(segment));
 		Engine::ImageSpace::WorldPostProcess(a_target);
 		state.inChain = false;
 	}
@@ -148,7 +148,8 @@ namespace RenderGraph::Frame::PostChain
 		Engine::ImageSpace::OnEndOfFrame(true, a_source, a_final);
 		Engine::ImageSpace::WorldEndOfFrame(a_source, a_final);
 		Engine::ImageSpace::OnEndOfFrame(false, 0, 0);
-		(void)FrameAnchors::TapPoint(SegmentId::Post);
+		// The post chain's steps end here. A later tap at their anchors, such as a menu scene's tonemap, is not the world's.
+		FrameAnchors::EndWorldSteps(SegmentId::Ui);
 	}
 
 	bool OwnsJitter()
@@ -275,7 +276,7 @@ namespace RenderGraph::Frame::PostChain
 	{
 		if (!Engine::GraphMode())
 			return;
-		// A frame without the chain keeps the last one's fields. The post stage's schedules are recorded ahead from them when a build
+		// A frame without the chain keeps the last one's fields. The post+UI stage's schedules are recorded ahead from them when a build
 		// attaches behind a menu, and the first world frame after the menu runs those. Recorded for a chain that is off, they hold only
 		// its gated passes: the upsample would scale the menu's finished image up once more.
 		auto& last = Get().lastChain;

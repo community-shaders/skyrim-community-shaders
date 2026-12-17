@@ -79,7 +79,7 @@ namespace RenderGraph::Engine::ImageSpace
 					const ArmedStep armed(effect, ShaderOf(effect));
 					if (step.kind == Step::Kind::Ripple) {
 						if (const char* why = NativeSteps::BuildShape(a_displacement.rippleGeometry, NativeSteps::Get().sprite)) {
-							Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Start, fmt::format("a native water ripple has no quad: {}", why));
+							Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::PreDepth, fmt::format("a native water ripple has no quad: {}", why));
 							continue;
 						}
 					}
@@ -120,7 +120,7 @@ namespace RenderGraph::Engine::ImageSpace
 				{
 					const ArmedStep armed(effect, ShaderOf(effect));
 					if (const char* why = NativeSteps::BuildShape(a_mask.quad.get(), NativeSteps::Get().sprite))
-						Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Start, fmt::format("the native underwater mask has no quad: {}", why));
+						Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::PreDepth, fmt::format("the native underwater mask has no quad: {}", why));
 					else
 						TakeStartStep(effect, false, {});
 				}

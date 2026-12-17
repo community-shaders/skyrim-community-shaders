@@ -451,6 +451,13 @@ namespace FrameAnchors
 	/** @brief A CS point that ends stage a_segment and is no anchor. Does nothing outside the stage's window. Render owner. */
 	RunResult TapPoint(RenderGraph::Frame::SegmentId a_segment);
 
+	/** @brief Ends the world steps of stage a_segment for this frame (the post chain's steps of the post+UI stage). Their anchors' later
+	*  taps go to the stage's other steps or to none, as after a stage that ended. Render owner. */
+	void EndWorldSteps(RenderGraph::Frame::SegmentId a_segment);
+
+	/** @brief Whether stage a_segment is open and its world steps take taps now. Render owner. */
+	bool WorldStepsOpen(RenderGraph::Frame::SegmentId a_segment);
+
 	/** @brief At Renderer::Begin, each declared segment takes its slot's schedule for the frame. Nothing waits.
 	*  A segment with no schedule on the attached build is absent, with graph 0. */
 	void BeginFrame(RenderGraph::Frame::Description& a_frame);

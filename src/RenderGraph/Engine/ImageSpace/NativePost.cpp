@@ -1418,7 +1418,7 @@ namespace RenderGraph::Engine::ImageSpace
 			                  !Chain().group.Registered() ? "the post chain's steps are not registered" :
 			                                                nullptr;
 			if (why)
-				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, fmt::format("{}: {}; nothing is drawn", a_what, why));
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Ui, fmt::format("{}: {}; nothing is drawn", a_what, why));
 			return !why;
 		}
 
@@ -1430,7 +1430,7 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto base = ManagerBase();
 			for (std::uint32_t slot = 0; slot < 8; ++slot)
 				if (const char* why = (f.slots >> slot & 1u) ? SlotGap(f, slot) : nullptr) {
-					Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, fmt::format("end-of-frame slot {} is not drawn: {}", slot, why));
+					Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Ui, fmt::format("end-of-frame slot {} is not drawn: {}", slot, why));
 					f.slots &= static_cast<std::uint8_t>(~(1u << slot));
 				}
 			const auto route = RouteOf(f, a_source, a_final, SpareTarget());
@@ -1497,7 +1497,7 @@ namespace RenderGraph::Engine::ImageSpace
 			if (!HasFrame("the pre-tonemap composites"))
 				return;
 			if (r.frame.sil || r.frame.iblf)
-				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post,
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Ui,
 					fmt::format("{} on, which no graph mode draws", r.frame.sil ? "the engine's screen-space indirect lighting (SIL) is" :
 																				  "the engine's image-based lens flares (ToggleIBLF) are"));
 			StageScope(ScopeKind::Composites, CompositeSteps(r.frame));

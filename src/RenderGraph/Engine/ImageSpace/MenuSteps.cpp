@@ -56,7 +56,7 @@ namespace RenderGraph::Engine::ImageSpace
 			return { WorldScope::MenuCopy, Effects::ISCopy, Variant::InOut(RE::RENDER_TARGET::kMENUBG, RE::RENDER_TARGET::kFRAMEBUFFER) };
 		}
 
-		/** @brief Its own client, a step of both the start stage and the UI stage. */
+		/** @brief Its own client, a step of both the pre-depth stage and the UI stage. */
 		constexpr StepKey TintKey()
 		{
 			return { WorldScope::MenuCopy, Effects::ISAlphaBlend, 0 };
