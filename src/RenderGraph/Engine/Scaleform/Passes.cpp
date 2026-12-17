@@ -240,6 +240,20 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			bool operator==(const ClientKey&) const = default;
 		};
 
+		/** @brief An instance's passes skip together when no commit stored a display for the instance in the run: its entry in the
+		 * instances gate is closed. */
+		class InstanceSkip final : public org::PassSkipGroup
+		{
+		public:
+			InstanceSkip(std::shared_ptr<const RunGate> a_instances, std::uint32_t a_instance) :
+				instances(std::move(a_instances)), instance(a_instance) {}
+			bool Skips(const org::RunRef& a_run) const override { return !instances->IsOpen(a_run, instance); }
+
+		private:
+			std::shared_ptr<const RunGate> instances;
+			std::uint32_t instance = 0;
+		};
+
 		struct PathState
 		{
 			bool setUp = false;
@@ -277,6 +291,9 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			// Made at Setup. A draw whose pipeline the adopted revision does not have holds its segment back until one does.
 			std::unique_ptr<::RenderGraph::Frame::ProgramSet<ProgramKey, RasterProgram>> programs;
 			std::shared_ptr<RunGate> gate;
+			// Entry i is open in a run whose commit stored a display for instance i. Each instance's passes skip together on it.
+			std::shared_ptr<RunGate> instances;
+			std::vector<std::shared_ptr<const org::PassSkipGroup>> instanceSkips;
 			// The run in progress, from Submit to the end of its anchor run.
 			Display* pending = nullptr;
 			std::uint32_t pendingFirst = 0;
@@ -475,6 +492,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			std::shared_ptr<const Slots> slots;
 			std::shared_ptr<const RunGate> gate;
 			std::uint32_t gateBase = 0;
+			std::shared_ptr<const org::PassSkipGroup> group;
 		};
 
 		/**
@@ -485,9 +503,9 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		{
 		public:
 			DisplayPass(std::shared_ptr<const Surface> a_surface, std::shared_ptr<const Slots> a_slots, std::shared_ptr<const RunGate> a_gate, bool a_withDepth,
-				std::shared_ptr<const Reads> a_reads, std::uint32_t a_instance) :
+				std::shared_ptr<const Reads> a_reads, std::uint32_t a_instance, std::shared_ptr<const org::PassSkipGroup> a_group) :
 				surface(std::move(a_surface)), slots(std::move(a_slots)), gate(std::move(a_gate)), withDepth(a_withDepth), reads(std::move(a_reads)),
-				gateBase(a_instance * kGateEntries) {}
+				gateBase(a_instance * kGateEntries), group(std::move(a_group)) {}
 
 			PassBindings Declare(org::PassBuilder& a_builder)
 			{
@@ -507,7 +525,9 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			// The UI stage records it ahead, so every commit's slot is a new ticket.
 			void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::CommitReadTicket(false, a_out); }
 
-			PassFrame Prepare(const PassBindings&, const org::PassPrepareContext&) const { return { slots, gate, gateBase }; }
+			PassFrame Prepare(const PassBindings&, const org::PassPrepareContext&) const { return { slots, gate, gateBase, group }; }
+
+			static std::shared_ptr<const org::PassSkipGroup> SkipGroup(const PassFrame& a_pass) { return a_pass.group; }
 
 			// A surface no display drew on this run skips, and its barriers fold into the next pass.
 			static bool SkipsAtExecution(const PassBindings&, const PassFrame& a_pass, const org::PassRecordContext& a_recording)
@@ -615,6 +635,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			bool withDepth = false;
 			std::shared_ptr<const Reads> reads;
 			std::uint32_t gateBase = 0;
+			std::shared_ptr<const org::PassSkipGroup> group;
 		};
 
 		/** @brief The engine render target whose shader view a_view is, or -1. The map menu's displays read kLOCAL_MAP. */
@@ -873,6 +894,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 				static_cast<std::uint32_t>(std::ceil(right) - std::floor(left)), static_cast<std::uint32_t>(std::ceil(bottom) - std::floor(top)) };
 
 			slots->Store(run, std::move(frame));
+			state.instances->OpenDraw(run, instance, 1);
 			state.filled[instance].push_back(slots);
 			for (std::size_t i = first; i < last; ++i)
 				if (display.commands[i].kind == Command::Kind::Draw && state.pendingPrograms[i])
@@ -887,6 +909,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			FrameAnchors::ClientDesc client{};
 			client.id = kClientId;
 			std::shared_ptr<const RunGate> gate = a_state.gate;
+			const auto groups = a_state.instanceSkips;
 			auto declared = std::make_shared<Reads>();
 			for (const auto& read : a_state.reads)
 				declared->push_back(read.texture);
@@ -911,11 +934,11 @@ namespace RenderGraph::Engine::Scaleform::Passes
 						// Recorded at execution from the slot the commit stores, without preparing a ticket again.
 						.atExecution = true };
 					// One pass per instance, each with its own slots and gate entries.
-					pass.makeInstance = [surface, a_slots, gate, a_withDepth, reads, firstReads, firstInstance](std::uint32_t a_instance) -> std::shared_ptr<org::RenderPass> {
+					pass.makeInstance = [surface, a_slots, gate, a_withDepth, reads, firstReads, firstInstance, groups](std::uint32_t a_instance) -> std::shared_ptr<org::RenderPass> {
 						if (a_instance >= a_slots.size())
 							return nullptr;
 						return std::make_shared<DisplayPass>(surface, a_slots[a_instance], gate, a_withDepth, firstInstance == a_instance ? firstReads : reads,
-							a_instance);
+							a_instance, a_instance < groups.size() ? groups[a_instance] : nullptr);
 					};
 					client.passes.push_back(std::move(pass));
 				};
@@ -941,7 +964,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			};
 			client.commit = [](const FrameAnchors::Point&) { Commit(); };
 			client.active = [] { return Path().pending != nullptr; };
-			client.gates = { a_state.gate };
+			client.gates = { a_state.gate, a_state.instances };
 			// New reads register only once the display's last run is done, never between its runs.
 			client.executed = [](const FrameAnchors::Point&) {
 				auto& state = Path();
@@ -1491,6 +1514,10 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		state.gate = RunGate::Create("cs.scaleform.gate", kGateEntries * kInstances);
 		if (!state.gate)
 			RenderGraph::Fatal("Scaleform", "the run gate could not be made");
+		state.instances = RunGate::Create("cs.scaleform.instances", kInstances);
+		state.instanceSkips.clear();
+		for (std::uint32_t i = 0; i < kInstances; ++i)
+			state.instanceSkips.push_back(std::make_shared<InstanceSkip>(state.instances, i));
 		// The surfaces queue the draw states they may need. A later draw state is built for the next revision.
 		state.programs = std::make_unique<::RenderGraph::Frame::ProgramSet<ProgramKey, RasterProgram>>("Scaleform.Programs",
 			[](const ProgramKey& a_key) { return DescOf(a_key); });
