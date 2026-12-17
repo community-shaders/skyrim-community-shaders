@@ -207,6 +207,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_TEST_LIST_SWITCHES", .description = "1: the game writes CommunityShaders-Switches.json (every switch) at kPostPostLoad and exits" },
 			{ .name = "CS_TEST_PIN_COMPOSITE_SIZE", .type = Bool, .kind = Test, .description = "1: the deferred composite keeps the smallest size it ever had, the fault the capture's screen/ folder must name (not in Release)" },
 			{ .name = "CS_TEST_UNFOCUSED", .type = Bool, .kind = Test, .description = "1: the game window counts as unfocused whatever has the foreground, as when the player tabbed out (the tabout config)" },
+			{ .name = "CS_TEST_UPDATE_JITTER", .key = "cs.test_update_jitter", .type = String, .kind = Test, .description = "<min ms>,<max ms>[,<spike %>,<spike ms>]: each game update waits a random time in [min, max] after the update-rate cap's wait, or with the given chance the spike's time: uneven update intervals for presentation blend tests" },
 			{ .name = "CS_TEX_CENSUS", .type = Bool },
 			{ .name = "CS_UPROF_STRICT", .type = Bool, .kind = Diagnostic, .description = "1: CS_UPROF_WINDOW's resume and pause wait until uProf has acted on them (slow)" },
 			{ .name = "CS_UPROF_WINDOW", .kind = Diagnostic, .description = "<zone>[,<zone>...]: AMD uProf samples only while one of these zones is open (BasicTelemetry scopes, UProfWindow::Scope); the collection must start paused. Not in Release" },

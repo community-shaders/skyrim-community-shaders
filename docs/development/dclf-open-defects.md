@@ -225,18 +225,6 @@ Known gaps in the ORG ports of Community Shaders features.
 -   **Short scripted moves slide in native instead of popping.** Presentation interpolation blends a `SetPosition` or
     `MoveTo` of less than 1024 units over one period, since nothing marks it as a jump. **Next:** a discontinuity flag
     from SceneWriterFramework for these writers.
--   **The first-person weapon stutters in native while the rest of the picture is smooth** (user report, RX 9060 XT, AE
-    1.7.104). Likely cause, not reproduced: the Main presentation clock shows motion one average update interval late, plus a
-    margin for late arrivals (`PresentationClock.cpp`, `Source::Target`). A Main sample is stamped at its capture and
-    published almost at once, so it never counts as late and the margin stays near its 0.5 ms floor. An update interval
-    longer than the average then leaves no newer sample to blend towards: the pose holds and jumps. The Lane clock's samples
-    are stamped one update earlier, so its margin takes in uneven intervals. In the user's capture (about 62 renders and 38
-    updates a second, intervals mostly 21-31 ms with spikes to about 110 ms) the weapon was drawn every frame. A replay of
-    its timings through a copy of the clock's logic ran past the newest sample in 10-31% of renders; a delay that covers the
-    longest recent interval cut that to 1-4% and raised the average delay from 32 to 54 ms. The camera's position uses the
-    same clock, so walking should stutter too: if it doesn't, the cause is elsewhere. **Next:** reproduce it with uneven
-    updates in a `CS_DCLF_DIAGNOSTICS` build and read the main clock's `shown_rate` and `ahead_ms` in the capture's
-    `motion/renders.csv`. If they confirm it, take Main's delay from the longest recent interval instead of the average.
 
 ## Lighting and light coverage
 

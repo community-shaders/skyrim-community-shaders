@@ -34,6 +34,7 @@
 #include "RenderGraph/Async/LatestSlot.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/GameCamera.h"
+#include "Snapshot/MotionTrace.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
@@ -631,7 +632,12 @@ namespace DCLF
 			bool firstPerson = false;
 			std::shared_ptr<const void> copy;
 		};
-		/** @brief A camera as the first-person blend uses it: world = rotation x local + eye. */
+		/**
+		 * @brief A first-person anchor: world = rotation x local + eye. A sample's is its game camera's rotation at the first-person eye
+		 * (CameraSample::firstPersonEye), where the engine draws the first-person view from; a render's is its drawn camera's at its drawn
+		 * first-person eye (FrameCamera::FirstPersonEye). Relative to it a member's place is its animation alone. The world camera is no
+		 * anchor: running, the eye trails it by one update's step, which changes with every update's length.
+		 */
 		struct BlendCamera
 		{
 			float r[9]{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };  // row-major
@@ -648,7 +654,7 @@ namespace DCLF
 			camera.e[2] = a_eye.z;
 			return camera;
 		}
-		/** @brief A sampling job's sample times: its Main and Lane source seconds (0 unknown) and the main camera of its snapshot. */
+		/** @brief A sampling job's sample times: its Main and Lane source seconds (0 unknown) and its snapshot's first-person anchor. */
 		struct SampleTimes
 		{
 			std::array<double, Snapshot::PresentationClock::kClocks> clock{};
@@ -797,7 +803,7 @@ namespace DCLF
 		ankerl::unordered_dense::map<std::uint32_t, Blend> turnBlends;   // by slot: the matrices of a row's turn
 		std::uint64_t blendEpoch = 0;
 		// The newest applied tickets' sample times on each clock, the time before it (a still row's last value holds until then), and
-		// the newest applied ticket's main camera (first-person rows are placed by it, as its first-person view draws).
+		// the newest applied ticket's first-person anchor (first-person rows are placed by it when a render has no drawn eye).
 		std::array<double, Snapshot::PresentationClock::kClocks> appliedTime{}, appliedBefore{};
 		BlendCamera appliedCamera, appliedCameraBefore;
 		std::vector<float> blendScratch;
@@ -972,7 +978,8 @@ namespace DCLF
 			SampleTimes times;
 			// An upload's presentation values: its render's (PresentationClock::Current at Kick).
 			Snapshot::PresentationClock::Frame present;
-			// An upload's render's drawn main camera (Snapshot::FrameCamera::View at Kick), which places the first-person members.
+			// An upload's render's first-person anchor (Snapshot::FrameCamera::FirstPersonEye at Kick), which places the first-person
+			// members where its first-person view draws from.
 			BlendCamera place;
 			bool havePlace = false;
 			// An upload's render's drawn main camera for the held class blocks (Snapshot::FrameCamera::View at Kick, native only).
@@ -4005,8 +4012,8 @@ namespace DCLF
 			return true;
 		}
 		if (entry.count) {
-			// A step too large to blend starts the entry again from this sample. First-person members compare in the camera's space,
-			// so a fast turn of the view is not a break.
+			// A step too large to blend starts the entry again from this sample. First-person members compare in their anchor's
+			// space, so a fast turn of the view is not a break.
 			const float* last = entry.Sample(entry.count - 1);
 			bool jump = false;
 			float a[12], b[12];
@@ -4047,6 +4054,11 @@ namespace DCLF
 			entry.time = { entry.time[1], entry.time[2], 0.0 };
 			entry.camera = { entry.camera[1], entry.camera[2], BlendCamera{} };
 			entry.count = 2;
+		}
+		if (firstPerson && row && a_worlds) {
+			float local[12];
+			ToCamera(camera.r, camera.e, a_value, local);
+			Snapshot::MotionTrace::OnFirstPerson(Snapshot::MotionTrace::FirstPersonKind::Sample, a_key, { local[3], local[7], local[11] });
 		}
 		std::memcpy(entry.Sample(entry.count), a_value, valueBytes);
 		entry.time[entry.count] = time;
@@ -4132,7 +4144,7 @@ namespace DCLF
 		DCLF_ZONE("CS.DCLF.FrameValues.Blend");
 		const auto start = std::chrono::steady_clock::now();
 		const auto& frame = a_job.present;
-		// First-person members are placed by the render's drawn camera, which its first-person view draws with.
+		// First-person members are placed at the render's first-person anchor, which its first-person view draws from.
 		const BlendCamera& place = a_job.havePlace ? a_job.place : appliedCamera;
 		// A reset (a cut, a teleport, a load, a pause): every entry draws its newest sample and leaves, except a first-person member's.
 		const bool reset = frame.epoch != std::exchange(blendEpoch, frame.epoch);
@@ -4205,8 +4217,9 @@ namespace DCLF
 			const float* a = a_entry.Sample(0);
 			const float* b = a_entry.Sample(1);
 			if (firstPerson) {
-				// place x lerp(camA^-1 MA, camB^-1 MB), place the render's drawn camera, which its first-person view draws with: the
-				// members stay locked to the screen however the camera moved between the samples.
+				// place x lerp(eyeA^-1 MA, eyeB^-1 MB), each anchor a first-person eye with its camera's rotation and place the render's:
+				// the members stay locked to the first-person view however the camera moved between the samples, and how far the eye
+				// trailed the camera in each sample does not reach the screen.
 				const auto& ca = a_entry.camera[0];
 				const auto& cb = a_entry.camera[1];
 				float la[12], lb[12], mixed[12];
@@ -4258,6 +4271,11 @@ namespace DCLF
 			const bool atNewest = evaluate(entry);
 			// A turned body is never still: it leaves the blend once the turn ends.
 			const bool turned = turnBody(entry);
+			if (entry.clock & kFirstPersonRow) {
+				float local[12];
+				ToCamera(place.r, place.e, current.data(), local);
+				Snapshot::MotionTrace::OnFirstPerson(Snapshot::MotionTrace::FirstPersonKind::Member, slot, { local[3], local[7], local[11] });
+			}
 			const bool still = atNewest && !turned && std::memcmp(entry.Drawn(), current.data(), 12 * sizeof(float)) == 0;
 			BindlessPlacement row = drawn.rows.Get()[slot];
 			std::memcpy(row.world, current.data(), sizeof(row.world));
@@ -4845,12 +4863,12 @@ namespace DCLF
 		job.npcGeneration = job.mainOnly ? Simulation::NpcGeneration() : 0;
 		job.sim = kickBuilding ? kickBuilding->sim : nullptr;
 		// The presentation blend's sample times: Main records at the snapshot's capture, Lane records at their step's lane time. None while
-		// the snapshot has Motion Interpolation off. The snapshot's main camera is taken either way: first-person members are placed by
-		// the drawn camera relative to it (their records hold where the game placed them, by this camera).
+		// the snapshot has Motion Interpolation off. The snapshot's first-person anchor is taken either way: first-person members are
+		// placed at the drawn first-person eye relative to it.
 		const auto* sample = kickBuilding ? &Snapshot::GameCameraAccess::Sample(*kickBuilding) : nullptr;
 		if (sample && sample->valid) {
 			const auto& view = sample->view;
-			job.times.camera = Impl::BlendCameraOf(view.rotation, view.position);
+			job.times.camera = Impl::BlendCameraOf(view.rotation, sample->hasFirstPersonEye ? sample->firstPersonEye : view.position);
 			job.times.haveCamera = true;
 		}
 		if (kickBuilding && kickBuilding->motionInterp) {
@@ -4991,7 +5009,9 @@ namespace DCLF
 			const auto& drawnCamera = Snapshot::FrameCamera::View();
 			job.present = Snapshot::PresentationClock::Current();
 			if (drawnCamera.valid) {
-				job.place = Impl::BlendCameraOf(drawnCamera.rotation, drawnCamera.position);
+				RE::NiPoint3 eye = drawnCamera.position;
+				Snapshot::FrameCamera::FirstPersonEye(eye);
+				job.place = Impl::BlendCameraOf(drawnCamera.rotation, eye);
 				job.havePlace = true;
 			}
 			job.bodyTurn = Snapshot::FrameCamera::PlayerBodyTurn();

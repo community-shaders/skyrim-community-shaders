@@ -21,6 +21,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/PostChain.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/MotionTrace.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
 #include "Utils/Logging.h"
@@ -203,10 +204,10 @@ namespace RenderGraph::Engine::Native::Scene
 		}
 
 		/**
-		* @brief The first-person camera (415007) as the shift placed it, with Main::DrawWorld's eye (415027, world space) and that eye's
-		* offset from a_world, the world camera.
+		* @brief The first-person camera (415007) as the shift placed it, with Main::DrawWorld's eye (415027, world space). The motion
+		* record (MotionTrace) gets the eye's offset from a_world, the world camera, in its space.
 		*/
-		Prepared::FirstPersonCamera TakeFirstPersonCamera(const RE::NiCamera& a_world)
+		Prepared::FirstPersonCamera TakeFirstPersonCamera(const RE::NiCamera& a_world, std::uint64_t a_snapshotId)
 		{
 			Prepared::FirstPersonCamera taken;
 			auto* camera = Global<RE::NiCamera*>(528062, 415007);
@@ -218,8 +219,11 @@ namespace RenderGraph::Engine::Native::Scene
 			taken.frustum = data.viewFrustum;
 			std::memcpy(taken.port.data(), &data.port, sizeof(taken.port));  // NiRect<float>'s members are protected
 			taken.eye = Global<const std::array<float, 3>>(528082, 415027);
-			const RE::NiPoint3 eye{ taken.eye[0], taken.eye[1], taken.eye[2] };
-			taken.eyeOffset = a_world.world.rotate.Transpose() * (eye - a_world.world.translate);
+			if constexpr (Snapshot::MotionTrace::kBuilt) {
+				const RE::NiPoint3 eye{ taken.eye[0], taken.eye[1], taken.eye[2] };
+				const RE::NiPoint3 offset = a_world.world.rotate.Transpose() * (eye - a_world.world.translate);
+				Snapshot::MotionTrace::OnFirstPerson(Snapshot::MotionTrace::FirstPersonKind::Eye, a_snapshotId, { offset.x, offset.y, offset.z });
+			}
 			return taken;
 		}
 
@@ -285,7 +289,7 @@ namespace RenderGraph::Engine::Native::Scene
 			// The first-person depth epoch takes the camera the shift placed, before the port below (as RenderDepth saw it).
 			if (p.firstPerson) {
 				ShiftFirstPerson(a_player, false);
-				p.firstPersonCamera = TakeFirstPersonCamera(*a_camera);
+				p.firstPersonCamera = TakeFirstPersonCamera(*a_camera, a_snapshot.id);
 				// RenderDepth's first-person cull: its hidden bits are taken here, on the game thread, where the game half stands in for it.
 				if (firstPersonRoot->AsNode())
 					DCLF::Features::FirstPerson::CullPoint();

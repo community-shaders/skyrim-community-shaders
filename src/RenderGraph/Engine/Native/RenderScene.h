@@ -83,7 +83,7 @@ namespace RenderGraph::Engine::Native::Scene
 		/**
 		* @brief The first-person camera (415007) between the shift and the shift back, and Main::DrawWorld's eye (415027): the first-person
 		* node's position, where the engine puts the first-person view. It is not the world camera's position: while the player runs it
-		* is about 17 units ahead of it.
+		* trails it by about one update's step.
 		*/
 		struct FirstPersonCamera
 		{
@@ -92,8 +92,6 @@ namespace RenderGraph::Engine::Native::Scene
 			RE::NiFrustum frustum{};
 			std::array<float, 4> port{};  // NiRect<float>: left, right, top, bottom
 			std::array<float, 3> eye{};
-			// The eye less the world camera's position, in the world camera's space: the render places it from its drawn camera.
-			RE::NiPoint3 eyeOffset{};
 		} firstPersonCamera;
 	};
 

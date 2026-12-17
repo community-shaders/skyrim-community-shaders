@@ -350,7 +350,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "basicrhi",
-			"description": "1: native Vulkan keeps the transfer family's queue 0 for ORG's uploader and folds the graph's copies into the graphics queue on any device, as it does where that family has one queue (the RX 9070 XT); compute: the device is taken to have no transfer-only family, so the uploader gets a compute queue, as on RADV; compute1: and one compute queue, which the uploader takes while the graph's compute passes run on the graphics queue"
+			"description": "1: native Vulkan keeps the transfer family's queue 0 for ORG's uploader and folds the graph's copies into the graphics queue on any device, as it does where that family has one queue (the RX 9070 XT)"
 		},
 		{
 			"name": "BASICRHI_VK_VALIDATE_LOWERING",
@@ -390,7 +390,6 @@
 			"choices": [
 				"off",
 				"profile",
-				"profile-traced",
 				"memory",
 				"crash"
 			],
@@ -832,8 +831,8 @@
 		{
 			"name": "CS_DCLF_TEX_MESH_CHUNKS",
 			"key": "",
-			"type": "string",
-			"default": "",
+			"type": "bool",
+			"default": "0",
 			"choices": [],
 			"kind": "other",
 			"family": "dclf",
@@ -2144,6 +2143,16 @@
 			"kind": "test",
 			"family": "cs",
 			"description": "1: the game window counts as unfocused whatever has the foreground, as when the player tabbed out (the tabout config)"
+		},
+		{
+			"name": "CS_TEST_UPDATE_JITTER",
+			"key": "cs.test_update_jitter",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "<min ms>,<max ms>[,<spike %>,<spike ms>]: each game update waits a random time in [min, max] after the update-rate cap's wait, or with the given chance the spike's time: uneven update intervals for presentation blend tests"
 		},
 		{
 			"name": "CS_TEX_CENSUS",

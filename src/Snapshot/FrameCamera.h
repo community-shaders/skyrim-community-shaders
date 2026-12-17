@@ -140,6 +140,14 @@ namespace Snapshot::FrameCamera
 	RE::NiPoint3 DrawnEye();
 
 	/**
+	* @brief The render frame's first-person eye, where the first-person view is drawn from and its members are placed: the drawn camera's
+	* position plus the first-person eye's offset from the game camera (CameraSample::firstPersonEye), that offset blended on the main
+	* clock like the camera. The members' place relative to it is their animation alone, so the view and the members never part.
+	* False outside first person or without the eye. Graph modes, render owner, after the frame's camera is taken.
+	*/
+	bool FirstPersonEye(RE::NiPoint3& a_out);
+
+	/**
 	* @brief Test hook (cs-test "campin"): while pinned, every render frame draws from the camera the first pinned frame drew, whatever
 	* the game camera does. Frames that still change while the game camera moves depend on it: a reader of the game's camera where the
 	* drawn one belongs. Native only; any thread.

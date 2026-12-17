@@ -171,6 +171,7 @@ namespace DCLF::Capture
 			};
 			write("updates.csv", trace.updates, trace.updatesDropped);
 			write("renders.csv", trace.renders, trace.rendersDropped);
+			write("firstperson.csv", trace.firstPerson, trace.firstPersonDropped);
 		}
 
 		/** @brief water/: what moves the water's surface, over the window, with the findings first in summary.txt. Render thread. */

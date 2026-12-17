@@ -37,6 +37,8 @@ namespace Snapshot::FrameCamera
 			bool hasPivot = false;
 			RE::NiPoint3 pivot{};
 			RE::NiPoint3 offset{};  // third person: the eye's offset from the pivot in the camera's space
+			bool hasFirstPersonEye = false;
+			RE::NiPoint3 firstPersonOffset{};  // first person: the first-person eye less the camera's position, in world space
 			float heading = 0.0f;   // the camera's heading (radians), lerped the short way round
 			std::uint64_t turnRun = 0;
 			std::array<double, 2> gameTurn{};  // heading, elevation
@@ -75,6 +77,9 @@ namespace Snapshot::FrameCamera
 			std::uint64_t poseEpoch = 0;
 			// The render frame's turn of the player's body (PlayerBodyTurn). Taken with the drawn camera.
 			BodyTurn bodyTurn{};
+			// The render frame's first-person eye (FirstPersonEye). Taken with the drawn camera.
+			bool hasFirstPersonEye = false;
+			RE::NiPoint3 firstPersonEye{};
 			// Pin(): the camera every render frame draws from while pinned, taken from the first pinned frame.
 			bool pinned = false;
 			CameraView pin{};
@@ -285,6 +290,8 @@ namespace Snapshot::FrameCamera
 			a_out.hasPivot = a_a.hasPivot && a_b.hasPivot;
 			a_out.pivot = FrameCamera::Lerp(a_a.pivot, a_b.pivot, a_t);
 			a_out.offset = FrameCamera::Lerp(a_a.offset, a_b.offset, a_t);
+			a_out.hasFirstPersonEye = a_a.hasFirstPersonEye && a_b.hasFirstPersonEye;
+			a_out.firstPersonOffset = FrameCamera::Lerp(a_a.firstPersonOffset, a_b.firstPersonOffset, a_t);
 			a_out.heading = WrapAngle(a_a.heading + WrapAngle(a_b.heading - a_a.heading) * a_t);
 			a_out.turnRun = a_a.turnRun == a_b.turnRun ? a_b.turnRun : 0;
 			for (std::size_t k = 0; k < 2; ++k)
@@ -310,6 +317,8 @@ namespace Snapshot::FrameCamera
 			pose.pivot = a_sample.pivot;
 			if (a_sample.hasPivot)
 				pose.offset = ToCamera(a_sample.view.rotation, a_sample.view.position - a_sample.pivot);
+			pose.hasFirstPersonEye = a_sample.hasFirstPersonEye;
+			pose.firstPersonOffset = a_sample.firstPersonEye - a_sample.view.position;
 			pose.turnRun = a_turnRun;
 			pose.gameTurn = a_gameTurn;
 			return pose;
@@ -322,10 +331,11 @@ namespace Snapshot::FrameCamera
 		* turns blend like the position while the look input's part stays the newest's (late look adds what came after it next; without
 		* late look it steps with the snapshots). A locked state blends position and rotation. The samples are a Snapshot::Presented on
 		* the main clock. a_pivot gets the blended third-person pivot for late look's orbit. a_blendedHeading gets the heading the blend
-		* gives the samples, look input's part included: the newest's when it is drawn as it is. False when the newest is drawn as it is.
+		* gives the samples, look input's part included: the newest's when it is drawn as it is. a_firstPersonOffset gets the blended
+		* first-person eye's offset from the camera (left alone when the newest is drawn as it is). False when the newest is drawn as it is.
 		*/
 		bool Place(RenderCamera& a_render, const FrameSnapshot& a_snapshot, CameraView& a_view, RE::NiPoint3& a_pivot, bool& a_hasPivot,
-			float& a_blendedHeading)
+			float& a_blendedHeading, RE::NiPoint3& a_firstPersonOffset)
 		{
 			a_hasPivot = false;
 			a_blendedHeading = Util::CameraAngles::Heading(a_view.rotation.entry);
@@ -395,6 +405,8 @@ namespace Snapshot::FrameCamera
 				break;
 			case CameraMode::FirstPerson:
 				a_view.position = blended.position;
+				if (blended.hasFirstPersonEye)
+					a_firstPersonOffset = blended.firstPersonOffset;
 				break;
 			case CameraMode::Locked:
 				a_view.position = blended.position;
@@ -426,6 +438,7 @@ namespace Snapshot::FrameCamera
 		{
 			a_drawn = {};
 			a_render.bodyTurn = {};
+			a_render.hasFirstPersonEye = false;
 			const auto& snapshot = Current();
 			if (!snapshot)
 				return;
@@ -438,7 +451,9 @@ namespace Snapshot::FrameCamera
 			RE::NiPoint3 pivot;
 			bool hasPivot = false;
 			float blendedHeading = 0.0f;
-			Place(a_render, *snapshot, a_drawn, pivot, hasPivot, blendedHeading);
+			const auto& sample = GameCameraAccess::Sample(*snapshot);
+			RE::NiPoint3 firstPersonOffset = sample.firstPersonEye - sample.view.position;
+			Place(a_render, *snapshot, a_drawn, pivot, hasPivot, blendedHeading, firstPersonOffset);
 			CameraView turned;
 			if (CameraLatency::LateLook::Correct(*snapshot, historyBreak, a_drawn, turned, hasPivot ? &pivot : nullptr))
 				a_drawn = turned;
@@ -451,6 +466,11 @@ namespace Snapshot::FrameCamera
 				a_drawn = a_render.pin;
 			} else
 				a_render.pinned = false;
+			// Late look turns the first-person camera in place, so the eye keeps its offset from the drawn position.
+			if (sample.mode == CameraMode::FirstPerson && sample.hasFirstPersonEye) {
+				a_render.hasFirstPersonEye = true;
+				a_render.firstPersonEye = a_drawn.position + firstPersonOffset;
+			}
 			SideEffects::PostDrawnView(*snapshot, a_drawn);
 			MotionTrace::OnRender(*snapshot, historyBreak, a_drawn.position);
 			// Look input turns the third-person player with the camera. The drawn camera holds that turn stepped (the newest snapshot's
@@ -645,6 +665,17 @@ namespace Snapshot::FrameCamera
 	void Pin(bool a_pinned)
 	{
 		g_pinRequested.store(a_pinned, std::memory_order_relaxed);
+	}
+
+	bool FirstPersonEye(RE::NiPoint3& a_out)
+	{
+		if (!Owned())
+			return false;
+		const auto& render = Built();
+		if (!render.drawn.valid || !render.hasFirstPersonEye)
+			return false;
+		a_out = render.firstPersonEye;
+		return true;
 	}
 
 	const BodyTurn& PlayerBodyTurn()

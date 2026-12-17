@@ -47,6 +47,14 @@ namespace Snapshot::MotionTrace
 			RE::NiPoint3 eye{};
 		};
 
+		struct FirstPersonRow
+		{
+			std::int64_t at = 0;
+			std::uint64_t id = 0;
+			FirstPersonKind kind = FirstPersonKind::Eye;
+			float point[3]{};
+		};
+
 		struct State
 		{
 			std::atomic<bool> on{ false };
@@ -55,7 +63,8 @@ namespace Snapshot::MotionTrace
 			std::int64_t paced = 0;  // game thread: the cap's waits since the last row
 			std::vector<UpdateRow> updates;
 			std::vector<RenderRow> renders;
-			std::uint64_t updatesDropped = 0, rendersDropped = 0;
+			std::vector<FirstPersonRow> firstPerson;
+			std::uint64_t updatesDropped = 0, rendersDropped = 0, firstPersonDropped = 0;
 		};
 
 		State& Get()
@@ -96,9 +105,10 @@ namespace Snapshot::MotionTrace
 		std::scoped_lock lock(state.mutex);
 		state.updates.clear();
 		state.renders.clear();
+		state.firstPerson.clear();
 		state.updates.reserve(1024);
 		state.renders.reserve(4096);
-		state.updatesDropped = state.rendersDropped = 0;
+		state.updatesDropped = state.rendersDropped = state.firstPersonDropped = 0;
 		state.start = Now();
 		state.on.store(true, std::memory_order_release);
 	}
@@ -108,6 +118,7 @@ namespace Snapshot::MotionTrace
 		auto& state = Get();
 		std::vector<UpdateRow> updates;
 		std::vector<RenderRow> renders;
+		std::vector<FirstPersonRow> firstPerson;
 		Trace out;
 		std::int64_t start = 0;
 		{
@@ -115,8 +126,10 @@ namespace Snapshot::MotionTrace
 			state.on.store(false, std::memory_order_release);
 			updates.swap(state.updates);
 			renders.swap(state.renders);
+			firstPerson.swap(state.firstPerson);
 			out.updatesDropped = state.updatesDropped;
 			out.rendersDropped = state.rendersDropped;
+			out.firstPersonDropped = state.firstPersonDropped;
 			start = state.start;
 		}
 		const auto ms = [](std::int64_t a_ns) { return static_cast<double>(a_ns) * 1e-6; };
@@ -153,6 +166,11 @@ namespace Snapshot::MotionTrace
 			}
 			out.renders += fmt::format(",{:.3f},{:.6f},{:.3f},{:.3f},{:.3f}\n", r.cameraAlpha, r.gameTime, r.eye.x, r.eye.y, r.eye.z);
 			last = &r;
+		}
+		out.firstPerson = "ms,kind,id,x,y,z\n";
+		for (const auto& r : firstPerson) {
+			static constexpr const char* kKinds[]{ "eye", "sample", "member", "view" };
+			out.firstPerson += fmt::format("{:.3f},{},{},{:.3f},{:.3f},{:.3f}\n", ms(r.at - start), kKinds[static_cast<int>(r.kind)], r.id, r.point[0], r.point[1], r.point[2]);
 		}
 		return out;
 	}
@@ -213,6 +231,19 @@ namespace Snapshot::MotionTrace
 		row.cameraAlpha = PresentationClock::CameraAlpha();
 		row.eye = a_eye;
 		Add(state, state.renders, state.rendersDropped, row);
+	}
+
+	void OnFirstPerson(FirstPersonKind a_kind, std::uint64_t a_id, const float (&a_point)[3])
+	{
+		auto& state = Get();
+		if (!state.on.load(std::memory_order_acquire))
+			return;
+		FirstPersonRow row;
+		row.at = Now();
+		row.id = a_id;
+		row.kind = a_kind;
+		std::copy(std::begin(a_point), std::end(a_point), row.point);
+		Add(state, state.firstPerson, state.firstPersonDropped, row);
 	}
 }
 

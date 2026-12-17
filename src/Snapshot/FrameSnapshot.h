@@ -178,6 +178,12 @@ namespace Snapshot
 		CameraMode mode = CameraMode::Locked;
 		bool hasPivot = false;  // third person: the camera's orbit pivot (GameCameraAccess::OrbitPivot) was captured
 		RE::NiPoint3 pivot{};
+		// First person: the first-person eye, FirstPersonState::firstPersonCameraObj's world position. The engine draws the first-person
+		// view from it (PlayerCamera::GetFirstPersonNodePosition, Main::DrawWorld's eye). It is a node of the first-person skeleton, so it
+		// moves with the skeleton's last world update while the world camera has the update's movement already: running, the eye trails
+		// the camera by about one update's step.
+		bool hasFirstPersonEye = false;
+		RE::NiPoint3 firstPersonEye{};
 	};
 
 	/**

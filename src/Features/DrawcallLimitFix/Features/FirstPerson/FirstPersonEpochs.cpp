@@ -14,6 +14,7 @@
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/MotionTrace.h"
 
 namespace DCLF::Features::FirstPerson
 {
@@ -28,11 +29,10 @@ namespace DCLF::Features::FirstPerson
 
 		// Builds VS_PerFrame (b12) for the first-person camera: the world camera's rotation at the first-person eye (DrawWorld +0x00, the
 		// first-person node's position, in world space), with the first-person camera's frustum and port. The first-person eye is not the
-		// world camera's position: while the player runs it is about 17 units ahead of it, and the members are drawn from it. Natively the
-		// view is the render's drawn main camera (Snapshot::FrameCamera::View: the presentation blend and late look) and the eye is that
-		// camera's position plus the eye's offset in its space, as the native driver's game half took them after the first-person shift.
-		// FrameValues places the first-person members by the same drawn camera, so they keep their place on screen and sit where the world
-		// pass draws them.
+		// world camera's position: while the player runs it trails it by about one update's step. Natively the view is the render's
+		// drawn main camera (Snapshot::FrameCamera::View: the presentation blend and late look) and the eye is its drawn first-person eye
+		// (Snapshot::FrameCamera::FirstPersonEye). FrameValues places the first-person members relative to the same eye, so they keep
+		// their place on screen.
 		bool CaptureCamera(FirstPersonFrame& a_f)
 		{
 			auto& f = a_f;
@@ -46,7 +46,14 @@ namespace DCLF::Features::FirstPerson
 			eyeWorld = taken.eye;
 			if (const auto& drawn = Snapshot::FrameCamera::View(); drawn.valid) {
 				world.rotate = drawn.rotation;
-				const RE::NiPoint3 eye = drawn.position + drawn.rotation * taken.eyeOffset;
+				// The drawn first-person eye, where FrameValues places the members; the drawn camera's position when the sample has no
+				// eye, as FrameValues falls back to.
+				RE::NiPoint3 eye = drawn.position;
+				Snapshot::FrameCamera::FirstPersonEye(eye);
+				if constexpr (Snapshot::MotionTrace::kBuilt) {
+					const RE::NiPoint3 local = drawn.rotation.Transpose() * (eye - drawn.position);
+					Snapshot::MotionTrace::OnFirstPerson(Snapshot::MotionTrace::FirstPersonKind::View, 0, { local.x, local.y, local.z });
+				}
 				eyeWorld = { eye.x, eye.y, eye.z };
 			}
 			ShadowCameras::CameraMatrices(world, taken.frustum, taken.port, view);
