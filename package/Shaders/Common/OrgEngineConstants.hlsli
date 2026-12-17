@@ -12,7 +12,11 @@
 //
 //   X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)              // in the resource list
 //   static float4 Flags = OrgEngineRow(PerGeometryAt, 0);          // c0, the names the body reads
-//   static float4 Offsets[16] = ORG_ENGINE_ROWS16(PerGeometryAt, 1);  // c1 to c16
+//   float4 GetOffset(uint i) { return OrgEngineRow(PerGeometryAt, 1 + i); }  // c1 to c16
+//
+// A row a loop picks is read through a function, as GetOffset does. Copied to an array first, the whole array goes to
+// scratch memory for every pixel on AMD, since the index is not a constant. ORG_ENGINE_ROWS16 is for an array whose
+// indices are all constants.
 //
 // A row past the bound buffer reads 0, as D3D11 reads past a constant buffer's end: the engine's
 // pools are sized per shader (16 bytes times the size class), and the ring holds other draws'

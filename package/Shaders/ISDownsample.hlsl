@@ -29,7 +29,8 @@ static float4 OrgRow0 = OrgEngineRow(PerGeometryAt, 0);
 static float2 TexelSize = OrgRow0.xy;
 static float SamplesCount = OrgRow0.z;
 static bool CompensateJittering = asuint(OrgRow0.w) != 0;
-static float4 OffsetsAndWeights[16] = ORG_ENGINE_ROWS16(PerGeometryAt, 1);
+// Read by row, not copied to an array: see Common/OrgEngineConstants.hlsli.
+float4 GetOffsetAndWeight(uint index) { return OrgEngineRow(PerGeometryAt, 1 + index); }
 #	else
 SamplerState SourceSampler : register(s0);
 SamplerState PreviousFrameSourceSampler : register(s1);
@@ -46,6 +47,8 @@ cbuffer PerGeometry : register(b2)
 	bool CompensateJittering : packoffset(c0.w);
 	float4 OffsetsAndWeights[16] : packoffset(c1);
 };
+
+float4 GetOffsetAndWeight(uint index) { return OffsetsAndWeights[index]; }
 #	endif
 
 PS_OUTPUT main(PS_INPUT input)
@@ -55,7 +58,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float4 downsampledColor = 0;
 	float luminance = 0;
 	for (uint sampleIndex = 0; sampleIndex < asuint(SamplesCount); ++sampleIndex) {
-		float2 texCoord = OffsetsAndWeights[sampleIndex].xy * TexelSize.xy + input.TexCoord;
+		float2 texCoord = GetOffsetAndWeight(sampleIndex).xy * TexelSize.xy + input.TexCoord;
 #	if defined(DYNAMIC_SOURCE)
 		texCoord = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(texCoord);
 #	endif

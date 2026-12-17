@@ -40,7 +40,8 @@ static float4 Cinematic = OrgEngineRow(PerGeometryAt, 3);
 static float4 Tint = OrgEngineRow(PerGeometryAt, 4);
 static float4 Fade = OrgEngineRow(PerGeometryAt, 5);
 static float4 BlurScale = OrgEngineRow(PerGeometryAt, 6);
-static float4 BlurOffsets[16] = ORG_ENGINE_ROWS16(PerGeometryAt, 7);
+// Read by row, not copied to an array: see Common/OrgEngineConstants.hlsli.
+float4 GetBlurOffset(uint index) { return OrgEngineRow(PerGeometryAt, 7 + index); }
 #	else
 SamplerState ImageSampler : register(s0);
 #		if defined(DOWNSAMPLE)
@@ -69,6 +70,8 @@ cbuffer PerGeometry : register(b2)
 	float4 BlurScale : packoffset(c6);
 	float4 BlurOffsets[16] : packoffset(c7);
 };
+
+float4 GetBlurOffset(uint index) { return BlurOffsets[index]; }
 #	endif
 
 float ReinhardDerivative(float x, float p)
@@ -134,7 +137,8 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(DOWNSAMPLE)
 	float3 downsampledColor = 0;
 	for (int sampleIndex = 0; sampleIndex < DOWNSAMPLE; ++sampleIndex) {
-		float2 texCoord = BlurOffsets[sampleIndex].xy * BlurScale.xy + input.TexCoord;
+		const float4 blurOffset = GetBlurOffset(sampleIndex);
+		float2 texCoord = blurOffset.xy * BlurScale.xy + input.TexCoord;
 
 		[branch] if (Flags.x > 0.5)
 		{
@@ -148,7 +152,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		elif (defined(LUM) || defined(LUMCLAMP)) && !defined(DOWNADAPT)
 		imageColor = imageColor.x;
 #		endif
-		downsampledColor += imageColor * BlurOffsets[sampleIndex].z;
+		downsampledColor += imageColor * blurOffset.z;
 	}
 
 #		if defined(DOWNADAPT)

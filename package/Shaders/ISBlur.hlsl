@@ -28,7 +28,8 @@ struct PS_OUTPUT
 static float4 BlurBrightPass = OrgEngineRow(PerGeometryAt, 0);
 static float4 BlurScale = OrgEngineRow(PerGeometryAt, 1);
 static float BlurRadius = OrgEngineRow(PerGeometryAt, 2).x;
-static float4 BlurOffsets[16] = ORG_ENGINE_ROWS16(PerGeometryAt, 3);
+// Read by row, not copied to an array: see Common/OrgEngineConstants.hlsli.
+float4 GetBlurOffset(uint index) { return OrgEngineRow(PerGeometryAt, 3 + index); }
 #	else
 SamplerState ImageSampler : register(s0);
 SamplerState AvgLumSampler : register(s1);
@@ -43,6 +44,8 @@ cbuffer PerGeometry : register(b2)
 	float BlurRadius : packoffset(c2);
 	float4 BlurOffsets[16] : packoffset(c3);
 };
+
+float4 GetBlurOffset(uint index) { return BlurOffsets[index]; }
 #	endif
 
 float4 GetImageColor(float2 texCoord, float blurScale)
@@ -67,7 +70,8 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 
 	for (int blurIndex = 0; blurIndex < blurRadius; ++blurIndex) {
-		float2 screenPosition = BlurOffsets[blurIndex].xy + input.TexCoord.xy;
+		const float4 blurOffset = GetBlurOffset(blurIndex);
+		float2 screenPosition = blurOffset.xy + input.TexCoord.xy;
 		float4 imageColor = 0;
 		[branch] if (BlurScale.x < 0.5)
 		{
@@ -80,7 +84,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(BRIGHTPASS)
 		imageColor = BlurBrightPass.y * max(0, -BlurBrightPass.x + imageColor);
 #	endif
-		color += imageColor * BlurOffsets[blurIndex].z;
+		color += imageColor * blurOffset.z;
 	}
 
 #	if defined(BRIGHTPASS)
