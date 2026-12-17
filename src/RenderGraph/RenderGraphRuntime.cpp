@@ -216,6 +216,12 @@ RenderGraphRuntime::DeviceDescription RenderGraphRuntime::Describe()
 	return describedDevice;
 }
 
+bool RenderGraph::AnchorPassesRecordOnWorker()
+{
+	static const bool onWorker = !Switches::Off("CS_ORG_LATE_RECORD_ANCHORS");
+	return onWorker;
+}
+
 namespace RenderGraph::RuntimeDetail
 {
 	void FaultIsFatal(std::string_view a_what)

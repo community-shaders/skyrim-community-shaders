@@ -378,6 +378,8 @@ namespace RenderGraph::Engine::Skeleton
 
 			// A kept late batch keeps its list while SkipsAtExecution's answer and the key hold.
 			static constexpr bool kRecordKeyedBySkip = true;
+			// A late recording worker may record it: Record reads only its run, bindings and frame data.
+			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
 
 			// A view none of whose clears were opened this run is not recorded.
 			static bool SkipsAtExecution(const ClearBindings&, const ClearFrame& a_frame, const org::PassRecordContext& a_recording)

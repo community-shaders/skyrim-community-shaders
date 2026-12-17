@@ -101,6 +101,8 @@ namespace
 
 		// A kept late batch keeps its list while SkipsAtExecution's answer holds.
 		static constexpr bool kRecordKeyedBySkip = true;
+		// A late recording worker may record it: Record reads only its run, bindings and frame data.
+		static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
 
 		// A run that staged nothing copies nothing.
 		static bool SkipsAtExecution(const CopyBindings&, const CopyFrame& a_frame, const org::PassRecordContext& a_recording)
