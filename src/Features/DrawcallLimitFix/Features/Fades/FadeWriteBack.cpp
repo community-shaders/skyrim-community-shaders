@@ -79,6 +79,9 @@ namespace DCLF::Features::Fades
 			flags.fetch_and(~kFadeFlagMask, std::memory_order_relaxed);
 			flags.fetch_or(store.flags, std::memory_order_relaxed);
 			std::atomic_ref<float>(*reinterpret_cast<float*>(node + 0x130)).store(store.fade, std::memory_order_relaxed);
+			// amountFade with it: nothing else writes it on a DCLF-written root, and a seed taken from the node later (a placement
+			// snap, a new listing) reads both. A stale 1 beside a currentFade of 0 and the faded-in flag never fades back in.
+			std::atomic_ref<float>(*reinterpret_cast<float*>(node + 0x140)).store(store.amountFade, std::memory_order_relaxed);
 			// Only the LOD step and OnVisible otherwise write these, and both skip DCLF-written roots.
 			std::uint32_t fields = SceneCapture::NodeRecord::kFadeCurrent;
 			if (store.lod) {
@@ -166,7 +169,7 @@ namespace DCLF::Features::Fades
 					}
 					state.appliedFrame[event.root] = batch->frame;
 					const std::uint32_t plan = list.rows[event.root].bits & kFadeRootPlanMask;
-					stores->stores.push_back({ const_cast<void*>(list.nodes[event.root]), event.flags & kFadeFlagMask, event.currentFade,
+					stores->stores.push_back({ const_cast<void*>(list.nodes[event.root]), event.flags & kFadeFlagMask, event.currentFade, event.amountFade,
 						plan == kFadeRootLeaf || plan == kFadeRootTree, event.levels, event.blend });
 				}
 				delete batch;

@@ -488,6 +488,7 @@ void ReportMilestone(uint a_index, FadeRootStatic a_root, FadeNodeState a_state)
 			events[at + 3u] = asuint(a_state.CurrentFade);
 			events[at + 4u] = a_state.Levels;
 			events[at + 5u] = asuint(a_state.Blend);
+			events[at + 6u] = asuint(a_state.AmountFade);
 		} else {
 			next = last;
 		}

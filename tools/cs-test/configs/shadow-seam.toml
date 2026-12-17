@@ -1,0 +1,125 @@
+# The sun's cascade seam: a forest road near Meeko's Shack where a tester saw a thin unshadowed line across the canopy's shadow
+# at the end of the first cascade. Clear weather, the late afternoon sun behind the player, time held, third person looking down
+# the road; a shot, then one with a low sun and a capture (the zip's screen/used/Engine-kSHADOW_MASK.jpg). Compose it with a
+# mode and compare with d3d11's: d3d11+shadow-seam, native-vulkan+shadow-seam.
+extends = ["base"]
+
+[run]
+timeout_s = 360
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 16.5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "cow Tamriel -18 17"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x -70006"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 71439"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -12800"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 10"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 108"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "road"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 18.6"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "low"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["road", "low"]
