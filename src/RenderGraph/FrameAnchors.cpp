@@ -95,12 +95,12 @@ namespace FrameAnchors
 		}
 
 		/** @brief The steps of a declared segment that hold a client, a bit per step. */
-		std::uint32_t StepMaskOf(std::uint32_t a_declared, const ClientDesc& a_client)
+		StepMask StepMaskOf(std::uint32_t a_declared, const ClientDesc& a_client)
 		{
-			std::uint32_t mask = 0;
+			StepMask mask = 0;
 			for (std::uint32_t k = 0; k < declaredInfo[a_declared].stepCount; ++k)
 				if (StepHolds(declaredInfo[a_declared].steps[k], a_client))
-					mask |= 1u << k;
+					mask |= StepMask{ 1 } << k;
 			return mask;
 		}
 
@@ -289,12 +289,12 @@ namespace FrameAnchors
 					~CountLine() { logger::info("[ORG] frame segments: a build of the {} holds {} passes", label, out.size() - first); }
 				} countLine{ a_out, firstPass, info.names.label };
 				const auto segment = static_cast<::RenderGraph::Frame::SegmentId>(a_declared);
-				std::uint32_t uploads = 0;  // the steps with a client that reads the shared constants
+				StepMask uploads = 0;  // the steps with a client that reads the shared constants
 				for (std::uint32_t k = 0; k < info.stepCount; ++k)
 					if (std::ranges::any_of(snapshot->clients, [&](const auto& a_client) {
 							return a_client->sharedConstants && StepHolds(info.steps[k], *a_client) && KeyHas(buildKey, *a_client, -1);
 						}))
-						uploads |= 1u << k;
+						uploads |= StepMask{ 1 } << k;
 				if (uploads) {
 					auto upload = SharedConstants::MakeUploadPass(segment, uploads);
 					note(upload);
@@ -412,19 +412,19 @@ namespace FrameAnchors
 		std::uint32_t IndexOf(Anchor a_anchor) { return static_cast<std::uint32_t>(a_anchor); }
 
 		/** @brief The steps of each declared segment whose table entry names a client id, a bit per step. Zeros for an id no step names. */
-		const std::array<std::uint32_t, kDeclared>& NamedSteps(std::string_view a_id)
+		const std::array<StepMask, kDeclared>& NamedSteps(std::string_view a_id)
 		{
 			// The table is constant, so the map is made once.
 			static const auto byId = [] {
-				std::unordered_map<std::string_view, std::array<std::uint32_t, kDeclared>> map;
+				std::unordered_map<std::string_view, std::array<StepMask, kDeclared>> map;
 				for (std::uint32_t d = 0; d < kDeclared; ++d)
 					for (std::uint32_t k = 0; k < declaredInfo[d].stepCount; ++k)
 						for (const auto name : declaredInfo[d].steps[k].clients)
 							if (!name.empty())
-								map[name][d] |= 1u << k;
+								map[name][d] |= StepMask{ 1 } << k;
 				return map;
 			}();
-			static constexpr std::array<std::uint32_t, kDeclared> kNone{};
+			static constexpr std::array<StepMask, kDeclared> kNone{};
 			const auto found = byId.find(a_id);
 			return found != byId.end() ? found->second : kNone;
 		}

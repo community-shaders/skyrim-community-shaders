@@ -51,13 +51,13 @@ namespace SharedConstants
 	bool Ready();
 
 	/** @brief One upload point per step of a declared segment, each with its own latch block. A step past the last would read another's values. */
-	inline constexpr std::uint32_t kUploadPoints = 26;
+	inline constexpr std::uint32_t kUploadPoints = 36;
 
 	/** @brief The host tag of the passes of a segment's step (RenderGraphPass::SetHostTag): it names the buffers Declare declares. */
 	std::uint64_t TagOf(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point);
 
 	/** @brief A segment's upload pass: copies the latch region of each upload point in a_points (a bit each) into that point's buffers. */
-	std::shared_ptr<org::RenderPass> MakeUploadPass(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_points);
+	std::shared_ptr<org::RenderPass> MakeUploadPass(RenderGraph::Frame::SegmentId a_segment, std::uint64_t a_points);
 
 	/**
 	* @brief Writes the values D3D11 would read now into upload point a_point. Native's frame camera stands in for the engine's

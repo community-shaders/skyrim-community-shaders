@@ -42,10 +42,8 @@ namespace RenderGraph::Frame
 			return "sun";
 		case SegmentId::SunWater:
 			return "sun water";
-		case SegmentId::Post:
-			return "post";
 		case SegmentId::Ui:
-			return "UI";
+			return "post+UI";
 		default:
 			return "?";
 		}

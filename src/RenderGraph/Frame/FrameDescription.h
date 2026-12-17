@@ -28,7 +28,7 @@ namespace RenderGraph::Frame
 	const char* KindName(Kind a_kind);
 
 	/** @brief The most clients a segment describes one by one. */
-	inline constexpr std::uint32_t kSegmentClients = 32;
+	inline constexpr std::uint32_t kSegmentClients = 64;
 
 	/** @brief What a segment's recording depends on. Two frames with equal fields submit the same kept recording. */
 	struct SegmentFields
@@ -36,7 +36,7 @@ namespace RenderGraph::Frame
 		bool declared = false;        // the frame contains the segment, so its end tap is expected
 		std::uint64_t graph = 0;      // 0 when not built yet
 		std::uint32_t clients = 0;
-		std::uint32_t clientsOn = 0;  // a bit per client in the graph's client order
+		std::uint64_t clientsOn = 0;  // a bit per client in the graph's client order
 		// Per client, how many instances of its passes run this frame. 0 for a client without instances.
 		std::array<std::uint8_t, kSegmentClients> instances{};
 		// A hash of the pass revisions. A pass whose recording depends on more than its bindings names that in its revision.

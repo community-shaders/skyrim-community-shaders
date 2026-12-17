@@ -41,11 +41,10 @@ namespace RenderGraph::Frame::Recipes
 		WaterSurface, // Drawcall Limit Fix's water surface. Under water it comes after the sun stage's first steps
 		PostWater,    // CS: post-water, the water stage's steps after DCLF's water surface
 		Forward,      // Drawcall Limit Fix's forward pass
-		Sun,          // CS: the precipitation, under water the water, the sun's occlusion query (the first person's query is the post stage's)
+		Sun,          // CS: the precipitation, under water the water, the sun's occlusion query (the first person's query is post+UI's)
 		SunWater,     // CS: sun water, under water the sun stage's steps after DCLF's water surface
 		FirstPerson,  // Drawcall Limit Fix's first-person colour
-		Post,         // CS: the post chain, the upscaler's evaluate and the depth upscale, one stage
-		Ui, // CS: the UI stage, in every frame kind. HDR output keeps its own ticket
+		Ui,           // CS: post+UI, in every frame kind: in world frames the post chain, the upscaler's evaluate and the depth upscale first. HDR output keeps its own ticket
 		Count
 	};
 	// The table (RecipeTable.h) lists the stages in this order.

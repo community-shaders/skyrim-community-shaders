@@ -78,17 +78,21 @@ namespace SharedConstants
 			return requested;
 		}
 
-		/** @brief The FrameBuffer a segment's clients read: the frame camera where the engine's block holds the main camera. */
-		const globals::FrameBuffer& FrameOf(RenderGraph::Frame::SegmentId a_segment)
+		/** @brief The FrameBuffer a step's clients read: the frame camera where the engine's block holds the main camera. */
+		const globals::FrameBuffer& FrameOf(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point)
 		{
 			using RenderGraph::Frame::SegmentId;
+			namespace Table = RenderGraph::Frame::Recipes::Table;
 			switch (a_segment) {
+			case SegmentId::Ui:
+				// The post chain's steps (the engine sets the main camera unjittered for it), then the menu scenes' cameras.
+				if (a_point < Table::CsStage(static_cast<std::uint32_t>(SegmentId::Ui)).worldSteps)
+					return Snapshot::FrameCamera::Post().data;
+				return CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
 			case SegmentId::Start:     // the reflection faces' cameras
 			case SegmentId::PreDepth:  // the last shadow view's camera
-			case SegmentId::Ui:        // the menu scenes' cameras
 				return CS_ENGINE_READ(BoundState, BoundState, globals::game::frameBufferCached).data;
-			case SegmentId::Sun:   // the engine sets the main camera unjittered for the sun's query
-			case SegmentId::Post:  // and for the post chain
+			case SegmentId::Sun:  // the engine sets the main camera unjittered for the sun's query
 				return Snapshot::FrameCamera::Post().data;
 			default:
 				return Snapshot::FrameCamera::Main().data;
@@ -96,10 +100,10 @@ namespace SharedConstants
 		}
 
 		/** @brief The bytes D3D11 reads from each block now. Empty where CS has not uploaded one yet. */
-		std::array<std::span<const std::byte>, kBlocks> Sources(RenderGraph::Frame::SegmentId a_segment)
+		std::array<std::span<const std::byte>, kBlocks> Sources(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point)
 		{
 			std::array<std::span<const std::byte>, kBlocks> sources{};
-			const auto& frame = FrameOf(a_segment);
+			const auto& frame = FrameOf(a_segment, a_point);
 			sources[kFrameBuffer] = std::as_bytes(std::span(&frame, 1));
 			if (auto* state = globals::state) {
 				sources[kSharedData] = std::as_bytes(std::span(&state->lastSharedData, 1));
@@ -123,7 +127,7 @@ namespace SharedConstants
 		class UploadPass final : public org::TypedRenderGraphPass<UploadPass, UploadFrame, UploadBindings>
 		{
 		public:
-			UploadPass(std::shared_ptr<const Buffers> a_buffers, std::uint32_t a_segment, std::uint32_t a_points) :
+			UploadPass(std::shared_ptr<const Buffers> a_buffers, std::uint32_t a_segment, std::uint64_t a_points) :
 				buffers(std::move(a_buffers)), segment(a_segment), points(a_points) {}
 
 			UploadBindings Declare(org::PassBuilder& a_builder)
@@ -162,7 +166,7 @@ namespace SharedConstants
 		private:
 			std::shared_ptr<const Buffers> buffers;
 			std::uint32_t segment = 0;
-			std::uint32_t points = 0;
+			std::uint64_t points = 0;
 		};
 
 		/** @brief A staging copy of a D3D11 buffer's contents now, which stalls. Empty on failure. */
@@ -271,7 +275,7 @@ namespace SharedConstants
 		return std::uint64_t{ 1 } + static_cast<std::uint32_t>(a_segment) * kUploadPoints + a_point;
 	}
 
-	std::shared_ptr<org::RenderPass> MakeUploadPass(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_points)
+	std::shared_ptr<org::RenderPass> MakeUploadPass(RenderGraph::Frame::SegmentId a_segment, std::uint64_t a_points)
 	{
 		return std::static_pointer_cast<org::RenderPass>(std::make_shared<UploadPass>(Shared().buffers, static_cast<std::uint32_t>(a_segment), a_points));
 	}
@@ -282,7 +286,7 @@ namespace SharedConstants
 		const auto& buffers = *state.buffers;
 		// This run's own region, which nothing else reads.
 		const auto run = org::host::CurrentRun(*RenderGraphRuntime::Get().Host());
-		const auto sources = Sources(a_segment);
+		const auto sources = Sources(a_segment, a_point);
 		// Only the check reads back what was committed.
 		const bool keep = CheckRequested();
 		for (std::uint32_t i = 0; i < kBlocks; ++i) {

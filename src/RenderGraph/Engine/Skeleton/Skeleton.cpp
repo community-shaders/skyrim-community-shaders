@@ -142,8 +142,11 @@ namespace RenderGraph::Engine::Skeleton
 		constexpr std::array<const char*, kCopies> kCopyIds{ "cs.engine.skeleton.depth-copy", "cs.engine.skeleton.main-copy" };
 		constexpr std::array<const char*, kCopies> kCopySteps{ "post-zprepass", "main" };
 		constexpr std::array<const char*, kCopies> kCopyNames{ "the depth copy (kMAIN into kPOST_ZPREPASS_COPY)", "the kMAIN copy (kMAIN into kMAIN Copy)" };
-		// The UI stage runs every frame but the engine copies only when a scene draws, so this client is gated.
+		// The UI stage runs every frame but the engine copies only when a scene draws, so these clients are gated. The kMAIN copy's own
+		// client is the post chain's step of the post+UI stage, so a menu scene's copy after the chain needs a client of its own.
 		constexpr const char* kUiDepthCopyId = "cs.engine.skeleton.depth-copy@ui";
+		constexpr std::array<const char*, kCopies> kUiCopyIds{ kUiDepthCopyId, "cs.engine.skeleton.main-copy@ui" };
+		constexpr std::array<const char*, kCopies> kUiCopySteps{ "post-zprepass@ui", "main@ui" };
 
 		/**
 		* @brief Where a world frame's clear or copy runs. Own means the skeleton's own anchor.
@@ -1649,13 +1652,13 @@ namespace RenderGraph::Engine::Skeleton
 				}
 				return table;
 			}();
-			static const std::string ui = kUiDepthCopyId;
+			static const std::array<std::string, kCopies> ui{ kUiCopyIds[0], kUiCopyIds[1] };
 			const auto index = static_cast<std::size_t>(a_kind);
 			switch (a_at) {
 			case CopyAt::Hosted:
 				return ids[index][1];
 			case CopyAt::Ui:
-				return ui;
+				return ui[index];
 			default:
 				return ids[index][0];
 			}
@@ -1698,10 +1701,9 @@ namespace RenderGraph::Engine::Skeleton
 				step = fmt::format("{}@{}", step, hostInfo.name);
 				break;
 			case CopyAt::Ui:
-				anchor = Anchor::EngineDepthCopy;
 				gate = copy.uiGate;
 				entry = 0u;
-				step = "post-zprepass@ui";
+				step = kUiCopySteps[index];
 				break;
 			}
 			AnchorPasses::Builder builder(anchor, id, order, {}, gate);
@@ -1732,8 +1734,19 @@ namespace RenderGraph::Engine::Skeleton
 		bool CopyDeclared(CopyKind a_kind, bool a_hostable, const char*& a_where)
 		{
 			auto& copy = CopyOf(a_kind);
-			if (a_kind != CopyKind::Depth)
-				return false;
+			using RenderGraph::Frame::SegmentId;
+			if (a_kind != CopyKind::Depth) {
+				// While the post chain's steps take taps the copy is theirs (the own client). After them, or in a frame without the world,
+				// it is a menu scene's.
+				if (!copy.uiClient.Registered() || FrameAnchors::WorldStepsOpen(SegmentId::Ui) || !FrameAnchors::Stage(static_cast<std::uint32_t>(SegmentId::Ui)).InStage())
+					return false;
+				a_where = "UI stage";
+				if (!FrameAnchors::StageInputs(kUiCopyIds[static_cast<std::size_t>(a_kind)], [&] { copy.uiGate->OpenDispatch(RunGate::Current(), 0, 1); })) {
+					static Util::ReasonLog s_lag("[ORG] engine skeleton: a menu scene's copy lags (the UI stage's schedule does not have it on yet); nothing copies this frame");
+					s_lag.Report(kCopyNames[static_cast<std::size_t>(a_kind)]);
+				}
+				return true;
+			}
 			// The UI stage opens after every world stage ends, so the pre-main copy never finds it open.
 			if (copy.uiClient.Registered() && FrameAnchors::StageInputs(kUiDepthCopyId, [&] { copy.uiGate->OpenDispatch(RunGate::Current(), 0, 1); })) {
 				a_where = "UI stage";
@@ -2067,8 +2080,7 @@ namespace RenderGraph::Engine::Skeleton
 		for (std::size_t i = 0; i < kCopies; ++i) {
 			auto& copy = state.copies[i];
 			copy.gate = RunGate::Create(kCopyIds[i], 1);
-			if (static_cast<CopyKind>(i) == CopyKind::Depth)
-				copy.uiGate = RunGate::Create(kUiDepthCopyId, 1);
+			copy.uiGate = RunGate::Create(kUiCopyIds[i], 1);
 			copy.facts = std::make_unique<RF::Observed<CopyFacts>>(fmt::format("EngineSkeleton.{}", kCopyIds[i]));
 		}
 		// The setup's clear programs join CS's setup batch, and the first revision registers every client.
@@ -2087,8 +2099,7 @@ namespace RenderGraph::Engine::Skeleton
 				logger::info("[ORG] engine skeleton: in a world frame {} runs first at the {} anchor", kCopyNames[i],
 					FrameAnchors::Name(kHostInfo[HostIndex(Host::DeferredPasses)].anchor));
 			}
-			if (kind == CopyKind::Depth)
-				copy.uiClient = DeclareCopy(kind, CopyAt::Ui);
+			copy.uiClient = DeclareCopy(kind, CopyAt::Ui);
 		}
 		state.setUp = true;
 		// Native mode answers its own copies before the hook is asked.

@@ -82,7 +82,7 @@ namespace FrameAnchors
 		struct RunClient
 		{
 			std::shared_ptr<const ClientDesc> desc;
-			std::array<std::uint32_t, kDeclared> steps{};  // Client::steps
+			std::array<StepMask, kDeclared> steps{};  // Client::steps
 			RenderGraph::TestSupport::GraphFrames::Counts* frames = nullptr;  // Client::frames
 		};
 
@@ -117,7 +117,7 @@ namespace FrameAnchors
 				for (std::size_t w = 0; w < 4; ++w)
 					a_fields.rows[w] &= ~(own[w] & ~rows[w]);
 				if (!present && i < RenderGraph::Frame::kSegmentClients) {
-					a_fields.clientsOn &= ~(1u << i);
+					a_fields.clientsOn &= ~(std::uint64_t{ 1 } << i);
 					a_fields.instances[i] = 0;
 				}
 			}
@@ -732,7 +732,7 @@ namespace FrameAnchors
 			const auto& info = declaredInfo[a_declared];
 			for (std::size_t i = 0; i < clients.size() && i < RenderGraph::Frame::kSegmentClients; ++i) {
 				if (!clients[i]->declared || clients[i]->declared())
-					fields.clientsOn |= 1u << i;
+					fields.clientsOn |= std::uint64_t{ 1 } << i;
 				if (clients[i]->maxInstances > 1)
 					fields.instances[i] = static_cast<std::uint8_t>(std::min<std::uint32_t>(
 						{ clients[i]->instances ? clients[i]->instances() : 1u, clients[i]->maxInstances, 255u }));
@@ -859,6 +859,8 @@ namespace FrameAnchors
 		{
 			const auto& info = declaredInfo[a_declared];
 			const auto& step = info.steps[a_step];
+			if (ClosedSteps(a_state, a_declared) >> a_step & 1u)
+				return false;
 			if (a_state.stagedFrame[a_declared] != RenderGraph::FrameClock::BeginFrame())
 				return true;
 			if (step.nextWhenFull && a_state.stepTaps[a_declared][a_step] >= step.instanceCount)
@@ -870,6 +872,48 @@ namespace FrameAnchors
 					return false;
 			return true;
 		}
+
+		/** @brief Whether this frame's kind draws the world: its recipe has more than the UI stage. */
+		bool WorldKindNow()
+		{
+			const auto& frame = Driver::Current();
+			return Table::KindOf(frame.kind, frame.capture).count > 1;
+		}
+
+		bool WorldStepsEnded(const State& a_state, std::uint32_t a_declared)
+		{
+			return WorldKindNow() && a_state.worldEndedFrame[a_declared] == Driver::Current().frame;
+		}
+
+		/** @brief The stage's world steps while they take no taps: in a frame kind without the world, or after EndWorldSteps this frame. */
+		StepMask ClosedSteps(const State& a_state, std::uint32_t a_declared)
+		{
+			const std::uint32_t world = declaredInfo[a_declared].worldSteps;
+			if (!world || (WorldKindNow() && a_state.worldEndedFrame[a_declared] != Driver::Current().frame))
+				return 0;
+			return (StepMask{ 1 } << world) - 1;
+		}
+	}
+
+	void EndWorldSteps(RenderGraph::Frame::SegmentId a_segment)
+	{
+		auto& state = Anchors();
+		if (!state.host || !IsRenderOwner())
+			return;
+		auto lock = Guard();
+		const auto d = static_cast<std::uint32_t>(a_segment);
+		if (d < kDeclared && declaredInfo[d].worldSteps)
+			state.worldEndedFrame[d] = Driver::Current().frame;
+	}
+
+	bool WorldStepsOpen(RenderGraph::Frame::SegmentId a_segment)
+	{
+		auto& state = Anchors();
+		if (!state.host || !IsRenderOwner())
+			return false;
+		auto lock = Guard();
+		const auto d = static_cast<std::uint32_t>(a_segment);
+		return d < kDeclared && declaredInfo[d].worldSteps && WindowOpen(state, d) && !ClosedSteps(state, d);
 	}
 
 	bool InRun()
@@ -1001,6 +1045,8 @@ namespace FrameAnchors
 		for (std::uint32_t d = 0; d < kDeclared; ++d) {
 			if (!state.declaredEpochs[d] || !ClientHolds(*client, d) || !WindowOpen(state, d))
 				continue;
+			if (const auto closed = ClosedSteps(state, d); closed && !(client->steps[d] & ~closed))
+				continue;
 			const auto& built = state.frameBuilt[d];
 			if (!built || !built->HoldsDesc(client->desc))
 				continue;
@@ -1030,7 +1076,7 @@ namespace FrameAnchors
 			return -1;
 		auto lock = Guard();
 		// Each id's named steps, from the table's map.
-		std::array<const std::array<std::uint32_t, kDeclared>*, 8> namedSteps{};
+		std::array<const std::array<StepMask, kDeclared>*, 8> namedSteps{};
 		const std::size_t idCount = (std::min)(a_ids.size(), namedSteps.size());
 		for (std::size_t i = 0; i < idCount; ++i)
 			namedSteps[i] = &NamedSteps(a_ids[i]);
@@ -1051,7 +1097,10 @@ namespace FrameAnchors
 					if (state.stepTaps[d][k])
 						last = static_cast<std::int32_t>(k);
 			std::int32_t first = -1, chosen = -1;
+			const auto closed = ClosedSteps(state, d);
 			for (std::uint32_t k = 0; k < info.stepCount; ++k) {
+				if (closed >> k & 1u)
+					continue;
 				const auto id = named(d, k);
 				if (id < 0)
 					continue;

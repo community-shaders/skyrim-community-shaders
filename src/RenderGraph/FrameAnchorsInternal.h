@@ -103,6 +103,9 @@ namespace FrameAnchors
 		// Each step that reads CS's shared constants uploads them at its own point.
 		static_assert(kMaxSteps <= SharedConstants::kUploadPoints, "a stage's steps need an upload point each");
 		using Step = Table::Step;
+		/** @brief A stage's steps, a bit each. */
+		using StepMask = std::uint64_t;
+		static_assert(kMaxSteps <= 64, "a stage's steps fit a StepMask");
 
 		/** @brief A CS stage's entry of the recipe table, as FrameAnchors reads it. */
 		struct DeclaredInfo
@@ -113,6 +116,7 @@ namespace FrameAnchors
 			SegmentNames names{};
 			bool opensLast = false;
 			bool switchesEverySlot = false;
+			std::uint32_t worldSteps = 0;
 			Table::SegmentList commitBefore{};
 			Table::SegmentList commitBeforeIfStaged{};
 		};
@@ -123,7 +127,7 @@ namespace FrameAnchors
 			for (std::uint32_t d = 0; d < kDeclared; ++d) {
 				const auto& stage = Table::CsStage(d);
 				out[d] = { RenderGraphRuntime::StageSegment(d), stage.steps.data(), Table::StepCount(stage), stage.names, stage.opensLast, stage.switchesEverySlot,
-					stage.commitBefore, stage.commitBeforeIfStaged };
+					stage.worldSteps, stage.commitBefore, stage.commitBeforeIfStaged };
 			}
 			return out;
 		}
@@ -294,9 +298,9 @@ namespace FrameAnchors
 			// Each declared segment's clients in registration order, made once at Publish.
 			std::array<std::vector<std::shared_ptr<const ClientDesc>>, kDeclared> segmentClients;
 			// For each segmentClients entry, the segment's steps that hold it (a bit per step). Made at Publish.
-			std::array<std::vector<std::uint32_t>, kDeclared> segmentClientSteps;
+			std::array<std::vector<StepMask>, kDeclared> segmentClientSteps;
 			// Each declared segment's steps whose clients read CS's shared constants (a bit per step). Made at Publish.
-			std::array<std::uint32_t, kDeclared> sharedConstantSteps{};
+			std::array<StepMask, kDeclared> sharedConstantSteps{};
 			// Positions by id (ids are unique among the clients): in clients, and in each segmentClients. Made at Publish; the keys
 			// are the descs' ids, which the snapshot holds.
 			std::unordered_map<std::string_view, std::uint32_t> clientById;
@@ -328,7 +332,7 @@ namespace FrameAnchors
 			std::uint64_t held = 0;
 			// Made at Publish from desc: the anchors it has passes at (AnchorMask), and each declared segment's steps that hold it.
 			std::uint32_t anchors = 0;
-			std::array<std::uint32_t, kDeclared> steps{};
+			std::array<StepMask, kDeclared> steps{};
 			// The id's graph frame counts for test runs (null in Release), found once here rather than at every commit.
 			RenderGraph::TestSupport::GraphFrames::Counts* frames = nullptr;
 		};
@@ -406,6 +410,8 @@ namespace FrameAnchors
 			std::array<std::uint64_t, kDeclared> waitHash{};
 			std::array<std::uint64_t, kDeclared> waitFrame{};
 			std::array<std::uint64_t, kDeclared> endedFrame{};
+			// The frame whose world steps (DeclaredInfo::worldSteps) ended at EndWorldSteps. Render owner.
+			std::array<std::uint64_t, kDeclared> worldEndedFrame{};
 			// Taps so far of each step in the held run. Reset when the frame's first tap takes the ticket.
 			std::array<std::array<std::uint32_t, kMaxSteps>, kDeclared> stepTaps{};
 			std::uint32_t tapInstance = 0;  // the instance the commits running now write (TapInstance)
@@ -426,7 +432,7 @@ namespace FrameAnchors
 
 		// Defined in FrameAnchors.cpp.
 		std::uint32_t IndexOf(Anchor a_anchor);
-		const std::array<std::uint32_t, kDeclared>& NamedSteps(std::string_view a_id);
+		const std::array<StepMask, kDeclared>& NamedSteps(std::string_view a_id);
 		std::uint32_t StepAnchorsOf(std::uint32_t a_declared);
 		std::uint32_t WholeAnchorsOf(std::uint32_t a_declared);
 		std::uint32_t StepAt(std::uint32_t a_declared, Anchor a_anchor);
@@ -464,5 +470,7 @@ namespace FrameAnchors
 		void DropStaged(State& a_state, std::uint32_t a_declared);
 		bool WindowOpen(const State& a_state, std::uint32_t a_declared);
 		bool StepTakesTaps(const State& a_state, std::uint32_t a_declared, std::uint32_t a_step);
+		StepMask ClosedSteps(const State& a_state, std::uint32_t a_declared);
+		bool WorldStepsEnded(const State& a_state, std::uint32_t a_declared);
 	}
 }

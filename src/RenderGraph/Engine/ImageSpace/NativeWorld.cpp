@@ -637,7 +637,7 @@ namespace RenderGraph::Engine::ImageSpace
 			                  !G().ready                  ? "the engine's settings were not found" :
 			                                                nullptr;
 			if (why)
-				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Post, fmt::format("{}: {}; nothing is drawn", a_what, why));
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Ui, fmt::format("{}: {}; nothing is drawn", a_what, why));
 			return !why;
 		}
 

@@ -77,7 +77,7 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		Frame::SegmentId SegmentOfPart(std::size_t)
 		{
-			return Frame::SegmentId::Post;
+			return Frame::SegmentId::Ui;
 		}
 
 		/** @brief Whether any of the group's rows are on in the post stage, in the builds the frame runs. Render owner. */
@@ -1082,7 +1082,7 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			auto& state = IS();
 			auto& chain = Chain();
-			constexpr auto segment = Frame::SegmentId::Post;
+			constexpr auto segment = Frame::SegmentId::Ui;
 			const auto frame = Frame::Driver::Current().frame;
 			if (chain.lensFrame != frame) {
 				chain.lensFrame = frame;
@@ -1301,7 +1301,7 @@ namespace RenderGraph::Engine::ImageSpace
 		auto* manager = RE::ImageSpaceManager::GetSingleton();
 		if (!manager)
 			return;
-		constexpr auto segment = Frame::SegmentId::Post;
+		constexpr auto segment = Frame::SegmentId::Ui;
 		// A frozen world's capture frame runs the chain into kMENUBG. CS's chain still ends in the final target and its last pass copies to kMENUBG.
 		const auto& frame = Frame::Driver::Current();
 		const bool capture = frame.kind == Frame::Kind::FrozenWorld && frame.capture;
@@ -1434,7 +1434,7 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		auto& state = IS();
 		auto& chain = Chain();
-		const auto segment = Frame::SegmentId::Post;
+		const auto segment = Frame::SegmentId::Ui;
 		auto key = a_key;
 		const auto group = a_group;
 		// The tonemap and TAA have a routed form. The held build's schedule says which one runs.
@@ -1514,7 +1514,7 @@ namespace RenderGraph::Engine::ImageSpace
 		auto& state = IS();
 		auto& chain = Chain();
 		const auto id = kEffects[a_effect].id;
-		constexpr auto segment = Frame::SegmentId::Post;
+		constexpr auto segment = Frame::SegmentId::Ui;
 		const StepKey key{ WorldScope::LensFlare, id, id == Effects::ISLensFlareVisibility ? chain.lensVisibilityChannel : std::uint16_t{ 0 } };
 		const auto what = [&] { return fmt::format("lens flare step {}", kEffects[a_effect].effectName); };
 		const auto find = chain.group.Find(key);
@@ -1549,7 +1549,7 @@ namespace RenderGraph::Engine::ImageSpace
 		if (!std::exchange(state.saoCsRan, true))
 			RaiseShape("ImageSpace: the compute SAO ran");
 		const auto id = kEffects[a_effect].id;
-		constexpr auto segment = Frame::SegmentId::Post;
+		constexpr auto segment = Frame::SegmentId::Ui;
 		const auto downscaled = static_cast<std::uint16_t>(SaoCsDownscaled() ? 1u : 0u);
 		const auto parity = static_cast<std::uint16_t>(*reinterpret_cast<const std::uint32_t*>(chain.saoCsHelper + 0x24) & 1u);
 		std::uint16_t variant = 0;
@@ -1587,8 +1587,8 @@ namespace RenderGraph::Engine::ImageSpace
 		// The routed tonemap drew from the held build, so that build has the copy. A schedule without it is a mismatch.
 		const auto held = chain.group.Held(p);
 		const auto entry = held ? held->throughEntry : kNoCopy;
-		if (entry == kNoCopy || !RowOn(Frame::SegmentId::Post, held->table->parts[p].RowOf(entry)) || !held->table->parts[p].Made(entry)) {
-			Frame::Driver::NoteTapError(Frame::Driver::TapError::NotInDescription, Frame::SegmentId::Post,
+		if (entry == kNoCopy || !RowOn(Frame::SegmentId::Ui, held->table->parts[p].RowOf(entry)) || !held->table->parts[p].Made(entry)) {
+			Frame::Driver::NoteTapError(Frame::Driver::TapError::NotInDescription, Frame::SegmentId::Ui,
 				"the routed tonemap wrote the LDR scratch, and the pass-through copy is not in the frame's schedule");
 			return;
 		}
@@ -1601,7 +1601,7 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		auto& chain = Chain();
 		auto& state = IS();
-		constexpr auto segment = Frame::SegmentId::Post;
+		constexpr auto segment = Frame::SegmentId::Ui;
 		constexpr std::size_t p = 2;
 		auto& client = state.post[static_cast<std::size_t>(kChainParts[p])];
 		const auto held = chain.group.Held(p);
