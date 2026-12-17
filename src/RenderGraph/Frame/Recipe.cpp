@@ -251,6 +251,12 @@ namespace RenderGraph::Frame::Recipes
 		return static_cast<std::uint32_t>(a_stage) < kStages ? Table::StageOf(a_stage).name.data() : "?";
 	}
 
+	bool WaterInDeferredStage()
+	{
+		static const bool on = !Switches::Off("CS_DCLF_WATER_STAGE");
+		return on;
+	}
+
 	std::vector<PositionedEpoch> PositionedEpochs()
 	{
 		std::vector<PositionedEpoch> out;

@@ -11,6 +11,8 @@
 // - The epoch: an epoch of the schedule that shares main.colour's shape and lists the range's pass key ("core.deferred-range0" or
 //   "core.deferred-range1"). Its owner submits it at its trigger with Draws::SubmitDeferredEpoch. While nobody registers the range,
 //   the pass is absent and such an epoch is dormant.
+// - Or a CS stage's pass draws it (RenderGraph::Frame::Recipes::WaterInDeferredStage): the owner takes the range at its batch with
+//   Draws::TakeGpuRange and records it with Draws::RecordGpuRange, and the schedule has no epoch for it.
 // - Targets that change by frame: a range may have several target sets. Core makes one pass per set, recorded at execution and
 //   keyed by its skip answer, and each frame draws only the set the range's variant picks at the submission.
 
@@ -77,6 +79,8 @@ namespace DCLF::Api
 	 * - programKey: the pipeline lane, pure. The key whose program draws this range, such as another technique of the same shape.
 	 *   Null draws the key's own program.
 	 * - state: the pipeline lane, pure. The range pipeline's state for a key. False keeps the key native.
+	 * - hostReady: render thread, at the frame's coverage, while a CS stage's pass draws the range. Whether that pass is in this frame's
+	 *   graphs. False keeps the frame from claiming draws, since nothing would draw the range's members. Null is always ready.
 	 */
 	struct DeferredRangeContribution
 	{
@@ -89,5 +93,6 @@ namespace DCLF::Api
 		std::uint32_t (*variant)() = nullptr;
 		DeferredKey (*programKey)(const DeferredKey& a_key) = nullptr;
 		bool (*state)(const DeferredKey& a_key, DeferredRangeState& a_state) = nullptr;
+		bool (*hostReady)() = nullptr;
 	};
 }

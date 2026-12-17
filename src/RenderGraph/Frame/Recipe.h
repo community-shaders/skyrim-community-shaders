@@ -59,6 +59,19 @@ namespace RenderGraph::Frame::Recipes
 	/** @brief "pre-main". */
 	const char* StageName(StageId a_stage);
 
+	/**
+	 * @brief Whether the deferred+water stage draws DCLF's water ranges itself (CS_DCLF_WATER_STAGE, on unless 0). Then DCLF's schedule
+	 * has no water epochs, and the water, post-water and sun water stages are not in the frame: the deferred+water stage keeps every
+	 * water step to the water's end, and under water the sun stage does. Read once. Any thread.
+	 */
+	bool WaterInDeferredStage();
+
+	/** @brief Whether CS stage a_segment exists only because DCLF's water epochs split a stage: water, post-water and sun water. */
+	constexpr bool SplitByWaterEpochs(SegmentId a_segment)
+	{
+		return a_segment == SegmentId::Water || a_segment == SegmentId::PostWater || a_segment == SegmentId::SunWater;
+	}
+
 	/** @brief One epoch of the world recipe at its stage's place in the frame. */
 	struct PositionedEpoch
 	{

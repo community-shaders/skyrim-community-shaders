@@ -28,6 +28,11 @@ namespace org::runtime
 	class IUploadService;
 }
 
+namespace org::services
+{
+	class NamedVersions;
+}
+
 namespace DCLF
 {
 	namespace Diagnostics
@@ -79,6 +84,25 @@ namespace DCLF
 		bool forwardSite = false;
 		// Runs first inside the epoch's commit, where the host's current run is the run its passes recorded at execution see.
 		void (*commit)(void* a_context) = nullptr;
+	};
+	/** @brief This frame's colour commit, as a pass outside DCLF's epochs reads it (IndirectDraws::TakeColourCommit). */
+	struct ColourCommit
+	{
+		enum class Missing : std::uint8_t
+		{
+			None,
+			NoCommit,  // no colour commit this frame
+			NoShape,   // the selected revision has no colour shape or versions
+			Empty,     // the shape draws nothing of the deferred range asked for
+			NoOwners,  // no list on the graph's cleanup queue
+		};
+		std::shared_ptr<const Draws::PassFrame> shape;
+		std::shared_ptr<const org::services::NamedVersions> versions;  // the set the colour recording resolved its buffers in
+		std::shared_ptr<Draws::Resources> resources;
+		// What the reading pass holds until its execution retires: the commit's payload bindings, frame textures and scene content.
+		std::shared_ptr<const void> owners;
+		Missing missing = Missing::NoCommit;
+		explicit operator bool() const { return missing == Missing::None; }
 	};
 	/** @brief Whether a shared epoch was submitted, and whether its optional part draws. */
 	struct SharedEpochResult
@@ -158,6 +182,12 @@ namespace DCLF
 		 * @brief Submits a shared epoch at its owner's hook, at most once a frame. Only valid after this frame's commit of the epoch it shares with.
 		 */
 		SharedEpochResult SubmitSharedEpoch(std::uint32_t a_epoch, const SharedEpochSubmit& a_submit);
+		/**
+		 * @brief Render thread, after this frame's colour epoch. Its commit as a GPU-driven frame's pass outside DCLF's epochs reads it to
+		 * draw deferred range a_range: the colour shape, the versions its buffers were resolved in and the owners to hold. Empty in a
+		 * CPU-driven frame, and when the shape has no bucket of the range.
+		 */
+		ColourCommit TakeColourCommit(std::uint32_t a_range);
 		/** @brief Returns and resets a shared epoch's counters since the last report. */
 		SharedEpochStats TakeSharedEpochStats(std::uint32_t a_epoch);
 		/** @brief The shared epochs' report lines. */
