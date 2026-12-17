@@ -30,6 +30,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "IconsTabler.h"
+#include "Input/InputThread.h"
 #include "Menu.h"
 #include "Menu/ProfilingRenderer.h"
 #include "State.h"
@@ -59,6 +60,28 @@ constexpr float kDefaultFPS = 60.0f;
 constexpr float kDefaultFrameTimeMs = 1000.0f / kDefaultFPS;
 
 // --- Helper Structures and Functions ---
+
+/**
+ * @brief A graph's top: from zero to a little over the longest value in its history, at least twice the average, within a_floor and
+ * a_ceiling. It grows at once to show a spike and shrinks slowly once the spike left the history. A range centred on the mean with a
+ * small floor drew a 1 ms jitter at 140 fps as a swing across the whole graph.
+ */
+static float GraphTop(std::span<const float> a_history, float a_current, float a_empty, float a_floor, float a_ceiling)
+{
+	double sum = 0.0;
+	std::size_t n = 0;
+	float longest = 0.0f;
+	for (float v : a_history) {
+		if (v <= 0.0f)
+			continue;
+		sum += v;
+		++n;
+		longest = (std::max)(longest, v);
+	}
+	const float avg = n ? static_cast<float>(sum / static_cast<double>(n)) : a_empty;
+	const float top = std::clamp((std::max)(avg * 2.0f, longest * 1.1f), a_floor, a_ceiling);
+	return top > a_current ? top : a_current + PerformanceOverlay::Settings::kSmoothingFactor * (top - a_current);
+}
 
 // Helper function to create metric columns with consistent formatting
 auto MakeMetricColumn(const auto& theme, auto valueGetter, auto colorGetter, auto formatter, const Util::ColoredTextLines& legend, const Util::ColoredTextLines* cellLegend = nullptr)
@@ -125,6 +148,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShowFPS,
 	ShowPreFGFrameTimeGraph,
 	ShowPostFGFrameTimeGraph,
+	ShowUpdateGraph,
+	ShowInputGraph,
 	UpdateInterval,
 	FrameHistorySize,
 	TextSize,
@@ -188,6 +213,16 @@ void PerformanceOverlay::DrawSettings()
 			}
 		} else if (this->settings.ShowFPS) {
 			ImGui::Checkbox(T(TKEY("show_frametime_graph"), "Show Frametime Graph"), &this->settings.ShowPreFGFrameTimeGraph);
+		}
+		if (this->settings.ShowFPS) {
+			ImGui::Checkbox(T(TKEY("show_update_graph"), "Show Game Update Graph"), &this->settings.ShowUpdateGraph);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::Text("%s", T(TKEY("show_update_graph_tooltip"), "The time between game updates (passes of the game's main loop), with the update rate. Uneven updates show as spikes even when the frame rate is steady."));
+			if (Input::Thread::Running()) {
+				ImGui::Checkbox(T(TKEY("show_input_graph"), "Show Input Rate Graph"), &this->settings.ShowInputGraph);
+				if (auto _tt = Util::HoverTooltipWrapper())
+					ImGui::Text("%s", T(TKEY("show_input_graph_tooltip"), "Mouse events a second as the input thread reads them, at each rendered frame. The mouse reports only while it moves; a steady line at the mouse's polling rate is what late look draws from."));
+			}
 		}
 		weatherPicker();
 	}
@@ -353,8 +388,6 @@ void PerformanceOverlay::RestoreDefaultSettings()
 	this->state.smoothFrameTimeMs = 0.0f;
 	this->state.postFGSmoothFps = 0.0f;
 	this->state.postFGSmoothFrameTimeMs = 0.0f;
-	this->state.minFrameTime = 1000.0f;
-	this->state.maxFrameTime = 0.0f;
 	this->state.smoothedMinFrameTime = 0.0f;
 	this->state.smoothedMaxFrameTime = 50.0f;
 }
@@ -426,7 +459,8 @@ void PerformanceOverlay::DrawOverlay()
 
 	// Set window size based on whether graphs are shown, was rapidly changing size based on text
 	bool hasGraphs = this->settings.ShowPreFGFrameTimeGraph ||
-	                 (this->settings.ShowPostFGFrameTimeGraph && this->state.isFrameGenerationActive);
+	                 (this->settings.ShowPostFGFrameTimeGraph && this->state.isFrameGenerationActive) ||
+	                 this->settings.ShowUpdateGraph || (this->settings.ShowInputGraph && Input::Thread::Running());
 	if (!hasGraphs) {
 		// Calculate minimum width needed based on actual content
 		float minWidth = 0.0f;
@@ -588,6 +622,12 @@ void PerformanceOverlay::DrawFPS()
 	if (this->settings.ShowPostFGFrameTimeGraph && this->state.isFrameGenerationActive)
 		this->DrawPostFGFrameTimeGraph();
 
+	if (this->settings.ShowUpdateGraph)
+		this->DrawUpdateGraph();
+
+	if (this->settings.ShowInputGraph && Input::Thread::Running())
+		this->DrawInputGraph();
+
 }
 
 void PerformanceOverlay::DrawFrameTiming()
@@ -679,6 +719,42 @@ void PerformanceOverlay::DrawVRAM()
 		// Display a fallback message if we couldn't get the VRAM info
 		ImGui::Text("%s", T(TKEY("vram_not_available"), "VRAM Usage: Not available"));
 	}
+}
+
+void PerformanceOverlay::DrawUpdateGraph()
+{
+	auto* i18n = I18n::GetSingleton();
+	const auto text = i18n->Format(TKEY("update_graph"),
+		{ { "rate", std::format("{:.0f}", state.avgUpdates) }, { "low", std::format("{:.0f}", state.low1PctUpdates) },
+			{ "ms", std::format("{:.1f}", state.avgUpdates > 0.0f ? 1000.0f / state.avgUpdates : 0.0f) } },
+		"Updates   {rate}/s   {low} (1%L)   {ms} ms");
+	ImGui::PushStyleColor(ImGuiCol_PlotLines, ImVec4(1.0f, 0.6f, 0.1f, 1.0f));  // Orange line
+	ImGui::PlotLines("##updatetime",
+		state.updateTimeHistory.GetData().data(),
+		static_cast<int>(state.updateTimeHistory.GetData().size()),
+		static_cast<int>(state.updateTimeHistory.GetHeadIdx()),
+		text.c_str(),
+		0.0f, state.updateGraphMax,
+		ImVec2(ImGui::GetWindowWidth() * 0.9f, 50.0f * Util::GetUIScale() * settings.TextSize));
+	ImGui::PopStyleColor();
+}
+
+void PerformanceOverlay::DrawInputGraph()
+{
+	auto* i18n = I18n::GetSingleton();
+	const auto& r = state.readout;
+	std::string text = i18n->Format(TKEY("input_graph"), { { "rate", std::format("{:.0f}", r.mousePerS) } }, "Mouse input   {rate}/s");
+	if (r.padPerS > 0.0f)
+		text += i18n->Format(TKEY("input_graph_pad"), { { "rate", std::format("{:.0f}", r.padPerS) } }, "   pad {rate}/s");
+	ImGui::PushStyleColor(ImGuiCol_PlotLines, ImVec4(0.8f, 0.4f, 1.0f, 1.0f));  // Purple line
+	ImGui::PlotLines("##inputrate",
+		state.inputRateHistory.GetData().data(),
+		static_cast<int>(state.inputRateHistory.GetData().size()),
+		static_cast<int>(state.inputRateHistory.GetHeadIdx()),
+		text.c_str(),
+		0.0f, state.inputGraphMax,
+		ImVec2(ImGui::GetWindowWidth() * 0.9f, 50.0f * Util::GetUIScale() * settings.TextSize));
+	ImGui::PopStyleColor();
 }
 
 void PerformanceOverlay::DrawPostFGFrameTimeGraph()
@@ -2082,6 +2158,8 @@ void PerformanceOverlay::UpdateMetrics()
 		settings.kMaxFrameHistorySize);
 	state.frameTimeHistory.Resize(settings.FrameHistorySize);
 	state.postFGFrameTimeHistory.Resize(settings.FrameHistorySize);
+	state.updateTimeHistory.Resize(settings.FrameHistorySize);
+	state.inputRateHistory.Resize(settings.FrameHistorySize);
 
 	// The present intervals: stamped where each frame was handed to the swap chain (FrameTiming), which in native mode is the
 	// submission thread, not this one. This thread's own loop can run unevenly while the presents stay even, and the reverse.
@@ -2114,6 +2192,20 @@ void PerformanceOverlay::UpdateMetrics()
 	                  static_cast<float>(state.overlayTimingFrequency.QuadPart);
 	state.lastUpdateTime = now;
 
+	// Input: the input thread's mouse events a second over this rendered frame's interval. Raw Input reports only while the mouse
+	// moves, so a still mouse reads 0.
+	Input::Thread::Stats input;
+	if (Input::Thread::Running()) {
+		input = Input::Thread::GetStats();
+		const std::uint64_t mouse = input.reports + input.fallbackReads;
+		if (state.inputSeen && deltaTime > 0.0f)
+			state.inputRateHistory.Push(static_cast<float>(static_cast<double>(mouse - state.lastMouseEvents) / deltaTime));
+		state.lastMouseEvents = mouse;
+		state.lastPadPolls = input.padPolls;
+		state.inputSeen = true;
+		state.inputGraphMax = GraphTop(state.inputRateHistory.GetData(), state.inputGraphMax, Settings::kInputGraphMinRange, Settings::kInputGraphMinRange, 1.0e5f);
+	}
+
 	// Every present goes into the history: the graph and the 1% low see each interval once.
 	for (std::size_t i = 0; i < intervalCount; ++i) {
 		const float interval = intervals[i];
@@ -2125,28 +2217,17 @@ void PerformanceOverlay::UpdateMetrics()
 	++state.window.renders;
 	state.window.waitMs += FrameTiming::TakeWaitMs();
 
-	// The graph's range: from zero to a little over the longest recent interval, at least twice the average. A range centred on
-	// the mean with a 2 ms floor drew a 1 ms jitter at 140 fps as a swing across the whole graph.
+	state.smoothedMinFrameTime = 0.0f;
+	state.smoothedMaxFrameTime = GraphTop(state.frameTimeHistory.GetData(), state.smoothedMaxFrameTime, kDefaultFrameTimeMs, Settings::kGraphMinSpread, Settings::kGraphMaxRangeMs);
+
+	// Game updates: every main-loop pass's interval goes into the update graph's history, as every present's goes into the frame
+	// time graph's.
 	{
-		double sum = 0.0;
-		std::size_t n = 0;
-		float longest = 0.0f;
-		for (float v : state.frameTimeHistory.GetData()) {
-			if (v <= 0.0f)
-				continue;
-			sum += v;
-			++n;
-			longest = (std::max)(longest, v);
-		}
-		const float avg = n ? static_cast<float>(sum / static_cast<double>(n)) : kDefaultFrameTimeMs;
-		state.minFrameTime = 0.0f;
-		state.maxFrameTime = longest;
-		const float graphMax = std::clamp((std::max)(avg * 2.0f, longest * 1.1f), Settings::kGraphMinSpread, Settings::kGraphMaxRangeMs);
-		state.smoothedMinFrameTime = 0.0f;
-		// Grows at once to show a spike, shrinks slowly once it left the history.
-		state.smoothedMaxFrameTime = graphMax > state.smoothedMaxFrameTime ?
-		                                 graphMax :
-		                                 state.smoothedMaxFrameTime + Settings::kSmoothingFactor * (graphMax - state.smoothedMaxFrameTime);
+		std::array<float, 64> updates{};
+		const std::size_t count = FrameTiming::TakeUpdateIntervals(updates);
+		for (std::size_t i = 0; i < count; ++i)
+			state.updateTimeHistory.Push(updates[i]);
+		state.updateGraphMax = GraphTop(state.updateTimeHistory.GetData(), state.updateGraphMax, kDefaultFrameTimeMs, Settings::kGraphMinSpread, Settings::kUpdateGraphMaxRangeMs);
 	}
 
 	if (state.isFrameGenerationActive) {
@@ -2292,6 +2373,8 @@ void PerformanceOverlay::UpdateMetrics()
 			r.mainCpuMs = mainCpu > 0.0 && mainPasses > 0.0 ? static_cast<float>((mainCpu - w.mainCpuMs) / mainPasses) : 0.0f;
 			r.mainBusy = mainCpu > 0.0 ? static_cast<float>((mainCpu - w.mainCpuMs) / wallMs) : 0.0f;
 			r.rendersOnMain = FrameTiming::SameThread(FrameTiming::Thread::Main, FrameTiming::Thread::Render);
+			r.mousePerS = state.inputSeen ? static_cast<float>(static_cast<double>(state.lastMouseEvents - w.mouseEvents) / seconds) : 0.0f;
+			r.padPerS = state.inputSeen && input.padConnected ? static_cast<float>(static_cast<double>(state.lastPadPolls - w.padPolls) / seconds) : 0.0f;
 			if (r.presentMs > 0.0f) {
 				state.smoothFrameTimeMs = r.presentMs;
 				state.smoothFps = 1000.0f / r.presentMs;
@@ -2305,6 +2388,8 @@ void PerformanceOverlay::UpdateMetrics()
 		w.passes = passes.passes;
 		w.laneSteps = passes.laneSteps;
 		w.snapshot = snapshot;
+		w.mouseEvents = state.lastMouseEvents;
+		w.padPolls = state.lastPadPolls;
 		state.postFGSmoothFps = state.postFGFps;
 		state.postFGSmoothFrameTimeMs = state.postFGFrameTimeMs;
 
@@ -2331,6 +2416,7 @@ void PerformanceOverlay::UpdateMetrics()
 		};
 		summarise(state.frameTimeHistory.GetData(), state.avgFps, state.low1PctFps);
 		summarise(state.postFGFrameTimeHistory.GetData(), state.postFGAvgFps, state.postFGLow1PctFps);
+		summarise(state.updateTimeHistory.GetData(), state.avgUpdates, state.low1PctUpdates);
 
 		state.updateTimer = 0.0f;
 	}

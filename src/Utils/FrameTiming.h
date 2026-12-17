@@ -8,7 +8,7 @@
  * @brief Frame timing at the points that define it, for the performance overlay.
  *
  * The present interval is stamped where a frame is handed to the swap chain: native mode's present on the submission thread, the
- * Present hook's call elsewhere. The CPU time of the main, render and submission threads comes from their cycle counters. Main-loop
+ * Present hook's call elsewhere. The game update interval is stamped at each main-loop pass. The CPU time of the main, render and submission threads comes from their cycle counters. Main-loop
  * passes and lane steps are counted where the lane runs them, so the overlay can set them beside the rendered frames.
  */
 namespace FrameTiming
@@ -43,7 +43,7 @@ namespace FrameTiming
 	/** @brief Every wait added so far, in ms. Render thread. */
 	double TotalWaitMs();
 
-	/** @brief Main thread, once a pass of the main loop. a_laneStep: the pass ran a simulation step. */
+	/** @brief Main thread, once a pass of the main loop: a game update. a_laneStep: the pass ran a simulation step. */
 	void OnMainPass(bool a_laneStep);
 
 	/**
@@ -52,6 +52,14 @@ namespace FrameTiming
 	 * @return The count written.
 	 */
 	std::size_t TakePresentIntervals(std::span<float> a_out);
+
+	/**
+	 * @brief The game update intervals (main-loop passes) since the last call, in ms, oldest first. One reader: the overlay's metrics, on
+	 * the render thread.
+	 * @param a_out Receives up to its size; older ones of a longer burst are dropped.
+	 * @return The count written.
+	 */
+	std::size_t TakeUpdateIntervals(std::span<float> a_out);
 
 	/** @brief A thread's CPU time so far in ms, from its cycle counter. 0 before the thread registered. Any thread. */
 	double ThreadCpuMs(Thread a_thread);

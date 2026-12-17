@@ -182,6 +182,10 @@ struct PerformanceOverlay : OverlayFeature
 	void DrawFrameTiming();
 	void DrawVRAM();
 	void DrawPostFGFrameTimeGraph();
+	/** @brief The game update graph: each main-loop pass's interval, with the update rate's average and 1% low. */
+	void DrawUpdateGraph();
+	/** @brief The input rate graph: the input thread's mouse events a second at each rendered frame (native only). */
+	void DrawInputGraph();
 
 	// ============================================================================
 	// A/B TESTING FUNCTIONS
@@ -227,6 +231,9 @@ struct PerformanceOverlay : OverlayFeature
 		// Frame time history buffers
 		CircularBuffer<float> frameTimeHistory;
 		CircularBuffer<float> postFGFrameTimeHistory;
+		// Game update intervals (ms, one a main-loop pass) and input events a second (one a rendered frame)
+		CircularBuffer<float> updateTimeHistory;
+		CircularBuffer<float> inputRateHistory;
 
 		// State flags
 		bool isFrameGenerationActive = false;
@@ -267,11 +274,21 @@ struct PerformanceOverlay : OverlayFeature
 		LARGE_INTEGER overlayTimingFrequency = { 0 };
 		LARGE_INTEGER lastUpdateTime = { 0 };
 
-		// Min/max tracking
-		float minFrameTime = 1000.0f;
-		float maxFrameTime = 0.0f;
+		// The frame time graph's range
 		float smoothedMinFrameTime = 0.0f;
 		float smoothedMaxFrameTime = 50.0f;
+		// The update and input graphs' tops, as the frame time graph's: up at once, down slowly.
+		float updateGraphMax = 50.0f;
+		float inputGraphMax = 1000.0f;
+
+		// The game update rate's average and 1% low, over the update graph's history.
+		float avgUpdates = 0.0f;
+		float low1PctUpdates = 0.0f;
+
+		// The input thread's mouse events (Raw Input reports or its DirectInput reads) and gamepad polls at the last rendered frame.
+		std::uint64_t lastMouseEvents = 0;
+		std::uint64_t lastPadPolls = 0;
+		bool inputSeen = false;
 
 		/// The readouts' window (UpdateInterval): its presents, and each counter at its start.
 		struct Window
@@ -287,6 +304,8 @@ struct PerformanceOverlay : OverlayFeature
 			std::uint64_t passes = 0;
 			std::uint64_t laneSteps = 0;
 			std::uint64_t snapshot = 0;
+			std::uint64_t mouseEvents = 0;
+			std::uint64_t padPolls = 0;
 			bool started = false;
 		};
 		Window window;
@@ -307,6 +326,8 @@ struct PerformanceOverlay : OverlayFeature
 			float mainBusy = 0.0f;
 			float mainPassesPerS = 0.0f; // main-loop passes (game updates) a second
 			float laneStepsPerS = 0.0f;  // simulation lane steps a second
+			float mousePerS = 0.0f;      // the input thread's mouse events a second
+			float padPerS = 0.0f;        // its gamepad polls a second, while a pad is connected
 			bool rendersOnMain = false;  // d3d11 and guest: the main thread renders and presents
 		};
 		Readout readout;
@@ -330,6 +351,8 @@ struct PerformanceOverlay : OverlayFeature
 		static constexpr float kGraphMinSpread = 2.0f;               // ms - Minimum graph spread
 		static constexpr float kGraphMaxSpread = 20.0f;              // ms - Maximum graph spread
 		static constexpr float kGraphMaxRangeMs = 100.0f;            // ms - The frame time graph's highest top
+		static constexpr float kUpdateGraphMaxRangeMs = 250.0f;      // ms - The update graph's highest top: a long update shows whole
+		static constexpr float kInputGraphMinRange = 125.0f;         // events/s - The input graph's lowest top
 		static constexpr float kMaxUpdateInterval = 2.0f;            // seconds - Maximum update interval
 		static constexpr float kDefaultWindowPadding = 10.0f;        // pixels - Default window padding
 		static constexpr float kLabelPadding = 100.0f;               // pixels - Padding for labels
@@ -347,6 +370,8 @@ struct PerformanceOverlay : OverlayFeature
 		bool ShowFPS = true;
 		bool ShowPreFGFrameTimeGraph = true;
 		bool ShowPostFGFrameTimeGraph = true;
+		bool ShowUpdateGraph = true;
+		bool ShowInputGraph = true;
 		float UpdateInterval = 0.5f;
 		int FrameHistorySize = 600;  // 10s @ 60fps, 2.5s @ 240fps
 		float TextSize = 1.0f;

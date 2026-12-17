@@ -12,13 +12,52 @@ namespace FrameTiming
 		constexpr std::size_t kRing = 1024;
 		constexpr std::size_t kThreads = static_cast<std::size_t>(Thread::Count);
 
+		/** @brief QPC stamps from one producer thread, read as intervals by one reader. */
+		struct Stamps
+		{
+			std::array<std::atomic<std::int64_t>, kRing> times{};
+			std::atomic<std::uint64_t> written{ 0 };
+			std::uint64_t read = 0;  // the reader's
+			std::int64_t last = 0;   // the reader's
+
+			void Stamp()
+			{
+				LARGE_INTEGER now;
+				QueryPerformanceCounter(&now);
+				const auto slot = written.load(std::memory_order_relaxed);
+				times[slot % kRing].store(now.QuadPart, std::memory_order_relaxed);
+				written.store(slot + 1, std::memory_order_release);
+			}
+
+			std::size_t TakeIntervals(std::span<float> a_out)
+			{
+				static const double qpcToMs = [] {
+					LARGE_INTEGER f;
+					QueryPerformanceFrequency(&f);
+					return 1000.0 / static_cast<double>(f.QuadPart);
+				}();
+				const auto end = written.load(std::memory_order_acquire);
+				// Keep the newest a_out.size() stamps of a longer burst.
+				const std::uint64_t keep = (std::min<std::uint64_t>)(kRing, a_out.size() + 1);
+				if (end - read > keep) {
+					read = end - keep;
+					last = 0;
+				}
+				std::size_t count = 0;
+				for (; read < end; ++read) {
+					const auto t = times[read % kRing].load(std::memory_order_relaxed);
+					if (last != 0 && t > last && count < a_out.size())
+						a_out[count++] = static_cast<float>(static_cast<double>(t - last) * qpcToMs);
+					last = t;
+				}
+				return count;
+			}
+		};
+
 		struct State
 		{
-			std::array<std::atomic<std::int64_t>, kRing> presents{};
-			std::atomic<std::uint64_t> written{ 0 };
-			std::uint64_t read = 0;
-			std::int64_t lastPresent = 0;
-			double qpcToMs = 0.0;
+			Stamps presents;
+			Stamps updates;
 			double waitMs = 0.0;
 			double totalWaitMs = 0.0;
 
@@ -81,17 +120,12 @@ namespace FrameTiming
 
 	void OnPresented()
 	{
-		LARGE_INTEGER now;
-		QueryPerformanceCounter(&now);
-		auto& s = Get();
-		const auto slot = s.written.load(std::memory_order_relaxed);
-		s.presents[slot % kRing].store(now.QuadPart, std::memory_order_relaxed);
-		s.written.store(slot + 1, std::memory_order_release);
+		Get().presents.Stamp();
 	}
 
 	bool Stamping()
 	{
-		return Get().written.load(std::memory_order_acquire) != 0;
+		return Get().presents.written.load(std::memory_order_acquire) != 0;
 	}
 
 	void AddWaitMs(double a_ms)
@@ -117,31 +151,17 @@ namespace FrameTiming
 		s.passes.fetch_add(1, std::memory_order_relaxed);
 		if (a_laneStep)
 			s.laneSteps.fetch_add(1, std::memory_order_relaxed);
+		s.updates.Stamp();
 	}
 
 	std::size_t TakePresentIntervals(std::span<float> a_out)
 	{
-		auto& s = Get();
-		if (s.qpcToMs == 0.0) {
-			LARGE_INTEGER f;
-			QueryPerformanceFrequency(&f);
-			s.qpcToMs = 1000.0 / static_cast<double>(f.QuadPart);
-		}
-		const auto written = s.written.load(std::memory_order_acquire);
-		// Keep the newest a_out.size() presents of a longer burst.
-		const std::uint64_t keep = (std::min<std::uint64_t>)(kRing, a_out.size() + 1);
-		if (written - s.read > keep) {
-			s.read = written - keep;
-			s.lastPresent = 0;
-		}
-		std::size_t count = 0;
-		for (; s.read < written; ++s.read) {
-			const auto t = s.presents[s.read % kRing].load(std::memory_order_relaxed);
-			if (s.lastPresent != 0 && t > s.lastPresent && count < a_out.size())
-				a_out[count++] = static_cast<float>(static_cast<double>(t - s.lastPresent) * s.qpcToMs);
-			s.lastPresent = t;
-		}
-		return count;
+		return Get().presents.TakeIntervals(a_out);
+	}
+
+	std::size_t TakeUpdateIntervals(std::span<float> a_out)
+	{
+		return Get().updates.TakeIntervals(a_out);
 	}
 
 	double ThreadCpuMs(Thread a_thread)
