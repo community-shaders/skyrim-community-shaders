@@ -345,7 +345,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		if (s.empty) {
 			s.level = target > 0.0 ? Level::Slack : Level::Floor;
 			s.budgetMs = 0.0;
-		} else if (drainRequested || Vram::Target::Over() || DrainSize(stats) || Util::MenuState::Open(Util::MenuState::Menu::Loading)) {
+		} else if (drainRequested || Vram::Target().Over() || DrainSize(stats) || Util::MenuState::Open(Util::MenuState::Menu::Loading)) {
 			s.level = Level::Drain;
 			s.budgetMs = 0.0;
 			ZoneScopedN("CS.FreeSlice");
@@ -487,7 +487,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		const std::uint64_t presents = g_presents.fetch_add(1, std::memory_order_relaxed) + 1;
 		device->Get().SetDeferredEpoch(presents);
 		const rhi::DeferredFreeStats stats = device->Get().DeferredFrees();
-		Vram::Target::SetPendingFrees(stats.bytes[0]);
+		Vram::Target().SetPendingFrees(stats.bytes[0]);
 		const std::uint64_t backlog = stats.bytes[0] + stats.bytes[1];
 		const std::uint64_t age = Age(stats);
 		AddMax(g_counts.peakCount, stats.count);

@@ -49,7 +49,7 @@ struct VRAMBudget : Feature
 
 	struct Settings
 	{
-		float ThresholdPercent = Vram::Target::kDefaultPercent;  // Share of the driver's VRAM budget to keep to: Vram/Target.h. At 100, cells are never unloaded.
+		float ThresholdPercent = org::services::memory::BudgetTarget::kDefaultPercent;  // Share of the driver's VRAM budget to keep to: Vram/Target.h. At 100, cells are never unloaded.
 		bool DeferTextureAllocation = true;  // DXVK backs a texture without initial data at its first use. Read when the device is made.
 	};
 

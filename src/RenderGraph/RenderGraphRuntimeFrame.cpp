@@ -153,7 +153,7 @@ namespace
 		static const bool always = Switches::On("CS_ORG_DEFRAG"), never = Switches::Off("CS_ORG_DEFRAG");
 		static const bool windows = !Switches::Off("CS_ORG_WINDOW_MOVES");
 		auto& mover = org::relocation::Mover::Get();
-		const bool shared = a_native && !never && (always || Vram::Target::Over());
+		const bool shared = a_native && !never && (always || Vram::Target().Over());
 		if (mover.Running()) {
 			mover.SetSharedOn(shared);
 			return;
@@ -235,7 +235,7 @@ void RenderGraphRuntime::SealPresented()
 		}
 		StartMover(impl->native);
 		// Short of memory, the frame placement closes its gaps without waiting for quiet.
-		impl->host->SetFramePlacementMemoryShort(Vram::Target::Over());
+		impl->host->SetFramePlacementMemoryShort(Vram::Target().Over());
 		RenderGraph::Relocation::MoveLoadFrame();
 	}
 	// Empty allocator blocks go back to the driver over the video memory target.

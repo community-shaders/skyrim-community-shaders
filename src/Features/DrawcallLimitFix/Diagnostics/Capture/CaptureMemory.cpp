@@ -309,8 +309,8 @@ namespace DCLF::Capture
 			"Bytes, as of the controller's last tick. budget: the driver's; target: the most the process may use; used: what it uses, free space in "
 			"memory blocks included; other: of that, what is not windows, smoothed; allowance: what the windows are fitted to; pull-back: mips held back";
 		j["memory"] = { { "card", stats.cardBytes }, { "driverBudget", stats.driverBudgetBytes }, { "budget", stats.budgetBytes }, { "target", stats.targetBytes },
-			{ "targetPercent", Vram::Target::Percent() }, { "overTarget", Vram::Target::Over() }, { "used", stats.usedBytes }, { "inSystemMemory", stats.overflowBytes },
-			{ "other", stats.otherBytes }, { "outsideAllocators", stats.outsideBytes }, { "cellsReleasing", Vram::Target::Releasing() } };
+			{ "targetPercent", Vram::Target().Percent() }, { "overTarget", Vram::Target().Over() }, { "used", stats.usedBytes }, { "inSystemMemory", stats.overflowBytes },
+			{ "other", stats.otherBytes }, { "outsideAllocators", stats.outsideBytes }, { "cellsReleasing", Vram::Target().Releasing() } };
 		j["windows"] = { { "allowance", stats.allowanceBytes }, { "resident", stats.residentBytes }, { "wanted", stats.wantedBytes }, { "wantedOnScreen", stats.visibleBytes },
 			{ "full", stats.fullBytes }, { "distancePullback", stats.distancePullback }, { "onScreenPullback", stats.visiblePullback } };
 		j["textures"] = { { "streamed", stats.textures }, { "withWindow", stats.withWindow }, { "pinned", stats.pinned }, { "fullForNativeDraws", stats.nativeFull },

@@ -936,8 +936,8 @@ namespace TextureStreaming
 			const std::uint64_t total = used + a_controller.outsideBytes + overflow + slack;
 			std::uint64_t other = (total > resident ? total - resident : 0) + std::min(windowSlack, resident / kWindowSlackShare);
 			// Cells on their way out, and memory released but not yet freed, make room without the windows' help.
-			other -= std::min(other, Vram::Target::Releasing());
-			other -= std::min(other, Vram::Target::PendingFrees());
+			other -= std::min(other, Vram::Target().Releasing());
+			other -= std::min(other, Vram::Target().PendingFrees());
 			// A rise counts within a second or so, and a fall takes tens: a window just replaced is still held for a while, and a load's spike passes.
 			if (!a_controller.measured)
 				a_controller.otherBytes = other;
@@ -948,9 +948,9 @@ namespace TextureStreaming
 			a_controller.measured = true;
 
 			const std::uint64_t cap = std::uint64_t(GetSettings().budgetMB) << 20;
-			const std::uint64_t budget = Vram::Target::Budget(driverBudget);
-			const std::uint64_t target = Vram::Target::Limit(driverBudget);
-			a_allowance = Policy::Allowance({ budget, Vram::Target::Aim(driverBudget), Vram::Target::Highest(driverBudget), cap }, a_controller.otherBytes);
+			const std::uint64_t budget = Vram::Target().Budget(driverBudget);
+			const std::uint64_t target = Vram::Target().Limit(driverBudget);
+			a_allowance = Policy::Allowance({ budget, Vram::Target().Aim(driverBudget), Vram::Target().Highest(driverBudget), cap }, a_controller.otherBytes);
 
 			g_cardBytes.store(heapSize, std::memory_order_relaxed);
 			g_driverBudgetBytes.store(driverBudget, std::memory_order_relaxed);

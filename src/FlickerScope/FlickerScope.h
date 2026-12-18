@@ -57,7 +57,7 @@ namespace FlickerScope
 		std::uint32_t warmFrames = 30;       // tested frames that only learn the floors before any cell may flag
 		std::filesystem::path outDir;
 		bool fingerprint = true;
-		bool dumpFeatures = false;  // every readback into features.bin, for tests/FlickerScopeCore's replay
+		bool dumpFeatures = false;  // every readback into features.bin, for the replay in ORGModuleServices' tests/FlickerScope
 		Injector injector;
 	};
 

@@ -212,8 +212,8 @@ void VRAMBudget::RestoreDefaultSettings()
 
 void VRAMBudget::EarlyPrepass()
 {
-	Vram::Target::SetPercent(settings.ThresholdPercent);
-	Vram::SetDxvkDefragPressure(Vram::Target::Percent());
+	Vram::Target().SetPercent(settings.ThresholdPercent);
+	Vram::SetDxvkDefragPressure(Vram::Target().Percent());
 }
 
 void VRAMBudget::PostPostLoad()
@@ -254,9 +254,9 @@ bool VRAMBudget::Sample()
 	if (!adapter || FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
 		return false;
 	// Memory released and waiting to be freed is about to go: no cell is unloaded for it.
-	const std::uint64_t pending = Vram::Target::PendingFrees();
+	const std::uint64_t pending = Vram::Target().PendingFrees();
 	usage = info.CurrentUsage > pending ? info.CurrentUsage - pending : 0;
-	budget = Vram::Target::Budget(info.Budget);
+	budget = Vram::Target().Budget(info.Budget);
 	return true;
 }
 
@@ -387,7 +387,7 @@ void VRAMBudget::Tick()
 					std::chrono::duration<double>(std::chrono::steady_clock::duration(hold)).count());
 			}
 			phase = Phase::kIdle;
-			Vram::Target::SetReleasing(0);
+			Vram::Target().SetReleasing(0);
 			break;
 		}
 	case Phase::kIdle:
@@ -397,10 +397,10 @@ void VRAMBudget::Tick()
 	// At 100% the cells are the game's own business; the target still holds for the rest.
 	if (settings.ThresholdPercent >= 100.0f)
 		return;
-	const double targetMiB = Vram::Target::Aim(budget.load()) / kMiB;
+	const double targetMiB = Vram::Target().Aim(budget.load()) / kMiB;
 	if (usageMiB <= targetMiB)
 		hold = holdUntil = 0;
-	if (usage.load() <= Vram::Target::Limit(budget.load())) {
+	if (usage.load() <= Vram::Target().Limit(budget.load())) {
 		exhausted = false;
 		return;
 	}
@@ -432,7 +432,7 @@ void VRAMBudget::Tick()
 	stepUsageMiB = usageMiB;
 	stepExcessMiB = usageMiB - targetMiB;
 	stepCells = unloaded;
-	Vram::Target::SetReleasing(stepLearns ? static_cast<std::uint64_t>(unloaded * mibPerCell * kMiB) : 0);
+	Vram::Target().SetReleasing(stepLearns ? static_cast<std::uint64_t>(unloaded * mibPerCell * kMiB) : 0);
 	phase = Phase::kReleasing;
 	phaseEnd = Now() + Ticks(kRelease);
 	logger::info("[VRAM Budget] {:.0f} of {:.0f} MiB, target {:.0f}: asked for {} cells at {:.0f} MiB a cell; {} in {:.1f} ms", usageMiB, budgetMiB, targetMiB, cells, mibPerCell, what, ms);

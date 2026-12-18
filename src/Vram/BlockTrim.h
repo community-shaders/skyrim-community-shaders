@@ -3,14 +3,9 @@
 #include <cstdint>
 
 /**
- * @brief Gives ORG's allocator's empty blocks back to the driver when the process is over its video memory target.
- *
- * The allocator frees a block that empties only when a second one is already empty, or when the budget is exceeded at that
- * moment. Each pool keeps one empty block in reserve, and nothing looks at the empty blocks again when the budget falls later
- * (another application takes video memory while the game runs in the background). Once a second, and at once when the game
- * window gets the focus back, this reads the budget again; while use is over the shared target (Vram/Target.h), or system memory
- * at 90% of its own budget, it frees every empty block of that kind, the reserve blocks included. An empty block holds no allocation, so nothing the GPU
- * uses goes. Nothing moves: free space inside blocks that still hold allocations is the mover's (org::relocation::Mover).
+ * @brief CS's instance of ORGModuleServices' empty-block trim (Memory/BlockTrim.h) on the shared video memory target
+ * (Vram/Target.h). Over the target, it frees ORG's allocator's empty blocks; the deferred free queue (Native/FreeSlice.h) learns
+ * the budget at each check and is drained when its memory alone pushes use past the limit.
  */
 namespace Vram::BlockTrim
 {

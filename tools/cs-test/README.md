@@ -508,7 +508,7 @@ max_events = 0          # optional limits: also kinds, instance, min_recall, max
 | `floor=<f>`, `ratio=<f>` | The smallest change that counts (default 0.05) and how far over the place's usual noise it must be (default 4) |
 | `area`, `strong`, `minratio`, `blink`, `isolation`, `warm`, `scale`, `depth` | The finer gates; `Desc` in `FlickerScope.h` explains each |
 | `inject[=<seed>]`, `period=<frames>`, `kinds=<bits>` | Draws known artifacts into the instance's own copy, to measure how many it finds. The shown frame stays clean |
-| `record` | Keeps every readback in `features.bin`, for `tests/FlickerScopeCore` |
+| `record` | Keeps every readback in `features.bin`, for the replay in ORGModuleServices' `tests/FlickerScope` |
 
 Each instance writes `<run>/flickerscope/<name>/`: `events.jsonl` (kind, how many frames it held, strength, rectangle, the frames'
 presents and snapshots, the camera), `crops/` (a strip of the frames around an event), `summary.json` and `fingerprint.bin`. The kinds
