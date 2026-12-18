@@ -27,7 +27,6 @@ namespace UProfWindow
 		// signals StateChangeProcessed once it has acted. Only a collection started with --start-paused listens.
 		constexpr wchar_t kSharedObject[] = L"Global\\AMDPROFILER_CPUPROF_SHARED_OBJ";
 		constexpr wchar_t kRequested[] = L"Global\\AMDTProfileControl_StateChangeRequested_%u";
-		constexpr wchar_t kProcessed[] = L"Global\\AMDTProfileControl_StateChangeProcessed_%u";
 		constexpr wchar_t kProfilerName[] = L"AMD Cpu Profiling";
 		constexpr std::uint32_t kSlots = 8;
 		constexpr std::size_t kSlotSize = 0x210;
@@ -39,7 +38,6 @@ namespace UProfWindow
 		// Set once by Install, before any zone can open, and read without a lock after.
 		std::vector<std::string> g_names;
 		std::atomic<bool> g_active{ false };
-		bool g_strict = false;
 
 		// Everything below changes under the lock, so a pause on one thread cannot land after a resume on another that opened
 		// the window again.
@@ -49,7 +47,6 @@ namespace UProfWindow
 		std::uint32_t g_slot = kSlots;
 		std::uint32_t g_slotPid = 0;
 		HANDLE g_requested = nullptr;
-		HANDLE g_processed = nullptr;
 		std::chrono::steady_clock::time_point g_nextLook{};
 		std::uint64_t g_windows = 0;
 		std::uint64_t g_missed = 0;
@@ -74,11 +71,9 @@ namespace UProfWindow
 
 		void DropSlot()
 		{
-			for (auto* handle : { &g_requested, &g_processed }) {
-				if (*handle)
-					CloseHandle(*handle);
-				*handle = nullptr;
-			}
+			if (g_requested)
+				CloseHandle(g_requested);
+			g_requested = nullptr;
 			g_slot = kSlots;
 			g_slotPid = 0;
 		}
@@ -109,8 +104,6 @@ namespace UProfWindow
 				wchar_t eventName[96];
 				swprintf_s(eventName, kRequested, slot);
 				g_requested = OpenEventW(EVENT_MODIFY_STATE, FALSE, eventName);
-				swprintf_s(eventName, kProcessed, slot);
-				g_processed = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, eventName);
 				if (!g_requested) {
 					DropSlot();
 					continue;
@@ -133,8 +126,6 @@ namespace UProfWindow
 			}
 			std::atomic_ref<std::uint8_t>(g_shared[g_slot * kSlotSize]).store(a_paused ? 1 : 0, std::memory_order_release);
 			SetEvent(g_requested);
-			if (g_strict && g_processed && WaitForSingleObject(g_processed, 100) == WAIT_OBJECT_0)
-				ResetEvent(g_processed);
 			g_requestUs += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
 		}
 
@@ -153,11 +144,10 @@ namespace UProfWindow
 		g_names = Switches::List("CS_UPROF_WINDOW");
 		if (g_names.empty())
 			return;
-		g_strict = Switches::On("CS_UPROF_STRICT");
 		std::string list;
 		for (const auto& name : g_names)
 			list += (list.empty() ? "" : ", ") + name;
-		logger::info("[uProf] profiling window: {} ({})", list, g_strict ? "strict" : "asynchronous");
+		logger::info("[uProf] profiling window: {}", list);
 		g_active.store(true, std::memory_order_release);
 		basic_telemetry::SetScopeHook(&Hook);
 	}

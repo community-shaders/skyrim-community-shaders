@@ -9,7 +9,6 @@ namespace
 {
 	constexpr std::uint32_t kEngineBuffer = 0x40000;
 
-	bool g_enlarge = true;
 	std::atomic<std::uint64_t> g_groups{ 0 };     // groups read from cache files
 	std::atomic<std::uint64_t> g_oversized{ 0 };  // of those, ones larger than the engine's buffer
 	std::atomic<std::uint32_t> g_largest{ 0 };    // bytes
@@ -25,8 +24,8 @@ namespace
 			g_groups.fetch_add(1, std::memory_order_relaxed);
 			for (auto largest = g_largest.load(std::memory_order_relaxed); bytes > largest && !g_largest.compare_exchange_weak(largest, bytes, std::memory_order_relaxed););
 			if (bytes > kEngineBuffer && g_oversized.fetch_add(1, std::memory_order_relaxed) == 0)
-				logger::info("[Engine Fixes] Grass Cache Read: a cached grass group has {} blades ({} bytes), more than the engine's {} byte read buffer{}",
-					a_count, bytes, kEngineBuffer, g_enlarge ? "" : "; the fix is off, so the read overruns it");
+				logger::info("[Engine Fixes] Grass Cache Read: a cached grass group has {} blades ({} bytes), more than the engine's {} byte read buffer",
+					a_count, bytes, kEngineBuffer);
 			groupBytes = bytes;
 			void* const group = func(a_group, a_center, a_extent, a_visible, a_triangles, a_count, a_stream, a_shorts);
 			groupBytes = 0;
@@ -39,7 +38,7 @@ namespace
 	{
 		static void* thunk(RE::ScrapHeap* a_heap, std::size_t a_size, std::uint32_t a_alignment)
 		{
-			return func(a_heap, g_enlarge ? std::max<std::size_t>(a_size, groupBytes) : a_size, a_alignment);
+			return func(a_heap, std::max<std::size_t>(a_size, groupBytes), a_alignment);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -57,10 +56,6 @@ void GrassCacheReadFix::Install()
 		logger::warn("[Engine Fixes] {} not applied: unexpected code at the grass cache's read buffer (another mod or an unverified runtime)", GetName());
 		return;
 	}
-	g_enlarge = !Switches::Off("CS_GRASS_CACHE_READ");
-	if (!g_enlarge)
-		logger::info("[Engine Fixes] {} off (CS_GRASS_CACHE_READ=0)", GetName());
-
 	stl::detour_thunk<ReadGroup>(constructor);
 	if (!ReadGroup::func.address())
 		return;
