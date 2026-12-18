@@ -33,7 +33,7 @@ private:
 	};
 
 	/** @brief Names of the adaptation ping-pong pair for this frame: (previous, output). */
-	static std::pair<const char*, const char*> GetTextureNames();
+	std::pair<const char*, const char*> GetTextureNames() const;
 
 	/** @brief Compiles the sun mask shader and creates its constant buffer and sampler on first use. */
 	bool EnsureSunMaskResources();
