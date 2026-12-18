@@ -1,0 +1,315 @@
+// volk must precede every Vulkan header in this translation unit (ExternalWork.h).
+#include <rhi_interop_vulkan.h>
+
+#include "RenderGraph/Engine/Tripwire/ForeignDraws/EngineMirrors.h"
+
+#include "RenderGraph/Engine/Tripwire/ForeignDraws/SideDevice.h"
+#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/ExternalWork.h"
+#include "RenderGraph/RenderGraphRuntime.h"
+#include "Utils/D3D.h"
+
+#include <Resources/Resource.h>
+
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
+{
+	struct Mirror
+	{
+		winrt::com_ptr<ID3D11Texture2D> source;  // the engine's texture handle, kept so its address is never reused for another
+		rhi::ResourceHandle backing{};           // the engine texture's image when the mirror was made
+		std::shared_ptr<SideDevice::RingTexture> texture;
+		std::string name;
+		UINT mips = 1, layers = 1;
+	};
+
+	namespace
+	{
+		/** @brief A view of a mirror, for a view handle or made by a plugin on the side device. */
+		struct View
+		{
+			winrt::com_ptr<IUnknown> key;   // what the view stands for, kept so its address is never reused
+			winrt::com_ptr<IUnknown> side;  // the side device's view on the mirror
+			MirrorPtr mirror;
+		};
+
+		struct Cache
+		{
+			std::mutex lock;
+			std::unordered_map<const void*, MirrorPtr> byTexture;  // engine texture handle -> its current mirror
+			std::unordered_map<const void*, View> byHandle;        // engine view handle -> the view on its mirror
+			std::unordered_map<const void*, View> made;            // a plugin's side view on a mirror -> its mirror
+			std::unordered_set<const void*> refused;               // engine textures that cannot be mirrored (logged once each)
+		};
+
+		Cache& GetCache()
+		{
+			static auto* cache = new Cache;  // never destroyed: plugins' lists may still hold views at exit
+			return *cache;
+		}
+
+		std::atomic<std::uint64_t> g_copies{ 0 };
+		std::atomic<bool> g_anyMade{ false };
+
+		bool SameBacking(const rhi::ResourceHandle& a_left, const rhi::ResourceHandle& a_right)
+		{
+			return a_left.index == a_right.index && a_left.generation == a_right.generation;
+		}
+
+		/** @brief a_texture's mirror, made or remade (a new size or backing) under the cache lock. Null when it cannot be mirrored. */
+		MirrorPtr MirrorOfLocked(Cache& a_cache, SideDevice::Backend& a_side, ID3D11Texture2D* a_texture)
+		{
+			if (!a_texture || a_cache.refused.contains(a_texture))
+				return nullptr;
+			const auto graph = GraphResourceOf(a_texture);
+			const auto api = graph ? graph->GetAPIResource() : rhi::Resource{};
+			const auto backing = api.GetHandle();
+			if (auto found = a_cache.byTexture.find(a_texture); found != a_cache.byTexture.end() && SameBacking(found->second->backing, backing))
+				return found->second;
+			const auto info = Describe(a_texture);
+			const std::string name = fmt::format("ForeignDraws::Mirror {}", info.name.empty() ? "engine texture" : info.name);
+			if (!graph || !backing.valid()) {
+				a_cache.refused.insert(a_texture);
+				logger::warn("[ORG] foreign draws: {} has no native image; a plugin's bind of it stays null", name);
+				return nullptr;
+			}
+			D3D11_TEXTURE2D_DESC desc{};
+			a_texture->GetDesc(&desc);
+			auto texture = desc.SampleDesc.Count == 1 ? a_side.MakeMirror(name.c_str(), desc, api) : nullptr;
+			if (!texture) {
+				// A new backing may succeed where this one failed (a resize): only a texture that never mirrored is refused for good.
+				if (!a_cache.byTexture.contains(a_texture)) {
+					a_cache.refused.insert(a_texture);
+					logger::warn("[ORG] foreign draws: {} ({}x{}, format {}, {} samples) cannot be mirrored; a plugin's bind of it stays null", name, desc.Width,
+						desc.Height, static_cast<int>(desc.Format), desc.SampleDesc.Count);
+				}
+				return nullptr;
+			}
+			auto mirror = std::make_shared<Mirror>();
+			mirror->source.copy_from(a_texture);
+			mirror->backing = backing;
+			mirror->texture = std::move(texture);
+			mirror->name = name;
+			D3D11_TEXTURE2D_DESC made{};
+			mirror->texture->texture->GetDesc(&made);
+			mirror->mips = made.MipLevels;
+			mirror->layers = made.ArraySize;
+			logger::info("[ORG] foreign draws: {} ({}x{}, format {}) mirrored on the side device; native copies it at each present whose lists bind it",
+				name, made.Width, made.Height, static_cast<int>(made.Format));
+			a_cache.byTexture[a_texture] = mirror;
+			return mirror;
+		}
+
+		/** @brief The engine texture handle a view handle views, with a reference. */
+		winrt::com_ptr<ID3D11Texture2D> TextureOf(ID3D11View* a_view)
+		{
+			winrt::com_ptr<ID3D11Resource> resource;
+			a_view->GetResource(resource.put());
+			return resource ? resource.try_as<ID3D11Texture2D>() : nullptr;
+		}
+
+		/**
+		 * @brief The view on a mirror for an engine view handle, made with a_make (the side device's create on the mirror texture with
+		 * the handle's description). Null when the view's texture cannot be mirrored.
+		 */
+		template <class ViewT, class DescT, class MakeFn>
+		ViewT* ViewFor(SideDevice::Backend& a_side, ViewT* a_handle, MirrorPtr& a_used, MakeFn&& a_make)
+		{
+			auto& cache = GetCache();
+			std::lock_guard guard(cache.lock);
+			const auto texture = TextureOf(a_handle);
+			auto mirror = MirrorOfLocked(cache, a_side, texture.get());
+			if (!mirror)
+				return nullptr;
+			auto& view = cache.byHandle[a_handle];
+			if (view.mirror != mirror || !view.side) {
+				DescT desc{};
+				a_handle->GetDesc(&desc);
+				winrt::com_ptr<ViewT> made;
+				if (FAILED(a_make(mirror->texture->texture.get(), &desc, made.put())) || !made) {
+					static std::once_flag s_logged;
+					std::call_once(s_logged, [&] { logger::warn("[ORG] foreign draws: a view of {} could not be made on its mirror", mirror->name); });
+					cache.byHandle.erase(a_handle);
+					return nullptr;
+				}
+				view.key.copy_from(static_cast<IUnknown*>(a_handle));
+				// Kept as the view's own pointer (not a QueryInterface for IUnknown), so it casts back.
+				view.side.copy_from(static_cast<IUnknown*>(made.get()));
+				view.mirror = mirror;
+			}
+			a_used = mirror;
+			return static_cast<ViewT*>(view.side.get());
+		}
+
+		/** @brief A plugin's create of a view on an engine texture handle: made on its mirror and remembered. */
+		template <class ViewT, class DescT, class MakeFn>
+		HRESULT CreateOnMirror(SideDevice::Backend& a_side, ID3D11Resource* a_resource, const DescT* a_desc, ViewT** a_out, MakeFn&& a_make)
+		{
+			if (!a_resource || !IsHandle(a_resource))
+				return a_make(a_resource, a_desc, a_out);
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			if (FAILED(a_resource->QueryInterface(IID_PPV_ARGS(texture.put()))))
+				texture = nullptr;
+			auto& cache = GetCache();
+			std::lock_guard guard(cache.lock);
+			auto mirror = MirrorOfLocked(cache, a_side, texture.get());
+			if (!mirror)
+				return a_make(nullptr, a_desc, a_out);
+			const HRESULT result = a_make(mirror->texture->texture.get(), a_desc, a_out);
+			if (SUCCEEDED(result) && a_out && *a_out) {
+				auto& view = cache.made[*a_out];
+				view.key.copy_from(static_cast<IUnknown*>(*a_out));
+				view.mirror = std::move(mirror);
+				g_anyMade.store(true, std::memory_order_release);
+			}
+			return result;
+		}
+	}
+
+	ID3D11ShaderResourceView* ShaderResource(SideDevice::Backend& a_side, ID3D11ShaderResourceView* a_handle, MirrorPtr& a_used)
+	{
+		return ViewFor<ID3D11ShaderResourceView, D3D11_SHADER_RESOURCE_VIEW_DESC>(a_side, a_handle, a_used,
+			[&](ID3D11Resource* a_texture, const D3D11_SHADER_RESOURCE_VIEW_DESC* a_desc, ID3D11ShaderResourceView** a_out) {
+				return a_side.device->CreateShaderResourceView(a_texture, a_desc, a_out);
+			});
+	}
+
+	ID3D11DepthStencilView* DepthStencil(SideDevice::Backend& a_side, ID3D11DepthStencilView* a_handle, MirrorPtr& a_used)
+	{
+		return ViewFor<ID3D11DepthStencilView, D3D11_DEPTH_STENCIL_VIEW_DESC>(a_side, a_handle, a_used,
+			[&](ID3D11Resource* a_texture, const D3D11_DEPTH_STENCIL_VIEW_DESC* a_desc, ID3D11DepthStencilView** a_out) {
+				return a_side.device->CreateDepthStencilView(a_texture, a_desc, a_out);
+			});
+	}
+
+	HRESULT CreateShaderResourceView(SideDevice::Backend& a_side, ID3D11Resource* a_resource, const D3D11_SHADER_RESOURCE_VIEW_DESC* a_desc,
+		ID3D11ShaderResourceView** a_out)
+	{
+		return CreateOnMirror(a_side, a_resource, a_desc, a_out,
+			[&](ID3D11Resource* a_texture, const D3D11_SHADER_RESOURCE_VIEW_DESC* a_d, ID3D11ShaderResourceView** a_o) {
+				return a_side.device->CreateShaderResourceView(a_texture, a_d, a_o);
+			});
+	}
+
+	HRESULT CreateDepthStencilView(SideDevice::Backend& a_side, ID3D11Resource* a_resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* a_desc,
+		ID3D11DepthStencilView** a_out)
+	{
+		return CreateOnMirror(a_side, a_resource, a_desc, a_out,
+			[&](ID3D11Resource* a_texture, const D3D11_DEPTH_STENCIL_VIEW_DESC* a_d, ID3D11DepthStencilView** a_o) {
+				return a_side.device->CreateDepthStencilView(a_texture, a_d, a_o);
+			});
+	}
+
+	MirrorPtr UsedBy(const void* a_sideView)
+	{
+		if (!a_sideView || !g_anyMade.load(std::memory_order_acquire))
+			return nullptr;
+		auto& cache = GetCache();
+		std::lock_guard guard(cache.lock);
+		const auto found = cache.made.find(a_sideView);
+		return found != cache.made.end() ? found->second.mirror : nullptr;
+	}
+
+	void Refresh(std::span<const MirrorPtr> a_mirrors)
+	{
+		if (a_mirrors.empty())
+			return;
+		struct Copy
+		{
+			MirrorPtr mirror;
+			std::shared_ptr<org::Resource> source;
+		};
+		auto copies = std::make_shared<std::vector<Copy>>();
+		std::vector<ExternalWork::Access> accesses;
+		for (const auto& mirror : a_mirrors) {
+			auto source = GraphResourceOf(mirror->source.get());
+			// The engine texture changed size or backing since: the next bind makes a new mirror, and this one keeps its last copy.
+			if (!source || !SameBacking(source->GetAPIResource().GetHandle(), mirror->backing))
+				continue;
+			accesses.push_back(ExternalWork::CopySource(*source));
+			copies->push_back({ mirror, std::move(source) });
+		}
+		if (copies->empty())
+			return;
+		ZoneScopedN("CS.ForeignDraws.MirrorCopies");
+		const bool submitted = ExternalWork::SubmitInOrder("foreign draws: engine texture mirrors", accesses, [&](rhi::CommandList& a_list) {
+			for (const auto& copy : *copies) {
+				const auto target = copy.mirror->texture->image.Get().GetHandle();
+				const auto source = copy.source->GetAPIResource().GetHandle();
+				const auto rest = copy.mirror->texture->rest;
+				rhi::TextureBarrier before{};
+				before.texture = target;
+				before.range.mipCount = copy.mirror->mips;
+				before.range.layerCount = copy.mirror->layers;
+				before.beforeLayout = rest;
+				before.afterLayout = rhi::ResourceLayout::CopyDest;
+				before.afterSync = rhi::ResourceSyncState::Copy;
+				before.afterAccess = rhi::ResourceAccessType::CopyDest;
+				// Every copy writes the whole texture.
+				before.discard = true;
+				if (rest != rhi::ResourceLayout::CopyDest)
+					a_list.Barriers({ { &before, 1 }, {}, {} });
+				for (UINT layer = 0; layer < copy.mirror->layers; ++layer)
+					for (UINT mip = 0; mip < copy.mirror->mips; ++mip) {
+						rhi::TextureCopyRegion to{};
+						to.texture = target;
+						to.mip = mip;
+						to.arraySlice = layer;
+						rhi::TextureCopyRegion from{};
+						from.texture = source;
+						from.mip = mip;
+						from.arraySlice = layer;
+						a_list.CopyTextureRegion(to, from);
+					}
+				rhi::TextureBarrier after = before;
+				after.beforeLayout = rhi::ResourceLayout::CopyDest;
+				after.afterLayout = rest;
+				after.beforeSync = rhi::ResourceSyncState::Copy;
+				after.beforeAccess = rhi::ResourceAccessType::CopyDest;
+				after.afterSync = rhi::ResourceSyncState::All;
+				after.afterAccess = rhi::ResourceAccessType::Common;
+				after.discard = false;
+				if (rest != rhi::ResourceLayout::CopyDest)
+					a_list.Barriers({ { &after, 1 }, {}, {} });
+			}
+			// The side device's commands come later on the same queue and know nothing of these writes.
+			auto full = rhi::FullMemoryBarrier();
+			rhi::BarrierBatch barriers{};
+			barriers.globals = { &full, 1u };
+			a_list.Barriers(barriers); }, copies);
+		if (!submitted)
+			return;
+		g_copies.fetch_add(copies->size(), std::memory_order_relaxed);
+		// The copy is an entry on the submission thread's queue: the side device submits straight to the queue, so it waits for it.
+		RenderGraphRuntime::Get().DrainSubmissions("foreign draws' engine texture mirrors", true);
+	}
+
+	void BeginUse(SideDevice::Backend& a_side, std::span<const MirrorPtr> a_mirrors)
+	{
+		for (const auto& mirror : a_mirrors)
+			a_side.BeginUse(*mirror->texture);
+	}
+
+	void EndUse(SideDevice::Backend& a_side, std::span<const MirrorPtr> a_mirrors)
+	{
+		for (const auto& mirror : a_mirrors)
+			a_side.EndUse(*mirror->texture);
+	}
+
+	std::uint64_t Copies()
+	{
+		return g_copies.load(std::memory_order_relaxed);
+	}
+
+	void AddUnique(std::vector<MirrorPtr>& a_list, const MirrorPtr& a_mirror)
+	{
+		if (a_mirror && std::ranges::find(a_list, a_mirror) == a_list.end())
+			a_list.push_back(a_mirror);
+	}
+}

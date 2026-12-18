@@ -6,18 +6,19 @@
 
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
-#include "Testing/Internal.h"
-#include "Utils/GameThread.h"
+#	include "Testing/ForeignDepth.h"
+#	include "Testing/Internal.h"
+#	include "Utils/GameThread.h"
 
-#include "Features/ScreenshotFeature.h"
-#include "Globals.h"
-#include "State.h"
-#include "Utils/Switches.h"
-#include "Vram/MemProbe.h"
-#include "Vram/SpillLab.h"
+#	include "Features/ScreenshotFeature.h"
+#	include "Globals.h"
+#	include "State.h"
+#	include "Utils/Switches.h"
+#	include "Vram/MemProbe.h"
+#	include "Vram/SpillLab.h"
 
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
-#include "RenderGraph/Frame/Revision.h"
+#	include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#	include "RenderGraph/Frame/Revision.h"
 
 namespace Testing
 {
@@ -435,6 +436,7 @@ namespace Testing
 
 	void OnGameUpdate()
 	{
+		ForeignDepth::OnGameUpdate();
 		stepClock.fetch_add(1, std::memory_order_relaxed);
 		updatedSincePresent.store(true, std::memory_order_relaxed);
 		stepsDue.store(true, std::memory_order_relaxed);

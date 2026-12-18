@@ -185,6 +185,12 @@ Game thread, inside Main::Update's call of Main::DrawFrame (`MainUpdate_DrawFram
 The test steps (`Testing::OnGamePresent`) run later, after the engine's frame-job wait: a step can run engine code, such as a
 `coc`, which must not run beside the engine's job lists.
 
+Lockstep (setting "Multithreaded engine" off under Graphics API, switch `CS_ORG_NATIVE_LOCKSTEP`) starts no render
+thread: the game thread runs the render half right after Publish, so input, update and render run in order on one thread, as
+frames that draw the interface inline do. There is no update-rate cap or Pace wait, presentation interpolation is off, the
+Reflex sleep stays at the input poll and the simulation lane is off (`CS_SIM_LANE=off` unless set). A foreign present does
+not wait for the next frame (`RenderThread::ServeForeignPresent`).
+
 Render thread (`RenderThread::RenderHalf`), in a loop:
 
 1. Present pacing (`Native::PacePresent`), then the Reflex sleep (when on), so the render takes the newest snapshot when it wakes.

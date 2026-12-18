@@ -6,6 +6,8 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Utils/D3D.h"
 
+#include <rhi_interop.h>
+
 #if defined(CS_ORG_HAS_D3D12)
 #	include <d3d11on12.h>
 #	include <d3d12.h>
@@ -21,6 +23,23 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 		{
 			winrt::com_ptr<ID3D12Resource> resource;
 		};
+
+		/** @brief The typeless format of a depth format, which D3D11 needs to view the depth as a shader resource. Others as they are. */
+		DXGI_FORMAT Typeless(DXGI_FORMAT a_format)
+		{
+			switch (a_format) {
+			case DXGI_FORMAT_D24_UNORM_S8_UINT:
+				return DXGI_FORMAT_R24G8_TYPELESS;
+			case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+				return DXGI_FORMAT_R32G8X24_TYPELESS;
+			case DXGI_FORMAT_D32_FLOAT:
+				return DXGI_FORMAT_R32_TYPELESS;
+			case DXGI_FORMAT_D16_UNORM:
+				return DXGI_FORMAT_R16_TYPELESS;
+			default:
+				return a_format;
+			}
+		}
 
 		/**
 		 * @brief D3D11On12 on the native D3D12 device: plugins' D3D11 work runs on native's own device and graphics queue. No second
@@ -75,6 +94,63 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::SideDevice
 				ID3D11Resource* wrapped[] = { ring->texture.get() };
 				on12->ReleaseWrappedResources(wrapped, 1);
 				return ring;
+			}
+
+			/**
+			 * A mirror is native's, with the engine texture's own description, so the copy is between like resources. It rests in the
+			 * copy destination state: native copies into it as it is, and D3D11On12 takes it from there and gives it back there.
+			 * Depth cannot have simultaneous access, so it is acquired around the side device's use.
+			 */
+			std::shared_ptr<RingTexture> MakeMirror(const char* a_name, const D3D11_TEXTURE2D_DESC& a_desc, rhi::Resource a_source) override
+			{
+				rhi::D3D12ResourceInfo info{};
+				auto* source = rhi::QueryNativeResource(a_source, rhi::RHI_IID_D3D12_RESOURCE, &info, sizeof(info)) ? static_cast<ID3D12Resource*>(info.resource) :
+				                                                                                                      nullptr;
+				if (!source) {
+					logger::warn("[ORG] foreign draws: {}: the engine texture has no D3D12 resource to mirror", a_name);
+					return nullptr;
+				}
+				D3D12_RESOURCE_DESC desc = source->GetDesc();
+				if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1) {
+					logger::warn("[ORG] foreign draws: {}: only single-sampled 2D engine textures are mirrored", a_name);
+					return nullptr;
+				}
+				const bool depth = (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) != 0;
+				desc.Format = Typeless(desc.Format);
+				desc.Alignment = 0;
+				desc.Flags &= depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+				D3D12_HEAP_PROPERTIES heap{};
+				heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+				auto mirror = std::make_shared<D3D12RingTexture>();
+				if (const HRESULT result = d3d12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+						IID_PPV_ARGS(mirror->resource.put()));
+					FAILED(result)) {
+					logger::warn("[ORG] foreign draws: D3D12 could not make {} ({}x{}, format {}, {:#x})", a_name, desc.Width, desc.Height,
+						static_cast<int>(desc.Format), static_cast<std::uint32_t>(result));
+					return nullptr;
+				}
+				const std::wstring wideName(a_name, a_name + std::strlen(a_name));
+				mirror->resource->SetName(wideName.c_str());
+				D3D11_RESOURCE_FLAGS flags{};
+				flags.BindFlags = D3D11_BIND_SHADER_RESOURCE | (depth ? D3D11_BIND_DEPTH_STENCIL : 0u) |
+				                  (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET ? D3D11_BIND_RENDER_TARGET : 0u);
+				flags.MiscFlags = a_desc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE;
+				if (const HRESULT result = on12->CreateWrappedResource(mirror->resource.get(), &flags, D3D12_RESOURCE_STATE_COPY_DEST,
+						D3D12_RESOURCE_STATE_COPY_DEST, IID_PPV_ARGS(mirror->texture.put()));
+					FAILED(result)) {
+					logger::warn("[ORG] foreign draws: D3D11On12 could not wrap {} ({:#x})", a_name, static_cast<std::uint32_t>(result));
+					return nullptr;
+				}
+				mirror->image = ::RenderGraph::ImportD3D12Resource(Native::Device()->Get(), mirror->resource.get(), a_name);
+				if (!mirror->image) {
+					logger::warn("[ORG] foreign draws: {} could not be imported", a_name);
+					return nullptr;
+				}
+				mirror->rest = rhi::ResourceLayout::CopyDest;
+				// A wrapped resource starts acquired; it is released until the side device reads it.
+				ID3D11Resource* wrapped[] = { mirror->texture.get() };
+				on12->ReleaseWrappedResources(wrapped, 1);
+				return mirror;
 			}
 
 			void BeginUse(RingTexture& a_ring) override

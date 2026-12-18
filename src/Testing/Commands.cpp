@@ -8,6 +8,7 @@
 #	include "Features/CameraLatencyFix/LateLook.h"
 #	include "Snapshot/EngineReads.h"
 #	include "Snapshot/FrameCamera.h"
+#	include "Testing/ForeignDepth.h"
 #	include "Testing/Internal.h"
 
 #	include "CSEditor/EditorWindow.h"
@@ -2604,6 +2605,21 @@ namespace Testing
 					logger::info("[TEST] foreignpresent: {} presents from the main thread in {:.0f} ms, {} failed", count,
 						std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), failed);
 				});
+				return true;
+			});
+			// "foreigndepth": <updates>, a draw from outside CS and the game in each of that many game updates, binding the engine's main
+			// depth and colour as another plugin would (Testing/ForeignDepth.h); "foreigndepth": check, the run fails when it drew but
+			// native's side device read no engine texture.
+			RegisterCommand("foreigndepth", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg == "check")
+					return ForeignDepth::Check(a_error);
+				std::uint32_t updates = 0;
+				const auto parsed = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), updates);
+				if (parsed.ec != std::errc{} || parsed.ptr != a_arg.data() + a_arg.size() || !updates || updates > 100000) {
+					a_error = fmt::format("'{}' is not check or a count from 1 to 100000", a_arg);
+					return false;
+				}
+				ForeignDepth::Start(updates);
 				return true;
 			});
 			// "cursor": <x>,<y>, the menu cursor moved to that fraction of its bounds (MenuCursor::SetPosition, SE 80430 / AE 82542, which

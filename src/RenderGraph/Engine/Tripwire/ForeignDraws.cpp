@@ -4,6 +4,7 @@
 #include "Globals.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws/EngineMirrors.h"
 #include "RenderGraph/Engine/Tripwire/ForeignDraws/SideDevice.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/TripwireHandles.h"
@@ -50,10 +51,12 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			std::array<float, 4> blendFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
 			UINT sampleMask = 0xffffffffu;
 			bool onOverlay = true;  // render target 0 is the overlay
+			std::vector<EngineMirrors::MirrorPtr> mirrors;  // engine textures the open list reads through their mirrors
 
 			// Under lock: the owner sets them at its boundary, the presenting thread reads them.
 			std::mutex lock;
 			winrt::com_ptr<ID3D11CommandList> latest;
+			std::vector<EngineMirrors::MirrorPtr> latestMirrors;  // the mirrors latest reads
 			bool executed = false;
 			Clock::time_point boundary{};
 		};
@@ -466,7 +469,16 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			} else
 				views[i] = a_views[i];
 		}
-		a_context->OMSetRenderTargets(count, a_views ? views.data() : nullptr, a_depth && IsHandle(a_depth) ? nullptr : a_depth);
+		ID3D11DepthStencilView* depth = a_depth;
+		if (a_depth && NativeSide()) {
+			EngineMirrors::MirrorPtr used = IsHandle(a_depth) ? nullptr : EngineMirrors::UsedBy(a_depth);
+			if (IsHandle(a_depth))
+				depth = Side() ? EngineMirrors::DepthStencil(*Side(), a_depth, used) : nullptr;
+			if (used && t_record)
+				EngineMirrors::AddUnique(t_record->mirrors, used);
+		} else if (a_depth && IsHandle(a_depth))
+			depth = nullptr;
+		a_context->OMSetRenderTargets(count, a_views ? views.data() : nullptr, depth);
 		auto* const record = t_record.get();
 		if (!record)
 			return;
@@ -555,13 +567,17 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		record->touched = false;
 		record->drew = false;
 		record->poisoned = false;
+		auto mirrors = std::exchange(record->mirrors, {});
 		std::lock_guard guard(record->lock);
 		record->boundary = Clock::now();
 		if (drew) {
 			record->latest = std::move(list);
+			record->latestMirrors = std::move(mirrors);
 			record->executed = false;
-		} else if (record->executed)
+		} else if (record->executed) {
 			record->latest = nullptr;
+			record->latestMirrors.clear();
+		}
 	}
 
 	void Composite(IDXGISwapChain* a_swapChain)
@@ -799,6 +815,34 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		return std::ranges::any_of(a_objects, [](const void* a_object) { return a_object && IsHandle(a_object); });
 	}
 
+	ID3D11ShaderResourceView* ShaderResource(ID3D11ShaderResourceView* a_view)
+	{
+		if (!a_view || !NativeSide())
+			return Plain(a_view);
+		EngineMirrors::MirrorPtr used;
+		ID3D11ShaderResourceView* view = a_view;
+		if (IsHandle(a_view)) {
+			auto* side = Side();
+			view = side ? EngineMirrors::ShaderResource(*side, a_view, used) : nullptr;
+		} else
+			used = EngineMirrors::UsedBy(a_view);
+		if (used && t_record)
+			EngineMirrors::AddUnique(t_record->mirrors, used);
+		return view;
+	}
+
+	HRESULT CreateSideShaderResourceView(ID3D11Resource* a_resource, const D3D11_SHADER_RESOURCE_VIEW_DESC* a_desc, ID3D11ShaderResourceView** a_out)
+	{
+		auto* side = Side();
+		return side ? EngineMirrors::CreateShaderResourceView(*side, a_resource, a_desc, a_out) : E_FAIL;
+	}
+
+	HRESULT CreateSideDepthStencilView(ID3D11Resource* a_resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* a_desc, ID3D11DepthStencilView** a_out)
+	{
+		auto* side = Side();
+		return side ? EngineMirrors::CreateDepthStencilView(*side, a_resource, a_desc, a_out) : E_FAIL;
+	}
+
 	void ComposeNative()
 	{
 		if (!NativeSide() || !Enabled())
@@ -806,16 +850,21 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		EndThreadFrame();
 		auto& state = GetState();
 		std::vector<winrt::com_ptr<ID3D11CommandList>> lists;
+		std::vector<EngineMirrors::MirrorPtr> mirrors;
 		{
 			const auto now = Clock::now();
 			std::lock_guard guard(state.lock);
 			for (auto& thread : state.threads) {
 				std::lock_guard threadGuard(thread->lock);
-				if (thread->latest && now - thread->boundary > kStaleList)
+				if (thread->latest && now - thread->boundary > kStaleList) {
 					thread->latest = nullptr;
+					thread->latestMirrors.clear();
+				}
 				if (!thread->latest)
 					continue;
 				lists.push_back(thread->latest);
+				for (const auto& mirror : thread->latestMirrors)
+					EngineMirrors::AddUnique(mirrors, mirror);
 				thread->executed = true;
 			}
 		}
@@ -873,11 +922,16 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		}
 		auto& slot = ring.slots[target];
 
+		// The engine textures the lists read, as this frame left them.
+		EngineMirrors::Refresh(mirrors);
+
 		ScopedPerfEvent event("CS foreign draws");
 		static constexpr FLOAT kClear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		immediate->ClearRenderTargetView(overlayRtv.get(), kClear);
+		EngineMirrors::BeginUse(*side, mirrors);
 		for (auto& list : lists)
 			immediate->ExecuteCommandList(list.get(), FALSE);
+		EngineMirrors::EndUse(*side, mirrors);
 
 		// Mode 3 with blending off: the ring texture gets straight alpha for ImGui's own blend.
 		static constexpr struct

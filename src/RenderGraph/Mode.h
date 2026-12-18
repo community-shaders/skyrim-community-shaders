@@ -1,7 +1,8 @@
 #pragma once
 
 // The graphics mode: which runtime renders the game and whether the render graph runs. It is worked out once at boot
-// (Resolve), from the switches GraphicsAPI::ApplyAtBoot leaves: CS_ORG_NATIVE, CS_ORG_NATIVE_BACKEND, CS_ORG and CS_NATIVE_D3D11.
+// (Resolve), from the switches GraphicsAPI::ApplyAtBoot leaves: CS_ORG_NATIVE, CS_ORG_NATIVE_BACKEND, CS_ORG_NATIVE_LOCKSTEP, CS_ORG and
+// CS_NATIVE_D3D11.
 // Every "which mode is this" question reads it. Native::Active() asks something else: whether native mode's device exists yet.
 
 namespace RenderGraph::Mode
@@ -42,6 +43,13 @@ namespace RenderGraph::Mode
 		const auto kind = Current();
 		return kind == Kind::NativeVulkan || kind == Kind::NativeD3D12;
 	}
+
+	/**
+	 * @brief Native mode in lockstep (CS_ORG_NATIVE_LOCKSTEP=1, the menu's "Multithreaded engine" off): every routed update renders on
+	 * the game thread right after its game frame, and the game thread waits for it before the next update. No render thread, no
+	 * simulation lane, no presentation interpolation. False outside native mode. Any thread, after Resolve.
+	 */
+	bool Lockstep();
 
 	inline bool Guest() { return Current() == Kind::Guest; }
 

@@ -37,8 +37,10 @@
  * Native mode has no D3D11 device of its own, so other plugins get a side device on native's own device and graphics queue
  * (ForeignDraws/SideDevice.h): DXVK on Vulkan, D3D11On12 on D3D12. Their creates on the engine's device go to it, their
  * context calls go to deferred contexts as in guest mode, and their copies, updates, maps and queries go to its immediate context.
- * A call that names one of the engine's handles there is dropped: the two devices share no D3D11 objects. At native's present the
- * lists run into the overlay target, which is copied into one of three ring textures with straight alpha. Ring textures stay in
+ * The two devices share no D3D11 objects: an engine texture a plugin binds as a shader resource or depth, or makes a view of, is
+ * read through its mirror instead (ForeignDraws/EngineMirrors.h), a copy native makes at the present that runs the list. Other
+ * engine handles are null there, and a copy or update that names one is dropped. At native's present the lists run into the
+ * overlay target, which is copied into one of three ring textures with straight alpha. Ring textures stay in
  * the state both devices use them in (GENERAL on Vulkan, common on D3D12), so native reads them as they are. CS's ImGui frame
  * draws the newest finished texture full-screen on its background draw list, so plugins' overlays show a frame or two late. A
  * ring texture is reused only after the GPU finished the frames that read it.
@@ -72,7 +74,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	 */
 	ID3D11DeviceContext* For(const void* a_caller, bool a_draws);
 
-	/** @brief A foreign OMSetRenderTargets on a_context: handle render targets become the overlay target, a handle depth view none. */
+	/**
+	 * @brief A foreign OMSetRenderTargets on a_context: handle render targets become the overlay target. A handle depth view becomes
+	 * its mirror's in native mode (EngineMirrors), none in guest mode.
+	 */
 	void SetRenderTargets(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth);
 
 	/**
@@ -111,6 +116,18 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	 * the newest overlay texture instead, which holds the plugins' overlays alone.
 	 */
 	void ServePresentedShot(IDXGISwapChain* a_swapChain);
+
+	/**
+	 * @brief A shader resource view a plugin binds, as its deferred context takes it: a guest handle's DXVK view; in native mode an
+	 * engine view's mirror view (null when it cannot be mirrored), and the mirror goes with the thread's list. Any thread.
+	 */
+	ID3D11ShaderResourceView* ShaderResource(ID3D11ShaderResourceView* a_view);
+
+	/** @brief Native mode, a plugin's CreateShaderResourceView on the side device: on an engine texture, a view of its mirror. */
+	HRESULT CreateSideShaderResourceView(ID3D11Resource* a_resource, const D3D11_SHADER_RESOURCE_VIEW_DESC* a_desc, ID3D11ShaderResourceView** a_out);
+
+	/** @brief Native mode, a plugin's CreateDepthStencilView on the side device: on an engine texture, a view of its mirror. */
+	HRESULT CreateSideDepthStencilView(ID3D11Resource* a_resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* a_desc, ID3D11DepthStencilView** a_out);
 
 	/** @brief Native mode: the side device a device call from a_caller goes to, or null when the call is not another plugin's. */
 	ID3D11Device* NativeDevice(const void* a_caller);
@@ -206,6 +223,17 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			for (UINT i = 0; i < count; ++i)
 				items[i] = Plain(a_items[i]);
 			return reinterpret_cast<T* const*>(items.data());
+		}
+
+		/** @brief Shader resource views go through ShaderResource: native mode reads an engine texture through its mirror. */
+		ID3D11ShaderResourceView* const* Array(ID3D11ShaderResourceView* const* a_items, UINT a_count)
+		{
+			if (!a_items)
+				return nullptr;
+			const UINT count = (std::min)(a_count, static_cast<UINT>(items.size()));
+			for (UINT i = 0; i < count; ++i)
+				items[i] = ShaderResource(a_items[i]);
+			return reinterpret_cast<ID3D11ShaderResourceView* const*>(items.data());
 		}
 
 		/** @brief Array with Essential's check, for vertex buffers. */

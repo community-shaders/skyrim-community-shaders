@@ -12,6 +12,7 @@ namespace RenderGraph::Mode
 	{
 		constexpr int kUnresolved = -1;
 		std::atomic<int> g_kind{ kUnresolved };
+		std::atomic<bool> g_lockstep{ false };
 
 		Kind FromSwitches()
 		{
@@ -42,9 +43,14 @@ namespace RenderGraph::Mode
 	{
 		const auto kind = FromSwitches();
 		int unresolved = kUnresolved;
+		const bool native = kind == Kind::NativeVulkan || kind == Kind::NativeD3D12;
+		const bool lockstep = native && Switches::On("CS_ORG_NATIVE_LOCKSTEP");
+		if (!native && Switches::On("CS_ORG_NATIVE_LOCKSTEP"))
+			logger::info("[ORG] CS_ORG_NATIVE_LOCKSTEP=1 has no effect outside native mode: {} runs on one thread already", Name(kind));
+		g_lockstep.store(lockstep, std::memory_order_relaxed);
 		if (!g_kind.compare_exchange_strong(unresolved, static_cast<int>(kind), std::memory_order_acq_rel))
 			Fatal("graphics mode", "resolved twice");
-		logger::info("[ORG] graphics mode: {}", Name(kind));
+		logger::info("[ORG] graphics mode: {}{}", Name(kind), lockstep ? ", lockstep (input, update and render in order on the main thread)" : "");
 	}
 
 	Kind Current()
@@ -53,6 +59,12 @@ namespace RenderGraph::Mode
 		if (kind == kUnresolved)
 			Fatal("graphics mode", "read before the boot resolved it (Mode::Resolve after GraphicsAPI::ApplyAtBoot)");
 		return static_cast<Kind>(kind);
+	}
+
+	bool Lockstep()
+	{
+		(void)Current();
+		return g_lockstep.load(std::memory_order_relaxed);
 	}
 
 	const char* Name(Kind a_kind)

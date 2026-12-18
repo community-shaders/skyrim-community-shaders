@@ -1,4 +1,5 @@
-// Graphics API: the menu's choice between DXVK Vulkan, native Vulkan, native D3D12 and system D3D11, applied at the next start.
+// Graphics API: the menu's choice between DXVK Vulkan, native Vulkan, native D3D12 and system D3D11, and whether native is
+// multithreaded, applied at the next start.
 
 #include "Features/GraphicsAPI.h"
 
@@ -23,6 +24,7 @@ namespace
 	{
 		GraphicsAPI::Mode mode = GraphicsAPI::Mode::DXVK;
 		GraphicsAPI::Source source = GraphicsAPI::Source::Default;
+		bool multithreaded = true;
 	};
 
 	Boot g_boot;
@@ -55,19 +57,32 @@ namespace
 		return mode;
 	}
 
-	/** @brief The menu's saved choice, read from SettingsUser.json, or Mode::Count when it holds none. */
-	GraphicsAPI::Mode FromSettings()
+	/** @brief The menu's saved choices, read from SettingsUser.json. */
+	struct Saved
 	{
+		GraphicsAPI::Mode mode = GraphicsAPI::Mode::Count;  // Count when the file holds none
+		bool multithreaded = true;                          // on when the file holds none, as before the choice existed
+	};
+
+	Saved FromSettings()
+	{
+		Saved saved;
 		const auto settings = Util::FileHelpers::ReadJsonObject(Util::PathHelpers::GetSettingsUserPath(), "user config (Graphics API)");
 		if (!settings)
-			return GraphicsAPI::Mode::Count;
+			return saved;
 		const auto feature = settings->find("Graphics API");
 		if (feature == settings->end() || !feature->is_object())
-			return GraphicsAPI::Mode::Count;
-		const auto mode = feature->find("Mode");
-		if (mode == feature->end() || !mode->is_string())
-			return GraphicsAPI::Mode::Count;
-		return GraphicsAPI::FromKey(mode->get<std::string>());
+			return saved;
+		if (const auto mode = feature->find("Mode"); mode != feature->end() && mode->is_string())
+			saved.mode = GraphicsAPI::FromKey(mode->get<std::string>());
+		if (const auto threads = feature->find("Multithreaded"); threads != feature->end() && threads->is_boolean())
+			saved.multithreaded = threads->get<bool>();
+		return saved;
+	}
+
+	bool IsNative(GraphicsAPI::Mode a_mode)
+	{
+		return a_mode == GraphicsAPI::Mode::NativeVulkan || a_mode == GraphicsAPI::Mode::NativeD3D12;
 	}
 
 	/**
@@ -75,7 +90,7 @@ namespace
 	 * next start, so it must not wait for the menu's Save button: without that, a restart found no choice and ran on the default.
 	 * Every choice is written, the default's too, so a later change of the default does not move a user who chose a mode.
 	 */
-	bool SaveChoice(GraphicsAPI::Mode a_mode)
+	bool SaveChoice(GraphicsAPI::Mode a_mode, bool a_multithreaded)
 	{
 		const auto path = Util::PathHelpers::GetSettingsUserPath();
 		json settings = json::object();
@@ -93,9 +108,11 @@ namespace
 		if (!feature.is_object())
 			feature = json::object();
 		feature["Mode"] = GraphicsAPI::Key(a_mode);
+		feature["Multithreaded"] = a_multithreaded;
 		if (!Util::FileHelpers::WriteJsonAtomically(path, settings, 1, "config (Graphics API)"))
 			return false;
-		logger::info("[Graphics API] Saved {} for the next start in {}", GraphicsAPI::Key(a_mode), path.string());
+		logger::info("[Graphics API] Saved {} ({}) for the next start in {}", GraphicsAPI::Key(a_mode), a_multithreaded ? "multithreaded" : "lockstep",
+			path.string());
 		return true;
 	}
 
@@ -204,36 +221,78 @@ bool GraphicsAPI::Available(Mode a_mode)
 	}
 }
 
+namespace
+{
+	/**
+	 * @brief Native lockstep for a_boot: CS_ORG_NATIVE_LOCKSTEP when set, multithreaded in a test run without it, else the menu's
+	 * choice. In lockstep it sets the switch (RenderGraph::Mode reads it) and turns the simulation lane off unless CS_SIM_LANE is set.
+	 */
+	void ApplyThreading(Boot& a_boot, const Saved& a_saved)
+	{
+		if (Switches::IsSet("CS_ORG_NATIVE_LOCKSTEP"))
+			a_boot.multithreaded = !Switches::On("CS_ORG_NATIVE_LOCKSTEP");
+		else if (Testing::Configured())
+			a_boot.multithreaded = true;
+		else
+			a_boot.multithreaded = a_saved.multithreaded;
+		if (!IsNative(a_boot.mode)) {
+			a_boot.multithreaded = true;
+			return;
+		}
+		if (a_boot.multithreaded)
+			return;
+		Switches::Set("CS_ORG_NATIVE_LOCKSTEP", "1");
+		// The lane steps the world beside the main thread's updates; lockstep runs the engine's own order.
+		if (!Switches::IsSet("CS_SIM_LANE"))
+			Switches::Set("CS_SIM_LANE", "off");
+		else
+			logger::info("[Graphics API] lockstep with CS_SIM_LANE={} as set", Switches::Value("CS_SIM_LANE"));
+		logger::info("[Graphics API] multithreaded engine off: input, update and render in order on the main thread");
+	}
+}
+
 void GraphicsAPI::ApplyAtBoot()
 {
 	Boot boot{ DefaultMode(), Source::Default };
+	const Saved saved = Testing::Configured() ? Saved{} : FromSettings();
 	if (const auto mode = FromSwitches(); mode != Mode::Count) {
 		// Set by the user or a test configuration: left exactly as it is.
-		boot = { mode, Source::Environment };
+		boot.mode = mode;
+		boot.source = Source::Environment;
+		ApplyThreading(boot, saved);
 		g_boot = boot;
 		logger::info("[Graphics API] {} (set by the switches: CS_ORG_NATIVE={}, CS_ORG_NATIVE_BACKEND={}, CS_NATIVE_D3D11={})", ModeName(mode),
 			Switches::Value("CS_ORG_NATIVE"), Switches::Value("CS_ORG_NATIVE_BACKEND"), Switches::Value("CS_NATIVE_D3D11"));
 		return;
 	}
 	if (Testing::Configured()) {
-		boot = { Mode::DXVK, Source::TestRun };
+		boot.mode = Mode::DXVK;
+		boot.source = Source::TestRun;
 	} else if (const auto ini = FromIni(); ini != Mode::Count) {
-		boot = { ini, Source::Ini };
-	} else if (const auto menu = FromSettings(); menu != Mode::Count) {
-		boot = { menu, Source::Menu };
+		boot.mode = ini;
+		boot.source = Source::Ini;
+	} else if (saved.mode != Mode::Count) {
+		boot.mode = saved.mode;
+		boot.source = Source::Menu;
 	}
 	if (!Available(boot.mode)) {
 		logger::error("[Graphics API] {} (set by {}) is not in this build; running on DXVK Vulkan", ModeName(boot.mode), SourceName(boot.source));
 		boot.mode = Mode::DXVK;
 	}
-	g_boot = boot;
 	if (boot.mode == Mode::D3D11) {
 		Switches::Set("CS_NATIVE_D3D11", "1");
 	} else if (boot.mode != Mode::DXVK) {
 		Switches::Set("CS_ORG_NATIVE", "1");
 		Switches::Set("CS_ORG_NATIVE_BACKEND", boot.mode == Mode::NativeD3D12 ? "d3d12" : "vulkan");
 	}
+	ApplyThreading(boot, saved);
+	g_boot = boot;
 	logger::info("[Graphics API] {} (set by {})", ModeName(boot.mode), SourceName(boot.source));
+}
+
+bool GraphicsAPI::BootMultithreaded()
+{
+	return g_boot.multithreaded;
 }
 
 GraphicsAPI::Mode GraphicsAPI::BootMode()
@@ -254,41 +313,48 @@ std::string GraphicsAPI::GetDisplayName()
 std::pair<std::string, std::vector<std::string>> GraphicsAPI::GetFeatureSummary()
 {
 	return { T(TKEY("description"), "Chooses the graphics API Community Shaders runs the game on. Takes effect after a restart."),
-		{ T(TKEY("key_feature_1"), "DXVK Vulkan: the game's Direct3D 11 translated to Vulkan"),
-			T(TKEY("key_feature_2"), "Native Vulkan: no DXVK, the render graph owns the device (default)"),
-			T(TKEY("key_feature_3"), "Native Direct3D 12: as native Vulkan, on Direct3D 12 (experimental)"),
-			T(TKEY("key_feature_4"), "System Direct3D 11: the game's own Direct3D 11, no DXVK and no render graph (legacy)") } };
+		{ T(TKEY("key_feature_2"), "Vulkan: Community Shaders draws the game on its own Vulkan device (default)"),
+			T(TKEY("key_feature_3"), "DirectX 12: the same on a Direct3D 12 device"),
+			T(TKEY("key_feature_5"), "Multithreaded engine: rendering on its own thread; off runs everything in the game's own order, for compatibility"),
+			T(TKEY("key_feature_4"), "Direct3D 11: the game's own Direct3D 11, no render graph (for testing)"),
+			T(TKEY("key_feature_1"), "DXVK guest: the game's Direct3D 11 translated to Vulkan (legacy)") } };
 }
 
 void GraphicsAPI::DrawSettings()
 {
 	const auto& theme = Menu::GetSingleton()->GetTheme();
 	const std::array<const char*, static_cast<size_t>(Mode::Count)> labels = {
-		T(TKEY("mode_dxvk"), "DXVK Vulkan"),
-		T(TKEY("mode_vulkan"), "Native Vulkan (experimental)"),
-		T(TKEY("mode_d3d12"), "Native Direct3D 12 (experimental)"),
-		T(TKEY("mode_d3d11"), "System Direct3D 11 (legacy)"),
+		T(TKEY("mode_dxvk"), "DXVK guest (legacy)"),
+		T(TKEY("mode_vulkan"), "Vulkan"),
+		T(TKEY("mode_d3d12"), "DirectX 12"),
+		T(TKEY("mode_d3d11"), "Direct3D 11 (testing)"),
 	};
 	const std::array<const char*, static_cast<size_t>(Mode::Count)> tooltips = {
-		T(TKEY("mode_dxvk_tooltip"), "DXVK translates the game's Direct3D 11 to Vulkan. The most complete and tested mode."),
-		T(TKEY("mode_vulkan_tooltip"), "No DXVK: Community Shaders makes its own Vulkan device and draws the game through its render graph."),
-		T(TKEY("mode_d3d12_tooltip"), "No DXVK: as Native Vulkan, on a Direct3D 12 device. Some features are not available yet."),
-		T(TKEY("mode_d3d11_tooltip"), "No DXVK and no render graph: the system's Direct3D 11 runtime, as the game ships. Graph features are off."),
+		T(TKEY("mode_dxvk_tooltip"), "DXVK translates the game's Direct3D 11 to Vulkan and Community Shaders draws beside it. Kept for comparison; turn Multithreaded engine off on Vulkan or DirectX 12 for compatibility instead."),
+		T(TKEY("mode_vulkan_tooltip"), "Community Shaders makes its own Vulkan device and draws the game through its render graph. The default."),
+		T(TKEY("mode_d3d12_tooltip"), "As Vulkan, on a Direct3D 12 device. Some features are not available yet."),
+		T(TKEY("mode_d3d11_tooltip"), "No render graph: the system's Direct3D 11 runtime, as the game ships. Graph features are off. For testing."),
 	};
+	// The order the menu lists them in: the native APIs first.
+	static constexpr std::array kOrder{ Mode::NativeVulkan, Mode::NativeD3D12, Mode::D3D11, Mode::DXVK };
 
 	const auto boot = BootMode();
 	const auto source = BootSource();
-	ImGui::Text("%s %s", T(TKEY("running_on"), "Running on:"), labels[static_cast<size_t>(boot)]);
+	const bool bootNative = IsNative(boot);
+	if (bootNative && !BootMultithreaded())
+		ImGui::Text("%s %s, %s", T(TKEY("running_on"), "Running on:"), labels[static_cast<size_t>(boot)], T(TKEY("running_lockstep"), "lockstep"));
+	else
+		ImGui::Text("%s %s", T(TKEY("running_on"), "Running on:"), labels[static_cast<size_t>(boot)]);
 
 	const bool overridden = source == Source::Environment || source == Source::Ini || source == Source::TestRun;
 	ImGui::Spacing();
 	ImGui::TextUnformatted(T(TKEY("next_start"), "At the next start:"));
-	for (int i = 0; i < static_cast<int>(Mode::Count); ++i) {
-		const auto mode = static_cast<Mode>(i);
+	for (const auto mode : kOrder) {
+		const auto i = static_cast<size_t>(mode);
 		Util::DisableGuard disable(!Available(mode));
 		if (ImGui::RadioButton(labels[i], selected == mode) && selected != mode) {
 			selected = mode;
-			SaveChoice(mode);
+			SaveChoice(selected, multithreaded);
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::TextUnformatted(tooltips[i]);
@@ -296,8 +362,18 @@ void GraphicsAPI::DrawSettings()
 				ImGui::TextUnformatted(T(TKEY("not_built"), "This build does not include this mode."));
 		}
 	}
+	{
+		Util::DisableGuard disable(!IsNative(selected));
+		if (ImGui::Checkbox(T(TKEY("multithreaded"), "Multithreaded engine"), &multithreaded))
+			SaveChoice(selected, multithreaded);
+		Util::SettingHint(T(TKEY("multithreaded_tooltip"),
+			"On: Community Shaders renders on its own thread while the game updates, and non-player characters can step at their own rate. "
+			"Off: input, the game's update and rendering run one after the other on the game's main thread, as the game does without "
+			"Community Shaders. Turn it off when another mod misbehaves. Vulkan and DirectX 12 only."));
+	}
 
 	ImGui::Spacing();
+	const bool threadingChanged = IsNative(selected) && bootNative && multithreaded != BootMultithreaded();
 	if (overridden) {
 		const char* why = source == Source::Ini ?
 		                      T(TKEY("override_ini"), "GraphicsAPI.ini ([Override] Mode) sets the mode, so this choice applies only once that line is removed.") :
@@ -307,7 +383,7 @@ void GraphicsAPI::DrawSettings()
 		ImGui::PushTextWrapPos(0.0f);
 		ImGui::TextColored(theme.StatusPalette.Warning, "%s", why);
 		ImGui::PopTextWrapPos();
-	} else if (selected != boot) {
+	} else if (selected != boot || threadingChanged) {
 		ImGui::TextColored(theme.StatusPalette.RestartNeeded, "%s", T(TKEY("restart"), "Restart the game to switch the graphics API."));
 	}
 }
@@ -315,19 +391,24 @@ void GraphicsAPI::DrawSettings()
 void GraphicsAPI::LoadSettings(json& o_json)
 {
 	selected = DefaultMode();
+	multithreaded = true;
 	if (const auto found = o_json.find("Mode"); found != o_json.end() && found->is_string()) {
 		const auto mode = FromKey(found->get<std::string>());
 		if (mode != Mode::Count)
 			selected = mode;
 	}
+	if (const auto found = o_json.find("Multithreaded"); found != o_json.end() && found->is_boolean())
+		multithreaded = found->get<bool>();
 }
 
 void GraphicsAPI::SaveSettings(json& o_json)
 {
 	o_json["Mode"] = Key(selected);
+	o_json["Multithreaded"] = multithreaded;
 }
 
 void GraphicsAPI::RestoreDefaultSettings()
 {
 	selected = DefaultMode();
+	multithreaded = true;
 }

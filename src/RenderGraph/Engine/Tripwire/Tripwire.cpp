@@ -1706,7 +1706,9 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11ShaderResourceView** a_out)
 	{
 		TW_DEVICE_SITE(CreateShaderResourceView);
-		TW_FOREIGN_DEVICE(CreateShaderResourceView(ForeignDraws::Plain(a_resource), a_desc, a_out));
+		// An engine texture is read through its mirror there (ForeignDraws/EngineMirrors.h).
+		if (twNative && ForeignDraws::NativeDevice(twCaller))
+			return ForeignDraws::CreateSideShaderResourceView(a_resource, a_desc, a_out);
 		if (twNative && IsHandle(a_resource))
 			return MakeNativeView(a_resource, a_desc, a_out, "SRV", [](ID3D11Resource* r, const D3D11_SHADER_RESOURCE_VIEW_DESC& d, Options&& o) {
 				return ::RenderGraph::Engine::Tripwire::CreateShaderResourceView(r, d, std::move(o));
@@ -1742,7 +1744,8 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11DepthStencilView** a_out)
 	{
 		TW_DEVICE_SITE(CreateDepthStencilView);
-		TW_FOREIGN_DEVICE(CreateDepthStencilView(ForeignDraws::Plain(a_resource), a_desc, a_out));
+		if (twNative && ForeignDraws::NativeDevice(twCaller))
+			return ForeignDraws::CreateSideDepthStencilView(a_resource, a_desc, a_out);
 		if (twNative && IsHandle(a_resource))
 			return MakeNativeView(a_resource, a_desc, a_out, "DSV", [](ID3D11Resource* r, const D3D11_DEPTH_STENCIL_VIEW_DESC& d, Options&& o) {
 				return ::RenderGraph::Engine::Tripwire::CreateDepthStencilView(r, d, std::move(o));
