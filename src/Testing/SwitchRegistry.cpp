@@ -124,6 +124,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_GPU_TIMERS" },
 			{ .name = "CS_GRASS_CACHE_READ", .key = "cs.grass_cache_read", .kind = Test, .description = "0: the engine reads a cached grass group into its fixed 256 KB buffer again, which a larger group overruns into the game's heap (Grass Cache Read Fix off)" },
 			{ .name = "CS_GRASS_COLLISION_STATS", .type = Bool },
+			{ .name = "CS_HANG_FENCE_KICK", .key = "cs.hang_fence_kick", .type = Bool, .kind = Diagnostic, .description = "1: 3 s into a D3D12 stall, the fences the stuck queues wait for, already reached, are signalled again from the CPU and the queues described again a second later" },
 			{ .name = "CS_HANG_WATCHDOG", .key = "cs.hang_watchdog", .type = Int, .description = "seconds without progress before the hang watchdog writes its report (default 15)" },
 			{ .name = "CS_HAVOK_PROBES", .key = "cs.havok_probes", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: the Havok split's probes (the world lock's users, keyframed drives, setters, callbacks)" },
 			{ .name = "CS_HAVOK_TIMING", .key = "cs.havok_timing", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: the ragdoll loop's timings in the [Physics] segment tables, for baselines" },

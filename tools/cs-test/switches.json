@@ -1309,6 +1309,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_HANG_FENCE_KICK",
+			"key": "cs.hang_fence_kick",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: 3 s into a D3D12 stall, the fences the stuck queues wait for, already reached, are signalled again from the CPU and the queues described again a second later"
+		},
+		{
 			"name": "CS_HANG_WATCHDOG",
 			"key": "cs.hang_watchdog",
 			"type": "int",
