@@ -7,10 +7,14 @@
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <OpenRenderGraph/Host/HostFramePlacement.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/LateRecording.h>
 #include <Render/RenderGraph/RenderGraphTypes.h>
 
 #include "RenderGraphRuntimeInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
+#include "RenderGraph/Fatal.h"
+#include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/PassSizes.h"
 
 namespace
@@ -787,10 +791,19 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 			logger::info(
 				"[ORG] native: no external epochs; every epoch submits directly, and passes recorded at execution are recorded "
 				"inline into their epoch's command list");
-			// The late batches whose passes opt in (DCLF's CPU-pipeline sites, the anchor families) are recorded on a late recording worker.
-			state->host->SetLateRecordingConcurrency(1);
+			// The late batches are recorded on late recording workers: every late pass opts in. The runners share the frame-critical
+			// lanes with DCLF's culls and sorts, so they leave at least one of them free. Two where there is room, so a frame's jobs
+			// rarely queue behind one another.
+			const std::uint32_t frameLanes = RenderGraph::Frame::SharedExecutor().FrameJobs();
+			const std::uint32_t workers = std::clamp<std::uint32_t>(frameLanes > 1 ? frameLanes - 1 : 1u, 1u, 2u);
+			state->host->SetLateRecordingConcurrency(workers);
 			state->host->SetLateRecording(org::GraphHost::LateRecording::Worker);
-			logger::info("[ORG] late batches whose passes opt in are recorded on a late recording worker");
+			// A batch recorded on the render thread or at its submission is a defect. It stops the game where a frame mismatch does
+			// (every build but the Release profile), unless CS_ORG_LATE_RECORD_STRICT=0.
+			const bool strict = RenderGraph::Frame::Driver::MismatchFatal() && !Switches::Off("CS_ORG_LATE_RECORD_STRICT");
+			org::SetLateRecordingStrict(strict ? +[](std::string_view a_what) { RenderGraph::Fatal("late recording", a_what); } : nullptr);
+			logger::info("[ORG] late batches are recorded on {} late recording worker(s){}", workers,
+				strict ? "; a batch recorded elsewhere is fatal (CS_ORG_LATE_RECORD_STRICT)" : "");
 		}
 		if (!state->native) {
 			state->inStreamEpochs = epochs;
@@ -1010,12 +1023,6 @@ const std::string& RenderGraphRuntime::GetDisabledReason() const
 org::GraphHost* RenderGraphRuntime::Host()
 {
 	return IsActive() ? impl->host.get() : nullptr;
-}
-
-void RenderGraphRuntime::HelpLateRecording()
-{
-	if (auto* host = Host())
-		host->HelpLateRecording();
 }
 
 void RenderGraphRuntime::JoinLateRecording()

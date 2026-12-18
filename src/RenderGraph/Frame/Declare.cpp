@@ -1,5 +1,6 @@
 #include "RenderGraph/Frame/Declare.h"
 
+#include "Render/Runtime/LateRecordingThread.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/DeclareLane.h"
@@ -1064,6 +1065,9 @@ namespace RenderGraph::Frame
 	{
 		const Frame::AdoptedRevision& Adopted()
 		{
+			// What it answers changes at the render thread's adoption. A pass recorded on a late recording worker reads its run instead.
+			if (org::runtime::OnLateRecordingWorker()) [[unlikely]]
+				org::runtime::NoteOnLateRecordingWorker("Revision::Adopted()");
 			static const Frame::AdoptedRevision s_adopted;
 			return s_adopted;
 		}

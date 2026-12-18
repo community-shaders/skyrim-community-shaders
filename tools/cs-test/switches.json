@@ -1496,6 +1496,16 @@
 			"description": "<n>: at frame n, log which pass writes what another epoch reads"
 		},
 		{
+			"name": "CS_ORG_LATE_RECORD_STRICT",
+			"key": "org.late_record_strict",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "org",
+			"description": "native mode: 0 lets an inline late batch be recorded on the render thread or at its submission (a pass that does not opt in to late recording workers, or a job not done in time); it is then counted (ORG.LateRecord.Fallbacks) and logged once. Unset: such a batch ends the game wherever a frame mismatch does (every build but the Release profile)"
+		},
+		{
 			"name": "CS_ORG_MISMATCH_FATAL",
 			"key": "org.mismatch_fatal",
 			"type": "string",

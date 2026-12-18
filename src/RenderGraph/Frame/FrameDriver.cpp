@@ -232,8 +232,8 @@ namespace RenderGraph::Frame::Driver
 	void StartRendererFrame()
 	{
 		ZoneScopedN("CS.Frame.RendererBegin");
-		// The last frame's late recordings are done before this frame adopts a new snapshot and changes what they could read.
-		RenderGraphRuntime::Get().JoinLateRecording();
+		// A late recording job owns its ticket and reads only its run, so it may still record while this frame adopts a new snapshot.
+		// Code that reads the adopted state from a job is reported (ORG.LateRecord.WrongThread).
 		if (Engine::GraphMode())
 			FrameAnchors::ClaimRenderOwnership();
 		RenderGraphRuntime::OnRendererBegin();

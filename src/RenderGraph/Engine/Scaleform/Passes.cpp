@@ -525,6 +525,9 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			// The UI stage records it ahead, so every commit's slot is a new ticket.
 			void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::CommitReadTicket(false, a_out); }
 
+			// A late recording worker may record it: Record reads its run's slot and gate, and the programs the commit stored there.
+			static constexpr bool kRecordOnWorker = true;
+
 			PassFrame Prepare(const PassBindings&, const org::PassPrepareContext&) const { return { slots, gate, gateBase, group }; }
 
 			static std::shared_ptr<const org::PassSkipGroup> SkipGroup(const PassFrame& a_pass) { return a_pass.group; }

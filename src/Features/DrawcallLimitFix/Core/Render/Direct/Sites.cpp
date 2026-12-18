@@ -351,6 +351,7 @@ namespace DCLF::Direct::detail
 		const auto batches = AwaitAll(a_run, a_view);
 		StageForward(*a_slot.set, *a_view.stageBindings, batches, a_view.stagedDraws);
 		a_view.staged.store(true, std::memory_order_release);
+		a_view.drawable->Arrive();
 	}
 
 	void ArriveStage(FrameSlot& a_slot, SiteRun& a_run, SiteView& a_view, bool a_inline)
@@ -400,17 +401,26 @@ namespace DCLF::Direct::detail
 		const std::size_t count = a_view.list->size();
 		const std::size_t jobBatches = std::max<std::size_t>(1, kJobLanes / a_slot.set->lanes);
 		a_view.cullJobs.store(static_cast<std::uint32_t>((count + jobBatches - 1) / jobBatches), std::memory_order_release);
-		if (!count)
-			ArriveStage(a_slot, a_run, a_view, false);
+		if (!count) {
+			if (a_view.stageBindings)
+				ArriveStage(a_slot, a_run, a_view, false);
+			else
+				a_view.drawable->Arrive();
+		}
 		for (std::size_t first = 0; first < count; first += jobBatches) {
 			const std::size_t end = std::min(count, first + jobBatches);
 			a_slot.outstanding.fetch_add(1, std::memory_order_acq_rel);
 			if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "dclf cpu cull",
 					[slot = &a_slot, run = &a_run, view = &a_view, frame = a_frame, first, end](const auto&) {
 						CullJob(*slot, *run, *view, *frame, first, end);
-						// The last cull job of a staged view sorts it here, on this worker, once the rows are in too.
-						if (view->cullJobs.fetch_sub(1, std::memory_order_acq_rel) == 1)
-							ArriveStage(*slot, *run, *view, true);
+						// The last cull job of a staged view sorts it here, on this worker, once the rows are in too. Any other
+						// view is drawable once its batches are all queued.
+						if (view->cullJobs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+							if (view->stageBindings)
+								ArriveStage(*slot, *run, *view, true);
+							else
+								view->drawable->Arrive();
+						}
 						slot->outstanding.fetch_sub(1, std::memory_order_acq_rel);
 					}))
 				::RenderGraph::Fatal("Drawcall Limit Fix", "the preparation pool refused a CPU-pipeline cull");
@@ -1039,6 +1049,11 @@ namespace DCLF::Direct::detail
 			while (a_slot.outstanding.load(std::memory_order_seq_cst))
 				std::this_thread::yield();
 		}
+		// A late recording still waiting on the frame's views is let go: no cull of it runs any more.
+		for (auto& view : a_slot.views)
+			view.drawable->Open();
+		for (auto& run : a_slot.runs)
+			run.recordable->Open();
 		// What no callback drained, such as a site whose trigger was not reached.
 		for (std::size_t q = 0; q < a_slot.queuesUsed; ++q)
 			a_slot.queues[q]->Discard();
@@ -1278,6 +1293,90 @@ namespace DCLF::Direct
 {
 	using namespace detail;
 
+	void detail::RecordLatch::Expect(std::uint32_t a_count)
+	{
+		std::scoped_lock guard(lock);
+		if (!open)
+			pending += a_count;
+	}
+
+	void detail::RecordLatch::Arrive()
+	{
+		std::vector<std::function<void()>> ready;
+		{
+			std::scoped_lock guard(lock);
+			if (open || --pending)
+				return;
+			open = true;
+			ready.swap(waiters);
+		}
+		for (auto& then : ready)
+			then();
+	}
+
+	void detail::RecordLatch::Open()
+	{
+		std::vector<std::function<void()>> ready;
+		{
+			std::scoped_lock guard(lock);
+			if (open)
+				return;
+			open = true;
+			ready.swap(waiters);
+		}
+		for (auto& then : ready)
+			then();
+	}
+
+	void detail::RecordLatch::Then(std::function<void()> a_then)
+	{
+		{
+			std::scoped_lock guard(lock);
+			if (!open) {
+				waiters.push_back(std::move(a_then));
+				return;
+			}
+		}
+		a_then();
+	}
+
+	namespace
+	{
+		/**
+		 * @brief Render thread, when the commit adopts the run: its recordable latch now counts the views its recording waits for.
+		 * Every view is in the run by then. A run that is not valid records nothing, so it waits for nothing.
+		 */
+		void ArmRecordable(SiteRun& a_run)
+		{
+			if (std::exchange(a_run.recordableArmed, true))
+				return;
+			if (std::atomic_ref<bool>(a_run.valid).load(std::memory_order_acquire))
+				for (auto* view : a_run.views) {
+					if (a_run.marksOnly && !view->focusMark)
+						continue;
+					a_run.recordable->Expect(1);
+					view->drawable->Then([latch = a_run.recordable] { latch->Arrive(); });
+				}
+			a_run.recordable->Arrive();
+		}
+	}
+
+	void detail::WhenSiteRecordable(Site a_site, const org::RunRef& a_run, std::function<void()> a_ready)
+	{
+		auto& s = S();
+		std::shared_ptr<RecordLatch> latch;
+		{
+			std::scoped_lock lock(s.siteRunsLock);
+			if (a_run.lease < s.siteRuns.size() && s.siteRuns[a_run.lease].first == a_run)
+				if (const auto* run = s.siteRuns[a_run.lease].second; run && run->site == a_site)
+					latch = run->recordable;
+		}
+		if (latch)
+			latch->Then(std::move(a_ready));
+		else
+			a_ready();
+	}
+
 	void AdoptSiteRun()
 	{
 		auto& s = S();
@@ -1286,6 +1385,8 @@ namespace DCLF::Direct
 			return;
 		// A commit with no run clears its lease's entry, so its late pass never finds an older run of the same lease index.
 		SiteRun* run = s.pending && s.pending->slot->ownsEpochs ? s.pending : s.handedOff.exchange(nullptr, std::memory_order_acq_rel);
+		if (run)
+			ArmRecordable(*run);
 		const org::RunRef key = host->CurrentRun();
 		std::scoped_lock lock(s.siteRunsLock);
 		if (s.siteRuns.size() <= key.lease)
@@ -1778,6 +1879,8 @@ namespace DCLF::Direct
 			if (!slot->viewState && !markTargets)
 				return;
 			auto& run = NewRun(*slot, Site::Depth, a_inputs);
+			// Its late pass records only the marks (RecordExecutingSite), so it waits for nothing else of the run.
+			run.marksOnly = true;
 			Draws::RevisionShapes shapes;
 			AttachHostedViews(*slot, run, shapes);
 			// The marks take the newest cull frame, often the last frame's: this frame's is published on the pool, sometimes after

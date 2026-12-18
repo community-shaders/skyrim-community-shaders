@@ -293,6 +293,9 @@ namespace RenderGraph::Engine::Bink::Graph
 			// Recorded late in the UI stage, the slot is read at record time so the kept recording stays current.
 			void Revision(std::vector<std::uint64_t>&) const {}
 
+			// A late recording worker may record it: Record reads only its run's slot, which holds the movie's tiles and staging.
+			static constexpr bool kRecordOnWorker = true;
+
 			PassFrame Prepare(const DrawBindings&, const org::PassPrepareContext&) const { return { slots }; }
 
 			static void Record(const DrawBindings& a_bindings, const PassFrame& a_pass, org::PassRecordContext& a_recording)

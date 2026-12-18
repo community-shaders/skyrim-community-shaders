@@ -375,8 +375,6 @@ namespace RenderGraph::Engine::Native
 		{
 			// Pace before taking presentLock. The previous present holds it through its frame latency wait.
 			const uint64_t queued = queuedPresents.load(std::memory_order_relaxed);
-			// The submissions this waits for may wait for late recordings nobody took yet.
-			RenderGraphRuntime::Get().HelpLateRecording();
 			if (donePresents.load(std::memory_order_acquire) < queued) {
 				// The wait's first part frees queued driver memory while the submission thread is still in the present's own waits. Once
 				// it starts the present's copy, a free would delay that copy: the slice stops there.

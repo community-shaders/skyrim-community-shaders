@@ -156,6 +156,10 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			// The pass reads its run at execution, so a kept recording stays current when the draws change.
 			void Revision(std::vector<std::uint64_t>&) const {}
 
+			// A late recording worker may record it: Record reads its run's committed draws and latches by run, and fields the client
+			// fixed at setup.
+			static constexpr bool kRecordOnWorker = true;
+
 			Frame Prepare(const Bindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
 				Extensions::CheckDeclaredReads(a_bindings.inputs, a_preparation, client->id);

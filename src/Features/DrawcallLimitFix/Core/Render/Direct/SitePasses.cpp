@@ -91,6 +91,13 @@ namespace DCLF::Direct
 				a_out.push_back(static_cast<std::uint64_t>(site));
 			}
 
+			// A worker gets the recording only once the run's culls and sorts are in, so it never waits on the pool work that makes them.
+			static void WhenRecordable(const SiteBindings& a_bindings, const org::EmptyPassFrameData&, const org::PassRecordContext& a_recording,
+				std::function<void()> a_ready)
+			{
+				detail::WhenSiteRecordable(a_bindings.site, a_recording.Run(), std::move(a_ready));
+			}
+
 			static void Record(const SiteBindings& a_bindings, org::PassRecordContext& a_recording)
 			{
 				// Find the run through the epoch's run, since the render thread may have opened the next site by now.

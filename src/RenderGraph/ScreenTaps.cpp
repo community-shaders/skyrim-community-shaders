@@ -157,6 +157,9 @@ namespace RenderGraph::ScreenTaps
 
 			TapFrame Prepare(const TapBindings&, const org::PassPrepareContext&) const { return { plan, tap }; }
 
+			// A late recording worker may record it: Record reads the tap's program and atomics, and the frame counter.
+			static constexpr bool kRecordOnWorker = true;
+
 			static bool SkipsAtExecution(const TapBindings&, const TapFrame& a_frame, const org::PassRecordContext&)
 			{
 				a_frame.tap->reached.store(true, std::memory_order_relaxed);
@@ -209,6 +212,9 @@ namespace RenderGraph::ScreenTaps
 			void Revision(std::vector<std::uint64_t>&) const {}
 
 			TapFrame Prepare(const CopyBindings&, const org::PassPrepareContext&) const { return { plan, tap }; }
+
+			// A late recording worker may record it: Record reads only the tap.
+			static constexpr bool kRecordOnWorker = true;
 
 			static bool SkipsAtExecution(const CopyBindings&, const TapFrame& a_frame, const org::PassRecordContext&)
 			{
