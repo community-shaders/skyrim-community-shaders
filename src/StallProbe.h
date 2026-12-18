@@ -124,6 +124,9 @@ namespace StallProbe
 	/** @brief The thread that presented, right after each Present: a render record. */
 	void OnPresent() noexcept;
 
+	/** @brief A frame-anchor segment switched to a new recording (Driver::NoteSwitch). Any thread. */
+	void OnStageSwitch() noexcept;
+
 	/**
 	* @brief The serving thread's input poll (CS's dispatch hook in BSInputDeviceManager::PollInputDevices): the devices were just
 	* read. The next Main::UpdatePlayer turns this poll into the player's angle and camera. Any thread.
@@ -362,6 +365,7 @@ namespace StallProbe
 	inline void UpdateEnd(std::int64_t, std::int64_t) noexcept {}
 	inline void Mark(const std::string&) {}
 	inline void OnPresent() noexcept {}
+	inline void OnStageSwitch() noexcept {}
 	inline void OnRelocations(const RelocationCommit&) noexcept {}
 	inline void OnSubmitThread() noexcept {}
 	inline void OnInputPoll() noexcept {}
