@@ -201,7 +201,8 @@ namespace ProceduralAurora
 				float s1 = 1.0 - abs(Noise(float2(xs * 7.0 + rseed + slide * 0.35, t * 0.03)) * 2.0 - 1.0);
 				float s2 = 1.0 - abs(Noise(float2(xs * 19.0 + rseed * 1.7 - slide * 0.25, t * 0.03)) * 2.0 - 1.0);
 				// Stripes finer than a pixel fade to their average, so small or low-res views don't sparkle
-				s1 = lerp(0.33, s1 * s1, saturate(1.5 - uWidth * 7.0 * 1.5));
+				const float fine = saturate(1.5 - uWidth * 7.0 * 1.5);
+				s1 = lerp(0.33, s1 * s1, fine);
 				s2 = lerp(0.33, s2 * s2, saturate(1.5 - uWidth * 19.0 * 1.5));
 				// Far curtains lose their ray detail to distance
 				float stripes = lerp(0.18 + 1.05 * s1 + 0.45 * s2, 0.62, far * 0.7);
@@ -223,7 +224,7 @@ namespace ProceduralAurora
 				float curtainTop = (1.0 - smoothstep(0.4 - 0.1 * softness, 0.9, hp + (saturate(gas) - 0.5) * 0.35)) * (1.0 - smoothstep(0.85, 1.1, h));
 				float curtain = exp(-hp * decay) * curtainTop * (0.35 + 0.65 * smoke) * 1.3 * stripes * (lerp(0.75, 0.65, softness) + rayStrength * 0.5 * rays);
 				// Pulses of light climb the rays
-				curtain *= 0.75 + (0.5 + 0.3 * surge) * Noise(float2(xs * 7.0 + rseed + slide * 0.35, hp * 2.5 - t * 0.12));
+				curtain *= 0.75 + (0.5 + 0.3 * surge) * lerp(0.5, Noise(float2(xs * 7.0 + rseed + slide * 0.35, hp * 2.5 - t * 0.12)), fine);
 				// Bright, thin lower edge that flares in places; seen face-on overhead it widens and dims
 				float edgeFlare = smoothstep(0.2, 0.8, Noise(float2(xs * 0.8 + rseed + 11.0, t * 0.02)));
 				float band = exp(-hp * lerp(14.0, 8.0, zenith)) * (0.45 + 0.55 * smoke) * (0.8 + 0.2 * saturate(rays + stripes - 0.6)) * lerp(0.35, lerp(1.9, 1.1, zenith), edgeFlare);
@@ -490,7 +491,7 @@ namespace ProceduralAurora
 					float sideSin, sideCos;
 					sincos(SharedData::proceduralAuroraSettings.SkyMotion.y, sideSin, sideCos);
 					fan *= 0.6 + 0.5 * saturate(0.5 + 0.5 * dot(spoke, float2(sideCos, sideSin)));
-					const float reach = lobes * smoothstep(0.06, 0.25, rr) * (1.0 - smoothstep(0.12, tip, rr)) * coronaAmount;
+					const float reach = lobes * smoothstep(0.06, 0.25, rr) * (1.0 - smoothstep(0.12, tip, rr)) * smoothstep(0.1, 0.25, dir.z) * coronaAmount;
 					// Now and then a wave of light bursts outward along the rays
 					const float flarePhase = frac(t * 0.03 + cseed);
 					const float flare = exp(-abs(rr - flarePhase * 0.7) * 10.0) * smoothstep(0.0, 0.1, flarePhase) * (1.0 - flarePhase) * lerp(0.3, 0.8, surge);
@@ -507,7 +508,7 @@ namespace ProceduralAurora
 		color += (SharedData::proceduralAuroraSettings.BodyDisplayColor * veil * SharedData::proceduralAuroraSettings.Atmosphere.y + SharedData::proceduralAuroraSettings.CrownColor.xyz * smoothstep(0.5, 1.1, elevation) * smoothstep(0.3, 0.7, veilNoise) * 0.7 * SharedData::proceduralAuroraSettings.Atmosphere.z) * (0.06 * SharedData::proceduralAuroraSettings.Brightness * lerp(0.6, 1.2, storm));
 		// Far-off curtains pile up into a glow just over the horizon, the part of the sky water reflects most
 		// Seen edge-on from afar they read as faint upright rays, green at the base and red above
-		const float horizonRays = 0.5 + Noise(float2(azimuth * 24.0 + cseed, t * 0.03));
+		const float horizonRays = 0.5 + Noise(ring * 9.6 + float2(cseed, t * 0.03));
 		const float horizonGlow = smoothstep(0.0, 0.04, elevation) * (1.0 - smoothstep(0.12, 0.45, elevation)) * smoothstep(0.35, 0.8, veilNoise) * horizonRays;
 		const float3 horizonColor = lerp(SharedData::proceduralAuroraSettings.BodyDisplayColor, SharedData::proceduralAuroraSettings.CrownColor.xyz, smoothstep(0.06, 0.3, elevation));
 		color += horizonColor * (horizonGlow * 0.9 * SharedData::proceduralAuroraSettings.Atmosphere.y * SharedData::proceduralAuroraSettings.Brightness * lerp(0.6, 1.2, storm));

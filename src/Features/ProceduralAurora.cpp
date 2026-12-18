@@ -336,15 +336,15 @@ void ProceduralAurora::DrawSettings()
 		auto _ = Util::DisableGuard(settings.SurpriseColors && !scenePage);
 		constexpr ImGuiColorEditFlags swatch = ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoTooltip;
 		const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
-		if (ImGui::ColorEdit3(T(TKEY("fringe_color"), "Lower Edge"), settings.FringeColor.data(), swatch))
+		if (ImGui::ColorEdit3(T(TKEY("fringe_color"), "Lower Edge"), settings.FringeColor.data(), swatch) && !scenePage)
 			settings.SurpriseColors = false;
 		Util::HoverTip(T(TKEY("fringe_color"), "Lower Edge"));
 		ImGui::SameLine(0.0f, gap);
-		if (ImGui::ColorEdit3(T(TKEY("body_color"), "Middle"), settings.BodyColor.data(), swatch))
+		if (ImGui::ColorEdit3(T(TKEY("body_color"), "Middle"), settings.BodyColor.data(), swatch) && !scenePage)
 			settings.SurpriseColors = false;
 		Util::HoverTip(T(TKEY("body_color"), "Middle"));
 		ImGui::SameLine(0.0f, gap);
-		if (ImGui::ColorEdit3(T(TKEY("crown_color"), "Top"), settings.CrownColor.data(), swatch))
+		if (ImGui::ColorEdit3(T(TKEY("crown_color"), "Top"), settings.CrownColor.data(), swatch) && !scenePage)
 			settings.SurpriseColors = false;
 		Util::HoverTip(T(TKEY("crown_color"), "Top"));
 	}
