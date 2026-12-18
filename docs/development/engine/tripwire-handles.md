@@ -1,6 +1,6 @@
-# P4.1 Tripwire handles: engine side
+# Tripwire handles: engine side
 
-The RE behind the tripwire handles and the API the other P4 lanes use. The
+The RE behind the tripwire handles and the API the engine ports use. The
 handles themselves are described in [render-graph.md](../render-graph.md) ("Tripwire handles"). Found with Ghidra and
 the Address Library on 2026-11-10, SE 1.5.97 and AE 1.6.1170. AE 1.7.104 is not checked.
 
@@ -22,8 +22,8 @@ calls `QueryInterface` (or `GetBuffer` with an IID) in only these places, the sa
 Nothing in the engine asks a texture or view for `IDXGIResource`, `IDXGISurface`, `ID3D11Resource` or `ID3D11View`, and
 nothing asks for `ID3D11Device1+` or `ID3D11DeviceContext1+`. A handle's chain (`IUnknown`, `ID3D11DeviceChild`,
 `ID3D11Resource`/`ID3D11View`, its own interface) therefore covers every engine query on resources and views. On the
-device, the IDXGI queries are expected: a guest device forwards them (one logged line per site), and the native build
-(P6.1) has to answer `IDXGIDevice1` with something whose `SetMaximumFrameLatency` succeeds.
+device, the IDXGI queries are expected: a guest device forwards them (one logged line per site), and the native device
+has to answer `IDXGIDevice1` with something whose `SetMaximumFrameLatency` succeeds.
 
 **The texture save helper (75819 / 77641)**, reached from `SaveRenderTargetToFile` (75522) through 75598 and from 75526
 (R11), shows how the engine probes: `GetType` (vtable +0x38), then `QueryInterface` for the one texture interface that
@@ -36,7 +36,7 @@ matches, `GetDesc` (+0x50), `device->CreateTexture*` for a staging copy, then `c
 - `CopyResource` gets the handle as an argument, so it works only through the guest context, which unwraps it.
 
 **`GetResource` and `GetDevice`.** A view made with its resource answers `GetResource` with that resource (a handle when
-the lane passed one). `GetDevice` on a resource or view is a tripwire in native mode and forwarded in guest mode. No
+its maker passed one). `GetDevice` on a resource or view is a tripwire in native mode and forwarded in guest mode. No
 engine caller was found that needs it: the engine always uses the device global or `RendererData +0x38`. A paired guest
 context answers `GetDevice` with the guest device, and the guest device answers `GetImmediateContext` with the guest
 context.
@@ -82,7 +82,7 @@ runs, in this order:
 3. The blend table (SE `0x140d88720`): CS's InitD3D thunk (SE 75595+0x50, AE 77226+0x2BC) calls it, then
    `InstallGuestDevice`, `globals::ReInit` (which unwraps), the device detours (the sampler cap) and the menu.
 4. The depth-stencil table, the depth-bias offsets, the rasterizer and sampler tables, the constant buffer pools and the
-   dynamic buffers. These go through the guest device, so P4.5's buffers get handles at creation.
+   dynamic buffers. These go through the guest device, so the engine buffers ([engine-buffers.md](engine-buffers.md)) get handles at creation.
 5. Back in `Renderer::Init`: 64 occlusion queries (524740 / 411344), then 6 disjoint queries (524952 / 411440).
 6. The shadow state's defaults, then `BSGraphics::State`'s setup (SE `0x140d7c4e0` at 75445+0x310, AE `0x140e57e30` at
    77226+0x9C3). CS hooks that call (`BSGraphics_Renderer_Init_StateSetup` in `Hooks.cpp`, only with
@@ -96,8 +96,8 @@ DXVK, and the state tables do not exist yet. A detour on `Renderer::Init` itself
 ### CS code that reads engine fields
 
 With handles in the fields, CS code that passes a field to `globals::d3d::context`/`device`, a DXVK export, Streamline or
-an Effects11 variable must unwrap it first. The P4 consolidation went through every reader of the target fields
-(`renderTargets`, `depthStencils`, `cubemapRenderTargets`, `texture3DRenderTargets`) and of the state tables, and added
+an Effects11 variable must unwrap it first. Every reader of the target fields
+(`renderTargets`, `depthStencils`, `cubemapRenderTargets`, `texture3DRenderTargets`) and of the state tables calls
 `Tripwire::Unwrap` where a field reaches DXVK. Comparisons with pointers from DXVK (`OMGetRenderTargets`,
 `PSGetShaderResources`, `GetResource` on a raw view) compare the unwrapped field. `RenderGraphRuntime::DescribeResource`,
 `DescribeResources`, `TrackResources` and `UntrackResources` unwrap what they get. Not changed: `GetDesc` and other calls on
@@ -140,7 +140,7 @@ entry at or before the offset, within 0x4000 bytes (`REL::Offset2ID`, built once
 `IsHandle` now first checks that the object's vtable lies in CS's own image (`SizeOfImage` from its PE header). That makes
 the check on every argument of every forwarded engine call a single range compare for DXVK's objects.
 
-## The API for P4.2-P4.7
+## The API for the engine ports
 
 All in `src/RenderGraph/Engine/Tripwire/Tripwire.h` unless noted. The earlier API is unchanged; everything below is
 additive.
@@ -153,14 +153,14 @@ additive.
 | `AttachGraphResource(object, graph, owner)`                             | Tags a plain DXVK object: lookup plus a deferred free when DXVK destroys it.                                                              |
 | `Unwrap(pointer)`                                                       | What to hand `globals::d3d::context`/`device` or a DXVK export. A non-handle comes back as is.                                            |
 | `Describe`, `IsHandle`, `ShaderBytecode`, `InputElements`               | As before.                                                                                                                               |
-| `PairDeviceAndContext(device, context)`                                 | Pairs a device handle and a context handle (the guest install uses it; P6.1 will too).                                                   |
+| `PairDeviceAndContext(device, context)`                                 | Pairs a device handle and a context handle (the guest install and native mode use it).                                                   |
 | `ServiceRetired`, `TakeRetired`                                         | As before (called from the frame pace point).                                                                                            |
 
 ## Open questions
 
-1. `IDXGIDevice1::SetMaximumFrameLatency` in native mode (P6.1). The guest device forwards it.
+1. `IDXGIDevice1::SetMaximumFrameLatency` in native mode. The guest device forwards it.
 2. Engine code that compares pointers it gets back from a forwarded getter (`OMGetRenderTargets`, `GetResource` on a
    DXVK view) with handle fields. None was found in the IID survey; the guest log's `passed on` lines show where engine
    code still feeds handles to D3D11, not where it compares them.
-3. CS hooks on DXVK's context vtable that compare their arguments with engine fields see unwrapped objects once a lane
-   puts handles in those fields. Each lane checks the hooks that read its fields (`Hooks.cpp`, `State.cpp`).
+3. CS hooks on DXVK's context vtable that compare their arguments with engine fields see unwrapped objects once a port
+   puts handles in those fields. Each port checks the hooks that read its fields (`Hooks.cpp`, `State.cpp`).

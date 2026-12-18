@@ -157,7 +157,7 @@ Not candidates: checks for tools rather than mods (RenderDoc, usvfs, Steam, dxco
 
 ## Native input and motion interpolation
 
-What native mode changes for mods that read input or move objects ([render-thread-handoff.md](render-thread-handoff.md),
+What native mode changes for mods that read input or move objects ([render-thread.md](render-thread.md),
 "Presentation interpolation" and "The input thread"). Guest and D3D11
 are unchanged.
 

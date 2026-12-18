@@ -268,7 +268,7 @@ are timed by game time and the registered-update timers, which step once per Mai
   idle (state 0: paused, frozen or no frame jobs), and 82083 + 52950/52952 in its paused branch.
 - So menu state changes reach the frame through a job that runs beside the render, and the interface draw is the one render-side
   wait on game logic in vanilla. CS's routed game frame keeps that wait ("the frame jobs and the UI jobs' wait",
-  render-thread-handoff.md section 3 step 4).
+  render-thread.md section 3 step 4).
 
 ### 1.8 Where SKSE's AddTask runs: the hook sites match [V-ghidra + V-code]
 

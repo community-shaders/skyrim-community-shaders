@@ -1,4 +1,4 @@
-# P4.6: shaders, input layouts, state objects and queries
+# Engine shaders, input layouts, state objects and queries
 
 RE done 2026-11-10 with GhidraMCP on SE 1.5.97 and AE 1.6.1170. IDs are
 Address Library IDs. It extends R2 and R11 in [engine-d3d11-surface.md](../engine-d3d11-surface.md) and corrects one row of
@@ -80,7 +80,7 @@ CS changes these tables at runtime, so a table entry is not fixed:
 other tables and the query pools after it. `InstallEngineHandlesOnce` runs from CS's hook on `Renderer::Init`'s last call
 (`BSGraphics::State`'s setup, SE 75445+0x310 / AE 77226+0x9C3), after the query pools. It marks itself done only once it
 wrapped the tables. Deferred's blend copies and `ShadowmapRasterizerFix`'s backup are taken later, at first use, so they
-hold the handles. See [p4.1-tripwire.md](./p4.1-tripwire.md) ("Startup order").
+hold the handles. See [tripwire-handles.md](./tripwire-handles.md) ("Startup order").
 
 Descriptions of state objects are therefore made from the object (`GetDesc`) on first lookup, whichever table or copy holds it.
 DXVK caches state objects by description and never frees them, so a state object's address identifies its description.
@@ -91,23 +91,23 @@ DXVK caches state objects by description and never frees them, so a state object
 | --- | --- | --- | --- | --- | --- |
 | Occlusion ring | 524740 | 411344 | `Renderer::Init` (75445 / 77226), after InitD3D | 64 x OCCLUSION | `AcquireOcclusionQuery` 75565 / 77366 hands out the next slot (`& 0x3f`); `BeginQuery` 75567 / 77368, `EndQuery` 75568 / 77369; `GetQueryData` 75569 / 77370 reads 8 bytes, non-blocking (returns -1) or spinning with `Sleep(0)` |
 | Profiling frames | 524952 (block 524951) | 411440 | `Renderer::Init` | 6 x TIMESTAMP_DISJOINT, 0x50-byte blocks, each with a hash map of named TIMESTAMP pairs (75608) | No live callers: 75585, 75586, 75587, 75596, 75608's user and 75635 are reached only from `.pdata`. Dead in shipping builds _(inferred from xrefs)_ |
-| Dynamic ring fences | (R1/R6) | | 75593 / 77401 | 3 x EVENT | The dynamic ring's wrap wait: P4.5's area |
+| Dynamic ring fences | (R1/R6) | | 75593 / 77401 | 3 x EVENT | The dynamic ring's wrap wait ([engine-buffers.md](engine-buffers.md)) |
 
 Occlusion users: `Sun::SubmitOcclusionQuery` (99958, the sun's glare visibility; result read by 99967) and 35563 (a Main
 occlusion pass that draws with depth target 5; result read by 29262).
 
 75585 (`0x140d71590`) and 75596 (`0x140d728c0`) are standalone copies of Init's two query loops with no callers.
 
-### What Phase 5 does with them
+### What the native draws do with them
 
 - **Occlusion:** one rhi `QueryType::Occlusion` pool of 64. The ORG pass that replays the occlusion draw records
   `BeginQuery`/`EndQuery` on the slot the engine acquired, then `ResolveQueryData` into a readback buffer. `GetQueryData`
   returns the resolved value once the frame retired; the blocking form must wait for that frame instead of spinning.
-  Done for the sun and the decal test in Phase 5.5.5 ([p5/occlusion-queries.md](occlusion-queries.md)), with a pool range per frame slot of
+  Done for the sun and the decal test ([occlusion-queries.md](occlusion-queries.md)), with a pool range per frame slot of
   the client's runs instead of one pool mirroring the 64 entries: a kept recording names its frame slot's queries.
 - **Timestamp and disjoint:** unused by the engine. If they come back, rhi `QueryType::Timestamp` pools; disjoint has no
   object (frequency from the queue, never disjoint).
-- **Event:** a timeline value the ring waits on (P4.5).
+- **Event:** a timeline value the ring waits on ([engine-buffers.md](engine-buffers.md)).
 
 ## What `CS_ORG_ENGINE_SHADERS=1` does
 
@@ -116,7 +116,7 @@ occlusion pass that draws with depth target 5; result read by 29262).
    input elements converted to an `org::PipelineInputLayout`.
 2. `ShaderCache::MakeAndAdd*` adds each CS shader's source: file, compile defines (`ShaderCache::GetCompileDefines`), type
    and descriptor.
-3. With the guest context installed (P4.1, `CS_ORG_TRIPWIRE_GUEST=1`), puts tripwire handles that wrap the real objects into
+3. With the guest context installed ([tripwire-handles.md](tripwire-handles.md), `CS_ORG_TRIPWIRE_GUEST=1`), puts tripwire handles that wrap the real objects into
    the engine's fields: shader objects from the five creation functions, layouts from `CreateInputLayout`, the four state
    tables and the two query pools at the end of `Renderer::Init`. Without it, nothing in the engine changes.
 4. The lookup API (`Engine/Pipeline/Descriptions.h`): `FindShader`, `FindInputLayout`, `FindBlend`, `FindDepthStencil`,
@@ -124,13 +124,13 @@ occlusion pass that draws with depth target 5; result read by 29262).
    state, `Resolve` turns it into descriptions, `PipelineKey` hashes them and `PipelineStates` fills the state half of an
    `org::GraphicsPipelineDesc`.
 
-## Traps for Phase 5
+## Traps for engine draw ports
 
 - CS code that binds a vanilla engine shader through `globals::d3d::context` (raw DXVK) must `Tripwire::Unwrap` it:
   `Hooks.cpp` BeginTechnique thunks and `TerrainBlending.cpp` were changed. Anything new that does the same crashes in DXVK
   with handles installed.
 - `org::GraphicsPipelineDesc` has one define list for every stage. Engine vertex and pixel shaders have different defines
-  (`VSHADER`/`PSHADER` and descriptor bits), so Phase 5 compiles stages on their own (as DCLF's `ShaderPrograms` does) or ORG
+  (`VSHADER`/`PSHADER` and descriptor bits), so a port compiles stages on their own (as DCLF's `ShaderPrograms` does) or ORG
   gains per-stage defines.
 - The rasterizer tables' scissor column has no rhi equivalent: a scissor-off draw needs a full-target scissor.
 - D3D11 `MultisampleEnable`/`AntialiasedLineEnable` are not carried.

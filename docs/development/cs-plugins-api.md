@@ -10,7 +10,7 @@ Related pages, not repeated here:
 - [org-extension-api-notes.md](org-extension-api-notes.md): the GPU needs collected while porting, one entry per need.
 - [external-mod-requirements.md](external-mod-requirements.md): what a mod changes to report its scene writes through SWF.
 - [known-mod-issues.md](known-mod-issues.md): mod issues found in depth (Improved Camera in native).
-- [render-thread-handoff.md](render-thread-handoff.md): native's threads and the rules every capability below must keep.
+- [render-thread.md](render-thread.md): native's threads and the rules every capability below must keep.
 
 ## What exists today
 
@@ -38,7 +38,7 @@ Related pages, not repeated here:
 
 ## Constraints from CS's architecture
 
-Every capability must keep these. The numbers are the rules in [render-thread-handoff.md](render-thread-handoff.md), section 4.
+Every capability must keep these. The numbers are the rules in [render-thread.md](render-thread.md), section 4.
 
 - **Three modes, one plugin.** Plain D3D11 (`CS_ORG=0`), guest (DXVK hosts the engine's D3D11; CS's passes run beside it) and
   native (`CS_ORG_NATIVE=1`: no D3D11 device; Vulkan or D3D12). A plugin should use one API in all three.

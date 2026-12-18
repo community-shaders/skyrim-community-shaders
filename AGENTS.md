@@ -16,7 +16,7 @@ This file provides guidance for AI assistants working with the Skyrim Community 
 `docs/development/debugging.md`. It picks the tool, gives the first command, and covers setting up the automated test runs (cs-test).
 
 **For native mode's render thread** (frame snapshots, the game/render split, the rules that keep it race-free, testing), start
-with `docs/development/render-thread-handoff.md`.
+with `docs/development/render-thread.md`.
 
 ## Quick Reference
 
