@@ -10,7 +10,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
 
 struct ID3D11ShaderResourceView;

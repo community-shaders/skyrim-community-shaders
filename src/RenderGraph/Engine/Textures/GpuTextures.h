@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <source_location>
 #include <span>
@@ -15,6 +16,18 @@ struct ID3D11ShaderResourceView;
 
 namespace DCLF
 {
+	/**
+	 * @brief What the scene renderer adds to the game texture registry (GpuTextures::sceneHooks): its texture gates (a streamed
+	 * texture's import waits in the scene graph for its base revision's window) and its statistics switch. The scene renderer sets
+	 * them at static initialisation; while unset, an import waits on no gate and keeps no timing.
+	 */
+	struct GpuTextureSceneHooks
+	{
+		bool (*postGate)(std::uint64_t a_texture, std::uint64_t a_revision, std::function<void()> a_run) = nullptr;
+		std::string (*describeWindow)(std::uint64_t a_texture) = nullptr;
+		bool (*statistics)() = nullptr;
+	};
+
 	/**
 	 * @brief Shader-visible descriptors for the game's textures and samplers.
 	 *
@@ -136,6 +149,9 @@ namespace DCLF
 		};
 
 		static GpuTextures& Get();
+
+		/** @brief The scene renderer's hooks (GpuTextureSceneHooks). */
+		static inline GpuTextureSceneHooks sceneHooks;
 
 		/** @brief Who asked for the superseded imports still alive, each holding an old storage. */
 		std::string DescribeSuperseded() const;

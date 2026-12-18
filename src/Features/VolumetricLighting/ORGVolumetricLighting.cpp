@@ -9,7 +9,7 @@
 #include "Feature.h"
 #include "Features/CloudShadows.h"
 #include "Features/CloudShadows/ORGCloudShadows.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/InteriorSun.h"
 #include "Features/PhysicalSky.h"

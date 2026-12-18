@@ -2,7 +2,7 @@
 // the batches that open the passes a frame drew.
 
 #include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/DynamicCubemaps/ORGDynamicCubemaps.h"
 #include "Features/ExponentialHeightFog/ORGExponentialHeightFog.h"
 #include "Features/HDRDisplay.h"

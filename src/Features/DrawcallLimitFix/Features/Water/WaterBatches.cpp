@@ -9,7 +9,7 @@
 
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 #include "Features/DrawcallLimitFix/Features/Water/WaterNative.h"

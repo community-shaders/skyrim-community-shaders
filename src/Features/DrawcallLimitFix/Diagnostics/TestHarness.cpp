@@ -39,7 +39,7 @@
 #include "Vram/VramLedger.h"
 #include "Features/DrawcallLimitFix/Features/TextureStreaming/TextureStreaming.h"
 #include "TextureStreaming/Census.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
+#include "RenderGraph/Engine/Textures/TextureFeedback.h"
 #include "TextureStreaming/Streamer.h"
 
 

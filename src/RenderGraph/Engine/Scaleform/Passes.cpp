@@ -4,7 +4,7 @@
 #include "RenderGraph/Engine/Scaleform/Passes.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/HDRDisplay.h"
 #include "Features/HDRDisplay/ORGHDRDisplay.h"
 #include "Globals.h"

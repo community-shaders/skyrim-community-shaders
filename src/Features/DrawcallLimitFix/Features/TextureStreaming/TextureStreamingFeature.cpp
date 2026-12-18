@@ -5,10 +5,10 @@
 
 #include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/MeshDetail.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ProgramFamilySlots.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
+#include "RenderGraph/Engine/Textures/TextureFeedback.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneGraph.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"

@@ -10,9 +10,7 @@
 #include "RenderGraph/ImageRegistry.h"
 #include "Utils/Zones.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 
 #include "Globals.h"
 #include "Utils/D3D.h"
@@ -28,9 +26,7 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/UndeclaredAccess.h"
 #include "TextureStreaming/Census.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "RenderGraph/Engine/Textures/TextureFeedback.h"
 #include "TextureStreaming/Policy.h"
 #include "TextureStreaming/Streamer.h"
 #include "Vram/OrgMemory.h"
@@ -66,7 +62,7 @@ namespace DCLF
 		// SE 1.5.97 alike. DCLF uses the first four address modes.
 		constexpr std::uint32_t kAddressModes = 4;
 		constexpr std::uint32_t kFilterModes = 5;
-		constexpr Engine::Offset kSamplerTable{ { 411366 }, { 524751 } };
+		const REL::RelocationID kSamplerTable{ 524751, 411366 };
 		static_assert(kAddressModes * kFilterModes == GpuTextures::kEngineSamplerCount);
 		// Alpha-tested foliage fills most of a shadow map, and each extra anisotropic sample costs fill there. Two keep nearly the
 		// coverage of the engine's full anisotropy. Trilinear is cheaper still, but blurs the mask and darkens shadows under trees.
@@ -988,7 +984,7 @@ namespace DCLF
 				std::uint32_t sourceTag;
 				~Timing()
 				{
-					if (!Diagnostics::Observe().stats)
+					if (!GpuTextures::sceneHooks.statistics || !GpuTextures::sceneHooks.statistics())
 						return;
 					const auto ms = [](std::chrono::steady_clock::duration a_span) { return std::chrono::duration<float, std::milli>(a_span).count(); };
 					const float queued = ms(started - work.queued), answer = ms(std::chrono::steady_clock::now() - started);
@@ -1409,7 +1405,7 @@ namespace DCLF
 				impl->importer->Enter(gated->serial, Impl::Importer::Stage::Queued);
 				impl->Queue(std::move(*gated));
 			};
-			if (SceneScheduler::Graph().PostTextureGate(streamed, TextureStreaming::kBaseRevision, gateRun))
+			if (GpuTextures::sceneHooks.postGate && GpuTextures::sceneHooks.postGate(streamed, TextureStreaming::kBaseRevision, gateRun))
 				return;
 			work = std::move(*gated);
 			importer.Enter(work.serial, Impl::Importer::Stage::Queued);
@@ -1528,7 +1524,7 @@ namespace DCLF
 			return index;
 		std::shared_ptr<org::runtime::IDescriptorService> retained;
 		auto* service = ServiceNow(retained);
-		const auto* table = reinterpret_cast<ID3D11SamplerState* const*>(REL::Offset(kSamplerTable).address());
+		const auto* table = reinterpret_cast<ID3D11SamplerState* const*>(kSamplerTable.address());
 		auto* state = table[a_tableKey];
 		if (!service || !state)
 			return kInvalid;
@@ -1671,7 +1667,7 @@ namespace DCLF
 			const std::string texture = waiting.path.empty() ? std::format("view {}", static_cast<const void*>(waiting.view)) : waiting.path;
 			std::string window;
 			if (const auto streamed = TextureStreaming::IdOf(waiting.view))
-				window = std::format("; base ready {}, {}", TextureStreaming::BaseReady(waiting.view), SceneScheduler::Graph().DescribeTextureWindow(streamed));
+				window = std::format("; base ready {}, {}", TextureStreaming::BaseReady(waiting.view), (GpuTextures::sceneHooks.describeWindow ? GpuTextures::sceneHooks.describeWindow(streamed) : std::string("no scene gate")));
 			listed += std::format("{}[{}] {} ({}) {} for {} ms{}", listed.empty() ? "" : "; ", serial, texture, SourceName(waiting.sourceTag), kStages[stage], ms, window);
 		}
 		// Where the import lane stands, and the queues ahead of the requests: the lane's own pool for queued ones, and the streaming

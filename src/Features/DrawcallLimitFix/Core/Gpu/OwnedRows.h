@@ -3,7 +3,7 @@
 // A descriptor index in GPU-visible bytes must live as long as those bytes do. The rows are OMS's (ORGModuleServices/OwnedRows.h),
 // bound with DCLF's GpuTextures bindings. The upload classes then keep those owners alive with the uploaded content.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 
 #include <ORGModuleServices/OwnedRows.h>
 
