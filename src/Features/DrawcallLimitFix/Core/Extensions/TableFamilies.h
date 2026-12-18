@@ -149,6 +149,11 @@ namespace DCLF::Extensions
 		 * This forces no publication, because a trim changes no row and ForEachRun skips runs the holder already has.
 		 */
 		void TakeSent();
+		/**
+		 * @brief Scene lane, live tables, after a publication copied them. Closes each journaled family's content epoch, so a row marked
+		 * later is a change of a new epoch. Otherwise a commit hook that sent the publication's rows at that epoch would skip it.
+		 */
+		void ClosePublished();
 
 	private:
 		void MakeAll();

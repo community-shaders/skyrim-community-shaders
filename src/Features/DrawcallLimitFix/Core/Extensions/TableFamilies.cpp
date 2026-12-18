@@ -60,6 +60,14 @@ namespace DCLF::Extensions
 		}
 	}
 
+	void TableFamilies::ClosePublished()
+	{
+		// An oldest holder of 0 trims nothing: the build only ends, and the journal's next mark opens the next epoch.
+		for (auto& entry : entries)
+			if (entry.journaled)
+				entry.journal.BeginBuild(0);
+	}
+
 	TableFamilies::TableFamilies(const TableFamilies& a_other)
 	{
 		*this = a_other;

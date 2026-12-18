@@ -1934,6 +1934,7 @@ namespace DCLF::Scene
 		{
 			DCLF_ZONE("CS.DCLF.Scene.PublishTables.TableFamilies");
 			(void)snapshot.families.Publish(tables.families, tablesPoolReplayable[index] != 0, publication.familiesKept);
+			tables.families.ClosePublished();
 		}
 		if (!plan.keepConstants) {
 			DCLF_ZONE("CS.DCLF.Scene.PublishTables.Constants");
