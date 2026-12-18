@@ -3,7 +3,6 @@
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
 #include "RenderGraph/Engine/Native/FreeSlice.h"
-#include "RenderGraph/SubmitTraceFile.h"
 
 namespace RenderGraph::Engine::Native
 {
@@ -137,21 +136,6 @@ namespace RenderGraph::Engine::Native
 			range.endTick = ticks[1];
 			range.ms = static_cast<double>(ticks[1] - ticks[0]) * presentTimer.msPerTick;
 			GpuTimingSource::AddExternalRange(std::move(range));
-		}
-
-		bool NativeState::SkipPresentCopy()
-		{
-#if defined(CS_RELEASE_PROFILE)
-			return false;
-#else
-			static const bool skip = [] {
-				const bool on = Switches::On("CS_ORG_PRESENT_COPY_SKIP");
-				if (on)
-					logger::warn("[ORG native] CS_ORG_PRESENT_COPY_SKIP=1: the present skips its copy; the screen shows garbage and timings stay valid");
-				return on;
-			}();
-			return skip;
-#endif
 		}
 
 		NativeState::PresentSource NativeState::CurrentSource() const
@@ -396,8 +380,7 @@ namespace RenderGraph::Engine::Native
 			if (donePresents.load(std::memory_order_acquire) < queued) {
 				// The wait's first part frees queued driver memory while the submission thread is still in the present's own waits. Once
 				// it starts the present's copy, a free would delay that copy: the slice stops there.
-				static const bool s_presentWait = !Switches::Off("CS_FREE_SLICE_PRESENT_WAIT");
-				const bool slice = a_freeSlice && s_presentWait;
+				const bool slice = a_freeSlice;
 				if (slice) {
 					FreeSlice::Begin(FreeSlice::Window::PresentWait);
 					struct Ready
@@ -586,8 +569,7 @@ namespace RenderGraph::Engine::Native
 					from.texture = source;
 					from.width = copyWidth;
 					from.height = copyHeight;
-					if (!SkipPresentCopy())
-						a_list.CopyTextureRegion(to, from);
+					a_list.CopyTextureRegion(to, from);
 					EndPresentTimer(a_list, a_slot);
 					rhi::TextureBarrier after = before;
 					after.beforeSync = rhi::ResourceSyncState::Copy;
@@ -610,10 +592,6 @@ namespace RenderGraph::Engine::Native
 
 		HRESULT NativeState::FinishPresent(const rhi::TimelinePoint& a_signal, UINT a_syncInterval)
 		{
-			// Diagnostic. Each present waits for the GPU, which tells a cross-frame memory reuse race from a GPU ordering bug.
-			static const bool syncPresent = Switches::On("CS_ORG_NATIVE_SYNC_PRESENT");
-			if (syncPresent)
-				(void)Rhi().WaitIdle();
 			++presents;
 			if (presents % 600 == 0)
 				::RenderGraph::RawAccess::Summary();
@@ -631,8 +609,6 @@ namespace RenderGraph::Engine::Native
 				presented = swapchain->Present(vsync, sync);
 				presentCallStats.Add(std::chrono::steady_clock::now() - start);
 			}
-			// CS_SUBMIT_TRACE: the submissions since the last present, then this present's marker.
-			RenderGraph::SubmitTraceFile::Drain();
 			// The overlay's present interval and the submission thread's CPU time (FrameTiming).
 			FrameTiming::RegisterThread(FrameTiming::Thread::Submit);
 			FrameTiming::OnPresented();

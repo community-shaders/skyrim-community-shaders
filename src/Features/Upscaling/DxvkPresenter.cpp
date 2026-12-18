@@ -60,22 +60,6 @@ namespace FrameGen
 				set(a_preference);
 		}
 
-		/** @brief CS_ORG_PRESENT_COPY_SKIP=1 (development builds): the guest present skips its copy, for timing. */
-		bool SkipPresentCopy()
-		{
-#if defined(CS_RELEASE_PROFILE)
-			return false;
-#else
-			static const bool skip = [] {
-				const bool on = Switches::On("CS_ORG_PRESENT_COPY_SKIP");
-				if (on)
-					logger::warn("[ORG] CS_ORG_PRESENT_COPY_SKIP=1: the guest present skips its copy; the screen shows garbage and timings stay valid");
-				return on;
-			}();
-			return skip;
-#endif
-		}
-
 		/** @brief The format a copy compares: sRGB and UNORM views of one image copy alike. */
 		DXGI_FORMAT CopyFormat(DXGI_FORMAT a_format)
 		{
@@ -280,8 +264,6 @@ namespace FrameGen
 		// Between a swap chain resize and the adoption of the targets at the new size, the smaller extent is copied (design 3.4).
 		const D3D11_BOX box{ 0, 0, 0, (std::min)(from.Width, to.Width), (std::min)(from.Height, to.Height), 1 };
 		ScopedPerfEvent event("CS present copy");
-		if (SkipPresentCopy())
-			return;
 		globals::d3d::context->CopySubresourceRegion(backBuffer.get(), 0, 0, 0, 0, source, 0, &box);
 	}
 

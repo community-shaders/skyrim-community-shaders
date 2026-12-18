@@ -161,10 +161,10 @@ namespace RenderGraph::Engine::Native
 	 * buffer made for each would be a driver allocation and its drop a driver free, which take the driver's locks for long enough to
 	 * stall the render thread's recording.
 	 *
-	 * Segments (default): 64 MB upload buffers, each handing out ranges first fit. A request takes a range of a segment that has room,
-	 * else a new segment. A range comes back when its last holder drops it (after the GPU copy). An emptied segment stays while it is
-	 * the only empty one; a second empty one is freed. Requests over half a segment get a buffer of their own, freed after use.
-	 * CS_NATIVE_UPLOAD_SEGMENTS=0: one buffer per request, sizes rounded up to a power of two, idle buffers kept up to a budget.
+	 * Segments: 64 MB upload buffers, each handing out ranges first fit. A request takes a range of a segment that has room, else a
+	 * new segment. A range comes back when its last holder drops it (after the GPU copy). An emptied segment stays while it is the only
+	 * empty one; a second empty one is freed. Requests over half a segment get a buffer of their own, sizes rounded up to a power of
+	 * two, idle buffers kept up to a budget.
 	 */
 	class TextureUploadPool
 	{
@@ -184,8 +184,7 @@ namespace RenderGraph::Engine::Native
 		{
 			a_mapped = nullptr;
 			a_offset = 0;
-			static const bool s_segments = !Switches::Off("CS_NATIVE_UPLOAD_SEGMENTS");
-			if (s_segments && a_bytes <= kSegmentBytes / 2)
+			if (a_bytes <= kSegmentBytes / 2)
 				return TakeRange(a_device, a_bytes, a_mapped, a_offset);
 			return TakeBuffer(a_device, a_bytes, a_mapped);
 		}
@@ -316,7 +315,7 @@ namespace RenderGraph::Engine::Native
 			}
 		}
 
-		// ---- One buffer per request (CS_NATIVE_UPLOAD_SEGMENTS=0, and requests over half a segment) ----
+		// ---- One buffer per request over half a segment ----
 
 		std::shared_ptr<rhi::ResourcePtr> TakeBuffer(rhi::Device a_device, uint64_t a_bytes, std::byte*& a_mapped)
 		{
@@ -969,12 +968,8 @@ namespace RenderGraph::Engine::Native
 			// accepts as a placed texture's first use when it is neither a render target nor a depth target.
 			// They go in ORG's EngineTextures pool: blocks of their own (sampled textures only, which D3D12 resource heap tier 1
 			// needs), so a placed texture without a relocation record never keeps a shared block from being drained. Up to 16 MB,
-			// a quarter of a block (a 2k BC7 with mips is about 5.6 MB). CS_ENGINE_TEXTURE_POOL=0: up to 2 MB, Vulkan only, in the
-			// shared blocks.
-			static const bool s_pool = !Switches::Off("CS_ENGINE_TEXTURE_POOL");
-			const uint64_t maxBytes = s_pool ? 16ull << 20 : 2ull << 20;
-			if (!s_pool && OnD3D12())
-				return false;
+			// a quarter of a block (a 2k BC7 with mips is about 5.6 MB).
+			constexpr uint64_t maxBytes = 16ull << 20;
 			if (a_desc.resourceFlags & (rhi::RF_AllowRenderTarget | rhi::RF_AllowDepthStencil))
 				return false;
 			rhi::ResourceAllocationInfo info{};
@@ -984,7 +979,7 @@ namespace RenderGraph::Engine::Native
 			rhi::ma::AllocationDesc allocation{};
 			allocation.heapType = a_desc.heapType;
 			allocation.owner = "Native engine textures";
-			if (s_pool && a_desc.heapType == rhi::HeapType::DeviceLocal)
+			if (a_desc.heapType == rhi::HeapType::DeviceLocal)
 				allocation.customPool = org::memory::MemoryGroupPool(org::MemoryGroup::EngineTextures, rhi::HeapType::DeviceLocal);
 			std::shared_ptr<org::memory::AllocatedResource> placed;
 			if (org::memory::CreateAllocatedResource(a_desc, allocation, placed) != rhi::Result::Ok || !placed) {

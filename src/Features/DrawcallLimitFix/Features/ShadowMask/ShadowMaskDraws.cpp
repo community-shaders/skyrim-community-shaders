@@ -102,7 +102,7 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		public:
 			// A late recording worker may record it: Record reads its run's committed draws (Find/Skips by Run()), latches by run,
 			// and the client's caches, which stay unchanged until the next frame begins.
-			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+			static constexpr bool kRecordOnWorker = true;
 
 			ShadowMaskPass(std::shared_ptr<Client> a_client, FrameAnchors::Texture a_target) :
 				client(std::move(a_client)), target(std::move(a_target)) {}

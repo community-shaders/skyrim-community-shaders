@@ -16,15 +16,14 @@
  * Levels, chosen at each window from the queue's size and age and from memory pressure:
  * - Slack: the queue is small. The budget is the predicted wait less a margin, and the slice stops once the wait is over. A
  *   predicted wait under 0.5 ms gives no slack: Floor then.
- * - Floor: no slack. Only items estimated to fit kFloorMs (CS_FREE_SLICE_MIN_MS) are freed, so the queue still moves when the
+ * - Floor: no slack. Only items estimated to fit kFloorMs (0.25 ms) are freed, so the queue still moves when the
  *   render thread never waits.
- * - Force: the queue is large or its oldest entry old (CS_FREE_SLICE_FORCE_PRESENTS presents). As Floor or Slack, and the oldest
+ * - Force: the queue is large or its oldest entry old (60 presents). As Floor or Slack, and the oldest
  *   entry goes even when it does not fit: one item a window.
  * - Drain: over the VRAM target, a loading screen, or a very large queue. Everything goes at once.
  *
  * Kept-for-reuse memory stays in the pools' own small byte caps; the queue is the only place freed memory waits, and the
- * levels bound it. A failed allocation frees the queue in BasicRHI. CS_FREE_SLICE=0 frees where the memory is released, as
- * before.
+ * levels bound it. A failed allocation frees the queue in BasicRHI.
  */
 namespace RenderGraph::Engine::Native::FreeSlice
 {
@@ -41,7 +40,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		Count
 	};
 
-	/** @brief Whether frees are deferred to the slices: native mode with CS_FREE_SLICE not 0. The first true turns BasicRHI's queue on. Any thread. */
+	/** @brief Whether frees are deferred to the slices: native mode. The first true turns BasicRHI's queue on. Any thread. */
 	bool On();
 
 	/**
