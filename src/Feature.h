@@ -7,6 +7,7 @@
 #include "Utils/RestartSettings.h"
 
 #include <filesystem>
+#include <map>
 #include <span>
 #include <string_view>
 #ifdef TRACY_ENABLE
@@ -292,6 +293,16 @@ public:
 	virtual void LoadSettings(json&) {}
 	/** @brief Entry schema of each map setting whose keys are data, by setting path. */
 	virtual json GetSettingMapEntrySchemas() const { return nullptr; }
+	/**
+	 * @brief Adds the files an exported preset must ship for these settings to work.
+	 * @param a_settings Any part of the feature's settings, with each value under its own key.
+	 * @param a_files Filled with path inside the preset -> file to copy there.
+	 */
+	virtual void CollectPresetFiles(const json& a_settings, std::map<std::string, std::filesystem::path>& a_files) const
+	{
+		(void)a_settings;
+		(void)a_files;
+	}
 	virtual void RestoreDefaultSettings() {}
 
 	/** @brief Rewrites defaults that depend on the current settings, so a middle-click reset restores the right value.

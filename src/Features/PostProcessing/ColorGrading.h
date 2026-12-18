@@ -5,6 +5,8 @@
 #include "Buffer.h"
 #include "Utils/SceneBlend.h"
 
+#include <filesystem>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -320,6 +322,12 @@ struct ColorGrading : public PostProcessFeature
 	float activeFinishingIdentityWeight = 1.0f;
 	std::vector<ResolvedDisplayLutSlot> activeDisplayLuts;
 	std::vector<ResolvedFinishingLutSlot> activeFinishingLuts;
+
+	/**
+	 * @brief Adds the file behind each Display Transform and Finishing LUT found in the settings, keyed by its
+	 *        place in a preset's LUTs folder. A LUT that has no file, or sits outside the LUTs folders, is left out.
+	 */
+	static void CollectLutFiles(const json& settings, std::map<std::string, std::filesystem::path>& files);
 
 	const CachedLutTexture* EnsureLutLoaded(const std::string& relativePath);
 	void RefreshDiscoveredLuts();
