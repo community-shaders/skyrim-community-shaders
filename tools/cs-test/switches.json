@@ -502,6 +502,16 @@
 			"description": "1: native keeps the engine's main camera walk and its world bound refreshes"
 		},
 		{
+			"name": "CS_DCLF_HZB_PREV_CAMERA",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "feature",
+			"family": "dclf",
+			"description": "1: the main view's first occlusion pass tests last frame's depth pyramid with the camera that drew it; 0 (default): with this frame's camera"
+		},
+		{
 			"name": "CS_DCLF_LATE_POSE",
 			"key": "",
 			"type": "string",
@@ -944,6 +954,26 @@
 			"kind": "diagnostic",
 			"family": "dclf",
 			"description": "n: at every n-th seal the main thread reads everything in the world again, and the composer's lane compares it with what the write hooks told it, each value that changed with no hook logged as an error (SceneRenderer/Gpu/SceneValueLane.h). Not for timing. 0: off"
+		},
+		{
+			"name": "CS_DCLF_VIEW_COLOUR",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "feature",
+			"family": "dclf",
+			"description": "<set>:equal|direct, comma-separated: the named view set draws its colour over a depth pass of its own with an EQUAL depth test, or straight; unset: each set's own choice"
+		},
+		{
+			"name": "CS_DCLF_VIEW_OCCLUSION",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "feature",
+			"family": "dclf",
+			"description": "<set>:twopass|frustum, comma-separated, or 0: the named view sets cull in two passes against a depth pyramid of their own (needs gpu-occlusion) or by their frustum only; 0: every set by its frustum only; unset: each set's own choice"
 		},
 		{
 			"name": "CS_DCLF_WATER_STAGE",
