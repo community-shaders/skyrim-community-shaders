@@ -281,13 +281,12 @@ namespace SceneRenderer
 						commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, frame.push[f].data());
 						commands.SetIndexBuffer(pool);
 						const auto counts = a_recording.Resolve(a_bindings.bucketCounts[f]).GetHandle();
-						for (std::uint32_t b = 0; b < frame.buckets.size(); ++b) {
-							const auto& bucket = frame.buckets[b];
-							if (!bucket.capacity)
-								continue;
-							RecordBucketDraw(commands, frame.indirect.zDrawSignature, sequences, sequencesRef, std::uint64_t(f) * frame.sequenceDraws + bucket.first,
-								mode == DrawMode::Depth ? bucket.depth : bucket.colour, counts, b, bucket.capacity);
-						}
+						org::services::RecordBuckets(commands, PlainBucketSource(frame.indirect.zDrawSignature, sequences, counts), std::uint64_t(f) * frame.sequenceDraws,
+							frame.buckets, [&](rhi::CommandList& a_list, const ViewFrame::Bucket& a_bucket, std::uint64_t a_record) {
+								a_list.BindPipeline(mode == DrawMode::Depth ? a_bucket.depth : a_bucket.colour);
+								PushBucketDrawWords(a_list, sequencesRef, a_record);
+								return true;
+							});
 						// The faces' tree LOD, one instanced draw of the face's list with the shape's pipeline.
 						for (std::size_t d = 0; d < Extensions::kDrawFamilies && mode == DrawMode::Faces; ++d) {
 							const auto& faces = families[d].contribution.faces;

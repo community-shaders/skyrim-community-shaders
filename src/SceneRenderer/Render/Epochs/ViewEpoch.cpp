@@ -11,6 +11,7 @@
 #include "SceneRenderer/Shading/LightingDescriptors.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
+#include <ORGModuleServices/Passes/BucketPlan.h>
 
 namespace SceneRenderer
 {
@@ -120,6 +121,8 @@ namespace SceneRenderer
 			const auto slots = static_cast<std::uint32_t>(a_main.zBucketCapacity.size());
 			a_out.map.assign(slots, kNoBucket);
 			a_out.buckets.clear();
+			// Slots whose depth and colour pipelines match share a bucket, in the order they are first seen.
+			org::services::BucketGrouping<std::pair<rhi::PipelineHandle, rhi::PipelineHandle>> grouping;
 			for (std::uint32_t p = 0; p < slots; ++p) {
 				if (p >= a_slotPipelines.size() || !a_slotPipelines[p].valid() || !a_main.zBucketCapacity[p])
 					continue;
@@ -131,18 +134,13 @@ namespace SceneRenderer
 					depth = a_indirect.zPipelines[group];
 				}
 				const auto colour = a_slotPipelines[p];
-				auto it = std::find_if(a_out.buckets.begin(), a_out.buckets.end(),
-					[&](const auto& a_bucket) { return a_bucket.depth == depth && a_bucket.colour == colour; });
-				if (it == a_out.buckets.end())
-					it = a_out.buckets.insert(a_out.buckets.end(), ViewFrame::Bucket{ depth, colour, 0, 0 });
-				it->capacity += a_main.zBucketCapacity[p];
-				a_out.map[p] = static_cast<std::uint32_t>(it - a_out.buckets.begin());
+				const std::uint32_t bucket = grouping.Add({ depth, colour });
+				if (bucket == a_out.buckets.size())
+					a_out.buckets.push_back(ViewFrame::Bucket{ depth, colour, 0, 0 });
+				a_out.buckets[bucket].capacity += a_main.zBucketCapacity[p];
+				a_out.map[p] = bucket;
 			}
-			a_out.draws = 0;
-			for (auto& bucket : a_out.buckets) {
-				bucket.first = a_out.draws;
-				a_out.draws += bucket.capacity;
-			}
+			a_out.draws = org::services::LayOutBuckets(std::span(a_out.buckets));
 			// The forward range gets one device-generated call per state class. Each class's entry holds every draw its forward
 			// slots can produce, staged then sorted, in two halves after the buckets' ranges.
 			a_out.forwardRanges.clear();

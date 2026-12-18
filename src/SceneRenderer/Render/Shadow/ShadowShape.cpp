@@ -5,6 +5,8 @@
 #include "SceneRenderer/Render/Shadow/ShadowEpochs.h"
 #include "RenderGraph/Fatal.h"
 
+#include <ORGModuleServices/Passes/BucketPlan.h>
+
 namespace SceneRenderer
 {
 	namespace Draws
@@ -72,30 +74,21 @@ namespace SceneRenderer
 			for (std::size_t k = 0; k < a_row.bucketOfSlot.size() && k < a_slotDraws.size(); ++k)
 				if (a_row.bucketOfSlot[k] != Lookups::kNone)
 					need[a_row.bucketOfSlot[k]] += a_slotDraws[k];
-			std::vector<ShadowBucket> out(need.size());
-			const bool samePipelines = a_previous && a_previous->buckets.size() == out.size() &&
+			const bool samePipelines = a_previous && a_previous->buckets.size() == need.size() &&
 			                           std::equal(a_previous->buckets.begin(), a_previous->buckets.end(), a_row.pipelines.begin(),
 										   [](const ShadowBucket& a_bucket, std::uint32_t a_pipeline) { return a_bucket.pipeline == a_pipeline; });
-			std::uint64_t total = 0, exact = 0;
-			for (std::size_t b = 0; b < out.size(); ++b) {
-				const std::uint64_t previous = samePipelines ? a_previous->buckets[b].capacity : 0;
-				const std::uint64_t capacity = need[b] <= previous ? previous : std::bit_ceil(need[b]);
-				out[b].pipeline = a_row.pipelines[b];
-				out[b].capacity = static_cast<std::uint32_t>(std::min<std::uint64_t>(capacity, UINT32_MAX));
-				total += out[b].capacity;
-				exact += need[b];
-			}
-			if (exact > a_slotSequences)
+			std::vector<std::uint32_t> previous;
+			if (samePipelines)
+				for (const auto& bucket : a_previous->buckets)
+					previous.push_back(bucket.capacity);
+			std::vector<org::services::BucketRange> ranges(need.size());
+			const auto sizing = org::services::SizeBuckets(need, previous, a_slotSequences, ranges);
+			if (sizing.exact > a_slotSequences)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("a shadow view's {} draws past its slot's {} sequences (the scene's draw bound missed them)",
-					exact, a_slotSequences));
-			if (total > a_slotSequences)
-				for (std::size_t b = 0; b < out.size(); ++b)
-					out[b].capacity = static_cast<std::uint32_t>(need[b]);
-			std::uint32_t first = 0;
-			for (auto& bucket : out) {
-				bucket.first = first;
-				first += bucket.capacity;
-			}
+					sizing.exact, a_slotSequences));
+			std::vector<ShadowBucket> out(need.size());
+			for (std::size_t b = 0; b < out.size(); ++b)
+				out[b] = { a_row.pipelines[b], ranges[b].first, ranges[b].capacity };
 			return out;
 		}
 

@@ -2,20 +2,13 @@
 #define DCLF_PARABOLIC_PROGRAMS_HLSLI
 
 #include "DrawcallLimitFix/PortalPrograms.hlsli"
+#include "ORGModuleServices/ViewCull.hlsli"
 
 // {visible, hemisphere code, writes alphaGroupStopIndex, invalid producer input}.
 // An untested visit does not invent a hemisphere code: native Process1 preserves the current process state.
 uint ParabolicSphereMask(float4 bound, float4 sphere, float4 plane, bool bothSides)
 {
-	const precise float3 delta = bound.xyz - sphere.xyz;
-	const precise float distance = sqrt((delta.x * delta.x + delta.y * delta.y) + delta.z * delta.z);
-	const precise float outside = (distance - bound.w) - sphere.w;
-	if (!(outside < 0.0f))
-		return 0;
-	const precise float side = ((bound.y * plane.y + bound.x * plane.x) + bound.z * plane.z) - plane.w;
-	if (side - bound.w < 0.0f)
-		return bothSides ? 3u : 1u;
-	return side > 0.0f ? 1u : (bothSides ? 2u : 0u);
+	return ViewCullParabolicMask(bound, sphere, plane, bothSides);
 }
 
 // Caller supplies the effective hierarchy mode and process parameters, not the room-walk camera's frustum.

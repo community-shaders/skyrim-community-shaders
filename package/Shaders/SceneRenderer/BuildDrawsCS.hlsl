@@ -919,34 +919,18 @@ void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry
 		count.InterlockedAdd(kCountDeferredDropped, 1, scratch);
 }
 
-// Projects the bound's world AABB corner by corner, rejecting only when all eight are outside one clip plane. Tests are on
-// homogeneous coordinates, so corners behind the eye still work and an object wholly behind the camera fails the near plane.
+// The latch's absolute planes, then its projected frustum (ViewCull.hlsli).
 bool Culled(float3 boundCentre, float boundRadius)
 {
 	// The caster volume's planes are absolute, so the margin keeps rounding from culling.
 	[unroll] for (uint p = 0; p < 6; ++p)
 	{
-		if ((CullPlaneMask & (1u << p)) && dot(CullPlanes[p].xyz, boundCentre) - CullPlanes[p].w < -(boundRadius + CullMargin))
+		if ((CullPlaneMask & (1u << p)) && ViewCullPlaneReject(CullPlanes[p], boundCentre, boundRadius, CullMargin))
 			return true;
 	}
 	// Corners project eye-relative, so large terms never cancel in float.
 	const precise float3 centre = boundCentre - CullEye;
-	float4 planes = float4(1, 1, 1, 1);  // all-corners-outside accumulators for -x, +x, -y, +y
-	float2 depthPlanes = float2(1, 1);   // near, far
-	[unroll] for (uint corner = 0; corner < 8; ++corner)
-	{
-		const float3 offset = float3((corner & 1) ? boundRadius : -boundRadius,
-			(corner & 2) ? boundRadius : -boundRadius,
-			(corner & 4) ? boundRadius : -boundRadius);
-		const float4 clip = mul(ViewProj, float4(centre + offset, 1.0));
-		planes.x *= (clip.x < -clip.w) ? 1 : 0;
-		planes.y *= (clip.x > clip.w) ? 1 : 0;
-		planes.z *= (clip.y < -clip.w) ? 1 : 0;
-		planes.w *= (clip.y > clip.w) ? 1 : 0;
-		depthPlanes.x *= (clip.z < 0 && !NoNearPlane()) ? 1 : 0;
-		depthPlanes.y *= (clip.z > clip.w) ? 1 : 0;
-	}
-	return any(planes != 0) || any(depthPlanes != 0);
+	return ViewCullCornersReject(ViewProj, centre, boundRadius, !NoNearPlane());
 }
 
 bool ParabolicRejected(float3 a_centre, float a_radius)
