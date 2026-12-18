@@ -37,7 +37,9 @@ namespace DCLF::Schedule
 		// The depth epoch. Ordering constraints that are not obvious from the list:
 		// - Portal queries run on the graphics queue, because phase 1's build reads their results at once.
 		// - The next frame's state runs on the compute queue beside phase 1's depth draw, since nothing of this frame reads it.
-		// - The reflection faces' draws sit between first person's cull and its depth draw, which they keep apart.
+		// - The reflection faces' draws sit between first person's cull and its depth draw, which they keep apart. With two passes the
+		//   faces' pyramid and retest follow their first draws, and their second draws go last before first person's depth, so the
+		//   focus marks and the object picture run between the retest and the second draws.
 		// - The focus marks (GPU-driven graph) set the focus targets' stencil after both depth phases and before first person's depth,
 		//   as Main::RenderDepth does. The CPU-driven graph's depth site draws them in the same place.
 		// - First person's depth goes into the main depth after the HZB, so the HZB leaves the arms out.
@@ -73,8 +75,11 @@ namespace DCLF::Schedule
 			"fp.depth/view.build-draws",
 			"fp.depth/tree-lod.faces-cull",
 			"reflection/view.faces",
+			"reflection/view.hzb",
+			"reflection/view.retest",
 			"core.z.focus-marks",
 			"diag.object-picture",
+			"reflection/view.faces-phase2",
 			"fp.depth/view.depth",
 			"tree-lod.counts",
 			"grass.counts",

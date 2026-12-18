@@ -24,6 +24,9 @@ namespace SceneRenderer
 		CpuRecord,
 		CpuBatch,
 		PlainSnowSparkle,
+		ViewOcclusion,
+		ViewColour,
+		HzbPrevCamera,
 
 		// Parity checks: a live path against a from-scratch reference, logging each mismatch.
 		Parity,

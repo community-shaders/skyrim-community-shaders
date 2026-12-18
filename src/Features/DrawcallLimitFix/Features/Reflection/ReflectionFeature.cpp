@@ -42,7 +42,9 @@ namespace DCLF::Features::Reflection
 					.blocks = "face-blocks",
 					.target = "cube",
 					.labels = { "reflection bucket map", "reflection bucket tables", "reflection culling latches", "reflection face per-frame data",
-						"reflection tree rows" } },
+						"reflection tree rows" },
+					// Each face culls against last frame's depth of its own, then retests what that rejected against this frame's.
+					.pipeline = { .cull = Api::ViewPipeline::Cull::TwoPass } },
 				.life = Api::ViewShapeLife::KeepLast,
 				.area = Api::ViewArea::Target,
 				.targetImport = Api::ViewTargetImport::ColourWithOwnDepth,

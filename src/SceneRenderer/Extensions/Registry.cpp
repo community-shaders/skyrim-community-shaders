@@ -47,6 +47,54 @@ namespace SceneRenderer::Extensions
 {
 	namespace
 	{
+		/**
+		 * @brief A view set's pipeline after CS_DCLF_VIEW_OCCLUSION and CS_DCLF_VIEW_COLOUR, which name sets and modes for
+		 * measurement. A mode the set's target cannot take is left to the registration's check, which refuses it.
+		 */
+		Api::ViewPipeline SwitchedPipeline(std::string_view a_feature, const Api::ViewContribution& a_view)
+		{
+			using Pipeline = Api::ViewPipeline;
+			auto pipeline = a_view.shape.pipeline;
+			const bool depthOnly = a_view.targetImport == Api::ViewTargetImport::OwnedDepth;
+			// Each comma-separated "<set>:<mode>" naming this set.
+			const auto modesFor = [&](Switch a_switch, auto&& a_apply) {
+				std::string_view rest = SwitchValue(a_switch);
+				while (!rest.empty()) {
+					const auto comma = rest.find(',');
+					const auto item = rest.substr(0, comma);
+					rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+					const auto colon = item.find(':');
+					if (colon != std::string_view::npos && item.substr(0, colon) == a_view.shape.name)
+						a_apply(item.substr(colon + 1));
+				}
+			};
+			if (SwitchValue(Switch::ViewOcclusion) == "0" && pipeline.cull == Pipeline::Cull::TwoPass)
+				pipeline.cull = Pipeline::Cull::Frustum;
+			modesFor(Switch::ViewOcclusion, [&](std::string_view a_mode) {
+				if (a_mode == "twopass")
+					pipeline.cull = Pipeline::Cull::TwoPass;
+				else if (a_mode == "frustum" && pipeline.cull == Pipeline::Cull::TwoPass)
+					pipeline.cull = Pipeline::Cull::Frustum;
+			});
+			modesFor(Switch::ViewColour, [&](std::string_view a_mode) {
+				if (depthOnly || pipeline.depth == Pipeline::Depth::Main)
+					return;
+				if (a_mode == "equal") {
+					pipeline.depth = Pipeline::Depth::Own;
+					pipeline.colour = Pipeline::Colour::Equal;
+				} else if (a_mode == "direct") {
+					pipeline.depth = Pipeline::Depth::None;
+					pipeline.colour = Pipeline::Colour::Direct;
+				}
+			});
+			const auto& own = a_view.shape.pipeline;
+			if (pipeline.cull != own.cull || pipeline.depth != own.depth || pipeline.colour != own.colour)
+				logger::info("[DCLF] {}'s view set {}: the switches set cull {}, depth {}, colour {} (its own: {}, {}, {})", a_feature, a_view.shape.name,
+					static_cast<int>(pipeline.cull), static_cast<int>(pipeline.depth), static_cast<int>(pipeline.colour), static_cast<int>(own.cull),
+					static_cast<int>(own.depth), static_cast<int>(own.colour));
+			return pipeline;
+		}
+
 		// Defaults the show veto stubs load when no veto is registered. They never open and never veto.
 		const std::atomic<std::uint32_t> kShowVetoClosed{ 0 };
 		bool NoShowVeto(const void*) { return false; }
@@ -916,45 +964,47 @@ namespace SceneRenderer::Extensions
 				return { first };
 			}
 
-			Api::ViewSetId RegisterView(const Api::ViewContribution& a_view) override
+			Api::ViewSetId RegisterView(const Api::ViewContribution& a_contribution) override
 			{
+				Api::ViewContribution view = a_contribution;
+				view.shape.pipeline = SwitchedPipeline(feature, a_contribution);
 				// An owning set's phase and view bit are checked against Core's and other views' once all are registered.
-				const bool owns = a_view.phase != 0;
-				if (!a_view.shape.viewBits || a_view.shape.name.empty() || a_view.shape.prefix.empty() || !a_view.shape.faces || a_view.shape.faces > Api::kMaxViewFaces ||
-					(owns && !a_view.covered) || (a_view.membership == Api::ViewMembership::CategoryRoot && !a_view.captureRoot))
+				const bool owns = view.phase != 0;
+				if (!view.shape.viewBits || view.shape.name.empty() || view.shape.prefix.empty() || !view.shape.faces || view.shape.faces > Api::kMaxViewFaces ||
+					(owns && !view.covered) || (view.membership == Api::ViewMembership::CategoryRoot && !view.captureRoot))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete view contribution", feature));
 				// A set without a phase takes nothing from the engine: it only queries existing view bits, and draws unordered buckets, so
 				// the ordered families' bits (decals, forward, refraction, water), which need ordinal slots or sorted ranges, are refused.
 				constexpr std::uint32_t ordered = Draws::kViewDecal | Draws::kViewForward | Draws::kViewRefraction | Draws::kViewWater;
 				using Pipeline = Api::ViewPipeline;
-				const auto& pipeline = a_view.shape.pipeline;
-				if (!owns && ((a_view.shape.viewBits & ordered) || a_view.membership == Api::ViewMembership::CategoryRoot || a_view.forwardDecals ||
-								 a_view.cpuPipeline || a_view.shape.forwardPart || pipeline.depth == Pipeline::Depth::Main))
+				const auto& pipeline = view.shape.pipeline;
+				if (!owns && ((view.shape.viewBits & ordered) || view.membership == Api::ViewMembership::CategoryRoot || view.forwardDecals ||
+								 view.cpuPipeline || view.shape.forwardPart || pipeline.depth == Pipeline::Depth::Main))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} without a phase, but with ordered view bits or engine ownership", feature,
-						a_view.shape.name));
-				if (a_view.targetImport == Api::ViewTargetImport::OwnedDepth && (owns || a_view.shape.trees || !a_view.shape.width || !a_view.shape.height))
+						view.shape.name));
+				if (view.targetImport == Api::ViewTargetImport::OwnedDepth && (owns || view.shape.trees || !view.shape.width || !view.shape.height))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} with a depth-only target, which needs a query set "
-						"without trees and with a size", feature, a_view.shape.name));
+						"without trees and with a size", feature, view.shape.name));
 				// The pipeline config against the target: a depth-only target is depth Own with no colour, and only it; depth Main is the
 				// main depth's target; a colour set's own depth stage is there for EQUAL; TwoPass needs a frustum and a per-face depth.
-				const bool depthOnly = a_view.targetImport == Api::ViewTargetImport::OwnedDepth;
-				const bool mainDepth = a_view.targetImport == Api::ViewTargetImport::DepthTarget;
+				const bool depthOnly = view.targetImport == Api::ViewTargetImport::OwnedDepth;
+				const bool mainDepth = view.targetImport == Api::ViewTargetImport::DepthTarget;
 				const bool pipelineValid = pipeline.cull <= Pipeline::Cull::TwoPass && pipeline.depth <= Pipeline::Depth::Main && pipeline.colour <= Pipeline::Colour::Equal &&
 				                           depthOnly == (pipeline.colour == Pipeline::Colour::None) && (!depthOnly || pipeline.depth == Pipeline::Depth::Own) &&
 				                           mainDepth == (pipeline.depth == Pipeline::Depth::Main) &&
 				                           (pipeline.colour != Pipeline::Colour::Equal || pipeline.depth != Pipeline::Depth::None) &&
 				                           (pipeline.depth != Pipeline::Depth::Own || depthOnly || pipeline.colour == Pipeline::Colour::Equal) &&
 				                           (pipeline.cull != Pipeline::Cull::TwoPass || pipeline.depth != Pipeline::Depth::Main) &&
-				                           pipeline.hzbSlots <= Api::kMaxViewHzbSlots && (!pipeline.hzbSlots || pipeline.hzbSlots >= a_view.shape.faces);
+				                           pipeline.hzbSlots <= Api::kMaxViewHzbSlots && (!pipeline.hzbSlots || pipeline.hzbSlots >= view.shape.faces);
 				if (!pipelineValid)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} with a pipeline its target cannot take (cull {}, depth {}, colour {}, {} pyramid "
-						"slots)", feature, a_view.shape.name, static_cast<int>(pipeline.cull), static_cast<int>(pipeline.depth), static_cast<int>(pipeline.colour), pipeline.hzbSlots));
+						"slots)", feature, view.shape.name, static_cast<int>(pipeline.cull), static_cast<int>(pipeline.depth), static_cast<int>(pipeline.colour), pipeline.hzbSlots));
 				for (const auto& other : lists.views)
-					if (other.shape.name == a_view.shape.name || other.shape.prefix == a_view.shape.prefix)
-						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, whose name or prefix another set has", feature, a_view.shape.name));
+					if (other.shape.name == view.shape.name || other.shape.prefix == view.shape.prefix)
+						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, whose name or prefix another set has", feature, view.shape.name));
 				if (lists.views.size() >= Api::kMaxViewSets)
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, past Api::kMaxViewSets: grow it first", feature, a_view.shape.name));
-				lists.views.push_back(a_view);
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, past Api::kMaxViewSets: grow it first", feature, view.shape.name));
+				lists.views.push_back(view);
 				return Api::ViewSetAt(lists.views.size() - 1);
 			}
 
