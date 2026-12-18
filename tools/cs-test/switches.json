@@ -398,6 +398,16 @@
 			"description": "the AMD GPU capture's mode, over the menu's choice: Radeon Developer Panel's tool started at load for an RGP profile, RMV memory trace or RGD crash dump that the diagnostic capture adds to its zip (Diagnostics/Capture/RadeonPanel.h)"
 		},
 		{
+			"name": "CS_CONTENT_RELOAD",
+			"key": "cs.content_reload",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "0: the game activates a save's inactive plugins even when their masters are not in the data folder, and the reload ends with no forms (Content Reload Fix off)"
+		},
+		{
 			"name": "CS_D3D12_SOURCE_DUMP",
 			"key": "",
 			"type": "string",

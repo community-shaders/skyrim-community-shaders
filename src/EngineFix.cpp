@@ -2,6 +2,7 @@
 
 #include "EngineFixes/BipedRootLifetimeFix.h"
 #include "EngineFixes/CellFreeDeferFix.h"
+#include "EngineFixes/ContentReloadFix.h"
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
 #include "EngineFixes/EmptyOverlayCullFix.h"
 #include "EngineFixes/GrassCacheReadFix.h"
@@ -28,6 +29,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 {
 	static BipedRootLifetimeFix bipedRootLifetimeFix;
 	static CellFreeDeferFix cellFreeDeferFix;
+	static ContentReloadFix contentReloadFix;
 	static EffectShaderNoDecalsFix effectShaderNoDecalsFix;
 	static EmptyOverlayCullFix emptyOverlayCullFix;
 	static GrassCacheReadFix grassCacheReadFix;
@@ -51,6 +53,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static std::vector<EngineFix*> fixes = {
 		&bipedRootLifetimeFix,
 		&cellFreeDeferFix,
+		&contentReloadFix,
 		&effectShaderNoDecalsFix,
 		&emptyOverlayCullFix,
 		&grassCacheReadFix,

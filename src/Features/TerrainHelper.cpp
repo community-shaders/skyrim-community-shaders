@@ -12,7 +12,7 @@ void TerrainHelper::DataLoaded()
 	const auto defaultLandTextureSet = RE::TESForm::LookupByEditorID<RE::BGSTextureSet>("LandscapeDefault");
 	if (defaultLandTextureSet != nullptr) {
 		logger::info("[Terrain Helper] LandscapeDefault EDID texture set found");
-		defaultLandTexture = defaultLandTextureSet;
+		defaultLandTextureID = defaultLandTextureSet->GetFormID();
 		// only enable if TerrainHelper.esp is loaded
 		enabled = true;
 	} else {
@@ -32,6 +32,9 @@ bool TerrainHelper::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* land)
 		// this is not terrain or vanilla material failed
 		return false;
 	}
+
+	// Looked up by ID on each use: a data reload frees the forms kDataLoaded saw.
+	auto* defaultLandTexture = RE::TESForm::LookupByID<RE::BGSTextureSet>(defaultLandTextureID);
 
 	for (uint32_t quadI = 0; quadI < 4; ++quadI) {
 		// Get hash key of vanilla material

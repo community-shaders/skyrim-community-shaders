@@ -36,7 +36,7 @@ public:
 
 	std::shared_mutex extendedSlotsMutex;
 	std::unordered_map<uint32_t, ExtendedSlots> extendedSlots;
-	RE::BGSTextureSet* defaultLandTexture;
+	RE::FormID defaultLandTextureID = 0;  // TerrainHelper.esp's LandscapeDefault texture set
 	bool enabled = false;
 
 	/** @brief Installs the TESObjectLAND material setup hook early for compatibility with TruePBR. */
