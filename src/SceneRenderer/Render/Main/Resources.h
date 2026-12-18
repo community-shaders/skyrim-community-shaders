@@ -49,6 +49,7 @@ namespace SceneRenderer
 namespace SceneRenderer::Draws
 {
 	struct ViewResources;
+	struct DepthPyramid;
 	class FrameBlockViews;
 	struct ShadowResources;
 
@@ -151,6 +152,8 @@ namespace SceneRenderer::Draws
 		std::shared_ptr<PreprocessStates> preprocessMain;
 		std::shared_ptr<const ComputeProgram> forwardSort;
 		// Null without the depth pyramid's producer. nativeDepth is imported with SRV and DSV so the graph sees one depth resource.
+		// The texture and counter of hzbPyramid, the pyramid store's main entry (Resources/DepthPyramids.h).
+		std::shared_ptr<DepthPyramid> hzbPyramid;
 		std::shared_ptr<org::PixelBuffer> hzb;
 		std::shared_ptr<const void> hzbState;
 		// The downsample's finished-group count. Zeroed by the first depth commit, then by the producer.

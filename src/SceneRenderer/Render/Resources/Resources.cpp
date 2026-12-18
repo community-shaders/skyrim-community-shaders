@@ -10,6 +10,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "SceneRenderer/Extensions/DepthPyramid.h"
+#include "SceneRenderer/Render/Resources/DepthPyramids.h"
 #include "SceneRenderer/Extensions/MainRanges.h"
 #include "SceneRenderer/Extensions/SceneResources.h"
 #include "SceneRenderer/Extensions/VertexStreams.h"
@@ -377,16 +378,22 @@ namespace SceneRenderer::Draws
 			a_state.shadowMask = ImportImage(a_device, REX::W32::AsReal(mask.texture), info.image, maskDesc, "DCLF shadow mask");
 		}
 
-		/** @brief The HZB, from the depth pyramid's producer. Without one, culling stays frustum-only with no phase 2 passes. */
+		/** @brief The HZB, the pyramid store's main entry. Without the pyramid's producer, culling stays frustum-only with no phase 2 passes. */
 		void SetUpHzb(Resources& a_state, rhi::Device a_device)
 		{
-			Api::DepthPyramid pyramid{};
-			a_state.hzbState = Extensions::SetUpDepthPyramid(a_device, a_state.width, a_state.height, pyramid);
-			a_state.hzb = std::move(pyramid.texture);
-			a_state.hzbWidth = pyramid.width;
-			a_state.hzbHeight = pyramid.height;
-			a_state.hzbMips = pyramid.mips;
-			a_state.hzbScratch = std::move(pyramid.scratch);
+			a_state.hzbState = Extensions::SetUpDepthPyramid(a_device, a_state.width, a_state.height);
+			const auto* producer = Extensions::DepthPyramidOf();
+			if (!producer)
+				return;
+			a_state.hzbPyramid = DepthPyramidStore::Get().Make(DepthPyramidStore::kMain, producer->resource, org::services::PlanHzbLayout(a_state.width, a_state.height));
+			if (!a_state.hzbPyramid)
+				return;
+			const auto& layout = a_state.hzbPyramid->layout;
+			a_state.hzb = a_state.hzbPyramid->texture;
+			a_state.hzbWidth = layout.width;
+			a_state.hzbHeight = layout.height;
+			a_state.hzbMips = layout.mips;
+			a_state.hzbScratch = a_state.hzbPyramid->counter;
 		}
 
 		/**

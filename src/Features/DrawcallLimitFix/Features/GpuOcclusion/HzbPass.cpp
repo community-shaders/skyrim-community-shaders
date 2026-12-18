@@ -1,4 +1,4 @@
-// Creates the HZB with the main view's resources and rebuilds it from the main depth in the depth epoch, with OMS's HZB pass.
+// Switches Core's depth pyramids on and rebuilds the main view's from the main depth in the depth epoch, with OMS's HZB pass.
 
 // Main/Resources.h first: volk must precede every Vulkan header of the translation unit.
 #include "SceneRenderer/Render/Main/Resources.h"
@@ -40,19 +40,10 @@ namespace DCLF::Features::GpuOcclusion
 		const SetupPrograms::Compute kHzbProgram{ "DCLF HZB",
 			[] { return ComputeProgram::Desc{ .source = org::services::kHzbShader, .constantWords = org::services::kHzbConstantWords }; } };
 
-		// Mip 0 is half the depth's next power of two, so log2 of a screen extent picks the mip.
-		// Padding holds the far plane, which can only prevent culling, never cause it.
-		std::shared_ptr<const void> Setup(const Api::DepthPyramidSetup& a_setup, Api::DepthPyramid& a_out)
+		// The kernel for Core's main pyramid, which Core makes with the main view's resources.
+		std::shared_ptr<const void> Setup(const Api::DepthPyramidSetup&)
 		{
-			const auto layout = org::services::PlanHzbLayout(a_setup.width, a_setup.height);
-			a_out.width = layout.width;
-			a_out.height = layout.height;
-			a_out.mips = layout.mips;
-			a_out.texture = org::PixelBuffer::CreateSharedUnmaterialized(org::services::HzbTextureDescription(layout));
-			a_out.texture->SetName("cs.dclf.hzb");
 			auto state = std::make_shared<HzbState>();
-			a_out.scratch = Draws::CreateWords(1, true, "cs.dclf.hzb-counter");
-
 			state->program = kHzbProgram.Get();
 			return state;
 		}

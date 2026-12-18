@@ -27,11 +27,11 @@ namespace SceneRenderer::Extensions
 
 	const DepthPyramidEntry* DepthPyramidOf() { return registered ? &pyramid : nullptr; }
 
-	std::shared_ptr<const void> SetUpDepthPyramid(rhi::Device a_device, std::uint32_t a_width, std::uint32_t a_height, Api::DepthPyramid& a_out)
+	std::shared_ptr<const void> SetUpDepthPyramid(rhi::Device a_device, std::uint32_t a_width, std::uint32_t a_height)
 	{
 		if (!registered)
 			return nullptr;
-		return pyramid.setup({ a_device, a_width, a_height }, a_out);
+		return pyramid.setup({ a_device, a_width, a_height });
 	}
 
 	const std::shared_ptr<const void>& DepthPyramidState(const Api::PassContext& a_context) { return a_context.Main()->hzbState; }
