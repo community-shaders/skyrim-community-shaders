@@ -3,6 +3,8 @@
 #include <REL/REL.h>
 #include <SKSE/Version.h>
 
+#include "Utils/Runtime.h"
+
 namespace Util::VersionedRelocation
 {
 	/** True on Skyrim AE 1.7.99 or newer. */
@@ -33,6 +35,15 @@ namespace Util::VersionedRelocation
 			return REL::ID(a_ae1799).address();
 		}
 		return REL::RelocationID(a_se, a_ae).address();
+	}
+
+	/**
+	 * @brief Renderer::Begin's call of Main::UpdateJitter (SE 75460 +0xE5, AE 77245 +0xE2). The GOG build and 1.7.99 inline more
+	 * of the function's start, which moves the call to +0x133.
+	 */
+	[[nodiscard]] inline std::uintptr_t RendererBeginJitterCall()
+	{
+		return REL::RelocationID(75460, 77245).address() + Select<std::uintptr_t>(0xE5, Util::Runtime::IsGog() ? 0x133 : 0xE2, 0x133);
 	}
 
 	/** @brief Target of the rel32 CALL at a_callSite, or 0 when a_callSite holds no such CALL. */

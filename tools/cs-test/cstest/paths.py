@@ -50,25 +50,30 @@ def game_from_mo2(mo2):
 @dataclass(frozen=True)
 class GameKind:
     """The game MO2 manages: its My Games and local AppData folder name and its INI files' prefix. Enderal SE runs SkyrimSE.exe
-    with its own folder and INI names (its SkyrimRedirector plugin); SKSE and CommonLib plugins still log under Skyrim's folder."""
+    with its own folder and INI names (its SkyrimRedirector plugin); SKSE and CommonLib plugins still log under Skyrim's folder.
+    The GOG build uses "Skyrim Special Edition GOG" for all of them, SKSE's and CommonLib's logs too, and has no Steam app id."""
 
     folder: str = "Skyrim Special Edition"
     ini_prefix: str = "Skyrim"
-    app_id: str = "489830"
+    app_id: str = "489830"  # empty: not a Steam game (no steam_appid.txt, no SteamAppId)
     saves: str = "Skyrim Special Edition/Saves"  # under My Games: Enderal's INI sets sLocalSavePath=EnderalSaves\, under Skyrim's folder
+    skse_folder: str = "Skyrim Special Edition"  # under My Games: where SKSE and CommonLib plugins write
 
 
 SKYRIM = GameKind()
 ENDERAL = GameKind("Enderal Special Edition", "Enderal", "976620", "Skyrim Special Edition/EnderalSaves")
-SKSE_FOLDER = "Skyrim Special Edition"  # where SKSE and CommonLib plugins write, for Enderal too
+SKYRIM_GOG = GameKind("Skyrim Special Edition GOG", "Skyrim", "", "Skyrim Special Edition GOG/Saves", "Skyrim Special Edition GOG")
 
 
 def game_kind_from_mo2(mo2):
-    """ModOrganizer.ini's gameName: Enderal Special Edition, else Skyrim."""
+    """ModOrganizer.ini's gameName and game_edition: Enderal Special Edition, Skyrim's GOG edition, else Skyrim."""
     ini = Path(mo2) / "ModOrganizer.ini"
     text = ini.read_text(encoding="utf-8", errors="replace") if ini.exists() else ""
     match = re.search(r"^gameName=(.*?)\s*$", text, re.MULTILINE)
-    return ENDERAL if match and "enderal" in match.group(1).lower() else SKYRIM
+    if match and "enderal" in match.group(1).lower():
+        return ENDERAL
+    edition = re.search(r"^game_edition=(.*?)\s*$", text, re.MULTILINE)
+    return SKYRIM_GOG if edition and edition.group(1).strip().lower() == "gog" else SKYRIM
 
 
 @dataclass
@@ -126,7 +131,7 @@ class Paths:
 
     @property
     def skse_documents(self):
-        return self.documents / "My Games" / SKSE_FOLDER
+        return self.documents / "My Games" / self.kind.skse_folder
 
 
 # The lab machine's defaults. Each has an environment override (CS_TEST_MO2, CS_TEST_ROOT, CS_TEST_LAB); other machines

@@ -208,12 +208,8 @@ namespace Switches
 
 	std::filesystem::path Directory()
 	{
-		PWSTR documents = nullptr;
-		if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &documents)))
-			return {};
-		std::filesystem::path path(documents);
-		CoTaskMemFree(documents);
-		return path / L"My Games" / L"Skyrim Special Edition" / L"SKSE";
+		// CommonLib's log folder: My Games\Skyrim Special Edition\SKSE, or Skyrim Special Edition GOG for the GOG build.
+		return logger::log_directory().value_or(std::filesystem::path{});
 	}
 
 	void ApplyEnvironmentFile()

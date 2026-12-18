@@ -19,8 +19,9 @@ namespace
 
 void TextureDoubleReleaseFix::Install()
 {
-	if (!Util::VersionedRelocation::IsAtLeastAE1799())
-		return;  // 1.6 and SE release each object once
+	// 1.6.1170 and SE release each object once. The GOG build (1.6.1179) has 1.7.99's release, so it needs the fix too.
+	if (!Util::VersionedRelocation::IsAtLeastAE1799() && !Util::Runtime::IsGog())
+		return;
 
 	const auto release = REL::ID(77322).address();
 	if (!REL::verify_code(release + ExplicitReleasesAt, ExplicitReleases)) {

@@ -480,6 +480,17 @@ namespace EngineZones
 			{ 52727, 0x85C, 0x86F },  // ImageSpaceManager::RenderEffect (in UI3DSceneManager::Render)
 		};
 
+		/**
+		 * @brief A site's callee id on the running AE build. The GOG build's Address Library names one function AE calls by
+		 * another id (BSWin32SystemUtility::GetSingleton); looking up AE's id there would stop the game.
+		 */
+		std::uint64_t AeCallee(const Site& a_site)
+		{
+			if (Util::Runtime::IsGog() && a_site.aeCallee == 453511)
+				return 510977;
+			return a_site.aeCallee;
+		}
+
 		/** @brief A site's offset in its AE parent on the running AE build. */
 		std::uint32_t AeOffset(const Site& a_site)
 		{
@@ -875,7 +886,7 @@ namespace EngineZones
 		if (!allSites && !probe)
 			return;
 		if (!Util::Runtime::In(Util::Runtime::kAll)) {
-			g_unsupported = "the call sites are for SE 1.5.97, AE 1.6.1170 and AE 1.7.104 only";
+			g_unsupported = "the call sites are for SE 1.5.97, AE 1.6.1170, AE 1.7.104 and AE 1.6.1179 GOG only";
 			logger::info("[EngineZones] {}; this runtime is {}", g_unsupported, REL::Module::get().version().string());
 			return;
 		}
@@ -909,7 +920,7 @@ namespace EngineZones
 			if (!allSites && !site.timed)
 				continue;
 			const auto parent = ae ? site.aeParent : site.seParent;
-			const auto callee = ae ? site.aeCallee : site.seCallee;
+			const auto callee = ae ? AeCallee(site) : site.seCallee;
 			const auto offset = ae ? AeOffset(site) : site.seOffset;
 			if (!parent) {
 				++aeOnly;

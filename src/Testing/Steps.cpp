@@ -88,7 +88,7 @@ namespace Testing
 		// Frames after the main menu before a named save is loaded: the menu is up and taking messages by then.
 		constexpr std::uint32_t kMenuSettleFrames = 60;
 
-		/** @brief The save's file: <Documents>\My Games\Skyrim Special Edition\<sLocalSavePath>\<name>.ess. */
+		/** @brief The save's file: <Documents>\My Games\<the game's folder>\<sLocalSavePath>\<name>.ess, beside the SKSE log folder. */
 		std::filesystem::path SaveFile(const std::string& a_name)
 		{
 			std::string folder = "Saves\\";

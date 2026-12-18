@@ -15,7 +15,7 @@
  * 1. the environment. CommunityShaders.env beside the log (ApplyEnvironmentFile) and a test configuration's [env] are written
  *    into it at load, before any switch is read;
  * 2. a test configuration's [dclf_ini] (SetFileValue);
- * 3. the switches file, `<Documents>\My Games\Skyrim Special Edition\SKSE\CommunityShaders-DCLF.ini`, a flat `NAME=value` file.
+ * 3. the switches file, `<Documents>\My Games\Skyrim Special Edition\SKSE\CommunityShaders-DCLF.ini` (`Skyrim Special Edition GOG` on the GOG build), a flat `NAME=value` file.
  *
  * The file exists because the game does not reliably inherit the environment of whatever started it: Mod Organizer 2 hands the
  * game its own environment block, so switches exported by a launcher script never arrive.

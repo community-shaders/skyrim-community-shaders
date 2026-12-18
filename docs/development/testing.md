@@ -230,16 +230,18 @@ With `CS_TEST_LIST_SWITCHES=1` the game writes every switch it knows and exits; 
 
 `tools/re/address_audit.py` checks every Address Library id the source uses against each runtime's library before a game runs.
 CommonLib stops the game at the lookup of an id the running library lacks, and a 1.7.104 id that is only missing on 1.7.104
-shows up on that runtime alone.
+shows up on that runtime alone. The GOG build (1.6.1179) takes every AE branch, so it looks up every AE id; its library names a few
+functions by other ids.
 
 ```bash
 python tools/re/address_audit.py --library-dir "<MO2 instance>/mods/Address Library for SKSE Plugins/SKSE/Plugins"
-python tools/re/address_audit.py --se version-1-5-97-0.bin --ae versionlib-1-6-1170-0.bin --ae17 versionlib-1-7-104-0.bin
+python tools/re/address_audit.py --se version-1-5-97-0.bin --ae versionlib-1-6-1170-0.bin --ae17 versionlib-1-7-104-0.bin \
+    --gog versionlib-1-6-1179-0.bin
 python tools/re/address_audit.py --forms-only   # no libraries: only that every id use is in a form the tool reads
 ```
 
 `CS_ADDRESS_LIBRARY` (folders separated by `;` on Windows) also names where the bins are. A runtime with no library is skipped
-with a note, `--require se,ae,ae17` makes that an error, and `--list` prints every id use with its runtimes.
+with a note, `--require se,ae,ae17,gog` makes that an error, and `--list` prints every id use with its runtimes.
 
 - **What it reads.** `REL::RelocationID`/`RELOCATION_ID` (SE, AE; AE 1.7.104 looks up the AE id), `REL::VariantID`, DCLF's
   `Engine::Offset { {ae}, {se}, {ae17} }` (1.7.104 falls back to the AE id when `ae17` is empty), helpers whose integer
@@ -256,5 +258,6 @@ with a note, `--require se,ae,ae17` makes that an error, and `--list` prints eve
 - **A miss.** Find the function or global on that runtime (`tools/re/sgids.py`, Ghidra, or a byte match against the other
   runtime's code) and give its id: `Engine::Offset`'s third slot, or `Util::VersionedRelocation::ResolveID(se, ae, ae1799)`.
   There is no exemption list; a bare `REL::ID` behind a runtime branch lists only the runtimes that reach it in `BARE_IDS`.
+  A miss on GOG alone: pick the GOG id in the source when `Util::Runtime::IsGog()`, and name the pair in `GOG_RENAMED`.
 - `--commonlib` also lists CommonLib's own ids that a library lacks. It is information only: most of those functions are never
   called, and as many are missing from AE 1.6.1170's library as from 1.7.104's.

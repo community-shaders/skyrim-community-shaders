@@ -66,8 +66,11 @@ namespace
 	constexpr std::uint32_t kMessagePostLoad = 0;
 	constexpr std::uint32_t kMessageDataLoaded = 8;
 
+	// The game's window class, which it also names its My Games folder after: the GOG build appends " GOG".
 	constexpr const char* kGameWindowClass = "Skyrim Special Edition";
 	constexpr const wchar_t* kGameWindowClassW = L"Skyrim Special Edition";
+	constexpr const char* kGogWindowClass = "Skyrim Special Edition GOG";
+	constexpr const wchar_t* kGogWindowClassW = L"Skyrim Special Edition GOG";
 
 	std::wstring g_home;
 	std::wstring g_documents;
@@ -199,14 +202,14 @@ namespace
 
 	HWND WINAPI FindWindowAHook(LPCSTR a_class, LPCSTR a_title)
 	{
-		if (a_class && !IS_INTRESOURCE(a_class) && std::strcmp(a_class, kGameWindowClass) == 0)
+		if (a_class && !IS_INTRESOURCE(a_class) && (std::strcmp(a_class, kGameWindowClass) == 0 || std::strcmp(a_class, kGogWindowClass) == 0))
 			return nullptr;
 		return g_findWindowA(a_class, a_title);
 	}
 
 	HWND WINAPI FindWindowWHook(LPCWSTR a_class, LPCWSTR a_title)
 	{
-		if (a_class && !IS_INTRESOURCE(a_class) && std::wcscmp(a_class, kGameWindowClassW) == 0)
+		if (a_class && !IS_INTRESOURCE(a_class) && (std::wcscmp(a_class, kGameWindowClassW) == 0 || std::wcscmp(a_class, kGogWindowClassW) == 0))
 			return nullptr;
 		return g_findWindowW(a_class, a_title);
 	}
@@ -423,7 +426,9 @@ extern "C"
 			Fatal("CS_TEST_LAB_HOME is not an absolute path: " + Narrow(g_home));
 		g_documents = g_home + L"\\Documents";
 		g_localAppData = g_home + L"\\AppData\\Local";
-		const std::wstring skse = g_documents + L"\\My Games\\Skyrim Special Edition\\SKSE";
+		// SKSE's folder, as CommonLib picks it: the GOG build has no steam_api64.dll beside it.
+		const bool gog = GetFileAttributesW(L"steam_api64.dll") == INVALID_FILE_ATTRIBUTES;
+		const std::wstring skse = g_documents + L"\\My Games\\" + (gog ? kGogWindowClassW : kGameWindowClassW) + L"\\SKSE";
 		for (const std::wstring& folder : { skse, g_localAppData }) {
 			const int result = SHCreateDirectoryExW(nullptr, folder.c_str(), nullptr);
 			if (result != ERROR_SUCCESS && result != ERROR_ALREADY_EXISTS)

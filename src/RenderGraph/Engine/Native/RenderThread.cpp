@@ -465,9 +465,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 			void Begin()
 			{
 				InFrame() = true;
-				// The call Upscaling.cpp and HDRDisplay.cpp hook: SE +0xE5, AE +0xE2 (GOG and 1.7.99 +0x133).
-				static const auto jitterSite = REL::RelocationID(75460, 77245).address() +
-				                               Util::VersionedRelocation::Select<std::uintptr_t>(0xE5, ::GetModuleHandleW(L"steam_api64.dll") ? 0xE2 : 0x133, 0x133);
+				// The call Upscaling.cpp and HDRDisplay.cpp hook.
+				static const auto jitterSite = Util::VersionedRelocation::RendererBeginJitterCall();
 				static const auto jitter = reinterpret_cast<void (*)(RE::BSGraphics::State*)>(Util::VersionedRelocation::GetCallTarget(jitterSite));
 				if (!jitter)
 					RenderGraph::Fatal("native render thread", "Renderer::Begin's jitter call is not a call; another plugin may have patched it");

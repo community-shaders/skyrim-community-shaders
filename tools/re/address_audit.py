@@ -1,19 +1,20 @@
 """Check every Address Library id the source uses against each runtime's Address Library.
 
 A plugin that asks CommonLib for an id its runtime's library lacks stops the game (CommonLib's report_and_fail). This tool finds
-every id the source names, works out which runtimes look it up, and checks it against SE 1.5.97's, AE 1.6.1170's and AE 1.7.104's
-libraries before anyone runs the game.
+every id the source names, works out which runtimes look it up, and checks it against SE 1.5.97's, AE 1.6.1170's, AE 1.7.104's
+and the GOG build 1.6.1179's libraries before anyone runs the game.
 
 Usage:
   python tools/re/address_audit.py --library-dir "<MO2>/mods/Address Library for SKSE Plugins/SKSE/Plugins"
-  python tools/re/address_audit.py --se version-1-5-97-0.bin --ae versionlib-1-6-1170-0.bin --ae17 versionlib-1-7-104-0.bin
+  python tools/re/address_audit.py --se version-1-5-97-0.bin --ae versionlib-1-6-1170-0.bin --ae17 versionlib-1-7-104-0.bin \
+      --gog versionlib-1-6-1179-0.bin
   python tools/re/address_audit.py --forms-only        # no libraries: only check that every id use is in a form this tool reads
   python tools/re/address_audit.py --skip-missing      # the libraries from CS_ADDRESS_LIBRARY if set, else --forms-only
   python tools/re/address_audit.py --list ...          # also print every id use found
 
-Libraries: --se/--ae/--ae17 name files; --library-dir (repeatable) and the CS_ADDRESS_LIBRARY environment variable (directories,
+Libraries: --se/--ae/--ae17/--gog name files; --library-dir (repeatable) and the CS_ADDRESS_LIBRARY environment variable (directories,
 separated by os.pathsep) are searched for the standard file names. A runtime whose library is not found is skipped with a note;
---require se,ae,ae17 makes a missing one an error.
+--require se,ae,ae17,gog makes a missing one an error.
 
 Exit status: 0 no misses, 1 misses or id uses in a form this tool does not read, 2 no library found (unless --skip-missing) or a
 bad argument.
@@ -29,6 +30,8 @@ Forms read, and the runtimes each id is looked up on (Engine::Offset and REL::Re
     enclosing `for (i = A; i < B; ...)` (a_ae1799 and a_ae17 are AE 1.7.104's id; calls with other id arguments are not read);
   - the id tables listed in TABLES (struct arrays whose columns hold ids);
   - bare REL::ID(n), whose runtimes come from BARE_IDS (each is behind a runtime branch the tool cannot read);
+  - every id AE looks up is looked up on the GOG build too (CommonLib treats 1.6.1179 as AE before 1.7.99), unless GOG_RENAMED
+    names the id the GOG build's library has for it;
   - SceneWriterFramework's per-runtime hook id tables (extern/SceneWriterFramework/src/tables/*_Hooks.cpp). SWF resolves them
     itself and leaves a family off for an id its library lacks (a lost family, not a stop), but a miss is still reported.
 An id use the tool cannot read (RelocationID/REL::ID/VariantID with a non-literal argument outside a helper or a listed table, a
@@ -46,10 +49,15 @@ import struct
 import sys
 from pathlib import Path
 
-RUNTIMES = ("se", "ae", "ae17")
-RUNTIME_NAMES = {"se": "SE 1.5.97", "ae": "AE 1.6.1170", "ae17": "AE 1.7.104"}
-LIBRARY_FILES = {"se": "version-1-5-97-0.bin", "ae": "versionlib-1-6-1170-0.bin", "ae17": "versionlib-1-7-104-0.bin"}
-LIBRARY_VERSIONS = {"se": (1, 5, 97, 0), "ae": (1, 6, 1170, 0), "ae17": (1, 7, 104, 0)}
+RUNTIMES = ("se", "ae", "ae17", "gog")
+RUNTIME_NAMES = {"se": "SE 1.5.97", "ae": "AE 1.6.1170", "ae17": "AE 1.7.104", "gog": "AE 1.6.1179 GOG"}
+LIBRARY_FILES = {
+    "se": "version-1-5-97-0.bin",
+    "ae": "versionlib-1-6-1170-0.bin",
+    "ae17": "versionlib-1-7-104-0.bin",
+    "gog": "versionlib-1-6-1179-0.bin",
+}
+LIBRARY_VERSIONS = {"se": (1, 5, 97, 0), "ae": (1, 6, 1170, 0), "ae17": (1, 7, 104, 0), "gog": (1, 6, 1179, 0)}
 ENV_LIBRARIES = "CS_ADDRESS_LIBRARY"
 
 REPO = Path(__file__).resolve().parents[2]
@@ -67,8 +75,8 @@ BARE_IDS = {
     ("src/EngineFixes/ReferencesMapLockFix.cpp", 35570): AE_BOTH,  # inside IsAE()
     ("src/EngineFixes/ReferencesMapLockFix.cpp", 35604): AE_BOTH,  # inside IsAE()
     ("src/EngineFixes/ReferencesMapLockFix.cpp", 34710): ("se",),  # the else of IsAE()
-    ("src/EngineFixes/ScaleformTargetReleaseFix.cpp", 84469): ("ae17",),  # Install returns unless IsAtLeastAE1799
-    ("src/EngineFixes/TextureDoubleReleaseFix.cpp", 77322): ("ae17",),  # Install returns unless IsAtLeastAE1799
+    ("src/EngineFixes/ScaleformTargetReleaseFix.cpp", 84469): ("ae17", "gog"),  # Install returns unless IsAtLeastAE1799 or IsGog
+    ("src/EngineFixes/TextureDoubleReleaseFix.cpp", 77322): ("ae17", "gog"),  # Install returns unless IsAtLeastAE1799 or IsGog
     ("src/Features/UnifiedWater.cpp", 564236): ("ae17",),  # inside IsAE() && IsAtLeast(1.7.99)
     ("src/RenderGraph/Engine/Native/WaterEffects.cpp", 415082): AE_BOTH,  # IsAE() ? REL::ID : REL::Offset
     ("src/Scheduling/EngineJobs.cpp", 68058): ("se",),  # se ? REL::ID(68058) : 0
@@ -78,6 +86,12 @@ BARE_IDS = {
     ("src/StallProbe.cpp", 40522): AE_BOTH,  # inside IsAE()
     ("src/Utils/Game.cpp", 15443): AE_BOTH,  # inside IsAE()
     ("src/Utils/Game.cpp", 25746): ("se",),  # the else of IsAE()
+}
+
+
+# AE ids the GOG build's library names otherwise, where the source picks the GOG id itself: (file, AE id) -> GOG id.
+GOG_RENAMED = {
+    ("src/EngineZones.cpp", 453511): 510977,  # AeCallee: BSWin32SystemUtility::GetSingleton
 }
 
 
@@ -192,7 +206,7 @@ def load_library(path):
 
 
 def find_libraries(args):
-    """runtime -> library path, from --se/--ae/--ae17, then --library-dir, then CS_ADDRESS_LIBRARY."""
+    """runtime -> library path, from --se/--ae/--ae17/--gog, then --library-dir, then CS_ADDRESS_LIBRARY."""
     found = {}
     for runtime in RUNTIMES:
         given = getattr(args, runtime)
@@ -767,6 +781,9 @@ def collect(root, commonlib=False):
     swf, problems = swf_uses(root)
     uses += swf
     unread += problems
+    for use in uses:
+        if "ae" in use.ids:
+            use.ids["gog"] = GOG_RENAMED.get((use.file, use.ids["ae"]), use.ids["ae"])
     commonlib_uses = []
     if commonlib:
         for source in read_sources(root, (f"{COMMONLIB}/include", f"{COMMONLIB}/src")):
@@ -790,7 +807,7 @@ def main(argv=None):
     parser.add_argument("--library-dir", action="append", help="a directory holding Address Library bins under their standard names")
     for runtime in RUNTIMES:
         parser.add_argument(f"--{runtime}", help=f"{RUNTIME_NAMES[runtime]}'s Address Library bin ({LIBRARY_FILES[runtime]})")
-    parser.add_argument("--require", default="", help="runtimes whose library must be found (comma separated: se,ae,ae17)")
+    parser.add_argument("--require", default="", help="runtimes whose library must be found (comma separated: se,ae,ae17,gog)")
     parser.add_argument("--forms-only", action="store_true", help="only check that every id use is in a form this tool reads")
     parser.add_argument("--skip-missing", action="store_true",
                         help="with no library found, check the forms only and say so, instead of failing (the pre-commit hook)")
@@ -829,7 +846,7 @@ def main(argv=None):
         missing = [r for r in (required or RUNTIMES) if r not in paths]
         print(f"address_audit: no Address Library for {', '.join(RUNTIME_NAMES[r] for r in missing)}. Pass --library-dir (a folder "
               f"holding {', '.join(LIBRARY_FILES[r] for r in missing)}, e.g. an MO2 instance's 'mods/Address Library for SKSE "
-              f"Plugins/SKSE/Plugins'), --se/--ae/--ae17, or set {ENV_LIBRARIES}.", file=sys.stderr)
+              f"Plugins/SKSE/Plugins'), --se/--ae/--ae17/--gog, or set {ENV_LIBRARIES}.", file=sys.stderr)
         return 2
     libraries = {}
     for runtime, path in paths.items():

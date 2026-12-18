@@ -1,0 +1,40 @@
+# GOG build (1.6.1179) bootstrap, CS_TEST_MO2="<GOG MO2 instance>" CS_TEST_LAB=<GOG lab on the game's drive>: no save; a coc from
+# the main menu to Whiterun, a shot, then a console save (GogLab) later GOG runs can load with --set game.save=GogLab.
+extends = ["base"]
+
+[run]
+timeout_s = 900
+
+[timeouts]
+compile = 600
+
+[game]
+save = "none"
+
+[[steps]]
+at = "pipelines-ready"
+frames = 120
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "arrive"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "save GogLab"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"

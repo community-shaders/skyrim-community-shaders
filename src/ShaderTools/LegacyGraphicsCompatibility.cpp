@@ -505,7 +505,7 @@ namespace LegacyGraphicsCompatibility
 		{
 			const auto updateJitter = REL::RelocationID(75709, 77518).address();
 			// `UpdateJitter` starts with a RIP-relative load that a Detours trampoline may be too far to reach, so hook its only call instead
-			const auto updateJitterCallSite = REL::RelocationID(75460, 77245).address() + REL::Relocate(0xE5, 0xE2);
+			const auto updateJitterCallSite = Util::VersionedRelocation::RendererBeginJitterCall();
 			const auto setCameraData = REL::RelocationID(75694, 77503).address();
 			const bool updateJitterVerified = REL::Module::IsSE() ?
 			                                      REL::verify_code(

@@ -11,6 +11,8 @@ namespace Util::Runtime
 			names.push_back("AE 1.6.1170");
 		if (a_set & kAe17104)
 			names.push_back("AE 1.7.104");
+		if (a_set & kAeGog1179)
+			names.push_back("AE 1.6.1179 GOG");
 		std::string out;
 		for (std::size_t i = 0; i < names.size(); ++i) {
 			if (i)

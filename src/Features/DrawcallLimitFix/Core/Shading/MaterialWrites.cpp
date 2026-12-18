@@ -95,15 +95,15 @@ namespace DCLF::MaterialWrites
 		}
 
 		// Controller destination tables for AE 1.6.1170 and SE 1.5.97: float Update 0x14150DDE0 and colour Update 0x14150EA50,
-		// SE 0x141321310 and 0x141321d90. Float tables hold indices, colour tables byte offsets. Other runtimes keep the conservative notification.
+		// SE 0x141321310 and 0x141321d90. Float tables hold indices, colour tables byte offsets. The GOG build's tables hold
+		// 1.6.1170's values. Other runtimes keep the conservative notification.
 		const std::uint32_t* FloatDestinations()
 		{
 			return reinterpret_cast<const std::uint32_t*>(REL::Offset(Engine::Address::kFloatControllerTargets).address());
 		}
 		bool ControllerDestinationTablesKnown()
 		{
-			const auto version = REL::Module::get().version();
-			static const bool known = (version == REL::Version{ 1, 6, 1170, 0 } || version == REL::Version{ 1, 5, 97, 0 }) &&
+			static const bool known = Util::Runtime::In(Util::Runtime::kSeAe | Util::Runtime::kAeGog1179) &&
 			                          Engine::Address::kFloatControllerTargets.Known() && Engine::Address::kColorControllerTargets.Known();
 			return known;
 		}

@@ -5,6 +5,7 @@
 #include "Input/InputThread.h"
 #include "Input/Seqlock.h"
 #include "Snapshot/EngineReads.h"
+#include "Utils/Runtime.h"
 
 #include <array>
 #include <atomic>
@@ -122,10 +123,19 @@ namespace CameraLatency::InputTap
 		};
 	}
 
+	namespace
+	{
+		/** @brief BSWin32MouseDevice::Poll's device read. GOG's poll has no Steam overlay check before it, so it sits where SE's does. */
+		std::uintptr_t MouseReadSite()
+		{
+			return REL::RelocationID(67491, 68802).address() + (Util::Runtime::IsGog() ? 0x5F : REL::Relocate(0x5F, 0x74));
+		}
+	}
+
 	void Install()
 	{
 		Input::Thread::Start();
-		const auto site = REL::RelocationID(67491, 68802).address() + REL::Relocate(0x5F, 0x74);
+		const auto site = MouseReadSite();
 		if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8)
 			SKSE::stl::report_and_fail("Camera Latency Fix: the mouse poll's device read is not the engine's call (another mod patched it)");
 		stl::write_thunk_call<MouseRead>(site);
@@ -142,7 +152,7 @@ namespace CameraLatency::InputTap
 	{
 		if (!Installed())
 			return {};
-		const auto site = REL::RelocationID(67491, 68802).address() + REL::Relocate(0x5F, 0x74);
+		const auto site = MouseReadSite();
 		return { { "BSWin32MouseDevice::Poll's device read (call)", site, false, MouseRead::func.address(), 0 } };
 	}
 

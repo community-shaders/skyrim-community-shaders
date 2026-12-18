@@ -16,8 +16,9 @@ namespace
 
 void ScaleformTargetReleaseFix::Install()
 {
-	if (!Util::VersionedRelocation::IsAtLeastAE1799())
-		return;  // 1.6 and SE take no reference and release none
+	// 1.6.1170 and SE take no reference and release none. The GOG build (1.6.1179) has 1.7.99's AddTexture, so it needs the fix too.
+	if (!Util::VersionedRelocation::IsAtLeastAE1799() && !Util::Runtime::IsGog())
+		return;
 
 	const auto addTexture = REL::ID(84469).address();
 	if (!REL::verify_code(addTexture + WrapThenReleaseAt, WrapThenRelease)) {

@@ -9,7 +9,7 @@
 * @brief Camera Latency Fix's input tap (native only): the game's mouse read, served from the input thread (Input/InputThread.h).
 *
 * The engine reads the mouse with DirectInput in immediate mode at its poll (BSWin32MouseDevice::Poll's GetDeviceState call, SE 67491
-* +0x5F, AE 68802 +0x74). The tap replaces that call: the game gets the input thread's counts since its last read, the wheel in z
+* +0x5F, AE 68802 +0x74, GOG +0x5F: its build has no Steam overlay check before the read). The tap replaces that call: the game gets the input thread's counts since its last read, the wheel in z
 * and the newest buttons, with no device call, so the game never acquires the mouse and never takes the thread's Raw Input
 * registration. The render side reads the same totals without locks.
 *

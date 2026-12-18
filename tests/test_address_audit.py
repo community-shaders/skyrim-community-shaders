@@ -47,6 +47,11 @@ def lookups(uses) -> set:
     return {(runtime, value) for use in uses for runtime, value in use.ids.items()}
 
 
+def with_gog(expected: set) -> set:
+    """The GOG build looks up every id AE looks up."""
+    return expected | {("gog", value) for runtime, value in expected if runtime == "ae"}
+
+
 class LibraryTests(unittest.TestCase):
     def test_reads_each_format(self):
         ids = {10: 0x1000, 11: 0x1010, 500: 0x2000}
@@ -66,8 +71,8 @@ class FormTests(unittest.TestCase):
                        "inline constexpr Offset kOwn{ { 1, 0x10 }, {}, { 2 } }, kNext{ { 3 }, { 4 } };\n",
         })
         self.assertEqual(unread, [])
-        self.assertEqual(lookups(uses), {("ae", 106384), ("se", 99740), ("ae17", 106384), ("ae", 1), ("ae17", 2),
-                                         ("ae", 3), ("se", 4), ("ae17", 3)})
+        self.assertEqual(lookups(uses), with_gog({("ae", 106384), ("se", 99740), ("ae17", 106384), ("ae", 1), ("ae17", 2),
+                                         ("ae", 3), ("se", 4), ("ae17", 3)}))
 
     def test_offset_arrays_and_named_ids(self):
         uses, unread = uses_in({
@@ -89,8 +94,8 @@ class FormTests(unittest.TestCase):
                          "// REL::RelocationID(1, 2) in a comment\n"
                          "auto c = REL::RelocationID(x, 3);\n",
         })
-        self.assertEqual(lookups(uses), {("se", 35565), ("ae", 36564), ("ae17", 36564), ("se", 508691), ("ae", 380450),
-                                         ("ae17", 380450), ("se", 519394), ("ae", 504099), ("ae17", 504099)})
+        self.assertEqual(lookups(uses), with_gog({("se", 35565), ("ae", 36564), ("ae17", 36564), ("se", 508691), ("ae", 380450),
+                                         ("ae17", 380450), ("se", 519394), ("ae", 504099), ("ae17", 504099)}))
         self.assertEqual([u[1] for u in unread], [5])
 
     def test_helpers(self):
@@ -104,9 +109,9 @@ class FormTests(unittest.TestCase):
                          "for (std::uint64_t i = 0; i < 2; ++i) v[i] = Resolve<float*>(100 + i, 200 + i);\n",
         })
         self.assertEqual(unread, [])
-        self.assertEqual(lookups(uses), {("se", 528314), ("ae", 415263), ("ae17", 415263), ("se", 524993), ("ae", 411474),
+        self.assertEqual(lookups(uses), with_gog({("se", 528314), ("ae", 415263), ("ae17", 415263), ("se", 524993), ("ae", 411474),
                                          ("ae17", 564435), ("se", 100), ("se", 101), ("ae", 200), ("ae", 201), ("ae17", 200),
-                                         ("ae17", 201)})
+                                         ("ae17", 201)}))
 
     def test_bare_ids_need_their_runtimes(self):
         uses, unread = uses_in({"src/A.cpp": "auto a = REL::ID(12345).address();\n"})

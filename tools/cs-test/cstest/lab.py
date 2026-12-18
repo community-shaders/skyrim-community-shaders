@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import locks, mo2, procs
-from .paths import GAME_EXE, LOG_FILE, SKSE_FOLDER, SKYRIM, STATUS_FILE, TEST_FILE
+from .paths import GAME_EXE, LOG_FILE, SKYRIM, STATUS_FILE, TEST_FILE
 
 LOADER = "skse64_loader.exe"
 HELPER_NAME = "!CSTestLab.dll"
@@ -70,7 +70,7 @@ class Slot:
         self.data = self.game / "Data"
         self.home = self.dir / "home"
         self.documents = self.home / "Documents" / "My Games" / kind.folder
-        self.skse = self.home / "Documents" / "My Games" / SKSE_FOLDER / "SKSE"
+        self.skse = self.home / "Documents" / "My Games" / kind.skse_folder / "SKSE"
         self.saves = self.home / "Documents" / "My Games" / kind.saves
         self.local = self.home / "AppData" / "Local" / kind.folder
         self.manifest = self.dir / "manifest.json"
@@ -282,6 +282,8 @@ class Lab:
             entries[entry.name.lower()] = Entry(entry.name, entry.path, stat.st_size, stat.st_mtime_ns, mode)
         if not (Path(self.paths.game) / LOADER).exists():
             raise LabError(f"no {LOADER} in {self.paths.game}")
+        if not self.paths.kind.app_id:
+            return entries
         # Steam starts the installed game instead of this one without it.
         appid = self.root / "steam_appid.txt"
         app_id = self.paths.kind.app_id
@@ -790,8 +792,9 @@ def launch(slot, log=print, affinity=0, env_extra=None):
     env = dict(os.environ)
     env.update({k: str(v) for k, v in (env_extra or {}).items()})
     env["CS_TEST_LAB_HOME"] = str(slot.home)
-    env["SteamAppId"] = slot.kind.app_id
-    env["SteamGameId"] = slot.kind.app_id
+    if slot.kind.app_id:
+        env["SteamAppId"] = slot.kind.app_id
+        env["SteamGameId"] = slot.kind.app_id
     return procs.start_on_cpus([str(slot.game / LOADER)], affinity, cwd=str(slot.game), env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
 

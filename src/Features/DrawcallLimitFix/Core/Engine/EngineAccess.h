@@ -65,7 +65,7 @@ namespace DCLF::Engine
 	 */
 	struct Offset
 	{
-		Id ae{};  // AE 1.6.1170, and 1.7.104 unless ae17 is given
+		Id ae{};  // AE 1.6.1170 and the GOG build 1.6.1179 (same code), and 1.7.104 unless ae17 is given
 		Id se{};    // SE 1.5.97
 		Id ae17{};  // AE 1.7.104, where it differs from ae
 
@@ -77,6 +77,7 @@ namespace DCLF::Engine
 				id = &se;
 				break;
 			case Runtime::Ae1170:
+			case Runtime::AeGog1179:
 				id = &ae;
 				break;
 			case Runtime::Ae17104:
