@@ -603,7 +603,7 @@ namespace SceneRenderer
 		catalog->generation = l.generation;
 		catalog->revision = ++l.revision;
 		// Published only grows within a generation, so this covers every index handed out.
-		catalog->setVersion = l.versions.published.load();
+		catalog->setVersion = l.versions.published.Load();
 		const auto& s = l.shadow;
 		catalog->shadowEntries.reserve(s.entries.size());
 		for (const auto& [key, entry] : s.entries) {
@@ -614,7 +614,7 @@ namespace SceneRenderer
 		}
 		catalog->shadowGeneration = s.generation;
 		catalog->shadowFormat = l.input ? l.input->shadowFormat : DXGI_FORMAT_UNKNOWN;
-		catalog->shadowSetVersion = s.versions.published.load();
+		catalog->shadowSetVersion = s.versions.published.Load();
 		for (std::size_t d = 0; d < kDrawFamilyLanes; ++d)
 			catalog->families[d] = { l.families[d].built, l.families[d].failed };
 		catalog->refraction.pipeline = l.refraction.built;

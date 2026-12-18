@@ -332,7 +332,7 @@ namespace SceneRenderer::Family
 	Extensions::DeclaredReads PublishedInputs::Declare(org::RenderPassBuilder& a_builder)
 	{
 		Extensions::DeclaredReads reads;
-		const auto known = declared.load(std::memory_order_acquire);
+		const auto known = declared.Load();
 		std::vector<std::string_view> added;
 		for (const auto& id : ids) {
 			// A feature that is not loaded publishes none, and declaring an id no graph registers fails the build.
@@ -347,7 +347,7 @@ namespace SceneRenderer::Family
 		auto next = known ? std::make_shared<PublishedIds>(*known) : std::make_shared<PublishedIds>();
 		for (const auto id : added)
 			next->emplace(id);
-		declared.store(std::move(next), std::memory_order_release);
+		declared.Publish(std::move(next));
 		declaredSerial.fetch_add(1, std::memory_order_release);
 		return reads;
 	}
@@ -369,7 +369,7 @@ namespace SceneRenderer::Family
 		const std::uint64_t serial = declaredSerial.load(std::memory_order_acquire);
 		if (answersSerial != serial || answers.size() != ids.size()) {
 			// An undeclared id must never be read, since nothing orders the read after its writes.
-			const auto known = declared.load(std::memory_order_acquire);
+			const auto known = declared.Load();
 			answers.assign(ids.size(), {});
 			for (std::size_t i = 0; i < ids.size(); ++i)
 				answers[i].declared = known && known->contains(ids[i]);

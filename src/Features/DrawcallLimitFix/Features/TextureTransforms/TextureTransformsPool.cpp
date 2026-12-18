@@ -26,6 +26,7 @@
 #include <atomic>
 #include <cstring>
 #include <functional>
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 namespace DCLF::Features::TextureTransforms
 {
@@ -33,7 +34,7 @@ namespace DCLF::Features::TextureTransforms
 	{
 		// The render thread's installed list. The game half reads it through gameList.
 		std::shared_ptr<const TextureTransformList> installed;
-		std::atomic<std::shared_ptr<const TextureTransformList>> gameList;
+		org::async::PublishedValue<const TextureTransformList> gameList;
 		Api::FrameRowSetId pool;
 		Api::FrameRowSetId copyPool;
 		bool copyAvailable = false;
@@ -90,7 +91,7 @@ namespace DCLF::Features::TextureTransforms
 		ValueKey KeyOf(const TextureTransformList::Entry& a_entry) { return { a_entry.material, a_entry.components, a_entry.workingColour }; }
 
 		// The game half's last reads. The upload jobs read the newest.
-		std::atomic<std::shared_ptr<const Values>> published;
+		org::async::PublishedValue<const Values> published;
 		/**
 		 * @brief The last three reads, newest last, for the presentation blend: the values
 		 * step once a lane step, so natively a render draws them lerped to the lane clock's presentation time, as the rows.
@@ -99,7 +100,7 @@ namespace DCLF::Features::TextureTransforms
 		{
 			std::array<std::shared_ptr<const Values>, 3> reads;
 		};
-		std::atomic<std::shared_ptr<const Reads>> publishedReads;
+		org::async::PublishedValue<const Reads> publishedReads;
 		// Game half: the reads it filled before, reused once nothing else holds them (no allocation per lane step).
 		std::array<std::shared_ptr<Values>, 6> spares;
 		// A component that changed more than this in one step (a scroll's loop back, a switched value) draws the newest.
@@ -123,7 +124,7 @@ namespace DCLF::Features::TextureTransforms
 		void FrameStart(const Api::FrameRowSetFrameStart& a_start)
 		{
 			DCLF_ZONE("CS.DCLF.FV.FrameStart.TextureTransforms");
-			const auto list = gameList.load(std::memory_order_acquire);
+			const auto list = gameList.Load();
 			if (!list)
 				return;
 			// Main::Update flips the TexcoordOffset buffer and the controllers write the other one. The frame variables are read as the
@@ -135,7 +136,7 @@ namespace DCLF::Features::TextureTransforms
 			// is decoupled: between two steps every entry reads the same, so the last values are kept.
 			LastRead now{ list, space, buffer, Simulation::TextureFlips() };
 			if (now.list == lastRead.list && now.space == lastRead.space && now.buffer == lastRead.buffer && now.step == lastRead.step &&
-				published.load(std::memory_order_acquire)) {
+				published.Load()) {
 				TextureTransformStats::frameStartsKept.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}
@@ -173,14 +174,14 @@ namespace DCLF::Features::TextureTransforms
 			std::shared_ptr<const Values> made(std::move(values));
 			if (const auto& building = Snapshot::Building(); building && building->motionInterp) {
 				auto ring = std::make_shared<Reads>();
-				if (const auto last = publishedReads.load(std::memory_order_acquire))
+				if (const auto last = publishedReads.Load())
 					ring->reads = { last->reads[1], last->reads[2], nullptr };
 				ring->reads[2] = made;
-				publishedReads.store(std::shared_ptr<const Reads>(std::move(ring)), std::memory_order_release);
-			} else if (publishedReads.load(std::memory_order_relaxed))
+				publishedReads.Publish(std::shared_ptr<const Reads>(std::move(ring)));
+			} else if (publishedReads.Load())
 				// Motion Interpolation off: no reads are kept, so turning it back on starts from fresh pairs.
-				publishedReads.store(nullptr, std::memory_order_release);
-			published.store(std::move(made), std::memory_order_release);
+				publishedReads.Publish(nullptr);
+			published.Publish(std::move(made));
 		}
 
 		/** @brief A render's kick: its list, and natively its presentation values. */
@@ -246,14 +247,14 @@ namespace DCLF::Features::TextureTransforms
 					transforms.Mark(count + 1 + k);
 				}
 			}
-			const auto values = published.load(std::memory_order_acquire);
+			const auto values = published.Load();
 			// Natively, the pair of reads around the lane clock's presentation time (the rows' rule: the pair whose start is at or before
 			// it). All three of the newest's list, so entry i of each is the same entry.
 			const Values* from = nullptr;
 			const Values* to = nullptr;
 			float alpha = 1.0f;
 			if (input && input->blend && values && values->time > 0.0)
-				if (const auto ring = publishedReads.load(std::memory_order_acquire); ring && ring->reads[2] == values) {
+				if (const auto ring = publishedReads.Load(); ring && ring->reads[2] == values) {
 					using Clock = Snapshot::PresentationClock::Clock;
 					const auto& r = ring->reads;
 					const auto usable = [&](const std::shared_ptr<const Values>& a_read, const Values& a_next) {
@@ -367,7 +368,7 @@ namespace DCLF::Features::TextureTransforms
 		} else {
 			TextureTransformStats::adoptedNone.fetch_add(1, std::memory_order_relaxed);
 		}
-		gameList.store(list, std::memory_order_release);
+		gameList.Publish(list);
 		installed = std::move(list);
 	}
 

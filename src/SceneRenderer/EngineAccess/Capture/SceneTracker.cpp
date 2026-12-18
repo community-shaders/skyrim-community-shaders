@@ -123,15 +123,14 @@ namespace SceneRenderer
 			return false;
 		}
 
-		// An immutable sorted set the hooks read lock-free, counting themselves in. The render thread frees a replaced set once no reader is in.
+		// An immutable sorted set the hooks read lock-free inside a SetRead. The render thread frees a replaced set once no SetRead can have it.
 		std::atomic<const std::vector<const void*>*> categoryNodes{ nullptr };
-		std::atomic<std::uint32_t> categoryReaders{ 0 };  // every SetRead, not only category node reads
 		// Read and retired like categoryNodes.
 		std::atomic<const std::vector<const void*>*> subtreeMembers{ nullptr };
 		std::unique_ptr<const std::vector<const void*>> subtreeCurrent;
 		std::atomic<std::uint64_t> categoryEdits{ 0 };
 		std::unique_ptr<const std::vector<const void*>> categoryCurrent;  // render thread
-		std::vector<std::unique_ptr<const std::vector<const void*>>> categoryRetired;  // render thread: replaced, maybe still read
+		org::async::Retired<std::unique_ptr<const std::vector<const void*>>> categoryRetired;  // render thread: replaced, maybe still read
 		std::atomic<std::uint32_t> renderThread{ 0 };
 		// Compared by the hooks, never dereferenced.
 		std::atomic<const RE::NiAVObject*> unheldOwner{ nullptr };
@@ -555,25 +554,14 @@ namespace SceneRenderer
 
 	void SceneTracker::RetireCategoryNodes()
 	{
-		// A reader that loaded a retired set counted itself in first, so once none is in, every retired set is unreachable.
-		if (!categoryRetired.empty() && categoryReaders.load(std::memory_order_seq_cst) == 0)
-			categoryRetired.clear();
-	}
-
-	SceneTracker::SetRead::SetRead()
-	{
-		categoryReaders.fetch_add(1, std::memory_order_seq_cst);
-	}
-
-	SceneTracker::SetRead::~SetRead()
-	{
-		categoryReaders.fetch_sub(1, std::memory_order_seq_cst);
+		categoryRetired.Collect([](std::unique_ptr<const std::vector<const void*>>&&) {});
 	}
 
 	void SceneTracker::RetireSet(std::unique_ptr<const std::vector<const void*>> a_set)
 	{
+		// The replacement's seq_cst store comes before this epoch, so a SetRead pinned at it or later loads the replacement.
 		if (a_set)
-			categoryRetired.push_back(std::move(a_set));
+			categoryRetired.Add(org::async::ReaderEpochs::Advance(), std::move(a_set));
 	}
 
 	void SceneTracker::WatchUnheldOwner(const RE::NiAVObject* a_owner)

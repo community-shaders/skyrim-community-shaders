@@ -200,13 +200,8 @@ namespace SceneRenderer::Scene
 
 	std::size_t Coordinator::TakeClaimsEntry()
 	{
-		for (std::size_t i = 0; i < claimsPool.size(); ++i)
-			if (claimsPool[i].snapshot.use_count() == 1) {
-				std::atomic_thread_fence(std::memory_order_acquire);  // after the last holder's release (use_count reads relaxed)
-				return i;
-			}
-		claimsPool.push_back({ std::make_shared<SetSnapshot>(), {}, {} });
-		return claimsPool.size() - 1;
+		// The first free entry.
+		return claimsPool.Take([](const auto&) { return std::uint64_t{ 0 }; }).index;
 	}
 
 	void Coordinator::RefreshPending()
@@ -261,7 +256,7 @@ namespace SceneRenderer::Scene
 		RefreshPending();
 		if (claimsPublished < claimsPool.size() && publicationClaims == claimsPool[claimsPublished].snapshot && !setSnapshotDirty && !setPendingChanged) {
 			const auto& last = claimsPool[claimsPublished];
-			if (last.edited.empty() && last.cursor.Continues(setPhaseLog, 0) && last.cursor.position == setPhaseLog.End() && last.snapshot->drawn == drawn) {
+			if (last.payload.Continues(setPhaseLog, 0) && last.payload.position == setPhaseLog.End() && last.snapshot->drawn == drawn) {
 				++pace.claimsShared;
 				return;
 			}
@@ -276,21 +271,18 @@ namespace SceneRenderer::Scene
 			else
 				phases.erase(a_geometry);
 		};
-		if (entry.cursor.Continues(setPhaseLog, 0)) {
-			const auto unread = entry.cursor.Unread(setPhaseLog);
+		if (entry.payload.Continues(setPhaseLog, 0)) {
+			const auto unread = entry.payload.Unread(setPhaseLog);
 			for (const auto* geometry : unread)
 				refresh(geometry);
-			for (const auto* geometry : entry.edited)
-				refresh(geometry);
 			++pace.claimsReplayed;
-			pace.claimsKeys += unread.size() + entry.edited.size();
+			pace.claimsKeys += unread.size();
 		} else {
 			phases = setBuilding->phases;
 			++pace.claimsWhole;
 		}
-		entry.edited.clear();
-		entry.cursor.Restart(0);
-		entry.cursor.Advance(setPhaseLog);
+		entry.payload.Restart(0);
+		entry.payload.Advance(setPhaseLog);
 		entry.snapshot->frame = sceneFrame;
 		entry.snapshot->drawn = drawn;
 		entry.snapshot->pending = setPending;
@@ -1371,6 +1363,8 @@ namespace SceneRenderer::Scene
 			}
 			if (index != first)
 				++a_pace.replayNearer;
+			if (index != a_pool.size())
+				std::atomic_thread_fence(std::memory_order_acquire);  // after the last holder's release (use_count reads relaxed)
 			return index;
 		}
 
@@ -1815,6 +1809,7 @@ namespace SceneRenderer::Scene
 			}
 			if (index == a_pool.size())
 				return;
+			std::atomic_thread_fence(std::memory_order_acquire);  // after the last holder's release (use_count reads relaxed)
 			auto& spare = Spare();
 			spare.target = a_pool[index].get();
 			spare.source = a_published;
@@ -1885,6 +1880,7 @@ namespace SceneRenderer::Scene
 			if (idle.use_count() != 1 || (catchingUp && idle.get() == spare.target) || idle->geometryLog.End() == publishedTables->geometryLog.End())
 				continue;
 			DCLF_ZONE("CS.DCLF.Scene.RefreshIdleTables");
+			std::atomic_thread_fence(std::memory_order_acquire);  // after the last holder's release (use_count reads relaxed)
 			TablesPublication uncounted;
 			ReplayGeometryColumns(*idle, *publishedTables, PlanTablesReplay(*idle, *publishedTables, tablesPoolReplayable[i]), replayGeometryMarks, uncounted);
 			idle->geometryLog = publishedTables->geometryLog;

@@ -3,6 +3,8 @@
 #include "SceneRenderer/EngineAccess/Capture/PushStack.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
+#include <ORGModuleServices/Async/PinnedVersions.h>
+
 #include <atomic>
 #include <memory>
 #include <span>
@@ -134,12 +136,14 @@ namespace SceneRenderer
 		class SetRead
 		{
 		public:
-			SetRead();
-			~SetRead();
+			SetRead() = default;
 			SetRead(const SetRead&) = delete;
 			SetRead& operator=(const SetRead&) = delete;
+
+		private:
+			org::async::ReaderEpochs::Pin pin;
 		};
-		/** @brief Render thread, after storing the replacement. Retires a replaced set until no SetRead is in. */
+		/** @brief Render thread, after the replacement's seq_cst store. Frees a replaced set once no SetRead can have it. */
 		static void RetireSet(std::unique_ptr<const std::vector<const void*>> a_set);
 
 		/** @brief Render thread. The unheld roots' owner, whose child edits count UnheldEdits instead of CategoryEdits. */

@@ -14,6 +14,8 @@
 #include "SceneRenderer/Scene/EntrySpace.h"
 #include "SceneRenderer/Runtime/KeptState.h"
 
+#include <ORGModuleServices/Async/ReplayPool.h>
+
 namespace SceneRenderer::Scene
 {
 	/**
@@ -36,24 +38,23 @@ namespace SceneRenderer::Scene
 		std::vector<std::uint8_t> geometryVerdicts;
 		std::vector<std::shared_ptr<const EntryCutPlan>> plans;  // per entry
 		std::vector<std::uint32_t> geometryFree;
-		struct Pooled
+		/** @brief The pooled snapshots: each keeps its cursor into log. */
+		struct PoolTraits
 		{
+			using Payload = LogCursor;
 			/** @brief A new one per dispatch, so a stale job that finds it claimed by the lane does nothing. */
-			struct State
+			struct Spare : org::async::ReplaySpare
 			{
-				std::atomic<bool> claimed{ false };  // taken by the job or by the lane (whichever first runs the catch-up)
-				std::atomic<bool> busy{ false };     // the catch-up is not done (released once it is: the snapshot's writes with it)
-				std::uint64_t log = 0;               // the snapshot holds this log's generation below (0: none a run chains from)
+				std::uint64_t log = 0;  // the snapshot holds this log's generation below (0: none a run chains from)
 				std::uint32_t generation = 0;
 				std::uint32_t caughtUp = 0;  // indices the catch-up brought up (the lane counts them as it takes the spare)
 			};
-			std::shared_ptr<EntrySpace> snapshot = std::make_shared<EntrySpace>();
-			LogCursor cursor;
-			std::shared_ptr<State> state = std::make_shared<State>();
-			// Held by the lane until the catch-up is done, since the job reads it by address.
-			std::shared_ptr<const EntrySpace> source;
+			/** @brief Runs on the preparation pool, and nothing else writes a_spare meanwhile. */
+			static void CatchUp(EntrySpace& a_spare, const EntrySpace& a_source, Spare& a_state);
 		};
-		std::vector<Pooled> pool;
+		using Pool = org::async::ReplayPool<EntrySpace, PoolTraits>;
+		// Waits for every spare's catch-up as it goes, since the job reads the pool's snapshots by address.
+		Pool pool;
 		// Reset invalidates it, so every reader is brought up whole.
 		EventLog<std::uint32_t> log;
 		std::uint64_t logId = NextLogId();
@@ -100,17 +101,17 @@ namespace SceneRenderer::Scene
 		EntrySpaceTable() = default;
 		EntrySpaceTable(const EntrySpaceTable&) = delete;
 		EntrySpaceTable& operator=(const EntrySpaceTable&) = delete;
-		/** @brief Waits for every spare's catch-up, since the job reads the pool's snapshots by address. */
-		~EntrySpaceTable();
 
 	private:
 		static constexpr std::size_t kFreeSpares = 2;
 
+		/** @brief How little of the log a pooled snapshot has to read: 0 when its cursor no longer reaches it (a whole catch-up). */
+		std::uint64_t Reach(const Pool::Entry& a_entry) const { return a_entry.payload.Continues(log, 0) ? a_entry.payload.position + 1 : 0; }
 		void DispatchSpare(std::size_t a_published);
 		/** @brief The pool grows while every snapshot is held. A free one is only memory, so extras past kFreeSpares are let go. */
 		void TrimPool();
-		/** @brief Runs the job here if it has not started, else waits for it. */
-		void FinishSpare(Pooled& a_pooled);
+		/** @brief Counts how the lane finished a spare. */
+		void NoteFinished(Pool::Finished a_finished);
 	};
 
 	template <class Geometry>

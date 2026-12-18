@@ -582,7 +582,7 @@ bool PhysicalSky::IsReplacedSkyGeometry(const RE::BSGeometry* geometry) const
 {
 	if (!loaded)
 		return false;
-	const auto replacement = skyReplacement.load(std::memory_order_acquire);
+	const auto replacement = skyReplacement.Load();
 	return replacement && replacement->Replaces(geometry);
 }
 

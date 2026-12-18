@@ -34,6 +34,7 @@
 #include "SceneRenderer/Api/EntryRanges.h"
 #include "SceneRenderer/Runtime/KeptState.h"
 #include "SceneRenderer/Scene/Model/SceneIdentity.h"
+#include <ORGModuleServices/Async/ReplayPool.h>
 #include <ORGModuleServices/Async/SlotTable.h>
 #include <ORGModuleServices/RetirementChain.h>
 #include "SceneRenderer/EngineAccess/EngineReleases.h"

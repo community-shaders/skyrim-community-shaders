@@ -104,7 +104,7 @@ namespace SceneRenderer::Draws
 		{
 			if (!a_view.frameConstants)
 				return;
-			const auto held = a_view.frameBuffers.load(std::memory_order_acquire);
+			const auto held = a_view.frameBuffers.Load();
 			if (held && held->size() == a_main.size() &&
 				std::equal(a_main.begin(), a_main.end(), held->begin(), [](const auto& a, const auto& b) { return a.SameShape(b); }))
 				return;
@@ -112,7 +112,7 @@ namespace SceneRenderer::Draws
 			for (auto& frameBuffer : *copies)
 				frameBuffer.copy = StructuredBuffer(frameBuffer.elements, frameBuffer.stride,
 					fmt::format("{}.frame-buffer.t{}", a_view.traits->prefix, frameBuffer.textureRegister).c_str());
-			a_view.frameBuffers.store(std::move(copies), std::memory_order_release);
+			a_view.frameBuffers.Publish(std::move(copies));
 		}
 
 		/** @brief A D3D11 view of a word buffer's first a_bytes, for readbacks. Words past it read as zero. */

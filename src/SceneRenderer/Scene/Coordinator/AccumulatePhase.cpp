@@ -143,15 +143,15 @@ namespace SceneRenderer::Scene
 	void Coordinator::TakeAccumulateInputs()
 	{
 		// Latest wins. Neither post holds engine references.
-		if (auto posted = channels.ancestorMapPosted.exchange(nullptr, std::memory_order_acq_rel)) {
+		if (auto posted = channels.ancestorMapPosted.Take()) {
 			ancestorMap = posted->map;
 			ancestorMapGeneration = posted->generation;
 			channels.accumulateInputs.ancestorMapsTaken.fetch_add(1, std::memory_order_relaxed);
 			if (Extensions::AncestorValueOn())
 				RefreshAncestorValues();
 		}
-		if (auto posted = channels.pipelineFramePosted.exchange(nullptr, std::memory_order_acq_rel)) {
-			scenePipelineFrame = std::move(posted);
+		if (auto posted = channels.pipelineFramePosted.Take()) {
+			scenePipelineFrame = std::shared_ptr<const GeometryPort::PipelineFrame>(std::move(posted));
 			channels.accumulateInputs.pipelineFramesTaken.fetch_add(1, std::memory_order_relaxed);
 		}
 	}

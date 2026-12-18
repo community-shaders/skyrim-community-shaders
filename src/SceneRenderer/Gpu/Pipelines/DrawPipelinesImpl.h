@@ -40,6 +40,7 @@
 
 #include <Tracy/Tracy.hpp>
 
+#include <ORGModuleServices/Async/PublishedValue.h>
 #include <ORGModuleServices/PipelineRegistry.h>
 #include <rhi_helpers.h>
 
@@ -520,7 +521,7 @@ namespace SceneRenderer
 		struct Versions
 		{
 			std::vector<std::shared_ptr<Version>> owned;
-			std::atomic<std::shared_ptr<Version>> published;
+			org::async::PublishedValue<Version> published;
 			// Previous generations' versions, dropped once nothing holds them.
 			std::vector<std::shared_ptr<Version>> retired;
 			std::uint32_t handedOut = 0;  // pipelines whose Entry::index is set
@@ -532,7 +533,7 @@ namespace SceneRenderer
 					if (version)
 						retired.push_back(std::move(version));
 				owned.clear();
-				published.store(nullptr);
+				published.Publish(nullptr);
 				handedOut = 0;
 			}
 
@@ -548,8 +549,10 @@ namespace SceneRenderer
 			template <class Apply>
 			PublishResult Publish(std::uint32_t a_admitted, Apply&& a_apply)
 			{
+				// Lets go of the references to replaced versions that no reader can still be loading.
+				published.Collect();
 				std::erase_if(retired, [](const std::shared_ptr<Version>& a_version) { return a_version.use_count() == 1; });
-				const auto current = published.load();
+				const auto current = published.Load();
 				if (current && current->applied == a_admitted)
 					return PublishResult::Current;
 				auto free = std::ranges::find_if(owned, [&](const std::shared_ptr<Version>& a_version) {
@@ -569,7 +572,7 @@ namespace SceneRenderer
 						return PublishResult::Failed;
 					}
 					version->applied = a_admitted;
-					published.store(version);
+					published.Publish(version);
 					return PublishResult::Published;
 				}
 			}

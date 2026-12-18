@@ -363,7 +363,7 @@ namespace SceneRenderer
 			LatchedUploads frame(a_shape.latched[ViewFrame::kFrameList], uploads, latchRun);
 			// Copies of the main frame buffers, such as Deferred's sun cascades at t98, filled from each register's CPU mirror now.
 			// A copy that cannot be filled reads zero and its register gets a null buffer.
-			if (const auto frameBuffers = own->frameBuffers.load(std::memory_order_acquire)) {
+			if (const auto frameBuffers = own->frameBuffers.Load()) {
 				auto& mirror = ConstantMirror::Get();
 				for (const auto& frameBuffer : *frameBuffers) {
 					std::span<const std::byte> contents;

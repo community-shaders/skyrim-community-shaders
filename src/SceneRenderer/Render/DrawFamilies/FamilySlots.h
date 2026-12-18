@@ -46,6 +46,6 @@ namespace SceneRenderer::Draws
 	/** @brief Any thread: a_family's pipelines as the lane published them, null before the first. */
 	inline std::shared_ptr<const FamilyPipelines> FamilyPipelinesOf(const SceneBuffers& a_scene, Api::DrawFamily a_family)
 	{
-		return a_scene.familyPipelines[static_cast<std::size_t>(a_family)].load(std::memory_order_acquire);
+		return a_scene.familyPipelines[static_cast<std::size_t>(a_family)].Load();
 	}
 }

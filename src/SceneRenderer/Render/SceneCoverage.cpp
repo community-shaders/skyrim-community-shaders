@@ -5,13 +5,14 @@
 
 #include <atomic>
 #include <utility>
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 namespace SceneRenderer::SceneCoverage
 {
 	namespace
 	{
 		std::atomic<bool> wanted{ false };
-		std::atomic<std::shared_ptr<const std::vector<const void*>>> categories;
+		org::async::PublishedValue<const std::vector<const void*>> categories;
 	}
 
 	void Want(bool a_wanted) { wanted.store(a_wanted, std::memory_order_release); }
@@ -20,14 +21,14 @@ namespace SceneRenderer::SceneCoverage
 
 	void SetCategories(std::vector<const void*> a_keys)
 	{
-		categories.store(std::make_shared<const std::vector<const void*>>(std::move(a_keys)), std::memory_order_release);
+		categories.Publish(std::make_shared<const std::vector<const void*>>(std::move(a_keys)));
 	}
 
 	Result Compare(const Tracked& a_tracked, std::uint64_t a_before, std::size_t a_samples)
 	{
 		DCLF_ZONE("CS.DCLF.SceneCoverage.Compare");
 		Result result;
-		const auto roots = categories.load(std::memory_order_acquire);
+		const auto roots = categories.Load();
 		const auto tree = ScenePublish::TreeLane::Read();
 		if (!roots || !tree)
 			return result;

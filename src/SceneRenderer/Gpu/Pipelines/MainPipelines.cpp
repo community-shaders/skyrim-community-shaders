@@ -400,7 +400,7 @@ namespace SceneRenderer
 				l.programFamilyCounters[static_cast<std::size_t>(family)].ready.fetch_add(1, std::memory_order_relaxed);
 		});
 		if (published == Versions<SetVersion>::PublishResult::Published && DCLF::Diagnostics::Observe().parity)
-			if (const auto version = l.versions.published.load())
+			if (const auto version = l.versions.published.Load())
 				if (deviceGenerated)
 					CheckClasses(*version);
 	}

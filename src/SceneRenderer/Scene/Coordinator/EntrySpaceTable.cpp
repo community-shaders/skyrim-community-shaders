@@ -108,7 +108,7 @@ namespace SceneRenderer::Scene
 		 * @brief Runs on the preparation pool, and nothing else writes a_spare meanwhile. Free indices are included, since a version
 		 * moves when its index is freed.
 		 */
-		void CatchUpSpare(EntrySpace& a_spare, const EntrySpace& a_source, Scene::EntrySpaceTable::Pooled::State& a_state)
+		void CatchUpSpare(EntrySpace& a_spare, const EntrySpace& a_source, Scene::EntrySpaceTable::PoolTraits::Spare& a_state)
 		{
 			DCLF_ZONE("CS.DCLF.Scene.EntryCandidates.Spare");
 			const auto& s = a_spare;
@@ -138,6 +138,11 @@ namespace SceneRenderer::Scene
 			a_state.generation = a_source.generation;
 			a_state.caughtUp = static_cast<std::uint32_t>(moved.size());
 		}
+	}
+
+	void EntrySpaceTable::PoolTraits::CatchUp(EntrySpace& a_spare, const EntrySpace& a_source, Spare& a_state)
+	{
+		CatchUpSpare(a_spare, a_source, a_state);
 	}
 
 	std::uint64_t EntrySpaceTable::NextLogId()
@@ -175,29 +180,14 @@ namespace SceneRenderer::Scene
 	{
 		DCLF_ZONE("CS.DCLF.Scene.EntryCandidates.Snapshot");
 		// The free pooled snapshot with the least of the log to read, else a new one.
-		std::size_t at = pool.size();
-		for (std::size_t i = 0; i < pool.size(); ++i) {
-			const auto& p = pool[i];
-			if (p.snapshot.use_count() != 1)
-				continue;
-			if (at == pool.size()) {
-				at = i;
-				continue;
-			}
-			const auto& best = pool[at].cursor;
-			if (p.cursor.Continues(log, 0) && (!best.Continues(log, 0) || p.cursor.position > best.position))
-				at = i;
-		}
-		if (at == pool.size()) {
-			pool.emplace_back();
-			++poolGrowths;
-		}
+		const auto taken = pool.Take([this](const Pool::Entry& a_entry) { return Reach(a_entry); });
+		const std::size_t at = taken.index;
+		poolGrowths += taken.grew;
+		NoteFinished(taken.finished);
 		auto& pooled = pool[at];
-		FinishSpare(pooled);
-		spareEntries += std::exchange(pooled.state->caughtUp, 0u);
-		pooled.source.reset();
+		spareEntries += std::exchange(pooled.spare->caughtUp, 0u);
 		const std::shared_ptr<EntrySpace> snapshot = pooled.snapshot;
-		auto& cursor = pooled.cursor;
+		auto& cursor = pooled.payload;
 		auto& s = *snapshot;
 		const std::uint32_t capacity = static_cast<std::uint32_t>(nodes.size());
 		const std::uint32_t span = std::max(capacity, s.Capacity());
@@ -275,13 +265,13 @@ namespace SceneRenderer::Scene
 		published = log.End();
 		changes = next;
 		s.changes = std::move(next);
-		pooled.state->log = logId;
-		pooled.state->generation = s.generation;
+		pooled.spare->log = logId;
+		pooled.spare->generation = s.generation;
 		// One behind the bound is brought up whole.
 		std::uint64_t oldest = log.End();
 		for (const auto& p : pool)
-			if (p.cursor.Continues(log, 0))
-				oldest = std::min(oldest, p.cursor.position);
+			if (p.payload.Continues(log, 0))
+				oldest = std::min(oldest, p.payload.position);
 		if (const auto drop = static_cast<std::size_t>(oldest - log.base)) {
 			log.entries.erase(log.entries.begin(), log.entries.begin() + std::ptrdiff_t(drop));
 			log.base = oldest;
@@ -297,91 +287,33 @@ namespace SceneRenderer::Scene
 
 	void EntrySpaceTable::TrimPool()
 	{
-		std::vector<std::size_t> idle;
-		for (std::size_t i = 0; i < pool.size(); ++i)
-			if (pool[i].snapshot.use_count() == 1 && !pool[i].state->busy.load(std::memory_order_acquire))
-				idle.push_back(i);
-		if (idle.size() <= kFreeSpares)
-			return;
-		std::sort(idle.begin(), idle.end(), [&](std::size_t a_left, std::size_t a_right) {
-			const auto& l = pool[a_left].cursor;
-			const auto& r = pool[a_right].cursor;
-			const bool lc = l.Continues(log, 0), rc = r.Continues(log, 0);
-			return lc != rc ? lc : (lc && l.position > r.position);
-		});
-		std::vector<std::uint8_t> drop(pool.size(), 0);
-		for (std::size_t k = kFreeSpares; k < idle.size(); ++k)
-			drop[idle[k]] = 1;
-		// A busy spare's job reads its objects by address, which a move of its Pooled leaves in place.
-		std::size_t i = 0;
-		std::erase_if(pool, [&](const Pooled&) { return drop[i++] != 0; });
-		poolTrimmed += idle.size() - kFreeSpares;
+		poolTrimmed += pool.Trim(kFreeSpares, [this](const Pool::Entry& a_entry) { return Reach(a_entry); });
 	}
 
-	EntrySpaceTable::~EntrySpaceTable()
+	void EntrySpaceTable::NoteFinished(Pool::Finished a_finished)
 	{
-		for (auto& p : pool)
-			FinishSpare(p);
-	}
-
-	void EntrySpaceTable::FinishSpare(Pooled& a_pooled)
-	{
-		auto& state = *a_pooled.state;
-		if (!state.busy.load(std::memory_order_acquire))
-			return;
-		if (!state.claimed.exchange(true, std::memory_order_acq_rel)) {
-			// Not started yet, so the lane runs it and the job finds it claimed.
-			CatchUpSpare(*a_pooled.snapshot, *a_pooled.source, state);
-			state.busy.store(false, std::memory_order_relaxed);
-			++sparesRunByLane;
-			return;
-		}
-		state.busy.wait(true, std::memory_order_acquire);
-		++sparesWaited;
+		sparesRunByLane += a_finished == Pool::Finished::RunHere;
+		sparesWaited += a_finished == Pool::Finished::Waited;
 	}
 
 	void EntrySpaceTable::DispatchSpare(std::size_t a_published)
 	{
 		// Caught up on the pool while the lane goes on, so the next publication reads one run on the lane.
-		std::size_t spare = pool.size();
-		for (std::size_t i = 0; i < pool.size(); ++i) {
-			const auto& p = pool[i];
-			if (i == a_published || p.snapshot.use_count() != 1 || p.state->busy.load(std::memory_order_acquire))
-				continue;
-			if (spare == pool.size()) {
-				spare = i;
-				continue;
-			}
-			const auto& best = pool[spare].cursor;
-			if (p.cursor.Continues(log, 0) && (!best.Continues(log, 0) || p.cursor.position > best.position))
-				spare = i;
-		}
-		if (spare == pool.size()) {
-			pool.emplace_back();
-			++poolGrowths;
-		}
-		auto& p = pool[spare];
-		// Parity keeps weak references by generation, so no reader's earlier generation may name it while the pool writes it.
-		p.snapshot->generation = 0;
-		p.cursor.Restart(0);
-		p.cursor.Advance(log);
-		p.source = last;
-		auto next = std::make_shared<Pooled::State>();
-		next->log = p.state->log;
-		next->generation = p.state->generation;
-		next->busy.store(true, std::memory_order_relaxed);
-		p.state = next;
+		const auto spare = pool.DispatchSpare(
+			a_published, last, true, [this](const Pool::Entry& a_entry) { return std::optional<std::uint64_t>(Reach(a_entry)); },
+			[this](Pool::Entry& a_entry, PoolTraits::Spare& a_next) {
+				// Parity keeps weak references by generation, so no reader's earlier generation may name it while the pool writes it.
+				a_entry.snapshot->generation = 0;
+				a_entry.payload.Restart(0);
+				a_entry.payload.Advance(log);
+				a_next.log = a_entry.spare->log;
+				a_next.generation = a_entry.spare->generation;
+			},
+			[](std::function<void()> a_job) {
+				return ::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Preparation,
+					org::async::TaskDispatch::Cpu, "DCLF candidate spare", [job = std::move(a_job)](const auto&) { job(); });
+			});
+		poolGrowths += spare && spare->grew;
 		++spareCatchUps;
-		// The job reads the snapshots by address. The pool and p.source hold them until the lane finishes it.
-		auto job = [spareSnapshot = p.snapshot.get(), source = p.source.get(), state = std::move(next)]() {
-			if (state->claimed.exchange(true, std::memory_order_acq_rel))
-				return;
-			CatchUpSpare(*spareSnapshot, *source, *state);
-			state->busy.store(false, std::memory_order_release);
-			state->busy.notify_all();
-		};
-		if (!::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu,
-				"DCLF candidate spare", [job](const auto&) { job(); }))
-			job();
 	}
 }

@@ -51,13 +51,12 @@ namespace SceneRenderer::Scene
 		std::shared_ptr<SetSnapshot> setBuilding;  // the next publication, kept current by each commit
 		EventLog<const RE::BSGeometry*> setPhaseLog;
 		// Published claims are pooled like the tables. A free entry is brought up to date by the phase log, or copied whole if the log no longer reaches it.
-		struct ClaimsEntry
+		struct ClaimsTraits
 		{
-			std::shared_ptr<SetSnapshot> snapshot;
-			LogCursor cursor;
-			std::vector<const RE::BSGeometry*> edited;  // keys the revocations changed: not setBuilding's
+			using Payload = LogCursor;  // into setPhaseLog
+			using Spare = org::async::ReplaySpare;
 		};
-		std::vector<ClaimsEntry> claimsPool;
+		org::async::ReplayPool<SetSnapshot, ClaimsTraits> claimsPool;
 		std::size_t claimsPublished = ~std::size_t(0);  // publicationClaims' entry
 		bool claimsFresh = false;                       // made by this publication (else shared from the last: held, never written)
 		bool setSnapshotDirty = true;  // setBuilding changed since the last published claims

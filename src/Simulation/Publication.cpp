@@ -5,6 +5,8 @@
 #include "Simulation/PublicationTimes.h"
 #include "Testing/Testing.h"
 
+#include <ORGModuleServices/Async/PublishedValue.h>
+
 #include <atomic>
 #include <chrono>
 
@@ -23,7 +25,7 @@ namespace Simulation::Publication
 		float g_laneSeconds = 0.0f;
 		std::int64_t g_sealAt = 0;
 		std::shared_ptr<const Step> g_current;
-		std::atomic<std::shared_ptr<const Step>> g_newest;
+		org::async::PublishedValue<const Step> g_newest;
 		std::atomic<std::uint64_t> g_seals{ 0 }, g_takes{ 0 }, g_made{ 0 }, g_sealNs{ 0 }, g_takeNs{ 0 };
 		std::chrono::steady_clock::time_point g_lastLine{};
 
@@ -54,7 +56,7 @@ namespace Simulation::Publication
 			if (a_step == g_current)
 				return;
 			g_current = a_step;
-			g_newest.store(std::move(a_step), std::memory_order_release);
+			g_newest.Publish(std::move(a_step));
 		}
 	}
 
@@ -102,7 +104,7 @@ namespace Simulation::Publication
 
 	std::shared_ptr<const Step> Newest()
 	{
-		return g_newest.load(std::memory_order_acquire);
+		return g_newest.Load();
 	}
 
 	void SetBeforeCapture(void (*a_callback)())

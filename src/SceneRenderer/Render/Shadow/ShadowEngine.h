@@ -132,7 +132,7 @@ namespace SceneRenderer
 			bool known = false;
 		} lastShadow;
 		// Inputs for the scene lane's shadow pipelines, latest wins. postedShadowLookups is the render thread's copy.
-		std::atomic<std::shared_ptr<const ShadowLookupInputs>> shadowLookupInputs;
+		org::async::PublishedValue<const ShadowLookupInputs> shadowLookupInputs;
 		ShadowLookupInputs postedShadowLookups;
 		/**
 		 * @brief Every place the engine's shadow maps can put a view, built at setup. The shadow shape covers all of them.
