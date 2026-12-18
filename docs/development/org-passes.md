@@ -346,19 +346,19 @@ Histogram Auto Exposure is a complete example (below).
 
 ## 12. Drawing scene objects for a set of view bits
 
-This section describes the planned view-set API. The details may change as it lands; view-sets.md is the reference.
-
 DCLF keeps one scene that every view draws from. Each object carries view bits (`kViewMain`, `kViewReflection`, ...). A pass that
-wants "every object in these view bits, from these cameras" registers a view set instead of writing its own culling and draw loop:
+wants "every object in these view bits, from these cameras" registers a view set instead of writing its own culling and draw loop.
+[view-sets.md](./view-sets.md) is the reference; the contract is `src/SceneRenderer/Api/Views.h`.
 
-- At install, `InstallContext::RegisterViewSet(Api::ViewSetContribution)` gives the set a name and prefix, a `ViewQuery` (the
-  view bits it reads, `anyOf`, and cull flags), a pipeline rule (which program draws each material slot, or none), its targets
-  (owned arrays or supplied resources), and `maxFaces`.
-- Each frame a `faces` callback fills one `ViewSetFace` per camera: the view-projection, the cull shape, the target layer and the
-  viewport.
-- The schedule places the set's cull and draw passes (`ViewSetPasses()`) in an epoch, usually hosted by an existing one.
-- A pass that adds its own clears or draws uses `ViewSetDraws::Declare` and `ViewSetDraws::RecordFace` inside its `Declare` and
-  `Record`.
+- At install, `InstallContext::RegisterView(Api::ViewContribution)` returns the set's `Api::ViewSetId`. The contribution's
+  `shape` gives the name, graph prefix, view bits and face count; `pipelines` is the rule that picks each slot's descriptors (or
+  none); `targetImport` says where the faces draw (an imported colour target, the main depth, or `Owned` arrays Core makes).
+- A set with no `phase` only queries existing view bits. Only a set that takes work away from the engine takes a phase.
+- Each frame the feature's view work fills one `Draws::ViewFace` per face: the camera, and a `cull` shape
+  (`org::cpu::CullShape`, with planes, a sphere and a least projected size). It then submits the set's epoch.
+- The schedule names the set in an epoch row with `.viewSet`, usually hosted by an existing epoch, whose pass list names
+  `"<epoch>/view.build-draws"` and `"<epoch>/view.faces"`.
+- A pass that adds its own clears or draws records a face's buckets with OMS's `org::services::RecordBuckets`.
 
 A new view should query existing view bits rather than add one. GI probes, for example, would read `kViewMain | kViewReflection`
 and pick their material through the pipeline rule.
