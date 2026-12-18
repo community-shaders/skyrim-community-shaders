@@ -235,6 +235,11 @@ namespace DCLF::Extensions
 	{
 		return PortOn(a_kind) && MaterialPorts()[a_kind].rules.particleGeometry;
 	}
+	/** @brief Whether port a_kind classifies a leaf of a ranged geometry type (GeometryTypeContribution::ranges). */
+	inline bool PortTakesRanged(std::uint8_t a_kind)
+	{
+		return PortOn(a_kind) && MaterialPorts()[a_kind].rules.rangedGeometry;
+	}
 	inline const Api::MaterialPortRules& PortRules(std::uint8_t a_kind) { return MaterialPorts()[a_kind].rules; }
 	/** @brief Kind a_kind's constant space. */
 	inline const MaterialSpace& MaterialSpaceOf(std::uint8_t a_kind) { return MaterialPorts()[a_kind].space; }

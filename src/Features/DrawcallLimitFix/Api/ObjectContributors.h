@@ -356,6 +356,7 @@ namespace DCLF::Api
 		bool signatureComponents = true;      // false: no signature-sourced components
 		bool emissiveAlwaysListed = false;    // emissive colour is listed whatever the property flags
 		bool particleGeometry = false;        // particle geometry leaves with this property belong to this port
+		bool rangedGeometry = false;          // leaves of a ranged geometry type with this property belong to this port, drawn over their ranges
 		// The port's "material" is the property itself: Core snapshots, keys and holds the property (materialVtable is the
 		// property's vtable), takes no material database lock and lets go of it through the engine lane (EngineReleases).
 		bool propertySnapshot = false;
