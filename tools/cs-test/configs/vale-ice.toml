@@ -1,0 +1,62 @@
+# The user's Save116 in the Forgotten Vale (DLC01FalmerValley): the frozen lake in view, whose ice sheet should be drawn
+# over the water with its crack decals on top. A shot six seconds after world-ready, then a DCLF capture.
+# Compose it: d3d11+vale-ice (the reference), native-vulkan+vale-ice, native-d3d12+vale-ice, guest+vale-ice.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+save = "Save116_00000000_0_507269736F6E6572_DLC01FalmerValley_000002_20261218051921_1_1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "lake"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+# The capture writes its folders on a worker after its three seconds.
+[[steps]]
+at = "previous"
+frames = 1
+do = "exit"
+wait = "elapsed"
+wait_s = 15

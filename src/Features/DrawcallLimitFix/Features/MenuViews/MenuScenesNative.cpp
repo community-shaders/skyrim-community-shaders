@@ -1333,8 +1333,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		namespace Pipeline = ::RenderGraph::Engine::Pipeline;
 		using ::RenderGraph::Engine::Tripwire::Unwrap;
 
-		/** @brief BSGraphics::VertexDesc: the position attribute's flag in the vertex buffer. */
-		constexpr std::uint64_t kPositionInFirstStream = 1ull << 44;
 		/** @brief The reason a draw is left out while its program builds on the program service (the next session prebuilds it). */
 		constexpr const char* kBuilding = "its program is still building";
 		/** @brief A geometry with no renderer buffers yet (a head part still loading): the engine draws nothing for it either. */
@@ -1489,7 +1487,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			a_vertexRef = geometry.vertexRef;
 			a_indexRef = geometry.indexRef;
 			if (dynamic)
-				geometry.layout = (geometry.layout & ~kPositionInFirstStream) | Draws::kPositionInSecondStream;
+				geometry.layout = (geometry.layout & ~Draws::kPositionInFirstStream) | Draws::kPositionInSecondStream;
 			a_layout[0] = static_cast<std::uint32_t>(geometry.layout);
 			a_layout[1] = static_cast<std::uint32_t>(geometry.layout >> 32);
 			a_stride = geometry.stride;

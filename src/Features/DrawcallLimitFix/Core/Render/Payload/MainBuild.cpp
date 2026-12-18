@@ -908,7 +908,7 @@ namespace DCLF::Draws
 			if (o >= tables.rangeOrdinal.size() || tables.rangeOrdinal[o] >= decalCount[group - 1])
 				return false;
 		// A face shape or second-stream position needs its vertex stream row.
-		const bool needsStream = IsStreamObject(tables, o) || (tables.pipelines[object.pipelineIndex].vertexLayout & kPositionInSecondStream);
+		const bool needsStream = IsStreamObject(tables, o) || PositionInSecondStream(tables.pipelines[object.pipelineIndex].vertexLayout);
 		return !needsStream || StreamGeometry(tables, o, in.addresses.streamBuffer) != ~0u;
 	}
 
@@ -1733,7 +1733,7 @@ namespace DCLF::Draws
 		const std::uint32_t partitions = PartitionsOf(tables, o);
 		// Without its stream row, the geometry's other attributes would draw as positions.
 		const std::uint32_t streamIndex = StreamGeometry(tables, o, in.addresses.streamBuffer);
-		if (streamIndex == ~0u && (IsStreamObject(tables, o) || (tables.pipelines[object.pipelineIndex].vertexLayout & kPositionInSecondStream))) {
+		if (streamIndex == ~0u && (IsStreamObject(tables, o) || PositionInSecondStream(tables.pipelines[object.pipelineIndex].vertexLayout))) {
 			Skipped(Skip::Geometry);
 			return;
 		}
