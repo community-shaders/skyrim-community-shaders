@@ -201,7 +201,7 @@ namespace Util::Settings
 	}
 
 	void PruneUnknownSettingKeys(nlohmann::json& incoming, const nlohmann::json& known,
-		const std::string& prefix, std::vector<std::string>& unknownKeys)
+		const std::string& prefix, std::vector<std::string>& unknownKeys, const nlohmann::json& mapEntries)
 	{
 		if (!incoming.is_object())
 			return;
@@ -220,18 +220,25 @@ namespace Util::Settings
 				it = incoming.erase(it);
 			} else {
 				// A null known value accepts any shape, so there is nothing to prune its children against.
-				if (it.value().is_object() && !found->is_null() && !SceneBlend::IsValid(it.value()))
-					PruneUnknownSettingKeys(it.value(), *found, path, unknownKeys);
+				if (it.value().is_object() && !found->is_null() && !SceneBlend::IsValid(it.value())) {
+					// A map's keys are data, so each entry is checked against the map's declared entry schema.
+					const auto entrySchema = mapEntries.find(path);
+					nlohmann::json entries;
+					if (entrySchema != mapEntries.end())
+						for (const auto& entry : it.value().items())
+							entries[entry.key()] = *entrySchema;
+					PruneUnknownSettingKeys(it.value(), entrySchema != mapEntries.end() ? entries : *found, path, unknownKeys, mapEntries);
+				}
 				++it;
 			}
 		}
 	}
 
 	void CollectUnknownSettingKeys(const nlohmann::json& incoming, const nlohmann::json& known,
-		const std::string& prefix, std::vector<std::string>& unknownKeys)
+		const std::string& prefix, std::vector<std::string>& unknownKeys, const nlohmann::json& mapEntries)
 	{
 		auto scratch = incoming;
-		PruneUnknownSettingKeys(scratch, known, prefix, unknownKeys);
+		PruneUnknownSettingKeys(scratch, known, prefix, unknownKeys, mapEntries);
 	}
 
 	void EraseMismatchedSettings(nlohmann::json& incoming, const nlohmann::json& known,
