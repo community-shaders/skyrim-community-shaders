@@ -1,7 +1,7 @@
 #pragma once
 
-// DCLF's stages on D3D12: the pulled builds' frame rewrite before they compile, and OMS's DXIL reflection under DCLF's names.
-// Uses the dxcompiler.dll the render graph's compiler loaded. Any thread.
+// DCLF's stages on D3D12: the pulled builds' frame rewrite, which OMS's compiler applies between its preprocess and compile,
+// and OMS's DXIL reflection under DCLF's names. Uses the dxcompiler.dll the render graph's compiler loaded. Any thread.
 
 #include <ORGModuleServices/ShaderReflection.h>
 
@@ -55,8 +55,8 @@ namespace SceneRenderer::DxilStages
 	bool NeedsFrameSource(const org::services::ShaderCompileRequest& a_request);
 
 	/**
-	 * @brief A D3D12 pulled build's source, preprocessed with Common/DCLFFrameRecord.hlsli first, then rewritten by FrameSource.
-	 * a_request's source then points into a_storage.
+	 * @brief Makes a_request a D3D12 pulled build's compile: the compiler preprocesses its source with Common/DCLFFrameRecord.hlsli
+	 * first and compiles what FrameSource rewrites, keeping the rewritten text in the shader store.
 	 */
-	bool PrepareFrameSource(org::services::ShaderCompileRequest& a_request, std::string& a_storage, std::string& a_error);
+	void AddFrameTransform(org::services::ShaderCompileRequest& a_request);
 }

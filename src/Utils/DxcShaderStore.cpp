@@ -2,14 +2,12 @@
 #include "Utils/Switches.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "Utils/SpirvReflect.h"
+#include "Utils/SpirvPlacement.h"
 
 #include <ORGModuleServices/ShaderCompiler.h>
+#include <ORGModuleServices/ShaderReflection.h>
 
 #include "RenderGraph/Backend.h"
-
-#include <d3d12shader.h>
-#include <dxcapi.h>
 
 #include <algorithm>
 #include <cstring>
@@ -242,55 +240,6 @@ namespace Util
 			}
 			return true;
 		}
-
-		/**
-		 * @brief Reflects a DXIL container through DXC's IDxcUtils, from the dxcompiler.dll the runtime compiler loaded. False when no
-		 * DXC is loaded or it cannot read the container.
-		 */
-		bool ReflectDxil(ID3DBlob& a_blob, ShaderReflection& a_reflection)
-		{
-			// CLSID_DxcUtils, spelled out so no GUID definition is needed.
-			static constexpr GUID kClsidDxcUtils = { 0x6245d6af, 0x66e0, 0x48fd, { 0x80, 0xb4, 0x4d, 0x27, 0x17, 0x96, 0x74, 0x8c } };
-			const HMODULE dxc = ::GetModuleHandleW(L"dxcompiler.dll");
-			const auto create = dxc ? reinterpret_cast<DxcCreateInstanceProc>(::GetProcAddress(dxc, "DxcCreateInstance")) : nullptr;
-			if (!create)
-				return false;
-			winrt::com_ptr<IDxcUtils> utils;
-			if (FAILED(create(kClsidDxcUtils, __uuidof(IDxcUtils), utils.put_void())) || !utils)
-				return false;
-			const DxcBuffer buffer{ a_blob.GetBufferPointer(), a_blob.GetBufferSize(), 0 };
-			winrt::com_ptr<ID3D12ShaderReflection> reflector;
-			if (FAILED(utils->CreateReflection(&buffer, __uuidof(ID3D12ShaderReflection), reflector.put_void())) || !reflector)
-				return false;
-			D3D12_SHADER_DESC desc{};
-			if (FAILED(reflector->GetDesc(&desc)))
-				return false;
-			for (UINT i = 0; i < desc.InputParameters; ++i) {
-				D3D12_SIGNATURE_PARAMETER_DESC input{};
-				if (SUCCEEDED(reflector->GetInputParameterDesc(i, &input)))
-					a_reflection.inputs.push_back({ input.SemanticName, input.SemanticIndex });
-			}
-			for (UINT b = 0; b < desc.ConstantBuffers; ++b) {
-				auto* buffer12 = reflector->GetConstantBufferByIndex(b);
-				D3D12_SHADER_BUFFER_DESC bufferDesc{};
-				if (!buffer12 || FAILED(buffer12->GetDesc(&bufferDesc)))
-					continue;
-				auto& reflected = a_reflection.buffers.emplace_back();
-				reflected.name = bufferDesc.Name;
-				reflected.size = bufferDesc.Size;
-				for (UINT v = 0; v < bufferDesc.Variables; ++v) {
-					auto* variable = buffer12->GetVariableByIndex(v);
-					D3D12_SHADER_VARIABLE_DESC variableDesc{};
-					if (!variable || FAILED(variable->GetDesc(&variableDesc)))
-						continue;
-					D3D12_SHADER_TYPE_DESC typeDesc{};
-					if (auto* type = variable->GetType())
-						type->GetDesc(&typeDesc);
-					reflected.variables.push_back({ variableDesc.Name, variableDesc.StartOffset, variableDesc.Size, typeDesc.Elements });
-				}
-			}
-			return true;
-		}
 	}
 
 	bool UseDxc(const std::filesystem::path& a_root, std::string_view a_target, uint32_t a_descriptor)
@@ -373,12 +322,16 @@ namespace Util
 				return result;
 			}
 			fromStore = fromStore && whole.fromCache;
-			const auto stageIo = Spirv::ReflectInterface(Words(whole.binary));
-			const auto placedInputs = Spirv::PlaceLikeFxc(stageIo.inputs, !std::string_view(a_request.target).starts_with("vs"));
-			const auto placedOutputs = Spirv::PlaceLikeFxc(stageIo.outputs, true);
+			org::services::ShaderReflection stageIo;
+			if (!stageIo.Parse(whole.binary)) {
+				result.diagnostics = "DXC's interface build could not be read as SPIR-V";
+				return result;
+			}
+			const auto placedInputs = Spirv::PlaceLikeFxc(stageIo.stageInputs, !std::string_view(a_request.target).starts_with("vs"));
+			const auto placedOutputs = Spirv::PlaceLikeFxc(stageIo.stageOutputs, true);
 			placed = Spirv::PlaceVariables(Words(optimized.binary), stageIo, placedInputs, placedOutputs);
-			inputs = SignatureChunk(stageIo.inputs, placedInputs);
-			outputs = SignatureChunk(stageIo.outputs, placedOutputs);
+			inputs = SignatureChunk(stageIo.stageInputs, placedInputs);
+			outputs = SignatureChunk(stageIo.stageOutputs, placedOutputs);
 		} else {
 			const auto module = Words(optimized.binary);
 			placed.assign(module.begin(), module.end());
@@ -386,7 +339,9 @@ namespace Util
 			outputs = SignatureChunk({}, {});
 		}
 
-		for (const auto& buffer : Spirv::ReflectConstantBuffers(placed)) {
+		org::services::ShaderReflection placedReflection;
+		(void)placedReflection.Parse(std::as_bytes(std::span(placed)));
+		for (const auto& buffer : placedReflection.constantBuffers) {
 			if (buffer.name.ends_with("Globals")) {
 				result.diagnostics = "It declares constants outside a constant buffer, which DXC places differently from FXC";
 				return result;
@@ -406,23 +361,32 @@ namespace Util
 
 	bool ReflectShader(ID3DBlob& a_blob, ShaderReflection& a_reflection)
 	{
-		// DXC's DXIL container (the D3D12 backend's binaries): D3DReflect cannot read it.
-		if (!FindChunk(a_blob, Tag("DXIL")).empty())
-			return ReflectDxil(a_blob, a_reflection);
+		const auto takeBuffers = [&](org::services::ShaderReflection& a_module) {
+			for (auto& buffer : a_module.constantBuffers) {
+				auto& reflected = a_reflection.buffers.emplace_back();
+				reflected.name = std::move(buffer.name);
+				reflected.size = buffer.size;
+				for (auto& member : buffer.members)
+					reflected.variables.push_back({ std::move(member.name), member.offset, member.size, member.elements });
+			}
+		};
+		// DXC's DXIL container (the D3D12 backend's binaries): D3DReflect cannot read it. Read through the loaded dxcompiler.dll.
+		if (!FindChunk(a_blob, Tag("DXIL")).empty()) {
+			org::services::ShaderReflection dxil;
+			if (!org::services::ReflectDxil(std::span(static_cast<const std::byte*>(a_blob.GetBufferPointer()), a_blob.GetBufferSize()), dxil))
+				return false;
+			for (auto& input : dxil.inputs)
+				a_reflection.inputs.push_back({ std::move(input.semantic), input.semanticIndex });
+			takeBuffers(dxil);
+			return true;
+		}
 		const auto code = FindChunk(a_blob, Tag("SPRV"));
 		if (code.empty())
 			return ReflectDxbc(a_blob, a_reflection);
 
-		// Copied: a chunk need not be aligned for its words.
-		std::vector<uint32_t> words(code.size() / sizeof(uint32_t));
-		std::memcpy(words.data(), code.data(), words.size() * sizeof(uint32_t));
-		for (auto& buffer : Spirv::ReflectConstantBuffers(words)) {
-			auto& reflected = a_reflection.buffers.emplace_back();
-			reflected.name = std::move(buffer.name);
-			reflected.size = buffer.size;
-			for (auto& variable : buffer.variables)
-				reflected.variables.push_back({ std::move(variable.name), variable.offset, variable.size, variable.elements });
-		}
+		org::services::ShaderReflection spirv;
+		(void)spirv.Parse(code);
+		takeBuffers(spirv);
 
 		const auto signature = FindChunk(a_blob, Tag("ISGN"));
 		if (signature.size() < 8)

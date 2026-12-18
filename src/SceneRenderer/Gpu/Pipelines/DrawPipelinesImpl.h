@@ -1390,7 +1390,7 @@ namespace SceneRenderer
 					note.depthFunc = static_cast<std::uint32_t>(depth.ds.depthFunc);
 					note.alphaToCoverage = blend.bs.alphaToCoverage;
 					note.targets = targets.rt.count;
-					PipelineCensus::NotePipeline(note);
+					PipelineCensus::Census().NotePipeline(note);
 				}
 				// DXVK_SHADER_DUMP_PATH: dump the pixel stage's SPIR-V beside DXVK's dumps.
 				if (static const char* dump = std::getenv("DXVK_SHADER_DUMP_PATH"); dump && *dump && hasPixel && pixel.bytecode.data) {
