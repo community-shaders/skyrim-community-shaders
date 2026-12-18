@@ -146,6 +146,27 @@ namespace FrameAnchors
 		}
 
 		/**
+		* @brief Names the clients whose clientsOn bits differ between two descriptions, as " (on: a, b; off: c)", or empty.
+		* The bits follow the segment's clients in the published snapshot's order. Render owner.
+		*/
+		std::string ClientsTurned(const State& a_state, std::uint32_t a_declared, const SegmentFields& a_before, const SegmentFields& a_after)
+		{
+			const std::uint64_t changed = a_before.clientsOn ^ a_after.clientsOn;
+			const auto built = a_state.declaredSnapshots[a_declared].load(std::memory_order_acquire);
+			if (!changed || !built)
+				return {};
+			const auto& clients = SegmentClients(*built, a_declared);
+			std::string on, off;
+			for (std::size_t i = 0; i < clients.size() && i < RenderGraph::Frame::kSegmentClients; ++i) {
+				if (!(changed >> i & 1u))
+					continue;
+				auto& list = (a_after.clientsOn >> i & 1u) ? on : off;
+				list += fmt::format("{}{} (bit {})", list.empty() ? "" : ", ", clients[i]->id, i);
+			}
+			return fmt::format(" (on: {}; off: {})", on.empty() ? "none" : on, off.empty() ? "none" : off);
+		}
+
+		/**
 		* @brief A segment's schedule for this frame. A slot keeps its schedule until its recording of the new description is ready.
 		* Nothing waits. Graph 0 in the result means the segment is absent this frame. Render owner.
 		*/
@@ -229,7 +250,7 @@ namespace FrameAnchors
 					const auto what = backingsMoved && active.fields == wanted ? std::string("recorded again after a relocation") :
 					                  heldRevision && active.recording && active.fields == wanted ?
 					                      fmt::format("recorded again off revision {}'s named versions", heldRevision) :
-					                  active.recording ? RenderGraph::Frame::DiffFields(active.fields, wanted) :
+					                  active.recording ? RenderGraph::Frame::DiffFields(active.fields, wanted) + ClientsTurned(a_state, a_declared, active.fields, wanted) :
 					                                     fmt::format("the slot's first schedule on build {}", wanted.graph);
 					active = { wanted, std::move(ready), a_state.declaredSnapshots[a_declared].load(std::memory_order_acquire) };
 					Driver::NoteSwitch(segment, a_frame.frame, slot, a_frame.frame - a_state.waitFrame[a_declared], what);
