@@ -32,6 +32,7 @@ namespace DCLF::Scene
 			const CategoryCapture& capture;
 			const char* rootName = "";
 			std::vector<Uncovered> found;
+			std::uint32_t geometries = 0;
 
 			void Visit(RE::NiAVObject* a_object, std::uint32_t a_depth)
 			{
@@ -50,6 +51,7 @@ namespace DCLF::Scene
 				auto* property = geometry ? geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
 				if (!property)
 					return;
+				++geometries;
 				const Api::GeometryClaimFacts facts{ .propertyRtti = property->GetRTTI(), .geometryType = static_cast<std::uint8_t>(geometry->GetType().get()),
 					.rootName = rootName };
 				if (!Extensions::ClaimedBy(facts).empty())
@@ -61,6 +63,7 @@ namespace DCLF::Scene
 		};
 
 		std::uint32_t calls = 0;
+		std::uint32_t walks = 0;
 		std::uint64_t lastGeneration = 0;
 		ankerl::unordered_dense::set<const void*> lastUncovered;
 	}
@@ -87,6 +90,10 @@ namespace DCLF::Scene
 			if (a_capture.generation == lastGeneration && lastUncovered.contains(entry.geometry))
 				NoteDropped("scene", "outside every category and family claim", entry.name);
 		}
+		// A summary at the first walk and every 50th, so a run shows the check ran even when it finds nothing.
+		if (walks++ % 50 == 0)
+			logger::info("[DCLF] coverage check, walk {}: {} geometries outside the categories, {} of them claimed by no family", walks,
+				walk.geometries, walk.found.size());
 		lastGeneration = a_capture.generation;
 		lastUncovered = std::move(uncovered);
 	}
