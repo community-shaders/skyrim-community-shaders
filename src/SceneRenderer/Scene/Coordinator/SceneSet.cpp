@@ -29,7 +29,7 @@ namespace SceneRenderer::Scene
 		std::uint32_t phases = kSetMain | IndirectDraws::Get().ShadowCapability();
 		const auto& views = Extensions::Views();
 		for (std::size_t v = 0; v < views.views.size(); ++v)
-			if (views.views[v].phase && IndirectDraws::Get().ViewDrawable(static_cast<Api::EngineView>(v)))
+			if (views.views[v].phase && IndirectDraws::Get().ViewDrawable(Api::ViewSetAt(v)))
 				phases |= views.views[v].phase;
 		return phases;
 	}
@@ -41,7 +41,7 @@ namespace SceneRenderer::Scene
 			return 0;
 		// A first-person slot takes part in its view alone: the skeleton is in no world view. That view draws no decals, refraction or
 		// shadow-only objects.
-		if (const auto view = ViewRootOfSlot(a_slot); view != Api::EngineView::Count) {
+		if (const auto view = ViewRootOfSlot(a_slot); view != Api::kNoViewSet) {
 			const auto p = tables.objects[a_slot].pipelineIndex;
 			const bool forward = (flags & kObjectForward) && p < tables.pipelines.size() && RasterForward(tables.pipelines[p].rasterFlags);
 			const bool drawable = !(flags & kObjectShadowOnly) && !ObjectDecalGroup(flags) && p < tables.pipelines.size() &&
@@ -81,12 +81,12 @@ namespace SceneRenderer::Scene
 		NoteDropped("first person", a_reason, leaf && leaf.node->name ? leaf.node->name : "");
 	}
 
-	Api::EngineView Coordinator::ViewRootOfSlot(std::uint32_t a_slot) const
+	Api::ViewSetId Coordinator::ViewRootOfSlot(std::uint32_t a_slot) const
 	{
 		if (!FirstViewRoot() || a_slot >= tables.objectGeometry.size() || !tables.objectGeometry[a_slot])
-			return Api::EngineView::Count;
+			return Api::kNoViewSet;
 		const auto entry = tracked.find(tables.objectGeometry[a_slot]);
-		return entry != tracked.end() ? ViewRootOf(entry->second.categoryNode) : Api::EngineView::Count;
+		return entry != tracked.end() ? ViewRootOf(entry->second.categoryNode) : Api::kNoViewSet;
 	}
 
 	bool Coordinator::MainReady(std::uint32_t a_slot, std::uint32_t& a_why) const

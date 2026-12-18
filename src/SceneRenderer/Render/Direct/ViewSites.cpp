@@ -389,7 +389,9 @@ namespace SceneRenderer::Direct::detail
 			return;
 		auto run = std::make_shared<HostedRun>();
 		for (auto& view : std::exchange(frame.pending, {})) {
-			const auto kind = view->type == ViewType::Reflection ? Api::EngineView::Reflection : Api::EngineView::FirstPerson;
+			const auto kind = Extensions::ViewOfCpuList(view->type == ViewType::Reflection ? Api::ViewCpuList::Reflection : Api::ViewCpuList::FirstPerson);
+			if (!kind)
+				continue;
 			a_shapes.views[Draws::ViewIndex(kind)] = view->shape;
 			PrepareHostedView(a_slot, a_depth, *view);
 			if (view->type == ViewType::FirstPerson)
@@ -593,9 +595,8 @@ namespace SceneRenderer::Direct
 
 	bool ViewSiteLive(std::uint32_t a_view)
 	{
-		if (a_view != Draws::ViewIndex(Api::EngineView::Reflection) && a_view != Draws::ViewIndex(Api::EngineView::FirstPerson))
-			return false;
-		const auto kind = static_cast<Api::EngineView>(a_view);
-		return Extensions::ViewRegistered(kind);
+		// Only the sets the CPU pipeline's fixed lists draw have a site.
+		const auto kind = Api::ViewSetAt(a_view);
+		return Extensions::ViewRegistered(kind) && Extensions::ViewEntryOf(kind).cpuList != Api::ViewCpuList::None;
 	}
 }

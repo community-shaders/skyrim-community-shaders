@@ -186,7 +186,7 @@ namespace SceneRenderer::Direct
 			};
 			std::vector<Cube> cubes;
 			for (const auto& view : hosted)
-				if (const auto* built = a_context.Build().ViewOf(view.get()); built && built->target && view->traits && view->traits->kind == Draws::ViewKind::Reflection)
+				if (const auto* built = a_context.Build().ViewOf(view.get()); built && built->target && view->traits && Extensions::ViewEntryOf(view->traits->kind).cpuList == Api::ViewCpuList::Reflection)
 					cubes.push_back({ built->target, view->traits->faces });
 			return MakeSitePass(Site::Depth, {}, { main.nativeDepth },
 				[resources = a_context.Main(), hosted = std::move(hosted), cubes = std::move(cubes)](org::PassBuilder& a_builder) {

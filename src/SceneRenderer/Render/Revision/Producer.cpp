@@ -701,7 +701,7 @@ namespace SceneRenderer
 			handles.shadow = buffers.RegisterLatch("cs.dclf.shadow.latch", perRun, exact, keep);
 			handles.shadowZeros = buffers.RegisterLatch("cs.dclf.shadow.zeros", shared);
 			handles.shadowLatched = buffers.RegisterLatch("cs.dclf.latched-copies", perRun, latched);
-			for (const auto& slot : kViewSlots) {
+			for (const auto& slot : ViewSlots()) {
 				if (!Extensions::ViewRegistered(slot.view))
 					continue;
 				const std::size_t v = ViewIndex(slot.view);
@@ -721,7 +721,7 @@ namespace SceneRenderer
 			latches.shadow = InitialShadowLatchLayout();
 			latches.shadowLaidOut = true;
 		}
-		for (const auto& slot : kViewSlots)
+		for (const auto& slot : ViewSlots())
 			if (const std::size_t v = ViewIndex(slot.view); !latches.viewsLaidOut[v] && inputs.views[v].resources) {
 				latches.views[v] = ViewLatchLayout::Initial(TraitsOf(slot.view));
 				latches.viewsLaidOut[v] = true;
@@ -870,7 +870,7 @@ namespace SceneRenderer
 		const auto& inputs = producer.inputs;
 		// Plan each view from the same main layout its shape is made from later, so the shape never indexes past its buffers.
 		auto& viewOn = a_make.viewOn;
-		for (const auto& slot : kViewSlots) {
+		for (const auto& slot : ViewSlots()) {
 			const auto kind = slot.view;
 			if (!Extensions::ViewRegistered(kind))
 				continue;
@@ -982,7 +982,7 @@ namespace SceneRenderer
 				familyUnits[d] = static_cast<std::uint32_t>(std::min<std::uint64_t>(units.Units(a_sealed), UINT32_MAX));
 			}
 		}
-		for (const auto& slot : kViewSlots) {
+		for (const auto& slot : ViewSlots()) {
 			const std::size_t v = ViewIndex(slot.view);
 			const auto& traits = TraitsOf(slot.view);
 			const auto& view = inputs.views[v];
@@ -1116,7 +1116,7 @@ namespace SceneRenderer
 	{
 		const auto& inputs = producer.inputs;
 		const auto& latches = producer.latches;
-		for (const auto& slot : kViewSlots) {
+		for (const auto& slot : ViewSlots()) {
 			const auto kind = slot.view;
 			const std::size_t v = ViewIndex(kind);
 			a_mixer.group = slot.keyGroup;
@@ -1146,7 +1146,7 @@ namespace SceneRenderer
 					a_mixer.Mix(pipeline.generation);
 				}
 		}
-		for (const auto& slot : kViewSlots) {
+		for (const auto& slot : ViewSlots()) {
 			if (!TraitsOf(slot.view).trees)
 				continue;
 			a_mixer.group = slot.keyGroup;

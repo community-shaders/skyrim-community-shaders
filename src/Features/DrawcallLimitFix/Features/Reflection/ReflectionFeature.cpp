@@ -7,6 +7,7 @@
 #include "SceneRenderer/EngineAccess/RenderThreadBudget.h"
 #include "SceneRenderer/EngineAccess/ShellState.h"
 #include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
@@ -20,15 +21,19 @@ namespace DCLF::Features::Reflection
 			a_text += Report();
 		}
 
+		/** @brief The faces reflect the LOD: only slots of a LOD Lighting technique, with their own descriptors. */
+		bool LodPipelines(const Api::ViewSetSlot& a_slot, Api::ViewSetPipeline&)
+		{
+			return SceneRenderer::LodLightingTechnique(a_slot.passDescriptor);
+		}
+
 		/**
 		 * @brief The view's contribution: the main set's LOD techniques, six faces with tree LOD, the engine's cube with DCLF's own depth.
 		 */
 		Api::ViewContribution Contribution()
 		{
-			return { .view = kView,
-				.phase = kSetReflection,
+			return { .phase = kSetReflection,
 				.membership = Api::ViewMembership::LodTechniques,
-				.keys = { .lodTechniquesOnly = true },
 				.shape = { .faces = kFaces,
 					.trees = true,
 					.viewBits = kViewReflection,
@@ -42,7 +47,9 @@ namespace DCLF::Features::Reflection
 				.area = Api::ViewArea::Target,
 				.targetImport = Api::ViewTargetImport::ColourWithOwnDepth,
 				.coveredInitially = true,
-				.covered = &Covered };
+				.covered = &Covered,
+				.cpuList = Api::ViewCpuList::Reflection,
+				.pipelines = &LodPipelines };
 		}
 
 		/** @brief Installs the water reflection's hooks first of the early hooks, before Core's observers. */
@@ -55,16 +62,16 @@ namespace DCLF::Features::Reflection
 			});
 			ReflectionFaces::SetRootsOwned([] {
 				RenderThreadBudget::Hook budget(RenderThreadBudget::Site::ReflectionFace);
-				return IndirectDraws::Get().ViewLodRootsOwned(kView);
+				return IndirectDraws::Get().ViewLodRootsOwned(gView);
 			});
 		}
 
 		void Install(Api::InstallContext& a_context)
 		{
 			// DCLF draws the LOD the water's cube map reflects from its own tables on the GPU; the sky family draws the faces' sky.
-			a_context.RegisterView(Contribution());
-			a_context.RegisterViewWork({ .view = kView, .point = Api::ViewPoint::FrameStartAfterTreeLod, .run = &Prepare });
-			a_context.RegisterViewWork({ .view = kView, .point = Api::ViewPoint::DepthCommitted, .run = &Execute });
+			gView = a_context.RegisterView(Contribution());
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::FrameStartAfterTreeLod, .run = &Prepare });
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::DepthCommitted, .run = &Execute });
 			// The engine's update hides these.
 			a_context.RegisterCullHiddenSource({ .bit = Api::CullHiddenBit::AsNow, .nodes = &CullHiddenByUpdate });
 			a_context.RegisterReportLines({ .name = "reflection", .point = Api::ReportPoint::AsyncWorkViews, .text = &Lines });

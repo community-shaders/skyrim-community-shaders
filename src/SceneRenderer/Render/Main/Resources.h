@@ -174,7 +174,7 @@ namespace SceneRenderer::Draws
 		Committed depthCommitted;
 		// The views drawing from these resources, by view slot. A main epoch hosting view epochs makes their passes from this
 		// at the graph's build. Weak because a view holds its main resources.
-		std::array<std::weak_ptr<ViewResources>, static_cast<std::size_t>(Api::EngineView::Count)> views;
+		std::array<std::weak_ptr<ViewResources>, Api::kMaxViewSets> views;
 	};
 
 	struct PassBindings

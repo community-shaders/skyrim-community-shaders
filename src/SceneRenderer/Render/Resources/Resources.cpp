@@ -534,7 +534,7 @@ namespace SceneRenderer
 		width = target.Width;
 		height = target.Height;
 		// The views draw from the main resources, so they are rebuilt at their next import, before the graph is built.
-		for (const auto& slot : kViewSlots)
+		for (const auto& slot : ViewSlots())
 			if (const auto& view = View(slot.view).resources) {
 				view->main = state;
 				view->rebuildPending = true;
@@ -621,7 +621,7 @@ namespace SceneRenderer
 		width = resources->width;
 		height = resources->height;
 		// The views draw from the main resources the frame runs. A view set up after the hand-over joined the old ones only.
-		for (const auto& slot : kViewSlots)
+		for (const auto& slot : ViewSlots())
 			if (const auto& view = View(slot.view).resources; view && view->main == previous) {
 				view->main = resources;
 				resources->views[ViewIndex(slot.view)] = view;
@@ -1162,12 +1162,57 @@ namespace SceneRenderer
 		depthDesc.dsvFormat = depthDesc.format;
 		r.depth = org::PixelBuffer::CreateSharedUnmaterialized(depthDesc);
 		r.depth->SetName(fmt::format("{}.depth", traits.prefix));
+		r.depthFormat = depthDesc.format;
 		r.target = std::move(cube);
 		r.targetTexture = a_texture;
 		r.width = info.image.extent.width;
 		r.height = info.image.extent.height;
-		host->AddExtension(kViewSlots[ViewIndex(a_kind)].extensionId, [kind = a_kind, id = kViewSlots[ViewIndex(a_kind)].extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
+		host->AddExtension(ViewSlotOf(a_kind).extensionId, [kind = a_kind, id = ViewSlotOf(a_kind).extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
 		logger::info("[DCLF] {} {} imported: {}x{}, {} faces, format {}", traits.name, traits.target, r.width, r.height, info.image.arrayLayers, static_cast<int>(view.targets.colour));
+		PostRevisionInputs();
+		return true;
+	}
+
+	bool IndirectDraws::Impl::ImportViewOwnedTarget(ViewKind a_kind)
+	{
+		auto* host = RenderGraphRuntime::Get().Host();
+		auto& view = View(a_kind);
+		if (!view.resources || !host)
+			return false;
+		auto& r = *view.resources;
+		if (r.target)
+			return true;
+		const auto& traits = TraitsOf(a_kind);
+		const auto& shape = Extensions::ViewEntryOf(a_kind).shape;
+		if (!shape.width || !shape.height || view.targets.colour == DXGI_FORMAT_UNKNOWN || view.targets.depth == DXGI_FORMAT_UNKNOWN)
+			return false;
+		org::TextureDescription desc{};
+		desc.contentLifetime = rhi::ContentLifetime::Persistent;
+		desc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
+		desc.arraySize = traits.faces;
+		desc.isArray = traits.faces > 1;
+		desc.format = rhi::helpers::ToRHI(view.targets.colour);
+		desc.channels = 4;
+		desc.hasRTV = true;
+		desc.rtvFormat = desc.format;
+		desc.hasSRV = true;
+		desc.srvFormat = desc.format;
+		r.target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
+		r.target->SetName(fmt::format("{}.{}", traits.prefix, traits.target));
+		org::TextureDescription depthDesc{};
+		depthDesc.contentLifetime = rhi::ContentLifetime::Persistent;
+		depthDesc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
+		depthDesc.format = rhi::helpers::ToRHI(view.targets.depth);
+		depthDesc.channels = 1;
+		depthDesc.hasDSV = true;
+		depthDesc.dsvFormat = depthDesc.format;
+		r.depth = org::PixelBuffer::CreateSharedUnmaterialized(depthDesc);
+		r.depth->SetName(fmt::format("{}.depth", traits.prefix));
+		r.depthFormat = depthDesc.format;
+		r.width = shape.width;
+		r.height = shape.height;
+		host->AddExtension(ViewSlotOf(a_kind).extensionId, [kind = a_kind, id = ViewSlotOf(a_kind).extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
+		logger::info("[DCLF] {} {} made: {}x{}, {} faces, format {}", traits.name, traits.target, r.width, r.height, traits.faces, static_cast<int>(view.targets.colour));
 		PostRevisionInputs();
 		return true;
 	}
@@ -1190,7 +1235,7 @@ namespace SceneRenderer
 			if (!slot) {
 				static std::uint32_t logged = 0;
 				if (logged++ < 4)
-					logger::warn("[DCLF] kPOST_ZPREPASS_COPY has no declared slot; {} {}", kKeyGroupNames[kViewSlots[ViewIndex(a_kind)].keyGroup], LeftOutPhrase(false));
+					logger::warn("[DCLF] kPOST_ZPREPASS_COPY has no declared slot; {} {}", KeyGroupName(ViewSlotOf(a_kind).keyGroup), LeftOutPhrase(false));
 				return false;
 			}
 			r.target = std::move(slot);
@@ -1199,7 +1244,7 @@ namespace SceneRenderer
 				static_cast<int>(Targets::ViewFormat(Targets::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY, Targets::View::Dsv))));
 		}
 		r.rebuildPending = false;
-		host->AddExtension(kViewSlots[ViewIndex(a_kind)].extensionId, [kind = a_kind, id = kViewSlots[ViewIndex(a_kind)].extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
+		host->AddExtension(ViewSlotOf(a_kind).extensionId, [kind = a_kind, id = ViewSlotOf(a_kind).extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
 		PostRevisionInputs();
 		return true;
 	}

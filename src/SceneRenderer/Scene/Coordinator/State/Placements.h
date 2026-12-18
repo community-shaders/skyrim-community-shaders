@@ -68,7 +68,7 @@ namespace SceneRenderer::Scene
 			std::uint64_t roots = 0, stillRoots = 0, rootsGated = 0;
 			std::uint64_t fadeRootsUnmirrored = 0;  // listed with no mirror record (FadeRootFromMirror)
 		} placementStats;
-		std::array<const RE::NiNode*, Extensions::kEngineViews> plannedViewRoots{};  // viewRoots as the planned keys took them (a change makes the set anew)
+		std::array<const RE::NiNode*, Extensions::kViewSets> plannedViewRoots{};  // viewRoots as the planned keys took them (a change makes the set anew)
 		ankerl::unordered_dense::map<const void*, std::uint32_t> movedFrame;
 		// QueueRoots lists these references' roots whatever RootMoves says, since cell updates recompute a still root's bound.
 		std::array<std::vector<const void*>, 2> movedKeys;

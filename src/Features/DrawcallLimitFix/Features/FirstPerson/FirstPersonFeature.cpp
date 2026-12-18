@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 
 #include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
@@ -16,13 +17,18 @@ namespace DCLF::Features::FirstPerson
 			a_text += Report();
 		}
 
+		/** @brief Forward slots are left to the view's forward part, which draws them with the main set's colour pipelines. */
+		bool BucketPipelines(const Api::ViewSetSlot& a_slot, Api::ViewSetPipeline&)
+		{
+			return !SceneRenderer::RasterForward(a_slot.rasterFlags);
+		}
+
 		Api::ViewContribution Contribution()
 		{
-			return { .view = Api::EngineView::FirstPerson,
-				.forwardDecals = true,
+			return { .forwardDecals = true,
 				.phase = kSetFirstPerson,
 				.membership = Api::ViewMembership::CategoryRoot,
-				.keys = { .forwardRasterToForwardPart = true, .keyFlags = kForwardKeyFirstPerson, .cullBackFaces = true },
+				.keys = { .keyFlags = kForwardKeyFirstPerson, .cullBackFaces = true },
 				.shape = { .faces = 1,
 					.forwardPart = true,
 					.depthPass = true,
@@ -42,17 +48,19 @@ namespace DCLF::Features::FirstPerson
 				.targetImport = Api::ViewTargetImport::DepthTarget,
 				.coveredInitially = false,
 				.covered = &Covered,
-				.captureRoot = &CaptureRoot };
+				.captureRoot = &CaptureRoot,
+				.cpuList = Api::ViewCpuList::FirstPerson,
+				.pipelines = &BucketPipelines };
 		}
 
 		void Install(Api::InstallContext& a_context)
 		{
-			a_context.RegisterView(Contribution());
+			gView = a_context.RegisterView(Contribution());
 			// The game half reads the engine; the render half's start must run before the coverage, which decides whether the members are drawn.
-			a_context.RegisterViewWork({ .view = Api::EngineView::FirstPerson, .point = Api::ViewPoint::FrameStartGame, .run = &BeginGameFrame });
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::FrameStartGame, .run = &BeginGameFrame });
 			RegisterTicketPart(TicketPart::FirstPerson, &TakeTicketPart);
-			a_context.RegisterViewWork({ .view = Api::EngineView::FirstPerson, .point = Api::ViewPoint::FrameStartBeforeCoverage, .run = &BeginFrame });
-			a_context.RegisterViewWork({ .view = Api::EngineView::FirstPerson, .point = Api::ViewPoint::DepthCommitted, .run = &ExecuteDepth });
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::FrameStartBeforeCoverage, .run = &BeginFrame });
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::DepthCommitted, .run = &ExecuteDepth });
 			a_context.RegisterCullHiddenSource({ .bit = Api::CullHiddenBit::Hidden, .nodes = &CullHiddenSkeleton });
 			a_context.RegisterReportLines({ .name = "first person", .point = Api::ReportPoint::AsyncWork, .text = &Lines });
 			SubscribeRootViewChecks();

@@ -21,10 +21,10 @@ namespace SceneRenderer::Draws
 	constexpr std::uint32_t kMaxEpochs = 12;
 	constexpr std::uint32_t kNoEpoch = ~0u;
 
-	/** @brief The views drawn by epochs of their own, such as the reflection faces and first person. */
-	using ViewKind = Api::EngineView;
-	constexpr std::size_t kViews = static_cast<std::size_t>(ViewKind::Count);
-	constexpr std::size_t ViewIndex(ViewKind a_kind) { return static_cast<std::size_t>(a_kind); }
+	/** @brief The view sets, drawn by epochs of their own, such as the reflection faces and first person. Per-set arrays hold kViews. */
+	using ViewKind = Api::ViewSetId;
+	constexpr std::size_t kViews = Api::kMaxViewSets;
+	constexpr std::size_t ViewIndex(ViewKind a_kind) { return a_kind.index; }
 
 	constexpr std::size_t kDepthShape = static_cast<std::size_t>(Api::MainShape::Depth), kColourShape = static_cast<std::size_t>(Api::MainShape::Colour);
 	// The shadow epoch has one shape, which holds both the shadow views and the occlusion maps.

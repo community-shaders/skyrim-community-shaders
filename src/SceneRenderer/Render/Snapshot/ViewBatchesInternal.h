@@ -325,8 +325,8 @@ namespace SceneRenderer::Draws::detail
 		{
 			if (a_in.catalog)
 				zGroups = GetIndirectState(*a_in.catalog).zGroups;
-			reflectionBit = Extensions::ViewEntryOf(Api::EngineView::Reflection).viewBit;
-			firstPersonBit = Extensions::ViewEntryOf(Api::EngineView::FirstPerson).viewBit;
+			reflectionBit = Extensions::ViewEntryOf(Extensions::ViewOfCpuList(Api::ViewCpuList::Reflection)).viewBit;
+			firstPersonBit = Extensions::ViewEntryOf(Extensions::ViewOfCpuList(Api::ViewCpuList::FirstPerson)).viewBit;
 			for (std::uint32_t v = 0; v < kOcclusionViews; ++v) {
 				const std::uint32_t bit = Extensions::OcclusionMapOf(v).viewBit;
 				// The bit values come from Features/OcclusionMaps and must match GpuLayouts.h.

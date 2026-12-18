@@ -11,6 +11,7 @@
 #include "SceneRenderer/Shading/LightingDescriptors.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
+#include <ORGModuleServices/Passes/BucketPlan.h>
 
 namespace SceneRenderer
 {
@@ -22,13 +23,14 @@ namespace SceneRenderer
 			// Made once, the first time a view's traits are read after InstallFeatures.
 			static const auto kTraits = [] {
 				std::array<ViewTraits, kViews> traits{};
-				for (const auto& slot : kViewSlots) {
+				for (const auto& slot : ViewSlots()) {
 					const auto& entry = Extensions::ViewEntryOf(slot.view);
 					const auto& shape = entry.shape;
 					const auto& epochs = ViewEpochsOf(slot.view);
 					traits[ViewIndex(slot.view)] = { slot.view, shape.faces, shape.trees, shape.forwardPart, shape.depthPass, shape.viewBits, epochs.epochs,
 						{ epochs.segments[0], epochs.segments[1] }, entry.name.c_str(), entry.prefix.c_str(), entry.blocks.c_str(), entry.target.c_str(),
-						{ entry.labels[0].c_str(), entry.labels[1].c_str(), entry.labels[2].c_str(), entry.labels[3].c_str(), entry.labels[4].c_str() }, shape.frustumCull };
+						{ entry.labels[0].c_str(), entry.labels[1].c_str(), entry.labels[2].c_str(), entry.labels[3].c_str(), entry.labels[4].c_str() }, shape.frustumCull,
+						entry.targetImport == Api::ViewTargetImport::Owned };
 				}
 				return traits;
 			}();
@@ -43,15 +45,14 @@ namespace SceneRenderer
 			if ((a_leftOut >> ((pipelineKey.passDescriptor >> 24) & 0x3f)) & 1)
 				return false;
 			const std::uint32_t twoSided = (pipelineKey.rasterFlags & kRasterTwoSided) ? ForwardPipelineKey::kForwardTwoSided : 0u;
-			// First person draws a forward key's slot with the main set's colour pipeline in the forward range, the rest with its own key.
-			// The pixel descriptor drops Deferred because the engine draws first person forward, after the composite.
-			const auto& keys = Extensions::ViewEntryOf(a_kind).keys;
-			if (keys.lodTechniquesOnly && !LodLightingTechnique(pipelineKey.passDescriptor))
+			// The pixel descriptor drops Deferred because view sets draw forward. The set's rule then decides whether and with what it draws the slot.
+			const auto& entry = Extensions::ViewEntryOf(a_kind);
+			Api::ViewSetPipeline pipeline{ pipelineKey.vertexDescriptor, pipelineKey.pixelDescriptor & ~kLightingPixelDeferred };
+			if (entry.pipelines &&
+				!entry.pipelines({ pipelineKey.vertexDescriptor, pipelineKey.pixelDescriptor, pipelineKey.rasterFlags, pipelineKey.passDescriptor }, pipeline))
 				return false;
-			if (keys.forwardRasterToForwardPart && RasterForward(pipelineKey.rasterFlags))
-				return false;
-			a_key = ForwardPipelineKey{ pipelineKey.vertexDescriptor, pipelineKey.pixelDescriptor & ~kLightingPixelDeferred, keys.keyFlags | twoSided,
-				pipelineKey.runtimeVertex, pipelineKey.runtimePixel };
+			a_key = ForwardPipelineKey{ pipeline.vertexDescriptor, pipeline.pixelDescriptor, entry.keys.keyFlags | twoSided, pipelineKey.runtimeVertex,
+				pipelineKey.runtimePixel };
 			return true;
 		}
 
@@ -101,8 +102,31 @@ namespace SceneRenderer
 					LatchWrite(*a_shape.latch, a_what, a_latchRun, layout.ClassMapOffset() + kClassHeaderWords * 4, std::as_bytes(std::span(classOf)));
 			}
 
+			/** @brief A face's cull shape into its latch: planes 0-4 as absolute planes, the sphere in plane 5, the least projected size. */
+			void ApplyCullShape(const org::cpu::CullShape& a_cull, BuildDrawsLatch& a_latch)
+			{
+				if (!a_latch.cullFlags)
+					return;  // an untested view tests nothing
+				const std::uint32_t planes = a_cull.planeMask & 0x1Fu;
+				for (std::uint32_t p = 0; p < 5; ++p)
+					if (planes & (1u << p))
+						std::memcpy(a_latch.cullPlanes[p], a_cull.planes[p].data(), sizeof(a_latch.cullPlanes[p]));
+				a_latch.cullPlaneMask = planes;
+				if (a_cull.flags & org::cpu::CullShape::kSphere) {
+					std::memcpy(a_latch.cullPlanes[5], a_cull.sphere.data(), sizeof(a_latch.cullPlanes[5]));
+					a_latch.cullFlags |= kCullSphere;
+				}
+				if ((a_cull.flags & org::cpu::CullShape::kMinProjected) && a_cull.pixelScale > 0.0f) {
+					a_latch.minPixels = a_cull.minPixels;
+					a_latch.pixelScale = a_cull.pixelScale;
+					a_latch.cullFlags |= kCullMinProjected;
+				}
+				if (a_cull.flags & org::cpu::CullShape::kNoNearPlane)
+					a_latch.cullFlags |= kCullNoNearPlane;
+			}
+
 			// Per view, the latch regions already holding the shape's maps and face tables. Render thread.
-			std::array<Draws::LatchRegionsHeld, static_cast<std::size_t>(Api::EngineView::Count)> viewShapeRegions;
+			std::array<Draws::LatchRegionsHeld, Api::kMaxViewSets> viewShapeRegions;
 		}
 
 		std::uint32_t SetClassOf(const Lookups* a_lookups, const IndirectState& a_indirect, std::uint32_t a_slot)
@@ -120,6 +144,8 @@ namespace SceneRenderer
 			const auto slots = static_cast<std::uint32_t>(a_main.zBucketCapacity.size());
 			a_out.map.assign(slots, kNoBucket);
 			a_out.buckets.clear();
+			// Slots whose depth and colour pipelines match share a bucket, in the order they are first seen.
+			org::services::BucketGrouping<std::pair<rhi::PipelineHandle, rhi::PipelineHandle>> grouping;
 			for (std::uint32_t p = 0; p < slots; ++p) {
 				if (p >= a_slotPipelines.size() || !a_slotPipelines[p].valid() || !a_main.zBucketCapacity[p])
 					continue;
@@ -131,18 +157,13 @@ namespace SceneRenderer
 					depth = a_indirect.zPipelines[group];
 				}
 				const auto colour = a_slotPipelines[p];
-				auto it = std::find_if(a_out.buckets.begin(), a_out.buckets.end(),
-					[&](const auto& a_bucket) { return a_bucket.depth == depth && a_bucket.colour == colour; });
-				if (it == a_out.buckets.end())
-					it = a_out.buckets.insert(a_out.buckets.end(), ViewFrame::Bucket{ depth, colour, 0, 0 });
-				it->capacity += a_main.zBucketCapacity[p];
-				a_out.map[p] = static_cast<std::uint32_t>(it - a_out.buckets.begin());
+				const std::uint32_t bucket = grouping.Add({ depth, colour });
+				if (bucket == a_out.buckets.size())
+					a_out.buckets.push_back(ViewFrame::Bucket{ depth, colour, 0, 0 });
+				a_out.buckets[bucket].capacity += a_main.zBucketCapacity[p];
+				a_out.map[p] = bucket;
 			}
-			a_out.draws = 0;
-			for (auto& bucket : a_out.buckets) {
-				bucket.first = a_out.draws;
-				a_out.draws += bucket.capacity;
-			}
+			a_out.draws = org::services::LayOutBuckets(std::span(a_out.buckets));
 			// The forward range gets one device-generated call per state class. Each class's entry holds every draw its forward
 			// slots can produce, staged then sorted, in two halves after the buckets' ranges.
 			a_out.forwardRanges.clear();
@@ -279,7 +300,7 @@ namespace SceneRenderer
 		// Slots the tables gained since the map was made get no bucket, since none of their draws is the frame's.
 		const std::uint32_t slots = std::min(std::max(static_cast<std::uint32_t>(map.size()), InstalledPipelineSlots()), layout.slots);
 		// The maps and face tables belong to the shape, whose map is made with it. Written only when this run's region holds another's.
-		auto& held = viewShapeRegions[static_cast<std::size_t>(a_shape.kind)].Of(latchRun, a_shape.latch, a_shape.map, slots);
+		auto& held = viewShapeRegions[a_shape.kind.index].Of(latchRun, a_shape.latch, a_shape.map, slots);
 		TracyCZoneN(mapsZone, "CS.DCLF.View.Maps", true);
 		TracyCZoneValue(mapsZone, slots);
 		if (!Draws::LatchRegionsHeld::Hold(held, 0)) {
@@ -324,6 +345,7 @@ namespace SceneRenderer
 			// A covered frame always has a ready installed payload.
 			PayloadLatch(*InstalledPayload(), latch);
 			LatchCullCamera(latch, face.viewProj, face.eye);
+			ApplyCullShape(face.cull, latch);
 			latch.bucketMapOffset = region + layout.MapOffset();
 			latch.bucketTableOffset = region + layout.TableOffset(f);
 			latch.classMapOffset = classMap ? region + layout.ClassMapOffset() : 0u;

@@ -53,8 +53,10 @@ namespace SceneRenderer::Api
 		std::string_view trigger;                  // TriggerDef id
 		std::uint32_t segment = 0;                 // RenderGraphRuntime::Segment value
 		EpochShape shape = EpochShape::Main;
-		// Main uses MainShape, Shadow uses 0, View uses the Api::EngineView.
+		// Main uses MainShape, Shadow uses 0. View uses viewSet instead.
 		std::uint32_t shapeIndex = 0;
+		// View only: the view set's shape name (ViewShape::name), resolved to its set at install.
+		std::string_view viewSet;
 		// The epoch whose shape this one records against. Empty for its own shape.
 		std::string_view sharesWith;
 		bool claims = false;    // the frame's claims need this epoch's recordings

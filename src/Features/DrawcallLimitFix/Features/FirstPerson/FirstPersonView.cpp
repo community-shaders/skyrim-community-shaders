@@ -64,7 +64,7 @@ namespace DCLF::Features::FirstPerson
 			targets.colour = a_formats.colors[0];
 			targets.colour2 = a_formats.colors[1];
 			targets.depth = depth;
-			return IndirectDraws::Get().SetViewTargets(kView, targets);
+			return IndirectDraws::Get().SetViewTargets(gView, targets);
 		}
 
 		/** @brief The object slots of the skeleton's geometry, kept between updates (game thread only). */
@@ -139,7 +139,7 @@ namespace DCLF::Features::FirstPerson
 	{
 		DCLF_ZONE("CS.DCLF.BeginFirstPersonGameFrame");
 		pendingPart = nullptr;
-		if (!Extensions::ViewRegistered(kView))
+		if (!Extensions::ViewRegistered(gView))
 			return;
 		auto part = std::make_shared<GamePart>();
 		part->latch = FirstPersonLatch();
@@ -162,7 +162,7 @@ namespace DCLF::Features::FirstPerson
 			return;
 		auto& f = FrameState();
 		const std::uint32_t frame = a_context.frame;
-		const bool on = Extensions::ViewRegistered(kView);
+		const bool on = Extensions::ViewRegistered(gView);
 		f.latch = false;
 		f.latchFrame = frame;
 		// The ticket's game part: every render of the ticket draws from it.
@@ -172,7 +172,7 @@ namespace DCLF::Features::FirstPerson
 		++f.frames;
 		f.latch = part->latch;
 		f.latched += f.latch ? 1 : 0;
-		const auto& state = *draws.ViewState(kView);
+		const auto& state = *draws.ViewState(gView);
 		if (CaptureFirstPersonTargets(*formats)) {
 			draws.PostViewInputs();
 			logger::info("[DCLF] first-person targets: colour {}, motion vectors {}, depth {}", static_cast<int>(state.targets.colour), static_cast<int>(state.targets.colour2),
@@ -180,23 +180,23 @@ namespace DCLF::Features::FirstPerson
 		}
 		if (state.targets.colour == DXGI_FORMAT_UNKNOWN)
 			return;
-		DrawPipelines::Get().SetViewForwardTargets(Api::EngineView::FirstPerson, state.targets);
+		DrawPipelines::Get().SetViewForwardTargets(gView, state.targets);
 		const auto* catalog = a_context.catalog;
 		const auto& tables = *a_context.tables;
 		// The main set's forward pipelines can draw here only when this pass's depth format matches the main pass's.
 		const bool forwardCompatible = formats->depth != DXGI_FORMAT_UNKNOWN && formats->depth == state.targets.depth;
-		if (draws.ExchangeViewForwardCompatible(kView, forwardCompatible) != forwardCompatible)
+		if (draws.ExchangeViewForwardCompatible(gView, forwardCompatible) != forwardCompatible)
 			logger::info("[DCLF] first-person forward part: the main depth format {} and kPOST_ZPREPASS_COPY's {}: {}", static_cast<int>(formats->depth),
 				static_cast<int>(state.targets.depth), forwardCompatible ? "drawn by DCLF" : "the engine's");
 		f.forwardMembers += part->forwardMembersNow;
 		// A slot table that grew since the game half wants none of its new slots yet.
 		std::vector<std::uint8_t> wanted = part->slotsWanted;
 		wanted.resize(tables.pipelines.size(), 0);
-		const auto pipelines = draws.ResolveViewPipelines(kView, tables, catalog, wanted);
+		const auto pipelines = draws.ResolveViewPipelines(gView, tables, catalog, wanted);
 		f.slots = pipelines.slots;
 		f.pipelinesReady = pipelines.ready;
-		if (draws.SetUpView(kView))
-			draws.ImportViewTarget(kView);
+		if (draws.SetUpView(gView))
+			draws.ImportViewTarget(gView);
 	}
 
 	bool Covered(const Api::ViewCoverage& a_coverage)

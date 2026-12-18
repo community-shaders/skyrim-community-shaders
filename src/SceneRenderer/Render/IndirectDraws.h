@@ -311,19 +311,19 @@ namespace SceneRenderer
 		const FamilyRenderState* FamilyInputs() const;
 		// View engine calls. Render thread unless noted, and nothing exists before the implementation.
 		/** @brief The view's frame state, with its targets, resources and coverage. */
-		const ViewEpochState* ViewState(Api::EngineView a_view) const;
+		const ViewEpochState* ViewState(Api::ViewSetId a_view) const;
 		/** @brief The main pass's captured formats, which view targets follow. */
 		const TargetFormats* MainTargetFormats() const;
 		/** @brief Sets the view's targets and publishes them for the scene lane. True when they changed. */
-		bool SetViewTargets(Api::EngineView a_view, const ForwardTargets& a_targets);
+		bool SetViewTargets(Api::ViewSetId a_view, const ForwardTargets& a_targets);
 		/** @brief Posts the frame inputs a scene revision reads. */
 		void PostViewInputs();
 		/** @brief Sets the engine's depth range for the view. A positive change is posted as a revision input. */
-		void SetViewDepthRange(Api::EngineView a_view, float a_range);
+		void SetViewDepthRange(Api::ViewSetId a_view, float a_range);
 		/** @brief The last depth range set for the view, else its shape's default. */
-		float ViewDepthRange(Api::EngineView a_view) const;
+		float ViewDepthRange(Api::ViewSetId a_view) const;
 		/** @brief Publishes whether the main forward pipelines can draw into the view, returning the previous value. */
-		bool ExchangeViewForwardCompatible(Api::EngineView a_view, bool a_compatible);
+		bool ExchangeViewForwardCompatible(Api::ViewSetId a_view, bool a_compatible);
 		/** @brief Counts from ResolveViewPipelines. */
 		struct ViewPipelineCounts
 		{
@@ -331,29 +331,29 @@ namespace SceneRenderer
 			bool waited = false;
 		};
 		/** @brief Requests and reads the view's forward pipelines for the wanted slots. An empty a_wanted means every slot. */
-		ViewPipelineCounts ResolveViewPipelines(Api::EngineView a_view, const SceneTables& a_tables, const PipelineCatalog* a_catalog, std::span<const std::uint8_t> a_wanted,
+		ViewPipelineCounts ResolveViewPipelines(Api::ViewSetId a_view, const SceneTables& a_tables, const PipelineCatalog* a_catalog, std::span<const std::uint8_t> a_wanted,
 			bool a_programs = false);
 		/** @brief Drops the view's slot pipelines when the view goes off. */
-		void DropViewPipelines(Api::EngineView a_view);
+		void DropViewPipelines(Api::ViewSetId a_view);
 		/**
 		 * @brief Resolves the forward pipelines of the draw families a trees view draws per face. True while one is still pending.
 		 * Call once a frame after DecideDrawFamilies.
 		 */
-		bool ResolveViewFaces(Api::EngineView a_view, bool a_on, const PipelineCatalog* a_catalog);
-		void DecideViewFaces(Api::EngineView a_view);
+		bool ResolveViewFaces(Api::ViewSetId a_view, bool a_on, const PipelineCatalog* a_catalog);
+		void DecideViewFaces(Api::ViewSetId a_view);
 		/** @brief The roots (Api::ViewRootBit) whose families' faces draw this frame: those the view's engine update adds. All by default. */
-		void SetViewRootsShown(Api::EngineView a_view, std::uint32_t a_roots);
+		void SetViewRootsShown(Api::ViewSetId a_view, std::uint32_t a_roots);
 		/**
 		 * @brief The lighting techniques (bit = technique) whose slots the view does not draw. A change is posted as a revision input,
 		 * since the revision's view shapes resolve the slots' pipelines. Render thread.
 		 */
-		void SetViewTechniquesLeftOut(Api::EngineView a_view, std::uint64_t a_techniques);
+		void SetViewTechniquesLeftOut(Api::ViewSetId a_view, std::uint64_t a_techniques);
 		/** @brief The LOD roots (Api::ViewRootBit) the view's faces can draw now. */
-		std::uint32_t ViewLodRootsOwned(Api::EngineView a_view);
+		std::uint32_t ViewLodRootsOwned(Api::ViewSetId a_view);
 		/** @brief Creates the view's graph resources once the main resources exist. True when it has them. */
-		bool SetUpView(Api::EngineView a_view);
+		bool SetUpView(Api::ViewSetId a_view);
 		/** @brief Imports the view's target into the graph as its entry describes. True when imported. */
-		bool ImportViewTarget(Api::EngineView a_view, ID3D11Texture2D* a_texture = nullptr);
+		bool ImportViewTarget(Api::ViewSetId a_view, ID3D11Texture2D* a_texture = nullptr);
 		/** @brief The payloads and scene list inputs a view's epoch draws from. */
 		struct ViewListed
 		{
@@ -377,7 +377,7 @@ namespace SceneRenderer
 			Stale,     // the commit is not the frame's, or nothing is listed
 			NoTarget,  // the view's resources or its imported target are missing (DepthThisFrame)
 		};
-		ViewInputsTaken TakeViewInputs(Api::EngineView a_view, ViewInputsFrom a_from, ViewListed& a_listed);
+		ViewInputsTaken TakeViewInputs(Api::ViewSetId a_view, ViewInputsFrom a_from, ViewListed& a_listed);
 		enum class ViewSubmit : std::uint8_t
 		{
 			Submitted,
@@ -389,17 +389,17 @@ namespace SceneRenderer
 		 * @brief Commits a_faces into the view's epoch and submits its recording. A hosted epoch can only be committed from inside its host's
 		 * commit and returns NoRevision anywhere else. a_nullTextures has a bit per frame texture register (t16 up) left null.
 		 */
-		ViewSubmit SubmitViewEpoch(Api::EngineView a_view, std::uint32_t a_epoch, const ViewListed& a_listed, std::span<const Draws::ViewFace> a_faces,
+		ViewSubmit SubmitViewEpoch(Api::ViewSetId a_view, std::uint32_t a_epoch, const ViewListed& a_listed, std::span<const Draws::ViewFace> a_faces,
 			std::uint32_t* a_drawn = nullptr, std::array<std::uint64_t, 2>* a_nullTextures = nullptr);
 		/** @brief Any thread. Whether the view's epochs draw its members this frame. */
-		bool ViewCovered(Api::EngineView a_view) const;
+		bool ViewCovered(Api::ViewSetId a_view) const;
 		/** @brief Whether the view's phase can be drawn, meaning a feature took the view and its targets are published. */
-		bool ViewDrawable(Api::EngineView a_view) const;
+		bool ViewDrawable(Api::ViewSetId a_view) const;
 		/**
 		 * @brief Scene lane. Whether a_slot's pipelines for the view are in a_catalog. Reads nothing the render thread writes per frame.
 		 * a_why: 1 no catalog or targets, 2 forward key not drawable, 3 no key, 4 not in catalog, 5 no Z-prepass group pipeline.
 		 */
-		bool ViewSlotReady(Api::EngineView a_view, const void* a_tables, const void* a_lookups, const PipelineCatalog* a_catalog, std::uint32_t a_slot,
+		bool ViewSlotReady(Api::ViewSetId a_view, const void* a_tables, const void* a_lookups, const PipelineCatalog* a_catalog, std::uint32_t a_slot,
 			std::uint32_t* a_why = nullptr) const;
 
 		/** @brief Posts the revision inputs when they moved. Call where such a value is captured outside IndirectDraws. */

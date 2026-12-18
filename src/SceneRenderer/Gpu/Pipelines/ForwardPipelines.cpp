@@ -82,10 +82,10 @@ namespace SceneRenderer
 		WakePipelineLane();
 	}
 
-	void DrawPipelines::SetViewForwardTargets(Api::EngineView a_view, const ForwardTargets& a_targets)
+	void DrawPipelines::SetViewForwardTargets(Api::ViewSetId a_view, const ForwardTargets& a_targets)
 	{
 		auto& input = impl->renderInput;
-		auto& viewTargets = input.viewTargets[static_cast<std::size_t>(a_view)];
+		auto& viewTargets = input.viewTargets[a_view.index];
 		if (a_targets.colour == DXGI_FORMAT_UNKNOWN || a_targets.depth == DXGI_FORMAT_UNKNOWN || viewTargets == a_targets || !Enabled())
 			return;
 		viewTargets = a_targets;
@@ -164,9 +164,9 @@ namespace SceneRenderer
 		const bool familyKey = family != Api::DrawFamily::Count;
 		const auto d = static_cast<std::size_t>(family);
 		const auto view = Extensions::ForwardKeyView(a_key.flags);
-		const bool cullBack = view != Api::EngineView::Count && Extensions::ViewEntryOf(view).keys.cullBackFaces;
+		const bool cullBack = view != Api::kNoViewSet && Extensions::ViewEntryOf(view).keys.cullBackFaces;
 		const auto* input = lane.input.get();
-		const ForwardTargets* keyTargets = input && view != Api::EngineView::Count ? &input->viewTargets[static_cast<std::size_t>(view)] : nullptr;
+		const ForwardTargets* keyTargets = input && view != Api::kNoViewSet ? &input->viewTargets[view.index] : nullptr;
 		if (!input || !keyTargets || keyTargets->colour == DXGI_FORMAT_UNKNOWN || keyTargets->depth == DXGI_FORMAT_UNKNOWN || !input->frontCCW ||
 			!(familyKey ? input->drawFamilySource[d] : input->lighting) || !zLayout) {
 			f.blocked.push_back(a_key);
@@ -291,7 +291,7 @@ namespace SceneRenderer
 		if (!a_catalog)
 			return {};
 		const auto view = Extensions::ForwardKeyView(a_key.flags);
-		if (view == Api::EngineView::Count || !(a_catalog->viewTargets[static_cast<std::size_t>(view)] == a_targets))
+		if (view == Api::kNoViewSet || !(a_catalog->viewTargets[view.index] == a_targets))
 			return {};
 		const auto* entry = a_catalog->FindForward(a_key);
 		if (!entry || !entry->pipeline)

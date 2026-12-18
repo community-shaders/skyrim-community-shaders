@@ -542,14 +542,14 @@ namespace SceneRenderer
 		RE::NiNode* FindCategoryNode(RE::NiAVObject* a_object, Ineligible* a_parentReason, bool* a_unmirrored = nullptr) const;
 		/** @brief The object must be alive. */
 		RE::NiNode* FindCategoryNodeLive(RE::NiAVObject* a_object, Ineligible* a_parentReason) const;
-		Api::EngineView ViewRootOf(const void* a_node) const
+		Api::ViewSetId ViewRootOf(const void* a_node) const
 		{
 			for (std::size_t v = 0; v < viewRoots.size(); ++v)
 				if (a_node && a_node == viewRoots[v])
-					return static_cast<Api::EngineView>(v);
-			return Api::EngineView::Count;
+					return Api::ViewSetAt(v);
+			return Api::kNoViewSet;
 		}
-		bool ViewRoot(const void* a_node) const { return ViewRootOf(a_node) != Api::EngineView::Count; }
+		bool ViewRoot(const void* a_node) const { return ViewRootOf(a_node) != Api::kNoViewSet; }
 		bool ViewRootEntry(const RE::NiNode* a_categoryNode) const { return ViewRoot(a_categoryNode); }
 		const RE::NiNode* FirstViewRoot() const
 		{
@@ -1057,7 +1057,7 @@ namespace SceneRenderer
 		bool MainReady(std::uint32_t a_slot, std::uint32_t& a_why) const;
 		/** @brief MainReady for a rebind's pipeline and material, before the slot is bound to them. */
 		bool MainReadyWith(std::uint32_t a_slot, std::uint32_t a_pipeline, std::uint32_t a_material, std::uint32_t& a_why) const;
-		Api::EngineView ViewRootOfSlot(std::uint32_t a_slot) const;
+		Api::ViewSetId ViewRootOfSlot(std::uint32_t a_slot) const;
 
 		void PublishTables();
 		void ReplayTableColumns(Tables& a_snapshot, bool a_replay);

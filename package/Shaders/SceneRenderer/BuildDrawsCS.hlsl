@@ -257,6 +257,9 @@ static uint StrictGatesIndex;
 static uint StrictContext;
 // A sun view under kCullMinTexels. The least bound radius a caster keeps, in world units.
 static float MinCasterRadius;
+// A view set's least projected radius in pixels, and its projection's pixels per unit at unit distance (kCullMinProjected).
+static float MinPixels;
+static float PixelScale;
 
 // The placement rows the culling reads.
 struct PlacementRows
@@ -304,6 +307,9 @@ void LoadViewLatch()
 	PipelineMapOffset = latch.Load(LatchOffset + 192);
 	SlotLayoutsOffset = latch.Load(LatchOffset + 336);
 	MinCasterRadius = asfloat(latch.Load(LatchOffset + 340));
+	const float2 projected = asfloat(latch.Load2(LatchOffset + 408));
+	MinPixels = projected.x;
+	PixelScale = projected.y;
 	SunState = latch.Load(LatchOffset + 196);
 	TreeHeight = asfloat(latch.Load2(LatchOffset + 200));
 	FadeEye = asfloat(latch.Load4(LatchOffset + 208));
@@ -919,34 +925,31 @@ void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry
 		count.InterlockedAdd(kCountDeferredDropped, 1, scratch);
 }
 
-// Projects the bound's world AABB corner by corner, rejecting only when all eight are outside one clip plane. Tests are on
-// homogeneous coordinates, so corners behind the eye still work and an object wholly behind the camera fails the near plane.
+// The latch's absolute planes, then its projected frustum (ViewCull.hlsli).
 bool Culled(float3 boundCentre, float boundRadius)
 {
 	// The caster volume's planes are absolute, so the margin keeps rounding from culling.
 	[unroll] for (uint p = 0; p < 6; ++p)
 	{
-		if ((CullPlaneMask & (1u << p)) && dot(CullPlanes[p].xyz, boundCentre) - CullPlanes[p].w < -(boundRadius + CullMargin))
+		if ((CullPlaneMask & (1u << p)) && ViewCullPlaneReject(CullPlanes[p], boundCentre, boundRadius, CullMargin))
 			return true;
 	}
 	// Corners project eye-relative, so large terms never cancel in float.
 	const precise float3 centre = boundCentre - CullEye;
-	float4 planes = float4(1, 1, 1, 1);  // all-corners-outside accumulators for -x, +x, -y, +y
-	float2 depthPlanes = float2(1, 1);   // near, far
-	[unroll] for (uint corner = 0; corner < 8; ++corner)
-	{
-		const float3 offset = float3((corner & 1) ? boundRadius : -boundRadius,
-			(corner & 2) ? boundRadius : -boundRadius,
-			(corner & 4) ? boundRadius : -boundRadius);
-		const float4 clip = mul(ViewProj, float4(centre + offset, 1.0));
-		planes.x *= (clip.x < -clip.w) ? 1 : 0;
-		planes.y *= (clip.x > clip.w) ? 1 : 0;
-		planes.z *= (clip.y < -clip.w) ? 1 : 0;
-		planes.w *= (clip.y > clip.w) ? 1 : 0;
-		depthPlanes.x *= (clip.z < 0 && !NoNearPlane()) ? 1 : 0;
-		depthPlanes.y *= (clip.z > clip.w) ? 1 : 0;
+	return ViewCullCornersReject(ViewProj, centre, boundRadius, !NoNearPlane());
+}
+
+// A view set's sphere reach (kCullSphere, the sphere in CullPlanes[5]) and least projected size (kCullMinProjected).
+bool ReachRejected(float3 a_centre, float a_radius)
+{
+	// Absolute, so the margin grows the sphere, as for the parabolic sphere.
+	if ((CullFlags & 0x400000) != 0 && ViewCullSphereReject(float4(CullPlanes[5].xyz, CullPlanes[5].w + CullMargin), a_centre, a_radius))
+		return true;
+	if ((CullFlags & 0x800000) != 0) {
+		const precise float3 fromEye = a_centre - CullEye;
+		return ViewCullProjectedReject(fromEye, a_radius, PixelScale, MinPixels);
 	}
-	return any(planes != 0) || any(depthPlanes != 0);
+	return false;
 }
 
 bool ParabolicRejected(float3 a_centre, float a_radius)
@@ -1444,7 +1447,7 @@ void BuildInput(uint draw, DrawInputWords a_words)
 		count.InterlockedAdd(kCountTested, 1, scratch);
 		const float4 bound = ObjectRow(objectIndex, kObjectBoundRow);  // world centre, radius
 		frustumRejected = phase == kPhaseOne ? MainFrustumRejected(objectIndex) :
-			(phase != kPhaseTwo && (Parabolic() ? ParabolicRejected(bound.xyz, bound.w) : Culled(bound.xyz, bound.w)));
+			(phase != kPhaseTwo && (Parabolic() ? ParabolicRejected(bound.xyz, bound.w) : (Culled(bound.xyz, bound.w) || ReachRejected(bound.xyz, bound.w))));
 		// A portal-strict point light's view, gated by the caster's rooms and room frusta.
 		if (!frustumRejected && phase == kPhaseSingle && StrictContext != 0)
 			frustumRejected = StrictGateRejects(StrictGatesIndex, LightContextsIndex, ObjectGatesIndex, StrictContext - 1, objectIndex, bound.xyz, bound.w + CullMargin);

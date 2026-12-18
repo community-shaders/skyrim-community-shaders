@@ -150,12 +150,12 @@ namespace SceneRenderer
 			kKeyMain,
 			kKeyShadow,
 			kKeyBound,
-			kKeyReflection,
-			kKeyFirstPerson,
-			kKeyGroups
+			kKeyViewFirst,  // one group per view set from here, in set order (ViewSlots)
+			kKeyGroups = kKeyViewFirst + Api::kMaxViewSets
 		};
-		static constexpr std::array<const char*, kKeyGroups> kKeyGroupNames = { "named set", "pipelines", "lookups", "main latch and captures", "shadow latch and layouts",
-			"casting bound outgrown", "reflection", "first person" };
+		// The groups before the view sets'. KeyGroupName names those by their set.
+		static constexpr std::array<const char*, kKeyViewFirst> kKeyGroupNames = { "named set", "pipelines", "lookups", "main latch and captures", "shadow latch and layouts",
+			"casting bound outgrown" };
 		using ShapesKey = std::array<std::uint64_t, kKeyGroups>;
 		ShapesKey revisionShapesKey{};
 		std::array<std::uint64_t, kKeyGroups> shapesMadeBy{};  // since the last report, by the group whose inputs moved

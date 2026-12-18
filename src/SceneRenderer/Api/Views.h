@@ -1,11 +1,13 @@
 #pragma once
 
-// Engine views that Core's view machinery can draw in the engine's place, but only once a feature takes them.
+// View sets: views Core's view machinery draws from the scene list, registered by features at install. A set may draw an engine
+// view in the engine's place.
 // Also the feature's work at a view's engine points, and the engine roots a covered view's faces draw instead of the engine.
 
 #include "SceneRenderer/Api/Settings.h"
 #include "SceneRenderer/Api/ViewCommon.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -15,14 +17,38 @@ namespace SceneRenderer::Api
 	class ViewCoverage;
 	class ViewRootCapture;
 
-	/** @brief An engine view Core can draw once a feature takes it. The order is Core's slot order. */
-	enum class EngineView : std::uint8_t
+	/** @brief How many view sets an install may register. Per-set arrays in Core hold this many. */
+	inline constexpr std::size_t kMaxViewSets = 4;
+	/**
+	 * @brief The most faces a view set's shape may have. Per-face arrays in Core hold this many, and a set's buffers are made for its own
+	 * count only. A set fills up to its count each frame: an unfilled face culls and draws nothing, so its recordings hold.
+	 */
+	inline constexpr std::uint32_t kMaxViewFaces = 24;
+
+	/**
+	 * @brief A view set, as InstallContext::RegisterView handed it out: an index in registration order, fixed for the process.
+	 * Default-constructed, it names no set.
+	 */
+	struct ViewSetId
 	{
-		// The water reflection's cube faces, drawn once per frame, with tree LOD per face.
-		Reflection,
-		// The player's first-person skeleton, with a depth epoch, a colour epoch and a forward part.
-		FirstPerson,
-		Count,
+		std::uint8_t index = 0xFF;
+		constexpr bool Valid() const { return index != 0xFF; }
+		constexpr explicit operator bool() const { return Valid(); }
+		constexpr bool operator==(const ViewSetId&) const = default;
+	};
+	inline constexpr ViewSetId kNoViewSet{};
+	/** @brief The set at a_index, for loops over per-set arrays. */
+	constexpr ViewSetId ViewSetAt(std::size_t a_index) { return { static_cast<std::uint8_t>(a_index) }; }
+
+	/**
+	 * @brief Which of the CPU-driven pipeline's fixed view lists draws a set in CPU frames. A set with None is GPU-culled only and
+	 * draws nothing in a CPU frame, because those frames record none of the view epochs' passes.
+	 */
+	enum class ViewCpuList : std::uint8_t
+	{
+		None,
+		Reflection,   // cube faces drawn by the depth site
+		FirstPerson,  // the depth site's first-person depth, then the first-person colour site
 	};
 
 	/** @brief How a view's entries join its set phase. */
@@ -31,11 +57,32 @@ namespace SceneRenderer::Api
 		CategoryRoot,   // only entries under the view's category root, in a phase of their own
 		LodTechniques,  // main-eligible slots using a LOD Lighting technique, alongside the main phase
 	};
-	/** @brief How a view's pipeline slots map to its forward keys. */
+	/** @brief A pipeline slot as a view set's pipeline rule sees it: the slot's key words (Scene/Model/Records.h PipelineKey). */
+	struct ViewSetSlot
+	{
+		std::uint32_t vertexDescriptor = 0;
+		std::uint32_t pixelDescriptor = 0;
+		std::uint32_t rasterFlags = 0;     // PipelineRasterFlags
+		std::uint32_t passDescriptor = 0;  // the Lighting technique is bits 24-29
+	};
+	/**
+	 * @brief What a view set draws a slot with: the descriptors of its forward pipeline key. Core fills them with the slot's own, the pixel
+	 * descriptor without Deferred, before it asks the rule. A rule may change them to draw the slot with another permutation.
+	 */
+	struct ViewSetPipeline
+	{
+		std::uint32_t vertexDescriptor = 0;
+		std::uint32_t pixelDescriptor = 0;
+	};
+	/**
+	 * @brief A view set's material choice per pipeline slot: false when the set does not draw the slot. Pure, since the scene lane calls it.
+	 * Slots whose forward pipelines match share a bucket, so a rule that folds descriptors folds buckets too.
+	 */
+	using ViewSetPipelineRule = bool (*)(const ViewSetSlot& a_slot, ViewSetPipeline& a_out);
+
+	/** @brief How a view's forward keys tell their view apart and cull. */
 	struct ViewKeyRule
 	{
-		bool lodTechniquesOnly = false;           // only LOD Lighting technique slots get a key
-		bool forwardRasterToForwardPart = false;  // forward slots get no key because the view's forward part draws them
 		// The view's own ForwardPipelineKey bits, which the pipeline lane uses to find the key's view. At most one view may have none.
 		std::uint32_t keyFlags = 0;
 		// Cube faces mirror the image, so they cull front faces instead of back faces.
@@ -44,7 +91,7 @@ namespace SceneRenderer::Api
 	/**
 	 * @brief A view's shape, which tells its epochs apart.
 	 *
-	 * - faces: at most Core's kMaxViewFaces.
+	 * - faces: at most kMaxViewFaces.
 	 * - forwardPart: a forward range sorted by the depth epoch and drawn after the buckets by the colour epoch.
 	 * - depthPass: the depth epoch draws the buckets' depth pipelines into the main depth.
 	 * - depthRange: the viewport's maximum depth until the view's work sets one.
@@ -64,6 +111,8 @@ namespace SceneRenderer::Api
 		} labels;
 		float depthRange = 1.0f;
 		bool frustumCull = true;
+		// Owned targets only: a face's size. The colour target has a layer per face.
+		std::uint32_t width = 0, height = 0;
 	};
 	/** @brief Whether a view keeps its last shape when no new one is made, or drops it from the revision. */
 	enum class ViewShapeLife : std::uint8_t
@@ -80,8 +129,11 @@ namespace SceneRenderer::Api
 	/** @brief What a view's epochs draw into. */
 	enum class ViewTargetImport : std::uint8_t
 	{
-		ColourWithOwnDepth,
-		DepthTarget,
+		ColourWithOwnDepth,  // an engine colour target the feature hands to ImportViewTarget, with Core's depth
+		DepthTarget,         // the main depth copy, drawn with the main colour targets
+		// A colour array and a depth Core makes from the set's target formats (SetViewTargets) and its shape's size. Each face clears
+		// and draws its own layer. Later passes read it as the graph resource "<prefix>.<target>".
+		Owned,
 	};
 
 	/**
@@ -94,7 +146,6 @@ namespace SceneRenderer::Api
 	 */
 	struct ViewContribution
 	{
-		EngineView view = EngineView::Count;
 		bool forwardDecals = false;
 		std::uint8_t phase = 0;
 		ViewMembership membership = ViewMembership::LodTechniques;
@@ -106,12 +157,15 @@ namespace SceneRenderer::Api
 		bool coveredInitially = false;
 		bool (*covered)(const ViewCoverage& a_coverage) = nullptr;
 		void (*captureRoot)(ViewRootCapture& a_capture) = nullptr;
+		ViewCpuList cpuList = ViewCpuList::None;
+		// Null draws every slot with its own descriptors.
+		ViewSetPipelineRule pipelines = nullptr;
 	};
 
 	/** @brief A feature's work for a view at an engine point. Runs once per frame on the render thread. */
 	struct ViewWork
 	{
-		EngineView view = EngineView::Count;
+		ViewSetId view;
 		ViewPoint point = ViewPoint::Count;
 		void (*run)(const ViewPointContext& a_context) = nullptr;
 	};

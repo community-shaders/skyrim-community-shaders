@@ -15,6 +15,9 @@
 
 namespace DCLF::Features::FirstPerson
 {
+	// First person's view set, from its registration at install. Read-only after.
+	inline Api::ViewSetId gView;
+
 	// BuildDrawsCS.hlsl mirrors kViewFirstPerson. Features/Manifest.cpp checks both against Core's values.
 	inline constexpr std::uint8_t kSetFirstPerson = 1u << 6;
 	inline constexpr std::uint32_t kViewFirstPerson = 1u << 11;

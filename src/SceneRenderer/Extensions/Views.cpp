@@ -10,7 +10,7 @@ namespace SceneRenderer::Extensions
 {
 	namespace
 	{
-		ViewEntry& EntryOf(ViewSet& a_set, Api::EngineView a_view) { return a_set.views[static_cast<std::size_t>(a_view)]; }
+		ViewEntry& EntryOf(ViewSet& a_set, Api::ViewSetId a_view) { return a_set.views[a_view.index]; }
 		auto& WorkAt(ViewEntry& a_entry, Api::ViewPoint a_point) { return a_entry.work[static_cast<std::size_t>(a_point)]; }
 
 		/** @brief Copies a shape into an entry with its strings. PointShape points the views at them once the entry is in place. */
@@ -41,7 +41,8 @@ namespace SceneRenderer::Extensions
 			a_entry.registered = true;
 			a_entry.forwardDecals = a_view.forwardDecals;
 			a_entry.phase = a_view.phase;
-			a_entry.viewBit = a_view.shape.viewBits;
+			// A set without a phase owns no bit: its view bits are a query of other owners' bits.
+			a_entry.viewBit = a_view.phase ? a_view.shape.viewBits : 0u;
 			a_entry.membership = a_view.membership;
 			a_entry.keys = a_view.keys;
 			SetShape(a_entry, a_view.shape);
@@ -51,6 +52,8 @@ namespace SceneRenderer::Extensions
 			a_entry.coveredInitially = a_view.coveredInitially;
 			a_entry.covered = a_view.covered;
 			a_entry.captureRoot = a_view.captureRoot;
+			a_entry.cpuList = a_view.cpuList;
+			a_entry.pipelines = a_view.pipelines;
 		}
 
 		/** @brief The set's phases and view bits from its entries. */
@@ -70,7 +73,7 @@ namespace SceneRenderer::Extensions
 		{
 			for (std::size_t v = 0; v < a_set.views.size(); ++v) {
 				const auto& entry = a_set.views[v];
-				const auto view = static_cast<Api::EngineView>(v);
+				const auto view = Api::ViewSetAt(v);
 				if (!entry.phase)
 					continue;
 				if (entry.membership == Api::ViewMembership::CategoryRoot) {
@@ -80,7 +83,7 @@ namespace SceneRenderer::Extensions
 			}
 			for (std::size_t v = 0; v < a_set.views.size(); ++v)
 				if (a_set.views[v].phase && a_set.views[v].membership != Api::ViewMembership::CategoryRoot)
-					a_set.decideOrder[a_set.decideCount++] = static_cast<Api::EngineView>(v);
+					a_set.decideOrder[a_set.decideCount++] = Api::ViewSetAt(v);
 		}
 
 		/** @brief The view for forward keys without view bits. Fails the install for bits that clash, or a second view with none. */
@@ -98,27 +101,39 @@ namespace SceneRenderer::Extensions
 				claimed |= bits;
 				if (bits)
 					continue;
-				if (a_set.plainKeyView != Api::EngineView::Count)
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("views {} and {} both have forward keys without key flags", static_cast<std::uint32_t>(a_set.plainKeyView), static_cast<std::uint32_t>(v)));
-				a_set.plainKeyView = static_cast<Api::EngineView>(v);
+				if (a_set.plainKeyView != Api::kNoViewSet)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("views {} and {} both have forward keys without key flags", a_set.plainKeyView.index, v));
+				a_set.plainKeyView = Api::ViewSetAt(v);
 			}
 		}
 	}
 
-	void ResolveViews(std::span<const Api::ViewContribution, kEngineViews> a_views, std::span<const Api::ViewWork> a_work,
+	void ResolveViews(std::span<const Api::ViewContribution> a_views, std::span<const Api::ViewWork> a_work,
 		std::span<const Api::ViewRootContribution, kViewRoots> a_roots, std::span<const Api::CullHiddenSource> a_cullHidden)
 	{
 		static bool once = false;
 		if (std::exchange(once, true))
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the views were resolved twice");
 		ViewSet set;
-		for (const auto& view : a_views)
-			if (view.view < Api::EngineView::Count)
-				FillRegistered(EntryOf(set, view.view), view);
+		if (a_views.size() > kViewSets)
+			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} view sets were registered, past Api::kMaxViewSets ({}): grow it first", a_views.size(), kViewSets));
+		set.count = static_cast<std::uint32_t>(a_views.size());
+		for (std::uint32_t v = 0; v < set.count; ++v)
+			FillRegistered(set.views[v], a_views[v]);
+		std::uint8_t cpuLists = 0;
+		for (std::uint32_t v = 0; v < set.count; ++v)
+			if (const auto list = set.views[v].cpuList; list != Api::ViewCpuList::None) {
+				const std::uint8_t bit = static_cast<std::uint8_t>(1u << static_cast<std::uint32_t>(list));
+				if (cpuLists & bit)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("view set {} takes a CPU pipeline list another set has", set.views[v].name));
+				cpuLists |= bit;
+			}
 		for (const auto& work : a_work) {
+			if (work.view.index >= set.count)
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("work was registered for view set {}, which no feature registered", work.view.index));
 			auto& entry = EntryOf(set, work.view);
 			if (!entry.registered)
-				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("work was registered for view {}, which no feature contributes", static_cast<std::uint32_t>(work.view)));
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("work was registered for view set {}, which no feature contributes", work.view.index));
 			WorkAt(entry, work.point).push_back(work.run);
 		}
 		DeriveViewPhases(set);

@@ -395,12 +395,12 @@ namespace SceneRenderer
 					const auto view = Extensions::ForwardKeyView(key.flags);
 					const auto family = PrecompileForwardFamilyOf(key.flags);
 					const bool sourced = family == Api::DrawFamily::Count ? input.lighting != nullptr : input.drawFamilySource[static_cast<std::size_t>(family)] != nullptr;
-					if (view == Api::EngineView::Count || !sourced || !input.frontCCW || frontCCW != *input.frontCCW) {
+					if (view == Api::kNoViewSet || !sourced || !input.frontCCW || frontCCW != *input.frontCCW) {
 						++job->otherTargets;
 						continue;
 					}
 					// The view's targets, as its frame would post them. The first line primes them. A line for others is skipped and kept.
-					auto& viewTargets = input.viewTargets[static_cast<std::size_t>(view)];
+					auto& viewTargets = input.viewTargets[view.index];
 					if (viewTargets.colour == DXGI_FORMAT_UNKNOWN)
 						viewTargets = lineTargets;
 					else if (!(viewTargets == lineTargets)) {

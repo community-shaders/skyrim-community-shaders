@@ -32,6 +32,7 @@
 #include "SceneRenderer/Extensions/ViewCommon.h"
 #include "SceneRenderer/Extensions/Views.h"
 #include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
 #include "SceneRenderer/Settings/Switches.h"
 #include "SceneRenderer/Settings/Toggles.h"
 #include "RenderGraph/Fatal.h"
@@ -93,8 +94,8 @@ namespace SceneRenderer::Extensions
 			std::vector<ShadingContributionEntry> shadingContributions;
 			std::vector<FrameGlobalsEntry> frameGlobals;
 			std::uint32_t frameGlobalsFloats = 0;
-			// Per view, its contribution. EngineView::Count means none.
-			std::array<Api::ViewContribution, kEngineViews> views{};
+			// The view sets' contributions, in registration order: a set's id is its index.
+			std::vector<Api::ViewContribution> views;
 			std::vector<Api::ViewWork> viewWork;
 			std::array<Api::ViewRootContribution, kViewRoots> viewRoots{};
 			std::vector<Api::CullHiddenSource> cullHiddenSources;
@@ -915,21 +916,32 @@ namespace SceneRenderer::Extensions
 				return { first };
 			}
 
-			void RegisterView(const Api::ViewContribution& a_view) override
+			Api::ViewSetId RegisterView(const Api::ViewContribution& a_view) override
 			{
-				// The phase and view bit are checked against Core's and other views' once all are registered.
-				if (a_view.view >= Api::EngineView::Count || !a_view.phase || !a_view.shape.viewBits || !a_view.covered ||
-					(a_view.membership == Api::ViewMembership::CategoryRoot && !a_view.captureRoot))
+				// An owning set's phase and view bit are checked against Core's and other views' once all are registered.
+				const bool owns = a_view.phase != 0;
+				if (!a_view.shape.viewBits || a_view.shape.name.empty() || a_view.shape.prefix.empty() || !a_view.shape.faces || a_view.shape.faces > Api::kMaxViewFaces ||
+					(owns && !a_view.covered) || (a_view.membership == Api::ViewMembership::CategoryRoot && !a_view.captureRoot))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete view contribution", feature));
-				auto& entry = lists.views[static_cast<std::size_t>(a_view.view)];
-				if (entry.view != Api::EngineView::Count)
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes view {}, which another feature has", feature, static_cast<std::uint32_t>(a_view.view)));
-				entry = a_view;
+				// A set without a phase takes nothing from the engine: it only queries existing view bits, and draws unordered buckets, so
+				// the ordered families' bits (decals, forward, refraction, water), which need ordinal slots or sorted ranges, are refused.
+				constexpr std::uint32_t ordered = Draws::kViewDecal | Draws::kViewForward | Draws::kViewRefraction | Draws::kViewWater;
+				if (!owns && ((a_view.shape.viewBits & ordered) || a_view.membership == Api::ViewMembership::CategoryRoot || a_view.forwardDecals ||
+								 a_view.cpuList != Api::ViewCpuList::None || a_view.shape.forwardPart || a_view.shape.depthPass))
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} without a phase, but with ordered view bits or engine ownership", feature,
+						a_view.shape.name));
+				for (const auto& other : lists.views)
+					if (other.shape.name == a_view.shape.name || other.shape.prefix == a_view.shape.prefix)
+						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, whose name or prefix another set has", feature, a_view.shape.name));
+				if (lists.views.size() >= Api::kMaxViewSets)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, past Api::kMaxViewSets: grow it first", feature, a_view.shape.name));
+				lists.views.push_back(a_view);
+				return Api::ViewSetAt(lists.views.size() - 1);
 			}
 
 			void RegisterViewWork(const Api::ViewWork& a_work) override
 			{
-				if (a_work.view >= Api::EngineView::Count || a_work.point >= Api::ViewPoint::Count || !a_work.run)
+				if (!a_work.view || a_work.point >= Api::ViewPoint::Count || !a_work.run)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered incomplete view work", feature));
 				lists.viewWork.push_back(a_work);
 			}

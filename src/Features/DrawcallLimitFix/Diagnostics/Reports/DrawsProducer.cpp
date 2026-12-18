@@ -85,7 +85,7 @@ namespace SceneRenderer
 		std::string madeBy;
 		for (std::size_t g = 0; g < kKeyGroups; ++g)
 			if (const auto made = std::exchange(shapesMadeBy[g], 0))
-				madeBy += fmt::format("{}{} {}", madeBy.empty() ? " (moved: " : ", ", kKeyGroupNames[g], made);
+				madeBy += fmt::format("{}{} {}", madeBy.empty() ? " (moved: " : ", ", Draws::KeyGroupName(g), made);
 		if (!madeBy.empty())
 			madeBy += ")";
 		std::string text = fmt::format("[DCLF] revision shapes: made at {} makes{}, kept at {}\n", std::exchange(shapesMade, 0), madeBy, std::exchange(shapesKept, 0));

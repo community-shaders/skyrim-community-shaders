@@ -143,6 +143,8 @@ namespace SceneRenderer
 				std::shared_ptr<const ViewFrame> frame;
 				DrawMode mode = DrawMode::Faces;
 				std::uint32_t faces = 0;
+				bool clearColour = false;
+				rhi::Format depthFormat = rhi::Format::D24_UNorm_S8_UInt;
 				std::array<std::array<RenderGraph::BufferRef, kMaxViewFaces>, Extensions::kDrawFamilies> faceRows{};  // by draw family
 			};
 
@@ -224,6 +226,9 @@ namespace SceneRenderer
 								prepared.faceRows[d][f] = resources->faceRowsRef[d][f];
 					prepared.frame = std::move(frame);
 					prepared.mode = mode;
+					prepared.clearColour = resources->traits->clearColour;
+					if (resources->depthFormat != rhi::Format::Unknown)
+						prepared.depthFormat = resources->depthFormat;
 					return prepared;
 				}
 
@@ -245,7 +250,13 @@ namespace SceneRenderer
 						rhi::PassBeginInfo begin{};
 						if (mode == DrawMode::Faces) {
 							colours[0].rtv = a_recording.View(a_bindings.colours[f]);
-							colours[0].loadOp = rhi::LoadOp::Load;
+							// An engine target holds the engine's sky, so it is loaded. An owned one starts clear.
+							colours[0].loadOp = a_prepared.clearColour ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+							if (a_prepared.clearColour) {
+								colours[0].resource = a_recording.Resolve(a_bindings.colours[f].Resource()).GetHandle();
+								colours[0].clear.type = rhi::ClearValueType::Color;
+								colours[0].clear.rgba[3] = 0.0f;  // uncovered texels hold nothing
+							}
 							colours[0].storeOp = rhi::StoreOp::Store;
 							begin.colors = { colours.data(), 1 };
 						} else if (mode == DrawMode::Colour) {
@@ -263,7 +274,7 @@ namespace SceneRenderer
 						depth.depthStore = rhi::StoreOp::Store;
 						if (mode == DrawMode::Faces) {
 							depth.clear.type = rhi::ClearValueType::DepthStencil;
-							depth.clear.format = rhi::Format::D24_UNorm_S8_UInt;
+							depth.clear.format = a_prepared.depthFormat;
 							depth.clear.depthStencil = { 1.0f, 0 };
 						} else {
 							depth.stencilLoad = rhi::LoadOp::Load;
@@ -281,13 +292,12 @@ namespace SceneRenderer
 						commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, frame.push[f].data());
 						commands.SetIndexBuffer(pool);
 						const auto counts = a_recording.Resolve(a_bindings.bucketCounts[f]).GetHandle();
-						for (std::uint32_t b = 0; b < frame.buckets.size(); ++b) {
-							const auto& bucket = frame.buckets[b];
-							if (!bucket.capacity)
-								continue;
-							RecordBucketDraw(commands, frame.indirect.zDrawSignature, sequences, sequencesRef, std::uint64_t(f) * frame.sequenceDraws + bucket.first,
-								mode == DrawMode::Depth ? bucket.depth : bucket.colour, counts, b, bucket.capacity);
-						}
+						org::services::RecordBuckets(commands, PlainBucketSource(frame.indirect.zDrawSignature, sequences, counts), std::uint64_t(f) * frame.sequenceDraws,
+							frame.buckets, [&](rhi::CommandList& a_list, const ViewFrame::Bucket& a_bucket, std::uint64_t a_record) {
+								a_list.BindPipeline(mode == DrawMode::Depth ? a_bucket.depth : a_bucket.colour);
+								PushBucketDrawWords(a_list, sequencesRef, a_record);
+								return true;
+							});
 						// The faces' tree LOD, one instanced draw of the face's list with the shape's pipeline.
 						for (std::size_t d = 0; d < Extensions::kDrawFamilies && mode == DrawMode::Faces; ++d) {
 							const auto& faces = families[d].contribution.faces;

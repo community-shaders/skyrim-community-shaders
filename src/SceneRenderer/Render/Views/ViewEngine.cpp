@@ -17,7 +17,7 @@
 
 namespace SceneRenderer
 {
-	const ViewEpochState* IndirectDraws::ViewState(Api::EngineView a_view) const
+	const ViewEpochState* IndirectDraws::ViewState(Api::ViewSetId a_view) const
 	{
 		return impl ? &impl->View(a_view) : nullptr;
 	}
@@ -27,7 +27,7 @@ namespace SceneRenderer
 		return impl ? &impl->formats : nullptr;
 	}
 
-	bool IndirectDraws::SetViewTargets(Api::EngineView a_view, const ForwardTargets& a_targets)
+	bool IndirectDraws::SetViewTargets(Api::ViewSetId a_view, const ForwardTargets& a_targets)
 	{
 		auto& state = impl->View(a_view);
 		if (a_targets == state.targets)
@@ -42,7 +42,7 @@ namespace SceneRenderer
 		impl->PostRevisionInputs();
 	}
 
-	void IndirectDraws::SetViewDepthRange(Api::EngineView a_view, float a_range)
+	void IndirectDraws::SetViewDepthRange(Api::ViewSetId a_view, float a_range)
 	{
 		if (a_range > 0.0f && a_range != ViewDepthRange(a_view)) {
 			impl->View(a_view).depthRange = a_range;
@@ -50,12 +50,12 @@ namespace SceneRenderer
 		}
 	}
 
-	float IndirectDraws::ViewDepthRange(Api::EngineView a_view) const
+	float IndirectDraws::ViewDepthRange(Api::ViewSetId a_view) const
 	{
 		return impl ? impl->DepthRangeOf(a_view) : Extensions::ViewEntryOf(a_view).shape.depthRange;
 	}
 
-	bool IndirectDraws::ExchangeViewForwardCompatible(Api::EngineView a_view, bool a_compatible)
+	bool IndirectDraws::ExchangeViewForwardCompatible(Api::ViewSetId a_view, bool a_compatible)
 	{
 		return impl->View(a_view).forwardCompatible.exchange(a_compatible, std::memory_order_acq_rel);
 	}
@@ -69,7 +69,7 @@ namespace SceneRenderer
 		}
 	}
 
-	IndirectDraws::ViewPipelineCounts IndirectDraws::ResolveViewPipelines(Api::EngineView a_view, const SceneTables& a_tables, const PipelineCatalog* a_catalog,
+	IndirectDraws::ViewPipelineCounts IndirectDraws::ResolveViewPipelines(Api::ViewSetId a_view, const SceneTables& a_tables, const PipelineCatalog* a_catalog,
 		std::span<const std::uint8_t> a_wanted, bool a_programs)
 	{
 		auto& state = impl->View(a_view);
@@ -97,27 +97,29 @@ namespace SceneRenderer
 		return counts;
 	}
 
-	void IndirectDraws::DropViewPipelines(Api::EngineView a_view)
+	void IndirectDraws::DropViewPipelines(Api::ViewSetId a_view)
 	{
 		impl->View(a_view).slotPipelines.clear();
 	}
 
-	bool IndirectDraws::SetUpView(Api::EngineView a_view)
+	bool IndirectDraws::SetUpView(Api::ViewSetId a_view)
 	{
 		return impl && impl->SetupView(a_view);
 	}
 
-	bool IndirectDraws::ImportViewTarget(Api::EngineView a_view, ID3D11Texture2D* a_texture)
+	bool IndirectDraws::ImportViewTarget(Api::ViewSetId a_view, ID3D11Texture2D* a_texture)
 	{
 		if (!impl)
 			return false;
 		// A DepthTarget view imports kPOST_ZPREPASS_COPY. Otherwise it is the engine's colour target with DCLF's own depth.
 		if (Extensions::ViewEntryOf(a_view).targetImport == Api::ViewTargetImport::DepthTarget)
 			return impl->ImportViewDepthTarget(a_view);
+		if (Extensions::ViewEntryOf(a_view).targetImport == Api::ViewTargetImport::Owned)
+			return impl->ImportViewOwnedTarget(a_view);
 		return impl->ImportViewColourTarget(a_view, a_texture);
 	}
 
-	IndirectDraws::ViewInputsTaken IndirectDraws::TakeViewInputs(Api::EngineView a_view, ViewInputsFrom a_from, ViewListed& a_listed)
+	IndirectDraws::ViewInputsTaken IndirectDraws::TakeViewInputs(Api::ViewSetId a_view, ViewInputsFrom a_from, ViewListed& a_listed)
 	{
 		const std::uint32_t frameNumber = Scene::FrameView::Get().SceneStep();
 		a_listed = {};
@@ -271,7 +273,11 @@ namespace SceneRenderer
 			return;
 		const auto shape = fragment->Value<ViewFrame>();
 		const auto& traits = TraitsOf(a_view);
-		const auto type = a_view == Api::EngineView::Reflection ? Direct::ViewType::Reflection : Direct::ViewType::FirstPerson;
+		// Only a set one of the CPU pipeline's fixed lists draws can be posted to its sites.
+		const auto cpuList = Extensions::ViewEntryOf(a_view).cpuList;
+		if (cpuList == Api::ViewCpuList::None)
+			return;
+		const auto type = cpuList == Api::ViewCpuList::Reflection ? Direct::ViewType::Reflection : Direct::ViewType::FirstPerson;
 		// Build each drawn face's cull from the same values CommitView latches.
 		std::vector<Direct::CullView> faces;
 		const std::uint32_t frameNumber = Scene::FrameView::Get().SceneStep();
@@ -330,7 +336,7 @@ namespace SceneRenderer
 		return reached ? IndirectDraws::ViewSubmit::Submitted : IndirectDraws::ViewSubmit::NoRevision;
 	}
 
-	IndirectDraws::ViewSubmit IndirectDraws::SubmitViewEpoch(Api::EngineView a_view, std::uint32_t a_epoch, const ViewListed& a_listed,
+	IndirectDraws::ViewSubmit IndirectDraws::SubmitViewEpoch(Api::ViewSetId a_view, std::uint32_t a_epoch, const ViewListed& a_listed,
 		std::span<const ViewFace> a_faces, std::uint32_t* a_drawn, std::array<std::uint64_t, 2>* a_nullTextures)
 	{
 		const auto& epochs = ViewEpochsOf(a_view);
@@ -339,8 +345,8 @@ namespace SceneRenderer
 		// In CPU mode the view is also posted for the depth site, which draws it.
 		if (EpochTraitsOf(epoch).hostedBy != kNoEpoch) {
 			const auto submitted = impl->CommitHostedView(a_view, epoch, a_listed, a_faces, a_drawn, a_nullTextures);
-			// A GPU-driven frame posts only first person, whose forward part the CPU draws.
-			const bool posted = Direct::CpuFrame() || a_view == Api::EngineView::FirstPerson;
+			// A GPU-driven frame posts only a set with a forward part (first person's), which the CPU draws.
+			const bool posted = Direct::CpuFrame() || TraitsOf(a_view).forwardPart;
 			if (!posted || submitted != ViewSubmit::Submitted || a_faces.empty())
 				return submitted;
 			impl->PostHostedView(a_view, epoch, a_faces);
@@ -378,7 +384,7 @@ namespace SceneRenderer
 			rows = impl->ViewFaceRows(a_view, *shape, owners.List());
 		std::uint32_t drawn = 0;
 		// First person's forward part is drawn by the CPU, and its run is handed to the epoch's late pass ahead of execution.
-		const bool handedOff = a_faces.empty() && a_view == Api::EngineView::FirstPerson && Direct::FirstPersonColourReached();
+		const bool handedOff = a_faces.empty() && TraitsOf(a_view).forwardPart && Direct::FirstPersonColourReached();
 		const bool ok = RenderGraphRuntime::Get().ExecuteEpoch(epochs.segments[a_epoch], [&](org::RenderGraph&) {
 			if (!a_faces.empty())
 				drawn = impl->CommitView(*shape, a_faces, a_listed.inputs, trees ? &rows : nullptr);
@@ -402,19 +408,19 @@ namespace SceneRenderer
 		return ViewSubmit::Submitted;
 	}
 
-	bool IndirectDraws::ViewCovered(Api::EngineView a_view) const
+	bool IndirectDraws::ViewCovered(Api::ViewSetId a_view) const
 	{
 		return impl && impl->ViewCovered(a_view);
 	}
 
-	bool IndirectDraws::ViewDrawable(Api::EngineView a_view) const
+	bool IndirectDraws::ViewDrawable(Api::ViewSetId a_view) const
 	{
 		// A capability, not a per-frame state. It reads the published targets, never the render thread's own copy.
 		// Each member still waits for its own pipelines.
 		return impl && Extensions::ViewRegistered(a_view) && impl->View(a_view).LaneTargets().colour != DXGI_FORMAT_UNKNOWN;
 	}
 
-	bool IndirectDraws::ViewSlotReady(Api::EngineView a_view, const void* a_tables, const void* a_lookups, const PipelineCatalog* a_catalog, std::uint32_t a_slot,
+	bool IndirectDraws::ViewSlotReady(Api::ViewSetId a_view, const void* a_tables, const void* a_lookups, const PipelineCatalog* a_catalog, std::uint32_t a_slot,
 		std::uint32_t* a_why) const
 	{
 		if (Extensions::ViewEntryOf(a_view).membership == Api::ViewMembership::LodTechniques) {

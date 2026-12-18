@@ -423,23 +423,21 @@ namespace SceneRenderer::Draws
 				commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kShadowPushWords, push.data());
 				const auto drawArgs = a_recording.Resolve(a_bindings.drawArgs[view.slot]).GetHandle();
 				const auto counts = a_recording.Resolve(a_bindings.bucketCounts[view.slot]).GetHandle();
-				for (std::uint32_t b = 0; b < view.buckets.size(); ++b) {
-					const auto& bucket = view.buckets[b];
-					if (!bucket.capacity || bucket.pipeline >= frame.indirect.pipelines.size())
-						continue;
-					std::uint32_t words[kDrawPushWords]{};
-					words[kShadowDrawPushSequences] = casterRowsRef.viewSlot;
-					words[kShadowDrawPushSequences + 1] = casterRowsRef.byteOffset;
-					// The rows word is 0, as in the Z-prepass's pulled draws. Each draw's row is its sequence's.
-					split(words + kShadowDrawPushMaterialRows, 0);
-					split(words + kShadowDrawPushVertexLayout, frame.indirect.vertexLayouts[bucket.pipeline]);
-					commands.BindPipeline(frame.indirect.pipelines[bucket.pipeline]);
-					commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kDrawPushBinding, 0, kDrawPushWords, words);
-					commands.ExecuteIndirect(frame.indirect.drawSignature, drawArgs, std::uint64_t(bucket.first) * kShadowDrawBytes + argumentsOffset, counts,
-						std::uint64_t(b) * sizeof(std::uint32_t),
-						bucket.capacity);
-					++recordedDraws;
-				}
+				const org::services::BucketedDrawSource source{ frame.indirect.drawSignature, drawArgs, kShadowDrawBytes, argumentsOffset, counts, 0 };
+				recordedDraws += org::services::RecordBuckets(commands, source, 0, view.buckets,
+					[&](rhi::CommandList& a_list, const Draws::ShadowBucket& a_bucket, std::uint64_t) {
+						if (a_bucket.pipeline >= frame.indirect.pipelines.size())
+							return false;
+						std::uint32_t words[kDrawPushWords]{};
+						words[kShadowDrawPushSequences] = casterRowsRef.viewSlot;
+						words[kShadowDrawPushSequences + 1] = casterRowsRef.byteOffset;
+						// The rows word is 0, as in the Z-prepass's pulled draws. Each draw's row is its sequence's.
+						split(words + kShadowDrawPushMaterialRows, 0);
+						split(words + kShadowDrawPushVertexLayout, frame.indirect.vertexLayouts[a_bucket.pipeline]);
+						a_list.BindPipeline(frame.indirect.pipelines[a_bucket.pipeline]);
+						a_list.PushConstants(rhi::ShaderStage::AllGraphics, 0, kDrawPushBinding, 0, kDrawPushWords, words);
+						return true;
+					});
 				commands.EndPass();
 				if (nvCommands)
 					GpuCounters::PopCommandBufferRange(nvCommands, viewRange);
