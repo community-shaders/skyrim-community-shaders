@@ -8,6 +8,7 @@
 #include "SceneRenderer/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
+#include <ORGModuleServices/Async/PinnedVersions.h>
 #include <Tracy/Tracy.hpp>
 #include <ankerl/unordered_dense.h>
 
@@ -286,7 +287,7 @@ namespace DCLF::Features::Lod::LodGates
 		}
 
 		// Pending incoming nodes, read lock-free from any thread. A slot is written once and removal leaves a tombstone.
-		// Growth publishes a new table. The old one is freed once vetoReaders reaches 0 after that.
+		// Growth publishes a new table. The old one is freed once no reader can still have it.
 		struct VetoEntry
 		{
 			std::atomic<std::uintptr_t> key{ 0 };  // 0 empty, kTomb removed, else the NiAVObject
@@ -311,8 +312,7 @@ namespace DCLF::Features::Lod::LodGates
 			return static_cast<std::size_t>(h) & (a_capacity - 1);
 		}
 
-		std::atomic<VetoTable*> vetoTable{ nullptr };
-		std::atomic<std::uint32_t> vetoReaders{ 0 };
+		org::async::PinnedVersion<VetoTable> vetoTable;
 		std::atomic<std::uint32_t> openGates{ 0 };  // the veto stubs' fast test
 		std::atomic<std::uint32_t> flipActive{ 0 };
 		std::atomic<std::uint32_t> engineWork{ 0 };  // open + pending + deferred. At 0 the hooks take no lock
@@ -417,7 +417,7 @@ namespace DCLF::Features::Lod::LodGates
 			ankerl::unordered_dense::map<std::uintptr_t, GateRef> held;  // the latest gate holding each block
 			std::vector<Block> deferred;  // released once no flip is in progress
 			std::unique_ptr<VetoTable> table;
-			std::vector<std::unique_ptr<VetoTable>> retiredTables;
+			org::async::Retired<std::unique_ptr<VetoTable>> retiredTables;
 			std::uint64_t nextToken = 0;
 			bool orphans = false;
 		};
@@ -434,9 +434,7 @@ namespace DCLF::Features::Lod::LodGates
 
 		void FreeRetiredTables(EngineSide& a_side)
 		{
-			// Both seq_cst, so a reader that counts itself after this load already sees the new table.
-			if (!a_side.retiredTables.empty() && vetoReaders.load(std::memory_order_seq_cst) == 0)
-				a_side.retiredTables.clear();
+			a_side.retiredTables.Collect([](std::unique_ptr<VetoTable>&&) {});
 		}
 
 		VetoTable& RebuildVeto(EngineSide& a_side, std::size_t a_extra)
@@ -466,9 +464,9 @@ namespace DCLF::Features::Lod::LodGates
 					fresh->entries[slot].key.store(key, std::memory_order_relaxed);
 					++fresh->filled;
 				}
-			vetoTable.store(fresh.get(), std::memory_order_seq_cst);
+			const auto epoch = vetoTable.Publish(fresh.get());
 			if (a_side.table)
-				a_side.retiredTables.push_back(std::move(a_side.table));
+				a_side.retiredTables.Add(epoch, std::move(a_side.table));
 			a_side.table = std::move(fresh);
 			FreeRetiredTables(a_side);
 			return *a_side.table;
@@ -1202,9 +1200,8 @@ namespace DCLF::Features::Lod::LodGates
 		const auto key = reinterpret_cast<std::uintptr_t>(a_object);
 		if (key <= kTomb)
 			return false;
-		vetoReaders.fetch_add(1, std::memory_order_seq_cst);
 		bool vetoed = false;
-		if (const auto* table = vetoTable.load(std::memory_order_seq_cst)) {
+		if (const auto table = vetoTable.Read()) {
 			const auto mask = table->capacity - 1;
 			for (auto slot = Hash(key, table->capacity);; slot = (slot + 1) & mask) {
 				const auto& entry = table->entries[slot];
@@ -1217,7 +1214,6 @@ namespace DCLF::Features::Lod::LodGates
 				}
 			}
 		}
-		vetoReaders.fetch_sub(1, std::memory_order_release);
 		if (vetoed)
 			counters.vetoes.fetch_add(1, std::memory_order_relaxed);
 		return vetoed;

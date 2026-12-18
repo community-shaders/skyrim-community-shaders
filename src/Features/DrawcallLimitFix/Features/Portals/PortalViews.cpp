@@ -1746,18 +1746,9 @@ namespace DCLF
 		return { keys.shared.contains(a_key) || (a && keys.rooms.contains(a)) || (b && keys.rooms.contains(b)), kShared };
 	}
 
-	PortalViews::VisibleSetHold::VisibleSetHold()
-	{
-		// Count before the load, both seq_cst, so a publish that replaces this set sees the count.
-		auto& self = PortalViews::Get();
-		self.visibleReaders.fetch_add(1, std::memory_order_seq_cst);
-		set = self.visibleSet.load(std::memory_order_seq_cst);
-	}
-
-	PortalViews::VisibleSetHold::~VisibleSetHold()
-	{
-		PortalViews::Get().visibleReaders.fetch_sub(1, std::memory_order_release);
-	}
+	PortalViews::VisibleSetHold::VisibleSetHold() :
+		read(PortalViews::Get().visibleSet.Read())
+	{}
 
 	void PortalViews::AfterBuild()
 	{
@@ -1861,13 +1852,8 @@ namespace DCLF
 				});
 		}
 		const std::uint64_t generation = set->generation;
-		if (visibleOwned)
-			visibleRetired.push_back(std::move(visibleOwned));
 		visibleOwned = std::move(set);
-		visibleSet.store(visibleOwned.get(), std::memory_order_seq_cst);
+		visibleSet.Publish(visibleOwned);
 		visibleGeneration.store(generation, std::memory_order_release);
-		// A reader counted here may hold any retired set. With none, nothing can.
-		if (visibleReaders.load(std::memory_order_seq_cst) == 0)
-			visibleRetired.clear();
 	}
 }

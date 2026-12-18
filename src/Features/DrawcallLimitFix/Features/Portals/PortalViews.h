@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include <ORGModuleServices/Async/PublishedValue.h>
 #include <ankerl/unordered_dense.h>
 
 #include "SceneRenderer/Observe/ReportSchedule.h"
@@ -176,21 +177,20 @@ namespace DCLF
 
 		/**
 		 * @brief A lock-free hold on the newest VisibleSet, because MSVC's atomic shared_ptr takes a lock.
-		 * Any thread. Not freed while held. Null before the first publish.
+		 * Any thread, on the stack only. Not freed while held. Null before the first publish.
 		 */
 		class VisibleSetHold
 		{
 		public:
 			VisibleSetHold();
-			~VisibleSetHold();
 			VisibleSetHold(const VisibleSetHold&) = delete;
 			VisibleSetHold& operator=(const VisibleSetHold&) = delete;
-			const VisibleSet* get() const { return set; }
-			const VisibleSet* operator->() const { return set; }
-			explicit operator bool() const { return set != nullptr; }
+			const VisibleSet* get() const { return read.get(); }
+			const VisibleSet* operator->() const { return read.get(); }
+			explicit operator bool() const { return static_cast<bool>(read); }
 
 		private:
-			const VisibleSet* set = nullptr;
+			org::async::PublishedValue<const VisibleSet>::Reader read;
 		};
 		/** @brief From now on Build publishes a VisibleSet every frame. */
 		void PublishVisibleSets() { publishVisible.store(true, std::memory_order_release); }
@@ -427,13 +427,11 @@ namespace DCLF
 		Portals::ContextHold mainContext;
 		std::uint64_t contextGeneration = 0;
 
-		// Replaced VisibleSets are freed at a publish that sees no reader. Readers count themselves before loading.
+		// A replaced VisibleSet is freed at a later publish once no VisibleSetHold can have it.
 		std::atomic<bool> publishVisible{ false };
-		std::atomic<const VisibleSet*> visibleSet{ nullptr };
-		std::atomic<std::uint32_t> visibleReaders{ 0 };
+		org::async::PublishedValue<const VisibleSet> visibleSet;
 		std::atomic<std::uint64_t> visibleGeneration{ 0 };
-		std::shared_ptr<const VisibleSet> visibleOwned;
-		std::vector<std::shared_ptr<const VisibleSet>> visibleRetired;
+		std::shared_ptr<const VisibleSet> visibleOwned;  // Build's thread: the set it published last
 		std::shared_ptr<const VisibleSet::GraphKeys> graphKeys;  // reused while the graph's counts hold
 		Reports::Window visibleReports;                          // RoomVisibility's line every 300 sets
 

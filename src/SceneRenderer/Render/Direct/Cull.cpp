@@ -13,6 +13,7 @@
 #include "SceneRenderer/Settings/Toggles.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
 
+#include <ORGModuleServices/Async/PublishedValue.h>
 #include <Tracy/Tracy.hpp>
 
 #include <emmintrin.h>
@@ -113,15 +114,7 @@ namespace SceneRenderer::Direct
 		};
 		RowStash rowStash;  // one producer at a time
 
-		// Readers count themselves before loading, both sides seq_cst. A publish that sees no reader frees what it replaced,
-		// otherwise the replaced frames wait for a publish that sees none.
-		struct Held
-		{
-			std::shared_ptr<const CullFrame> frame;
-		};
-		std::atomic<const Held*> latest{ nullptr };
-		std::atomic<std::uint32_t> latestReaders{ 0 };
-		std::vector<const Held*> retired;  // publisher only
+		org::async::PublishedValue<const CullFrame> latest;
 
 		struct Waiter
 		{
@@ -651,15 +644,7 @@ namespace SceneRenderer::Direct
 		if (a_frame->set && a_frame->waterSites)
 			batches += static_cast<std::uint32_t>(a_frame->set->List(ViewType::Water).size());
 		a_frame->pendingStamps.store(batches, std::memory_order_relaxed);
-		auto* held = new Held{ a_frame };
-		const Held* replaced = latest.exchange(held, std::memory_order_seq_cst);
-		if (replaced)
-			retired.push_back(replaced);
-		if (latestReaders.load(std::memory_order_seq_cst) == 0) {
-			for (const Held* old : retired)
-				delete old;
-			retired.clear();
-		}
+		latest.Publish(a_frame);
 		RunReady();
 		if (a_frame->pendingStamps.fetch_sub(1, std::memory_order_acq_rel) == 1 && a_frame->reportsVisibility)
 			DiffVisibility(*a_frame);
@@ -667,14 +652,7 @@ namespace SceneRenderer::Direct
 
 	void DropCullFrame()
 	{
-		const Held* replaced = latest.exchange(nullptr, std::memory_order_seq_cst);
-		if (replaced)
-			retired.push_back(replaced);
-		if (!retired.empty() && latestReaders.load(std::memory_order_seq_cst) == 0) {
-			for (const Held* old : retired)
-				delete old;
-			retired.clear();
-		}
+		latest.Publish(nullptr);
 	}
 
 	void AfterCullFrame(std::uint32_t a_sceneFrame, std::function<void(const std::shared_ptr<const CullFrame>&)> a_then)
@@ -685,11 +663,7 @@ namespace SceneRenderer::Direct
 
 	std::shared_ptr<const CullFrame> LatestCullFrame()
 	{
-		latestReaders.fetch_add(1, std::memory_order_seq_cst);
-		const Held* held = latest.load(std::memory_order_seq_cst);
-		std::shared_ptr<const CullFrame> frame = held ? held->frame : nullptr;
-		latestReaders.fetch_sub(1, std::memory_order_release);
-		return frame;
+		return latest.Load();
 	}
 
 	// ---- Wide kernel support. The level comes from ORGModuleServices' sphere cull. ----
