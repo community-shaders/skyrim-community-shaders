@@ -69,6 +69,8 @@ The shipped configs:
 |---|---|
 | `base` | what every run shares: autoload save (`game.autoload_mod`, turned off when `game.save` names a save; `game.autoload_save` pins it to Save95's guard fight), Telemetry off, `DXVK_DEBUG=hang`, Nsight layer off, the live-image check, off (`expect.live_frames = 0`; its D3D11 fallback shots read black in guest) |
 | `guest`, `native-vulkan`, `native-d3d12` | the three modes; guest and native run every port |
+| `native-vulkan-lockstep`, `native-d3d12-lockstep` | native with "Multithreaded engine" off (`org.lockstep`): no render thread, input, update and render in order on the main thread; compose them like the modes, `native-vulkan-lockstep+quick` |
+| `compat-foreigndepth` | a foreign full-screen draw on the side device that samples the engine's depth and main colour (`foreigndepth <updates>`, made through stubs outside CS so Tripwire routes it as another plugin's), a present shot of the overlay, and `foreigndepth check`, which fails the run when native made no engine texture mirror; compose it, `native-vulkan-lockstep+compat-foreigndepth` |
 | `d3d11` | plain D3D11 mode, the render graph off (`CS_ORG=0`); compose it, `d3d11+quick` |
 | `quick` | god mode, the guard fight stopped (`tai`, `tcai`) and time held, a shot 6 s after world-ready (past the fade-in), then exit; compose it, `native-vulkan+quick`, `d3d11+quick` |
 | `compat-render` | mod compatibility (rendering and HUD; `docs/development/mod-compatibility.md`): its mods on (`game.mods_on`), bandits placed, an iron sword swung, a bow drawn, aimed and shot (`attack` steps), a coc into Dragonsreach; compose it with a mode, `guest+compat-render`; `--set build.cs_off=true` for the load check without CS |

@@ -1,0 +1,71 @@
+# Another plugin's draw that binds the engine's scene depth and main colour: the "foreigndepth" command draws from code outside CS
+# and the game (Testing/ForeignDepth.h), as a plugin's draw on the engine's context. Native reads both through their mirrors on the
+# side device (ForeignDraws/EngineMirrors.h). The presented shot in native is the overlay alone: the scene's colour in an inset at
+# the top left, green where the depth holds geometry, clear over the sky. A null engine view would leave the inset black and no
+# green. "foreigndepth check" fails the run when native's side device read no engine texture.
+# Compose it with a mode: native-vulkan+compat-foreigndepth, native-vulkan-lockstep+compat-foreigndepth,
+# native-d3d12-lockstep+compat-foreigndepth, guest+compat-foreigndepth.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "foreigndepth"
+arg = "100000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "start"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "overlay"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "foreigndepth"
+arg = "check"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "overlay"]
+no_log = ["foreigndepth: the side device read no engine texture"]
