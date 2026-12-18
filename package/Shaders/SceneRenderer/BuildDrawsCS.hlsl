@@ -257,6 +257,9 @@ static uint StrictGatesIndex;
 static uint StrictContext;
 // A sun view under kCullMinTexels. The least bound radius a caster keeps, in world units.
 static float MinCasterRadius;
+// A view set's least projected radius in pixels, and its projection's pixels per unit at unit distance (kCullMinProjected).
+static float MinPixels;
+static float PixelScale;
 
 // The placement rows the culling reads.
 struct PlacementRows
@@ -304,6 +307,9 @@ void LoadViewLatch()
 	PipelineMapOffset = latch.Load(LatchOffset + 192);
 	SlotLayoutsOffset = latch.Load(LatchOffset + 336);
 	MinCasterRadius = asfloat(latch.Load(LatchOffset + 340));
+	const float2 projected = asfloat(latch.Load2(LatchOffset + 408));
+	MinPixels = projected.x;
+	PixelScale = projected.y;
 	SunState = latch.Load(LatchOffset + 196);
 	TreeHeight = asfloat(latch.Load2(LatchOffset + 200));
 	FadeEye = asfloat(latch.Load4(LatchOffset + 208));
@@ -933,6 +939,19 @@ bool Culled(float3 boundCentre, float boundRadius)
 	return ViewCullCornersReject(ViewProj, centre, boundRadius, !NoNearPlane());
 }
 
+// A view set's sphere reach (kCullSphere, the sphere in CullPlanes[5]) and least projected size (kCullMinProjected).
+bool ReachRejected(float3 a_centre, float a_radius)
+{
+	// Absolute, so the margin grows the sphere, as for the parabolic sphere.
+	if ((CullFlags & 0x400000) != 0 && ViewCullSphereReject(float4(CullPlanes[5].xyz, CullPlanes[5].w + CullMargin), a_centre, a_radius))
+		return true;
+	if ((CullFlags & 0x800000) != 0) {
+		const precise float3 fromEye = a_centre - CullEye;
+		return ViewCullProjectedReject(fromEye, a_radius, PixelScale, MinPixels);
+	}
+	return false;
+}
+
 bool ParabolicRejected(float3 a_centre, float a_radius)
 {
 	// Absolute, so the margin grows the sphere. The plane moves only for the back hemisphere, whose test a bound near the plane can fail.
@@ -1428,7 +1447,7 @@ void BuildInput(uint draw, DrawInputWords a_words)
 		count.InterlockedAdd(kCountTested, 1, scratch);
 		const float4 bound = ObjectRow(objectIndex, kObjectBoundRow);  // world centre, radius
 		frustumRejected = phase == kPhaseOne ? MainFrustumRejected(objectIndex) :
-			(phase != kPhaseTwo && (Parabolic() ? ParabolicRejected(bound.xyz, bound.w) : Culled(bound.xyz, bound.w)));
+			(phase != kPhaseTwo && (Parabolic() ? ParabolicRejected(bound.xyz, bound.w) : (Culled(bound.xyz, bound.w) || ReachRejected(bound.xyz, bound.w))));
 		// A portal-strict point light's view, gated by the caster's rooms and room frusta.
 		if (!frustumRejected && phase == kPhaseSingle && StrictContext != 0)
 			frustumRejected = StrictGateRejects(StrictGatesIndex, LightContextsIndex, ObjectGatesIndex, StrictContext - 1, objectIndex, bound.xyz, bound.w + CullMargin);

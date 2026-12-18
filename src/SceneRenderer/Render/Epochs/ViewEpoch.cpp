@@ -102,6 +102,29 @@ namespace SceneRenderer
 					LatchWrite(*a_shape.latch, a_what, a_latchRun, layout.ClassMapOffset() + kClassHeaderWords * 4, std::as_bytes(std::span(classOf)));
 			}
 
+			/** @brief A face's cull shape into its latch: planes 0-4 as absolute planes, the sphere in plane 5, the least projected size. */
+			void ApplyCullShape(const org::cpu::CullShape& a_cull, BuildDrawsLatch& a_latch)
+			{
+				if (!a_latch.cullFlags)
+					return;  // an untested view tests nothing
+				const std::uint32_t planes = a_cull.planeMask & 0x1Fu;
+				for (std::uint32_t p = 0; p < 5; ++p)
+					if (planes & (1u << p))
+						std::memcpy(a_latch.cullPlanes[p], a_cull.planes[p].data(), sizeof(a_latch.cullPlanes[p]));
+				a_latch.cullPlaneMask = planes;
+				if (a_cull.flags & org::cpu::CullShape::kSphere) {
+					std::memcpy(a_latch.cullPlanes[5], a_cull.sphere.data(), sizeof(a_latch.cullPlanes[5]));
+					a_latch.cullFlags |= kCullSphere;
+				}
+				if ((a_cull.flags & org::cpu::CullShape::kMinProjected) && a_cull.pixelScale > 0.0f) {
+					a_latch.minPixels = a_cull.minPixels;
+					a_latch.pixelScale = a_cull.pixelScale;
+					a_latch.cullFlags |= kCullMinProjected;
+				}
+				if (a_cull.flags & org::cpu::CullShape::kNoNearPlane)
+					a_latch.cullFlags |= kCullNoNearPlane;
+			}
+
 			// Per view, the latch regions already holding the shape's maps and face tables. Render thread.
 			std::array<Draws::LatchRegionsHeld, Api::kMaxViewSets> viewShapeRegions;
 		}
@@ -322,6 +345,7 @@ namespace SceneRenderer
 			// A covered frame always has a ready installed payload.
 			PayloadLatch(*InstalledPayload(), latch);
 			LatchCullCamera(latch, face.viewProj, face.eye);
+			ApplyCullShape(face.cull, latch);
 			latch.bucketMapOffset = region + layout.MapOffset();
 			latch.bucketTableOffset = region + layout.TableOffset(f);
 			latch.classMapOffset = classMap ? region + layout.ClassMapOffset() : 0u;

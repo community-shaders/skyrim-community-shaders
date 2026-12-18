@@ -38,6 +38,7 @@
 #include <span>
 #include <vector>
 #include <ORGModuleServices/Async/PublishedValue.h>
+#include <ORGModuleServices/Cpu/CullShape.h>
 
 namespace SceneRenderer
 {
@@ -297,6 +298,8 @@ namespace SceneRenderer::Draws
 		std::span<const std::byte> block;  // written when not empty
 		std::array<float, 16> viewProj{};
 		RE::NiPoint3 eye;
+		// What the cull tests on top of the frustum: absolute planes 0-4, a sphere reach and a least projected size.
+		org::cpu::CullShape cull;
 	};
 
 	/** @brief What a view's revision shapes read from the frame. */

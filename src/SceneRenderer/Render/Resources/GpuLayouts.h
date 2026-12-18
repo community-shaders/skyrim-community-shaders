@@ -422,7 +422,8 @@ namespace SceneRenderer::Draws
 		std::uint32_t previousVisibilityStamp = ~0u;
 		// Rows in the frame's animated copy, at byte 404. BuildDrawsCS reads the installed row for a header naming one past it.
 		std::uint32_t animatedRowsCount = 0;
-		std::uint32_t latchPad[2]{};
+		// Under kCullMinProjected: the least projected radius in pixels, and the projection's pixels per unit at unit distance.
+		float minPixels = 0.0f, pixelScale = 0.0f;
 	};
 	// focusRoot for a target that is not a listed root, so no input matches.
 	constexpr std::uint32_t kFocusRootNone = 0xFFFFFFFFu;
@@ -432,6 +433,7 @@ namespace SceneRenderer::Draws
 	constexpr std::uint32_t kLatchFadeRootBoundsOffset = 344;
 	// Byte offset that CullEye.hlsli reads as kLatchCullEye.
 	constexpr std::uint32_t kLatchCullEyeOffset = 368;
+	static_assert(offsetof(BuildDrawsLatch, minPixels) == 408, "BuildDrawsCS reads minPixels and pixelScale at byte 408");
 	static_assert(sizeof(BuildDrawsLatch) == 416 && offsetof(BuildDrawsLatch, previousVisibilityStamp) == 400 && offsetof(BuildDrawsLatch, animatedRowsCount) == 404 && offsetof(BuildDrawsLatch, materialRowsRef) == 384 && offsetof(BuildDrawsLatch, animatedRowsRef) == 392 &&
 				  offsetof(BuildDrawsLatch, cullEye) == kLatchCullEyeOffset && offsetof(BuildDrawsLatch, animatedRowsLo) == 348 && offsetof(BuildDrawsLatch, frameRowsRef) == 356 && offsetof(BuildDrawsLatch, fadeRootBoundsIndex) == kLatchFadeRootBoundsOffset && offsetof(BuildDrawsLatch, slotLayoutsOffset) == 336 && offsetof(BuildDrawsLatch, minCasterRadius) == 340 && offsetof(BuildDrawsLatch, portalProgramsIndex) == kLatchPortalProgramsOffset &&
 				  offsetof(BuildDrawsLatch, lightContextsIndex) == 324 && offsetof(BuildDrawsLatch, strictContext) == 332 && offsetof(BuildDrawsLatch, terrainNear) == 304 && offsetof(BuildDrawsLatch, classTableOffset) == 292 &&
@@ -657,6 +659,10 @@ namespace SceneRenderer::Draws
 		std::uint32_t ClassMapOffset() const { return ClassTableOffset() + (kClassHeaderWords + classes * kClassWords) * static_cast<std::uint32_t>(sizeof(std::uint32_t)); }
 		std::uint32_t Bytes() const { return ClassMapOffset() + (kClassHeaderWords + classMapWords) * static_cast<std::uint32_t>(sizeof(std::uint32_t)); }
 	};
+	// A view set's reach: cullPlanes[5] holds a world sphere (centre, radius) a bound must touch, and cullPlaneMask leaves plane 5 out.
+	constexpr std::uint32_t kCullSphere = 0x400000;
+	// A view set's least projected size: bounds whose projected radius is under minPixels are dropped.
+	constexpr std::uint32_t kCullMinProjected = 0x800000;
 	// A clamped view (0xE) pancakes casters in front of its near plane onto it, so the near plane rejects nothing.
 	constexpr std::uint32_t kCullNoNearPlane = 0x200;
 	// Which caster class a shadow view draws. The volumetric copy draws only volumetric-only casters, other class-split views the rest.
