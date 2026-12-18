@@ -55,9 +55,8 @@ namespace Snapshot
 		/** @brief Drops every key. */
 		void Clear();
 
-		/** @brief Keys held, and Evaluate calls that blended since the last take (for a stats line). */
+		/** @brief Keys held, for a stats line. */
 		std::size_t Size() const { return entries.size(); }
-		std::uint64_t TakeBlended() { return std::exchange(blended, 0); }
 
 	private:
 		/** @brief A key's values: element-wise lerp; a point (the first three floats of each stride) that moved more than 1024 units breaks. */
@@ -80,7 +79,6 @@ namespace Snapshot
 		std::uint64_t epoch = 0;
 		std::uint64_t lastSet = 0, sets = 0;
 		bool feeding = false;
-		std::uint64_t blended = 0;
 		std::vector<float> scratch;
 	};
 }

@@ -137,12 +137,6 @@ namespace DCLF::Scene
 		passesFull.store(a_full, std::memory_order_release);
 	}
 
-	bool Coordinator::SceneTaskInFlight() const
-	{
-		const auto* pump = scenePump.load(std::memory_order_acquire);
-		return pump && !pump->IsIdle();
-	}
-
 	Coordinator::ScenePumpState Coordinator::DescribeScenePump() const
 	{
 		ScenePumpState state;

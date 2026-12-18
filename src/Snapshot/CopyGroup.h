@@ -15,8 +15,7 @@
 *
 * The members read the simulation publication (Simulation/Publication.h) and CS's mirrors, not the engine's scene, so nothing waits
 * for the group: the engine's later writers (stages 5-9) start at the update's seal, some in guest before it
-* (SideEffects::ReleaseWriters), the update's end does not join it, and the jobs that walk the scene's structure run at the sync point
-* (SubmitStructure).
+* (SideEffects::ReleaseWriters), and the update's end does not join it.
 *
 * A group outside Main::Update (a loading screen's frame, a frame of a cell change) starts at once, releases nothing and is sealed by
 * the next update's Open.
@@ -72,15 +71,6 @@ namespace Snapshot::CopyGroup
 	/** @brief Any thread. Runs a_job once, whole, as a member of the collecting (or next) group: a Preparation job from its start. */
 	void Submit(const char* a_name, std::function<void()> a_job);
 
-	/**
-	* @brief Any thread. A job that walks the engine's scene structure. It runs at the next sync point on the main thread, where no writer of the
-	* step runs (RunAtSyncPoint). In an update where no step starts (a paused game, frozen time, a load) and in a frame outside an
-	* update (a loading screen's), Open runs the queued ones as members of its group.
-	*/
-	void SubmitStructure(const char* a_name, std::function<void()> a_job);
-
-	/** @brief Main thread, at the sync point (the step's jobs done): runs the structure jobs queued since the last one. */
-	void RunAtSyncPoint();
 
 	/**
 	* @brief Main thread, the update's game-side end, after its renders on this thread (a_renders, 0 for a dropped update): the group

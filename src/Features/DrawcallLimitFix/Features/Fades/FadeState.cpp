@@ -474,27 +474,6 @@ namespace DCLF::FadeState
 		return state;
 	}
 
-	bool WriteNode(RE::NiAVObject& a_node, const FadeNodeState& a_state)
-	{
-		const float fadeBefore = At<float>(&a_node, 0x130);
-		const std::uint8_t levelBefore = At<std::uint8_t>(&a_node, 0x152) & 0xF;
-		std::atomic_ref<std::uint32_t> flags(At<std::uint32_t>(&a_node, 0xF4));
-		if (a_state.flags & kFadeFlagFadedIn)
-			flags.fetch_or(kFadeFlagFadedIn, std::memory_order_relaxed);
-		else
-			flags.fetch_and(~kFadeFlagFadedIn, std::memory_order_relaxed);
-		At<float>(&a_node, 0x130) = a_state.currentFade;
-		At<float>(&a_node, 0x134) = a_state.snapRadius;
-		At<std::int32_t>(&a_node, 0x13C) = a_state.lastVisible;
-		At<float>(&a_node, 0x140) = a_state.amountFade;
-		At<float>(&a_node, 0x144) = a_state.metric;
-		At<float>(&a_node, 0x148) = a_state.previousMetric;
-		At<float>(&a_node, 0x14C) = a_state.blend;
-		At<std::uint8_t>(&a_node, 0x152) = static_cast<std::uint8_t>(a_state.levels);
-		At<std::uint8_t>(&a_node, 0x153) = static_cast<std::uint8_t>(a_state.levels >> 8);
-		return a_state.currentFade != fadeBefore || (a_state.levels & 0xF) != levelBefore;
-	}
-
 	std::size_t NodeBytes(std::uint32_t a_plan)
 	{
 		return a_plan == kFadeRootTree ? 0x1B8 : a_plan == kFadeRootLeaf ? 0x170 : 0x158;

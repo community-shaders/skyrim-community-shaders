@@ -36,8 +36,6 @@ namespace RenderGraph::Engine::Tripwire
 {
 	namespace
 	{
-		std::atomic<std::uint64_t> g_unbackedDrops{ 0 };
-
 		/**
 		 * @brief Drops a context call that passes an unbacked handle, in both graph modes, before it reaches DXVK or a native
 		 * service. Clears go silently, other work is a tap error.
@@ -47,7 +45,6 @@ namespace RenderGraph::Engine::Tripwire
 			for (const void* object : a_objects) {
 				if (!object || !IsUnbacked(object))
 					continue;
-				g_unbackedDrops.fetch_add(1, std::memory_order_relaxed);
 				if (!a_clear) {
 					const auto name = Describe(object).name;
 					Frame::Driver::NoteUnbackedUse(name, fmt::format("{} on the unbacked \"{}\" through the {} context", a_method, name, Frame::Driver::ModeName()));
@@ -870,8 +867,4 @@ namespace RenderGraph::Engine::Tripwire
 	}
 
 
-	std::uint64_t UnbackedDrops()
-	{
-		return g_unbackedDrops.load(std::memory_order_relaxed);
-	}
 }

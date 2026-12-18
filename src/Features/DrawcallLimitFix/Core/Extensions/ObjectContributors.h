@@ -50,9 +50,6 @@ namespace DCLF::Api
 		std::uint8_t contributorBits = 0;
 
 		std::uint64_t PropertyFlags() const { return property.flags; }  // BSShaderProperty::EShaderPropertyFlag bits
-		float PropertyAlpha() const { return property.alpha; }
-		std::uint32_t MaterialFeature() const { return property.feature; }  // BSShaderMaterial::Feature
-		bool HasMaterial() const { return property.material != nullptr; }
 		bool Fact(ReferenceFactId a_fact) const { return a_fact.index < 32 && ((referenceFacts >> a_fact.index) & 1u); }
 		bool Skinned() const { return leaf.Skinned(); }
 	};

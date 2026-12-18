@@ -197,11 +197,6 @@ namespace Snapshot::EngineReads
 		return previous;
 	}
 
-	std::uint8_t CurrentKind() noexcept
-	{
-		return g_kind.load(std::memory_order_relaxed);
-	}
-
 	const std::atomic<std::uint8_t>* CurrentKindAddress() noexcept
 	{
 		return &g_kind;

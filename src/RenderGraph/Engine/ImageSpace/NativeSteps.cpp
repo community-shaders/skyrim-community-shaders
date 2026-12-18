@@ -45,17 +45,6 @@ namespace RenderGraph::Engine::ImageSpace
 			return state;
 		}
 
-		void TextureTargets(const RE::BSImagespaceShader& a_shader, std::int32_t& a_input, std::int32_t& a_output)
-		{
-			const auto& textures = static_cast<const RE::ImageSpaceEffect&>(a_shader).effectTextures;
-			const auto targetOf = [&](std::uint16_t a_index) {
-				const auto* texture = a_index < textures.capacity() ? textures[a_index] : nullptr;
-				return texture ? static_cast<std::int32_t>(texture->renderTarget) : -1;
-			};
-			a_output = targetOf(0);
-			a_input = targetOf(1);
-		}
-
 		bool SlotTexture(const RE::BSImagespaceShader& a_shader, std::uint32_t a_slot, std::int32_t& a_target, ID3D11ShaderResourceView*& a_view)
 		{
 			a_target = -1;

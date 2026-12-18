@@ -96,7 +96,6 @@ namespace DCLF::Features::Effects
 		inline constexpr std::uint32_t Deferred = 1u << 27;
 	}
 	inline constexpr std::uint32_t kEffectPassEnumBase = 0x4000002Cu;
-	inline constexpr std::uint32_t EffectPassEnum(std::uint32_t a_descriptor) { return a_descriptor + kEffectPassEnumBase; }
 
 	// Frame constant rows in PS b13. Effect.hlsl reads them as DCLFEffectCamera, DCLFEffectDLightColor, DCLFEffectBlood and
 	// DCLFEffectCloudLightColor.

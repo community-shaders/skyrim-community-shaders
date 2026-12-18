@@ -964,11 +964,6 @@ namespace DCLF::SceneCapture
 		}
 	}
 
-	void NoteOutOfWorld()
-	{
-		outOfWorld.fetch_add(1, std::memory_order_relaxed);
-	}
-
 	namespace
 	{
 		struct SequenceTag;

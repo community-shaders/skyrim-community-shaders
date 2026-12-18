@@ -41,7 +41,7 @@ namespace DCLF::ScenePublish::TreeLane
 		Lane* g_lane = nullptr;  // set at install and never changed or destroyed: nothing may release engine objects at the process's end
 		MainOwned g_mainOwned = nullptr;
 		void (*g_wake)() = nullptr;
-		std::atomic<std::uint64_t> g_first{ 0 }, g_applied{ 0 };
+		std::atomic<std::uint64_t> g_applied{ 0 };
 		char g_roots[static_cast<std::size_t>(Root::kCount)];  // the named roots' keys
 
 		struct
@@ -139,8 +139,6 @@ namespace DCLF::ScenePublish::TreeLane
 
 	void Attached(const RE::NiAVObject& a_root, Root a_under, std::uint64_t a_number, std::shared_ptr<const SceneCapture::Records> a_captured, std::shared_ptr<const AttachValues> a_values)
 	{
-		if (a_under == Root::World)
-			g_first.store(a_number, std::memory_order_relaxed);
 		SendAttached(a_root, &g_roots[static_cast<std::size_t>(a_under)], 0, a_number, std::move(a_captured), std::move(a_values));
 	}
 
@@ -290,7 +288,6 @@ namespace DCLF::ScenePublish::TreeLane
 	Tree& LaneTree() { return g_lane->tree; }
 	Tree::Reader Read() { return g_lane->tree.Read(); }
 	std::uint64_t Applied() { return g_applied.load(std::memory_order_acquire); }
-	std::uint64_t FirstCapture() { return g_first.load(std::memory_order_relaxed); }
 
 	std::string Stats()
 	{

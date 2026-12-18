@@ -40,9 +40,6 @@ struct UnifiedWater : OverlayFeature
 	/** @brief What the SetupGeometry hook would apply to a water draw now. DCLF's water port computes the same values from it. */
 	FlowRewrite GetFlowRewrite() const;
 
-	/** @brief The LOD water root (BGSTerrainManager's "WaterLOD" node) the tiles hang under, or null. */
-	RE::NiNode* GetWaterLODRoot() const;
-
 	/** @brief Hook that overrides water shader material parameters during water initialization. */
 	struct TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams
 	{

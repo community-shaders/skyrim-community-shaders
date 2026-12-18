@@ -147,15 +147,6 @@ namespace DCLF
 		/** @brief Any thread. The unheld roots owner's child edits since the start. */
 		static std::uint64_t UnheldEdits();
 
-		/**
-		 * @brief Checks the frame start's premise that nothing attaches or detaches in the world while the update's copy group is open or running.
-		 */
-		struct WindowEdits
-		{
-			std::uint64_t renderThread = 0, otherThreads = 0;
-			std::uint32_t firstThread = 0;
-		};
-		static WindowEdits TakeWindowEdits();
 		/** @brief Any thread. Held detaches PushCaptured pushed ahead of a capture of their root since the last call. */
 		static std::uint64_t TakeHeldDetachesBeforeCapture();
 

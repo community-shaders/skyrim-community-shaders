@@ -14,8 +14,6 @@ namespace DCLF::RoomVisibility
 	void Preflight();
 	/** @brief Main thread, at Main::Update's entry. DCLF answers from the first on. */
 	void SetLive();
-	/** @brief DCLF's answer for a_key from the newest VisibleSet, true without one. Any thread. Reads no engine memory. */
-	bool DclfAnswer(const void* a_key);
 	/** @brief The calls answered since the last Take, by DCLF and by the engine. */
 	struct Answers
 	{

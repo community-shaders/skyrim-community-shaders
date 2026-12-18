@@ -46,8 +46,6 @@ namespace DCLF
 		void StripFrameViews(MaterialRecord& a_record, std::uint32_t a_passDescriptor);
 		/** @brief Whether a pass descriptor's t11 is the character light's. */
 		bool FrameCharacterLight(std::uint32_t a_passDescriptor);
-		/** @brief The character light view a live evaluation bound at t11, or null. */
-		ID3D11ShaderResourceView* CharacterLightView(const MaterialRecord& a_live, std::uint32_t a_passDescriptor);
 
 		/** @brief Pure. The character light view the frame gives: vanilla's render target, else TruePBR's. Null while neither has one, as while a cell loads. */
 		ID3D11ShaderResourceView* FrameCharacterLightView(const MaterialPort::MaterialFrame& a_frame);

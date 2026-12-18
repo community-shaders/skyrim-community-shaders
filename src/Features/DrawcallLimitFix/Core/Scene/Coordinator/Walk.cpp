@@ -664,18 +664,6 @@ namespace DCLF::Scene
 		WriteLayer(geometry, leaf, *trackedEntry, objectId, a_bucket == Ineligible::None && !shadowOnly, keepHalf, timer);
 	}
 
-	bool Coordinator::WriteObject(RE::BSGeometry* geometry, Tracked& a_tracked, PartTimer& timer, Ineligible& a_bucket)
-	{
-		EvalCounters counters;
-		EvalResult result;
-		{
-			ShardScope scope(*this, false, &counters.mirror);
-			EvaluateWrite(geometry, a_tracked, counters, result, timer);
-		}
-		MergeCounters(counters);
-		return MergeWrite(geometry, a_tracked, result, timer, a_bucket);
-	}
-
 	void Coordinator::WriteLayer(RE::BSGeometry* a_geometry, const SceneCapture::LeafView& a_leaf, Tracked& a_tracked, std::uint32_t a_base, bool a_member, bool a_keepMember,
 		PartTimer& a_timer)
 	{
@@ -1244,13 +1232,6 @@ namespace DCLF::Scene
 		}
 	}
 
-	void Coordinator::ReleaseRootOwners()
-	{
-		for (auto& [root, owner] : rootOwners)
-			HandBack(std::move(owner));
-		rootOwners.clear();
-	}
-
 	RE::NiPointer<RE::NiAVObject> Coordinator::OwnedRoot(const RE::NiAVObject* a_root)
 	{
 		if (!a_root)
@@ -1311,11 +1292,6 @@ namespace DCLF::Scene
 		if (bucket != Tracked::kNoBucket)
 			++buckets[bucket];
 		a_tracked.bucket = bucket;
-	}
-
-	std::uint32_t Coordinator::PerFrameTraits(const Tracked& a_tracked, const RE::BSGeometry& a_geometry) const
-	{
-		return PerFrameTraitsOf(PerFrameEntryClass(a_tracked.entryClass), a_tracked.owner.everyFrame, a_tracked.categoryNode, a_geometry);
 	}
 
 	std::uint32_t Coordinator::PerFrameTraitsOf(bool a_entryClassTrait, bool a_ownerClassTrait, const RE::NiNode* a_categoryNode, const RE::BSGeometry& a_geometry) const

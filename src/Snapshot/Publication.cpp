@@ -159,7 +159,6 @@ namespace Snapshot
 
 		std::atomic<std::uint64_t> g_currentId{ 0 };
 		std::atomic<std::uint64_t> g_lastGameId{ 0 };       // the newest game update's snapshot id published
-		std::atomic<std::uint64_t> g_lastRenderFrame{ 0 };  // the render frame of the newest adoption
 		// The window proc's newest resize request: the size (width in the low word) and its serial, the serial stored last.
 		std::atomic<std::uint64_t> g_windowSize{ 0 };
 		std::atomic<std::uint64_t> g_windowSizeSerial{ 0 };
@@ -808,7 +807,6 @@ namespace Snapshot
 		side.render.delta = side.lastAdopt.time_since_epoch().count() ? std::chrono::duration<float>(now - side.lastAdopt).count() : 0.0f;
 		side.lastAdopt = now;
 		side.render.frame = RenderGraph::FrameClock::BeginFrame();
-		g_lastRenderFrame.store(side.render.frame, std::memory_order_release);
 		stats.renders.fetch_add(1, std::memory_order_relaxed);
 		Retire::DrainRender();
 		if (auto taken = hold ? nullptr : Slot().Take()) {
@@ -934,11 +932,6 @@ namespace Snapshot
 	std::uint64_t LastGameId()
 	{
 		return g_lastGameId.load(std::memory_order_acquire);
-	}
-
-	std::uint64_t LastRenderFrame()
-	{
-		return g_lastRenderFrame.load(std::memory_order_acquire);
 	}
 
 	namespace

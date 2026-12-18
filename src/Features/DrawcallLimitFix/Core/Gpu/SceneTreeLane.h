@@ -88,8 +88,6 @@ namespace DCLF::ScenePublish::TreeLane
 	Tree::Reader Read();
 	/** @brief Every attach numbered below it is in the newest version. Any thread: read it before the version. */
 	std::uint64_t Applied();
-	/** @brief The number of the world root's own capture, 0 before it. */
-	std::uint64_t FirstCapture();
 
 	std::string Stats();
 }

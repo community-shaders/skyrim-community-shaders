@@ -341,15 +341,6 @@ namespace DCLF::Draws
 			return Parts().chains.Settle();
 		}
 
-		std::string PendingParts()
-		{
-			const auto& chains = Parts().chains;
-			std::string out;
-			for (const auto& pending : chains.Pending())
-				out += fmt::format("{}{} v{}{}", out.empty() ? "" : ", ", kPartNames[pending.chain], pending.version, pending.done ? " (done)" : "");
-			return fmt::format("{}; {} suspensions since the report", out.empty() ? std::string("none") : out, chains.Suspensions());
-		}
-
 		bool Post(const std::shared_ptr<const PayloadSource>& a_source, const std::shared_ptr<org::runtime::IUploadService>& a_uploads)
 		{
 			auto& s = Parts();

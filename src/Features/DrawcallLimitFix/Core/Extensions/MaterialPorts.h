@@ -259,8 +259,6 @@ namespace DCLF::Extensions
 	void CapturePort(std::uint8_t a_kind, const RE::BSShaderProperty& a_property, const void*& a_emissive, std::uint32_t& a_feature, std::array<float, 8>& a_values);
 	/** @brief Port a_kind's derive. Returns why the object stays native, or None. */
 	Ineligible DerivePort(std::uint8_t a_kind, const SceneCapture::PropertyRecord& a_property, const SceneCapture::LeafView& a_leaf, LightingDescriptors& a_out);
-	/** @brief Port a_kind's variant bits, for the census. */
-	std::uint32_t PortVariants(std::uint8_t a_kind, const SceneCapture::PropertyRecord& a_property, const SceneCapture::LeafView& a_leaf);
 	/** @brief Port a_kind's evaluation of a_snapshot. Returns false if not covered. */
 	bool EvaluatePort(std::uint8_t a_kind, const MaterialPort::MaterialSnapshot& a_snapshot, std::uint32_t a_passDescriptor, const MaterialPort::MaterialFrame& a_frame,
 		MaterialRecord& a_out);

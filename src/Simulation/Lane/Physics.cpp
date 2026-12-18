@@ -285,11 +285,6 @@ namespace Simulation::Physics
 		}
 	}
 
-	bool StepRunning() noexcept
-	{
-		return g_installed && Beside();
-	}
-
 	bool WaitStepEnd() noexcept
 	{
 		if (!g_installed)

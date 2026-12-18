@@ -1162,10 +1162,4 @@ namespace DCLF
 		const auto* catalog = FrameCatalog();
 		return catalog && IndirectStateValid(*catalog);
 	}
-
-	IndirectState FrameIndirectState()
-	{
-		const auto* catalog = FrameCatalog();
-		return catalog ? GetIndirectState(*catalog) : IndirectState{};
-	}
 }

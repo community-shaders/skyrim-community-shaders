@@ -96,8 +96,6 @@ namespace DCLF::Scene
 			const std::function<RE::NiPointer<RE::NiAVObject>(const RE::NiAVObject*)>& a_ownedRoot);
 		/** @brief The last Publish's a_publication is the first not to name them. */
 		std::vector<RE::NiPointer<RE::NiRefObject>> TakeRetiredRoots() { return std::exchange(retiredRoots, {}); }
-		/** @brief Teardown only. */
-		void ReleaseOwned();
 
 		EntrySpaceTable() = default;
 		EntrySpaceTable(const EntrySpaceTable&) = delete;

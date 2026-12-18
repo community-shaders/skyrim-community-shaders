@@ -178,9 +178,6 @@ namespace Snapshot
 	/** @brief The newest game update's snapshot id published, 0 before the first. Any thread. */
 	std::uint64_t LastGameId();
 
-	/** @brief The render frame of the newest adoption (RenderIdentity::frame), 0 before the first. Any thread. */
-	std::uint64_t LastRenderFrame();
-
 	/**
 	* @brief Game thread, after a routed update's publish while the render thread renders: waits for the next slot of the update-rate cap
 	* (State::updateRateCap). Updates the game thread renders itself are paced by their own Present.

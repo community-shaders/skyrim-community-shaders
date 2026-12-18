@@ -102,33 +102,6 @@ namespace RenderGraph::Frame
 		return out;
 	}
 
-	std::string DiffPost(const PostFields& a_before, const PostFields& a_after)
-	{
-		std::string out;
-		const auto flag = [&](const char* a_name, bool a_old, bool a_new) { Append(out, a_name, a_old ? "yes" : "no", a_new ? "yes" : "no"); };
-		const auto number = [&](const char* a_name, std::uint32_t a_old, std::uint32_t a_new) { Append(out, a_name, std::to_string(a_old), std::to_string(a_new)); };
-		flag("read", a_before.read, a_after.read);
-		flag("volumetric", a_before.volumetric, a_after.volumetric);
-		flag("sil", a_before.sil, a_after.sil);
-		flag("lens flares", a_before.lensFlares, a_after.lensFlares);
-		flag("eof", a_before.eof, a_after.eof);
-		flag("ldr", a_before.ldr, a_after.ldr);
-		Append(out, "slots", fmt::format("{:#x}", a_before.slots), fmt::format("{:#x}", a_after.slots));
-		flag("hdr", a_before.hdr, a_after.hdr);
-		flag("effects11", a_before.effects11, a_after.effects11);
-		number("bloom", a_before.bloom, a_after.bloom);
-		flag("fade", a_before.fade, a_after.fade);
-		flag("adapt", a_before.adapt, a_after.adapt);
-		number("luminance levels", a_before.lumLevels, a_after.lumLevels);
-		flag("taa", a_before.taa, a_after.taa);
-		number("taa form", a_before.taaMode, a_after.taaMode);
-		flag("taa water", a_before.taaWater, a_after.taaWater);
-		flag("dof compute", a_before.dofCompute, a_after.dofCompute);
-		flag("screenshot", a_before.screenshot, a_after.screenshot);
-		flag("upscaler", a_before.upscaler, a_after.upscaler);
-		return out;
-	}
-
 	std::string DiffFrame(const Description& a_before, const Description& a_after)
 	{
 		std::string out;

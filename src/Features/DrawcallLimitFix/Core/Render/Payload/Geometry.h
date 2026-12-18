@@ -126,20 +126,6 @@ namespace DCLF::Draws
 	void UpdateGeometryDraws(GeometryStore* a_store, std::uint64_t a_oldestContentEpoch, const SceneTables& a_tables, std::uint32_t a_generation,
 		std::uint32_t a_frame, GeometryDrawsOut& a_out);
 
-	/** @brief Emits the geometry slots a buffer at a_contentEpoch lacks, then the stream rows. Returns the bytes sent. */
-	template <class Emit>
-	std::size_t EmitGeometryDraws(const GeometryDrawsOut& a_out, std::uint64_t a_contentEpoch, Emit&& a_emit, std::size_t a_rows = ~std::size_t(0))
-	{
-		// Rows past the buffer wait for the growth requirement.
-		std::size_t bytes = a_out.slots.Emit(a_contentEpoch, a_emit, a_rows);
-		if (!a_out.streamRows.empty() && a_out.SlotCount() < a_rows) {
-			const std::size_t rows = std::min(a_out.streamRows.size(), a_rows - a_out.SlotCount());
-			a_emit(a_out.streamRows.data(), rows * sizeof(GeometryDraw), a_out.SlotCount() * sizeof(GeometryDraw));
-			bytes += rows * sizeof(GeometryDraw);
-		}
-		return bytes;
-	}
-
 	// ---- The vertex stream, used for face positions. Each row gets a GeometryDraw after the geometry slots,
 	// whose vertex buffer view is the row's range of the stream buffer.
 

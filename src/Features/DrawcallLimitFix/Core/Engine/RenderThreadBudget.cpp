@@ -35,12 +35,6 @@ namespace DCLF
 		budget(Budget::Desc{ Site::SceneFrame, Bucket::Other, { Bucket::Submit, Bucket::OrgOverhead }, &EpochSplits })
 	{}
 
-	const char* RenderThreadBudget::BucketName(Bucket a_bucket)
-	{
-		const auto i = static_cast<std::size_t>(a_bucket);
-		return i < std::size(kBucketNames) ? kBucketNames[i] : "?";
-	}
-
 	std::string RenderThreadBudget::Report()
 	{
 		const auto totals = budget.Take();

@@ -42,9 +42,6 @@ namespace DCLF::Capture::Radeon
 	 */
 	void Launch();
 
-	/** @brief The mode this session launched with. Any thread. */
-	Mode SessionMode();
-
 	/** @brief The capture's window started: the memory trace's start marker, and the profile's timer. Render thread. */
 	void OnWindowStart(const std::shared_ptr<Session>& a_session);
 

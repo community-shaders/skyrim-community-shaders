@@ -280,12 +280,6 @@ namespace DCLF::Features::TreeWind
 		return trees ? *trees : kNone;
 	}
 
-	std::uint32_t TreeOf(const SceneTables& a_tables, std::uint32_t a_object)
-	{
-		const auto* family = TreeFamilyOf(a_tables);
-		return family ? family->RowOf(a_object) : kNoTree;
-	}
-
 	TableCounts LastTableCounts()
 	{
 		return { countedTrees.load(std::memory_order_relaxed), countedMembers.load(std::memory_order_relaxed), countedNodeless.load(std::memory_order_relaxed) };

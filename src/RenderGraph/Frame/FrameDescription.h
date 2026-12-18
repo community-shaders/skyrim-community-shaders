@@ -100,9 +100,6 @@ namespace RenderGraph::Frame
 		friend bool operator==(const WorldFields&, const WorldFields&) = default;
 	};
 
-	/** @brief The post fields that differ, as "name old -> new"; empty when equal. */
-	std::string DiffPost(const PostFields& a_before, const PostFields& a_after);
-
 	struct Description
 	{
 		Kind kind = Kind::MainMenu;

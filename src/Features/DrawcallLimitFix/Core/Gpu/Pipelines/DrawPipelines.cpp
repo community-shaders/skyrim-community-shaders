@@ -396,11 +396,6 @@ namespace DCLF
 		return result;
 	}
 
-	std::span<const std::string_view> DrawPipelines::LightingVariableNames(bool a_pixel)
-	{
-		return LightingNames(a_pixel);
-	}
-
 	void DrawPipelines::Impl::DrainLaneThunk()
 	{
 		DrawPipelines::Get().impl->DrainLane();

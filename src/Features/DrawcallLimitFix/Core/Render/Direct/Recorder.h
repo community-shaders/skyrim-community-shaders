@@ -103,7 +103,7 @@ namespace DCLF::Direct
 	struct RecordBindings
 	{
 		rhi::DescriptorHeapHandle resourceHeap{}, samplerHeap{};
-		const IndirectState* main = nullptr;          // the frame's (FrameIndirectState or the revision's catalog's)
+		const IndirectState* main = nullptr;          // the frame's (the frame catalog's or the revision's catalog's)
 		const ShadowIndirectState* shadow = nullptr;  // the frame's shadow set (shadow views only)
 		rhi::ResourceHandle indexPool{};              // the index pool's indices (R16, the whole buffer)
 		// Per geometry slot, the first index of its range as of the frame's first drawing commit. kNoRange is not drawn.

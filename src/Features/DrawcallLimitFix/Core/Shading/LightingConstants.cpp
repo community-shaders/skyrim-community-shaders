@@ -33,14 +33,6 @@ namespace DCLF
 		constexpr Engine::Offset kStateGridLerpStart{ { 390980 }, { 513239 } };     // State+0xb8: gridArrayLerpStart
 		constexpr Engine::Offset kLandFadeFraction{ { 470010 }, {} };               // float 0.2, AE only. SE's code divides by 5.
 
-		void StoreRelative(float* a_out, const float (&a_world)[12], const RE::NiPoint3& a_posAdjust)
-		{
-			std::memcpy(a_out, a_world, sizeof(a_world));
-			a_out[3] = a_world[3] - a_posAdjust.x;
-			a_out[7] = a_world[7] - a_posAdjust.y;
-			a_out[11] = a_world[11] - a_posAdjust.z;
-		}
-
 		// A variable's dword offset in the shader's cbuffer, or ~0 when the permutation lacks it.
 		// Reflection also gives 0 for missing variables, so offset 0 only counts for the group's first.
 		std::uint32_t OffsetOf(std::span<const std::uint8_t> a_table, std::uint32_t a_variable, std::uint32_t a_firstVariable)
@@ -216,75 +208,6 @@ namespace DCLF
 			offsets.psProjectedUVParamsSize[i] = psLayout.size[kPSProjectedUVParams + i];
 		}
 		return offsets;
-	}
-
-	void PatchObjectGeometry(const SceneTables& a_tables, std::uint32_t a_objectIndex, const BindlessPlacement& a_placement,
-		const BindlessShading& a_shading, const RE::NiPoint3& a_eye, const RE::NiPoint3& a_previousEye, const GeometryPatchOffsets& a_offsets,
-		std::span<std::byte> a_vsOut, std::span<std::byte> a_psOut)
-	{
-		const auto& object = a_tables.objects[a_objectIndex];
-		const auto& shading = a_shading.shading;
-
-		// Writes a_count floats at a float offset, clipped to the group. Unwritten components, the quiet NaN sentinel, become zero as in PackConstantGroup.
-		auto write = [](std::span<std::byte> a_out, std::uint32_t a_offset, std::uint32_t a_count, const float* a_values, std::uint32_t a_available) {
-			if (a_offset == ~0u)
-				return;
-			for (std::uint32_t c = 0; c < a_count; ++c) {
-				const std::size_t at = (std::size_t(a_offset) + c) * 4;
-				if (at + 4 > a_out.size())
-					return;
-				float value = c < a_available ? a_values[c] : 0.0f;
-				if (std::bit_cast<std::uint32_t>(value) == kUnwrittenBits)
-					value = 0.0f;
-				std::memcpy(a_out.data() + at, &value, 4);
-			}
-		};
-
-		float world[16] = {};
-		StoreRelative(world, a_placement.world, a_eye);
-		write(a_vsOut, a_offsets.vsWorld, a_offsets.vsWorldSize, world, 12);
-		StoreRelative(world, a_placement.previousWorld, a_previousEye);
-		write(a_vsOut, a_offsets.vsPreviousWorld, a_offsets.vsPreviousWorldSize, world, 12);
-
-		write(a_psOut, a_offsets.psMaterialData, a_offsets.psMaterialDataSize, shading.materialData,
-			static_cast<std::uint32_t>(std::size(shading.materialData)));
-		write(a_psOut, a_offsets.psEmitColor, a_offsets.psEmitColorSize, shading.emitColor,
-			static_cast<std::uint32_t>(std::size(shading.emitColor)));
-		const auto& block = Extensions::ShadingBlockRule();
-		if (object.flags & block.objectFlags)
-			for (std::size_t i = 0; i < block.variables.size(); ++i)
-				write(a_vsOut, a_offsets.vsBlock[i], a_offsets.vsBlockSize[i], a_shading.featureBlock + block.variables[i].firstWord, block.variables[i].floats);
-		if (const float* rows = ExtraRowsOf(a_tables, a_objectIndex)) {
-			if (object.flags & kObjectLandBlend)
-				write(a_vsOut, a_offsets.vsLandBlendParams, a_offsets.vsLandBlendParamsSize, rows + kExtraRowLandBlend * 4, 4);
-			if (object.flags & kObjectProjectedUV) {
-				write(a_vsOut, a_offsets.vsTextureProj, a_offsets.vsTextureProjSize, rows + kExtraRowTextureProj * 4, 12);
-				const float* params = rows + kExtraRowProjectedParams * 4;
-				// x, then z and w. The engine never writes y, so the template's zero stays.
-				if (a_offsets.psProjectedUVParams[0] != ~0u) {
-					write(a_psOut, a_offsets.psProjectedUVParams[0], 1, params, 1);
-					if (a_offsets.psProjectedUVParamsSize[0] >= 4)
-						write(a_psOut, a_offsets.psProjectedUVParams[0] + 2, 2, params + 2, 2);
-				}
-				write(a_psOut, a_offsets.psProjectedUVParams[1], a_offsets.psProjectedUVParamsSize[1], params + 4, 4);
-				write(a_psOut, a_offsets.psProjectedUVParams[2], a_offsets.psProjectedUVParamsSize[2], params + 8, 4);
-			}
-		}
-		// Only SSRParams.w is per object. The rest stays as the template packed it.
-		if (a_offsets.psSSRParams != ~0u && a_offsets.psSSRParamsSize > 3) {
-			const std::size_t at = (std::size_t(a_offsets.psSSRParams) + 3) * 4;
-			if (at + 4 <= a_psOut.size()) {
-				float value = shading.ssrSpecular;
-				if (std::bit_cast<std::uint32_t>(value) == kUnwrittenBits)
-					value = 0.0f;
-				std::memcpy(a_psOut.data() + at, &value, 4);
-			}
-		}
-	}
-
-	void StoreRelativeTo(float* a_out, const float (&a_world)[12], const RE::NiPoint3& a_eye)
-	{
-		StoreRelative(a_out, a_world, a_eye);
 	}
 
 	void BuildObjectRecord(const SceneTables& a_tables, std::uint32_t a_objectIndex, std::uint32_t a_renderFlags, BindlessObject& a_out)

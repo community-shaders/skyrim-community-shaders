@@ -194,8 +194,6 @@ namespace GraphResources
 		/** @brief Registers the graph resource by name with a graph being built. A versioned texture or buffer registers its slot as the resolver. */
 		void Register(org::RenderGraph& a_graph) const;
 
-		Lifetime GetLifetime() const { return options.lifetime; }
-
 		/** @brief Whether D3D11 views were asked for; an exported resource is never aliasable. */
 		bool Exported() const { return options.d3d11 != Export::None; }
 

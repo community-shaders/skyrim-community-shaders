@@ -53,8 +53,6 @@ namespace DCLF
 		return strict;
 	}
 
-	std::uint64_t DroppedCount() { return total.load(std::memory_order_relaxed); }
-
 	void NoteDropped(std::string_view a_family, std::string_view a_reason, std::string_view a_name)
 	{
 		if (!DropsNoted())

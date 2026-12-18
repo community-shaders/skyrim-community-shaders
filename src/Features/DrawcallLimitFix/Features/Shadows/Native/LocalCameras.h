@@ -40,24 +40,12 @@ namespace DCLF::Features::Shadows::Native
 	void UpdateFocusCameras(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera);
 
 	/**
-	 * @brief NiCamera's sphere projection (AE FUN_140d2bab0, SE FUN_140c65a20). Projects a sphere (centre, radius) with the camera.
-	 * Writes the bounds' minimum and maximum: x and y in [-1, 1] (the whole range when a point is behind a_epsilon), z in [0, 1].
-	 */
-	void ProjectSphere(const RE::NiCamera& a_camera, const float (&a_sphere)[4], float (&a_min)[3], float (&a_max)[3], float a_epsilon);
-
-	/**
 	 * @brief The scissor rectangle CalculateActive computes for a kept light. Projects the light's sphere with the world camera into
 	 * projectedBoundingBox (+0x544..+0x550, in screen pixels). With the camera inside the sphere the rectangle is the whole screen, and
 	 * the bit a_shadowLightCount (gLastFrameEnabledShadowCasterLightsCount2 before the light's Accumulate) is set in the engine's
 	 * camera-inside mask.
 	 */
 	void ProjectLightRect(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera, std::uint32_t a_shadowLightCount);
-
-	/**
-	 * @brief Vtable slot 4, GetIsFrustumOrDirectionalLight. A constant per class: true for BSShadowFrustumLight and
-	 * BSShadowDirectionalLight, false for BSShadowParabolicLight (BSShadowLight's).
-	 */
-	bool IsFrustumOrDirectional(const RE::BSShadowLight& a_light);
 
 	/**
 	 * @brief Vtable slot 0x0C, ReturnShadowmaps (BSShadowLight AE 0x1414f0410 / SE 0x141304d30, BSShadowParabolicLight AE 0x14151bde0

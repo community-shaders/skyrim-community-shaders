@@ -59,17 +59,8 @@ namespace DCLF
 	inline constexpr std::uint32_t kPSFirstVariable[3] = { kPSFogColor, kPSLODTexParams, kPSDirLightDirection };
 
 	// PerGeometry variables that are frame globals, the same in every pipeline: DirLightDirection, DirLightColor, DirectionalAmbient,
-	// AmbientSpecularTintAndFresnelPower and AmbientColor. CS_DCLF_PERSISTENT_PARITY checks this. For EyePosition see WritesEyePosition.
+	// AmbientSpecularTintAndFresnelPower and AmbientColor. CS_DCLF_PERSISTENT_PARITY checks this.
 	inline constexpr std::uint32_t kVSEyePosition = 2;
-	/**
-	 * @brief Whether SetupGeometry (AE 0x1414dd040) writes EyePosition for a pass: Envmap, Eye, technique 0x10, descriptor bit 9 or any of 0x21c00.
-	 * The value is always the camera less posAdjust. Other passes leave a stale value none of their draws read.
-	 */
-	inline constexpr bool WritesEyePosition(std::uint32_t a_passDescriptor)
-	{
-		const std::uint32_t technique = (a_passDescriptor >> 24) & 0x3f;
-		return technique == 1 || technique == 0xb || technique == 0x10 || (a_passDescriptor & 0x21e00u) != 0;
-	}
 	inline constexpr std::uint32_t kPSFrameGeometry[5] = { 3, 4, 5, 6, 18 };
 	// The bindless pixel stage reads these from DCLFFrameLighting in PS b13, so no pipeline's block changes with the sun.
 	inline constexpr std::uint32_t kFrameLightingRegister = 13;
@@ -157,11 +148,6 @@ namespace DCLF
 	inline constexpr float kTextureProjWorld = 0.0f, kTextureProjProjection = 1.0f, kTextureProjShape = 2.0f;
 
 	GeometryPatchOffsets GeometryPatchOffsetsOf(std::span<const std::uint8_t> a_vsTable, std::span<const std::uint8_t> a_psTable);
-
-	/** @brief Writes one object's per-object PerGeometry variables over its pipeline's packed template, without walking the table. */
-	void PatchObjectGeometry(const SceneTables& a_tables, std::uint32_t a_objectIndex, const BindlessPlacement& a_placement,
-		const BindlessShading& a_shading, const RE::NiPoint3& a_eye, const RE::NiPoint3& a_previousEye, const GeometryPatchOffsets& a_offsets,
-		std::span<std::byte> a_vsOut, std::span<std::byte> a_psOut);
 
 	/**
 	 * @brief One object's record: what changes with its structure. Placement and shading have their own rows,
@@ -339,9 +325,6 @@ namespace DCLF
 
 	/** @brief Fills one placement from the same inputs PatchObjectGeometry uses. */
 	void BuildObjectRecord(const SceneTables& a_tables, std::uint32_t a_objectIndex, std::uint32_t a_renderFlags, BindlessObject& a_out);
-
-	/** @brief World made relative to an eye the way the engine and the shaders do it. */
-	void StoreRelativeTo(float* a_out, const float (&a_world)[12], const RE::NiPoint3& a_eye);
 
 	/** @brief The packed dword offset of a block's float, or ~0 when no variable covers it. */
 	std::uint32_t PackedPositionOf(const StageLayout& a_layout, std::span<const std::uint8_t> a_table, std::uint64_t a_variables, std::uint32_t a_firstVariable,

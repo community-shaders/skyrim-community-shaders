@@ -58,12 +58,6 @@ namespace RenderGraph::Engine::ImageSpace
 		State& Get();
 
 		/**
-		* @brief A draw's engine targets from its effect's texture list, as base Render and the generic SetupGeometry bind them: the
-		* output is texture 0 (render target 0), input slot i is texture i + 1. -1 for a loaded texture or none.
-		*/
-		void TextureTargets(const RE::BSImagespaceShader& a_shader, std::int32_t& a_input, std::int32_t& a_output);
-
-		/**
 		* @brief What input slot a_slot of a draw reads, from its effect's texture list as the generic SetupGeometry binds it (texture
 		* a_slot + 1, 0x1414e8bc0): an engine target in a_target, else a loaded texture's view (unwrapped) in a_view. False for a depth
 		* texture, which the list names by its own index. A loaded texture is checked first: the texture form of RenderEffect (99029 /
@@ -75,15 +69,15 @@ namespace RenderGraph::Engine::ImageSpace
 		const RE::BSGraphics::PixelShader* PixelShaderOf(const RE::BSImagespaceShader& a_shader);
 
 		/**
-		* @brief The rows the generic SetupGeometry (AE 0x1414f8500) copies into PS b2: the param's pixel constants (+0x40), one float4 per
-		* name the shader lists (+0x160), each at its offset in the pixel shader's table. None when the shader's +0x1A0 is set.
-		*/
-		/**
 		* @brief BuildRows from pixel constants CS holds itself (a_constants, a_rows float4 rows, the param's +0x40 group as SetupGeometry
 		* reads it), for a step CS computes without the engine's param.
 		*/
 		const char* BuildRowsFrom(const RE::BSImagespaceShader& a_shader, const float* a_constants, std::uint32_t a_rows, Rows& a_out);
 
+		/**
+		* @brief The rows the generic SetupGeometry (AE 0x1414f8500) copies into PS b2: the param's pixel constants (+0x40), one float4 per
+		* name the shader lists (+0x160), each at its offset in the pixel shader's table. None when the shader's +0x1A0 is set.
+		*/
 		const char* BuildRows(const RE::BSImagespaceShader& a_shader, const void* a_param, Rows& a_out);
 
 		/**

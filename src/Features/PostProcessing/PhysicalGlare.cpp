@@ -373,11 +373,6 @@ void PhysicalGlare::DrawDebugSection()
 	debugViewDrawn = true;
 }
 
-bool PhysicalGlare::DebugViewShown() const
-{
-	return debugViewDrawn && globals::state->frameCount - debugViewFrame <= 1;
-}
-
 void PhysicalGlare::RestoreDefaultSettings()
 {
 	settings = {};

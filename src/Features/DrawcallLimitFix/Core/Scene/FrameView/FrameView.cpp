@@ -310,15 +310,6 @@ namespace DCLF::Scene
 		channels.retiredPublications.Push(std::move(a_publication));
 	}
 
-	std::vector<ShadingItem> FrameView::PeekShadingItems() const
-	{
-		std::vector<ShadingItem> items;
-		using Log = org::async::PublicationLog<PublicationDeltas>;
-		for (const Log::Node* next = Log::Next(deltasCursor ? deltasCursor : channels.publicationLog.First()); next; next = Log::Next(const_cast<Log::Node*>(next)))
-			items.insert(items.end(), next->value.shading.begin(), next->value.shading.end());
-		return items;
-	}
-
 	const SetSnapshot* FrameView::AdoptedClaims() const
 	{
 		// Before the first installation DCLF draws nothing.

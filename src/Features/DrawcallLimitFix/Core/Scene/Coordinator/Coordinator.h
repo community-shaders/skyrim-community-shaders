@@ -227,8 +227,6 @@ namespace DCLF
 		void StartScenePump();
 		/** @brief Render thread. With a_full false a pass applies events only. */
 		void SetScenePassMode(bool a_full);
-		/** @brief Fallbacks that read what a pass writes must refuse while this is true. */
-		bool SceneTaskInFlight() const;
 		/** @brief The scene pump's state for a stall report: the running pass's thread (0 for none) and a line for the log. */
 		struct ScenePumpState
 		{
@@ -243,8 +241,6 @@ namespace DCLF
 		std::vector<std::string> SceneGrowthLines();
 
 		// A member's accumulated half is patched once from its membership pass and kept until a rewrite, a release or a failed patch.
-		/** @brief Ends every membership. Call when the frame globals a membership pass reads change. */
-		void EndAllResidency();
 		struct ResidentStats
 		{
 			std::uint64_t joined = 0, failed = 0, rewritten = 0, released = 0, frames = 0, resident = 0;
@@ -381,7 +377,6 @@ namespace DCLF
 		using PlacementPlan = DCLF::PlacementPlan;
 		using ShadingItem = DCLF::ShadingItem;
 		using FadeSeedItem = DCLF::FadeSeedItem;
-		const PlacementPlan* PeekPlacementPlan() const { return placementPlanReady.get(); }
 
 
 		/** @brief True on the lane and its fan-out chunks, where SceneStep returns the coordinator's scene step. */
@@ -529,7 +524,6 @@ namespace DCLF
 		/** @brief a_live means a_root is a live walk's pointer rather than a batch pin. */
 		bool OwnRoot(const RE::NiAVObject* a_root, bool a_live);
 		void ReleaseRootOwner(const RE::NiAVObject* a_root);
-		void ReleaseRootOwners();
 		RE::NiPointer<RE::NiAVObject> OwnedRoot(const RE::NiAVObject* a_root);
 
 		/** @brief a_force is set when a batch saw a detach. */
@@ -594,7 +588,6 @@ namespace DCLF
 		 * @brief Updates the entries whose whole subtree DCLF can own, and publishes their space when one moved.
 		 */
 		void UpdateEntryCandidates(bool a_full);
-		void DropEntryCandidates();
 		/** @brief kEntryNotOurs when the geometry is not tracked. */
 		std::uint8_t OwnVerdictOf(RE::BSGeometry* a_geometry) const;
 		static Eligibility::EntryVerdict VerdictOf(const Tracked& a_tracked) { return { a_tracked.slot != kNoObjectSlot, a_tracked.candidateFrame != 0, a_tracked.candidateReason }; }
@@ -828,12 +821,9 @@ namespace DCLF
 		void ScheduleEventEntries();
 		void RestoreKeptMembers(std::array<std::vector<std::uint32_t>, Extensions::kPublishedEntryClasses>& a_kept);
 		void BuildFullOrder();
-		/** @brief False when the entry gets no record. */
-		bool WriteObject(RE::BSGeometry* a_geometry, Tracked& a_tracked, PartTimer& a_timer, Ineligible& a_bucket);
 		/** @brief Without a_member or a layer the slot is released. */
 		void WriteLayer(RE::BSGeometry* a_geometry, const SceneCapture::LeafView& a_leaf, Tracked& a_tracked, std::uint32_t a_base, bool a_member, bool a_keepMember,
 			PartTimer& a_timer);
-		std::uint32_t PerFrameTraits(const Tracked& a_tracked, const RE::BSGeometry& a_geometry) const;
 		std::uint32_t PerFrameTraitsOf(bool a_entryClassTrait, bool a_ownerClassTrait, const RE::NiNode* a_categoryNode, const RE::BSGeometry& a_geometry) const;
 		/** @brief a_full writes it in full even if it only moved. */
 		void Schedule(RE::BSGeometry* a_geometry, Tracked& a_tracked, bool a_full = true);
@@ -936,8 +926,6 @@ namespace DCLF
 		void EvaluateJoins(std::size_t a_count, bool a_pool, std::vector<Result>& a_results, Evaluate&& a_evaluate);
 
 		bool MemberBindingStands(std::uint32_t a_slot, const Tracked& a_entry) const;
-		/** @brief The coordinator's view of residency. IsMember is the frame's. */
-		bool ResidentObject(std::int32_t a_object) const { return a_object >= 0 && IsResidentSlot(static_cast<std::uint32_t>(a_object)); }
 		bool IsResidentSlot(std::uint32_t a_slot) const { return a_slot < residentPos.size() && residentPos[a_slot] != kNotResident; }
 		void MarkResidentSlot(std::uint32_t a_slot, const ResidentPatch& a_patch);
 		/** @brief a_restore resets its accumulated half now. */
@@ -1061,7 +1049,6 @@ namespace DCLF
 		void CommitComponentsSettle(SetCommit& a_commit);
 		/** @brief Hold applies nothing. Observe applies nothing but records what it would have applied. */
 		std::uint8_t VetoedPhases(std::uint32_t a_slot, std::uint8_t a_phases, bool a_wait, std::uint32_t a_drawn, bool a_live);
-		bool EntryVetoed(std::uint32_t a_slot) const;
 		/** @brief a_why is the waitingBy index when not ready. */
 		bool MainReady(std::uint32_t a_slot, std::uint32_t& a_why) const;
 		/** @brief MainReady for a rebind's pipeline and material, before the slot is bound to them. */

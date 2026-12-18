@@ -140,7 +140,6 @@ namespace DCLF
 				gated.erase(a_key);
 		}
 		bool Gated(const void* a_key) const { return !gated.empty() && gated.contains(a_key); }
-		std::size_t GatedCount() const { return gated.size(); }
 
 		static constexpr std::array<const char*, 4> kTypeNames{ "node", "geometry", "property", "alpha" };
 		template <class Record>

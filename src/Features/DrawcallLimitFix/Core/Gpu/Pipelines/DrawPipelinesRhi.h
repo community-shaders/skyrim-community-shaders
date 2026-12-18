@@ -101,9 +101,7 @@ namespace DCLF
 	/** @brief Any thread. The shadow set version of a_catalog. Invalid once the format differs from the set's. */
 	ShadowIndirectState GetShadowIndirectState(const PipelineCatalog& a_catalog, DXGI_FORMAT a_shadowFormat);
 
-	/** @brief Render thread. The frame's indirect state, the only one the frame's epochs use. */
-	IndirectState FrameIndirectState();
-	/** @brief Render thread. Whether FrameIndirectState would be valid, without building it. */
+	/** @brief Render thread. Whether the frame catalog's indirect state is valid, without building it. */
 	bool FrameIndirectStateValid();
 	ShadowIndirectState FrameShadowIndirectState();
 

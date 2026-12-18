@@ -136,9 +136,6 @@ namespace DCLF
 		// Compared by the hooks, never dereferenced.
 		std::atomic<const RE::NiAVObject*> unheldOwner{ nullptr };
 		std::atomic<std::uint64_t> unheldEdits{ 0 };
-
-		std::atomic<std::uint64_t> windowEditsRender{ 0 }, windowEditsOther{ 0 };
-		std::atomic<std::uint32_t> windowEditFirst{ 0 };
 	}
 
 	SceneTracker& SceneTracker::Get()
@@ -506,15 +503,10 @@ namespace DCLF
 						categoryEdits.fetch_add(1, std::memory_order_release);
 				}
 		}
-		// The copy group's captures assume nothing in the world is attached or detached while it runs. Count what breaks that.
-		if (a_inWorld && Snapshot::CopyGroup::Active()) {
-			const auto thread = static_cast<std::uint32_t>(::GetCurrentThreadId());
-			(thread == renderThread.load(std::memory_order_relaxed) ? windowEditsRender : windowEditsOther).fetch_add(1, std::memory_order_relaxed);
-			// The simulation publication's structure census: what a member's live structure read could race.
+		// The copy group's captures assume nothing in the world is attached or detached while it runs. The simulation publication's
+		// structure census counts what breaks that: what a member's live structure read could race.
+		if (a_inWorld && Snapshot::CopyGroup::Active())
 			ScenePublish::NoteGroupEdit(::FrameAnchors::IsMainThread());
-			std::uint32_t none = 0;
-			windowEditFirst.compare_exchange_strong(none, thread, std::memory_order_relaxed);
-		}
 		return unheld;
 	}
 
@@ -599,12 +591,4 @@ namespace DCLF
 		return heldDetachesBeforeCapture.exchange(0, std::memory_order_relaxed);
 	}
 
-	SceneTracker::WindowEdits SceneTracker::TakeWindowEdits()
-	{
-		WindowEdits edits;
-		edits.renderThread = windowEditsRender.exchange(0, std::memory_order_relaxed);
-		edits.otherThreads = windowEditsOther.exchange(0, std::memory_order_relaxed);
-		edits.firstThread = windowEditFirst.exchange(0, std::memory_order_relaxed);
-		return edits;
-	}
 }

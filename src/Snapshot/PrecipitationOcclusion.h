@@ -89,13 +89,6 @@ namespace Snapshot::PrecipitationOcclusion
 	*/
 	std::array<float, 16> DrawnProjection(const Block& a_block);
 
-	/**
-	* @brief What moving maskProjection from the capture's eye to the drawn eye adds to every position's image: the change of its
-	* translation column. A product already formed with maskProjection (the engine's rain draw constants, which multiply it by the
-	* geometry's affine world) takes the same column change. Render owner.
-	*/
-	std::array<float, 4> DrawnShift(const Block& a_block);
-
 	/** @brief Fills the block. Registered by Snapshot::InstallHooks. Game thread. */
 	void Capture(Builder& a_builder);
 

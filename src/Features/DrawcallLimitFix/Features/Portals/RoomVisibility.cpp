@@ -76,12 +76,6 @@ namespace DCLF::RoomVisibility
 		live.store(true, std::memory_order_release);
 	}
 
-	bool DclfAnswer(const void* a_key)
-	{
-		const PortalViews::VisibleSetHold hold;
-		return !hold || hold->Visible(a_key).visible;
-	}
-
 	Answers Take()
 	{
 		return { answered.exchange(0, std::memory_order_relaxed), engineAnswered.exchange(0, std::memory_order_relaxed) };

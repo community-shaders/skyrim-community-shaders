@@ -1251,7 +1251,6 @@ namespace DCLF::Extensions
 	std::span<const Api::OwnedRootsObserver> RegisteredOwnedRootsObservers() { return Registered().ownedRootsObservers; }
 	std::span<const EngineChannelEntry> RegisteredEngineChannels() { return Registered().engineChannels; }
 	const Api::ShowVeto& RegisteredShowVeto() { return Registered().showVeto; }
-	std::uint32_t ReservedHiddenSites() { return Registered().reservedHiddenSites; }
 	std::span<const TableFamilyEntry> RegisteredTableFamilies() { return Registered().tableFamilies; }
 	std::span<const CoordinatorComponentEntry> RegisteredCoordinatorComponents() { return Registered().coordinatorComponents; }
 	const TechniqueEntries& RegisteredTechniques() { return Registered().techniques; }
@@ -1280,12 +1279,6 @@ namespace DCLF::Extensions
 	std::span<const HeldGroupEntry> HeldGroups() { return Registered().heldGroups; }
 	const NearTwinEntry& NearTwin() { return Registered().nearTwin; }
 	const LightingJoinRules& RegisteredLightingJoinRules() { return Registered().lightingJoinRules; }
-
-	std::uint32_t PerDrawMask(Api::ShaderStage a_stage)
-	{
-		const auto stage = static_cast<std::size_t>(a_stage);
-		return stage < Registered().perDrawMasks.size() ? Registered().perDrawMasks[stage] : 0u;
-	}
 
 	bool EntryClassTaken(Api::EntryClass a_class)
 	{

@@ -785,17 +785,6 @@ namespace DCLF
 		s.RetireFieldOwners();
 	}
 
-	bool FrameValues::ProducerDone(bool a_wait) const
-	{
-		auto& s = *impl;
-		if (!s.seq)
-			return false;
-		if (a_wait)
-			for (auto finished = s.done.load(std::memory_order_acquire); finished < s.seq; finished = s.done.load(std::memory_order_acquire))
-				s.done.wait(finished, std::memory_order_acquire);
-		return s.done.load(std::memory_order_acquire) >= s.seq;
-	}
-
 	const org::async::KeptChunks<BindlessPlacement>* FrameValues::RowsIfDone(bool a_wait) const
 	{
 		auto& s = *impl;
@@ -819,16 +808,6 @@ namespace DCLF
 			return nullptr;
 		const auto it = s.renderNewest->worlds.find(a_slot);
 		return it != s.renderNewest->worlds.end() ? it->second.data() : nullptr;
-	}
-
-	const FrameValues::PaletteRow* FrameValues::NewestPalette(std::uint32_t a_offset, std::uint32_t a_rows) const
-	{
-		auto& s = *impl;
-		s.newestWanted.store(true, std::memory_order_relaxed);
-		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq || !s.renderNewest)
-			return nullptr;
-		const auto it = s.renderNewest->blocks.find(a_offset);
-		return it != s.renderNewest->blocks.end() && it->second.size() == a_rows ? it->second.data() : nullptr;
 	}
 
 	bool FrameValues::ForwardRowsFilled(const std::vector<Direct::ForwardSortRow>* a_target) const
@@ -960,12 +939,6 @@ namespace DCLF
 		if (a_pool.index < impl->poolRefLatches.size())
 			impl->poolRefLatches[a_pool.index]->Set(target->ref);
 		return target->ref;
-	}
-
-	std::uint64_t FrameValues::RowSetBytes(Api::FrameRowSetId a_pool) const
-	{
-		const auto* target = RowSetTarget(impl->targets, a_pool);
-		return target ? target->bytes : 0;
 	}
 
 	std::uint64_t FrameValues::RowSetRows(Api::FrameRowSetId a_pool) const

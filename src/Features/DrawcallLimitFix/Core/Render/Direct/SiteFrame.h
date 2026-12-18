@@ -359,10 +359,6 @@ namespace DCLF::Direct::detail
 	bool SitesInline();
 
 	/**
-	 * @brief From a site epoch's late pass, after a full barrier, records the site's draws into a_list. The barrier is needed because
-	 * the CPU pipeline passes write memory the graph does not track. False when there is no run or its inputs are incomplete.
-	 */
-	/**
 	 * @brief The images a site pass's recording binds: its declared colours in order, then its depths, each with the view the
 	 * recording resolves. A frame still running older graphs binds older images than the resources' current ones (frame placement
 	 * places them again, a defrag moves them), so the site draws into these rather than into the views made at commit.
@@ -377,6 +373,10 @@ namespace DCLF::Direct::detail
 		std::vector<Image> colours, depths;
 	};
 
+	/**
+	 * @brief From a site epoch's late pass, after a full barrier, records the site's draws into a_list. The barrier is needed because
+	 * the CPU pipeline passes write memory the graph does not track. False when there is no run or its inputs are incomplete.
+	 */
 	bool RecordExecutingSite(Site a_site, rhi::CommandList& a_list, const org::RunRef* a_run = nullptr, const SiteImages* a_images = nullptr);
 
 	/** @brief Points a first-person run's views at a_images (SiteImages): the main colours, then its depth target. */

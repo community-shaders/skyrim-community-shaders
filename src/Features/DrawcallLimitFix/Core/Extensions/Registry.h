@@ -189,8 +189,6 @@ namespace DCLF::Extensions
 	std::span<const EngineChannelEntry> RegisteredEngineChannels();
 	/** @brief The show veto cells at a fixed address the stubs load. Defaults never open and never veto when none is registered. */
 	const Api::ShowVeto& RegisteredShowVeto();
-	/** @brief How many hidden sites were reserved after HiddenSourceSites(). */
-	std::uint32_t ReservedHiddenSites();
 	std::span<const TableFamilyEntry> RegisteredTableFamilies();
 	std::span<const CoordinatorComponentEntry> RegisteredCoordinatorComponents();
 	std::span<const ShadingContributionEntry> RegisteredShadingContributions();

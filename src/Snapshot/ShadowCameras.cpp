@@ -347,37 +347,4 @@ namespace DCLF::ShadowCameras
 		return std::bit_cast<std::uint32_t>(a_a) == std::bit_cast<std::uint32_t>(a_b) || std::abs(a_a - a_b) <= 1e-5f * std::max(1.0f, std::abs(a_a));
 	}
 
-	bool SamePlanes(const Planes& a_a, const Planes& a_b)
-	{
-		if (a_a.mask != a_b.mask)
-			return false;
-		for (std::uint32_t p = 0; p < 6; ++p) {
-			if (!((a_a.mask >> p) & 1))
-				continue;
-			for (std::uint32_t i = 0; i < 4; ++i)
-				if (!Close(a_a.plane[p][i], a_b.plane[p][i]))
-					return false;
-		}
-		return true;
-	}
-
-	std::string DescribePlanes(const Planes& a_mine, const Planes& a_engine)
-	{
-		std::string match, sets;
-		for (std::uint32_t e = 0; e < 6; ++e) {
-			int found = -1;
-			for (std::uint32_t m = 0; m < 6 && found < 0; ++m) {
-				bool same = true;
-				for (std::uint32_t i = 0; i < 4; ++i)
-					same = same && Close(a_mine.plane[m][i], a_engine.plane[e][i]);
-				if (same)
-					found = static_cast<int>(m);
-			}
-			match += found < 0 ? std::string("-") : std::to_string(found);
-		}
-		for (std::uint32_t p = 0; p < 6; ++p)
-			sets += fmt::format(" [{}: ({:.4f} {:.4f} {:.4f} {:.1f}) / ({:.4f} {:.4f} {:.4f} {:.1f})]", p, a_mine.plane[p][0], a_mine.plane[p][1], a_mine.plane[p][2], a_mine.plane[p][3],
-				a_engine.plane[p][0], a_engine.plane[p][1], a_engine.plane[p][2], a_engine.plane[p][3]);
-		return fmt::format("the engine's planes are DCLF's {} (masks {:#x} {:#x});{}", match, a_mine.mask, a_engine.mask, sets);
-	}
 }

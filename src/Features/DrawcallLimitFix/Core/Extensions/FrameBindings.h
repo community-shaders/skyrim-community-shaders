@@ -76,8 +76,6 @@ namespace DCLF::Extensions
 	void WriteFrameBindings(const FrameBindingValues& a_values, std::span<std::uint32_t> a_textures);
 	/** @brief Whether a_register belongs to a binding. A build counts those as buffers, not captured frame textures. */
 	bool FrameBindingRegister(std::uint32_t a_register);
-	/** @brief Binding a_binding's buffer for a_frame, or null. Used by the named-address parity. */
-	const std::shared_ptr<org::VersionedBuffer>* FrameBindingBuffer(std::size_t a_binding, const Draws::SceneBuffers& a_scene, std::uint32_t a_frame);
 
 	/** @brief Most frame textures: one per frame register from t16 to t127, since no two share a register. */
 	inline constexpr std::size_t kFrameTextureSlots = kTextureRegisters - kPixelTextureSlots;
@@ -206,8 +204,6 @@ namespace DCLF::Extensions
 	};
 	/** @brief Any thread, after InstallFeatures. */
 	std::span<const FrameGraphBuffersEntry> RegisteredFrameGraphBuffers();
-	/** @brief Whether a_register belongs to a registered frame graph buffer. */
-	bool FrameGraphBufferRegister(std::uint32_t a_register);
 	/** @brief Render thread. Writes registration a_buffers's indices and returns whether they are on the graph. */
 	bool FrameGraphBufferIndices(std::size_t a_buffers, std::span<std::uint32_t, kFrameGraphBufferRegisters> a_out);
 
@@ -215,9 +211,4 @@ namespace DCLF::Extensions
 	inline constexpr std::uint32_t kCorePerDrawVS = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 4) | (1u << 9) | (1u << 10);
 	inline constexpr std::uint32_t kCorePerDrawPS = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 4) | (1u << 11);
 	inline constexpr std::uint32_t CorePerDrawMask(Api::ShaderStage a_stage) { return a_stage == Api::ShaderStage::Vertex ? kCorePerDrawVS : kCorePerDrawPS; }
-	/**
-	 * @brief Any thread, after InstallFeatures. a_stage's per-draw constant buffer registers, Core's and declared ones.
-	 * Frame block mirroring skips these.
-	 */
-	std::uint32_t PerDrawMask(Api::ShaderStage a_stage);
 }

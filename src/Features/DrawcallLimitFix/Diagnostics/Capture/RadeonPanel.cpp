@@ -683,8 +683,6 @@ namespace DCLF::Capture::Radeon
 			logger::info("[AMD capture] the tool is {}; its files go to {}", StateText(tool.state, tool.detail, tool.exitCode), Util::PathHelpers::ToUtf8(dir));
 	}
 
-	Mode SessionMode() { return g_session; }
-
 	void OnWindowStart(const std::shared_ptr<Session>& a_session)
 	{
 		if (g_session == Mode::Off || g_session == Mode::Crash || !a_session)

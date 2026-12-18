@@ -91,11 +91,6 @@ namespace DCLF::ShadowCameras
 	/** @brief The engine's 4x4 multiply (FUN_1404a6ed0): a times b, row-major, each sum in its order. */
 	std::array<float, 16> Multiply(const std::array<float, 16>& a_a, const std::array<float, 16>& a_b);
 	/**
-	 * @brief The light transform BSShadowLight::RenderShadowmap (AE 0x1414f0cf0, SE 0x141305610) writes into a descriptor after its draw:
-	 * the camera's view with its translation, times its projection. An orthographic camera that is not a paraboloid's first grows its
-	 * frustum from the descriptor's port (left, right, top, bottom texels) to the whole target, and maps into texture space.
-	 */
-	/**
 	 * @brief The frustum RenderShadowmap hands SetCameraData after its draw: grown from the port to the whole target for an orthographic
 	 * camera that is not a paraboloid's, and with top and bottom swapped. a_toTexture says whether it grew.
 	 */
@@ -104,6 +99,11 @@ namespace DCLF::ShadowCameras
 	/** @brief The same from a camera's frustum. */
 	RE::NiFrustum ShadowmapFrustum(const RE::NiFrustum& a_frustum, const std::array<std::int32_t, 4>& a_port, bool a_parabolic, std::uint32_t a_width,
 		std::uint32_t a_height, bool& a_toTexture);
+	/**
+	 * @brief The light transform BSShadowLight::RenderShadowmap (AE 0x1414f0cf0, SE 0x141305610) writes into a descriptor after its draw:
+	 * the camera's view with its translation, times its projection. An orthographic camera that is not a paraboloid's first grows its
+	 * frustum from the descriptor's port (left, right, top, bottom texels) to the whole target, and maps into texture space.
+	 */
 	std::array<float, 16> LightTransform(const RE::NiCamera& a_camera, const std::array<std::int32_t, 4>& a_port, bool a_parabolic, std::uint32_t a_width,
 		std::uint32_t a_height);
 	/** @brief The same for a camera given by its world transform and frustum. */
@@ -114,7 +114,4 @@ namespace DCLF::ShadowCameras
 
 	/** @brief Equal bits, or within 1e-5 relative. Plane normalisation divides, so exact match is too strict. */
 	bool Close(float a_a, float a_b);
-	bool SamePlanes(const Planes& a_a, const Planes& a_b);
-	/** @brief Describes the first difference between two plane sets, for logging. */
-	std::string DescribePlanes(const Planes& a_mine, const Planes& a_engine);
 }

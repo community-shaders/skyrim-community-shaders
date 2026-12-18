@@ -148,12 +148,6 @@ namespace DCLF::Extensions
 		return derivation.reason;
 	}
 
-	std::uint32_t PortVariants(std::uint8_t a_kind, const SceneCapture::PropertyRecord& a_property, const SceneCapture::LeafView& a_leaf)
-	{
-		const auto variants = PortTable()[a_kind].variants;
-		return variants ? variants({ a_property, a_leaf, nullptr, Ineligible{} }) : 0u;
-	}
-
 	bool EvaluatePort(std::uint8_t a_kind, const MaterialPort::MaterialSnapshot& a_snapshot, std::uint32_t a_passDescriptor, const MaterialPort::MaterialFrame& a_frame,
 		MaterialRecord& a_out)
 	{

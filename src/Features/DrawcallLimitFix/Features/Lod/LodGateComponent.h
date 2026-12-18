@@ -113,11 +113,6 @@ namespace DCLF::Features::Lod::Gates
 	/** @brief Null before the state is made. */
 	inline GateState* StateOf(void* a_componentState) { return static_cast<GateState*>(a_componentState); }
 	inline bool IsGateMark(const Api::Mark& a_mark) { return a_mark.component.index == component.index; }
-	/** @brief The component's pending deltas, each a GateFlip. */
-	inline auto Flips(const std::vector<std::shared_ptr<const void>>& a_deltas)
-	{
-		return a_deltas | std::views::transform([](const std::shared_ptr<const void>& a_delta) -> const GateFlip& { return *static_cast<const GateFlip*>(a_delta.get()); });
-	}
 
 	/** @brief Installs the engine hooks, then registers the rest only if they installed. */
 	void RegisterGates(Api::InstallContext& a_context);

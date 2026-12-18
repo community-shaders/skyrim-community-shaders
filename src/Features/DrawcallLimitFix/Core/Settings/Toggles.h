@@ -152,9 +152,6 @@ namespace DCLF
 	/** @brief Any thread. The frame's toggles, the installed publication's. */
 	inline ToggleSet FrameToggles() { return Toggles::Get().Frame(); }
 
-	/** @brief Any thread. The newest toggles, for scene-side producers that run outside a scene pass. */
-	inline ToggleSet SceneToggles() { return Toggles::Get().Active(); }
-
 	/** @brief Any thread. The toggles in force here: this thread's snapshot inside a scene pass, otherwise the frame's. */
 	inline ToggleSet ActiveToggles() { return activeToggleSnapshot ? *activeToggleSnapshot : FrameToggles(); }
 

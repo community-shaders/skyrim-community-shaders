@@ -786,15 +786,6 @@ namespace DCLF::Scene
 		return 0;
 	}
 
-	bool Coordinator::EntryVetoed(std::uint32_t a_slot) const
-	{
-		const auto* geometry = a_slot < tables.objectGeometry.size() ? tables.objectGeometry[a_slot] : nullptr;
-		if (!geometry)
-			return false;
-		const auto it = tracked.find(const_cast<RE::BSGeometry*>(geometry));
-		return it != tracked.end() && it->second.veto != 0;
-	}
-
 	void Coordinator::CheckClaimsDrawable()
 	{
 		DCLF_ZONE("CS.DCLF.Scene.CheckClaimsDrawable");

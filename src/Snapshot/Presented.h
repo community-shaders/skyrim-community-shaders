@@ -146,13 +146,11 @@ namespace Snapshot
 		}
 
 		std::size_t Count() const { return count; }
-		double NewestTime() const { return count ? time[count - 1] : 0.0; }
 		const T& Newest() const { return value[count - 1]; }
 		const T& Sample(std::size_t a_index) const { return value[a_index]; }
 		double Time(std::size_t a_index) const { return time[a_index]; }
 
 		/** @brief The value the last render drew: what motion vectors take as previous. */
-		bool HasDrawn() const { return haveDrawn; }
 		const T& Drawn() const { return drawn; }
 		/** @brief Records what this render drew; returns the previous drawn value (a_value itself the first time). */
 		T Draw(const T& a_value)

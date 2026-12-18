@@ -92,8 +92,6 @@ namespace DCLF
 		bool Reaches(std::uint64_t a_log, std::uint32_t a_generation) const { return a_log == log && a_generation >= floor && a_generation <= generation; }
 	};
 
-	/** @brief Compares every index. Readers that update by change should use ChangedEntriesByLog. */
-	void ChangedEntries(const EntrySpace* a_from, const EntrySpace& a_to, std::vector<std::uint32_t>& a_out);
 	/**
 	 * @brief Reads the log's runs when a_to's log reaches a_from, else compares index by index. Gives the same result as
 	 * ChangedEntries. Returns whether the log answered. Any thread.

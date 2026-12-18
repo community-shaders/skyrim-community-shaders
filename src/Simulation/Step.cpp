@@ -6,7 +6,6 @@
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Lane/Physics.h"
 #include "Simulation/Publication.h"
-#include "Snapshot/CopyGroup.h"
 #include "Utils/Switches.h"
 
 #include <atomic>
@@ -52,8 +51,7 @@ namespace Simulation
 		void SyncPoint(float a_game, float a_real)
 		{
 			++g_steps;
-			// The step's writers are done: the structure jobs walk the scene here, and the publication seals the writers' records.
-			Snapshot::CopyGroup::RunAtSyncPoint();
+			// The step's writers are done: the publication seals their records.
 			Publication::Seal(a_game, a_real);
 			if (auto* messaging = SKSE::GetMessagingInterface()) {
 				SimulationStepPublished message;

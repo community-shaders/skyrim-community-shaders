@@ -182,14 +182,6 @@ namespace DCLF::Extensions
 		return hash;
 	}
 
-	bool TableFamilies::SameStamps(const TableFamilies& a_other) const
-	{
-		for (std::size_t f = 0; f < std::max(entries.size(), a_other.entries.size()); ++f)
-			if (StampOf(static_cast<std::uint32_t>(f)) != a_other.StampOf(static_cast<std::uint32_t>(f)))
-				return false;
-		return true;
-	}
-
 	std::uint32_t TableFamilies::Publish(const TableFamilies& a_from, bool a_replayable, std::array<std::uint64_t, kTableFamilySlots>& a_kept)
 	{
 		const auto registered = RegisteredTableFamilies();

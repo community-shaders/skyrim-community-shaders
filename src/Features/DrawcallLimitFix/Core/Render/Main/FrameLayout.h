@@ -172,11 +172,6 @@ namespace DCLF::Draws
 	{
 		return std::uint64_t(a_frame.sequenceDraws) + a_frame.terrainCapacity[0] + a_frame.terrainCapacity[1];
 	}
-	/** @brief The refraction range's first slot in a colour shape's sequences, after both forward halves. */
-	inline std::uint64_t RefractionSlot(const PassFrame& a_frame)
-	{
-		return ForwardStagingSlot(a_frame) + 2ull * a_frame.forwardCapacity;
-	}
 	/** @brief Whether a colour shape's deferred range a_range has any bucket. */
 	inline bool DeferredRangeDrawn(const PassFrame& a_frame, std::uint32_t a_range) { return a_range < kDeferredRanges && !a_frame.deferred[a_range].empty(); }
 	constexpr std::uint32_t kSortSequencesGroup = org::services::kSortScatterGroupSize;

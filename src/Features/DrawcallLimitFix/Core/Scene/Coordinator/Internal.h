@@ -69,13 +69,6 @@ namespace DCLF
 
 		inline bool IsHidden(const RE::NiAVObject* a_object) { return Engine::IsHidden(a_object); }
 
-		/** @brief Three rows a bone, sized as the engine's palette update (AE FUN_140e4ff90) sizes it. */
-		inline std::uint32_t SkinRowsOf(const RE::NiSkinInstance& a_skin)
-		{
-			const auto* data = a_skin.skinData.get();
-			return data ? data->GetBoneCount() * 3 : 0u;
-		}
-
 
 		/** @brief True when others remain under the key. */
 		template <class Map, class Key>
@@ -165,37 +158,6 @@ namespace DCLF
 		constexpr std::uint64_t kObjectGeometryPS = (1ull << 0) | (1ull << 1) | (1ull << 2) | (1ull << 7) | (1ull << 8) | (1ull << 10) | (1ull << 12) |
 		                                            (1ull << 13) | (1ull << 14) | (1ull << 16);
 
-		/** @brief True when any differed. */
-		inline bool CopyFrameGeometry(const GeometryConstants& a_sample, GeometryConstants& a_out)
-		{
-			const auto& layout = LightingPSLayout();
-			bool changed = false;
-			for (const auto v : kPSFrameGeometry) {
-				const std::uint32_t offset = layout.offset[v];
-				const std::size_t bytes = layout.size[v] * sizeof(float);
-				if (!a_out.ps.Written(offset) || !a_sample.ps.Written(offset) || std::memcmp(&a_out.ps.floats[offset], &a_sample.ps.floats[offset], bytes) == 0)
-					continue;
-				std::memcpy(&a_out.ps.floats[offset], &a_sample.ps.floats[offset], bytes);
-				changed = true;
-			}
-			return changed;
-		}
-
-		/** @brief True when it differed. */
-		inline bool CopyEyePosition(const GeometryConstants& a_sample, GeometryConstants& a_out)
-		{
-			const auto& layout = LightingVSLayout();
-			const std::uint32_t offset = layout.offset[kVSEyePosition];
-			const std::size_t bytes = layout.size[kVSEyePosition] * sizeof(float);
-			if (!a_out.vs.Written(offset) || !a_sample.vs.Written(offset) || std::memcmp(&a_out.vs.floats[offset], &a_sample.vs.floats[offset], bytes) == 0)
-				return false;
-			std::memcpy(&a_out.vs.floats[offset], &a_sample.vs.floats[offset], bytes);
-			return true;
-		}
-		inline float GlobalFloatAt(const REL::Relocation<std::uintptr_t>& a_at)
-		{
-			return *reinterpret_cast<const float*>(a_at.address());
-		}
 		inline constexpr auto kGrowColumn = [](auto& a_column, auto&&... a_initial) { a_column.emplace_back(a_initial...); };
 
 

@@ -52,16 +52,6 @@ namespace DCLF::Scene
 		}
 	}
 
-	void Coordinator::DropEntryCandidates()
-	{
-		entryCandidateSet.clear();
-		ownSignature.clear();
-		entriesDirty.clear();
-		entryTable.Reset(candidateVersions);
-		entryCandidates.reset();
-		++entryCandidatesGeneration;
-	}
-
 	std::uint8_t Coordinator::OwnVerdictOf(RE::BSGeometry* a_geometry) const
 	{
 		const auto entry = tracked.find(a_geometry);

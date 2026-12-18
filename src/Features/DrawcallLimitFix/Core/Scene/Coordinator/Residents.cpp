@@ -51,26 +51,6 @@ namespace DCLF::Scene
 			DropResidentSlot(partner, a_restore);
 	}
 
-	void Coordinator::EndAllResidency()
-	{
-		residentMaintenanceDirty = true;
-		ComponentsAllLeft();
-		for (const std::uint32_t slot : residents) {
-			ComponentsLeft(slot);
-			ResetAccumulatedHalf(slot);
-			residentPos[slot] = kNotResident;
-			if (slot < tables.residentSlot.size()) {
-				tables.residentSlot[slot] = 0;
-				tables.NoteChange(slot, kChangeMembership);
-			}
-		}
-		residents.clear();
-		residentPatches.clear();
-		for (const auto& [slot, staged] : stagedBindings)
-			ReleaseStagedReferences(staged);
-		stagedBindings.clear();
-	}
-
 	void Coordinator::ReleaseStagedReferences(const StagedBinding& a_staged)
 	{
 		tables.pipelineSlots.Release(a_staged.pipeline, a_staged.pipelineGeneration);

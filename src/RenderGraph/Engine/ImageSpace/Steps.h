@@ -98,9 +98,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 	std::int32_t EffectIndexOf(Effects::ImageSpaceEffectEnum a_effect);
 
-	/** @brief a_effect's row in kEffects. Fatal for an effect the table does not cover. */
-	const EffectInfo& CoveredEffect(Effects::ImageSpaceEffectEnum a_effect);
-
 	/** @brief An engine colour target's shape in a_in, a revision's values. Fatal when it has none. */
 	Engine::Targets::Shape RevisionShapeOf(const Frame::Inputs& a_in, std::uint32_t a_index);
 

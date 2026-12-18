@@ -116,8 +116,6 @@ namespace DCLF::Draws
 			const ShadowPayload* a_shadow);
 		/** @brief Snapshot builder. Takes finished builds into the chains. True when none is in flight. Nothing is posted while false. */
 		bool Settle();
-		/** @brief Any thread, read racily for stall messages. The parts with a version in flight, or "none". */
-		std::string PendingParts();
 		/** @brief Snapshot builder, with Settle true. Posts a new version of each changed part. False when nothing could be posted. */
 		bool Post(const std::shared_ptr<const PayloadSource>& a_source, const std::shared_ptr<org::runtime::IUploadService>& a_uploads);
 		/** @brief Snapshot builder, once Settle is true after Post. Null when a part failed. */

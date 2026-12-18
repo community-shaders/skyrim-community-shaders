@@ -168,16 +168,6 @@ namespace DCLF::Portals
 		return verdict;
 	}
 
-	bool Admit(const Context& a_context, std::span<const GateLink> a_chain, const float a_centre[3], float a_radius)
-	{
-		const auto verdict = Evaluate(a_chain, a_context);
-		if (!verdict.open)
-			return false;
-		if (verdict.program == kPortalNoProgram)
-			return true;
-		return ProgramWords(a_context.programs).Pass(verdict.program, a_centre, a_radius);
-	}
-
 	std::uint32_t GateWord(std::span<const GateLink> a_chain, const Context& a_context)
 	{
 		if (a_context.kind != Context::Kind::PointLight || !a_context.strict)

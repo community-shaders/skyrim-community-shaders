@@ -82,12 +82,6 @@ namespace DCLF::Extensions
 			states->contribution.globalsKey({ nullptr, a_globals }, a_witness);
 	}
 
-	std::uint32_t RootStatesObjectFlags()
-	{
-		const auto* states = RootStates();
-		return states ? states->contribution.objectFlags : 0u;
-	}
-
 	Api::TableFamilyId RootStatesFamily()
 	{
 		const auto* states = RootStates();

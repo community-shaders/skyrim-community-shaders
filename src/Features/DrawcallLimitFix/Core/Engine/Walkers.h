@@ -75,13 +75,4 @@ namespace DCLF::Engine
 		return true;
 	}
 
-	/** @brief Walks the parent chain from a_from up until a_visit returns false. Returns where it stopped, or null at the top. */
-	template <class Visit>
-	const RE::NiAVObject* ForEachParent(const RE::NiAVObject* a_from, Visit&& a_visit)
-	{
-		for (const RE::NiAVObject* object = a_from; object; object = object->parent)
-			if (!a_visit(*object))
-				return object;
-		return nullptr;
-	}
 }

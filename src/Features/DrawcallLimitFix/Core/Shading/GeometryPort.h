@@ -89,12 +89,6 @@ namespace DCLF::GeometryPort
 	 */
 	void RefreshFrameValues(std::uint32_t a_passDescriptor, const PipelineFrame& a_frame, GeometryConstants& a_inOut);
 
-	/**
-	 * @brief Whether SetupGeometry (0x1414dd040) writes VS EyePosition, by its rule on the raw technique with the pass rules applied.
-	 * LightingConstants.h's WritesEyePosition reads the pass descriptor instead, so it misses TruePbr passes.
-	 */
-	bool PassWritesEyePosition(std::uint32_t a_passDescriptor);
-
 	/** @brief MergeFrameLighting's contract, but taken from the frame instead of an evaluation. Fills only floats a_written lacks. */
 	void MergeFrameLighting(const PipelineFrame& a_frame, std::array<float, 24>& a_out, std::uint32_t& a_written);
 

@@ -71,8 +71,6 @@ namespace DCLF::Portals
 	};
 	GateVerdict Evaluate(std::span<const GateLink> a_chain, const Context& a_context);
 
-	bool Admit(const Context& a_context, std::span<const GateLink> a_chain, const float a_centre[3], float a_radius);
-
 	/**
 	 * @brief The verdicts publication: an 8-word header, then each gate's verdict per context of the atlas.
 	 * Gate 0 is the empty chain, open everywhere, used by objects past the column and gates past the count.

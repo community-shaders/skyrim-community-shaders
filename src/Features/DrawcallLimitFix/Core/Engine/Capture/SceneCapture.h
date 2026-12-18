@@ -80,8 +80,6 @@ namespace DCLF::SceneCapture
 		std::uint8_t formType = 0;
 		std::uint32_t formID = 0;
 		bool actor = false;
-		/** @brief Whether the record's reference is an ActorCharacter. */
-		bool IsActorCharacter() const { return userData && formType == static_cast<std::uint8_t>(RE::FormType::ActorCharacter); }
 		bool controllers = false;
 		bool body = false;
 		// Children by engine slot, null slots kept: what OnVisible visits, in order.
@@ -472,7 +470,6 @@ namespace DCLF::SceneCapture
 	};
 	Counters TakeCounters();
 	void NoteCapture(std::uint64_t a_records, std::uint64_t a_ns);
-	void NoteOutOfWorld();
 	/** @brief The render thread, recorded at the frame's start, for the counters. */
 	void SetMainThread(std::uint32_t a_thread);
 

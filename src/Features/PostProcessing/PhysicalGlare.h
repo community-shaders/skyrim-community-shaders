@@ -269,9 +269,6 @@ struct PhysicalGlare : public PostProcessFeature
 	uint debugViewFrame = 0;
 	bool debugViewDrawn = false;
 
-	/** @brief Whether the debug view showed the D3D11 glare in this frame or the last. In graph mode the view shows nothing. */
-	[[nodiscard]] bool DebugViewShown() const;
-
 	uint currentFFTResolution = 0;
 	// A failed creation turns the glare off for the session: it is not retried.
 	bool targetsFailed = false;

@@ -80,9 +80,6 @@ namespace Simulation::Physics
 	void IdleBegin() noexcept;
 	void IdleEnd() noexcept;
 
-	/** @brief A step runs on another thread than the calling one. False when nothing is installed. Any thread. */
-	bool StepRunning() noexcept;
-
 	/** @brief Waits until no step runs on another thread; true if it waited. The step's end wakes the waiter. Any thread. */
 	bool WaitStepEnd() noexcept;
 

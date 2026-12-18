@@ -606,16 +606,6 @@ namespace DCLF::Integrations::AdvancedSkin
 		WriterPublish::SetSurfaceSampler(&SampleSurface);
 	}
 
-	bool SlotMaterialOf(std::uint32_t a_slot, SlotMaterial& a_out)
-	{
-		const auto& state = SkinMaterialState();
-		if (a_slot >= state.slots.size() || !state.slots[a_slot].member)
-			return false;
-		const auto& slot = state.slots[a_slot];
-		a_out = { slot.views, &state.table[slot.row].row, slot.complete };
-		return true;
-	}
-
 	std::vector<std::string> MaterialGrowthLines()
 	{
 		const auto& state = SkinMaterialState();

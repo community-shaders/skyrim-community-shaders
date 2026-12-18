@@ -13,7 +13,6 @@ namespace DCLF::Api
 namespace DCLF::Extensions
 {
 	std::uint32_t FrameRowSetIndex(Api::FrameRowSetId a_pool) { return FrameValues::Get().RowSetIndex(a_pool); }
-	std::uint64_t FrameRowSetRows(Api::FrameRowSetId a_pool) { return FrameValues::Get().RowSetRows(a_pool); }
 
 	void PostFrameRowSetRows(std::vector<std::uint32_t>& a_out)
 	{

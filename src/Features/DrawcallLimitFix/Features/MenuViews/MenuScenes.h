@@ -83,9 +83,6 @@ namespace DCLF::Features::MenuViews::Scenes
 		return a_slot == 3 || a_slot == 4 || a_slot == 6 ? Kind::Texture2DArray : Kind::Texture2D;
 	}
 
-	/** @brief Whether UTILITY_ORG_SCENE reads slot a_slot. Every other slot is latched as a null view. */
-	constexpr bool UtilitySlotRead(std::uint32_t a_slot) { return a_slot == 0 || a_slot == 7; }
-
 	inline constexpr std::uint32_t kVSTechniqueRows = 2;
 	inline constexpr std::uint32_t kVSMaterialRows = 1;
 	inline constexpr std::uint32_t kVSGeometryRows = 8;
@@ -120,54 +117,6 @@ namespace DCLF::Features::MenuViews::Scenes
 	inline constexpr std::uint32_t kLightingPSMaterialRows = 18;
 	inline constexpr std::uint32_t kLightingPSGeometryRows = 30;
 	inline constexpr std::uint32_t kLightingSlots = 16;
-
-	/**
-	 * @brief Whether Lighting.hlsl declares slot a_slot for a_descriptor.
-	 * The engine leaves stale views in unset slots, such as a depth plane after a world frame, so undeclared slots are latched null.
-	 */
-	constexpr bool LightingSlotRead(std::uint32_t a_descriptor, std::uint32_t a_slot)
-	{
-		enum : std::uint32_t
-		{
-			kEnvmap = 1,
-			kParallax = 3,
-			kFacegen = 4,
-			kParallaxOcc = 7,
-			kMultiTexLand = 8,
-			kLodLand = 9,
-			kMultilayerParallax = 11,
-			kEye = 16,
-			kLodLandNoise = 18,
-			kMultiTexLandLodBlend = 19,
-		};
-		const std::uint32_t technique = (a_descriptor >> 24) & 0x3F;
-		const auto flag = [&](std::uint32_t a_bit) { return (a_descriptor & (1u << a_bit)) != 0; };
-		// TRUE_PBR (bit 3) and the land techniques declare most slots: all are latched.
-		if (flag(3) || technique == kMultiTexLand || technique == kLodLand || technique == kLodLandNoise || technique == kMultiTexLandLodBlend)
-			return true;
-		const bool projected = flag(15);
-		const bool envmap = technique == kEnvmap || technique == kMultilayerParallax || technique == kEye || flag(19) || flag(21);
-		switch (a_slot) {
-		case 2:
-			return flag(2);
-		case 3:
-			return technique == kFacegen || technique == kParallax || technique == kParallaxOcc || projected;
-		case 4:
-		case 5:
-			return envmap || technique == kFacegen;
-		case 7:
-		case 15:
-			return false;
-		case 8:
-			return technique == kMultilayerParallax || projected;
-		case 10:
-			return projected;
-		case 13:
-			return flag(18);
-		default:
-			return true;
-		}
-	}
 
 	/**
 	 * @brief The Lighting program variant that keeps Linear Lighting's pipeline (LIGHTING_ORG_LINEAR), for the menu models, as plain D3D11

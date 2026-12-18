@@ -115,16 +115,16 @@ namespace DCLF
 		static bool SampleSlot(const SceneTables& a_tables, std::uint32_t a_slot, BindlessPlacement& a_out);
 
 		/**
-		 * @brief Game half, once per ticket (rendered or not). Runs the row sets' frame starts and the game-side row sets' kicks, and kicks the
-		 * ticket's sampling job with its one-shot inputs. Without a graph or frame wait timeline the inputs wait for the next one.
-		 * Returns the newest sampling job's sequence, which the ticket's renders pass to Kick.
-		 */
-		/**
 		 * @brief Main thread, at the frame values' inputs, after the frame's tree and fade updates and before its draws: the write point of
 		 * the fade nodes the shading derives read. Copies the fade node of each Lighting item whose flags have a contribution into it,
 		 * so the sampling job reads no node.
 		 */
 		static void CaptureDeriveNodes(std::vector<ShadingItem>& a_shading);
+		/**
+		 * @brief Game half, once per ticket (rendered or not). Runs the row sets' frame starts and the game-side row sets' kicks, and kicks the
+		 * ticket's sampling job with its one-shot inputs. Without a graph or frame wait timeline the inputs wait for the next one.
+		 * Returns the newest sampling job's sequence, which the ticket's renders pass to Kick.
+		 */
 		std::uint64_t KickSample(std::vector<std::shared_ptr<const PlacementPlan>> a_plans, std::vector<ShadingItem> a_shading,
 			std::vector<ShadingFieldValue> a_fieldValues, std::shared_ptr<const FrameGlobals> a_globals, std::shared_ptr<RootViews> a_rootViews);
 		/**
@@ -212,8 +212,6 @@ namespace DCLF
 		std::uint64_t RowSetAddress(Api::FrameRowSetId a_pool) const;
 		/** @brief Render thread. The buffer view ref shaders use for that version. Writers must declare it with DeclareRowSetWrite. */
 		RenderGraph::BufferRef RowSetRef(Api::FrameRowSetId a_pool) const;
-		/** @brief Render thread. That version's size in bytes. */
-		std::uint64_t RowSetBytes(Api::FrameRowSetId a_pool) const;
 		/** @brief Render thread. The rows that version holds. */
 		std::uint64_t RowSetRows(Api::FrameRowSetId a_pool) const;
 		/** @brief Render thread, once the scene's set is made. The buffers built-in and registered row sets are written into. */
@@ -238,8 +236,6 @@ namespace DCLF
 		void ReturnScatter();
 		/** @brief Render thread. Whether Kick can make values now, which needs a graph host with a frame wait timeline. */
 		bool Available() const;
-		/** @brief Diagnostics, render thread. Whether the frame's producer is done, optionally waiting for it. */
-		bool ProducerDone(bool a_wait = false) const;
 
 		/**
 		 * @brief Render thread. The rows the render's upload job left, or null while it runs: a copy-on-write view the job took, so a
@@ -259,8 +255,6 @@ namespace DCLF
 		 * the uploads to keep these, so the first render after it may answer null.
 		 */
 		const float* NewestWorld(std::uint32_t a_slot) const;
-		/** @brief Diagnostics, likewise for a palette block: its newest sample's current half (a_rows rows), or null. */
-		const PaletteRow* NewestPalette(std::uint32_t a_offset, std::uint32_t a_rows) const;
 		/** @brief The producer's counters since the last take. */
 		struct Counters
 		{

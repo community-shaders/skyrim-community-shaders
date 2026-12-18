@@ -93,8 +93,6 @@ namespace DCLF::Extensions
 	void RootStatesTest(const SceneCapture::NodeRecord& a_node, const FrameGlobals& a_globals, Api::RootTestOutput& a_out);
 	/** @brief Per membership pass. Mixes the producer's globals into the FNV-1a witness. */
 	void RootStatesGlobalsKey(const FrameGlobals& a_globals, std::uint32_t& a_witness);
-	/** @brief The root test's record bits, or 0 without a producer. */
-	std::uint32_t RootStatesObjectFlags();
 	Api::TableFamilyId RootStatesFamily();
 	/** @brief Render thread, once per frame. The producer's kick. */
 	void RootStatesKick();

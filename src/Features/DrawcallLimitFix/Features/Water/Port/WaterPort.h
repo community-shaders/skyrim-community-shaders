@@ -116,8 +116,6 @@ namespace DCLF::Features::Water::Port
 		std::array<std::int8_t, 20> vs{};
 		std::array<std::int8_t, 64> ps{};
 	};
-	/** @brief The tables of a D3D11 Water.hlsl that has every variable: its packoffsets, NumLights at 0. */
-	ConstantTables CanonicalTables();
 
 	/** @brief One float4 row as the engine writes it. written has a bit per component: the others keep whatever the buffer held. */
 	struct Row

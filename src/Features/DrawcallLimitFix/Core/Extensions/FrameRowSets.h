@@ -126,8 +126,6 @@ namespace DCLF::Extensions
 {
 	/** @brief Render thread, from one kick to the next. The descriptor of a_pool's version, or 0 without a producer. */
 	std::uint32_t FrameRowSetIndex(Api::FrameRowSetId a_pool);
-	/** @brief Render thread, from one kick to the next. The rows a_pool's version holds, 0 without a producer. */
-	std::uint64_t FrameRowSetRows(Api::FrameRowSetId a_pool);
 	/** @brief Render thread. Every row set's postRows, by registration (0 without one). */
 	void PostFrameRowSetRows(std::vector<std::uint32_t>& a_out);
 }

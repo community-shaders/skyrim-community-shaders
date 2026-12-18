@@ -62,13 +62,6 @@ namespace DCLF
 		floats.fill(std::bit_cast<float>(kUnwrittenBits));
 	}
 
-	void LodHighDetailRange(float* a_out)
-	{
-		// The draws take theirs from the frame's technique rows, so a frame's Z-prepass and colour pass draw the same range.
-		const auto& range = FrameGlobals::Current().technique.highDetailRange;
-		std::memcpy(a_out, range.data(), sizeof(range));
-	}
-
 	TechniqueInputs SampleTechniqueInputs()
 	{
 		TechniqueInputs in;

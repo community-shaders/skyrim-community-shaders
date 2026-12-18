@@ -87,12 +87,6 @@ namespace DCLF
 
 	inline constexpr std::uint32_t kShadowMaskSlot = 14;
 
-	/**
-	 * @brief Terrain LOD's HighDetailRange as DCLF draws it: the loaded grid's centre in absolute terms, and its half extents less 15.
-	 * DCLF's vertex shader subtracts the draw's eye itself.
-	 */
-	void LodHighDetailRange(float* a_out);
-
 	/** @brief Render thread. What SetupTechnique reads of the engine now. */
 	TechniqueInputs SampleTechniqueInputs();
 	/** @brief The fog SetupTechnique reads (FUN_1414dfad0): a_sceneNode's fog property, none without one. */

@@ -104,7 +104,6 @@ namespace Snapshot
 		if (entry.samples.Evaluate(frame.present[static_cast<std::size_t>(entry.clock)], true, scratch))
 			return false;
 		std::memcpy(a_out.data(), scratch.data(), a_out.size() * sizeof(float));
-		++blended;
 		return true;
 	}
 

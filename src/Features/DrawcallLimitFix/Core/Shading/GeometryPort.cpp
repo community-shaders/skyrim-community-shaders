@@ -119,7 +119,7 @@ namespace DCLF::GeometryPort
 			std::memcpy(VariableAt(a_out.ps, psLayout, kPSDirLightColor), a_frame.dirLightColor, sizeof(a_frame.dirLightColor));
 			std::memcpy(VariableAt(a_out.ps, psLayout, kPSDirLightDirection), a_frame.dirLightDirection, sizeof(a_frame.dirLightDirection));
 			std::memcpy(VariableAt(a_out.ps, psLayout, kPSDirectionalAmbient), a_frame.directionalAmbient, sizeof(a_frame.directionalAmbient));
-			// EyePosition xyz, for the passes that write it, including True PBR's AmbientSpecular, which WritesEyePosition misses.
+			// EyePosition xyz, for the passes that write it, True PBR's AmbientSpecular included.
 			if (WritesEye(a_raw) && a_frame.eye)
 				std::memcpy(VariableAt(a_out.vs, vsLayout, kVSEyePosition), a_frame.eyePosition, sizeof(a_frame.eyePosition));
 			// AmbientSpecularTintAndFresnelPower, all four, for AmbientSpecular passes where Engine Fixes' patch writes it.
@@ -250,11 +250,6 @@ namespace DCLF::GeometryPort
 	{
 		if (a_frame.sun)
 			WriteFrameValues(RawTechniqueOf(a_passDescriptor), a_frame, a_inOut);
-	}
-
-	bool PassWritesEyePosition(std::uint32_t a_passDescriptor)
-	{
-		return WritesEye(RawTechniqueOf(a_passDescriptor));
 	}
 
 	void MergeFrameLighting(const PipelineFrame& a_frame, std::array<float, 24>& a_out, std::uint32_t& a_written)

@@ -99,8 +99,6 @@ namespace DCLF::Draws
 	 * Called when a snapshot made for it is adopted, with the staged builds it was recorded on.
 	 */
 	void PublishAttachedBuildState(std::shared_ptr<const BuildState> a_state);
-	/** @brief Any thread: the attached build state, null before the first. */
-	std::shared_ptr<const BuildState> AttachedBuildState();
 	/** @brief Any thread: the attached build state's serial, 0 before the first. */
 	std::uint64_t AttachedBuildSerial();
 	/** @brief Any thread: the built build state's serial, 0 before the first. */

@@ -234,9 +234,6 @@ namespace RenderGraph::Frame::Revision
 	*/
 	FragmentSourceId RegisterFragmentSource(FragmentSource a_source);
 
-	/** @brief Any thread, after registration. Whether a_segment (a RenderGraphRuntime::Segment value) is a fragment source's. */
-	bool IsFragmentSegment(std::uint32_t a_segment);
-
 	/** @brief Any thread, after registration. Every fragment source's segments. */
 	std::vector<std::uint32_t> FragmentSegments();
 

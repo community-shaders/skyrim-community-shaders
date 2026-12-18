@@ -483,12 +483,6 @@ namespace DCLF::Features::Shadows::Native
 				At<std::int32_t>(&a_light, kLightRectRight) = static_cast<std::int32_t>((boundsMax[0] + 1.0f) * 0.5f * width);
 			}
 
-			bool IsFrustumOrDirectionalImpl(const RE::BSShadowLight& a_light)
-			{
-				const auto kind = KindOf(a_light);
-				return kind == Kind::Frustum || kind == Kind::Directional;
-			}
-
 			void ReturnShadowmapsImpl(RE::BSShadowLight& a_light)
 			{
 				auto& descriptors = a_light.GetRuntimeData().shadowmapDescriptors;
@@ -606,19 +600,9 @@ namespace DCLF::Features::Shadows::Native
 		LocalCamerasImpl::UpdateFocusCamerasImpl(a_light, a_worldCamera);
 	}
 
-	void ProjectSphere(const RE::NiCamera& a_camera, const float (&a_sphere)[4], float (&a_min)[3], float (&a_max)[3], float a_epsilon)
-	{
-		LocalCamerasImpl::ProjectSphereImpl(a_camera, a_sphere, a_min, a_max, a_epsilon);
-	}
-
 	void ProjectLightRect(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera, std::uint32_t a_shadowLightCount)
 	{
 		LocalCamerasImpl::ProjectLightRectImpl(a_light, a_worldCamera, a_shadowLightCount);
-	}
-
-	bool IsFrustumOrDirectional(const RE::BSShadowLight& a_light)
-	{
-		return LocalCamerasImpl::IsFrustumOrDirectionalImpl(a_light);
 	}
 
 	void ReturnShadowmaps(RE::BSShadowLight& a_light)

@@ -59,14 +59,6 @@ namespace RenderGraph::Engine::ImageSpace
 		return -1;
 	}
 
-	const EffectInfo& CoveredEffect(Effects::ImageSpaceEffectEnum a_effect)
-	{
-		const auto index = EffectIndexOf(a_effect);
-		if (index < 0)
-			RenderGraph::Fatal("ImageSpace", fmt::format("effect {} is not in CS's effect table", static_cast<std::uint32_t>(a_effect)));
-		return kEffects[static_cast<std::size_t>(index)];
-	}
-
 	Engine::Targets::Shape RevisionShapeOf(const Frame::Inputs& a_in, std::uint32_t a_index)
 	{
 		const auto table = a_in.Get(Frame::Vars::EngineTargetShapes());

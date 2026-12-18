@@ -318,14 +318,6 @@ namespace DCLF::Scene
 		poolTrimmed += idle.size() - kFreeSpares;
 	}
 
-	void EntrySpaceTable::ReleaseOwned()
-	{
-		for (auto& root : owned)
-			if (root)
-				retiredRoots.emplace_back(std::move(root));
-		owned.clear();
-	}
-
 	EntrySpaceTable::~EntrySpaceTable()
 	{
 		for (auto& p : pool)

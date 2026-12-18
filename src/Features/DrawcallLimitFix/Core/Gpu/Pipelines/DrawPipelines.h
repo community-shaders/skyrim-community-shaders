@@ -542,9 +542,6 @@ namespace DCLF
 		 */
 		bool PrecompileHoldsLoads() const;
 
-		/** @brief Lighting constant variable names by index, per stage. */
-		static std::span<const std::string_view> LightingVariableNames(bool a_pixel);
-
 	private:
 		DrawPipelines();
 		~DrawPipelines();

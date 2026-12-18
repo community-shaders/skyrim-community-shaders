@@ -630,11 +630,6 @@ UnifiedWater::FlowRewrite UnifiedWater::GetFlowRewrite() const
 	return { true, flowmap->GetWidth(), flowmap->GetHeight(), flowmap->GetOffsetX(), flowmap->GetOffsetY() };
 }
 
-RE::NiNode* UnifiedWater::GetWaterLODRoot() const
-{
-	return gWaterLOD ? *gWaterLOD : nullptr;
-}
-
 bool UnifiedWater::IsExteriorWorldspaceActive() const
 {
 	// Interior cells may still inherit stale exterior worldspace state during transitions

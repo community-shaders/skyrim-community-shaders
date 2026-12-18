@@ -78,58 +78,6 @@ namespace Snapshot::CopyGroup
 		};
 		Stats stats;
 
-		/** @brief The structure jobs waiting for the sync point (SubmitStructure). */
-		struct SyncQueue
-		{
-			struct Job
-			{
-				const char* name;
-				std::function<void()> run;
-			};
-			std::mutex lock;
-			std::vector<Job> jobs;
-			// Counters: jobs run at sync points, sync points that ran any, their main-thread time, jobs run as members with no step coming.
-			std::atomic<std::uint64_t> ran{ 0 }, points{ 0 }, ns{ 0 }, maxNs{ 0 }, members{ 0 };
-		};
-		SyncQueue& Sync()
-		{
-			static auto* queue = new SyncQueue();
-			return *queue;
-		}
-
-		/**
-		* @brief Main thread, at Open: whether no simulation step starts until this state ends, so no sync point comes. That is a frame
-		* outside an update (a loading screen's), a paused game or frozen time, and a load in progress: the lane joins its tail in such a pass
-		* and starts no step.
-		*/
-		bool NoSyncPointComes(bool a_update)
-		{
-			if (!a_update)
-				return true;
-			const auto* ui = RE::UI::GetSingleton();
-			const auto* main = RE::Main::GetSingleton();
-			if (!ui || !main || ui->numPausesGame != 0 || main->GetRuntimeData().freezeTime)
-				return true;
-			static const auto* loading = reinterpret_cast<const std::uint8_t*>(REL::RelocationID(514186, 400336).address());
-			return *loading != 0;
-		}
-
-		/** @brief Open, with no sync point coming (NoSyncPointComes): the queued structure jobs run as members of the group. */
-		void RunStructureJobsAsMembers()
-		{
-			auto& q = Sync();
-			std::vector<SyncQueue::Job> jobs;
-			{
-				const std::scoped_lock lock(q.lock);
-				if (q.jobs.empty())
-					return;
-				jobs.swap(q.jobs);
-			}
-			q.members.fetch_add(jobs.size(), std::memory_order_relaxed);
-			for (auto& job : jobs)
-				Submit(job.name, std::move(job.run));
-		}
-
 		using Starts = std::vector<std::pair<StartFn, Member>>;
 
 		void RunAll(Starts& a_starts)
@@ -316,8 +264,6 @@ namespace Snapshot::CopyGroup
 		const bool update = Snapshot::InGameUpdate();
 		std::shared_ptr<Group> sealed, started;
 		Starts starts;
-		if (NoSyncPointComes(update))
-			RunStructureJobsAsMembers();
 		{
 			std::scoped_lock lock(s.lock);
 			// An update's game half seals a group left collecting outside an update (a loading screen's frames).
@@ -380,31 +326,6 @@ namespace Snapshot::CopyGroup
 				}))
 				::RenderGraph::Fatal("copy group", fmt::format("the scheduler refused the copy group's member '{}'", a_name));
 		});
-	}
-
-	void SubmitStructure(const char* a_name, std::function<void()> a_job)
-	{
-		auto& q = Sync();
-		const std::scoped_lock lock(q.lock);
-		q.jobs.push_back({ a_name, std::move(a_job) });
-	}
-
-	void RunAtSyncPoint()
-	{
-		auto& q = Sync();
-		std::vector<SyncQueue::Job> jobs;
-		{
-			const std::scoped_lock lock(q.lock);
-			jobs.swap(q.jobs);
-		}
-		if (jobs.empty())
-			return;
-		const auto start = Util::SteadyNowNs();
-		for (auto& job : jobs)
-			job.run();
-		q.ran.fetch_add(jobs.size(), std::memory_order_relaxed);
-		q.points.fetch_add(1, std::memory_order_relaxed);
-		AddSumMax(q.ns, q.maxNs, Util::SteadyNowNs() - start);
 	}
 
 	void Seal(std::uint32_t a_renders)
@@ -493,10 +414,6 @@ namespace Snapshot::CopyGroup
 					census += fmt::format("{}{} {}", census.empty() ? "" : ", ", name, reads);
 		census = fmt::format("; engine reads in members by site: {}{}", census.empty() ? std::string("none") : census,
 			stats.siteOverflow.load(std::memory_order_relaxed) ? fmt::format(" (+{} at sites past the table)", take(stats.siteOverflow)) : std::string{});
-		auto& q = Sync();
-		const auto points = take(q.points);
-		census += fmt::format("; structure jobs: {} at {} sync points ({:.1f} us a point on the main thread, max {:.1f}), {} run as members (paused, loading or outside an update)",
-			take(q.ran), points, us(take(q.ns), points), static_cast<double>(take(q.maxNs)) / 1000.0, take(q.members));
 		return fmt::format(
 			"[Snapshot] copy group: {} groups ({} in updates), {} started at the render-safe barrier, {} at once; {} members ({} for the next group); open to start {:.0f} us "
 			"(max {:.0f}), start to end {:.0f} us (max {:.0f}); {} ended after their seal ({:.0f} us after it, max {:.0f}), {} done at it; engine reads outside a member on scene work {}{}",

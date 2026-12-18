@@ -151,9 +151,6 @@ namespace RenderGraph::Engine::Tripwire
 	 */
 	void MarkEngineBindingsDirty();
 
-	/** @brief How many context calls were dropped for an unbacked handle argument this session. Any thread. */
-	std::uint64_t UnbackedDrops();
-
 	/** @brief Pairs a device handle with a context handle so each answers the other. Call once, before either is handed out. */
 	bool PairDeviceAndContext(ID3D11Device* a_device, ID3D11DeviceContext* a_context);
 

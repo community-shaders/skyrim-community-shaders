@@ -173,11 +173,6 @@ namespace DCLF::MaterialSources
 		return (a_passDescriptor & kCharacterLight) != 0;
 	}
 
-	ID3D11ShaderResourceView* CharacterLightView(const MaterialRecord& a_live, std::uint32_t a_passDescriptor)
-	{
-		return (a_passDescriptor & kCharacterLight) && ((a_live.textureWritten >> kCharacterLightSlot) & 1) ? a_live.textures[kCharacterLightSlot] : nullptr;
-	}
-
 	void KeepUnreadFloats(const MaterialRecord& a_from, MaterialRecord& a_to)
 	{
 		if (a_from.kind != kMaterialKindLighting || a_to.kind != kMaterialKindLighting)

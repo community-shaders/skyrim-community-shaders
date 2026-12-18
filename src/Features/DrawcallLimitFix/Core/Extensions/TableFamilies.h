@@ -134,8 +134,6 @@ namespace DCLF::Extensions
 		 * Each family contributes its row count if it reports one, and otherwise its stamp.
 		 */
 		std::uint64_t RequirementsWitness() const;
-		/** @brief Whether every family's stamp matches a_other's. A family neither holds counts as 0. */
-		bool SameStamps(const TableFamilies& a_other) const;
 		/**
 		 * @brief The publication's copy. Each family is kept if unchanged, replayed if only marks moved it, and otherwise copied.
 		 * Returns the kept and replayed families as a bit per registration.

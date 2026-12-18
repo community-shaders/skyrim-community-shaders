@@ -147,9 +147,6 @@ namespace Snapshot::EngineReads
 	*/
 	std::uint8_t BeginFrame(std::uint8_t a_kind) noexcept;
 
-	/** @brief The current frame's kind, as BeginFrame last set it. */
-	std::uint8_t CurrentKind() noexcept;
-
 	/** @brief The current frame's kind as BeginFrame stores it, for machine-code stubs that read it by address. */
 	const std::atomic<std::uint8_t>* CurrentKindAddress() noexcept;
 

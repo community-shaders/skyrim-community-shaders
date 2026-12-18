@@ -36,8 +36,6 @@ namespace DCLF::Features::TreeWind
 	const Extensions::TableFamilyColumns* TreeFamilyOf(const SceneTables& a_tables);
 	/** @brief The trees' columns in a_tables (empty ones before the coordinator first wrote them). */
 	const TreeTables& TreesOf(const SceneTables& a_tables);
-	/** @brief a_object's tree slot in a_tables (kNoTree, kNodelessTree, or a slot). */
-	std::uint32_t TreeOf(const SceneTables& a_tables, std::uint32_t a_object);
 
 	/** @brief The tree table as the last recount left it, for the report: tree slots listed, the members drawing under one, and the members without one. */
 	struct TableCounts

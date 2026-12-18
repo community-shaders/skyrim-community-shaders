@@ -17,12 +17,6 @@
 
 namespace DCLF::Draws
 {
-	std::uint64_t RecordingBufferAddress(rhi::ResourceHandle a_buffer)
-	{
-		auto* host = RenderGraphRuntime::Get().Host();
-		return host ? org::host::Device(*host).GetBufferDeviceAddress({ a_buffer, 0 }) : 0;
-	}
-
 	RenderGraph::BufferRef RecordingBufferRef(const org::RecordingContext& a_recording, const org::ResourceBindingToken& a_binding)
 	{
 		auto* host = RenderGraphRuntime::Get().Host();
@@ -192,11 +186,4 @@ namespace DCLF::Draws
 		return false;
 	}
 
-	void RecordPreprocessedDraw(org::PassRecordContext& a_recording, PreprocessStates& a_preprocess, const rhi::PassBeginInfo& a_begin, rhi::DescriptorHeapHandle a_resourceHeap,
-		rhi::DescriptorHeapHandle a_samplerHeap, rhi::PipelineLayoutHandle a_layout, const std::array<std::uint32_t, kFramePushWords>& a_push, rhi::CommandSignatureHandle a_signature,
-		rhi::ResourceHandle a_arguments, std::uint64_t a_argumentsOffset, rhi::ResourceHandle a_counts, std::uint64_t a_countOffset, std::uint32_t a_capacity)
-	{
-		const IndirectCall call{ a_signature, a_argumentsOffset, a_counts, a_countOffset, a_capacity };
-		RecordPreprocessedDraws(a_recording, a_preprocess, a_begin, a_resourceHeap, a_samplerHeap, a_layout, a_push, a_arguments, std::span(&call, 1));
-	}
 }

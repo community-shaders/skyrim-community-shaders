@@ -224,10 +224,6 @@ namespace DCLF
 		/** @brief Latency histogram buckets in frames: 0, 1, 2, 3, 4-7, 8-15, 16-63, 64+. */
 		inline constexpr std::size_t kAgeBuckets = 8;
 		inline constexpr std::array<const char*, kAgeBuckets> kAgeBucketNames{ "0", "1", "2", "3", "4-7", "8-15", "16-63", "64+" };
-		constexpr std::size_t AgeBucket(std::uint32_t a_frames)
-		{
-			return a_frames < 4 ? a_frames : a_frames < 8 ? 4 : a_frames < 16 ? 5 : a_frames < 64 ? 6 : 7;
-		}
 		/** @brief 0 past the column. */
 		inline std::uint8_t PhasesIn(const SceneTables& a_tables, std::uint32_t a_slot) { return a_slot < a_tables.setPhases.size() ? a_tables.setPhases[a_slot] : std::uint8_t{ 0 }; }
 		/** @brief Whether the pipeline is compiled into the set for the slot's current key. */

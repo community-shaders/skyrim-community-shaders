@@ -183,15 +183,6 @@ namespace Snapshot::PrecipitationOcclusion
 		return Projection(a_block.mask, FrameCamera::DrawnEye());
 	}
 
-	std::array<float, 4> DrawnShift(const Block& a_block)
-	{
-		// The projection is VP * T(eye - camera): moving the eye by d adds VP * (d, 0) to the image of every position, the change of
-		// the last column (stored transposed, so elements 3, 7, 11, 15).
-		const auto drawn = DrawnProjection(a_block);
-		return { drawn[3] - a_block.maskProjection[3], drawn[7] - a_block.maskProjection[7], drawn[11] - a_block.maskProjection[11],
-			drawn[15] - a_block.maskProjection[15] };
-	}
-
 	void Capture(Builder& a_builder)
 	{
 		Block block{};

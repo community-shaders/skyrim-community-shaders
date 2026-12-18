@@ -33,16 +33,6 @@
 
 namespace DCLF::Extensions
 {
-	const std::shared_ptr<org::VersionedBuffer>* FrameBindingBuffer(std::size_t a_binding, const Draws::SceneBuffers& a_scene, std::uint32_t a_frame)
-	{
-		const auto bindings = RegisteredFrameBindings();
-		if (a_binding >= bindings.size())
-			return nullptr;
-		Api::FrameBindingSelect select{ a_scene, a_frame };
-		bindings[a_binding].select(select);
-		return select.buffer;
-	}
-
 	void FrameBindingValuesOf(const org::services::NamedVersions& a_sealed, const Draws::SceneBuffers& a_scene, std::uint32_t a_frame, FrameBindingValues& a_out,
 		bool a_renderThread)
 	{
@@ -63,14 +53,6 @@ namespace DCLF::Extensions
 		for (std::size_t i = 0; i < bindings.size(); ++i)
 			if (a_values[i] != kNoFrameBinding && bindings[i].textureRegister < a_textures.size())
 				a_textures[bindings[i].textureRegister] = a_values[i];
-	}
-
-	bool FrameGraphBufferRegister(std::uint32_t a_register)
-	{
-		for (const auto& buffers : RegisteredFrameGraphBuffers())
-			if (a_register >= buffers.firstRegister && a_register - buffers.firstRegister < buffers.count)
-				return true;
-		return false;
 	}
 
 	bool FrameGraphBufferIndices(std::size_t a_buffers, std::span<std::uint32_t, kFrameGraphBufferRegisters> a_out)

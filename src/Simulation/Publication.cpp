@@ -105,11 +105,6 @@ namespace Simulation::Publication
 		return g_newest.load(std::memory_order_acquire);
 	}
 
-	std::uint64_t SealedSteps() noexcept
-	{
-		return g_sealed;
-	}
-
 	void SetBeforeCapture(void (*a_callback)())
 	{
 		g_beforeCapture = a_callback;

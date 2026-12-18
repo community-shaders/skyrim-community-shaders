@@ -35,11 +35,6 @@ namespace DCLF::Draws
 	struct GraphConditions;
 
 	/**
-	 * @brief A buffer's device address for push data. 0 once the render graph has stopped, since a worker may still be
-	 * recording and nothing it records is submitted.
-	 */
-	std::uint64_t RecordingBufferAddress(rhi::ResourceHandle a_buffer);
-	/**
 	 * @brief A declared buffer's view ref at recording, for a pulled stage's push words. Null without a graph host device.
 	 * It resolves the pass's declaration, so the pass must declare the buffer for the shader read too.
 	 */
@@ -109,10 +104,6 @@ namespace DCLF::Draws
 	void RecordPreprocessedDraws(org::PassRecordContext& a_recording, PreprocessStates& a_preprocess, const rhi::PassBeginInfo& a_begin, rhi::DescriptorHeapHandle a_resourceHeap,
 		rhi::DescriptorHeapHandle a_samplerHeap, rhi::PipelineLayoutHandle a_layout, const std::array<std::uint32_t, kFramePushWords>& a_push, rhi::ResourceHandle a_arguments,
 		std::span<const IndirectCall> a_calls, const char* a_preprocessRange = nullptr);
-	/** @brief RecordPreprocessedDraws of one call. */
-	void RecordPreprocessedDraw(org::PassRecordContext& a_recording, PreprocessStates& a_preprocess, const rhi::PassBeginInfo& a_begin, rhi::DescriptorHeapHandle a_resourceHeap,
-		rhi::DescriptorHeapHandle a_samplerHeap, rhi::PipelineLayoutHandle a_layout, const std::array<std::uint32_t, kFramePushWords>& a_push, rhi::CommandSignatureHandle a_signature,
-		rhi::ResourceHandle a_arguments, std::uint64_t a_argumentsOffset, rhi::ResourceHandle a_counts, std::uint64_t a_countOffset, std::uint32_t a_capacity);
 
 	/** @brief The frame push words of the main frame constants, for draw passes outside IndirectDraws. */
 	std::array<std::uint32_t, kFramePushWords> MainFramePushWords(std::uint64_t a_frameConstants, RenderGraph::BufferRef a_frameConstantsRef, const FrameBlockViews* a_blocks);

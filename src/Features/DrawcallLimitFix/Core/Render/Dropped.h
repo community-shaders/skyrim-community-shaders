@@ -28,6 +28,4 @@ namespace DCLF
 	/** @brief Any thread. Whether CS_DCLF_COVERAGE_STRICT is on. */
 	bool CoverageStrict();
 
-	/** @brief Any thread. Every NoteDropped call so far. */
-	std::uint64_t DroppedCount();
 }

@@ -76,14 +76,14 @@ namespace DCLF::Direct
 	void EndFrame();
 
 	/**
-	 * @brief Render thread, at a draw epoch's trigger. In CPU mode a_body runs here outside any ORG epoch and the site it opened
-	 * queues its callback after it. False when the epoch failed or no callback could be queued.
-	 */
-	/**
 	 * @brief Render thread, end of a native site epoch's commit. Keeps the run the commit opened, or the one handed to the epoch,
 	 * for the epoch's late pass.
 	 */
 	void AdoptSiteRun();
+	/**
+	 * @brief Render thread, at a draw epoch's trigger. In CPU mode a_body runs here outside any ORG epoch and the site it opened
+	 * queues its callback after it. False when the epoch failed or no callback could be queued.
+	 */
 	bool ExecuteEpoch(RenderGraphRuntime::Segment a_segment, const std::function<void()>& a_body, std::shared_ptr<const void> a_owner);
 
 	/** @brief A main commit's inputs to its site. */

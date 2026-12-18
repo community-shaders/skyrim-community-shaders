@@ -82,9 +82,6 @@ namespace DCLF
 		/** @brief Render thread. The last frame EndFrame closed. */
 		const FrameTime& LastFrame() const { return budget.LastFrame(); }
 
-		/** @brief A bucket's name in the report. */
-		static const char* BucketName(Bucket a_bucket);
-
 		/** @brief The report line since the last one, or empty when no frame ended. */
 		std::string Report();
 

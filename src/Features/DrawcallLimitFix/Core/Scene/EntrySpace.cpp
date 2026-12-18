@@ -6,11 +6,6 @@
 
 namespace DCLF
 {
-	void ChangedEntries(const EntrySpace* a_from, const EntrySpace& a_to, std::vector<std::uint32_t>& a_out)
-	{
-		ChangedEntriesByScan(a_from, a_to, a_out);
-	}
-
 	void ChangedEntriesByScan(const EntrySpace* a_from, const EntrySpace& a_to, std::vector<std::uint32_t>& a_out)
 	{
 		if (a_from == &a_to)

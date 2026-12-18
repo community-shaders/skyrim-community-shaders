@@ -305,12 +305,6 @@ namespace DCLF::Scene
 			const std::scoped_lock lock(retiredImportsLock);
 			return std::exchange(frameRetiredImports, {});
 		}
-		/** @brief Released with the next main commit's imports. */
-		void RetireImport(std::shared_ptr<const void> a_owner)
-		{
-			const std::scoped_lock lock(retiredImportsLock);
-			frameRetiredImports.push_back(std::move(a_owner));
-		}
 		std::vector<FadeSeedItem> TakeComponentSeeds(Api::CoordinatorComponentId a_component)
 		{
 			return a_component.index < frameComponentSeeds.size() ? std::exchange(frameComponentSeeds[a_component.index], {}) : std::vector<FadeSeedItem>{};
@@ -324,7 +318,6 @@ namespace DCLF::Scene
 		std::vector<std::shared_ptr<const PlacementPlan>> TakePlacementPlans() { return std::exchange(framePlans, {}); }
 		/** @brief Call when a classification toggle changes or the feature comes back on. */
 		void RequestVerdictsInvalidated() { ++verdictsRequested; }
-		std::vector<ShadingItem> PeekShadingItems() const;
 
 	private:
 		Channels& channels = Channels::Get();

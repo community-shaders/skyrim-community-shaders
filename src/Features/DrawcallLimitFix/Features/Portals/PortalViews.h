@@ -190,8 +190,6 @@ namespace DCLF
 		};
 		/** @brief From now on Build publishes a VisibleSet every frame. */
 		void PublishVisibleSets() { publishVisible.store(true, std::memory_order_release); }
-		/** @brief The newest set's generation. An older hold raced a publish. */
-		std::uint64_t VisibleGeneration() const { return visibleGeneration.load(std::memory_order_acquire); }
 
 		/**
 		 * @brief A shadow light's rooms as its portal-graph entry holds them (port of FUN_1414a2530 / FUN_1414a6400).

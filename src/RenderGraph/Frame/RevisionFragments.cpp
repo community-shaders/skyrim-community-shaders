@@ -374,11 +374,6 @@ namespace RenderGraph::Frame::Revision
 		return id;
 	}
 
-	bool IsFragmentSegment(std::uint32_t a_segment)
-	{
-		return SourceOfSegment(GetCoordinator(), a_segment) != kMaxFragmentSources;
-	}
-
 	std::vector<std::uint32_t> FragmentSegments()
 	{
 		const auto& coordinator = GetCoordinator();

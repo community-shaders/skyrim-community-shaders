@@ -67,11 +67,6 @@ namespace DCLF
 		float MetricNow(const RE::NiAVObject& a_node);
 
 		FadeNodeState ReadNode(const RE::NiAVObject& a_node);
-		/**
-		 * @brief Render thread, while nothing reads the fade nodes. The fade flag bit is set atomically because other writers own the other bits.
-		 * Returns whether the fade or the LOD level changed.
-		 */
-		bool WriteNode(RE::NiAVObject& a_node, const FadeNodeState& a_state);
 		/** @brief Size of a node of this plan, for making a copy the engine's functions can run on. */
 		std::size_t NodeBytes(std::uint32_t a_plan);
 		inline constexpr std::size_t kMaxNodeBytes = 0x1C0;

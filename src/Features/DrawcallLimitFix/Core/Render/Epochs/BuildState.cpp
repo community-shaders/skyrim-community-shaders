@@ -71,11 +71,6 @@ namespace DCLF::Draws
 			AttachGraphConditions(conditions);
 	}
 
-	std::shared_ptr<const BuildState> AttachedBuildState()
-	{
-		return inputs.Attached();
-	}
-
 	std::uint64_t AttachedBuildSerial()
 	{
 		return inputs.AttachedSerial();

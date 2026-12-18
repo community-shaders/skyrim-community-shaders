@@ -14,8 +14,7 @@
 * publish into the step at once: the next Take carries them. Snapshot::Build stores Take()'s step in FrameSnapshot::sim, so DCLF's
 * game half, the copy group's members and the render side read one pointer.
 *
-* Nothing holds the engine's writers for CS's reads: the stages are released at the capture's end, and the jobs that walk the scene's
-* structure run at the sync point (CopyGroup::SubmitStructure).
+* Nothing holds the engine's writers for CS's reads: the stages are released at the capture's end.
 *
 * A family's interface:
 * - Define the family's table type with `static constexpr Family kFamily`. Tables are immutable once in a step; a reader holds the step.
@@ -90,9 +89,6 @@ namespace Simulation::Publication
 
 	/** @brief The step Take returned last, null before the first. Any thread. */
 	std::shared_ptr<const Step> Newest();
-
-	/** @brief Lane steps sealed so far. Main thread. */
-	std::uint64_t SealedSteps() noexcept;
 
 	/**
 	* @brief At install: a_callback runs on the main thread at the capture, before Take. HDT-SMP's bone writes are done there and, with

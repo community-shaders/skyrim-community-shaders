@@ -232,20 +232,6 @@ namespace DCLF::Features::Water::Port
 		return kNames[static_cast<std::size_t>(a_variable)];
 	}
 
-	ConstantTables CanonicalTables()
-	{
-		ConstantTables tables;
-		for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(VsVariable::Count); ++i) {
-			const auto place = PlacementOf(static_cast<VsVariable>(i));
-			tables.vs[i] = place.present ? static_cast<std::int8_t>(place.row * 4) : 0;
-		}
-		for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(PsVariable::Count); ++i) {
-			const auto place = PlacementOf(static_cast<PsVariable>(i));
-			tables.ps[i] = place.present ? static_cast<std::int8_t>(place.row * 4) : 0;
-		}
-		return tables;
-	}
-
 	std::uint32_t RawDescriptor(std::uint32_t a_passEnum)
 	{
 		switch (a_passEnum) {

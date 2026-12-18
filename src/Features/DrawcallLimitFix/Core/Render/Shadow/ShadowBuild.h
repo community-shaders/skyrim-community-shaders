@@ -121,18 +121,6 @@ namespace DCLF::Draws
 		return techniques;
 	}
 
-	// Whether the sun's cascade culls never reach this object. Diagnostics only, on the render thread.
-	// The shadow checks compare it with the GPU-side test made on the placement row.
-	inline bool OutsideSunEntry(const ShadowInputs& a_in, const SceneTables& a_tables, std::size_t a_object)
-	{
-		const auto* node = a_object < a_tables.listedRoot.size() ? a_tables.listedRoot[a_object] : nullptr;
-		if (!node || node->worldBound.radius < 0.0f)
-			return false;
-		const auto& bound = node->worldBound;
-		const float entry[4]{ bound.center.x, bound.center.y, bound.center.z, bound.radius };
-		return OutsideSunEntryProcesses(a_in.sunEntryProcesses, entry);
-	}
-
 	/**
 	 * @brief Shadow inputs and material rows kept across frames, updated only from the change log and from waits that resolve.
 	 * Each alpha-tested material holds a row slot. A slot past the table's capacity waits a frame for the table to grow.

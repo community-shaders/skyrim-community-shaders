@@ -170,12 +170,6 @@ namespace RenderGraph::Engine::ImageSpace
 	std::optional<HdrStep> HdrStepOf(const HdrPlace& a_place, Effects::ImageSpaceEffectEnum a_effect, std::uint32_t a_parity, std::uint32_t a_level = 0,
 		std::uint32_t a_levels = 0, std::optional<bool> a_last = std::nullopt);
 
-	/** @brief Whether a_effect is one of the HDR effect's luminance steps, whose key needs the level count. */
-	constexpr bool IsLuminanceStep(Effects::ImageSpaceEffectEnum a_effect)
-	{
-		return a_effect == Effects::ISHDRDownSample4RGB2Lum || a_effect == Effects::ISHDRDownSample16Lum || a_effect == Effects::ISHDRDownSample16LightAdapt;
-	}
-
 	/**
 	* @brief The HDR effect's steps after its downsample, in the engine's order: the luminance levels, the last level and its light
 	* adaptation of each parity while HdrLevelsFit, then the bloom of each radius. a_add(step, desc) takes each, keyed for a_place.

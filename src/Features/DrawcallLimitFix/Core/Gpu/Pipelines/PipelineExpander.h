@@ -35,8 +35,6 @@ namespace DCLF
 
 		/** @brief Each rule's name and the keys it added, in rule order. */
 		const std::vector<std::pair<std::string, std::size_t>>& RuleCounts() const { return ruleCounts; }
-		/** @brief Keys a rule made that the unbuildable list holds, so they were left out. */
-		std::size_t SkippedUnbuildable() const { return skippedUnbuildable; }
 
 	private:
 		StateBitsOf stateBitsOf;
