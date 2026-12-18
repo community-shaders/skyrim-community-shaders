@@ -179,6 +179,9 @@ namespace Util
 	 */
 	void ClearShaderCompileFailures();
 
+	/** @brief Counts ClearShaderCompileFailures calls; a change means failed compiles may now succeed. */
+	std::uint64_t GetShaderCompileFailureGeneration();
+
 
 	/**
 	 * @brief Apply an alpha-blended highlight tint to a texture via CPU staging copy.

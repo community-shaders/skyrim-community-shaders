@@ -127,6 +127,10 @@ namespace
 		{ "DofReadFocus", 16, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
 		{ "DofFocus", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
 		{ "DofFocusHistory", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
+		// A pass's input when its RenderTarget annotation names that input (Effect::CopyPassInput), one per chain texture shape.
+		{ "PassInput", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, Lifetime::Transient },
+		{ "PassInputSDR", 0, DXGI_FORMAT_R10G10B10A2_UNORM, Lifetime::Transient },
+		{ "PassInput1024", 1024, DXGI_FORMAT_R16G16B16A16_FLOAT, Lifetime::Transient },
 		// What FX11 reads through a null view.
 		{ "Black", 1, DXGI_FORMAT_R8G8B8A8_UNORM, Lifetime::Persistent },
 		{ "RenderTargetRGBA32", 0, DXGI_FORMAT_R8G8B8A8_UNORM, Lifetime::History },
@@ -1240,14 +1244,15 @@ struct ORGFxRuntime::Impl
 			return resource;
 		}
 
-		/** @brief As Effect::RenderPasses. */
-		void FxTechnique(Fx a_fx, std::uint32_t a_technique, std::string_view a_targetName, const Res& a_color, const std::vector<std::pair<std::string_view, Res>>& a_names)
+		/** @brief As Effect::RenderPasses. @return Whether a pass draws. */
+		bool FxTechnique(Fx a_fx, std::uint32_t a_technique, std::string_view a_targetName, const Res& a_color, const std::vector<std::pair<std::string_view, Res>>& a_names)
 		{
 			auto& e = impl.EffectOf(a_fx);
 			const auto* spec = FindSpec(a_targetName);
 			const Res target = Tex(a_targetName);
 			if (!spec || !target)
-				return;
+				return false;
+			bool drawn = false;
 			const std::uint32_t width = spec->size ? spec->size : frame->width;
 			const std::uint32_t height = spec->size ? spec->size : frame->height;
 			const rhi::Format format = rhi::helpers::ToRHI(FormatOf(*spec));
@@ -1256,7 +1261,7 @@ struct ORGFxRuntime::Impl
 				std::string reason;
 				if (!ApplyPassStates(e.desc, technique.passes[p], state, reason)) {
 					FailEffect(e, fmt::format("{}: technique '{}': {}", e.Name(), technique.name, reason));
-					return;
+					return false;
 				}
 				// Tessellation needs a patch list and the quad is a triangle list, so D3D11 draws nothing.
 				const auto sets = [&](OrgFx::Stage a_stage) {
@@ -1265,17 +1270,21 @@ struct ORGFxRuntime::Impl
 				};
 				if (sets(OrgFx::Stage::Hull) || sets(OrgFx::Stage::Domain)) {
 					logger::info("[ORG] Effects11: {} technique '{}' pass {} sets tessellation shaders on a quad and draws nothing, as on D3D11", e.Name(), technique.name, p);
+					// D3D11 applies the pass and draws, so the technique counts as rendered.
+					drawn = true;
 					continue;
 				}
 				// The target has one sample, so a mask without sample 0 writes nothing.
 				if (!(state.sampleMask & 1u)) {
 					logger::info("[ORG] Effects11: {} technique '{}' pass {} has a sample mask without sample 0 and draws nothing", e.Name(), technique.name, p);
+					// D3D11 applies the pass and draws, so the technique counts as rendered.
+					drawn = true;
 					continue;
 				}
 				std::shared_ptr<const RasterProgram> program;
 				if (!FxPass(e, a_technique, p, format, state, program, reason)) {
 					FailEffect(e, std::move(reason));
-					return;
+					return false;
 				}
 				auto draw = std::make_shared<DrawSpec>();
 				draw->name = fmt::format("Effects11::{} {} pass {}", e.Name(), technique.name, p);
@@ -1298,7 +1307,7 @@ struct ORGFxRuntime::Impl
 				const auto layout = OrgFx::LayoutPass(e.lowered, e.desc, a_technique, p);
 				if (!layout.ok) {
 					FailEffect(e, fmt::format("{}: technique '{}' pass {}: {}", e.Name(), technique.name, p, layout.error));
-					return;
+					return false;
 				}
 				draw->push.assign(layout.pushWords, PushWord{});
 				draw->push[0] = { PushWord::Kind::LatchHandle, 0 };
@@ -1320,7 +1329,9 @@ struct ORGFxRuntime::Impl
 				}
 				++frame->fxPasses;
 				AddStep(std::shared_ptr<const DrawSpec>(std::move(draw)), fmt::format("{}.{}.p{}", e.Name(), technique.name, p));
+				drawn = true;
 			}
+			return drawn;
 		}
 
 		struct ChainResult
@@ -1330,7 +1341,10 @@ struct ORGFxRuntime::Impl
 			bool inTemp = false;
 		};
 
-		/** @brief Effect::ExecuteTechniqueSequence, ping-ponging between a_output and a_temp. */
+		/**
+		* @brief Effect::ExecuteTechniqueSequence: each technique reads the chain's last write (a_input at first) and writes the
+		* other of a_output and a_temp, or the target its RenderTarget annotation names. A technique that draws nothing is skipped.
+		*/
 		ChainResult Sequence(Fx a_fx, const std::string& a_chain, const Res& a_input, std::string_view a_output, std::string_view a_temp,
 			const std::vector<std::pair<std::string_view, Res>>& a_names)
 		{
@@ -1341,7 +1355,7 @@ struct ORGFxRuntime::Impl
 			if (a_chain.empty() || it == fx11.techniques.end() || it->second.empty())
 				return result;
 			auto& sequence = it->second;
-			std::uint32_t swapCounter = 0;
+			Res input = a_input;
 			for (auto& info : sequence) {
 				if (!fx11.IsTechniqueEnabled(info))
 					continue;
@@ -1351,32 +1365,47 @@ struct ORGFxRuntime::Impl
 					FailEffect(e, fmt::format("{}: technique '{}' was not parsed", e.Name(), name));
 					return result;
 				}
-				Res input;
-				std::string_view output;
-				if (sequence.size() == 1 || swapCounter == 0) {
-					input = a_input;
-					output = a_output;
-				} else if ((swapCounter & 1) == 0) {
-					input = Tex(a_temp);
-					output = a_output;
-				} else {
-					input = Tex(a_output);
-					output = a_temp;
-				}
-				if (!info.renderTargetName.empty()) {
-					// A name FX11 cannot find leaves the output at the chain's, as there.
+				std::string_view output = result.inOutput ? a_temp : a_output;
+				// A name FX11 cannot find leaves the output at the chain's, as there.
+				if (!info.renderTargetName.empty())
 					if (const auto target = RenderTargetOf(info.renderTargetName, OwnTargets(a_fx)); !target.empty())
 						output = target;
-				} else
-					++swapCounter;
-				FxTechnique(a_fx, technique->second, output, input, a_names);
+				// A named target can select the previous write again. The pass reads a copy, as FX11's.
+				Res color = input;
+				if (color && color == Tex(output))
+					color = PassInput(output, color);
+				if (!FxTechnique(a_fx, technique->second, output, color, a_names))
+					continue;
 				if (output == a_output || output == a_temp) {
 					result.executed = true;
 					result.inOutput = output == a_output;
 					result.inTemp = !result.inOutput;
+					input = Tex(output);
 				}
 			}
 			return result;
+		}
+
+		/**
+		* @brief Copies a_source, the texture a_target names, into the PassInput row of its shape. @return The copy, or a_source when
+		* no row has that shape: Resolve then reads black for it, as D3D11 reads a view of the bound target.
+		*/
+		Res PassInput(std::string_view a_target, const Res& a_source)
+		{
+			const auto* spec = FindSpec(a_target);
+			if (!spec)
+				return a_source;
+			for (const std::string_view row : { "PassInput", "PassInputSDR", "PassInput1024" }) {
+				const auto* copy = FindSpec(row);
+				if (copy->size != spec->size || FormatOf(*copy) != FormatOf(*spec))
+					continue;
+				const Res target = Tex(row);
+				CopyTexture(fmt::format("pass-input-{}", a_target), a_source, target, spec->size ? spec->size : frame->width,
+					spec->size ? spec->size : frame->height);
+				return target;
+			}
+			logger::warn("[ORG] Effects11: no pass input copy has {}'s shape; the pass reads black", a_target);
+			return a_source;
 		}
 
 		/** @brief Effect::effectTextureCache names, FX11's then the graph's. */
@@ -1394,12 +1423,15 @@ struct ORGFxRuntime::Impl
 			return {};
 		}
 
-		/** @brief ExecuteTechnique, when the effect has it. */
-		void Technique(Fx a_fx, const char* a_name, std::string_view a_target, const std::vector<std::pair<std::string_view, Res>>& a_names)
+		/** @brief Whether the effect has the technique. Whether it draws is known only once Technique has built it. */
+		bool HasTechnique(Fx a_fx, const char* a_name) { return impl.EffectOf(a_fx).techniques.contains(a_name); }
+
+		/** @brief ExecuteTechnique, when the effect has it. @return Whether it draws, so a_target holds this frame's result. */
+		bool Technique(Fx a_fx, const char* a_name, std::string_view a_target, const std::vector<std::pair<std::string_view, Res>>& a_names)
 		{
 			auto& e = impl.EffectOf(a_fx);
-			if (const auto it = e.techniques.find(a_name); it != e.techniques.end())
-				FxTechnique(a_fx, it->second, a_target, Black(), a_names);
+			const auto it = e.techniques.find(a_name);
+			return it != e.techniques.end() && FxTechnique(a_fx, it->second, a_target, Black(), a_names);
 		}
 
 		/** @brief In ExecuteEffects' order. Null with error set on failure. */
@@ -1433,17 +1465,20 @@ struct ORGFxRuntime::Impl
 			if (run(Fx::DepthOfField)) {
 				const Res apertureHistory = Tex("DofApertureHistory");
 				const Res focusHistory = Tex("DofFocusHistory");
-				const Res readFocus = Tex("DofReadFocus");
-				const Res adaptationHistory = run(Fx::Adaptation) ? Tex("AdaptationHistory") : Black();
-				const bool hasAperture = impl.EffectOf(Fx::DepthOfField).techniques.contains("Aperture");
-				std::vector<std::pair<std::string_view, Res>> names{ { "TexturePrevious", apertureHistory }, { "TextureAperture", apertureHistory },
-					{ "TextureCurrent", readFocus }, { "TextureFocus", focusHistory }, { "TextureOriginal", original }, { "TextureAdaptation", adaptationHistory } };
-				Technique(Fx::DepthOfField, "Aperture", "DofAperture", names);
-				names[1].second = Tex("DofAperture");
-				Technique(Fx::DepthOfField, "ReadFocus", "DofReadFocus", names);
+				// DoF runs before adaptation and reads its last completed output, when its Draw writes one.
+				const Res adaptationHistory = run(Fx::Adaptation) && HasTechnique(Fx::Adaptation, "Draw") ? Tex("AdaptationHistory") : Black();
+				std::vector<std::pair<std::string_view, Res>> names{ { "TexturePrevious", apertureHistory }, { "TextureAperture", Black() },
+					{ "TextureCurrent", Black() }, { "TextureFocus", Black() }, { "TextureOriginal", original }, { "TextureAdaptation", adaptationHistory } };
+				// Each helper can be missing. One that does not draw leaves its view null, as ENBDepthOfField::Execute.
+				const bool hasAperture = Technique(Fx::DepthOfField, "Aperture", "DofAperture", names);
+				if (hasAperture)
+					names[1].second = Tex("DofAperture");
+				if (Technique(Fx::DepthOfField, "ReadFocus", "DofReadFocus", names))
+					names[2].second = Tex("DofReadFocus");
 				names[0].second = focusHistory;
-				Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
-				names[3].second = Tex("DofFocus");
+				const bool hasFocus = Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
+				if (hasFocus)
+					names[3].second = Tex("DofFocus");
 				const auto chain = Sequence(Fx::DepthOfField, ChainOf(Fx::DepthOfField), original, "HDRTemp", "HDRTemp2", names);
 				// FX11 draws the result into kMAIN (CopyToTarget): a plain copy only when Original shares HDRTemp's format.
 				if (chain.executed && (chain.inOutput || chain.inTemp)) {
@@ -1453,8 +1488,11 @@ struct ORGFxRuntime::Impl
 					else
 						Copy("dof-to-original", result, original, inputs.originalFormat, width, height, 0.0f);
 				}
-				CopyTexture("dof-aperture-history", Tex("DofAperture"), apertureHistory);
-				CopyTexture("dof-focus-history", Tex("DofFocus"), focusHistory);
+				// Only a written result becomes history. ENBDepthOfField's flags (MarkHistoryValid) blend fully until it has one.
+				if (hasAperture)
+					CopyTexture("dof-aperture-history", Tex("DofAperture"), apertureHistory);
+				if (hasFocus)
+					CopyTexture("dof-focus-history", Tex("DofFocus"), focusHistory);
 				// Later effects read this frame's aperture only when the Aperture technique wrote it.
 				aperture = hasAperture ? Tex("DofAperture") : Black();
 			}
@@ -1488,12 +1526,15 @@ struct ORGFxRuntime::Impl
 			if (run(Fx::Bloom)) {
 				const auto chain = Sequence(Fx::Bloom, ChainOf(Fx::Bloom), downsampled, "Bloom", "BloomTemp",
 					{ { "TextureDownsampled", downsampled }, { "TextureOriginal", original } });
-				bloom = Tex(chain.executed && !chain.inOutput ? "BloomTemp" : "Bloom");
+				// enbeffect.fx reads black unless the chain wrote this frame (ENBBloom::HasOutput).
+				if (chain.executed)
+					bloom = Tex(chain.inOutput ? "Bloom" : "BloomTemp");
 			}
 			if (run(Fx::Lens)) {
 				const auto chain = Sequence(Fx::Lens, ChainOf(Fx::Lens), downsampled, "Lens", "HDRTemp",
 					{ { "TextureDownsampled", downsampled }, { "TextureOriginal", original } });
-				lens = Tex(chain.executed && !chain.inOutput ? "HDRTemp" : "Lens");
+				if (chain.executed)
+					lens = Tex(chain.inOutput ? "Lens" : "HDRTemp");
 			}
 
 			// 6. Adaptation: sun-masked mip, down to 16x16, then blended with last frame's value.
@@ -1504,10 +1545,13 @@ struct ORGFxRuntime::Impl
 				const Res masked = Tex("SunMasked");
 				CsDraw("adaptation-sun-mask", Raster(std::string(kSunMaskKey), SunMaskDesc), masked, kSize, kSize,
 					{ AP::Bind::Srv(Tex("Downsampled256")), AP::Bind::Handle(impl.linearSampler.Index()), AP::Bind::Latch(region) });
-				Technique(Fx::Adaptation, "Downsample", "AdaptationCurrent", { { "TextureCurrent", masked } });
-				Technique(Fx::Adaptation, "Draw", "Adaptation", { { "TextureCurrent", Tex("AdaptationCurrent") }, { "TexturePrevious", Tex("AdaptationHistory") } });
-				CopyTexture("adaptation-history", Tex("Adaptation"), Tex("AdaptationHistory"));
-				adaptation = Tex("Adaptation");
+				// Without Downsample, Draw samples the masked image directly, as ENBAdaptation::Execute.
+				const bool downsampled16 = Technique(Fx::Adaptation, "Downsample", "AdaptationCurrent", { { "TextureCurrent", masked } });
+				if (Technique(Fx::Adaptation, "Draw", "Adaptation",
+						{ { "TextureCurrent", downsampled16 ? Tex("AdaptationCurrent") : masked }, { "TexturePrevious", Tex("AdaptationHistory") } })) {
+					CopyTexture("adaptation-history", Tex("Adaptation"), Tex("AdaptationHistory"));
+					adaptation = Tex("Adaptation");
+				}
 			}
 
 			// 7. enbeffect.fx into the SDR pair.
@@ -1534,12 +1578,12 @@ struct ORGFxRuntime::Impl
 					sdr = "Scratch";
 			}
 
-			// As EffectManager::PublishAdaptedLuminance: ENB's adaptation, or a neutral 1.0 when it does not run, into CS's adapted pair,
+			// As EffectManager::PublishAdaptedLuminance: ENB's adaptation, or a neutral 1.0 when its Draw does not run, into CS's adapted pair,
 			// which stands in for the engine's last luminance level. The HDR effect does not run while Effects11 owns the tonemap,
 			// so the engine's next adaptation and every reader of the pair (DCLF's character light) see ENB's value. Both parities
 			// get it, so the history reads it whichever one it names.
 			if (inputs.adapted[0] && inputs.adapted[1]) {
-				const bool adapted = run(Fx::Adaptation);
+				const bool adapted = !(adaptation == Black());
 				const auto define = adapted ? "BROADCAST_FIRST_TEXEL" : "NEUTRAL_LUMINANCE";
 				auto program = Raster(fmt::format("cs|publish-adaptation|{}|{}", define, static_cast<int>(inputs.adaptedFormat)), [&] {
 					auto desc = CopyDesc(inputs.adaptedFormat);
@@ -2007,9 +2051,12 @@ struct ORGFxRuntime::Impl
 			if (!reloaded && updatedFrame[i] != globals::state->frameCount) {
 				manager.UpdateEffectValues(*e.fx11);
 				updatedFrame[i] = globals::state->frameCount;
-				// DoF blends with its history from the next frame on, as after FX11's Execute.
+				// DoF and adaptation blend with their history from the next frame on, as after FX11's Execute: each helper once it has one.
+				const auto has = [&](const char* a_technique) { return e.fx11->techniques.contains(a_technique); };
 				if (static_cast<Fx>(i) == Fx::DepthOfField)
-					manager.enbDepthOfField.MarkHistoryValid();
+					manager.enbDepthOfField.MarkHistoryValid(has("Aperture"), has("Focus"));
+				else if (static_cast<Fx>(i) == Fx::Adaptation)
+					manager.enbAdaptation.MarkHistoryValid(has("Draw"));
 			}
 			auto& image = images[i];
 			image.assign(e.valuesSize, 0);

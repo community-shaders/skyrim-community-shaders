@@ -63,6 +63,7 @@ Presets/MyModpack/
 - Enabled Baseline packs are remembered in the `Presets` section of `SettingsUser.json` and re-applied every launch, so the values win over saved settings until the user changes a setting themselves (their change is kept as a delta; a change back to the pack's own value is not, so removing the pack later takes that setting with it). **Remove Baseline** stops applying the pack right away: the settings it set fall back to the layers beneath, and the user's own changes stay.
 - Per-file `_metadata` holds `version` and `description`; `"enabled": false` keeps the file from loading.
 - Files left in `CommunityShaders/Overrides/` by older versions are no longer read; move them into a pack's `Baseline/` folder.
+- A newly installed Baseline-only pack is enabled at startup, above older Baseline packs and below CS and E11 packs. If it sets a setting differently from another Baseline-only pack it stays off and a toast asks the user to pick one. Each pack is auto-enabled at most once.
 - Author one from **Export Overwrite** (feature header or Scene Manager): tick _Save as Baseline preset pack_ and the selected settings are written to `Presets/<Mod Name>/Baseline/<Feature>.json` with a starter manifest.
 
 ## Stacking scene packs

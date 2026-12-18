@@ -221,9 +221,9 @@ namespace ORGPostChain
 			const char* Update(PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_observed) override
 			{
 				auto& flare = static_cast<LensFlare&>(a_feature);
-				// Disable Threshold or Disable Ghosts: the graph builds no flare, so Composite sees it off. D3D11 keeps last frame's
-				// textures instead, which a transient chain image cannot do. A debug switch is no variable, so it is observed.
-				observedDebugOff = flare.debugsettings.disableThreshold || flare.debugsettings.disableGhosts;
+				// Disable Ghosts: the graph builds no flare, so Composite sees it off, as D3D11's cleared ghost buffer adds nothing.
+				// Disable Threshold is a constant (BuildConstants). A debug switch is no variable, so it is observed.
+				observedDebugOff = flare.debugsettings.disableGhosts;
 				a_observed.push_back(observedDebugOff ? 1u : 0u);
 				// The ghosts and the debug blur are not frame variables.
 				observedGroups = LiveGroups(flare);
@@ -494,7 +494,7 @@ namespace ORGPostChain
 			// This frame's, from Update.
 			std::uint32_t observedGroups = 1;
 			std::uint32_t observedBlurPasses = 0;
-			bool observedDebugOff = false;  // Disable Threshold or Disable Ghosts, from Update
+			bool observedDebugOff = false;  // Disable Ghosts, from Update
 		};
 	}
 

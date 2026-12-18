@@ -1,10 +1,13 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
+#include <map>
+
 #include "Buffer.h"
 #include "Snapshot/FrameSnapshot.h"
+#include "Utils/AsyncShaderSet.h"
 #include "Utils/Setting.h"
-
-#include <cstdint>
 
 struct ScreenSpaceShadows : Feature
 {
@@ -82,7 +85,11 @@ public:
 	ID3D11SamplerState* pointBorderSampler = nullptr;
 
 	ConstantBuffer* raymarchCB = nullptr;
-	ID3D11ComputeShader* raymarchCS = nullptr;
+	std::map<uint, winrt::com_ptr<ID3D11ComputeShader>> raymarchShaders;
+	std::map<uint, std::string> raymarchSampleCountText;  // never cleared: queued compiles hold its pointers
+	Util::AsyncShaderSet pendingRaymarchShaders;
+	std::atomic_bool raymarchInvalidateRequested{ false };  ///< Set by ClearShaderCache, which the file watcher calls off the render thread.
+	std::uint64_t raymarchFailureGeneration = 0;            ///< Compile failure generation at which failed variants were last retried.
 
 	// Made by EnsureShadowTexture when the D3D11 path first runs; the ORG path uses a graph texture instead.
 	Texture2D* screenSpaceShadowsTexture = nullptr;
@@ -98,18 +105,17 @@ public:
 	/** @brief Draws the ImGui settings UI for screen-space shadow configuration. */
 	virtual void DrawSettings() override;
 
-	/** @brief Releases the compiled raymarch compute shader for recompilation. */
+	/** @brief Requests that every raymarch variant be dropped and recompiled; the render thread acts on it in GetComputeRaymarch. */
 	virtual void ClearShaderCache() override;
-	/** @brief Releases the raymarch compute shader so it is recompiled on next use. */
+	/** @brief Drops every raymarch variant and cancels queued compiles. Render thread only. */
 	void InvalidateRaymarchShaders();
 	/** @brief Calculates the resolution-scaled and quantized sample count for the raymarch shader. */
 	uint GetScaledSampleCount();
 	/** @brief The quantized sample count for a_multiplier (the setting, clamped to 1-4) at a_renderSize. */
 	static uint ScaleSampleCount(uint a_multiplier, float2 a_renderSize);
-	uint lastCompiledSampleCount = 0;
 	/**
-	 * @brief Returns the compiled raymarch compute shader, recompiling if the sample count changed.
-	 * @return The compiled ID3D11ComputeShader, or nullptr on failure.
+	 * @brief Returns the raymarch variant for the current sample count, queueing it on the shader pool if missing.
+	 * @return The variant, the closest ready one while it compiles, or nullptr before any is ready.
 	 */
 	ID3D11ComputeShader* GetComputeRaymarch();
 

@@ -1384,6 +1384,15 @@ class SceneSettingsCatalogGeneratorTests(unittest.TestCase):
         self.assertNotIn("Hidden", lut_path["flags"])
         self.assertNotIn("Transitionable", lut_path["flags"])
 
+    def test_lut_mapping_is_a_persisted_scene_choice(self):
+        mapping = self.entries_by_id[("PostProcessing", "LUT/settings", "Mapping")]
+        self.assertIn("Persisted", mapping["flags"])
+        self.assertIn("SceneControllable", mapping["flags"])
+        self.assertTrue(mapping["addressable"])
+        self.assertEqual(mapping["access"], "settings.Mapping")
+        self.assertEqual(mapping["editorSemantic"], "Choice")
+        self.assertEqual([choice[0] for choice in mapping["choices"]], [0, 1])
+
     def test_post_processing_sub_feature_enabled_is_scene_toggle(self):
         enabled = self.entries_by_id[("PostProcessing", "COD Bloom", "enabled")]
         self.assertEqual(enabled["type"], "Boolean")

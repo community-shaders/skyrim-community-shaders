@@ -83,6 +83,8 @@ namespace TreeWind
 	float2 GetOffset(float3 positionMS, float phase, uint vertexID, float nearScale)
 	{
 		precise float4 data = GetBendData(positionMS, vertexID);
+		// Vertices without bend data (rocks, buildings and plants merged into a tree shape) stay still: skip the maths
+		[branch] if (data.z <= 0.0) return 0.0;
 		precise float bend = Shape.y > 0.5 ? pow(saturate(data.x), max(Shape.x, 0.05)) : 1.0;
 		precise float scale = bend * data.z * nearScale;
 		precise float2 offset = Sway(positionMS, phase + data.y * Shape.w) * scale;

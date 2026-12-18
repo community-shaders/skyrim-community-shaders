@@ -16,6 +16,9 @@ public:
 	/** @brief The adaptation texture the latest Execute wrote, or nullptr if it did not write one. */
 	ID3D11ShaderResourceView* GetOutputSRV() const;
 
+	/** @brief Marks whether the ORG FX runtime's Draw wrote the history, which Execute's output marks under D3D11. */
+	void MarkHistoryValid(bool a_written) { graphHistory = a_written; }
+
 	TextureManager::Texture textureCurrent;
 	TextureManager::Texture textureSunMasked;
 
@@ -43,7 +46,7 @@ protected:
 
 private:
 	/** @brief Names of the adaptation ping-pong pair for this frame: (previous, output). */
-	static std::pair<const char*, const char*> GetTextureNames();
+	std::pair<const char*, const char*> GetTextureNames() const;
 
 	/** @brief Compiles the sun mask shader and creates its constant buffer and sampler on first use. */
 	bool EnsureSunMaskResources();
@@ -56,6 +59,7 @@ private:
 	ID3D11PixelShader* sunMaskPS = nullptr;
 	bool sunMaskPSFailed = false;
 	const char* outputTextureName = nullptr;  // literal from GetTextureNames, stable across the swap increment
+	bool graphHistory = false;                // the ORG FX runtime's history holds a written value
 	winrt::com_ptr<ID3D11Buffer> sunMaskCB;
 	winrt::com_ptr<ID3D11SamplerState> sunMaskSampler;
 

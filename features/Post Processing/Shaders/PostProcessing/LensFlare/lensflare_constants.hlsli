@@ -33,7 +33,8 @@
 	M(float, PadScale)                \
 	M(uint, ActiveGhostMask)          \
 	M(float, ApertureSize)            \
-	M(float2, _pad0)                  \
+	M(uint, DisableThreshold)         \
+	M(float, _pad0)                   \
 	A(float4, GhostColors, NUM_GHOSTS) \
 	A(float4, GhostScalesPacked, 2)   \
 	A(float4, GhostKernelScalesPacked, 2)
