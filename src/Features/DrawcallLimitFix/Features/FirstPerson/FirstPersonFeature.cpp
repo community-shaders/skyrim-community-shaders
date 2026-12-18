@@ -31,7 +31,6 @@ namespace DCLF::Features::FirstPerson
 				.keys = { .keyFlags = kForwardKeyFirstPerson, .cullBackFaces = true },
 				.shape = { .faces = 1,
 					.forwardPart = true,
-					.depthPass = true,
 					.viewBits = kViewFirstPerson,
 					.name = "first-person",
 					.prefix = "cs.dclf.first-person",
@@ -42,7 +41,8 @@ namespace DCLF::Features::FirstPerson
 					.depthRange = 0.1f,
 					// The frustum test dropped the weapon at some angles because of its skinned bound.
 					// The view holds a handful of objects that are always in front of the camera, so it skips the test.
-					.frustumCull = false },
+					// Its depth goes into the main depth, and its colour tests LESS_EQUAL over it.
+					.pipeline = { .cull = Api::ViewPipeline::Cull::None, .depth = Api::ViewPipeline::Depth::Main, .colour = Api::ViewPipeline::Colour::Direct } },
 				.life = Api::ViewShapeLife::DropWhenNone,
 				.area = Api::ViewArea::MainColourViewport,
 				.targetImport = Api::ViewTargetImport::DepthTarget,

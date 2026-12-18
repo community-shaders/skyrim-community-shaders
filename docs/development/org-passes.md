@@ -356,8 +356,11 @@ wants "every object in these view bits, from these cameras" registers a view set
 - A set with no `phase` only queries existing view bits. Only a set that takes work away from the engine takes a phase.
 - Each frame the feature's view work fills one `Draws::ViewFace` per face: the camera, and a `cull` shape
   (`org::cpu::CullShape`, with planes, a sphere and a least projected size). It then submits the set's epoch.
-- The schedule names the set in an epoch row with `.viewSet`, usually hosted by an existing epoch, whose pass list names
-  `"<epoch>/view.build-draws"` and `"<epoch>/view.faces"`.
+- The shape's `pipeline` (`Api::ViewPipeline`) says how the faces cull (none, frustum, or two-pass against each face's depth
+  pyramid) and draw (an own or main depth stage, and colour none, direct or EQUAL). Core derives the set's stages from it.
+- The schedule names the set in an epoch row with `.viewSet`, usually hosted by an existing epoch, whose pass list names the
+  stages' keys (`Api::ViewPipelineStages`), such as `"<epoch>/view.build-draws"` and `"<epoch>/view.faces"`. The install checks
+  that each stage is named once and in order.
 - A pass that adds its own clears or draws records a face's buckets with OMS's `org::services::RecordBuckets`.
 
 A new view should query existing view bits rather than add one. GI probes, for example, would read `kViewMain | kViewReflection`

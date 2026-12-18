@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace SceneRenderer::Api
@@ -24,6 +25,8 @@ namespace SceneRenderer::Api
 	 * count only. A set fills up to its count each frame: an unfilled face culls and draws nothing, so its recordings hold.
 	 */
 	inline constexpr std::uint32_t kMaxViewFaces = 24;
+	/** @brief The most layers a two-pass view set's depth pyramid may have (ViewPipeline::hzbSlots). */
+	inline constexpr std::uint32_t kMaxViewHzbSlots = 64;
 
 	/**
 	 * @brief A view set, as InstallContext::RegisterView handed it out: an index in registration order, fixed for the process.
@@ -78,20 +81,69 @@ namespace SceneRenderer::Api
 		bool cullBackFaces = false;
 	};
 	/**
+	 * @brief How a view set's faces are culled and drawn. Core derives the set's stages from it (ViewPipelineStages).
+	 *
+	 * - cull: None draws every member untested (first person, whose skinned bounds do not follow its camera). Frustum tests each
+	 *   face's frustum and cull shape. TwoPass also tests each face's depth pyramid: last frame's with the camera that built it,
+	 *   then rebuilds it from this frame's first draws and retests what the first test rejected, drawing the rescued in a second
+	 *   range. It needs a per-face depth layer, and turns into Frustum where there are no pyramids (no gpu-occlusion feature, or
+	 *   the cull mode below 2) and in CPU-pipeline frames.
+	 * - depth: Own draws the depth pipelines into the set's per-face depth before colour. Main draws them into the main depth
+	 *   (first person). None draws no depth stage: colour writes depth.
+	 * - colour: None draws no colour (a depth-only set). Direct draws the colour pipelines with depth writes, over the set's depth
+	 *   stage if it has one. Equal draws them after the depth stage, testing EQUAL with no depth write, so each pixel is shaded
+	 *   once. Both stages draw the same buckets from one cull, so their vertex programs must give bit-identical positions.
+	 * - hzbSlots: TwoPass only, the pyramid's layers. 0 is one per face. A face names its layer (Draws::ViewFace::slot).
+	 * - hzbMaxBase: TwoPass only, the cap on the pyramid's mip 0 longer side. A coarser base is cheaper and still conservative.
+	 */
+	struct ViewPipeline
+	{
+		enum class Cull : std::uint8_t
+		{
+			None,
+			Frustum,
+			TwoPass,
+		};
+		enum class Depth : std::uint8_t
+		{
+			None,
+			Own,
+			Main,
+		};
+		enum class Colour : std::uint8_t
+		{
+			None,
+			Direct,
+			Equal,
+		};
+		Cull cull = Cull::Frustum;
+		Depth depth = Depth::None;
+		Colour colour = Colour::Direct;
+		std::uint32_t hzbSlots = 0;
+		std::uint32_t hzbMaxBase = 512;
+	};
+
+	/**
+	 * @brief The pass keys a_pipeline's stages take, in order: view.build-draws; view.depth with a depth stage, else view.faces with
+	 * colour; under TwoPass view.hzb, view.retest and then view.depth-phase2 with a depth stage, else view.faces-phase2; then
+	 * view.colour for colour after a depth stage. A set's epochs must name each once, in this order (in frame order across them);
+	 * they may name other view keys, which make nothing for the set.
+	 */
+	std::span<const std::string_view> ViewPipelineStages(const ViewPipeline& a_pipeline);
+
+	/**
 	 * @brief A view's shape, which tells its epochs apart.
 	 *
 	 * - faces: at most kMaxViewFaces.
 	 * - forwardPart: a forward range sorted by the depth epoch and drawn after the buckets by the colour epoch.
-	 * - depthPass: the depth epoch draws the buckets' depth pipelines into the main depth.
 	 * - depthRange: the viewport's maximum depth until the view's work sets one.
-	 * - frustumCull: false draws every member untested. First person needs this because its skinned bounds do not follow its camera.
+	 * - pipeline: how the faces cull and draw.
 	 */
 	struct ViewShape
 	{
 		std::uint32_t faces = 1;
 		bool trees = false;
 		bool forwardPart = false;
-		bool depthPass = false;
 		std::uint32_t viewBits = 0;
 		std::string_view name, prefix, blocks, target;
 		struct Labels
@@ -99,9 +151,9 @@ namespace SceneRenderer::Api
 			std::string_view map, tables, latches, blocks, trees;
 		} labels;
 		float depthRange = 1.0f;
-		bool frustumCull = true;
 		// Owned targets only: a face's size. The colour target has a layer per face.
 		std::uint32_t width = 0, height = 0;
+		ViewPipeline pipeline;
 	};
 	/** @brief Whether a view keeps its last shape when no new one is made, or drops it from the revision. */
 	enum class ViewShapeLife : std::uint8_t
@@ -119,14 +171,14 @@ namespace SceneRenderer::Api
 	enum class ViewTargetImport : std::uint8_t
 	{
 		ColourWithOwnDepth,  // an engine colour target the feature hands to ImportViewTarget, with Core's depth
-		DepthTarget,         // the main depth copy, drawn with the main colour targets
+		DepthTarget,         // the main depth copy, drawn with the main colour targets (depth Main)
 		// A colour array and a depth Core makes from the set's target formats (SetViewTargets) and its shape's size. Each face clears
 		// and draws its own layer. Later passes read it as the graph resource "<prefix>.<target>".
 		Owned,
-		// Depth only: a depth array Core makes in the main depth's format and the shape's size, with no colour. Each face clears and
-		// draws its own layer with the main depth pipelines, which leave out the pixel stage of opaque slots and keep it for
-		// alpha-tested ones. Later passes read it as the graph resource "<prefix>.<target>". Only a query set without trees can
-		// have one, and its pipeline rule is not used.
+		// Depth only (depth Own, colour None): a depth array Core makes in the main depth's format and the shape's size, with no
+		// colour. Each face clears and draws its own layer with the main depth pipelines, which leave out the pixel stage of opaque
+		// slots and keep it for alpha-tested ones. Later passes read it as the graph resource "<prefix>.<target>". Only a query set
+		// without trees can have one, and its pipeline rule is not used.
 		OwnedDepth,
 	};
 
@@ -151,10 +203,10 @@ namespace SceneRenderer::Api
 		bool coveredInitially = false;
 		bool (*covered)(const ViewCoverage& a_coverage) = nullptr;
 		void (*captureRoot)(ViewRootCapture& a_capture) = nullptr;
-		// The CPU-driven pipeline draws the set in CPU frames too, in a list of its own. Without it the set is GPU-culled only and draws
-		// nothing in a CPU frame, because those frames record none of the view epochs' passes. The depth site draws a set without a
-		// depth pass face by face into its own target. A set with a depth pass draws its depth after main depth and its colour at the
-		// first-person site, so only one such set can take part.
+		// The CPU-driven pipeline draws the set in CPU frames too, in a list of its own, frustum-culled. Without it the set is GPU-culled
+		// only and draws nothing in a CPU frame, because those frames record none of the view epochs' passes. The depth site draws a set
+		// without depth Main face by face into its own target. A set with depth Main draws its depth after main depth and its colour at
+		// the first-person site, so only one such set can take part.
 		bool cpuPipeline = false;
 		// Null draws every slot with its own descriptors.
 		ViewSetPipelineRule pipelines = nullptr;

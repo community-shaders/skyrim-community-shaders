@@ -83,7 +83,11 @@ namespace SceneRenderer::Draws
 		bool frustumCull;  // false draws every member untested
 		bool clearColour;  // each face clears its layer of the target first, as an Owned target's faces do
 		bool depthOnly;    // the faces draw the main depth pipelines into their layer of a depth array, with no colour
+		Api::ViewPipeline pipeline;
+		std::span<const std::string_view> stages;  // Api::ViewPipelineStages(pipeline)
 	};
+	/** @brief Whether a_key is one of the set's stages, so its pass is made for the set. */
+	bool HasViewStage(const ViewTraits& a_traits, std::string_view a_key);
 	const ViewTraits& TraitsOf(ViewKind a_kind);
 
 	/**
@@ -302,6 +306,10 @@ namespace SceneRenderer::Draws
 		RE::NiPoint3 eye;
 		// What the cull tests on top of the frustum: absolute planes 0-4, a sphere reach and a least projected size.
 		org::cpu::CullShape cull;
+		// TwoPass: the pyramid layer the face tests and builds (ViewPipeline::hzbSlots), ~0u for the face's index. historyValid
+		// false says the layer's last build is no guide for this face (a new camera for the slot, a cut), so its first test is skipped.
+		std::uint32_t slot = ~0u;
+		bool historyValid = true;
 	};
 
 	/**

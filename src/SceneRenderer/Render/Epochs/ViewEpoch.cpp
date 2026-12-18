@@ -29,14 +29,21 @@ namespace SceneRenderer
 					const auto& entry = Extensions::ViewEntryOf(slot.view);
 					const auto& shape = entry.shape;
 					const auto& epochs = ViewEpochsOf(slot.view);
-					traits[ViewIndex(slot.view)] = { slot.view, shape.faces, shape.trees, shape.forwardPart, shape.depthPass, shape.viewBits, epochs.epochs,
-						{ epochs.segments[0], epochs.segments[1] }, entry.name.c_str(), entry.prefix.c_str(), entry.blocks.c_str(), entry.target.c_str(),
-						{ entry.labels[0].c_str(), entry.labels[1].c_str(), entry.labels[2].c_str(), entry.labels[3].c_str(), entry.labels[4].c_str() }, shape.frustumCull,
-						entry.targetImport == Api::ViewTargetImport::Owned, entry.targetImport == Api::ViewTargetImport::OwnedDepth };
+					const auto& pipeline = shape.pipeline;
+					traits[ViewIndex(slot.view)] = { slot.view, shape.faces, shape.trees, shape.forwardPart, pipeline.depth == Api::ViewPipeline::Depth::Main, shape.viewBits,
+						epochs.epochs, { epochs.segments[0], epochs.segments[1] }, entry.name.c_str(), entry.prefix.c_str(), entry.blocks.c_str(), entry.target.c_str(),
+						{ entry.labels[0].c_str(), entry.labels[1].c_str(), entry.labels[2].c_str(), entry.labels[3].c_str(), entry.labels[4].c_str() },
+						pipeline.cull != Api::ViewPipeline::Cull::None, entry.targetImport == Api::ViewTargetImport::Owned,
+						entry.targetImport == Api::ViewTargetImport::OwnedDepth, pipeline, Api::ViewPipelineStages(pipeline) };
 				}
 				return traits;
 			}();
 			return kTraits[ViewIndex(a_kind)];
+		}
+
+		bool HasViewStage(const ViewTraits& a_traits, std::string_view a_key)
+		{
+			return std::ranges::find(a_traits.stages, a_key) != a_traits.stages.end();
 		}
 
 		bool ViewForwardKey(ViewKind a_kind, const SceneTables& a_tables, std::size_t a_slot, std::uint64_t a_leftOut, ForwardPipelineKey& a_key)

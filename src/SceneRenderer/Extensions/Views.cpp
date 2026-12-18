@@ -6,6 +6,50 @@
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "RenderGraph/Fatal.h"
 
+namespace SceneRenderer::Api
+{
+	std::span<const std::string_view> ViewPipelineStages(const ViewPipeline& a_pipeline)
+	{
+		// Every config's list, made once: two culls (TwoPass or not) by three depths by three colours.
+		constexpr std::size_t kMost = 6;
+		struct Stages
+		{
+			std::array<std::string_view, kMost> keys{};
+			std::size_t count = 0;
+		};
+		static const auto kStages = [] {
+			std::array<Stages, 2 * 3 * 3> all{};
+			for (std::size_t c = 0; c < all.size(); ++c) {
+				const bool twoPass = c / 9 != 0;
+				const auto depth = static_cast<ViewPipeline::Depth>((c / 3) % 3);
+				const auto colour = static_cast<ViewPipeline::Colour>(c % 3);
+				auto& stages = all[c];
+				const auto add = [&](std::string_view a_key) { stages.keys[stages.count++] = a_key; };
+				const bool depthStage = depth != ViewPipeline::Depth::None, colourStage = colour != ViewPipeline::Colour::None;
+				add("view.build-draws");
+				if (depthStage)
+					add("view.depth");
+				else if (colourStage)
+					add("view.faces");
+				if (twoPass) {
+					add("view.hzb");
+					add("view.retest");
+					if (depthStage)
+						add("view.depth-phase2");
+					else if (colourStage)
+						add("view.faces-phase2");
+				}
+				if (depthStage && colourStage)
+					add("view.colour");
+			}
+			return all;
+		}();
+		const std::size_t c = (a_pipeline.cull == ViewPipeline::Cull::TwoPass ? 9u : 0u) + static_cast<std::size_t>(a_pipeline.depth) % 3 * 3 +
+		                      static_cast<std::size_t>(a_pipeline.colour) % 3;
+		return std::span(kStages[c].keys.data(), kStages[c].count);
+	}
+}
+
 namespace SceneRenderer::Extensions
 {
 	namespace
@@ -127,7 +171,7 @@ namespace SceneRenderer::Extensions
 			const auto& entry = set.views[v];
 			if (!entry.cpuPipeline)
 				continue;
-			if (entry.shape.depthPass ? ++cpuDepthPasses > 1 : entry.targetImport != Api::ViewTargetImport::ColourWithOwnDepth)
+			if (entry.shape.pipeline.depth == Api::ViewPipeline::Depth::Main ? ++cpuDepthPasses > 1 : entry.targetImport != Api::ViewTargetImport::ColourWithOwnDepth)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("view set {} asks for the CPU pipeline, which draws only one set with a depth pass and "
 					"draws faces only into a colour target the feature imports", entry.name));
 		}

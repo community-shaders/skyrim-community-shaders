@@ -166,7 +166,7 @@ namespace SceneRenderer
 					const auto& scene = *main.scene;
 					const std::uint32_t faces = resources->traits->faces;
 					DrawBindings bindings{};
-					if (mode == DrawMode::Faces && resources->traits->depthOnly) {
+					if (mode == DrawMode::Depth && resources->traits->depthOnly) {
 						// Each face's layer of the depth array is its only attachment.
 						for (std::uint32_t f = 0; f < faces; ++f)
 							bindings.depths[f] = a_builder.DepthReadWrite(view.target, org::DsvView{ UINT32_MAX, 0, f }).View();
@@ -252,7 +252,7 @@ namespace SceneRenderer
 					for (std::uint32_t f = 0; f < a_prepared.faces; ++f) {
 						std::array<rhi::ColorAttachment, 2> colours{};
 						rhi::PassBeginInfo begin{};
-						if (mode == DrawMode::Faces && !a_prepared.depthOnly) {
+						if (mode == DrawMode::Faces) {
 							colours[0].rtv = a_recording.View(a_bindings.colours[f]);
 							// An engine target holds the engine's sky, so it is loaded. An owned one starts clear.
 							colours[0].loadOp = a_prepared.clearColour ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
@@ -273,10 +273,12 @@ namespace SceneRenderer
 							begin.colors = { colours.data(), 2 };
 						}
 						rhi::DepthAttachment depth{};
+						// The faces and a depth-only set's depth start each layer clear. The main depth and first person's copy hold the main view's.
+						const bool clearsDepth = mode == DrawMode::Faces || (mode == DrawMode::Depth && a_prepared.depthOnly);
 						depth.dsv = a_recording.View(a_prepared.depthOnly ? a_bindings.depths[f] : a_bindings.depth);
-						depth.depthLoad = mode == DrawMode::Faces ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+						depth.depthLoad = clearsDepth ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
 						depth.depthStore = rhi::StoreOp::Store;
-						if (mode == DrawMode::Faces) {
+						if (clearsDepth) {
 							depth.clear.type = rhi::ClearValueType::DepthStencil;
 							depth.clear.format = a_prepared.depthFormat;
 							depth.clear.depthStencil = { 1.0f, 0 };
@@ -299,7 +301,7 @@ namespace SceneRenderer
 						org::services::RecordBuckets(commands,
 							PlainBucketSource(frame.indirect.zDrawSignature, sequences, counts, std::uint64_t(f) * frame.latchLayout.buckets), std::uint64_t(f) * frame.sequenceDraws,
 							frame.buckets, [&](rhi::CommandList& a_list, const ViewFrame::Bucket& a_bucket, std::uint64_t a_record) {
-								a_list.BindPipeline(mode == DrawMode::Depth || a_prepared.depthOnly ? a_bucket.depth : a_bucket.colour);
+								a_list.BindPipeline(mode == DrawMode::Depth ? a_bucket.depth : a_bucket.colour);
 								PushBucketDrawWords(a_list, sequencesRef, a_record);
 								return true;
 							});
@@ -385,28 +387,20 @@ namespace SceneRenderer
 				return view.main ? std::make_shared<ViewBuildDrawsPass>(a_context.View(), std::move(view.main)) : nullptr;
 			}
 
-			// A view without a depth pass, the reflection, draws its faces in one epoch. First person draws its depth in the depth
-			// epoch after the HZB and both depth phases, then its colour in the colour epoch.
-			std::shared_ptr<org::RenderPass> FacesDraw(const Api::PassContext& a_context)
+			/** @brief The set's draw pass in a_mode when a_stage is one of its stages (Api::ViewPipelineStages), else none. */
+			std::shared_ptr<org::RenderPass> StageDraw(const Api::PassContext& a_context, std::string_view a_stage, DrawMode a_mode)
 			{
-				const auto& resources = a_context.View();
+				if (!HasViewStage(*a_context.View()->traits, a_stage))
+					return nullptr;
 				auto view = ViewBuildOf(a_context);
-				return !resources->traits->depthPass && view.main ? std::make_shared<DrawPass>(std::move(view), DrawMode::Faces) : nullptr;
+				return view.main ? std::make_shared<DrawPass>(std::move(view), a_mode) : nullptr;
 			}
 
-			std::shared_ptr<org::RenderPass> DepthDraw(const Api::PassContext& a_context)
-			{
-				const auto& resources = a_context.View();
-				auto view = ViewBuildOf(a_context);
-				return resources->traits->depthPass && view.main ? std::make_shared<DrawPass>(std::move(view), DrawMode::Depth) : nullptr;
-			}
-
-			std::shared_ptr<org::RenderPass> ColourDraw(const Api::PassContext& a_context)
-			{
-				const auto& resources = a_context.View();
-				auto view = ViewBuildOf(a_context);
-				return resources->traits->depthPass && view.main ? std::make_shared<DrawPass>(std::move(view), DrawMode::Colour) : nullptr;
-			}
+			// A set without a depth stage, the reflection, draws its faces in one epoch. First person draws its depth in the depth
+			// epoch after the HZB and both depth phases, then its colour in the colour epoch. A depth-only set draws only depth.
+			std::shared_ptr<org::RenderPass> FacesDraw(const Api::PassContext& a_context) { return StageDraw(a_context, "view.faces", DrawMode::Faces); }
+			std::shared_ptr<org::RenderPass> DepthDraw(const Api::PassContext& a_context) { return StageDraw(a_context, "view.depth", DrawMode::Depth); }
+			std::shared_ptr<org::RenderPass> ColourDraw(const Api::PassContext& a_context) { return StageDraw(a_context, "view.colour", DrawMode::Colour); }
 
 			// Named with the view's prefix.
 			constexpr Api::PassDef kViewPasses[] = {

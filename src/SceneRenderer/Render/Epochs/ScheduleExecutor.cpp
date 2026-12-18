@@ -272,6 +272,44 @@ namespace SceneRenderer::Draws
 		}
 	}
 
+	namespace
+	{
+		/**
+		 * @brief Fails the install unless each view set's epochs, in frame order with hosted epochs at their place in the host's list,
+		 * name each of the set's stages (Api::ViewPipelineStages) once and in order. Other view keys may be named: they make nothing.
+		 */
+		void CheckViewStages(const Executor& a_state, const Api::FrameSchedule& a_schedule)
+		{
+			for (std::uint32_t v = 0; v < Extensions::ViewSetCount(); ++v) {
+				const auto& entry = Extensions::ViewEntryOf(Api::ViewSetAt(v));
+				const auto stages = Api::ViewPipelineStages(entry.shape.pipeline);
+				std::vector<std::string_view> named;
+				for (const auto id : a_schedule.frameOrder) {
+					const auto row = RowOf(a_schedule, id);
+					if (row >= a_schedule.epochs.size())
+						continue;
+					for (auto key : a_schedule.epochs[row].passes) {
+						std::uint32_t epoch = row;
+						if (const auto at = key.find(Api::kHostedKey); at != std::string_view::npos) {
+							epoch = RowOf(a_schedule, key.substr(0, at));
+							key = key.substr(at + 1);
+						}
+						if (epoch < a_schedule.epochs.size() && a_state.traits[epoch].shape == ShapeKind::View && a_state.traits[epoch].index == v)
+							named.push_back(key);
+					}
+				}
+				std::size_t from = 0;
+				for (const auto stage : stages) {
+					const auto found = std::find(named.begin() + static_cast<std::ptrdiff_t>(from), named.end(), stage);
+					if (found == named.end() || std::count(named.begin(), named.end(), stage) != 1)
+						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the schedule names view set {}'s stage {} not exactly once, or out of the order its pipeline "
+							"gives", entry.name, stage));
+					from = static_cast<std::size_t>(found - named.begin()) + 1;
+				}
+			}
+		}
+	}
+
 	void RegisterPassDef(const Api::PassDef& a_pass, std::string_view a_who)
 	{
 		auto& state = State();
@@ -387,6 +425,7 @@ namespace SceneRenderer::Draws
 			}
 			state.epochs[shape].push_back(std::move(resolved));
 		}
+		CheckViewStages(state, a_schedule);
 		if (latchPass != ~0u) {
 			if (!latchScheduled)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("pass {} asks for the latch's stage word, but the schedule does not name it", state.passes[latchPass].key));

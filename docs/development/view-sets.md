@@ -16,8 +16,8 @@ and pass it to every view call. Ids are handed out in registration order. An ins
 The contribution's parts:
 
 - `shape`: the set's name and graph prefix (both unique), its view bits, its face count (up to `Api::kMaxViewFaces`), and, for
-  owned targets, a face's `width` and `height`. `trees` draws the draw families' faces (tree LOD) per face. `frustumCull = false`
-  draws every member untested.
+  owned targets, a face's `width` and `height`. `trees` draws the draw families' faces (tree LOD) per face. `pipeline` says how
+  the faces cull and draw (below).
 - `pipelines`: the rule that picks each pipeline slot's material (below). Null draws every slot with its own descriptors.
 - `targetImport`: where the faces draw (below).
 - `phase`, `membership`, `covered`, `captureRoot`, `forwardDecals`: engine ownership. Leave `phase` at 0 for a set that takes
@@ -33,7 +33,7 @@ work back takes one.
 A set without a phase only queries: its `viewBits` name existing owners' bits, such as `kViewMain | kViewReflection` for "opaque
 and alpha-tested members, plus the LOD". Core covers it whenever its epochs have recordings and its target exists. The install
 refuses a query of the ordered families' bits (`kViewDecal`, `kViewForward`, `kViewRefraction`, `kViewWater`): a set draws
-unordered buckets, and those need ordinal slots or sorted ranges. A query set may not have a forward part, a depth pass, `cpuPipeline`
+unordered buckets, and those need ordinal slots or sorted ranges. A query set may not have a forward part, depth `Main`, `cpuPipeline`
 or a category root either.
 
 Rule of thumb: a phase only for engine hand-back, a new view bit only for a new eligibility rule, a material only through the
@@ -68,6 +68,30 @@ that changes descriptors must keep them consistent with those.
   its `pipelines` rule is not called. Later passes read the array as the graph resource `"<prefix>.<target>"`. Only a query set
   without trees can have one.
 
+### The pipeline
+
+`shape.pipeline` (`Api::ViewPipeline`) says how the faces cull and draw, and Core derives the set's stages from it:
+
+| Field | Values |
+| --- | --- |
+| `cull` | `None` draws every member untested (first person). `Frustum` tests each face's frustum and cull shape. `TwoPass` adds each face's depth pyramid (below). |
+| `depth` | `None`: colour writes depth. `Own`: a depth stage into the set's per-face depth. `Main`: a depth stage into the main depth (first person, `DepthTarget`). |
+| `colour` | `None`: a depth-only set (`OwnedDepth`). `Direct`: the colour pipelines with depth writes. `Equal`: colour after the depth stage, testing EQUAL without writes. |
+| `hzbSlots`, `hzbMaxBase` | `TwoPass` only: the pyramid's layers (0: one per face) and the cap on its mip 0's longer side (512). |
+
+Today's sets: reflection is `Frustum`/`None`/`Direct`, first person `None`/`Main`/`Direct`, a depth-only set
+`Frustum`/`Own`/`None`. The install refuses a config its target cannot take: `OwnedDepth` is exactly depth `Own` with no colour,
+`DepthTarget` exactly depth `Main`, `Equal` needs a depth stage, and a colour set's `Own` depth is there for `Equal`.
+
+`Api::ViewPipelineStages(pipeline)` gives the stages' pass keys in order:
+
+| Stage | Key | When |
+| --- | --- | --- |
+| Cull | `view.build-draws` | always |
+| Depth | `view.depth` | depth `Own` or `Main` |
+| Faces | `view.faces` | no depth stage, with colour |
+| Colour | `view.colour` | a depth stage and colour |
+
 ### Faces and their cull
 
 Each frame the feature fills a `Draws::ViewFace` per face: `drawn`, the camera's `viewProj` relative to `eye` (as
@@ -93,9 +117,12 @@ A set's epochs are schedule rows of shape `View` that name the set by its shape 
 ```
 
 Hosting a set's epoch in an existing Main epoch (`hostedBy`) adds no entry or exit barriers. The host's pass list names the set's
-passes as `"<epoch>/view.build-draws"` and `"<epoch>/view.faces"`, and the host's latched copies copy the set's lists too. An epoch
-of the set's own lists `view.latched-copies` first. A set with a depth pass (first person) uses `view.depth` and `view.colour`
-instead of `view.faces`.
+passes as `"<epoch>/view.build-draws"`, `"<epoch>/view.faces"` and so on, and the host's latched copies copy the set's lists too.
+An epoch of the set's own lists `view.latched-copies` first. The rows name the set's stages (`Api::ViewPipelineStages`): the
+install fails unless each is named once, in order across the set's epochs in frame order, with a hosted epoch's at its place in
+the host's list. A row may name other view keys too; their passes make nothing for the set, so a switch that changes a set's
+config needs no second schedule. First person splits its stages over two epochs: `view.depth` hosted by the depth epoch, and
+`view.colour` in its colour epoch, which shares the depth epoch's build (`sharesWith`).
 
 ## Each frame
 
@@ -115,10 +142,10 @@ recordings for them. A set without `cpuPipeline` therefore draws nothing in a CP
 With `cpuPipeline`, the CPU pipeline gives the set a list of its own (`Direct::ViewTypeOfSet`), filled from the set's view bit,
 and culls each face from the values the view's latch has, the face's `CullShape` included. Its depth site draws the set:
 
-- A set without a depth pass (reflection) draws face by face into the target the feature imports (`ColourWithOwnDepth`), with a
+- A set without depth `Main` (reflection) draws face by face into the target the feature imports (`ColourWithOwnDepth`), with a
   depth of the site's own, then its tree LOD. An `Owned` target is refused: the graph makes it, and a CPU frame records no graph
   passes for the set.
-- A set with a depth pass (first person) draws its depth into the main depth after main depth, then its colour and forward part at
+- A set with depth `Main` (first person) draws its depth into the main depth after main depth, then its colour and forward part at
   the first-person site. The site has room for one such set.
 
 ## Drawing buckets in a pass of your own

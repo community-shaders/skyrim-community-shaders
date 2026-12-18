@@ -926,13 +926,29 @@ namespace SceneRenderer::Extensions
 				// A set without a phase takes nothing from the engine: it only queries existing view bits, and draws unordered buckets, so
 				// the ordered families' bits (decals, forward, refraction, water), which need ordinal slots or sorted ranges, are refused.
 				constexpr std::uint32_t ordered = Draws::kViewDecal | Draws::kViewForward | Draws::kViewRefraction | Draws::kViewWater;
+				using Pipeline = Api::ViewPipeline;
+				const auto& pipeline = a_view.shape.pipeline;
 				if (!owns && ((a_view.shape.viewBits & ordered) || a_view.membership == Api::ViewMembership::CategoryRoot || a_view.forwardDecals ||
-								 a_view.cpuPipeline || a_view.shape.forwardPart || a_view.shape.depthPass))
+								 a_view.cpuPipeline || a_view.shape.forwardPart || pipeline.depth == Pipeline::Depth::Main))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} without a phase, but with ordered view bits or engine ownership", feature,
 						a_view.shape.name));
 				if (a_view.targetImport == Api::ViewTargetImport::OwnedDepth && (owns || a_view.shape.trees || !a_view.shape.width || !a_view.shape.height))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} with a depth-only target, which needs a query set "
 						"without trees and with a size", feature, a_view.shape.name));
+				// The pipeline config against the target: a depth-only target is depth Own with no colour, and only it; depth Main is the
+				// main depth's target; a colour set's own depth stage is there for EQUAL; TwoPass needs a frustum and a per-face depth.
+				const bool depthOnly = a_view.targetImport == Api::ViewTargetImport::OwnedDepth;
+				const bool mainDepth = a_view.targetImport == Api::ViewTargetImport::DepthTarget;
+				const bool pipelineValid = pipeline.cull <= Pipeline::Cull::TwoPass && pipeline.depth <= Pipeline::Depth::Main && pipeline.colour <= Pipeline::Colour::Equal &&
+				                           depthOnly == (pipeline.colour == Pipeline::Colour::None) && (!depthOnly || pipeline.depth == Pipeline::Depth::Own) &&
+				                           mainDepth == (pipeline.depth == Pipeline::Depth::Main) &&
+				                           (pipeline.colour != Pipeline::Colour::Equal || pipeline.depth != Pipeline::Depth::None) &&
+				                           (pipeline.depth != Pipeline::Depth::Own || depthOnly || pipeline.colour == Pipeline::Colour::Equal) &&
+				                           (pipeline.cull != Pipeline::Cull::TwoPass || pipeline.depth != Pipeline::Depth::Main) &&
+				                           pipeline.hzbSlots <= Api::kMaxViewHzbSlots && (!pipeline.hzbSlots || pipeline.hzbSlots >= a_view.shape.faces);
+				if (!pipelineValid)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} with a pipeline its target cannot take (cull {}, depth {}, colour {}, {} pyramid "
+						"slots)", feature, a_view.shape.name, static_cast<int>(pipeline.cull), static_cast<int>(pipeline.depth), static_cast<int>(pipeline.colour), pipeline.hzbSlots));
 				for (const auto& other : lists.views)
 					if (other.shape.name == a_view.shape.name || other.shape.prefix == a_view.shape.prefix)
 						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, whose name or prefix another set has", feature, a_view.shape.name));
