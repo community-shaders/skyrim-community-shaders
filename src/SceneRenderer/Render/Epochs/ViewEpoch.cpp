@@ -32,7 +32,7 @@ namespace SceneRenderer
 					traits[ViewIndex(slot.view)] = { slot.view, shape.faces, shape.trees, shape.forwardPart, shape.depthPass, shape.viewBits, epochs.epochs,
 						{ epochs.segments[0], epochs.segments[1] }, entry.name.c_str(), entry.prefix.c_str(), entry.blocks.c_str(), entry.target.c_str(),
 						{ entry.labels[0].c_str(), entry.labels[1].c_str(), entry.labels[2].c_str(), entry.labels[3].c_str(), entry.labels[4].c_str() }, shape.frustumCull,
-						entry.targetImport == Api::ViewTargetImport::Owned };
+						entry.targetImport == Api::ViewTargetImport::Owned, entry.targetImport == Api::ViewTargetImport::OwnedDepth };
 				}
 				return traits;
 			}();
@@ -148,8 +148,20 @@ namespace SceneRenderer
 			// Slots whose depth and colour pipelines match share a bucket, in the order they are first seen.
 			org::services::BucketGrouping<std::pair<rhi::PipelineHandle, rhi::PipelineHandle>> grouping;
 			for (std::uint32_t p = 0; p < slots; ++p) {
-				if (p >= a_slotPipelines.size() || !a_slotPipelines[p].valid() || !a_main.zBucketCapacity[p])
+				if (!a_traits.depthOnly && (p >= a_slotPipelines.size() || !a_slotPipelines[p].valid() || !a_main.zBucketCapacity[p]))
 					continue;
+				// A depth-only set draws every slot that has a depth pipeline, with no colour pipeline.
+				if (a_traits.depthOnly) {
+					const std::uint32_t group = ZGroupOf(a_lookups, a_indirect, p);
+					if (!a_main.zBucketCapacity[p] || group >= a_indirect.zPipelines.size() || !a_indirect.zPipelines[group].valid())
+						continue;
+					const std::uint32_t bucket = grouping.Add({ a_indirect.zPipelines[group], rhi::PipelineHandle{} });
+					if (bucket == a_out.buckets.size())
+						a_out.buckets.push_back(ViewFrame::Bucket{ a_indirect.zPipelines[group], {}, 0, 0 });
+					a_out.buckets[bucket].capacity += a_main.zBucketCapacity[p];
+					a_out.map[p] = bucket;
+					continue;
+				}
 				rhi::PipelineHandle depth{};
 				if (a_traits.depthPass) {
 					const std::uint32_t group = ZGroupOf(a_lookups, a_indirect, p);

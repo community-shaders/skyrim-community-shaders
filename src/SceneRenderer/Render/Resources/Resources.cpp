@@ -1184,35 +1184,57 @@ namespace SceneRenderer
 			return true;
 		const auto& traits = TraitsOf(a_kind);
 		const auto& shape = Extensions::ViewEntryOf(a_kind).shape;
-		if (!shape.width || !shape.height || view.targets.colour == DXGI_FORMAT_UNKNOWN || view.targets.depth == DXGI_FORMAT_UNKNOWN)
-			return false;
-		org::TextureDescription desc{};
-		desc.contentLifetime = rhi::ContentLifetime::Persistent;
-		desc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
-		desc.arraySize = traits.faces;
-		desc.isArray = traits.faces > 1;
-		desc.format = rhi::helpers::ToRHI(view.targets.colour);
-		desc.channels = 4;
-		desc.hasRTV = true;
-		desc.rtvFormat = desc.format;
-		desc.hasSRV = true;
-		desc.srvFormat = desc.format;
-		r.target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
-		r.target->SetName(fmt::format("{}.{}", traits.prefix, traits.target));
-		org::TextureDescription depthDesc{};
-		depthDesc.contentLifetime = rhi::ContentLifetime::Persistent;
-		depthDesc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
-		depthDesc.format = rhi::helpers::ToRHI(view.targets.depth);
-		depthDesc.channels = 1;
-		depthDesc.hasDSV = true;
-		depthDesc.dsvFormat = depthDesc.format;
-		r.depth = org::PixelBuffer::CreateSharedUnmaterialized(depthDesc);
-		r.depth->SetName(fmt::format("{}.depth", traits.prefix));
-		r.depthFormat = depthDesc.format;
+		if (traits.depthOnly) {
+			// The main depth pipelines draw it, so it takes the main depth's format. Each face draws into its own layer, so there is
+			// no separate depth.
+			if (!shape.width || !shape.height || !resources || !resources->nativeDepth)
+				return false;
+			org::TextureDescription desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
+			desc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
+			desc.arraySize = traits.faces;
+			desc.isArray = traits.faces > 1;
+			desc.format = resources->nativeDepth.Format();
+			desc.channels = 1;
+			desc.hasDSV = true;
+			desc.dsvFormat = desc.format;
+			desc.hasSRV = true;
+			desc.srvFormat = rhi::helpers::DepthReadFormat(desc.format);
+			r.target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
+			r.target->SetName(fmt::format("{}.{}", traits.prefix, traits.target));
+			r.depthFormat = desc.format;
+		} else {
+			if (!shape.width || !shape.height || view.targets.colour == DXGI_FORMAT_UNKNOWN || view.targets.depth == DXGI_FORMAT_UNKNOWN)
+				return false;
+			org::TextureDescription desc{};
+			desc.contentLifetime = rhi::ContentLifetime::Persistent;
+			desc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
+			desc.arraySize = traits.faces;
+			desc.isArray = traits.faces > 1;
+			desc.format = rhi::helpers::ToRHI(view.targets.colour);
+			desc.channels = 4;
+			desc.hasRTV = true;
+			desc.rtvFormat = desc.format;
+			desc.hasSRV = true;
+			desc.srvFormat = desc.format;
+			r.target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
+			r.target->SetName(fmt::format("{}.{}", traits.prefix, traits.target));
+			org::TextureDescription depthDesc{};
+			depthDesc.contentLifetime = rhi::ContentLifetime::Persistent;
+			depthDesc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
+			depthDesc.format = rhi::helpers::ToRHI(view.targets.depth);
+			depthDesc.channels = 1;
+			depthDesc.hasDSV = true;
+			depthDesc.dsvFormat = depthDesc.format;
+			r.depth = org::PixelBuffer::CreateSharedUnmaterialized(depthDesc);
+			r.depth->SetName(fmt::format("{}.depth", traits.prefix));
+			r.depthFormat = depthDesc.format;
+		}
 		r.width = shape.width;
 		r.height = shape.height;
 		host->AddExtension(ViewSlotOf(a_kind).extensionId, [kind = a_kind, id = ViewSlotOf(a_kind).extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
-		logger::info("[DCLF] {} {} made: {}x{}, {} faces, format {}", traits.name, traits.target, r.width, r.height, traits.faces, static_cast<int>(view.targets.colour));
+		logger::info("[DCLF] {} {} made: {}x{}, {} faces, format {}", traits.name, traits.target, r.width, r.height, traits.faces,
+			traits.depthOnly ? static_cast<int>(r.depthFormat) : static_cast<int>(view.targets.colour));
 		PostRevisionInputs();
 		return true;
 	}

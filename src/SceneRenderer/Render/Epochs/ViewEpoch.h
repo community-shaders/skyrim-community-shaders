@@ -82,6 +82,7 @@ namespace SceneRenderer::Draws
 		} labels;
 		bool frustumCull;  // false draws every member untested
 		bool clearColour;  // each face clears its layer of the target first, as an Owned target's faces do
+		bool depthOnly;    // the faces draw the main depth pipelines into their layer of a depth array, with no colour
 	};
 	const ViewTraits& TraitsOf(ViewKind a_kind);
 

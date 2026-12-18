@@ -930,6 +930,9 @@ namespace SceneRenderer::Extensions
 								 a_view.cpuPipeline || a_view.shape.forwardPart || a_view.shape.depthPass))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} without a phase, but with ordered view bits or engine ownership", feature,
 						a_view.shape.name));
+				if (a_view.targetImport == Api::ViewTargetImport::OwnedDepth && (owns || a_view.shape.trees || !a_view.shape.width || !a_view.shape.height))
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} with a depth-only target, which needs a query set "
+						"without trees and with a size", feature, a_view.shape.name));
 				for (const auto& other : lists.views)
 					if (other.shape.name == a_view.shape.name || other.shape.prefix == a_view.shape.prefix)
 						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, whose name or prefix another set has", feature, a_view.shape.name));

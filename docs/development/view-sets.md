@@ -62,6 +62,11 @@ that changes descriptors must keep them consistent with those.
 - `Owned`: Core makes a colour array with a layer per face and a depth, both `shape.width` by `shape.height`, in the formats the
   feature gives `SetViewTargets`. Each face clears its layer (alpha 0) and its depth. Later passes read the array as the graph
   resource `"<prefix>.<target>"`.
+- `OwnedDepth`: depth only. Core makes a depth array with a layer per face, `shape.width` by `shape.height`, in the main depth's
+  format, with a depth read view. Each face clears its layer and draws the main Z-prepass pipelines into it: opaque slots without
+  a pixel stage, alpha-tested slots with theirs. The set needs no pipeline rule, `SetViewTargets` or `ResolveViewPipelines`, and
+  its `pipelines` rule is not called. Later passes read the array as the graph resource `"<prefix>.<target>"`. Only a query set
+  without trees can have one.
 
 ### Faces and their cull
 

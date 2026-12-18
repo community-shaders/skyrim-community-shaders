@@ -123,6 +123,11 @@ namespace SceneRenderer::Api
 		// A colour array and a depth Core makes from the set's target formats (SetViewTargets) and its shape's size. Each face clears
 		// and draws its own layer. Later passes read it as the graph resource "<prefix>.<target>".
 		Owned,
+		// Depth only: a depth array Core makes in the main depth's format and the shape's size, with no colour. Each face clears and
+		// draws its own layer with the main depth pipelines, which leave out the pixel stage of opaque slots and keep it for
+		// alpha-tested ones. Later passes read it as the graph resource "<prefix>.<target>". Only a query set without trees can
+		// have one, and its pipeline rule is not used.
+		OwnedDepth,
 	};
 
 	/**

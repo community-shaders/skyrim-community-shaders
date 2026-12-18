@@ -131,6 +131,7 @@ namespace SceneRenderer
 			{
 				std::array<org::DeclaredViewToken, kMaxViewFaces> colours;  // a face's cube slice each, or the main targets
 				org::DeclaredViewToken depth;
+				std::array<org::DeclaredViewToken, kMaxViewFaces> depths;  // a depth-only set's layer per face
 				org::ResourceBindingToken sequences, pool;
 				org::ResourceBindingToken bucketCounts;
 				std::array<std::array<org::ResourceBindingToken, kMaxViewFaces>, Extensions::kDrawFamilies> faceLists;  // by draw family
@@ -142,6 +143,7 @@ namespace SceneRenderer
 				DrawMode mode = DrawMode::Faces;
 				std::uint32_t faces = 0;
 				bool clearColour = false;
+				bool depthOnly = false;
 				rhi::Format depthFormat = rhi::Format::D24_UNorm_S8_UInt;
 				std::array<std::array<RenderGraph::BufferRef, kMaxViewFaces>, Extensions::kDrawFamilies> faceRows{};  // by draw family
 			};
@@ -164,7 +166,11 @@ namespace SceneRenderer
 					const auto& scene = *main.scene;
 					const std::uint32_t faces = resources->traits->faces;
 					DrawBindings bindings{};
-					if (mode == DrawMode::Faces) {
+					if (mode == DrawMode::Faces && resources->traits->depthOnly) {
+						// Each face's layer of the depth array is its only attachment.
+						for (std::uint32_t f = 0; f < faces; ++f)
+							bindings.depths[f] = a_builder.DepthReadWrite(view.target, org::DsvView{ UINT32_MAX, 0, f }).View();
+					} else if (mode == DrawMode::Faces) {
 						for (std::uint32_t f = 0; f < faces; ++f)
 							bindings.colours[f] = a_builder.RenderTarget(view.target, org::RtvView{ UINT32_MAX, 0, f }).View();
 						bindings.depth = a_builder.DepthReadWrite(view.depth).View();
@@ -224,6 +230,7 @@ namespace SceneRenderer
 					prepared.frame = std::move(frame);
 					prepared.mode = mode;
 					prepared.clearColour = resources->traits->clearColour;
+					prepared.depthOnly = resources->traits->depthOnly;
 					if (resources->depthFormat != rhi::Format::Unknown)
 						prepared.depthFormat = resources->depthFormat;
 					return prepared;
@@ -245,7 +252,7 @@ namespace SceneRenderer
 					for (std::uint32_t f = 0; f < a_prepared.faces; ++f) {
 						std::array<rhi::ColorAttachment, 2> colours{};
 						rhi::PassBeginInfo begin{};
-						if (mode == DrawMode::Faces) {
+						if (mode == DrawMode::Faces && !a_prepared.depthOnly) {
 							colours[0].rtv = a_recording.View(a_bindings.colours[f]);
 							// An engine target holds the engine's sky, so it is loaded. An owned one starts clear.
 							colours[0].loadOp = a_prepared.clearColour ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
@@ -266,7 +273,7 @@ namespace SceneRenderer
 							begin.colors = { colours.data(), 2 };
 						}
 						rhi::DepthAttachment depth{};
-						depth.dsv = a_recording.View(a_bindings.depth);
+						depth.dsv = a_recording.View(a_prepared.depthOnly ? a_bindings.depths[f] : a_bindings.depth);
 						depth.depthLoad = mode == DrawMode::Faces ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
 						depth.depthStore = rhi::StoreOp::Store;
 						if (mode == DrawMode::Faces) {
@@ -282,7 +289,7 @@ namespace SceneRenderer
 						begin.height = frame.height;
 						begin.minDepth = 0.0f;
 						begin.maxDepth = frame.depthRange;
-						begin.debugName = mode == DrawMode::Faces ? "DCLF reflection face" : mode == DrawMode::Colour ? "DCLF first person" : "DCLF first-person depth";
+						begin.debugName = a_prepared.depthOnly ? "DCLF view depth face" : mode == DrawMode::Faces ? "DCLF view face" : mode == DrawMode::Colour ? "DCLF first person" : "DCLF first-person depth";
 						commands.BeginPass(begin);
 						commands.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleList);
 						commands.BindLayout(frame.indirect.zLayout);
@@ -292,7 +299,7 @@ namespace SceneRenderer
 						org::services::RecordBuckets(commands,
 							PlainBucketSource(frame.indirect.zDrawSignature, sequences, counts, std::uint64_t(f) * frame.latchLayout.buckets), std::uint64_t(f) * frame.sequenceDraws,
 							frame.buckets, [&](rhi::CommandList& a_list, const ViewFrame::Bucket& a_bucket, std::uint64_t a_record) {
-								a_list.BindPipeline(mode == DrawMode::Depth ? a_bucket.depth : a_bucket.colour);
+								a_list.BindPipeline(mode == DrawMode::Depth || a_prepared.depthOnly ? a_bucket.depth : a_bucket.colour);
 								PushBucketDrawWords(a_list, sequencesRef, a_record);
 								return true;
 							});

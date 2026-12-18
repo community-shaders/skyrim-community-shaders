@@ -352,7 +352,7 @@ wants "every object in these view bits, from these cameras" registers a view set
 
 - At install, `InstallContext::RegisterView(Api::ViewContribution)` returns the set's `Api::ViewSetId`. The contribution's
   `shape` gives the name, graph prefix, view bits and face count; `pipelines` is the rule that picks each slot's descriptors (or
-  none); `targetImport` says where the faces draw (an imported colour target, the main depth, or `Owned` arrays Core makes).
+  none); `targetImport` says where the faces draw (an imported colour target, the main depth, `Owned` colour and depth arrays Core makes, or an `OwnedDepth` depth-only array).
 - A set with no `phase` only queries existing view bits. Only a set that takes work away from the engine takes a phase.
 - Each frame the feature's view work fills one `Draws::ViewFace` per face: the camera, and a `cull` shape
   (`org::cpu::CullShape`, with planes, a sphere and a least projected size). It then submits the set's epoch.
