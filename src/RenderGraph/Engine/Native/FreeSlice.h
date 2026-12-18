@@ -22,6 +22,9 @@
  *   entry goes even when it does not fit: one item a window.
  * - Drain: over the VRAM target, a loading screen, or a very large queue. Everything goes at once.
  *
+ * CS_FREE_SLICE_WORKER_MB (a test switch, off by default) sends frees of that many MiB or more to a worker thread instead,
+ * to measure what a large free costs elsewhere.
+ *
  * Kept-for-reuse memory stays in the pools' own small byte caps; the queue is the only place freed memory waits, and the
  * levels bound it. A failed allocation frees the queue in BasicRHI. CS_FREE_SLICE=0 frees where the memory is released, as
  * before.

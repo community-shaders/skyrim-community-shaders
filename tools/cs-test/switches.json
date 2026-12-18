@@ -1119,6 +1119,16 @@
 			"description": "0: native's driver memory frees run where the memory is released (the deleter thread, list resets) instead of waiting in BasicRHI's queue for the render thread's waits (RenderGraph/Engine/Native/FreeSlice.h)"
 		},
 		{
+			"name": "CS_FREE_SLICE_WORKER_MB",
+			"key": "cs.free_slice_worker_mb",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "native, with the free slices on: driver memory frees of this many MiB or more run on a worker thread instead of the render thread (test; default 0 = off; RenderGraph/Engine/Native/FreeSlice.h)"
+		},
+		{
 			"name": "CS_FREE_SLICE_FORCE_PRESENTS",
 			"key": "",
 			"type": "int",

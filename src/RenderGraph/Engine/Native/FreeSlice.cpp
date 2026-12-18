@@ -11,11 +11,14 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace RenderGraph::Engine::Native::FreeSlice
 {
@@ -55,6 +58,17 @@ namespace RenderGraph::Engine::Native::FreeSlice
 				return ms > 0.0 ? ms : 0.25;
 			}();
 			return s_ms;
+		}
+
+		/**
+		 * @brief CS_FREE_SLICE_WORKER_MB (test switch, default 0 = off): frees of this many MiB or more go to a worker thread
+		 * instead of the render thread's slices. Off by default: frees belong in the render thread's budgeted slices, and on
+		 * NVIDIA a free takes a driver lock that recording on other threads needs, so a free elsewhere moves the stall there.
+		 */
+		std::uint64_t WorkerBytes()
+		{
+			static const std::uint64_t s_bytes = Switches::Number("CS_FREE_SLICE_WORKER_MB", 0) << 20;
+			return s_bytes;
 		}
 
 		std::uint64_t ForcePresents()
@@ -129,21 +143,98 @@ namespace RenderGraph::Engine::Native::FreeSlice
 			double remainingMs = 0.0;
 			bool allowSlow = false;
 			bool oldestAnyway = false;
+			std::uint64_t workerBytes = 0;  // entries this large are the worker's, 0 when there is no worker
 		};
 
-		// The oldest entry that fits; else, at Force with nothing freed yet this window, the oldest.
+		bool Workers(const rhi::DeferredFreeEntryView& a_entry, std::uint64_t a_workerBytes)
+		{
+			return a_workerBytes && a_entry.bytes >= a_workerBytes;
+		}
+
+		// The oldest entry that fits; else, at Force with nothing freed yet this window, the oldest. Never the worker's.
 		std::int32_t Choose(void* a_ctx, const rhi::DeferredFreeEntryView* a_entries, std::uint32_t a_count) noexcept
 		{
 			const auto& context = *static_cast<const ChooseContext*>(a_ctx);
+			std::int32_t oldest = -1;
 			for (std::uint32_t i = 0; i < a_count; ++i) {
+				if (Workers(a_entries[i], context.workerBytes))
+					continue;
+				if (oldest < 0)
+					oldest = static_cast<std::int32_t>(i);
 				const std::size_t bucket = CostModel::Bucket(a_entries[i].bytes);
 				if (!context.allowSlow && context.cost->slow[bucket])
 					continue;
 				if (context.cost->ms[bucket] <= context.remainingMs)
 					return static_cast<std::int32_t>(i);
 			}
-			return context.oldestAnyway && a_count ? 0 : -1;
+			return context.oldestAnyway ? oldest : -1;
 		}
+
+		// The oldest of the worker's entries.
+		std::int32_t ChooseLarge(void* a_ctx, const rhi::DeferredFreeEntryView* a_entries, std::uint32_t a_count) noexcept
+		{
+			const std::uint64_t workerBytes = *static_cast<const std::uint64_t*>(a_ctx);
+			for (std::uint32_t i = 0; i < a_count; ++i)
+				if (Workers(a_entries[i], workerBytes))
+					return static_cast<std::int32_t>(i);
+			return -1;
+		}
+
+		/**
+		 * @brief The thread that frees the large entries (WorkerBytes). AfterPresent wakes it when the queue holds one; it frees
+		 * every large entry there is, oldest first, and sleeps again.
+		 */
+		struct Worker
+		{
+			std::mutex mutex;
+			std::condition_variable wake;
+			bool woken = false;
+			std::once_flag started;
+			std::atomic<std::uint64_t> items{ 0 }, bytes{ 0 }, maxUs{ 0 };
+
+			void Wake()
+			{
+				std::call_once(started, [this] { std::thread([this] { Loop(); }).detach(); });
+				{
+					const std::lock_guard lock(mutex);
+					woken = true;
+				}
+				wake.notify_one();
+			}
+
+			void Loop()
+			{
+				SetThreadDescription(GetCurrentThread(), L"CS free worker");
+				const std::uint64_t workerBytes = WorkerBytes();
+				for (;;) {
+					{
+						std::unique_lock lock(mutex);
+						wake.wait(lock, [this] { return woken; });
+						woken = false;
+					}
+					const auto device = Native::Device();
+					if (!device)
+						continue;
+					for (;;) {
+						rhi::DeferredFreeResult result{};
+						{
+							ZoneScopedN("CS.FreeSlice.Worker");
+							result = device->Get().FreeOneDeferred(&ChooseLarge, const_cast<std::uint64_t*>(&workerBytes));
+							ZoneValue(result.bytes);
+						}
+						if (!result.bytes)
+							break;
+						items.fetch_add(1, std::memory_order_relaxed);
+						bytes.fetch_add(result.bytes, std::memory_order_relaxed);
+						std::uint64_t seen = maxUs.load(std::memory_order_relaxed);
+						const auto us = static_cast<std::uint64_t>(result.ms * 1000.0);
+						while (us > seen && !maxUs.compare_exchange_weak(seen, us, std::memory_order_relaxed)) {
+						}
+					}
+				}
+			}
+		};
+		Worker g_worker;
 
 		/** @brief The consuming thread's state. One thread at a time (g_consuming). */
 		struct State
@@ -256,12 +347,14 @@ namespace RenderGraph::Engine::Native::FreeSlice
 			logger::info(
 				"[ORG native] deferred frees: {} freed ({:.1f} MB) in slices (slack {}, floor {}, forced {}, drained {}, unrouted {}), overruns {} "
 				"(max {:.2f} ms), backlog peak {} items / {:.1f} MB, oldest {} presents, slow sizes {}; queue now {} ({:.1f} MB); totals queued {}, "
-				"freed {}, inline {}",
+				"freed {}, inline {}; worker {} freed ({:.1f} MB, longest {:.2f} ms)",
 				total, static_cast<double>(bytes) / kMiB, items[0], items[1], items[2], items[3], g_counts.unroutedItems.exchange(0, std::memory_order_relaxed),
 				g_counts.overruns.exchange(0, std::memory_order_relaxed), static_cast<double>(g_counts.maxOverrunUs.exchange(0, std::memory_order_relaxed)) / 1000.0,
 				g_counts.peakCount.exchange(0, std::memory_order_relaxed), static_cast<double>(g_counts.peakBytes.exchange(0, std::memory_order_relaxed)) / kMiB,
 				g_counts.peakOldest.exchange(0, std::memory_order_relaxed), g_counts.watchdog.load(std::memory_order_relaxed), a_stats.count,
-				static_cast<double>(a_stats.bytes[0] + a_stats.bytes[1]) / kMiB, a_stats.queued, a_stats.freed, a_stats.inlineFreed);
+				static_cast<double>(a_stats.bytes[0] + a_stats.bytes[1]) / kMiB, a_stats.queued, a_stats.freed, a_stats.inlineFreed,
+				g_worker.items.exchange(0, std::memory_order_relaxed), static_cast<double>(g_worker.bytes.exchange(0, std::memory_order_relaxed)) / kMiB,
+				static_cast<double>(g_worker.maxUs.exchange(0, std::memory_order_relaxed)) / 1000.0);
 		}
 	}
 
@@ -405,7 +498,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 			const bool oldestAnyway = s.level == Level::Force && s.items == 0 && !(s.stopWhenReady && s.readySeen);
 			if (remaining <= 0.0 && !oldestAnyway)
 				break;
-			ChooseContext context{ &s.cost, (std::max)(remaining, 0.0), s.window == Window::Unrouted, oldestAnyway };
+			ChooseContext context{ &s.cost, (std::max)(remaining, 0.0), s.window == Window::Unrouted, oldestAnyway, WorkerBytes() };
 			rhi::DeferredFreeResult result{};
 			{
 				ZoneScopedN("CS.FreeSlice.Item");
@@ -496,6 +589,8 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		TracyPlot("CS.FreeSlice.BacklogMiB", static_cast<double>(backlog) / kMiB);
 		TracyPlot("CS.FreeSlice.BacklogCount", static_cast<std::int64_t>(stats.count));
 		TracyPlot("CS.FreeSlice.OldestPresents", static_cast<std::int64_t>(age));
+		if (WorkerBytes() && stats.count)
+			g_worker.Wake();
 		// A routed present that was not queued has no frame latency wait to free in: the queue still moves here.
 		const bool paceRan = g_paceRan.exchange(false, std::memory_order_relaxed);
 		if (a_unrouted || (!paceRan && stats.count)) {

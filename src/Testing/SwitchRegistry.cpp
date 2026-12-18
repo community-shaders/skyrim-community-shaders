@@ -110,6 +110,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_FREE_SLICE_MIN_MS", .defaultValue = "0.25", .kind = Diagnostic, .description = "<ms>: the free slice's budget when the render thread has no wait to free in (Floor); only frees estimated to fit it run" },
 			{ .name = "CS_FREE_SLICE_PRESENT_WAIT", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: the render thread frees no queued driver memory while it waits for the previous present (FreeSlice::Window::PresentWait), only in the frame latency wait and the limiter's sleep" },
 			{ .name = "CS_FREE_SLICE_REFLEX", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: the render thread frees no queued driver memory before Reflex's sleep (FreeSlice::Window::Reflex)" },
+			{ .name = "CS_FREE_SLICE_WORKER_MB", .key = "cs.free_slice_worker_mb", .type = Int, .defaultValue = "0", .kind = Diagnostic, .description = "native, with the free slices on: driver memory frees of this many MiB or more run on a worker thread instead of the render thread (test; default 0 = off; RenderGraph/Engine/Native/FreeSlice.h)" },
 			{ .name = "CS_FXC_REQUEST_DUMP", .key = "cs.fxc_request_dump", .description = "<folder>: one line per FXC request in fxc-requests.jsonl there, to repeat the build outside the game" },
 			{ .name = "CS_GPA", .key = "cs.gpa", .type = Bool, .description = "1: GPUPerfAPI loads at startup (it must exist before the device)" },
 			{ .name = "CS_GPA_DIR" },
