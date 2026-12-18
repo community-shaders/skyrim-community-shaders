@@ -13,6 +13,7 @@
 #include "RenderGraphRuntimeInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/PassSizes.h"
 #include "RenderGraph/Relocation/MoveLoad.h"
@@ -818,9 +819,11 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 			else if (Switches::IsSet("CS_ORG_LATE_RECORD") && !Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker"))
 				logger::warn("[ORG] CS_ORG_LATE_RECORD={} is not inline, worker-join or worker; late batches are recorded on a worker", Switches::Value("CS_ORG_LATE_RECORD"));
 			if (lateRecording != LateRecording::Inline) {
-				// Two runners where the CPU has room, so a frame's jobs rarely queue behind one another and the submission seldom
-				// records one itself (ORG.LateRecord.ByWaiter).
-				const std::uint64_t defaultWorkers = std::thread::hardware_concurrency() >= 8 ? 2 : 1;
+				// The runners share the frame-critical lanes with DCLF's culls and sorts, so they leave at least one of them free. Two
+				// where there is room, so a frame's jobs rarely queue behind one another and the submission seldom records one itself
+				// (ORG.LateRecord.ByWaiter).
+				const std::uint32_t frameLanes = RenderGraph::Frame::SharedExecutor().FrameJobs();
+				const std::uint64_t defaultWorkers = std::clamp<std::uint32_t>(frameLanes > 1 ? frameLanes - 1 : 1u, 1u, 2u);
 				const auto workers = static_cast<std::uint32_t>((std::max<std::uint64_t>)(Switches::Number("CS_ORG_LATE_RECORD_WORKERS", defaultWorkers), 1));
 				state->host->SetLateRecordingConcurrency(workers);
 				state->host->SetLateRecording(lateRecording);

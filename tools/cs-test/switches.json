@@ -1730,7 +1730,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "org",
-			"description": "with org.late_record worker or worker-join: how many late recording workers may record at once (default 2 on a CPU with 8 or more hardware threads, else 1)"
+			"description": "with org.late_record worker or worker-join: how many late recording workers may record at once (default: one less than the frame-critical lanes, 1 to 2)"
 		},
 		{
 			"name": "CS_ORG_LEVEL_ORDER",
