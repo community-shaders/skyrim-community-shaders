@@ -5,6 +5,8 @@
 #include "SceneRenderer/Scene/Coordinator/Internal.h"
 #include "RenderGraph/Fatal.h"
 
+#include <ORGModuleServices/Buffers/RangeAllocator.h>
+
 namespace SceneRenderer
 {
 	void SceneTables::GrowObjects(std::size_t a_count)
@@ -120,21 +122,10 @@ namespace SceneRenderer
 		if (a_rows && boneRows[a_slot] == a_rows)
 			return boneOffset[a_slot];
 		FreeBones(a_slot);
-		std::uint32_t offset;
-		auto run = std::ranges::find_if(boneFree, [&](const auto& a_free) { return a_free.second >= a_rows; });
-		if (run != boneFree.end()) {
-			offset = run->first;
-			const std::uint32_t rest = run->second - a_rows;
-			boneFree.erase(run);
-			if (rest)
-				boneFree.emplace(offset + a_rows, rest);
-		} else {
-			offset = boneTop;
-			boneTop += a_rows;
-			// FrameValues' palettes grow with it. No block moves.
-			if (boneTop > boneCapacity)
-				boneCapacity = (boneTop + kBoneGrowRows - 1) / kBoneGrowRows * kBoneGrowRows;
-		}
+		const std::uint32_t offset = org::buffers::AllocateRange(boneFree, boneTop, a_rows);
+		// FrameValues' palettes grow with the top. No block moves.
+		if (boneTop > boneCapacity)
+			boneCapacity = (boneTop + kBoneGrowRows - 1) / kBoneGrowRows * kBoneGrowRows;
 		boneOffset[a_slot] = offset;
 		boneRows[a_slot] = a_rows;
 		boneGeneration[a_slot] = ++ownerSerial;
@@ -143,26 +134,8 @@ namespace SceneRenderer
 
 	void SceneTables::ReturnBones(std::uint32_t a_offset, std::uint32_t a_rows)
 	{
-		if (!a_rows)
-			return;
-		auto [at, inserted] = boneFree.emplace(a_offset, a_rows);
-		if (!inserted)
-			return;  // already free: a reset table's retirement after its clear
-		if (auto next = std::next(at); next != boneFree.end() && at->first + at->second == next->first) {
-			at->second += next->second;
-			boneFree.erase(next);
-		}
-		if (at != boneFree.begin()) {
-			if (auto previous = std::prev(at); previous->first + previous->second == at->first) {
-				previous->second += at->second;
-				boneFree.erase(at);
-				at = previous;
-			}
-		}
-		if (at->first + at->second == boneTop) {
-			boneTop = at->first;
-			boneFree.erase(at);
-		}
+		// A block already free is a reset table's retirement after its clear, which changes nothing.
+		(void)org::buffers::ReturnRange(boneFree, boneTop, a_offset, a_rows);
 	}
 
 	void SceneTables::FreeBones(std::uint32_t a_slot)

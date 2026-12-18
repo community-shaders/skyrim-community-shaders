@@ -12,6 +12,8 @@
 #include <map>
 #include <vector>
 
+#include <ORGModuleServices/Buffers/RangeAllocator.h>
+
 namespace SceneRenderer::Draws
 {
 	/** @brief A quarter of slack over the held indices, to absorb fragmentation before a relayout. */
@@ -72,7 +74,7 @@ namespace SceneRenderer::Draws
 		std::vector<Range> slots;
 		std::vector<std::uint32_t> slotFirst;         // per geometry slot, kNoRange without a range
 		std::vector<std::uint32_t> waiting;           // slots waiting for growth, retried by every update
-		std::map<std::uint32_t, std::uint32_t> free;  // first -> count
+		org::buffers::FreeRuns free;  // first -> count
 		std::uint32_t end = 0;                        // past the last range ever given out
 		std::uint64_t indicesHeld = 0;                // live indices
 
@@ -148,38 +150,13 @@ namespace SceneRenderer::Draws
 			}
 			a_update.notes.push_back({ Note::What::Released, a_slot, range.first, range.count, range.contents });
 			// Safe to free at once. The graph orders this frame's copies after every earlier read of the pool.
-			auto [at, inserted] = free.emplace(range.first, range.count);
-			if (auto next = std::next(at); next != free.end() && at->first + at->second == next->first) {
-				at->second += next->second;
-				free.erase(next);
-			}
-			if (at != free.begin()) {
-				if (auto previous = std::prev(at); previous->first + previous->second == at->first) {
-					previous->second += at->second;
-					free.erase(at);
-				}
-			}
+			// The end stays: it only comes down at a relayout.
+			org::buffers::ReturnRange(free, end, range.first, range.count, org::buffers::TopShrink::Keep);
 			indicesHeld -= range.count;
 			range = {};
 		}
 
-		std::uint32_t Allocate(std::uint32_t a_count, std::uint64_t a_capacity)
-		{
-			for (auto it = free.begin(); it != free.end(); ++it) {
-				if (it->second < a_count)
-					continue;
-				const std::uint32_t first = it->first, rest = it->second - a_count;
-				free.erase(it);
-				if (rest)
-					free.emplace(first + a_count, rest);
-				return first;
-			}
-			if (std::uint64_t(end) + a_count > a_capacity)
-				return kNoRange;
-			const std::uint32_t first = end;
-			end += a_count;
-			return first;
-		}
+		std::uint32_t Allocate(std::uint32_t a_count, std::uint64_t a_capacity) { return org::buffers::AllocateRange(free, end, a_count, a_capacity); }
 
 		static void CopyOf(const Range& a_range, Update& a_update)
 		{
