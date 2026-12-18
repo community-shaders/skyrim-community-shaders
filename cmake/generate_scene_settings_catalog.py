@@ -4354,12 +4354,13 @@ def nested_type_candidates(owner: str, field_type: str) -> list[str]:
 def build_entries(source_dir: Path) -> list[dict[str, object]]:
     src_paths = list((source_dir / "src").rglob("*.cpp")) + list((source_dir / "src").rglob("*.h"))
     src_paths += [source_dir / "src" / "TruePBR.cpp", source_dir / "src" / "TruePBR.h"]
-    # Drawcall Limit Fix's tree has no scene settings (its switches are its own), and its namespaced helper structs reuse
-    # names a feature's settings components use (Camera): resolved by name, they would make those components ambiguous. Its
-    # camera math (Snapshot/ShadowCameras.h, DCLF::ShadowCameras::Camera) lives outside the tree and is skipped the same way.
-    dclf_tree = source_dir / "src" / "Features" / "DrawcallLimitFix"
+    # The scene renderer's and Drawcall Limit Fix's trees have no scene settings (their switches are their own), and their
+    # namespaced helper structs reuse names a feature's settings components use (Camera): resolved by name, they would make
+    # those components ambiguous. DCLF's camera math (Snapshot/ShadowCameras.h, DCLF::ShadowCameras::Camera) lives outside
+    # the trees and is skipped the same way.
+    skipped = (source_dir / "src" / "Features" / "DrawcallLimitFix", source_dir / "src" / "SceneRenderer")
     dclf_outside = {source_dir / "src" / "Snapshot" / "ShadowCameras.h", source_dir / "src" / "Snapshot" / "ShadowCameras.cpp"}
-    src_paths = sorted({p for p in src_paths if p.exists() and dclf_tree not in p.parents and p not in dclf_outside})
+    src_paths = sorted({p for p in src_paths if p.exists() and not any(tree in p.parents for tree in skipped) and p not in dclf_outside})
 
     macros = collect_nlohmann_macros(src_paths)
     for type_name, fields in collect_json_initializer_fields(src_paths).items():

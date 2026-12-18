@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drawcall Limit Fix's layout and complexity check (docs/development/dclf-layout.md, "The rules").
+"""The scene renderer's and Drawcall Limit Fix's layout and complexity check (docs/development/dclf-layout.md, "The rules").
 
     python tools/dclf-layout-check.py            check; exit 1 on a rule broken or a baseline exceeded
     python tools/dclf-layout-check.py --update   rewrite the baselines from the tree (after a step that shrank them)
@@ -7,21 +7,24 @@
 Rules (always errors):
   1. Nothing under the DCLF tree tests ORGModuleServices' ORG_MODULE_SERVICES_HAS_DXC: the tree is always built with the render
      graph and ORGModuleServices, which are required (cmake/RenderGraph.cmake).
-  2. No file outside the DCLF tree includes a header inside it: the rest of CS calls DCLF through the shell.
-  3. Api/ includes only Api/. Core/ includes only Api/ and Core/. Features/<X>/ includes Api/, Core/, its own folder and the
-     features DEPENDS names for it. Integrations/<X>/ includes Api/ and Core/.
+  2. No file outside the two trees (src/SceneRenderer/, src/Features/DrawcallLimitFix/) includes a header inside them: the rest
+     of CS calls DCLF through the shell.
+  3. SceneRenderer/Api/ includes only Api/. The rest of SceneRenderer/ includes only Api/ and SceneRenderer/. Features/<X>/
+     includes Api/, SceneRenderer/, its own folder and the features DEPENDS names for it. Integrations/<X>/ includes Api/ and
+     SceneRenderer/.
   4. Every feature DEPENDS names is listed in Features/FeatureList.cpp before the feature that depends on it (its registrations
      run first: toggles, classes, report lines).
-  5. The top level is closed: every file under the DCLF tree is in one of TOP_LEVEL's folders (none at its root), and Core/ holds
-     only its documented subfolders (CORE_SUBFOLDERS, dclf-layout.md's tree): no new layer folder grows back.
+  5. The top level is closed: every file under the DCLF tree is in one of TOP_LEVEL's folders (none at its root but
+     TOP_LEVEL_FILES), and SceneRenderer/ holds only its documented subfolders (RENDERER_SUBFOLDERS, dclf-layout.md's tree): no
+     new layer folder grows back.
   6. Passes reach the graph through the schedule's executor alone: under the DCLF tree, AddPass( and .Epoch( appear only in
      PASS_ADDERS (the executor, AddPass's definition) and in Diagnostics/ (its MainGraphPasses observers append finished descs), and
      host->AddExtension only in EXTENSION_ADDERS. Schedule/ (the frame's schedule) includes only Api/ (and CS's RenderGraphRuntime.h),
      and only the shell includes it.
-  8. Features own no part of Core's renderer: a file under Features/ or Integrations/ includes none of IndirectDraws' implementation
-     internals (RENDER_INTERNALS: Core/Render/Internal.h, Impl.h, Impl/, Passes/PassesInternal.h; it includes the self-contained headers
+  8. Features own no part of the renderer: a file under Features/ or Integrations/ includes none of IndirectDraws' implementation
+     internals (RENDER_INTERNALS: SceneRenderer/Render/Internal.h, Impl.h, Impl/, Passes/PassesInternal.h; it includes the self-contained headers
      it uses), and names no RenderGraphRuntime::Segment:: value (a pass reads its epoch from the Api::PassContext it was made with: the
-     schedule decides where it runs). Only Schedule/ and Core/ may; Diagnostics/ stays exempt.
+     schedule decides where it runs). Only Schedule/ and SceneRenderer/ may; Diagnostics/ stays exempt.
 
 Diagnostics/ may be included from anywhere but Api/ and Core/: Core announces what happens through its observer contract
 (Core/Observe/: hook points, Observation, Policy, report points), and Diagnostics subscribes at Install.
@@ -43,12 +46,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 TREE = SRC / "Features" / "DrawcallLimitFix"
+RENDERER = SRC / "SceneRenderer"
+TREES = (RENDERER, TREE)
 SHELL = {SRC / "Features" / "DrawcallLimitFix.h", SRC / "Features" / "DrawcallLimitFix.cpp"}
 BASELINE = ROOT / "tools" / "dclf-layout-baseline.json"
 
-# Rule 5: the DCLF tree's top-level folders, and Core's subfolders (docs/development/dclf-layout.md, "The target").
-TOP_LEVEL = {"Api", "Core", "Features", "Integrations", "Diagnostics", "Schedule", "Native"}
-CORE_SUBFOLDERS = {"Runtime", "Engine", "Settings", "Scene", "Handoff", "LatePoses", "Shading", "Gpu", "Render", "Extensions", "Observe"}
+# Rule 5: the DCLF tree's top-level folders and files, and the renderer's subfolders (docs/development/dclf-layout.md, "The target").
+TOP_LEVEL = {"Features", "Integrations", "Diagnostics", "Schedule", "Native"}
+TOP_LEVEL_FILES = {"SceneRendererNames.h"}
+# The ports' view of the renderer's names (namespace DCLF uses SceneRenderer): any file may include it.
+NAMES_BRIDGE = TREE / "SceneRendererNames.h"
+RENDERER_SUBFOLDERS = {"Api", "Runtime", "EngineAccess", "Settings", "Scene", "Handoff", "Shading", "Gpu", "Render", "Extensions", "LatePoses", "Observe"}
 # Features/<X> -> the other features it may include (and that are listed before it in Features/FeatureList.cpp).
 DEPENDS = {
     "Shadows/Engine": set(),
@@ -72,14 +80,14 @@ EXEMPT = {
 }
 
 # Rule 6: the only files under the tree (besides Diagnostics/) that add a graph pass, and that add a graph extension.
-PASS_ADDERS = {TREE / "Core" / "Render" / "Epochs" / "ScheduleExecutor.cpp", TREE / "Core" / "Render" / "Passes" / "PassHelpers.h"}
-EXTENSION_ADDERS = {TREE / "Core" / "Render" / "Resources" / "Resources.cpp"}
+PASS_ADDERS = {RENDERER / "Render" / "Epochs" / "ScheduleExecutor.cpp", RENDERER / "Render" / "Passes" / "PassHelpers.h"}
+EXTENSION_ADDERS = {RENDERER / "Render" / "Resources" / "Resources.cpp"}
 PASS_ADD = re.compile(r"\bAddPass\(|\.Epoch\(")
 EXTENSION_ADD = re.compile(r"host->AddExtension\b")
 
 # Rule 8: IndirectDraws' implementation internals, which features and integrations never include, and the literal segments they never name.
-RENDER_INTERNALS = (TREE / "Core" / "Render" / "Internal.h", TREE / "Core" / "Render" / "Impl.h", TREE / "Core" / "Render" / "Passes" / "PassesInternal.h")
-RENDER_INTERNAL_DIRS = (TREE / "Core" / "Render" / "Impl",)
+RENDER_INTERNALS = (RENDERER / "Render" / "Internal.h", RENDERER / "Render" / "Impl.h", RENDERER / "Render" / "Passes" / "PassesInternal.h")
+RENDER_INTERNAL_DIRS = (RENDERER / "Render" / "Impl",)
 LITERAL_SEGMENT = re.compile(r"\bRenderGraphRuntime::Segment::")
 
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]')
@@ -93,21 +101,37 @@ def sources(base):
                 yield Path(dirpath) / name
 
 
+def inside_trees(path):
+    return any(tree in path.parents for tree in TREES)
+
+
+def tree_parts(path):
+    """a_path's parts in the layout's terms: Api/... and SceneRenderer/<X>/... for the renderer, the DCLF tree's own parts."""
+    if RENDERER in path.parents:
+        parts = path.relative_to(RENDERER).parts
+        return parts if parts[0] == "Api" else ("SceneRenderer",) + parts
+    return path.relative_to(TREE).parts
+
+
+def tree_rel(path):
+    return "/".join(tree_parts(path))
+
+
 def resolve(path, target):
-    """The DCLF file an include names, or None when it is outside the tree."""
+    """The renderer's or DCLF's file an include names, or None when it is outside both trees."""
     for candidate in (path.parent / target, SRC / target, SRC / "Features" / target):
         try:
             resolved = candidate.resolve()
         except OSError:
             continue
-        if resolved.is_file() and TREE in resolved.parents:
+        if resolved.is_file() and inside_trees(resolved):
             return resolved
     return None
 
 
 def module(path):
-    """Api, Core, Features/<X> (Features/Shadows/<X> for the shadow features), Integrations/<X> or Diagnostics."""
-    parts = path.relative_to(TREE).parts
+    """Api, SceneRenderer, Features/<X> (Features/Shadows/<X> for the shadow features), Integrations/<X> or Diagnostics."""
+    parts = tree_parts(path)
     if len(parts) == 1:
         return "."
     if parts[0] in ("Features", "Integrations") and len(parts) > 2:
@@ -128,12 +152,12 @@ def allowed(source, target):
         return source.startswith("Features/")  # a feature's hook drives the native world's steps (ShadowMask's masks)
     if source == "Api":
         return target == "Api"
-    if source == "Core":
-        return target in ("Api", "Core")
+    if source == "SceneRenderer":
+        return target in ("Api", "SceneRenderer")
     if source.startswith("Features/"):
-        return target in ("Api", "Core") or target.removeprefix("Features/") in DEPENDS.get(source.removeprefix("Features/"), ())
+        return target in ("Api", "SceneRenderer") or target.removeprefix("Features/") in DEPENDS.get(source.removeprefix("Features/"), ())
     if source.startswith("Integrations/"):
-        return target in ("Api", "Core")
+        return target in ("Api", "SceneRenderer")
     return True  # Diagnostics (and a stray folder, which rule 5 reports)
 
 
@@ -153,9 +177,9 @@ def pass_adder_errors(path, rel, text):
     diagnostics = module(path) == "Diagnostics"
     for number, line in enumerate(text.splitlines(), 1):
         if PASS_ADD.search(line) and path not in PASS_ADDERS and not diagnostics:
-            errors.append(f"{rel}:{number}: adds a graph pass (only the schedule's executor may: Core/Render/Epochs/ScheduleExecutor.cpp)")
+            errors.append(f"{rel}:{number}: adds a graph pass (only the schedule's executor may: SceneRenderer/Render/Epochs/ScheduleExecutor.cpp)")
         if EXTENSION_ADD.search(line) and path not in EXTENSION_ADDERS:
-            errors.append(f"{rel}:{number}: adds a graph extension (only Core/Render/Resources/Resources.cpp may)")
+            errors.append(f"{rel}:{number}: adds a graph extension (only SceneRenderer/Render/Resources/Resources.cpp may)")
     return errors
 
 
@@ -174,7 +198,7 @@ def literal_segment_errors(path, rel, text):
     """Rule 8: a feature or integration names no RenderGraphRuntime::Segment:: value."""
     if not feature_side(path):
         return []
-    return [f"{rel}:{number}: names a literal segment (a pass takes its epoch from its Api::PassContext; only Schedule/ and Core/ may)"
+    return [f"{rel}:{number}: names a literal segment (a pass takes its epoch from its Api::PassContext; only Schedule/ and SceneRenderer/ may)"
             for number, line in enumerate(text.splitlines(), 1) if LITERAL_SEGMENT.search(line)]
 
 
@@ -193,24 +217,28 @@ def depends_order_errors():
 
 
 def top_level_errors():
-    """Rule 5: every file under the tree in a TOP_LEVEL folder, and Core/'s files in a CORE_SUBFOLDERS folder."""
+    """Rule 5: every file under the DCLF tree in a TOP_LEVEL folder, and the renderer's files in a RENDERER_SUBFOLDERS folder."""
     errors = []
     for dirpath, _, files in os.walk(TREE):
         for name in files:
             parts = (Path(dirpath) / name).relative_to(TREE).parts
             rel = (Path(dirpath) / name).relative_to(ROOT).as_posix()
-            if len(parts) == 1:
+            if len(parts) == 1 and parts[0] not in TOP_LEVEL_FILES:
                 errors.append(f"{rel}: a file at the DCLF tree's root (top level: {', '.join(sorted(TOP_LEVEL))})")
-            elif parts[0] not in TOP_LEVEL:
+            elif len(parts) > 1 and parts[0] not in TOP_LEVEL:
                 errors.append(f"{rel}: {parts[0]}/ is not a top-level folder ({', '.join(sorted(TOP_LEVEL))})")
-            elif parts[0] == "Core" and (len(parts) == 2 or parts[1] not in CORE_SUBFOLDERS):
-                errors.append(f"{rel}: not in one of Core's subfolders ({', '.join(sorted(CORE_SUBFOLDERS))}; dclf-layout.md)")
+    for dirpath, _, files in os.walk(RENDERER):
+        for name in files:
+            parts = (Path(dirpath) / name).relative_to(RENDERER).parts
+            rel = (Path(dirpath) / name).relative_to(ROOT).as_posix()
+            if len(parts) == 1 or parts[0] not in RENDERER_SUBFOLDERS:
+                errors.append(f"{rel}: not in one of SceneRenderer's subfolders ({', '.join(sorted(RENDERER_SUBFOLDERS))}; dclf-layout.md)")
     return errors
 
 
 def complexity():
     try:
-        out = subprocess.run([sys.executable, "-m", "lizard", "--csv", str(TREE), str(SRC / "Features" / "DrawcallLimitFix.cpp")],
+        out = subprocess.run([sys.executable, "-m", "lizard", "--csv", str(RENDERER), str(TREE), str(SRC / "Features" / "DrawcallLimitFix.cpp")],
                              capture_output=True, text=True, encoding="utf-8", errors="replace", check=False).stdout
     except OSError:
         return None
@@ -231,7 +259,7 @@ def main():
     errors = top_level_errors()
 
     for path in sources(SRC):
-        inside = TREE in path.parents
+        inside = inside_trees(path)
         text = path.read_text(encoding="utf-8", errors="replace")
         rel = path.relative_to(ROOT).as_posix()
         if inside and DEPENDENCY_MACRO.search(text):
@@ -244,7 +272,7 @@ def main():
             if not m:
                 continue
             target = resolve(path, m.group(1))
-            if target is None:
+            if target is None or target == NAMES_BRIDGE:
                 continue
             if not inside:
                 if path not in SHELL:
@@ -252,9 +280,9 @@ def main():
                 continue
             source_module, target_module = module(path), module(target)
             if not allowed(source_module, target_module):
-                errors.append(f"{rel}:{number}: {source_module} includes {target_module} ({target.relative_to(TREE).as_posix()})")
+                errors.append(f"{rel}:{number}: {source_module} includes {target_module} ({tree_rel(target)})")
             if feature_side(path) and render_internal(target):
-                errors.append(f"{rel}:{number}: includes {target.relative_to(TREE).as_posix()}, an IndirectDraws internal (include the self-contained "
+                errors.append(f"{rel}:{number}: includes {tree_rel(target)}, an IndirectDraws internal (include the self-contained "
                               f"headers used; dclf-layout.md rule 8)")
 
     errors += depends_order_errors()

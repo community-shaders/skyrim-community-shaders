@@ -110,7 +110,7 @@ Each anchor's rule:
 - **EngineCopy.** Native mode only: where the engine copies `kMAIN` into its copy texture ("kMAIN Copy"), at the native
   immediate context's `CopyResource`, inside the ImageSpace chain. Reserved only by the engine skeleton with `CS_ORG_NATIVE=1`.
   A late anchor, as ImageSpace is.
-- **Interface.** At each Scaleform display's `EndDisplay` that the graph draws (`RenderGraph/Engine/Scaleform`, P5.10), on the
+- **Interface.** At each Scaleform display's `EndDisplay` that the graph draws (`EnginePorts/Scaleform`, P5.10), on the
   main thread, inside `UI::DrawInterface`: after FrameGeneration's hudless capture, before Present. It runs once per display
   (the HUD, each menu, the cursor), so several times a frame, and only with `CS_ORG_SCALEFORM=1`. Its passes draw onto the
   target the display began on (render target 0, the framebuffer or HDR's UI texture) with kMAIN's depth-stencil for masks.
@@ -1015,7 +1015,7 @@ Keys used so far:
   setup: it has no revision, so it is recorded every run, and it copies only on a run whose commit stored the buffer in
   its frame slot (`RunSlots`, as Bink's upload). The client's `executed` callback ends the copying. An API for plugins
   needs a texture upload that async epochs record.
-- **P4.3 (engine textures, `src/RenderGraph/Engine/Textures`):** `Textures::Create` is CS's one path for a texture
+- **P4.3 (engine textures, `src/EnginePorts/Textures`):** `Textures::Create` is CS's one path for a texture
   on an ORG image from any thread, with no wait: BasicRHI creates the image, and while DXVK is the host it wraps the image
   with the contents uploaded in its own stream (`dxvkCreateTextureFromVkImageWithData`), so the contents are there before
   any D3D11 or graph use, including on loading screens, where no anchor runs. A plugin texture API can be this call plus a
@@ -1050,7 +1050,7 @@ Keys used so far:
 - **Who:** the engine's Bink player (256x256 BGRA tiles through `Renderer::LockTexture`, SE 75514); ImGui's font pages
   (updated by rectangle). Plugins that play their own video or draw their own CPU canvas do the same with dynamic textures.
 - **Where it fits:** both ports keep a small pool of host-visible `LatchBlock` staging buffers, hand the producer a pointer
-  into one, and have the pass record the copies and the textures' barriers itself (`src/RenderGraph/Engine/Bink/BinkGraph.cpp`,
+  into one, and have the pass record the copies and the textures' barriers itself (`src/EnginePorts/Bink/BinkGraph.cpp`,
   `src/RenderGraph/ImGuiBasicRHI.cpp`); the frame keeps its buffer until its GPU work retires. The pool and the copy recording
   are written twice now: one upload-ring helper (a buffer per frame from a retire-aware pool, plus "copy these regions into
   this untracked texture" for a pass) would serve both and a plugin API. The pool half exists now: `RenderGraph::FrameStaging`
@@ -1218,7 +1218,7 @@ Keys used so far:
   know each object's bytecode, its source when there is one, and its state description.
 - **Who:** CS itself (ShaderCache's replacements, `Deferred`'s blend table swap, `ShadowmapRasterizerFix`'s rasterizer
   clones) and any mod that creates D3D11 shaders or states through the engine's device.
-- **Where it fits:** P4.6's description registry (`src/RenderGraph/Engine/Pipeline/Descriptions.h`): the device hooks record
+- **Where it fits:** P4.6's description registry (`src/EnginePorts/Pipeline/Descriptions.h`): the device hooks record
   every shader and input layout, state objects are described from `GetDesc` on first lookup, and `PipelineKey` /
   `PipelineStates` feed `org::PipelinePermutations`. A plugin's FXC-only shader has bytecode but no source, so an ORG build
   needs its HLSL (or DXC) from the plugin.
@@ -1653,7 +1653,7 @@ Two needs a menu scene's view brings that the graph API does not cover yet:
   textures in the render-target tables.
 - **Who:** every SKSE plugin that renders with D3D11: ImGui menus and HUDs, post-processing and screenshot plugins,
   texture and overlay bakers.
-- **Where it fits:** in the native build those fields hold tripwire handles (`src/RenderGraph/Engine/Tripwire/`). Each
+- **Where it fits:** in the native build those fields hold tripwire handles (`src/EnginePorts/Tripwire/`). Each
   call logs once per call site as `[ORG] tripwire: <Interface>::<Method> from <Module>+0x<offset> (another plugin calls
   D3D11: see org-extension-api-notes.md)` and fails (E_FAIL, null outputs). `CS_ORG_TRIPWIRE_LOG=1` lists every site
   with its count. Each module found that way gets its own entry here with the calls it made, and maps to one of the
@@ -1788,7 +1788,7 @@ at the cost of the graph not ordering that write.
   frame slot's next commit. On Vulkan the occlusion reset must be a command (`vkCmdResetQueryPool`), not a host reset at record
   time, or replays begin unreset queries; queries no draw began must be begun and ended empty before a `WAIT_BIT` copy. A blocking
   read may wait only for sealed work (in the guest phase the run may sit in DXVK's stream behind the current frame). An API would
-  give a client "count this draw, hand me the count when it retires" without the bookkeeping (`RenderGraph/Engine/Queries`).
+  give a client "count this draw, hand me the count when it retires" without the bookkeeping (`EnginePorts/Queries`).
 - **Found by:** Phase 5.5.5 (2026-11-11), the sun occlusion query.
 
 ### 1D textures and engine 3D targets as imports

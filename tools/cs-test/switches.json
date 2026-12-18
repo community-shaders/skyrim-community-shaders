@@ -1023,7 +1023,7 @@
 			"choices": [],
 			"kind": "feature",
 			"family": "cs",
-			"description": "0: other plugins' draws on the engine's context (ImGui menus) are dropped in guest mode instead of composited over the frame at the present (RenderGraph/Engine/Tripwire/ForeignDraws.h)"
+			"description": "0: other plugins' draws on the engine's context (ImGui menus) are dropped in guest mode instead of composited over the frame at the present (EnginePorts/Tripwire/ForeignDraws.h)"
 		},
 		{
 			"name": "CS_FRAME_LATENCY",

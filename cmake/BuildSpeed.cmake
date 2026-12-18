@@ -16,7 +16,7 @@ endif()
 
 # Unity builds: several sources compile as one translation unit, so their shared headers are
 # parsed once per batch instead of once per file. Most of a file's compile time is header parsing
-# (Drawcall Limit Fix and the render graph pull in most of their headers in every file).
+# (the scene renderer, Drawcall Limit Fix, the engine ports and the render graph pull in most of their headers in every file).
 # Off by default; the Dev-Fast preset (and presets that inherit it) turn it on.
 option(SC_UNITY_BUILD "Compile the plugin's sources in batches (unity build), for dev builds" OFF)
 set(SC_UNITY_BATCH_SIZE 8 CACHE STRING "Sources per unity batch with SC_UNITY_BUILD")
@@ -24,7 +24,7 @@ set(SC_UNITY_BATCH_SIZE 8 CACHE STRING "Sources per unity batch with SC_UNITY_BU
 # The trees batched, under src/. They are where header parsing dominates: nearly every one of
 # their files includes most of its tree's headers and OpenRenderGraph's. The rest of src/ costs
 # about a second of parsing per file, compiles one file per object, and stays close to upstream.
-set(SC_UNITY_DIRS "Features/DrawcallLimitFix;RenderGraph")
+set(SC_UNITY_DIRS "Features/DrawcallLimitFix;SceneRenderer;EnginePorts;RenderGraph")
 
 if(SC_UNITY_BUILD)
     get_target_property(_sc_unity_sources ${PROJECT_NAME} SOURCES)
@@ -38,7 +38,7 @@ if(SC_UNITY_BUILD)
 
     # Batches follow the sorted path order, so neighbours in a directory share a batch and most
     # of their headers. Each directory two levels under src/ (Features/DrawcallLimitFix,
-    # RenderGraph/Engine) is cut into batches of its own. A file starts a batch when a hash of its
+    # SceneRenderer/Render, EnginePorts/Native) is cut into batches of its own. A file starts a batch when a hash of its
     # path says so, and the batch is named after it: a file added or removed changes its own batch
     # and at most the next one, where batches cut by count would all shift.
     math(EXPR _sc_unity_max "${SC_UNITY_BATCH_SIZE} + ${SC_UNITY_BATCH_SIZE} / 2")

@@ -217,7 +217,7 @@ Appended as found. Each item: what, where, evidence, mark.
 
 ### 1.6 CS's engine-read window and its writers [V, CS code]
 
-- `EngineReadWindow` (`src/Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.{h,cpp}`): one atomic word (open bit, writer
+- `EngineReadWindow` (`src/SceneRenderer/EngineAccess/EngineReadWindow.{h,cpp}`): one atomic word (open bit, writer
   suspension count, leases in flight). `Open()` in `FrameDriver::GameFrameStart` (DCLF's game half, inside CS's game frame), `Close()` after the routed game frame in `Publication.cpp` `RoutedUpdate` (and at `EndUpdate`, and
   after unrouted DrawFrame calls); guest closes at its Present (`CloseAtPresent`). `Close` waits for the frame values sampling the
   window kicked, then refuses new leases and drains those in flight.

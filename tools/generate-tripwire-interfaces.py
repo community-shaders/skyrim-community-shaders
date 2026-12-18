@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes src/RenderGraph/Engine/Tripwire/TripwireInterfaces.inl from the Windows SDK's d3d11.h and dxgi.h.
+"""Writes src/EnginePorts/Tripwire/TripwireInterfaces.inl from the Windows SDK's d3d11.h and dxgi.h.
 
 For each interface the tripwire handles implement, the output lists its own methods in vtable order as
 X(Ret, Name, (params), (forward args), (failure statements)) entries, plus the chain of IIDs the handle answers.
@@ -195,7 +195,7 @@ def parse(path, wanted):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", default=None, help="Windows Kits Include/<version> directory (default: the newest)")
-    parser.add_argument("--out", default="src/RenderGraph/Engine/Tripwire/TripwireInterfaces.inl")
+    parser.add_argument("--out", default="src/EnginePorts/Tripwire/TripwireInterfaces.inl")
     args = parser.parse_args()
     if args.sdk:
         sdk = pathlib.Path(args.sdk)

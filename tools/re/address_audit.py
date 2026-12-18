@@ -78,7 +78,7 @@ BARE_IDS = {
     ("src/EngineFixes/ScaleformTargetReleaseFix.cpp", 84469): ("ae17", "gog"),  # Install returns unless IsAtLeastAE1799 or IsGog
     ("src/EngineFixes/TextureDoubleReleaseFix.cpp", 77322): ("ae17", "gog"),  # Install returns unless IsAtLeastAE1799 or IsGog
     ("src/Features/UnifiedWater.cpp", 564236): ("ae17",),  # inside IsAE() && IsAtLeast(1.7.99)
-    ("src/RenderGraph/Engine/Native/WaterEffects.cpp", 415082): AE_BOTH,  # IsAE() ? REL::ID : REL::Offset
+    ("src/RenderGraph/Native/WaterEffects.cpp", 415082): AE_BOTH,  # IsAE() ? REL::ID : REL::Offset
     ("src/Scheduling/EngineJobs.cpp", 68058): ("se",),  # se ? REL::ID(68058) : 0
     ("src/Simulation/Lane/LaneListWatch.cpp", 41453): AE_BOTH,  # Install returns unless IsAE
     ("src/Simulation/Lane/LaneListWatch.cpp", 20122): AE_BOTH,
@@ -111,12 +111,12 @@ TABLES = (
     Table("src/Simulation/Lane/LaneTailReads.cpp", "kReadSites", {0: ("se",), 1: AE_BOTH}, ()),
     Table("src/Simulation/Lane/LaneTailReads.cpp", "kStepReadSites", {0: ("se",), 1: AE_BOTH}, ()),
     # Compared with the id Tripwire finds for a caller, not resolved: a miss means the function is never recognised.
-    Table("src/RenderGraph/Engine/Flush/Flush.cpp", "kDrawFunctions", {0: ("se",), 1: AE_BOTH}, ()),
+    Table("src/EnginePorts/Flush/Flush.cpp", "kDrawFunctions", {0: ("se",), 1: AE_BOTH}, ()),
 )
 
 # Non-literal id lookups that are not a helper passing its parameters on and not a table's read: Engine::Offset's resolve.
 OTHER_READS = {
-    ("src/Features/DrawcallLimitFix/Core/Engine/EngineAccess.h", "REL::ID(a_id)"): "Engine::Offset (read from its initializers)",
+    ("src/SceneRenderer/EngineAccess/EngineAccess.h", "REL::ID(a_id)"): "Engine::Offset (read from its initializers)",
 }
 
 

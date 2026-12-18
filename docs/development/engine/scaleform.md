@@ -2,7 +2,7 @@
 
 The design and RE behind Scaleform on ORG. R5 in
 [engine-d3d11-surface.md](../engine-d3d11-surface.md) maps the renderer; this file adds what the port needed. Found with Ghidra
-and the Address Library on 2026-11-10, SE 1.5.97 and AE 1.6.1170. The code is `src/RenderGraph/Engine/Scaleform/` and the
+and the Address Library on 2026-11-10, SE 1.5.97 and AE 1.6.1170. The code is `src/EnginePorts/Scaleform/` and the
 shaders `package/Shaders/Scaleform/`, behind `CS_ORG_SCALEFORM=1` (default off).
 
 ## Status

@@ -8,7 +8,7 @@
 # CS_ORG_ROOT at another directory with the same side-by-side layout.
 # They are required: every build has the render graph. Plain D3D11 (CS_ORG=0) is a runtime mode.
 
-# BasicRHI's D3D12 backend too, for the native mode's CS_ORG_BACKEND=d3d12 (src/RenderGraph/Engine/D3D12Device.cpp).
+# BasicRHI's D3D12 backend too, for the native mode's CS_ORG_BACKEND=d3d12 (src/RenderGraph/Native/D3D12Device.cpp).
 # Off builds the Vulkan backend alone; CS_ORG_BACKEND=d3d12 then fails at startup with that reason.
 option(CS_ORG_D3D12 "Build BasicRHI's D3D12 backend for CS_ORG_BACKEND=d3d12" ON)
 set(CS_ORG_ROOT "${CMAKE_SOURCE_DIR}/extern" CACHE PATH
@@ -127,10 +127,10 @@ if(CS_ORG_D3D12)
     target_link_libraries(${PROJECT_NAME} PRIVATE d3d12 dxgi)
 endif()
 # D3D11On12's header brings the Windows SDK's d3d12.h, which clashes with DirectX-Headers' in a unity batch.
-set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/RenderGraph/Engine/Tripwire/ForeignDraws/SideDeviceD3D12.cpp
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/EnginePorts/Tripwire/ForeignDraws/SideDeviceD3D12.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # volk must come before any Vulkan header there, which a unity batch cannot promise.
-set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/RenderGraph/Engine/Tripwire/ForeignDraws/EngineMirrors.cpp
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/EnginePorts/Tripwire/ForeignDraws/EngineMirrors.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # Debug info in the render-graph libraries, so hang and crash dumps name their frames and locals (they build without it).
 foreach(_org_target IN ITEMS OpenRenderGraph BasicRHI)
@@ -161,7 +161,7 @@ target_compile_options(ORGSphereCull PRIVATE "$<$<CONFIG:DEBUG>:${SC_DEBUG_OPTS}
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::SphereCull)
 # The CPU cull's paraboloid and portal kernels (Core/Render/Direct/CullSimd.h): each file built for its instruction set alone, without
 # the game's PCH (built for the baseline), and chosen at run time by what the CPU supports.
-set(_cs_dclf_simd ${CMAKE_SOURCE_DIR}/src/Features/DrawcallLimitFix/Core/Render/Direct)
+set(_cs_dclf_simd ${CMAKE_SOURCE_DIR}/src/SceneRenderer/Render/Direct)
 set_source_files_properties(${_cs_dclf_simd}/CullAvx2.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS /arch:AVX2)
 set_source_files_properties(${_cs_dclf_simd}/CullAvx512.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS /arch:AVX512)
 message(STATUS "Drawcall Limit Fix: built")

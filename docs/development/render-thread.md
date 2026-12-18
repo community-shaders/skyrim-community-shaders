@@ -114,7 +114,7 @@ All paths are under `src/`.
 | UI command stream | `Snapshot/UiCommandStream.h` | Scaleform calls recorded per stream with a start-state header. |
 | Other blocks | `FaceTint`, `PrecipitationOcclusion`, `StealthLights` | Face tint bakes, precipitation projection, stealth light sums. |
 
-### The native drivers (`src/RenderGraph/Engine/Native/`)
+### The native drivers (`src/RenderGraph/Native/`)
 
 | What | Where | Notes |
 |---|---|---|
@@ -125,8 +125,8 @@ All paths are under `src/`.
 | Native device and present pacing | `NativeDevice.cpp`, `Native.h` (`PacePresent`) | Present pacing runs before any lock. |
 | Renderer::Begin's CS part | `RenderGraph/Frame/FrameDriver.h` (`StartRendererFrame`) | Adoption, resize event, menus, revisions, frame clock. |
 | Revisions and adoption | `RenderGraph/Frame/Revision.{h,cpp}` | Graph installs and settings adopt at the render owner's frame start. `ReturnPostedFragment` gives an unrendered ticket's scene fragment back. |
-| UI producer and replay | `RenderGraph/Engine/Scaleform/Renderer.cpp`, `Scaleform.h` | `ProduceUi` records on the game thread; `ReplaySnapshotUi` replays on the render side. |
-| ImageSpace, post chain | `RenderGraph/Engine/ImageSpace/`, `RenderGraph/Frame/PostChain.cpp` | `BlockId::ImageSpace`, `NativePost`. |
+| UI producer and replay | `EnginePorts/Scaleform/Renderer.cpp`, `Scaleform.h` | `ProduceUi` records on the game thread; `ReplaySnapshotUi` replays on the render side. |
+| ImageSpace, post chain | `EnginePorts/ImageSpace/`, `RenderGraph/Frame/PostChain.cpp` | `BlockId::ImageSpace`, `NativePost`. |
 | Menu scenes | DCLF's `Features/MenuViews/MenuScenesNative.cpp`, `MenuScenesShadows.cpp` | Every light scheme with a 3D scene is CS's, and the local map. |
 | Engine-render detector | `src/EngineZones.{h,cpp}` | Counts engine render calls per frame kind. |
 

@@ -112,7 +112,7 @@ do: a user action, not a readiness state.
 
 ## The engine draw families (sky, water, screen blood, shadow masks: `org-port/primary-families`)
 
-Done on 2026-11-11 (code in `src/Features/DrawcallLimitFix/Core/Engine/Family/` and `Features/{Sky,Water,BloodSplatter,ShadowMask}/`;
+Done on 2026-11-11 (code in `src/SceneRenderer/EngineAccess/Family/` and `Features/{Sky,Water,BloodSplatter,ShadowMask}/`;
 each family has its own doc).
 
 - **Stages at shader load (rule 1).** `BSShader::LoadShaders` (Hooks.cpp, every descriptor the engine loaded, in CS's lookup form,

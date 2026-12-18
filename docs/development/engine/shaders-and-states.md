@@ -2,7 +2,7 @@
 
 RE done 2026-11-10 with GhidraMCP on SE 1.5.97 and AE 1.6.1170. IDs are
 Address Library IDs. It extends R2 and R11 in [engine-d3d11-surface.md](../engine-d3d11-surface.md) and corrects one row of
-R11: 75590 is not a query (it makes the swap chain's views). The code is in `src/RenderGraph/Engine/Pipeline/`.
+R11: 75590 is not a query (it makes the swap chain's views). The code is in `src/EnginePorts/Pipeline/`.
 
 Functions renamed in Ghidra (they were `FUN_`): SE and AE `BSGraphics::Renderer::LoadVertexShader`, `CreateVertexShader`,
 `CreatePixelShader`, `LoadPixelShader`, `LoadComputeShader`, `CreateInputLayout`, `AcquireOcclusionQuery`, `BeginQuery`,

@@ -34,7 +34,7 @@ Every engine address here is Skyrim AE 1.6.1170's, the only runtime DCLF install
     (`Switches::ApplyEnvironmentFile`, `[Switches]` lines), before anything reads a switch. A variable the real environment has
     wins.
 -   Every switch is read once, on first use, so none changes under a running frame. Feature switches register at install
-    (`RegisterSwitch`, `Api::FeatureSwitch`). Core's are listed in `Core/Settings/Switches.cpp` and described in the one switch
+    (`RegisterSwitch`, `Api::FeatureSwitch`). Core's are listed in `SceneRenderer/Settings/Switches.cpp` and described in the one switch
     table (`kSwitches`, `src/Testing/SwitchRegistry.cpp`).
 -   The startup log prints `[DCLF] switches: ...`, grouped as features, parity, diagnostics, test and other. A `CS_DCLF_*` name
     that nothing registered is listed as `UNKNOWN (read by nothing)`, so a misspelt or removed switch does not silently do nothing.
@@ -172,10 +172,10 @@ The render graph's own switches, and BasicRHI's `BASICRHI_VK_CRASH_MARKERS`, are
 ### How the checks work
 
 -   **The normal path does no validation.** It trusts its producers. Every check is an observer the run installs at
-    `Diagnostics::Install()`, before DCLF's threads start (`Core/Observe/Observation.h`, `Hooks.h`). The main path knows the
-    observers only through `Diagnostics::Observe()` and the questions in `Core/Observe/Policy.h`, whose answers with every switch
+    `Diagnostics::Install()`, before DCLF's threads start (`SceneRenderer/Observe/Observation.h`, `Hooks.h`). The main path knows the
+    observers only through `Diagnostics::Observe()` and the questions in `SceneRenderer/Observe/Policy.h`, whose answers with every switch
     off are the normal path's.
--   **One check changes what the main path does,** and `Core/Observe/Policy.cpp` names it: `CS_DCLF_PARITY` checks a slice of the
+-   **One check changes what the main path does,** and `SceneRenderer/Observe/Policy.cpp` names it: `CS_DCLF_PARITY` checks a slice of the
     tracked set against the scene graph and drops entries whose detach was missed (`ValidateTrackedSlice`), and neutralises a bound
     record that names a slot no member holds (`NeutraliseDanglingSlots`).
 -   **Schedule.** The rebuild checks run every 60 frames or scene passes, each at its own offset so their rebuilds do not share
@@ -183,7 +183,7 @@ The render graph's own switches, and BasicRHI's `BASICRHI_VK_CRASH_MARKERS`, are
     frames after their epoch: set parity three frames later.
 -   **Verdicts.** A line ends in ` <- OK`, or in a tag naming what differed, often followed by `first: ...` naming the first
     case. A line with nothing checked carries no verdict. `<- DIFFER` is the generic tag of many stores' checks
-    (`Core/Observe/ParityCounter.h`).
+    (`SceneRenderer/Observe/ParityCounter.h`).
 
 Reading a log:
 -   Read every report interval, not only the tail. A run that visits two cells reports two answers.
@@ -210,7 +210,7 @@ fixed-function state.
 
 | Line | Tag | Means |
 | --- | --- | --- |
-| `[DCLF] set class parity (version of N pipelines, N classes): ...` (logged when found) | `<- SET CLASS` | A published set version's class failed a check (`CheckClasses`, `Core/Gpu/Pipelines/MainPipelines.cpp`, after each publish): a member's class word is not its (class, index); its state differs from its class's initial pipeline's (the differing fields named: what the original single-set defect looked like); the handle written at its index is not its own pipeline's; a pipeline is in no class or two; two classes have equal state. |
+| `[DCLF] set class parity (version of N pipelines, N classes): ...` (logged when found) | `<- SET CLASS` | A published set version's class failed a check (`CheckClasses`, `SceneRenderer/Gpu/Pipelines/MainPipelines.cpp`, after each publish): a member's class word is not its (class, index); its state differs from its class's initial pipeline's (the differing fields named: what the original single-set defect looked like); the handle written at its index is not its own pipeline's; a pipeline is in no class or two; two classes have equal state. |
 | `[DCLF] set classes (CPU, published versions so far): N checks, N failed` | `<- SET CLASS` | The count of the above over the run (`Reports/Frame.cpp`, with `CS_DCLF_STATS`). Cumulative: the failures were logged when found. It checks the keys the builds made (`PipelineDesc::State`); a field the key leaves out is invisible to it. |
 | `[DCLF] set classes (GPU, colour epoch N): N classes, N sub-ranges, N draws checked (...), N without a class sub-range, N over capacity; N checks, N failed` | `<- SET CLASS; first: ...` | Every 300th colour epoch (`Diagnostics/Draws/SetClassParity.cpp`): the sequences, count words and `classCounts` copied after the epoch and read without waiting a few colour epochs later, against the shape's class plan and indirect state. Per (range, class) sub-range, every sequence below its count with an index count (decals: the group's count; forward: the staging half and the sorted half) names a pipeline its class's sets hold, at the index one of its object's inputs' set indices maps to in that class; no count is past its capacity, no class without a sub-range counted a draw, the unplanned and overflow words are 0, the plan matches the shape (classes, map, sizes), and with DrawSort each class's main sub-range is in pipeline order. It does not cover the first-person view's forward range. |
 | `[DCLF] set classes (GPU, colour epoch N): the readback could not be mapped ...` | none | The copy was still in flight after 60 colour epochs, or a map failed: that window is not checked. |
@@ -245,7 +245,7 @@ The player-facing parity mode (`Diagnostics/PlayerParity.cpp`): the menu's "Watc
 `CS_DCLF_PLAYER_PARITY=1` at the start, or `dclf:compat=0|1`. It runs only checks that leave the main path as it is. It uses
 mirror parity's probe and check. It also takes the leak observer's set
 members drawn natively, and the mirror's evictions (a subtree that left the world by no hooked detach). Its observers are
-switchable (`Core/Observe/Hooks.h`, `SubscribeSwitchable`). The render thread switches them at `FrameBegin`. While the monitor is
+switchable (`SceneRenderer/Observe/Hooks.h`, `SubscribeSwitchable`). The render thread switches them at `FrameBegin`. While the monitor is
 off, each of their events costs its one flag test.
 
 Each missed difference, leak or eviction is an offender. A node or geometry offender is keyed by its owning reference: the
@@ -451,7 +451,7 @@ The picture has what the GPU-driven Z-prepass draws. It leaves out grass and tre
 draws. Cells the CPU-driven pipeline draws (interiors) have no picture: there the meshes of every object in a draw set are checked, seen or
 not. Meshes the engine rewrites (faces) have no checksum.
 
-The history is always recorded (`RenderGraph/Engine/Buffers/GeometryHistory.h`, `Diagnostics/MeshCapture/MeshHistory.h`): the checksum is
+The history is always recorded (`EnginePorts/Buffers/GeometryHistory.h`, `Diagnostics/MeshCapture/MeshHistory.h`): the checksum is
 taken on the thread that makes the buffer, and the events go into rings of a fixed size. `pools.txt` has the times and the memory.
 
 #### The capture's shadows folder
@@ -498,7 +498,7 @@ renderer), and baselines for function complexity (lizard, when installed). It ex
 
 ### The release guard
 
-`CS_DCLF_RELEASE_GUARD` (`Core/Observe/ReleaseGuard.cpp`): engine objects' last releases on DCLF's threads, by class. An
+`CS_DCLF_RELEASE_GUARD` (`SceneRenderer/Observe/ReleaseGuard.cpp`): engine objects' last releases on DCLF's threads, by class. An
 engine destructor run off the main thread can run Havok teardown and crash.
 
 ### GPU timing
@@ -791,7 +791,7 @@ check.
 
 | Bug | DCLF's rule |
 | --- | --- |
-| Hair with ProjectedUV shades another object's snow: `BSLightingShader::SetupGeometry` (`0x1414dd040`) writes `TextureProj` (VS PerGeometry 6) and `ProjectedUVParams` 1-3 (PS PerGeometry 12-14) for every technique but Hair (6), while hair passes can carry bit 15. The draw reads the previous projected draw's constants. | Hair draws without the projection: `DrawnPassDescriptor` drops bit 15 from a Hair pass (`HairProjection`, `Core/Shading/LightingDescriptors.h`). |
+| Hair with ProjectedUV shades another object's snow: `BSLightingShader::SetupGeometry` (`0x1414dd040`) writes `TextureProj` (VS PerGeometry 6) and `ProjectedUVParams` 1-3 (PS PerGeometry 12-14) for every technique but Hair (6), while hair passes can carry bit 15. The draw reads the previous projected draw's constants. | Hair draws without the projection: `DrawnPassDescriptor` drops bit 15 from a Hair pass (`HairProjection`, `SceneRenderer/Shading/LightingDescriptors.h`). |
 | `BSOcclusionPlane::WithinFrustumDistFirst` (`0x140e23e10`) tests the camera's foot point against the plane's rectangle along rows 1 and 2 of its rotation, while the corners (`BSPortal::sub`) lie along columns 0 and 2: an axis-aligned plane's rectangle is an infinite horizontal band. After a failed frustum test the walk then takes a plane wholly outside the view, with the stale edge flags of an earlier test; with all four clipped, its occluder is the infinite plane, and everything behind it is culled. The engine's frames rarely show it: the actor culler (`FUN_1414a8ba0`) judges the graph's planes first, with no rescue, and the walk skips those it rejected. Found 2026-10-23 in Whiterun (SurWR): two planes 8 and 26 units beside the camera hid the wall, the floor and about 5,000 objects a frame; set parity's in-view rejections and portal parity's "matching with the engine's occluder states" counted it without flagging it. | Judge every graph plane at the walk's start as the actor culler does (`PortalViews::PlaneJudged`: the corners against the camera-relative frustum, a one-sided plane only from behind), and a start room's untested planes the same way. Portal parity rebuilds the engine's program with its states and its walk's test before counting a difference. |
 | Glacier and ice snow layers read SparkleParams past their material's end: vanilla `Landscape\Ice\*.nif` (IcebergLedge01, GlacierRubbleTrim01/02, GlacierSlab01, GlacierEndLg01, GlacierStraightLg01, IcePileL01) are BSMultiIndexTriShapes whose snow layer property (kMultiIndexSnow and kProjectedUV: MultiIndexSparkle, technique 0xe) carries a plain `BSLightingShaderMaterial` (NIF shader type 0; the loader, SE `FUN_1412cfbc0` / AE `0x1414b7f70`, makes the 0xb0-byte Snow class only for types 10 and 0xe). `SetupMaterial` (AE `0x1414dc310`) reads SparkleParams at +0xa0..+0xac on any class, so it takes the next heap object's bytes (pointers, reference counts, once a float moving every frame); the sparkle test (`z * sparkleColor >= 0.5`) is off for nearly every value seen, so the engine draws them without sparkle, by accident, on both runtimes. Found 2026-10-23 by the material port's `<- MATERIAL PORT` on an SE route past the glaciers. | Toggle `plain snow sparkle` (`CS_DCLF_PLAIN_SNOW_SPARKLE`, default on): a plain material at technique 0xe gets the Snow class's constructor default (1, 1, 1, 1: the sparkle intended); off, zeros (the engine's look without the bug). `MaterialPortVanilla`, technique 0xe. |
 | `bhkWorld::InitHavok` (`0x140e86ad0`, `Hazard::InitHavok`'s: a projectile or a quiver) moves a collision object between nodes: `SetCollisionObject` on the new one, the old one's `+0x40` cleared inline (`0x140e86fb7`, `0x140e870c6`). | SWF's `SWF_HOOK_HAVOK_INIT`; both nodes' bodies after the call. Mirror parity's 7-12 missed `node body` a window (`ArrowQuiver`, the soul gem) went to 0. |
@@ -814,7 +814,7 @@ check.
 | A property's fade node is set after its geometry's attach; clones point shared properties at the newest clone's fade node. | `PropertiesSetFadeNode` pushes a leaf update with pins; an unpinned fade node is acquired from a root owner or asked of the render thread (`AcquireFadeNode`). |
 | Fade-node statics are reached through `AsFadeNode` (vtable); `netimmerse_cast<BSFadeNode*>` misses some. | Captures use `AsFadeNode`. |
 | `TESWaterReflections::Update` hides the player's 3D and water objects around the cube faces; `Main::Draw` hides the first-person skeleton. | Capture those hidden bits with the frame (`FrameGlobals::cullHidden`); never publish them as scene changes. |
-| The behaviour graph shows and hides an actor's parts during `Main::Draw`. | A hidden actor part, or a fading non-member, blocks its light and sun entry's exclusion (`Core/Scene/Model/Eligibility.h`). |
+| The behaviour graph shows and hides an actor's parts during `Main::Draw`. | A hidden actor part, or a fading non-member, blocks its light and sun entry's exclusion (`SceneRenderer/Scene/Model/Eligibility.h`). |
 | The engine moves the first-person skeleton into root space mid-frame (`FUN_1414cb020`). | First-person rows and palettes are sampled at `Kick`, before the shift. |
 | `Skin::GetWetness` advances an actor's fade on its first call each frame and is not thread-safe. | Wetness is captured on the render thread at the frame start, once per actor. |
 | Detached roots are freed before the frame starts while a list filter made earlier names them. | Readers keyed by entry candidates may dereference them only because the candidates hold their entry nodes; the last owners release through `EngineReleases` at Present. |

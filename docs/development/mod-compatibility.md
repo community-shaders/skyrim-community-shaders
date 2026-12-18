@@ -140,7 +140,7 @@ These mod checks are spread across CS today. The batch leads move the ones their
 
 - Moved (actors batch), detection through the registry; the workarounds stay where they are:
   - `src/Simulation/Lane/Lane.cpp` (`Free()`): the free publication's read windows for CBPC (`cbp.dll`) and HDT-SMP (`hdtSMP64.dll`).
-  - `src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp`: the same two, logged at install.
+  - `src/SceneRenderer/Gpu/WriterPublish.cpp`: the same two, logged at install.
   - `src/Simulation/Lane/Physics.cpp` (data loaded): the mods whose use of the Havok world is not checked are `Compat::UncheckedHavokMods()` (PLANCK;
     SmoothCam, True Directional Movement and Precision left it, see the render and actors findings and `src/Compat/Precision.cpp`). While one is loaded,
     every lane step runs inside its pass: the main rate falls, and the combination is not tested.
@@ -207,7 +207,7 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
 - **Where they draw.** OAR (like dMenu) draws in its hook on Renderer::End's timer call (75461 / 77246 +0x9), on the render
   thread. PGLite draws from the main thread, in its redirect of Main::DrawFrame's interface draw. OAR takes the device and
   context in its hook on the device-creation call in Renderer::Init (77226 +0x275).
-- **Guest (works).** `Tripwire::ForeignDraws` (src/RenderGraph/Engine/Tripwire/ForeignDraws.h) sends any context call from
+- **Guest (works).** `Tripwire::ForeignDraws` (src/EnginePorts/Tripwire/ForeignDraws.h) sends any context call from
   code outside CS and the game to a DXVK deferred context of the calling thread, with handles unwrapped, and keeps it out of
   the engine's binds. Each list starts on CS's overlay target; an engine render target bound by the plugin becomes the overlay.
   A thread's list ends at its frame boundary (its present, or the game update's end on the main thread). The present runs each
@@ -222,7 +222,7 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
     texture census and HDR Display's OMSetBlendState. Without it a plugin's constant buffers were not forwarded and nothing drew.
     A new CS detour on a handle method needs the same.
 - **Native (works on Vulkan and D3D12).** Plugins get a side D3D11 device on native's own device and graphics queue, one file
-  per backend under src/RenderGraph/Engine/Tripwire/ForeignDraws/ (`SideDevice.h`). No second GPU device and no cross-API
+  per backend under src/EnginePorts/Tripwire/ForeignDraws/ (`SideDevice.h`). No second GPU device and no cross-API
   interop.
   - Vulkan (`SideDeviceVulkan.cpp`): DXVK adopts native's VkDevice and graphics queue (`dxvkCreateDeviceOnVkDevice` in CS's DXVK
     fork, `Native::DescribeDeviceForDxvk`), under native's queue lock. No native D3D11, so it works the same under Proton.

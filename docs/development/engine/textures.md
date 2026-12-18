@@ -1,7 +1,7 @@
 # P4.3: engine textures
 
 RE results and the design for moving the engine's textures onto ORG. The
-code is `src/RenderGraph/Engine/Textures/`, behind `CS_ORG_ENGINE_TEXTURES=1`. Addresses were checked in Ghidra on SE 1.5.97
+code is `src/EnginePorts/Textures/`, behind `CS_ORG_ENGINE_TEXTURES=1`. Addresses were checked in Ghidra on SE 1.5.97
 and AE 1.6.1170; the functions below are named there.
 
 ## The creators
@@ -57,7 +57,7 @@ failed loads on loader threads). Nothing synchronizes it with the GPU; D3D11's d
 
 ## How CS reads them today
 
-- **DCLF** (`RenderGraph/Engine/Textures/GpuTextures.cpp`): materials, grass, tree LOD, landscape seams and frame textures resolve the view a
+- **DCLF** (`EnginePorts/Textures/GpuTextures.cpp`): materials, grass, tree LOD, landscape seams and frame textures resolve the view a
   block holds (`rendererTexture->resourceView`) through `GpuTextures::Request` or `ResolveBinding`. The import marks the
   image stable in DXVK (`dxvkTrackInteropResources` or `dxvkGetInteropResourceInfo`), wraps it in BasicRHI and writes an
   ORG descriptor. Pinless imports follow DXVK's relocations.

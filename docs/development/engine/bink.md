@@ -1,7 +1,7 @@
 # P5.11: Bink video on the render graph
 
 RE results and the design for drawing Bink movies with ORG (R10 in
-[engine-d3d11-surface.md](../engine-d3d11-surface.md)). The code is `src/RenderGraph/Engine/Bink/` and
+[engine-d3d11-surface.md](../engine-d3d11-surface.md)). The code is `src/EnginePorts/Bink/` and
 `package/Shaders/Bink/BinkCopy.hlsl`, behind `CS_ORG_BINK=1`. Addresses were checked in Ghidra on SE 1.5.97 and AE 1.6.1170;
 the functions below are named there.
 

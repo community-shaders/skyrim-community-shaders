@@ -12,8 +12,8 @@
 // d3d12: a D3D12 pulled build's frame rewrite (FrameSource::Rewrite) of DXC -P output, with the pass-wide blocks of DrawPipelines.h
 // (kFramePushVS, kFramePushPS), as ShaderPrograms makes it; --shadow: a shadow view's Utility build's (DCLF_D3D12_SHADOW_FRAME), whose
 // blocks are its push words'.
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/FrameSource.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PulledSource.h"
+#include "SceneRenderer/Gpu/Pipelines/FrameSource.h"
+#include "SceneRenderer/Gpu/Pipelines/PulledSource.h"
 
 #include <cstdio>
 #include <cstdlib>

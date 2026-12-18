@@ -44,19 +44,19 @@ render graph) is also selectable.
 - `ZIP_TO_DIST=ON` (default) - Create individual feature 7z packages
 - `AIO_ZIP_TO_DIST=ON` (default) - Create all-in-one 7z package
 - `TRACY_SUPPORT=ON` - Enable Tracy profiler integration
-- `SC_UNITY_BUILD=ON` (on in `Dev-Fast` and presets that inherit it) - Compile `src/Features/DrawcallLimitFix/` and `src/RenderGraph/` in batches of 8 files
+- `SC_UNITY_BUILD=ON` (on in `Dev-Fast` and presets that inherit it) - Compile `src/SceneRenderer/`, `src/Features/DrawcallLimitFix/`, `src/EnginePorts/` and `src/RenderGraph/` in batches of 8 files
 
 **Keeping builds fast** (reasons and details: `docs/development/build-speed.md`):
 
 - Do not include often-edited render-graph headers (`Frame/FrameDescription.h`, `Frame/RecipeTable.h`) from widely included headers (DCLF's `Api/*.h`, `RenderGraphRuntime.h`). Include the narrow header (`Frame/SegmentId.h`) or forward-declare.
 - `include/PCHRenderGraph.h` takes only stable submodule headers, never project headers and never Vulkan or volk headers. Do not add project headers to `include/PCH.h`.
-- In DCLF and `src/RenderGraph`, give file-local (anonymous-namespace) names specific names, and qualify namespaces a sibling file could shadow (`SceneRenderer::Engine::`). A unity batch is one translation unit, so two files' `kSlots` or `State()` clash.
+- In the scene renderer, DCLF, the engine ports and `src/RenderGraph`, give file-local (anonymous-namespace) names specific names, and qualify namespaces a sibling file could shadow (`SceneRenderer::Engine::`). A unity batch is one translation unit, so two files' `kSlots` or `State()` clash.
 - A unity build hides missing includes. CI and the PR preset build without it; check changed files with `-DSC_UNITY_BUILD=OFF` before pushing.
 
 **Include layers** (`tools/layer-rules.txt`, checked by `python tools/layer-check.py` in pre-commit):
 
 - `src/` is layered: the render graph, engine ports, native device and snapshots (`RenderGraph/`, `Snapshot/`, `Simulation/`, `Scheduling/`), then DCLF's `Api/`, its `Core/` (the scene renderer), its ports (`Features/`, `Integrations/`, `Schedule/`, `Native/`), its shell, and its `Diagnostics/` last. A file includes only its own layer and the ones its rule allows.
-- A lower layer reaches a higher one through a hook it declares and the higher layer fills (`RenderGraph/Engine/Native/SceneClient.h`, `GpuTextures::SceneHooks`, `Core/Observe/` hook points), never by including it. CS features and `src/` hubs reach DCLF through `Api/` or the shell (`Features/DrawcallLimitFix.h`).
+- A lower layer reaches a higher one through a hook it declares and the higher layer fills (`RenderGraph/Native/SceneClient.h`, `GpuTextures::SceneHooks`, `Core/Observe/` hook points), never by including it. CS features and `src/` hubs reach DCLF through `Api/` or the shell (`Features/DrawcallLimitFix.h`).
 - The rules file lists the includes that still go the wrong way, each with what removes it. Don't add to it; the check fails on an exception the tree no longer needs.
 
 ### Custom CMake Targets

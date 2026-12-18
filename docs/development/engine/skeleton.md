@@ -1,7 +1,7 @@
 # P5.1 The frame skeleton around DCLF
 
 The engine's own clears and its main depth copy as graph passes (R8 in
-[engine-d3d11-surface.md](../engine-d3d11-surface.md)). Code: `src/RenderGraph/Engine/Skeleton/`. Switch:
+[engine-d3d11-surface.md](../engine-d3d11-surface.md)). Code: `src/EnginePorts/Skeleton/`. Switch:
 `CS_ORG_ENGINE_SKELETON=1` (default off: nothing is installed). RE done in Ghidra on 2026-11-10, SE 1.5.97 and AE 1.6.1170;
 AE 1.7.104 is not checked.
 

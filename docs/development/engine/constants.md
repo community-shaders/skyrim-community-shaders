@@ -6,7 +6,7 @@ constants of that exact use instead of the engine's pooled D3D11 buffers. Found 
 Library on 2026-11-10, SE 1.5.97 and AE 1.6.1170. It extends R2 and R3 of
 [engine-d3d11-surface.md](../engine-d3d11-surface.md) and answers its open questions 5 and 6 for the constant buffers.
 
-Code: `src/RenderGraph/Engine/Constants/` (`EngineConstants.{h,cpp}`, `BufferContents.h`). Switch: `CS_ORG_ENGINE_CONSTANTS=1`.
+Code: `src/EnginePorts/Constants/` (`EngineConstants.{h,cpp}`, `BufferContents.h`). Switch: `CS_ORG_ENGINE_CONSTANTS=1`.
 
 ## What the RE settles
 
@@ -122,7 +122,7 @@ buffer's contents as the GPU will read them.
 
 ## The consumer API
 
-`#include "RenderGraph/Engine/Constants/EngineConstants.h"`, namespace `RenderGraph::Engine::Constants`. Main thread.
+`#include "EnginePorts/Constants/EngineConstants.h"`, namespace `RenderGraph::Engine::Constants`. Main thread.
 
 | Call                                   | Use                                                                                                                                  |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

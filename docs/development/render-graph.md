@@ -598,8 +598,8 @@ of adding a `Segment` and editing the epoch order. Each anchor is one of CS's ho
 | `Capture` | `ScreenshotFeature::ProcessCaptureRequest`, at the end of HDRDisplay's present chain, before the native Present |
 | `EngineShadowClear`, `EngineCubeClear`, `EngineFrameClear` | the engine skeleton's clear sites (`Renderer::ApplyState`, `SetDirtyStates`, `ClearColor`, `ClearDepthStencil`), before the engine's bind (`engine/skeleton.md`) |
 | `EngineDepthCopy` | the engine skeleton's `kPOST_ZPREPASS_COPY` copies: `Main::RenderDepth`, FinishAccumulating, `Deferred::DeferredPasses` |
-| `Interface` | each Scaleform `EndDisplay` the graph draws (`RenderGraph/Engine/Scaleform`), inside `UI::DrawInterface`, several times a frame |
-| `ImageSpace` | a batch of the engine's ImageSpace draws the graph draws in the engine's place (`RenderGraph/Engine/ImageSpace`): at the end of the HDR effect's or the pre-tonemap composites' render, or before the first engine draw that is not the graph's; up to 4 times a frame (`engine/imagespace.md`) |
+| `Interface` | each Scaleform `EndDisplay` the graph draws (`EnginePorts/Scaleform`), inside `UI::DrawInterface`, several times a frame |
+| `ImageSpace` | a batch of the engine's ImageSpace draws the graph draws in the engine's place (`EnginePorts/ImageSpace`): at the end of the HDR effect's or the pre-tonemap composites' render, or before the first engine draw that is not the graph's; up to 4 times a frame (`engine/imagespace.md`) |
 | `EngineDraws` | DCLF's engine draw families, up to five runs a frame where the engine would draw them: the world's shadow masks and a menu scene's, the water mask and the water, the screen blood. It is the 32nd segment, the most `TakeSubmittedSegments`' mask holds |
 | `EngineQueries` | the sun's occlusion draw, where the engine submits it (`Sun::SubmitOcclusionQuery`). A client of its own (`cs.sky.sun`), so every run's queries are that client's |
 | `VolumetricLighting` | the engine's VL blur call in RenderWorldPostProcess (SE 100486, AE 107206), detoured by `Features/VolumetricLighting/ORGVolumetricLighting`: once a frame, the generate, raymarch, apply, blurs and the depth copy (docs/development/engine/volumetric-lighting.md) |
@@ -795,7 +795,7 @@ Scaleform):
 #### Engine draws in graph mode
 
 In graph mode the engine's context (the guest or native handle) keeps every bind and drops every draw and dispatch
-(`src/RenderGraph/Engine/Flush/Flush.h`). So work no client takes is not drawn. The engine draw census names each dropped
+(`src/EnginePorts/Flush/Flush.h`). So work no client takes is not drawn. The engine draw census names each dropped
 draw once per caller chain. With `CS_ORG_ENGINE_DRAW_TAP=1` each one is a tap error. A draw of grass or tree LOD groups
 (`DrawInstancedTriShape`) always is. A game draw outside the engine's draw
 functions is a tap error by default; `CS_ORG_ENGINE_CENSUS_TAP=0` logs it instead.
@@ -898,14 +898,14 @@ lanes; new code uses them from the start.
     ring takes its chunks the same way. `RenderGraph::RunSlots<T>` (ORG's `org::RunSlots`, `Render/RunSlots.h`) hands one immutable frame object per run from the commit
     (`Store` at `GraphHost::CurrentRun`) to `Record` (`Take` at `RecordingContext::Run`), which retains it. A pass without a
     revision is prepared again after the commit, for the same run, so its Take finds the object.
--   **Main-thread tick: `RenderGraph::Engine::MainTick::Add(name, callback)`** (`src/RenderGraph/Engine/MainTick.h`). Runs on the
+-   **Main-thread tick: `RenderGraph::Engine::MainTick::Add(name, callback)`** (`src/EnginePorts/MainTick.h`). Runs on the
     main thread after Main::Update's frame-job wait (SE 34554, AE 35409), the frame's jobs done. One detour for every user;
     SKSE tasks run on job threads, so this is the main-thread point.
 -   **Fallback logs: `Util::ReasonLog`** (`src/Utils/Logging.h`). `Report(reason, detail)` logs the first time of each reason
     under one prefix and counts the rest (`Count`). For what can happen every frame.
--   **Engine startup: `RenderGraph::Engine::InstallGameHooks`, `Reserve`, `Setup`** (`src/RenderGraph/Engine/Engine.h`). The
+-   **Engine startup: `RenderGraph::Engine::InstallGameHooks`, `Reserve`, `Setup`** (`src/EnginePorts/Engine.h`). The
     one call each from `Hooks::Install` and `State::Setup` into the engine subsystems; a new subsystem is added there.
--   **Engine draw families: `SceneRenderer::Family`** (`src/Features/DrawcallLimitFix/Core/Engine/Family/`). What a family that computes the
+-   **Engine draw families: `SceneRenderer::Family`** (`src/SceneRenderer/EngineAccess/Family/`). What a family that computes the
     engine's draws of a batch needs (the sky, the water, the shadow masks and the screen blood use it):
     - `BeginBatch()` at each batch: once a game frame it runs `GpuResources::Frame().BeginFrame()` (dropped leases, DXVK's buffer
       moves), which grass and tree LOD otherwise ran alone. A family leases its buffers at each batch, so it follows a move by itself;
@@ -1007,7 +1007,7 @@ On the C++ side (`src/RenderGraph/ShaderBindings.h`, over ORG's `Render/ShaderBi
 
 `CS_ORG_NATIVE=1` runs without DXVK. CS creates a BasicRHI Vulkan device
 itself, the engine's device, immediate context and swap chain are tripwire handles over it, the graph host runs natively,
-and ORG presents. A development option: the DXVK build stays the default. The code is in `src/RenderGraph/Engine/Native/`.
+and ORG presents. A development option: the DXVK build stays the default. The code is in `src/RenderGraph/Native/`.
 
 ### Startup
 
@@ -1202,7 +1202,7 @@ allocations and sub-allocators' ranges, native D3D12 and guest mode.
 ## Tripwire handles
 
 These stand in the engine's `ID3D11*` and `IDXGISwapChain` fields once ORG owns what is behind
-them (`src/RenderGraph/Engine/Tripwire/Tripwire.h`). Each engine port installs them for its creation
+them (`src/EnginePorts/Tripwire/Tripwire.h`). Each engine port installs them for its creation
 functions. Which interfaces the engine asks for, and the guest device's pointers, are in
 [engine/tripwire-handles.md](engine/tripwire-handles.md).
 
@@ -1276,7 +1276,7 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | `CS_ORG_TRIPWIRE_LOG=1` | Log every tripwire call site with its count ("Tripwire handles"): `[ORG] tripwire report (<reason>)`, a line per interface and one per site, every `CS_ORG_TRIPWIRE_LOG_INTERVAL` seconds (default 60, 0 = only at exit) when calls changed, and at exit. Without it each site still logs its first call (`[ORG] tripwire: <Interface>::<Method> from ...`). |
 | `CS_ORG_TRIPWIRE_WATCH_ALL=1` | Guest resource, view, shader, state and query handles log the first use of every method per call site. |
 | `CS_ORG_TRIPWIRE_SELFTEST=1` | At startup, make every handle type standalone and check refcounting, `QueryInterface`, `GetDesc`, debug names, forbidden calls (fail, zeroed outputs, counted), guest forwarding and unwrapping (handle arguments recorded at their site), refusal of other D3D11 object interfaces without a trip, device and context pairing, `AttachGraphResource` lifetime, Release from several threads, and caller naming. Logs `[ORG] tripwire self-test: PASS (<n> checks, 20 interfaces)` or a `FAIL` line per check. |
-| `CS_ORG_BUFFER_CENSUS=1` | Graph modes: counts, per thread, the calls of the engine's eight vertex and index buffer creators (`src/RenderGraph/Engine/Buffers/`), the buffers served on ORG, and the engine's releases (`ReleaseTriShape`, `ReleaseDynamicTriShapeData`, `ReleaseSharedVertexBuffer`) with those that drop the last reference of a shape whose buffers ORG owns. Logs `[ORG] engine buffers census:` lines every 600 frames when something changed. |
+| `CS_ORG_BUFFER_CENSUS=1` | Graph modes: counts, per thread, the calls of the engine's eight vertex and index buffer creators (`src/EnginePorts/Buffers/`), the buffers served on ORG, and the engine's releases (`ReleaseTriShape`, `ReleaseDynamicTriShapeData`, `ReleaseSharedVertexBuffer`) with those that drop the last reference of a shape whose buffers ORG owns. Logs `[ORG] engine buffers census:` lines every 600 frames when something changed. |
 | `ORG_MEMCHECK=guards\|content` | Native Vulkan, builds with `CS_ORG_MEMCHECK`: memory write validation ("Memory write validation"). `guards`: allocation pads and command checks; `content`: also, while armed, one list at a time and every device-local buffer hashed after each. |
 | `ORG_MEMCHECK_FRAMES=<from>-<to>`, `ORG_MEMCHECK_STOP=collect\|first\|break`, `ORG_MEMCHECK_GUARD=<bytes>`, `ORG_MEMCHECK_STRICT=1`, `ORG_MEMCHECK_SELFTEST=1` | Memcheck's arming window (presents from the first), what an error does, the pad size (4096), writes of undeclared lists as errors, and the self-test pass. |
 | `ORG_MEMCHECK_RESOURCES`, `ORG_MEMCHECK_EXCLUDE`, `ORG_MEMCHECK_DIR` | Memcheck's content checks only on, or never on, buffers whose names match these comma-separated globs; the folder for its findings. |

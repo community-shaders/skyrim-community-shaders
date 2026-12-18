@@ -497,7 +497,7 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 DCLF fixes do not wait a number of frames or seconds; each wait ends on an event or an ordering. These are left.
 
--   **A load's hold releases after two settled frames in a row** (`kSettledFrames` in `Core/Render/LoadHold.cpp`). A frame
+-   **A load's hold releases after two settled frames in a row** (`kSettledFrames` in `SceneRenderer/Render/LoadHold.cpp`). A frame
     is settled when the load's publication is fresh, no object waits on a transient reason, the claims are the same as
     last frame's, and nothing else waits. The second frame is a debounce against claims that change once more. **Fix:**
     release on an event instead: the scene pump reports that the coordinator has no pending work (no queued events, no
@@ -506,7 +506,7 @@ DCLF fixes do not wait a number of frames or seconds; each wait ends on an event
     load-heavy configs (`native-vulkan+guestfault-cocs`, `guest+lane-tour`) and compare the hold lengths in the `load
     hold: ... settled` lines. The 5 s and 30 s stall limits in the same file stay: they are a watchdog that releases a
     stuck hold and logs what still waits, not a fix.
--   **Revision assembly waits on the frame's graph builds** (`AssembleRevision` in `Core/Render/Revision/Assemble.cpp`).
+-   **Revision assembly waits on the frame's graph builds** (`AssembleRevision` in `SceneRenderer/Render/Revision/Assemble.cpp`).
     Two waits make the snapshot builder seal nothing until the render thread posts new inputs at its next build point:
     `producer.buildWanted`, when the requirement pass asked the frame for a graph build (`Requirements.cpp`), and
     `StaleInputBuild`, when the inputs name a build that a staging since replaced. While either holds, the frame keeps the

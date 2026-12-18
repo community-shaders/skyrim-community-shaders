@@ -71,7 +71,7 @@ Ownership itself requests no graph build: the claim publishes nothing and touche
 
 ### The handoff hook
 
-`SetLoadingScreenActive` (34552 / 35407) is detoured when the switch is on (`RenderGraph/Engine/LoadingScreen`):
+`SetLoadingScreenActive` (34552 / 35407) is detoured when the switch is on (`EnginePorts/LoadingScreen`):
 
 - `true`: logged (`[ORG] loading screen: the serving thread renders until the load ends`). The serving thread claims at its
   first `Renderer::Begin`.

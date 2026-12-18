@@ -142,7 +142,7 @@ the check on every argument of every forwarded engine call a single range compar
 
 ## The API for the engine ports
 
-All in `src/RenderGraph/Engine/Tripwire/Tripwire.h` unless noted. The earlier API is unchanged; everything below is
+All in `src/EnginePorts/Tripwire/Tripwire.h` unless noted. The earlier API is unchanged; everything below is
 additive.
 
 | Call                                                                    | Use                                                                                                                                      |

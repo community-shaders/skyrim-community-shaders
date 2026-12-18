@@ -111,7 +111,7 @@ be harmless on a guest buffer. CS skips them anyway while the ORG ring is active
 
 ## What CS does with `CS_ORG_ENGINE_BUFFERS=1`
 
-Code: `src/RenderGraph/Engine/Buffers/`. Hook registrations only in `Hooks.cpp`.
+Code: `src/EnginePorts/Buffers/`. Hook registrations only in `Hooks.cpp`.
 
 ### Static VB/IB
 

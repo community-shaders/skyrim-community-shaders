@@ -174,7 +174,7 @@ copies (about 4 us) and their barriers, every frame it drew; first person's dept
 
 DCLF is persistent: once a frame installs claims, no frame hands drawing back to the engine until the user switches DCLF off.
 
--   **Two halves and a ticket** (`Core/Render/FrameTicket.h`). `FrameDriver::SceneFrameStart` runs
+-   **Two halves and a ticket** (`SceneRenderer/Render/FrameTicket.h`). `FrameDriver::SceneFrameStart` runs
     the game half (`GameFrameStart`), which reads and writes the engine once per game update inside the live-read detector's capture
     scope, and makes a `FrameTicket`: the frame globals, the scene step, the installed publication's sequence, `loading`, the utility
     shader's presence, the late-pose plan and the frame values' one-shot inputs (placement plans, shading items and fields, the
@@ -232,7 +232,7 @@ DCLF is persistent: once a frame installs claims, no frame hands drawing back to
 
 ### The render thread
 
-Every DCLF hook is a `Hook` of the render-thread budget (`Core/Engine/RenderThreadBudget.h`), reported every 300 frames. Its
+Every DCLF hook is a `Hook` of the render-thread budget (`SceneRenderer/EngineAccess/RenderThreadBudget.h`), reported every 300 frames. Its
 time is split into buckets: `Exchange` (snapshot adopted, publication installed), `SceneCaptures` (globals, categories, mirror,
 switch catch-ups), `Capture`, `Submit`, `OrgOverhead`, `EngineBoundary`, and `Other`, which names work that belongs off the
 render thread. Per-draw hooks and the engine hooks DCLF edits on job threads are not counted there.
@@ -242,9 +242,9 @@ about 0.3 ms itself).
 
 ### Frame data through the render thread
 
-Every byte a commit writes for the GPU is counted where it goes (`Core/Gpu/FrameData.h`), at the three ways it can:
+Every byte a commit writes for the GPU is counted where it goes (`SceneRenderer/Gpu/FrameData.h`), at the three ways it can:
 -   a latched copy (`LatchedUploads`, `latched: <target>`): the commit stores into the epoch's latch block and the epoch's first
-    pass copies it to the buffers the draws read (`MakeLatchedCopiesPass`, `Core/Render/Passes/Common.cpp`; used by the main
+    pass copies it to the buffers the draws read (`MakeLatchedCopiesPass`, `SceneRenderer/Render/Passes/Common.cpp`; used by the main
     epochs, the views and the shadow epoch). A counter is zeroed from a never-written zero block. The copies are
     recorded with the revision's recording, so the commit records no copy commands;
 -   a staged upload (`CommitUploads`, `staged: <target>`);
@@ -252,7 +252,7 @@ Every byte a commit writes for the GPU is counted where it goes (`Core/Gpu/Frame
 
 Per-publication latch bytes (the main commit's bucket map and tables, the shadow commit's map rows) are written once per frame
 slot and again only when their key moves or the host cleared the region (`Draws::LatchRegionsHeld`,
-`Core/Render/Payload/Latched.h`). This needs the main, shadow and view latches to keep their values across a published copy's
+`SceneRenderer/Render/Payload/Latched.h`). This needs the main, shadow and view latches to keep their values across a published copy's
 submissions, so they are registered `Unwritten::Keep` (`EnsureRevisionLatches`); every other block reads zeros where its commit
 wrote nothing. The shadow arena is
 staged only in the 256-byte chunks that differ. Pool and FrameValues uploads are not the render thread's and are not counted.
@@ -278,7 +278,7 @@ the first category capture after it is forced: the cells that came are walked fr
 screen's frames are claims-less whatever their snapshot. The engine references the load's passes let go wait in the retire queue
 until the main thread's first capture after the load (it is inside the load meanwhile).
 
-**The hold** (`Core/Render/LoadHold.{h,cpp}`, 5.5.1). The loading screen stays up after every load until DCLF draws the load's
+**The hold** (`SceneRenderer/Render/LoadHold.{h,cpp}`, 5.5.1). The loading screen stays up after every load until DCLF draws the load's
 objects, so nothing pops in and no frame is black.
 -   **The menu is kept open.** The load coordinator (SE 13214 / AE 13363) ends a load by posting the loading menu's close
     (+0x211: `UIMessageQueue::AddMessage("Loading Menu", kHide)`, before `SetLoadingScreenActive(false)` at +0x401). The hold keeps that
@@ -325,7 +325,7 @@ objects, so nothing pops in and no frame is black.
     transient reason); the render thread adds the draw families, the views' coverage and the claims.
 -   **Grass stands down** during a hold (`GrassShared::SetDclfOwned`, from the family's `Owned` callback), whether or not DCLF
     owns the family yet: Grass Optimizations and Grass Collision do not run.
--   **The world against the scene** (`Core/Render/SceneCoverage.h`): the geometries under the scene's categories in the scene tree's
+-   **The world against the scene** (`SceneRenderer/Render/SceneCoverage.h`): the geometries under the scene's categories in the scene tree's
     newest version, against the ones the adopted publication's pass had tracked (`ScenePublication::tracked`, copied only while a hold
     or its first 10 s want it). One that is missing would be drawn by nobody. The hold compares last, when all else is settled; after
     it, a background job compares every 100 ms for the 10 s. Guest and native run the same code, and no engine passes are read.
@@ -364,7 +364,7 @@ the graph and program builds run on it too:
     visibility decode and the fade write-back's judging.
 -   The coordinator and the serial thread run above normal priority. Lanes are `SerializedTaskPump`s made by
     `RenderGraph::Frame::MakeLane`, never destroyed.
--   **The state graph** (`Core/Runtime/SceneGraph.h`, `SceneArtifact`): DCLF's `org::async::StateGraph` on the executor. Four
+-   **The state graph** (`SceneRenderer/Runtime/SceneGraph.h`, `SceneArtifact`): DCLF's `org::async::StateGraph` on the executor. Four
     kinds have producers: `BufferVersion` (growth, `PostGrowth`), `PayloadPart`, `TextureWindow` and `TextureGate`. The scene's state,
     its frame values and its publications are not artifacts: the scene pump makes publications, and nothing in the graph waits on one.
 
@@ -421,11 +421,11 @@ for while no group collects joins the next one, so nothing is refused or dropped
     compare-and-swap that fails at a count of 1: the test and the decrement are one operation, so the last reference is never dropped
     on a worker, even when the engine drops another at that moment. A last reference returns to the lane, and a later drain runs the
     destructor on the main thread.
--   **GPU resources by thread domain** (`Core/Gpu/GpuResources.h`): `GpuResources::Scene()` (the scene work's geometry buffers)
+-   **GPU resources by thread domain** (`SceneRenderer/Gpu/GpuResources.h`): `GpuResources::Scene()` (the scene work's geometry buffers)
     and `GpuResources::Frame()` (the render thread's tree LOD meshes), each its maps' only user. Lookup and texture owners are
     cleanup-queue owners (`ResourceCleanupQueue::Make`, `ExecutionResourceLease`), so the last drop anywhere destroys nothing
     there.
--   **Moved buffers** (`Core/Gpu/MovedBuffers.h`). A buffer under a lease can get a new place in memory; the old one keeps the same
+-   **Moved buffers** (`SceneRenderer/Gpu/MovedBuffers.h`). A buffer under a lease can get a new place in memory; the old one keeps the same
     contents until its last lease goes. Each registry logs the moves, and every user that keeps refs across frames reads the log with
     a cursor of its own; one that fell behind the log checks all it keeps. The scene tables (`FollowMovedGeometry`, through
     `BufferSlots`, buffer to slots) and the grass and tree LOD mirrors (`FollowMoves`, every commit, also when their tables do not
@@ -479,7 +479,7 @@ by category node (`categoryMembers`), so a cell going away drops its members wit
 
 ### The scene mirror
 
-The scene lane reads no engine memory (`Core/Engine/Capture/SceneCapture.h`, `Core/Scene/Model/SceneMirror.h`). A hook captures
+The scene lane reads no engine memory (`SceneRenderer/EngineAccess/Capture/SceneCapture.h`, `SceneRenderer/Scene/Model/SceneMirror.h`). A hook captures
 the changed value on the writer's thread; the event applies it, in order, to the mirror.
 -   Records hold no references (keys are addresses), only in-world objects are captured, and a detach drops the records.
 -   Only what holds still between writer events is a record. Per-frame values (transforms, bounds, `currentFade`, LOD level,
@@ -502,11 +502,11 @@ the changed value on the writer's thread; the event applies it, in order, to the
     else the node's root owner, else asks the render thread (`FadeNodeRequest`), which reads the property as `GetRenderPasses`
     would and posts the reference back. Fade nodes are reached through `AsFadeNode` (vtable), which some
     `netimmerse_cast<BSFadeNode*>` uses miss.
--   **Frame globals** (`Core/Shading/FrameGlobals.h`): the engine globals the scene reads are one immutable capture the render
+-   **Frame globals** (`SceneRenderer/Shading/FrameGlobals.h`): the engine globals the scene reads are one immutable capture the render
     thread takes at the frame start (loading screen, interior test, decal bias, the LOD fade settings,
     `SetupTechniqueDescriptor`'s bytes, the shadow global, the fade update's constants, the main camera, the tree wind,
     `cullHidden`, the technique inputs). A pass binds its frame's capture (`FrameInputs`).
--   **Render-thread captures for the pass**, at the frame start (`ServeFrameRequests`, `Core/Scene/FrameView/FrameRequests.cpp`):
+-   **Render-thread captures for the pass**, at the frame start (`ServeFrameRequests`, `SceneRenderer/Scene/FrameView/FrameRequests.cpp`):
     switch catch-ups, the category capture, the portal roots' captures, the mirror's capture requests and the fade-node answers.
     The pins walk and the fade-node answers run in a leased pool job (`FrameStartJob`).
 
@@ -517,7 +517,7 @@ which their pushes wake; the render thread drains none. Nothing about an object 
 about 2% of the tracked set moves a frame, always the same 2%, and property, material, buffer, alpha and hidden state changed 0
 times in 1,200 steady frames.
 
--   **Structural events** (`Core/Engine/Capture/SceneEvents.h`, `SceneTracker`): a subtree attached or detached, pushed lock-free
+-   **Structural events** (`SceneRenderer/EngineAccess/Capture/SceneEvents.h`, `SceneTracker`): a subtree attached or detached, pushed lock-free
     from any thread. Node classes that implement child edits themselves (`BSParticleSystemManager`, `BGSDecalNode`,
     `BSFaceGenNiNode`) are detoured, as is `NiAVObject::SetCollisionObject` (`SceneEvents.cpp`, `Features/Decals/DecalHooks.cpp`).
     So is the engine's remove-all (`FUN_140d1d630`, `SceneTracker`'s `RemoveAllChildren`), which lets every child go without the
@@ -599,7 +599,7 @@ external-mod-requirements.md):
 ### Movers by event
 
 A static reference never moves in place: a script or console move is `Disable` then `Enable`, a detach and an attach. So what
-moves is actor-owned, controller-animated or Havok-simulated: the movable set (`Core/Scene/Coordinator/Walk.cpp`).
+moves is actor-owned, controller-animated or Havok-simulated: the movable set (`SceneRenderer/Scene/Coordinator/Walk.cpp`).
 
 -   **Move writers push a key** after the write (`MoveEvents`, `SceneEvents.h`): actors through `FUN_14066afa0` (every animation
     path), `TESObjectREFR::Update3DPosition` and Features/Actors' reserved writers (`Actor::UpdateActor3DPosition`, the sky cell's
@@ -650,7 +650,7 @@ Every store that can change `kHidden` (bit 0 of `NiAVObject::flags`, `+0xF4`) is
 
 ### Scene writer framework
 
-The engine's scene writers belong to SceneWriterFramework (`extern/SceneWriterFramework`, `Core/Engine/Capture/SceneWriter.h`), not
+The engine's scene writers belong to SceneWriterFramework (`extern/SceneWriterFramework`, `SceneRenderer/EngineAccess/Capture/SceneWriter.h`), not
 to DCLF. Every plugin that embeds it, or installs its standalone DLL, sees the same writes. SWF owns:
 -   the patched stores: hidden bits, switch indices, fade resets;
 -   NiNode's child edits (`SWF_EVENT_CHILD_ATTACHED` / `SWF_EVENT_CHILD_DETACHING`, and for the scene tree `SWF_EVENT_CHILD_DETACHED`, `SceneTracker`) and NiSwitchNode's own
@@ -717,7 +717,7 @@ owns whole roots and so follows every switch below them. Selections follow event
 ### Material writes
 
 A write captures the material (`MaterialPort::PushCapture`), and the scene lane evaluates its records again from the capture
-(`Core/Shading/MaterialWrites.h`, `MaterialSources.h`). The hooks: `BSLightingShaderPropertyFloatController` and
+(`SceneRenderer/Shading/MaterialWrites.h`, `MaterialSources.h`). The hooks: `BSLightingShaderPropertyFloatController` and
 `ColorController::Update`, the engine material vtables' `CopyMembers`, `OnLoadTextureSet`, `ClearTextures` and
 `ReceiveValuesFromRootMaterial`, the effect controllers (`Features/Effects/EffectWrites.cpp`), `BGSTerrainChunk::Prepare`, which
 stores the terrain noise texture without a setter (`Features/Lod/LodSegmentHooks.cpp`), and CS's PBR writers through
@@ -733,8 +733,8 @@ missing events before.
 
 ### Eligibility and classification
 
--   **Verdicts** are `Ineligible` (`Core/Shading/LightingDescriptors.h`, names in `kIneligibleNames`); the pure verdicts are
-    `Core/Scene/Model/Eligibility.h`. Parent reasons combine by strength: a billboard (whatever its leaf) outranks a switch
+-   **Verdicts** are `Ineligible` (`SceneRenderer/Shading/LightingDescriptors.h`, names in `kIneligibleNames`); the pure verdicts are
+    `SceneRenderer/Scene/Model/Eligibility.h`. Parent reasons combine by strength: a billboard (whatever its leaf) outranks a switch
     (decided per frame), which outranks an ordered node (decided by the leaf).
 -   **The pass descriptor is derived from the property**, not taken from registration (`DeriveLightingDescriptors`, following
     `GetRenderPasses` and `SetupTechnique` with TruePBR's changes). The runtime bits (`kRuntimePassBits`): ShadowDir (13) and
@@ -755,7 +755,7 @@ missing events before.
     `Eligibility::DeferredToAccumulate` defers `Ineligible::Decal` to the join (rejecting decals early dropped 452 accumulated
     objects).
 -   **Membership passes.** Nothing registers passes. DCLF builds a member's pass from the mirror (`BindByMembership`,
-    `Core/Shading/MembershipPass`: `MakeMembershipPass`, `MakeMembershipLayerPass`, cached per tracked entry). A member written again
+    `SceneRenderer/Shading/MembershipPass`: `MakeMembershipPass`, `MakeMembershipLayerPass`, cached per tracked entry). A member written again
     keeps its slot and membership unless what its binding reads changed (`MemberBindingStands`).
 -   **Shadow-only objects.** A walked object that fails main eligibility only for a reason the shadow views ignore becomes a table
     object with `kObjectShadowOnly`, when the caster rule accepts it (`Eligibility::ShadowOnlyReason`): `Technique` (a technique
@@ -772,7 +772,7 @@ missing events before.
 ### The DCLF set
 
 An object in the DCLF set is drawn by DCLF in every phase it is a member of, and the engine never draws it in a view of that
-phase (`Core/Scene/Model/SceneSet.h`, `Core/Scene/Coordinator/SceneSet.cpp`).
+phase (`SceneRenderer/Scene/Model/SceneSet.h`, `SceneRenderer/Scene/Coordinator/SceneSet.cpp`).
 
 -   **Phases** (`SetPhase`): `kSetMain` (the Z-prepass and colour pass), `kSetCaster` (plain and clamped shadow views: sun
     cascades, spot lights), `kSetCasterPoint` (paraboloids), the occlusion maps' two bits (`kSetOccluderSky`,
@@ -824,7 +824,7 @@ The set is checked by `CS_DCLF_PARITY` ([dclf-validation.md](./dclf-validation.m
 
 ### One scene pass
 
-The scene pass (`Coordinator::RunSceneWork`, `Core/Scene/Coordinator/SceneSet.cpp`) runs on the scene lane, in order: take the
+The scene pass (`Coordinator::RunSceneWork`, `SceneRenderer/Scene/Coordinator/SceneSet.cpp`) runs on the scene lane, in order: take the
 ahead context, drop returned publications, `RecycleRetired`, the coordinator's and the joins' inputs (`TakeCoordinatorInputs`,
 `TakeAccumulateInputs`), the category capture, the components' queues, `CollectEvents` and `ApplyEvents`, the constants posts,
 `RefreshTechniqueRows`, `RefreshMaterialRecords`, the walk (`BuildFrame(Phase::Scene)`), the joins (`BuildFrame(Phase::Accumulate)`,
@@ -833,17 +833,17 @@ it. While DCLF does not run, a pass applies events only.
 
 -   **Per-frame work once a frame.** The per-frame entries are walked only by the first pass after a frame input; later passes of
     the same frame take what their events schedule (`DeltaWalk`).
--   **A pass that changed nothing publishes nothing** (`PublicationNeeded`, `PublishKey` in `Core/Scene/Model/Publication.h`).
+-   **A pass that changed nothing publishes nothing** (`PublicationNeeded`, `PublishKey` in `SceneRenderer/Scene/Model/Publication.h`).
 -   **Parities sample by pass**: the coordinator's parity checks run every 60th pass (`ParityDue(passSerial, k)`), so a burst does
     not repeat them and a frame with no pass does not skip them.
 
 ### The scene pump
 
-A `SerializedTaskPump` (`Core/Scene/Coordinator/ScenePump.cpp`) runs a pass on the scene lane whenever a producer wakes it, any
+A `SerializedTaskPump` (`SceneRenderer/Scene/Coordinator/ScenePump.cpp`) runs a pass on the scene lane whenever a producer wakes it, any
 number of times a frame or none. It is level-triggered and lock-free: a wake during a pass queues exactly one more. The frame
 neither kicks nor joins it.
 
-**Wakes by source** (`Core/Scene/SceneWake.h`, `WakeScenePass`): `FrameInput` once a frame (the frame start folds its posts into
+**Wakes by source** (`SceneRenderer/Scene/SceneWake.h`, `WakeScenePass`): `FrameInput` once a frame (the frame start folds its posts into
 one wake, `ScenePassWakeBatch`); otherwise only inputs wanted before the frame's own pass: an attach in the world, a detach, a
 hidden bit, a leaf's property or alpha swap, property and alpha values, a property event, a switch, a material answer, a texture
 reply, a new catalog, load drains, the render thread's captures, an engine channel (the LOD gates). Per-frame queues,
@@ -891,7 +891,7 @@ frame time is unchanged by either, since the worst frames are outside the lane.
 ### Persistent draw state
 
 Every structure built from the tables follows what changed, by log, and sends GPU holders only the runs changed since what they
-hold (OMS `ORGModuleServices/Async/KeptState.h`, aliased into DCLF by `Core/Runtime/KeptState.h`). One implementation each:
+hold (OMS `ORGModuleServices/Async/KeptState.h`, aliased into DCLF by `SceneRenderer/Runtime/KeptState.h`). One implementation each:
 
 -   **Slot tables** (OMS `ORGModuleServices/Async/SlotTable.h`). The shared tables (geometries, pipelines, materials) keep slots with generations
     and reference counts. Liveness is by reference, never by idle time: `DrainUnreferenced` frees a slot after a complete batch of
@@ -902,7 +902,7 @@ hold (OMS `ORGModuleServices/Async/KeptState.h`, aliased into DCLF by `Core/Runt
     `FreeObjectRecord`: a free slot is `kObjectFree | kObjectNoBindings | kObjectNoShadow` with a null geometry). Every per-object
     table is slot-indexed; loops skip free slots by their flags. The per-object index lives in the tracked entry
     (`Tracked::objectStamp`, `objectId`).
--   **The change log** (`Tables::changeLog`, a `SharedEventLog<Change>` in `Core/Scene/Model/Tables.h`). Each entry is a slot and its
+-   **The change log** (`Tables::changeLog`, a `SharedEventLog<Change>` in `SceneRenderer/Scene/Model/Tables.h`). Each entry is a slot and its
     `ChangeCause` bits: `kChangeBindings`, `kChangeAncestorValue` (Light Limit Fix's room index), `kChangeSkin`, `kChangeExtras`,
     `kChangeShadow`, `kChangeGeometry`, `kChangeMembership`. There is no placement, palette or shading cause:
     those are FrameValues', never a column. `Tables::NoteChange` notes only non-empty causes; writers in full compare columns
@@ -924,7 +924,7 @@ hold (OMS `ORGModuleServices/Async/KeptState.h`, aliased into DCLF by `Core/Runt
 -   **Version-gated constants.** `Tables::pipelineConstantsVersion`, `pipelineBindingVersion`, `materialFrameVersion`, and
     `Lookups::NextVersion` per lookup entry: a pipeline or pair whose versions are unchanged is not looked at.
 
-The kept stores built on these are the object records (`ObjectRecordStore`, `Core/Render/Payload/KeptStores.h`: a record is
+The kept stores built on these are the object records (`ObjectRecordStore`, `SceneRenderer/Render/Payload/KeptStores.h`: a record is
 rebuilt only for a log entry naming a cause it is built from, and kept only when its bytes differ), `ExtrasStore`,
 `GeometryStore` (repacked from `geometryLog`), `DrawBoundStore` (the scene's draw bound, `SceneDrawBound`), the resident region
 ([Persistent resident draws](#persistent-resident-draws)), the main rows (`MainRows`) and the shadow epoch's state (`ShadowKept`).
@@ -932,7 +932,7 @@ Measured at Riverwood: slots made the walk 0.89-1.00 ms against 1.44-1.55 ms for
 
 ### Publication
 
-**The publication** (`ScenePublication`, `Core/Scene/Model/Publication.h`) is immutable. It carries the tables, claims, lacking
+**The publication** (`ScenePublication`, `SceneRenderer/Scene/Model/Publication.h`) is immutable. It carries the tables, claims, lacking
 counts, lookups and the catalog they were resolved from, the sun and light candidates, the category nodes (copied only when they
 change), the toggles, a `RevisionRequest`, the oldest event it is the first publication of (`eventNs`, `eventFrame`), and a
 `sequence`. `Scene::Coordinator` owns the working tables and is their only writer.
@@ -976,20 +976,20 @@ exact clock ([Pooled versions and the retirement clock](#pooled-versions-and-the
 
 ### The snapshot builder
 
-The snapshot builder (`SnapshotBuilder`, a `SerializedTaskPump` on the pool; `Core/Render/Snapshot/Snapshot.cpp`) takes the newest
+The snapshot builder (`SnapshotBuilder`, a `SerializedTaskPump` on the pool; `SceneRenderer/Render/Snapshot/Snapshot.cpp`) takes the newest
 publication (`IndirectDraws::PostSnapshotWork`), makes the revision first, builds the draws ahead with every versioned address from
 the sealed set (`AddressesOf`), builds the payload's next versions, waits for them and its recordings without a thread, and posts a
 `SceneSnapshot` (publication, draws, revision lease, generations). Every epoch's frame owners hold the adopted snapshot, released
 on ORG's host thread after the slot completes, through the cleanup queue.
 
 A build is a pure function from the tables and lookups to a payload: the rows it wrote, the draw inputs and the kept stores'
-changes. `BuildMainPayloads` (`Core/Render/Payload/MainBuild.cpp`, both main segments in one build) and `BuildShadowPayload` are
+changes. `BuildMainPayloads` (`SceneRenderer/Render/Payload/MainBuild.cpp`, both main segments in one build) and `BuildShadowPayload` are
 the two builders, the main build first. `MainBuildStages` splits the main build so the stream views are made beside it
 (`RunAhead`); the shadow build's exclusions and `CountModeDraws` run on the pool.
 
 ### Persistent resident draws
 
-Each main segment's `ResidentRegion` (`Core/Render/Payload/MainBuild.h`, one per segment in its `BuildCache`, built by
+Each main segment's `ResidentRegion` (`SceneRenderer/Render/Payload/MainBuild.h`, one per segment in its `BuildCache`, built by
 `MainBuild::BuildResidentRegion`) keeps the whole scene's draw inputs across builds: every object the loop would draw as one input
 with its pair's record, the depth segment's cull-only candidates, decals (the colour segment's, with their ordinal; a drawable
 decal is `kRegionDecal`, its sequence in its group's range) and face shapes with their position streams.
@@ -1012,7 +1012,7 @@ constant block the pipeline reads that the row lacks - is checked per build from
 
 ### The payload
 
-The scene payload is seven versioned buffers (`Core/Render/Payload/PayloadVersions.{h,cpp}`, `PayloadPart`: objects, extras,
+The scene payload is seven versioned buffers (`SceneRenderer/Render/Payload/PayloadVersions.{h,cpp}`, `PayloadPart`: objects, extras,
 geometries, material rows, pipeline rows, inputs - the scene list - and shadow rows), each a chain of versions built on DCLF's
 state graph (`SceneArtifact::PayloadPart`, ORGModuleServices' versioned-buffer producer) into a pool of its own. A frame adopts
 the newest ready snapshot's versions and catches nothing up. No recording binds them, and the draws embed none of them: the epochs
@@ -1046,7 +1046,7 @@ take the parts by value.
 
 ### FrameValues
 
-FrameValues(N) are the values a frame's draws need to be its own (`Core/Gpu/FrameValues.h`): the placements, palettes and shading,
+FrameValues(N) are the values a frame's draws need to be its own (`SceneRenderer/Gpu/FrameValues.h`): the placements, palettes and shading,
 made on the pool while the frame runs, and waited for by the GPU. The scene tables hold none of them, but the buffers that hold them
 are the scene set's.
 
@@ -1088,7 +1088,7 @@ are the scene set's.
     claimed first-person rows and palettes (before `Main::Draw` moves the skeleton into its root's space,
     `FrameValues::SetRootViewClaims`), and the shading fields only it may read (Advanced Skin's wetness).
 -   **The ordered-node interleave key** (`BindlessPlacement::forwardSort`) is sampled here too ([Ordered nodes](#ordered-nodes)).
--   **Late poses** (`Api/LatePoses.h`, `Core/LatePoses/LatePoseOverrides.h`). Improved Camera hides the first-person head (its
+-   **Late poses** (`Api/LatePoses.h`, `SceneRenderer/LatePoses/LatePoseOverrides.h`). Improved Camera hides the first-person head (its
     neck node), arms, bow and quiver after the shadow maps: it sets those nodes' local scale to 0.001, updates the world
     transforms, and puts the scale back by the next frame's start. At the depth commit the render thread searches the contributed
     roots for that sign: a node's world scale far below its parent's. At the next frame's start the search becomes a plain-data
@@ -1103,15 +1103,15 @@ are the scene set's.
 
 ### The scene index
 
-`ScenePublish` (`Core/Gpu/ScenePublish.cpp`) holds what the write hooks tell of the scene, so that nothing reads the engine for it. It has two parts:
+`ScenePublish` (`SceneRenderer/Gpu/ScenePublish.cpp`) holds what the write hooks tell of the scene, so that nothing reads the engine for it. It has two parts:
 -   **The values**: a watched node's bound and fade, a property's flags, material alpha and shading inputs, an alpha's flags, a geometry's
     properties and its placement. Write hooks read them and log them, and the composer's lane alone keeps them (below).
 -   **The scene tree**: who hangs under whom, and so where a geometry sorts (its own section).
 
 FrameValues' jobs and the fade bounds read **the scene table**, and the portal judge reads **the scene tree**.
 
-**A write hook** (`Core/Gpu/SceneValueLane.h`) runs on the thread that wrote, after the engine's write, and takes no lock:
--   **It takes a number, then reads.** Every read of a value takes that value's next ticket (`ReadOrders`, `Core/Gpu/SceneWrites.h`) before it
+**A write hook** (`SceneRenderer/Gpu/SceneValueLane.h`) runs on the thread that wrote, after the engine's write, and takes no lock:
+-   **It takes a number, then reads.** Every read of a value takes that value's next ticket (`ReadOrders`, `SceneRenderer/Gpu/SceneWrites.h`) before it
     reads the engine. Of two hooks that race, the one with the higher ticket has read both writes, so the lane keeps the highest ticket, whatever the
     order in which the values reach it.
 -   **It logs only what changed.** Beside the ticket lies a mark: a hash of the value and the ticket that read it. A read that finds the mark of
@@ -1138,13 +1138,13 @@ FrameValues' jobs and the fade bounds read **the scene table**, and the portal j
 
 **The scene table** (`SceneTable`) is the scene's values as of one cut: nodes, properties, alphas, geometries, placements and sky colours. The
 composer's lane alone makes it. A job's table doesn't change while the job runs, so two rows of one job can't see two states of a node.
--   **What changes the lane's newest values** (`LatestValues`) goes into copies that no reader has (`ValueCopies`, `Core/Gpu/SceneValues.h`). One that was let go is
+-   **What changes the lane's newest values** (`LatestValues`) goes into copies that no reader has (`ValueCopies`, `SceneRenderer/Gpu/SceneValues.h`). One that was let go is
     brought up to date from the lists of what changed since.
 -   **The cut comes after the adoption** (`SendCut`). The main thread sends it when it has adopted everything the job's plans name, and goes
     on. The lane applies every message and takes every log so far before it makes the table. So a job finds each object of its plans in its table,
     and a publication doesn't have to wait for the lane. A table holds every write before its cut, and may hold one that came right after it.
--   **The sampling job waits on its chain** (`Core/Gpu/ValuesChain.h`), without a thread: for its copy group's start and for the table, in
-    either order. It is called with the table (`Core/Gpu/SceneSteps.h`), so it can't run before there is one.
+-   **The sampling job waits on its chain** (`SceneRenderer/Gpu/ValuesChain.h`), without a thread: for its copy group's start and for the table, in
+    either order. It is called with the table (`SceneRenderer/Gpu/SceneSteps.h`), so it can't run before there is one.
 -   **A cut runs the lane itself.** The lane's own wakes are Preparation jobs, which can wait behind long ones. So each cut dispatches a
     frame-critical job that runs the lane, or has the thread that runs it look again (`RunLaneNow`). **Cuts that wait share one
     table**, the newest, so a lane that fell behind catches up in one step.
@@ -1181,7 +1181,7 @@ changed are written beside the geometry's pointers (`TakeSortPlaces`).
 each read with its ticket, and the lane compares it with what it holds once the next such read has come. A value with a higher ticket has been written since. The previous world of a placement isn't compared: the engine copies it without a write that a
 hook sees. The nodes above each object are compared as well, each with its parent and its slot there.
 
-**The lights** (`Core/Gpu/SceneLightLane.h`) are the main thread's, because Light Limit Fix reads them there right after the seal. The hooks work as those of the values: an
+**The lights** (`SceneRenderer/Gpu/SceneLightLane.h`) are the main thread's, because Light Limit Fix reads them there right after the seal. The hooks work as those of the values: an
 index that doesn't change says which lights a key names, the hook reads them and logs what it read with an order, and the main thread keeps the highest order.
 -   **A light is found late at first.** A hook that writes a light before the index has it, or has the keys that it got meanwhile, doesn't find it. So the main
     thread reads each light that is new in an index, or has new keys, once more after it published that index.
@@ -1202,9 +1202,9 @@ whichever update passes it (`SWF_EVENT_MULTIBOUND_MOVED`). A tree LOD group's sh
 
 ### The scene tree
 
-`Core/Gpu/SceneTree.h` (no engine types, no locks) keeps the scene graph as one entry per object with a link to its parent, in place of a
+`SceneRenderer/Gpu/SceneTree.h` (no engine types, no locks) keeps the scene graph as one entry per object with a link to its parent, in place of a
 chain per geometry. It answers what is above an object: its owner and move keys, whether a node is on its chain, and the portal
-judge's gates. The hooks send messages (`Core/Gpu/SceneTreeLane.h`), the
+judge's gates. The hooks send messages (`SceneRenderer/Gpu/SceneTreeLane.h`), the
 composer's lane alone changes the tree, and any thread reads it from immutable versions: `Pin` holds a version, changes copy the pages they
 touch (ORGModuleServices' `PinnedVersions.h` and `PagedArray.h`).
 
@@ -1234,7 +1234,7 @@ a move key, like any reference's. Its writers publish under that reference, so n
 answered. A hook's own counter would move before the lane has applied the edit, and an old answer would be filed under the new number.
 An object whose attach isn't in the tree yet is `Pending`: it tests nothing and is drawn, and the number moves with the next cut, so it is asked for again.
 
-**The check** (`dclf.tree_check=n`, off by default, `Core/Gpu/SceneTreeCheck.h`) compares the tree at every n-th cut with `PlainScene`, which gets the same
+**The check** (`dclf.tree_check=n`, off by default, `SceneRenderer/Gpu/SceneTreeCheck.h`) compares the tree at every n-th cut with `PlainScene`, which gets the same
 messages and applies them one after the other in the order of their numbers: what is in the world, each object's parent, slot, reference and kind,
 the members of each reference, and the places that geometries sort at. It finds a fault in the tree. A message that no hook sent is missing in both, and
 the value check finds that. The CPU tests run the same comparison on random engines.
@@ -1273,7 +1273,7 @@ A material's `TexcoordOffset` (offset and scale) is not its record's: the record
 ### Pooled versions and the retirement clock
 
 The payload's versions and the scene set's growth (the frame values' row sets among them) lease their backings from ORGModuleServices
-`BackingPool`s, tied to DCLF by `Core/Gpu/PooledBackings.{h,cpp}`. All of DCLF's growable buffers are pooled versions; the
+`BackingPool`s, tied to DCLF by `SceneRenderer/Gpu/PooledBackings.{h,cpp}`. All of DCLF's growable buffers are pooled versions; the
 snapshot is the only source of them (no rings, no duplicate copies).
 
 -   **The clock.** CS has one `RetirementClock` (`RenderGraph/Async/Retirement.h`, which DCLF uses), advanced from the graph host's
@@ -1323,15 +1323,15 @@ the GPU; a slot outlives GPU work only while something holds its owner (`GpuText
 > overwritten, and every execution submitted while the content is current holds it.
 
 ORG states the same contract for `OwnedDescriptorBinding::Index()`. DCLF makes it structural:
--   **Rows name descriptors only through `OwnedRow`** (`Core/Gpu/OwnedRows.h`, an alias of OMS `ORGModuleServices/OwnedRows.h` over `GpuTextures::Binding`). A row's descriptor fields are `DescriptorIndex`,
+-   **Rows name descriptors only through `OwnedRow`** (`SceneRenderer/Gpu/OwnedRows.h`, an alias of OMS `ORGModuleServices/OwnedRows.h` over `GpuTextures::Binding`). A row's descriptor fields are `DescriptorIndex`,
     which only `OwnedRow::Bind` sets, and it keeps the binding's owner with the row. A field the reader takes as "none" is
     `DescriptorIndex::Sentinel`.
--   **The uploads record content owners.** `CommitUploads` and `LatchedUploads` (`Core/Render/Payload/Uploads.h`, over OMS `ORGModuleServices/CommitUploads.h`) take an `OwnedRow`
+-   **The uploads record content owners.** `CommitUploads` and `LatchedUploads` (`SceneRenderer/Render/Payload/Uploads.h`, over OMS `ORGModuleServices/CommitUploads.h`) take an `OwnedRow`
     and make its owners the content owners of the range it writes (`ContentOwners`, `SceneBuffers::content`). A write of plain bytes
     replaces a range's owners with none, so a freed row (sent zero) releases its bindings.
     -   Ranges are keyed as the uploads match their targets: a versioned buffer by its `Key()`, so a catch-up or growth copy keeps them.
     -   The registry (OMS `ContentOwners`) snapshots its owners with `GpuTextures::Seal` (one sealed owner, made again only after a change).
--   **Every execution's owners are made one way** (`ExecutionOwners`, `Core/Render/Epochs/ExecutionOwners.h`): its payloads' bindings,
+-   **Every execution's owners are made one way** (`ExecutionOwners`, `SceneRenderer/Render/Epochs/ExecutionOwners.h`): its payloads' bindings,
     the adopted snapshot, its frame textures, and what only it reads (`CommitContext::executionOwners`: retired leases, publications
     it binds). It is sealed at the end of the record step, after the commit wrote its content: `Seal` adds the content snapshot.
     The main, forward, view and shadow epochs all submit with one.
@@ -1353,12 +1353,12 @@ The `content owners` report line gives the registry's size: steady while the sce
 ### The scene's set: requirement, batch, sealed set
 
 No GPU table DCLF keeps has a compile-time capacity: every one grows, and nothing past a capacity is dropped or falls back. Every
-versioned buffer DCLF makes is a buffer of one set (`SceneBufferSet`, `Core/Render/Resources/SceneBufferSet.{h,cpp}`, over
+versioned buffer DCLF makes is a buffer of one set (`SceneBufferSet`, `SceneRenderer/Render/Resources/SceneBufferSet.{h,cpp}`, over
 ORGModuleServices' `GrowableBufferSet`), and so is every latch block. No recording binds a version its snapshot's set does not
 name. The scene payload is not in the set: it travels as pooled versions of its own.
 
 1.  **Requirement.** Each revision make (`MakeRevision`, on the snapshot builder) starts a build and requires what the
-    publication's tables, the frame's posted counts and the builds ahead need (`Core/Render/Revision/Requirements.cpp`):
+    publication's tables, the frame's posted counts and the builds ahead need (`SceneRenderer/Render/Revision/Requirements.cpp`):
     `RequireSceneTables`, `RequireMain` (which updates the one `MainLayout`), `RequireIndexPool`, `RequireShadowSequences`,
     `ReserveShadowLatch`, each view's `RequireView`, the latched copies' blocks, and last `RequireLatches`. Buffers indexed alike
     are one `UnitGroup`: one requirement fans out to every member.
@@ -1412,9 +1412,9 @@ payload's parts by value. A commit builds nothing, prepares nothing and compares
 -   **Revision inputs** (`RevisionInputs`, one immutable post, latest wins): the main, shadow, reflection and scene resources, the
     graph's build and heaps, the targets and shadow-format generations, raster state count, shadow candidates, occlusion layouts
     (`OcclusionLayouts`), the main epochs' viewport and block sizes. `PostRevisionInputs` posts it when anything moved;
-    `RevisionShapesKey` keys on it. The revision code (`RevisionProducer`, `Core/Render/Revision/Producer.cpp`) reads only its
+    `RevisionShapesKey` keys on it. The revision code (`RevisionProducer`, `SceneRenderer/Render/Revision/Producer.cpp`) reads only its
     request and this post.
--   **Shapes from revision inputs** (`Core/Render/Main/Resources.h`): a segment's shape (`PassFrame`) is a function of what the
+-   **Shapes from revision inputs** (`SceneRenderer/Render/Main/Resources.h`): a segment's shape (`PassFrame`) is a function of what the
     revision names (versions, draw bound, pipeline set, lookups) and engine setup (viewport, frame block sizes), never of a frame's
     values. Max counts come from the scene's draw bound, never a frame's draws; shadow capacities from `ShadowBoundsOf`. The shadow
     shape is made from predicted view layouts (`ShadowViewLayout`: slot, mode, target, slice, rectangle, raster state): every
@@ -1511,8 +1511,8 @@ depth and the draw families use plain indirect draws, and so do the colour range
 -   **Explicit preprocessing.** The main colour signature (pipeline index, push data - the rows, the object word and the
     geometry's two vertex buffer views, a pad and the rows' five block addresses, twenty-four words - index buffer,
     DrawIndexed; no vertex buffer arguments:
-    `DrawPipelines::Impl::CreateSignature`, `Core/Gpu/Pipelines/MainPipelines.cpp`) is created with `explicitPreprocess`. Each recording site keeps a never-submitted state list per frame slot (`PreprocessStates`,
-    `Core/Render/Main/FrameLayout.h`) holding the same BeginPass, heaps, layout, topology and push data as the execution, because
+    `DrawPipelines::Impl::CreateSignature`, `SceneRenderer/Gpu/Pipelines/MainPipelines.cpp`) is created with `explicitPreprocess`. Each recording site keeps a never-submitted state list per frame slot (`PreprocessStates`,
+    `SceneRenderer/Render/Main/FrameLayout.h`) holding the same BeginPass, heaps, layout, topology and push data as the execution, because
     `vkCmdPreprocessGeneratedCommandsEXT` is recorded outside a render pass but snapshots its state. Sites: the main segment, the
     forward epoch, each view's forward part. Why: implicit preprocessing cost NVIDIA about 170 us of idle GPU per call (colour pass
     1.54 against 2.10 ms).
@@ -1528,7 +1528,7 @@ depth and the draw families use plain indirect draws, and so do the colour range
     forward range (ranked back to front within a class). Each (range, class) is one preprocess and one execution, classes in
     creation order. Why: with one set, about half the sessions on NVIDIA drew decals with another class's state. Cross-class order
     in the forward range and a decal group is not the engine's ("Accepted differences").
--   **Pipeline set versions** (`SetVersion`, `ShadowSetVersion`, `Core/Gpu/Pipelines/DrawPipelinesImpl.h`): a frame shape holds the
+-   **Pipeline set versions** (`SetVersion`, `ShadowSetVersion`, `SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h`): a frame shape holds the
     version its handles belong to; the pipeline lane writes new pipelines only into a version nothing references, at indices that
     version never held, then publishes an immutable `PipelineCatalog`. The frame start takes the newest and binds its set version
     for the whole frame. No recording reads or sizes preprocess memory against a set being written; when every version is held,
@@ -1550,7 +1550,7 @@ frame inputs]` (`PayloadVersions::regionCount`, `mainInputsAt`, `shadowInputsAt`
     entry: the caster key, each occlusion map's key, the shadow material row and the shadow view bits (`SetShadowPart`). An entry
     stays while either part holds it (`sideOf`). The frame inputs after the entries are what each build keeps out of them: decals
     without a slot, face shapes and other second-stream positions.
--   **The view mask** (`DrawInput::ViewWords::mask`, the `kView*` bits in `Core/Render/Resources/GpuLayouts.h`):
+-   **The view mask** (`DrawInput::ViewWords::mask`, the `kView*` bits in `SceneRenderer/Render/Resources/GpuLayouts.h`):
 
     | Bit | Name | Meaning |
     | --- | --- | --- |
@@ -1597,7 +1597,7 @@ occlusion) seeds the live toggle.
 
 ### Two-phase occlusion and the HZB
 
-Occlusion is two-phase, in the depth segment's tail (`Core/Render/Passes/CorePasses.cpp`):
+Occlusion is two-phase, in the depth segment's tail (`SceneRenderer/Render/Passes/CorePasses.cpp`):
 1.  `core.z.build-draws` (phase 1) tests against last frame's HZB;
 2.  the depth draw (`main-view.z.depth`);
 3.  the HZB is rebuilt (`gpu-occlusion.hzb`);
@@ -1608,7 +1608,7 @@ Occlusion is two-phase, in the depth segment's tail (`Core/Render/Passes/CorePas
 Phase 2 runs only while the HZB exists and the cull mode tests occlusion (`PassContext::PhaseTwo`). The colour segment draws exactly
 the set the Z-prepass decided (the per-object visibility words), depth-tested EQUAL.
 
-**The graph's conditions** (`Core/Render/Epochs/GraphConditions.h`): what a frame needs decides which passes exist, since every pass
+**The graph's conditions** (`SceneRenderer/Render/Epochs/GraphConditions.h`): what a frame needs decides which passes exist, since every pass
 costs its dispatch and barriers with or without work. `IndirectDraws::BuildPoint` refreshes them before it builds, and a change
 rebuilds the graph there, so a frame's passes always match its conditions.
 -   **Interior** (`PassContext::Interior`): the current cell is an interior. Grass's and tree LOD's passes are left out (their culls,
@@ -1634,7 +1634,7 @@ rebuilds the graph there, so a frame's passes always match its conditions.
 
 ### Draw outputs
 
--   **The colour segment** writes DGC sequences (`DrawSequence`, 136 bytes, `Core/Scene/Model/Records.h`: the pipeline index, the
+-   **The colour segment** writes DGC sequences (`DrawSequence`, 136 bytes, `SceneRenderer/Scene/Model/Records.h`: the pipeline index, the
     five-word Constant argument, vertex buffer slots 0 and 1 - slot 1 a face shape's positions - the index buffer and
     DrawIndexed). The main buffer's ranges (phase 1 and colour, phase 2, one per decal group) travel in `BuildDrawsConstants`
     (`phaseTwoBase`, `decalBase`, `decalStride`). Each indirect draw's max count is its epoch's own draws, grown as a power of two
@@ -1650,7 +1650,7 @@ rebuilds the graph there, so a frame's passes always match its conditions.
     (`BuildDrawsLatch::bucketMapOffset`); a slot without a published pipeline maps to no bucket. Decals and layers get no
     Z-prepass capacity, and the Z-prepass has no sort. Plain draws took the depth segment from 0.953 to 0.906 ms. Not the Z-prepass
     split into opaque and alpha-tested calls: it only added a call (0.46-0.47 against 0.35 ms).
--   **The index pool** (`Draws::IndexPool`, `Core/Render/Resources/IndexPool.h`, `IndexPoolCS.hlsl`) copies every geometry slot's
+-   **The index pool** (`Draws::IndexPool`, `SceneRenderer/Render/Resources/IndexPool.h`, `IndexPoolCS.hlsl`) copies every geometry slot's
     16-bit indices into one buffer, so plain draws bind a single index buffer; the Z-prepass and the shadow views share it.
     `UpdateIndexPool` follows the geometry log with its own cursor, and the frame's first drawing commit reassigns the logged
     slots' ranges before its draws. Ranges are per slot, never shared by buffer address (DXVK reuses a freed address at once:
@@ -1658,20 +1658,20 @@ rebuilds the graph there, so a frame's passes always match its conditions.
     handed out. A revision records the Z-prepass twice, the second without the pool's dispatch (`RevisionShapes::depthWithoutIndexPool`):
     the depth commit submits that one when its own update gave out no range (the shadow epoch's took the frame's, or none changed).
 -   **Depth range.** DCLF draws both main epochs with the main pass's viewport depth range (`[0, 0.999998]`,
-    `Core/Render/Main/FrameLayout.h`), not the engine's depth pass's (`[0, 0.999968]`), so their depths agree.
+    `SceneRenderer/Render/Main/FrameLayout.h`), not the engine's depth pass's (`[0, 0.999968]`), so their depths agree.
 -   **Winding.** BasicRHI's `frontCCW` has D3D's meaning on both backends; DCLF passes the engine's own winding
     (`DrawPipelines::Impl::EngineFrontCCW`, and the view's state for shadow pipelines). Cross-backend gaps are closed in the RHI.
 
 ## Ownership
 
 A frame draws an object only while the installed publication claims it, and the publication's payloads draw every claim. The engine's
-render of the world is not entered (the frame driver, `RenderGraph/Engine/Native`, runs CS's own passes), so there is nothing to
+render of the world is not entered (the frame driver, `RenderGraph/Native`, runs CS's own passes), so there is nothing to
 withhold. The phases DCLF claims for are a capability (what DCLF has set up, `Coordinator::SetCapability`; the shadow
 state catalog is enumerated at setup), not the views a frame happens to have.
 
 ### Toggles
 
-The menu's toggles (`Core/Settings/Toggles`: the cull mode, the pipeline, the CPU pipeline's options and plain snow's sparkle)
+The menu's toggles (`SceneRenderer/Settings/Toggles`: the cull mode, the pipeline, the CPU pipeline's options and plain snow's sparkle)
 change while the game runs, applied at adoption.
 -   A writer edits the requested set and commits it (`Toggles::Commit`) as an event on the `DclfToggles` frame variable. The
     frame revision that carries it applies it at its Begin (`Toggles::ApplyAdopted`), and the frame
@@ -1689,7 +1689,7 @@ change while the game runs, applied at adoption.
 
 ### The entries DCLF has whole
 
-`EntryOwnership` (`Core/Handoff/EntryOwnership.{h,cpp}`; always on, no switch or toggle). An entry is a reference's root. No engine cull
+`EntryOwnership` (`SceneRenderer/Handoff/EntryOwnership.{h,cpp}`; always on, no switch or toggle). An entry is a reference's root. No engine cull
 runs for the main camera, so DCLF makes what the engine's cull of a root would leave on it: `kAccumulated`, the fade, the tree
 update. It makes them only for a root it knows whole.
 -   **The plan** is made on the coordinator from the mirror (`PlanFromMirror`) and travels with the candidate. It judges nodes and
@@ -1723,14 +1723,14 @@ gate (`FUN_1402cff60`), the tree clock (`BSLeafAnimNode`), and the dynamic light
 
 #### The visibility events
 
-`VisibilityEventsCS.hlsl` (pass `core.z.visibility-events`, after both phases; `Core/Render/Passes/VisibilityEvents.cpp`) turns the
+`VisibilityEventsCS.hlsl` (pass `core.z.visibility-events`, after both phases; `SceneRenderer/Render/Passes/VisibilityEvents.cpp`) turns the
 verdicts into change events. A root's verdict is FadeStateCS's `kFadeVerdictInView`; an object's is depth phase 1's frustum stamp,
 which carries the fade drop (`kVisibilityBitFadeHidden`). One thread per root slot, then per object slot, compares the verdict
 with its last reported word and appends only changes after a header (count, scene frame). A root's word is keyed by its listing's
 generation; an object's by its slot. A change that does not fit stays unreported and is appended again next frame; the overflow
 count grows the list. Nothing is dropped or capped.
 
-**The readback** (`Core/Render/Readback/Readbacks.h`, a `RenderGraph::RunReadback` list, `VisibilityReadback`; `Visibility.cpp`):
+**The readback** (`SceneRenderer/Render/Readback/Readbacks.h`, a `RenderGraph::RunReadback` list, `VisibilityReadback`; `Visibility.cpp`):
 the readback pass copies the whole list into its stable run's region, in the buffer set of the revision's list capacity. Sets are
 append-only and kept (a kept recording may name any of them). The depth commit (`RunReadback::CommitList`) reads the region's last
 run first (its lease retired; DCLF waits for nothing), then stamps the list header with the run's stamp and arms the region with its
@@ -1748,7 +1748,7 @@ per object slot, applying each batch against its own frame's tables.
     when a camera cut has no batch of its frame or later decoded yet; otherwise it is cleared. Only changes from the last write are
     written; a full write follows a reset, a cut's first batch, or a refresh request. A plain entry root is visible when any of its
     geometries is. A geometry DCLF does not draw (no main input) is not written.
--   **The camera cut** (`Core/Render/FrameDriver.cpp`, `kCutDistance` 256 units, `kCutTurnCosine` 30 degrees; `IndirectDraws::NoteCameraCut`):
+-   **The camera cut** (`SceneRenderer/Render/FrameDriver.cpp`, `kCutDistance` 256 units, `kCutTurnCosine` 30 degrees; `IndirectDraws::NoteCameraCut`):
     until a batch of that frame or later is decoded, every DCLF-written root and its geometry is set.
 -   **The write** (`IndirectDraws::WriteAccumulated`, at [Main::Update's entry](#mainupdates-entry)): an atomic read-modify-write on
     `+0xF4`, skipped when already right. For each geometry written visible, the nodes between it and its root are set too
@@ -1796,12 +1796,12 @@ The engine's other readers of cull results are answered by DCLF, so none depends
 
 ### The material port
 
-Material records are ported, not evaluated by the engine (`Core/Shading/MaterialPort.h`, `MaterialPortVanilla`, `MaterialSources`,
+Material records are ported, not evaluated by the engine (`SceneRenderer/Shading/MaterialPort.h`, `MaterialPortVanilla`, `MaterialSources`,
 `GeometryPort`): a record is `MaterialPort::Evaluate(MaterialSnapshot, MaterialFrame)`, `SetupMaterial` reconstructed as a pure
 function that runs on any thread. The scene lane keeps the newest capture per material and evaluates records itself
 (`RefreshMaterialRecords`, `RewriteCapturedMaterials`). The engine's evaluation runs only as parity (`<- MATERIAL PORT`).
 
-Where each material input comes from (`Core/Shading/MaterialSources.h`):
+Where each material input comes from (`SceneRenderer/Shading/MaterialSources.h`):
 -   the material's own fields: the write captures;
 -   `TexcoordOffset` (VS 11): the frame's, patched on the GPU ([Texture transforms](#texture-transforms-and-frame-variables));
 -   the shader object and globals (PS 6, `SnowRimLightParameters`, `CharacterLightParams`, `LODTexParams.z`,
@@ -1827,7 +1827,7 @@ shader is `<- LIGHTING SHADER`.
 
 ### Frame components and the geometry port
 
--   **PerGeometry blocks are ported** (`FrameView::RefreshFrameConstants`, `Core/Scene/FrameView/FrameConstants.cpp`):
+-   **PerGeometry blocks are ported** (`FrameView::RefreshFrameConstants`, `SceneRenderer/Scene/FrameView/FrameConstants.cpp`):
     `GeometryPort::PipelineGeometryConstants` makes a pipeline's block from the frame's sample without running engine code. It is made
     whole when the slot is new, at the first refresh, or when the pipeline inputs move; otherwise
     `GeometryPort::RefreshFrameValues` writes the per-frame values in place (the sun, the ambient, the ambient specular, and
@@ -1844,9 +1844,9 @@ shader is `<- LIGHTING SHADER`.
 
 ### Frame constants
 
--   **The pass-wide blocks** (`SupplyFixedBlocks`, `Core/Render/Epochs/MainEpochs.cpp`): the PerFrame block from CS's frame camera, SharedData
+-   **The pass-wide blocks** (`SupplyFixedBlocks`, `SceneRenderer/Render/Epochs/MainEpochs.cpp`): the PerFrame block from CS's frame camera, SharedData
     and the feature data from CS's state. No bound D3D11 constant buffer is read.
--   **`ConstantMirror`** (`Core/Engine/Capture/ConstantMirror`) keeps CPU copies of the structured buffers the main pass binds at t16 and
+-   **`ConstantMirror`** (`SceneRenderer/EngineAccess/Capture/ConstantMirror`) keeps CPU copies of the structured buffers the main pass binds at t16 and
     up and the graph does not supply (CS's dynamic ones), fed by the immediate context's Map/Unmap and UpdateSubresource.
 -   **The frame lighting** (`DCLFFrameLighting`, PS b13, frame slot `kFrameSlotLighting`): `DirLightDirection`, `DirLightColor`,
     `DirectionalAmbient`, `AmbientSpecularTintAndFresnelPower`, merged per component from the frame's evaluations, because
@@ -1901,7 +1901,7 @@ clustered lights replace them) a DCLF Lighting draw had no point lights. Now:
 
 ### Rows and bindings
 
-**Per-object rows** (`Core/Shading/LightingConstants.h`, read by `package/Shaders/Common/DCLFObjects.hlsli` as structured buffers by
+**Per-object rows** (`SceneRenderer/Shading/LightingConstants.h`, read by `package/Shaders/Common/DCLFObjects.hlsli` as structured buffers by
 the draw's object index):
 
 | Register | Row | Size | What |
@@ -1919,7 +1919,7 @@ Records are absolute: `Lighting.hlsl` and `Utility.hlsl` subtract the drawing vi
 `CameraPreviousPosAdjust` (c41) as `BonesPivot`/`PreviousBonesPivot`, `precise`. That is why one set of rows serves every view, and
 why no build reads the eye. Palettes are eye-relative like World, so the shader pivot is zero.
 
-**Main pass** (`Core/Gpu/Pipelines/DrawPipelines.h`, `kDrawPush*`):
+**Main pass** (`SceneRenderer/Gpu/Pipelines/DrawPipelines.h`, `kDrawPush*`):
 -   **per draw:** twenty-four push words (`kDrawPushWords`, all of them the Constant argument: the sequence's bytes 4-99): the
     pipeline row's address (words 0-1), the material row's (2-3), the object word (4), the geometry's vertex buffer view (5-8:
     address, size, stride) and its second stream's (9-12), a pad (13: BasicRHI needs a pushed address 8-byte aligned), then the
@@ -1930,7 +1930,7 @@ why no build reads the eye. Palettes are eye-relative like World, so the shader 
     the material slot in the low 16; `MaterialRowAddress`, which points an animated row at the frame's copy), the rows' strides in
     its constants and the tables' bases in its latch (the installed payload's `materialRowsLo`, `pipelineRowsLo`). The object
     word holds the object index (bits 0-25), the local shadow lights BuildDrawsCS selected (26-29, Light Limit Fix's
-    `ShadowBitMask`) and `kObjectSunMiss` (bit 31). A sequence is 136 bytes (`DrawSequence`, `Core/Scene/Model/Records.h`).
+    `ShadowBitMask`) and `kObjectSunMiss` (bit 31). A sequence is 136 bytes (`DrawSequence`, `SceneRenderer/Scene/Model/Records.h`).
 -   **per material slot** (`MaterialRow`, `kMaterialRowBytes` 1024): the vertex and pixel `PerMaterial` blocks (b1), then a header
     with t0-t15, s0-s15, the projected textures and the feature textures. A material slot is keyed by (material, pass descriptor),
     and the pack tables depend only on the technique, so the row is packed once for every pipeline and both segments.
@@ -2055,7 +2055,7 @@ pass, so it was not kept.
 
 ### Shader programs and pipelines
 
--   **DXC for DCLF's programs** (`Core/Gpu/Pipelines/ShaderPrograms.cpp`): SPIR-V, HLSL 2018, `vs_6_6`/`ps_6_6`, binding shifts,
+-   **DXC for DCLF's programs** (`SceneRenderer/Gpu/Pipelines/ShaderPrograms.cpp`): SPIR-V, HLSL 2018, `vs_6_6`/`ps_6_6`, binding shifts,
     CS's `ShaderCache::GetCompileDefines` plus `DCLF_ORG`, `DCLF_BINDLESS`, `DCLF_BINDLESS_DRAW` (always), `DCLF_PULLED`,
     `DCLF_PULLED_ROWS`, `DCLF_PULLED_VERTICES`, `DCLF_DEPTH_ONLY` and the families' own. CS's game shaders stay FXC.
 -   **Precompile.** CS's initial compilation workers also request DCLF's SPIR-V stages through ORGModuleServices; requests made
@@ -2071,7 +2071,7 @@ pass, so it was not kept.
     captured inside the deferred pass (`DrawPipelines::CaptureEngineStates`), because Community Shaders swaps the blend table for its
     deferred variants there. An attachment the pixel stage has no output for gets write mask 0 (`SpirvReflection::outputLocations`),
     as DXVK builds the engine's pipeline.
--   **Textures** (`RenderGraph/Engine/Textures/GpuTextures`): one import per SRV, made stable in DXVK and imported into BasicRHI without ownership, with
+-   **Textures** (`EnginePorts/Textures/GpuTextures`): one import per SRV, made stable in DXVK and imported into BasicRHI without ownership, with
     the layout DXVK reports (`DxvkImageImport`: SHADER_READ_ONLY for a sampled colour image, DEPTH_STENCIL_READ_ONLY for depth,
     simultaneous access only in GENERAL), with a view in ORG's shader-visible heap; a null SRV reads zero through a
     null descriptor. `Request` (any thread) never imports on the caller: the import thread answers, and a draw whose texture is
@@ -2093,7 +2093,7 @@ pass, so it was not kept.
 ### Fades on the GPU
 
 Fades are DCLF's: DCLF draws every pass of a member, a fading member's included, with the alpha taken from its
-root's fade (Features/Fades; `Core/Scene/Model/Records.h`, `FadeRootStatic`; `FadeStateCS.hlsl`).
+root's fade (Features/Fades; `SceneRenderer/Scene/Model/Records.h`, `FadeRootStatic`; `FadeStateCS.hlsl`).
 
 -   **The fade roots.** Each fade node a member draws under gets a slot (`FadeRootStatic`, written by Features/Fades' coordinator
     component, `Features/Fades/FadeRoots.*`; every record lists its root, `ListFadeRoot` / `UnlistFadeRoot`). The coordinator's half
@@ -2204,7 +2204,7 @@ While a root crosses LOD levels (`+0x153 & 0x70` is not `0x20`), the main views 
 
 ### Skin LOD partitions
 
-A skin is one object whose draw writes one sequence per partition the engine would draw (`Core/Engine/SkinPartitions.h`,
+A skin is one object whose draw writes one sequence per partition the engine would draw (`SceneRenderer/EngineAccess/SkinPartitions.h`,
 `Tables::skinPartitions`). `Tables::skinLodPartitions` holds the skin's mask per level 0-3 (the table at `0x14202a030`, indexed by
 the pass's LOD row and the partition's LOD byte; cumulative, so row 3 is every level's), and each drawing dispatch picks the byte by
 its root's FadeStateCS level (`DrawInput::lodPartitions`, `LodPartitions` in BuildDrawsCS). A dispatch without the fade buffers
@@ -2242,7 +2242,7 @@ DCLF's; waterfalls' `OrderedRenderingNode` and hay are the
 common cases.
 
 **The ordered-node interleave.** The sort key is `BindlessPlacement::forwardSort` (placement row 9): `FrameValues::SampleRow`
-(`StoreForwardSort`, `Core/Gpu/FrameValues.cpp`) walks a blended leaf's parents to the nearest
+(`StoreForwardSort`, `SceneRenderer/Gpu/FrameValues.cpp`) walks a blended leaf's parents to the nearest
 `BSOrderedNode` (exact type) and stores its live world bound centre, with w the leaf's ordinal (1 + its index among the node's
 geometries, depth first in child order); 0 otherwise. BuildDrawsCS sorts such a draw at its node's centre and stages a group hash
 of the centre's bits and the ordinal in the unexecuted `instanceCount` and `vertexOffset` words. A billboard under an ordered node
@@ -2260,7 +2260,7 @@ Core keeps the ranges, the `kRasterForward` bits, `ForwardSortCS`, the shared ep
     claims while the class is on. The trigger is the blended draw point (`Features/Forward/ForwardPoint.cpp`, `NativeBlendedDraw`): the
     post-resolve calls it before the water under water, and after it otherwise. `SubmitForwardEpoch`
     submits through `IndirectDraws::SubmitSharedEpoch`, only after this frame's colour epoch.
--   **Classification** (`Core/Shading/LightingDescriptors.cpp`): a translucent Lighting property (blending, or material alpha below
+-   **Classification** (`SceneRenderer/Shading/LightingDescriptors.cpp`): a translucent Lighting property (blending, or material alpha below
     one) that is not a decal, a layer or Terrain Blending's gets `forward`, its blend mode (`AlphaBlendModeOf`), depth flags from
     `kZBufferTest`/`kZBufferWrite`, and the forward pixel descriptor (no Deferred). Object flag `kObjectForward` (bit 31); raster
     flags `kRasterForward`, `kRasterForwardDepthTest`, `kRasterForwardDepthWrite` with write mode 11; `AdditiveLighting` in the
@@ -2437,7 +2437,7 @@ Effect-shaded `NiParticleSystem`s are drawn in the forward sort (Features/Partic
     writer, and a palette rows class of its own. The writer turns each strip's ring of points into five rows a point: the point's
     four vertices with the packed colour, the texture's u and two packed normals beside them, then v and the strip's place in the
     block. The strips do not face the camera, so every render draws the rows as they are. The index list is a quad pattern with two
-    quads a point (`Core/Extensions/QuadPattern.h`, shared with the particle shader's class); `Effect.hlsl` joins point to point in
+    quads a point (`SceneRenderer/Extensions/QuadPattern.h`, shared with the particle shader's class); `Effect.hlsl` joins point to point in
     the engine's order, the first ribbon's quads before the second's, and folds what is left over to a point. A block holds at most
     0x2000 points, what 16-bit indices name. Capacity is the system's particles times the points a strip keeps.
 -   **Master particle systems** (`Features/Particles/MasterParticles.cpp`):
@@ -2482,7 +2482,7 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
 ### Billboards and aligned particles
 
 What hangs under an `NiBillboardNode` is turned by DCLF, on the CPU, to the camera the render draws with
-(`Core/Gpu/PlacementRows/BillboardRow.h`; Features/Billboards has the toggle). Every pass then reads a finished placement row and knows
+(`SceneRenderer/Gpu/PlacementRows/BillboardRow.h`; Features/Billboards has the toggle). Every pass then reads a finished placement row and knows
 nothing of billboards. Particle systems under billboard nodes take the particle path.
 -   **Classification**: any leaf that is not a particle system, skinned or not, with any shader and under any number of billboard nodes,
     first-person entries included. The face mode is read at AE's `+0x128` (`PlacementRows::BillboardFaceMode`), not CommonLib's
@@ -2507,8 +2507,8 @@ nothing of billboards. Particle systems under billboard nodes take the particle 
 
 ### Deferred ranges
 
-Objects the colour segment culls once and a later epoch draws (`Api/DeferredRanges.h`, `Core/Extensions/DeferredRanges.cpp`,
-`Core/Render/Passes/DeferredRanges.cpp`). Water is the only user: range 0 is
+Objects the colour segment culls once and a later epoch draws (`Api/DeferredRanges.h`, `SceneRenderer/Extensions/DeferredRanges.cpp`,
+`SceneRenderer/Render/Passes/DeferredRanges.cpp`). Water is the only user: range 0 is
 its mask, range 1 its surface.
 -   **Which objects.** A key of a program family built as `ProgramBuild::DeferredRanges` (`ProgramFamily::Water`: key bit 18,
     `kRasterWater`). `MainMaskOf` gives its object `kViewWater` alone: never a depth segment input, so never in the HZB. The family
@@ -2594,7 +2594,7 @@ Any `NiSkinInstance`'s geometry - creatures, effects, LOD trees, the first-perso
 Core keeps the path.
 -   **DCLF runs no skeleton.** The engine's `NiSkinInstance::boneMatrices` palette (three float4 rows a bone, world space, refreshed
     once a frame by `FUN_140e4ff90`, the previous palette beside it) is sampled by FrameValues into the frame's palettes (t122,
-    `Core/Engine/SkinPalettes.h`), eye-relative. The record carries `boneOffset` / `previousBoneOffset` / `boneRows`
+    `SceneRenderer/EngineAccess/SkinPalettes.h`), eye-relative. The record carries `boneOffset` / `previousBoneOffset` / `boneRows`
     (`kObjectPaletteBlock`).
 -   A skinned draw binds the partition's own TriShape (`partition->buffData`), not `geometry->rendererData`.
 -   Partitions by LOD level: [Skin LOD partitions](#skin-lod-partitions).
@@ -2881,7 +2881,7 @@ the parities.
 -   **Capture.** A shadow light's `Render` never runs for the world's shadow maps. `PrepareLightMaps` does its bookkeeping and
     `DrawLightMaps` captures each of its views (`Features/Shadows/Engine/ShadowMapsNative.cpp`; the frame's two halves
     call them): target and slice, viewport (views can be sub-rectangles of a slice), camera and PerTechnique,
-    from DCLF's own light cameras (`Core/Render/Shadow/ShadowCapture.cpp`). The shadow epoch then draws every captured view. A view
+    from DCLF's own light cameras (`SceneRenderer/Render/Shadow/ShadowCapture.cpp`). The shadow epoch then draws every captured view. A view
     that cannot be captured is a tap error naming the light and the reason, and the light has no shadow that frame.
 -   **Slots.** Skylighting's map draws through view slot 0 and the frame's shadow views through the slots after it. A slot is a
     sequence buffer, a count buffer and a row of the view blocks (`ShadowResources::viewBlocks`). More slots are more buffers the
@@ -2913,7 +2913,7 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
 
 #### The caster rule
 
-`ShadowCasterReject` / `ShadowReject` (`Core/Handoff/ShadowViews.h`): `None`, `NotLighting`, `DeclZero`, `Faded`, `Refraction`,
+`ShadowCasterReject` / `ShadowReject` (`SceneRenderer/Handoff/ShadowViews.h`): `None`, `NotLighting`, `DeclZero`, `Faded`, `Refraction`,
 `AlphaBlended`, `DecalNoZWrite`, `NoCastShadows`, `VolumetricOnly`, `DecalPointLight`, `Layer` and `Lod`.
 -   `DecalNoZWrite` rejects every decal outside the registration's one exception (`kZBufferWrite`, bit 18 and blended). The sun's and
     spot lights' accumulators have `drawDecals` = 0. A paraboloid light keeps it 1, so by the code it would cast a decal without bit
@@ -3105,13 +3105,13 @@ with set phase `kSetReflection` and view bit `kViewReflection`.
     and DCLF's depth (cleared); bucketed plain indirect draws, then the face's tree LOD.
 -   **Constants**: the main material and pipeline rows; the frame push is the view's own frame constants
     (`ViewResources::frameConstants`) with VS/PS b12 the face's block, written by the view's commit (`CommitView`) through Core's one
-    frame-record writer (`Core/Render/Resources/FrameRecords.h`, shared with the main and shadow commits), and the view's own copies
+    frame-record writer (`SceneRenderer/Render/Resources/FrameRecords.h`, shared with the main and shadow commits), and the view's own copies
     of the engine's frame buffers (`ViewResources::frameBuffers`, `LatchFrameBuffer`). The faces' frame textures
     (`kFaceFrameTextures`) each take a source from this frame: the character light, a registered frame texture from each CS
     integration, null where CS may have bound another texture there. Light Limit Fix's t35-t37 read null on purpose (they are the
     main camera's clusters). The face draws' only constant difference from the main rows is `DirLightDirection` in about the fifth
     digit (the faces render with another moment's sun).
--   **The camera**: the face's, from the capture's water work (`RenderGraph/Engine/Native/WaterEffects`).
+-   **The camera**: the face's, from the capture's water work (`RenderGraph/Native/WaterEffects`).
 -   Measured at Riverwood: about 0.06 ms of render thread an epoch and 0.09 ms GPU a frame, where the engine's own face work had been
     about 0.5 ms of render thread and 1.66 ms median including its cull.
 
@@ -3125,7 +3125,7 @@ alpha test on; the sky tests without writing.
 
 The player's first-person skeleton is a category root of the one scene, drawn by two view epochs, the depth one hosted by the depth
 epoch (Features/FirstPerson; Core's view
-engine, `Core/Render/Epochs/ViewEpoch*.cpp`, `Core/Render/Views/ViewSlots.h`, shared with the reflection faces;
+engine, `SceneRenderer/Render/Epochs/ViewEpoch*.cpp`, `SceneRenderer/Render/Views/ViewSlots.h`, shared with the reflection faces;
 decals on its entries draw in its forward part).
 -   **Coverage** (`Covered`): the latch, both epochs covered, the depth copy imported, no rebuild pending, and a way to draw its
     forward part. That part has no plain buckets, so a GPU-driven graph without device-generated commands (AMD, Intel) draws it only
@@ -3202,7 +3202,7 @@ CPU-driven, and every cell CPU-driven on a GPU with the legacy binding model; `C
 the toggles or the cell kind by `UpdateGraphConditions`), to measure how much of DCLF's GPU overhead goes
 when the CPU culls and records instead: the GPU cull (BuildDrawsCS, the HZB, the sorts), the epochs' entry and exit barriers and
 DXVK's list splits at each epoch. The GPU path does not depend on it, but for its forward family, which goes through this pipeline
-([The forward epoch](#the-forward-epoch), "The forward family on the CPU"). The contract is `Core/Render/Direct/Direct.h`.
+([The forward epoch](#the-forward-epoch), "The forward family on the CPU"). The contract is `SceneRenderer/Render/Direct/Direct.h`.
 
 **Suspended policies, in this mode only.** "DCLF owns all culling, on the GPU" (the CPU culls) and "No per-view lists" (the
 snapshot builder makes a list per view type). Why: they are what the experiment measures. The claims, the set and the
@@ -3210,12 +3210,12 @@ engine boundary are the GPU path's: the same objects are DCLF's; only how they a
 
 **The frame.**
 -   **View batches.** The snapshot builder makes, with each snapshot made for a CPU graph, one immutable `ViewBatchSet`
-    (`Core/Render/Snapshot/ViewBatches.cpp`, `MakeViewBatches`): a list per view type (main, decal, forward, refraction, sun, spot,
+    (`SceneRenderer/Render/Snapshot/ViewBatches.cpp`, `MakeViewBatches`): a list per view type (main, decal, forward, refraction, sun, spot,
     point, the two occluder maps, reflection, first person) of fixed-size SoA batches (4096 lanes by default: `CS_DCLF_CPU_BATCH`, the menu, `dclf:cpu-batch`), ordered
     by pipeline bucket then object, with resident sequences (one resolved `DrawSequence` per drawn object, partition and view
     class) in a pooled version of their own. FrameValues' producer writes the movers' spheres into the batches' live column of
     its parity.
--   **Scene lists, kept between sets** (`Core/Render/Snapshot/SceneLists.cpp`). A set is
+-   **Scene lists, kept between sets** (`SceneRenderer/Render/Snapshot/SceneLists.cpp`). A set is
     not built whole per snapshot. It is assembled from three segments per view:
     -   a **base**, sorted, shared by every set until the next compaction, with a dead bitmap per set (`ViewBatch::dead`, which the
         cull ANDs into its pass);
@@ -3231,7 +3231,7 @@ engine boundary are the GPU path's: the same objects are DCLF's; only how they a
     pool at thresholds (delta above a quarter of the base, dead lanes above a quarter, dead sequences above a half). The
     asynchronous result is adopted at a later set and caught up from its snapshot's epochs. In the heavy exterior, turning, a set
     costs 1-2 ms on the builder against ~18 ms whole, and uploads ~440 KB against ~20 MB. A forward-only set is still built whole.
--   **Wide cull kernels** (`Core/Render/Direct/CullSimd.h`, over OMS's sphere cull, `Cpu/SphereCull.h`). The frustum pass and the portal programs' plane set test (16 bounds a group)
+-   **Wide cull kernels** (`SceneRenderer/Render/Direct/CullSimd.h`, over OMS's sphere cull, `Cpu/SphereCull.h`). The frustum pass and the portal programs' plane set test (16 bounds a group)
     run in the widest kernels the CPU and OS support: AVX-512 (F and BW) or AVX2, else SSE. Each kernel lives in a file built for its
     instruction set alone (`CullAvx2.cpp`, `CullAvx512.cpp`; `cmake/RenderGraph.cmake` gives them their `/arch` and leaves the game's
     PCH out). The CPU's support is detected in `Cull.cpp`, which is built for the baseline. A group stops testing planes once every lane
@@ -3273,7 +3273,7 @@ engine boundary are the GPU path's: the same objects are DCLF's; only how they a
     such a revision records nothing (`AssembleRevision`), and an epoch is covered by its shape and the snapshot's view batches
     (`DecideEpochCoverage`). A switch takes effect when a frame revision adopts a scene recorded on the graphs built for it
     ([The frame start](#the-frame-start)).
--   **The sites** (`Core/Render/Direct/Sites.cpp`) replace the draw epochs at the same triggers. The commits run on the render
+-   **The sites** (`SceneRenderer/Render/Direct/Sites.cpp`) replace the draw epochs at the same triggers. The commits run on the render
     thread as in the GPU path (`Direct::ExecuteEpoch` runs the epoch's body outside any ORG epoch); at the point the GPU path
     submits its recording the site culls its views on DCLF's pool (`Cull.cpp`, `CullBatch`, a frame-critical job per 2048 lanes of whole batches) and queues one
     callback into DXVK's command stream (`RenderGraphRuntime::EmitExternalCommands`, waiting for the frame values). The site's
@@ -3359,10 +3359,10 @@ outside the set. What no one draws is a gap:
     pipeline expresses (wireframe, or no depth clip without depth clamp).
 -   **Caps**: a particle system past a snapshot's particle or strip point limit loses the rest.
 
-Every such object goes through `NoteDropped` (`Core/Render/Dropped.h`): counted by family and reason, the first names of each logged
+Every such object goes through `NoteDropped` (`SceneRenderer/Render/Dropped.h`): counted by family and reason, the first names of each logged
 as `[DCLF] <family>: '<name>' is not drawn: <reason>`. With `CS_DCLF_COVERAGE_STRICT=1` each one is a tap error, and the world scene
 node is walked at every 120th category capture, so that geometry under no category, entry or claim is named too
-(`Core/Scene/FrameView/CoverageCheck.cpp`). The walk is a test check only: in normal running nothing walks the scene.
+(`SceneRenderer/Scene/FrameView/CoverageCheck.cpp`). The walk is a test check only: in normal running nothing walks the scene.
 
 In plain D3D11 DCLF is not installed and the engine draws everything.
 

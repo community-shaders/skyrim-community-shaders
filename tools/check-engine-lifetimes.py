@@ -5,7 +5,7 @@ check-engine-lifetimes.py: keep DCLF's reads of unowned engine pointers behind E
 DCLF keeps engine objects past the engine's own use of them. Some engine fields are raw pointers the engine
 never clears and does not hold: a shader property's fade node, a skin's bones, a lighting property's emissive
 colour, a node's user data. Following one from a kept object can read freed memory. The accessors in
-src/Features/DrawcallLimitFix/Core/Engine/Lifetime.h check what makes each read safe; Lifetime.h describes
+src/SceneRenderer/EngineAccess/Lifetime.h check what makes each read safe; Lifetime.h describes
 the rules.
 
 This check counts, per file, the lines that touch those fields directly, and the casts that turn a stored key
@@ -33,13 +33,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCOPE = ROOT / "src" / "Features" / "DrawcallLimitFix"
+SCOPES = (ROOT / "src" / "SceneRenderer", ROOT / "src" / "Features" / "DrawcallLimitFix")
 BASELINE = ROOT / "tools" / "engine-lifetimes-baseline.json"
 
 # The accessors themselves.
 EXEMPT_FILES = {
-    "src/Features/DrawcallLimitFix/Core/Engine/Lifetime.h",
-    "src/Features/DrawcallLimitFix/Core/Engine/Lifetime.cpp",
+    "src/SceneRenderer/EngineAccess/Lifetime.h",
+    "src/SceneRenderer/EngineAccess/Lifetime.cpp",
 }
 
 OK_MARK = re.compile(r"//\s*lifetime-ok:\s*\S")
@@ -108,7 +108,7 @@ def mask(text: str) -> str:
 def scan():
     """Returns {rule: {file: [(line number, text)]}} over the scope."""
     found = {rule: {} for rule in RULES}
-    for path in sorted(SCOPE.rglob("*")):
+    for path in sorted(p for scope in SCOPES for p in scope.rglob("*")):
         if path.suffix not in (".cpp", ".h", ".inl", ".hpp"):
             continue
         rel = path.relative_to(ROOT).as_posix()
@@ -168,7 +168,7 @@ def main(argv):
         for number, text in found[rule][f]:
             print(f"    {number}: {text}")
     print()
-    print("Read these through src/Features/DrawcallLimitFix/Core/Engine/Lifetime.h, or end a safe line with")
+    print("Read these through src/SceneRenderer/EngineAccess/Lifetime.h, or end a safe line with")
     print("`// lifetime-ok: <why the object is alive>`. Lifetime.h describes the rules.")
     return 1
 

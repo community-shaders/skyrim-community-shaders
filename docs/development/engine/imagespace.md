@@ -5,7 +5,7 @@ engine's place, with the CS HLSL of [imagespace-shaders.md](./imagespace-shaders
 [constants.md](./constants.md). R4 of [engine-d3d11-surface.md](../engine-d3d11-surface.md) is the effect list; this file adds
 what R4 left open, designs the whole chain effect by effect, and describes the part that is built.
 
-Code: `src/RenderGraph/Engine/ImageSpace/` (`ImageSpace.{h,cpp}`). Switch: `CS_ORG_IMAGESPACE=1` (default off), with
+Code: `src/EnginePorts/ImageSpace/` (`ImageSpace.{h,cpp}`). Switch: `CS_ORG_IMAGESPACE=1` (default off), with
 `CS_ORG_ENGINE_CONSTANTS=1`.
 
 ## What the RE settles (SE 1.5.97, AE 1.6.1170, 2026-11-10)

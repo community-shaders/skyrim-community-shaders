@@ -35,7 +35,7 @@ copy). The census saw both: "into kMAIN with DS kMAIN and with kPOST_ZPREPASS_CO
 
 ## How it works
 
-**The slot** (`src/RenderGraph/Engine/Queries/OcclusionQueries.{h,cpp}`). The sun's query has a slot of CS's own (`kSunSlot`). The
+**The slot** (`src/EnginePorts/Queries/OcclusionQueries.{h,cpp}`). The sun's query has a slot of CS's own (`kSunSlot`). The
 render side opens a `Bracket` for it, tagged with the snapshot it draws for, commits its run's query to it and closes it. The game side
 takes the answer once (`Take`), when that run's GPU work is done. Nothing waits: until then the slot is pending. Only the engine's
 query index 1 (from `Main::RenderWorld`) is drawn.
