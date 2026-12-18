@@ -1,8 +1,5 @@
 # DCLF validation
 
-For compact portal bytecode and fade-root/member query batching tests and current integration limits, see
-[Portal query batches](./dclf-portal-query-batches.md).
-
 How Drawcall Limit Fix (DCLF) is checked: its switches, the parity checks and what each report line means, the diagnostics
 and probes, how a change is validated in game, crash triage, and the bugs parity found in the engine and in other features.
 
@@ -742,17 +739,7 @@ Bugs DCLF's parity checks found in other Community Shaders features, in the engi
     (`Integrations/SubsurfaceScattering`: `kObjectBeastRace`, `kRecordBeastRace`). Once SSS decides it per draw, DCLF needs the per-object bit for skin
     objects too.
 
-**Advanced Skin: the RFAOS and wetness textures are never loaded.** Fixed.
--   Was: `Skin::SetupExtraTexture` derived `_rfaos.dds` and `_wet.dds` paths but bound the default white texture, and Lighting.hlsl
-    treated a texture of 32 texels or less as absent, so t71 and t74 were never used.
--   Fix: Skin's materials name their textures (`src/Features/Skin/Material/Material.h`), and `Skin::ResolveGeometryMaterial`
-    (`src/Features/Skin/Runtime/Renderer.cpp`) gives their views and `materialFlags` (t71 bound, t74 bound), which Lighting.hlsl
-    reads as `hasSkinExtra` and `hasSkinWetness`.
--   DCLF's rule: bind what Skin's own resolve gives the material (`Integrations/AdvancedSkin/SkinMaterials.cpp`, through
-    `ResolveGeometryMaterial`).
-
-**Wetness Effects: the shore term darkens menu and loading-screen models in D3D11.** Still present. Left as it is for now
-(decided 2026-11-18).
+**Wetness Effects: the shore term darkens menu and loading-screen models in D3D11.** Still present, and left as it is.
 -   Where: the shore wetness in `package/Shaders/Lighting.hlsl` (`shoreFactor` from `wetnessDistToWater`, then `shoreWetness` and
     `wetnessGlossinessAlbedo`). It reads the world's water table at the draw's coordinates and is not gated by `inWorld`, so a
     menu scene's model, which is not in the world, is treated as standing on a shore. The rain term beside it is gated
@@ -780,35 +767,23 @@ Bugs DCLF's parity checks found in other Community Shaders features, in the engi
 **Terrain Blending leaks write mode 1 into the blended decals that follow its hook.** The difference is on RT0 alpha only, which
 the composite never reads. DCLF's rule: derive write mode 11 for those decals; the difference is accepted.
 
-**TruePBR swaps a land quad's shader property after the land's setup returns.** Fixed.
--   Where: `PBR_TESObjectLAND_SetupMaterial` (`src/TruePBR.cpp`) hooks the call of `TESObjectLAND::SetupMaterial` (`0x1402ad800`),
-    outside SceneWriterFramework's detour of the function, and after it replaces each PBR quad's property with a
-    `BSLightingShaderMaterialPBRLandscape` one. SWF's event had fired inside, so the mirror kept the engine's property.
--   Evidence: mirror parity missed 144-324 `geometry property` changes a window on `Block (3, 0)` terrain quads, with as many
-    properties absent from the mirror and 100 `<- UNPINNED PROPERTY` a window; a write watch on `Block (3, 0)` named
-    `TruePBR::TESObjectLAND_SetupMaterial`. The decal setup's property and alpha flags writes are the same kind.
--   Fix: CS's own writes to objects in the scene go through SWF's `Write` (`DrawcallLimitFix::WriteShaderProperty`, `WriteAlphaFlags`,
-    `WriteHidden`: `SWF_EVENT_SCENE_WRITE` around the store), as do Unified Water's and Wetness Effects' `SetAppCulled` (inline
-    hidden stores no SWF site covers). Afterwards: 0 property misses, 0 absent, 0 unpinned.
-
 **Community Shaders swaps the blend table** for its deferred variants between `StartDeferred` and `ResetBlendStates`. Not a bug,
 but a trap: DCLF captures the engine's state objects inside the deferred pass (`CaptureEngineStates`), and opaque pipelines take
 their write masks from the engine's state for their write mode (`kOpaqueWriteMode`), never a default blend state.
 
-**Physical Sky: the deferred composite's aerial perspective has no depth without Dynamic Cubemaps.** Possible bug, found by
-the ORG Physical Sky port, not by a parity check.
+**Physical Sky: the deferred composite's aerial perspective has no depth without Dynamic Cubemaps.** Possible bug, not found by a parity
+check.
 -   Where: `Deferred.cpp` binds the composite's t4 `DepthTexture` only when Dynamic Cubemaps is loaded (upstream does the same,
     `a03587448`, `Deferred.cpp:386`). `DeferredCompositeCS.hlsl` applies the aerial perspective only for `depth < 1`, so with t4
     unbound it reads 0 and adds nothing.
 -   It may be intended: only the cubemap path may need that view, with the aerial perspective covered elsewhere. Not confirmed.
 -   The ORG port keeps upstream's behaviour: its aerial perspective reads depth only when Dynamic Cubemaps is loaded.
 
-**Physical Lens and Camera FX: generated frames do not follow lens effects.** Accepted, found while planning native frame
-generation, not by a parity check.
+**Physical Lens and Camera FX: generated frames do not follow lens effects.** Accepted; not found by a parity check.
 -   Where: the hudless image frame generation reads holds Physical Lens's image mapping (distortion, chromatic split), ghosts and
     starburst, and Camera FX's distortion and grain. The engine's motion vectors describe the undistorted scene, and ghosts move
     against their light sources, not with the geometry. Generated frames therefore misplace these effects. Guest has the same
-    mismatch today.
+    mismatch.
 -   This is accepted. If distortion shows, the inputs
     pass can warp the motion vectors by the lens's image mapping.
 
