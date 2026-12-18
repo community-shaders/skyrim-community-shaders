@@ -25,6 +25,8 @@
 #include <string_view>
 #include <vector>
 
+#include <Render/RenderGraph/RecordFrameStats.h>
+
 #include <intrin.h>
 
 namespace StallProbe
@@ -88,6 +90,9 @@ namespace StallProbe
 			RelocationCommit relocations{};
 			// The running time of the thread that renders and of the submission thread since the last record, in cycles.
 			std::int64_t renderCycles = 0, submitCycles = 0;
+			// ORG's inline late batch recording since the last record, the stage schedule switches, and the revision recordings.
+			org::diagnostics::RecordFrameCounts recording;
+			std::uint32_t stageSwitches = 0;
 		};
 		constexpr const char* kPointNames[static_cast<std::size_t>(WatchedPoint::kCount)] = { "plight", "plight0", "nlight", "nlight0", "pgrass",
 			"pgrass0", "ngrass", "ngrass0", "pivot", "pivot0", "eye0" };
@@ -169,6 +174,7 @@ namespace StallProbe
 			std::int64_t updatePlayerPollNs = 0, updatePlayerStartNs = 0, updatePlayerEndNs = 0;  // game thread: the latest call
 			std::unique_ptr<Chain[]> chains = std::make_unique<Chain[]>(kChains);
 			std::atomic<std::int64_t> newestNs{ 0 };
+			std::atomic<std::uint32_t> stageSwitches{ 0 };  // OnStageSwitch, since the last render record
 			std::mutex lookMutex;
 			std::vector<std::tuple<std::int64_t, std::int32_t, std::int32_t>> looks;  // under lookMutex: the look steps' poll times and counts (x, y)
 			std::unique_ptr<Hop[]> hops = std::make_unique<Hop[]>(kHops);
@@ -320,6 +326,18 @@ namespace StallProbe
 				// The whole rotations, which have no singular heading at the vertical: the cameras' forward and right axes.
 				for (const auto* name : { "snap", "drawn" })
 					out << ',' << name << "_fx," << name << "_fy," << name << "_fz," << name << "_rx," << name << "_ry," << name << "_rz";
+				// Inline late batch recording (org::diagnostics::RecordFrameStats): resolved, kept, recorded and recording us by thread
+				// kind, passes recorded, misses by reason, ticket reprepares and waits, the committing thread's RecordLate, revision
+				// recordings, stage switches. The longest batch recording is last (heaviest).
+				out << ",rec.resolved,rec.kept";
+				for (const auto* name : org::diagnostics::kRecordThreadNames)
+					out << ",rec.n." << name;
+				for (const auto* name : org::diagnostics::kRecordThreadNames)
+					out << ",rec.us." << name;
+				out << ",rec.passes";
+				for (const auto* name : org::diagnostics::kRecordMissNames)
+					out << ",miss." << name;
+				out << ",rec.reprepares,rec.reprepare_us,rec.ticket_waits,rec.ticket_wait_us,rec.record_late_us,rec.revision,rec.stage_switches,rec.heaviest";
 				out << '\n';
 				const double usPerCycle = static_cast<double>(SteadyNs() - s.startNs) / 1e3 / static_cast<double>(std::max<std::uint64_t>(1, __rdtsc() - s.startTsc));
 				const auto point = [&out](bool a_have, const RE::NiPoint3& a_at) {
@@ -367,6 +385,17 @@ namespace StallProbe
 					for (const auto* rotation : { &r.rotation, &r.drawnRotation })
 						for (const std::uint32_t column : { 0u, 2u })
 							point(true, { rotation->entry[0][column], rotation->entry[1][column], rotation->entry[2][column] });
+					const auto& rec = r.recording;
+					out << ',' << rec.resolved << ',' << rec.kept;
+					for (const auto n : rec.recorded)
+						out << ',' << n;
+					for (const auto us : rec.recordUs)
+						out << ',' << us;
+					out << ',' << rec.passes;
+					for (const auto n : rec.misses)
+						out << ',' << n;
+					out << ',' << rec.reprepares << ',' << rec.reprepareUs << ',' << rec.ticketWaits << ',' << rec.ticketWaitUs << ',' << rec.recordLateUs << ','
+						<< rec.revisionRecordings << ',' << r.stageSwitches << ",\"" << rec.heaviest << ' ' << rec.heaviestUs << "\"";
 					out << '\n';
 				}
 			}
@@ -452,6 +481,7 @@ namespace StallProbe
 			g_state->startNs = SteadyNs();
 			g_state->startTsc = __rdtsc();
 			Testing::RegisterExitReport(&Report);
+			org::diagnostics::RecordFrameStats::Enable(true);
 			logger::info("[StallProbe] on: game updates, their parts and Presents are timed (stall-updates.csv, stall-renders.csv at exit)");
 			return true;
 		}();
@@ -644,6 +674,8 @@ namespace StallProbe
 		record.relocations = std::exchange(t_relocations, {});
 		record.renderCycles = CyclesSince(::GetCurrentThread(), t_renderCycles);
 		record.submitCycles = CyclesSince(g_submitThread.load(std::memory_order_acquire), t_submitCycles);
+		record.recording = org::diagnostics::RecordFrameStats::TakeAndReset();
+		record.stageSwitches = s.stageSwitches.exchange(0, std::memory_order_relaxed);
 		record.newestAtPresentNs = s.newestNs.load(std::memory_order_acquire);
 		if (const auto& snapshot = Snapshot::Current()) {
 			record.snapshot = snapshot->id;
@@ -658,6 +690,12 @@ namespace StallProbe
 			}
 		}
 		s.renders[at] = record;
+	}
+
+	void OnStageSwitch() noexcept
+	{
+		if (On())
+			g_state->stageSwitches.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	void OnRelocations(const RelocationCommit& a_commit) noexcept
