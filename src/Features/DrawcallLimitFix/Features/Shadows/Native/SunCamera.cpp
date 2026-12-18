@@ -572,6 +572,23 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 		a_out[3] = { (-a_right.x * a_end - a_end * a_up.x) + d.x, (-a_right.y * a_end - a_end * a_up.y) + d.y, (-a_right.z * a_end - a_end * a_up.z) + d.z };
 	}
 
+	/**
+	 * @brief ShadowmapCascadeCullingFix, which hooks the engine's cascade cull plane fit: after the fit, pulls the slice's far
+	 * corners back along its edges by a_pull. The next cascade starts its slice from them, so its box and casters cover the blend
+	 * band before its split (the mask blends into it from the start distance, which is the end less twice the overlap). Without
+	 * it the band's receivers lie in front of the next cascade's near plane and read as lit.
+	 */
+	void PullBackFarCorners(std::array<RE::NiPoint3, kHullPoints>& a_corners, float a_pull)
+	{
+		for (std::uint32_t k = 0; k < 4; ++k) {
+			const RE::NiPoint3& nearCorner = a_corners[k];
+			RE::NiPoint3& farCorner = a_corners[k + 4];
+			RE::NiPoint3 dir = farCorner - nearCorner;
+			dir.Unitize();
+			farCorner -= dir * a_pull;
+		}
+	}
+
 	/** @brief Projects origin + each corner through a camera's worldToCam and port; a failed projection keeps that slot's last value. */
 	void ProjectCorners(const float (&a_worldToCam)[4][4], const RE::NiRect<float>& a_port, const RE::NiPoint3& a_origin,
 		const std::array<RE::NiPoint3, kHullPoints>& a_corners, std::array<RE::NiPoint3, kHullPoints>& a_screen, std::array<HullPoint, kHullPoints>& a_points)
@@ -863,7 +880,7 @@ namespace DCLF::Features::Shadows::Native
 				const RE::NiPoint3 farPoint{ end * dir.x + viewPos.x, end * dir.y + viewPos.y, end * dir.z + viewPos.z };
 				desc.clipPlanes.cullingPlanes[1] = PlaneAt({ -dir.x, -dir.y, -dir.z }, farPoint);
 
-				// The slice's corners: the previous end (the near plane for the first), then this end.
+				// The slice's corners: the previous slice's far corners, pulled back to this slice's start (the near plane for the first), then this end.
 				for (std::uint32_t k = 0; k < 4; ++k)
 					corners[k] = corners[k + 4];
 				CascadeCorners(corners.data() + 4, dir, up, right, end);
@@ -894,6 +911,7 @@ namespace DCLF::Features::Shadows::Native
 				PlaneSet planes = ClearedPlanes();
 				FitCullPlanes(planes, corners, hull, hullCount, axis, snapped, farthest);
 				WriteCustomPlanes(*desc.cullingProcess, planes);
+				PullBackFarCorners(corners, overlap * kTwo);
 				const float depthFar = bounds.maxZ * kDepthScale + kDepthPad;
 				const float depthNear = bounds.minZ * kDepthScale - kDepthPad;
 
@@ -1172,7 +1190,7 @@ namespace DCLF::Features::Shadows::Native
 			const auto& w = fc.world.rotate;
 			const RE::NiPoint3 axis{ w.entry[0][0], w.entry[1][0], w.entry[2][0] };
 
-			// The slice's corners: the previous end (the near plane for the first), then this end.
+			// The slice's corners: the previous slice's far corners, pulled back to this slice's start (the near plane for the first), then this end.
 			for (std::uint32_t k = 0; k < 4; ++k)
 				corners[k] = corners[k + 4];
 			CascadeCorners(corners.data() + 4, axes.dir, axes.up, axes.right, fit.end[i]);
@@ -1209,6 +1227,9 @@ namespace DCLF::Features::Shadows::Native
 			// The casters of the drawn slice.
 			cascade.caster = CasterPlanes(corners, screen, points, axis, snapped);
 			cascade.cull = cascade.caster;
+			// The next slice starts where the fit started it: the next start is this end less twice the overlap.
+			if (i + 1 < count)
+				PullBackFarCorners(corners, fit.end[i] - fit.start[i + 1]);
 
 			// The box: kept when it covers the drawn slice, else moved by whole texels and grown only as needed.
 			RE::NiFrustum frustum = fc.frustum;

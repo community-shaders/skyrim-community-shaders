@@ -1,0 +1,63 @@
+# The user's Save118 on the forest road near Meeko's Shack: a thin unshadowed line across the canopy's shadow where the sun's
+# first cascade hands over to the second. Time held at the save's hour and the camera left where the save has it; a shot six
+# seconds after world-ready, then a DCLF capture (its screen/used/Engine-kSHADOW_MASK.jpg shows the mask).
+# Compose it: d3d11+cascade-seam (the reference), native-vulkan+cascade-seam, native-d3d12+cascade-seam, guest+cascade-seam.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+save = "Save118_00000000_0_507269736F6E6572_Tamriel_000001_20261218063119_1_1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "road"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+# The capture writes its folders on a worker after its three seconds.
+[[steps]]
+at = "previous"
+frames = 1
+do = "exit"
+wait = "elapsed"
+wait_s = 15
