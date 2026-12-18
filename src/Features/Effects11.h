@@ -236,7 +236,7 @@ public:
 	float3 directLightingUngradeScale = { 1.0f, 1.0f, 1.0f };
 
 	/**
-	* @brief What the render graph's declarations follow (frame revision plan, 6.10 and 6.11). Not saved.
+	* @brief What the render graph's declarations follow. Not saved.
 	* The writers below raise them: Effects11's SettingManager, its effects' UI variables, reloads and shader cache clears.
 	*/
 	static constexpr std::uint32_t kVolumetricRaysBit = 1u;

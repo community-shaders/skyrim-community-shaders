@@ -220,7 +220,7 @@ namespace
 	constexpr std::uint32_t kTextureRows = static_cast<std::uint32_t>(std::size(kTextures));
 
 	/**
-	* @brief The graph textures, declared on first use and kept for the session (frame revision plan, 6.11).
+	* @brief The graph textures, declared on first use and kept for the session.
 	* A kept row is declared on DisplaySize: a new display size is a new version of it, adopted with a frame revision.
 	* A Transient row is a declared transient: each plan makes its own at the plan's display size, aliased in its builds' pool.
 	*/

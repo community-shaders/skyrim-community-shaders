@@ -17,7 +17,7 @@
 * The D3D11 path's passes at the PostComposite anchor. A run gate holds each effect's draws, so an effect that is off this
 * frame does no work and the recordings are kept. Effects11's Draw* functions decide the frame, then hand it here.
 * The five half-size textures are declared on the display size and the rays' toggles, the programs on kMAIN's format and the
-* shader cache clears, and the client on its inputs (frame revision plan, 6.10). So a new size, toggle or program switches in
+* shader cache clears, and the client on its inputs. So a new size, toggle or program switches in
 * with a frame revision. While the graph runs them, Effects11 reads the adopted toggles (raysToggles.Adopted()), and the
 * effects drawn are those of the registration the frame's schedule holds (DeclaredClientOf::Held), so a toggle never draws a frame on D3D11.
 * D3D11 still draws them in a frame whose inputs the graph cannot read and in a frame kind with no stage for them.

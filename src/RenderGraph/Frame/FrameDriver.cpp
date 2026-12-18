@@ -336,7 +336,7 @@ namespace RenderGraph::Frame::Driver
 	namespace
 	{
 		/**
-		* @brief The missed-writer check of frame revision plan 6.3, in development builds only. A bound CS::Setting whose value
+		* @brief The missed-writer check, in development builds only. A bound CS::Setting whose value
 		* changed with no raise is logged once and is a tap error. It only reports and never feeds a revision.
 		*/
 		void CheckSettingsWriters()

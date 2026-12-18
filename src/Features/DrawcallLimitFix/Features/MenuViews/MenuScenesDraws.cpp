@@ -1,7 +1,7 @@
 // The menu scenes family's render graph side. One client per batch at the EngineDraws anchor draws its draws in order.
 // The menu clients are steps of the UI stage in every frame kind; the world membranes' client is a step of the deferred+water stage.
 // The draw list is a frame input stored per run, so the stage's kept recording never changes with the draws.
-// The clients are declared at setup and registered by the next frame revision (frame revision plan, 6.19).
+// The clients are declared at setup and registered by the next frame revision.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>

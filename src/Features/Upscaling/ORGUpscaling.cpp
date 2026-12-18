@@ -239,7 +239,7 @@ struct ORGUpscaling::Impl
 	std::shared_ptr<org::LatchBlock> latch;
 	std::shared_ptr<RenderGraph::RunGate> upscaleGate, hudlessGate;
 
-	// Declared on variables (frame revision plan 6.14). Their extents change only at adoption.
+	// Declared on variables. Their extents change only at adoption.
 	RenderGraph::Frame::DeclaredTexture2D upscaled;
 	std::array<RenderGraph::Frame::DeclaredTexture2D, kHudlessFormats.size()> hudless;
 	RenderGraph::Frame::DeclaredClient upscaleClient, hudlessClient;

@@ -11,7 +11,7 @@
 *
 * The D3D11 chain as compute passes at the DeferredPasses anchor. Each dispatch goes through its run gate entry, which the
 * commit opens with this frame's group counts, so a kept recording follows dynamic resolution.
-* Its textures, programs and client follow the frame revisions (frame revision plan 6.6): the textures the next frame reads
+* Its textures, programs and client follow the frame revisions: the textures the next frame reads
 * are declared on the display size and the settings that make them exist, one texel while they do not; the programs on the
 * define settings; the client on the shape settings, with the transients made at each registration. The composite's inputs
 * are four published slots, exported to D3D11, which read zero while SSGI is off. A history reset is a gated clear the commit
