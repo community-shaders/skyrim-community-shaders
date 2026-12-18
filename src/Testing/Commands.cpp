@@ -2280,6 +2280,41 @@ namespace Testing
 				queue->AddMessage(RE::BSFixedString(a_arg.substr(0, equals)), a_arg.substr(equals + 1) == "show" ? RE::UI_MESSAGE_TYPE::kShow : RE::UI_MESSAGE_TYPE::kHide, nullptr);
 				return true;
 			});
+			// "msgbox": <button index>, pressed on the open message box as its movie presses it (the menu's buttonPress callback), so the
+			// box's own callback runs and the box closes. For prompts a run cannot answer with keys, such as a save's missing content.
+			RegisterCommand("msgbox", [](const std::string& a_arg, std::string& a_error) {
+				int button = -1;
+				if (std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), button).ec != std::errc{} || button < 0) {
+					a_error = fmt::format("'{}' is not a button index", a_arg);
+					return false;
+				}
+				AddTask([button] {
+					auto* ui = RE::UI::GetSingleton();
+					auto menu = ui ? ui->GetMenu<RE::MessageBoxMenu>() : nullptr;
+					if (!menu || !menu->uiMovie) {
+						logger::warn("[TEST] msgbox: no message box is open");
+						return;
+					}
+					struct Find : RE::FxDelegateHandler::CallbackProcessor
+					{
+						RE::FxDelegateHandler::CallbackFn* press = nullptr;
+						void Process(const RE::GString& a_name, RE::FxDelegateHandler::CallbackFn* a_method) override
+						{
+							if (std::string_view(a_name.c_str()) == "buttonPress")
+								press = a_method;
+						}
+					} find;
+					menu->Accept(&find);
+					if (!find.press) {
+						logger::warn("[TEST] msgbox: the message box has no buttonPress callback");
+						return;
+					}
+					const RE::GFxValue index(static_cast<double>(button));
+					find.press(RE::FxDelegateArgs(RE::GFxValue(), menu.get(), menu->uiMovie.get(), &index, 1));
+					logger::info("[TEST] msgbox: button {} pressed", button);
+				});
+				return true;
+			});
 			// "lockpick": the nearest door or container within 4096 units of the player gets a novice lock, the player a lockpick, and the
 			// player activates it, so the lockpicking menu opens with its 3D lock (UI3DSceneManager's scheme 7).
 			RegisterCommand("lockpick", [](const std::string&, std::string&) {
