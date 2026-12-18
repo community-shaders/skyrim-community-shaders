@@ -183,6 +183,11 @@ namespace Skin
 		lightingOutput.transmission = min(sssTransmittance * context.lightColor * context.softShadow * material.BaseColor, context.lightColor);
 	}
 
+	float DiffuseAO(MaterialProperties material)
+	{
+		return MultiBounceAO(material.BaseColor, material.AO).y;
+	}
+
 	void SkinIndirectLobeWeights(
 		out IndirectLobeWeights lobeWeights,
 		MaterialProperties material,
@@ -210,13 +215,10 @@ namespace Skin
 		horizon *= horizon;
 		lobeWeights.specular *= horizon;
 
-		float3 diffuseAO = material.AO;
 		float3 specularAO = SpecularAOLagarde(NdotV, material.AO, averageRoughness);
-
-		diffuseAO = MultiBounceAO(material.BaseColor, diffuseAO.x).y;
 		specularAO = MultiBounceAO(material.F0, specularAO.x).y;
 
-		lobeWeights.diffuse *= diffuseAO;
+		lobeWeights.diffuse *= DiffuseAO(material);
 		lobeWeights.specular *= specularAO;
 	}
 
