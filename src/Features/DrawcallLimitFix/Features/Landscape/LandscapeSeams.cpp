@@ -3,14 +3,14 @@
 // pool read at t39. Row 0 is all zero, so its valid flag is off.
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Extensions/FrameRowSets.h"
+#include "SceneRenderer/Extensions/ShadingFields.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "EnginePorts/Textures/GpuTextures.h"
+#include "SceneRenderer/Runtime/KeptState.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
+#include "SceneRenderer/Shading/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Features/Landscape/Landscape.h"
 
 #include <algorithm>

@@ -9,19 +9,19 @@
 #include <memory>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Api/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/AncestorValues.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
+#include "SceneRenderer/Api/CoordinatorComponents.h"
+#include "SceneRenderer/Extensions/AncestorValues.h"
+#include "SceneRenderer/Extensions/Views.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Async/LatestSlot.h"
 #include <ORGModuleServices/Async/PublicationLog.h>
 #include <ORGModuleServices/RetirementChain.h>
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
-#include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
-#include "Features/DrawcallLimitFix/Core/Shading/GeometryPort.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Publication.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/SharedBindings.h"
+#include "SceneRenderer/Scene/SceneWake.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
+#include "SceneRenderer/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Shading/GeometryPort.h"
+#include "SceneRenderer/Scene/Model/Publication.h"
+#include "SceneRenderer/Scene/Coordinator/SharedBindings.h"
 
 namespace DCLF
 {

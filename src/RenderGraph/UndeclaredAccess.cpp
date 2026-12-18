@@ -1,11 +1,11 @@
 #include "RenderGraph/UndeclaredAccess.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 
 #include <mutex>
 #include <set>
 
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Utils/D3D.h"

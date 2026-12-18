@@ -3,7 +3,7 @@
 
 #include "Features/TerrainBlending.h"
 #include "Profiler.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "State.h"
 
 void HiZPyramid::SetupResources()

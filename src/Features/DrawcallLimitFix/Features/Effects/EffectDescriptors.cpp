@@ -2,13 +2,13 @@
 // Pure functions of the records, the live toggles and whether Light Limit Fix is loaded.
 
 #include "Features/DrawcallLimitFix/Features/Effects/EffectDescriptors.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Extensions/ClassifyInputs.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::Effects
 {

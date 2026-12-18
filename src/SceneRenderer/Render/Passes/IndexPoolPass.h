@@ -2,8 +2,8 @@
 
 // The index pool's copy pass, made for the main and shadow epochs.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/PassContext.h"
 
 #include <Render/PassBuilders.h>
 

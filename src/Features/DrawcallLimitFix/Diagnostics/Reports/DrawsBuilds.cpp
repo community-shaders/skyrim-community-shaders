@@ -1,5 +1,5 @@
 #include "Draws.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
 
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsState.h"
 

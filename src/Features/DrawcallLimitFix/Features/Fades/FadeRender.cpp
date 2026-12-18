@@ -3,11 +3,11 @@
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Render/Direct/Cull.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 namespace DCLF::Features::Fades
 {

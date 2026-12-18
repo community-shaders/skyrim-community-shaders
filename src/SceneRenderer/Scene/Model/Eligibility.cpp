@@ -1,13 +1,13 @@
 // The eligibility rules that need more than a header. Pure functions of the records passed in, called on the scene lane and the render thread.
 
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Eligibility.h"
+#include "SceneRenderer/Scene/Model/Eligibility.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/SkinPalettes.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/EngineAccess/SkinPalettes.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 #include <mutex>
 #include <unordered_set>

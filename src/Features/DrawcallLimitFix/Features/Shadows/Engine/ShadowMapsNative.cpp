@@ -12,15 +12,15 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Handoff/ShadowViews.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
 #include "Snapshot/ShadowCameras.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowFrame.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Render/Shadow/ShadowFrame.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Utils/Zones.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Skeleton/SkeletonSites.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/Skeleton/SkeletonSites.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 
 #include <array>

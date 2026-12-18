@@ -3,11 +3,11 @@
 
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransforms.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PayloadProducts.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/MainRows.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/PayloadProducts.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Render/Payload/MainRows.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
 #include <algorithm>
 #include <cstdint>

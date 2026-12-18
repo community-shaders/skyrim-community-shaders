@@ -2,7 +2,7 @@
 
 #include "Internal.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/Registry.h"
 
 namespace DCLF::Api
 {

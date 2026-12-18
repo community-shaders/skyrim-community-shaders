@@ -1,4 +1,4 @@
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
 
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/ProgramService.h"

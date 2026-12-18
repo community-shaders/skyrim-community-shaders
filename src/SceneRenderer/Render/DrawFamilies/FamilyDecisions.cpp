@@ -1,8 +1,8 @@
 // The draw families' frame decisions on the render thread. Each taken family decides, the result is published as the
 // frame's ownership, and the pipeline lane is asked for the slot's pipelines.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Direct/Sites.h"
 
 #include <algorithm>
 

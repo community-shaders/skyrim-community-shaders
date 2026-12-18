@@ -1,12 +1,12 @@
 // What the scene's buffer set must hold for a revision made now, computed on the snapshot builder.
 // A set is sealed only once it holds every requirement, so a shape made from it never indexes past a buffer.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/DeferredRanges.h"
+#include "SceneRenderer/Extensions/FrameRowSets.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/PooledBackings.h"
 #include "RenderGraph/Fatal.h"
 
 #include <ORGModuleServices/ElasticCapacity.h>

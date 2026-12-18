@@ -10,9 +10,9 @@
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include "RenderGraph/FrameAnchors.h"
 
 #include <algorithm>

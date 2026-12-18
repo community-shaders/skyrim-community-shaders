@@ -1,5 +1,5 @@
-#include "RenderGraph/Engine/LoadingScreen/LoadingScreen.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "EnginePorts/LoadingScreen/LoadingScreen.h"
+#include "RenderGraph/Native/Native.h"
 
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"

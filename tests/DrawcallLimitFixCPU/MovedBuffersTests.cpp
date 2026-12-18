@@ -1,9 +1,9 @@
 // A buffer's move must reach every user that keeps its place across frames: each by a cursor of its own, whatever the others read and
 // whenever it gets to look, and the index pool must never copy from a place nobody leases any more.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/MovedBuffers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexRanges.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/State/BufferSlots.h"
+#include "SceneRenderer/Gpu/MovedBuffers.h"
+#include "SceneRenderer/Render/Resources/IndexRanges.h"
+#include "SceneRenderer/Scene/Coordinator/State/BufferSlots.h"
 
 #include <chrono>
 #include <cstdio>

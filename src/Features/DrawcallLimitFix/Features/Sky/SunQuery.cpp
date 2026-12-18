@@ -4,8 +4,8 @@
 
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Queries/OcclusionQueries.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/Queries/OcclusionQueries.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 

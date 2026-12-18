@@ -1,6 +1,6 @@
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 
 namespace DCLF::Features::Fades

@@ -5,9 +5,9 @@
 #include "Features/DrawcallLimitFix/Features/Faces/Faces.h"
 #include "Features/DrawcallLimitFix/Features/Faces/FaceSnapshots.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Scene/Model/SceneMirror.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
 #include <ankerl/unordered_dense.h>
 

@@ -5,11 +5,11 @@
 // newer ones, and the draws point into the copy by their payload's animated slots.
 
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransformsPool.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/WriterPublish.h"
+#include "SceneRenderer/Runtime/KeptState.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 #include "Utils/Zones.h"
 #include "RenderGraph/Fatal.h"
 #include "Simulation/Publication.h"

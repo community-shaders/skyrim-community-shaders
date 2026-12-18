@@ -1,7 +1,7 @@
 // Image Based Lighting: its SH (t76, t77) and static cubemaps (t78, t79) as frame textures. Callbacks read the feature live.
 
 #include "Features/DrawcallLimitFix/Integrations/IBL/IBL.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
 
 #include "State.h"
 

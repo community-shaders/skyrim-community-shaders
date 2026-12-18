@@ -8,7 +8,7 @@
 #include "Globals.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/DxvkOrgInterop.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/ImageRegistry.h"

@@ -7,7 +7,7 @@
 // - PS: TexBase sampled at TEXCOORD, with red and blue swapped. The CPU decoder writes each pixel in BGRA order into an
 //   R8G8B8A8_UNORM texture, and this swap puts the channels back.
 //
-// The ORG build (CS_ORG_BINDLESS, src/RenderGraph/Engine/Bink/BinkGraph.cpp) has no vertex buffer. The vertex stage makes the
+// The ORG build (CS_ORG_BINDLESS, src/EnginePorts/Bink/BinkGraph.cpp) has no vertex buffer. The vertex stage makes the
 // engine's quad from the tile's rectangle in the push block. Its corners are top left, bottom left, bottom right, top right, as
 // BSMovie::CreateTileQuad (SE 0x1410a2720) builds them, drawn as triangles 0-1-2 and 0-2-3. Every tile is one region of a
 // single movie texture there, so the push block also gives the tile's texture coordinates in it, and the pixel stage clamps to

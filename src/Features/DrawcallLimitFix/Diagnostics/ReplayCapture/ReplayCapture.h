@@ -5,7 +5,7 @@
 // list, with a marker. The cs-test command dclf:capture arms the dump: at a frame's end the render thread waits for the GPU, takes the
 // recordings whose markers say they ran, walks every descriptor slot they can reach and writes a dump that pascal-fetch-bench replays.
 
-#include "Features/DrawcallLimitFix/Core/Observe/ReplayNotes.h"
+#include "SceneRenderer/Observe/ReplayNotes.h"
 
 #include <rhi.h>
 

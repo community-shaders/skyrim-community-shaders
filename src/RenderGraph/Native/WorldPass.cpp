@@ -1,13 +1,13 @@
 // The render state of CS's points inside native's Main::RenderWorld, from CS's frame. See WorldPass.h.
 
-#include "RenderGraph/Engine/Native/WorldPass.h"
+#include "RenderGraph/Native/WorldPass.h"
 
 #include "Deferred.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
-#include "RenderGraph/Engine/Native/EngineAccess.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Native/RenderScene.h"
+#include "EnginePorts/ImageSpace/ImageSpace.h"
+#include "EnginePorts/ImageSpace/ImageSpaceBlock.h"
+#include "RenderGraph/Native/EngineAccess.h"
+#include "RenderGraph/Native/Native.h"
+#include "RenderGraph/Native/RenderScene.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 

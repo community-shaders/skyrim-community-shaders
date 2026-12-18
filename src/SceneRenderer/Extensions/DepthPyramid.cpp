@@ -1,8 +1,8 @@
 // The depth pyramid's entry, setup and state.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/DepthPyramid.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/DepthPyramid.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/PassContext.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::Extensions

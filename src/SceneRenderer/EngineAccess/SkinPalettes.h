@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
 namespace DCLF::SkinPalettes
 {

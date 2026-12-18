@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneTree.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeCheck.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/Gpu/SceneTree.h"
+#include "SceneRenderer/Gpu/SceneTreeCheck.h"
 
 #include <cstdint>
 #include <functional>

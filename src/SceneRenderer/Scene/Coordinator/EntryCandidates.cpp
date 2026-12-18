@@ -4,9 +4,9 @@
 #include "Internal.h"
 #include "Utils/Zones.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Render/Dropped.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
 
 #include <array>
 #include <atomic>

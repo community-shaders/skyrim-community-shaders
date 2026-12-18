@@ -2,17 +2,17 @@
 // it with the mirror first, and the retired batch goes back through the retirement chain.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/EngineAccess/SceneClock.h"
 #include "Utils/Zones.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
-#include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
-#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Shading/MaterialWrites.h"
+#include "SceneRenderer/EngineAccess/ShellState.h"
+#include "SceneRenderer/Render/LoadHold.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 #include "TextureStreaming/Streamer.h"
 

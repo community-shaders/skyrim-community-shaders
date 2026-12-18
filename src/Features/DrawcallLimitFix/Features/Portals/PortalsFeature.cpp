@@ -5,15 +5,15 @@
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 #include "Features/DrawcallLimitFix/Features/Portals/RoomVisibility.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 #include "Testing/Testing.h"
 
 #include <atomic>

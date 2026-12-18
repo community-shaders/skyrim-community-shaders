@@ -1,9 +1,9 @@
 #include "SkinPartitionWatch.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
 #include "RenderGraph/FrameAnchors.h"
 
 #include <ankerl/unordered_dense.h>

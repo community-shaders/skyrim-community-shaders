@@ -2,20 +2,20 @@
 // and table snapshots it carries. Scene lane.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
+#include "SceneRenderer/EngineAccess/SceneClock.h"
 #include "Utils/Zones.h"
 
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Render/Dropped.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
+#include "SceneRenderer/Extensions/Views.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Settings/Toggles.h"
+#include "SceneRenderer/Observe/Observation.h"
 
 #include <algorithm>
 #include <atomic>

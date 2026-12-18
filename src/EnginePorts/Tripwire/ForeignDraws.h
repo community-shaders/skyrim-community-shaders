@@ -12,7 +12,7 @@
 #include <mutex>
 #include <string_view>
 
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 
 /**
  * @brief Other plugins' draws on the engine's context, in guest mode (DXVK with the render graph) and native mode.

@@ -1,7 +1,7 @@
 // Lanes: CS's shared scheduler and the lanes that run on it.
 #include "RenderGraph/Async/Lanes.h"
 
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 #include "RenderGraph/Fatal.h"
 #include "Utils/Switches.h"
 #include "Scheduling/EngineJobs.h"

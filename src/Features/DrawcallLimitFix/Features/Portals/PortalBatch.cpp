@@ -1,12 +1,12 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatch.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContext.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
 
 #include <array>
 #include <cstddef>

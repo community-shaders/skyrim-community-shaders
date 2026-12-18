@@ -3,9 +3,9 @@
 // The translation of GRenderer calls into the graph's display list, which the renderer's vtable slots (Renderer.cpp) drive. For
 // Renderer.cpp and Translation.cpp only.
 
-#include "RenderGraph/Engine/Scaleform/Display.h"
-#include "RenderGraph/Engine/Scaleform/GRendererLayout.h"
-#include "RenderGraph/Engine/Scaleform/UiStream.h"
+#include "EnginePorts/Scaleform/Display.h"
+#include "EnginePorts/Scaleform/GRendererLayout.h"
+#include "EnginePorts/Scaleform/UiStream.h"
 
 #include <array>
 #include <atomic>

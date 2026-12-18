@@ -2,11 +2,11 @@
 
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Scaleform/Scaleform.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/Scaleform/Scaleform.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
+#include "SceneRenderer/Settings/Switches.h"
 
 #include "RenderGraph/Fatal.h"
 #include "Utils/Switches.h"

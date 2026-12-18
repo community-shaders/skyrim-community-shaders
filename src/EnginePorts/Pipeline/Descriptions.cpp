@@ -1,12 +1,12 @@
-#include "RenderGraph/Engine/Pipeline/Descriptions.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "EnginePorts/Pipeline/Descriptions.h"
+#include "RenderGraph/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Utils/Switches.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Pipeline/StateConversion.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Pipeline/StateConversion.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "State.h"
 #include "Utils/Logging.h"

@@ -2,8 +2,8 @@
 
 // The passes Core registers, made by the sources that define them. Included only by this folder's sources, after Internal.h.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Api/Passes.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Api/Passes.h"
 
 namespace DCLF::Draws
 {

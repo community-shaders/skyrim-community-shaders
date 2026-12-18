@@ -28,7 +28,7 @@
 // screen-sized buffers and the session's size changes, the findings in screen/summary.txt (Diagnostics/Screen/ScreenCapture.h).
 // It and the screenshot are taken before the timings start, whose switch records every pass again.
 // In native it also holds a ui folder: the UI trace of the window's first presents, every menu and HUD draw with the textures
-// it read and what they resolved to, the CS UI texture census and dumps of those textures (RenderGraph/Engine/Scaleform/UiTrace.h;
+// it read and what they resolved to, the CS UI texture census and dumps of those textures (EnginePorts/Scaleform/UiTrace.h;
 // ui/README.txt says how to read it).
 // The render thread drives it from Present. The scene lane writes its sections at a pass's end. A worker writes and zips the rest.
 

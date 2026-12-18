@@ -1,7 +1,7 @@
 // The closed set of Utility techniques the view pipelines compose, for the startup stage batch.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowTechniques.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Shadow/ShadowTechniques.h"
 
 #include <algorithm>
 

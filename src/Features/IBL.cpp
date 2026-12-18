@@ -10,7 +10,7 @@
 #include "Effects11.h"
 #include "Effects11/SettingManager.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 
 #include "../I18n/I18n.h"
 #include <DDSTextureLoader.h>

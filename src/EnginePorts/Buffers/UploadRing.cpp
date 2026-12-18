@@ -1,6 +1,6 @@
 // One upload ring for the engine's dynamic buffers and constants. See UploadRing.h.
 
-#include "RenderGraph/Engine/Buffers/UploadRing.h"
+#include "EnginePorts/Buffers/UploadRing.h"
 
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/RenderGraphRuntime.h"

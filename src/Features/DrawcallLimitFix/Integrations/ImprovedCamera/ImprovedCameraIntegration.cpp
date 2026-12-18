@@ -6,7 +6,7 @@
 #include "Compat/Compat.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Settings/Switches.h"
 
 namespace DCLF::Integrations::ImprovedCamera
 {

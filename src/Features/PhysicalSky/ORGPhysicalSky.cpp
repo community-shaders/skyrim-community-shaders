@@ -2,14 +2,14 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/PhysicalSky/ORGPhysicalSky.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 
 #include "Buffer.h"
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
 #include "Features/CloudShadows/ORGCloudShadows.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/PhysicalSky.h"
 #include "Features/PhysicalSky/ORGVolumetricClouds.h"
@@ -23,7 +23,7 @@
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/D3D11Wrapper.h"
 #include "RenderGraph/DepthViewSource.h"
-#include "RenderGraph/Engine/Targets/TargetRef.h"
+#include "EnginePorts/Targets/TargetRef.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Observed.h"

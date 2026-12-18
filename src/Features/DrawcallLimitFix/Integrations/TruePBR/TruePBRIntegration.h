@@ -5,7 +5,7 @@
 // its own material classes, its landscape layers at t80-t91, glints property bits, Lighting pass rules, the glints noise at t20 and a parity.
 // The pass rules apply whether or not TruePBR is loaded. The contributor is only active while it is loaded.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <array>
 #include <cstdint>

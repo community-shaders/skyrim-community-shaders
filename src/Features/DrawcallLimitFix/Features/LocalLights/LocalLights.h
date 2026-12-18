@@ -6,7 +6,7 @@
 // LightContextResources publishes the selected lights' portal contexts to the GPU.
 // The caster side is in Shadows/Local. Core keeps the shared shadow engine.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 

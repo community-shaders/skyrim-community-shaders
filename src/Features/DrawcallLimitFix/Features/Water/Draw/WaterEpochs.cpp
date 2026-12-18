@@ -8,12 +8,12 @@
 // - Geometry group 10's batch, just before the water batch, reaches neither. Its water (the wading surface) is the water family's, before DCLF's surface.
 
 // Main/Resources.h first: volk must precede every Vulkan header of the translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Epochs.h"
+#include "SceneRenderer/Render/Main/Resources.h"
+#include "SceneRenderer/Extensions/DeferredRanges.h"
+#include "SceneRenderer/Extensions/Triggers.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Render/Passes/DeferredRanges.h"
+#include "SceneRenderer/Render/Revision/Epochs.h"
 #include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"

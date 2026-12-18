@@ -9,8 +9,8 @@
 //
 // Threads: CullBatch runs on any pool thread, a CullFrame is immutable once published, and KickCpuFrameState runs on the render thread.
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Render/Direct/Direct.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 #include <ORGModuleServices/RecordingPools.h>
 

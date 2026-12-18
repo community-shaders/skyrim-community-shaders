@@ -4,7 +4,7 @@
 
 #include "StreamlineInternal.h"
 
-#include "../../RenderGraph/Engine/Native/Native.h"
+#include "../../RenderGraph/Native/Native.h"
 #include "ORGUpscaling.h"
 
 #include <atomic>

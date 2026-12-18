@@ -3,10 +3,10 @@
 // Fades' render side. FadeScene holds the per-scene GPU resources for fade roots.
 // FadeWriteBack carries fade events read back from the GPU to the main thread, which writes them into engine nodes.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
-#include "Features/DrawcallLimitFix/Core/Render/Readback/Readbacks.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Readback/Readbacks.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeLayout.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRecords.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatch.h"

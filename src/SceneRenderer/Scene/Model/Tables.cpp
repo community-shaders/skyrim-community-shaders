@@ -1,8 +1,8 @@
 // SceneTables' slot and column maintenance. Runs on the coordinator's scene lane, on its own live tables.
 
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Internal.h"
+#include "SceneRenderer/Scene/Coordinator/Internal.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF

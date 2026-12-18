@@ -10,10 +10,10 @@
 // draws write the same layers.
 // The sun's occlusion query draw is the graph's too (docs/development/engine/occlusion-queries.md).
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Integrations/PhysicalSky/PhysicalSky.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Snapshot/Retire.h"

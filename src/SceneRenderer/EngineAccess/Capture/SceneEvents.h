@@ -9,13 +9,13 @@
 #include <string_view>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
+#include "SceneRenderer/EngineAccess/Capture/ChangeOrder.h"
+#include "SceneRenderer/EngineAccess/Capture/LoadedCapture.h"
+#include "SceneRenderer/EngineAccess/Capture/LoadedCheck.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneTracker.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
+#include "SceneRenderer/Scene/SceneWake.h"
 #include "RenderGraph/Async/EventQueue.h"
 
 namespace DCLF::Scene

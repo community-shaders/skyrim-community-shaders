@@ -1,6 +1,6 @@
 // The pipeline key sources: the local manifest and the shipped one.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineKeySource.h"
+#include "SceneRenderer/Gpu/Pipelines/PipelineKeySource.h"
 
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Backend.h"

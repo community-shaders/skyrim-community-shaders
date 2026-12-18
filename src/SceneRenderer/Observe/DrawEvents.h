@@ -3,8 +3,8 @@
 // Hook points of the draws area, for the diagnostics observers. Each is announced with Diagnostics::Notify on the thread its
 // comment names. An event that hands something back carries a reference the main path pre-fills with its own answer.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexRanges.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Resources/IndexRanges.h"
 #include "Snapshot/ShadowCameras.h"
 
 namespace DCLF::Diagnostics

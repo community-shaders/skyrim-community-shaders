@@ -4,17 +4,17 @@
 // every other set's pass skips at execution. The passes' lists are kept per skip answer, so nothing records per frame.
 
 // Main/Resources.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DrawHelpers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexPool.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Epochs.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
+#include "SceneRenderer/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Passes/DeferredRanges.h"
+#include "SceneRenderer/Extensions/DeferredRanges.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Render/Direct/Sites.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Render/Passes/DrawHelpers.h"
+#include "SceneRenderer/Render/Resources/IndexPool.h"
+#include "SceneRenderer/Render/Revision/Epochs.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
 
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/Frame/Recipe.h"

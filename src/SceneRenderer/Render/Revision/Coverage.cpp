@@ -1,17 +1,17 @@
 // The frame's side of the scene revisions, on the render thread. It runs the build point, posts revision inputs, and decides
 // at the frame's start which epochs the adopted snapshot covers.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/BuildState.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Render/Direct/Sites.h"
+#include "SceneRenderer/Render/Passes/DeferredRanges.h"
+#include "SceneRenderer/Render/Epochs/BuildState.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/FrameRowSets.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
 
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/RecipeTable.h"

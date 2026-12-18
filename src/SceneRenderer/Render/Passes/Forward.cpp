@@ -1,7 +1,7 @@
 // The forward sort for the colour epoch and the views, and the frame slot addresses that draw passes outside IndirectDraws push.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Passes/PassesInternal.h"
 
 #include <Render/PassBuilders.h>
 

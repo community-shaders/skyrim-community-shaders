@@ -8,9 +8,9 @@
 #include <d3d11.h>
 #include <winrt/base.h>
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialHookFrame.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPortVanilla.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Shading/MaterialHookFrame.h"
+#include "SceneRenderer/Shading/MaterialPortVanilla.h"
 
 namespace DCLF::MaterialPort
 {

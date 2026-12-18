@@ -1,8 +1,8 @@
 // Shadow epoch shapes: per-view bucket sizing, MakeShadowShape and its frame views, and the arena's fixed blocks.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowEpochs.h"
+#include "SceneRenderer/Render/Shadow/ShadowEpochs.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF

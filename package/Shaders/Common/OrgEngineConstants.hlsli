@@ -2,7 +2,7 @@
 #define __ORG_ENGINE_CONSTANTS_DEPENDENCY_HLSL__
 
 // An engine constant buffer read on ORG: the bytes the engine wrote for one draw, which the
-// engine-constants capture copied into its per-frame ring (src/RenderGraph/Engine/Constants,
+// engine-constants capture copied into its per-frame ring (src/EnginePorts/Constants,
 // docs/development/engine/constants.md).
 //
 // The ring's chunk and the offset change every frame, so a kept recording cannot hold them. The
@@ -33,7 +33,7 @@
  * PerGeometry (PS b2) and of its PerFrame (PS b12, read as FrameBuffer when the shader defines ORG_SHARED_FRAMEBUFFER_AT).
  * Source is a texture the draw reads by heap index (ORG_ENGINE_NO_SOURCE when none): the engine binds a different one
  * each time (the water flow copies' loaded textures), so a pass recorded once cannot hold it.
- * Mirrors ConstantsAt in src/RenderGraph/Engine/ImageSpace/ImageSpace.cpp.
+ * Mirrors ConstantsAt in src/EnginePorts/ImageSpace/ImageSpace.cpp.
  */
 struct OrgEngineConstantsAt
 {

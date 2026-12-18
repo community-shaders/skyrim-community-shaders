@@ -1,7 +1,7 @@
 // The order the scene pass relies on: an attach pushes its materials' captures, then its event. Whoever takes the event must find the
 // captures, even while another thread is stopped in the middle of a push of its own.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/PushStack.h"
+#include "SceneRenderer/EngineAccess/Capture/PushStack.h"
 
 #include <algorithm>
 #include <atomic>

@@ -1,9 +1,9 @@
 // Tree LOD's engine side: the refill, AddGroup, RemoveGroup and block update hooks, on any thread, push events for the mirror.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLod.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLodMirror.h"
 #include "RenderGraph/Fatal.h"

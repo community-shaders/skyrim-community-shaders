@@ -2,7 +2,7 @@
 
 // Constants for the Effect shader port (dclf-architecture.md, "The Effect shader in the forward epoch").
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 
 #include <array>
 #include <cstdint>

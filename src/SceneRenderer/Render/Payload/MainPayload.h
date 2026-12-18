@@ -2,8 +2,8 @@
 
 // The main payload a build makes for a main epoch. DCLF's pool writes it and the render thread's commit reads it.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/PayloadProducts.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/MainRows.h"
+#include "SceneRenderer/Extensions/PayloadProducts.h"
+#include "SceneRenderer/Render/Payload/MainRows.h"
 
 #include <span>
 

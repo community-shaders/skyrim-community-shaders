@@ -2,13 +2,13 @@
 #include <rhi_interop_vulkan.h>
 
 #include "ORGVolumetricShadows.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/ComputeProgram.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"

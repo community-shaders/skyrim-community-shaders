@@ -19,7 +19,7 @@
 #include "Features/ViewAtmosphere/ORGViewAtmosphere.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "State.h"
 #include "Utils/D3D.h"

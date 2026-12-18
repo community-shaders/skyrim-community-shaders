@@ -3,8 +3,8 @@
 // Coordinator components: feature state the scene coordinator keeps beside its residents, plus hooks it calls at fixed points.
 // Whatever a feature lists for the scene's members, such as table rows or owned engine nodes, follows the members through these hooks.
 
-#include "Features/DrawcallLimitFix/Api/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
+#include "SceneRenderer/Api/EngineEvents.h"
+#include "SceneRenderer/Api/ObjectContributors.h"
 
 #include <cstdint>
 #include <memory>

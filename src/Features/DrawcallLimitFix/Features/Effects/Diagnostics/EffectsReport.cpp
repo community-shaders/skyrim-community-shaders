@@ -1,12 +1,12 @@
 // Effects report lines for the Effect port's members, materials and pipelines.
 
 #include "Features/DrawcallLimitFix/Features/Effects/Effects.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ProgramFamilySlots.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/ProgramFamilySlots.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/Model/Records.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
+#include "SceneRenderer/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
 
 #include <string>

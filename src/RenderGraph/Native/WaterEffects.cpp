@@ -1,14 +1,14 @@
 // Native's SetupSunAndSky and RenderWaterEffects: the game halves on the game thread, the water draws at CS's point. See WaterEffects.h.
 
-#include "RenderGraph/Engine/Native/WaterEffects.h"
+#include "RenderGraph/Native/WaterEffects.h"
 
 #include "EngineFixes/WaterReflectionCubemapFix.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterTrace.h"
-#include "RenderGraph/Engine/CodeCheck.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
-#include "RenderGraph/Engine/Native/EngineAccess.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "EnginePorts/CodeCheck.h"
+#include "EnginePorts/ImageSpace/ImageSpace.h"
+#include "RenderGraph/Native/EngineAccess.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/GameCamera.h"
 #include "Snapshot/Publication.h"

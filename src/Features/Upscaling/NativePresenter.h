@@ -7,7 +7,7 @@ namespace FrameGen
 	/**
 	 * @brief The native swap chain as a presenter. A configuration change replaces the swap chain on the submission thread, and
 	 * the render thread sees the result with the frame revision that waited for it (FrameGen::PresentationRevision). Implemented in
-	 * RenderGraph/Engine/Native/NativeDevice.cpp, beside the swap chain it drives.
+	 * RenderGraph/Native/NativeDevice.cpp, beside the swap chain it drives.
 	 */
 	class NativePresenter final : public PresenterBase
 	{

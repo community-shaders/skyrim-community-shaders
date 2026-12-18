@@ -2,12 +2,12 @@
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"  // kFadeStatics, kFadeState
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/NodeCaptures.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
+#include "SceneRenderer/EngineAccess/Capture/ChangeOrder.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"  // kFadeStatics, kFadeState
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
+#include "SceneRenderer/Extensions/NodeCaptures.h"
+#include "SceneRenderer/Extensions/RootStates.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Fatal.h"
 

@@ -4,10 +4,10 @@
 // Included by the feature's sources.
 
 // ViewEpoch.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ViewEpoch.h"
+#include "SceneRenderer/Render/Epochs/ViewEpoch.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/Reflection.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
-#include "Features/DrawcallLimitFix/Api/Views.h"
+#include "SceneRenderer/Api/Views.h"
 
 #include <d3d11.h>
 #include <winrt/base.h>

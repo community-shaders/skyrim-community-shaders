@@ -18,8 +18,8 @@ namespace EngineZones
 
 #else
 
-#include "RenderGraph/Engine/Native/WaterEffects.h"
-#include "RenderGraph/Engine/Scaleform/Scaleform.h"
+#include "RenderGraph/Native/WaterEffects.h"
+#include "EnginePorts/Scaleform/Scaleform.h"
 #include "RenderGraph/Frame/FrameDescription.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "Utils/Runtime.h"

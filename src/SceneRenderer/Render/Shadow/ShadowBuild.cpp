@@ -1,12 +1,12 @@
 // The shadow build. It writes the shadow list, the material rows and the frame record, mostly kept across builds in ShadowKept.
 // Runs on DCLF's thread pool as part of the snapshot build. The sun and point-light exclusions are built elsewhere.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
+#include "SceneRenderer/Extensions/MaterialWrites.h"
+#include "SceneRenderer/Gpu/WriterPublish.h"
+#include "SceneRenderer/Render/Dropped.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 

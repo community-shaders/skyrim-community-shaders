@@ -2,7 +2,7 @@
 
 // The deferred ranges' draw passes and their shared epoch's submission (Api/DeferredRanges.h).
 
-#include "Features/DrawcallLimitFix/Api/Passes.h"
+#include "SceneRenderer/Api/Passes.h"
 
 #include <cstdint>
 #include <memory>

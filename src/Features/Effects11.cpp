@@ -22,7 +22,7 @@
 #include "PostProcessingMode.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "ProceduralAurora.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "SkySync.h"
 #include "State.h"

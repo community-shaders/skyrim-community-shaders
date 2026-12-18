@@ -2,8 +2,8 @@
 
 // Core's side of Api/FrameValues.h row sets: what a row set's frame start, kick and producer get. Each object is valid for that call only.
 
-#include "Features/DrawcallLimitFix/Api/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
+#include "SceneRenderer/Api/FrameValues.h"
+#include "SceneRenderer/Runtime/KeptState.h"
 
 #include <atomic>
 #include <cstddef>

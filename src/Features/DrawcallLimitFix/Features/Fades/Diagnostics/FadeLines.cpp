@@ -4,9 +4,9 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
 #include "Features/DrawcallLimitFix/Features/Fades/Diagnostics/FadeDiagnostics.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
 #include <algorithm>
 #include <string>

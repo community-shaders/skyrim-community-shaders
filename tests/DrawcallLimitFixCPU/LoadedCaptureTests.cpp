@@ -1,10 +1,10 @@
 // A capture taken at the load and used at the attach, against hooked writes in every order: WriteStamps, WriteNotes and LoadedTable.
 // "LoadedCaptureTests bench" times a write hook's mark.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedKeys.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedTable.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/WriteNotes.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/WriteStamps.h"
+#include "SceneRenderer/EngineAccess/Capture/LoadedKeys.h"
+#include "SceneRenderer/EngineAccess/Capture/LoadedTable.h"
+#include "SceneRenderer/EngineAccess/Capture/WriteNotes.h"
+#include "SceneRenderer/EngineAccess/Capture/WriteStamps.h"
 
 #include <algorithm>
 #include <array>

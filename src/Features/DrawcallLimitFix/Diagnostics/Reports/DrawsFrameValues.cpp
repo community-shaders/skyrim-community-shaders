@@ -1,9 +1,9 @@
 #include "Draws.h"
 
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsState.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameData.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.h"
+#include "SceneRenderer/Gpu/FrameData.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/LatePoses/LatePoseOverrides.h"
 
 // Frame values and frame data report lines.
 

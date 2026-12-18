@@ -29,7 +29,7 @@
 #include "Features/TreeWind.h"
 #include "Features/DrawcallLimitFix.h"
 #include "RenderGraph/Async/Lanes.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include "Plugin.h"

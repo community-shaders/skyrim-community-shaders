@@ -1,17 +1,17 @@
 // Water's program family and deferred ranges (WaterDraw.h).
 
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/WorldPass.h"
+#include "EnginePorts/Engine.h"
+#include "RenderGraph/Native/WorldPass.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
+#include "SceneRenderer/Gpu/Pipelines/ShaderPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+#include "EnginePorts/ImageSpace/ImageSpace.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "State.h"
 

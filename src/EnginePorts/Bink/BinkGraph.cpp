@@ -1,4 +1,4 @@
-#include "RenderGraph/Engine/Bink/BinkGraph.h"
+#include "EnginePorts/Bink/BinkGraph.h"
 #include "Snapshot/EngineReads.h"
 
 namespace RenderGraph::Engine::Bink
@@ -65,9 +65,9 @@ namespace RenderGraph::Engine::Bink
 #include <rhi_interop_vulkan.h>
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Bink/Bink.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/UiTargets.h"
+#include "EnginePorts/Bink/Bink.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/UiTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"

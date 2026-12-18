@@ -1,11 +1,11 @@
 // Captures the shadow and occlusion views for the shadow epoch, on the render thread: each view's target, viewport, camera and
 // constants, from DCLF's own camera. Also decides whether DCLF covers the frame's shadows.
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowEpochs.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/LoadHold.h"
+#include "SceneRenderer/Render/Shadow/ShadowEpochs.h"
 #include "Snapshot/EngineReads.h"
 
 #include <OpenRenderGraph/Host/HostOptions.h>

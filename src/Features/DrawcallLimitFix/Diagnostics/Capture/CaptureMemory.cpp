@@ -6,13 +6,13 @@
 
 #include "CaptureInternal.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 
 #include "DxvkLoader.h"
 #include "Globals.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/DxvkOrgInterop.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "TextureStreaming/Streamer.h"
 #include "Utils/FileSystem.h"

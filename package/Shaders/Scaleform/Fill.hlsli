@@ -2,7 +2,7 @@
 #define __SCALEFORM_FILL_DEPENDENCY_HLSL__
 
 // The ORG side of Scaleform's fill shaders (FillVS.hlsl, FillPS.hlsl): what the render graph's Scaleform renderer
-// (src/RenderGraph/Engine/Scaleform/) gives a draw. Only the ORG build (CS_ORG_BINDLESS) includes this file.
+// (src/EnginePorts/Scaleform/) gives a draw. Only the ORG build (CS_ORG_BINDLESS) includes this file.
 //
 // There are no vertex buffers or constant buffers. One staging buffer per display holds the display's vertices, indices and
 // one draw record per draw. The vertex stage reads its vertex by SV_VertexID: the index (when the draw is indexed), the base
@@ -10,7 +10,7 @@
 // D3D11 renderer writes into its two constant buffers (mvp and texgen for the vertex stage, cxmul and cxadd for the pixel
 // stage), so both stages compute exactly what the D3D11 shaders compute.
 //
-// The push block must match FillBlock in src/RenderGraph/Engine/Scaleform/Passes.cpp.
+// The push block must match FillBlock in src/EnginePorts/Scaleform/Passes.cpp.
 
 #	include "Common/OrgResources.hlsli"
 

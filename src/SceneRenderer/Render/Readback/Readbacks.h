@@ -4,9 +4,9 @@
 // The render thread arms and harvests, a task on DCLF's executor decodes, and the main thread writes to the engine at Main::Update's entry.
 // Features include this header directly, so it must stay self-contained.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
+#include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
 #include "RenderGraph/Fatal.h"
 #include <Render/RunReadback.h>
 

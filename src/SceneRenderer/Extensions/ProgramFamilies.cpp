@@ -1,7 +1,7 @@
 // The program families' entries and rules.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::Extensions

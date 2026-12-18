@@ -3,8 +3,8 @@
 // Core's side of Api/DepthPyramid.h: what the setup gets, the contribution's entry, and its state for the producer's pass.
 // Without a contribution there is no pyramid and culling is frustum only.
 
-#include "Features/DrawcallLimitFix/Api/DepthPyramid.h"
-#include "Features/DrawcallLimitFix/Api/Passes.h"
+#include "SceneRenderer/Api/DepthPyramid.h"
+#include "SceneRenderer/Api/Passes.h"
 
 #include <rhi.h>
 

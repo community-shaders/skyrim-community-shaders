@@ -3,8 +3,8 @@
 #if !defined(CS_RELEASE_PROFILE)
 
 #include "PoseWatch.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "EnginePorts/Engine.h"
+#include "RenderGraph/Native/Native.h"
 #include "Utils/CameraAngles.h"
 #include "Utils/Switches.h"
 #include "Simulation/Lane/Physics.h"

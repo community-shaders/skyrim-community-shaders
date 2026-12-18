@@ -1,9 +1,9 @@
 // Brings the kept stores up to a frame's tables from their change logs.
 // Only the snapshot builder calls this, one caller at a time.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
 
 namespace DCLF::Draws
 {

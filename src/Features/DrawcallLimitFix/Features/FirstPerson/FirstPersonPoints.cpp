@@ -4,12 +4,12 @@
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPersonView.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/EngineAccess/RenderThreadBudget.h"
+#include "SceneRenderer/Extensions/Triggers.h"
+#include "SceneRenderer/Extensions/Views.h"
+#include "SceneRenderer/Settings/Toggles.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 #include "Utils/VersionedRelocation.h"
 
 namespace DCLF::Features::FirstPerson

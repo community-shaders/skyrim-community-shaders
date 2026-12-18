@@ -2,9 +2,9 @@
 
 // DrawsState: the draw observers' state between hook points. Render thread unless noted.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ParityCounter.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Observe/ParityCounter.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
 #include "DrawsView.h"
 
 namespace DCLF::Diagnostics

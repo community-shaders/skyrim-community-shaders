@@ -1,7 +1,7 @@
 // A geometry slot freed and given to another mesh can get the old index buffer's address back from the device. A view set resolved
 // against the old mesh must not draw from the slot's new pool range then.
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/IndexContents.h"
+#include "SceneRenderer/Render/Direct/IndexContents.h"
 
 #include <cstdint>
 #include <cstdio>

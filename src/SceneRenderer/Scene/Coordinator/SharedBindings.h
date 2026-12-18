@@ -14,9 +14,9 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
+#include "EnginePorts/Textures/GpuTextures.h"
+#include "SceneRenderer/Scene/SceneWake.h"
+#include "SceneRenderer/Scene/Model/Lookups.h"
 
 namespace DCLF
 {

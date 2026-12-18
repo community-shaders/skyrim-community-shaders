@@ -1,5 +1,5 @@
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Textures/EngineTextures.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/Textures/EngineTextures.h"
 
 #include <DirectXTex.h>
 

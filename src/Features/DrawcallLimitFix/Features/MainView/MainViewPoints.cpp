@@ -4,12 +4,12 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "SceneRenderer/Extensions/Triggers.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/Tripwire/GuestDevice.h"
 #include "RenderGraph/Fatal.h"
 
 #include <d3d11.h>

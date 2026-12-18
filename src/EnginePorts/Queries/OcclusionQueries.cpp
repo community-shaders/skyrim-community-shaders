@@ -1,7 +1,7 @@
 // Occlusion queries the render graph counts. See OcclusionQueries.h.
 
-#include "RenderGraph/Engine/Queries/OcclusionQueries.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Queries/OcclusionQueries.h"
+#include "EnginePorts/Engine.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameClock.h"
 

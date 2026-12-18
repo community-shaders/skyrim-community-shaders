@@ -2,7 +2,7 @@
 
 // Core's side of Api/PrimaryView.h. Without a contribution, FrameDriver's main pass points do only Core's bookkeeping.
 
-#include "Features/DrawcallLimitFix/Api/PrimaryView.h"
+#include "SceneRenderer/Api/PrimaryView.h"
 
 namespace DCLF::Extensions
 {

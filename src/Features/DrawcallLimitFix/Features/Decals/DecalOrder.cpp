@@ -4,8 +4,8 @@
 #include "Features/DrawcallLimitFix/Features/Decals/DecalOrder.h"
 #include "Features/DrawcallLimitFix/Features/Decals/Decals.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
 
 #include <span>
 

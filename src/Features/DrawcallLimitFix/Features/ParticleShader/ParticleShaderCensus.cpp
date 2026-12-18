@@ -5,10 +5,10 @@
 
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShaderSnapshots.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Scene/Model/SceneMirror.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
 
 #include <array>
 #include <memory>

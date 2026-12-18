@@ -2,7 +2,7 @@
 // water passes use it. The engine uploads the constants whole (SetComputeShaderConstants), so only their layout matters.
 
 #if defined(CS_ORG_BINDLESS)
-// The ORG build (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): t0 and u0 from the heap, and the constants the engine uploaded
+// The ORG build (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): t0 and u0 from the heap, and the constants the engine uploaded
 // for this dispatch (CS b0) from the engine-constants capture through the pass's latch. The water's flow copies read a different
 // loaded texture each dispatch: its heap index is the latch's Source, which replaces t0 then.
 #	define ORG_SHARED_CONSTANTS

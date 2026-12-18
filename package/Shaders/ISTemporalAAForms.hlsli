@@ -14,7 +14,7 @@
 // marks water, and t6, the water history. The UI form writes the image and its history, the water form also the water history.
 
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the water form's pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): the slots and their samplers from the heap,
+// The ORG build of the water form's pixel stage (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): the slots and their samplers from the heap,
 // the shared constants, and PerGeometry from the engine-constants capture through the pass's latch. The vertex stage is the
 // graph's fullscreen triangle.
 #	define ORG_SHARED_CONSTANTS

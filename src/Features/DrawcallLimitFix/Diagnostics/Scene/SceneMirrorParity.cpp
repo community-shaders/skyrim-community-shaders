@@ -5,14 +5,14 @@
 #if !defined(CS_NO_DCLF_DIAGNOSTICS)
 
 #include "SceneObservers.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
+#include "SceneRenderer/EngineAccess/SceneClock.h"
 #include "Utils/Zones.h"
 #include "SceneState.h"
 
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Internal.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/Views.h"
+#include "SceneRenderer/Scene/Coordinator/Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
 
 #include <fmt/ranges.h>

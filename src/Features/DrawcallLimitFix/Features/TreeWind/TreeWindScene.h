@@ -2,7 +2,7 @@
 
 // Tree wind's scene resources. Included by the feature's sources that use them.
 
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
 
 #include "RenderGraph/ComputeProgram.h"

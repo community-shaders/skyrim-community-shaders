@@ -5,8 +5,8 @@
 // GPU layout of the TreeInstances draw family: records, rows and the list header its draws read. TreeLodCullCS.hlsl and
 // DistantTree.hlsl mirror it, so it stays compile-time. Included by the feature's sources only.
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/OwnedRows.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Gpu/OwnedRows.h"
 
 #include <array>
 #include <cstddef>

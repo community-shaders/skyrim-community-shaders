@@ -13,8 +13,8 @@
 #include <vector>
 #include <winrt/base.h>
 
-#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/NodeKinds.h"
+#include "SceneRenderer/Api/EntryRanges.h"
+#include "SceneRenderer/EngineAccess/Capture/NodeKinds.h"
 
 struct ID3D11Buffer;
 

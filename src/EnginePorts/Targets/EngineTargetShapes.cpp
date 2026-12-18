@@ -5,7 +5,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Targets/EngineTargetSetInternal.h"
+#include "EnginePorts/Targets/EngineTargetSetInternal.h"
 #include "Utils/GameThread.h"
 
 namespace RenderGraph::Engine::Targets

@@ -7,9 +7,9 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Native/WorldPass.h"
+#include "RenderGraph/Native/WorldPass.h"
 #include "Utils/Zones.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 #include "Features/DrawcallLimitFix/Features/Water/WaterNative.h"
@@ -17,7 +17,7 @@
 
 #include "Deferred.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Utils/Logging.h"
 

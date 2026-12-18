@@ -1,15 +1,15 @@
-#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
-#include "RenderGraph/Engine/Tripwire/TripwireHandles.h"
-#include "RenderGraph/Engine/Tripwire/TripwireInternal.h"
-#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
+#include "EnginePorts/Tripwire/GuestDevice.h"
+#include "EnginePorts/Tripwire/TripwireHandles.h"
+#include "EnginePorts/Tripwire/TripwireInternal.h"
+#include "EnginePorts/Buffers/EngineBuffers.h"
 #include "Snapshot/EngineReads.h"
 
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Pipeline/StateConversion.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Pipeline/StateConversion.h"
 #include "RenderGraph/Fatal.h"
 #include "Utils/Switches.h"
 #include "Utils/D3D.h"

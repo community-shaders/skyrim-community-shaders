@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Lod/LodGateComponent.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
-#include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
+#include "SceneRenderer/EngineAccess/ShellState.h"
 
 namespace DCLF::Features::Lod::Gates
 {

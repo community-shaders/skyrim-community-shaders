@@ -1,7 +1,7 @@
 // The shading and frame-globals contributions' calls.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/Registry.h"
 
 namespace DCLF::Extensions
 {

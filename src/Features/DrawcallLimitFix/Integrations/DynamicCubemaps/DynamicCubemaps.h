@@ -4,7 +4,7 @@
 // Registered so the reflection's faces, drawn before the main pass captures, read them too.
 // t30's view is the one PostDeferred bound, because the reflection state it was chosen by is reset at every Present.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 

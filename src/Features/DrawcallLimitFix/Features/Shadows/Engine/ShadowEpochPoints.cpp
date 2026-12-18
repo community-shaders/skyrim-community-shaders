@@ -2,9 +2,9 @@
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Engine/Engine.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Extensions/Triggers.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 #include <cstdint>
 

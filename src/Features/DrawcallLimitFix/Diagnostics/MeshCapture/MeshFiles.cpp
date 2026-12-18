@@ -3,7 +3,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCheck.h"
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
 

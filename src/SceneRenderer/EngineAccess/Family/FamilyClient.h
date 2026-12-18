@@ -6,8 +6,8 @@
 // Every client is declared through RenderGraph::Frame::DeclareClient, so it registers with a frame revision, never mid-frame.
 // Render thread unless a function says otherwise.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Family/DrawStorage.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
+#include "SceneRenderer/EngineAccess/Family/DrawStorage.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/FrameAnchors.h"
 

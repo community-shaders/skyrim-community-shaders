@@ -2,8 +2,8 @@
 // and the plan published when that set changes.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
 
 namespace DCLF::Scene
 {

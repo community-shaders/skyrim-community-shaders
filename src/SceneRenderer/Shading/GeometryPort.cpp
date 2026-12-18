@@ -1,14 +1,14 @@
 // GeometryPort.h's SetupGeometry port: the render thread's PipelineFrame sample and the pure block writers.
 
-#include "Features/DrawcallLimitFix/Core/Shading/GeometryPort.h"
+#include "SceneRenderer/Shading/GeometryPort.h"
 #include "Snapshot/EngineReads.h"
-#include "RenderGraph/Engine/Native/WorldPass.h"
+#include "RenderGraph/Native/WorldPass.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Snapshot/CopyGroup.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 
 #include <algorithm>
 #include <bit>

@@ -2,9 +2,9 @@
 
 // Core's side of Api/SceneResources.h: what each scene resources callback gets, the calls Core makes, and the lookup of a feature's state.
 
-#include "Features/DrawcallLimitFix/Api/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/TableFamilies.h"
+#include "SceneRenderer/Api/SceneResources.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/TableFamilies.h"
 
 #include <ORGModuleServices/GrowableBufferSet.h>
 #include <rhi.h>

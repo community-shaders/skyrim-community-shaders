@@ -60,7 +60,7 @@ namespace RE
 	class BSRenderPass;
 }
 
-#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.cpp"
+#include "SceneRenderer/Scene/Model/SceneMirror.cpp"
 
 #include <cassert>
 #include <cstdio>

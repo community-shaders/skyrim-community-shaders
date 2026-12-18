@@ -1,6 +1,6 @@
 // The classify inputs' samples and the scene passes' snapshots.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
+#include "SceneRenderer/Extensions/ClassifyInputs.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::Extensions

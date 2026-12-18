@@ -2,9 +2,9 @@
 // that reads it retains it until GPU retirement. Also holds the member batch's scratch and PortalTest on the CPU.
 
 // Helpers.h first, in its own include block, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
 
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Portals/DrawnView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatch.h"
@@ -12,15 +12,15 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
+#include "SceneRenderer/Extensions/Commits.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Gpu/PooledBackings.h"
+#include "SceneRenderer/Render/Payload/Uploads.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Resources/SceneBufferSet.h"
+#include "SceneRenderer/Render/Resources/SceneBuffers.h"
 #include "RenderGraph/Async/Retirement.h"
 #include "Snapshot/FrameCamera.h"
 #include "State.h"

@@ -7,7 +7,7 @@
 // It runs a frame ahead on the compute queue and publishes into one of two outputs by frame parity. The builds read the other
 // one, so nothing waits for this pass.
 
-#include "DrawcallLimitFix/CullEye.hlsli"
+#include "SceneRenderer/CullEye.hlsli"
 #include "DrawcallLimitFix/PortalPrograms.hlsli"
 #include "DrawcallLimitFix/PortalQueries.hlsli"
 

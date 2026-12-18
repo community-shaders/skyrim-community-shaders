@@ -3,7 +3,7 @@
 // Core's side of palette rows: the classes' entries, resolved once at install, and what their callbacks get.
 // Each callback object is valid for that call only. FrameValues runs the kick, the run and the chunks.
 
-#include "Features/DrawcallLimitFix/Api/FrameValues.h"
+#include "SceneRenderer/Api/FrameValues.h"
 
 #include <array>
 #include <atomic>

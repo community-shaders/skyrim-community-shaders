@@ -6,7 +6,7 @@
 #include "../I18n/I18n.h"
 #include "Deferred.h"
 #include "Features/SubsurfaceScattering/ORGSubsurfaceScattering.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "State.h"
 

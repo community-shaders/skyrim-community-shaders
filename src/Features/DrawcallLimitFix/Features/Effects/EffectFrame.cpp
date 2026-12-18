@@ -3,13 +3,13 @@
 // the frame's globals, which DCLF's frame start took on the game side.
 
 #include "Features/DrawcallLimitFix/Features/Effects/Effects.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
 #include "Globals.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
-#include "RenderGraph/Engine/Native/WorldPass.h"
+#include "RenderGraph/Native/WorldPass.h"
 
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
 

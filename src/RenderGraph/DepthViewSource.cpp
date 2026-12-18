@@ -2,8 +2,8 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Targets/TargetRef.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Targets/TargetRef.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 
 namespace RenderGraph
 {

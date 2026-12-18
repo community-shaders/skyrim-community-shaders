@@ -3,9 +3,9 @@
 // Core's side of Api/Views.h: each engine view's entry, resolved once at install, and what Core derives from them for per-object paths.
 // A view no feature takes has no entry, and every per-view loop skips it. The contexts for views' callbacks and work are defined here.
 
-#include "Features/DrawcallLimitFix/Api/Views.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ViewCommon.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Api/Views.h"
+#include "SceneRenderer/Extensions/ViewCommon.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 #include <array>
 #include <cstddef>

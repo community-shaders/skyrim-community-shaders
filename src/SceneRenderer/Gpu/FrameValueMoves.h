@@ -3,7 +3,7 @@
 // FrameValues' own move events. The same hooks that feed the scene pass push into these queues too.
 // FrameValues' producer is their one consumer. Neither side drains the other's queues.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
 #include "PoseWatch.h"
 #include "RenderGraph/Async/EventQueue.h"
 

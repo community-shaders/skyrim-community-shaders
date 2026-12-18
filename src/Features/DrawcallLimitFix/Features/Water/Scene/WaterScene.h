@@ -9,7 +9,7 @@
 // - WaterSceneCensus.cpp: what was tracked and classified, and the report line.
 // - WaterSceneRows.cpp: the per-object water row (a table family), the water material pool and the frame row.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <array>
 #include <bit>

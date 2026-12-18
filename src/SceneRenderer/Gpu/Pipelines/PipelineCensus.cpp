@@ -1,4 +1,4 @@
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
+#include "SceneRenderer/Gpu/Pipelines/PipelineCensus.h"
 
 #include <cstring>
 #include <mutex>

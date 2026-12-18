@@ -3,7 +3,7 @@
 
 #include "Globals.h"
 #include "I18n/I18n.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/DebugSection.h"

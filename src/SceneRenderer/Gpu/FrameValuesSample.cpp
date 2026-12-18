@@ -1,6 +1,6 @@
 // The frame values' sampling job: the rows, palettes and shading values it reads from the engine on the preparation pool.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesImpl.h"
+#include "SceneRenderer/Gpu/FrameValuesImpl.h"
 
 namespace DCLF
 {

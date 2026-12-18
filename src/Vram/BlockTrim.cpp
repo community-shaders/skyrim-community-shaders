@@ -1,6 +1,6 @@
 #include "Vram/BlockTrim.h"
 
-#include "RenderGraph/Engine/Native/FreeSlice.h"
+#include "RenderGraph/Native/FreeSlice.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Vram/Target.h"
 

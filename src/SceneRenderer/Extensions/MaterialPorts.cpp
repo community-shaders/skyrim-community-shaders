@@ -1,7 +1,7 @@
 // The material ports' table and calls.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
 
 #include <algorithm>
 #include <cstring>

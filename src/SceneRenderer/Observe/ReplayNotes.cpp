@@ -1,5 +1,5 @@
 // The pipeline builds' notes for the DCLF pass capture's dump.
-#include "Features/DrawcallLimitFix/Core/Observe/ReplayNotes.h"
+#include "SceneRenderer/Observe/ReplayNotes.h"
 
 #include "RenderGraph/Backend.h"
 #include "Utils/Switches.h"

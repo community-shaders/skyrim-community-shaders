@@ -4,13 +4,13 @@
 #include "Features/DrawcallLimitFix/Features/LocalLights/LocalShadowLights.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LocalLights.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Snapshot/ShadowCameras.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "State.h"
 
 namespace DCLF

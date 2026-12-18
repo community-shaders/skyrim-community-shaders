@@ -3,7 +3,7 @@
 // Core's side of Api/SunVolume.h: the contribution's entry and the sinks its callbacks fill.
 // Each value is written from Core's ShadowCameras math exactly as the latch and the shadow inputs read it.
 
-#include "Features/DrawcallLimitFix/Api/SunVolume.h"
+#include "SceneRenderer/Api/SunVolume.h"
 
 #include <cstdint>
 #include <string>

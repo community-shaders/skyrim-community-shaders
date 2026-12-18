@@ -5,7 +5,7 @@
 #include "Features/CameraLatencyFix/UpdateChain.h"
 #include "I18n/I18n.h"
 #include "Input/InputThread.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "Utils/DebugSection.h"
 #include "Utils/UI.h"
 

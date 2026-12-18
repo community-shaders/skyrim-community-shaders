@@ -14,7 +14,7 @@
 #include "PhysicalSky.h"
 #include "PostProcessing.h"
 #include "PostProcessingMode.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "SkySync.h"
 #include "Utils/ColorSpace.h"

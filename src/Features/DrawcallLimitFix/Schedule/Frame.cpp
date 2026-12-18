@@ -6,8 +6,8 @@
 // A pass key's prefix names its owner, such as core.*, view.*, or a feature's prefix. A pass's own conditions decide whether it is added.
 // The diag.* anchors only exist for diagnostics. A key nobody registered fails the install.
 
-#include "Features/DrawcallLimitFix/Api/Epochs.h"
-#include "Features/DrawcallLimitFix/Api/Views.h"
+#include "SceneRenderer/Api/Epochs.h"
+#include "SceneRenderer/Api/Views.h"
 #include "Features/DrawcallLimitFix/Schedule/Schedule.h"
 
 #include "RenderGraph/Frame/Recipe.h"

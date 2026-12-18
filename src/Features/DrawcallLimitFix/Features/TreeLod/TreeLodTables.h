@@ -4,7 +4,7 @@
 
 // Tree LOD's scene resources: the TreeInstances tables, the cull program and the counts' readbacks. Included by the sources that use them.
 
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeInstancesLayout.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLod.h"
 

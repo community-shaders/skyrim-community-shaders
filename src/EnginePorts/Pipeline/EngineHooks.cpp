@@ -1,14 +1,14 @@
-#include "RenderGraph/Engine/Pipeline/EngineHooks.h"
+#include "EnginePorts/Pipeline/EngineHooks.h"
 
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Pipeline/Descriptions.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Pipeline/Descriptions.h"
 
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 
 #include <algorithm>
 
-#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
+#include "EnginePorts/Tripwire/GuestDevice.h"
 
 #include <format>
 #include <span>

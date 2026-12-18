@@ -1,8 +1,8 @@
 // SceneMirror's record maintenance: captures applied newest-wins with later updates replayed over them, detaches, evictions and
 // hook updates. Scene lane only.
 
-#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
+#include "SceneRenderer/Scene/Model/SceneMirror.h"
+#include "SceneRenderer/EngineAccess/SceneClock.h"
 #include "Utils/Zones.h"
 
 #include <Tracy/Tracy.hpp>
@@ -11,8 +11,8 @@
 #include <cassert>
 #include <fmt/ranges.h>
 
-#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
-#include "Features/DrawcallLimitFix/Core/Observe/MirrorEvents.h"
+#include "SceneRenderer/Observe/Hooks.h"
+#include "SceneRenderer/Observe/MirrorEvents.h"
 
 namespace DCLF
 {

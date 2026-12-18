@@ -3,8 +3,8 @@
 
 #include "Features/DrawcallLimitFix/Features/Decals/Decals.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/NodeCaptures.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/Extensions/NodeCaptures.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::Features::Decals

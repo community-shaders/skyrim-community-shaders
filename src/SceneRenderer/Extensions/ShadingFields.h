@@ -3,7 +3,7 @@
 // Core's side of Api/ShadingFields.h: the fields' entries and published entry classes, and what a field's capture gets.
 // Core zeroes a slot's fields when it leaves the class. FrameValues is the only writer of the values, and shading samples leave them alone.
 
-#include "Features/DrawcallLimitFix/Api/ShadingFields.h"
+#include "SceneRenderer/Api/ShadingFields.h"
 
 #include <algorithm>
 #include <array>

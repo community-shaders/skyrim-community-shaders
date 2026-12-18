@@ -1,9 +1,9 @@
 // The build pump on CS's executor, and the pipeline lane.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
+#include "SceneRenderer/Gpu/BuildExecutor.h"
 
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Observe/Observation.h"
 #include "RenderGraph/Async/Lanes.h"
 
 #include <algorithm>

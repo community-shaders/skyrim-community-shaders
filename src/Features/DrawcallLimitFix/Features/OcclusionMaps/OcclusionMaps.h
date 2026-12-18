@@ -7,8 +7,8 @@
 // Core keeps the maps' part of the shadow commit, their slots, targets and the walk that hands objects to the rules.
 // Included by the feature's sources only, and by Features/Manifest.cpp for the constants.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Api/ShadowViews.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/Api/ShadowViews.h"
 
 #include <cstdint>
 

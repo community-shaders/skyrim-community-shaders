@@ -10,11 +10,11 @@
 #include <span>
 #include <string>
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/FrameTables.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
+#include "SceneRenderer/Scene/Model/FrameTables.h"
 
 namespace DCLF
 {

@@ -5,7 +5,7 @@
 // through asint/asuint and float work through asfloat. Checked against the vanilla shader on random inputs.
 
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): t0-t4 and s0-s4 from the heap, the shared
+// The ORG build of the pixel stage (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): t0-t4 and s0-s4 from the heap, the shared
 // constants, and PerGeometry from the engine-constants capture through the pass's latch. The vertex stage is the graph's
 // fullscreen triangle.
 #	define ORG_SHARED_CONSTANTS

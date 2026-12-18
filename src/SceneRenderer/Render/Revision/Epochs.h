@@ -3,9 +3,9 @@
 // A scene revision's epochs and their traits, and the views drawn by epochs of their own.
 // Self-contained because features include it.
 
-#include "Features/DrawcallLimitFix/Api/Epochs.h"
-#include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Api/Views.h"
+#include "SceneRenderer/Api/Epochs.h"
+#include "SceneRenderer/Api/ObjectContributors.h"
+#include "SceneRenderer/Api/Views.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
 

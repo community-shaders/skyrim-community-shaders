@@ -1,5 +1,5 @@
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): t0-t4 and s0-s3 from the heap (t4 is the
+// The ORG build of the pixel stage (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): t0-t4 and s0-s3 from the heap (t4 is the
 // reflection cubemap CS binds, VanillaBinding.cpp), FrameBuffer and SharedData from the shared constants, PerGeometry from the
 // engine-constants capture through the pass's latch. FrameBuffer is CS's snapshot, not the draw's captured PerFrame: this shader
 // reads its matrices, which the raw load of the capture would transpose (Common/NamespacedCBuffer.hlsli).

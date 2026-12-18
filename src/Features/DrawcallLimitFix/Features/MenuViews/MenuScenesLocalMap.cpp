@@ -4,10 +4,10 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/CullSimd.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Render/Direct/CullSimd.h"
 #include "Snapshot/ShadowCameras.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
 
 #include "Globals.h"

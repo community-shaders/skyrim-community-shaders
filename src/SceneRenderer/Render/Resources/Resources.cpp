@@ -1,27 +1,27 @@
 // GPU resources for the DCLF draws: the main, scene, shadow and view resources. All are created on the render thread, except the
 // parts a new display size sizes (FollowDisplaySize), which the build executor makes.
 // Each versioned buffer is registered with the scene's set, which grows it.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/BufferRefs.h"
-#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
 #include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/Relocation/Holders.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/DepthPyramid.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/VertexStreams.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "SceneRenderer/Extensions/DepthPyramid.h"
+#include "SceneRenderer/Extensions/MainRanges.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Extensions/VertexStreams.h"
+#include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
+#include "SceneRenderer/Gpu/BuildExecutor.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
+#include "SceneRenderer/Gpu/PooledBackings.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
+#include "SceneRenderer/Render/Dropped.h"
 
 #include <cassert>
 #include <cstddef>

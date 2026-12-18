@@ -18,9 +18,9 @@
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Snapshot/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
 

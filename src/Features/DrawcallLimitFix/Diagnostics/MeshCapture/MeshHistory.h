@@ -3,8 +3,8 @@
 // What happened to the meshes' index pool ranges and drawn index ranges, always recorded, in fixed memory. A capture writes it for
 // the meshes it finds drawn. The buffers' own history is RenderGraph::Engine::Buffers::GeometryHistory.
 
-#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexRanges.h"
+#include "SceneRenderer/Api/EntryRanges.h"
+#include "SceneRenderer/Render/Resources/IndexRanges.h"
 
 #include <cstdint>
 #include <span>

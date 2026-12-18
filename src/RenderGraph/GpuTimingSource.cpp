@@ -4,7 +4,7 @@
 #include "RenderGraph/GpuTimingSource.h"
 
 #include "GpuEventTimers.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "Utils/Switches.h"
 
 #include <Render/Runtime/IStatisticsService.h>

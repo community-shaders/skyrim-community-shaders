@@ -1,7 +1,7 @@
 // The texture transforms pool's stats line (CS_DCLF_STATS), called by the frame's producer.
 
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransformsPool.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Observe/Observation.h"
 
 namespace DCLF::Features::TextureTransforms
 {

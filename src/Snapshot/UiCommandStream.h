@@ -12,7 +12,7 @@ namespace Snapshot
 {
 	/**
 	 * @brief A snapshot's UI command stream (native only): GFx's renderer calls of the game update, recorded by CS's
-	 * Scaleform renderer (RenderGraph/Engine/Scaleform/UiStream.h).
+	 * Scaleform renderer (EnginePorts/Scaleform/UiStream.h).
 	 *
 	 * The capture makes the holder empty. The UI producer sets it once and it never changes afterwards (Scaleform.h). A routed
 	 * update's game frame records the interface before the publish (Scaleform::ProduceUi), and the render side replays the stream

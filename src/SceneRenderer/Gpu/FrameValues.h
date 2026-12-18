@@ -2,11 +2,11 @@
 
 #include "RenderGraph/BufferRef.h"
 
-#include "Features/DrawcallLimitFix/Api/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ValuesChain.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Api/FrameValues.h"
+#include "SceneRenderer/Gpu/PlacementRows/BillboardRow.h"
+#include "SceneRenderer/Gpu/ValuesChain.h"
+#include "SceneRenderer/Runtime/KeptState.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include <array>
 #include <atomic>
 #include <cstdint>

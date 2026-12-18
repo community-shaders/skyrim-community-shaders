@@ -8,9 +8,9 @@
 // snapshot attaches the staged graphs with it. An epoch's first build goes the same way, and attaches when
 // it is staged, since there is no graph to keep.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/BuildState.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Epochs/BuildState.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
 #include "RenderGraph/BuildManager.h"
 
 #include <span>

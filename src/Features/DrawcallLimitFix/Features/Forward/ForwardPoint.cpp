@@ -4,9 +4,9 @@
 
 #include "Features/DrawcallLimitFix/Features/Forward/Forward.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/Triggers.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
 #include "Globals.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"

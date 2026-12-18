@@ -1,14 +1,14 @@
 // The CPU pipeline's incremental scene lists. Each set is a shared sorted base minus tombstoned lanes, plus a delta of added or
 // changed inputs and volatile lanes rebuilt every set. Persistent sequences live in an append-only store.
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/IndexContents.h"
-#include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatchesInternal.h"
+#include "SceneRenderer/Render/Direct/IndexContents.h"
+#include "SceneRenderer/Render/Snapshot/ViewBatchesInternal.h"
 #include "Utils/Hash.h"
 #include "Utils/Zones.h"
 
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
 
 #include <Tracy/Tracy.hpp>
 

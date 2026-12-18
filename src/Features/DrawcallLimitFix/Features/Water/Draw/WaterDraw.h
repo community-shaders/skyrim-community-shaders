@@ -9,7 +9,7 @@
 //   CS_DCLF_WATER_STAGE=0 the water.mask and water.surface epochs (WaterEpochs.cpp), triggered at the main pass's two water batches.
 //   Each range picks its targets by frame: the normals mask or its swap, kMAIN or kRAW_WATER.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <array>
 #include <cstdint>

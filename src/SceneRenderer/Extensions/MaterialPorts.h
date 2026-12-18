@@ -3,9 +3,9 @@
 // Core's side of material ports, section 4 of Api/ObjectContributors.h. Kind 0 is Core's Lighting and features' ports take kinds from 1.
 // Resolved once at install. Per-object paths read the table as data and never call a port per object per frame.
 
-#include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Api/ObjectContributors.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 #include <array>
 #include <cstddef>

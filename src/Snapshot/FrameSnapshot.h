@@ -212,11 +212,11 @@ namespace Snapshot
 		UnifiedWater,        // Features/UnifiedWater.h, UnifiedWater::Block
 		PostProcessing,      // Features/PostProcessing.h, PostProcessing::Block
 		Effects11,           // Features/Effects11.h, Effects11::Block
-		ImageSpace,          // RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h, RenderGraph::Engine::ImageSpace::Block
+		ImageSpace,          // EnginePorts/ImageSpace/ImageSpaceBlock.h, RenderGraph::Engine::ImageSpace::Block
 		// The scene.
 		ScreenBlood,  // Features/DrawcallLimitFix/Features/BloodSplatter/BloodSplatter.h, DCLF::Features::BloodSplatter::Block
 		SunQuery,     // Features/DrawcallLimitFix/Features/Sky/Sky.h, DCLF::Features::Sky::SunQueryBlock
-		RenderWorld,  // RenderGraph/Engine/Native/WorldPass.h, RenderGraph::Engine::Native::WorldPass::Block
+		RenderWorld,  // RenderGraph/Native/WorldPass.h, RenderGraph::Engine::Native::WorldPass::Block
 		FaceTint,     // Snapshot/FaceTint.h, Snapshot::FaceTint::Block
 		WaterPort,    // Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h, DCLF::Features::Water::Port::GameBlock
 		// The post.

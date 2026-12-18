@@ -1,9 +1,9 @@
 // What a pool reads of the frame's engine globals and of its version, and the pools' posted rows.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/Extensions/FrameRowSets.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 
 namespace DCLF::Api
 {

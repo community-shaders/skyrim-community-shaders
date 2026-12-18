@@ -1,9 +1,9 @@
 // The views' entries: the features' contributions and work, and what the per-object paths read of them.
 
 // Internal.h first, because volk must precede every Vulkan header in the translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/Views.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::Extensions

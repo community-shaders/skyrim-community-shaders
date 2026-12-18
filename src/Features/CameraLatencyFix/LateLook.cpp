@@ -7,7 +7,7 @@
 #include "Globals.h"
 #include "Input/InputThread.h"
 #include "Menu.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/GameCamera.h"

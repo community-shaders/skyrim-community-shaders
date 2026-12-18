@@ -1,10 +1,10 @@
 #include "Features/Skin.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "SceneRenderer/Gpu/WriterPublish.h"
 #include "Simulation/Publication.h"
 
 #include "CSEditor/EditorWindow.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
 #include "Utils/ThreadSide.h"

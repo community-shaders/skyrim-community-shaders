@@ -1,7 +1,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Buffers/GeometryHistory.h"
+#include "EnginePorts/Buffers/GeometryHistory.h"
 #include "State.h"
 
 namespace DCLF::Diagnostics::MeshHistory

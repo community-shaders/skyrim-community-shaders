@@ -3,9 +3,9 @@
 
 #include "Common/DeviceRef.hlsli"
 
-#include "DrawcallLimitFix/CullEye.hlsli"
+#include "SceneRenderer/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
-#include "DrawcallLimitFix/ParabolicPrograms.hlsli"
+#include "SceneRenderer/ParabolicPrograms.hlsli"
 #include "DrawcallLimitFix/PortalPrograms.hlsli"
 #include "DrawcallLimitFix/PortalQueries.hlsli"
 

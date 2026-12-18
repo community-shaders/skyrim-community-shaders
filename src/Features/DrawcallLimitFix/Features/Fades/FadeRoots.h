@@ -2,9 +2,9 @@
 
 // The fade-root table, a journaled table family, and the coordinator component that maintains its rows.
 
-#include "Features/DrawcallLimitFix/Api/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Api/TableFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Api/CoordinatorComponents.h"
+#include "SceneRenderer/Api/TableFamilies.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 #include <ankerl/unordered_dense.h>
 

@@ -1,7 +1,7 @@
 // Screen Space Shadows: its shadow texture (t45), a frame texture on its graph path.
 
 #include "Features/DrawcallLimitFix/Integrations/ScreenSpaceShadows/ScreenSpaceShadows.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
 
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenSpaceShadows/ORGScreenSpaceShadows.h"

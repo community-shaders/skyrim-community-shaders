@@ -2,7 +2,7 @@
 // UpdateSubresource, copies, GenerateMips, clears, queries and the annotation interface. Each operation runs as BasicRHI
 // commands through the immediate context (RunOp), through a graph resource's ledger when it has one.
 
-#include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "RenderGraph/Native/NativeDeviceInternal.h"
 
 #include <OpenRenderGraph/Host/GpuPoint.h>
 #include <OpenRenderGraph/Host/HostAccess.h>

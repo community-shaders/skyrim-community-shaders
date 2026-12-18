@@ -4,7 +4,7 @@
 #if defined(UNDERWATERMASK)
 
 #	if defined(CS_ORG_BINDLESS)
-// The ORG build of ISUnderwaterMask (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE). It draws the engine's own geometry: the vertex
+// The ORG build of ISUnderwaterMask (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE). It draws the engine's own geometry: the vertex
 // stage pulls it by device address, which the port writes into the latch's PerFrame words (this form reads no PerFrame). The pixel
 // stage writes 1 and reads nothing. One push block serves both stages.
 #		define ORG_SHARED_CONSTANTS

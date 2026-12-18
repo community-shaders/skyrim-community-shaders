@@ -3,7 +3,7 @@
 
 #include "Internal.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/Registry.h"
 
 #include <sstream>
 #include <string>

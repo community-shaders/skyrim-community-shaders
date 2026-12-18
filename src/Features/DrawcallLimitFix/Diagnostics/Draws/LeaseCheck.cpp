@@ -2,11 +2,11 @@
 // object's bytes once the old place is used again, which no validation layer sees. Every build but a release profile checks it.
 
 #include "DrawsState.h"
-#include "Features/DrawcallLimitFix/Core/Observe/LeaseEvents.h"
+#include "SceneRenderer/Observe/LeaseEvents.h"
 #include "Observers.h"
 
-#include "Features/DrawcallLimitFix/Core/Render/Payload/KeptStores.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Render/Payload/KeptStores.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 

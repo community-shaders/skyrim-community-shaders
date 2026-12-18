@@ -2,18 +2,18 @@
 // Main::DrawFrame (AE 1.6.1170 0x140643c00 id 36555, SE 1.5.97 0x1405b1020 id 35556): the order the game frame and the render half
 // follow.
 
-#include "RenderGraph/Engine/Native/RenderThread.h"
+#include "RenderGraph/Native/RenderThread.h"
 
-#include "RenderGraph/Engine/Native/SceneClient.h"
+#include "RenderGraph/Native/SceneClient.h"
 #include "Features/Upscaling/Streamline.h"
-#include "RenderGraph/Engine/Native/EndWaitMover.h"
-#include "RenderGraph/Engine/Native/EngineAccess.h"
-#include "RenderGraph/Engine/Native/FreeSlice.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
-#include "RenderGraph/Engine/Scaleform/Scaleform.h"
-#include "RenderGraph/Engine/Targets/EngineTargets.h"
+#include "RenderGraph/Native/EndWaitMover.h"
+#include "RenderGraph/Native/EngineAccess.h"
+#include "RenderGraph/Native/FreeSlice.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
+#include "EnginePorts/Scaleform/Scaleform.h"
+#include "EnginePorts/Targets/EngineTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"

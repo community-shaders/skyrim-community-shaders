@@ -1,16 +1,16 @@
 // Writers for the frame record, the frame-wide rows and the frame buffers' copies. Render thread.
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/FrameRecords.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Resources/FrameRecords.h"
 #include "RenderGraph/BufferRefs.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "RenderGraph/Engine/Flush/Flush.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "EnginePorts/Flush/Flush.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/LightVolumes.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Extensions/Commits.h"
+#include "SceneRenderer/Extensions/LightVolumes.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 
 #include <algorithm>
 #include <cstring>

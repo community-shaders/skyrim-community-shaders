@@ -2,7 +2,7 @@
 
 // Which parts of a capture taken at a load still hold at its attach. No engine types: the CPU tests compile it.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/WriteStamps.h"
+#include "SceneRenderer/EngineAccess/Capture/WriteStamps.h"
 
 #include <algorithm>
 #include <cstddef>

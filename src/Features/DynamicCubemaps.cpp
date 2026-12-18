@@ -12,7 +12,7 @@
 #include "I18n/I18n.h"
 #include "LinearLighting.h"
 #include "PhysicalSky.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/D3D.h"

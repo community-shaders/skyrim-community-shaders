@@ -10,7 +10,7 @@
 // dispatch for them. The weights are vanilla's numbers.
 
 #if defined(CS_ORG_BINDLESS)
-// The ORG build (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): t0-t1, s0-s1 and u0 from the heap (t1 and s1 are read only
+// The ORG build (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): t0-t1, s0-s1 and u0 from the heap (t1 and s1 are read only
 // with DEPTH_THRESHOLD), and the constants the engine uploaded for this dispatch (CS b0) from the engine-constants capture through
 // the pass's latch.
 #	define ORG_SHARED_CONSTANTS

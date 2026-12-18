@@ -1,7 +1,7 @@
 // The visibility events once both phases' verdicts are final. The owned roots' write-back reads them.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Passes/PassesInternal.h"
 
 #include <Render/PassBuilders.h>
 

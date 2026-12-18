@@ -6,7 +6,7 @@
 //   site attaches them when it opens, and it draws them after main depth and the families, each into its own target.
 // - The first-person colour site draws what this frame's first-person depth culled, then its forward part back to front.
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
+#include "SceneRenderer/Render/Direct/Direct.h"
 
 #include <rhi.h>
 

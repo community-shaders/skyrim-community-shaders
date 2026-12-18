@@ -9,14 +9,14 @@ namespace DCLF
 	using namespace Draws;
 }
 
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ExecutionOwners.h"
-#include "Features/DrawcallLimitFix/Core/Render/Impl/SnapshotBuilder.h"
-#include "Features/DrawcallLimitFix/Core/Render/Impl/Views.h"
-#include "Features/DrawcallLimitFix/Core/Render/Impl/Producer.h"
-#include "Features/DrawcallLimitFix/Core/Render/Impl/Stats.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Participant.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowEngine.h"
-#include "Features/DrawcallLimitFix/Api/LightVolumes.h"
+#include "SceneRenderer/Render/Epochs/ExecutionOwners.h"
+#include "SceneRenderer/Render/Impl/SnapshotBuilder.h"
+#include "SceneRenderer/Render/Impl/Views.h"
+#include "SceneRenderer/Render/Impl/Producer.h"
+#include "SceneRenderer/Render/Impl/Stats.h"
+#include "SceneRenderer/Render/Revision/Participant.h"
+#include "SceneRenderer/Render/Shadow/ShadowEngine.h"
+#include "SceneRenderer/Api/LightVolumes.h"
 
 #include <atomic>
 #include <Render/RunRef.h>

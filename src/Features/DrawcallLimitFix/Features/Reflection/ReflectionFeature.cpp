@@ -4,9 +4,9 @@
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionView.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
-#include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "SceneRenderer/EngineAccess/RenderThreadBudget.h"
+#include "SceneRenderer/EngineAccess/ShellState.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
 
 #include <string>
 

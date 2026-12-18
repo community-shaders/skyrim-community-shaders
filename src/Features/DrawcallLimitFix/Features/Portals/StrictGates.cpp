@@ -2,12 +2,12 @@
 
 #include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBytecode.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/FrameAnchors.h"
 
 #include <algorithm>

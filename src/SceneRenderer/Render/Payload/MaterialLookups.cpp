@@ -1,10 +1,10 @@
 // Resolves the Lighting and shadow pipelines a publication's tables use from the pipeline lane's catalog.
 // The scene lane does this without reading the engine or any render-thread service.
 
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Shading/EngineShaders.h"
+#include "SceneRenderer/Observe/Observation.h"
 #include "Utils/Zones.h"
 #include "Snapshot/EngineReads.h"
 

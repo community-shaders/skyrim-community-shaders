@@ -2,9 +2,9 @@
 
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
-#include "Features/DrawcallLimitFix/Core/Observe/SceneEvents.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Observe/Hooks.h"
+#include "SceneRenderer/Observe/SceneEvents.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
 
 #include <algorithm>

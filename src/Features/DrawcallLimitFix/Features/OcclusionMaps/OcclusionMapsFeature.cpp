@@ -1,6 +1,6 @@
 // OcclusionMaps: Skylighting's sky occlusion map and the precipitation mask, drawn by Core's shadow engine.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Features/OcclusionMaps/OcclusionMaps.h"
 #include "Features/Skylighting.h"
 #include "Features/Skylighting/ORGSkylighting.h"

@@ -1,7 +1,7 @@
 // Finds where a packed material row holds the values the frame owns.
 
-#include "Features/DrawcallLimitFix/Core/Render/Payload/MainRows.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Render/Payload/MainRows.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 
 namespace DCLF::Draws
 {

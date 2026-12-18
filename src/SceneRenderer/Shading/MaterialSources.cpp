@@ -1,22 +1,22 @@
 // MaterialSources.h's rules: frame-sourced float positions, signatures and the copy and apply helpers.
 
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialSources.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Shading/MaterialSources.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Extensions/MaterialWrites.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 
 #include "RenderGraph/Async/EventQueue.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Scene/SceneWake.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 #include <bit>
 
-#include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 
 #include <array>
 #include <atomic>
@@ -25,7 +25,7 @@
 #include <memory>
 
 #include "Globals.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Observe/Observation.h"
 
 namespace DCLF::MaterialSources
 {

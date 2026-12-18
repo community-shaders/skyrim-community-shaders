@@ -4,11 +4,11 @@
 // Self-contained because features include it.
 
 // volk must precede every Vulkan header in this translation unit (Main/Resources.h first).
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Render/Main/FrameLayout.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Epochs.h"
+#include "SceneRenderer/Render/Main/Resources.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Render/Main/FrameLayout.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Revision/Epochs.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
 #include <RenderPasses/Base/TypedRenderGraphPass.h>

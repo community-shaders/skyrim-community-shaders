@@ -4,8 +4,8 @@
 // Core keeps one row per stream object in the scene tables and binds the feature's buffer as a vertex buffer.
 // Objects of the entry class wait until they have a row. Core's draws have a single second-stream slot, so only one stream exists.
 
-#include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Api/SceneResources.h"
+#include "SceneRenderer/Api/ObjectContributors.h"
+#include "SceneRenderer/Api/SceneResources.h"
 
 #include <cstdint>
 #include <memory>

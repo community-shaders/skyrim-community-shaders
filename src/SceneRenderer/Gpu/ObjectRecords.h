@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneWrites.h"
+#include "SceneRenderer/Gpu/PlacementRows/BillboardRow.h"
+#include "SceneRenderer/Gpu/SceneWrites.h"
 #include "Simulation/Publication.h"
 #include "Simulation/PublicationTimes.h"
 

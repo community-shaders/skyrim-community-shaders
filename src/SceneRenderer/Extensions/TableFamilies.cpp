@@ -1,8 +1,8 @@
 // The table families a SceneTables holds: made, copied, cleared, recycled and published through their registrations.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/TableFamilies.h"
+#include "SceneRenderer/Extensions/TableFamilies.h"
 #include "Utils/Hash.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/Registry.h"
 
 #include <algorithm>
 #include <atomic>

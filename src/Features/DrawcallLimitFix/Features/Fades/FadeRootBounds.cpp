@@ -4,14 +4,14 @@
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Extensions/FrameRowSets.h"
+#include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
+#include "SceneRenderer/Runtime/KeptState.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 #include "RenderGraph/Async/Lanes.h"
 
 #include <algorithm>

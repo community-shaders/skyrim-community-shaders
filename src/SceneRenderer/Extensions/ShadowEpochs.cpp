@@ -1,6 +1,6 @@
 // The shadow epochs' entry.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowEpochs.h"
+#include "SceneRenderer/Extensions/ShadowEpochs.h"
 #include "RenderGraph/Fatal.h"
 
 #include <utility>

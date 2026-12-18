@@ -1,8 +1,8 @@
 // TruePBR: its material contributor, glints property bits, glints noise frame texture and Lighting pass rules. Capture and derive callbacks are pure.
 
 #include "Features/DrawcallLimitFix/Integrations/TruePBR/TruePBRIntegration.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 
 #include <cstdint>
 #include <string_view>

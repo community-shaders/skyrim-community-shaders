@@ -2,10 +2,10 @@
 
 // Internals shared by the full view batch build and the incremental scene lists. Used only on the builder thread.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Snapshot/ViewBatches.h"
+#include "SceneRenderer/Extensions/MainRanges.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 #include "RenderGraph/BufferRefs.h"
 
 #include <ORGModuleServices/Async/InboxQueue.h>

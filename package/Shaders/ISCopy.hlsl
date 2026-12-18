@@ -1,5 +1,5 @@
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): t0 and s0 from the heap, the shared
+// The ORG build of the pixel stage (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): t0 and s0 from the heap, the shared
 // constants, and PerGeometry from the engine-constants capture through the pass's latch. The copies whose vertex shader passes
 // the coordinates through use the graph's fullscreen triangle as their vertex stage. ISCopyScaleBias and ISCopyTextureMask use the
 // ORG vertex stage below: the same triangle, with the coordinates moved as vanilla's vertex shaders move them.

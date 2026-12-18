@@ -1,5 +1,5 @@
 // SceneScheduler: DCLF's scopes and state graph on CS's shared executor. Created on first use, never destroyed.
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
 
 namespace DCLF
 {

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
 #include <ankerl/unordered_dense.h>
 

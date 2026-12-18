@@ -1,13 +1,13 @@
 // The schedule's executor: the registered passes, the schedule resolved against them, and the gather that adds an
 // extension's epoch passes. Apart from Diagnostics' observers, this is the one place DCLF's passes reach the graph.
 
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DrawHelpers.h"
+#include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/Triggers.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Passes/DrawHelpers.h"
 #include "RenderGraph/Fatal.h"
 
 #include <algorithm>

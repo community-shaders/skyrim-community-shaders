@@ -2,7 +2,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/PhysicalSky/ORGCloudMaps.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 
 ORGCloudMaps::ORGCloudMaps() = default;
@@ -12,10 +12,10 @@ ORGCloudMaps::~ORGCloudMaps() = default;
 #include "Features/PhysicalSky/ORGCloudInputs.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/D3D11Wrapper.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Observed.h"

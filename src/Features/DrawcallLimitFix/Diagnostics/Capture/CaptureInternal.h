@@ -4,7 +4,7 @@
 
 #include "Capture.h"
 
-#include "Features/DrawcallLimitFix/Core/Render/Main/PassStatsCapture.h"
+#include "SceneRenderer/Render/Main/PassStatsCapture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Screen/ScreenCapture.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "GpuFrameTimer.h"

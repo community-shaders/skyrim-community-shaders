@@ -1,12 +1,12 @@
 #include "FrameSummary.h"
 
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneSet.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Scene/Coordinator/Coordinator.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/Model/SceneSet.h"
+#include "SceneRenderer/Settings/Toggles.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 std::vector<std::string> DCLF::Reports::FrameSummary()

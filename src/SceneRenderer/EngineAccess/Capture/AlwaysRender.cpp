@@ -1,10 +1,10 @@
 // The portal graphs' always-render lists from their writers' events. See AlwaysRender.h.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
+#include "SceneRenderer/EngineAccess/Capture/AlwaysRender.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/KeyCounts.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "SceneRenderer/EngineAccess/Capture/KeyCounts.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::AlwaysRender

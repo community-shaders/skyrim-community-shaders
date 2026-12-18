@@ -6,10 +6,10 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/EngineAccess/ShellState.h"
+#include "SceneRenderer/Render/FrameDriver.h"
 #include "Snapshot/EngineReads.h"
 
 namespace DCLF::Features::Shadows::Engine

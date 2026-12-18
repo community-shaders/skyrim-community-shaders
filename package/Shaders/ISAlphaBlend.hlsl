@@ -1,5 +1,5 @@
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE). The sixteen tint masks are loaded textures the
+// The ORG build of the pixel stage (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE). The sixteen tint masks are loaded textures the
 // engine binds anew for each draw: each is read by the heap index the pass's latch holds (SourcesAt), and s0-s15 come from the heap.
 // PerGeometry comes from the engine-constants capture through the latch. The vertex stage is the graph's fullscreen triangle.
 #	define ORG_SHARED_CONSTANTS

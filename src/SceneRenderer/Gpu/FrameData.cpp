@@ -1,8 +1,8 @@
 // The render thread's per-frame write counters.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameData.h"
+#include "SceneRenderer/Gpu/FrameData.h"
 
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Observe/Observation.h"
 
 #include <Render/LatchBlock.h>
 

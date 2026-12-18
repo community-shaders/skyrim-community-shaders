@@ -1,14 +1,14 @@
 // Shared pass helpers: the eye fold, DXVK image import, scene buffer registration, the latched copies pass (ORG's), frame
 // buffer declaration and the preprocessed indirect draw.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "RenderGraph/BufferRefs.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DrawHelpers.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/CommandRanges.h"
+#include "SceneRenderer/Render/Passes/DrawHelpers.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Render/Passes/CommandRanges.h"
 #include "RenderGraph/DxvkImageImport.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>

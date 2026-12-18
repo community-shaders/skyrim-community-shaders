@@ -4,7 +4,7 @@
 // Each actor's value is captured once per frame at the frame's start and copied to its meshes. Every other slot is zero.
 // Its per-geometry material (b7's flags and profile, t71, t74, t72, s15) is a table row each skin surface's shading row names.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <array>
 #include <cstdint>

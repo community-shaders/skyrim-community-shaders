@@ -1,8 +1,8 @@
 // The shadow engine's revision participant steps. Most run on the snapshot builder: buffer requirements, the shadow shapes,
 // and the build ahead's shadow payload. PostInputs and PrepareAhead run on the render thread.
 
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
 #include "Snapshot/EngineReads.h"
 

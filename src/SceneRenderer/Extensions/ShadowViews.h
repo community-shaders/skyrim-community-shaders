@@ -3,8 +3,8 @@
 // Core's side of Api/ShadowViews.h. Occlusion map, shadow source and exclusion entries are resolved once at install.
 // The shadow engine reads them, and what it derives from them, as plain data on its per-object and per-frame paths.
 
-#include "Features/DrawcallLimitFix/Api/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Api/ShadowViews.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 #include "RE/N/NiFrustum.h"
 #include "RE/N/NiTransform.h"

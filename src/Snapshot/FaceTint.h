@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+#include "EnginePorts/ImageSpace/ImageSpace.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Snapshot/Retire.h"
 

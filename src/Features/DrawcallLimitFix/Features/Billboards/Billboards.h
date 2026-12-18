@@ -4,7 +4,7 @@
 // render draws with (Core/Gpu/PlacementRows/BillboardRow.h). Particle systems under billboard nodes go through DCLF's particle path.
 // See dclf-architecture.md, "Billboards and aligned particles".
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::Billboards
 {

@@ -3,8 +3,8 @@
 // Core's side of Api/DeferredRanges.h: the registered ranges, resolved once at install, and which ranges a key draws in.
 // A slot nobody registers draws nothing, and a key outside a DeferredRanges family is in no range.
 
-#include "Features/DrawcallLimitFix/Api/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Api/DeferredRanges.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 #include <array>
 #include <cstddef>

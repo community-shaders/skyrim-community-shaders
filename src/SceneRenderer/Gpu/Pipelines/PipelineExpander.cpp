@@ -1,10 +1,10 @@
 // The combination expander's rules. Each rule is one function over the listed keys, adding neighbours through an emitter that
 // applies the caps and the unbuildable list.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineExpander.h"
+#include "SceneRenderer/Gpu/Pipelines/PipelineExpander.h"
 
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Handoff/ShadowViews.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 #include <algorithm>
 #include <array>

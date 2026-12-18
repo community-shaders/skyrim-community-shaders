@@ -1,8 +1,8 @@
 // Extended Translucency: the AnisotropicAlphaMaterial geometry extra and the Lighting key's spare bits. Both read the feature live on the join pool.
 
 #include "Features/DrawcallLimitFix/Integrations/ExtendedTranslucency/ExtendedTranslucency.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 
 #include "Features/ExtendedTranslucency.h"
 

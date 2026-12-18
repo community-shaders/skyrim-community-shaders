@@ -8,10 +8,10 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
+#include "SceneRenderer/Runtime/KeptState.h"
+#include "SceneRenderer/Scene/SceneWake.h"
+#include "EnginePorts/Textures/GpuTextures.h"
+#include "SceneRenderer/Scene/Model/Lookups.h"
 
 struct ID3D11ShaderResourceView;
 

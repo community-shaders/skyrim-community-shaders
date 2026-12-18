@@ -1,5 +1,5 @@
 // The depth of field's focus distance: the first texel of mip 10 of the linear camera depth, without the mips before it.
-// Built only for ORG (RenderGraph/Engine/ImageSpace), in frames where the ambient occlusion does not make the whole chain.
+// Built only for ORG (EnginePorts/ImageSpace), in frames where the ambient occlusion does not make the whole chain.
 //
 // It takes the samples ISSAOCameraZ and ISSAOMinify take for that texel. Levels 1 to 4 each pick one texel of the level before,
 // so a level 4 texel is one depth sample. From level 5 on, bilinear samples average level by level here, in group shared memory.

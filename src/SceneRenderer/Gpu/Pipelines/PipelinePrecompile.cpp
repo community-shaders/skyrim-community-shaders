@@ -4,15 +4,15 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawFamilyLaneSlots.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineExpander.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineKeySource.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Gpu/BuildExecutor.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawFamilyLaneSlots.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/PipelineExpander.h"
+#include "SceneRenderer/Gpu/Pipelines/PipelineKeySource.h"
+#include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Extensions/Views.h"
 #include "Globals.h"
 #include "RenderGraph/PipelineCache.h"
 #include "Utils/Switches.h"
@@ -27,7 +27,7 @@
 #include <string>
 #include <type_traits>
 #include <vector>
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesImpl.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h"
 
 namespace DCLF
 {

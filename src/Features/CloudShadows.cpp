@@ -8,7 +8,7 @@
 #include "Effects11/SettingManager.h"
 #include "Features/CloudShadows/ORGCloudShadows.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "State.h"
 #include "Utils/D3D.h"
 

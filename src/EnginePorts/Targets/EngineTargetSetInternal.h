@@ -3,14 +3,14 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Targets/EngineTargets.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Engine.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Targets/EngineTargets.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"

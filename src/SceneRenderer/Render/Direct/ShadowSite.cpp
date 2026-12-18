@@ -3,14 +3,14 @@
 // engine's casters are already in it. Bias and cull state come from each lane's pipeline.
 
 // Main/Resources.h goes first because volk must come before every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/ShadowSite.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/SiteFrame.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Direct/ShadowSite.h"
+#include "SceneRenderer/Render/Direct/SiteFrame.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
+#include "SceneRenderer/Settings/Toggles.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/BufferRefs.h"
 

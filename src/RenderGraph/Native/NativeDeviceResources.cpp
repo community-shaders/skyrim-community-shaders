@@ -1,7 +1,7 @@
 // The native device's resources: NativeResource records and their registry, textures (exempt, tracked as ORG textures, or
 // host-made), staging textures, buffers and their first contents, and following graph-owned textures to new images.
 
-#include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "RenderGraph/Native/NativeDeviceInternal.h"
 #include "Vram/OwnImages.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>

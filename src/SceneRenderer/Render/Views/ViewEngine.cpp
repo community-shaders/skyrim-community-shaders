@@ -2,16 +2,16 @@
 // submission, its coverage and its slot readiness. Render thread, except ViewDrawable and ViewSlotReady, which run in the scene
 // lane's commit, and ViewCovered.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/ViewSites.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/FrameRecords.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Direct/Cull.h"
+#include "SceneRenderer/Render/Direct/Sites.h"
+#include "SceneRenderer/Render/Direct/ViewSites.h"
+#include "SceneRenderer/Render/Resources/FrameRecords.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 

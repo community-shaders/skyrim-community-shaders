@@ -5,10 +5,10 @@
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWalk.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Fatal.h"
 

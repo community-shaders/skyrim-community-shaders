@@ -4,7 +4,7 @@
 // space. DCLF's rows never pass through those hooks, so the conversions are ported here: an After material contributor for
 // Lighting's SpecularColor (LightingMaterialUpload), and the working space the Effect port and the shading rows convert with.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Extensions
 {

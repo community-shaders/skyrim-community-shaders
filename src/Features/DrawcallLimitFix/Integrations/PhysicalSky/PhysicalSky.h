@@ -6,8 +6,8 @@
 // The LUTs, the AP shadow and the sky tail are graph textures (ORGPhysicalSky). The rest are still D3D11's. In guest mode a draw reads what the feature binds.
 // In native mode no D3D11 work runs, so a draw reads a zero view of the declared kind. Every reader takes zero as no contribution.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 
 #include <array>
 #include <cstddef>

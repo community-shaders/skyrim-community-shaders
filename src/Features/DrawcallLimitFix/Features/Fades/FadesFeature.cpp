@@ -6,13 +6,13 @@
 #include "Features/DrawcallLimitFix/Features/Fades/Fades.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 
 #include <bit>
 

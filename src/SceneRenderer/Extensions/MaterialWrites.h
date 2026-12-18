@@ -2,7 +2,7 @@
 
 // Core's side of Api/MaterialWrites.h: whether a feature patches the frame VS variable, and the texture transform moves the kept shadow build drains.
 
-#include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
+#include "SceneRenderer/Api/MaterialWrites.h"
 
 #include <cstdint>
 #include <vector>

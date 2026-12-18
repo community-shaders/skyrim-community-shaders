@@ -2,9 +2,9 @@
 
 // Hook points where rows that name static geometry leave for the GPU, for the lease check.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/LeasedPlace.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "SceneRenderer/Gpu/GpuResources.h"
+#include "SceneRenderer/Gpu/LeasedPlace.h"
+#include "SceneRenderer/Observe/Hooks.h"
 
 #include <cstdint>
 

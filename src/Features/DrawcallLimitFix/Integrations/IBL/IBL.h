@@ -3,7 +3,7 @@
 // Image Based Lighting's environment and sky SH (t76, t77) and static cubemaps (t78, t79) as frame textures.
 // The water reflection's prepass binds them too, so the reflection's faces, drawn before the main pass captures, need them registered.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 

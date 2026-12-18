@@ -5,12 +5,12 @@
 // registration. The family's GPU layout belongs to its feature. Self-contained so features can include it.
 
 // volk must come before every Vulkan header, so SceneBuffers.h goes first.
-#include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
-#include "Features/DrawcallLimitFix/Api/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawFamilyLaneSlots.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
+#include "SceneRenderer/Render/Resources/SceneBuffers.h"
+#include "SceneRenderer/Api/DrawFamilies.h"
+#include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawFamilyLaneSlots.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
 
 #include <array>
 #include <atomic>

@@ -3,8 +3,8 @@
 // Core's side of Api/Passes.h: what a pass's setup gets, what a scheduled pass is made from, and where an anchor adds passes.
 // Also authoring helpers for passes and scene resources. A pass takes its epoch from its context, never a literal, because the schedule decides.
 
-#include "Features/DrawcallLimitFix/Api/Passes.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Epochs.h"
+#include "SceneRenderer/Api/Passes.h"
+#include "SceneRenderer/Render/Revision/Epochs.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/FrameAnchors.h"

@@ -1,6 +1,6 @@
 #include "Utils/ThreadSide.h"
 
-#include "RenderGraph/Engine/Native/RenderThread.h"
+#include "RenderGraph/Native/RenderThread.h"
 #include "Render/Runtime/LateRecordingThread.h"
 
 #include <algorithm>

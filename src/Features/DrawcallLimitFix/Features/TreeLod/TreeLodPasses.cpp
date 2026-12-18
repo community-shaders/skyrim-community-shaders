@@ -1,12 +1,12 @@
 // Tree LOD's passes: the cull in the depth segment's two phases, before each phase's depth draw, and the counts' readback.
 
 // Main/Resources.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLodTables.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"

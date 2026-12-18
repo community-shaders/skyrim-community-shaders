@@ -4,9 +4,9 @@
 // the reads of a draw's geometry, textures and headers, its viewport, its client's published inputs, and the families' setups.
 // Render thread unless a function says otherwise.
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "RenderGraph/BufferRef.h"
 
 #include "RenderGraph/FrameAnchors.h"

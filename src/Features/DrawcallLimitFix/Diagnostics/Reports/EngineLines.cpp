@@ -1,11 +1,11 @@
 #include "Engine.h"
 
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReleaseGuard.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
+#include "SceneRenderer/Observe/ReleaseGuard.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "SceneRenderer/Settings/Toggles.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 
 // The engine area's report lines.
 

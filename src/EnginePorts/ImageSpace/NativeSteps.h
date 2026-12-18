@@ -1,8 +1,8 @@
 #pragma once
 
-#include "RenderGraph/Engine/ImageSpace/Core.h"
+#include "EnginePorts/ImageSpace/Core.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Constants/EngineConstants.h"
+#include "EnginePorts/Constants/EngineConstants.h"
 #include "State.h"
 
 #include <array>

@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCheck.h"
 
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCapture.h"
 
 #include "Features/ScreenshotFeature.h"

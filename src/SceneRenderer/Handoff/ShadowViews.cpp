@@ -1,10 +1,10 @@
 // The caster verdicts and the frame's shadow view list.
 
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Handoff/ShadowViews.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 #include <algorithm>
 #include <bit>

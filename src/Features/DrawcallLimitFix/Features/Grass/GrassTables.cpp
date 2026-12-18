@@ -4,29 +4,29 @@
 
 // Helpers.h first. volk must precede every Vulkan header in the translation unit.
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/NamedRefs.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
+#include "SceneRenderer/Gpu/NamedRefs.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassTables.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassMirror.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/Commits.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 #include "Features/GrassCollision.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
-#include "RenderGraph/Engine/Textures/TextureFeedback.h"
+#include "EnginePorts/Textures/GpuTextures.h"
+#include "EnginePorts/Textures/TextureFeedback.h"
 #include "TextureStreaming/Streamer.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
-#include "Features/DrawcallLimitFix/Core/Render/Readback/Readbacks.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Render/Payload/Uploads.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Readback/Readbacks.h"
+#include "SceneRenderer/Render/Resources/SceneBufferSet.h"
+#include "SceneRenderer/Render/Resources/SceneBuffers.h"
 #include "Features/DrawcallLimitFix/Features/Grass/Diagnostics/GrassEvents.h"
-#include "Features/DrawcallLimitFix/Core/Observe/LeaseEvents.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "SceneRenderer/Observe/LeaseEvents.h"
+#include "SceneRenderer/Observe/Hooks.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/PresentationClock.h"
 
@@ -40,7 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
 
 #include <cstring>
 #include <memory>

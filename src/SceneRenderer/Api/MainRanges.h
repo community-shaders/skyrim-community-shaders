@@ -4,9 +4,9 @@
 // The slots and their count words are BuildDrawsCS's compile-time layout in GpuLayouts.h. A registration picks the slot's order and name.
 // Held groups fill an appended slot with objects a CS feature replays after the opaque pass. A near twin draws those again into a second depth target.
 
-#include "Features/DrawcallLimitFix/Api/ClassifyInputs.h"
-#include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Api/Settings.h"
+#include "SceneRenderer/Api/ClassifyInputs.h"
+#include "SceneRenderer/Api/ObjectContributors.h"
+#include "SceneRenderer/Api/Settings.h"
 
 #include <cstddef>
 #include <cstdint>

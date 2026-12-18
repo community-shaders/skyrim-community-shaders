@@ -4,8 +4,8 @@
 // epoch's commit. Each latched view is culled on DCLF's pool and drawn into its map's slice with direct draws, after the
 // site's pre-work. The pre-work's copies are read by the frame's other sites too.
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
+#include "SceneRenderer/Render/Direct/Direct.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
 
 #include <Render/RunRef.h>
 

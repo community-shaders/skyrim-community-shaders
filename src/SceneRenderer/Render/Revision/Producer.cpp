@@ -2,19 +2,19 @@
 // from a publication and the posted RevisionInputs, then AssembleRevision seals them. Also the main shape's plans, which the
 // commits share.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "Utils/Hash.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
+#include "SceneRenderer/Gpu/PooledBackings.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/FrameRecords.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Resources/FrameRecords.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/DeferredRanges.h"
+#include "SceneRenderer/Extensions/MainRanges.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
 
 namespace DCLF
 {

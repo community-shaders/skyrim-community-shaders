@@ -2,7 +2,7 @@
 
 // Core's side of Api/Payload.h: what a product's build reads, the products a payload carries, and the calls that build, carry and install them.
 
-#include "Features/DrawcallLimitFix/Api/Payload.h"
+#include "SceneRenderer/Api/Payload.h"
 
 #include <cstdint>
 #include <memory>

@@ -46,7 +46,7 @@
 #	define ORG_SHARED_PACKOFFSET(c)
 #	define ORG_SHARED_BOOL uint
 #	if defined(ORG_SHARED_FRAMEBUFFER_AT)
-// An ORG pass that draws an engine draw in its place (RenderGraph/Engine/ImageSpace) reads FrameBuffer from the bytes that
+// An ORG pass that draws an engine draw in its place (EnginePorts/ImageSpace) reads FrameBuffer from the bytes that
 // draw had bound at b12, which the engine-constants capture copied: ORG_SHARED_FRAMEBUFFER_AT names the shader's latched
 // location (OrgEngineConstantsAt: FrameSrv, FrameOffset). The struct is loaded raw. DXIL keeps its members' row_major in a
 // templated raw load, but DXC's SPIR-V ignores it and reads each matrix column by column, so on SPIR-V the aliases transpose

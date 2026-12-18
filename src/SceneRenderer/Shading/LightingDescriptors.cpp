@@ -1,21 +1,21 @@
 // LightingDescriptors.h's ports: technique selection, pass and shader descriptors, shadow bits, LOD fades and particle acceptance.
 // Pure functions of the records and FrameGlobals. The Sample* functions run on the render thread.
 
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
 
 #include "ShaderCache.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Settings/Toggles.h"
 #include "State.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/ClassifyInputs.h"
+#include "SceneRenderer/Extensions/MainRanges.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
+#include "SceneRenderer/Handoff/ShadowViews.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
 namespace DCLF
 {

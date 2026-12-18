@@ -2,9 +2,9 @@
 
 // The tripwire handle classes. Only the tripwire's own sources include this. Ports use Tripwire.h.
 
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
-#include "RenderGraph/Engine/Tripwire/TripwireInterfaces.inl"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/TripwireInterfaces.inl"
 
 #include <array>
 #include <atomic>

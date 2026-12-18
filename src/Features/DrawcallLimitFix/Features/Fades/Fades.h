@@ -6,7 +6,7 @@
 // See dclf-architecture.md, "Fades on the GPU", and skyrim-engine-notes.md, "Fade state".
 // It must stay last in FeatureList.cpp so every shared registration point keeps its order.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::Fades
 {

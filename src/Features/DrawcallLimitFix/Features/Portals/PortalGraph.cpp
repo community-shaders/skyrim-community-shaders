@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalGraph.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 
 #include <atomic>

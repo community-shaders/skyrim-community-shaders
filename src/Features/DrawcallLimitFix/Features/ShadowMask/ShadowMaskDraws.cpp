@@ -7,11 +7,11 @@
 
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
+#include "SceneRenderer/EngineAccess/Family/FamilyClient.h"
 
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Constants/EngineConstants.h"
+#include "EnginePorts/Constants/EngineConstants.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDescription.h"

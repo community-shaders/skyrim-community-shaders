@@ -9,7 +9,7 @@
 #include "Snapshot/Publication.h"
 
 #include "../../Globals.h"
-#include "../../RenderGraph/Engine/Native/RenderThread.h"
+#include "../../RenderGraph/Native/RenderThread.h"
 #include "../../RenderGraph/Mode.h"
 #include "../../RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"

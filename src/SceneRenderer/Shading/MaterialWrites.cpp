@@ -1,20 +1,20 @@
 // MaterialWrites: hooks on controller and material writes, which run on the engine's update thread, and their lock-free queues.
 // Also defines the material-write sink in Api/MaterialWrites.h.
 
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
+#include "SceneRenderer/Shading/MaterialWrites.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/Capture/LoadedCheck.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/Extensions/MaterialWrites.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 #include "RenderGraph/Async/EventQueue.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Simulation/Lane/Lane.h"

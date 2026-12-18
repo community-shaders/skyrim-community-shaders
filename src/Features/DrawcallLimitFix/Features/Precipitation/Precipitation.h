@@ -7,10 +7,10 @@
 // The game half takes the precipitation geometry into the frame ticket, and the render half computes each pass's constants and draws
 // them through the family's client after the forward epoch (PrecipitationNative.cpp).
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 
 #include <d3d11.h>

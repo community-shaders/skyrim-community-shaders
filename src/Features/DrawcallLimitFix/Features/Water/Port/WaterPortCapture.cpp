@@ -7,7 +7,7 @@
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
-#include "RenderGraph/Engine/Native/WorldPass.h"
+#include "RenderGraph/Native/WorldPass.h"
 #include "RenderGraph/Frame/Variables.h"
 
 #include "Features/LinearLighting.h"

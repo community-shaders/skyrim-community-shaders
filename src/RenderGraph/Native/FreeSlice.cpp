@@ -1,6 +1,6 @@
-#include "RenderGraph/Engine/Native/FreeSlice.h"
+#include "RenderGraph/Native/FreeSlice.h"
 
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "Utils/MenuState.h"
 #include "Utils/Switches.h"
 #include "Vram/Target.h"

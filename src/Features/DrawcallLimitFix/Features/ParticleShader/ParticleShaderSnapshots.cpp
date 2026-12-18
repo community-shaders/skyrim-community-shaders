@@ -3,12 +3,12 @@
 
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShaderSnapshots.h"
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 
 #include <algorithm>

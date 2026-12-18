@@ -5,7 +5,7 @@
 // The CPU pipeline's forward site draws both, in either pipeline.
 // See dclf-architecture.md, "The forward epoch".
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::Forward
 {

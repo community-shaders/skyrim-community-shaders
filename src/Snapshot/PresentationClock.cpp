@@ -5,7 +5,7 @@
 #include "Snapshot/GameCamera.h"
 #include "Snapshot/Presented.h"
 
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Mode.h"
 #include "Simulation/Step.h"
 #include "Testing/Testing.h"

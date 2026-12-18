@@ -1,5 +1,5 @@
 // The pulled builds' source rewrite. Standard library only, so tools/shader-compare builds it as the game does.
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PulledSource.h"
+#include "SceneRenderer/Gpu/Pipelines/PulledSource.h"
 
 #include <cctype>
 #include <cstring>

@@ -5,7 +5,7 @@
 // Core keeps the shadow engine's scene side: commit, captures, camera math, caster phases and candidates.
 // Features/LocalLights owns the light selection. Included by the feature's sources only.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::Shadows::Local
 {

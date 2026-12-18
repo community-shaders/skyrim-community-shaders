@@ -4,7 +4,7 @@
 // level, a form, the targets of a call) into 16 bits. Each kind of step has one encoder here, which the builds that make the passes,
 // the hooks that find the engine's draws and the native steps all use, so the three always agree.
 
-#include "RenderGraph/Engine/ImageSpace/Core.h"
+#include "EnginePorts/ImageSpace/Core.h"
 
 #include <compare>
 #include <cstdint>

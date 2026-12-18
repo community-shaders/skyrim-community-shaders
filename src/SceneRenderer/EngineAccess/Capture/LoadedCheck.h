@@ -3,7 +3,7 @@
 // The check of captures taken when a loader thread finishes a reference's 3D (SWF_EVENT_3D_LOADED): each is compared with the capture the
 // attach takes, and never used. Off without CS_DCLF_LOADED_CHECK.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
 #include <cstdint>
 #include <memory>

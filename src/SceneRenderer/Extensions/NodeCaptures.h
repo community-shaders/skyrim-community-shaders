@@ -3,7 +3,7 @@
 // Core's side of node capture contributions: each class's entry, which the scene capture reads for every node it records,
 // and the push a feature's hooks make when a contributed list changes.
 
-#include "Features/DrawcallLimitFix/Api/EngineEvents.h"
+#include "SceneRenderer/Api/EngineEvents.h"
 
 #include <cstdint>
 #include <span>

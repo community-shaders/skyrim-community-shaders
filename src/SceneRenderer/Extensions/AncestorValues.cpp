@@ -1,7 +1,7 @@
 // The ancestor value's entry.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/AncestorValues.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
+#include "SceneRenderer/Extensions/AncestorValues.h"
+#include "SceneRenderer/Extensions/ClassifyInputs.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::Extensions

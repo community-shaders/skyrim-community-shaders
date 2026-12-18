@@ -6,8 +6,8 @@
 // Core keeps the family's slot: its pipelines, the ownership that withholds the engine's tree LOD passes, and trees views' lists.
 // Included by the feature's sources only.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 
 #include <cstdint>
 

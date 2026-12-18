@@ -1,14 +1,14 @@
 // The scene's lights: the hooks' reads and the main thread's part. See SceneLightLane.h.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneLightLane.h"
+#include "SceneRenderer/Gpu/SceneLightLane.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneLights.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
+#include "SceneRenderer/Gpu/SceneLights.h"
 #include "RenderGraph/FrameAnchors.h"
 
 #include <ORGModuleServices/Async/ThreadLogs.h>

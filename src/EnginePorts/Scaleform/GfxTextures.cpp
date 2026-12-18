@@ -1,9 +1,9 @@
-#include "RenderGraph/Engine/Scaleform/GfxTextures.h"
+#include "EnginePorts/Scaleform/GfxTextures.h"
 
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Textures/EngineTextures.h"
-#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/Textures/EngineTextures.h"
+#include "EnginePorts/Tripwire/GuestDevice.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Mode.h"
 
 #include <d3d11.h>

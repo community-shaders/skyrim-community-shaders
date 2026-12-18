@@ -5,7 +5,7 @@
 // The integration registers what DCLF needs to draw both the same way: a classify input, a switch and toggle, gates on the terrain techniques,
 // two held groups, its mask (t55), the scene depth (t17) for its graph path, and a near depth twin.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 

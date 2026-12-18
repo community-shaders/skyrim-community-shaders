@@ -1,9 +1,9 @@
 // TruePBR's material contributor: its pure SetupMaterial replacement, its classes' capture, and its frame sample at the frame's start.
 
 #include "Features/DrawcallLimitFix/Integrations/TruePBR/TruePBRIntegration.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialHookFrame.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Shading/MaterialHookFrame.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
 
 #include <algorithm>
 #include <cmath>

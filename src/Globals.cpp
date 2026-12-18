@@ -1,9 +1,9 @@
 #include "Globals.h"
 #include "GpuEventTimers.h"
-#include "RenderGraph/Engine/Constants/EngineConstants.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Constants/EngineConstants.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"

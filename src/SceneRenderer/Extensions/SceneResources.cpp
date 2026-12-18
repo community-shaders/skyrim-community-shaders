@@ -2,11 +2,11 @@
 // their states' lookup.
 
 // Internal.h first, because volk must precede every Vulkan header in the translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/VertexStreams.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Extensions/VertexStreams.h"
 
 namespace DCLF::Api
 {

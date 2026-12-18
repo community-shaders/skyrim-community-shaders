@@ -11,9 +11,9 @@
 #include <string>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawFamilyLaneSlots.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawFamilyLaneSlots.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 namespace DCLF
 {

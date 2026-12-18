@@ -1,14 +1,14 @@
 // Advanced Skin's per-geometry material for DCLF draws. A table of material rows is a frame row set read at t38, and each
 // actor-owned slot's shading row names its row. Captured on the render thread at the frame's start, through Skin's own resolve.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Extensions/FrameRowSets.h"
+#include "SceneRenderer/Extensions/ShadingFields.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "EnginePorts/Textures/GpuTextures.h"
+#include "SceneRenderer/Gpu/WriterPublish.h"
+#include "SceneRenderer/Runtime/KeptState.h"
 #include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
 #include "RenderGraph/ShaderBindings.h"

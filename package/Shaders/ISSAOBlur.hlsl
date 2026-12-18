@@ -1,5 +1,5 @@
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): t0 and s0 from the heap, FrameBuffer
+// The ORG build of the pixel stage (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): t0 and s0 from the heap, FrameBuffer
 // from the captured PerFrame, PerGeometry from the engine-constants capture through the pass's latch.
 #	define ORG_SHARED_CONSTANTS
 // FrameBuffer is the PerFrame the engine's draw had bound (captured with PerGeometry), not CS's shared snapshot.

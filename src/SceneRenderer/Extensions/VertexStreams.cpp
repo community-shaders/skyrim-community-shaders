@@ -1,11 +1,11 @@
 // The vertex stream's entry, the scene resources' order and the stream's select and upload.
 
 // Internal.h first, because volk must precede every Vulkan header in the translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/VertexStreams.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/VertexStreams.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
 
 namespace DCLF::Extensions
 {

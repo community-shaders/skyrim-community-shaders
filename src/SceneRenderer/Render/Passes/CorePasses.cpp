@@ -1,18 +1,18 @@
 // Core's passes, which the schedule names by key: the main view's culling and copies (core.*), the diagnostics' anchors (diag.*)
 // and the views' passes (view.*). Each make is both its pass's condition and its factory. Features register their own passes.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/IndexPoolPass.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/FrameValuesScatter.h"
+#include "SceneRenderer/Render/Direct/Sites.h"
+#include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Render/Passes/DeferredRanges.h"
+#include "SceneRenderer/Render/Passes/IndexPoolPass.h"
+#include "SceneRenderer/Render/Passes/PassesInternal.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
+#include "SceneRenderer/Observe/ReportEvents.h"
 
 namespace DCLF::Draws
 {

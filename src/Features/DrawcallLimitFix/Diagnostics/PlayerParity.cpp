@@ -3,17 +3,17 @@
 #if !defined(CS_NO_DCLF_DIAGNOSTICS)
 
 #include "PlayerParity.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
+#include "SceneRenderer/EngineAccess/SceneClock.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "SceneRenderer/Observe/Hooks.h"
 #include "I18n/I18n.h"
 #include "Plugin.h"
 #include "Utils/UI.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Observe/MirrorEvents.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/Scene/Model/SceneMirror.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Observe/MirrorEvents.h"
 
 #include <imgui.h>
 

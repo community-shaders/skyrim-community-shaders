@@ -7,9 +7,9 @@
 #include <cstdint>
 #include <cstring>
 
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 
 struct ID3D11ShaderResourceView;
 

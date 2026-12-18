@@ -1,9 +1,9 @@
 // MaterialPort's HookFrame sample at the frame's start: the engine globals Community Shaders' SetupMaterial hooks read.
 
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialHookFrame.h"
+#include "SceneRenderer/Shading/MaterialHookFrame.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 
 #include <algorithm>
 #include <cstddef>

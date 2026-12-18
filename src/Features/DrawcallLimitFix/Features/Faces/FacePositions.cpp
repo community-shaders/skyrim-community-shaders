@@ -2,14 +2,14 @@
 
 #include "Features/DrawcallLimitFix/Features/Faces/Faces.h"
 #include "RenderGraph/BufferRefs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/VertexStreams.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Extensions/VertexStreams.h"
+#include "SceneRenderer/Render/Payload/Uploads.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
+#include "SceneRenderer/Render/Resources/SceneBufferSet.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>

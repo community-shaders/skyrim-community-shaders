@@ -1,5 +1,5 @@
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ExecutionOwners.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Epochs/ExecutionOwners.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/Runtime/ResourceCleanupQueue.h>

@@ -1,11 +1,11 @@
 // Which meshes a frame drew, and whether their bytes on the GPU are still the engine's. See MeshCheck.h.
 
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCheck.h"
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Geometry.h"
+#include "SceneRenderer/Gpu/GpuResources.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Payload/Geometry.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"

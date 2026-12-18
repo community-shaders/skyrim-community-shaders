@@ -1,9 +1,9 @@
 // The engine side's calls to the registered owned-roots observers.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
 namespace DCLF::Extensions
 {

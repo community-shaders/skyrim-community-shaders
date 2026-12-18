@@ -3,11 +3,11 @@
 // The main thread then writes them as kAccumulated at Main::Update's entry, on the roots DCLF lists and their geometry.
 // See dclf-architecture.md, "The visibility events".
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/EntrySpaceTable.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/Scene/Coordinator/EntrySpaceTable.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 #include <bit>

@@ -12,8 +12,8 @@
 #include <d3d11.h>
 #include <winrt/base.h>
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPortFrame.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Shading/MaterialPortFrame.h"
 #include "Snapshot/EngineReads.h"
 
 namespace RE

@@ -1,7 +1,7 @@
 // The registered report lines' calls.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Reports.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/Reports.h"
+#include "SceneRenderer/Extensions/Registry.h"
 
 namespace DCLF::Extensions
 {

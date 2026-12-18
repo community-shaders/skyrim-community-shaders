@@ -3,8 +3,8 @@
 #include <array>
 #include <cstdint>
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 namespace DCLF::SkinPartitions
 {

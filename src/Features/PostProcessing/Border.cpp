@@ -4,7 +4,7 @@
 #include "Features/PostProcessing.h"
 #include "Features/Upscaling.h"
 #include "I18n/I18n.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"

@@ -5,9 +5,9 @@
 // (TreeWindCS.hlsl) into wind rows read at t124. It also stands down the engine's tree manager for those trees.
 // Included by the feature's sources only.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"  // the texture registers, the record flags
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"  // the texture registers, the record flags
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeLodWind.h"
 

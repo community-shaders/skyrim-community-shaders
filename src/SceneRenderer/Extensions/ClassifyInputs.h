@@ -3,7 +3,7 @@
 // Core's side of Api/ClassifyInputs.h: the registered inputs, the value set a frame or scene pass takes,
 // the per-thread snapshot a scene pass installs, and inputs needed by name.
 
-#include "Features/DrawcallLimitFix/Api/ClassifyInputs.h"
+#include "SceneRenderer/Api/ClassifyInputs.h"
 
 #include <array>
 #include <cstddef>

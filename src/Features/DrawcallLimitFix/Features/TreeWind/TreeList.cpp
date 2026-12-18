@@ -1,8 +1,8 @@
 // TreeList: the tree manager's list loop detoured (main thread, Main::Update) for TreeAnimation's owned trees. TreeList.h describes it.
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeList.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeAnimation.h"
 
 namespace DCLF::Features::TreeWind::TreeList

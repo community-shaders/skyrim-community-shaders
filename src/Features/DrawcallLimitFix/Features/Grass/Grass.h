@@ -7,8 +7,8 @@
 // No engine grass pass runs, and with it nothing hooked on BSGrassShader::SetupGeometry.
 // GrassShared::SetDclfOwned tells Grass Optimizations and Grass Collision to stand down, and Grass Collision's update runs from DCLF.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 
 #include <cstdint>
 

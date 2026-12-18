@@ -1,10 +1,10 @@
-#include "Features/DrawcallLimitFix/Core/Shading/MembershipPass.h"
+#include "SceneRenderer/Shading/MembershipPass.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 #include "Utils/Hash.h"
 
 namespace DCLF

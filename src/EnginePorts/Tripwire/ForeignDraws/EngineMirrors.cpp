@@ -1,10 +1,10 @@
 // volk must precede every Vulkan header in this translation unit (ExternalWork.h).
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Tripwire/ForeignDraws/EngineMirrors.h"
+#include "EnginePorts/Tripwire/ForeignDraws/EngineMirrors.h"
 
-#include "RenderGraph/Engine/Tripwire/ForeignDraws/SideDevice.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/ForeignDraws/SideDevice.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/ExternalWork.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/D3D.h"

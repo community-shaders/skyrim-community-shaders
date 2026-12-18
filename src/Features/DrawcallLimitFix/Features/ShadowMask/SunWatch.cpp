@@ -21,14 +21,14 @@
 //   other readers of the mask take its other channels for their own lights.
 // tools/dclf-capture-shadows.py reads a capture's shadows folder.
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Shading/GeometryPort.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
+#include "SceneRenderer/Shading/GeometryPort.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/RenderScene.h"
+#include "RenderGraph/Native/RenderScene.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/FrameSnapshot.h"

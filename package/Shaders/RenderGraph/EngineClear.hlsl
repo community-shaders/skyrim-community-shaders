@@ -1,4 +1,4 @@
-// The engine skeleton's clears (src/RenderGraph/Engine/Skeleton): a clear drawn as a fullscreen triangle, so a run gate can
+// The engine skeleton's clears (src/EnginePorts/Skeleton): a clear drawn as a fullscreen triangle, so a run gate can
 // switch it on or off per run while the recording is kept. The engine clears depth to 1.0 and stencil to 0 only; the depth
 // program writes depth 1.0 from the vertex stage with an Always test, and its stencil ops write zero. The colour program
 // writes the colour the run's commit latched for its view: a recording is kept across runs, so the colour cannot be in the

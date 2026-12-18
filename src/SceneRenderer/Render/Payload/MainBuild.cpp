@@ -1,16 +1,16 @@
 // Builds both main segments' payloads from a publication's tables and lookups. Pure.
 // The snapshot builder runs it on DCLF's pool, one build at a time.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "RenderGraph/Fatal.h"
 #include "Utils/Hash.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
-#include "RenderGraph/Engine/Textures/TextureFeedback.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
+#include "EnginePorts/Textures/TextureFeedback.h"
+#include "SceneRenderer/Render/Dropped.h"
 
 namespace DCLF::Draws
 {

@@ -3,8 +3,8 @@
 // Core's side of Api/TableFamilies.h: the families every SceneTables holds, the typed handle features read columns by,
 // and the calls the tables' clear, retirement and publication make.
 
-#include "Features/DrawcallLimitFix/Api/TableFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
+#include "SceneRenderer/Api/TableFamilies.h"
+#include "SceneRenderer/Runtime/KeptState.h"
 
 #include <array>
 #include <cstdint>

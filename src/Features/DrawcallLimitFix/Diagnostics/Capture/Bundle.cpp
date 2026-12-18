@@ -3,7 +3,7 @@
 #include "CaptureInternal.h"
 #include "RadeonPanel.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
+#include "SceneRenderer/Gpu/Pipelines/PipelineCensus.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
 #include "Utils/Clipboard.h"
 #include "Utils/FileSystem.h"

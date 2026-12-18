@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Api/Settings.h"
+#include "SceneRenderer/Api/Settings.h"
 
 #include <cstdint>
 #include <filesystem>

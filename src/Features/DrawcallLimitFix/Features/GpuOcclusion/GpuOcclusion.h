@@ -4,7 +4,7 @@
 // The pass runs in the depth epoch, between phase 1's depth draw and phase 2's retest. Core owns the test itself.
 // Without this feature, or if its program fails, culling is frustum-only.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::GpuOcclusion
 {

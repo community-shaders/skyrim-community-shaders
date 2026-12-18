@@ -10,9 +10,9 @@
 // timeline completes. The slot's next frame waits for that signal before resetting. The ORG latch regions the commits write
 // live in an external run that retires after the same signal.
 
-#include "Features/DrawcallLimitFix/Api/Passes.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
+#include "SceneRenderer/Api/Passes.h"
+#include "SceneRenderer/Render/Direct/Direct.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <rhi.h>

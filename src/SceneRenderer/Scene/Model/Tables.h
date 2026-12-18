@@ -16,15 +16,15 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include "Features/DrawcallLimitFix/Api/MainRanges.h"
-#include "Features/DrawcallLimitFix/Api/VertexStreams.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/TableFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
+#include "SceneRenderer/Api/MainRanges.h"
+#include "SceneRenderer/Api/VertexStreams.h"
+#include "SceneRenderer/Extensions/ShadingFields.h"
+#include "SceneRenderer/Extensions/TableFamilies.h"
+#include "SceneRenderer/Runtime/KeptState.h"
 #include <ORGModuleServices/Async/SlotTable.h>
-#include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 namespace DCLF::MeshDetail
 {

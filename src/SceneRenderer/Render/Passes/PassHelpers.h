@@ -3,10 +3,10 @@
 // What the passes and graph extensions share: recording helpers and registration. Feature-facing helpers live in
 // Extensions/PassContext.h and Passes/DrawHelpers.h. Part of IndirectDraws' implementation, included by Internal.h.
 
-#include "Features/DrawcallLimitFix/Api/Passes.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DrawHelpers.h"
+#include "SceneRenderer/Api/Passes.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Render/Passes/DrawHelpers.h"
 
 #include <Render/RunRef.h>
 

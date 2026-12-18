@@ -1,7 +1,7 @@
 // The deferred ranges' table.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Extensions/DeferredRanges.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF::Extensions

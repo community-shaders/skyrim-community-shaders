@@ -8,8 +8,8 @@
 // At the next frame's start that search becomes a plain-data plan, which the frame's producer applies to its sampled rows.
 // So a hide that starts shows one frame late, while one that stops does not, because the frame's check refuses the plan.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 
 #include <cstdint>
 #include <functional>

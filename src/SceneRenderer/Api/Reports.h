@@ -2,7 +2,7 @@
 
 // A feature's lines in DCLF's periodic report (CS_DCLF_STATS), placed at a named point.
 
-#include "Features/DrawcallLimitFix/Api/CoordinatorComponents.h"
+#include "SceneRenderer/Api/CoordinatorComponents.h"
 
 #include <cstdint>
 #include <string>

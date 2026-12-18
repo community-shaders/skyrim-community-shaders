@@ -5,11 +5,11 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/SunVolume.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
+#include "SceneRenderer/Extensions/SunVolume.h"
 #include "Snapshot/ShadowCameras.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 #include <algorithm>
 #include <cstddef>

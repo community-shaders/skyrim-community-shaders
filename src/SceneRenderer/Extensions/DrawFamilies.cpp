@@ -1,9 +1,9 @@
 // The draw families' entries and their frame calls.
 
 // Internal.h first, because volk must precede every Vulkan header in the translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 
 namespace DCLF::Extensions
 {

@@ -1,6 +1,6 @@
 // The main ranges' table.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
+#include "SceneRenderer/Extensions/MainRanges.h"
 
 #include <algorithm>
 

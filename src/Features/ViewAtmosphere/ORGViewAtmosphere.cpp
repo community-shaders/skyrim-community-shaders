@@ -5,7 +5,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/DynamicCubemaps/ORGDynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
@@ -22,7 +22,7 @@
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
-#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/FrameAnchors.h"

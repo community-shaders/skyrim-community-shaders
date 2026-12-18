@@ -1,15 +1,15 @@
 // The registered frame bindings' values and registers.
 
 // Internal.h first, because volk must precede every Vulkan header in the translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Extensions/Registry.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/ImageRegistry.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
-#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/ImageSpace/ImageSpace.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/PublishedResources.h"

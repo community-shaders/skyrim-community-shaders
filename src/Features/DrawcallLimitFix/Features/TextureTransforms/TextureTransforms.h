@@ -4,7 +4,7 @@
 // Holds the list of rows that carry one, the pool that samples them, and the pass that writes them (TextureTransformsCS.hlsl).
 // Included by the feature's sources only.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <array>
 #include <atomic>

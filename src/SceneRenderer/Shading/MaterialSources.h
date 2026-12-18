@@ -8,7 +8,7 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
+#include "SceneRenderer/Shading/MaterialWrites.h"
 
 struct ID3D11ShaderResourceView;
 

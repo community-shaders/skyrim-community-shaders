@@ -3,8 +3,8 @@
 // Core's side of program families: each family's entry, resolved once at install after the material ports,
 // and the rules Core reads per object per frame as data, never calling a family.
 
-#include "Features/DrawcallLimitFix/Api/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ProgramFamilySlots.h"
+#include "SceneRenderer/Api/DrawFamilies.h"
+#include "SceneRenderer/Gpu/Pipelines/ProgramFamilySlots.h"
 
 #include <array>
 #include <cstddef>

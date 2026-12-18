@@ -1,7 +1,7 @@
 #include "GrassMeshLibrary.h"
 #include "Features/GrassLighting.h"
 #include "RenderGraph/Async/Lanes.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 
 GrassMeshLibrary::~GrassMeshLibrary() = default;

@@ -5,8 +5,8 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/DrawcallLimitFix/Integrations/PhysicalSky/PhysicalSky.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
 
 #include "Globals.h"
 
@@ -15,7 +15,7 @@
 #include "Features/PhysicalSky/ORGVolumetricClouds.h"
 #include "Features/ViewAtmosphere/ORGViewAtmosphere.h"
 #include "Features/ViewAtmosphere/ORGViewAtmosphereReflection.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/PublishedResources.h"
 
 #include <format>

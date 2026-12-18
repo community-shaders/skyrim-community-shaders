@@ -1,10 +1,10 @@
 // The scene tree's messages from the engine hooks, and its passes on the composer's lane. See SceneTreeLane.h.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
+#include "SceneRenderer/Gpu/SceneTreeLane.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneValueLane.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
+#include "SceneRenderer/Gpu/SceneValueLane.h"
 
 #include <ORGModuleServices/Async/SingleConsumerInbox.h>
 

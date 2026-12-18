@@ -11,12 +11,12 @@
 // Each is a step of the UI stage in every frame kind. The player's face tint at a load is a step of the pre-depth stage in a
 // world frame and of the UI stage in a loading screen. Hooks only stage the engine's constants, and the stage records at execution.
 
-#include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
-#include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
-#include "RenderGraph/Engine/ImageSpace/StartSteps.h"
-#include "RenderGraph/Engine/ImageSpace/Steps.h"
-#include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
+#include "EnginePorts/ImageSpace/ChainSteps.h"
+#include "EnginePorts/ImageSpace/Core.h"
+#include "EnginePorts/ImageSpace/NativeSteps.h"
+#include "EnginePorts/ImageSpace/StartSteps.h"
+#include "EnginePorts/ImageSpace/Steps.h"
+#include "EnginePorts/ImageSpace/WorldSteps.h"
 #include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/FrameAnchors.h"
 

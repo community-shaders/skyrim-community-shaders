@@ -7,10 +7,10 @@
 
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShaderSnapshots.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/QuadPattern.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/PaletteRows.h"
+#include "SceneRenderer/Extensions/QuadPattern.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 
 #include <algorithm>
 #include <bit>

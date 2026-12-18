@@ -2,17 +2,17 @@
 // counters and the observers' report lines.
 
 #include "Features/DrawcallLimitFix/Features/Particles/MasterParticles.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "SceneRenderer/Render/Dropped.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneTracker.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/FrameClock.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Observe/Observation.h"
 
 #include <atomic>
 #include <mutex>

@@ -1,7 +1,7 @@
 // Tree LOD: the tree LOD instances DCLF draws in the engine's place.
 
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLod.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Settings/Switches.h"
 
 namespace DCLF::Features::TreeLod
 {

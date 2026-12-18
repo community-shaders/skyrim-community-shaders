@@ -2,9 +2,9 @@
 
 #include "Features/DrawcallLimitFix/Features/Lod/LodGateComponent.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Spread.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
+#include "SceneRenderer/Observe/Spread.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
 
 #include <algorithm>

@@ -1,9 +1,9 @@
 // Built outside unity batches (cmake/RenderGraph.cmake): d3d11on12.h brings the Windows SDK's d3d12.h, which clashes with
 // DirectX-Headers' copy that other render-graph files include.
-#include "RenderGraph/Engine/Tripwire/ForeignDraws/SideDevice.h"
+#include "EnginePorts/Tripwire/ForeignDraws/SideDevice.h"
 
 #include "RenderGraph/DxvkImageImport.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "Utils/D3D.h"
 
 #include <rhi_interop.h>

@@ -1,5 +1,5 @@
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): t0-t6, s0-s6 and s9 from the heap, the
+// The ORG build of the pixel stage (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): t0-t6, s0-s6 and s9 from the heap, the
 // shared constants, PerGeometry from the engine-constants capture through the pass's latch, and the included feature headers'
 // resources (IBL's SH, Exponential Height Fog's volumes, Dynamic Cubemaps' environment, Physical Sky's transmittance LUT) as EXTERN
 // entries. The list is the same in every permutation: a header that is not included leaves its handle unread. The fog header reads

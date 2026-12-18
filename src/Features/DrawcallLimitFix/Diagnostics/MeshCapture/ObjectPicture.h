@@ -3,7 +3,7 @@
 // The capture's object picture: which draw, and which of its triangles, the Z-prepass left at each pixel. For one frame the depth
 // epoch draws its sequences once more, each by itself, over the finished depth. Covers the GPU-driven Z-prepass's bucket draws.
 
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 #include <cstdint>
 #include <memory>

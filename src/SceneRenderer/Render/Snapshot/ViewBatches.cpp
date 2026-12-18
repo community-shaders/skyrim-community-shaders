@@ -1,17 +1,17 @@
 // The CPU pipeline's view batches. Each view gets a list of fixed-size SoA batches built from the scene list. The resident
 // sequences are what BuildDrawsCS would store for each drawn partition, kept in a pooled buffer version of their own.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/IndexContents.h"
-#include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatchesInternal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
+#include "SceneRenderer/Render/Snapshot/ViewBatches.h"
+#include "SceneRenderer/Render/Direct/IndexContents.h"
+#include "SceneRenderer/Render/Snapshot/ViewBatchesInternal.h"
+#include "SceneRenderer/Extensions/MainRanges.h"
+#include "SceneRenderer/Gpu/PooledBackings.h"
 
 #include <ORGModuleServices/ElasticCapacity.h>
 #include "RenderGraph/Async/Retirement.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneGraph.h"
+#include "SceneRenderer/Runtime/SceneGraph.h"
 
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/GrowthPolicy.h>

@@ -5,7 +5,7 @@
 #include "Snapshot/PresentationTrack.h"
 #include "StallProbe.h"
 #include "Snapshot/Publication.h"
-#include "RenderGraph/Engine/Native/RenderScene.h"
+#include "RenderGraph/Native/RenderScene.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 
 #include "CSEditor/EditorWindow.h"
@@ -24,7 +24,7 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Menu/ThemeManager.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "Shadercache.h"
 #include "State.h"
 #include "Utils/DebugSection.h"
@@ -34,7 +34,7 @@
 #include <numbers>
 
 #include "DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 #include "Snapshot/ShadowCameras.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Publication.h"

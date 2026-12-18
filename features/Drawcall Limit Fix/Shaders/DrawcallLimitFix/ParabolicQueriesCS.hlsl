@@ -1,4 +1,4 @@
-#include "DrawcallLimitFix/ParabolicPrograms.hlsli"
+#include "SceneRenderer/ParabolicPrograms.hlsli"
 
 // Reference and replay kernel.
 struct ParabolicQuery

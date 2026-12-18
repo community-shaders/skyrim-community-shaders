@@ -1,9 +1,9 @@
 // DCLF's D3D12 pulled builds, prepared through the dxcompiler.dll in the process.
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DxilStages.h"
+#include "SceneRenderer/Gpu/Pipelines/DxilStages.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/FrameSource.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/FrameSource.h"
+#include "SceneRenderer/Gpu/Pipelines/ShaderPrograms.h"
 
 #include "Utils/SharedShaderStore.h"
 

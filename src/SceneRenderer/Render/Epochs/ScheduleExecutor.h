@@ -3,9 +3,9 @@
 // The schedule's executor. It holds every registered pass, resolves the frame's schedule against them once at install,
 // runs the passes' setups, and adds each graph extension's epoch passes at the graph's build.
 
-#include "Features/DrawcallLimitFix/Api/Epochs.h"
-#include "Features/DrawcallLimitFix/Api/Passes.h"
-#include "Features/DrawcallLimitFix/Api/Views.h"
+#include "SceneRenderer/Api/Epochs.h"
+#include "SceneRenderer/Api/Passes.h"
+#include "SceneRenderer/Api/Views.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <Render/RenderGraph/RenderGraphExtension.h>

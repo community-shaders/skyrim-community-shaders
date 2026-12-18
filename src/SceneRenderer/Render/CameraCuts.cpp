@@ -1,8 +1,8 @@
-#include "Features/DrawcallLimitFix/Core/Render/CameraCuts.h"
+#include "SceneRenderer/Render/CameraCuts.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Snapshot/FrameCamera.h"
 #include "Utils/Switches.h"
 

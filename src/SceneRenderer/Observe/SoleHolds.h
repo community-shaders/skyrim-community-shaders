@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
 
 #include <cstdint>
 #include <string>

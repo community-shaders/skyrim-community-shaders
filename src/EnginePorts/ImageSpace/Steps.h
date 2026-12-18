@@ -5,11 +5,11 @@
 // computed instead (StepSource.h).
 
 
-#include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
-#include "RenderGraph/Engine/ImageSpace/StepKeys.h"
+#include "EnginePorts/ImageSpace/Core.h"
+#include "EnginePorts/ImageSpace/NativeSteps.h"
+#include "EnginePorts/ImageSpace/StepKeys.h"
 #include "RenderGraph/AnchorPasses.h"
-#include "RenderGraph/Engine/Targets/TargetRef.h"
+#include "EnginePorts/Targets/TargetRef.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"

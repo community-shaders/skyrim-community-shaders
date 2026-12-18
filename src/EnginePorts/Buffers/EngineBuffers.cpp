@@ -1,7 +1,7 @@
 // The engine's static vertex and index buffers on ORG. See EngineBuffers.h.
 
-#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Buffers/EngineBuffers.h"
+#include "EnginePorts/Engine.h"
 #include "RenderGraph/Fatal.h"
 
 #include "Utils/Switches.h"
@@ -9,12 +9,12 @@
 #include "RenderGraph/BufferRefs.h"
 #include <Render/FrameArena.h>
 
-#include "RenderGraph/Engine/Buffers/BufferBacking.h"
-#include "RenderGraph/Engine/Buffers/GeometryHistory.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Buffers/BufferBacking.h"
+#include "EnginePorts/Buffers/GeometryHistory.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
+#include "EnginePorts/Tripwire/GuestDevice.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Align.h"
 #include "Utils/Logging.h"

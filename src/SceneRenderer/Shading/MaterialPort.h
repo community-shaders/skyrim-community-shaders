@@ -10,11 +10,11 @@
 #include <d3d11.h>
 #include <winrt/base.h>
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/PushStack.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
-#include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPortFrame.h"
+#include "SceneRenderer/EngineAccess/Capture/PushStack.h"
+#include "SceneRenderer/Extensions/MaterialWrites.h"
+#include "SceneRenderer/Scene/SceneWake.h"
+#include "SceneRenderer/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Shading/MaterialPortFrame.h"
 
 struct ID3D11ShaderResourceView;
 

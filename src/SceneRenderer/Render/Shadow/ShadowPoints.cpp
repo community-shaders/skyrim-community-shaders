@@ -1,8 +1,8 @@
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowPoints.h"
+#include "SceneRenderer/Render/Shadow/ShadowPoints.h"
 
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Handoff/ShadowViews.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 namespace DCLF
 {

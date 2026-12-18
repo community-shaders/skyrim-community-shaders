@@ -1,7 +1,7 @@
 #include "Scheduling/EngineJobs.h"
 
 #include "RenderGraph/Async/Lanes.h"
-#include "RenderGraph/Engine/MainTick.h"
+#include "EnginePorts/MainTick.h"
 #include "RenderGraph/Fatal.h"
 #include "StallProbe.h"
 #include "Testing/Testing.h"
@@ -9,7 +9,7 @@
 #include "Utils/Align.h"
 #include "Utils/Runtime.h"
 #include "Utils/Switches.h"
-#include "RenderGraph/Engine/CodeCheck.h"
+#include "EnginePorts/CodeCheck.h"
 
 // Addresses and layouts are from Ghidra (AE 1.6.1170 and SE 1.5.97).
 

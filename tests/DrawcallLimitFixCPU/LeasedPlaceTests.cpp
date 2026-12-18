@@ -1,7 +1,7 @@
 // The lease check must name each field of a row that points outside its lease, also by one word and also when the buffer starts inside
 // a page others share, and must say nothing of a row that is right or of a free slot.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/LeasedPlace.h"
+#include "SceneRenderer/Gpu/LeasedPlace.h"
 
 #include <cstdio>
 #include <cstdlib>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
 
 #include <array>

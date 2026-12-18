@@ -4,11 +4,11 @@
 // Registered contributions are stored here and read as data by eligibility, the walk, captures and classification.
 // Also holds the Lighting join rules and the calls captures, joins and derives make into them.
 
-#include "Features/DrawcallLimitFix/Api/FrameValues.h"
-#include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/Api/FrameValues.h"
+#include "SceneRenderer/Api/ObjectContributors.h"
+#include "SceneRenderer/Extensions/ClassifyInputs.h"
+#include "SceneRenderer/Settings/Toggles.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
 #include <array>
 #include <cstddef>

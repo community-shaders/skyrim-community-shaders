@@ -3,7 +3,7 @@
 // Fades' per-file registrations and settings, for the feature's own sources only.
 // The install calls the registrations in a fixed order, with the writers last.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::Fades
 {

@@ -1,7 +1,7 @@
 // The load milestones and phases, and the phase timeouts.
-#include "RenderGraph/Engine/LoadingScreen/LoadingScreen.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Native/RenderThread.h"
+#include "EnginePorts/LoadingScreen/LoadingScreen.h"
+#include "RenderGraph/Native/Native.h"
+#include "RenderGraph/Native/RenderThread.h"
 #include "RenderGraph/Mode.h"
 #include "Snapshot/EngineReads.h"
 #include "Testing/Internal.h"

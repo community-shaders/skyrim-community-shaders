@@ -2,7 +2,7 @@
 
 // Core's side of Api/ViewCommon.h: the phases and view bits of every feature view in both families, checked and resolved once at install.
 
-#include "Features/DrawcallLimitFix/Api/ViewCommon.h"
+#include "SceneRenderer/Api/ViewCommon.h"
 
 #include <array>
 #include <cstdint>

@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Portals/DrawnView.h"
 
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
 #include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"

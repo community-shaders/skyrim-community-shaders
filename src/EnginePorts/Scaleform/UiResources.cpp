@@ -1,7 +1,7 @@
-#include "RenderGraph/Engine/Scaleform/UiResources.h"
+#include "EnginePorts/Scaleform/UiResources.h"
 
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/Retire.h"
 #include "Utils/D3D.h"

@@ -1,14 +1,14 @@
 // The write hooks' reads of the scene's values and the logs that take them to the composer's lane. See SceneValueLane.h.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneValueLane.h"
+#include "SceneRenderer/Gpu/SceneValueLane.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
+#include "SceneRenderer/Gpu/WriterPublish.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 
 #include "RenderGraph/Fatal.h"
 

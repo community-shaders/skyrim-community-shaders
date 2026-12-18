@@ -3,7 +3,7 @@
 // The walk: the frame state both halves read, the per-frame set, the evaluation rounds' results and counters, and the fan-out.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
+#include "SceneRenderer/Extensions/ClassifyInputs.h"
 
 namespace DCLF::Scene
 {

@@ -2,7 +2,7 @@
 
 #include "DxvkExports.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "Utils/D3D.h"
 #include "Utils/Switches.h"

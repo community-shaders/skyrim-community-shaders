@@ -1,14 +1,14 @@
 // The view epochs on the render thread: their traits, forward keys, bucket plans and shapes, their cameras' VS_PerFrame and
 // their commits. Their passes are in ViewEpochRecord.cpp, and their captures belong to the view features.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/NamedRefs.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/FrameRecords.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Gpu/NamedRefs.h"
+#include "SceneRenderer/Render/Resources/FrameRecords.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 

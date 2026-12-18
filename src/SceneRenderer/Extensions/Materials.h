@@ -4,7 +4,7 @@
 // the feature texture slots assigned to them, and the calls the Lighting port makes per event.
 // Per-frame and per-object paths read only resolved data and never call a contributor.
 
-#include "Features/DrawcallLimitFix/Api/Materials.h"
+#include "SceneRenderer/Api/Materials.h"
 
 #include <array>
 #include <cstddef>

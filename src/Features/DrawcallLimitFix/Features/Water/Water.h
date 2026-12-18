@@ -11,10 +11,10 @@
 // WaterNative.cpp), and an ORG pass at the EngineDraws anchor draws it with CS's Water.hlsl (WaterDraws.cpp).
 // The water displacement simulation stays the engine's.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Integrations/PhysicalSky/PhysicalSky.h"
 
 #include <array>

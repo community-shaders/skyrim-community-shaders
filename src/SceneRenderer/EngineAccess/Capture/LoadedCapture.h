@@ -2,8 +2,8 @@
 
 // Captures of the references' 3D taken on their loader threads, for the attaches to use.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/WriteStamps.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/Capture/WriteStamps.h"
 
 #include <atomic>
 #include <cstdint>

@@ -5,7 +5,7 @@
 // builds their bend data on a background lane, and its Lighting vertex stages read it, with the frame's wind, from one buffer at t99.
 // This header is light, so the LOD feature's capture can call in.
 
-#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
+#include "SceneRenderer/Api/EntryRanges.h"
 
 #include <cstdint>
 #include <memory>

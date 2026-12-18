@@ -3,7 +3,7 @@
 // Core's side of Api/LightVolumes.h: the contribution's entry and the sink its sample fills.
 // Without a contribution there are no volumes, no landscape rule and no point light table.
 
-#include "Features/DrawcallLimitFix/Api/LightVolumes.h"
+#include "SceneRenderer/Api/LightVolumes.h"
 
 #include <cstdint>
 #include <string>

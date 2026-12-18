@@ -1,8 +1,8 @@
 // Fills the game texture registry's scene hooks (GpuTextures::SceneHooks) at static initialisation, before any texture is imported:
 // the scene graph's texture gates and the CS_DCLF_STATS switch.
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "SceneRenderer/Observe/Observation.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 
 namespace DCLF
 {

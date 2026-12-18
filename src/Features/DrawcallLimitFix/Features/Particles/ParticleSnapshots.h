@@ -2,7 +2,7 @@
 
 // Particle snapshots for Features/Particles. Included by the feature's sources only.
 
-#include "Features/DrawcallLimitFix/Api/FrameValues.h"
+#include "SceneRenderer/Api/FrameValues.h"
 
 #include <array>
 #include <atomic>

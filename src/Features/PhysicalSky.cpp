@@ -28,7 +28,7 @@
 #include "PhysicalSky/MoonTexture.h"
 #include "PostProcessing/ColorSpace.h"
 #include "PostProcessingMode.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "SkySync.h"
 #if !defined(CS_RELEASE_PROFILE)
 #	include "Testing/Testing.h"

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Observe/Observation.h"
 
 #include <atomic>
 #include <cstdint>

@@ -7,7 +7,7 @@
 #include "Deferred.h"
 #include "Feature.h"
 #include "Features/TerrainBlending.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/FileRename.h"

@@ -1,9 +1,9 @@
 // The draw families a trees view draws per face, such as tree LOD. Resolves their pipelines, ownership and rows.
 // Render thread, except LodPhaseReady, which runs in the scene lane's commit.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 namespace DCLF
 {

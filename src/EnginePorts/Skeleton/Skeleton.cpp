@@ -1,6 +1,6 @@
-#include "RenderGraph/Engine/Skeleton/Skeleton.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "EnginePorts/Skeleton/Skeleton.h"
+#include "EnginePorts/Engine.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 #include "Utils/Switches.h"
@@ -8,7 +8,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Skeleton/SkeletonSites.h"
+#include "EnginePorts/Skeleton/SkeletonSites.h"
 
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
@@ -19,8 +19,8 @@
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/Frame/PostChain.h"
 #include "RenderGraph/Frame/ProgramSet.h"
-#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/ProgramService.h"
 #include "RenderGraph/RasterProgram.h"

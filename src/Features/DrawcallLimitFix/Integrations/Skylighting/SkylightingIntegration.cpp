@@ -1,7 +1,7 @@
 // Skylighting: its probe array (t50), roof coverage (t51, t52) and shadow visibility (t53), frame textures. The render thread's callbacks read the feature live, the sky from the adopted snapshot.
 
 #include "Features/DrawcallLimitFix/Integrations/Skylighting/Skylighting.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/Publication.h"
 

@@ -8,12 +8,12 @@
 // Lanes bind pipelines as the view's shape has them, so a lane the GPU map sends to no bucket draws nothing here either.
 
 // Main/Resources.h goes first because volk must come before every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/SiteFrame.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/ViewSites.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Direct/SiteFrame.h"
+#include "SceneRenderer/Render/Direct/ViewSites.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
 #include "RenderGraph/Validation/Memcheck.h"
 
 #include <Resources/ExternalTextureResource.h>

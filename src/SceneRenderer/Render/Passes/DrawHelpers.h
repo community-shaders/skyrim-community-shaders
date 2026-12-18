@@ -5,14 +5,14 @@
 // copies, the latched BuildDraws dispatch and the shadow index pool copies. Self-contained so feature passes can include it.
 
 // volk must come before every Vulkan header, so Main/Resources.h goes first.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "RenderGraph/BufferRef.h"
-#include "Features/DrawcallLimitFix/Api/Passes.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Latched.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Api/Passes.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Render/Payload/Latched.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 #include "RenderGraph/Backend.h"
 
 #include <Render/LatchBlock.h>

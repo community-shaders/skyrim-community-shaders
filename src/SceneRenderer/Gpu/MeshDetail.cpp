@@ -1,4 +1,4 @@
-#include "Features/DrawcallLimitFix/Core/Gpu/MeshDetail.h"
+#include "SceneRenderer/Gpu/MeshDetail.h"
 
 #include <DirectXPackedVector.h>
 

@@ -1,15 +1,15 @@
 // The stage cache, the compile requests and the pipeline lane's program entries.
 
 #include "RenderGraph/ShaderDebugInfo.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
+#include "SceneRenderer/Gpu/Pipelines/ShaderPrograms.h"
 #include "RenderGraph/Fatal.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DxilStages.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
+#include "SceneRenderer/Gpu/Pipelines/DxilStages.h"
+#include "SceneRenderer/Gpu/Pipelines/PipelineCensus.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PulledSource.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReplayNotes.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowTechniques.h"
+#include "SceneRenderer/Gpu/Pipelines/PulledSource.h"
+#include "SceneRenderer/Observe/ReplayNotes.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
+#include "SceneRenderer/Render/Shadow/ShadowTechniques.h"
 
 #include <algorithm>
 #include <array>
@@ -29,18 +29,18 @@
 
 #include <Tracy/Tracy.hpp>
 
-#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
+#include "SceneRenderer/Gpu/BuildExecutor.h"
 #include <ORGModuleServices/PipelineRegistry.h>
 #include "Utils/SharedShaderStore.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
+#include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/Materials.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/ShaderTarget.h"
 #include "ShaderCache.h"
 #include "RenderGraph/Async/EventQueue.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Render/Dropped.h"
 
 #include <ORGModuleServices/ShaderCompiler.h>
 #include "TextureStreaming/Streamer.h"

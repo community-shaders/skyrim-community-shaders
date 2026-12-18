@@ -2,7 +2,7 @@
 // The reflection faces read the reflection medium there instead (per-epoch views).
 
 #include "Features/DrawcallLimitFix/Integrations/ViewAtmosphere/ViewAtmosphere.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
 
 #include "Features/ViewAtmosphere.h"
 #include "Features/ViewAtmosphere/ORGViewAtmosphere.h"

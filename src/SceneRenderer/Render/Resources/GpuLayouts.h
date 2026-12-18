@@ -5,7 +5,7 @@
 // Capacities and GPU layouts for the DCLF draws. They must match the HLSL, mainly BuildDrawsCS.
 // Features include this header directly, so it must stay self-contained.
 
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 #include <algorithm>
 #include <cmath>
@@ -133,8 +133,8 @@ namespace DCLF::Draws
 	inline constexpr std::uint32_t kRetestDispatchReset[4] = { 0, 1, 1, 0 };
 	// Byte offset of a count word the indirect draws read. Must match BuildDrawsCS.hlsl.
 	constexpr std::uint64_t kCountDrawnPhaseTwoBytes = 68;
-	constexpr const char* kBuildDrawsShader = "DrawcallLimitFix/BuildDrawsCS.hlsl";
-	constexpr const char* kIndexPoolShader = "DrawcallLimitFix/IndexPoolCS.hlsl";
+	constexpr const char* kBuildDrawsShader = "SceneRenderer/BuildDrawsCS.hlsl";
+	constexpr const char* kIndexPoolShader = "SceneRenderer/IndexPoolCS.hlsl";
 	struct IndexPoolConstants
 	{
 		std::uint32_t latchIndex = 0, latchOffset = 0, copiesIndex = 0, poolIndex = 0;
@@ -145,7 +145,7 @@ namespace DCLF::Draws
 	// Start size of the visibility readback's root rows. It grows with the root states.
 	constexpr std::uint32_t kInitialVisibilityRoots = 4096;
 	// Emits main-camera visibility changes per root and per object. Threads cover root slots, then objects.
-	constexpr const char* kVisibilityEventsShader = "DrawcallLimitFix/VisibilityEventsCS.hlsl";
+	constexpr const char* kVisibilityEventsShader = "SceneRenderer/VisibilityEventsCS.hlsl";
 	struct VisibilityEventsConstants
 	{
 		std::uint32_t rootsIndex = 0, statesIndex = 0, frameIndex = 0, frustumIndex = 0;
@@ -259,7 +259,7 @@ namespace DCLF::Draws
 	}
 	// The forward range follows the terrain ranges. BuildDraws appends to a staging half with view depth in firstInstance,
 	// then ForwardSortCS fills the sorted half back to front per state class.
-	constexpr const char* kForwardSortShader = "DrawcallLimitFix/ForwardSortCS.hlsl";
+	constexpr const char* kForwardSortShader = "SceneRenderer/ForwardSortCS.hlsl";
 	// The refraction range follows the forward halves. It is drawn with one plain indexed indirect draw.
 	// The deferred ranges follow the refraction range, Range0 first (Api/DeferredRanges.h). Each is drawn by plain buckets.
 	constexpr std::uint32_t kDeferredRanges = 2;

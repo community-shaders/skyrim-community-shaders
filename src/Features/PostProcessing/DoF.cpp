@@ -5,7 +5,7 @@
 
 #include "Features/PostProcessing.h"
 #include "Menu.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"

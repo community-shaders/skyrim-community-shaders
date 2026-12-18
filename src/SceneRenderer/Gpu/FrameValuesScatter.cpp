@@ -2,12 +2,12 @@
 // frame value buffers. Only the frame's first committed epoch opens it (FrameValues::LatchScatter); the other runs' latches are zeroed.
 
 // Main/Resources.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Latched.h"
+#include "SceneRenderer/Render/Main/Resources.h"
+#include "SceneRenderer/Gpu/FrameValuesScatter.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
+#include "SceneRenderer/Render/Payload/Latched.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include <Render/LatchBlock.h>
@@ -24,7 +24,7 @@ namespace DCLF::FrameValuesScatter
 {
 	namespace
 	{
-		constexpr const char* kShader = "DrawcallLimitFix/FrameValuesScatterCS.hlsl";
+		constexpr const char* kShader = "SceneRenderer/FrameValuesScatterCS.hlsl";
 		struct Constants
 		{
 			std::uint32_t latchIndex = 0, latchOffset = 0;

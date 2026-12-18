@@ -1,14 +1,14 @@
 // The CPU-driven pipeline's recorder: one plain indexed draw per resident sequence of a culled batch.
 
 // Main/Resources.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Recorder.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexPool.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Direct/Recorder.h"
+#include "SceneRenderer/Render/Direct/Cull.h"
+#include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
+#include "SceneRenderer/Render/Resources/IndexPool.h"
+#include "SceneRenderer/Scene/Model/Records.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 #include "RenderGraph/Backend.h"
 
 #include <rhi.h>

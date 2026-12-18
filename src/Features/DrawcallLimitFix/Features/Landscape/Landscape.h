@@ -3,7 +3,7 @@
 // Landscape: DCLF draws terrain, the MTLand and MTLandLODBlend Lighting techniques (8, 19).
 // Core owns the shared land material handling. LOD terrain belongs to Features/Lod.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 

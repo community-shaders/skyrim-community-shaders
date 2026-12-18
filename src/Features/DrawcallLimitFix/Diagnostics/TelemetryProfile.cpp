@@ -4,7 +4,7 @@
 #include "TelemetryProfile.h"
 #include "Utils/Zones.h"
 
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 #include <BasicTelemetry/Telemetry.h>
 

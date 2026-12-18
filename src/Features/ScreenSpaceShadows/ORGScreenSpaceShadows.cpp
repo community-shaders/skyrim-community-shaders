@@ -2,7 +2,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "ORGScreenSpaceShadows.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 
 #include "Features/ScreenSpaceShadows.h"

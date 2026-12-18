@@ -1,10 +1,10 @@
 #pragma once
 
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/ComputeProgram.h"
-#include "RenderGraph/Engine/Constants/EngineConstants.h"
-#include "RenderGraph/Engine/Pipeline/Descriptions.h"
+#include "EnginePorts/Constants/EngineConstants.h"
+#include "EnginePorts/Pipeline/Descriptions.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/ProgramSet.h"
 #include "RenderGraph/FrameAnchors.h"

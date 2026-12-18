@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneTree.h"
+#include "SceneRenderer/Gpu/SceneTree.h"
 
 #include <ankerl/unordered_dense.h>
 

@@ -8,7 +8,7 @@
 // A key it cannot fill that way is not made. Expanded keys are marked (PipelineKeySet::AddExpanded): a failed build is listed as
 // unbuildable and not offered again, and a built one joins the local manifest only when play asks for it.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineKeySource.h"
+#include "SceneRenderer/Gpu/Pipelines/PipelineKeySource.h"
 
 #include <cstddef>
 #include <cstdint>

@@ -1,6 +1,6 @@
 // The CPU cull's paraboloid and portal AVX-512 kernels, sixteen lanes at a time. Compiled with /arch:AVX512 without the game's PCH, and used only where the CPU supports F and BW.
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/CullSimd.h"
+#include "SceneRenderer/Render/Direct/CullSimd.h"
 
 #include <cstring>
 #include <immintrin.h>

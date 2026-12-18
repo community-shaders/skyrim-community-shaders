@@ -1,6 +1,6 @@
 // The node capture contributions' entries.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/NodeCaptures.h"
+#include "SceneRenderer/Extensions/NodeCaptures.h"
 #include "RenderGraph/Fatal.h"
 
 #include <vector>

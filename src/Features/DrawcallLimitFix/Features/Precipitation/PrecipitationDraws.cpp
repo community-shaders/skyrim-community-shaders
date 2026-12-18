@@ -5,13 +5,13 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "SceneRenderer/EngineAccess/Family/FamilyClient.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
+#include "SceneRenderer/Render/Dropped.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Constants/EngineConstants.h"
+#include "EnginePorts/Constants/EngineConstants.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"

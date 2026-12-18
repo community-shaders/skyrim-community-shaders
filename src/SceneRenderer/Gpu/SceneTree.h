@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/NodeKinds.h"
+#include "SceneRenderer/EngineAccess/Capture/NodeKinds.h"
 
 #include <ORGModuleServices/Async/PagedArray.h>
 #include <ORGModuleServices/Async/PinnedVersions.h>

@@ -4,7 +4,7 @@
 // CS binds t25 in the water reflection's prepass, so the reflection's faces, drawn before the main pass captures, need it registered too.
 // t26 is registered for its graph path only.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 

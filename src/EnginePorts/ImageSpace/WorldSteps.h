@@ -1,8 +1,8 @@
 #pragma once
 
-#include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
-#include "RenderGraph/Engine/ImageSpace/Steps.h"
+#include "EnginePorts/ImageSpace/Core.h"
+#include "EnginePorts/ImageSpace/NativeSteps.h"
+#include "EnginePorts/ImageSpace/Steps.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/PostChain.h"
 #include "RenderGraph/Frame/Variables.h"

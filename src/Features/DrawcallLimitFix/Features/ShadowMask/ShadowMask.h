@@ -9,10 +9,10 @@
 // (ShadowMaskNative.cpp), and an ORG pass at the EngineDraws anchor draws them in engine order with CS's Utility.hlsl
 // (ShadowMaskDraws.cpp).
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
+#include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 
 #include <array>

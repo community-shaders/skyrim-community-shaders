@@ -3,10 +3,10 @@
 // The main pass's material and pipeline rows. DCLF's pool writes them and the render thread's commit reads them.
 // Features include this header directly, so it must stay self-contained.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PayloadProducts.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/PayloadProducts.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Runtime/KeptState.h"
 
 #include <algorithm>
 #include <array>

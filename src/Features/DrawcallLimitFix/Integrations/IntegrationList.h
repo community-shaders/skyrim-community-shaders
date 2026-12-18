@@ -2,7 +2,7 @@
 
 // The CS features DCLF supports, in install order.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <span>
 #include <string>

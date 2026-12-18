@@ -3,7 +3,7 @@
 // What NativeDevice*.cpp share: the native device's state (NativeState), its resource records, the immediate context's
 // submission path, and the functions one file defines for another. Only those files include it.
 
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 
 #include <OpenRenderGraph/Runtime.h>
 
@@ -29,14 +29,14 @@
 #include "Globals.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Relocation/Holders.h"
-#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/GuestDevice.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/BuildManager.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/DxvkImageImport.h"
-#include "RenderGraph/Engine/D3D12Device.h"
-#include "RenderGraph/Engine/Skeleton/SkeletonSites.h"
+#include "RenderGraph/Native/D3D12Device.h"
+#include "EnginePorts/Skeleton/SkeletonSites.h"
 #include "RenderGraph/ExternalWork.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"

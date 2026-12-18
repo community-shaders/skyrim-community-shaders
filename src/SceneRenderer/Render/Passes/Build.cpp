@@ -1,9 +1,9 @@
 // The main view's culling: BuildDraws (both phases) and the sort's scatter.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Passes/PassesInternal.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
 
 #include <array>
 #include <cstddef>

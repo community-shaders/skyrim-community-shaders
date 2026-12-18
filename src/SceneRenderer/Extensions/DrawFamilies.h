@@ -5,8 +5,8 @@
 // Core's side of Api/DrawFamilies.h: each family's entry, resolved once at install, and the contexts its callbacks receive.
 // A family no feature takes has no entry, so its passes and requirements are left out.
 
-#include "Features/DrawcallLimitFix/Api/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Api/DrawFamilies.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 #include <Render/ResourceUseDeclaration.h>
 #include <rhi.h>

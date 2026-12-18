@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Gpu/ObjectRecords.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Gpu/ObjectRecords.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 #include "Simulation/Publication.h"
 
 #include <ankerl/unordered_dense.h>

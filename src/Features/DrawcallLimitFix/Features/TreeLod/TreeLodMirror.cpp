@@ -2,10 +2,10 @@
 
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLodMirror.h"
 
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/Runtime/KeptState.h"
+#include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Gpu/GpuResources.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 
 #include <cstring>
 

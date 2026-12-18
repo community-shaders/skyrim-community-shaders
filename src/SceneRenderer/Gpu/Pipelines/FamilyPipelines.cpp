@@ -3,27 +3,27 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/EngineStates.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
+#include "SceneRenderer/Gpu/BuildExecutor.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
+#include "SceneRenderer/Gpu/Pipelines/EngineStates.h"
+#include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Extensions/ProgramFamilies.h"
+#include "SceneRenderer/Extensions/Views.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Async/LatestSlot.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Scene/SceneWake.h"
+#include "SceneRenderer/Settings/Switches.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/SpirvReflection.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
-#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
-#include "Features/DrawcallLimitFix/Core/Shading/VertexInput.h"
+#include "SceneRenderer/Gpu/Pipelines/SpirvReflection.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
+#include "SceneRenderer/Shading/EngineShaders.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Scene/Model/Lookups.h"
+#include "SceneRenderer/Shading/VertexInput.h"
 #include "ShaderCache.h"
 
 #include <Tracy/Tracy.hpp>
@@ -36,9 +36,9 @@
 #include <limits>
 #include <stdexcept>
 #include <string_view>
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Policy.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesImpl.h"
+#include "SceneRenderer/Observe/Observation.h"
+#include "SceneRenderer/Observe/Policy.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h"
 
 namespace DCLF
 {

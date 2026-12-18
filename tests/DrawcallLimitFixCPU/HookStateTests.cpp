@@ -1,8 +1,8 @@
 // What the write hooks share without a lock: the numbers they hold open (NumberHolds.h), the listed objects (KeyCounts.h) and the scene's lights (SceneLights.h).
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/KeyCounts.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/NumberHolds.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneLights.h"
+#include "SceneRenderer/EngineAccess/Capture/KeyCounts.h"
+#include "SceneRenderer/EngineAccess/Capture/NumberHolds.h"
+#include "SceneRenderer/Gpu/SceneLights.h"
 
 #ifndef NOMINMAX
 #	define NOMINMAX

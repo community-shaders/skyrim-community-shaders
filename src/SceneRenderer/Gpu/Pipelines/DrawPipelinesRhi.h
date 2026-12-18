@@ -11,8 +11,8 @@
 #include <utility>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Api/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Api/DeferredRanges.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 
 namespace DCLF
 {

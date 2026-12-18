@@ -9,13 +9,13 @@
 #include <utility>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Api/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Core/Render/SceneCoverage.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Lookups.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneSet.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Api/FrameValues.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
+#include "SceneRenderer/Render/SceneCoverage.h"
+#include "SceneRenderer/Scene/Model/Lookups.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
+#include "SceneRenderer/Scene/Model/SceneSet.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 namespace DCLF
 {

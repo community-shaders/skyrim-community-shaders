@@ -1,12 +1,12 @@
 // Assembles a scene revision on the snapshot builder: the sealed versions, each epoch's shape, and the recordings requested from
 // ORG's host thread. Also the render thread's lookup and submission of the selected revision.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Triggers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/Triggers.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
 
 #include "RenderGraph/Frame/EpochRecordings.h"
 

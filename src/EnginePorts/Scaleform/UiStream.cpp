@@ -1,7 +1,7 @@
-#include "RenderGraph/Engine/Scaleform/UiStream.h"
+#include "EnginePorts/Scaleform/UiStream.h"
 
-#include "RenderGraph/Engine/Scaleform/UiResources.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Scaleform/UiResources.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "Utils/Align.h"
 
 #include <algorithm>

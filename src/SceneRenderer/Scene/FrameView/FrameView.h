@@ -14,9 +14,9 @@
 #include <utility>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Api/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Channels.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/FrameTables.h"
+#include "SceneRenderer/Api/CoordinatorComponents.h"
+#include "SceneRenderer/Scene/Channels.h"
+#include "SceneRenderer/Scene/Model/FrameTables.h"
 
 namespace Snapshot
 {

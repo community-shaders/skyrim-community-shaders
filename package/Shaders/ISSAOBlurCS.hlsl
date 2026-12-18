@@ -6,7 +6,7 @@
 // through asint/asuint and float work through asfloat. Checked against the vanilla shader on random inputs.
 
 #if defined(CS_ORG_BINDLESS)
-// The ORG build (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): t0 and u0 from the heap, and the constants the engine uploaded
+// The ORG build (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): t0 and u0 from the heap, and the constants the engine uploaded
 // for this dispatch (CS b0) from the engine-constants capture through the pass's latch. Both passes have one list.
 #	define ORG_SHARED_CONSTANTS
 #	include "Common/OrgEngineConstants.hlsli"

@@ -2,8 +2,8 @@
 
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/ShadingFields.h"
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/OwnerValues.h"
 
 #include "Features/Skin.h"

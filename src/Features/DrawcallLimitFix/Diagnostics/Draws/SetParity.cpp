@@ -2,14 +2,14 @@
 // and read three frames later. It reports members drawn by nobody, double draws, segment disagreements, claim mismatches and gaps.
 
 #include "DrawsState.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/RootStates.h"
 #include "Features/DrawcallLimitFix/Features/Portals/DrawnView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "SceneRenderer/Render/Direct/Cull.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
 #include "Observers.h"
 #include "Snapshot/EngineReads.h"
 

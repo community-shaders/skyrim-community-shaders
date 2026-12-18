@@ -2,7 +2,7 @@
 
 // Engine addresses only Shadows/Engine reads. Shared ones stay in Core/Engine/EngineAccess.h. Included by the feature's sources only.
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 
 #include <cstdint>
 

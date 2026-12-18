@@ -2,7 +2,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "ORGUpscaling.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
@@ -13,7 +13,7 @@
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/DxvkImageImport.h"
-#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/Frame/FrameDriver.h"

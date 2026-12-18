@@ -3,8 +3,8 @@
 // Shading fields: a shading row field whose value belongs to an owner, such as an actor, rather than to the object's property.
 // It is captured once per owner at the frame's start and copied to the owner's members. Every other slot's field is zero.
 
-#include "Features/DrawcallLimitFix/Api/FrameValues.h"
-#include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
+#include "SceneRenderer/Api/FrameValues.h"
+#include "SceneRenderer/Api/ObjectContributors.h"
 
 #include <array>
 #include <cstddef>

@@ -2,7 +2,7 @@
 
 // Core's side of Api/LatePoses.h: the contributions, resolved once at install.
 
-#include "Features/DrawcallLimitFix/Api/LatePoses.h"
+#include "SceneRenderer/Api/LatePoses.h"
 
 #include <span>
 #include <string>

@@ -1,7 +1,7 @@
 // The object records (ObjectRecords.h) with the repeats left out against the same records with every one of them sent: whatever the threads do
 // between each other's steps, each table gives its readers the same values, and the readers that go by the list of changes miss none.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/ObjectRecords.h"
+#include "SceneRenderer/Gpu/ObjectRecords.h"
 
 #include <array>
 #include <cstdio>

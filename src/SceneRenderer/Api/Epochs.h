@@ -3,7 +3,7 @@
 // Types for the frame schedule in Schedule/Frame.cpp: the engine points epochs are submitted at, each DCLF epoch and its pass keys,
 // the epochs outside DCLF, and the frame and async orders.
 
-#include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
+#include "SceneRenderer/Api/ObjectContributors.h"
 
 #include <cstdint>
 #include <span>

@@ -2,7 +2,7 @@
 
 // Core's side of Api/Reports.h.
 
-#include "Features/DrawcallLimitFix/Api/Reports.h"
+#include "SceneRenderer/Api/Reports.h"
 
 #include <cstdint>
 #include <string>

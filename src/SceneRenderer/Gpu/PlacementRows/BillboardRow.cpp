@@ -1,10 +1,10 @@
 // The turn of geometry under billboards: what it starts from, and the world it gives for a camera.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
+#include "SceneRenderer/Gpu/PlacementRows/BillboardRow.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 
 #include <bit>
 #include <cmath>

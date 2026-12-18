@@ -5,21 +5,21 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Native/WorldPass.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "RenderGraph/Native/WorldPass.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Extensions/Registry.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 #include "Features/DrawcallLimitFix/Features/Sky/SkyNative.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Queries/OcclusionQueries.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Queries/OcclusionQueries.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/PublishedResources.h"
 #include "Utils/D3D.h"

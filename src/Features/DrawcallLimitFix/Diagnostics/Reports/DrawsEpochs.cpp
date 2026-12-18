@@ -1,6 +1,6 @@
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Reports.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/Reports.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsState.h"
 #include "Engine.h"
 

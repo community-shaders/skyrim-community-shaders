@@ -1,7 +1,7 @@
 // Cloud Shadows: its occlusion cubemap (t25) and self-shadowing input (t26) as frame textures. Callbacks read the feature live.
 
 #include "Features/DrawcallLimitFix/Integrations/CloudShadows/CloudShadows.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/Publication.h"
 

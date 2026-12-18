@@ -3,7 +3,7 @@
 #include "Internal.h"
 #include "Utils/Zones.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 
 namespace DCLF::Scene
 {

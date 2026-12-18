@@ -2,7 +2,7 @@
 // NativeCasters.cpp's, next to the selection.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
+#include "SceneRenderer/Handoff/ShadowViews.h"
 #include "Snapshot/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/Actors/Actors.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"
@@ -13,8 +13,8 @@
 #include "Snapshot/FrameCamera.h"
 #include "Utils/Switches.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "State.h"
 

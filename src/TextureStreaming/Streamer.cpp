@@ -7,7 +7,7 @@
 #include "Policy.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/DxvkOrgInterop.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "TextureStreaming/ORGWindows.h"
 #include "Utils/Logging.h"
 #include "Utils/Switches.h"

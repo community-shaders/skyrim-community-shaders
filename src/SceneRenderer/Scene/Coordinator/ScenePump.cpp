@@ -3,15 +3,15 @@
 
 #include "Internal.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
+#include "SceneRenderer/EngineAccess/RenderThreadBudget.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Scene/SceneWake.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
+#include "SceneRenderer/Observe/ReportEvents.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Fatal.h"
 

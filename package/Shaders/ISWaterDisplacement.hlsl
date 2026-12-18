@@ -3,7 +3,7 @@
 #endif
 
 #if defined(CS_ORG_BINDLESS)
-// The ORG build of the pixel stage (RenderGraph/Engine/ImageSpace, CS_ORG_IMAGESPACE): the slots each form reads from the heap, the
+// The ORG build of the pixel stage (EnginePorts/ImageSpace, CS_ORG_IMAGESPACE): the slots each form reads from the heap, the
 // shared constants, and PerGeometry from the engine-constants capture through the pass's latch. The vertex stage is the graph's
 // fullscreen triangle: the heightmaps' four neighbour coordinates are made here instead. The ripple makers draw their own geometry:
 // their ORG vertex stage below pulls it by device address, which the port writes into the latch's PerFrame words (a ripple maker

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneSteps.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Gpu/PlacementRows/BillboardRow.h"
+#include "SceneRenderer/Gpu/SceneSteps.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 #include "Simulation/Publication.h"
 
 #include <ankerl/unordered_dense.h>

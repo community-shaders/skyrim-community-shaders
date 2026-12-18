@@ -2,7 +2,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"

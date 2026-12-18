@@ -1,10 +1,10 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "Snapshot/ShadowCameras.h"
-#include "Features/DrawcallLimitFix/Core/Observe/MirrorEvents.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
-#include "Features/DrawcallLimitFix/Core/Observe/RootViewEvents.h"
+#include "SceneRenderer/Observe/MirrorEvents.h"
+#include "SceneRenderer/Scene/Coordinator/Coordinator.h"
+#include "SceneRenderer/Observe/RootViewEvents.h"
 
 #include <vector>
 

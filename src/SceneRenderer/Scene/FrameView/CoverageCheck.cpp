@@ -1,8 +1,8 @@
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/CoverageCheck.h"
+#include "SceneRenderer/Scene/FrameView/CoverageCheck.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Channels.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Render/Dropped.h"
+#include "SceneRenderer/Scene/Channels.h"
 #include "Utils/Zones.h"
 #include "Globals.h"
 #include "Snapshot/EngineReads.h"

@@ -1,4 +1,4 @@
-#include "RenderGraph/Engine/Scaleform/Scaleform.h"
+#include "EnginePorts/Scaleform/Scaleform.h"
 
 #include "Snapshot/EngineReads.h"
 
@@ -6,18 +6,18 @@
 #include "Features/ScreenshotFeature.h"
 #include "Features/Upscaling.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Native/RenderThread.h"
-#include "RenderGraph/Engine/Scaleform/Display.h"
-#include "RenderGraph/Engine/Scaleform/GRendererLayout.h"
-#include "RenderGraph/Engine/Scaleform/GfxTextures.h"
-#include "RenderGraph/Engine/Scaleform/Passes.h"
-#include "RenderGraph/Engine/Scaleform/UiResources.h"
-#include "RenderGraph/Engine/Scaleform/UiStream.h"
-#include "RenderGraph/Engine/Scaleform/UiTrace.h"
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Engine.h"
+#include "RenderGraph/Native/Native.h"
+#include "RenderGraph/Native/RenderThread.h"
+#include "EnginePorts/Scaleform/Display.h"
+#include "EnginePorts/Scaleform/GRendererLayout.h"
+#include "EnginePorts/Scaleform/GfxTextures.h"
+#include "EnginePorts/Scaleform/Passes.h"
+#include "EnginePorts/Scaleform/UiResources.h"
+#include "EnginePorts/Scaleform/UiStream.h"
+#include "EnginePorts/Scaleform/UiTrace.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/MemoryDemand.h"
@@ -39,7 +39,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "RenderGraph/Engine/Scaleform/Translation.h"
+#include "EnginePorts/Scaleform/Translation.h"
 
 namespace RenderGraph::Engine::Scaleform
 {

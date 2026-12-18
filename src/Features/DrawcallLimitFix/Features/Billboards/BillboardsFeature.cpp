@@ -1,7 +1,7 @@
 // Registers the billboards feature: the billboard parent.
 
 #include "Features/DrawcallLimitFix/Features/Billboards/Billboards.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Settings/Switches.h"
 
 namespace DCLF::Features::Billboards
 {

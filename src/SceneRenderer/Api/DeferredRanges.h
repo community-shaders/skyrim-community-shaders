@@ -16,7 +16,7 @@
 // - Targets that change by frame: a range may have several target sets. Core makes one pass per set, recorded at execution and
 //   keyed by its skip answer, and each frame draws only the set the range's variant picks at the submission.
 
-#include "Features/DrawcallLimitFix/Api/DrawFamilies.h"
+#include "SceneRenderer/Api/DrawFamilies.h"
 #include "RenderGraph/FrameAnchors.h"
 
 #include <cstddef>

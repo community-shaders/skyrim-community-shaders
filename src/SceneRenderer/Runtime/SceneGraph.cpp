@@ -2,7 +2,7 @@
 // Producers run on the preparation pool and their outcomes on the coordinator lane.
 #include <mutex>
 #include <vector>
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneGraph.h"
+#include "SceneRenderer/Runtime/SceneGraph.h"
 #include "RenderGraph/Async/Executor.h"
 
 #include <ORGModuleServices/Async/StateGraph.h>

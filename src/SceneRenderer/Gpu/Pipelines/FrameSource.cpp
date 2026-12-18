@@ -1,5 +1,5 @@
 // The D3D12 builds' frame rewrite. Standard library only, so tools/shader-compare builds it as the game does.
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/FrameSource.h"
+#include "SceneRenderer/Gpu/Pipelines/FrameSource.h"
 
 #include <bit>
 #include <cctype>

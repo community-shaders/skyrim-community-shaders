@@ -3,7 +3,7 @@
 // Core's side of Api/VertexStreams.h: the stream's entry, resolved once at install, and what its select and upload get.
 // Without a stream, every draw's second stream repeats its first.
 
-#include "Features/DrawcallLimitFix/Api/VertexStreams.h"
+#include "SceneRenderer/Api/VertexStreams.h"
 
 #include <cstdint>
 #include <memory>

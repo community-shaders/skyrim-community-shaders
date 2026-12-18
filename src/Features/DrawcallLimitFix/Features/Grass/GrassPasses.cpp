@@ -2,12 +2,12 @@
 // both phases. The depth commit zeroes the counts. A readback pass copies the draws header for diagnostics.
 
 // Main/Resources.h first. volk must precede every Vulkan header in the translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassTables.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"

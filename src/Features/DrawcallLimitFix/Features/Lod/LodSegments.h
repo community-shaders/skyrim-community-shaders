@@ -5,7 +5,7 @@
 #include <cstring>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
+#include "SceneRenderer/Api/EntryRanges.h"
 #include "Snapshot/CopyGroup.h"
 
 namespace DCLF::LodSegments

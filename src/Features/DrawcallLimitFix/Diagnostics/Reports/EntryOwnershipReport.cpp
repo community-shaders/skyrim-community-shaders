@@ -1,9 +1,9 @@
 #include "Engine.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Reports.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
-#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
+#include "SceneRenderer/Extensions/Reports.h"
+#include "SceneRenderer/Handoff/EntryOwnership.h"
+#include "SceneRenderer/Observe/Observation.h"
+#include "SceneRenderer/Observe/ReportSchedule.h"
 
 namespace DCLF::Reports
 {

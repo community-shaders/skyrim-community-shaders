@@ -1,5 +1,5 @@
 // Per-frame render-thread time by bucket and hook site, and its report line. Render thread only. BasicTelemetry's ThreadBudget counts.
-#include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
+#include "SceneRenderer/EngineAccess/RenderThreadBudget.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
 

@@ -1,6 +1,6 @@
 // The frame VS variable's patch flag.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
+#include "SceneRenderer/Extensions/MaterialWrites.h"
 
 #include <atomic>
 

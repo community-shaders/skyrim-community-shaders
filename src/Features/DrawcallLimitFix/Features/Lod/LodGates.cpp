@@ -1,11 +1,11 @@
 // LOD gates. The swap thunks and detours run on the engine's LOD threads under the terrain manager's lock.
 // The show veto table is read lock-free from any thread. Flip runs on the render thread.
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "SceneRenderer/EngineAccess/SceneClock.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
 
 #include <Tracy/Tracy.hpp>
 #include <ankerl/unordered_dense.h>

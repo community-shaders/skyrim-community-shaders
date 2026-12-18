@@ -1,9 +1,9 @@
 // Engine object lifetimes. Lifetime.h describes the rules.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
 
 #include <chrono>
 #include <mutex>

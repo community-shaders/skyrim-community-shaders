@@ -1,7 +1,7 @@
 // The GPU-to-host copies: the fade and visibility event rings.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Passes/PassesInternal.h"
 
 #include <Render/PassBuilders.h>
 

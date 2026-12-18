@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
+#include "SceneRenderer/Render/FrameDriver.h"
 
 #include <string>
 

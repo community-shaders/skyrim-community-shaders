@@ -1,6 +1,6 @@
 // The primary view's entry.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/PrimaryView.h"
+#include "SceneRenderer/Extensions/PrimaryView.h"
 #include "RenderGraph/Fatal.h"
 
 #include <utility>

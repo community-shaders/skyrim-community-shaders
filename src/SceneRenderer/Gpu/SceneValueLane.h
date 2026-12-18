@@ -1,9 +1,9 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneWrites.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
+#include "SceneRenderer/Gpu/SceneTreeLane.h"
+#include "SceneRenderer/Gpu/SceneWrites.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 
 #include <ORGModuleServices/Async/ThreadLogs.h>
 

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Api/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Api/Settings.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/Api/EngineEvents.h"
+#include "SceneRenderer/Api/Settings.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 
 #include <array>
 #include <atomic>

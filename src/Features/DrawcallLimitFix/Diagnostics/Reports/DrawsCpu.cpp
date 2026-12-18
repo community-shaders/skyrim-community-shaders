@@ -1,9 +1,9 @@
 #include "Draws.h"
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
-#include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Render/Direct/Cull.h"
+#include "SceneRenderer/Render/Direct/Sites.h"
+#include "SceneRenderer/Render/Snapshot/ViewBatches.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 // The CPU-driven pipeline's report line ([CPU]).
 

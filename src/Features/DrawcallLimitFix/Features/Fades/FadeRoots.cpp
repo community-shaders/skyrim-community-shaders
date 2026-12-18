@@ -7,15 +7,15 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"  // NoteFadeRootUnmirrored
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Publication.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
-#include "Features/DrawcallLimitFix/Core/Observe/SoleHolds.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/Scene/Coordinator/Coordinator.h"  // NoteFadeRootUnmirrored
+#include "SceneRenderer/Scene/Model/Publication.h"
+#include "SceneRenderer/Scene/Model/SceneMirror.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
+#include "SceneRenderer/Observe/SoleHolds.h"
 
 #include <algorithm>
 #include <cmath>

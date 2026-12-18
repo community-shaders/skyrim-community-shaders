@@ -6,7 +6,7 @@
 // Features/Skins decides which skinned geometry DCLF draws. Core keeps the bone palette path.
 // See dclf-architecture.md, "Trees and actors".
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::Shadows::Sun
 {

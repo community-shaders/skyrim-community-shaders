@@ -5,7 +5,7 @@
 // go on the retest list. Visible ones are appended to their bucket tier's range, draw slot bucket * 3 + tier.
 // Phase 2 retests each list entry against the rebuilt HZB and appends survivors after phase 1's draws.
 // The depth commit zeroes the header and the counts.
-#include "DrawcallLimitFix/CullEye.hlsli"
+#include "SceneRenderer/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
 
 // With Grass Collision only, which ships the include.

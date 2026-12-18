@@ -18,7 +18,7 @@
 #include "Features/TerrainShadows.h"
 #include "Features/ViewAtmosphere/ORGViewAtmosphere.h"
 #include "Features/ViewAtmosphere/ORGViewAtmosphereReflection.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"

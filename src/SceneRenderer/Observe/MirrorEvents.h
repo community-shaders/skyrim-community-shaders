@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
 #include <span>
 #include <string_view>

@@ -8,7 +8,7 @@
 // DCLF's water rows and the batch hooks' computed draws (WaterNative.cpp) both come from them.
 // The captures read the engine on the render thread. Everything else is pure.
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 #include "Snapshot/FrameSnapshot.h"
 

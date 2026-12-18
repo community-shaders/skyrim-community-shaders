@@ -7,8 +7,8 @@
 
 #include "Features/GrassCollision.h"
 #include "Profiler.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "State.h"
 #include "TruePBR.h"

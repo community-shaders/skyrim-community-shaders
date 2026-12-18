@@ -9,8 +9,8 @@
 
 #include "Features/Effects11/D3D11StateBackup.h"
 #include "Features/HDRDisplay.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "State.h"
 #include "Features/Upscaling/DxvkPresenter.h"
 #include "Features/Upscaling/FrameGenController.h"

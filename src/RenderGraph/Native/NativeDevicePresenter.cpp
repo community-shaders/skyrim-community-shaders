@@ -1,7 +1,7 @@
 // FrameGen::NativePresenter over the native device: the presentation it adopts, frame generation's requests to replace
 // the swap chain, and present pacing while frame generation holds presents.
 
-#include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "RenderGraph/Native/NativeDeviceInternal.h"
 
 namespace FrameGen
 {

@@ -3,8 +3,8 @@
 
 #include "Features/DrawcallLimitFix/Features/Lod/LodGateComponent.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/EngineAccess/SceneClock.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGateTrace.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
 

@@ -1,7 +1,7 @@
 // Exponential Height Fog: its light scattering volumes (t19 near, t22 far) as frame textures. Callbacks read the feature live.
 
 #include "Features/DrawcallLimitFix/Integrations/ExponentialHeightFog/ExponentialHeightFog.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
 
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExponentialHeightFog/ORGExponentialHeightFog.h"

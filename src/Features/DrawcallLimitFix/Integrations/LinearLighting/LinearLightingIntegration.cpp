@@ -2,9 +2,9 @@
 // and the working space the other ported upload hooks read.
 
 #include "Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Shading/ConstantEvaluator.h"
 
 #include <cstddef>
 #include <cstdint>

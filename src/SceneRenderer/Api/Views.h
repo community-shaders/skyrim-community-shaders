@@ -3,8 +3,8 @@
 // Engine views that Core's view machinery can draw in the engine's place, but only once a feature takes them.
 // Also the feature's work at a view's engine points, and the engine roots a covered view's faces draw instead of the engine.
 
-#include "Features/DrawcallLimitFix/Api/Settings.h"
-#include "Features/DrawcallLimitFix/Api/ViewCommon.h"
+#include "SceneRenderer/Api/Settings.h"
+#include "SceneRenderer/Api/ViewCommon.h"
 
 #include <cstdint>
 #include <string_view>

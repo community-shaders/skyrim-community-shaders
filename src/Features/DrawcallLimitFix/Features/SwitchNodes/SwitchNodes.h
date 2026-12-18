@@ -5,7 +5,7 @@
 // Core keeps the selections themselves, since the entry ownership follows every switch below a root.
 // Included by the feature's sources only.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::SwitchNodes
 {

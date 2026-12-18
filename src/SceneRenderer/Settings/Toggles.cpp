@@ -1,8 +1,8 @@
 // Toggles: the flag table with seeds and menu entries, the packed active set, and its writes through a setting.
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Render/Direct/Direct.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"

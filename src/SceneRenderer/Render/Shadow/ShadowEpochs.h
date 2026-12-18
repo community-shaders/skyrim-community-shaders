@@ -3,7 +3,7 @@
 // Helpers shared by the shadow epoch files.
 
 // ShadowPayload.h is not self-contained: Internal.h includes it in its fixed order, after the types it uses.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 
 #include <cstdint>
 

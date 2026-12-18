@@ -1,9 +1,9 @@
 // The occlusion maps' report lines under CS_DCLF_STATS: each map DCLF drew or left empty, and the maps' render-thread time.
 
 #include "Features/DrawcallLimitFix/Features/OcclusionMaps/OcclusionMaps.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Render/IndirectDraws.h"
 
 namespace DCLF::Features::OcclusionMaps
 {

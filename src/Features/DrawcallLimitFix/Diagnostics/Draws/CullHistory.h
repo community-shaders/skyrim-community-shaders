@@ -3,7 +3,7 @@
 // A short ring of the main camera's cull counts per frame, so a capture reaches back before its key was pressed. It says which
 // stage dropped objects in a bad frame: the frustum or portal stamps, the member results, the fade test or the HZB.
 
-#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
 
 #include <array>
 #include <cstdint>

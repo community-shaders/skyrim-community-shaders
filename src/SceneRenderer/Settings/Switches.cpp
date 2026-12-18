@@ -1,5 +1,5 @@
 // Switches: Core's switches and the features' registered ones, read once from the switches file and environment, and the startup summary.
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Settings/Switches.h"
 
 #include "RenderGraph/Fatal.h"
 #include "Testing/SwitchRegistry.h"

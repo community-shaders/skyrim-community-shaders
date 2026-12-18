@@ -3,9 +3,9 @@
 // native images for vendor SDK commands.
 
 #include "Utils/D3D.h"
-#include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "RenderGraph/Native/NativeDeviceInternal.h"
 
-#include "RenderGraph/Engine/CodeCheck.h"
+#include "EnginePorts/CodeCheck.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>

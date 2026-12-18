@@ -1,17 +1,17 @@
 // The capture's object picture. See ObjectPicture.h.
 
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DrawHelpers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexPool.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Passes/DrawHelpers.h"
+#include "SceneRenderer/Render/Resources/IndexPool.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 
 #include "RenderGraph/Async/Lanes.h"

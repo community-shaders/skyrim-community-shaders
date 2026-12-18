@@ -1,6 +1,6 @@
 // The readers of an entry space's published snapshots and change log. Any thread.
 
-#include "Features/DrawcallLimitFix/Core/Scene/EntrySpace.h"
+#include "SceneRenderer/Scene/EntrySpace.h"
 
 #include <algorithm>
 

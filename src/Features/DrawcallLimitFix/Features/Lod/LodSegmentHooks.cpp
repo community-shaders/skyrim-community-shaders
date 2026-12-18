@@ -1,10 +1,10 @@
 // Hooks the engine's LOD writers. After a segment write the shape is queued for the coordinator and its mirror update is pushed. After a
 // terrain chunk gets its noise texture, its material is captured.
 
-#include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "SceneRenderer/Api/MaterialWrites.h"
+#include "SceneRenderer/EngineAccess/Capture/ChangeOrder.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegmentEvents.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Fatal.h"

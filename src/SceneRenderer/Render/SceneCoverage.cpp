@@ -1,6 +1,6 @@
-#include "Features/DrawcallLimitFix/Core/Render/SceneCoverage.h"
+#include "SceneRenderer/Render/SceneCoverage.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
+#include "SceneRenderer/Gpu/SceneTreeLane.h"
 #include "Utils/Zones.h"
 
 #include <atomic>

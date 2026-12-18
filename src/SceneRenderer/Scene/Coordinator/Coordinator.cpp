@@ -1,7 +1,7 @@
 // The coordinator's singleton and its per-geometry lookups.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 namespace DCLF::Scene
 {

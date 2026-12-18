@@ -1,10 +1,10 @@
 // The engine's dynamic ring (75484 MapDynamicBuffer) as an ORG upload ring. See EngineBuffers.h.
 
 #include "RenderGraph/BufferRefs.h"
-#include "RenderGraph/Engine/Buffers/BufferBacking.h"
-#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
-#include "RenderGraph/Engine/Buffers/UploadRing.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "EnginePorts/Buffers/BufferBacking.h"
+#include "EnginePorts/Buffers/EngineBuffers.h"
+#include "EnginePorts/Buffers/UploadRing.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 

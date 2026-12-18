@@ -1,14 +1,14 @@
 // Fade passes in the depth epoch. FadeStateCS computes the roots' states for the next frame's cull on the compute queue,
 // alongside the depth raster work. Then the write-back events are copied to the host.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Core/Render/Readback/Readbacks.h"  // MakeEventReadbackPass
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Readback/Readbacks.h"  // MakeEventReadbackPass
+#include "SceneRenderer/Render/Resources/Helpers.h"
+#include "SceneRenderer/Render/Resources/SceneBuffers.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 
 #include "RenderGraph/ComputeProgram.h"

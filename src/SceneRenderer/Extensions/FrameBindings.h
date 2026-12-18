@@ -3,8 +3,8 @@
 // Core's side of Api/FrameBindings.h: frame bindings, frame textures, frame graph buffers and per-draw buffers.
 // Also the texture registers Core keeps for itself, and the one rule that picks a published graph texture over an imported view.
 
-#include "Features/DrawcallLimitFix/Api/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Api/FrameBindings.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 
 #include <array>
 #include <cstddef>

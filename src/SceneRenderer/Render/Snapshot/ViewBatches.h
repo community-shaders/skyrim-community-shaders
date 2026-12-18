@@ -3,7 +3,7 @@
 // The CPU pipeline's view batches. The snapshot builder makes one immutable set per snapshot. Its resident sequences live in a
 // pooled buffer version that must be GPU ready before the snapshot is posted. See dclf-architecture.md.
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
+#include "SceneRenderer/Render/Direct/Direct.h"
 
 #include <cstdint>
 #include <memory>

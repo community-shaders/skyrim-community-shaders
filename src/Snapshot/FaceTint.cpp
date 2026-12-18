@@ -1,14 +1,14 @@
 #include "Snapshot/FaceTint.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameClock.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
-#include "RenderGraph/Engine/CodeCheck.h"
+#include "EnginePorts/CodeCheck.h"
 #include "Utils/Runtime.h"
 #include "Utils/VersionedRelocation.h"
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 #include "RenderGraph/BufferRef.h"
 #include "RenderGraph/BufferRefs.h"
 

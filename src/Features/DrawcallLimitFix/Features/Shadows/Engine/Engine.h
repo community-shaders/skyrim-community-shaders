@@ -6,7 +6,7 @@
 // This namespace hides DCLF::Engine, so sources here must name the engine access DCLF::Engine in full.
 // Included by the feature's sources and the feature list only.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 

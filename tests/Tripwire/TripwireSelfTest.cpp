@@ -1,7 +1,7 @@
 // The tripwire handles' self-test. It needs no device, so it runs in the plugin at startup with CS_ORG_TRIPWIRE_SELFTEST=1
 // (cmake/XSEPlugin.cmake adds this file to the plugin). Logs "[ORG] tripwire self-test: PASS", or each failed check and "FAIL".
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
-#include "RenderGraph/Engine/Tripwire/TripwireHandles.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/TripwireHandles.h"
 #include "Utils/Switches.h"
 #include "Utils/D3D.h"
 

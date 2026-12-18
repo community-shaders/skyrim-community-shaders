@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 
 #include <atomic>
 #include <cstdint>

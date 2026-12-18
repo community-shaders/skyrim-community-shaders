@@ -4,7 +4,7 @@
 // No draw reads positions from the shape itself. Hooks in the engine's morph job publish snapshots (FaceSnapshots),
 // a coordinator component tracks the face shapes (FaceShapes.cpp), and a vertex stream uploads the positions (FacePositions.cpp).
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 namespace DCLF::Features::Faces
 {

@@ -9,8 +9,8 @@
 #include <string_view>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Api/Views.h"
-#include "Features/DrawcallLimitFix/Core/Render/IndirectDrawStats.h"
+#include "SceneRenderer/Api/Views.h"
+#include "SceneRenderer/Render/IndirectDrawStats.h"
 #include "RenderGraph/Frame/Revision.h"
 
 struct ID3D11Texture2D;

@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Diagnostics/Screen/ScreenRecording.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/Frame/Transients.h"
 #include "RenderGraph/GraphResources.h"

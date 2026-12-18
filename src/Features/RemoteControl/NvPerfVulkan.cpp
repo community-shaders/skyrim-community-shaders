@@ -9,7 +9,7 @@
 #	include "Globals.h"
 #	include "RenderGraph/BuildManager.h"
 #	include "RenderGraph/DxvkOrgInterop.h"
-#	include "RenderGraph/Engine/Native/Native.h"
+#	include "RenderGraph/Native/Native.h"
 
 #	include <OpenRenderGraph/Host/GraphHostClass.h>
 #	include <Telemetry/NvPerfCapture.h>

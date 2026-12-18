@@ -1,6 +1,6 @@
 // The frame values' upload job: gathers the sampled rows, scatters them to the row sets and blends the drawn rows to presentation time.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesImpl.h"
+#include "SceneRenderer/Gpu/FrameValuesImpl.h"
 
 namespace DCLF
 {

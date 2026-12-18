@@ -5,7 +5,7 @@
 // depth draw, occluded ones go on the retest list.
 // Phase 2 retests each entry against the rebuilt HZB and appends survivors after phase 1's. The colour pass draws both phases'.
 // The depth commit zeroes the counts.
-#include "DrawcallLimitFix/CullEye.hlsli"
+#include "SceneRenderer/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
 
 // Must match TreeLodCullConstants in TreeLodTables.h.

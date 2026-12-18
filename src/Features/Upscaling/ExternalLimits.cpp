@@ -4,7 +4,7 @@
 #include "Features/Upscaling/Streamline.h"
 #include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
-#include "RenderGraph/Engine/Native/RenderThread.h"
+#include "RenderGraph/Native/RenderThread.h"
 
 #include <charconv>
 #include <filesystem>

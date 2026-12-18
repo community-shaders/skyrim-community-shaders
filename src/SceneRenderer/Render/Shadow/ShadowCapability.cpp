@@ -1,9 +1,9 @@
 // Shadow phase readiness on the render thread. It holds the rasterizer state catalog, the view placements and per-slot readiness.
 
 #include "EngineFixes/ShadowmapCascadeRasterizerFix.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowEpochs.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Shadow/ShadowEpochs.h"
 #include "Snapshot/EngineReads.h"
 
 #include <OpenRenderGraph/Host/HostOptions.h>

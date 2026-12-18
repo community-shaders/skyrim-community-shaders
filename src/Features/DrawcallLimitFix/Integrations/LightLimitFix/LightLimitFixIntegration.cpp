@@ -2,11 +2,11 @@
 // and StrictLightData at PS b3 as a per-draw buffer. Callbacks read the feature live.
 
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LightLimitFix.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/AncestorValues.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/AncestorValues.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Handoff/ShadowViews.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
 
 #include "Features/LightLimitFix.h"

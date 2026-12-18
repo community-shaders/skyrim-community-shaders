@@ -1,7 +1,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 #include "RenderGraph/SharedConstants.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"

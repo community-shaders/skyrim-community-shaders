@@ -11,8 +11,8 @@
 #include <tuple>
 #include <vector>
 
-#include "Features/DrawcallLimitFix/Core/Scene/EntrySpace.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
+#include "SceneRenderer/Scene/EntrySpace.h"
+#include "SceneRenderer/Runtime/KeptState.h"
 
 namespace DCLF::Scene
 {

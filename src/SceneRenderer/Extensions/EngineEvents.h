@@ -2,7 +2,7 @@
 
 // Core's side of Api/EngineEvents.h: what owned-roots observers receive, the calls features' engine hooks make, and where channel keys go.
 
-#include "Features/DrawcallLimitFix/Api/EngineEvents.h"
+#include "SceneRenderer/Api/EngineEvents.h"
 
 #include <array>
 #include <cstdint>

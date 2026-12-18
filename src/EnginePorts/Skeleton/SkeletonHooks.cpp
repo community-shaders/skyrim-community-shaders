@@ -1,9 +1,9 @@
 // The engine call sites of the frame skeleton. Each patch replaces a vtable call on the immediate context. The thunk either
 // hands the work to the skeleton or makes the same D3D11 call.
 
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Skeleton/Skeleton.h"
-#include "RenderGraph/Engine/Skeleton/SkeletonSites.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/Skeleton/Skeleton.h"
+#include "EnginePorts/Skeleton/SkeletonSites.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 

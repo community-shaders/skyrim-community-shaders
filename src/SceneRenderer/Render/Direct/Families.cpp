@@ -4,9 +4,9 @@
 // tests EQUAL against the depth draw, and the arguments come from the depth epoch's family culls.
 
 // Main/Resources.h goes first because volk must come before every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/SiteFrame.h"
+#include "SceneRenderer/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Direct/SiteFrame.h"
 
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>

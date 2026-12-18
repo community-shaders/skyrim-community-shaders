@@ -8,7 +8,7 @@
 
 #include "Features/PhysicalSky/ORGCloudInputs.h"
 #include "Features/PhysicalSky/ORGCloudMaps.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/FrameClock.h"
 
 void ORGVolumetricClouds::SetInputSource(InputSource a_source) { inputs = std::move(a_source); }
@@ -23,11 +23,11 @@ void ORGVolumetricClouds::SetInputSource(InputSource a_source) { inputs = std::m
 #include "Features/ViewAtmosphere.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/D3D11Wrapper.h"
-#include "RenderGraph/Engine/Targets/TargetRef.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Targets/TargetRef.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/MemoryDemand.h"
 #include "RenderGraph/Frame/Observed.h"

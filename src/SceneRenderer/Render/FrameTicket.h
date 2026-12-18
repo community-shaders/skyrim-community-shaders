@@ -2,9 +2,9 @@
 
 // FrameTicket: what DCLF's frame start took of the game, once per game update, for the render half.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "RenderGraph/Frame/Revision.h"
 
 #include <array>

@@ -7,7 +7,7 @@
 // last version on the streaming copy queue. The snapshot is posted only once every version is GPU ready,
 // so the frame that installs it has nothing to catch up.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/PayloadProducts.h"
+#include "SceneRenderer/Extensions/PayloadProducts.h"
 
 #include <ORGModuleServices/BufferChains.h>
 

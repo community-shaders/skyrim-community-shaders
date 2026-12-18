@@ -5,7 +5,7 @@
 #include "Features/DrawcallLimitFix/Features/Grass/GrassMirror.h"
 
 #include "GrassShared/GrassCapture.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
 #include "GrassShared/GrassMeshLibrary.h"
 
 #include <cstring>

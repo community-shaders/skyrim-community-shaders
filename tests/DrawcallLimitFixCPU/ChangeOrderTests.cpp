@@ -1,8 +1,8 @@
 // A change reaches the scene pass as a record and a key on two queues. However a pass falls between the writer's two pushes, and the
 // pushes between the pass's two drains, the key must be used with the record it names.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/ChangeOrder.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/PushStack.h"
+#include "SceneRenderer/EngineAccess/Capture/ChangeOrder.h"
+#include "SceneRenderer/EngineAccess/Capture/PushStack.h"
 
 #include <cstdint>
 #include <cstdio>

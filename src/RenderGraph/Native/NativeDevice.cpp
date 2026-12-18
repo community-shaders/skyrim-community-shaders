@@ -1,7 +1,7 @@
 // The native device and its queues: BasicRHI device creation (features DXVK enabled, Streamline), stage 3's device and
 // swap chain entry, the device handle's IDXGIDevice1, the queue lock, and the device's lifetime (g_device, Shutdown).
 
-#include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "RenderGraph/Native/NativeDeviceInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
 #include "RenderGraph/Validation/Memcheck.h"
 #include "Utils/VulkanLayers.h"

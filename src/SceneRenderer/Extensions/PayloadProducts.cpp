@@ -1,7 +1,7 @@
 // The registered payload products' build, publication and install.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/PayloadProducts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "SceneRenderer/Extensions/PayloadProducts.h"
+#include "SceneRenderer/Extensions/Registry.h"
 
 namespace DCLF::Extensions
 {

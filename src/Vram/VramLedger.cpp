@@ -6,9 +6,9 @@
 
 #include "Globals.h"
 #include "RenderGraph/DxvkOrgInterop.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Textures/EngineTextures.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Textures/EngineTextures.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Revision.h"
 #include "Utils/D3D.h"
 #include "Vram/Attribution.h"

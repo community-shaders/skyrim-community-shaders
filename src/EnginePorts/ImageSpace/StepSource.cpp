@@ -1,10 +1,10 @@
 // The armed step and what it reads (StepSource.h).
 
-#include "RenderGraph/Engine/ImageSpace/StepSource.h"
-#include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
+#include "EnginePorts/ImageSpace/StepSource.h"
+#include "EnginePorts/ImageSpace/Core.h"
+#include "EnginePorts/ImageSpace/MenuSteps.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 
 namespace RenderGraph::Engine::ImageSpace

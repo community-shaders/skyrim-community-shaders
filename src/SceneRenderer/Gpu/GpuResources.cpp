@@ -1,24 +1,24 @@
 // Buffer resolution and leases. Each instance runs on its owner's thread.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
+#include "SceneRenderer/Gpu/GpuResources.h"
 #include "Utils/Zones.h"
 
 #include <chrono>
 #include <exception>
 #include <Tracy/Tracy.hpp>
 
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/DxvkOrgInterop.h"
-#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
+#include "EnginePorts/Buffers/EngineBuffers.h"
 #include "RenderGraph/Relocation/DxvkSource.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Resources/RangePool.h>
-#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "SceneRenderer/Observe/Observation.h"
 
 namespace DCLF
 {

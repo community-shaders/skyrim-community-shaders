@@ -2,9 +2,9 @@
 // readers (Promised) and the two conditions of a sampling job on the frame values' chain (ValuesChain.h). And what a job finds in the values
 // it gets (SceneValues.h): all of what its plans name, and every write once.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneSteps.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneValues.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ValuesChain.h"
+#include "SceneRenderer/Gpu/SceneSteps.h"
+#include "SceneRenderer/Gpu/SceneValues.h"
+#include "SceneRenderer/Gpu/ValuesChain.h"
 
 #include <ORGModuleServices/Async/InboxQueue.h>
 

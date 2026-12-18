@@ -4,20 +4,20 @@
 // shapes from the revision producer. Self-contained, because the shadow passes include it directly.
 
 // volk must precede every Vulkan header in this translation unit, so Main/Resources.h comes first.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Latched.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexPool.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
+#include "SceneRenderer/Render/Main/Resources.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
+#include "SceneRenderer/Render/Payload/Latched.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
+#include "SceneRenderer/Render/Resources/IndexPool.h"
+#include "SceneRenderer/Render/Resources/SceneBuffers.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
 
 #include <string>
 // GrowableRows.h is not self-contained. It needs Versioned.h and <string> above.
-#include "Features/DrawcallLimitFix/Core/Render/Payload/GrowableRows.h"
+#include "SceneRenderer/Render/Payload/GrowableRows.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include <Render/LatchBlock.h>

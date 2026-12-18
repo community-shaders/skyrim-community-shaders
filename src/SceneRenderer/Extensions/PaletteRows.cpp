@@ -1,6 +1,6 @@
 // The palette rows classes' entries and the walk's and frame start's calls into them.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"
+#include "SceneRenderer/Extensions/PaletteRows.h"
 
 namespace DCLF::Extensions
 {

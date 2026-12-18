@@ -2,8 +2,8 @@
 
 #include "StallProbe.h"
 
-#include "RenderGraph/Engine/MainTick.h"
-#include "RenderGraph/Engine/Native/RenderThread.h"
+#include "EnginePorts/MainTick.h"
+#include "RenderGraph/Native/RenderThread.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Snapshot/EngineReads.h"

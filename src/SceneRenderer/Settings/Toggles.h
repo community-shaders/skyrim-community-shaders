@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Api/Settings.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Api/Settings.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include "Utils/Setting.h"
 
 #include <atomic>

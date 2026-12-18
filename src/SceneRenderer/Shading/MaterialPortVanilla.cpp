@@ -1,13 +1,13 @@
 // MaterialPort's vanilla part: BSLightingShader::SetupMaterial for the vanilla material classes, and the VanillaFrame sample
 // taken on the render thread at the frame's start. Evaluation is pure.
 
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Settings/Toggles.h"
+#include "SceneRenderer/Shading/EngineShaders.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 #include "Simulation/Step.h"
 #include "Snapshot/CopyGroup.h"
 #include "Snapshot/EngineReads.h"

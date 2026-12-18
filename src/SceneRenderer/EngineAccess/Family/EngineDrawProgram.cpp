@@ -4,10 +4,10 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
+#include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 
-#include "RenderGraph/Engine/Pipeline/Descriptions.h"
-#include "RenderGraph/Engine/Pipeline/StateConversion.h"
+#include "EnginePorts/Pipeline/Descriptions.h"
+#include "EnginePorts/Pipeline/StateConversion.h"
 #include "RenderGraph/ProgramService.h"
 #include "RenderGraph/RasterProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"

@@ -1,11 +1,11 @@
 // Which engine roots a covered view's faces draw. Render thread.
 // See dclf-architecture.md, "Water reflections".
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "SceneRenderer/Render/Internal.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
+#include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/Views.h"
+#include "SceneRenderer/Settings/Toggles.h"
 
 namespace DCLF
 {

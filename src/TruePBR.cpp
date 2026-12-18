@@ -10,7 +10,7 @@
 #include "Features/InteriorSun.h"
 #include "Features/LinearLighting.h"
 #include "Hooks.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "I18n/I18n.h"
 #include "ShaderCache.h"
 #include "State.h"

@@ -3,7 +3,7 @@
 // Exponential Height Fog's light scattering volumes (t19 near, t22 far) as frame textures, bound in its Prepass.
 // Registered so the reflection's faces read them too, and so the colour passes read the graph volumes on the ORG path.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 

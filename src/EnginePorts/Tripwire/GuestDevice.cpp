@@ -1,12 +1,12 @@
-#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
+#include "EnginePorts/Tripwire/GuestDevice.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Mode.h"
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "Utils/Switches.h"
 
 #include <atomic>

@@ -4,12 +4,12 @@
 // Every commit that draws with frame constants writes through here. Render thread.
 
 // volk must come before every Vulkan header in this translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "RenderGraph/BufferRef.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
+#include "EnginePorts/Textures/GpuTextures.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Render/Payload/Uploads.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
 
 #include <Resources/Buffers/Buffer.h>
 

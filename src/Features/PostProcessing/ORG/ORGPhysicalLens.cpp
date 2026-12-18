@@ -7,7 +7,7 @@
 #include "Features/PostProcessing/HistogramAutoExposure.h"
 #include "Features/PostProcessing/PhysicalLens.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Revision.h"
 #include "RenderGraph/ComputeProgram.h"

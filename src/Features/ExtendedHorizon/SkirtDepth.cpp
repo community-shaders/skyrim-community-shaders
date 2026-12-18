@@ -2,7 +2,7 @@
 #include "Features/ExtendedHorizon.h"
 
 #include "Globals.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
 #include "Utils/D3D.h"

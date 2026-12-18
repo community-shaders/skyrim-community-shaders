@@ -1,7 +1,7 @@
 // The quad patterns, one for each size asked for.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/QuadPattern.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"
+#include "SceneRenderer/Extensions/QuadPattern.h"
+#include "SceneRenderer/Extensions/PaletteRows.h"
 #include "Utils/D3D.h"
 
 #include <cstring>

@@ -2,13 +2,13 @@
 // copy, then stores this frame's TexcoordOffset and frame variables into that copy. The installed rows are only read.
 
 // Main/Resources.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransforms.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/DrawHelpers.h"
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Render/Epochs/GraphConditions.h"
+#include "SceneRenderer/Render/Passes/DrawHelpers.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
 
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/ComputeProgram.h"
@@ -19,7 +19,7 @@
 #include <rhi.h>
 
 #include <cstdint>
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
 
 #include <memory>
 #include <span>

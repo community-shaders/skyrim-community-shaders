@@ -8,8 +8,8 @@
 #include <cstdint>
 #include <string_view>
 
-#include "Features/DrawcallLimitFix/Api/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Api/FrameValues.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 namespace DCLF::SceneCapture
 {

@@ -4,7 +4,7 @@
 // The producer lists roots in a table family, steps their states on the GPU and binds the buffers Core's cull reads.
 // Core owns the shared layouts in Records.h and every reader. Without a producer DCLF owns no scene entry (Core/Handoff/EntryOwnership).
 
-#include "Features/DrawcallLimitFix/Api/TableFamilies.h"
+#include "SceneRenderer/Api/TableFamilies.h"
 
 #include <cstdint>
 #include <string_view>

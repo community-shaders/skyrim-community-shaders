@@ -3,11 +3,11 @@
 // The checks behind the capture's mesh/ folder: which meshes a frame drew, their bytes read back from the GPU, and what is wrong with
 // them. MeshCapture.cpp says when, MeshFiles.cpp writes the result.
 
-#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexPool.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Render/Resources/IndexPool.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
 
-#include "RenderGraph/Engine/Buffers/GeometryHistory.h"
+#include "EnginePorts/Buffers/GeometryHistory.h"
 
 #include <ankerl/unordered_dense.h>
 

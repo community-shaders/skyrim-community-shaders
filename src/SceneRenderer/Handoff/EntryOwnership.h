@@ -11,7 +11,7 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include "Features/DrawcallLimitFix/Core/Scene/Channels.h"
+#include "SceneRenderer/Scene/Channels.h"
 
 namespace DCLF
 {

@@ -1,10 +1,10 @@
 // DCLF's binding layout for OMS's stage reflection.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/SpirvReflection.h"
+#include "SceneRenderer/Gpu/Pipelines/SpirvReflection.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DxilStages.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/DxilStages.h"
+#include "SceneRenderer/Gpu/Pipelines/ShaderPrograms.h"
 
 #include <ankerl/unordered_dense.h>
 

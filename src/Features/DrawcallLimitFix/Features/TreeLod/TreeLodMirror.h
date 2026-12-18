@@ -12,7 +12,7 @@
 
 #include <winrt/base.h>
 
-#include "Features/DrawcallLimitFix/Core/Gpu/MovedBuffers.h"
+#include "SceneRenderer/Gpu/MovedBuffers.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeInstancesLayout.h"
 #include "RenderGraph/Async/EventQueue.h"
 

@@ -1,7 +1,7 @@
 // The root states' entry, list view and calls.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
 #include <algorithm>
 #include <iterator>

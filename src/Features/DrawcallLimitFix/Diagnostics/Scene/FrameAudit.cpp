@@ -3,12 +3,12 @@
 #include "FrameAudit.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "EnginePorts/Textures/GpuTextures.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Shading/LightingConstants.h"
 #include "TextureStreaming/Streamer.h"
 #include "Utils/Switches.h"
 

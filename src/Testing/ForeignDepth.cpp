@@ -4,9 +4,9 @@
 #if !defined(CS_RELEASE_PROFILE)
 
 #	include "Globals.h"
-#	include "RenderGraph/Engine/Native/Native.h"
-#	include "RenderGraph/Engine/Tripwire/ForeignDraws/EngineMirrors.h"
-#	include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#	include "RenderGraph/Native/Native.h"
+#	include "EnginePorts/Tripwire/ForeignDraws/EngineMirrors.h"
+#	include "EnginePorts/Tripwire/Tripwire.h"
 
 #	include <d3dcompiler.h>
 

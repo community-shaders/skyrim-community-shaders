@@ -3,10 +3,10 @@
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/LightViews.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
 #include "Snapshot/ShadowCameras.h"
 
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 

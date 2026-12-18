@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/PushStack.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "SceneRenderer/EngineAccess/Capture/PushStack.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
 #include <atomic>
 #include <memory>

@@ -6,7 +6,7 @@
 // Lifetime comes from events: attach through AttachChild, removal by the manager's update (FUN_140e2a520, hooked here to push the
 // detach first), the world reset's remove-all (FUN_140648cd0 +0x584), and DetachChild overrides.
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 #include <string>

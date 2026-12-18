@@ -2,7 +2,7 @@
 
 // Core's side of Api/AncestorValues.h: the contribution's entry, resolved once at install, and the sink its fill hands the map through.
 
-#include "Features/DrawcallLimitFix/Api/AncestorValues.h"
+#include "SceneRenderer/Api/AncestorValues.h"
 
 #include <ankerl/unordered_dense.h>
 

@@ -3,7 +3,7 @@
 // Core's side of Api/MainRanges.h: the second pass's ranges in draw order, resolved once at install, plus held groups and the near twin.
 // A slot nobody registers is never drawn. Each slot's arguments, count word and capacity are Core's, in GpuLayouts.h.
 
-#include "Features/DrawcallLimitFix/Api/MainRanges.h"
+#include "SceneRenderer/Api/MainRanges.h"
 
 #include <array>
 #include <cstddef>

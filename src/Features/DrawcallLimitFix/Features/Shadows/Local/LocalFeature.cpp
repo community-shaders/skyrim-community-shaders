@@ -1,6 +1,6 @@
 // Shadows/Local: the Spot, Point and Focus sources and the kept lights' views.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/FocusViews.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/LightViews.h"

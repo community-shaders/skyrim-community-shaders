@@ -1,7 +1,7 @@
 // The engine's state tables and the decal depth-bias selection.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/EngineStates.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "SceneRenderer/Gpu/Pipelines/EngineStates.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Deferred.h"

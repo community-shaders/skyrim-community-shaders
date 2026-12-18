@@ -1,7 +1,7 @@
 // DCLF's settings for OMS's graph host backing pools.
-#include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
+#include "SceneRenderer/Gpu/PooledBackings.h"
 
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 

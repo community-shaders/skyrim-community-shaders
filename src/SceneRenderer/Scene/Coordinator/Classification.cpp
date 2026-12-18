@@ -2,15 +2,15 @@
 // from the mirror by prepare then merge in event order, and the per-entry verdicts.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneTracker.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/AncestorValues.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/Extensions/AncestorValues.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/Views.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
 #include <cassert>
 
 namespace DCLF::Scene

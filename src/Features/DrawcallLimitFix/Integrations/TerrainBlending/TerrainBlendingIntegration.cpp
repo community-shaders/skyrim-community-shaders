@@ -2,7 +2,7 @@
 // the scene depth (t17) and its near depth twin. Callbacks read the feature live.
 
 #include "Features/DrawcallLimitFix/Integrations/TerrainBlending/TerrainBlending.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
 
 #include "ShaderCache.h"
 

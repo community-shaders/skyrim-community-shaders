@@ -17,7 +17,7 @@
 #	include "Vram/MemProbe.h"
 #	include "Vram/SpillLab.h"
 
-#	include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#	include "EnginePorts/Tripwire/Tripwire.h"
 #	include "RenderGraph/Frame/Revision.h"
 
 namespace Testing

@@ -8,7 +8,7 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Eligibility.h"
+#include "SceneRenderer/Scene/Model/Eligibility.h"
 
 namespace DCLF
 {

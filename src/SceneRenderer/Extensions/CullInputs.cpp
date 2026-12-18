@@ -1,9 +1,9 @@
 // The main cull input's entry, the main walk's install note and the cull bindings' entries.
 
 // Helpers.h first in its own block, because volk must precede every Vulkan header in the translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
 
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
 
 #include <Render/PassBuilders.h>
 #include <Resources/Buffers/Buffer.h>

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-#include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Shading/ConstantEvaluator.h"
 
 namespace RE
 {

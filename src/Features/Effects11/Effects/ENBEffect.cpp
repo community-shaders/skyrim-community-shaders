@@ -7,7 +7,7 @@
 #include "../SettingManager.h"
 #include "../TextureManager.h"
 #include "Globals.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "Utils/Game.h"
 
 void ENBEffect::Execute()

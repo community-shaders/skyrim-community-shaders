@@ -4,7 +4,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/CullSimd.h"
+#include "SceneRenderer/Render/Direct/CullSimd.h"
 
 #include <atomic>
 #include <bit>

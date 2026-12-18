@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Grass/GrassMirror.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
+#include "SceneRenderer/Gpu/GpuResources.h"
 #include "Features/GrassLighting.h"
 
 #include "GrassShared/GrassFrame.h"

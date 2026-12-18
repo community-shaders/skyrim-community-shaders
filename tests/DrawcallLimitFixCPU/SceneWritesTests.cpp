@@ -1,8 +1,8 @@
 // The write hooks' values (SceneWrites.h) against a small engine: whatever one thread does between two steps of another, the lane ends with what
 // the engine holds.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneTree.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/SceneWrites.h"
+#include "SceneRenderer/Gpu/SceneTree.h"
+#include "SceneRenderer/Gpu/SceneWrites.h"
 
 #include <ORGModuleServices/Async/ThreadLogs.h>
 

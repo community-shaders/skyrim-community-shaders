@@ -9,9 +9,9 @@
 // Core reads these registrations as data. None of the callbacks run per object per frame.
 // Each enum value in section 2 belongs to one feature, and the install fails if a second one claims it.
 
-#include "Features/DrawcallLimitFix/Api/ClassifyInputs.h"
-#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
-#include "Features/DrawcallLimitFix/Api/Settings.h"
+#include "SceneRenderer/Api/ClassifyInputs.h"
+#include "SceneRenderer/Api/EntryRanges.h"
+#include "SceneRenderer/Api/Settings.h"
 
 #include <array>
 #include <cstddef>

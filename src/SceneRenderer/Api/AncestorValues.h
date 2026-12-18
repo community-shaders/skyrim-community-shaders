@@ -3,7 +3,7 @@
 // A per-object value another CS feature keys by an engine node above the object, such as Light Limit Fix's room index.
 // Core walks to the key node and looks the value up in the feature's map. Nothing runs per object per frame. One contribution only.
 
-#include "Features/DrawcallLimitFix/Api/ClassifyInputs.h"
+#include "SceneRenderer/Api/ClassifyInputs.h"
 
 #include <array>
 #include <cstdint>

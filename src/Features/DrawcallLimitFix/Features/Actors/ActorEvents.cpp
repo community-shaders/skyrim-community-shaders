@@ -3,9 +3,9 @@
 
 #include "Features/DrawcallLimitFix/Features/Actors/Actors.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
 #include "RenderGraph/Fatal.h"
 
 #include <cstddef>

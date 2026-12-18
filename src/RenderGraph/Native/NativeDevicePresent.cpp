@@ -1,8 +1,8 @@
 // Submission and presentation: debug labels, commands outside the graphs (EmitCommands), the swap chain and its handle's
 // methods, kFRAMEBUFFER's slot and back buffer, and the present itself (queued on the submission thread, paced, timed).
 
-#include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
-#include "RenderGraph/Engine/Native/FreeSlice.h"
+#include "RenderGraph/Native/NativeDeviceInternal.h"
+#include "RenderGraph/Native/FreeSlice.h"
 
 namespace RenderGraph::Engine::Native
 {

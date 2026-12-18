@@ -3,8 +3,8 @@
 // The extension registry: what features registered at install, read-only afterwards.
 // Switches register with Core/Settings, which owns them.
 
-#include "Features/DrawcallLimitFix/Api/Epochs.h"
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Epochs.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstdint>
 #include <span>

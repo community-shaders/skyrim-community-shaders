@@ -1,6 +1,6 @@
-#include "RenderGraph/Engine/Textures/EngineTextures.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "EnginePorts/Textures/EngineTextures.h"
+#include "EnginePorts/Engine.h"
+#include "RenderGraph/Native/Native.h"
 
 #include "Utils/Switches.h"
 
@@ -10,8 +10,8 @@
 #include "Globals.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/DxvkOrgInterop.h"
-#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Tripwire/GuestDevice.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/RenderGraphRuntime.h"

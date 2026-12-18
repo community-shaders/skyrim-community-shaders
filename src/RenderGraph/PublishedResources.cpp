@@ -3,8 +3,8 @@
 
 #include "RenderGraph/PublishedResources.h"
 
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/LoadingScreen/LoadingScreen.h"
+#include "EnginePorts/Engine.h"
+#include "EnginePorts/LoadingScreen/LoadingScreen.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"

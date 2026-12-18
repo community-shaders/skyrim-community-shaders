@@ -1,8 +1,8 @@
 // The DCLF pass capture's two halves: the copies recorded at a captured pass's start, and the frame-end dump.
 #include "Features/DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h"
 
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/FrameSource.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Gpu/Pipelines/FrameSource.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"

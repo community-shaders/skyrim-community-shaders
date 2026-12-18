@@ -3,11 +3,11 @@
 // The LOD show stores go through the show veto as SWF's show filter.
 
 #include "Features/DrawcallLimitFix/Features/HiddenNodes/HiddenNodes.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
+#include "SceneRenderer/Extensions/Registry.h"
 
 namespace DCLF::Features::HiddenNodes
 {

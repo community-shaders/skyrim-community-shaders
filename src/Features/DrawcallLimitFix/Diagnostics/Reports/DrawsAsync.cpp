@@ -1,6 +1,6 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsState.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Reports.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
+#include "SceneRenderer/Extensions/Reports.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
 #include "Draws.h"
 #include "Engine.h"
 

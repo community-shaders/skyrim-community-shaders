@@ -5,10 +5,10 @@
 
 #include <cstdint>
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
+#include "SceneRenderer/Handoff/ShadowViews.h"
+#include "SceneRenderer/Shading/LightingDescriptors.h"
 
 namespace DCLF::Eligibility
 {

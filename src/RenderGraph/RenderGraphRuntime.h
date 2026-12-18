@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Frame/SegmentId.h"
 #include "RenderGraph/FrameClock.h"
 

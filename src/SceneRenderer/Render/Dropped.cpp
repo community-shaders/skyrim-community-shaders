@@ -1,6 +1,6 @@
-#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
+#include "SceneRenderer/Render/Dropped.h"
 
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Mode.h"
 

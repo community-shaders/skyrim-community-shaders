@@ -1,11 +1,11 @@
 // The main graph extension. It registers the main view's resources and adds the depth, colour and forward epochs' passes.
 
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
-#include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DepthPyramid.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Render/Passes/PassesInternal.h"
+#include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Extensions/DepthPyramid.h"
+#include "SceneRenderer/Extensions/MainRanges.h"
+#include "SceneRenderer/Extensions/PassContext.h"
 
 #include <Render/RenderGraph/RenderGraph.h>
 

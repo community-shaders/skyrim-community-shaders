@@ -1,9 +1,9 @@
 #include "DxvkLoader.h"
 
 #include "DxvkExports.h"
-#include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Engine.h"
+#include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Mode.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"

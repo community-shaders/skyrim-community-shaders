@@ -6,7 +6,7 @@
 // The CPU side serves the receivers' bits and the parity. The GPU side keeps a versioned gate per object and publishes each gate's
 // verdict per context each frame, which StrictGateRejects reads.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContext.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 

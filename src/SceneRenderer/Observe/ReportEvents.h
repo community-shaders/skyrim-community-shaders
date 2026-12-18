@@ -3,7 +3,7 @@
 // The points where Core hands work to the diagnostics' reports and captures. Diagnostics subscribes to them at Install (Hooks.h),
 // so Core names no diagnostics code: with nothing subscribed each point costs one flag test.
 
-#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
+#include "SceneRenderer/Api/EntryRanges.h"
 
 #include <array>
 #include <cstdint>

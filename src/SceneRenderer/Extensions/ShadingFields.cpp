@@ -1,12 +1,12 @@
 // The shading fields' entries, the published entry classes, and the frame start's calls into the fields.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
+#include "SceneRenderer/Extensions/ShadingFields.h"
 #include "StallProbe.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Runtime/KeptState.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
 #include <array>
 #include <cstdint>

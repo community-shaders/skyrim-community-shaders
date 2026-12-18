@@ -1,6 +1,6 @@
 // The watched buffers' CPU copies, kept by the immediate-context hooks on the render thread.
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/ConstantMirror.h"
+#include "SceneRenderer/EngineAccess/Capture/ConstantMirror.h"
 
 #include <utility>
 

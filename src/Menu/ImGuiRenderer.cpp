@@ -6,7 +6,7 @@
 
 #include "Globals.h"
 #include "Menu/IconLoader.h"
-#include "RenderGraph/Engine/Engine.h"
+#include "EnginePorts/Engine.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/ImGuiBasicRHI.h"
@@ -15,9 +15,9 @@
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
 
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
-#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
-#include "RenderGraph/Engine/UiTargets.h"
+#include "EnginePorts/Textures/GpuTextures.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
+#include "EnginePorts/UiTargets.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/KeptBindings.h"
 #include "RenderGraph/RenderGraphRuntime.h"

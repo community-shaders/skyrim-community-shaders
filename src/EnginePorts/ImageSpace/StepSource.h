@@ -3,9 +3,9 @@
 // The step being staged: ArmedStep names the effect, the rows, the shader and the geometry CS computed for it, and the step groups read
 // them here. No engine state is applied for a step.
 
-#include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
-#include "RenderGraph/Engine/Constants/EngineConstants.h"
+#include "EnginePorts/ImageSpace/Core.h"
+#include "EnginePorts/ImageSpace/NativeSteps.h"
+#include "EnginePorts/Constants/EngineConstants.h"
 
 #include <array>
 #include <cstdint>

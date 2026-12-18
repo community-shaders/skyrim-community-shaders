@@ -1,15 +1,15 @@
 // The captures taken at the loads, and their use at the attaches (LoadedCapture.h).
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
+#include "SceneRenderer/EngineAccess/Capture/LoadedCapture.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedKeys.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedTable.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "SceneRenderer/EngineAccess/Capture/LoadedKeys.h"
+#include "SceneRenderer/EngineAccess/Capture/LoadedTable.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
 

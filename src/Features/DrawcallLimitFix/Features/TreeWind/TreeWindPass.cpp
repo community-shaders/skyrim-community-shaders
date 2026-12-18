@@ -1,11 +1,11 @@
 // Tree wind's pass: next frame's wind (TreeWindCS) on the compute queue in the depth epoch, beside its raster work.
 
 // Shapes.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
+#include "SceneRenderer/Render/Revision/Shapes.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindScene.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include <Render/PassBuilders.h>

@@ -1,7 +1,7 @@
 // The material contributors' table, sample, capture and chain calls.
 
-#include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "SceneRenderer/Extensions/Materials.h"
+#include "SceneRenderer/Shading/MaterialPort.h"
 
 #include <algorithm>
 #include <cstring>

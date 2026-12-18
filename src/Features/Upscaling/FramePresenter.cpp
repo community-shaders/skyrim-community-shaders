@@ -2,7 +2,7 @@
 
 #include "Features/Upscaling/DxvkPresenter.h"
 #include "Features/Upscaling/NativePresenter.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Native/Native.h"
 
 namespace FrameGen
 {

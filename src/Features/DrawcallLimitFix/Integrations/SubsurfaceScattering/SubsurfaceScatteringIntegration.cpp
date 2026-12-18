@@ -1,10 +1,10 @@
 // Subsurface Scattering: the "beast race" reference fact and the IsBeastRace object flag. The fact is read on the capturing thread, the flag on the join pool.
 
 #include "Features/DrawcallLimitFix/Integrations/SubsurfaceScattering/SubsurfaceScattering.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/Commits.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
 #include "Features/SubsurfaceScattering.h"
 #include "ShaderCache.h"

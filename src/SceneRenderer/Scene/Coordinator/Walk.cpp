@@ -3,14 +3,14 @@
 
 #include "Internal.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SkinPalettes.h"
-#include "Features/DrawcallLimitFix/Core/Engine/SkinPartitions.h"
-#include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Extensions/MaterialPorts.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/PaletteRows.h"
+#include "SceneRenderer/Extensions/ShadowViews.h"
+#include "SceneRenderer/EngineAccess/SkinPalettes.h"
+#include "SceneRenderer/EngineAccess/SkinPartitions.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "RenderGraph/BufferRefs.h"
 
 #include <atomic>

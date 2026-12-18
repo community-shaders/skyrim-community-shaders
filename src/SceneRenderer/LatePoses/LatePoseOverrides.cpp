@@ -1,12 +1,12 @@
 // The late poses' search, plans and rows.
 
-#include "Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.h"
+#include "SceneRenderer/LatePoses/LatePoseOverrides.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/SkinPalettes.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/LatePoses.h"
-#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/EngineAccess/SkinPalettes.h"
+#include "SceneRenderer/Extensions/LatePoses.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
 #include "Snapshot/EngineReads.h"
 #include <algorithm>
 #include <ankerl/unordered_dense.h>

@@ -2,8 +2,8 @@
 
 // Core's side of Api/RootStates.h: the root list view, what the root test gets, and the producer's entry with the calls Core makes into it.
 
-#include "Features/DrawcallLimitFix/Api/RootStates.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
+#include "SceneRenderer/Api/RootStates.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 
 #include <ankerl/unordered_dense.h>
 

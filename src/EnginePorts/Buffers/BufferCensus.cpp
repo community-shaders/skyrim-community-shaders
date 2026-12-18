@@ -1,8 +1,8 @@
 // The engine buffers' thread census (CS_ORG_BUFFER_CENSUS=1). See BufferBacking.h.
 
-#include "RenderGraph/Engine/Buffers/BufferBacking.h"
-#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
-#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "EnginePorts/Buffers/BufferBacking.h"
+#include "EnginePorts/Buffers/EngineBuffers.h"
+#include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"

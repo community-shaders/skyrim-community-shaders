@@ -1,18 +1,18 @@
 // The actor and object families of the simulation publication. See WriterPublish.h.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "SceneRenderer/Gpu/WriterPublish.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
-#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "SceneRenderer/EngineAccess/LiveReads.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
 
 #include "Compat/Compat.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
+#include "SceneRenderer/Shading/MaterialWrites.h"
 #include "RenderGraph/Fatal.h"
 
 #include "RenderGraph/FrameAnchors.h"

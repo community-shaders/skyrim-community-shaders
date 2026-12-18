@@ -1,6 +1,6 @@
 #include "RenderGraph/KeptBindings.h"
 
-#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "EnginePorts/Textures/GpuTextures.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/UndeclaredAccess.h"
 

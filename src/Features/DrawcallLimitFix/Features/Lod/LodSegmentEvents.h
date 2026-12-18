@@ -4,7 +4,7 @@
 // component samples its drawn ranges again. Core owns the ranges. Terrain LOD's noise texture: its material is captured again.
 // See dclf-architecture.md, "Object LOD: segments".
 
-#include "Features/DrawcallLimitFix/Api/Feature.h"
+#include "SceneRenderer/Api/Feature.h"
 
 #include <cstddef>
 #include <cstdint>

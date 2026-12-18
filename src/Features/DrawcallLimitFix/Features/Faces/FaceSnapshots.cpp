@@ -3,10 +3,10 @@
 
 #include "Features/DrawcallLimitFix/Features/Faces/FaceSnapshots.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
-#include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Walkers.h"
+#include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include <ORGModuleServices/Async/LeasedArraySlots.h>
 
 #include <algorithm>

@@ -3,9 +3,9 @@
 // Core's side of Api/CoordinatorComponents.h: what a component's hooks receive.
 // Hooks get the live tables, their own state and a few coordinator services, never the coordinator itself.
 
-#include "Features/DrawcallLimitFix/Api/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
-#include "Features/DrawcallLimitFix/Api/MainRanges.h"
+#include "SceneRenderer/Api/CoordinatorComponents.h"
+#include "SceneRenderer/Api/EntryRanges.h"
+#include "SceneRenderer/Api/MainRanges.h"
 
 #include <ankerl/unordered_dense.h>
 

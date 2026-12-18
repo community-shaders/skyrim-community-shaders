@@ -1,8 +1,8 @@
 // Publishing flips on the scene lane, and releasing them on the render thread when a frame installs them.
 
 #include "Features/DrawcallLimitFix/Features/Lod/LodGateComponent.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
 
 namespace DCLF::Features::Lod::Gates

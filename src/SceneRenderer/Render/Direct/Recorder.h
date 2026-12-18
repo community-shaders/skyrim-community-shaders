@@ -5,8 +5,8 @@
 // other lists push the sequence's address and object word to a pulled pipeline.
 // Recording reads only immutable inputs, so any thread may record its own list.
 
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "SceneRenderer/Render/Direct/Direct.h"
+#include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 
 #include <ORGModuleServices/Passes/IndirectRuns.h>
 #include <rhi.h>

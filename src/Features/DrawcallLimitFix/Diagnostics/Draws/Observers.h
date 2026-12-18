@@ -2,7 +2,7 @@
 
 // The draws area's observers, subscribed by InstallDraws to the hook points of Events.h.
 
-#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
+#include "SceneRenderer/Scene/Coordinator/Coordinator.h"
 
 namespace DCLF::Draws
 {

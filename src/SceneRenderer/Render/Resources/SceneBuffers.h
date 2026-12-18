@@ -4,15 +4,15 @@
 // Features include this header directly, so it must stay self-contained.
 
 // volk must come before every Vulkan header in this translation unit.
-#include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/TableFamilies.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/ContentOwners.h"
-#include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
-#include "Features/DrawcallLimitFix/Core/Render/Readback/Readbacks.h"
-#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
+#include "SceneRenderer/Render/Resources/Helpers.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/Extensions/TableFamilies.h"
+#include "SceneRenderer/Render/Payload/ContentOwners.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+#include "SceneRenderer/Render/Readback/Readbacks.h"
+#include "SceneRenderer/Scene/Model/Tables.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include <ORGModuleServices/GrowableBufferTypes.h>

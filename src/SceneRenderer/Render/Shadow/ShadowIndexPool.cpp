@@ -1,9 +1,9 @@
 // The index pool that every plain indexed draw binds. It is a copy of the scene's index buffers in one buffer.
 // Covers creation, the update at each commit, and the capacity the producer requires.
 
-#include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Observe/DrawEvents.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF

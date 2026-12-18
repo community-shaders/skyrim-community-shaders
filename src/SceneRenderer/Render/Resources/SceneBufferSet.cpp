@@ -1,6 +1,6 @@
 // The scene's growable buffers: registration, ties to DCLF's state graph, and the producer's requirements and seals.
-#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
+#include "SceneRenderer/Render/Internal.h"
+#include "SceneRenderer/Gpu/PooledBackings.h"
 #include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/Relocation/Holders.h"
 
