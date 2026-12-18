@@ -308,6 +308,15 @@ Feature* Feature::FindFeatureByShortName(const std::string& shortName)
 	return it != featuresByShortName.end() && it->second->loaded ? it->second : nullptr;
 }
 
+Feature* Feature::FindAnyFeatureByShortName(const std::string& shortName)
+{
+	for (auto* feature : GetFeatureList()) {
+		if (feature && feature->GetShortName() == shortName)
+			return feature;
+	}
+	return nullptr;
+}
+
 std::vector<std::string> Feature::GetLoadedFeatureNames()
 {
 	std::vector<std::string> names;

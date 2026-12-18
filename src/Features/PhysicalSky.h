@@ -44,6 +44,7 @@ struct PhysicalSky final : public Feature
 	void RestoreDefaultSettings() override;
 	void LoadSettings(json& o_json) override;
 	void SaveSettings(json& o_json) override;
+	json GetSettingMapEntrySchemas() const override;
 
 	/** @brief Whether Physical Sky is loaded, enabled, and not owned by Effects 11 (unless handed back through the Scene Manager). */
 	bool IsActive() const;
