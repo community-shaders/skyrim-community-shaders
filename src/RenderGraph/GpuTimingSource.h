@@ -1,14 +1,11 @@
 #pragma once
 
+#include <ORGModuleServices/Host/PresentTimings.h>
+
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
-
-namespace org::runtime
-{
-	class IStatisticsService;
-}
 
 /**
  * @brief GPU timings from the render graph's own timestamp queries, with no D3D11 query and no DXVK export.
@@ -16,7 +13,7 @@ namespace org::runtime
  * CS_GPU_TIMERS=graph makes the profiler and event timers read GPU time from the graph only. D3D11 ranges then have no GPU time.
  * Native mode always reads the graph. Kept recordings are timed per list by default, or per pass with
  * CS_ORG_RECORDING_TIMESTAMPS=1. A Present's ranges are handed on once every epoch submitted in it has completed.
- * This header stays free of ORG and Vulkan includes.
+ * This header stays free of Vulkan includes.
  */
 namespace GpuTimingSource
 {
@@ -30,42 +27,12 @@ namespace GpuTimingSource
 	/** @brief CS_GPU_TIMERS, d3d11 by default and always graph in native mode. Read once. */
 	Timers SelectedTimers();
 
-	/** @brief The queue a range ran on. Ticks compare only within one queue. */
-	enum class Queue : std::uint8_t
-	{
-		Graphics,
-		Compute,
-		Copy,
-	};
-
-	enum class RangeKind : std::uint8_t
-	{
-		Pass,
-		Barrier,  // a barrier batch of a kept recording
-		Sub,      // nested in its pass's range
-	};
-
-	struct Range
-	{
-		std::string name;
-		Queue queue = Queue::Graphics;
-		RangeKind kind = RangeKind::Pass;
-		std::uint64_t beginTick = 0;
-		std::uint64_t endTick = 0;
-		double ms = 0.0;
-		std::int64_t submitQpc = 0;    // QPC when the render thread submitted the range's epoch
-		const char* stage = nullptr;   // the epoch's label, for the per-stage rows
-	};
-
-	/** @brief The graph's ranges of one Present, from every epoch submitted since the one before. */
-	struct Frame
-	{
-		std::uint64_t present = 0;      // the Presents before it
-		std::uint32_t window = 0;
-		std::uint32_t epochs = 0;
-		double graphicsMsPerTick = 0.0;
-		std::vector<Range> ranges;
-	};
+	/** @brief The queue, kind, range and Present frame types are OMS's (ORGModuleServices/Host/PresentTimings.h), which
+	*  collects them. Range::submitQpc is QueryPerformanceCounter's. */
+	using org::services::host::Frame;
+	using org::services::host::Queue;
+	using org::services::host::Range;
+	using org::services::host::RangeKind;
 
 	/** @brief Whether a consumer reads the graph's frames this session. */
 	bool Collecting();

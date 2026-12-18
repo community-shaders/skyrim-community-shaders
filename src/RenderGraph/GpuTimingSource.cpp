@@ -20,26 +20,8 @@ namespace GpuTimingSource
 {
 	namespace
 	{
-		// The host completes a frame a few game frames after it ran, and a game frame runs at most one host frame per epoch.
-		constexpr std::size_t kEpochRing = 512;
-		// A Present whose epochs have not all completed this many Presents later is given up, such as an epoch of a failed graph.
-		constexpr std::uint64_t kPatiencePresents = 32;
 		// Ranges below this average time a frame are left out of the event log.
 		constexpr double kMinLoggedMs = 0.003;
-
-		struct Submitted
-		{
-			std::uint64_t hostFrame = ~0ull;
-			std::uint64_t present = 0;
-			std::int64_t qpc = 0;
-			const char* stage = nullptr;
-		};
-
-		struct Pending
-		{
-			Frame frame;
-			std::uint32_t completed = 0;
-		};
 
 		struct Totals
 		{
@@ -72,15 +54,10 @@ namespace GpuTimingSource
 
 		struct State
 		{
-			std::mutex mutex;  // the host thread reads these at completion
-			std::array<Submitted, kEpochRing> epochs{};
-			std::map<std::uint64_t, Pending> pending;
-			std::uint64_t present = 0;
-			std::uint32_t window = 0;
-			std::uint64_t dropped = 0;
-			std::vector<Frame> completed;  // render thread
-			Events events;                 // render thread
-			std::vector<Range> external;   // AddExternalRange's ranges waiting for a Present with epochs
+			org::services::host::PresentTimings timings;  // the Presents' frames, from the host's completed frames
+			std::vector<Frame> completed;                 // render thread
+			Events events;                                // render thread
+			std::uint32_t window = 0;                     // render thread; the window StartWindow began, 0 for the interval's
 		};
 
 		State& Get()
@@ -279,72 +256,21 @@ namespace GpuTimingSource
 			return;
 		LARGE_INTEGER now;
 		QueryPerformanceCounter(&now);
-		auto& state = Get();
-		std::lock_guard lock(state.mutex);
-		state.epochs[a_hostFrame % kEpochRing] = { a_hostFrame, state.present, now.QuadPart, a_stage };
-		auto& pending = state.pending[state.present];
-		pending.frame.present = state.present;
-		pending.frame.window = state.window;
-		++pending.frame.epochs;
-		for (auto& range : state.external)
-			pending.frame.ranges.push_back(std::move(range));
-		state.external.clear();
+		Get().timings.OnEpochSubmitted(a_hostFrame, a_stage, now.QuadPart);
 	}
 
 	void AddExternalRange(Range a_range)
 	{
 		if (!Collecting())
 			return;
-		auto& state = Get();
-		std::lock_guard lock(state.mutex);
-		if (!state.pending.empty()) {
-			state.pending.rbegin()->second.frame.ranges.push_back(std::move(a_range));
-			return;
-		}
-		// Bounded, in case no epoch is submitted for a while (a loading screen).
-		if (state.external.size() < 64)
-			state.external.push_back(std::move(a_range));
+		Get().timings.AddExternalRange(std::move(a_range));
 	}
 
-	void OnCompletedFrame([[maybe_unused]] std::uint64_t a_hostFrame, [[maybe_unused]] const org::runtime::IStatisticsService& a_stats)
+	void OnCompletedFrame(std::uint64_t a_hostFrame, const org::runtime::IStatisticsService& a_stats)
 	{
 		if (!Collecting())
 			return;
-		std::vector<Range> ranges;
-		const auto& timestamps = a_stats.GetCompletedTimestamps();
-		ranges.reserve(timestamps.size());
-		for (const auto& timestamp : timestamps) {
-			Range range;
-			range.name = std::string(timestamp.name);
-			range.queue = timestamp.queueKind == rhi::QueueKind::Graphics ? Queue::Graphics :
-			              timestamp.queueKind == rhi::QueueKind::Compute  ? Queue::Compute :
-			                                                                Queue::Copy;
-			range.kind = timestamp.kind == org::runtime::TimestampRangeKind::Barrier ? RangeKind::Barrier :
-			             timestamp.kind == org::runtime::TimestampRangeKind::Sub     ? RangeKind::Sub :
-			                                                                           RangeKind::Pass;
-			range.beginTick = timestamp.beginTick;
-			range.endTick = timestamp.endTick;
-			range.ms = timestamp.milliseconds;
-			ranges.push_back(std::move(range));
-		}
-		auto& state = Get();
-		std::lock_guard lock(state.mutex);
-		auto& slot = state.epochs[a_hostFrame % kEpochRing];
-		// Not one of the runtime's epochs, or its Present was given up.
-		if (slot.hostFrame != a_hostFrame)
-			return;
-		slot.hostFrame = ~0ull;
-		const auto pending = state.pending.find(slot.present);
-		if (pending == state.pending.end())
-			return;
-		auto& frame = pending->second.frame;
-		frame.graphicsMsPerTick = a_stats.GetGpuTicksToMilliseconds();
-		for (auto& range : ranges) {
-			range.submitQpc = slot.qpc;
-			range.stage = slot.stage;
-			frame.ranges.push_back(std::move(range));
-		}
-		++pending->second.completed;
+		Get().timings.OnCompletedFrame(a_hostFrame, a_stats);
 	}
 
 	void OnPresent()
@@ -352,23 +278,7 @@ namespace GpuTimingSource
 		if (!Collecting())
 			return;
 		auto& state = Get();
-		state.completed.clear();
-		std::uint64_t dropped = 0;
-		{
-			std::lock_guard lock(state.mutex);
-			++state.present;
-			for (auto it = state.pending.begin(); it != state.pending.end() && it->first < state.present;) {
-				if (it->second.completed >= it->second.frame.epochs) {
-					state.completed.push_back(std::move(it->second.frame));
-				} else if (it->first + kPatiencePresents < state.present) {
-					++dropped;
-				} else {
-					break;
-				}
-				it = state.pending.erase(it);
-			}
-			state.dropped += dropped;
-		}
+		const std::uint64_t dropped = state.timings.OnPresent(state.completed);
 		if (EventsOnGraph())
 			OnEventFrames(state, dropped);
 	}
@@ -379,7 +289,7 @@ namespace GpuTimingSource
 			return;
 		auto& state = Get();
 		state.events.labels.emplace_back(a_label);
-		std::lock_guard lock(state.mutex);
 		state.window = static_cast<std::uint32_t>(state.events.labels.size() - 1);
+		state.timings.SetWindow(state.window);
 	}
 }

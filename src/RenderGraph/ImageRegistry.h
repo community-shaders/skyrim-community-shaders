@@ -5,42 +5,25 @@
 // Registering a second live resource for one image is fatal. Owners retire their resource before its image can go,
 // so a reused image handle never finds an old resource.
 
+#include <ORGModuleServices/Host/ImageRegistry.h>
+
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
 struct IUnknown;
 
-namespace org
-{
-	class Resource;
-	struct TextureDescription;
-	class VersionedTexture;
-}
-
 /** @brief Any thread. One lock. Entries hold their resource and slot weakly, so the owners decide their lives. */
 namespace RenderGraph::ImageRegistry
 {
-	/** @brief Who made the resource, which decides who may take it. */
-	enum class Kind : std::uint8_t
-	{
-		Import,  // a graph import of an image another owner made (frame anchors, DCLF). Found by its slot, or by ledger lookups in native mode
-		Made,    // an image ORG made and handed to D3D11 (a twin's export, an engine or streamed texture, a native exempt texture). Importers take it
-		Owned,   // a native graph-owned texture (Native::NoteOwnedImage)
-	};
+	/** @brief Who made the resource, which decides who may take it. CS registers frame anchors' and DCLF's imports, D3D11 exports
+	* of ORG images (twins, engine and streamed textures, native exempt textures) and native graph-owned textures. */
+	using Kind = org::services::host::ImageRegistry::Kind;
 
-	struct Entry
-	{
-		std::shared_ptr<org::Resource> resource;
-		std::shared_ptr<org::VersionedTexture> slot;  // the slot whose version the resource is (a versioned twin's, an import's), else null
-		std::shared_ptr<const org::TextureDescription> views;  // the views the resource has; null when the registrant did not say
-		std::string owner;  // who registered it, for the logs: "GraphResources", "native", "frame anchors"
-		std::string name;   // the resource's name, for the logs
-		Kind kind = Kind::Import;
-	};
+	/** @brief owner names the registrant for the logs: "GraphResources", "native", "frame anchors". */
+	using Entry = org::services::host::ImageRegistry::Entry;
 
 	/**
 	* @brief Registers a_entry.resource as a_image's graph resource. Registering the same resource again updates its entry: a slot,

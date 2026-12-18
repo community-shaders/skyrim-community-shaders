@@ -78,7 +78,7 @@ include("${CMAKE_SOURCE_DIR}/cmake/TreeSitter.cmake")
 # FlickerScope's gates and output worker, for src/FlickerScope/Analyzer.cpp (development builds).
 set(ORG_MODULE_SERVICES_FLICKER_SCOPE ON CACHE BOOL "" FORCE)
 add_subdirectory("${CS_ORG_ROOT}/ORGModuleServices" "${CMAKE_BINARY_DIR}/extern/ORGModuleServices" EXCLUDE_FROM_ALL)
-target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::ORGModuleServices ORGModuleServices::Fx ORGModuleServices::FlickerScope)
+target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::ORGModuleServices ORGModuleServices::Host ORGModuleServices::Fx ORGModuleServices::FlickerScope)
 # OMS's Dear ImGui renderer backend (src/RenderGraph/ImGuiBasicRHI.h is CS's adapter), on CS's imgui::imgui.
 set(ORG_MODULE_SERVICES_IMGUI_TARGET "imgui::imgui" CACHE STRING "" FORCE)
 include("${CS_ORG_ROOT}/ORGModuleServices/cmake/ImGuiBackend.cmake")

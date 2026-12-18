@@ -9,6 +9,7 @@
 // Staged epochs' builds are staged, not attached: a frame revision, or a fragment adoption, attaches them with the
 // recordings made on them.
 
+#include <ORGModuleServices/Host/BuildRequests.h>
 #include <ORGModuleServices/StagedBuilds.h>
 
 #include <cstdint>
@@ -33,19 +34,9 @@ namespace RenderGraph
 	/** Requests routed through the build manager, no-ops while the graph is inactive. Use these instead of the host's RequestRebuild. */
 	namespace Builds
 	{
-		/** @brief What Ask asks for. The fields add up: the epochs, the graphs that looked an id up, or every epoch. */
-		struct Wanted
-		{
-			std::vector<std::string> ids;       // the graphs that looked these ids up are built again (GraphHost::RequestRebuildFor)
-			std::vector<std::uint32_t> epochs;  // these epochs' graphs are built again
-			bool all = false;                   // every epoch's graph is built again
-			// A resource identity no version covers changed, such as a replaced import. Logged as a structural rebuild. Asked
-			// inside the frame on the render thread, outside the adoption point, it is a late change (Frame/BoundaryCheck.h).
-			bool structural = false;
-			// Runs on the owner thread at the poll after the request is made, with no build running, then every epoch is built.
-			// For a change to what a graph captures at its build. Runs at once while the graph is inactive.
-			std::function<void()> change;
-		};
+		/** @brief What Ask asks for. A structural request asked inside the frame on the render thread, outside the adoption point,
+		* is a late change (Frame/BoundaryCheck.h). */
+		using Wanted = org::services::host::BuildRequests::Wanted;
 
 		/**
 		* @brief Any thread. Asks for graph builds, off the render thread. The request is kept until the frame's adoption point
