@@ -365,6 +365,16 @@ namespace
 	};
 
 	/**
+	* @brief Held around an SDK call recorded into a pass's list. Two frames' late recordings may run on two workers at once, and the
+	* SDKs' evaluate and tag calls for one context are made one at a time.
+	*/
+	std::mutex& SdkRecordMutex()
+	{
+		static std::mutex s_mutex;
+		return s_mutex;
+	}
+
+	/**
 	* @brief Records Streamline's tags and evaluate on this pass's command list. Its four images are legacy interop uses in the
 	* common state, which the tags name. Recorded at execution from the run's stored evaluate. Rebinds the graph's heaps after.
 	*/
@@ -394,6 +404,10 @@ namespace
 
 		EvaluateFrame Prepare(const EvaluateBindings&, const org::PassPrepareContext&) const { return { shared }; }
 
+		// A late recording worker may record it: Record reads only its run's work, whose SDK call captured the frame's values when
+		// the commit queued it, as guest mode records it on DXVK's thread. The calls hold SdkRecordMutex.
+		static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+
 		static bool SkipsAtExecution(const EvaluateBindings&, const EvaluateFrame& a_frame, const org::PassRecordContext& a_recording)
 		{
 			return !a_frame.shared || !a_frame.shared->runs.Holds(a_recording.Run());
@@ -421,6 +435,7 @@ namespace
 			// The SDK's evaluate, recorded into the native list.
 			const bool evaluated = [&] {
 				ZoneScopedN("CS.Upscaling.SdkEvaluate");
+				const std::scoped_lock lock(SdkRecordMutex());
 				return work->record(nativeList, infos);
 			}();
 			// Streamline may bind its own descriptor heaps, so restore the frame's.
@@ -484,6 +499,9 @@ namespace
 			return frame;
 		}
 
+		// A late recording worker may record it, as the evaluate (EvaluatePass::RecordOnWorker).
+		static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+
 		static bool SkipsAtExecution(const InputsBindings&, const InputsFrame& a_frame, const org::PassRecordContext& a_recording)
 		{
 			return !a_frame.shared || !a_frame.shared->runs.Holds(a_recording.Run());
@@ -507,7 +525,10 @@ namespace
 				RenderGraph::Fatal(ORGUpscaling::kName, fmt::format("{} cannot be recorded ({})", work->label, why));
 			if (!RenderGraph::Backend::IsD3D12())
 				infos.back().state = static_cast<std::uint64_t>(a_frame.hudlessRests);
-			const bool prepared = work->record(nativeList, infos);
+			const bool prepared = [&] {
+				const std::scoped_lock lock(SdkRecordMutex());
+				return work->record(nativeList, infos);
+			}();
 			// Streamline may bind its own descriptor heaps, so restore the frame's.
 			a_recording.RestoreDescriptorHeaps();
 			if (!prepared) {

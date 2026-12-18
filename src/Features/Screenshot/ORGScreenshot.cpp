@@ -182,6 +182,9 @@ namespace
 
 		CaptureFrame Prepare(const CaptureBindings&, const org::PassPrepareContext&) const { return { shared }; }
 
+		// A late recording worker may record it: Record reads only its run's request and the buffers fixed at build.
+		static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+
 		static bool SkipsAtExecution(const CaptureBindings&, const CaptureFrame& a_frame, const org::PassRecordContext& a_recording)
 		{
 			return !a_frame.shared || !a_frame.shared->runs.Holds(a_recording.Run());

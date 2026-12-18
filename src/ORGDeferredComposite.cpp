@@ -196,6 +196,9 @@ namespace
 		// What changes between frames is the run's execution, which Record reads.
 		void Revision(std::vector<std::uint64_t>&) const {}
 
+		// A late recording worker may record it: Record reads its run's gate and execution, and the targets fixed at registration.
+		static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+
 		// The prepared frame outlives the frame it was made in, across changes of render size, so it holds no execution.
 		CompositeFrame Prepare(const CompositeBindings&, const org::PassPrepareContext&) const
 		{
