@@ -14,7 +14,7 @@
 #include <Render/PassBuilders.h>
 #include <Render/RunReadback.h>
 #include <Render/Runtime/IUploadService.h>
-#include <RenderPasses/Base/TypedRenderGraphPass.h>
+#include <RenderPasses/RunReadbackPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>
 
@@ -54,47 +54,6 @@ namespace DCLF::TextureFeedback
 		{
 			return globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0u;
 		}
-
-		struct ReadbackBindings
-		{
-			org::ResourceBindingToken words;
-		};
-		struct ReadbackPrepared
-		{
-			std::shared_ptr<org::RunReadback> readback;
-		};
-
-		/** @brief Copies every word into the run's region. A fixed copy, so the recording depends on the run alone. */
-		class ReadbackPass final : public org::TypedRenderGraphPass<ReadbackPass, ReadbackPrepared, ReadbackBindings>
-		{
-		public:
-			ReadbackPass(std::shared_ptr<org::Buffer> a_words, std::shared_ptr<org::RunReadback> a_readback) :
-				words(std::move(a_words)), target(std::move(a_readback)) {}
-
-			// The pixel stages' writes are not declared. The copy needs no order with them: a word it misses comes with the next copy.
-			ReadbackBindings Declare(org::PassBuilder& a_builder)
-			{
-				a_builder.PreferQueue(org::QueueKind::Graphics);
-				return { a_builder.CopySource(words) };
-			}
-
-			void Revision(std::vector<std::uint64_t>&) const {}
-
-			ReadbackPrepared Prepare(const ReadbackBindings&, const org::PassPrepareContext&) const { return { target }; }
-
-			static void Record(const ReadbackBindings& a_bindings, const ReadbackPrepared& a_prepared, org::PassRecordContext& a_recording)
-			{
-				const auto& into = a_prepared.readback;
-				const std::uint32_t region = into ? into->RegionOf(a_recording.Run()) : org::RunReadback::kNoRegion;
-				if (region == org::RunReadback::kNoRegion)
-					return;
-				into->RecordCopy(a_recording.Commands(), region, 0, a_recording.Resolve(a_bindings.words).GetHandle(), 0, kBytes);
-			}
-
-		private:
-			std::shared_ptr<org::Buffer> words;
-			std::shared_ptr<org::RunReadback> target;
-		};
 	}
 
 	void Ensure()
@@ -144,7 +103,16 @@ namespace DCLF::TextureFeedback
 	std::shared_ptr<org::RenderPass> MakeReadbackPass()
 	{
 		std::scoped_lock lock(makeLock);
-		return buffer && readback ? std::make_shared<ReadbackPass>(buffer, readback) : nullptr;
+		if (!buffer || !readback)
+			return nullptr;
+		// Copies every word into the run's region. The pixel stages' writes are not declared. The copy needs no order with them: a word
+		// it misses comes with the next copy.
+		org::RunReadbackPassDesc desc;
+		desc.readback = readback;
+		desc.sources.push_back(org::ReadbackSourceOf(buffer));
+		desc.queue = org::QueueKind::Graphics;
+		desc.fixed.copies.push_back({ 0, 0, 0, kBytes });
+		return org::MakeRunReadbackPass(std::move(desc));
 	}
 
 	void NoteColourCommit()

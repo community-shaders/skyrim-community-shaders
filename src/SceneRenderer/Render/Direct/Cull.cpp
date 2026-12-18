@@ -26,6 +26,8 @@
 #include <mutex>
 #include <new>
 
+#include <Render/Runtime/PushStack.h>
+
 namespace SceneRenderer::Direct
 {
 	namespace
@@ -122,13 +124,9 @@ namespace SceneRenderer::Direct
 			std::function<void(const std::shared_ptr<const CullFrame>&)> then;
 			Waiter* next = nullptr;
 		};
-		std::atomic<Waiter*> waiters{ nullptr };
+		org::runtime::IntrusiveStack<Waiter, &Waiter::next, org::runtime::QueueTeardown::Leak> waiters;
 
-		void PushWaiter(Waiter* a_waiter)
-		{
-			a_waiter->next = waiters.load(std::memory_order_relaxed);
-			while (!waiters.compare_exchange_weak(a_waiter->next, a_waiter, std::memory_order_release, std::memory_order_relaxed)) {}
-		}
+		void PushWaiter(Waiter* a_waiter) { waiters.Push(a_waiter); }
 		bool Reached(std::uint32_t a_published, std::uint32_t a_wanted) { return static_cast<std::int32_t>(a_published - a_wanted) >= 0; }
 
 		/** @brief Runs every waiter the newest frame satisfies, each exactly once, and puts the rest back. */
@@ -139,7 +137,7 @@ namespace SceneRenderer::Direct
 				if (!current)
 					return;
 				Waiter* later = nullptr;
-				for (Waiter* w = waiters.exchange(nullptr, std::memory_order_acq_rel); w;) {
+				for (Waiter* w = waiters.TakeAll(std::memory_order_acq_rel); w;) {
 					Waiter* following = w->next;
 					if (Reached(current->sceneFrame, w->frame)) {
 						w->then(current);
@@ -889,29 +887,6 @@ namespace SceneRenderer::Direct
 	namespace
 	{
 		/**
-		 * @brief The view-projection's normalised clip planes in world space: -x, +x, -y, +y, near, far. Computed in double so
-		 * each plane is rounded to float only once.
-		 */
-		std::array<std::array<float, 4>, 6> ClipPlanesOf(const double a_viewProj[16])
-		{
-			const auto row = [&](std::uint32_t a_r) { return std::array<double, 4>{ a_viewProj[a_r * 4], a_viewProj[a_r * 4 + 1], a_viewProj[a_r * 4 + 2], a_viewProj[a_r * 4 + 3] }; };
-			const auto r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
-			const auto add = [](const std::array<double, 4>& a, const std::array<double, 4>& b, double s) {
-				return std::array<double, 4>{ a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2], a[3] + s * b[3] };
-			};
-			const std::array<std::array<double, 4>, 6> raw{ add(r3, r0, 1.0), add(r3, r0, -1.0), add(r3, r1, 1.0), add(r3, r1, -1.0), r2, add(r3, r2, -1.0) };
-			std::array<std::array<float, 4>, 6> planes{};
-			for (std::size_t p = 0; p < 6; ++p) {
-				const double length = std::sqrt(raw[p][0] * raw[p][0] + raw[p][1] * raw[p][1] + raw[p][2] * raw[p][2]);
-				if (!(length > 0.0))
-					continue;  // a degenerate plane tests nothing
-				planes[p] = { static_cast<float>(raw[p][0] / length), static_cast<float>(raw[p][1] / length), static_cast<float>(raw[p][2] / length),
-					static_cast<float>(-raw[p][3] / length) };
-			}
-			return planes;
-		}
-
-		/**
 		 * @brief Moves a view's planes out by its margin, which is the same as adding it to every bound's radius. A paraboloid's plane
 		 * moves only for the back hemisphere. Moving it for the front one would reject a zero radius on the plane.
 		 */
@@ -951,7 +926,10 @@ namespace SceneRenderer::Direct
 		view.frame = a_latch.visibilityStamp;
 		// Cull mode 0 means no view-projection this frame, so nothing is frustum-tested.
 		view.frustumCull = (a_latch.cullFlags & 0xFu) != 0;
-		view.clipPlanes = ClipPlanesOf(folded);
+		float clipPlanes[6][4];
+		org::cpu::PlanesFromViewProj(folded, clipPlanes);
+		for (std::size_t p = 0; p < 6; ++p)
+			std::copy(std::begin(clipPlanes[p]), std::end(clipPlanes[p]), view.clipPlanes[p].begin());
 		view.planeMargin = a_latch.cullEye[3];
 		ApplyPlaneMargin(view);
 		view.minCasterRadius = a_latch.minCasterRadius;

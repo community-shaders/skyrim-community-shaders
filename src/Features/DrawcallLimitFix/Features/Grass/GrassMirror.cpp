@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstring>
 
+#include <ORGModuleServices/Buffers/RangeAllocator.h>
+
 namespace DCLF::Features::Grass
 {
 	namespace
@@ -215,18 +217,7 @@ namespace DCLF::Features::Grass
 	{
 		if (!a_count)
 			return 0;
-		for (auto it = freeRanges.begin(); it != freeRanges.end(); ++it) {
-			if (it->second < a_count)
-				continue;
-			const auto [first, size] = *it;
-			freeRanges.erase(it);
-			if (size > a_count)
-				freeRanges.emplace(first + a_count, size - a_count);
-			return first;
-		}
-		const std::uint32_t first = instanceSlots;
-		instanceSlots += a_count;
-		return first;
+		return org::buffers::AllocateRange(freeRanges, instanceSlots, a_count);
 	}
 
 	void Mirror::FreeRange(std::uint32_t a_first, std::uint32_t a_count)
@@ -235,22 +226,7 @@ namespace DCLF::Features::Grass
 			return;
 		// The next commit sets its owners to ~0u so the cull skips it.
 		freedRanges.emplace_back(a_first, a_count);
-		std::uint32_t first = a_first, end = a_first + a_count;
-		if (auto next = freeRanges.find(end); next != freeRanges.end()) {
-			end += next->second;
-			freeRanges.erase(next);
-		}
-		if (auto previous = freeRanges.lower_bound(first); previous != freeRanges.begin()) {
-			--previous;
-			if (previous->first + previous->second == first) {
-				first = previous->first;
-				freeRanges.erase(previous);
-			}
-		}
-		if (end == instanceSlots)
-			instanceSlots = first;
-		else
-			freeRanges.emplace(first, end - first);
+		org::buffers::ReturnRange(freeRanges, instanceSlots, a_first, a_count);
 	}
 
 	void Mirror::MarkSlot(std::uint32_t a_slot)

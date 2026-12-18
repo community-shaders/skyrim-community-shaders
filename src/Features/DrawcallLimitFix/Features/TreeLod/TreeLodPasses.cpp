@@ -14,6 +14,7 @@
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
+#include <RenderPasses/RunReadbackPass.h>
 #include <rhi.h>
 
 #include <algorithm>
@@ -118,17 +119,6 @@ namespace SceneRenderer::Draws
 		GraphConditions conditions;  // the build's
 	};
 
-	struct TreeLodReadbackBindings
-	{
-		org::ResourceBindingToken visible;
-	};
-
-	struct TreeLodReadbackPrepared
-	{
-		std::shared_ptr<DCLF::Features::TreeLod::TreeLodCounts> counts;
-		std::shared_ptr<org::Buffer> stages;  // CS_DCLF_TREE_LOD_STAGES
-	};
-
 	/** @brief Judges each stamped frame once, older than the newest, and logs each stage that did not stamp it. */
 	void JudgeTreeLodStages(DCLF::Features::TreeLod::TreeLodCounts& a_counts, const std::uint32_t* a_words)
 	{
@@ -184,56 +174,38 @@ namespace SceneRenderer::Draws
 				a_counts.stageMisses, a_counts.clipDiffers);
 	}
 
-	class TreeLodReadbackPass final : public org::TypedRenderGraphPass<TreeLodReadbackPass, TreeLodReadbackPrepared, TreeLodReadbackBindings>
+	/** @brief Reads the region's previous copy, then copies this frame's visible header, and the stage ring under CS_DCLF_TREE_LOD_STAGES. */
+	static std::shared_ptr<org::RenderPass> MakeTreeLodReadbackPass(std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> a_tables)
 	{
-	public:
-		explicit TreeLodReadbackPass(std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> a_tables) :
-			tables(std::move(a_tables)) {}
-
-		TreeLodReadbackBindings Declare(org::PassBuilder& a_builder)
-		{
-			return { a_builder.CopySource(*tables->visible) };
-		}
-
-		void Revision(std::vector<std::uint64_t>&) const {}
-
-		TreeLodReadbackPrepared Prepare(const TreeLodReadbackBindings&, const org::PassPrepareContext&) const
-		{
-			return { tables->counts, tables->stages };
-		}
-
-		static void Record(const TreeLodReadbackBindings& a_bindings, const TreeLodReadbackPrepared& a_frame, org::PassRecordContext& a_recording)
-		{
-			if (!a_frame.counts)
-				return;
-			auto& counts = *a_frame.counts;
+		org::RunReadbackPassDesc desc;
+		desc.readback = a_tables->counts ? a_tables->counts->readback : nullptr;
+		desc.sources.push_back([tables = a_tables](org::PassBuilder& a_builder) { return a_builder.CopySource(*tables->visible); });
+		desc.fixed.copies.push_back({ 0, 0, 0, sizeof(DCLF::TreeInstances::VisibleHeader) });
+		desc.beforeCopies = [counts = a_tables->counts, stages = a_tables->stages](std::uint32_t a_region, org::PassRecordContext& a_recording) {
 			// The region's last copy is done, since its lease retired before it recorded again.
-			const std::uint32_t region = counts.readback->RegionOf(a_recording.Run());
-			if (region >= counts.filled.size())
-				return;
-			if (counts.filled[region]) {
-				counts.readback->ReadRegion(region, [&](const std::byte* a_bytes) {
+			if (!counts || a_region >= counts->filled.size())
+				return false;
+			if (counts->filled[a_region]) {
+				counts->readback->ReadRegion(a_region, [&](const std::byte* a_bytes) {
 					DCLF::TreeInstances::VisibleHeader header;
 					std::memcpy(&header, a_bytes, sizeof(header));
-					counts.frames.fetch_add(1, std::memory_order_relaxed);
-					counts.phaseOne.fetch_add(header.phaseOne[1], std::memory_order_relaxed);
-					counts.retests.fetch_add(header.retests, std::memory_order_relaxed);
-					counts.phaseTwo.fetch_add(header.phaseTwo[1], std::memory_order_relaxed);
-					if (a_frame.stages)
-						JudgeTreeLodStages(counts, reinterpret_cast<const std::uint32_t*>(a_bytes + sizeof(header)));
+					counts->frames.fetch_add(1, std::memory_order_relaxed);
+					counts->phaseOne.fetch_add(header.phaseOne[1], std::memory_order_relaxed);
+					counts->retests.fetch_add(header.retests, std::memory_order_relaxed);
+					counts->phaseTwo.fetch_add(header.phaseTwo[1], std::memory_order_relaxed);
+					if (stages)
+						JudgeTreeLodStages(*counts, reinterpret_cast<const std::uint32_t*>(a_bytes + sizeof(header)));
 				});
 			}
-			auto& commands = a_recording.Commands();
-			counts.readback->RecordCopy(commands, region, 0, a_recording.Resolve(a_bindings.visible).GetHandle(), 0, sizeof(DCLF::TreeInstances::VisibleHeader));
-			if (a_frame.stages)
-				counts.readback->RecordCopy(commands, region, sizeof(DCLF::TreeInstances::VisibleHeader), a_frame.stages->GetAPIResource().GetHandle(), 0,
+			// The stage ring is a diagnostic that shaders write unordered, so it is copied without a declared use.
+			if (stages)
+				counts->readback->RecordCopy(a_recording.Commands(), a_region, sizeof(DCLF::TreeInstances::VisibleHeader), stages->GetAPIResource().GetHandle(), 0,
 					DCLF::TreeInstances::kStageSlots * DCLF::TreeInstances::kStageWords * 4);
-			counts.filled[region] = 1;
-		}
-
-	private:
-		std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> tables;
-	};
+			counts->filled[a_region] = 1;
+			return true;
+		};
+		return org::MakeRunReadbackPass(std::move(desc));
+	}
 }
 
 namespace DCLF::Features::TreeLod
@@ -274,7 +246,7 @@ namespace DCLF::Features::TreeLod
 		{
 			if (a_context.Interior())
 				return nullptr;
-			return std::make_shared<Draws::TreeLodReadbackPass>(a_context.State<TreeLodTables>());
+			return Draws::MakeTreeLodReadbackPass(a_context.State<TreeLodTables>());
 		}
 	}
 

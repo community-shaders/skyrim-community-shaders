@@ -14,6 +14,7 @@
 #include "RenderGraph/ComputeProgram.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <ORGModuleServices/GrowableBufferTypes.h>
+#include <Render/Runtime/PushStack.h>
 #include <Resources/Buffers/Buffer.h>
 
 #include <array>
@@ -59,7 +60,7 @@ namespace DCLF::Features::Fades
 			std::uint32_t frame = 0;
 		};
 		std::vector<Armed> armed;
-		std::atomic<Batch*> batches{ nullptr };
+		org::runtime::IntrusiveStack<Batch, &Batch::next> batches;
 		// Owned by the write-back task. Per root slot, the scene frame of the last applied event, so a late older list cannot overwrite it.
 		std::vector<std::uint32_t> appliedFrame;
 		std::atomic<bool> running{ false };
@@ -94,18 +95,12 @@ namespace DCLF::Features::Fades
 		void Push(Batch* a_batch)
 		{
 			pendingBatches.fetch_add(1, std::memory_order_relaxed);
-			a_batch->next = batches.load(std::memory_order_relaxed);
-			while (!batches.compare_exchange_weak(a_batch->next, a_batch, std::memory_order_release, std::memory_order_relaxed)) {}
+			batches.Push(a_batch);
 		}
 		~FadeWriteBack()
 		{
 			ForgetWriteBackCensus(this);
 			delete ready.exchange(nullptr);
-			for (Batch* b = batches.exchange(nullptr); b;) {
-				Batch* following = b->next;
-				delete b;
-				b = following;
-			}
 		}
 		static std::uint64_t BytesFor(std::uint32_t a_events) { return (kFadeEventHeaderWords + std::uint64_t(a_events) * kFadeEventWords) * sizeof(std::uint32_t); }
 	};
