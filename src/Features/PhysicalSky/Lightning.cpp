@@ -279,7 +279,7 @@ void SkyLightning::RequestGroundPick(float bottomZ)
 		candidate.y = request.source.y + (NextRandom(state) - 0.5f) * pendingPositionRadius.w;
 	}
 	GameThread::Write(GameWrite::kLightningGroundPick, [this, request] {
-		groundPick.store(std::make_shared<const GroundPick>(PickGround(request)), std::memory_order_release);
+		groundPick.Publish(std::make_shared<const GroundPick>(PickGround(request)));
 	});
 }
 
@@ -319,7 +319,7 @@ bool SkyLightning::GroundPickReady() const
 {
 	if (!pendingGrounded)
 		return true;
-	const auto pick = groundPick.load(std::memory_order_acquire);
+	const auto pick = groundPick.Load();
 	return pick && pick->generation == generation;
 }
 
@@ -359,7 +359,7 @@ void SkyLightning::BuildChannel(float bottomZ)
 	if (grounded) {
 		// The game thread's pick for this event (PromoteSource waits for it), drawing the same randoms as its candidates took.
 		grounded = false;
-		if (const auto pick = groundPick.load(std::memory_order_acquire); pick && pick->generation == generation) {
+		if (const auto pick = groundPick.Load(); pick && pick->generation == generation) {
 			for (uint32_t attempt = 0; attempt < pick->attempts; ++attempt) {
 				ground.x = source.x + (Random() - 0.5f) * radius;
 				ground.y = source.y + (Random() - 0.5f) * radius;
@@ -537,7 +537,7 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 		// the GPU source query, so the event is generation 1, and an older ground pick must not match it.
 		if (triggerSeed) {
 			generation = 0;
-			groundPick.store(nullptr, std::memory_order_release);
+			groundPick.Publish(nullptr);
 			randomState = std::exchange(triggerSeed, 0u);
 		}
 		const float kind = Random() * 100.f;

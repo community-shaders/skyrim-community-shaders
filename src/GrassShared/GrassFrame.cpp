@@ -1,6 +1,7 @@
 #include "GrassFrame.h"
 
 #include "Utils/Zones.h"
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 namespace GrassShared
 {
@@ -15,8 +16,8 @@ namespace GrassShared
 		std::atomic<uint32_t> stoodDownCount{ 0 };
 
 		// Written by the settings UI and the render thread, read by DCLF: each publish swaps in a whole snapshot.
-		std::atomic<std::shared_ptr<const CullSettings>> settings;
-		std::atomic<std::shared_ptr<const Collision>> collision;
+		org::async::PublishedValue<const CullSettings> settings;
+		org::async::PublishedValue<const Collision> collision;
 
 		std::atomic<WindSource> windSource{ nullptr };
 	}
@@ -55,12 +56,12 @@ namespace GrassShared
 	{
 		auto snapshot = std::make_shared<CullSettings>(published);
 		snapshot->valid = true;
-		settings.store(std::move(snapshot), std::memory_order_release);
+		settings.Publish(std::move(snapshot));
 	}
 
 	CullSettings Settings()
 	{
-		if (auto snapshot = settings.load(std::memory_order_acquire))
+		if (auto snapshot = settings.Load())
 			return *snapshot;
 		return {};
 	}
@@ -79,12 +80,12 @@ namespace GrassShared
 
 	void PublishCollision(const Collision& published)
 	{
-		collision.store(std::make_shared<const Collision>(published), std::memory_order_release);
+		collision.Publish(std::make_shared<const Collision>(published));
 	}
 
 	bool LatestCollision(Collision& out)
 	{
-		auto snapshot = collision.load(std::memory_order_acquire);
+		auto snapshot = collision.Load();
 		if (!snapshot)
 			return false;
 		out = *snapshot;

@@ -249,7 +249,7 @@ namespace SceneRenderer
 		if (EngineShaders::Lighting() && ShaderPrograms::Get().Enabled()) {
 			Draws::ResolveChangedPipelineLookups(tables, a_catalog, a_lookups, a_state);
 		}
-		auto inputs = impl->shadowEngine->shadowLookupInputs.load(std::memory_order_acquire);
+		auto inputs = impl->shadowEngine->shadowLookupInputs.Load();
 		if (inputs && !inputs->enabled)
 			inputs.reset();
 		// Replace the held inputs together with the resolution below, so readiness and pipelines always agree.
@@ -289,6 +289,6 @@ namespace SceneRenderer
 		if (inputs == engine.postedShadowLookups)
 			return;
 		engine.postedShadowLookups = inputs;
-		engine.shadowLookupInputs.store(std::make_shared<const ShadowLookupInputs>(std::move(inputs)), std::memory_order_release);
+		engine.shadowLookupInputs.Publish(std::make_shared<const ShadowLookupInputs>(std::move(inputs)));
 	}
 }

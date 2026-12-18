@@ -592,7 +592,7 @@ namespace SceneRenderer
 			if (a_inputs.shadow)
 				targets(a_inputs.shadow->latchedTargets);
 			for (const auto& view : a_inputs.views) {
-				const auto frameBuffers = view.resources ? view.resources->frameBuffers.load(std::memory_order_acquire) : nullptr;
+				const auto frameBuffers = view.resources ? view.resources->frameBuffers.Load() : nullptr;
 				MixWitness(hash, frameBuffers ? frameBuffers->size() + 1 : 0);
 				if (!frameBuffers)
 					continue;
@@ -891,7 +891,7 @@ namespace SceneRenderer
 				continue;
 			// Grow the latch's frame region a page at a time to fit the view's frame values.
 			if (OwnsFrameConstants(traits) && view.resources->frameConstants && producer.latches.viewsLaidOut[v]) {
-				const auto frameBuffers = view.resources->frameBuffers.load(std::memory_order_acquire);
+				const auto frameBuffers = view.resources->frameBuffers.Load();
 				const auto bytes = static_cast<std::uint32_t>(LatchedBytes(ViewFrameLatched(view.resources->frameConstants.get(), frameBuffers.get(), inputs.blockSizes[kDepthShape], 0, traits.faces)));
 				if (auto& layout = producer.latches.views[v]; bytes > layout.frameBytes)
 					layout.frameBytes = (bytes + 4095u) & ~4095u;
@@ -1006,7 +1006,7 @@ namespace SceneRenderer
 			in.frameConstantsRef = own ? view.resources->frameConstantsRef : r.frameConstantsRef;
 			in.frameBlocks = view.resources->frameBlocks;
 			if (own && viewLatches.latch && viewLatches.layout.frameBytes) {
-				const auto frameBuffers = view.resources->frameBuffers.load(std::memory_order_acquire);
+				const auto frameBuffers = view.resources->frameBuffers.Load();
 				in.frameCopies = ViewFrameLatched(own.get(), frameBuffers.get(), inputs.blockSizes[kDepthShape], viewLatches.layout.FrameOffset(), traits.faces);
 				if (LatchedBytes(in.frameCopies) > viewLatches.layout.Bytes())
 					in.frameCopies.clear();  // laid out for smaller blocks, so the commit stages them instead
@@ -1125,7 +1125,7 @@ namespace SceneRenderer
 				continue;
 			a_mixer.Ptr(view.resources.get());
 			// The view's latched copies name these buffers, which are remade when the main frame buffers change shape.
-			if (const auto frameBuffers = view.resources->frameBuffers.load(std::memory_order_acquire))
+			if (const auto frameBuffers = view.resources->frameBuffers.Load())
 				a_mixer.Ptr(frameBuffers.get());
 			a_mixer.Mix(latches.viewsLaidOut[v]);
 			a_mixer.Raw(latches.views[v]);

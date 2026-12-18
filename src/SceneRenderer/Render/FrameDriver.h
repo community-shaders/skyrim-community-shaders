@@ -16,6 +16,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 namespace RE
 {
@@ -216,7 +217,7 @@ namespace SceneRenderer
 		std::shared_ptr<const FrameTicket> ticket;      // render side: the ticket the frame renders
 		std::shared_ptr<const FrameTicket> expected;    // render side: the routed render's ticket, from ExpectTicket to its frame start
 		// Render side: the publication the frame revision adopted last. The game half installs it when no newer fragment was posted.
-		std::atomic<std::shared_ptr<const void>> renderAdopted;
+		org::async::PublishedValue<const void> renderAdopted;
 		// The last render's coverage of DCLF's claims epochs: the render half publishes it, the game half reads the latest (never waits).
 		// 1 + the stops the render side had asked (FrameView::StopsAsked) when its last render was covered; 0 when it was not. A render
 		// covered before a stop never lets the game half install the claims again after it.

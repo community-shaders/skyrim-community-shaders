@@ -27,6 +27,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 struct ID3D11Buffer;
 struct ID3D11ShaderResourceView;
@@ -229,7 +230,7 @@ namespace SceneRenderer::Family
 	private:
 		std::vector<std::string> ids;
 		// Replaced whole and only grows. Atomic because a graph may be built on the host's owner thread.
-		std::atomic<std::shared_ptr<const PublishedIds>> declared;
+		org::async::PublishedValue<const PublishedIds> declared;
 		std::atomic<std::uint64_t> declaredSerial{ 0 };  // bumped with each replacement of declared
 		// Resolve's answers, per listed id. Draws of a frame ask the same ids again and again, and an id's index changes only when a
 		// version is adopted, at a frame's Begin, so the index is asked once a frame. Whether the id is declared holds for one declared

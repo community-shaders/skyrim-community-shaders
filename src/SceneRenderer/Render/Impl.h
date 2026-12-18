@@ -9,6 +9,8 @@ namespace SceneRenderer
 	using namespace Draws;
 }
 
+#include <ORGModuleServices/Async/PublishedValue.h>
+
 #include "SceneRenderer/Render/Epochs/ExecutionOwners.h"
 #include "SceneRenderer/Render/Impl/SnapshotBuilder.h"
 #include "SceneRenderer/Render/Impl/Views.h"
@@ -171,7 +173,7 @@ namespace SceneRenderer
 		// Families whose last decision found nothing to draw. A view that shows their root is complete without them.
 		std::array<std::atomic<bool>, Extensions::kDrawFamilies> familyEmpty{};
 		// The render side's last published family state, and the game half's copy while it decides (one value per decision).
-		std::atomic<std::shared_ptr<const FamilyRenderState>> familyRenderState;
+		org::async::PublishedValue<const FamilyRenderState> familyRenderState;
 		std::shared_ptr<const FamilyRenderState> familyInputs;
 		/** @brief Render thread. Creates a view's graph resources once its targets are known. */
 		bool SetupView(ViewKind a_kind);

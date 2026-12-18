@@ -718,19 +718,19 @@ bool PhysicalSky::ShadersOK()
 void PhysicalSky::ResolveSkyReplacement()
 {
 	ThreadSide::ExpectGame("Physical Sky's storm replacement lookup");
-	auto spec = skyReplacementSpec.load(std::memory_order_acquire);
+	auto spec = skyReplacementSpec.Load();
 	if (spec == resolvedSpec)
 		return;
 	resolvedSpec = spec;
 	if (!spec) {
-		skyReplacement.store(nullptr, std::memory_order_release);
+		skyReplacement.Publish(nullptr);
 		return;
 	}
 	auto resolved = std::make_shared<CloudStormManager::Replacement>(*spec);
 	for (const auto formID : spec->referenceIds)
 		if (auto* reference = RE::TESForm::LookupByID<RE::TESObjectREFR>(formID))
 			resolved->references.push_back(reference);
-	skyReplacement.store(std::move(resolved), std::memory_order_release);
+	skyReplacement.Publish(std::move(resolved));
 }
 
 void PhysicalSky::Capture(Snapshot::Builder& a_builder)
@@ -823,7 +823,7 @@ void PhysicalSky::Reset()
 		~Publish()
 		{
 			skySync.PublishWorkingLightColors(colors);
-			sky.skyReplacementSpec.store(sky.cbData.enabled ? sky.cloudStormManager.CurrentReplacement() : nullptr, std::memory_order_release);
+			sky.skyReplacementSpec.Publish(sky.cbData.enabled ? sky.cloudStormManager.CurrentReplacement() : nullptr);
 		}
 	} publish{ *this, skySync, lightColors };
 

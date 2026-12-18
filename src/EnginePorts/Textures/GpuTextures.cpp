@@ -42,6 +42,7 @@
 #include <Resources/BackedResource.h>
 #include <Resources/Resource.h>
 #include <rhi_helpers.h>
+#include <ORGModuleServices/Async/PublishedValue.h>
 #include <Tracy/Tracy.hpp>
 
 #include <atomic>
@@ -186,7 +187,7 @@ namespace DCLF
 			std::uint32_t generation = ~0u;
 		};
 		// NullOf runs on the render thread and on the families' preparation jobs, so each kind's cache is swapped whole.
-		std::array<std::atomic<std::shared_ptr<const NullCache>>, 4> nullOf;
+		std::array<org::async::PublishedValue<const NullCache>, 4> nullOf;
 
 		struct Entry;
 		struct Registry
@@ -351,7 +352,7 @@ namespace DCLF
 			std::atomic<bool> stop{ false };
 			// Requests that came before a context was published. The drain's alone.
 			std::vector<Work> parked;
-			std::atomic<std::shared_ptr<const Published>> published;
+			org::async::PublishedValue<const Published> published;
 			std::atomic<std::uint32_t> requestsPending{ 0 };
 			std::atomic<std::uint64_t> requestsAnswered{ 0 };
 			// Requests not answered yet, oldest first, for DescribeWaiting. An entry goes before its request lets go of the view.
@@ -395,7 +396,7 @@ namespace DCLF
 			Rejected
 		};
 		// Resolve imports inline on any thread that resolves (the render thread, preparation jobs), so these two are swapped atomically.
-		std::atomic<std::shared_ptr<Registry>> registry;
+		org::async::PublishedValue<Registry> registry;
 		std::shared_ptr<Counters> counters = std::make_shared<Counters>();
 		std::shared_ptr<Importer> importer;
 		std::atomic<std::weak_ptr<org::runtime::ResourceCleanupQueue>> cleanup;
@@ -403,13 +404,7 @@ namespace DCLF
 		/** @brief Any thread. The registry, made in a_cleanup if there is none yet. Racing callers all get the one that was stored. */
 		std::shared_ptr<Registry> RegistryOrMake(org::runtime::ResourceCleanupQueue& a_cleanup)
 		{
-			auto current = registry.load(std::memory_order_acquire);
-			if (current)
-				return current;
-			std::shared_ptr<Registry> made = a_cleanup.Make<Registry>();
-			if (registry.compare_exchange_strong(current, made, std::memory_order_acq_rel, std::memory_order_acquire))
-				return made;
-			return current;
+			return registry.LoadOrPublish([&] { return a_cleanup.Make<Registry>(); });
 		}
 		std::array<std::uint32_t, kSamplerCount> samplers{};
 		std::array<org::OwnedDescriptorBinding, kSamplerCount> samplerBindings{};
@@ -1064,7 +1059,7 @@ namespace DCLF
 		{
 			if (a_importer.stop.load(std::memory_order_acquire))
 				return;
-			const auto published = a_importer.published.load(std::memory_order_acquire);
+			const auto published = a_importer.published.Load();
 			if (published && !a_importer.parked.empty()) {
 				for (auto& work : a_importer.parked)
 					Answer(a_importer, work, *published);
@@ -1097,7 +1092,7 @@ namespace DCLF
 		impl->importer->lane = &RenderGraph::Frame::MakeLane({ "DCLF texture import", RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu },
 			[state = impl->importer] { Impl::DrainImports(*state); });
 		RenderGraph::Relocation::AddTextureMovesListener([this](std::span<const std::uint64_t> a_ids, bool a_complete) {
-			if (const auto registry = impl->registry.load(std::memory_order_acquire))
+			if (const auto registry = impl->registry.Load())
 				Impl::FollowMovedTextures(*registry, a_ids, a_complete);
 		});
 	}
@@ -1206,7 +1201,7 @@ namespace DCLF
 			failure = ResolveFailure::StreamedWindow;
 			return { kInvalid, {} };
 		}
-		auto registry = impl->registry.load(std::memory_order_acquire);
+		auto registry = impl->registry.Load();
 		if (registry) {
 			DCLF_ZONE("CS.DCLF.Texture.RegistryLookup");
 			Binding binding;
@@ -1337,13 +1332,13 @@ namespace DCLF
 		// The null views never change: an empty slot of every draw reuses the one binding until the device's generation moves.
 		// Two threads that miss together both resolve; either result is valid, and the last one stored stays.
 		auto& cached = impl->nullOf[static_cast<std::size_t>(a_kind)];
-		if (const auto hit = cached.load(std::memory_order_acquire);
+		if (const auto hit = cached.Read();
 			hit && hit->binding.index != kInvalid && hit->generation == Generation() && !Superseded(hit->binding.owner.get()))
 			return hit->binding;
 		auto* view = NullView(a_kind);
 		auto binding = view ? ResolveBinding(view, Tag(Source::FamilyNull, static_cast<std::uint32_t>(a_kind))) : Binding{};
 		if (binding.index != kInvalid && !binding.pending)
-			cached.store(std::make_shared<const Impl::NullCache>(Impl::NullCache{ binding, Generation() }), std::memory_order_release);
+			cached.Publish(std::make_shared<const Impl::NullCache>(Impl::NullCache{ binding, Generation() }));
 		return binding;
 	}
 
@@ -1356,7 +1351,7 @@ namespace DCLF
 		switch (a_failure) {
 		case ResolveFailure::Rejected:
 			why = "it was rejected";
-			if (const auto registry = Get().impl->registry.load(std::memory_order_acquire)) {
+			if (const auto registry = Get().impl->registry.Load()) {
 				std::scoped_lock lock(registry->mutex);
 				if (const auto found = registry->entries.find(a_view); found != registry->entries.end() && found->second.rejected && !found->second.why.empty())
 					why = found->second.why;
@@ -1433,7 +1428,7 @@ namespace DCLF
 		fixed.samplers[kShadowAlphaSampler] = ShadowAlphaSamplerBinding();
 		auto same = [](const Binding& a_a, const Binding& a_b) { return a_a.index == a_b.index && a_a.owner == a_b.owner; };
 		auto& importer = *impl->importer;
-		const auto current = importer.published.load(std::memory_order_acquire);
+		const auto current = importer.published.Load();
 		const bool sameFixed = current && same(current->fixed->null, fixed.null) &&
 		                       std::equal(fixed.samplers.begin(), fixed.samplers.end(), current->fixed->samplers.begin(), same);
 		if (current && sameFixed && current->context.service == context.service && current->context.cleanup == context.cleanup &&
@@ -1444,20 +1439,20 @@ namespace DCLF
 		next->registry = registry;
 		next->counters = impl->counters;
 		next->fixed = sameFixed ? current->fixed : std::make_shared<const FixedBindings>(std::move(fixed));
-		importer.published.store(std::move(next), std::memory_order_release);
+		importer.published.Publish(std::move(next));
 		// Wake requests parked for want of a context.
 		importer.Notify();
 	}
 
 	std::shared_ptr<const GpuTextures::FixedBindings> GpuTextures::Fixed() const
 	{
-		const auto published = impl->importer->published.load(std::memory_order_acquire);
+		const auto published = impl->importer->published.Load();
 		return published ? published->fixed : nullptr;
 	}
 
 	std::shared_ptr<const void> GpuTextures::Seal(std::vector<std::shared_ptr<const void>> a_owners) const
 	{
-		const auto published = impl->importer->published.load(std::memory_order_acquire);
+		const auto published = impl->importer->published.Load();
 		if (!published)
 			return {};  // nothing was answered yet, so nothing holds an owner
 		return org::ExecutionResourceLease::Create(published->context.cleanup, std::move(a_owners)).Owner();
@@ -1574,7 +1569,7 @@ namespace DCLF
 
 	bool GpuTextures::RelocatedViews(std::uint64_t& a_cursor, std::vector<ID3D11ShaderResourceView*>& a_out) const
 	{
-		const auto published = impl->importer->published.load(std::memory_order_acquire);
+		const auto published = impl->importer->published.Load();
 		if (!published || !published->registry)
 			return true;
 		auto& registry = *published->registry;
@@ -1589,7 +1584,7 @@ namespace DCLF
 
 	void GpuTextures::NoteViewChanged(const ID3D11ShaderResourceView* a_view)
 	{
-		const auto published = impl->importer->published.load(std::memory_order_acquire);
+		const auto published = impl->importer->published.Load();
 		if (!published || !published->registry)
 			return;
 		auto& registry = *published->registry;
@@ -1616,7 +1611,7 @@ namespace DCLF
 
 	std::string GpuTextures::DescribeSuperseded() const
 	{
-		const auto registry = impl->registry.load(std::memory_order_acquire);
+		const auto registry = impl->registry.Load();
 		if (!registry)
 			return {};
 		std::map<std::uint32_t, std::uint32_t> counts;
@@ -1682,7 +1677,7 @@ namespace DCLF
 		return std::format("{} requests ({} waiting for a base window, {} queued, {} being imported); import lane: {}, context {}, epochs {} asked {} drained, "
 						   "{} passes; preparation jobs: {}; streaming jobs: {}; oldest: {}",
 			importer.waiting.size(), byStage[0], byStage[1], byStage[2], lane.runnerActive ? "scheduled or running" : "idle",
-			importer.published.load(std::memory_order_acquire) ? "published" : "not published", lane.requestedEpoch, lane.drainedEpoch, lane.drainPasses,
+			importer.published.Load() ? "published" : "not published", lane.requestedEpoch, lane.drainedEpoch, lane.drainPasses,
 			jobs(::RenderGraph::Frame::Executor::Preparation), jobs(::RenderGraph::Frame::Executor::Streaming), listed);
 	}
 
@@ -1696,7 +1691,7 @@ namespace DCLF
 		result.importedAsync = counters.importedAsync.load(std::memory_order_relaxed);
 		result.requestsPending = impl->importer->requestsPending.load(std::memory_order_relaxed);
 		result.requestsAnswered = impl->importer->requestsAnswered.load(std::memory_order_relaxed);
-		if (const auto registry = impl->registry.load(std::memory_order_acquire)) {
+		if (const auto registry = impl->registry.Load()) {
 			result.cached = registry->liveCount.load(std::memory_order_relaxed);
 			result.superseded = registry->superseded.load(std::memory_order_relaxed);
 			result.pinned = registry->pinned.load(std::memory_order_relaxed);
@@ -1711,7 +1706,7 @@ namespace DCLF
 	void GpuTextures::Clear()
 	{
 		++generation;
-		impl->registry.store(nullptr, std::memory_order_release);
+		impl->registry.Publish(nullptr);
 		// Imports in flight settle into the old registry and counters, which their requests hold.
 		impl->counters = std::make_shared<Impl::Counters>();
 		impl->samplers.fill(kInvalid);

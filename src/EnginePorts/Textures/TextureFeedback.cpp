@@ -23,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 namespace DCLF::TextureFeedback
 {
@@ -36,7 +37,7 @@ namespace DCLF::TextureFeedback
 		std::shared_ptr<org::Buffer> buffer;         // kept for the process
 		std::shared_ptr<org::RunReadback> readback;  // kept across builds, since kept recordings name its regions
 		std::atomic<std::uint64_t> ref{ 0 };
-		std::atomic<std::shared_ptr<const GrassViews>> grassViews;
+		org::async::PublishedValue<const GrassViews> grassViews;
 
 		// Render thread. Whether each region has a copy, and the frame its last copy was recorded in.
 		std::array<bool, kRegions> copied{};
@@ -130,9 +131,9 @@ namespace DCLF::TextureFeedback
 		ref.store(bufferRef.Bits(), std::memory_order_release);
 	}
 
-	void PublishGrassViews(std::shared_ptr<const GrassViews> a_views) { grassViews.store(std::move(a_views), std::memory_order_release); }
+	void PublishGrassViews(std::shared_ptr<const GrassViews> a_views) { grassViews.Publish(std::move(a_views)); }
 
-	std::shared_ptr<const GrassViews> PublishedGrassViews() { return grassViews.load(std::memory_order_acquire); }
+	std::shared_ptr<const GrassViews> PublishedGrassViews() { return grassViews.Load(); }
 
 	RenderGraph::BufferRef Ref()
 	{

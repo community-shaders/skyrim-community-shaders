@@ -184,7 +184,7 @@ namespace SceneRenderer
 					// Read through device addresses, but declared so the graph orders them after their uploads.
 					a_builder.ShaderResource(resources->frameConstants ? resources->frameConstants : main.frameConstants, noViews);
 					// A view with its own frame constants also has its own copies of the main frame buffers.
-					if (const auto frameBuffers = resources->frameBuffers.load(std::memory_order_acquire))
+					if (const auto frameBuffers = resources->frameBuffers.Load())
 						for (const auto& frameBuffer : *frameBuffers)
 							a_builder.ShaderResource(frameBuffer.copy, noViews);
 					if (scene.vertexStream)
@@ -325,7 +325,7 @@ namespace SceneRenderer
 					Register(a_graph, id(traits.blocks), resources->blocks);
 					if (resources->frameConstants)
 						Register(a_graph, id("frame-constants"), resources->frameConstants);
-					if (const auto frameBuffers = resources->frameBuffers.load(std::memory_order_acquire))
+					if (const auto frameBuffers = resources->frameBuffers.Load())
 						for (const auto& frameBuffer : *frameBuffers)
 							Register(a_graph, id(fmt::format("frame-buffer.t{}", frameBuffer.textureRegister)), frameBuffer.copy);
 					if (view.depth)
@@ -419,7 +419,7 @@ namespace SceneRenderer
 			std::vector<LatchedTarget> out{ { a_view.count, nullptr }, { a_view.blocks, nullptr } };
 			if (a_view.frameConstants)
 				out.push_back({ a_view.frameConstants, nullptr });
-			if (const auto frameBuffers = a_view.frameBuffers.load(std::memory_order_acquire))
+			if (const auto frameBuffers = a_view.frameBuffers.Load())
 				for (const auto& frameBuffer : *frameBuffers)
 					out.push_back({ frameBuffer.copy, nullptr });
 			std::array<bool, Extensions::kDrawFamilies> families{};

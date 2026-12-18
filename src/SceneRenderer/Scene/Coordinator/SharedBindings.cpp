@@ -25,7 +25,7 @@ namespace SceneRenderer::Scene
 				ResolveShadowTextureBinding(answer.first);
 		TakeFixedBindings();
 		FollowRelocatedSharedTextures();
-		if (auto capture = channels.projectedPosted.load(std::memory_order_acquire); capture != sb.projectedSeen) {
+		if (auto capture = channels.projectedPosted.Load(); capture != sb.projectedSeen) {
 			sb.projectedSeen = std::move(capture);
 			++sb.stats.projectedCaptures;
 			ResolveProjectedBindings(0xf);

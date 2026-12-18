@@ -14,6 +14,7 @@
 #include "PhysicalSky/Ndf.h"
 #include "PhysicalSky/Storm.h"
 #include "PhysicalSky/VoxelCloud.h"
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 struct PhysicalSky final : public Feature
 {
@@ -790,9 +791,9 @@ struct PhysicalSky final : public Feature
 	CloudStormManager cloudStormManager;
 	/// The storm replacement while the sky draws, none otherwise. Reset (render side) publishes it once a frame, whole, with its
 	/// references as form ids.
-	std::atomic<std::shared_ptr<const CloudStormManager::Replacement>> skyReplacementSpec;
+	org::async::PublishedValue<const CloudStormManager::Replacement> skyReplacementSpec;
 	/// skyReplacementSpec with its references looked up, for the culls' hooks (on the game thread in native). Published whole.
-	std::atomic<std::shared_ptr<const CloudStormManager::Replacement>> skyReplacement;
+	org::async::PublishedValue<const CloudStormManager::Replacement> skyReplacement;
 	std::shared_ptr<const CloudStormManager::Replacement> resolvedSpec;  ///< the spec skyReplacement was made from. Game side.
 	/// Looks up the newest spec's references and publishes skyReplacement when the spec changed. Game side, at the capture.
 	void ResolveSkyReplacement();

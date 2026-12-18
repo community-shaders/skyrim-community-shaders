@@ -37,6 +37,7 @@
 #include <memory>
 #include <span>
 #include <vector>
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 namespace SceneRenderer
 {
@@ -183,7 +184,7 @@ namespace SceneRenderer::Draws
 		std::shared_ptr<const FrameBlockViews> frameBlocks;
 		bool sharedLightZeroed = false;
 		// Copies of the main pass's frame buffers, filled by the commit from CPU mirrors. Replaced whole because the revision producer reads them.
-		std::atomic<std::shared_ptr<const std::vector<FrameBuffer>>> frameBuffers;
+		org::async::PublishedValue<const std::vector<FrameBuffer>> frameBuffers;
 		// Reflection: DCLF's depth, cleared per face. First person: kPOST_ZPREPASS_COPY, which FUN_1414cb6d0 binds as its pass's depth.
 		std::shared_ptr<org::PixelBuffer> depth;
 		FrameAnchors::Texture target;

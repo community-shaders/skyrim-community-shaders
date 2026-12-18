@@ -134,7 +134,7 @@ namespace SceneRenderer::Scene
 		auto capture = std::make_shared<SharedBindings::ProjectedCapture>();
 		for (std::size_t i = 0; i < seen.views.size(); ++i)
 			capture->views[i].copy_from(seen.views[i]);
-		channels.projectedPosted.store(std::move(capture), std::memory_order_release);
+		channels.projectedPosted.Publish(std::move(capture));
 	}
 
 	void FrameView::PostPipelineConstants(std::uint32_t a_slot)

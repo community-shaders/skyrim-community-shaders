@@ -578,17 +578,17 @@ namespace SceneRenderer::Scene
 		auto map = std::make_shared<Extensions::AncestorValueMap>();
 		Api::AncestorMapSink sink(*map);
 		value.fill(sink);
-		auto input = std::make_shared<AncestorMapInput>();
+		auto input = std::make_unique<AncestorMapInput>();
 		input->map = std::move(map);
 		input->generation = generation;
-		channels.ancestorMapPosted.store(std::shared_ptr<const AncestorMapInput>(std::move(input)), std::memory_order_release);
+		channels.ancestorMapPosted.Post(std::move(input));
 		ancestorMapPostedGeneration = generation;
 		channels.accumulateInputs.ancestorMapsPosted.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	void FrameView::PostPipelineFrame(const GeometryPort::PipelineFrame& a_frame)
 	{
-		channels.pipelineFramePosted.store(std::make_shared<const GeometryPort::PipelineFrame>(a_frame), std::memory_order_release);
+		channels.pipelineFramePosted.Post(std::make_unique<GeometryPort::PipelineFrame>(a_frame));
 		channels.accumulateInputs.pipelineFramesPosted.fetch_add(1, std::memory_order_relaxed);
 	}
 

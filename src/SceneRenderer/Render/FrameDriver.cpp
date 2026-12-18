@@ -333,7 +333,7 @@ namespace SceneRenderer
 
 	void FrameDriver::NoteAdopted(std::shared_ptr<const void> a_publication)
 	{
-		renderAdopted.store(std::move(a_publication), std::memory_order_release);
+		renderAdopted.Publish(std::move(a_publication));
 	}
 
 	void FrameDriver::NoteStoppedDrawing()
@@ -491,7 +491,7 @@ namespace SceneRenderer
 			std::shared_ptr<const void> publication;
 			if (a_takeScene) {
 				t->scene = RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource);
-				publication = t->scene ? draws.PublicationOf(t->scene->value) : renderAdopted.load(std::memory_order_acquire);
+				publication = t->scene ? draws.PublicationOf(t->scene->value) : renderAdopted.Load();
 			} else
 				publication = draws.AdoptedPublication();
 			view.HandOverAtFrameStart(publication);

@@ -28,10 +28,10 @@ namespace SceneRenderer::Api
 		const bool owned = built && a_drawable && recorded;
 		if (owned) {
 			auto& published = scene->familyPipelines[static_cast<std::size_t>(family)];
-			const auto current = published.load(std::memory_order_acquire);
+			const auto current = published.Load();
 			if (!current || !Draws::SameHandle(current->depth, pipelines.depth) || !Draws::SameHandle(current->colour, pipelines.colour) ||
 				!Draws::SameHandle(current->colour2, pipelines.colour2))
-				published.store(std::make_shared<const FamilyPipelines>(pipelines), std::memory_order_release);
+				published.Publish(std::make_shared<const FamilyPipelines>(pipelines));
 		}
 		const bool failed = catalog && catalog->families[static_cast<std::size_t>(family)].failed;
 		drawPipelines.NoteFamilyWait(family, !built && !failed);
@@ -51,7 +51,7 @@ namespace SceneRenderer
 		auto state = std::make_shared<FamilyRenderState>();
 		for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
 			state->adopted[f] = AdoptedFamilyPipelines(static_cast<Api::DrawFamily>(f));
-		impl->familyRenderState.store(std::move(state), std::memory_order_release);
+		impl->familyRenderState.Publish(std::move(state));
 	}
 
 	const FamilyRenderState* IndirectDraws::FamilyInputs() const
@@ -62,7 +62,7 @@ namespace SceneRenderer
 	void IndirectDraws::DecideDrawFamilies(std::uint32_t a_frame)
 	{
 		// One render state for the whole decision: the last the render side published.
-		impl->familyInputs = impl->familyRenderState.load(std::memory_order_acquire);
+		impl->familyInputs = impl->familyRenderState.Load();
 		auto* scene = impl->scene.get();
 		for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f) {
 			const auto& entry = Extensions::DrawFamilies()[f];

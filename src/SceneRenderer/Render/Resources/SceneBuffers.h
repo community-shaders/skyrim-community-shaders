@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 namespace SceneRenderer::Draws
 {
@@ -45,7 +46,7 @@ namespace SceneRenderer::Draws
 		std::shared_ptr<const ComputeProgram> visibilityEventsProgram;
 		std::shared_ptr<VisibilityReadback> visibilityReadback;
 		// Each draw family's pipelines, published once built. Read on the graph host's thread.
-		std::array<std::atomic<std::shared_ptr<const FamilyPipelines>>, Extensions::kDrawFamilies> familyPipelines;
+		std::array<org::async::PublishedValue<const FamilyPipelines>, Extensions::kDrawFamilies> familyPipelines;
 		// Owners of the descriptors these tables' rows name. Executions hold them while the bytes are current.
 		ContentOwners content;
 		// The frame values' built-in row sets (FrameValueBuffer order), written in place each frame by the frame values' scatter.

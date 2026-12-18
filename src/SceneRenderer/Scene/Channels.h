@@ -14,6 +14,8 @@
 #include "SceneRenderer/Extensions/Views.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Async/LatestSlot.h"
+
+#include <ORGModuleServices/Async/PublishedValue.h>
 #include <ORGModuleServices/Async/PublicationLog.h>
 #include <ORGModuleServices/RetirementChain.h>
 #include "SceneRenderer/Scene/SceneWake.h"
@@ -120,9 +122,10 @@ namespace SceneRenderer::Scene
 		// Render thread -> coordinator.
 		::RenderGraph::Frame::LatestSlot<FrameInputs> frameInputs;
 		::RenderGraph::Frame::LatestSlot<std::shared_ptr<const CategoryCapture>> categoryPosted;
-		std::atomic<std::shared_ptr<const GeometryPort::PipelineFrame>> pipelineFramePosted;
-		std::atomic<std::shared_ptr<const AncestorMapInput>> ancestorMapPosted;
-		std::atomic<std::shared_ptr<const SharedBindings::ProjectedCapture>> projectedPosted;
+		::RenderGraph::Frame::LatestSlot<GeometryPort::PipelineFrame> pipelineFramePosted;
+		::RenderGraph::Frame::LatestSlot<AncestorMapInput> ancestorMapPosted;
+		// Peeked, not taken: the scene lane compares it with the capture it saw last.
+		org::async::PublishedValue<const SharedBindings::ProjectedCapture> projectedPosted;
 		// The owned fade roots, whole, latest wins.
 		::RenderGraph::Frame::LatestSlot<std::vector<const void*>> ownedRootsPosted;
 		RenderGraph::Frame::EventQueue<std::unique_ptr<PipelineConstantsPost>, 256> pipelineConstantsPosted;

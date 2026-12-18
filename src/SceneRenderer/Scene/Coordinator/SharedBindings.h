@@ -1,7 +1,7 @@
 #pragma once
 
 // The coordinator's shared texture bindings: projected textures, technique shadow masks and shadow textures.
-// Scene lane only, except projectedPosted, which the render thread posts, and the replies queue, which the import lane fills.
+// Scene lane only, except the replies queue, which the import lane fills.
 
 #include <array>
 #include <atomic>
@@ -74,9 +74,7 @@ namespace SceneRenderer
 			std::uint64_t writtenShared = 0, writtenMasks = 0, writtenShadow = 0;
 		};
 
-		// Latest wins.
-		std::atomic<std::shared_ptr<const ProjectedCapture>> projectedPosted;
-		std::shared_ptr<const ProjectedCapture> projectedSeen;
+		std::shared_ptr<const ProjectedCapture> projectedSeen;  // the Channels::projectedPosted capture last seen
 		std::uint32_t projectedPending = 0;  // bit per texture: its view asked for
 		std::shared_ptr<const DCLF::GpuTextures::FixedBindings> fixed;
 		bool sharedChanged = false;  // a shared entry's owner changed since the binding block was sealed

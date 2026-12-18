@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <ORGModuleServices/Async/PublishedValue.h>
 
 struct PhysicalSky;
 
@@ -82,7 +83,7 @@ private:
 		bool hit = false;
 		float z = 0;
 	};
-	std::atomic<std::shared_ptr<const GroundPick>> groundPick;
+	org::async::PublishedValue<const GroundPick> groundPick;
 	bool thunderPlayed = false;
 	std::atomic_bool ownsWeather = false;
 	std::atomic<uint32_t> requestedSeed = 0;  // zero when no trigger is asked for
