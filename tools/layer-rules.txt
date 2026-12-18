@@ -1,0 +1,96 @@
+# The include layers of src/, checked by tools/layer-check.py. Paths are relative to src/.
+#
+# layer <name> <pattern>...    a file belongs to the first layer with a matching pattern (fnmatch: * also matches /)
+# allow <layer> -> <layer>...  the layers a layer's files may include besides their own
+# except <file> -> <file>: why an include the rules forbid that stays for now; remove the line with the include
+#
+# The order below is the order the code can land in: a layer includes only what lands before it (or beside it, for the
+# shared code), so each part builds without the parts after it.
+
+# cs-test's hooks (Testing.h, SwitchRegistry.h, the graph frame checks), which production code calls at its test points.
+layer testing Testing/* RenderGraph/Testing/*
+# The render graph, the frame, the engine state ports, the native device and render thread, and the frame snapshots.
+layer platform RenderGraph/* Snapshot/* Simulation/* Scheduling/*
+# The scene renderer's public contract, which the ports and the rest of CS call.
+layer renderer-api Features/DrawcallLimitFix/Api/*
+# The scene renderer (DCLF Core), with its observer contract (Core/Observe/).
+layer renderer Features/DrawcallLimitFix/Core/*
+# DCLF's diagnostics: they land last, on top of what they observe.
+layer dclf-diagnostics Features/DrawcallLimitFix/Diagnostics/*
+# A port's own Diagnostics/ folder: its trace and event headers, which the port calls like Core calls Core/Observe/, and its
+# checks and report lines, which may read DCLF's diagnostics views.
+layer port-diagnostics Features/DrawcallLimitFix/*/Diagnostics/*
+# The ports built on the scene renderer: its features, integrations, schedule and native world composition.
+layer dclf-ports Features/DrawcallLimitFix/*
+# The shell: DCLF's Feature, menu and hook thunks.
+layer dclf-shell Features/DrawcallLimitFix.h Features/DrawcallLimitFix.cpp
+# CS's features.
+layer features Features/*
+# Everything else: CS's shared code and the hubs that wire the features together.
+layer cs *
+
+allow testing -> platform renderer-api renderer dclf-diagnostics port-diagnostics dclf-ports dclf-shell features cs
+allow platform -> testing features cs
+allow renderer-api -> testing platform cs
+allow renderer -> testing platform renderer-api cs
+allow dclf-diagnostics -> testing platform renderer-api renderer port-diagnostics dclf-ports dclf-shell features cs
+allow port-diagnostics -> testing platform renderer-api renderer dclf-diagnostics dclf-ports features cs
+allow dclf-ports -> testing platform renderer-api renderer port-diagnostics features cs
+allow dclf-shell -> testing platform renderer-api renderer dclf-diagnostics port-diagnostics dclf-ports features cs
+allow features -> testing platform renderer-api dclf-shell cs
+allow cs -> testing platform renderer-api dclf-shell features
+
+# Exceptions: includes that still go the wrong way, grouped by what removes them.
+
+# Deferred's native frame calls DCLF's world composition and shadow light set directly: needs a native world client like RenderGraph/Engine/Native/SceneClient.h.
+except Deferred.cpp -> Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h: see above
+except Deferred.cpp -> Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h: see above
+except Deferred.cpp -> Features/DrawcallLimitFix/Native/RenderDepth.h: see above
+except Deferred.cpp -> Features/DrawcallLimitFix/Native/RenderWorld.h: see above
+
+# subscribes to SceneWriterFramework through DCLF's SceneWriter: needs an Api/ wrapper.
+except Compat/SimpleDualSheath.cpp -> Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h: see above
+
+# Core's Lighting constant port converts colours to Linear Lighting's working space: needs an Extensions hook the LinearLighting integration fills.
+except Features/DrawcallLimitFix/Core/Scene/Coordinator/AccumulatePhase.cpp -> Features/LinearLighting.h: see above
+except Features/DrawcallLimitFix/Core/Shading/GeometryPort.cpp -> Features/LinearLighting.h: see above
+except Features/DrawcallLimitFix/Core/Shading/LightingConstants.cpp -> Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h: see above
+except Features/DrawcallLimitFix/Core/Shading/LightingConstants.cpp -> Features/LinearLighting.h: see above
+
+# the main view records the pass capture's copies in its passes: needs a capture recording hook in Core/Observe/.
+except Features/DrawcallLimitFix/Features/MainView/MainViewPasses.cpp -> Features/DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h: see above
+
+# CS features read DCLF's native shadow light set and local shadow views: needs an Api/ shadow lights contract.
+except Features/ExponentialHeightFog.cpp -> Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h: see above
+except Features/LightLimitFix.cpp -> Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h: see above
+except Features/LightLimitFix.cpp -> Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h: see above
+except Features/LightLimitFix/LocalShadows.cpp -> Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h: see above
+except Features/LightLimitFix/LocalShadows.cpp -> Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h: see above
+except Features/LightLimitFix/LocalShadows.cpp -> Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h: see above
+except Features/VolumetricLighting/ORGVolumetricLighting.cpp -> Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h: see above
+except RenderGraph/Engine/ImageSpace/LensFlares.cpp -> Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h: see above
+
+# CS features read the scene renderer's published actor and light records: needs an Api/ records contract split out of WriterPublish.h and ScenePublish.h.
+except Features/GrassCollision.cpp -> Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h: see above
+except Features/LightLimitFix.cpp -> Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h: see above
+except Features/Skin/Runtime/Renderer.cpp -> Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h: see above
+except Features/Skin/Runtime/Wetness.cpp -> Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h: see above
+
+# the lens flare sprites stage their quads through DCLF's engine draw family: needs the geometry latch below the scene renderer.
+except RenderGraph/Engine/ImageSpace/ChainSteps.cpp -> Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h: see above
+except RenderGraph/Engine/ImageSpace/StartSteps.cpp -> Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h: see above
+
+# RenderScene and WaterEffects stay in RenderGraph, since the render thread, ImageSpace and Snapshot include their headers; their DCLF port calls need SceneClient entries.
+except RenderGraph/Engine/Native/RenderScene.cpp -> Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h: see above
+except RenderGraph/Engine/Native/RenderScene.cpp -> Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h: see above
+except RenderGraph/Engine/Native/WaterEffects.cpp -> Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h: see above
+except RenderGraph/Engine/Native/WaterEffects.cpp -> Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterTrace.h: see above
+
+# the snapshot's side effects run DCLF's fade steps and actor pre-cull with DCLF's records: that logic moves to the Fades port behind a Snapshot hook.
+except Snapshot/SideEffects.cpp -> Features/DrawcallLimitFix/Core/Engine/EngineAccess.h: see above
+except Snapshot/SideEffects.cpp -> Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h: see above
+except Snapshot/SideEffects.cpp -> Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h: see above
+except Snapshot/SideEffects.cpp -> Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h: see above
+except Snapshot/SideEffects.cpp -> Features/DrawcallLimitFix/Features/Fades/FadeState.h: see above
+except Snapshot/SideEffects.cpp -> Features/DrawcallLimitFix/Features/Fades/FadeWriters.h: see above
+except Snapshot/SideEffects.cpp -> Features/DrawcallLimitFix/Features/Fades/FadesAddresses.h: see above

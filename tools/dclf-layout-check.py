@@ -47,7 +47,7 @@ SHELL = {SRC / "Features" / "DrawcallLimitFix.h", SRC / "Features" / "DrawcallLi
 BASELINE = ROOT / "tools" / "dclf-layout-baseline.json"
 
 # Rule 5: the DCLF tree's top-level folders, and Core's subfolders (docs/development/dclf-layout.md, "The target").
-TOP_LEVEL = {"Api", "Core", "Features", "Integrations", "Diagnostics", "Schedule"}
+TOP_LEVEL = {"Api", "Core", "Features", "Integrations", "Diagnostics", "Schedule", "Native"}
 CORE_SUBFOLDERS = {"Runtime", "Engine", "Settings", "Scene", "Handoff", "LatePoses", "Shading", "Gpu", "Render", "Extensions", "Observe"}
 # Features/<X> -> the other features it may include (and that are listed before it in Features/FeatureList.cpp).
 DEPENDS = {
@@ -124,6 +124,8 @@ def allowed(source, target):
         return source == "Schedule" and target == "Api"  # the shell alone includes Schedule/ (from outside the tree)
     if target == "Diagnostics":
         return source not in ("Api", "Core")
+    if target == "Native":
+        return source.startswith("Features/")  # a feature's hook drives the native world's steps (ShadowMask's masks)
     if source == "Api":
         return target == "Api"
     if source == "Core":

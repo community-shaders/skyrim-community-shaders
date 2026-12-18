@@ -50,6 +50,16 @@ repos:
             pass_filenames: false
             files: ^(src/.*\.(cpp|h|hpp|inl)|include/.*\.h|tools/re/address_audit\.py)$
 
+    # The include layers of src/ (tools/layer-rules.txt): no include goes the wrong way.
+    - repo: local
+      hooks:
+          - id: layer-check
+            name: include layer check
+            entry: python tools/layer-check.py
+            language: python
+            pass_filenames: false
+            files: ^(src/.*\.(cpp|h|hpp|inl)|tools/layer-(check\.py|rules\.txt))$
+
     - repo: https://github.com/rbubley/mirrors-prettier
       rev: v3.10.2
       hooks:
