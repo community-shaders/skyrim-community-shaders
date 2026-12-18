@@ -84,8 +84,12 @@ struct CullBucket
 	float StormPrevTimer;
 	// Buckets are sorted by DispatchStart for lookup.
 	uint DispatchStart;
-	uint _entryPad1;
+	// GrassWindClass in GrassMeshLibrary.h.
+	uint WindClass;
 };
+
+static const uint WindClassNormal = 0;
+static const uint WindClassStill = 1;
 StructuredBuffer<CullBucket> Buckets : register(t4);
 
 cbuffer DispatchParams : register(b1)
@@ -327,7 +331,11 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 
 	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
 #ifdef GRASS_WIND
-	wind = ApplyGrassWind(wind, data1.xy, world.xy, dv.xy, float2(Bucket.StormTimer, Bucket.StormPrevTimer));
+	// Only normal grass takes the grass wind. Still ground cover gets none; underwater grass keeps the vanilla wave.
+	[branch] if (Bucket.WindClass == WindClassNormal)
+		wind = ApplyGrassWind(wind, data1.xy, world.xy, dv.xy, float2(Bucket.StormTimer, Bucket.StormPrevTimer));
+	else if (Bucket.WindClass == WindClassStill)
+		wind = 0.0;
 #endif
 
 	return tier;

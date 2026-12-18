@@ -185,7 +185,8 @@ private:
 		float stormTimer = 0.0f;
 		float stormPrevTimer = 0.0f;
 		uint32_t dispatchStart = 0;
-		uint32_t pad1 = 0;
+		// GrassWindClass of the bucket's grass type.
+		uint32_t windClass = 0;
 	};
 	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, stormTimer) == 96 && offsetof(CullBucketEntry, dispatchStart) == 104);
 
