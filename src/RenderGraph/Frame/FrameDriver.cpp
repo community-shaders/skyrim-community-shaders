@@ -3,6 +3,7 @@
 
 #include "Features/Upscaling.h"
 #include "Globals.h"
+#include "StallProbe.h"
 #include "State.h"
 
 #include "RenderGraph/Async/Lanes.h"
@@ -745,6 +746,7 @@ namespace RenderGraph::Frame::Driver
 
 	void NoteSwitch(SegmentId a_segment, std::uint64_t a_frame, std::uint32_t a_slot, std::uint64_t a_lag, std::string_view a_what)
 	{
+		StallProbe::OnStageSwitch();
 		auto& state = Get();
 		const std::lock_guard lock(state.mutex);
 		WindowedLine(state.switchLog[static_cast<std::size_t>(a_segment)], fmt::format("schedule switches of the {} segment", SegmentName(a_segment)), a_frame, [&] {
