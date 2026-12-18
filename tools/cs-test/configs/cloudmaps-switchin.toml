@@ -1,0 +1,60 @@
+# Stress for the D3D12 hang that followed a pre-main stage switch-in where the cloud maps client turned on: Physical Sky's
+# volumetric clouds on in a still scene, and CS_PHYSSKY_CLOUDMAPS_REPEAT queues the cloud maps' last update again every few
+# frames, so the stage switches to a recording with the client on and back about 20 times a second. The D3D12 submit log and
+# the kept-list and list-lifetime checks are on, so a stall report names the stuck submission. Compose it with a mode:
+# native-d3d12+cloudmaps-switchin, native-vulkan+cloudmaps-switchin.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+stall_s = 60
+
+[game]
+uncapped = true
+
+[features]
+PhysicalSky = true
+
+[env]
+CS_PHYSSKY_CLOUDMAPS_REPEAT = "6"
+BASICRHI_DX12_SUBMIT_LOG = "1k"
+BASICRHI_LIST_LIFETIME = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 2
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "clouds"
+
+[[steps]]
+at = "previous"
+frames = 6000
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["clouds", "end"]

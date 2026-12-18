@@ -17,6 +17,7 @@ ORGCloudMaps::~ORGCloudMaps() = default;
 #include "RenderGraph/D3D11Wrapper.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Declare.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
@@ -26,6 +27,7 @@ ORGCloudMaps::~ORGCloudMaps() = default;
 #include "RenderGraph/ShaderBindings.h"
 #include "State.h"
 #include "Utils/Logging.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
@@ -203,6 +205,28 @@ struct ORGCloudMaps::Impl
 	// Whether the frame's description has the client on. Render thread.
 	bool declared = false;
 
+	// Each manager's last committed update, which CS_PHYSSKY_CLOUDMAPS_REPEAT queues again. Render thread.
+	std::map<std::string, Queued> lastRun;
+	std::uint64_t repeatedAt = 0;
+
+	/**
+	 * @brief Test switch CS_PHYSSKY_CLOUDMAPS_REPEAT=N: every N frames with nothing pending, every manager's last update is
+	 * queued again. The client turns on for those frames, so its stage switches to a recording with it on, and back after.
+	 * Every step rewrites its whole output from the same inputs, so the maps stay the same.
+	 */
+	void RepeatForTest()
+	{
+		static const std::uint64_t s_every = Switches::Number("CS_PHYSSKY_CLOUDMAPS_REPEAT", 0);
+		if (!s_every || Pending() || lastRun.empty())
+			return;
+		const std::uint64_t frame = RenderGraph::Frame::Driver::Current().frame;
+		if (frame < repeatedAt + s_every)
+			return;
+		repeatedAt = frame;
+		for (const auto& [owner, work] : lastRun)
+			queues[owner].push_back(work);
+	}
+
 	bool Pending() const
 	{
 		return std::ranges::any_of(queues, [](const auto& a_entry) { return !a_entry.second.empty(); });
@@ -261,6 +285,7 @@ struct ORGCloudMaps::Impl
 				continue;
 			for (const auto& pending : queue.front().steps)
 				Run(a_registration, pending, run);
+			lastRun[owner] = std::move(queue.front());
 			queue.pop_front();
 			++committed[owner];
 		}
@@ -591,6 +616,8 @@ void ORGCloudMaps::Setup(const PhysicalSky& a_feature)
 		// after a while. Work submitted after a frame started waits for the next one.
 		a_client.declared = [weak] {
 			const auto state = weak.lock();
+			if (state)
+				state->RepeatForTest();
 			return state && (state->declared = state->Pending());
 		};
 		a_client.active = [weak] {

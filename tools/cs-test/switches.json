@@ -2016,6 +2016,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_PHYSSKY_CLOUDMAPS_REPEAT",
+			"key": "cs.physsky_cloudmaps_repeat",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "a number N: every N frames with no cloud map work pending, Physical Sky queues each cloud map manager's last update again, so the pre-main stage switches to a recording with the cloud maps client on and back (D3D12 switch-in stress)"
+		},
+		{
 			"name": "CS_POSE_WATCH",
 			"key": "cs.pose_watch",
 			"type": "bool",
