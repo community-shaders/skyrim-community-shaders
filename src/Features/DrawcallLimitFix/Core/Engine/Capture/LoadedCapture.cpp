@@ -2,7 +2,6 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedKeys.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedTable.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
@@ -283,13 +282,6 @@ namespace DCLF::LoadedCapture
 			return true;
 		}
 
-		struct Sample
-		{
-			std::uint64_t ns = 0, entries = 0, bytes = 0;
-			std::int64_t pins = 0;
-		};
-		std::vector<Sample> g_samples;  // main thread, with CS_DCLF_ATTACH_TIMES
-
 		void Report()
 		{
 			const auto& t = g_totals;
@@ -304,12 +296,6 @@ namespace DCLF::LoadedCapture
 				"{} attaches waited for the table, the longest {:.1f} us",
 				t.mostEntries.load(), static_cast<double>(t.mostBytes.load()) / 1048576.0, t.mostPins.load(), Waiting().Size(), static_cast<double>(Waiting().Bytes()) / 1048576.0,
 				t.pins.load(), t.released.load(), t.cleared.load(), t.waits.load(), static_cast<double>(t.longestWaitNs.load()) / 1e3);
-			if (!AttachTimes::On())
-				return;
-			std::ofstream rows(::Testing::RunDirectory() / "loaded-captures.csv");
-			rows << "ns,entries,bytes,references\n";
-			for (const auto& sample : g_samples)
-				rows << sample.ns << ',' << sample.entries << ',' << sample.bytes << ',' << sample.pins << '\n';
 		}
 	}
 
@@ -355,8 +341,6 @@ namespace DCLF::LoadedCapture
 			return;
 		next = now + 1'000'000'000;
 		Release(Waiting().Expire(now - std::min(now, kMaxAgeNs), kMaxEntries, kMaxBytes), g_totals.released);
-		if (AttachTimes::On())
-			g_samples.push_back({ now, Waiting().Size(), Waiting().Bytes(), g_totals.pins.load(std::memory_order_relaxed) });
 	}
 
 	void Clear()

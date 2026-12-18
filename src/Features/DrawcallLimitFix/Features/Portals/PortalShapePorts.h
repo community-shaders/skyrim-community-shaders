@@ -2,7 +2,7 @@
 
 // The multibound shapes' tests the portal walk calls, as pure functions on the shape's bytes (AE 1.6.1170). The render-thread walk
 // runs on a copy of the graph (PortalGraph.h) on any thread, so it calls no engine function. Each function names the engine
-// function it ports and keeps its operand order, so results match bit for bit; the parity check (CS_DCLF_PORTAL_PARITY) compares.
+// function it ports and keeps its operand order, so results match bit for bit.
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
 

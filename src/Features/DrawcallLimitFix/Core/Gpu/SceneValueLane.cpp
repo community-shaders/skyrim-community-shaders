@@ -2,7 +2,6 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneValueLane.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
@@ -114,16 +113,11 @@ namespace DCLF::ScenePublish::ValueLane
 			static thread_local Palette palette;
 			BindlessPlacement row{};
 			PlacementWrite write;
-			PlacementRows::Turn turn;
-			{
-				const AttachTimes::PartTime part(AttachTimes::Part::kSample);
-				turn = a_sample(a_geometry, row, write.moving, write.drawnIsWorld);
-			}
+			const PlacementRows::Turn turn = a_sample(a_geometry, row, write.moving, write.drawnIsWorld);
 			std::memcpy(write.transform, &row, sizeof(write.transform));
 			write.worldUpdated = a_worldUpdated;
 			palette.clear();
 			if (a_geometry.GetGeometryRuntimeData().skinInstance) {
-				const AttachTimes::PartTime part(AttachTimes::Part::kPalette);
 				if (PaletteReadable(a_geometry) && WriterPublish::SamplePaletteRows(a_geometry, palette))
 					a_bytes = std::as_bytes(std::span(palette));
 				else
@@ -446,7 +440,6 @@ namespace DCLF::ScenePublish::ValueLane
 			return found.write.value;
 		};
 		AttachedObjects objects = [&] {
-			const AttachTimes::PartTime part(AttachTimes::Part::kObjects);
 			AttachedObjects all;
 			if (!t_spare.empty()) {
 				all = std::move(t_spare.back());
@@ -482,17 +475,10 @@ namespace DCLF::ScenePublish::ValueLane
 			const auto& geometry = static_cast<const RE::BSGeometry&>(At(object.key));
 			if (sample)
 				before += !seed(&geometry, [&](Bytes& a_bytes) {
-					const bool updated = [&] {
-						const AttachTimes::PartTime part(AttachTimes::Part::kPlaced);
-						return Placed<RE::NiAVObject>(geometry, a_root, placed, [](const RE::NiAVObject& a_object) { return ComposedWorld(a_object); });
-					}();
+					const bool updated = Placed<RE::NiAVObject>(geometry, a_root, placed, [](const RE::NiAVObject& a_object) { return ComposedWorld(a_object); });
 					return ReadPlacement(geometry, sample, updated, a_bytes);
 				}).worldUpdated;
-			const auto pointers = [&] {
-				const AttachTimes::PartTime part(AttachTimes::Part::kPointers);
-				return seed(&geometry, [&](Bytes&) { return ReadPointers(geometry); });
-			}();
-			const AttachTimes::PartTime part(AttachTimes::Part::kProperties);
+			const auto pointers = seed(&geometry, [&](Bytes&) { return ReadPointers(geometry); });
 			for (const void* key : { pointers.property, pointers.layer })
 				if (key && shared.insert(key).second) {
 					const auto& property = *static_cast<const RE::BSShaderProperty*>(key);
@@ -505,7 +491,6 @@ namespace DCLF::ScenePublish::ValueLane
 		}
 		if (before)
 			g_stats.beforeUpdate.fetch_add(before, std::memory_order_relaxed);
-		const AttachTimes::PartTime part(AttachTimes::Part::kKept);
 		DropTaken(nullptr);
 		t_attaches.push_back({ a_number, a_records, std::move(objects) });
 		return out;

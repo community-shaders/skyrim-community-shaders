@@ -11,7 +11,6 @@
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
-#include "Features/DrawcallLimitFix/Core/Engine/Capture/AttachTimes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCheck.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
@@ -881,9 +880,7 @@ namespace DCLF::ScenePublish
 			return table;
 		}
 
-		// dclf.index_lane, set at install: each table is held back this many milliseconds.
-		std::uint32_t g_heldBackMs = 0;
-		std::uint64_t g_checkValuesEvery = 0;  // dclf.value_check, as above: at every so many seals
+		std::uint64_t g_checkValuesEvery = 0;  // dclf.value_check, set at install: at every so many seals
 
 		/** @brief The lane: one table for the cuts that wait. Their readers start from here. */
 		void MakeTables(State& a_state)
@@ -898,8 +895,6 @@ namespace DCLF::ScenePublish
 							times->Next();
 					}
 				g_cutsWaiting.fetch_sub(static_cast<std::uint32_t>(cuts), std::memory_order_relaxed);
-				if (g_heldBackMs)
-					std::this_thread::sleep_for(std::chrono::milliseconds(g_heldBackMs));
 				const auto start = NowNs();
 				auto table = MakeTable(a_state);
 				const auto ns = NowNs() - start;
@@ -1094,7 +1089,6 @@ namespace DCLF::ScenePublish
 
 	void InstallScene()
 	{
-		g_heldBackMs = static_cast<std::uint32_t>(Switches::Number("CS_DCLF_INDEX_LANE"));
 		g_treeCheck.every = Switches::Number("CS_DCLF_TREE_CHECK");
 		g_checkValuesEvery = Switches::Number("CS_DCLF_VALUE_CHECK");
 		ValueLane::Install(&Wake);
@@ -1686,10 +1680,7 @@ namespace DCLF::ScenePublish
 			return;
 		const Engine::LiveReads::HookScope hook;
 		const MainTime time(g_hookTimes);
-		{
-			const AttachTimes::PartTime part(AttachTimes::Part::kLights);
-			LightLane::Rekey(a_child);
-		}
+		LightLane::Rekey(a_child);
 		// BSParticleSystemManager's AttachChild sets no parent, so a master particle system it takes looks out of the world at its attach.
 		// It is drawn as the world's, and its detach from the manager is seen in the world, so its attach is sent like one.
 		static const REL::Relocation<const RE::NiRTTI*> managerRtti{ RE::BSParticleSystemManager::Ni_RTTI };

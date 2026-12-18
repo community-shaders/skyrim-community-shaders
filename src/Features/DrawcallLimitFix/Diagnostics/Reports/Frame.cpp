@@ -50,7 +50,7 @@ namespace DCLF::Reports
 	}
 }
 
-void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
+void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 {
 	auto& store = DCLF::Scene::Coordinator::Get();
 	auto& timing = c.timing;

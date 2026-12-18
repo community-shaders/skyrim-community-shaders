@@ -289,31 +289,6 @@ namespace DCLF::DxilStages
 			return false;
 		}
 		a_storage.assign(reinterpret_cast<const char*>(resolved.binary.data()), resolved.binary.size());
-		// CS_D3D12_SOURCE_DUMP=<dir> dumps the first rewritten sources to inspect offline. A comment line first names the source and its defines.
-		static const std::string dumpDirectory = [] {
-			char value[MAX_PATH]{};
-			const DWORD length = ::GetEnvironmentVariableA("CS_D3D12_SOURCE_DUMP", value, sizeof(value));
-			return length && length < sizeof(value) ? std::string(value) : std::string{};
-		}();
-		if (!dumpDirectory.empty()) {
-			static std::atomic<std::uint32_t> dumped = 0;
-			const auto index = dumped.fetch_add(1);
-			if (index < 512) {
-				std::error_code error;
-				std::filesystem::create_directories(dumpDirectory, error);
-				const auto narrow = [](const std::wstring& a_text) {
-					std::string text;
-					for (const wchar_t c : a_text)
-						text += static_cast<char>(c);
-					return text;
-				};
-				std::string header = "// " + std::string(a_request.sourceName) + " defines:";
-				for (const auto& define : a_request.defines)
-					header += " " + narrow(define.name) + (define.value.empty() ? "" : "=" + narrow(define.value));
-				const std::string stem = std::filesystem::path(a_request.sourceName).stem().string();
-				std::ofstream(std::filesystem::path(dumpDirectory) / std::format("{:03}_{}_{}.hlsl", index, stem, options.pixel ? "ps" : "vs"), std::ios::binary) << header << "\n" << a_storage;
-			}
-		}
 		// Includes and defines are resolved, so the compile reads this text alone. Its #line directives name the files.
 		a_request.source = std::as_bytes(std::span(a_storage.data(), a_storage.size()));
 		return true;

@@ -1345,59 +1345,6 @@ namespace DCLF
 		return PortalShapes::Ports::Contains(copy->BoundOf(a_shape), copy->Bytes(a_shape), point);
 	}
 
-	bool PortalViews::ParityWanted()
-	{
-		static const bool wanted = RegisteredSwitchValue("CS_DCLF_PORTAL_PARITY") == "1";
-		return wanted;
-	}
-
-	void PortalViews::CheckCopyParity(const Portals::Context& a_context)
-	{
-		// The copy walk at the game camera must give the engine walk's words: the same graph, flags and camera, through the ports.
-		if (!ParityWanted() || !a_context.graph || !camera.camera)
-			return;
-		DCLF_ZONE("CS.DCLF.PortalViews.Parity");
-		static std::unique_ptr<PortalViews> walker = Walker();  // game thread
-		static std::vector<std::uint32_t> words;
-		static std::uint64_t checks = 0, differs = 0;
-		static float worstMatrix = 0.0f;
-		static Reports::Window window;
-		if (!walker->WalkCopy(a_context, camera.camera, words))
-			return;
-		++checks;
-		{
-			// The render walk builds its camera's worldToCam (FrameCamera::UpdateWorldToCam): against the game camera's own, relative.
-			::Snapshot::CameraView view;
-			const auto& world = *reinterpret_cast<const RE::NiTransform*>(camera.camera + kCameraRotation);
-			view.rotation = world.rotate;
-			view.position = world.translate;
-			view.frustum = *reinterpret_cast<const RE::NiFrustum*>(camera.camera + kCameraFrustum);
-			::Snapshot::FrameCamera::UpdateWorldToCam(view);
-			const float* engine = &At<float>(camera.camera, kCameraWorldToCam);
-			for (std::uint32_t i = 0; i < 16; ++i) {
-				const float a = engine[i], b = (&view.worldToCam[0][0])[i];
-				worstMatrix = std::max(worstMatrix, std::abs(a - b) / std::max(1.0f, std::abs(a)));
-			}
-		}
-		const bool same = words == a_context.programs;
-		if (!same) {
-			std::size_t at = 0;
-			while (at < words.size() && at < a_context.programs.size() && words[at] == a_context.programs[at])
-				++at;
-			if (std::has_single_bit(++differs))
-				logger::warn(
-					"[DCLF] portal copy parity: scene frame {}: the copy walk's words differ from the engine walk's at word {} ({} words against {}); "
-					"rooms {} against {}. Occurrences: {}",
-					a_context.frame, at, words.size(), a_context.programs.size(), walker->frame.roomKeys.size(), frame.roomKeys.size(), differs);
-		}
-		if (window.Tick()) {
-			logger::info("[DCLF] portal copy parity: {} checks, {} differ; copy misses {}; worldToCam rebuilt from the camera differs by {:.2e} at most (relative)",
-				checks, differs, Portals::GraphCopy::Misses(), worstMatrix);
-			checks = differs = 0;
-			worstMatrix = 0.0f;
-		}
-	}
-
 	void PortalViews::WalkFrom(const void* a_graph, const RE::NiPoint3& a_nearPoint)
 	{
 		// Judge the graph's planes before the walk, as the actor culler does (FUN_1414a8ba0). A linked pair needs its neighbour accepted.
@@ -1824,8 +1771,6 @@ namespace DCLF
 		context->alwaysRender = alwaysRender;
 		context->alwaysRenderProgram = 1 + static_cast<std::uint32_t>(roomList.size() + sharedNodes.size());
 		mainContext = std::move(context);
-		if (frame.valid)
-			CheckCopyParity(*mainContext);
 		if (Features::Portals::History::Active())
 			NoteHistory();
 		if (dump.active) {

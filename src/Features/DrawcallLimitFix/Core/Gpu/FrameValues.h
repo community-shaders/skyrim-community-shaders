@@ -294,9 +294,8 @@ namespace DCLF
 			std::uint64_t heldExpanded = 0, heldRows = 0, heldSkipped = 0, heldRepeats = 0, heldUs = 0;
 			// The scatter's staging: the own regions' bytes Kick reserved (summed over uploads), the job's time writing it, uploads whose
 			// runs outgrew the table and went whole, uploads written to the overflow region, uploads whose own region held the bound
-			// because the overflow was busy, and the overflow region's size. hostStaging: the staging is in host memory (CS_DCLF_FV_STAGING).
+			// because the overflow was busy, and the overflow region's size.
 			std::uint64_t stagingReserved = 0, stagingWriteUs = 0, wholeResends = 0, overflowUploads = 0, fullReservations = 0, overflowBytes = 0;
-			bool hostStaging = false;
 		};
 		/** @brief Takes and resets the counters. */
 		Counters TakeCounters();

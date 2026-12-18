@@ -217,7 +217,6 @@ void DrawcallLimitFix::PostPostLoad()
 	logger::info("[DCLF] hook preflight: {} sites checked, no conflicts", DCLF::HookSites::Checked());
 	DCLF::SceneTracker::Get().Install();
 	DCLF::Scene::InstallSceneEvents();
-	DCLF::WriterPublish::Install();
 	// After every load, the loading menu stays up until DCLF draws the load's objects.
 	DCLF::LoadHold::Install();
 	// The features' early engine hooks, which must go in before DCLF's own engine side reads what they change,

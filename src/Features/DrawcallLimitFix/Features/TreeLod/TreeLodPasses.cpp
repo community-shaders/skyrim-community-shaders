@@ -131,7 +131,7 @@ namespace DCLF::Draws
 	/** @brief Judges each stamped frame once, older than the newest, and logs each stage that did not stamp it. */
 	void JudgeTreeLodStages(Features::TreeLod::TreeLodCounts& a_counts, const std::uint32_t* a_words)
 	{
-		using namespace TreeInstances;
+		using namespace DCLF::TreeInstances;
 		std::uint32_t newest = 0;
 		for (std::uint32_t s = 0; s < kStageSlots; ++s)
 			newest = std::max(newest, a_words[s * kStageWords + kStageDepthVS]);
