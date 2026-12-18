@@ -111,6 +111,9 @@ namespace Permutation
 		uint BaseTextureIsWorking;
 		uint RenderToUI;
 		float GrassCanopyHeight;  // Model-space height of the grass mesh being drawn
+
+		float MaterialEmissiveMultiplier;  // Interior Sun window glow scale for this lighting draw, 1 otherwise
+		float3 PerShaderPadding;
 	};
 
 }

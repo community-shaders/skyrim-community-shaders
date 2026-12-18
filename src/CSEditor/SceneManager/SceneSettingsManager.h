@@ -1280,7 +1280,7 @@ private:
 	void ResolveTimeOfDaySettings(ResolvedSettingMap& resolved, const PeriodSettingMap& values) const;
 	/** @brief Blends current and outgoing weather over the time-of-day values. */
 	void ResolveWeatherSettings(ResolvedSettingMap& resolved, const PeriodSettingMap& timeOfDayValues) const;
-	/** @brief Walks the chain into flat overrides and per-period values, narrowest link winning. */
+	/** @brief Walks the chain into flat overrides and per-period values, narrowest link winning; outdoors it skips interior-scoped settings. */
 	void ResolveLocationSettings(ResolvedSettingMap& resolved, PeriodSettingMap& periodValues,
 		const std::vector<LocationTarget>& locationTargets, bool collectTransitionDurations);
 	/** @brief Layers one chain link's active set over the links broader than it. */
