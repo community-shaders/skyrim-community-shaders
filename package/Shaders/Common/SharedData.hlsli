@@ -222,9 +222,8 @@ namespace SharedData
 	/** @brief Terrain Variation feature settings. */
 	struct TerrainVariationSettings
 	{
-		uint enableLODTerrainTilingFix;  ///< 1 = apply variation to LOD terrain.
-		uint enableMeshSupport;          ///< 1 = apply variation to landscape-textured meshes.
-		uint2 pad;
+		uint enableMeshSupport;  ///< 1 = apply variation to landscape-textured meshes.
+		uint3 pad;
 	};
 
 	struct IBLSettings
