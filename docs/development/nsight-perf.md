@@ -6,8 +6,10 @@ metrics such as `gpu__time_duration`, `sm__throughput` and the warp stall reason
 ranges: the frame's perf events (`State::BeginPerfEvent` / `EndPerfEvent`, the same names
 RenderDoc and Tracy show) and, on DXVK, the render graph's passes.
 
-There is one integration (`NvPerf`): one API, one panel, one devbench tool, one CSV and one set of
-switches. Its backend follows the device in use:
+The integration is `GpuCounters` (`src/Features/RemoteControl/GpuCounters.h`): one API, one panel, one devbench tool, one
+CSV and one set of switches, with a backend per API and GPU vendor. On AMD GPUs the same front end measures through GPUPerfAPI
+(`Gpa.h`, `GpaD3D11.cpp`, `GpaVulkan.cpp`; `GpuCounters.h` says how it is loaded); this page covers the Nsight Perf backends,
+which follow the device in use:
 
 | Backend    | When                                                                | Profiler                                                                   |
 | ---------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
@@ -23,12 +25,7 @@ NVIDIA GPU the SDK supports, and is a developer build option.
 
 The SDK is a login-gated NVIDIA download, so the build never fetches it.
 
--   **In SARP:** `NVPERF_SUPPORT` defaults on, with `NVPERF_SDK_ROOT` pointing at the SDK
-    BasicRenderer ships (`../../BasicRenderer/ThirdParty/NVPerf`) in a fresh build tree. A tree
-    configured before this default keeps its cached `NVPERF_SUPPORT=OFF`; reconfigure it with
-    `-DNVPERF_SUPPORT=ON -DNVPERF_SDK_ROOT=<that path>`.
--   **Elsewhere:** download and extract the Nsight Perf SDK, then configure with
-    `NVPERF_SUPPORT=ON` and `NVPERF_SDK_ROOT=<the directory holding include/nvperf_host.h>` (in
+Download and extract the Nsight Perf SDK, then configure with `NVPERF_SUPPORT=ON` and `NVPERF_SDK_ROOT=<the directory holding include/nvperf_host.h>` (in
     the SDK archive this is `NvPerf/`). The `ALL-WITH-NVPERF` preset in
     `CMakeUserPresets.json.template` does this on top of `ALL-WITH-AUTO-DEPLOYMENT`.
 
@@ -72,7 +69,7 @@ all users in the NVIDIA Control Panel ([ERR_NVGPUCTRPERM](https://developer.nvid
         markers, which are measured only when a filter names them.
     - On Vulkan the render graph's passes are ranges too, by their pass names (e.g.
         `cs.dclf.main-opaque`), and so are the parts of Drawcall Limit Fix's colour pass
-        (`cs.dclf.colour.*`, pushed with `NvPerf::PushCommandBufferRange`). Engine events and
+        (`cs.dclf.colour.*`, pushed with `GpuCounters::PushCommandBufferRange`). Engine events and
         graph passes sit side by side on the same queue, so they are measured alike.
     - On Vulkan a range must open and close in one command buffer: at each DXVK flush the open
         engine ranges close and reopen in the next one, so an event that spans a flush (e.g. around
@@ -97,9 +94,9 @@ Results:
 - **Summary:** per filter (or per name, with no filters) and per frame. Counters are summed and
     rates are weighted by each range's `gpu__time_duration`. A range nested inside one that
     matches the same filter is already counted in it, so only the outer one is summarized. Each
-    capture's summary is also logged (`[NvPerf]` in `CommunityShaders.log`).
-- **CSV:** every range of every sample is appended to `CommunityShaders-NvPerf.csv` next to
-    `CommunityShaders.log` (or `CS_NVPERF_CSV`).
+    capture's summary is also logged (`[GpuCounters]` in `CommunityShaders.log`).
+- **CSV:** every range of every sample is appended to `CommunityShaders-GpuCounters.csv` next
+    to `CommunityShaders.log` (or `CS_NVPERF_CSV`).
 
 Metrics are written `name[:kind]`, where the kind is one of:
 
@@ -132,7 +129,7 @@ for the new recordings (see **Delay**).
 ## Traces
 
 A trace runs a named **template** as a sequence of captures and merges them into one report
-(`src/Features/RemoteControl/NvPerfTrace.h`). It handles what a single capture leaves to the caller:
+(`src/Features/RemoteControl/GpuCountersTrace.h`). It handles what a single capture leaves to the caller:
 
 -   **Metric groups.** Metrics that cannot share a capture are captured one group after another, each
     with the template's ranges and `gpu__time_duration`, and merged into one table.
@@ -291,8 +288,8 @@ capture ends. For example:
 
 ## Headless runs (switches)
 
-The `CS_NVPERF_*` environment switches are a second request source, for runs without the panel or
-devbench. When `CS_NVPERF_RANGES` is set, NvPerf queues the capture itself as soon as the backend
+The `CS_NVPERF_*` switches are a second request source, for runs without the panel or devbench (each also reads as
+`CS_GPU_COUNTERS_<suffix>`, which wins when both are set). When `CS_NVPERF_RANGES` is set, `GpuCounters` queues the capture itself as soon as the backend
 is ready, as a `RequestCapture`, and its result is logged and written like any other:
 
 | Switch                  | Meaning                                                                       |
@@ -301,7 +298,7 @@ is ready, as a `RequestCapture`, and its result is logged and written like any o
 | `CS_NVPERF_METRICS`     | metrics, `name[:kind]` comma-separated (default: the panel's default metrics) |
 | `CS_NVPERF_START_FRAME` | the present the capture starts at (default 1200), as `delayFrames`            |
 | `CS_NVPERF_SAMPLES`     | samples (default 3), in one capture                                           |
-| `CS_NVPERF_CSV`         | the CSV path, for every capture (default `CommunityShaders-NvPerf.csv`)       |
+| `CS_NVPERF_CSV`         | the CSV path, for every capture (default `CommunityShaders-GpuCounters.csv`) |
 
 A trace is requested the same way:
 
@@ -327,13 +324,13 @@ For example, DCLF's graph passes beside the engine's batches:
 
 ## Code
 
-- `src/Features/RemoteControl/NvPerf.h`: the API every caller uses.
-- `src/Features/RemoteControl/NvPerf.cpp`: the front end. Requests and status (across threads,
+- `src/Features/RemoteControl/GpuCounters.h`: the API every caller uses.
+- `src/Features/RemoteControl/GpuCounters.cpp`: the front end. Requests and status (across threads,
     under a mutex), the backend's choice, the delay, the summary, log and CSV, the completion
     callback, the switches.
-- `src/Features/RemoteControl/NvPerfHost.{h,cpp}`: what the front end and the D3D11 backend need from the plugin
+- `src/Features/RemoteControl/GpuCountersHost.{h,cpp}`: what the front end and the D3D11 backends need from the plugin
     (device, frame counter, annotations, log directory, build hint).
-- `src/Features/RemoteControl/NvPerfTrace.h` / `.cpp`: traces: the templates (built-in and
+- `src/Features/RemoteControl/GpuCountersTrace.h` / `.cpp`: traces: the templates (built-in and
     `NvPerfTemplates/*.json`), the runner that queues a template's captures through `RequestCapture`
     (or samples timestamps) from `OnPresentEnd`, and the report (median, statistics, convergence,
     hitches, groups, warnings, baseline, JSON and text).
@@ -343,22 +340,23 @@ For example, DCLF's graph passes beside the engine's batches:
     timestamps on and off through the graph host, and each frame's ranges assembled from the epochs
     `RenderGraphRuntime` hands over (`MarkEpoch` at submission, `Aggregate` at completion, from
     `IStatisticsService::GetCompletedTimestamps`).
-- `src/Features/RemoteControl/NvPerfBackend.h`: the internal backend interface and the capture
+- `src/Features/RemoteControl/GpuCountersBackend.h`: the internal backend interface and the capture
     in flight.
 - `src/Features/RemoteControl/NvPerfD3D11.cpp`: the D3D11 backend. It configures the metrics
     (metrics evaluator → raw counters → config image), runs the D3D11 session and passes, and
     decodes and evaluates the ranges, all on the render thread.
 - `src/Features/RemoteControl/NvPerfVulkan.cpp`: the Vulkan backend, on OpenRenderGraph's
     `Telemetry/NvPerfCapture` under `QueueControl::Boundaries`: DXVK's queue and command buffer
-    callbacks, the graph host's pass-range hooks, and the mapping of `NvPerf::CaptureConfiguration`
+    callbacks, the graph host's pass-range hooks, and the mapping of `GpuCounters::CaptureConfiguration`
     / `basic_telemetry::gpu_capture::CaptureResult`.
-- `src/RenderGraph/RenderGraphRuntime.cpp`: `NvPerf::RegisterVulkanDevice` where the render graph
+- `src/Features/RemoteControl/Gpa.h`, `GpaD3D11.cpp`, `GpaVulkan.cpp`: the GPUPerfAPI backends (AMD).
+- `src/RenderGraph/RenderGraphRuntime.cpp`: `GpuCounters::RegisterVulkanDevice` where the render graph
     adopts DXVK's device.
-- `src/Hooks.cpp` (`IDXGISwapChain_Present`): `NvPerf::OnPresentBegin` / `OnPresentEnd`.
-- `src/State.cpp` (`BeginPerfEvent` / `EndPerfEvent`): `NvPerf::PushRange` / `PopRange`, behind
+- `src/Hooks.cpp` (`IDXGISwapChain_Present`): `GpuCounters::OnPresentBegin` / `OnPresentEnd`.
+- `src/State.cpp` (`BeginPerfEvent` / `EndPerfEvent`): `GpuCounters::PushRange` / `PopRange`, behind
     one atomic check when no capture records ranges.
 - `src/Features/DrawcallLimitFix/Features/MainView/MainViewPasses.cpp`:
-    `NvPerf::CommandBufferRangesActive` / `PushCommandBufferRange` / `PopCommandBufferRange`
+    `GpuCounters::CommandBufferRangesActive` / `PushCommandBufferRange` / `PopCommandBufferRange`
     around the colour pass's parts (no-ops on D3D11).
 - `src/Features/RemoteControl.cpp`: the panel, shown as a tab of `src/Features/DeveloperTools.cpp`.
 - `src/Features/RemoteControl/DevBenchBridge.cpp`: the tool.
