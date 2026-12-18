@@ -2897,7 +2897,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material,
 		uvOriginal);
 #	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
-	// Multi-bounce AO exceeds 1 on bright base colors; Masks2 is UNORM, so only the part it can store is taken out.
 	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material)) : 1.0f;
 #	endif
 
@@ -3306,17 +3305,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (skinEnabled)
 		skinSSSAmount *= skinData.sssParams.z;
 #			endif
-	// Amounts below the smallest normal R11G11B10_FLOAT value are snapped to 0, so the stored amount is nonzero
-	// exactly where this pass takes the AO out of the albedo.
+	// Smallest normal R11G11B10_FLOAT value.
 	skinSSSAmount = skinSSSAmount < 6.103515625e-5 ? 0.0 : saturate(skinSSSAmount);
 	if (skinSSSAmount > 0.0) {
-		// Post-scatter SSS divides the lit color by the albedo, and direct light never gets the skin AO map. Keep that
-		// AO out of the albedo, or occluded texels scatter amplified light into their neighbours. Masks2.x carries it
-		// for the composite to put back.
 		masks2AO = 1.0;
 #			if defined(CS_SKIN_SHADING)
-		// Where the AO-free albedo would exceed the UNORM range (base color multiplier above 1), divide by less AO so
-		// it stays at 1 and the composite still rebuilds the stored albedo exactly.
 		masks2AO = saturate(max(skinDiffuseAO, max3(psout.Albedo.xyz)));
 		psout.Albedo.xyz /= max(masks2AO, EPSILON_DIVISION);
 #			endif

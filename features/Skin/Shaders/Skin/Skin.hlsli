@@ -183,7 +183,6 @@ namespace Skin
 		lightingOutput.transmission = min(sssTransmittance * context.lightColor * context.softShadow * material.BaseColor, context.lightColor);
 	}
 
-	// Occlusion of the ambient diffuse lobe by the skin AO map. Direct light does not get it.
 	float DiffuseAO(MaterialProperties material)
 	{
 		return MultiBounceAO(material.BaseColor, material.AO).y;
