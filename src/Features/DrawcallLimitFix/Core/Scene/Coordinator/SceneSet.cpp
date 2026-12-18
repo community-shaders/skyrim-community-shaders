@@ -7,6 +7,7 @@
 
 
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
@@ -46,6 +47,8 @@ namespace DCLF::Scene
 			const bool drawable = !(flags & kObjectShadowOnly) && !ObjectDecalGroup(flags) && p < tables.pipelines.size() &&
 			                      !RasterRefraction(tables.pipelines[p].rasterFlags) &&
 			                      (forward || !((flags & kObjectForward) || Extensions::FamilyRules(tables.pipelines[p].rasterFlags).rootViewsForwardOnly));
+			if (!(flags & kObjectShadowOnly) && p < tables.pipelines.size() && (ObjectDecalGroup(flags) || RasterRefraction(tables.pipelines[p].rasterFlags)))
+				NoteRootViewLeftOut(a_slot, ObjectDecalGroup(flags) ? "the first-person view draws no decals" : "the first-person view draws no refraction");
 			return static_cast<std::uint8_t>((drawable ? Extensions::ViewEntryOf(view).phase : 0u) & a_drawn);
 		}
 		std::uint32_t phases = 0;
@@ -62,6 +65,20 @@ namespace DCLF::Scene
 		if (a_slot < tables.occlusionTechnique[kOcclusionPrecipitation].size() && tables.occlusionTechnique[kOcclusionPrecipitation][a_slot])
 			phases |= maps[kOcclusionPrecipitation].phase;
 		return static_cast<std::uint8_t>(phases & a_drawn);
+	}
+
+	void Coordinator::NoteRootViewLeftOut(std::uint32_t a_slot, std::string_view a_reason) const
+	{
+		if (!DropsNoted())
+			return;
+		auto* geometry = tables.objectGeometry[a_slot];
+		{
+			std::scoped_lock guard(rootViewLeftOutLock);
+			if (!rootViewLeftOut.insert(geometry).second)
+				return;
+		}
+		const auto leaf = mirror.Leaf(geometry);
+		NoteDropped("first person", a_reason, leaf && leaf.node->name ? leaf.node->name : "");
 	}
 
 	Api::EngineView Coordinator::ViewRootOfSlot(std::uint32_t a_slot) const

@@ -1045,6 +1045,10 @@ namespace DCLF
 		/** @brief Changes only on a toggle, load, failure or setup, so the views the engine asks for never change the set. */
 		static std::uint32_t SetCapability();
 		std::uint8_t SetParticipation(std::uint32_t a_slot, std::uint32_t a_drawn) const;
+		/** @brief Notes a first-person slot its view cannot draw (NoteDropped), once per geometry. Any pool thread. */
+		void NoteRootViewLeftOut(std::uint32_t a_slot, std::string_view a_reason) const;
+		mutable std::mutex rootViewLeftOutLock;
+		mutable ankerl::unordered_dense::set<const void*> rootViewLeftOut;
 		/** @brief Pure. CommitSet applies the side effects. */
 		SlotDecision DecideSlot(std::uint32_t a_slot, bool a_live, std::uint32_t a_drawn) const;
 		struct SetCommit;

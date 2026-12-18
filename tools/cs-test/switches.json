@@ -458,6 +458,16 @@
 			"description": "<ms>: the startup step skips Lighting keys with refraction raster flags, and their builds start this long after play asks for them, so a refraction toggle meets a cold key"
 		},
 		{
+			"name": "CS_DCLF_COVERAGE_STRICT",
+			"key": "dclf.coverage_strict",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: graph modes: every engine object DCLF does not draw is a tap error (Core/Render/Dropped.h), and at every 120th category capture the world scene node is walked, and each visible geometry that no category, entry or family claim takes is named (Core/Scene/FrameView/CoverageCheck.cpp). Not for timing"
+		},
+		{
 			"name": "CS_DCLF_CPU_BATCH",
 			"key": "",
 			"type": "string",

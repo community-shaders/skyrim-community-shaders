@@ -2648,6 +2648,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			// shader geometry.
 			a_lists.ForEachShaderEffect([&](RE::ShaderReferenceEffect* a_effect) {
 				auto* root = a_effect->effectShaderData ? a_effect->GetAttachRoot() : nullptr;
+				if (root && root == a_firstPerson)
+					NoteDropped("first person", "the first-person view draws no membranes", a_effect->effectData ? fmt::format("{:08X}", a_effect->effectData->GetFormID()) : "?");
 				if (root && root != a_firstPerson && std::ranges::find(a_out, root, &RE::NiPointer<RE::NiAVObject>::get) == a_out.end())
 					a_out.emplace_back(root);
 				return RE::BSContainer::ForEachResult::kContinue;

@@ -3354,17 +3354,26 @@ keeps a subset of the GPU's draws. No HZB: more overdraw in colour, which draws 
 ## What the engine still draws
 
 Nothing of the world in the graph modes: `Main::RenderWorld`, `RenderDepth`, `RenderShadowMaps` and the first-person render are not
-entered. CS draws what is not an object of DCLF's set with families of its own (water, sky, grass, precipitation, blood splatter, the
-menus' scenes; `Features/`), and what no one draws yet is a gap:
--   **Classes DCLF refuses**: the effect variants not ported (sky objects outside the sky root,
-    wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, mesh
-    particle systems), and an object whose geometry
-    buffer the game can map (`UnstableBuffer`; none in Whiterun with this load order, a RaceMenu body morph elsewhere). The log names
-    them, each name once and up to 16 a reason, hidden objects apart (`RefusedNames`). A name may be of an object of which nothing
-    would show, such as an unused overlay slot.
+entered. DCLF's set holds the cells' category nodes and the class roots features list, such as the particle shader root and the
+scene's `Weather` node (the weathers' visual effects, such as camera-attached cloud fluff; `Features/Effects`). CS draws the rest with
+families of its own (water, sky with the effects under its root, grass, precipitation, blood splatter, shader effect membranes in the
+world, the menus' scenes; `Features/`). Each family registers a geometry claim (`Api::GeometryClaimContribution`) for what it draws
+outside the set. What no one draws is a gap:
+-   **Classes DCLF refuses**: the effect variants not ported (wireframe, the effect Lighting variant without Light Limit Fix,
+    projected UV, unrecognised blend pairs, mesh particle systems), another shader's object that no family claims, and an object
+    whose geometry buffer the game can map (`UnstableBuffer`; a RaceMenu body morph). The log names them, each name once and up to
+    16 a reason, hidden objects apart (`RefusedNames`). A name may be of an object of which nothing would show, such as an unused
+    overlay slot.
 -   **Objects still waiting**: not yet a member, a pair a register is missing for, a texture still importing.
--   **By view**: first-person refraction; the reflection's mode `0x1B`; a shadow view whose
-    rasterizer state no pipeline expresses (wireframe, or no depth clip without depth clamp).
+-   **By view**: the first-person view's decals, refraction (the Flames spell's heat on the hand) and shader effect membranes
+    (cloaks and spell effects on the player's own arms); the reflection's mode `0x1B`; a shadow view whose rasterizer state no
+    pipeline expresses (wireframe, or no depth clip without depth clamp).
+-   **Caps**: a particle system past a snapshot's particle or strip point limit loses the rest.
+
+Every such object goes through `NoteDropped` (`Core/Render/Dropped.h`): counted by family and reason, the first names of each logged
+as `[DCLF] <family>: '<name>' is not drawn: <reason>`. With `CS_DCLF_COVERAGE_STRICT=1` each one is a tap error, and the world scene
+node is walked at every 120th category capture, so that geometry under no category, entry or claim is named too
+(`Core/Scene/FrameView/CoverageCheck.cpp`). The walk is a test check only: in normal running nothing walks the scene.
 
 In plain D3D11 DCLF is not installed and the engine draws everything.
 
