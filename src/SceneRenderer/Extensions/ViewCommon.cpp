@@ -29,7 +29,7 @@ namespace SceneRenderer::Extensions
 			std::uint32_t phases = kCoreSetPhases;
 			std::uint32_t viewBits = Draws::kCoreViewBits;
 			for (std::size_t v = 0; v < a_views.views.size(); ++v)
-				if (const auto& entry = a_views.views[v]; entry.registered)
+				if (const auto& entry = a_views.views[v]; entry.registered && entry.phase)
 					TakeViewBits("view", v, entry.phase, entry.viewBit, phases, viewBits);
 			for (std::size_t m = 0; m < a_shadow.maps.size(); ++m)
 				if (const auto& map = a_shadow.maps[m]; map.registered)

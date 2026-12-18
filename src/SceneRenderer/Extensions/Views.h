@@ -116,6 +116,7 @@ namespace SceneRenderer::Extensions
 		bool (*covered)(const Api::ViewCoverage&) = nullptr;
 		void (*captureRoot)(Api::ViewRootCapture&) = nullptr;
 		Api::ViewCpuList cpuList = Api::ViewCpuList::None;
+		Api::ViewSetPipelineRule pipelines = nullptr;
 		// Per ViewPoint, the features' work in registration order.
 		std::array<std::vector<void (*)(const Api::ViewPointContext&)>, kViewPoints> work;
 	};

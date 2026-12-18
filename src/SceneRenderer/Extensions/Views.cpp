@@ -41,7 +41,8 @@ namespace SceneRenderer::Extensions
 			a_entry.registered = true;
 			a_entry.forwardDecals = a_view.forwardDecals;
 			a_entry.phase = a_view.phase;
-			a_entry.viewBit = a_view.shape.viewBits;
+			// A set without a phase owns no bit: its view bits are a query of other owners' bits.
+			a_entry.viewBit = a_view.phase ? a_view.shape.viewBits : 0u;
 			a_entry.membership = a_view.membership;
 			a_entry.keys = a_view.keys;
 			SetShape(a_entry, a_view.shape);
@@ -52,6 +53,7 @@ namespace SceneRenderer::Extensions
 			a_entry.covered = a_view.covered;
 			a_entry.captureRoot = a_view.captureRoot;
 			a_entry.cpuList = a_view.cpuList;
+			a_entry.pipelines = a_view.pipelines;
 		}
 
 		/** @brief The set's phases and view bits from its entries. */

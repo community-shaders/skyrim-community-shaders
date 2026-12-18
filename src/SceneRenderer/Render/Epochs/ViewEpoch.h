@@ -55,7 +55,7 @@ namespace SceneRenderer::Draws
 	 * First person draws a depth epoch into the main depth and a colour epoch into kMAIN and the motion vectors, both against one
 	 * shape and with depth range [0, f1stPersonFarDepthRange].
 	 */
-	constexpr std::uint32_t kMaxViewFaces = 6;
+	constexpr std::uint32_t kMaxViewFaces = Api::kMaxViewFaces;
 	// A face's VS_PerFrame (b12, VS and PS) as the engine writes it for the view's camera: at most a D3D11 block's worth.
 	constexpr std::uint32_t kViewBlockBytes = 1024;
 	static_assert(kViewBlockBytes % 256 == 0);  // pushed per face, 16-byte aligned for the descriptor-buffer model's pointer loads
@@ -80,6 +80,7 @@ namespace SceneRenderer::Draws
 			const char *map, *tables, *latches, *blocks, *trees;
 		} labels;
 		bool frustumCull;  // false draws every member untested
+		bool clearColour;  // each face clears its layer of the target first, as an Owned target's faces do
 	};
 	const ViewTraits& TraitsOf(ViewKind a_kind);
 
@@ -190,6 +191,8 @@ namespace SceneRenderer::Draws
 		FrameAnchors::Texture target;
 		ID3D11Texture2D* targetTexture = nullptr;
 		std::uint32_t width = 0, height = 0;
+		// The faces' own depth format, which their pass clears in.
+		rhi::Format depthFormat = rhi::Format::Unknown;
 		// Per family and face, a row and a visible list for the family's units.
 		std::array<std::array<std::shared_ptr<org::Buffer>, kMaxViewFaces>, Extensions::kDrawFamilies> faceRows;
 		std::array<std::array<Versioned, kMaxViewFaces>, Extensions::kDrawFamilies> faceLists;

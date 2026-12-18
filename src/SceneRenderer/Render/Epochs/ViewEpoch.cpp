@@ -29,7 +29,8 @@ namespace SceneRenderer
 					const auto& epochs = ViewEpochsOf(slot.view);
 					traits[ViewIndex(slot.view)] = { slot.view, shape.faces, shape.trees, shape.forwardPart, shape.depthPass, shape.viewBits, epochs.epochs,
 						{ epochs.segments[0], epochs.segments[1] }, entry.name.c_str(), entry.prefix.c_str(), entry.blocks.c_str(), entry.target.c_str(),
-						{ entry.labels[0].c_str(), entry.labels[1].c_str(), entry.labels[2].c_str(), entry.labels[3].c_str(), entry.labels[4].c_str() }, shape.frustumCull };
+						{ entry.labels[0].c_str(), entry.labels[1].c_str(), entry.labels[2].c_str(), entry.labels[3].c_str(), entry.labels[4].c_str() }, shape.frustumCull,
+						entry.targetImport == Api::ViewTargetImport::Owned };
 				}
 				return traits;
 			}();
@@ -44,15 +45,14 @@ namespace SceneRenderer
 			if ((a_leftOut >> ((pipelineKey.passDescriptor >> 24) & 0x3f)) & 1)
 				return false;
 			const std::uint32_t twoSided = (pipelineKey.rasterFlags & kRasterTwoSided) ? ForwardPipelineKey::kForwardTwoSided : 0u;
-			// First person draws a forward key's slot with the main set's colour pipeline in the forward range, the rest with its own key.
-			// The pixel descriptor drops Deferred because the engine draws first person forward, after the composite.
-			const auto& keys = Extensions::ViewEntryOf(a_kind).keys;
-			if (keys.lodTechniquesOnly && !LodLightingTechnique(pipelineKey.passDescriptor))
+			// The pixel descriptor drops Deferred because view sets draw forward. The set's rule then decides whether and with what it draws the slot.
+			const auto& entry = Extensions::ViewEntryOf(a_kind);
+			Api::ViewSetPipeline pipeline{ pipelineKey.vertexDescriptor, pipelineKey.pixelDescriptor & ~kLightingPixelDeferred };
+			if (entry.pipelines &&
+				!entry.pipelines({ pipelineKey.vertexDescriptor, pipelineKey.pixelDescriptor, pipelineKey.rasterFlags, pipelineKey.passDescriptor }, pipeline))
 				return false;
-			if (keys.forwardRasterToForwardPart && RasterForward(pipelineKey.rasterFlags))
-				return false;
-			a_key = ForwardPipelineKey{ pipelineKey.vertexDescriptor, pipelineKey.pixelDescriptor & ~kLightingPixelDeferred, keys.keyFlags | twoSided,
-				pipelineKey.runtimeVertex, pipelineKey.runtimePixel };
+			a_key = ForwardPipelineKey{ pipeline.vertexDescriptor, pipeline.pixelDescriptor, entry.keys.keyFlags | twoSided, pipelineKey.runtimeVertex,
+				pipelineKey.runtimePixel };
 			return true;
 		}
 

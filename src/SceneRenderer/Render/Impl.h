@@ -185,6 +185,8 @@ namespace SceneRenderer
 		bool LodPhaseReady(std::uint8_t a_phase, const SceneTables& a_tables, std::uint32_t a_slot) const;
 		/** @brief Imports a ColourWithOwnDepth view's engine target with DCLF's own depth, again whenever it changes. */
 		bool ImportViewColourTarget(ViewKind a_kind, ID3D11Texture2D* a_texture);
+		/** @brief An Owned view's colour array and depth, made once its target formats are set. */
+		bool ImportViewOwnedTarget(ViewKind a_kind);
 		/** @brief A trees view's family rows for a commit. Each is empty unless the faces' family is DCLF's. */
 		ViewFamilyRows ViewFaceRows(ViewKind a_kind, const ViewFrame& a_shape, std::vector<std::shared_ptr<const void>>& a_owners);
 		/** @brief Render thread. Writes a view's faces and family rows into the shape's latch. Returns the faces drawn. */

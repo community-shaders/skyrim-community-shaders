@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 
 #include "SceneRenderer/Render/FrameDriver.h"
+#include "SceneRenderer/Scene/Model/Records.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
@@ -16,12 +17,18 @@ namespace DCLF::Features::FirstPerson
 			a_text += Report();
 		}
 
+		/** @brief Forward slots are left to the view's forward part, which draws them with the main set's colour pipelines. */
+		bool BucketPipelines(const Api::ViewSetSlot& a_slot, Api::ViewSetPipeline&)
+		{
+			return !SceneRenderer::RasterForward(a_slot.rasterFlags);
+		}
+
 		Api::ViewContribution Contribution()
 		{
 			return { .forwardDecals = true,
 				.phase = kSetFirstPerson,
 				.membership = Api::ViewMembership::CategoryRoot,
-				.keys = { .forwardRasterToForwardPart = true, .keyFlags = kForwardKeyFirstPerson, .cullBackFaces = true },
+				.keys = { .keyFlags = kForwardKeyFirstPerson, .cullBackFaces = true },
 				.shape = { .faces = 1,
 					.forwardPart = true,
 					.depthPass = true,
@@ -42,7 +49,8 @@ namespace DCLF::Features::FirstPerson
 				.coveredInitially = false,
 				.covered = &Covered,
 				.captureRoot = &CaptureRoot,
-				.cpuList = Api::ViewCpuList::FirstPerson };
+				.cpuList = Api::ViewCpuList::FirstPerson,
+				.pipelines = &BucketPipelines };
 		}
 
 		void Install(Api::InstallContext& a_context)

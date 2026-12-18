@@ -32,6 +32,7 @@
 #include "SceneRenderer/Extensions/ViewCommon.h"
 #include "SceneRenderer/Extensions/Views.h"
 #include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Render/Resources/GpuLayouts.h"
 #include "SceneRenderer/Settings/Switches.h"
 #include "SceneRenderer/Settings/Toggles.h"
 #include "RenderGraph/Fatal.h"
@@ -917,10 +918,18 @@ namespace SceneRenderer::Extensions
 
 			Api::ViewSetId RegisterView(const Api::ViewContribution& a_view) override
 			{
-				// The phase and view bit are checked against Core's and other views' once all are registered.
-				if (!a_view.phase || !a_view.shape.viewBits || !a_view.covered || a_view.shape.name.empty() || a_view.shape.prefix.empty() ||
-					(a_view.membership == Api::ViewMembership::CategoryRoot && !a_view.captureRoot))
+				// An owning set's phase and view bit are checked against Core's and other views' once all are registered.
+				const bool owns = a_view.phase != 0;
+				if (!a_view.shape.viewBits || a_view.shape.name.empty() || a_view.shape.prefix.empty() || !a_view.shape.faces || a_view.shape.faces > Api::kMaxViewFaces ||
+					(owns && !a_view.covered) || (a_view.membership == Api::ViewMembership::CategoryRoot && !a_view.captureRoot))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete view contribution", feature));
+				// A set without a phase takes nothing from the engine: it only queries existing view bits, and draws unordered buckets, so
+				// the ordered families' bits (decals, forward, refraction, water), which need ordinal slots or sorted ranges, are refused.
+				constexpr std::uint32_t ordered = Draws::kViewDecal | Draws::kViewForward | Draws::kViewRefraction | Draws::kViewWater;
+				if (!owns && ((a_view.shape.viewBits & ordered) || a_view.membership == Api::ViewMembership::CategoryRoot || a_view.forwardDecals ||
+								 a_view.cpuList != Api::ViewCpuList::None || a_view.shape.forwardPart || a_view.shape.depthPass))
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} without a phase, but with ordered view bits or engine ownership", feature,
+						a_view.shape.name));
 				for (const auto& other : lists.views)
 					if (other.shape.name == a_view.shape.name || other.shape.prefix == a_view.shape.prefix)
 						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, whose name or prefix another set has", feature, a_view.shape.name));

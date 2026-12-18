@@ -223,8 +223,7 @@ namespace SceneRenderer
 					RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::Uncovered, RenderGraph::Frame::SegmentId::Count,
 						fmt::format("DCLF: the {} epoch of frame {} is not covered: {}", traits.name, frame, CoverageState()));
 		for (const auto& slot : ViewSlots())
-			if (Extensions::ViewEntryOf(slot.view).covered)
-				impl->DecideViewCoverage(slot.view, host, main, frame);
+			impl->DecideViewCoverage(slot.view, host, main, frame);
 		return main;
 	}
 
@@ -403,7 +402,9 @@ namespace SceneRenderer
 		coverage.mainResourcesCurrent = r && r->main && r->main == resources && r->main->native[1];
 		coverage.rebuildRequested = a_host && RenderGraphRuntime::Get().RebuildRequestedUnstaged();
 		coverage.frame = a_frame;
-		const bool covered = Extensions::ViewEntryOf(a_kind).covered(coverage);
+		// A set without its own rule, which takes nothing from the engine, draws whenever its epochs and target are there.
+		const auto& entry = Extensions::ViewEntryOf(a_kind);
+		const bool covered = entry.covered ? entry.covered(coverage) : coverage.on && coverage.epochsCovered && coverage.targetImported;
 		SetViewCovered(a_kind, covered);
 	}
 
