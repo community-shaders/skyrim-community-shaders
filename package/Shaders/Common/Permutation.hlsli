@@ -86,6 +86,7 @@ namespace Permutation
 		static const uint IsSecunda = (1 << 14);
 		static const uint ProjectedTextureIsSRGB = (1 << 12);
 		static const uint GrassPBR = (1 << 13);
+		static const uint WaterFlowmapAtlas = (1 << 15);
 	}
 
 	namespace ExtraFeatureFlags
