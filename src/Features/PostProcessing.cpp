@@ -33,6 +33,15 @@ namespace
 	constexpr std::array kPointerButtons{ ImGuiMouseButton_Left, ImGuiMouseButton_Right, ImGuiMouseButton_Middle };
 	constexpr std::array kActivateKeys{ ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space, ImGuiKey_GamepadFaceDown };
 
+	// Pipeline shaders decode PreExposure from b5; an unbound slot reads 0 and freezes auto exposure.
+	void BindSharedData()
+	{
+		auto* context = globals::d3d::context;
+		ID3D11Buffer* buffers[2] = { globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };
+		context->CSSetConstantBuffers(5, 2, buffers);
+		context->PSSetConstantBuffers(5, 2, buffers);
+	}
+
 	/** @brief Continues the current line and moves the cursor so an item of @p width ends at the content's right edge. */
 	void RightAlignOnLine(float width)
 	{
@@ -709,6 +718,7 @@ void PostProcessing::DrawBeforeUpscaling()
 	bool processing = false;
 
 	state->BeginPerfEvent("[Post Processing] Pre-Upscale");
+	BindSharedData();
 
 	// update auto-enabled features
 	for (auto& pipe : pipeline) {
@@ -772,6 +782,7 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 
 	auto gameTexMain = useMainCopy ? gameTexMainCopyRT : gameTexMainRT;
 	PostProcessFeature::TextureInfo lastTexColor = { REX::W32::AsReal(gameTexMain.texture), REX::W32::AsReal(gameTexMain.SRV) };
+	BindSharedData();
 	if (!BeginLinearProcessing(lastTexColor))
 		return sceneTarget;
 	auto gameTexMainAlt = useMainCopy ? gameTexMainRT : gameTexMainCopyRT;
