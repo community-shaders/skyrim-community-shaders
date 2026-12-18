@@ -1423,12 +1423,15 @@ struct ORGFxRuntime::Impl
 			return {};
 		}
 
-		/** @brief ExecuteTechnique, when the effect has it. */
-		void Technique(Fx a_fx, const char* a_name, std::string_view a_target, const std::vector<std::pair<std::string_view, Res>>& a_names)
+		/** @brief Whether the effect has the technique. Whether it draws is known only once Technique has built it. */
+		bool HasTechnique(Fx a_fx, const char* a_name) { return impl.EffectOf(a_fx).techniques.contains(a_name); }
+
+		/** @brief ExecuteTechnique, when the effect has it. @return Whether it draws, so a_target holds this frame's result. */
+		bool Technique(Fx a_fx, const char* a_name, std::string_view a_target, const std::vector<std::pair<std::string_view, Res>>& a_names)
 		{
 			auto& e = impl.EffectOf(a_fx);
-			if (const auto it = e.techniques.find(a_name); it != e.techniques.end())
-				FxTechnique(a_fx, it->second, a_target, Black(), a_names);
+			const auto it = e.techniques.find(a_name);
+			return it != e.techniques.end() && FxTechnique(a_fx, it->second, a_target, Black(), a_names);
 		}
 
 		/** @brief In ExecuteEffects' order. Null with error set on failure. */
@@ -1462,17 +1465,20 @@ struct ORGFxRuntime::Impl
 			if (run(Fx::DepthOfField)) {
 				const Res apertureHistory = Tex("DofApertureHistory");
 				const Res focusHistory = Tex("DofFocusHistory");
-				const Res readFocus = Tex("DofReadFocus");
-				const Res adaptationHistory = run(Fx::Adaptation) ? Tex("AdaptationHistory") : Black();
-				const bool hasAperture = impl.EffectOf(Fx::DepthOfField).techniques.contains("Aperture");
-				std::vector<std::pair<std::string_view, Res>> names{ { "TexturePrevious", apertureHistory }, { "TextureAperture", apertureHistory },
-					{ "TextureCurrent", readFocus }, { "TextureFocus", focusHistory }, { "TextureOriginal", original }, { "TextureAdaptation", adaptationHistory } };
-				Technique(Fx::DepthOfField, "Aperture", "DofAperture", names);
-				names[1].second = Tex("DofAperture");
-				Technique(Fx::DepthOfField, "ReadFocus", "DofReadFocus", names);
+				// DoF runs before adaptation and reads its last completed output, when its Draw writes one.
+				const Res adaptationHistory = run(Fx::Adaptation) && HasTechnique(Fx::Adaptation, "Draw") ? Tex("AdaptationHistory") : Black();
+				std::vector<std::pair<std::string_view, Res>> names{ { "TexturePrevious", apertureHistory }, { "TextureAperture", Black() },
+					{ "TextureCurrent", Black() }, { "TextureFocus", Black() }, { "TextureOriginal", original }, { "TextureAdaptation", adaptationHistory } };
+				// Each helper can be missing. One that does not draw leaves its view null, as ENBDepthOfField::Execute.
+				const bool hasAperture = Technique(Fx::DepthOfField, "Aperture", "DofAperture", names);
+				if (hasAperture)
+					names[1].second = Tex("DofAperture");
+				if (Technique(Fx::DepthOfField, "ReadFocus", "DofReadFocus", names))
+					names[2].second = Tex("DofReadFocus");
 				names[0].second = focusHistory;
-				Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
-				names[3].second = Tex("DofFocus");
+				const bool hasFocus = Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
+				if (hasFocus)
+					names[3].second = Tex("DofFocus");
 				const auto chain = Sequence(Fx::DepthOfField, ChainOf(Fx::DepthOfField), original, "HDRTemp", "HDRTemp2", names);
 				// FX11 draws the result into kMAIN (CopyToTarget): a plain copy only when Original shares HDRTemp's format.
 				if (chain.executed && (chain.inOutput || chain.inTemp)) {
@@ -1482,8 +1488,11 @@ struct ORGFxRuntime::Impl
 					else
 						Copy("dof-to-original", result, original, inputs.originalFormat, width, height, 0.0f);
 				}
-				CopyTexture("dof-aperture-history", Tex("DofAperture"), apertureHistory);
-				CopyTexture("dof-focus-history", Tex("DofFocus"), focusHistory);
+				// Only a written result becomes history. ENBDepthOfField's flags (MarkHistoryValid) blend fully until it has one.
+				if (hasAperture)
+					CopyTexture("dof-aperture-history", Tex("DofAperture"), apertureHistory);
+				if (hasFocus)
+					CopyTexture("dof-focus-history", Tex("DofFocus"), focusHistory);
 				// Later effects read this frame's aperture only when the Aperture technique wrote it.
 				aperture = hasAperture ? Tex("DofAperture") : Black();
 			}
@@ -1536,10 +1545,13 @@ struct ORGFxRuntime::Impl
 				const Res masked = Tex("SunMasked");
 				CsDraw("adaptation-sun-mask", Raster(std::string(kSunMaskKey), SunMaskDesc), masked, kSize, kSize,
 					{ AP::Bind::Srv(Tex("Downsampled256")), AP::Bind::Handle(impl.linearSampler.Index()), AP::Bind::Latch(region) });
-				Technique(Fx::Adaptation, "Downsample", "AdaptationCurrent", { { "TextureCurrent", masked } });
-				Technique(Fx::Adaptation, "Draw", "Adaptation", { { "TextureCurrent", Tex("AdaptationCurrent") }, { "TexturePrevious", Tex("AdaptationHistory") } });
-				CopyTexture("adaptation-history", Tex("Adaptation"), Tex("AdaptationHistory"));
-				adaptation = Tex("Adaptation");
+				// Without Downsample, Draw samples the masked image directly, as ENBAdaptation::Execute.
+				const bool downsampled16 = Technique(Fx::Adaptation, "Downsample", "AdaptationCurrent", { { "TextureCurrent", masked } });
+				if (Technique(Fx::Adaptation, "Draw", "Adaptation",
+						{ { "TextureCurrent", downsampled16 ? Tex("AdaptationCurrent") : masked }, { "TexturePrevious", Tex("AdaptationHistory") } })) {
+					CopyTexture("adaptation-history", Tex("Adaptation"), Tex("AdaptationHistory"));
+					adaptation = Tex("Adaptation");
+				}
 			}
 
 			// 7. enbeffect.fx into the SDR pair.
@@ -1566,12 +1578,12 @@ struct ORGFxRuntime::Impl
 					sdr = "Scratch";
 			}
 
-			// As EffectManager::PublishAdaptedLuminance: ENB's adaptation, or a neutral 1.0 when it does not run, into CS's adapted pair,
+			// As EffectManager::PublishAdaptedLuminance: ENB's adaptation, or a neutral 1.0 when its Draw does not run, into CS's adapted pair,
 			// which stands in for the engine's last luminance level. The HDR effect does not run while Effects11 owns the tonemap,
 			// so the engine's next adaptation and every reader of the pair (DCLF's character light) see ENB's value. Both parities
 			// get it, so the history reads it whichever one it names.
 			if (inputs.adapted[0] && inputs.adapted[1]) {
-				const bool adapted = run(Fx::Adaptation);
+				const bool adapted = !(adaptation == Black());
 				const auto define = adapted ? "BROADCAST_FIRST_TEXEL" : "NEUTRAL_LUMINANCE";
 				auto program = Raster(fmt::format("cs|publish-adaptation|{}|{}", define, static_cast<int>(inputs.adaptedFormat)), [&] {
 					auto desc = CopyDesc(inputs.adaptedFormat);
@@ -2039,9 +2051,12 @@ struct ORGFxRuntime::Impl
 			if (!reloaded && updatedFrame[i] != globals::state->frameCount) {
 				manager.UpdateEffectValues(*e.fx11);
 				updatedFrame[i] = globals::state->frameCount;
-				// DoF blends with its history from the next frame on, as after FX11's Execute.
+				// DoF and adaptation blend with their history from the next frame on, as after FX11's Execute: each helper once it has one.
+				const auto has = [&](const char* a_technique) { return e.fx11->techniques.contains(a_technique); };
 				if (static_cast<Fx>(i) == Fx::DepthOfField)
-					manager.enbDepthOfField.MarkHistoryValid();
+					manager.enbDepthOfField.MarkHistoryValid(has("Aperture"), has("Focus"));
+				else if (static_cast<Fx>(i) == Fx::Adaptation)
+					manager.enbAdaptation.MarkHistoryValid(has("Draw"));
 			}
 			auto& image = images[i];
 			image.assign(e.valuesSize, 0);

@@ -237,7 +237,7 @@ void ENBAdaptation::UpdateEffectVariables()
 	adaptationParameters.x = !forceMinMaxValues ? 0.0f : settingManager.GetValue<float>(idAdaptMin);
 	adaptationParameters.y = !forceMinMaxValues ? 65535.0f : settingManager.GetValue<float>(idAdaptMax);
 	adaptationParameters.z = settingManager.GetValue<float>(idAdaptSens);
-	adaptationParameters.w = outputTextureName && adaptationTime > 0.0f ? std::clamp(deltaTime / adaptationTime, 0.0f, 1.0f) : 1.0f;
+	adaptationParameters.w = (outputTextureName || graphHistory) && adaptationTime > 0.0f ? std::clamp(deltaTime / adaptationTime, 0.0f, 1.0f) : 1.0f;
 
 	SetVectorVariable("AdaptationParameters", &adaptationParameters, sizeof(adaptationParameters));
 }
@@ -245,6 +245,7 @@ void ENBAdaptation::UpdateEffectVariables()
 void ENBAdaptation::CreateEffectTextures()
 {
 	outputTextureName = nullptr;
+	graphHistory = false;
 	textureCurrent = CreateTexture(16, 16, DXGI_FORMAT_R32_FLOAT, "ENBAdaptation::TextureCurrent");
 	textureSunMasked = CreateTexture(kSunMaskSize, kSunMaskSize, DXGI_FORMAT_R11G11B10_FLOAT, "ENBAdaptation::TextureSunMasked");
 }

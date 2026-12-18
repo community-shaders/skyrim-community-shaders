@@ -18,8 +18,12 @@ public:
 	/** @brief The chain Execute runs: the selected UIName technique, or the fallback when the effect has none. */
 	std::string GetChainTechnique() const;
 
-	/** @brief Marks the focus history as written, as Execute does, after a frame the ORG FX runtime rendered. */
-	void MarkHistoryValid() { apertureValid = focusValid = true; }
+	/** @brief Marks which helpers wrote their history, as Execute does, after a frame the ORG FX runtime rendered. */
+	void MarkHistoryValid(bool a_aperture, bool a_focus)
+	{
+		apertureValid = a_aperture;
+		focusValid = a_focus;
+	}
 
 protected:
 	void CreateEffectTextures() override;
