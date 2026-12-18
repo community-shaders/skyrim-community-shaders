@@ -237,6 +237,8 @@ namespace DCLF::Extensions
 	const CategoryRootGathers& RegisteredCategoryRootGathers();
 	/** @brief Any thread, after InstallFeatures. A null gather means none. */
 	const Api::UnheldRootsContribution& RegisteredUnheldRoots();
+	/** @brief Any thread, after InstallFeatures. The family whose geometry claim takes a_facts, or empty for none. */
+	std::string_view ClaimedBy(const Api::GeometryClaimFacts& a_facts);
 
 	/**
 	 * @brief Runs every shading contribution matching a_flags (a_property's shader flags), in registration order, into a_block.

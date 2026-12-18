@@ -7,6 +7,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
@@ -230,8 +231,11 @@ namespace DCLF::Features::Particles
 			}
 		}
 
-		// FUN_140e51f00: each particle's ring of points from its oldest, a strip of fewer than two drawing nothing.
-		void FillStrips(const RE::NiParticlesData& a_data, std::vector<float>& a_rows)
+		/**
+		 * @brief FUN_140e51f00: each particle's ring of points from its oldest, a strip of fewer than two drawing nothing.
+		 * Returns false when the strips past kMaxStripPoints were left out.
+		 */
+		bool FillStrips(const RE::NiParticlesData& a_data, std::vector<float>& a_rows)
 		{
 			const auto* strips = At<const RE::StripData*>(&a_data, Engine::kStripDataStrips);
 			const auto& p = a_data.GetParticlesRuntimeData();
@@ -242,7 +246,7 @@ namespace DCLF::Features::Particles
 				if (points < 2 || !strip.ptRingBuffer || strip.ptCapacity <= 0)
 					continue;
 				if (first + points > ParticleSnapshots::kMaxStripPoints)
-					break;
+					return false;
 				float rect[4];
 				RectOf(a_data, i, rect);
 				const float step = 1.0f / (static_cast<float>(strip.segmentCount) - 1.0f);
@@ -274,6 +278,14 @@ namespace DCLF::Features::Particles
 				}
 				first += points;
 			}
+			return true;
+		}
+
+		/** @brief Notes a system whose snapshot leaves particles out, so that part of it is not drawn. */
+		void NoteCut(const RE::NiParticleSystem& a_system, std::string_view a_reason)
+		{
+			if (DropsNoted())
+				NoteDropped("particles", a_reason, a_system.name.c_str() ? a_system.name.c_str() : "");
 		}
 
 		/** @brief A system's state as a snapshot slot holds it, read now. */
@@ -286,10 +298,15 @@ namespace DCLF::Features::Particles
 			a_slot.strips.clear();
 			a_slot.rotations = a_slot.aligned = a_slot.alignVelocity = a_slot.speedAspect = false;
 			if (data && strips) {
-				FillStrips(*data, a_slot.strips);
+				if (!FillStrips(*data, a_slot.strips))
+					NoteCut(a_system, "its strips have more points than a snapshot holds (kMaxStripPoints)");
 			} else if (data) {
 				const auto& p = data->GetParticlesRuntimeData();
 				const std::uint32_t count = std::min<std::uint32_t>(p.numVertices, ParticleSnapshots::kMaxQuads);
+				if (count < p.numVertices)
+					NoteCut(a_system, "it has more particles than a snapshot holds (kMaxQuads)");
+				if (count && !(p.positions && p.radii && p.sizes))
+					NoteCut(a_system, "its particle data has no positions, radii or sizes");
 				if (p.positions && p.radii && p.sizes) {
 					a_slot.particles.resize(count);
 					a_slot.rotations = p.rotationAngles != nullptr;

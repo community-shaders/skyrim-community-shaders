@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 
@@ -954,6 +955,9 @@ namespace DCLF::Draws
 						}
 					}
 					if (deferred || missing || classStates.empty()) {
+						if (missing)
+							NoteDropped("shadows", "no shadow pipeline exists for its technique, layout and state",
+								fmt::format("technique {:X}, layout {:X}", technique, key.vertexLayout));
 						a_out.deferredPipelines += deferred ? 1 : 0;
 						++a_out.skippedPipeline;
 						continue;

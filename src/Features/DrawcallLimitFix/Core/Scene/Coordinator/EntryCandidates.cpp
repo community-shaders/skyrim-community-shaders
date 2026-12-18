@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 
 #include <array>
@@ -67,14 +68,30 @@ namespace DCLF::Scene
 		return entry != tracked.end() ? Eligibility::OwnVerdict(VerdictOf(entry->second), [&] { return mirror.Leaf(a_geometry); }) : Eligibility::kEntryNotOurs;
 	}
 
+	bool Coordinator::UnclaimedShader(RE::BSGeometry* a_geometry, const SceneCapture::LeafView& a_leaf) const
+	{
+		if (!a_leaf.property || !a_leaf.property->rtti)
+			return false;
+		const char* rootName = "";
+		if (const auto entry = tracked.find(a_geometry); entry != tracked.end() && entry->second.categoryNode)
+			if (const auto* record = mirror.Node(entry->second.categoryNode); record && record->name)
+				rootName = record->name;
+		return Extensions::ClaimedBy({ .propertyRtti = a_leaf.property->rtti, .geometryType = a_leaf.Type(), .rootName = rootName }).empty();
+	}
+
 	void Coordinator::NoteRefused(RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly)
 	{
-		if (!Eligibility::LastingReason(a_reason))
+		// Another shader's object is its family's to draw. One with a property that no family claims is missing from the picture.
+		const bool otherShader = a_reason == Ineligible::NotLightingShader || a_reason == Ineligible::WaterVariant;
+		if (!Eligibility::LastingReason(a_reason) && !otherShader)
 			return;
-		if (refusedNames.Full(a_reason))
+		const bool dropsNoted = DropsNoted();
+		if (refusedNames.Full(a_reason) && !dropsNoted)
 			return;
 		const auto leaf = mirror.Leaf(a_geometry);
 		if (!leaf)
+			return;
+		if (otherShader && !UnclaimedShader(a_geometry, leaf))
 			return;
 		// Hidden objects are named apart. A refusal of the shape itself is found before the hidden flags are read, and an object nobody
 		// wants to see must not use up the names of those missing from the picture.
@@ -84,6 +101,12 @@ namespace DCLF::Scene
 			hidden = HiddenForWalk(key, *record);
 		const char* name = leaf.node->name ? leaf.node->name : "";
 		const char* parent = leaf.parent && leaf.parent->name ? leaf.parent->name : "";
+		if (dropsNoted && !hidden) {
+			const auto reason = kIneligibleNames[static_cast<std::size_t>(a_reason)];
+			NoteDropped(a_shadowOnly ? "shadows" : "scene", otherShader ? "no family draws its shader" : reason, fmt::format("{}' under '{}", name, parent));
+		}
+		if (refusedNames.Full(a_reason))
+			return;
 		const auto claim = refusedNames.Take(a_reason, hidden, name, parent);
 		if (claim == RefusedNames::Claim::Skipped)
 			return;

@@ -15,6 +15,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/PrecipitationOcclusion.h"
@@ -184,8 +185,10 @@ namespace DCLF::Features::Precipitation
 				return false;
 			using Type = RE::BSParticleShaderEmitter::EMITTER_TYPE;
 			const auto type = emitter->emitterType.get();
-			if (type != Type::kSnow && type != Type::kRain)
+			if (type != Type::kSnow && type != Type::kRain) {
+				NoteDropped("precipitation", "its emitter is neither snow nor rain", a_geometry.name.c_str() ? a_geometry.name.c_str() : "");
 				return false;
+			}
 			const auto& shape = static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData();
 			if (!shape.vertexCount || !data.rendererData)
 				return false;

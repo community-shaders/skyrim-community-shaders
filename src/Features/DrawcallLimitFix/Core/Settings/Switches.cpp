@@ -68,6 +68,7 @@ namespace DCLF
 			{ TableStart, "CS_DCLF_TABLE_START", N },
 			{ ReleaseGuard, "CS_DCLF_RELEASE_GUARD", N },
 			{ LifetimeCheck, "CS_DCLF_LIFETIME_CHECK", N },
+			{ CoverageStrict, "CS_DCLF_COVERAGE_STRICT", N },
 		};
 		static_assert(std::size(kCore) == static_cast<std::size_t>(Switch::Count));
 		static_assert([] {

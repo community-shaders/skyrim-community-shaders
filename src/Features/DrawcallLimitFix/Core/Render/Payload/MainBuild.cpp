@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 
 namespace DCLF::Draws
 {
@@ -592,8 +593,10 @@ namespace DCLF::Draws
 		body.missingPixelConstants |= a_work.missingPixelConstants;
 		if (a_work.rowTableConflicts) {
 			if (out.rowTableConflicts == 0)
-				logger::warn("[DCLF] material slot {} was packed with other constant tables than pipeline slot {} has; its draws stay native", a_work.conflictMaterial,
-					a_work.conflictPipeline);
+				logger::warn("[DCLF] material slot {} was packed with other constant tables than pipeline slot {} has; its draws {}", a_work.conflictMaterial,
+					a_work.conflictPipeline, LeftOutPhrase(true));
+			NoteDropped("main draws", "its material row's constant tables differ from its pipeline's",
+				fmt::format("material slot {} with pipeline slot {}", a_work.conflictMaterial, a_work.conflictPipeline));
 			out.rowTableConflicts += a_work.rowTableConflicts;
 		}
 		for (std::size_t reason = 0; reason < body.skipped.size(); ++reason)

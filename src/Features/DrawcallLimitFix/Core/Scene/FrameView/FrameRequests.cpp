@@ -2,6 +2,7 @@
 // the category capture and the mirror's capture requests. Render thread, since everything here reads or writes live engine state.
 
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Core/Scene/FrameView/CoverageCheck.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
@@ -524,6 +525,8 @@ namespace DCLF::Scene
 		// Read before the gather. An edit made during it moves them again.
 		const std::uint64_t unheldEdits = SceneTracker::UnheldEdits();
 		const bool full = a_force || loadSinceCapture || !categoryCapture || signature != categoryCapture->signature;
+		if (categoryCapture)
+			CheckSceneCoverage(*categoryCapture);
 		if (!full && unheldEdits == categoryWatch.unheldEdits)
 			return timed();
 		categoryWatch.unheldEdits = unheldEdits;

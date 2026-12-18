@@ -21,6 +21,7 @@
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 
 #include <cassert>
 #include <cstddef>
@@ -1055,7 +1056,8 @@ namespace DCLF
 		const auto name = [&](std::string_view a_name) { return fmt::format("{}.{}", traits.prefix, a_name); };
 		auto fail = [&](const char* a_what) {
 			v.setupFailed = true;
-			logger::warn("[DCLF] the {} view's {}; it stays native", traits.name, a_what);
+			logger::warn("[DCLF] the {} view's {}; what it draws {}", traits.name, a_what, LeftOutPhrase(false));
+			NoteDropped("views", a_what, traits.name);
 			return false;
 		};
 		auto buildDraws = kBuildDraws.Get();
@@ -1147,7 +1149,7 @@ namespace DCLF
 		if (!cube) {
 			static std::uint32_t logged = 0;
 			if (logged++ < 4)
-				logger::warn("[DCLF] the {} {} could not be imported (not in the general layout?); the faces stay native", traits.name, traits.target);
+				logger::warn("[DCLF] the {} {} could not be imported (not in the general layout?); the faces {}", traits.name, traits.target, LeftOutPhrase(true));
 			return false;
 		}
 		// DCLF's own depth for the faces, at the engine's precision. Its depth target 6 is R24G8.
@@ -1188,7 +1190,7 @@ namespace DCLF
 			if (!slot) {
 				static std::uint32_t logged = 0;
 				if (logged++ < 4)
-					logger::warn("[DCLF] kPOST_ZPREPASS_COPY has no declared slot; {} stays native", kKeyGroupNames[kViewSlots[ViewIndex(a_kind)].keyGroup]);
+					logger::warn("[DCLF] kPOST_ZPREPASS_COPY has no declared slot; {} {}", kKeyGroupNames[kViewSlots[ViewIndex(a_kind)].keyGroup], LeftOutPhrase(false));
 				return false;
 			}
 			r.target = std::move(slot);

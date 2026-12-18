@@ -89,6 +89,7 @@ namespace DCLF::Extensions
 			CategoryRoots categoryRoots{};
 			CategoryRootGathers categoryRootGathers{};
 			Api::UnheldRootsContribution unheldRoots{};
+			std::vector<Api::GeometryClaimContribution> geometryClaims;
 			std::vector<ShadingContributionEntry> shadingContributions;
 			std::vector<FrameGlobalsEntry> frameGlobals;
 			std::uint32_t frameGlobalsFloats = 0;
@@ -852,6 +853,13 @@ namespace DCLF::Extensions
 				lists.unheldRoots = a_roots;
 			}
 
+			void RegisterGeometryClaim(const Api::GeometryClaimContribution& a_claim) override
+			{
+				if (a_claim.family.empty() || !a_claim.claims)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete geometry claim", feature));
+				lists.geometryClaims.push_back(a_claim);
+			}
+
 			void RegisterEntryClass(const Api::EntryClassContribution& a_class) override
 			{
 				// ownMotion means no events, so it requires everyFrame.
@@ -1256,6 +1264,14 @@ namespace DCLF::Extensions
 	const CategoryRoots& RegisteredCategoryRoots() { return Registered().categoryRoots; }
 	const CategoryRootGathers& RegisteredCategoryRootGathers() { return Registered().categoryRootGathers; }
 	const Api::UnheldRootsContribution& RegisteredUnheldRoots() { return Registered().unheldRoots; }
+
+	std::string_view ClaimedBy(const Api::GeometryClaimFacts& a_facts)
+	{
+		for (const auto& claim : Registered().geometryClaims)
+			if (claim.claims(a_facts))
+				return claim.family;
+		return {};
+	}
 	const ParentsTaken& RegisteredParents() { return Registered().parents; }
 	const ObjectClassesTaken& RegisteredObjectClasses() { return Registered().objectClasses; }
 	std::span<const ShadingContributionEntry> RegisteredShadingContributions() { return Registered().shadingContributions; }

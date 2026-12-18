@@ -2,6 +2,7 @@
 // counters and the observers' report lines.
 
 #include "Features/DrawcallLimitFix/Features/Particles/MasterParticles.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -240,6 +241,7 @@ namespace DCLF::Features::Particles::MasterParticles
 		observing = Diagnostics::Observe().stats;
 		if (!SitesKnown()) {
 			logger::warn("[DCLF] master particles: this runtime has no address for the particle manager's master removal; they stay the engine's");
+			NoteDropped("particles", "the particle manager's master removal has no address on this runtime", "master particle systems");
 			return;
 		}
 		// Chained, so another plugin's hook there is called through. A call to any other game function means the code moved, and the
@@ -250,6 +252,7 @@ namespace DCLF::Features::Particles::MasterParticles
 			const auto module = HookSites::BranchTargetModule(removal);
 			if (module == HookSites::ModuleOf(setAt)) {
 				logger::warn("[DCLF] master particles: the call at {:#x} is not the master removal's SetAt; they stay the engine's", removal);
+				NoteDropped("particles", "the particle manager's master removal is not the expected call", "master particle systems");
 				return;
 			}
 			logger::info("[DCLF] master particles: the master removal at {:#x} is hooked by {}; DCLF's thunk chains onto it", removal, module);

@@ -224,6 +224,32 @@ namespace DCLF::Api
 	};
 
 	/**
+	 * @brief What a family claim is asked about one engine geometry that no Lighting or Effect entry draws. Read from the mirror or,
+	 * in the coverage check's walk, from the live scene graph on the render thread.
+	 *
+	 * - propertyRtti: the shader property's NiRTTI, compared with the engine's Ni_RTTI objects. Null without a property.
+	 * - geometryType: RE::BSGeometry::Type.
+	 * - rootName: the name of the category node or root it is under, or else of the world scene node's child it is under. Never null.
+	 */
+	struct GeometryClaimFacts
+	{
+		const void* propertyRtti = nullptr;
+		std::uint8_t geometryType = 0;
+		const char* rootName = "";
+	};
+
+	/**
+	 * @brief A draw family's claim on engine geometry it draws by itself, outside the entries, such as the sky's or the grass's.
+	 * The coverage check (CS_DCLF_COVERAGE_STRICT) names every geometry neither an entry nor a claim takes. claims may run on any
+	 * thread, so it reads only a_facts and the engine's fixed RTTI objects.
+	 */
+	struct GeometryClaimContribution
+	{
+		std::string_view family;
+		bool (*claims)(const GeometryClaimFacts& a_facts) = nullptr;
+	};
+
+	/**
 	 * @brief A class of tracked entries whose records wait on a coordinator component.
 	 * The objects are DCLF's only while the component that follows the class takes it.
 	 */

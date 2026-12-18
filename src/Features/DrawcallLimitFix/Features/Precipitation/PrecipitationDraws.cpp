@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 
 #include "Globals.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
@@ -156,8 +157,10 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 						if (targetsOk)
 							colours[k] = { .view = &a_bindings.colours[target] };
 					}
-					if (!targetsOk)
+					if (!targetsOk) {
+						NoteDropped("precipitation", "a draw names a colour target the pass does not bind", "precipitation");
 						continue;
+					}
 					const RasterProgram::Depth depth{ .view = &a_bindings.depth, .readOnly = false };
 					program.Draw(a_recording, { .colours = std::span<const RasterProgram::Colour>(colours.data(), draw.colourCount),
 												  .depth = &depth,

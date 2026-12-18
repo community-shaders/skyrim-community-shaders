@@ -40,6 +40,7 @@ namespace DCLF
 		TableStart,
 		ReleaseGuard,
 		LifetimeCheck,
+		CoverageStrict,
 
 		Count
 	};

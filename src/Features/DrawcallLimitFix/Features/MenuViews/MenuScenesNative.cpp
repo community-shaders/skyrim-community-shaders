@@ -52,6 +52,7 @@
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/PublishedResources.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "ShaderCache.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
@@ -2001,6 +2002,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		// Once per object and reason, so one bad object does not hide the next.
 		static Util::ReasonLog s_refused("[DCLF] An object in a menu is not drawn", spdlog::level::warn);
 		s_refused.Report(std::format("'{}' ({}, {}): {}", name, a_scene, a_batch, a_why), a_detail);
+		NoteDropped("menu scenes", a_why, std::format("{}' in '{}", name, a_scene));
 	}
 
 	void SceneGeometry(RE::NiAVObject* a_root, const RE::NiCamera& a_camera, bool a_closestPoint, std::vector<ScenePass>& a_out)
@@ -2768,6 +2770,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 					logger::info("[DCLF] world membranes: {} is left out of this frame: {} ({})", name, a_why, a_detail);
 				return;
 			}
+			NoteDropped("membranes", a_why, name);
 			if (std::ranges::find(state.refused, std::string(a_why)) != state.refused.end() || state.refused.size() >= 32)
 				return;
 			state.refused.emplace_back(a_why);

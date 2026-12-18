@@ -45,6 +45,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesImpl.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 
 namespace DCLF
 {
@@ -847,13 +848,14 @@ namespace DCLF
 		const auto manifestTag = DeferredManifestTag(a_key);
 		auto manifestIdentity = DeferredManifestIdentity(a_key, *input->frontCCW);
 		auto fail = [&](std::string_view a_why) {
-			// Its objects stay native until a shader reload makes its programs again.
+			// Its objects are left out until a shader reload makes its programs again.
 			PipelineManifest::Get().Forget(manifestTag, manifestIdentity);
 			l.FailForGood(a_key);
 			l.dirty = true;
 			l.programFamilyCounters[f].failed.fetch_add(1, std::memory_order_relaxed);
 			if (l.loggedFailures++ < kMaxLoggedFailures)
-				logger::warn("[DCLF] {} pipeline {} stays native: {}", familyEntry.name, DescribeKey(a_key), a_why);
+				logger::warn("[DCLF] {} pipeline {}: its objects {}: {}", familyEntry.name, DescribeKey(a_key), LeftOutPhrase(true), a_why);
+			NoteDropped("pipelines", "a program family's pipeline cannot be built", fmt::format("{} pipeline {}", familyEntry.name, DescribeKey(a_key)));
 		};
 		bool programFailed = false;
 		const auto own = ShaderPrograms::Get().FindFamily(family, a_key, *shader, &programFailed);

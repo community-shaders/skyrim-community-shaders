@@ -15,8 +15,16 @@ namespace DCLF::Features::Water
 {
 	namespace
 	{
+		/** @brief The water shader's objects. What the scene side does not draw, the family's batches do. */
+		bool ClaimsGeometry(const Api::GeometryClaimFacts& a_facts)
+		{
+			static const REL::Relocation<const RE::NiRTTI*> waterRtti{ RE::BSWaterShaderProperty::Ni_RTTI };
+			return a_facts.propertyRtti == waterRtti.get();
+		}
+
 		void Install(Api::InstallContext& a_context)
 		{
+			a_context.RegisterGeometryClaim({ .family = "water", .claims = &ClaimsGeometry });
 			// The scene side does not need graph mode. What it does not claim, the family's batches compute and draw.
 			WaterScene::Install(a_context);
 			// The water program family, its deferred ranges and their epochs, if the schedule has them.

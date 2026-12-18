@@ -48,6 +48,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesImpl.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF
@@ -272,7 +273,7 @@ namespace DCLF
 			if (device.CreateCommandSignature(familyDesc, zLayout->GetHandle(), familySignatures[f]) != rhi::Result::Ok) {
 				const auto& family = Extensions::DrawFamilies()[f];
 				logger::warn("[DCLF] Could not create {}'s draw signature; {}", family.taken ? std::string_view(family.label) : std::string_view("a draw family"),
-					family.taken ? std::string_view(family.nativeNote) : std::string_view("it stays native"));
+					family.taken ? std::string_view(family.nativeNote) : std::string_view(fmt::format("it {}", LeftOutPhrase(false))));
 			}
 		// The first instance word, then the draw. The instance word signature writes the word into kDrawPushInstance, else the draw
 		// starts past it.
@@ -285,7 +286,7 @@ namespace DCLF
 		if (instanceWord)
 			instanceFamilyDesc.args = { instanceFamilyDraw, 2 };
 		if (device.CreateCommandSignature(instanceFamilyDesc, zLayout->GetHandle(), familyInstanceWordSignature) != rhi::Result::Ok)
-			logger::warn("[DCLF] Could not create the draw families' first instance word signature; the families that draw with it stay native");
+			logger::warn("[DCLF] Could not create the draw families' first instance word signature; the families that draw with it {}", LeftOutPhrase(true));
 		return true;
 	}
 
@@ -673,12 +674,15 @@ namespace DCLF
 				if (a_opaque) {
 					const std::uint32_t writeMode = RasterWriteMode(a_bits);
 					if (!state.valid && impl->loggedStateFailures++ < kMaxLoggedFailures)
-						logger::warn("[DCLF] opaque write mode {} state cannot be read: {}; its objects stay native", writeMode, error);
+						logger::warn("[DCLF] opaque write mode {} state cannot be read: {}; its objects {}", writeMode, error, LeftOutPhrase(true));
+					if (!state.valid)
+						NoteDropped("pipelines", "an opaque write mode's state cannot be read", fmt::format("opaque write mode {}", writeMode));
 					else if (state.valid)
 						logger::info("[DCLF] opaque write mode {}: rt0 mask {:X}, rt1 mask {:X}", writeMode, static_cast<unsigned>(state.blend.attachments[0].writeMask),
 							static_cast<unsigned>(state.blend.attachments[1].writeMask));
 				} else if (!state.valid && impl->loggedStateFailures++ < kMaxLoggedFailures) {
-					logger::warn("[DCLF] pipeline state {:05X} cannot be built: {}; its objects stay native", a_bits, error);
+					logger::warn("[DCLF] pipeline state {:05X} cannot be built: {}; its objects {}", a_bits, error, LeftOutPhrase(true));
+					NoteDropped("pipelines", "a pipeline state cannot be built", fmt::format("pipeline state {:05X}", a_bits));
 				} else if (state.valid) {
 					logger::info("[DCLF] pipeline state {:05X}: depth bias {} (clamp {}, slope {}), blend rt0 {} mask {:X}, rt1 {} mask {:X}",
 						a_bits, state.depthBias, state.depthBiasClamp, state.slopeScaledDepthBias, state.blend.attachments[0].enable ? "on" : "off",
@@ -741,8 +745,10 @@ namespace DCLF
 				std::string error;
 				const auto state = ReadDeferredState(wanted, error);
 				if (!state.valid && loggedStateFailures++ < kMaxLoggedFailures)
-					logger::warn("[DCLF] deferred range state (blend [{}][{}][{}][{}], depth {}, stencil {}) cannot be built: {}; its keys stay native", wanted.blendMode,
-						wanted.alphaToCoverage, wanted.writeMode, wanted.blendExtra, wanted.depthMode, wanted.stencilMode, error);
+					logger::warn("[DCLF] deferred range state (blend [{}][{}][{}][{}], depth {}, stencil {}) cannot be built: {}; its keys' objects {}", wanted.blendMode,
+						wanted.alphaToCoverage, wanted.writeMode, wanted.blendExtra, wanted.depthMode, wanted.stencilMode, error, LeftOutPhrase(true));
+				if (!state.valid)
+					NoteDropped("pipelines", "a deferred range state cannot be built", fmt::format("deferred range state {:X}", packed));
 				else if (state.valid)
 					logger::info("[DCLF] deferred range state (blend [{}][{}][{}][{}], depth {}, stencil {}): rt0 mask {:X}, rt1 mask {:X}, depth test {} write {} func {}, stencil {}",
 						wanted.blendMode, wanted.alphaToCoverage, wanted.writeMode, wanted.blendExtra, wanted.depthMode, wanted.stencilMode,
@@ -781,7 +787,8 @@ namespace DCLF
 			if (!sameSets) {
 				static std::array<bool, Extensions::kDeferredRanges> mismatchLogged{};
 				if (!std::exchange(mismatchLogged[r], true))
-					logger::warn("[DCLF] deferred range {}: a target set's formats differ from set 0's (or are not known yet); its keys stay native", entry.name);
+					logger::warn("[DCLF] deferred range {}: a target set's formats differ from set 0's (or are not known yet); its keys' objects {}", entry.name,
+						LeftOutPhrase(true));
 				continue;
 			}
 			read.read = true;

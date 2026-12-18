@@ -40,6 +40,7 @@
 #include "RenderGraph/Async/EventQueue.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 
 #include <ORGModuleServices/ShaderCompiler.h>
 #include "TextureStreaming/Streamer.h"
@@ -348,7 +349,7 @@ namespace DCLF
 		pulledSource = PulledLightingSource(source, pulledOptions);
 		utilitySource = ReadShaderFile(kUtilitySourcePath);
 		if (utilitySource.empty())
-			logger::warn("[DCLF] {} is missing; the shadow views stay native", kUtilitySourcePath);
+			logger::warn("[DCLF] {} is missing; the shadow views {}", kUtilitySourcePath, LeftOutPhrase(true));
 		// Draw families' sources first, then the program families'.
 		for (std::size_t f = 0; f < kDrawFamilyLanes; ++f) {
 			const auto& family = Extensions::DrawFamilies()[f];

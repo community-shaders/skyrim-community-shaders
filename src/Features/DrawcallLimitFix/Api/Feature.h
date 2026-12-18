@@ -103,6 +103,8 @@ namespace DCLF::Api
 		virtual void RegisterObjectClass(const ObjectClassContribution& a_class) = 0;
 		/** @brief Registers the one unheld roots contribution. */
 		virtual void RegisterUnheldRoots(const UnheldRootsContribution& a_roots) = 0;
+		/** @brief Lists a family's claim on geometry it draws outside the entries. Any number per feature. */
+		virtual void RegisterGeometryClaim(const GeometryClaimContribution& a_claim) = 0;
 		/** @brief Registers an owner entry class. ownMotion requires everyFrame. */
 		virtual void RegisterEntryClass(const EntryClassContribution& a_class) = 0;
 		virtual void RegisterShading(const ShadingContribution& a_shading) = 0;

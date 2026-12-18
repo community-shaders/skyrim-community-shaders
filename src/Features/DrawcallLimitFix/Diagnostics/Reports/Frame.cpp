@@ -35,6 +35,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 
 namespace DCLF::Reports
 {
@@ -98,8 +99,8 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 	if (due) {
 		const auto& draws = DCLF::IndirectDraws::Get().GetStats();
 		if (draws.rowTableConflicts)
-			logger::warn("[DCLF] main rows: {} (material, pipeline) pairs met a pipeline whose constant tables differ from their material row's; those draws stay native",
-				draws.rowTableConflicts);
+			logger::warn("[DCLF] main rows: {} (material, pipeline) pairs met a pipeline whose constant tables differ from their material row's; those draws {}",
+				draws.rowTableConflicts, LeftOutPhrase(true));
 	}
 	// GPU time per segment, measured by the graph. The menu shows the latest window. A flush ends a window early, so the
 	// window's own frame count divides it. Its detailed line is logged with full statistics (a diagnostic capture too).

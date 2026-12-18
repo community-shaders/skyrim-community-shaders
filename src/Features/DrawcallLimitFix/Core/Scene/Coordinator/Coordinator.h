@@ -869,8 +869,13 @@ namespace DCLF
 		/** @brief True when the kept record stands. Otherwise the entry is evaluated in full for the write. */
 		bool MergeLight(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer);
 		bool MergeWrite(RE::BSGeometry* a_geometry, Tracked& a_tracked, EvalResult& a_result, PartTimer& a_timer, Ineligible& a_bucket);
-		/** @brief Names an object the main passes do not take for a lasting reason, since nothing else draws it. a_shadowOnly: its shadow has a record. */
+		/**
+		 * @brief Names an object the main passes do not take for a lasting reason, or another shader's object no family claims, since
+		 * nothing else draws it. In graph modes a visible one is also noted as dropped (NoteDropped). a_shadowOnly: its shadow has a record.
+		 */
 		void NoteRefused(RE::BSGeometry* a_geometry, Ineligible a_reason, bool a_shadowOnly);
+		/** @brief Whether a_leaf has a shader property that no family's geometry claim takes (Api::GeometryClaimContribution). */
+		bool UnclaimedShader(RE::BSGeometry* a_geometry, const SceneCapture::LeafView& a_leaf) const;
 		RefusedNames refusedNames;
 		void NoteUnstable(RE::BSGeometry* a_geometry, const SceneCapture::GeometryRecord& a_record);
 		std::uint32_t unstableLogged = 0;  // NoteUnstable's lines, this session
