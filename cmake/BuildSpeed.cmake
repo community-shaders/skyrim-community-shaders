@@ -1,5 +1,5 @@
 # Compile-time settings for the plugin target. They change how the DLL is built, not what it does.
-# Measurements and rules: docs/development/build-speed.md.
+# Reasons and rules: docs/development/build-speed.md.
 
 # The plugin has no C++20 modules. Without this, CMake scans every source for module imports
 # before compiling it, which is one extra preprocessor pass per source and a collation step.

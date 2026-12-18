@@ -35,9 +35,12 @@ Put a mode before any config with `+`: `native-vulkan+quick`.
 | `guest` | The render graph on DXVK's Vulkan device | One thread renders and simulates, so cross-thread races rarely show |
 | `native-vulkan` | The render graph alone, on its own render thread | The main native mode |
 | `native-d3d12` | The same on D3D12 | Tells a Vulkan or driver fault from one of ours |
+| `native-vulkan-lockstep`, `native-d3d12-lockstep` | Native with "Multithreaded engine" off: no render thread; input, update and render in order on the main thread | The compatibility mode; tells a threading fault from a port's |
 
 - Wrong in `guest` and native, right in `d3d11`: a render graph port.
 - Wrong in native only: threading, snapshots, or something the engine still does in `guest`.
+- Wrong in native, right in lockstep: the render thread, the simulation lane, presentation interpolation, or a race between the game
+  and render threads.
 - Wrong in one native mode only: the backend (BasicRHI), a shader's compile for that API, or the driver.
 - Wrong in `d3d11` too: a feature, the engine or another mod. Switch features off first, then start the game by hand without Community
   Shaders (`--set build.cs_off=true` only checks that the game loads: it runs no steps and takes no pictures).

@@ -4,11 +4,10 @@ The `.fx` front end (parser, DXC rewrites, value store and lowering) is ORGModul
 (`extern/ORGModuleServices/include/ORGModuleServices/Fx/`, design in `extern/ORGModuleServices/docs/fx.md`). This document
 covers what Community Shaders builds on it: loading presets in graph mode and running their passes (`ORGFxRuntime`).
 
-Effects11 runs ENB-style `.fx` presets at the Tonemap position through FX11 (`D3DX11CreateEffectFromMemory`,
-`src/Features/Effects11/Effects/Effect.cpp`). FX11 is a D3D11 library: it owns the shaders, constant buffers, state
-objects and binds them with `ID3DX11EffectPass::Apply`. This document designs its replacement: an `.fx` front end that
-CS owns, DXC compiles per pass, and ORG raster passes in the Tonemap anchor. FX11 stays as the default; `CS_ORG_FX=1`
-selects the new runtime.
+Effects11 runs ENB-style `.fx` presets at the Tonemap position. On the plain D3D11 path it uses FX11
+(`D3DX11CreateEffectFromMemory`, `src/Features/Effects11/Effects/Effect.cpp`), a D3D11 library that owns the shaders, constant
+buffers and state objects and binds them with `ID3DX11EffectPass::Apply`. In the graph modes FX11 never compiles or draws an
+effect: CS parses the `.fx` text itself, DXC compiles each pass, and the passes run as ORG raster passes at the Tonemap anchor.
 
 ## 1. What Effects11 does on the D3D11 path
 
@@ -29,7 +28,7 @@ selects the new runtime.
 | 9    | `CopyTexture`                                            | `TextureSDRTemp`                                                                        | the hook's output target                                               |
 
 `enbeffectprepass.fx`, `enbunderwater.fx`, `enbsunsprite.fx` and `enbsmaa.fx` exist in presets but Effects11 does not run
-them (`enbsmaa.fx` is only included by postpass). The volumetric/sun rays passes (W4) and the adaptation sun mask are
+them (`enbsmaa.fx` is only included by postpass). The volumetric and sun rays passes and the adaptation sun mask are
 CS-owned shaders, not FX, and are not part of this runtime.
 
 ### 1.2 Loading (`Effect::LoadFXFile`)
@@ -99,7 +98,7 @@ ping-pong textures and the caller swaps or copies.
 
 ### 1.7 The FX language the corpus uses
 
-The corpus is every unencrypted preset on the development machines: NAT (HexRim, 7 files), Rudy ENB for Obsidian
+The corpus is the unencrypted presets checked so far: NAT (HexRim, 7 files), Rudy ENB for Obsidian
 Weathers (10 files plus `Modular Shaders/*.fxh` and `SMAA.h`), and Silent Horizons (encrypted, not parseable). Used:
 
 - `technique11 Name <annotations> { pass p0 { SetVertexShader(CompileShader(vs_5_0, VS())); SetPixelShader(CompileShader(ps_5_0, PS(args))); } }`.
@@ -140,156 +139,118 @@ them by name.
 Encrypted presets cannot load in graph mode: only FX11 reads ENB Extender's compiled binary. The effect fails to load with
 that reason, and the chain runs without it (without `enbeffect.fx`, the game's tonemap draws).
 
-## 3. Execution on ORG
+## 3. Execution on ORG (`src/Features/Effects11/ORG/ORGFxRuntime.{h,cpp}`)
 
-- **Anchor.** One client `cs.effects11` on `FrameAnchors::Anchor::Tonemap`; the D3D11 hook calls `FrameAnchors::Run` with
-  the tonemap's input/output and skips `EffectManager::ExecuteEffects` when the ORG client ran.
-- **Passes.** One graph raster pass per FX pass (`RasterProgram::Draw`, 6 vertices), plus the CS-owned colour correction
-  (ComputeProgram), the 1024² downsample (RasterProgram over its existing PS), the adaptation sun mask, and the final copy.
-  Pass order keys follow section 1.1.
-- **Chain resources.** The ping-pong swaps become single-assignment graph textures: each chain step that writes the chain
-  gets its own transient `Effects11::<effect>::Chain<i>` (aliasing on), sized and formatted like the texture it replaces.
-  The graph orders them by reads and writes; no `SwapTextures`.
-- **Named targets.** `RenderTarget*`, `TextureBloom`, `TextureLens` and friends are graph textures by the same names,
-  transient (aliased) unless read the next frame.
-- **History.** `TextureAdaptation`, DoF aperture and focus pairs are `GraphResources` History textures (this frame's write,
-  last frame's read). The first frame clears the previous value, as `historyValid` does today.
-- **Engine images.** `kMAIN` (`TextureOriginal`, chain input of `enbeffect.fx`) and the tonemap output through
-  `FrameAnchors::EngineTarget`; `TextureDepth` through `EngineDepth`. Inputs of disabled effects (bloom off) bind a 1x1
-  black texture: FX11 with a null SRV reads zero.
-- **Files.** `ResourceName` textures are decoded on the CPU (DirectXTex, as today) and uploaded to persistent ORG textures
-  once per load. As built, they are FX11's loaded textures, imported.
-- **Values.** Each effect keeps a CPU `$Globals` image (the parser's layout). `UIVariable` writes, ini loads, weather and
-  time-of-day blending, the ENB SDK globals and extern bindings write into it. The client's `commit` copies the image
-  into a `LatchBlock` region per pass (that pass's `ScreenSize` patched in). Values never go in the push block, so
-  recordings stay reusable; the handles do. As built, FX11's variables are still the image's source (below).
-- **Shape changes.** The graph's shape is the set of passes that run: effect enable settings, the selected technique,
-  `UIBinding` toggles, and loaded effects. A key of those is checked at the hook; a change registers the client again
-  with the new passes (its pass list is fixed per registration). Value edits never rebuild.
-- **Compilation.** After `Effect::Apply` (preset load, reload, `#pragma uidefine` change): parse and lower; as built, each
-  pass compiles the first time a frame needs it, at the hook. Any failure falls the frame back to FX11 with the reason in
-  the log.
-- **Switch.** `CS_ORG_FX=1` enables the runtime; default 0 keeps FX11 unchanged. Encrypted presets always use FX11.
+The seams: `Hooks.cpp`'s tonemap thunk calls `ORGFxRuntime::Prepare(targets)` before `FrameAnchors::Run(Tonemap)`;
+`Effects11::RenderTonemap` returns at once in graph mode; `EffectManager::Apply` calls `Invalidate()` before Effects11 reloads
+its effects; `Effects11::PostPostLoad` reserves the Tonemap anchor. On the plain D3D11 path all four do nothing and FX11 draws.
 
-### What execution does today (`src/Features/Effects11/ORG/ORGFxRuntime.{h,cpp}`)
-
-The seams: `Hooks.cpp`'s tonemap thunk calls `ORGFxRuntime::Prepare(input, output)` before `FrameAnchors::Run(Tonemap)`;
-`Effects11::RenderTonemap` returns at once when `RanThisFrame()` (the chain ran in that epoch); `EffectManager::Apply`
-calls `Invalidate()` before FX11 reloads; `Effects11::PostPostLoad` reserves the Tonemap anchor. With `CS_ORG_FX` unset
-all four do nothing.
-
-- **All or nothing per frame.** `Prepare` runs the frame on the graph only when FX11 would render it (Effects11 owns the
-  tonemap, a preset is loaded) and every effect that runs this frame is ready on ORG. Otherwise FX11 runs the frame, and
-  each new reason is logged once as `[ORG] Effects11 runs on FX11: <reason>`.
-- **Build, per effect, on first need.** Lower the effect's model and text (`Effect::desc`, `preprocessedSource`); each
-  constant buffer of the lowering must have its bytes in `Effect::values`. Samplers come from their state
-  blocks (`SamplerDesc` as the `D3D11_SAMPLER_DESC` FX11 makes, through `ShaderBindings::SamplerFromD3D11`), bare `SamplerState`s take D3D11's default. `ResourceName` textures are
-  FX11's loaded files, imported with `FrameAnchors::D3D11Texture`. Passes compile when a plan first needs them, keyed by
-  technique, pass and target format: `RasterProgram` from generated text (the same text for both stages, entries
-  `OrgFxVS`/`OrgFxPS`, `-HV 2018`). Blend and rasterizer states become the pipeline's: a pass that sets none keeps the last
-  one set, as FX11's Apply does, back to EffectManager's after CS's own draws; the blend factor is set on the list. Depth-stencil
-  state does nothing (no depth view is bound). A pass whose sample mask lacks sample 0, or that sets hull or domain shaders,
-  draws nothing on D3D11 and is left out; a compute shader on a pass is ignored. `cbuffer` variables are copied into their
-  region. A geometry shader, a UAV, a parse or lowering error, or a DXC failure fails its effect until the next reload.
+- **FX11 never draws in graph mode.** `Prepare` notes the frame's targets and runs the chain the frame's schedule holds, when
+  Effects11 owns the tonemap and a preset is loaded. A frame without a held chain (no plan before the first tonemap, the stage's
+  schedule lags behind a revision, or the frame has no stage for it) draws the game's own tonemap, each reason logged once as
+  `[ORG] Effects11 draws no chain this frame`. A tonemap after the frame's stage, such as a menu scene's, is not the world's and
+  runs no chain.
+- **Per effect, at load.** Lower the effect's model and text (`Effect::desc`, `preprocessedSource`); each constant buffer of the
+  lowering must have its bytes in `Effect::values` (log: `[ORG] Effects11: <effect> parsed and lowered`). Samplers come from
+  their state blocks (`SamplerDesc` as the `D3D11_SAMPLER_DESC` FX11 makes); bare `SamplerState`s take D3D11's default.
+  `ResourceName` textures are Effects11's loaded files, imported with `FrameAnchors::ImportTexture`. Blend and rasterizer states
+  become the pipeline's: a pass that sets none keeps the last one set, as FX11's Apply does, back to EffectManager's after CS's own
+  draws; the blend factor is set on the list. Depth-stencil state does nothing (no depth view is bound). A pass whose sample mask
+  lacks sample 0, or that sets hull or domain shaders, draws nothing on D3D11 and is left out; a compute shader on a pass is
+  ignored. `cbuffer` variables are copied into their region.
+- **Skipped files.** A `.fx` file the graph cannot run (encrypted, a parse or lowering error, a geometry shader or UAV, a pass
+  DXC or the pipeline rejects) is skipped until the next reload: the chain runs without it, or not at all without
+  `enbeffect.fx`. The Effects11 editor's status lists each skipped file and why (`ORGFxRuntime::GraphSkips`).
+- **Programs.** Each pass is a `RasterProgram` from generated text (the same text for both stages, entries `OrgFxVS`/`OrgFxPS`,
+  `-HV 2018`), keyed by technique, pass and target format. The chain's programs are one declared program whose key lists every
+  program the plan asks for: the programs lane compiles them before the revision that uses them starts, so the render thread
+  never compiles.
 - **Plan.** `Planner::Build` replays `ExecuteEffects` in order and resolves FX11's ping-pong into fixed graph textures
   (`Effects11::<name>`): the tonemap's input (kMAIN, or another target with an upscaler on) copied into `Original`, a
   graph texture with a UAV, since engine targets may have none (a plain copy when the format and size match, as
   `CopyResource`, else CopyPS); colour correction of `Original` in place; `enbdepthoffield.fx` (Aperture, ReadFocus and
   Focus into kept 1x1/16x16 textures with history copies, then its chain into `HDRTemp`/`HDRTemp2`, copied back over
   `Original`; later effects read this frame's aperture as `TextureAperture`); then `Original` copied into kMAIN when kMAIN
-  has an RTV (FX11 leaves its corrected image there), before the output copy; the downsample to 1024, 512 and 256 (three textures, since
-  FX11 binds single mips only; each a bilinear half of the one before, which is the box filter GenerateMips gave); the
-  bloom and lens chains (`Effect::ExecuteTechniqueSequence`'s rule, `RenderTarget` annotations to the `RenderTarget*`
-  textures); adaptation (sun mask, `Downsample`, `Draw`, then a copy into `AdaptationHistory` for the next frame);
-  enbeffect.fx into `SDRTemp`/`SDRTemp2` (or a plain copy of `Original` when no technique wrote the chain); postpass with
-  `Scratch` as its temp; the dithered copy into the tonemap's output. Slots resolve, in order: a file, `TextureColor`
-  (the chain input), `TextureDepth`, a `RenderTarget*` texture, the effect's named inputs (`TextureOriginal`,
-  `TextureBloom`, `TextureLens`, `TextureAdaptation`, `TextureDownsampled`, `TextureCurrent`, `TexturePrevious`), else
-  a 1x1 black texture (FX11's null view). A slot that names the pass's own target reads black, as D3D11 unbinds it.
-- **Shape.** The plan is one `FrameAnchors::Register` of client `cs.effects11`, one pass per step, made through
-  `RenderGraph::AnchorPasses`: CS's own draws (the copies, the downsamples, the sun mask), the colour correction dispatch
-  and the plain copies are its `Draw`, `Dispatch` and `Copy`. The .fx passes stay a pass of their own: they draw
-  Effects11's six-vertex quad, and one texture may fill several slots (black for every unbound one), which must stay one
-  declared use. A key of the screen size, the engine imports, the output's format and size, the effects that run, and each
-  selected chain and its `UIBinding` toggles registers a new plan when it changes. Value edits never do.
+  has an RTV (FX11 leaves its corrected image there), before the output copy; the downsample to 1024, 512 and 256 (three
+  textures, since FX11 binds single mips only; each a bilinear half of the one before, which is the box filter GenerateMips
+  gives); the bloom and lens chains (`Effect::ExecuteTechniqueSequence`'s rule, `RenderTarget` annotations to the
+  `RenderTarget*` textures); adaptation (sun mask, `Downsample`, `Draw`, then a copy into `AdaptationHistory` for the next
+  frame); enbeffect.fx into `SDRTemp`/`SDRTemp2` (or a plain copy of `Original` when no technique wrote the chain); postpass
+  with `Scratch` as its temp; the dithered copy into the tonemap's output. Slots resolve, in order: a file, `TextureColor`
+  (the chain input), `TextureDepth`, a `RenderTarget*` texture, the effect's named inputs (`TextureOriginal`, `TextureBloom`,
+  `TextureLens`, `TextureAdaptation`, `TextureDownsampled`, `TextureCurrent`, `TexturePrevious`), else a 1x1 black texture
+  (FX11's null view). A slot that names the pass's own target reads black, as D3D11 unbinds it.
+- **Shape.** The plan is one client, `cs.effects11`, declared on the display size and Effects11's settings, with one pass per
+  step made through `RenderGraph::AnchorPasses`: CS's own draws (the copies, the downsamples, the sun mask), the colour
+  correction dispatch and the plain copies are its `Draw`, `Dispatch` and `Copy`. The .fx passes stay a pass of their own: they
+  draw Effects11's six-vertex quad, and one texture may fill several slots (black for every unbound one), which must stay one
+  declared use. The client's key reads the shape (the effects that run, each selected chain and its `UIBinding` toggles) and
+  the built programs. The tonemap's targets and the loaded effects are not frame variables: `Prepare` observes them and a change
+  plans again at the next revision. A new plan, its program builds and its textures' new versions switch in together. Value
+  edits never plan again.
 - **Values.** The commit runs `EffectManager::UpdateEffectValues` per effect (weather and time-of-day blending, the ENB SDK
   globals, extern bindings, the effect's own), all writing `Effect::values`, copies its constant buffers into the effect's
-  image at the lowering's regions, and writes one latch region per pass with that pass's `ScreenSize`. Colour
-  correction, the sun mask (`ENBAdaptation::SunMaskConstants`, a mask that changes nothing when the procedural sun is off)
-  and the copies' dither are latch regions too. Handles are in the push block (the FX compiler's lowering).
+  image at the lowering's regions, and writes one latch region per pass with that pass's `ScreenSize`. Colour correction, the
+  sun mask (`ENBAdaptation::SunMaskConstants`, a mask that changes nothing when the procedural sun is off) and the copies'
+  dither are latch regions too. Values never go in the push block, so recordings stay reusable; the handles do. The commit
+  runs the plan the frame's schedule holds, which may be older than the newest, with the values that plan was made for (held,
+  so a reload does not free them). A reload after the plan runs the plan's last values until the new plan switches in.
 - **Lifetimes.** Textures that FX11 reads across frames, or reads when their chain did not run (bloom, lens, HDRTemp, the
-  `RenderTarget*` set, the adaptation pair), are History; the SDR pair, Scratch, the downsamples and the sun mask are
-  Transient (aliased). Kept textures start at zero, as DXVK's D3D11 textures: a plan adds a one-shot pass
-  (`PassDesc::once`) that only clears each kept texture not cleared yet, through a render target, since they have no UAV.
-  The shape's executed signal marks them cleared for later plans; the clears are not part of the key, so they cost no
-  second registration.
-- **Snapshots.** Each shape keeps what its commit reads: the effect's values (held, so a reload does not free them), the
-  regions, the values size and the `ScreenSize` offset, and the input and output imports it was planned for. A new shape
-  runs only from the next graph build, so a run may still hold the older one. The commit cannot tell which, so it writes
-  both latches; the new shape's `executed` signal (`ClientDesc::executed`) then makes it the running one. A shape claims
-  the frame only when its input and output are this frame's, and leaves the frame to FX11 when an effect was reloaded
-  after the plan.
-- **Failure.** A graph failure (`onFailed`), or an exception out of `Prepare` or the commit, returns Effects11 to FX11
-  for the session: `[ORG] Effects11 returns to FX11 for the session: <what>`. After a failed commit the next `Prepare`
-  unregisters the passes. Nothing is thrown into the engine's call.
-- **Text.** `D3DPreprocess`'s blob ends with the string's NUL; `Effect` drops it before keeping the text, and the lexer
-  skips a NUL as whitespace (it was Rudy's `enbbloom.fx` "unexpected character at global scope" on the last line).
+  `RenderTarget*` set, the adaptation pair), are kept; the SDR pair, Scratch, the downsamples and the sun mask are transient
+  (aliased). Kept textures start at zero, as DXVK's D3D11 textures do: a plan adds a one-shot pass (`PassDesc::once`) that
+  only clears each kept texture not cleared yet, through a render target, since they have no UAV.
+- **Failure.** A file the graph cannot run is skipped (above). Any other plan, build or commit failure is fatal
+  (`RenderGraph/Fatal.h`): the message names what failed.
+- **Text.** `D3DPreprocess`'s blob ends with the string's NUL; `Effect` drops it before keeping the text, and the lexer skips
+  a NUL as whitespace.
 
-Not supported yet (the frame stays on FX11, logged):
+Not supported (the file is skipped, as above):
 
-- Geometry shaders (BasicRHI has no geometry stage) and UAVs (ORG has no owned null UAV view to stand in for FX11's
-  unbound one).
-- Encrypted presets (section 2). A file the runtime cannot lower or build is skipped the same way: the chain runs without
-  it, and the Effects11 editor's status lists the file and why (`ORGFxRuntime::GraphSkips`). A reload tries the files
-  again.
+- Geometry shaders (BasicRHI has no geometry stage) and UAVs (ORG has no owned null UAV view to stand in for FX11's unbound
+  one).
+- Encrypted presets (section 2).
 - A pass that reaches more than 28 textures and samplers.
-- GPU timers per pass, and `Effects11::<effect> Pass <n>` profiler zones.
+
+There are no GPU timers or profiler zones per `.fx` pass.
 
 ### Testing
 
-The game instance's preset (Picta Aurbis) ships no `.fx` files, so FX11 logs that `enbeffect.fx` is missing and Effects11
-stays off. Rudy ENB for Obsidian Weathers lowers and compiles completely: install its
-`D:\Modlists\NordicSouls\mods\Rudy ENB for Obsidian Weathers\Root\enbseries.ini` and `Root\enbseries\` (all
-`.fx`, `.fxh`, `SMAA.h`, `Modular Shaders\`, LUT and SMAA textures) as an MO2 mod above Picta (files at the mod's
-root, as Picta's are). Its `[EFFECT]` section runs bloom, adaptation (with the procedural sun mask), enbeffect and
-postpass, with lens and depth of field off. Scenarios: `tools/cs-ab/scenarios/fx-org0.env` (FX11) and `fx-org1.env`
-(ORG); compare their shots. In the `fx-org1` log look for `[ORG] Effects11: <effect> parsed and lowered`, `[ORG]
-Effects11 runs on the render graph: N passes`, and no `[ORG] Effects11 runs on FX11` or `[ORG] SPIR-V build` errors.
+The cs-test configs `effects11` (the chain and the rays changed mid-session) and `effects11-programs` (the programs lane's
+builds) cover the runtime; each names what it needs in its header. They need a preset whose `.fx` files the runtime can
+parse, and "Post Processing Mode" set to "Effects11" in the saved settings for the run. Compare the shots of a graph mode
+with the same config on `d3d11` (FX11). In the log look for `[ORG] Effects11: <effect> parsed and lowered`,
+`[ORG] Effects11: FX chain built for the next revision`, and no skipped files or `[ORG] SPIR-V build` errors.
 
 ## 4. Out of scope
 
-- Encrypted (`KIEFX`) presets: CS only sees the `fx_5_0` binary. They run on FX11 with the graph off; the graph skips them.
+- Encrypted (`KIEFX`) presets: CS only sees the `fx_5_0` binary. They run on FX11 on the plain D3D11 path; the graph skips
+  them.
 - Geometry, hull, domain and compute shaders in `.fx`, stream output, UAVs, `shared` variables and effect pools, dynamic
-  shader linkage (`interface`), MSAA textures. Parsed and reported; an effect using geometry shaders or UAVs stays on
-  FX11. A compute shader on a pass is ignored and a pass with hull or domain shaders is left out, as their draws do on D3D11.
+  shader linkage (`interface`), MSAA textures. Parsed and reported; an effect using geometry shaders or UAVs is skipped. A
+  compute shader on a pass is ignored and a pass with hull or domain shaders is left out, as their draws do on D3D11.
 - DX9-style render states (`ZEnable`, `AlphaBlendEnable`) and `sampler_state` initializers: parsed and reported.
-- The CS-owned Effects11 shaders (volumetric rays, sun rays, colour correction): W4 ports them as ordinary dual-target
-  shaders; this runtime only schedules them in the same anchor.
-- `enbeffectprepass.fx`, `enbunderwater.fx`, `enbsunsprite.fx`: Effects11 does not run them today.
+- The CS-owned Effects11 shaders (volumetric rays, sun rays, colour correction) are ordinary dual-target shaders with
+  their own graph passes; this runtime only schedules colour correction and the sun mask in the same anchor.
+- `enbeffectprepass.fx`, `enbunderwater.fx`, `enbsunsprite.fx`: Effects11 does not run them.
 
 ## 5. Risks
 
 - **FXC-only HLSL.** DXC rejects some code FXC accepts (implicit conversions that become errors, `sampler2D`/`tex2D`,
-  uninitialised `out`, literal-int overload ambiguity, `half`). Mitigation: `-HV 2018`, a compile-error log per pass,
-  fallback to FX11. Measure with the corpus once lowering exists.
-- **Numerics.** DXC/SPIR-V and FXC/DXBC differ slightly; screenshot A/B (FX11 vs `CS_ORG_FX=1`) is the acceptance test,
-  not bit equality.
+  uninitialised `out`, literal-int overload ambiguity, `half`). `-HV 2018` covers part of it; a file DXC rejects is skipped
+  with DXC's messages in the log.
+- **Numerics.** DXC/SPIR-V and FXC/DXBC differ slightly; a screenshot comparison against FX11 is the acceptance test, not
+  bit equality.
 - **Stage linking.** Location assignment from semantics must match on both sides; a preset whose PS reads a semantic the
   VS does not write gets a zero-filled input on FX11 and must get the same here (the wrapper initialises it).
 - **Defaults the evaluator cannot compute.** Rare (`= 1.0/2.2` is handled; function calls are not). Such variables
-  report a diagnostic; the runtime then compiles a one-off probe or falls back.
-- **Compile time.** About 50-100 pass stages per preset. The shader store caches by source hash; first load is slower
-  than FX11's single `fx_5_0` compile.
-- **Shape rebuilds** when the user toggles bound techniques in the editor: one graph build per toggle.
-- **Preset text patches** (`ShaderPatches.json`) were written against FXC; they apply unchanged because they patch text.
+  report a diagnostic.
+- **Compile time.** About 50-100 pass stages per preset. The shader store caches them; a first load compiles more than
+  FX11's single `fx_5_0` compile.
+- **Shape changes** when the user toggles bound techniques in the editor: one new plan per toggle.
+- **Preset text patches** (`ShaderPatches.json`) are written against FXC; they apply unchanged because they patch text.
 
-## 6. Next steps
+## 6. Extension API
 
-- GPU timers per pass, and the rest of the "not supported yet" list (section 3).
-
-## 7. Extension API
-
-An FX runtime is a likely extension-API piece: a plugin hands CS an `.fx` file (or text) plus the textures it binds by
+An FX runtime is a likely piece of a plugin API: a plugin hands CS an `.fx` file (or text) plus the textures it binds by
 name, and gets its techniques run as ORG passes at an anchor, with the UI variables exposed through CS's menu. The FX
-compiler is a library in ORGModuleServices for that reason. Entries are in
-[org-extension-api-notes.md](./org-extension-api-notes.md).
+compiler is a library in ORGModuleServices for that reason.

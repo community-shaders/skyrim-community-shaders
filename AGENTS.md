@@ -22,7 +22,10 @@ with `docs/development/render-thread.md`.
 
 ### Project Type
 
-SKSE plugin providing advanced DirectX 11 graphics modifications for Skyrim SE/AE.
+SKSE plugin providing advanced graphics modifications for Skyrim SE/AE. The game draws through D3D11; Community Shaders runs it
+through DXVK and renders through OpenRenderGraph (ORG) on Vulkan or D3D12. In native mode ORG draws the frame itself, on a
+render thread of its own or, with "Multithreaded engine" off, in step with the game's update. The plain D3D11 path (no DXVK, no
+render graph) is also selectable.
 
 ### Essential Commands
 
@@ -43,7 +46,7 @@ SKSE plugin providing advanced DirectX 11 graphics modifications for Skyrim SE/A
 - `TRACY_SUPPORT=ON` - Enable Tracy profiler integration
 - `SC_UNITY_BUILD=ON` (on in `Dev-Fast` and presets that inherit it) - Compile `src/Features/DrawcallLimitFix/` and `src/RenderGraph/` in batches of 8 files
 
-**Keeping builds fast** (measurements and details: `docs/development/build-speed.md`):
+**Keeping builds fast** (reasons and details: `docs/development/build-speed.md`):
 
 - Do not include often-edited render-graph headers (`Frame/FrameDescription.h`, `Frame/RecipeTable.h`) from widely included headers (DCLF's `Api/*.h`, `RenderGraphRuntime.h`). Include the narrow header (`Frame/SegmentId.h`) or forward-declare.
 - `include/PCHRenderGraph.h` takes only stable submodule headers, never project headers and never Vulkan or volk headers. Do not add project headers to `include/PCH.h`.

@@ -22,8 +22,8 @@ Related pages, not repeated here:
   thread through a borrowed BasicRHI recorder. It also has a pipeline service (`org.pipelines`: `create_pipeline` against the
   host's bindless layouts), `QueueBufferUpload` during prepare, `GetRuntimeInfo` (backend, capability bits), device-lost and
   shutdown callbacks, and per-contributor diagnostics.
-- **CS does not host it now.** An earlier host exported nothing a plugin could use, so it was removed. A table of exported
-  game targets has to come first. CommunityShaders.dll exports only its SKSE entry points today.
+- **CS does not host it.** A host that exports nothing a plugin can use is no help: a table of exported game targets has to
+  come first. CommunityShaders.dll exports only its SKSE entry points.
 - **CS's internal extension points**, which a public API would expose a part of:
   - frame anchors and anchor passes (`src/RenderGraph/FrameAnchors.h`, `AnchorPasses.h`): `Overlay` runs CS's ImGui at order
     key 1000; `Present`, `HDROutput` and `Capture` follow;
@@ -255,8 +255,8 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
    plus ORG's contributor ABI and SWF as separate tables a plugin finds through it?
 2. **Adoption cost.** For ImGui plugins, ship a drop-in backend file (a plugin swaps `imgui_impl_dx11` for it), a C hand-off
    call, or both? Most consumers here are ImGui.
-3. **Guest.** Keep plugins' D3D11 paths in guest and use the API only in native, or route guest through the API too? Since
-   2026-12-07 ImGui plugins draw unchanged in guest and native (ForeignDraws' side device), so the API is for what that cannot
+3. **Guest.** Keep plugins' D3D11 paths in guest and use the API only in native, or route guest through the API too? ImGui
+   plugins already draw unchanged in guest and native (ForeignDraws' side device), so the API is for what that cannot
    do: no frame of lag, and access to engine textures.
 4. **Overlay timing.** Where does the after-world overlay sit relative to TAA, the upscaler and tonemapping, and at which
    resolution does its depth come?

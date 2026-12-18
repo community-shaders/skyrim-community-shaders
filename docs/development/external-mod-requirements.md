@@ -322,7 +322,7 @@ so the race is between the plugin and the engine, not CS.
 
 **CS's workaround** (`src/Simulation/Lane/Lane.cpp`, `Free()`; detection through `src/Compat`): while `cbp.dll` or `hdtSMP64.dll` is
 loaded, a narrow read window covers those two spots, so the tail's world-pass writers wait while the plugin writes
-(always on while one is loaded; the user kept the windows on 2026-12-02). It costs waits on the main thread at high NPC counts.
+(always on while one is loaded). It costs waits on the main thread at high NPC counts.
 
 **HDT-SMP's bones in the actor records** (`WriterPublish.cpp`, `Actors::PublishPhysicsActors`): HDT-SMP writes after the
 actor's world pass has published its record, and reports nothing, so the record would hold the world pass's bones. While
@@ -385,9 +385,9 @@ in compute shaders on the D3D11 immediate context, then copies the result into t
 `CopySubresourceRegion`.
 
 **What CS does:** under the render graph, other plugins' writes into engine or CS textures are dropped and logged once per call
-site, in both native and guest: copies, updates, mip generation and clears. Their reads of those textures still work. In guest the
-copy used to run at once on DXVK's immediate context, while the dispatches that fill its source were deferred to the present, so
-an empty texture landed in `kMAIN` and the world went black. With the write dropped, the world draws normally and CinematicDoF's
+site, in both native and guest: copies, updates, mip generation and clears. Their reads of those textures still work. Replayed as it is, the
+copy would run at once on DXVK's immediate context, before the dispatches that fill its source (deferred to the present), so
+an empty texture would land in `kMAIN` and the world would go black. With the write dropped, the world draws normally and CinematicDoF's
 effect does not appear.
 
 **Why CS does not replay the write:** writing into the engine's scene textures from outside the frame sidesteps the render graph's

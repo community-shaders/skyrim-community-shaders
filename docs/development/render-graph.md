@@ -59,7 +59,7 @@ wait on another queue splits that list:
 
 1.  At the epoch's point, `ExecuteEpoch` commits the ticket (`SubmitEpoch`) on the render thread. ORG's submission thread
     finishes it (admission, upload lists, handoffs, ledger commits, the compute queue's batches); the graphics batches come back
-    as an `ExternalEpochExecution` of ordered segments, handed out at the commit and filled in on that thread (2026-11-25).
+    as an `ExternalEpochExecution` of ordered segments, handed out at the commit and filled in on that thread.
 2.  `Impl::EmitEpoch` puts one deferred command in DXVK's stream (`dxvkEmitDeferredExternalCommands`) at the epoch's place.
     DXVK's CS thread runs `RecordDeferredEpoch` there: it waits until the execution is finished
     (`ExternalEpochExecution::WaitFinished`; the submission thread is normally done long before), then records each segment as
@@ -74,7 +74,7 @@ wait on another queue splits that list:
     external home states, every epoch returns them to that layout on the graphics queue, where DXVK uses them between the epochs.
     Memory dependencies against D3D11 are the queue-boundary barriers (below).
 
-In the tours (2026-11-01), DXVK's command list is split 1.3 times a frame by the epochs (the Z-prepass's compute entry),
+In tours through the world, DXVK's command list is split 1.3 times a frame by the epochs (the Z-prepass's compute entry),
 against 6 when every epoch enqueued its batches.
 
 ### The compute and copy queues
@@ -104,23 +104,22 @@ A pass that touches a resource only DXVK's families may use (an exclusive import
     signals it at the epoch's place, and ends DXVK's command list there when either queue waited for it.
 -   **Frame generation.** FSR-FG (sl.fsr_g) composes on DXVK's graphics queue and two extra graphics-family queues; it uses
     no compute queue. Its present runs on DXVK's submission thread, which holds DXVK's submission lock through it, and waits
-    there for the frame's GPU work. Until 2026-11-26 ORG's compute submitter took that lock (`LockSubmissionQueue`, which also
-    waits for DXVK's queued submissions), so a compute batch the frame's graphics work waited for could not be submitted until
-    the present returned: guest+fg hung 8 runs of 8 with async compute on. With that fixed, the uploader
-    (same lock) closed the same cycle. ORG's compute, copy and upload queues are ones DXVK never submits to, so their submitters
-    now take `dxvkLockQueueSubmissions` (DXVK holds it around each of its own `vkQueueSubmit` calls, never across a present)
+    there for the frame's GPU work. A submitter that took that lock (`LockSubmissionQueue`, which also waits for DXVK's queued
+    submissions) could not submit a compute batch or upload the frame's graphics work waits for until the present returned, and
+    the frame would hang. ORG's compute, copy and upload queues are ones DXVK never submits to, so their submitters
+    take `dxvkLockQueueSubmissions` (DXVK holds it around each of its own `vkQueueSubmit` calls, never across a present)
     instead of DXVK's submission lock (a submission beside one of DXVK's once faulted the GPU, dclf-architecture.md).
     The compute queue's batches may wait for an entry point DXVK has not submitted yet (the CS thread recorded it, the
     submission thread has not reached it). So nothing may wait for the whole device while it holds DXVK's submissions back:
-    that wait never ends. Two did until 2026-11-26: DXVK's `waitForIdle` at a swapchain rebuild, which held
-    DXVK's queue lock through `vkDeviceWaitIdle`, and FFX's frame generation swapchain, which ends `waitForPresents` with
-    `vkDeviceWaitIdle` inside its present on DXVK's submission thread. DXVK now waits for its own queues only, and sl.fsr_g
+    that wait never ends. So DXVK's `waitForIdle` at a swapchain rebuild waits for its own queues only (not
+    `vkDeviceWaitIdle` under its queue lock), and FFX's frame generation swapchain, which ends `waitForPresents` with
+    `vkDeviceWaitIdle` inside its present on DXVK's submission thread, does not wait for the device either: sl.fsr_g
     points FFX's `vkDeviceWaitIdle` import at a function that does nothing (FFX has waited for its own queues by then).
 -   **Exit.** Every submission also signals its queue's exit timeline (`computeExit`, `copyExit`). The stream waits for both
     after the epoch. An epoch that `ExecuteExternalEpoch` submits (DCLF's sites) ends at `EmitExternalEpoch` (the caller's
-    recording per segment) or `CloseExternalEpoch` (its segments signalled unexecuted). Before 2026-11-12 nothing closed those epochs. The next epoch then added their exit wait to
-    DXVK's command list without a flush. When the compute work waited for a segment in that list, the list waited for itself
-    and the GPU stopped (the map menu in latch-census-short, t5 stuck one value below the run that carried t6).
+    recording per segment) or `CloseExternalEpoch` (its segments signalled unexecuted). An epoch left open would make the next epoch add its exit wait to DXVK's command
+    list without a flush; when the compute work waited for a segment in that list, the list would wait for itself and the GPU
+    would stop.
 -   **Stream-order guard.** DXVK puts an external command's waits at the start of the submission that holds it, and its signals
     at the end. Before the stream waits for compute or copy work in an external command emitted on the render thread
     (EmitExternalCommands; the epochs' deferred commands rely on ORG's splits and never fired the guard), the runtime checks what
@@ -135,14 +134,12 @@ A pass that touches a resource only DXVK's families may use (an exclusive import
     timelines) and marked `PENDING` while not reached. The hang watchdog logs it (`[HANG] render graph stream order:`).
 -   **Submission.** Each queue's submissions go through one thread of its own (`ComputeSubmitter`), under DXVK's submission
     lock.
--   **Not the uploader's queue.** Until 2026-11-29 the copy queue shared the uploader's when DXVK had no spare transfer queue:
+-   **Not the uploader's queue.** The copy queue never shares the uploader's, because a shared queue deadlocks:
     -   Graph copies wait for DXVK's stream, the uploader's batches wait for frames in flight, and the stream waits for both.
     -   A batch blocked on the queue holds back whatever is behind it. A graph copy ahead of the frame values' signal
-        deadlocked the GPU (seen on 2026-11-01).
-    -   So both threads waited for a submission's points on the CPU (`WaitForPoints`) before submitting.
-    -   Guest's copy submitter then had almost nothing to submit, so the copy kind
-        aliases the graphics queue there instead: no CPU waits, no shared queue, one thread
-        fewer. With a spare transfer queue the copy submitter submits with the batch's waits, for the GPU.
+        deadlocks the GPU.
+    -   Without a spare transfer queue, the copy kind aliases the graphics queue instead: no CPU waits, no shared queue, one
+        thread fewer. With a spare transfer queue the copy submitter submits with the batch's waits, for the GPU.
 -   **Which queues can be the copy queue.** The RTX 5080's transfer family has two queues, DXVK's and the uploader's.
     -   DXVK's cannot be shared: its relocation barrier (`setSubmissionBarrier`) blocks that queue on the graphics queue.
     -   Never a compute family: a 256 MB upload took 144 ms during a 150 ms dispatch there, and 4.8 ms on the transfer family.
@@ -170,23 +167,21 @@ stream has reached the queue, then submit directly under DXVK's queue lock, so t
 is preserved.
 
 BasicRHI's Vulkan `q_submit` serialises a submission only on its queue's `accessMutex`; it no longer holds the device-wide
-`timelinesMutex` across the submit and the host hook. Before (2026-10-14), the render thread's epoch submission
-(`ORG.Frame.SubmitPackets`) waited 20-40 ms behind a copy-queue upload (`CopyQueueUploadService`, which reaches the queue
-through DXVK's `LockSubmissionQueue`); it is now at most 0.88 ms. `sc_present` still holds `timelinesMutex` across the
-present (SARP and BasicRenderer only).
+`timelinesMutex` across the submit and the host hook, so the render thread's epoch submission (`ORG.Frame.SubmitPackets`)
+does not wait behind a copy-queue upload (`CopyQueueUploadService`, which reaches the queue through DXVK's
+`LockSubmissionQueue`). BasicRHI's own `sc_present`, which CS does not use, holds `timelinesMutex` across the present.
 
 ## Hazard: external Vulkan work directly after a graph epoch
 
 **Rule.** No third-party Vulkan command buffer that goes through DXVK's interop may run on the GPU directly behind a graph
 epoch's command buffer. That covers Streamline's DLSS, FSR, XeSS, DLSS-G and FSR-FG, and any future FidelityFX, NRD or vendor SDK.
 DXVK work that binds image descriptors must sit between them. Today that is `Upscaling::SeparateFromGraphEpochs()`
-(`src/Features/Upscaling.cpp`): call it, or a shared helper if it ever moves, immediately before such work. Found at the Sleeping
-Giant Inn, 2026-10-12/13.
+(`src/Features/Upscaling.cpp`): call it, or a shared helper if it ever moves, immediately before such work.
 
 **Mechanism, as far as it is known.** This is inferred from black-box experiments, not proven.
 
 -   A Streamline plugin requests `VK_EXT_descriptor_heap`; the log says "requested by a plugin(s) added".
--   With DXVK on descriptor heaps (NVIDIA's default until 2026-10-25; now opt-in), the render graph is granted that extension through `DxvkLoader`'s
+-   With DXVK on descriptor heaps (opt-in), the render graph is granted that extension through `DxvkLoader`'s
     `dxvkRequestDeviceFeatures` (see Device features above). So Streamline's features run on the descriptor-heap path.
 -   Graph epochs bind the graph's descriptor heaps.
 -   Seen in that configuration (found when DXVK still ran on descriptor buffers beside the graph's heaps); not re-checked with
@@ -850,7 +845,7 @@ shadow passes declare.
 -   Drawcall Limit Fix's own resource changes rebuild its epochs: new resources need new passes to declare them. Shadow view slots
     grow to the views counted (not with headroom), since every slot holds the scene's casting bound.
 -   Client registrations and one-shot passes rebuild their anchors. A port that registers per event should register once and
-    gate per run (Phase 5 rule).
+    gate per run.
 -   A producer must not replace what it published during play. Terrain Shadows made new textures for each worldspace's
     heightmap and published them again: `1111-151930-p35-p5-all-census-dclf-take-host` logged 53 rebuilds `published resource
     'TerrainShadows::ShadowHeight' replaced` and 25 `... added, which a build skipped` (two worldspace changes, every epoch
@@ -959,7 +954,7 @@ they are ported.
 -   **Blend factor.** A kept recording fixes the blend constants, so a factor that follows a setting cannot be one. The ORG
     COD Bloom upsample, which D3D11 blends by `D3D11_BLEND_BLEND_FACTOR`, returns the factor in alpha and blends by `SrcAlpha`
     with alpha masked out of the write (`ORG/ORGCODBloom.cpp`).
--   **Not covered yet:** a viewport smaller than the render area, or a separate scissor, waits for P0.4.
+-   **Not covered:** a viewport smaller than the render area, or a separate scissor.
 
 ## ImGui on the graph
 
@@ -1007,9 +1002,7 @@ On the C++ side (`src/RenderGraph/ShaderBindings.h`, over ORG's `Render/ShaderBi
     and dispatches. Raster passes give `ShaderBindings::Data(block)` as `DrawDesc::constants`.
 -   **DXIL.** The ORG expansion compiles to DXIL unchanged (`tools/check-dual-target-shaders.py` builds both). BasicRHI's D3D12
     layout already matches it: the program's push range (set 0, binding 0) becomes root constants at `b0`, and the root
-    signature has `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED` and `SAMPLER_HEAP_DIRECTLY_INDEXED` (`rhi_dx12.cpp`). What P7.2 still
-    needs on CS's side: the binary format as a parameter of `ProgramBuild::MakeRequest` (SPIR-V is fixed there today, with
-    `BASICRHI_SHADER_API_VULKAN`).
+    signature has `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED` and `SAMPLER_HEAP_DIRECTLY_INDEXED` (`rhi_dx12.cpp`).
 ## Native mode
 
 `CS_ORG_NATIVE=1` runs without DXVK. CS creates a BasicRHI Vulkan device
@@ -1209,8 +1202,8 @@ allocations and sub-allocators' ranges, native D3D12 and guest mode.
 ## Tripwire handles
 
 These stand in the engine's `ID3D11*` and `IDXGISwapChain` fields once ORG owns what is behind
-them (`src/RenderGraph/Engine/Tripwire/Tripwire.h`). P4.2-P4.6 install them, each for its creation
-functions. The engine side of P4.1 (which interfaces the engine asks for, the guest device's pointers) is in
+them (`src/RenderGraph/Engine/Tripwire/Tripwire.h`). Each engine port installs them for its creation
+functions. Which interfaces the engine asks for, and the guest device's pointers, are in
 [engine/tripwire-handles.md](engine/tripwire-handles.md).
 
 -   **What a handle does.** IUnknown works (atomic count, Release from any thread). `QueryInterface` answers only the
@@ -1265,7 +1258,7 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | --- | --- |
 | `CS_ORG=0` | No feature request and no graph: every feature stays on D3D11. Native mode and guest mode run every engine and CS port; there is no switch per port. |
 | `CS_ORG_NATIVE=1` | No DXVK: CS creates a BasicRHI Vulkan device, the engine's device, context and swap chain are tripwire handles over it, the graph runs natively and ORG presents ("Native mode"). A conflicting switch or a feature that needs DXVK stops the start with a message that names it. Logs `[ORG native] stage <n>: ...` per startup stage. |
-| `CS_ORG_NATIVE_VALIDATION=1` | With `CS_ORG_NATIVE=1`, BasicRHI creates the device with Vulkan validation (P6.4). |
+| `CS_ORG_NATIVE_VALIDATION=1` | With `CS_ORG_NATIVE=1`, BasicRHI creates the device with Vulkan validation. |
 | `CS_ORG_NATIVE_BACKEND=d3d12` | Native mode's device: `vulkan` (default) or `d3d12` ("Native mode on D3D12"). It needs `CS_ORG_NATIVE=1` and a build with `CS_ORG_D3D12` (default on); without either the graph is off with that reason. With `CS_ORG_NATIVE_VALIDATION=1` the D3D12 debug layer is on, and `SARP_D3D12_GPU_VALIDATION=1` adds GPU-based validation. |
 | `CS_ORG_PIPELINE_CACHE=0` | No on-disk pipeline cache. By default the graph's device keeps one in `Data/ShaderCache/v3/pipelines-vulkan.bin` (guest and native Vulkan) or `pipelines-d3d12.bin`, saved a few seconds after each burst of new pipelines; `[ORG] pipeline cache` lines report it. |
 | `BASICRHI_D3D12_RESET_TRACE=1` | BasicRHI's D3D12 backend keeps the stack of each command list's last reset, and logs it with the warning for a list reset while it records. |
@@ -1278,7 +1271,6 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | `org:refresh[=<graph id>]` | A test command (`src/RenderGraph/Testing/OrgCommands.h`), not a variable: at the next adoption point, the graphs that looked that id up are built again (every graph without one), through `Builds::Ask`. For stress runs. `org:rebuild` builds every graph again. |
 | `CS_ORG_VRAM_SOURCE=org` | VRAM attribution (`Vram::Current`, the memory window, `dclf:vram-json`) and texture streaming's budget read the device's memory from BasicRHI (`VK_EXT_memory_budget`: video and system memory, with AMD's clamp flagged) and ORG's allocator by owner label (`Vram/OrgMemory.cpp`), instead of DXVK's heap reports. DXVK's resources are still listed while it is loaded. The JSON's `heapSource` says which applied. |
 | `ORG_RELOCATION_STRESS=<n>` | ORG moves n resources marked ReadOnly at each relocation commit: a new backing, a copy, and new bindless indices, to test the follow path. ORG reads it, and `RenderGraphRuntime::Initialize` passes the switch on (`Service::SetStress`). CS marks a resource ReadOnly once its last write was submitted (`RenderGraph::Relocation::Seal`: Terrain Shadows' heightmap, Volumetric Lighting's noise volume). The VRAM JSON's `relocation` object counts moves, ignored moves by reason and retirements; the ledger shows "Relocations awaiting retirement". Screenshots should match a run without it. `ORG_RELOCATION_STRESS_FRAMES=<n>` stops it after n frames: what its moves left behind must be gone from the next block reports (`ORG_BLOCK_REPORT`). While it runs, a few old copies stay, because the resource moves again before every frame slot has recorded the last move. |
-| `CS_UPDATE_RATE_CAP=1` | The game thread waits after each update's render half for the next slot of the update-rate cap (Advanced "Update Rate Cap", default 60 per second; `Snapshot::PaceGameUpdate`). Test only until the render thread exists (render-thread roadmap phase 7); the engine's Present still paces the game. |
 | `CS_UPSCALE_UNFOCUSED`, `CS_SL_VERBOSE`, `CS_FORCE_FSR_FG` | Upscaling and frame generation diagnostics, read through `Switches`: frame generation and HDR while unfocused (dclf-validation.md), Streamline's verbose log, and forcing the FSR frame generation path. |
 | `CS_VK_DRIVER_TRACE`, `CS_VK_PRIORITY`, `CS_VK_CLIENT_PRIORITY`, `CS_VK_SPILL` | The Vulkan driver trace and residency experiments (`Upscaling/VkDriverTrace.cpp`), described in [vram-spill-lab.md](./vram-spill-lab.md). |
 | `CS_ORG_TRIPWIRE_LOG=1` | Log every tripwire call site with its count ("Tripwire handles"): `[ORG] tripwire report (<reason>)`, a line per interface and one per site, every `CS_ORG_TRIPWIRE_LOG_INTERVAL` seconds (default 60, 0 = only at exit) when calls changed, and at exit. Without it each site still logs its first call (`[ORG] tripwire: <Interface>::<Method> from ...`). |
