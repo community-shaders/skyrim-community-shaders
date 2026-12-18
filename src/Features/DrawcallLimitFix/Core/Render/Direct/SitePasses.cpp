@@ -150,6 +150,17 @@ namespace DCLF::Direct
 			a_builder.ShaderResource(a_main.frameConstants, std::span<const org::SrvView>{});
 		}
 
+		/**
+		 * @brief What a CPU-driven colour site's draws read through the colour commit's frame record, as the GPU-driven colour passes
+		 * declare it. The frame textures' ids among them are what lets the colour commit read the published resources (Light Limit
+		 * Fix's local shadow data at t102 has no importable export), and they order those reads after their producers' writes.
+		 */
+		void DeclareColourRecordReads(org::PassBuilder& a_builder, const Draws::Resources& a_main)
+		{
+			Draws::DeclareFrameBuffers(a_builder, a_main);
+			DeclareFrameReads(a_builder, a_main);
+		}
+
 		SitePass::Textures MainColours(const Draws::Resources& a_resources)
 		{
 			return { a_resources.native.begin(), a_resources.native.begin() + a_resources.targetCount };
@@ -201,8 +212,12 @@ namespace DCLF::Direct
 		std::shared_ptr<org::RenderPass> ColourSite(const Api::PassContext& a_context)
 		{
 			const auto& main = *a_context.Main();
-			return MakeSitePass(Site::Colour, MainColours(main), { main.nativeDepth },
-				[resources = a_context.Main()](org::PassBuilder& a_builder) { DeclareFrameReads(a_builder, *resources); });
+			SitePass::Reads reads;
+			if (a_context.Conditions().cpuPipeline)
+				reads = [resources = a_context.Main()](org::PassBuilder& a_builder) { DeclareColourRecordReads(a_builder, *resources); };
+			else
+				reads = [resources = a_context.Main()](org::PassBuilder& a_builder) { DeclareFrameReads(a_builder, *resources); };
+			return MakeSitePass(Site::Colour, MainColours(main), { main.nativeDepth }, std::move(reads));
 		}
 
 		// forward: the forward range and refraction normals. The GPU-driven graph draws its forward family here too.
@@ -218,9 +233,7 @@ namespace DCLF::Direct
 			if (!conditions.cpuPipeline)
 				reads = [resources = a_context.Main()](org::PassBuilder& a_builder) { DeclareMainReads(a_builder, *resources); };
 			else
-				reads = [resources = a_context.Main()](org::PassBuilder& a_builder) {
-					a_builder.ShaderResource(resources->frameConstants, std::span<const org::SrvView>{});
-				};
+				reads = [resources = a_context.Main()](org::PassBuilder& a_builder) { DeclareColourRecordReads(a_builder, *resources); };
 			return MakeSitePass(Site::Forward, std::move(colours), { main.nativeDepth }, std::move(reads));
 		}
 
@@ -263,9 +276,7 @@ namespace DCLF::Direct
 					DeclareMainReads(a_builder, *main);
 				};
 			else
-				reads = [main = view->main](org::PassBuilder& a_builder) {
-					a_builder.ShaderResource(main->frameConstants, std::span<const org::SrvView>{});
-				};
+				reads = [main = view->main](org::PassBuilder& a_builder) { DeclareColourRecordReads(a_builder, *main); };
 			return MakeSitePass(Site::FirstPerson, MainColours(*view->main), { view->target }, std::move(reads));
 		}
 
