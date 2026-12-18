@@ -1,0 +1,78 @@
+# A weather's visual effect: the storm weather 0010A23C, whose effect (Azurite Weathers III: FXCameraAttachFluffs, a camera-attached
+# particle system) the engine attaches under the scene's "Weather" node beside the precipitation, at midday over Riverwood, the
+# camera level so the fluff is in front of it. Two shots a second apart, then exit. Needs Azurite Weathers III in the lab's modlist.
+# Compose it with a mode and compare: d3d11+weather-fx, native-vulkan+weather-fx, native-d3d12+weather-fx.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "0010A23C"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "fx"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "fx2"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["fx", "fx2"]
