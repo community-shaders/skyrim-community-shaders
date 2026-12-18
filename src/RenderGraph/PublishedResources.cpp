@@ -4,73 +4,58 @@
 #include "RenderGraph/PublishedResources.h"
 
 #include "EnginePorts/Engine.h"
-#include "EnginePorts/LoadingScreen/LoadingScreen.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
+#include "RenderGraph/HostHooks.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
 
-#include <OpenRenderGraph/Host/GraphHostClass.h>
-#include <OpenRenderGraph/Host/HostOptions.h>
-#include <Render/RenderGraph/RenderGraph.h>
+#include <ORGModuleServices/Host/PublishedGraphResources.h>
+
 #include <Resources/Buffers/VersionedBuffer.h>
 #include <Resources/GloballyIndexedResource.h>
 #include <Resources/VersionedTexture.h>
 
 #include <ankerl/unordered_dense.h>
 
-#include <algorithm>
-#include <atomic>
 #include <optional>
 #include <string>
 #include <vector>
 
+// The entries, their snapshots, the extension and the lookups are OMS's PublishedGraphResources. CS adds the twin and import
+// overloads, and which entry exports a D3D11 view.
 namespace PublishedResources
 {
 	namespace
 	{
-		constexpr const char* kExtensionId = "cs.org.published-resources";
+		org::services::host::PublishedGraphResources& Core()
+		{
+			static org::services::host::PublishedGraphResources s_core([] {
+				org::services::host::PublishedGraphResources::Desc desc;
+				desc.hooks = RenderGraph::MakeHostHooks();
+				desc.extensionId = "cs.org.published-resources";
+				desc.onIndexRead = [](std::string_view a_id, const std::source_location& a_where) {
+					if (RenderGraph::UndeclaredAccess::On())
+						RenderGraph::UndeclaredAccess::NotePublished(a_id, a_where);
+				};
+				// With the graph off the first user owns the entries, and another is logged once.
+				desc.ownerChecked = [] { return RenderGraph::Engine::GraphMode(); };
+				return desc;
+			}());
+			return s_core;
+		}
 
-		struct Entry
+		/** @brief What CS keeps beside a published entry: the D3D11 view readers find bound, and the twin whose export it is. */
+		struct ExportEntry
 		{
 			std::string id;
-			// A plain resource. Null for a slot, whose versions the entry never holds: a version held here would outlive its
-			// replacement for the session.
-			std::shared_ptr<org::Resource> resource;
-			// A versioned twin's slot. Every graph registers it as the id's resolver, so a resize is a new version, not a new resource.
-			std::shared_ptr<org::VersionedTexture> slot;
-			std::shared_ptr<org::VersionedBuffer> bufferSlot;  // the same for a declared buffer (Frame::DeclareBuffer)
-			std::optional<org::SRVViewType> view;  // none means the primary view
-			bool published = false;
 			const ID3D11ShaderResourceView* srv = nullptr;  // compared, never used
 			const GraphResources::Resource* twin = nullptr;  // its export is read through it while alive has not expired
 			std::weak_ptr<const void> alive;
-		};
-
-		/** @brief What every graph build registers. Immutable once stored. */
-		struct Snapshot
-		{
-			struct Registered
-			{
-				std::string id;
-				std::shared_ptr<org::Resource> resource;      // null for a slot, as Entry's
-				std::shared_ptr<org::VersionedTexture> slot;  // registered as the id's resolver in place of resource
-				std::shared_ptr<org::VersionedBuffer> bufferSlot;  // the same for a buffer
-				// Read by a build's ShaderResourceVariant and ShaderResourceIndex, which may run off the render thread.
-				std::optional<org::SRVViewType> view;
-				bool published = false;
-			};
-			std::vector<Registered> resources;
-			// Each id's position in resources. Its keys point into resources, which never changes once stored.
-			ankerl::unordered_dense::map<std::string_view, std::uint32_t> index;
-
-			const Registered* Find(std::string_view a_id) const
-			{
-				const auto found = index.find(a_id);
-				return found != index.end() ? &resources[found->second] : nullptr;
-			}
+			const org::VersionedTexture* slot = nullptr;
+			const org::VersionedBuffer* bufferSlot = nullptr;
 		};
 
 		/** @brief A string map key that finds by string_view without a copy. */
@@ -83,19 +68,12 @@ namespace PublishedResources
 
 		struct State
 		{
-			std::vector<Entry> entries;
-			// Each entry's position. Entries are only appended, so a position stays valid.
+			// In the core's entry order. Entries are only appended.
+			std::vector<ExportEntry> entries;
 			ankerl::unordered_dense::map<std::string, std::uint32_t, IdHash, std::equal_to<>> entryIndex;
-			std::atomic<bool> built{ false };  // a graph was built, so no id may be added any more
-			// Atomic so an extension made off the render thread still reads a whole snapshot.
-			std::atomic<std::shared_ptr<const Snapshot>> snapshot;
-			// Bumped after each snapshot store, so a thread can keep its last load while it holds.
-			std::atomic<std::uint64_t> snapshotGeneration{ 0 };
-			// Bumped by every change to an entry (PublishEntry). Render owner.
-			std::uint64_t entriesSerial = 0;
 			// Which entry exports a view, for ExportedId and IsExport: they are asked per draw and per texture slot. A versioned
 			// twin's export changes only when a version is adopted, at a frame's Begin, so the answers hold for one frame and one
-			// entriesSerial. One walk over the entries answers every view: a view missing from the map exports nothing. Render owner.
+			// core Serial. One walk over the entries answers every view: a view missing from the map exports nothing. Render owner.
 			struct ExportAnswer
 			{
 				std::uint32_t first = UINT32_MAX;  // the first entry whose export it is
@@ -106,141 +84,28 @@ namespace PublishedResources
 			std::uint64_t exportAnswersSerial = ~0ull;
 		};
 
-		// The snapshot the graph being built on this thread registers. Weak, so a thread's last build pins nothing.
-		thread_local std::weak_ptr<const Snapshot> t_building;
-		// This thread built a graph. Outside a build it reads the latest snapshot, never the live entries, which are the render
-		// thread's. The render thread reads the latest snapshot too once it has built one, and it holds every publish.
-		thread_local bool t_buildThread = false;
-
 		State& Published()
 		{
 			static State s_state;
 			return s_state;
 		}
 
-		/** @brief The snapshot of the last publish. Any thread. Null before the first. */
-		std::shared_ptr<const Snapshot> LatestSnapshot()
+		ExportEntry* FindExport(std::string_view a_id)
 		{
-			// The atomic load locks, and the frame textures ask hundreds of times a frame. Keep the last one while it is current.
-			thread_local std::uint64_t t_generation = ~0ull;
-			thread_local std::shared_ptr<const Snapshot> t_latest;
+			Core().CheckOwner();
 			auto& state = Published();
-			const std::uint64_t generation = state.snapshotGeneration.load(std::memory_order_acquire);
-			if (generation != t_generation) {
-				t_latest = state.snapshot.load(std::memory_order_acquire);
-				t_generation = generation;
-			}
-			return t_latest;
-		}
-
-		/** @brief The snapshot this thread's lookups read: the build's, or the latest on a thread that built. Null: the live entries. */
-		std::shared_ptr<const Snapshot> ThreadSnapshot()
-		{
-			if (auto building = t_building.lock())
-				return building;
-			return t_buildThread ? LatestSnapshot() : nullptr;
-		}
-
-		/**
-		* @brief The entries are not locked, so only the thread that owns rendering uses them (a loading screen's thread may own it).
-		* Fatal in graph mode on another thread. With the graph off the first user owns them, and another is logged once.
-		*/
-		void CheckThread()
-		{
-			if (RenderGraph::Engine::GraphMode()) {
-				if (!FrameAnchors::IsRenderOwner())
-					RenderGraph::Fatal("published resources", fmt::format("used on thread {}, which does not own rendering: the entries are not locked",
-						::GetCurrentThreadId()));
-				return;
-			}
-			static std::atomic<DWORD> s_owner{ 0 };
-			static std::atomic<bool> s_logged{ false };
-			const DWORD self = ::GetCurrentThreadId();
-			DWORD owner = 0;
-			if (s_owner.compare_exchange_strong(owner, self, std::memory_order_relaxed) || owner == self)
-				return;
-			if (!s_logged.exchange(true, std::memory_order_relaxed))
-				logger::critical("[ORG] PublishedResources used on thread {}, not the render thread {}: its entries are not locked", self, owner);
-		}
-
-		Entry* Find(State& a_state, std::string_view a_id)
-		{
-			CheckThread();
-			const auto found = a_state.entryIndex.find(a_id);
-			return found != a_state.entryIndex.end() ? &a_state.entries[found->second] : nullptr;
-		}
-
-		/** @brief Registers every entry with each graph built. */
-		class PublishedExtension final : public org::IRenderGraphExtension
-		{
-		public:
-			explicit PublishedExtension(std::shared_ptr<const Snapshot> a_snapshot) :
-				snapshot(std::move(a_snapshot)) {}
-
-			// A build's snapshot ends with the build: a thread that kept it would never see a later publish.
-			void FinishBuild(org::RenderGraph&) override
-			{
-				t_building.reset();
-				t_buildThread = true;
-			}
-
-			void PrepareForBuild(org::RenderGraph& a_graph) override
-			{
-				t_building = snapshot;
-				Published().built.store(true, std::memory_order_release);
-				if (!snapshot)
-					return;
-				for (const auto& entry : snapshot->resources) {
-					const org::ResourceIdentifier id(entry.id);
-					if (!entry.slot && !entry.bufferSlot)
-						a_graph.RegisterResource(id, entry.resource);
-					else if (a_graph._resolverMap.contains(id))  // the producer's own registration may have come first
-						continue;
-					else if (entry.slot)
-						a_graph.RegisterResolver(id, entry.slot);
-					else
-						a_graph.RegisterResolver(id, entry.bufferSlot);
-				}
-			}
-
-			void GatherStructuralPasses(org::RenderGraph&, std::vector<org::ExternalPassDesc>&) override {}
-
-		private:
-			std::shared_ptr<const Snapshot> snapshot;
-		};
-
-		/** @brief Stores the entries for the next builds. */
-		void StoreSnapshot(State& a_state)
-		{
-			auto snapshot = std::make_shared<Snapshot>();
-			for (const auto& entry : a_state.entries)
-				snapshot->resources.push_back({ entry.id, entry.resource, entry.slot, entry.bufferSlot, entry.view, entry.published });
-			snapshot->index.reserve(snapshot->resources.size());
-			for (std::uint32_t i = 0; i < snapshot->resources.size(); ++i)
-				snapshot->index.try_emplace(snapshot->resources[i].id, i);
-			a_state.snapshot.store(std::move(snapshot), std::memory_order_release);
-			a_state.snapshotGeneration.fetch_add(1, std::memory_order_acq_rel);
+			const auto found = state.entryIndex.find(a_id);
+			return found != state.entryIndex.end() ? &state.entries[found->second] : nullptr;
 		}
 
 		/** @brief The D3D11 export of an entry's twin. A versioned twin's export changes with each adopted version. */
-		const ID3D11ShaderResourceView* ExportOf(const Entry& a_entry)
+		const ID3D11ShaderResourceView* ExportOf(const ExportEntry& a_entry)
 		{
-			if (!a_entry.published)
-				return nullptr;
-			if (a_entry.slot && a_entry.twin && !a_entry.alive.expired() && a_entry.twin->Versioned() == a_entry.slot)
+			if (a_entry.slot && a_entry.twin && !a_entry.alive.expired() && a_entry.twin->Versioned().get() == a_entry.slot)
 				return a_entry.twin->SRV();
-			if (a_entry.bufferSlot && a_entry.twin && !a_entry.alive.expired() && a_entry.twin->BufferVersions() == a_entry.bufferSlot)
+			if (a_entry.bufferSlot && a_entry.twin && !a_entry.alive.expired() && a_entry.twin->BufferVersions().get() == a_entry.bufferSlot)
 				return a_entry.twin->SRV();
 			return a_entry.srv;
-		}
-
-		std::shared_ptr<org::Resource> CurrentOf(const Entry& a_entry)
-		{
-			if (a_entry.slot)
-				return a_entry.slot->CurrentResource();
-			if (a_entry.bufferSlot)
-				return a_entry.bufferSlot->Get();
-			return a_entry.resource;
 		}
 
 		/** @brief A cube gets TextureCube, a 2D array its full array, else Texture2D. */
@@ -265,54 +130,22 @@ namespace PublishedResources
 
 		bool PublishEntry(std::string_view a_id, const Source& a_source, std::optional<org::SRVViewType> a_view)
 		{
+			auto& core = Core();
+			// Fatal for another resource under a published id, or a new id after the first build.
+			if (!core.Publish(a_id, { .name = a_source.name, .resource = a_source.resource, .slot = a_source.slot, .bufferSlot = a_source.bufferSlot, .alive = a_source.alive },
+					a_view))
+				return false;
 			auto& state = Published();
-			auto* host = RenderGraphRuntime::Get().Host();
-			auto* entry = Find(state, a_id);
-			// A slot's entry holds no version. Its readers follow the slot (CurrentOf).
-			auto resource = a_source.slot || a_source.bufferSlot ? nullptr : a_source.resource;
-			// The same resource or a new version of the same slot needs no build.
-			if (entry && ((entry->resource && entry->resource == resource) || (entry->slot && entry->slot == a_source.slot) ||
-							 (entry->bufferSlot && entry->bufferSlot == a_source.bufferSlot))) {
-				// A publish of what the entry already holds changes no answer, so lookups keep theirs.
-				const bool sameAlive = !entry->alive.owner_before(a_source.alive) && !a_source.alive.owner_before(entry->alive);
-				if (entry->resource != resource || entry->srv != a_source.srv || entry->twin != a_source.twin || !sameAlive || !entry->published)
-					++state.entriesSerial;
-				entry->resource = std::move(resource);
-				entry->srv = a_source.srv;
-				entry->twin = a_source.twin;
-				entry->alive = a_source.alive;
-				if (!std::exchange(entry->published, true)) {
-					StoreSnapshot(state);
-					logger::info("[ORG] '{}' published again", a_id);
-				}
-				return true;
+			auto* entry = FindExport(a_id);
+			if (!entry) {
+				entry = &state.entries.emplace_back(ExportEntry{ .id = std::string(a_id), .slot = a_source.slot.get(), .bufferSlot = a_source.bufferSlot.get() });
+				state.entryIndex.try_emplace(entry->id, static_cast<std::uint32_t>(state.entries.size() - 1));
+			} else if (entry->srv != a_source.srv || entry->twin != a_source.twin) {
+				core.NoteHostChange();
 			}
-			// Another resource under a published id would rebuild every graph that holds it, and its readers would bind two
-			// resources across one build. Declare the id once and let its versions follow the settings.
-			if (entry) {
-				const auto held = CurrentOf(*entry);
-				RenderGraph::Fatal("published resources", fmt::format("'{}' is already published as {}; {} cannot replace it (declare the id once, at setup)", a_id,
-					held ? held->GetName() : std::string("another resource"), a_source.name));
-			}
-			if (state.built.load(std::memory_order_acquire))
-				RenderGraph::Fatal("published resources", fmt::format("'{}' is published after the first graph build, so the passes that read it were built without it (publish it at setup)", a_id));
-			++state.entriesSerial;
-			entry = &state.entries.emplace_back(Entry{ .id = std::string(a_id) });
-			state.entryIndex.try_emplace(entry->id, static_cast<std::uint32_t>(state.entries.size() - 1));
-			entry->resource = std::move(resource);
-			entry->slot = a_source.slot;
-			entry->bufferSlot = a_source.bufferSlot;
-			entry->view = a_view;
-			entry->published = true;
 			entry->srv = a_source.srv;
 			entry->twin = a_source.twin;
 			entry->alive = a_source.alive;
-			StoreSnapshot(state);
-			if (!host->HasExtension(kExtensionId))
-				host->AddExtension(kExtensionId, [&state]() -> std::unique_ptr<org::IRenderGraphExtension> {
-					return std::make_unique<PublishedExtension>(state.snapshot.load(std::memory_order_acquire));
-				});
-			logger::info("[ORG] '{}' published to every epoch's graph ({})", a_id, a_source.name);
 			return true;
 		}
 
@@ -387,140 +220,47 @@ namespace PublishedResources
 		return PublishEntry(a_id, { .name = a_id, .resource = std::move(resource), .srv = a_srv, .slot = a_import.Slot() }, view);
 	}
 
-	namespace
-	{
-		/** @brief During a graph build on this thread, whether its snapshot holds a_id. Empty outside a build. */
-		std::optional<bool> InBuildingSnapshot(std::string_view a_id)
-		{
-			const auto snapshot = ThreadSnapshot();
-			if (!snapshot)
-				return std::nullopt;
-			return snapshot->Find(a_id) != nullptr;
-		}
-
-		/** @brief What ShaderResourceIndex and ShaderResourceVariant read for one id. */
-		struct IndexSource
-		{
-			std::shared_ptr<org::Resource> current;
-			std::optional<org::SRVViewType> view;
-			bool found = false;
-			bool published = false;
-		};
-
-		/** @brief During a build, from the snapshot that graph registers. Otherwise from the live entries, on the render thread. */
-		IndexSource IndexSourceOf(std::string_view a_id)
-		{
-			if (const auto snapshot = ThreadSnapshot()) {
-				const auto* found = snapshot->Find(a_id);
-				if (!found)
-					return {};
-				std::shared_ptr<org::Resource> current = found->resource;
-				if (found->slot)
-					current = found->slot->CurrentResource();
-				else if (found->bufferSlot)
-					current = found->bufferSlot->Get();
-				return { std::move(current), found->view, true, found->published };
-			}
-			const auto* entry = Find(Published(), a_id);
-			if (!entry)
-				return {};
-			return { CurrentOf(*entry), entry->view, true, entry->published };
-		}
-	}
-
 	bool IsPublished(std::string_view a_id)
 	{
-		// During a build, possibly on another thread, read the snapshot that graph registers, never the live entries.
-		if (const auto building = InBuildingSnapshot(a_id))
-			return *building && RenderGraphRuntime::Get().IsActive();
-		const auto* entry = Find(Published(), a_id);
-		return entry && entry->published && RenderGraphRuntime::Get().IsActive();
+		return Core().IsPublished(a_id);
 	}
 
 	bool IsRegistered(std::string_view a_id)
 	{
-		auto snapshot = t_building.lock();
-		if (!snapshot)
-			snapshot = LatestSnapshot();
-		return snapshot && snapshot->Find(a_id) && RenderGraphRuntime::Get().IsActive();
+		return Core().IsRegistered(a_id);
 	}
 
 	bool IsExportOf(const ID3D11ShaderResourceView* a_view, std::string_view a_id)
 	{
 		if (!a_view)
 			return false;
-		const auto* entry = Find(Published(), a_id);
+		const auto* entry = FindExport(a_id);
 		return entry && ExportOf(*entry) == a_view;
 	}
 
 	bool ShaderResourceIndex(std::string_view a_id, std::uint32_t& a_index, std::source_location a_where)
 	{
-		// A pass's Declare reads it during a build, which may run on the build thread.
-		const auto source = IndexSourceOf(a_id);
-		if (!source.published || !RenderGraphRuntime::Get().IsActive())
-			return false;
-		if (RenderGraph::UndeclaredAccess::On())
-			RenderGraph::UndeclaredAccess::NotePublished(a_id, a_where);
-		const auto* indexed = dynamic_cast<const org::GloballyIndexedResource*>(source.current.get());
-		if (!indexed)
-			return false;
-		try {
-			if (source.view) {
-				if (indexed->GetNumSRVSlices(*source.view) == 0 || indexed->GetNumSRVMipLevels(*source.view) == 0)
-					return false;
-				a_index = indexed->GetSRVInfo(*source.view, 0, 0).slot.index;
-			} else {
-				// Throws for a resource without a primary view.
-				if (indexed->GetNumSRVSlices() == 0 || indexed->GetNumSRVMipLevels() == 0)
-					return false;
-				a_index = indexed->GetSRVInfo(0).slot.index;
-			}
-		} catch (const std::exception&) {
-			return false;
-		}
-		return true;
+		return Core().ShaderResourceIndex(a_id, a_index, a_where);
 	}
 
 	bool StencilResourceIndex(std::string_view a_id, std::uint32_t& a_index, std::source_location a_where)
 	{
-		const auto source = IndexSourceOf(a_id);
-		if (!source.published || !RenderGraphRuntime::Get().IsActive())
-			return false;
-		if (RenderGraph::UndeclaredAccess::On())
-			RenderGraph::UndeclaredAccess::NotePublished(a_id, a_where);
-		const auto* indexed = dynamic_cast<const org::GloballyIndexedResource*>(source.current.get());
-		if (!indexed)
-			return false;
-		try {
-			if (indexed->GetNumSRVSlices(org::SRVViewType::Texture2DStencil) == 0 || indexed->GetNumSRVMipLevels(org::SRVViewType::Texture2DStencil) == 0)
-				return false;
-			a_index = indexed->GetSRVInfo(org::SRVViewType::Texture2DStencil, 0, 0).slot.index;
-		} catch (const std::exception&) {
-			return false;
-		}
-		return true;
+		return Core().StencilResourceIndex(a_id, a_index, a_where);
 	}
 
 	bool IsVersioned(std::string_view a_id)
 	{
-		if (const auto snapshot = ThreadSnapshot()) {
-			const auto* found = snapshot->Find(a_id);
-			return found && (found->slot || found->bufferSlot);
-		}
-		const auto* entry = Find(Published(), a_id);
-		return entry && (entry->slot || entry->bufferSlot);
+		return Core().IsVersioned(a_id);
 	}
 
 	std::uint32_t ShaderResourceVariant(std::string_view a_id)
 	{
-		const auto source = IndexSourceOf(a_id);
-		return source.found && source.view ? static_cast<std::uint32_t>(*source.view) : UINT32_MAX;
+		return Core().ShaderResourceVariant(a_id);
 	}
 
 	std::uint64_t ResourceIdOf(std::string_view a_id)
 	{
-		const auto source = IndexSourceOf(a_id);
-		return source.published && source.current ? source.current->GetGlobalResourceID() : 0;
+		return Core().ResourceIdOf(a_id);
 	}
 
 	namespace
@@ -544,13 +284,15 @@ namespace PublishedResources
 		/** @brief Which entries export a view (State::exportAnswers). A found answer is checked again before it is used. */
 		State::ExportAnswer ExportAnswerOf(const ID3D11ShaderResourceView* a_view)
 		{
-			CheckThread();
+			auto& core = Core();
+			core.CheckOwner();
 			auto& state = Published();
 			const std::uint64_t frame = RenderGraph::Frame::Driver::Current().frame;
-			if (state.exportAnswersFrame != frame || state.exportAnswersSerial != state.entriesSerial) {
+			const std::uint64_t serial = core.Serial();
+			if (state.exportAnswersFrame != frame || state.exportAnswersSerial != serial) {
 				BuildExportAnswers(state);
 				state.exportAnswersFrame = frame;
-				state.exportAnswersSerial = state.entriesSerial;
+				state.exportAnswersSerial = serial;
 			}
 			const auto found = state.exportAnswers.find(a_view);
 			if (found == state.exportAnswers.end())
@@ -581,19 +323,11 @@ namespace PublishedResources
 
 	const org::IVersionedResource* VersionedSlotOf(std::string_view a_id)
 	{
-		const auto* entry = Find(Published(), a_id);
-		if (!entry)
-			return nullptr;
-		if (entry->slot)
-			return entry->slot.get();
-		return entry->bufferSlot.get();
+		return Core().VersionedSlotOf(a_id);
 	}
 
 	std::uint64_t Serial()
 	{
-		// Both only grow, so their sum changes whenever either does.
-		auto& state = Published();
-		return state.entriesSerial + state.snapshotGeneration.load(std::memory_order_acquire);
+		return Core().Serial();
 	}
 }
-

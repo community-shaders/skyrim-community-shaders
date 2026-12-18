@@ -4,15 +4,13 @@
 #include "RenderGraph/CensusWindow.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/Recipe.h"
+#include "RenderGraph/HostHooks.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 
-#include <atomic>
-#include <mutex>
-#include <optional>
+#include <memory>
 #include <utility>
-#include <vector>
 
 namespace RenderGraph
 {
@@ -111,91 +109,32 @@ namespace RenderGraph
 
 		namespace
 		{
-			/** @brief A request Ask keeps for the next adoption point. */
-			struct AskedBuild
+			org::services::host::BuildRequests& Requests()
 			{
-				Wanted wanted;
-				std::string why;
-			};
-
-			struct AskQueue
-			{
-				std::mutex mutex;
-				std::vector<AskedBuild> kept;
-				bool framesBegun = false;
-			};
-
-			AskQueue& Asked()
-			{
-				static AskQueue queue;
-				return queue;
-			}
-
-			std::atomic<std::uint64_t> structuralBuilds{ 0 };
-
-			/** @brief Makes a request: before the first frame, or inside the adoption point. */
-			void IssueAsked(Wanted a_wanted, std::string_view a_why)
-			{
-				auto* manager = Manager();
-				if (!manager) {
-					// Nothing is built while the graph is inactive, so a change applies at once.
-					if (a_wanted.change)
-						a_wanted.change();
-					return;
-				}
-				std::string reason(a_why);
-				if (a_wanted.structural) {
-					const auto count = structuralBuilds.fetch_add(1, std::memory_order_relaxed) + 1;
-					const bool every = a_wanted.all || static_cast<bool>(a_wanted.change);
-					logger::info("[ORG] structural rebuild {} ({}): {}", count,
-						every ? std::string("every epoch") : fmt::format("{} epochs, {} ids", a_wanted.epochs.size(), a_wanted.ids.size()), a_why);
-					reason = fmt::format("structural: {}", a_why);
-				}
-				// A change rebuilds every epoch on its own.
-				if (a_wanted.change) {
-					manager->Change(std::move(a_wanted.change), reason);
-					return;
-				}
-				if (a_wanted.all) {
-					manager->RequestAll(reason);
-					return;
-				}
-				for (const auto epoch : a_wanted.epochs)
-					manager->Request(epoch, reason);
-				for (const auto& id : a_wanted.ids)
-					manager->RequestFor(id, reason);
+				static org::services::host::BuildRequests s_requests([] {
+					org::services::host::BuildRequests::Desc desc;
+					desc.hooks = MakeHostHooks();
+					desc.builds = [] { return Manager(); };
+					desc.inAdoptionPoint = [] { return Frame::Boundary::InAdoptionPoint(); };
+					// A structural request inside the frame on the render thread is a late change, counted here once (a
+					// registration's own Change covers the requests it makes).
+					desc.lateChange = [](std::string_view a_why, const std::source_location& a_where) -> std::shared_ptr<void> {
+						return std::make_shared<Frame::Boundary::Change>(a_why, "structural rebuild", a_where);
+					};
+					return desc;
+				}());
+				return s_requests;
 			}
 		}
 
 		void Ask(Wanted a_wanted, std::string_view a_why, const std::source_location& a_where)
 		{
-			// A structural request means an identity no version covers changed. Inside the frame on the render thread that is a late
-			// change, counted here once (a registration's own Change covers the requests it makes).
-			std::optional<Frame::Boundary::Change> late;
-			if (a_wanted.structural)
-				late.emplace(a_why, "structural rebuild", a_where);
-			{
-				auto& queue = Asked();
-				const std::lock_guard lock(queue.mutex);
-				if (queue.framesBegun && !Frame::Boundary::InAdoptionPoint()) {
-					queue.kept.push_back({ std::move(a_wanted), std::string(a_why) });
-					return;
-				}
-			}
-			IssueAsked(std::move(a_wanted), a_why);
+			Requests().Ask(std::move(a_wanted), a_why, a_where);
 		}
 
 		void IssueAdoptionRequests()
 		{
-			std::vector<AskedBuild> kept;
-			{
-				auto& queue = Asked();
-				const std::lock_guard lock(queue.mutex);
-				queue.framesBegun = true;
-				kept = std::exchange(queue.kept, {});
-			}
-			for (auto& asked : kept)
-				IssueAsked(std::move(asked.wanted), asked.why);
+			Requests().IssueAdoptionRequests();
 		}
 
 		bool Defer(std::function<void()> a_attached, std::function<void(const std::string&)> a_failed)
@@ -210,11 +149,7 @@ namespace RenderGraph
 
 		std::shared_ptr<const void> Input()
 		{
-			if (const auto* build = org::services::CurrentBuild())
-				return build->input;
-			// The host's own builds on the owner thread (an epoch's first build, setup) read the owner's state now.
-			auto* manager = Manager();
-			return manager ? manager->OwnerInput() : nullptr;
+			return Requests().Input();
 		}
 	}
 }

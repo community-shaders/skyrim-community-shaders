@@ -5,8 +5,10 @@
 
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/HostHooks.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
+#include <ORGModuleServices/Host/InOrderSubmit.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/RenderGraph/PersistentGraph.h>
 #include <Render/Runtime/IUploadService.h>
@@ -132,42 +134,24 @@ namespace RenderGraph::ExternalWork
 	bool SubmitInOrder(std::string_view a_label, std::span<const Access> a_accesses, const std::function<void(rhi::CommandList&)>& a_record,
 		std::shared_ptr<const void> a_keepAlive, std::span<const rhi::TimelinePoint> a_signals, std::span<const rhi::TimelinePoint> a_waits)
 	{
-		if (!RenderGraphRuntime::Get().QueuesSubmissions())
-			return Submit(a_label, a_accesses, a_record, std::move(a_keepAlive), a_signals, a_waits);
-		// Stages whose commit point this is commit first. Their epochs are queued ahead of this work.
-		::FrameAnchors::BeforeGpuWork("external work");
-		auto& state = Get();
-		std::shared_ptr<org::ExternalClient::Recorded> recorded;
-		UploadBatches uploads;
-		{
-			std::lock_guard guard(state.lock);
-			if (state.shutDown)
-				return false;
-			if (!state.client)
-				RenderGraph::Fatal("external work", fmt::format("'{}' has no ORG external client to submit through (it is made with the native device)", a_label));
+		static const org::services::host::InOrderHooks s_hooks = [] {
+			org::services::host::InOrderHooks hooks;
+			hooks.hooks = RenderGraph::MakeHostHooks();
+			hooks.queues = [] { return RenderGraphRuntime::Get().QueuesSubmissions(); };
+			hooks.enqueue = [](std::function<void()> a_closure) { RenderGraphRuntime::Get().QueueOnSubmitThread(std::move(a_closure)); };
+			hooks.submitNow = Submit;
+			hooks.beforeGpuWork = [] { ::FrameAnchors::BeforeGpuWork("external work"); };
+			hooks.lock = &Get().lock;
+			hooks.client = [] { return Get().client.get(); };
+			hooks.shutDown = [] { return Get().shutDown; };
 			// The uploads queued before this work go ahead of it, as with Submit.
-			uploads = TakeQueuedUploads(state);
-			try {
-				recorded = state.client->Record(0, a_accesses, a_record, a_signals, std::move(a_keepAlive), a_waits);
-			} catch (const std::exception& e) {
-				RenderGraph::Fatal("external work", fmt::format("ORG's external client could not record '{}': {}", a_label, e.what()));
-			}
-		}
-		// Queued after the lock goes: a pass recorded on the submission thread may submit through this client meanwhile.
-		RenderGraphRuntime::Get().QueueOnSubmitThread([recorded = std::move(recorded), uploads = std::move(uploads), label = std::string(a_label)]() mutable {
-			auto& state = Get();
-			std::lock_guard guard(state.lock);
-			if (state.shutDown)
-				return;
-			try {
-				SubmitUploads(state, std::move(uploads));
-				state.client->SubmitRecorded(std::move(recorded));
-			} catch (const std::exception& e) {
-				RenderGraph::Fatal("external work", fmt::format("ORG's external client could not submit '{}': {}", label, e.what()));
-			}
-			state.submissions.fetch_add(1, std::memory_order_relaxed);
-		});
-		return true;
+			hooks.takeAhead = []() -> std::function<void(org::ExternalClient&)> {
+				return [uploads = TakeQueuedUploads(Get())](org::ExternalClient&) mutable { SubmitUploads(Get(), std::move(uploads)); };
+			};
+			hooks.submitted = [] { Get().submissions.fetch_add(1, std::memory_order_relaxed); };
+			return hooks;
+		}();
+		return org::services::host::SubmitInOrder(a_label, a_accesses, a_record, std::move(a_keepAlive), a_signals, a_waits, s_hooks);
 	}
 
 	void Shutdown()
