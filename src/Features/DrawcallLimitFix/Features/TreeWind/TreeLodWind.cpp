@@ -3,8 +3,9 @@
 //   and indices into the shape's record, on the capturing thread, which holds the shape. Nothing is copied while the sway is off,
 //   so a change of the settings captures the LOD shapes again (Adopt).
 // - The builds: the scene lane posts each resident shape's bend data build (TreeShapes::BuildBendData) to one background lane, which
-//   keeps the LOD blocks' trunk cards and frees the positions. Crowns follow their block's trunk cards, so a crown built before
-//   them, or a tree-mod crown whose block gains cards, is built again from its units, as the engine draws' BendWeights does.
+//   keeps the LOD blocks' trunk cards, grouped crowns and trunk segments, and frees the positions. A shape that follows its block (a
+//   crown built before its trunks, a tree-mod or grouped LOD4 crown, a trunk with segments) is built again from its units when the
+//   block gains more, as the engine draws' BendWeights does.
 // - The family: a shape gets rows in the tree LOD wind buffer once its data is built, as many as the data takes, so the buffer's size
 //   follows the publications. The object records' word 6 names the first row, for every slot that draws a part of the shape.
 // - The buffer (t99): rows 0-4 the frame's TreeWindCB, latched by the depth commit, so the Z-prepass and the colour pass read the same
@@ -277,8 +278,9 @@ namespace DCLF::Features::TreeWind
 				shape.indices = {};
 				Counters().vertices += shape.facts.vertexCount;
 			}
-			// Only a tree mod's crown is built again after it found its trunks.
-			if (result.built != TreeShapes::Built::Waiting && !shape.units.treeMod)
+			// Only a shape that follows its block (a tree mod's crown, a grouped LOD4 crown, a trunk with segments) is built again
+			// after it found its trunks.
+			if (result.built != TreeShapes::Built::Waiting && !shape.units.FollowsBlock())
 				shape.units = {};
 			result.followsCards = !shape.units.units.empty();
 			result.unitBytes = shape.units.Bytes();

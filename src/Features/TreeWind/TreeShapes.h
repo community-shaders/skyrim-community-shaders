@@ -2,6 +2,7 @@
 
 #include "RenderGraph/Async/Lanes.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -19,8 +20,13 @@
  * The vertex shader works the bend out from the vertex's position and its tree (TreeWind.hlsli, GetBendData).
  *
  * Tree-mod support covers 3D LOD built differently from DynDOLOD's own models (Happy Little Trees,
- * Nature of the Wild Lands, Ulvenwald): trunk cards mixed with 3D trunks and stumps in one shape,
- * and crowns without rim or soft lighting.
+ * Nature of the Wild Lands, Ulvenwald, Enhanced Vanilla Trees): trunk cards mixed with 3D trunks and
+ * stumps in one shape, and crowns without rim or soft lighting.
+ *
+ * In the LOD4 ring a 3D crown is many small leaf pieces, so the pieces whose boxes overlap are grouped
+ * into one tree that bends as a whole: from its trunk card when it has one, otherwise from its ground,
+ * the foot of the 3D trunk below it. The merge cuts such trunks into short pieces (segments); each
+ * segment bends with the tree above it.
  *
  * The classification and the build read plain values, not engine objects, so Drawcall Limit Fix can run
  * them from its own records and vertex copies. BendWeights is the engine draws' cache of D3D11 buffers.
@@ -64,13 +70,30 @@ namespace TreeShapes
 		float scale = 1.0f;   // sway scale from the tree height
 	};
 
-	/** @brief The trunk cards of one LOD block, which its crowns follow. */
+	/** @brief A 3D crown, grouped from its leaf pieces, that trunk segments of other shapes join. */
+	struct CrownTree
+	{
+		float x, y, radius, crownBase, top;
+	};
+
+	/** @brief A short, narrow piece of a mixed trunk shape: part of a 3D trunk the merge cut into pieces. */
+	struct Segment
+	{
+		float x, y, base, top;
+	};
+
+	/** @brief The trunk cards, grouped crowns and trunk segments of one LOD block, which its shapes follow. */
 	struct Block
 	{
 		std::vector<TrunkCard> cards;
 		std::unordered_map<int64_t, std::vector<int>> grid;  // cell -> card indices
 		std::unordered_set<const void*> trunkShapes;
-		uint32_t generation = 0;  // bumped when cards are added, so tree-mod crowns built before rebuild
+		std::vector<CrownTree> trees;
+		std::unordered_map<int64_t, std::vector<int>> treeGrid;  // cell -> tree indices
+		std::unordered_set<const void*> crownShapes;             // the shapes whose trees are in trees
+		std::vector<Segment> segments;
+		std::unordered_map<int64_t, std::vector<int>> segmentGrid;  // cell -> segment indices
+		uint32_t generation = 0;                                    // bumped when cards, trees or segments are added, so shapes that follow them rebuild
 	};
 
 	/** @brief A shape's CPU copy: float3 positions at offset 0 of each vertex, and its 16-bit triangle list if it has one. */
@@ -95,10 +118,14 @@ namespace TreeShapes
 	 */
 	using BendRows = std::vector<std::uint32_t>;
 
-	/** @brief What building a crown again needs of it, so the vertices need not be kept. A large scene has millions of units, so they are packed. */
+	/**
+	 * @brief What building a shape again needs of it, so the vertices need not be kept. A large scene has millions of units, so they are packed.
+	 * A crown follows its block's trunk cards (Rebuild::Cards), a LOD4 crown grouped into whole trees also its segments (Rebuild::Trees),
+	 * and a trunk shape with segments the trees its segments join (Rebuild::Segments).
+	 */
 	struct CrownUnits
 	{
-		/** @brief A part of a crown that follows one trunk card: its vertices from first up to the next unit's, and its centre in steps from the crown's corner. */
+		/** @brief A part of a shape that bends as one: its vertices from first up to the next unit's, and its centre in steps from the shape's corner. */
 		struct Unit
 		{
 			std::uint16_t first = 0, x = 0, y = 0;
@@ -107,16 +134,36 @@ namespace TreeShapes
 		{
 			float base = 0.0f, top = 0.0f;
 		};
+		enum class Rebuild : std::uint8_t
+		{
+			Cards,
+			Trees,
+			Segments,
+		};
+		static constexpr std::uint32_t kNone = UINT32_MAX;
+
 		std::vector<Unit> units;      // in vertex order
-		std::vector<Extent> extents;  // per unit, only in the far rings, where a unit without a card bends from its own foot
+		std::vector<Extent> extents;  // per unit: Cards only in the far rings, where a unit without a card bends from its own foot; Trees, a piece's;
+		                              // Segments, a segment's
+		std::vector<std::uint32_t> refs;                  // Trees and Segments, per unit: its tree in trees, or its section in fixed; kNone for a
+		                                                  // piece too wide to be one tree, or for a segment
+		std::vector<CrownTree> trees;                     // Trees: the shape's trees
+		std::vector<std::array<std::uint32_t, 4>> fixed;  // Segments: the rows (BendRows) of the cards, trunks and still parts
 		float cornerX = 0.0f, cornerY = 0.0f, step = 1.0f;
 		std::uint32_t vertexCount = 0;
 		float worldScale = 1.0f;
-		bool treeMod = false;  // each unit is a connected piece of a tree mod's crown, else a vertex
+		bool treeMod = false;  // Cards: each unit is a connected piece of a tree mod's crown, else a vertex
+		Rebuild rebuild = Rebuild::Cards;
 
 		float X(const Unit& a_unit) const { return cornerX + a_unit.x * step; }
 		float Y(const Unit& a_unit) const { return cornerY + a_unit.y * step; }
-		std::size_t Bytes() const { return units.capacity() * sizeof(Unit) + extents.capacity() * sizeof(Extent); }
+		/** @brief Whether the shape is built again when its block gains cards, trees or segments, and not only while it waits for its first cards. */
+		bool FollowsBlock() const { return treeMod || rebuild != Rebuild::Cards; }
+		std::size_t Bytes() const
+		{
+			return units.capacity() * sizeof(Unit) + extents.capacity() * sizeof(Extent) + refs.capacity() * sizeof(std::uint32_t) +
+			       trees.capacity() * sizeof(CrownTree) + fixed.capacity() * sizeof(fixed[0]);
+		}
 	};
 
 	enum class Built
@@ -127,13 +174,13 @@ namespace TreeShapes
 	};
 
 	/**
-	 * @brief Builds a shape's bend data. A trunk adds its cards to a_block once per a_shapeKey, so a block's trunks must be built
-	 * before its crowns. a_units is left empty unless the shape is a crown that must be built again (BuildCrown) when its block
-	 * gains trunk cards.
+	 * @brief Builds a shape's bend data. A trunk adds its cards and segments to a_block once per a_shapeKey, and a LOD4 crown its
+	 * trees, so the shapes that follow them are built again (BuildCrown) when the block gains more. a_units is left empty unless
+	 * the shape is one of those.
 	 */
 	Built BuildBendData(Block& a_block, const void* a_shapeKey, const ShapeData& a_shape, Kind a_kind, bool a_treeModSupport, BendRows& a_out, CrownUnits& a_units);
 
-	/** @brief Builds a crown's bend data from its units and its block's trunk cards. */
+	/** @brief Builds a shape's bend data again from its units and its block's cards, trees and segments. */
 	Built BuildCrown(const Block& a_block, const CrownUnits& a_units, BendRows& a_out);
 
 	/** @brief The engine draws' cache of D3D11 bend-data buffers, built on one worker thread. */
@@ -205,7 +252,7 @@ namespace TreeShapes
 			uint64_t pendingJob = 0;  // the build in flight, 0 for none
 			float retryAt = 0.0f;     // seconds (NowSeconds); after a failed buffer creation, 0 for none
 			uint32_t generation = 0;
-			bool followsCards = false;  // built again when its block gains trunk cards
+			bool followsCards = false;  // built again when its block gains trunk cards, trees or segments
 		};
 
 		/** @brief Queues a shape's build, with its positions already copied. @return the job id. */
