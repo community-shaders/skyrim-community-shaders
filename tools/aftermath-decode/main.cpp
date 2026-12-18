@@ -18,7 +18,7 @@
 // an artifact's key names its contents, so a key's hash never changes.
 //
 // --lowered names a folder BasicRHI wrote with BASICRHI_VK_DUMP_LOWERED=<dir>. In native mode on the descriptor buffer or
-// descriptor heap binding model, BasicRHI lowers every module before vkCreateShaderModule, so the driver hashes the lowered
+// descriptor sets binding model, BasicRHI lowers every module before vkCreateShaderModule, so the driver hashes the lowered
 // module and no artifact in --spirv matches. Lowering is deterministic: a run of the same build on the same GPU and binding
 // model writes the same modules, even one that does not crash. The decoder prints the module an active shader is, its entry
 // point and the names in it (a cbuffer's or a resource's name usually says which shader it is), and the store artifact
