@@ -380,9 +380,7 @@ group (`FrameDriver::GameFrameStart`) and the update's game-side end seals it, a
 member asked
 for while no group collects joins the next one, so nothing is refused or dropped.
 -   **With the simulation lane** (the usual case) members read what the lane published and CS's own mirrors, so the engine's
-    writers
-    never wait for the group. Jobs that walk the engine's scene structure run at the lane's sync point on the main thread
-    (`SubmitStructure`), where no lane writer runs.
+    writers never wait for the group.
 -   **Without the lane** (an unchecked runtime, or another plugin patched `Main::Update`'s sites) members read the engine, and the
     engine's later writers are held until the last member ends.
 -   **The scene is not still meanwhile.** The engine writes `currentFade`, billboards and texture transforms during a
@@ -2028,7 +2026,7 @@ pass, so it was not kept.
 -   **No input assembly anywhere.** Every DCLF vertex stage pulls its attributes, so no DCLF pipeline has vertex input state, no
     signature has vertex buffer arguments, and every layout is `PF_None`. Why: vertex input is static pipeline state, which every
     pipeline of an execution set must share (`VK_EXT_device_generated_commands`), and the main set's pipelines span every vertex
-    layout. The decode is the engine's input layout for the vertex layout (`VertexInput.cpp`, `BuildVertexElements`): each attribute's
+    layout. The decode is the engine's input layout for the vertex layout (`GpuLayouts.h` and the shader decode): each attribute's
     stream and offset from the layout, the element's format, and the input assembler's (0, 0, 0, 1) for an attribute the layout lacks,
     without a load (`DCLFHasAttribute`, `DCLFPull*` in `Common/DCLFObjects.hlsli`).
 -   **Device-generated draws** (`DCLF_PULLED_VERTICES`: Lighting's and the program families' vertex stages, both variants): the

@@ -413,7 +413,7 @@ reflection in `ShaderCache`). Elements, per attribute present:
 | Instance data | TEXCOORD4-7 (+0, +8, +16, +24), per instance | R16G16B16A16_FLOAT |
 
 Bit 54 doubles as the geometry flag CommonLib calls `VF_FULLPREC`; the builder never emits a half-precision
-position. DCLF (`VertexInput.cpp`) ports this table.
+position. DCLF's vertex pull (`GpuLayouts.h`, `Common/DCLFObjects.hlsli`) follows this table.
 
 ## Samplers
 

@@ -25,7 +25,7 @@ namespace DCLF::Draws
 	constexpr std::uint64_t kPositionInSecondStream = 1ull << 54;
 	/**
 	 * @brief Whether a vertex layout reads its positions from the second stream (a dynamic shape's). Bit 54 is also VF_FULLPREC, which
-	 * a full-precision static mesh sets beside bit 44, so the first stream wins as in the engine's input layout (VertexInput.cpp's SlotOf).
+	 * a full-precision static mesh sets beside bit 44, so the first stream wins as in the engine's input layout.
 	 */
 	constexpr bool PositionInSecondStream(std::uint64_t a_layout)
 	{

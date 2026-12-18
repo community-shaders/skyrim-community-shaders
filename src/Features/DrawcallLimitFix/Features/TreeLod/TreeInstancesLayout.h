@@ -47,7 +47,7 @@ namespace DCLF::TreeInstances
 		RenderGraph::BufferRef indexRef;  // R16 indices
 		std::uint32_t vertexStride = 0;
 		std::uint32_t indexCount = 0;
-		std::uint32_t texcoordOffset = 0;  // TEXCOORD0's, a half2; the position is a float4 at 0 (VertexInput.cpp)
+		std::uint32_t texcoordOffset = 0;  // TEXCOORD0's, a half2; the position is a float4 at 0, as in the engine's input layout
 		std::uint32_t pad = 0;
 	};
 	static_assert(sizeof(MeshRow) == 32);
