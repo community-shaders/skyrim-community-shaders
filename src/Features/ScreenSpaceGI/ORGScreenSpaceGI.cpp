@@ -363,9 +363,6 @@ namespace
 		{
 			return { &workingDepth, &normal, &radiance, &radianceTemp, &accumScratch, &yBlurInput, &coCgBlurInput, &workingDepthPad, &normalPad, &radiancePad };
 		}
-
-		/** @brief The published outputs the composite reads. */
-		const GraphResources::Texture2D* Out(Output a_output) const { return fixed->outputs[a_output].Get(); }
 	};
 
 	/** @brief Handle 0 for an input the permutation does not touch. */

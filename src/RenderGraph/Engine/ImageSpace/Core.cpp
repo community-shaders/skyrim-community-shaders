@@ -77,7 +77,6 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief As BlendDescOf, for a depth-stencil table index (depth mode * kStencilModes + stencil mode). */
 		bool DepthDescOf(std::uint32_t a_index, D3D11_DEPTH_STENCIL_DESC& a_out);
 
-		constexpr std::uint32_t kDepthModes = 6;
 		ID3D11BlendState* BlendStateOf(std::uint32_t a_blend)
 		{
 			if (a_blend == kNoBlend)

@@ -634,7 +634,6 @@ namespace Snapshot::SideEffects
 		constexpr std::size_t kFadeAmount = 0x100;
 		constexpr std::size_t kLastVisible = 0x13C;  // the fade frame counter an OnVisible last stamped
 		constexpr std::size_t kLodBlend = 0x14C;
-		constexpr std::size_t kLodLevels = 0x152;
 		constexpr std::size_t kLodType = 0x153;
 		constexpr std::size_t kTreeLodSwitch = 0x180;  // BSTreeNode: its LOD switch, with a count at +0x12C
 		constexpr std::uint32_t kFlagFadedIn = 1u << 14;

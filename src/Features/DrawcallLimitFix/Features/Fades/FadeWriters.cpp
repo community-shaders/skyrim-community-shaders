@@ -39,17 +39,12 @@ namespace DCLF::Features::Fades
 		constexpr std::uint32_t kFlagFadeSettled = 1u << 15;
 		constexpr std::size_t kFadeAmount = 0x100;
 		constexpr std::size_t kCurrentFade = 0x130;
-		constexpr std::size_t kLastVisibleFrame = 0x13C;
-		constexpr std::uint32_t kFlagFadeTargetReached = 1u << 14;
 		constexpr DCLF::Engine::Offset kAnimatedFadeCallSite{ { 19384, 0xe4 }, { 18972, 0xe4 } };  // FUN_1402cff60 (UpdateAnimationJob) -> FUN_14147a160
 		constexpr DCLF::Engine::Offset kNodeOnVisible{ { 70307 }, { 68956 } };  // NiNode::OnVisible
 		constexpr std::size_t kNodeWorldZ = 0xEC;                 // NiAVObject::world.translate.z
 		constexpr std::size_t kProcessCameraUpdates = 0x11C;      // byte: NiCullingProcess::cameraRelatedUpdates
 		constexpr std::size_t kFadeLodType = 0x153;               // byte, LOD type in the low nibble
 		constexpr std::size_t kLodMetric = 0x144;                 // float
-		constexpr std::size_t kFadeNear = 0x128;                  // float, on the fade node
-		constexpr std::size_t kFadeFar = 0x12C;                   // float
-		constexpr std::size_t kFadeAlwaysOut = 0x109;             // byte, bit 0 fades the node out at any distance
 
 		// Lock-free queue of the animation job's fade updates. The inputs are the same for every call in one animation update.
 		// The first caller claims and publishes them. Later callers compare and set animatedVaried if they differ.

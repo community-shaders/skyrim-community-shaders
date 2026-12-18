@@ -31,7 +31,6 @@ namespace DCLF::GeometryPort
 		constexpr Engine::Offset kVec3NormalizeImport{ { 417053 }, { 228300 } };  // D3DXVec3Normalize's IAT slot (the thunk at 0x14153d3da)
 		constexpr std::size_t kImageSpaceHdr = 0xe0;
 		constexpr std::size_t kBSLightNiLight = 0x48;     // BSLight -> NiLight*
-		constexpr std::size_t kNiLightDiffuse = 0x11c;    // NiColor
 		constexpr std::size_t kNiLightFade = 0x134;
 		constexpr std::size_t kNiLightDirection = 0x140;  // NiDirectionalLight's world direction
 		constexpr Engine::Offset kDirectionalAmbient{ { 390984 }, { 513243 } };  // BSShaderManager::State+0xc8

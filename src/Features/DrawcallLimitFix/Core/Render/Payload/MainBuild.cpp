@@ -237,7 +237,6 @@ namespace DCLF::Draws
 			decltype(MainBody::decalTemplates)& decalTemplates = body.decalTemplates;
 			const bool colourBuilt = segmentIn[kAsyncColour] != nullptr;
 			const std::uint32_t frameNumber = in.frameNumber;
-			static constexpr auto renderFlags = GeometryPort::kMainPassRenderFlags;
 
 			std::array<std::array<std::uint64_t, kConstantBufferRegisters>, 2> frameVS{}, framePS{};
 			std::array<std::uint32_t, 2> frameVSBits{}, framePSBits{};  // the registers above that are bound (bit per register)

@@ -261,7 +261,7 @@ namespace DCLF::Direct
 			return true;
 		}
 
-		// Records.h's kObjectCrossfadeCopy.
+		// BuildDrawsCS.hlsl's kObjectCrossfadeCopy.
 		constexpr std::uint32_t kCrossfadeCopyBit = 1u << 30;
 		constexpr std::uint32_t kRecorderDrawAll = 0xFFFFu;
 

@@ -20,8 +20,6 @@ namespace DCLF::Features::FirstPerson
 {
 	namespace
 	{
-		// The engine's first-person NiCamera, set up by FUN_1414cb020. Its translation is in the root's space, not world space.
-		constexpr Engine::Offset kFirstPersonCamera{ { 415007 }, { 528062 } };
 		// f1stPersonFarDepthRange and its ControlDriven variant, picked by RenderDepth's second argument.
 		constexpr Engine::Offset kFarDepthRange{ { 388994 }, { 512174 } }, kFarDepthRangeControlDriven{ { 388997 }, { 512176 } };
 

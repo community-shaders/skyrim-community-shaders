@@ -23,9 +23,6 @@ namespace DCLF::Portals
 			std::uint32_t mask, pad[3];
 		};
 		static_assert(sizeof(Set) == kPortalSetBytes);
-
-		constexpr std::uint32_t kAlwaysDraw = 1u << 11;
-		constexpr std::uint32_t kMaxDepth = 256;
 	}
 
 	ProgramWords::ProgramWords(std::span<const std::uint32_t> a_words) :

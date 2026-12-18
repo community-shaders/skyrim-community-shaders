@@ -66,7 +66,6 @@ namespace DCLF::Features::Shadows::Native
 			ClearVisibility ClearEntryVisibility() { return Function<ClearVisibility, 74395, 76119>(); }         // AE 0x140e14200
 
 			// Layouts the functions read and write without CommonLib members.
-			constexpr std::size_t kRefCount = 0x8;           // NiRefObject's reference count
 			constexpr std::size_t kObjectFlags = 0xF4;       // NiAVObject::flags; bit 0 hidden
 			constexpr std::size_t kWorldBoundCentre = 0xE4;  // NiAVObject::worldBound centre, then radius at +0xF0
 			constexpr std::size_t kWorldBoundRadius = 0xF0;
@@ -94,10 +93,6 @@ namespace DCLF::Features::Shadows::Native
 			constexpr std::size_t kAccumulatorLightBit = 0x164;       // the light's mask bit
 			constexpr std::size_t kProcessPortalEntry = 0x30190;      // BSCullingProcess's BSPortalGraphEntry*
 			constexpr std::size_t kProcessBackAccumulator = 0x30200;  // BSParabolicCullingProcess's second accumulator (NiPointer)
-			constexpr std::size_t kEntryVisibility = 0x30;            // BSPortalGraphEntry fields ClearVisibility writes
-			constexpr std::size_t kEntryCount = 0x44;
-			constexpr std::size_t kEntrySlots = 0x60;
-			constexpr std::size_t kEntrySlotSize = 0x18;
 			constexpr std::uint32_t kAccumulatorContext = 0x1D;
 			constexpr std::uint32_t kNotCulled = 0;  // BSLight::frustrumCull: visible
 			constexpr std::uint32_t kCulled = 0xFF;  // BSLight::frustrumCull: culled
@@ -215,17 +210,6 @@ namespace DCLF::Features::Shadows::Native
 					else if (a_max > 1.0f)
 						a_max = 1.0f;
 				}
-			}
-
-			/** @brief The descriptors a light owns, plus its four focus descriptors, for the write list. */
-			template <class Visit>
-			void ForEachDescriptor(RE::BSShadowLight& a_light, Visit&& a_visit)
-			{
-				auto& data = a_light.GetRuntimeData();
-				for (auto& descriptor : data.shadowmapDescriptors)
-					a_visit(descriptor);
-				for (auto& descriptor : data.focusShadowmapDescriptors)
-					a_visit(descriptor);
 			}
 
 			bool UpdateFrustumCameraImpl(RE::BSShadowFrustumLight& a_light, const RE::NiCamera& a_viewCamera, bool* a_inView)

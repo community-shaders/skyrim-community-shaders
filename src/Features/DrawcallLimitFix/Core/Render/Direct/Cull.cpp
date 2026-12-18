@@ -31,7 +31,6 @@ namespace DCLF::Direct
 	{
 		constexpr std::uint32_t kNoRoot = 0xFFFFFFFFu;
 		constexpr std::uint32_t kNoProgram = 0xFFFFFFFFu;  // must match Portals' kPortalNoProgram
-		constexpr std::uint32_t kObjectCrossfadeCopy = 1u << 30;
 		constexpr std::uint32_t kDrawAll = 0xFFFFu;
 		// The frustum stamp word holds the stamp in the low 28 bits and the fade test's drop in bit 31.
 		constexpr std::uint32_t kStampMask = 0x0FFFFFFFu;
