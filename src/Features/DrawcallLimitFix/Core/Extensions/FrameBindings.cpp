@@ -416,6 +416,42 @@ namespace DCLF::Extensions
 		s_declaredGeneration.fetch_add(1, std::memory_order_acq_rel);
 	}
 
+	namespace
+	{
+		/**
+		* @brief The reads a reader's register was logged with, so each new read is logged once. Two are kept: some engine targets
+		* alternate every frame (the HDR downsample chain ping-pongs between two targets), and a line per frame would be written
+		* and flushed on the render thread. Render thread.
+		*/
+		class ReadLog
+		{
+		public:
+			/** @brief Whether a_read is new for a_reader's a_register, noting it if so. */
+			bool Note(GraphTextureReader a_reader, std::uint32_t a_register, std::string_view a_read)
+			{
+				auto& slot = slots[static_cast<std::size_t>(a_reader)][a_register < kTextureRegisters ? a_register : 0];
+				for (std::uint8_t i = 0; i < slot.count; ++i)
+					if (slot.reads[i] == a_read) {
+						slot.next = static_cast<std::uint8_t>(i ^ 1u);
+						return false;
+					}
+				slot.reads[slot.next] = a_read;
+				slot.count = std::max<std::uint8_t>(slot.count, static_cast<std::uint8_t>(slot.next + 1));
+				slot.next ^= 1u;
+				return true;
+			}
+
+		private:
+			struct Slot
+			{
+				std::array<std::string_view, 2> reads{};
+				std::uint8_t count = 0;
+				std::uint8_t next = 0;  // the entry a new read replaces: the one read longer ago
+			};
+			std::array<std::array<Slot, kTextureRegisters>, static_cast<std::size_t>(GraphTextureReader::Count)> slots{};
+		};
+	}
+
 	bool DeclaredTextureIndex(GraphTextureReader a_reader, std::uint32_t a_register, std::string_view a_name, std::span<const std::string_view> a_ids,
 		std::uint32_t& a_index)
 	{
@@ -431,15 +467,9 @@ namespace DCLF::Extensions
 				break;
 			}
 		}
-		// Log each change once per reader and register. Commits run only on the render thread.
-		constexpr auto kReaders = static_cast<std::size_t>(GraphTextureReader::Count);
-		static std::array<std::array<std::string_view, kTextureRegisters>, kReaders> s_logged{};
-		static std::array<std::array<bool, kTextureRegisters>, kReaders> s_seen{};
-		const auto reader = static_cast<std::size_t>(a_reader);
-		const auto slot = a_register < kTextureRegisters ? a_register : 0;
-		if (!s_seen[reader][slot] || s_logged[reader][slot] != read) {
-			s_seen[reader][slot] = true;
-			s_logged[reader][slot] = read;
+		// Log each new read once per reader and register. Commits run only on the render thread.
+		static ReadLog s_log;
+		if (s_log.Note(a_reader, a_register, read)) {
 			const auto who = GraphTextureWho(a_reader, a_register, a_name);
 			if (read.empty())
 				logger::info("[DCLF] {} reads the null texture until its own graph resource is declared", who);
@@ -451,17 +481,11 @@ namespace DCLF::Extensions
 
 	namespace
 	{
-		/** @brief Logs each path change once per reader and register, and returns whether a graph resource is read. Render thread. */
+		/** @brief Logs each new read once per reader and register (ReadLog), and returns whether a graph resource is read. Render thread. */
 		bool NoteGraphTextureRead(GraphTextureReader a_reader, std::uint32_t a_register, std::string_view a_name, std::string_view a_read, std::uint32_t a_index)
 		{
-			constexpr auto kReaders = static_cast<std::size_t>(GraphTextureReader::Count);
-			static std::array<std::array<std::string_view, kTextureRegisters>, kReaders> s_logged{};
-			static std::array<std::array<bool, kTextureRegisters>, kReaders> s_seen{};
-			const auto reader = static_cast<std::size_t>(a_reader);
-			const auto slot = a_register < kTextureRegisters ? a_register : 0;
-			if (!s_seen[reader][slot] || s_logged[reader][slot] != a_read) {
-				s_seen[reader][slot] = true;
-				s_logged[reader][slot] = a_read;
+			static ReadLog s_log;
+			if (s_log.Note(a_reader, a_register, a_read)) {
 				const auto who = GraphTextureWho(a_reader, a_register, a_name);
 				if (a_read.empty())
 					logger::info("[DCLF] {} reads its D3D11 view", who);
