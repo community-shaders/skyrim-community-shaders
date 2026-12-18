@@ -51,6 +51,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SkinPartitionWatch.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValueMoves.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
@@ -4827,6 +4828,7 @@ namespace DCLF
 			s.SampleRootViews(a_plans, *a_claims, views->samples);
 		// The frame values' input point is a main-thread write point: the skins the sampling jobs named are read here.
 		SkinPartitionWatch::CheckHolders();
+		MaterialWrites::ReadAfterSetters();
 		return views;
 	}
 

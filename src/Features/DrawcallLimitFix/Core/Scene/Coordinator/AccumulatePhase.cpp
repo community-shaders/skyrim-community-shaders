@@ -572,6 +572,9 @@ namespace DCLF::Scene
 					return false;
 				}
 				++ms.uncovered;
+				auto& waiting = materialUncoveredJoins[material];
+				if (std::find(waiting.begin(), waiting.end(), objectId) == waiting.end())
+					waiting.push_back(objectId);
 				return false;
 			}
 			++ms.made;

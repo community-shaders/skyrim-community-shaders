@@ -47,6 +47,20 @@ namespace DCLF::MaterialWrites
 	/** @brief Any thread. A property's per-object shading moved, so its dependents are resampled. */
 	void NoteShading(const RE::BSShaderProperty* a_property);
 
+	/**
+	 * @brief Any thread, in a setter's hook after the call: SetMaterial, SetFlags or one of a material's in-place rewrites. Some plugins
+	 * call a setter and then store into the material or property themselves, with no setter after it (DCMF's skin sets give a body a
+	 * new face material, then store its tint map). The material and property are read again at the next main-thread read point after
+	 * the writer is done (ReadAfterSetters), and taken again if they moved since the hook's capture. a_property may be null.
+	 */
+	void NoteSetterWrite(const RE::BSShaderProperty* a_property, const RE::BSShaderMaterial* a_material);
+
+	/**
+	 * @brief Main thread, at the frame values' input point. Reads again what NoteSetterWrite named. A write the main thread hooked is
+	 * done by now. One hooked on a job thread is read once the update it ran in has joined its frame jobs and no lane tail still runs.
+	 */
+	void ReadAfterSetters();
+
 	/** @brief Calls NoteWritten when the scope ends, for in-place rewrites with early returns. */
 	struct NoteWrittenOnExit
 	{

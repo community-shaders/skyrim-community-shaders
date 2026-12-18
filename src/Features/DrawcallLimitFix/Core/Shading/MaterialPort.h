@@ -105,6 +105,12 @@ namespace DCLF
 		 */
 		void PushCapture(const RE::BSShaderMaterial* a_material);
 
+		/**
+		 * @brief Any thread where a_material is alive, such as its writer's hook. A reference on it, or null when it is freed or still
+		 * being built (count 0). Give it back with ReleaseTaken.
+		 */
+		RE::BSShaderMaterial* TakeReference(const RE::BSShaderMaterial* a_material);
+
 		/** @brief A property's material, and whether a reference on it was taken for the caller. */
 		struct TakenMaterial
 		{

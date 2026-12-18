@@ -481,6 +481,7 @@ namespace DCLF::Scene
 				ScenePublish::PublishShading(property);
 				// The glints follow kVertexLighting.
 				PushPropertyChange(property, SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kMaterialOther);
+				MaterialWrites::NoteSetterWrite(property, nullptr);
 			}
 		}
 
@@ -499,6 +500,7 @@ namespace DCLF::Scene
 				ScenePublish::PublishShading(property);
 				PushPropertyChange(property, SceneCapture::PropertyRecord::kMaterial | SceneCapture::PropertyRecord::kMaterialAlpha |
 												 SceneCapture::PropertyRecord::kMaterialOther);
+				MaterialWrites::NoteSetterWrite(property, property->material);
 			}
 		}
 
@@ -595,6 +597,18 @@ namespace DCLF::Scene
 				PushNode(node);
 				FrameValueMoves::PushNode(node);
 			}
+			// A fade node's current fade stored straight, as the engine's fade state machine stores it.
+			if (fields & SWF_FIELD_FADE)
+				if (auto* fade = node->AsFadeNode()) {
+					PushNodeUpdate(fade, SceneCapture::NodeRecord::kFadeCurrent | SceneCapture::NodeRecord::kFadeDoor);
+					ScenePublish::NoteFade(fade);
+				}
+			// A node's child slots rewritten in place, such as a reorder of its children: read again as after the engine closes their gaps.
+			if (fields & SWF_FIELD_CHILDREN)
+				if (auto* parent = node->AsNode()) {
+					LoadedCapture::NoteWrite(parent);
+					ScenePublish::NoteSlots(*parent);
+				}
 		}
 
 		// NiSwitchNode's own child edits (its NiNode slots 0x35, 0x37-0x3C).

@@ -165,6 +165,10 @@ namespace DCLF::Scene
 				}
 				return;
 			}
+			if (const auto waiting = materialUncoveredJoins.find(material); waiting != materialUncoveredJoins.end()) {
+				bindRetry.insert(bindRetry.end(), waiting->second.begin(), waiting->second.end());
+				materialUncoveredJoins.erase(waiting);
+			}
 			if (entry.listed) {
 				++s.relisted;
 				return;
@@ -216,6 +220,7 @@ namespace DCLF::Scene
 				ReleaseMaterial(std::move(reference));
 			}
 			materialSnapshots.erase(held);
+			materialUncoveredJoins.erase(*it);
 			it = materialsUnnamed.erase(it);
 		}
 	}

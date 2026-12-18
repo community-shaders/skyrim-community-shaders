@@ -159,6 +159,15 @@ namespace DCLF::MaterialPort
 		}
 	}
 
+	RE::BSShaderMaterial* TakeReference(const RE::BSShaderMaterial* a_material)
+	{
+		auto* material = const_cast<RE::BSShaderMaterial*>(a_material);
+		if (!material || Freed(material) || !TakeCount(material))
+			return nullptr;
+		WriterPublish::HoldTexcoords(material);
+		return material;
+	}
+
 	bool NamesMaterial(const RE::BSShaderProperty& a_property)
 	{
 		static const bool any = Extensions::AnyPortSnapshotsProperty();

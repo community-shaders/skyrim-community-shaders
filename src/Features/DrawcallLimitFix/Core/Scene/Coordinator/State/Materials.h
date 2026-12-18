@@ -92,5 +92,8 @@ namespace DCLF::Scene
 		std::uint32_t materialReportWindow = ~0u;  // the report window (sceneFrame / Reports::Interval()) the material lines last printed in
 		// Joined materials found with no capture, each counted once as a miss until a capture arrives.
 		ankerl::unordered_dense::set<const RE::BSShaderMaterial*> materialMissNoted;
+		// Joins whose material the port did not cover, such as a face material still without its tint map, by material. The material's
+		// next capture with other fields binds them again.
+		ankerl::unordered_dense::map<const RE::BSShaderMaterial*, std::vector<std::uint32_t>> materialUncoveredJoins;
 	};
 }
