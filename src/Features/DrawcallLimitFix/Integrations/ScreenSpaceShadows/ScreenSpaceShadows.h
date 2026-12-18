@@ -4,6 +4,7 @@
 // The colour commits keep the captured view, and on the ORG path read the published texture instead.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

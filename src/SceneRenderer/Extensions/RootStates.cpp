@@ -7,7 +7,7 @@
 #include <iterator>
 #include <limits>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

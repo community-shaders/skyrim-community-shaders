@@ -5,13 +5,13 @@
 
 #include <DirectXTex.h>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{
-		constexpr std::uint32_t kProjectedSourceTag = GpuTextures::Tag(GpuTextures::Source::Projected);
-		constexpr std::uint32_t kMaskSourceTag = GpuTextures::Tag(GpuTextures::Source::Mask);
-		constexpr std::uint32_t kShadowSourceTag = GpuTextures::Tag(GpuTextures::Source::ShadowDiffuse);
+		constexpr std::uint32_t kProjectedSourceTag = DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::Projected);
+		constexpr std::uint32_t kMaskSourceTag = DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::Mask);
+		constexpr std::uint32_t kShadowSourceTag = DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::ShadowDiffuse);
 	}
 
 	void Coordinator::UpdateSharedBindings()
@@ -49,7 +49,7 @@ namespace DCLF::Scene
 		// A superseded import holds its old storage while held here. Each asks for the new import and draws with the old one until answered.
 		std::vector<ID3D11ShaderResourceView*> moved;
 		for (const auto& [view, owner] : lookups.shadowTextureOwners)
-			if (GpuTextures::Superseded(owner.get()))
+			if (DCLF::GpuTextures::Superseded(owner.get()))
 				moved.push_back(view);
 		for (auto* view : moved) {
 			const auto it = sb.shadowTextures.find(view);
@@ -61,7 +61,7 @@ namespace DCLF::Scene
 		}
 		std::uint32_t projected = 0;
 		for (std::uint32_t i = 0; i < lookups.projectedTextures.size(); ++i)
-			if (GpuTextures::Superseded(lookups.projectedOwners[i].get()))
+			if (DCLF::GpuTextures::Superseded(lookups.projectedOwners[i].get()))
 				projected |= 1u << i;
 		if (projected)
 			ResolveProjectedBindings(projected);
@@ -72,7 +72,7 @@ namespace DCLF::Scene
 		auto& sb = sharedBindings;
 		// An owner's last release runs on the cleanup queue, never on this thread.
 		std::uint32_t answeredKinds = 0;
-		sb.replies.Drain([&](GpuTextures::Reply&& a_reply) {
+		sb.replies.Drain([&](DCLF::GpuTextures::Reply&& a_reply) {
 			if (a_reply.cookie != sb.cookie) {
 				++sb.stats.stale;
 				return;
@@ -110,12 +110,12 @@ namespace DCLF::Scene
 	{
 		auto& sb = sharedBindings;
 		// The null texture and the samplers are the shadow builds' too, so a change moves both generations.
-		if (auto fixed = GpuTextures::Get().Fixed(); fixed != sb.fixed) {
+		if (auto fixed = DCLF::GpuTextures::Get().Fixed(); fixed != sb.fixed) {
 			sb.fixed = std::move(fixed);
 			const std::uint32_t nullTexture = sb.fixed ? sb.fixed->null.index : Lookups::kNone;
-			std::array<std::uint32_t, GpuTextures::kSamplerCount> samplers;
-			static_assert(std::tuple_size_v<decltype(lookups.samplers)> == GpuTextures::kSamplerCount);
-			for (std::uint32_t i = 0; i < GpuTextures::kSamplerCount; ++i)
+			std::array<std::uint32_t, DCLF::GpuTextures::kSamplerCount> samplers;
+			static_assert(std::tuple_size_v<decltype(lookups.samplers)> == DCLF::GpuTextures::kSamplerCount);
+			for (std::uint32_t i = 0; i < DCLF::GpuTextures::kSamplerCount; ++i)
 				samplers[i] = sb.fixed ? sb.fixed->samplers[i].index : Lookups::kNone;
 			const bool samplersResolved = sb.fixed != nullptr;
 			if (lookups.nullTexture != nullTexture) {
@@ -150,13 +150,13 @@ namespace DCLF::Scene
 		auto* frameMask = FrameGlobals::Current().shadowMaskHeld.get();
 		{
 			auto& w = sb.work;
-			const std::uint32_t textureGeneration = GpuTextures::Get().Generation();
+			const std::uint32_t textureGeneration = DCLF::GpuTextures::Get().Generation();
 			bool sweep = textureGeneration != sb.textureGenerationSeen;
 			sb.textureGenerationSeen = textureGeneration;
 			// The shadow mask's view names a new image after a resize (GpuTextures::NoteViewChanged), so its import was superseded.
 			{
 				std::vector<ID3D11ShaderResourceView*> moved;
-				const bool complete = GpuTextures::Get().RelocatedViews(sb.relocationCursor, moved);
+				const bool complete = DCLF::GpuTextures::Get().RelocatedViews(sb.relocationCursor, moved);
 				sweep |= !complete || (frameMask && std::ranges::find(moved, frameMask) != moved.end());
 			}
 			const std::size_t rowsSeen = sb.techniqueSeen.size();
@@ -179,7 +179,7 @@ namespace DCLF::Scene
 				auto* view = technique.shadowMask ? technique.shadowMaskTexture : nullptr;
 				const auto& entry = lookups.pipelines[a_slot];
 				return mask.settled && mask.wanted == technique.shadowMask && entry.shadowMaskView == view && entry.shadowMaskTextureGeneration == textureGeneration &&
-				       !GpuTextures::Superseded(entry.shadowMaskOwner.get());
+				       !DCLF::GpuTextures::Superseded(entry.shadowMaskOwner.get());
 			};
 			auto resolve = [&](std::uint32_t a_slot) {
 				if (a_slot >= tables.pipelines.size() || !tables.PipelineUsed(a_slot) || !tables.TechniqueConstantsValid(a_slot))
@@ -233,44 +233,44 @@ namespace DCLF::Scene
 		auto& sb = sharedBindings;
 		if (sb.sharedChanged) {
 			std::vector<std::shared_ptr<const void>> owners;
-			owners.reserve(1 + GpuTextures::kSamplerCount + lookups.projectedOwners.size());
+			owners.reserve(1 + DCLF::GpuTextures::kSamplerCount + lookups.projectedOwners.size());
 			if (sb.fixed) {
 				owners.push_back(sb.fixed->null.owner);
 				for (const auto& sampler : sb.fixed->samplers)
 					owners.push_back(sampler.owner);
 			}
 			owners.insert(owners.end(), lookups.projectedOwners.begin(), lookups.projectedOwners.end());
-			lookups.sharedBindingBlock = GpuTextures::Get().Seal(std::move(owners));
+			lookups.sharedBindingBlock = DCLF::GpuTextures::Get().Seal(std::move(owners));
 			++lookups.changes;
 			sb.sharedChanged = false;
 		}
 	}
 
-	GpuTextures::Binding Coordinator::SharedViewBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, SharedBindings::Kind a_kind)
+	DCLF::GpuTextures::Binding Coordinator::SharedViewBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, SharedBindings::Kind a_kind)
 	{
 		auto& sb = sharedBindings;
 		if (const auto it = sb.arrived.find(a_view); it != sb.arrived.end())
 			return it->second;
 		// A caster's diffuse is its material's t0. A live owner holds the view, so its address still names the same view.
-		auto known = [&](auto& a_cache, GpuTextures::Binding& a_out) {
+		auto known = [&](auto& a_cache, DCLF::GpuTextures::Binding& a_out) {
 			const auto it = a_cache.find(a_view);
 			if (it == a_cache.end())
 				return false;
-			if (auto owner = it->second.owner.lock(); owner && !GpuTextures::Superseded(owner.get())) {
+			if (auto owner = it->second.owner.lock(); owner && !DCLF::GpuTextures::Superseded(owner.get())) {
 				a_out = { it->second.index, std::move(owner) };
 				return true;
 			}
 			a_cache.erase(it);
 			return false;
 		};
-		if (GpuTextures::Binding binding; known(sb.cache, binding) || known(materialBindings.cache, binding)) {
+		if (DCLF::GpuTextures::Binding binding; known(sb.cache, binding) || known(materialBindings.cache, binding)) {
 			++sb.stats.cached[a_kind];
 			return binding;
 		}
 		// The request takes its own reference on the view at once.
 		auto [waiting, asked] = sb.inFlight.try_emplace(a_view, 0u);
 		if (asked) {
-			GpuTextures::Get().Request(a_view, a_sourceTag, sb.replies, sb.cookie);
+			DCLF::GpuTextures::Get().Request(a_view, a_sourceTag, sb.replies, sb.cookie);
 			++sb.stats.requested[a_kind];
 		}
 		waiting->second |= 1u << a_kind;
@@ -285,7 +285,7 @@ namespace DCLF::Scene
 				continue;
 			// Unresolvable until captured, which defers the ProjectedUV pipelines' draws.
 			auto* view = sb.projectedSeen ? sb.projectedSeen->views[i].get() : nullptr;
-			auto binding = view ? SharedViewBinding(view, kProjectedSourceTag + i, SharedBindings::kProjected) : GpuTextures::Binding{ Lookups::kNone, {} };
+			auto binding = view ? SharedViewBinding(view, kProjectedSourceTag + i, SharedBindings::kProjected) : DCLF::GpuTextures::Binding{ Lookups::kNone, {} };
 			if (binding.pending)
 				sb.projectedPending |= 1u << i;
 			else
@@ -325,11 +325,11 @@ namespace DCLF::Scene
 		const auto& technique = tables.TechniqueOf(a_slot).value;
 		const bool wanted = technique.shadowMask;
 		auto* view = wanted ? technique.shadowMaskTexture : nullptr;
-		const std::uint32_t textureGeneration = GpuTextures::Get().Generation();
+		const std::uint32_t textureGeneration = DCLF::GpuTextures::Get().Generation();
 		if (mask.wanted == wanted && entry.shadowMaskView == view && entry.shadowMaskTextureGeneration == textureGeneration && mask.settled &&
-			!GpuTextures::Superseded(entry.shadowMaskOwner.get()))
+			!DCLF::GpuTextures::Superseded(entry.shadowMaskOwner.get()))
 			return false;
-		GpuTextures::Binding binding{ Lookups::kNone, {} };
+		DCLF::GpuTextures::Binding binding{ Lookups::kNone, {} };
 		if (wanted && view) {
 			if (view != a_frameMask)
 				++sb.stats.masksUnheld;
@@ -343,7 +343,7 @@ namespace DCLF::Scene
 		}
 		// A superseded import names an image the view no longer has (a resize's old version, which may be freed), so the members read
 		// the null descriptor until the new import arrives.
-		const bool superseded = GpuTextures::Superseded(entry.shadowMaskOwner.get());
+		const bool superseded = DCLF::GpuTextures::Superseded(entry.shadowMaskOwner.get());
 		if (binding.pending && superseded && sb.fixed) {
 			binding = sb.fixed->null;
 			binding.pending = true;

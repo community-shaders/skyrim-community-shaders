@@ -9,7 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief A program family's slot. */
 	struct ProgramFamilySlot

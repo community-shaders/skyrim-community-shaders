@@ -7,6 +7,7 @@
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
 
 #include "Utils/Logging.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <format>
 

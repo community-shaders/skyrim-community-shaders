@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 #include "Features/DrawcallLimitFix/Features/Portals/RoomVisibility.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Portals
 {

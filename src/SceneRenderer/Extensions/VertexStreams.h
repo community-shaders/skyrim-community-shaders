@@ -20,13 +20,13 @@ namespace org
 	}
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 	class CommitUploads;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What the stream's select gets on the render thread. It answers with buffer. */
 	class VertexStreamSelect
@@ -60,7 +60,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The stream's entry, with its name owned. */
 	struct VertexStreamEntry

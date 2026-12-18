@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <variant>
 
-namespace DCLF::LoadedCapture
+namespace SceneRenderer::LoadedCapture
 {
 	/**
 	 * @brief A loader thread finishes a reference's 3D some time before the main thread attaches it. The capture an attach needs is taken

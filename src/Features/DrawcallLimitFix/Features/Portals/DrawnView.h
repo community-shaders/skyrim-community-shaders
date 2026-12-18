@@ -7,6 +7,7 @@
 #include "Snapshot/FrameCamera.h"
 
 #include "RE/N/NiTransform.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <memory>

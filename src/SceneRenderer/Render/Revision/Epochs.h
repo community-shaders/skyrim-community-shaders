@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	// An epoch is its row index in the schedule, resolved once at the end of InstallFeatures.
 	// Per-epoch arrays hold kMaxEpochs, and loops run to EpochCount().

@@ -7,6 +7,7 @@
 #include "Features/ViewAtmosphere.h"
 #include "Features/ViewAtmosphere/ORGViewAtmosphere.h"
 #include "Features/ViewAtmosphere/ORGViewAtmosphereReflection.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::ViewAtmosphere
 {

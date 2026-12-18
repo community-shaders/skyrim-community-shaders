@@ -3,7 +3,7 @@
 #include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Extensions/Registry.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	void DeriveShading(const RE::BSShaderProperty& a_property, std::uint64_t a_flags, const RE::BSFadeNode* a_fadeNode,
 		std::span<float, Api::kShadingBlockWords> a_block)

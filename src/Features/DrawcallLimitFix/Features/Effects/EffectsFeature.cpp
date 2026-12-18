@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Features/Effects/EffectDescriptors.h"
 #include "Globals.h"
 #include "Snapshot/EngineReads.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <atomic>
 #include <cstring>

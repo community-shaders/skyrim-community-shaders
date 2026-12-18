@@ -9,6 +9,7 @@
 #include "SceneRenderer/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Effects
 {

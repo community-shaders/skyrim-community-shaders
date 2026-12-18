@@ -3,6 +3,7 @@
 // The portal programs' encoding, which PortalPrograms.hlsli's PortalTest reads. Core binds the buffer and never reads it.
 
 #include <cstdint>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF
 {

@@ -14,6 +14,7 @@
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstddef>

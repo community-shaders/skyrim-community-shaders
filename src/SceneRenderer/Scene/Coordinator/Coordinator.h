@@ -59,6 +59,10 @@ namespace DCLF
 	{
 		struct SceneView;
 	}
+}
+
+namespace SceneRenderer
+{
 	struct FrameGlobals;
 	struct PartTimer;
 	struct EntrySpace;
@@ -89,7 +93,7 @@ namespace DCLF
 #include "SceneRenderer/Scene/Coordinator/State/Publication.h"
 #include "SceneRenderer/Scene/Coordinator/State/Pump.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Scene
 	{
@@ -129,7 +133,7 @@ namespace DCLF
 		private CoordinatorPublication,
 		private CoordinatorPump
 	{
-		friend struct Diagnostics::SceneView;
+		friend struct DCLF::Diagnostics::SceneView;
 		friend class Api::CoordinatorComponentContext;
 
 	public:
@@ -271,8 +275,8 @@ namespace DCLF
 		/** @brief Builds one half of the tables from the tracked set. */
 		void BuildFrame(Phase a_phase);
 
-		using RevisionRequest = DCLF::RevisionRequest;
-		using ScenePublication = DCLF::ScenePublication;
+		using RevisionRequest = SceneRenderer::RevisionRequest;
+		using ScenePublication = SceneRenderer::ScenePublication;
 		struct ConstantsPostStats
 		{
 			std::uint64_t pipelinesApplied = 0, stale = 0;
@@ -374,9 +378,9 @@ namespace DCLF
 
 
 
-		using PlacementPlan = DCLF::PlacementPlan;
-		using ShadingItem = DCLF::ShadingItem;
-		using FadeSeedItem = DCLF::FadeSeedItem;
+		using PlacementPlan = SceneRenderer::PlacementPlan;
+		using ShadingItem = SceneRenderer::ShadingItem;
+		using FadeSeedItem = SceneRenderer::FadeSeedItem;
 
 
 		/** @brief True on the lane and its fan-out chunks, where SceneStep returns the coordinator's scene step. */
@@ -753,7 +757,7 @@ namespace DCLF
 		std::shared_ptr<const Lookups::MaterialOwners> SealMaterialOwners(const RE::BSShaderMaterial* a_material, const Lookups::MaterialOwners* a_held,
 			Lookups::MaterialOwners& a_next, std::uint32_t a_texturesMoved, std::uint32_t a_featuresMoved);
 		void VersionMaterialBindings();
-		GpuTextures::Binding MaterialViewBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::uint32_t a_slot);
+		DCLF::GpuTextures::Binding MaterialViewBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::uint32_t a_slot);
 		/** @brief Called once no publication names the slot. */
 		void RetireMaterialBinding(std::uint32_t a_slot);
 		/** @brief An answer to an earlier request is stale after this. */
@@ -765,7 +769,7 @@ namespace DCLF
 		void ResolveMaskBindings();
 		void ApplyShadowTextureChanges(const std::vector<std::pair<ID3D11ShaderResourceView*, bool>>& a_changes);
 		void SealSharedBindingBlock();
-		GpuTextures::Binding SharedViewBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, SharedBindings::Kind a_kind);
+		DCLF::GpuTextures::Binding SharedViewBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, SharedBindings::Kind a_kind);
 		void ResolveProjectedBindings(std::uint32_t a_textures);
 		/** @brief False when the entry stood and nothing was looked up. */
 		bool ResolveMaskBinding(std::uint32_t a_slot, ID3D11ShaderResourceView* a_frameMask);

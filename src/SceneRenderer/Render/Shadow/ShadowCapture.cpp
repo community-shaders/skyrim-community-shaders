@@ -10,7 +10,7 @@
 
 #include <OpenRenderGraph/Host/HostOptions.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Draws
 	{
@@ -38,14 +38,14 @@ namespace DCLF
 		}
 
 		/** @brief Sets the view's viewport in its slice and its eye from DCLF's camera. False if the target has no texture. */
-		bool ApplyOwnViewport(PendingView& a_view, const ShadowCameras::Camera& a_cascade, std::uint32_t a_target)
+		bool ApplyOwnViewport(PendingView& a_view, const DCLF::ShadowCameras::Camera& a_cascade, std::uint32_t a_target)
 		{
 			auto* texture = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[a_target].texture;
 			if (!texture)
 				return false;
 			D3D11_TEXTURE2D_DESC desc{};
 			REX::W32::AsReal(texture)->GetDesc(&desc);
-			const auto port = ShadowCameras::Viewport(a_cascade.port, desc.Width, desc.Height);
+			const auto port = DCLF::ShadowCameras::Viewport(a_cascade.port, desc.Width, desc.Height);
 			const RE::NiPoint3 eye{ a_cascade.eye[0], a_cascade.eye[1], a_cascade.eye[2] };
 			a_view.x = port[0];
 			a_view.y = port[1];
@@ -58,10 +58,10 @@ namespace DCLF
 		}
 
 		/** @brief Sets the view's VS_PerFrame block and caster planes from DCLF's own camera. */
-		void ApplyOwnCamera(PendingView& a_view, const ShadowCameras::Camera& a_cascade)
+		void ApplyOwnCamera(PendingView& a_view, const DCLF::ShadowCameras::Camera& a_cascade)
 		{
-			std::array<std::byte, ShadowCameras::kBlockBytes> block{};
-			ShadowCameras::Block(a_cascade, block.data());
+			std::array<std::byte, DCLF::ShadowCameras::kBlockBytes> block{};
+			DCLF::ShadowCameras::Block(a_cascade, block.data());
 			const auto* mine = reinterpret_cast<const float*>(block.data());
 			std::memcpy(a_view.perFrame.data(), block.data(), block.size());
 			a_view.perFrameBytes = static_cast<std::uint32_t>(block.size());
@@ -77,7 +77,7 @@ namespace DCLF
 		 * @brief Draws a focus view over its whole slice. The engine uses a sub-rectangle that changes most frames, but placements are
 		 * per slice. Folding the sub-rectangle into the projection puts casters on the same pixels.
 		 */
-		void FocusToSlice(PendingView& a_view, const ShadowCameras::Camera& a_cascade, std::uint32_t a_target)
+		void FocusToSlice(PendingView& a_view, const DCLF::ShadowCameras::Camera& a_cascade, std::uint32_t a_target)
 		{
 			auto* texture = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[a_target].texture;
 			if (!texture)
@@ -104,7 +104,7 @@ namespace DCLF
 		}
 
 		/** @brief The view's camera from its shadow source, and what it decides of a_pending. Null when the source has none for it. */
-		const ShadowCameras::Camera* OwnCameraOf(const ShadowViews::View& a_view, std::uint32_t a_sceneFrame, PendingView& a_pending)
+		const DCLF::ShadowCameras::Camera* OwnCameraOf(const ShadowViews::View& a_view, std::uint32_t a_sceneFrame, PendingView& a_pending)
 		{
 			const auto source = Extensions::ShadowViewsSet().sourceOf[static_cast<std::size_t>(a_view.kind)][a_view.focus ? 1 : 0];
 			if (source >= Api::ShadowSource::Count)
@@ -293,7 +293,7 @@ namespace DCLF
 		occlusion[a_view].dsvFormat = view.dsvFormat = dsvDesc.Format;
 		D3D11_TEXTURE2D_DESC desc{};
 		texture->GetDesc(&desc);
-		const auto port = ShadowCameras::Viewport({ 0.0f, 1.0f, 1.0f, 0.0f }, desc.Width, desc.Height);
+		const auto port = DCLF::ShadowCameras::Viewport({ 0.0f, 1.0f, 1.0f, 0.0f }, desc.Width, desc.Height);
 		view.x = port[0];
 		view.y = port[1];
 		view.width = port[2];
@@ -330,11 +330,11 @@ namespace DCLF
 			return;
 		auto& occlusion = engine.occlusion[a_view];
 		auto& view = occlusion.view;
-		ShadowCameras::Camera camera;
-		ShadowCameras::CameraMatrices(a_world, a_frustum, a_port, camera);
+		DCLF::ShadowCameras::Camera camera;
+		DCLF::ShadowCameras::CameraMatrices(a_world, a_frustum, a_port, camera);
 		view.eye = { camera.eye[0], camera.eye[1], camera.eye[2] };
-		ShadowCameras::Block(camera, view.perFrame.data());
-		view.perFrameBytes = ShadowCameras::kBlockBytes;
+		DCLF::ShadowCameras::Block(camera, view.perFrame.data());
+		view.perFrameBytes = DCLF::ShadowCameras::kBlockBytes;
 		std::memcpy(view.viewProj.data(), reinterpret_cast<const float*>(view.perFrame.data()) + 32, sizeof(float) * 16);
 		view.hasViewProj = true;
 		occlusion.capturedFrame = Scene::FrameView::Get().SceneStep();

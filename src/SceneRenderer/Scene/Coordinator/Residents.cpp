@@ -5,7 +5,7 @@
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	void Coordinator::MarkResidentSlot(std::uint32_t a_slot, const ResidentPatch& a_patch)
 	{

@@ -8,6 +8,7 @@
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "SceneRenderer/Render/Payload/MainRows.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <cstdint>

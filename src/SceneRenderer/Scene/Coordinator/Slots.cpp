@@ -4,7 +4,7 @@
 
 #include "RenderGraph/Frame/FrameDriver.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	std::uint32_t Coordinator::AllocateGeometrySlot()
 	{

@@ -4,6 +4,7 @@
 // Anything crossing between the coordinator and the render thread goes under a lock or by exchange.
 
 #include "SceneView.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <atomic>
 #include <memory>

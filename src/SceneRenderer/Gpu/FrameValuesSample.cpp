@@ -2,7 +2,7 @@
 
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

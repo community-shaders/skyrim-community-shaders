@@ -5,7 +5,7 @@
 
 struct ID3D11ShaderResourceView;
 
-namespace DCLF::MaterialPort
+namespace SceneRenderer::MaterialPort
 {
 	/**
 	 * @brief Render target slots SetupMaterial can index, SRVs at 0x143289230 + 0x30 * index: 116 in AE, 114 in SE.

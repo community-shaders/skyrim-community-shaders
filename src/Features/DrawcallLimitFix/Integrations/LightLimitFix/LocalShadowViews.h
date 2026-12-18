@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <vector>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace RE
 {

@@ -6,7 +6,7 @@
 #include <atomic>
 #include <cstdint>
 
-namespace DCLF::SceneClock
+namespace SceneRenderer::SceneClock
 {
 	namespace Detail
 	{

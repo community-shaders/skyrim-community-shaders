@@ -13,7 +13,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Utils/Runtime.h"
 
-namespace DCLF::Engine
+namespace SceneRenderer::Engine
 {
 	/** @brief The game versions DCLF's addresses are checked against (Util::Runtime). Any other gets no address at all. */
 	using Runtime = Util::Runtime::Game;

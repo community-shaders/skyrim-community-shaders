@@ -22,7 +22,7 @@ namespace RE
 	class BSShaderProperty;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct LightingDescriptors;
 	struct MaterialRecord;
@@ -54,7 +54,7 @@ namespace DCLF
 	StageLayout MakeStageLayout(std::uint32_t a_count, std::span<const std::pair<std::uint32_t, std::uint32_t>> a_sized, std::span<const std::uint32_t> a_scratch);
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief What a port's capture gets: the property, and the record fields its derive and shading read.
@@ -136,7 +136,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Number of material kinds: Lighting plus one per port. Grow it before registering more. */
 	inline constexpr std::uint8_t kMaterialKinds = 4;

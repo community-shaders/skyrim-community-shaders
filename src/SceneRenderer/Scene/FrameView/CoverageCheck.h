@@ -4,7 +4,7 @@
 // category node, category root or family claim takes is named as dropped. A test and diagnostic check only: in normal running DCLF
 // reads the scene from the hooks' events, never by walking it.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CategoryCapture;
 

@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::Family
+namespace SceneRenderer::Family
 {
 	/** @brief What every family client hands from the render thread to the graph. A family's client state derives from it. */
 	template <class Run>

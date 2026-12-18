@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Faces/Faces.h"
 #include "Features/DrawcallLimitFix/Features/Faces/FaceSnapshots.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Faces
 {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
+
 // The tree manager's list loop, detoured for the owned trees. Included by the feature's sources.
 
 namespace DCLF::Features::TreeWind::TreeList

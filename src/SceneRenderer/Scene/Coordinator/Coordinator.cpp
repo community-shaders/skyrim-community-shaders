@@ -3,7 +3,7 @@
 #include "Internal.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	Coordinator& Coordinator::Get()
 	{

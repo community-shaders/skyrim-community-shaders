@@ -5,6 +5,7 @@
 // See dclf-architecture.md, "Object LOD: segments".
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstddef>
 #include <cstdint>

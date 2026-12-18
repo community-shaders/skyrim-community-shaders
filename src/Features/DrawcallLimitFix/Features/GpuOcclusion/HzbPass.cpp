@@ -11,6 +11,7 @@
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <ORGModuleServices/Passes/HzbPass.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>

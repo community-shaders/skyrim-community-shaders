@@ -6,7 +6,7 @@
 #include <atomic>
 #include <utility>
 
-namespace DCLF::SceneCoverage
+namespace SceneRenderer::SceneCoverage
 {
 	namespace
 	{

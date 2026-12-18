@@ -19,7 +19,7 @@
 #include "FrameAnnotations.h"
 #include "State.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

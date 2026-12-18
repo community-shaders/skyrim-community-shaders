@@ -3,7 +3,7 @@
 // The main build's types, the scene list and the build cache.
 // The builds run on DCLF's pool, one at a time, driven by the snapshot builder.
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief A material and pipeline pair's verdict for one build. Its rows, or why it cannot draw.

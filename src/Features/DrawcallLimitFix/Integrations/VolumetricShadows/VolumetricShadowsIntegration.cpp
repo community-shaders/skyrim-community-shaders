@@ -5,6 +5,7 @@
 
 #include "Features/VolumetricShadows.h"
 #include "Features/VolumetricShadows/ORGVolumetricShadows.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::VolumetricShadows
 {

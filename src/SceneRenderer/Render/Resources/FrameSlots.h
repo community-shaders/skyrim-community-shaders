@@ -5,7 +5,7 @@
 
 // The main pass's capture and the layout of the per-frame constant blocks at their frame slots, with the push words that name them.
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	// The main pass's targets and pixel views where its opaque batches start, or the depth pass's.
 	struct Capture

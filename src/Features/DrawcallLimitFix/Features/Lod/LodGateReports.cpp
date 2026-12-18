@@ -6,6 +6,7 @@
 #include "SceneRenderer/Observe/ReportSchedule.h"
 #include "SceneRenderer/Observe/Spread.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>

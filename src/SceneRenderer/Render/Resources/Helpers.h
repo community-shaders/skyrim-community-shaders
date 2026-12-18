@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	// The least a sun caster's bound may project to, in texels, or 0 for off. It is data only, so it can change live for A/B tests.
 	inline std::atomic<float> shadowMinTexels{ 0.0f };
@@ -102,5 +102,5 @@ namespace DCLF::Draws
 
 	constexpr std::uint32_t kStrictLightDataBytes = 1216;  // LightLimitFix.hlsli StrictLightData (15 lights)
 	constexpr std::uint32_t kCharacterLightMaterialRegister = 11;  // the engine's register for the character light's noise
-	constexpr std::uint32_t kInvalidIndex = GpuTextures::kInvalid;
+	constexpr std::uint32_t kInvalidIndex = DCLF::GpuTextures::kInvalid;
 }

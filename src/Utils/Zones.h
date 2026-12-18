@@ -8,6 +8,7 @@
 // since the callsite keeps a view of it.
 
 #include <BasicTelemetry/Tallies.h>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Zones
 {

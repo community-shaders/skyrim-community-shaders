@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RenderGraph/BufferRef.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstdint>

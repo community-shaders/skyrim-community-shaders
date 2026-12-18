@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Features/OcclusionMaps/OcclusionMaps.h"
 #include "Features/Skylighting.h"
 #include "Snapshot/PrecipitationOcclusion.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 

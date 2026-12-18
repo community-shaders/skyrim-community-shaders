@@ -2,7 +2,7 @@
 
 // IndirectDraws::Impl's per-view frame state. Included by Impl.h, before the struct.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct ImplViews
 	{

@@ -15,7 +15,7 @@
 #include <Render/RenderGraph/RenderGraph.h>
 #include <Render/Runtime/IDescriptorService.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	std::shared_ptr<const FrameBlockViews> FrameBlockViews::Create(rhi::Device a_device, const std::shared_ptr<org::Buffer>& a_frameConstants,
 		const std::shared_ptr<org::Buffer>& a_faceBlocks, std::uint32_t a_faceStride, std::uint32_t a_faces)

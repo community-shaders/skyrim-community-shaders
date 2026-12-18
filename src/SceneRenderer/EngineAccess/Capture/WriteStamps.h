@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief A counter per hashed key that every write hook moves. A reader copies a key's counters before it reads the object's fields and

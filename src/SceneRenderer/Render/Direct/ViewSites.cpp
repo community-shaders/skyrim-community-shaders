@@ -29,7 +29,7 @@
 #include <vector>
 #include <Tracy/Tracy.hpp>
 
-namespace DCLF::Direct::detail
+namespace SceneRenderer::Direct::detail
 {
 	namespace
 	{
@@ -517,7 +517,7 @@ namespace DCLF::Direct::detail
 	}
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	using namespace detail;
 

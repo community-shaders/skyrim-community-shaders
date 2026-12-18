@@ -13,7 +13,7 @@
 
 #include "SceneRenderer/Scene/Channels.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct EntryCutPlan;
 	struct EntrySpace;

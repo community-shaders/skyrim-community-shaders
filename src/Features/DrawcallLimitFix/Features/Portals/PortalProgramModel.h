@@ -5,6 +5,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBytecode.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>

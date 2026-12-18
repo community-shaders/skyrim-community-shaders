@@ -4,7 +4,7 @@
 // Adding a view takes the enum value, a row here, its epochs in Schedule/Frame.cpp, and the feature's registration.
 // Included by Internal.h after Impl.h, because it names the producer's key groups.
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief A view's slot: the shapes key group its inputs mix into, and its graph extension's id. */
 	struct ViewSlot

@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
 #include "RenderGraph/Native/Native.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <cstring>

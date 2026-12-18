@@ -31,7 +31,7 @@ namespace RenderGraph
 	struct DeclaredRefs;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct FrameGlobals;
 	struct BindlessPlacement;

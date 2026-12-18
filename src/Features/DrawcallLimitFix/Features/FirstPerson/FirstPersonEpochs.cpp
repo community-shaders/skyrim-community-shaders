@@ -15,6 +15,7 @@
 #include "RenderGraph/Native/RenderScene.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/MotionTrace.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::FirstPerson
 {

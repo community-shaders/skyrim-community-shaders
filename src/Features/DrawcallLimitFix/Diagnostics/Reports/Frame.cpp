@@ -36,6 +36,7 @@
 #include "State.h"
 #include "SceneRenderer/Observe/Observation.h"
 #include "SceneRenderer/Render/Dropped.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Reports
 {
@@ -44,20 +45,20 @@ namespace DCLF::Reports
 
 	void RenderThread(std::uint32_t a_frame)
 	{
-		DCLF::Extensions::ReportLinesAt(DCLF::Api::ReportPoint::RenderThread, a_frame);
+		SceneRenderer::Extensions::ReportLinesAt(SceneRenderer::Api::ReportPoint::RenderThread, a_frame);
 		EntryOwnershipLines(a_frame);
 		Stats(a_frame, FrameDriver::Get().ReportCounters());
 	}
 }
 
-void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
+void DCLF::Reports::Stats(std::uint32_t frame, SceneRenderer::FrameDriver::Counters& c)
 {
-	auto& store = DCLF::Scene::Coordinator::Get();
+	auto& store = SceneRenderer::Scene::Coordinator::Get();
 	auto& timing = c.timing;
 	const bool due = Due(frame);
 	// DCLF's render-thread time. Always reported.
 	if (due)
-		if (const auto line = DCLF::RenderThreadBudget::Get().Report(); !line.empty())
+		if (const auto line = SceneRenderer::RenderThreadBudget::Get().Report(); !line.empty())
 			logger::info("{}", line);
 	// The frame start's tickets: one per game update, renders of a repeated snapshot reuse it, an update no frame rendered retires it unused.
 	if (due) {
@@ -74,7 +75,7 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 			logger::info("{}", line);
 	// Culling counters are always reported, since they show whether GPU culling runs and how much it rejects.
 	if (due) {
-		const auto& draws = DCLF::IndirectDraws::Get().GetStats();
+		const auto& draws = SceneRenderer::IndirectDraws::Get().GetStats();
 		if (draws.cullDrawn || draws.cullRejected || draws.cullOccluded) {
 			const std::uint32_t rejected = draws.cullRejected + draws.cullOccluded;
 			logger::info("[DCLF] culling: {} draws written, {} of {} tested were rejected ({:.1f}%: {} outside the frustum, {} occluded)",
@@ -97,7 +98,7 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 	}
 	// The bindless record's own gate. It says whether the shaders' table matches the constant buffer path, which no screenshot can show.
 	if (due) {
-		const auto& draws = DCLF::IndirectDraws::Get().GetStats();
+		const auto& draws = SceneRenderer::IndirectDraws::Get().GetStats();
 		if (draws.rowTableConflicts)
 			logger::warn("[DCLF] main rows: {} (material, pipeline) pairs met a pipeline whose constant tables differ from their material row's; those draws {}",
 				draws.rowTableConflicts, LeftOutPhrase(true));
@@ -115,15 +116,15 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 	if (FullStatistics() && due) {
 		// Scene statistics are logged by the coordinator from its pass. The lines here read only the frame's own state.
 		const double frames = std::max(1u, timing.frames);
-		const auto& shaders = DCLF::ShaderPrograms::Get().GetStats();
+		const auto& shaders = SceneRenderer::ShaderPrograms::Get().GetStats();
 		// Lighting programs are compiled per runtime descriptor pair (the pulled stages' literals), so a lookup pair can have several.
 		logger::info("[DCLF] SPIR-V programs: {} requested, {} ready ({} stages from cache), {} failed; shadow (Utility): {} requested, {} ready, {} failed; "
 					 "Lighting lookup pairs {}, {} with several runtime pairs (at most {})",
 			shaders.requested, shaders.ready, shaders.fromCache, shaders.failed, shaders.shadowRequested, shaders.shadowReady, shaders.shadowFailed, shaders.lookupPairs,
 			shaders.severalRuntime, shaders.mostRuntime);
 		// Queue waits are what hold a disk cache hit for seconds after a load.
-		const auto pump = DCLF::TakeBuildPumpStats();
-		const auto kind = [](const DCLF::BuildPumpStats::Kind& a_kind) {
+		const auto pump = SceneRenderer::TakeBuildPumpStats();
+		const auto kind = [](const SceneRenderer::BuildPumpStats::Kind& a_kind) {
 			return fmt::format("{} tasks, queued p50 {:.0f} ms p95 {:.0f} max {:.0f}, ran p50 {:.1f} ms p95 {:.1f} max {:.0f} ({:.0f} ms in all)", a_kind.tasks, a_kind.wait.p50,
 				a_kind.wait.p95, a_kind.wait.max, a_kind.run.p50, a_kind.run.p95, a_kind.run.max, a_kind.run.total);
 		};
@@ -131,7 +132,7 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 			logger::info("[DCLF] build pump ({} foreground and {} background at once, at most {} running and {} queued): shader stages {}; pipeline builds {}; "
 						 "background builds {}",
 				pump.width, pump.backgroundWidth, pump.peakRunning, pump.deepest, kind(pump.kinds[0]), kind(pump.kinds[1]), kind(pump.kinds[2]));
-		const auto& indirect = DCLF::DrawPipelines::Get().GetStats();
+		const auto& indirect = SceneRenderer::DrawPipelines::Get().GetStats();
 		std::string familyLanes;
 		for (const auto& family : indirect.drawFamilies)
 			if (family.label)
@@ -145,16 +146,16 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 			indirect.setPublishes, indirect.setWaits, indirect.shadowSetPublishes, indirect.shadowSetWaits, familyLanes, indirect.forwardRequested, indirect.forwardReady,
 			indirect.forwardFailed, indirect.forwardFailed ? " <- FAILED" : "", indirect.forwardWaits);
 		// The builds pack by the lane's constant tables. ShaderCache's are the observers'.
-		const auto& draws = DCLF::IndirectDraws::Get().GetStats();
+		const auto& draws = SceneRenderer::IndirectDraws::Get().GetStats();
 		std::string skipped;
 		for (std::size_t i = 0; i < draws.skipped.size(); ++i) {
 			if (draws.skipped[i])
-				skipped += fmt::format(" {}={}", DCLF::kSkipNames[i], draws.skipped[i]);
+				skipped += fmt::format(" {}={}", SceneRenderer::kSkipNames[i], draws.skipped[i]);
 		}
 		std::string missing;
-		if (draws.skipped[static_cast<std::size_t>(DCLF::DrawSkip::Texture)])
+		if (draws.skipped[static_cast<std::size_t>(SceneRenderer::DrawSkip::Texture)])
 			missing += fmt::format(" t{} t{} t{} t{}", draws.missingTextures[0], draws.missingTextures[1], draws.missingTextures[2], draws.missingTextures[3]);
-		if (draws.skipped[static_cast<std::size_t>(DCLF::DrawSkip::Constants)])
+		if (draws.skipped[static_cast<std::size_t>(SceneRenderer::DrawSkip::Constants)])
 			missing += fmt::format(" VS b{:04X} PS b{:04X}", draws.missingVertexConstants, draws.missingPixelConstants);
 		if (!missing.empty())
 			skipped += " (missing" + missing + ")";
@@ -174,7 +175,7 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 		if (const auto windows = DCLF::Features::Streaming::TakeWindowTimes(); !windows.empty())
 			logger::info("{}", windows);
 		// A register a pipeline reads that the commit does not supply rejects every pair of that pipeline. Its members are then drawn by nobody.
-		if (const auto constants = draws.skipped[static_cast<std::size_t>(DCLF::DrawSkip::Constants)])
+		if (const auto constants = draws.skipped[static_cast<std::size_t>(SceneRenderer::DrawSkip::Constants)])
 			logger::warn("[DCLF] {} pairs read constant registers no frame slot supplies (VS b{:04X} PS b{:04X}): their members are not drawn",
 				constants, draws.missingVertexConstants, draws.missingPixelConstants);
 		if (draws.frameTexturesMissing) {
@@ -187,7 +188,7 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 		}
 		std::string epochParts;
 		for (std::size_t i = 0; i < draws.partMs.size(); ++i)
-			epochParts += fmt::format("{}{} {:.3f} ms", epochParts.empty() ? "" : ", ", DCLF::kEpochPartNames[i], draws.partMs[i]);
+			epochParts += fmt::format("{}{} {:.3f} ms", epochParts.empty() ? "" : ", ", SceneRenderer::kEpochPartNames[i], draws.partMs[i]);
 		// Build parts are measured where the payload was built. "graph execute" is all the render thread spent on the epoch.
 		logger::info("[DCLF] indirect epoch CPU by part (build parts where built): {}", epochParts);
 		if (draws.commitEpochs) {
@@ -197,35 +198,35 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 			for (std::size_t i = 0; i < kCommitParts.size(); ++i)
 				commitParts += fmt::format("{}{} {:.1f}", commitParts.empty() ? "" : ", ", kCommitParts[i], draws.commitUs[i] / draws.commitEpochs);
 			logger::info("[DCLF] main epoch commit on the render thread, us per epoch over {} epochs: {}", draws.commitEpochs, commitParts);
-			DCLF::IndirectDraws::Get().ResetCommitTimings();
+			SceneRenderer::IndirectDraws::Get().ResetCommitTimings();
 		}
-		std::istringstream reportLines(DCLF::IndirectDraws::Get().AsyncReport() + DCLF::Reports::SceneFrameLines());
+		std::istringstream reportLines(SceneRenderer::IndirectDraws::Get().AsyncReport() + DCLF::Reports::SceneFrameLines());
 		for (std::string line; std::getline(reportLines, line);)
 			logger::info("{}", line);
 		{
-			const auto& shadow = DCLF::IndirectDraws::Get().GetShadowStats();
+			const auto& shadow = SceneRenderer::IndirectDraws::Get().GetShadowStats();
 			std::string notReadyReasons;
 			for (std::size_t r = 0; r < shadow.notReadyReasons.size(); ++r) {
 				if (shadow.notReadyReasons[r])
-					notReadyReasons += fmt::format(" {}={}", DCLF::kShadowNotReadyNames[r], shadow.notReadyReasons[r]);
+					notReadyReasons += fmt::format(" {}={}", SceneRenderer::kShadowNotReadyNames[r], shadow.notReadyReasons[r]);
 			}
 			logger::info("[DCLF] shadow views: {} captured, {} drawn in {} epochs ({} slots kept with no work, {} epochs recording only those in use), {} not ready ({}); last mode {} inputs ({} without a pipeline, {} without a texture), {} records; CPU {:.3f} ms per frame ({:.3f} capturing, {:.3f} preparing, {:.3f} inputs, {:.3f} blocks, {:.3f} graph)",
 				shadow.views, shadow.viewsDrawn, shadow.epochs, shadow.retainedViews, shadow.narrowedEpochs, shadow.notReady, notReadyReasons.empty() ? "-" : notReadyReasons.c_str() + 1, shadow.inputs, shadow.skippedPipeline,
 				shadow.skippedTexture, shadow.records, (shadow.cpuMs + shadow.captureMs) / frames, shadow.captureMs / frames, shadow.prepareMs / frames, shadow.inputsMs / frames, shadow.blocksMs / frames,
 				shadow.executeMs / frames);
 			if (shadow.views)
-				logger::info("{}", DCLF::IndirectDraws::Get().ShadowCapabilityReport());
+				logger::info("{}", SceneRenderer::IndirectDraws::Get().ShadowCapabilityReport());
 			if (shadow.cullTested || shadow.cullClass)
 				logger::info("[DCLF] shadow culling (view {} mode {:#x}, sampled): {} of the caster class, {} outside the sun's entry, {} small, {} under a fading root, "
 							 "{} below the size threshold ({} texels); {} tested, {} drawn, {} rejected by the frustum, {} lost for want of a caster row",
 					shadow.cullSampledView, shadow.cullSampledMode, shadow.cullClass, shadow.cullSunEntryOut, shadow.cullMinRadius, shadow.cullRootFading,
-					shadow.cullBelowTexels, DCLF::Draws::shadowMinTexels.load(std::memory_order_relaxed), shadow.cullTested, shadow.cullDrawn, shadow.cullRejected, shadow.cullRowsLost);
+					shadow.cullBelowTexels, SceneRenderer::Draws::shadowMinTexels.load(std::memory_order_relaxed), shadow.cullTested, shadow.cullDrawn, shadow.cullRejected, shadow.cullRowsLost);
 			logger::info("[DCLF] shadow views by the set: the set's casters {} / {} / {} (plain / clamped / paraboloid, last epoch); {} members a shadow build could not draw{}{}; {} face regions uploaded",
 				shadow.casters[0], shadow.casters[1], shadow.casters[2], shadow.setWaiting, shadow.setWaiting ? " <- SET SHADOW" : "",
 				shadow.setWaitingFirst.empty() ? "" : " (first: " + shadow.setWaitingFirst + ")", shadow.faceUploads);
 			// Feature lines, before the shadow counters' reset.
-			DCLF::Extensions::ReportLinesAt(DCLF::Api::ReportPoint::ShadowViews, frame);
-			DCLF::IndirectDraws::Get().ResetShadowStats();
+			SceneRenderer::Extensions::ReportLinesAt(SceneRenderer::Api::ReportPoint::ShadowViews, frame);
+			SceneRenderer::IndirectDraws::Get().ResetShadowStats();
 		}
 		if (draws.decalsDrawn || draws.decalsTested)
 			logger::info("[DCLF] decals (last frame; the candidates are the coordinator's line): {} submitted to the second pass, {} of {} tested were culled",
@@ -276,8 +277,8 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 				draws.fadeTested, draws.fadeHidden, draws.fadeRoots);
 		if (draws.shortBuffers)
 			logger::warn("[DCLF] {} draws of the last epoch reach past their vertex or index buffer slice", draws.shortBuffers);
-		const auto gpu = DCLF::GpuResources::Scene().GetStats();
-		const auto treeGpu = DCLF::GpuResources::Frame().GetStats();
+		const auto gpu = SceneRenderer::GpuResources::Scene().GetStats();
+		const auto treeGpu = SceneRenderer::GpuResources::Frame().GetStats();
 		logger::info("[DCLF] game buffers for the render graph: {} stable, {} rejected; {} resolved so far in {:.1f} ms (slowest {:.3f} ms); parity: {} prefetched "
 					 "descriptions taken, {} of buffers the game had released by then (held by the prefetch's reference); tree LOD's (render thread): {} stable, "
 					 "{} rejected, {} resolved in {:.1f} ms (slowest {:.3f} ms)",
@@ -303,7 +304,7 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 						 "the coordinator, {} waited for a pipeline frame",
 				inputs.ancestorMapsPosted, inputs.ancestorMapsTaken, inputs.ancestorValuesMoved, inputs.ancestorFound, inputs.ancestorNoKey, inputs.ancestorNotMapped, inputs.pipelineFramesPosted, inputs.pipelineFramesTaken, inputs.pipelineBlocksMade, inputs.pipelineBlocksWaited);
 		{
-			const auto installs = DCLF::Scene::FrameView::Get().TakePublicationStats();
+			const auto installs = SceneRenderer::Scene::FrameView::Get().TakePublicationStats();
 			// A publication is installed with the snapshot that carries it.
 			logger::info("[DCLF] scene publications (T6b3b: installed with their snapshot): {} installed ({} skipped past by the builder), {} frames whose snapshot brought "
 						 "no newer one",
@@ -313,7 +314,7 @@ void DCLF::Reports::Stats(std::uint32_t frame, DCLF::FrameDriver::Counters& c)
 		if (const auto memory = RenderGraphMemory::ReportLine(12, 16); !memory.empty())
 			logger::info("[DCLF] {}", memory);
 		// All VRAM is not on this line: its snapshot walks every DXVK resource and stalled Present. The VRAM window and dumps show it.
-		DCLF::Extensions::ReportLinesAt(DCLF::Api::ReportPoint::Statistics, frame);
+		SceneRenderer::Extensions::ReportLinesAt(SceneRenderer::Api::ReportPoint::Statistics, frame);
 		timing = {};
 	}
 }

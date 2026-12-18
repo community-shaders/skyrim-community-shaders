@@ -41,7 +41,7 @@
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h"
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

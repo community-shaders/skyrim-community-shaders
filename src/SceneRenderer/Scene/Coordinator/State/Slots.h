@@ -3,12 +3,12 @@
 // The slot tables, their indices by key, object indices, slot references and the geometry scan's index.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::MeshDetail
+namespace SceneRenderer::MeshDetail
 {
 	class Detail;
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorSlots
 	{

@@ -20,7 +20,7 @@
 #include <Resources/RangePool.h>
 #include "SceneRenderer/Observe/Observation.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -147,7 +147,7 @@ namespace DCLF
 			if (!batch->described)
 				break;  // no batched export, described alone below
 			auto& reference = batch->references[i];
-			if (Diagnostics::Observe().parity) {
+			if (DCLF::Diagnostics::Observe().parity) {
 				Bump(counters.prefetchTaken, 1);
 				reference->AddRef();
 				Bump(counters.prefetchReleased, reference->Release() == 1 ? 1u : 0u);

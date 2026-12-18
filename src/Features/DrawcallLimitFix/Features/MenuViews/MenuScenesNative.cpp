@@ -59,6 +59,7 @@
 #include "State.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
 #include "Utils/Logging.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <atomic>
@@ -876,7 +877,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			f.flags = property->flags.underlying();
 			f.data = property->effectData.get();
 			f.material = property->material != nullptr;
-			auto* fadeNode = DCLF::Engine::Lifetime::FadeNodeOf(a_geometry, property);
+			auto* fadeNode = SceneRenderer::Engine::Lifetime::FadeNodeOf(a_geometry, property);
 			f.fadeBound = fadeNode ? &fadeNode->worldBound : nullptr;
 			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)) {
 				f.normalTexture = material->normalTexture.get();
@@ -1220,7 +1221,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				// property, a blended one, or one whose fade times material alpha is below 1 (the constant at SE 0x1415232d8).
 				if ((flags & 0x8002) || blending)
 					return false;
-				auto* fadeNode = DCLF::Engine::Lifetime::FadeNodeOf(a_geometry, property);
+				auto* fadeNode = SceneRenderer::Engine::Lifetime::FadeNodeOf(a_geometry, property);
 				const float fade = fadeNode ? fadeNode->GetRuntimeData().currentFade : 1.0f;
 				if (fade * static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->materialAlpha < 1.0f)
 					return false;

@@ -19,6 +19,7 @@
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
@@ -30,7 +31,7 @@
 #include <memory>
 #include <span>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{

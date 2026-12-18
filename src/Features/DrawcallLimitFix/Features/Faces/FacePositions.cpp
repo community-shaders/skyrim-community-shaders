@@ -10,6 +10,7 @@
 #include "SceneRenderer/Render/Resources/GpuLayouts.h"
 #include "SceneRenderer/Render/Resources/SceneBufferSet.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>

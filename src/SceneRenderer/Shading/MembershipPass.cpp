@@ -7,7 +7,7 @@
 #include "SceneRenderer/Shading/LightingDescriptors.h"
 #include "Utils/Hash.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

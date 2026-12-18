@@ -18,12 +18,12 @@ namespace RE
 	class BSGeometry;
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	class FrameView;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a field's capture gets at the frame's start: the newest publication's geometry per slot, and Put for values. */
 	class ShadingFieldCapture
@@ -45,7 +45,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Number of entry classes the tables can keep members of. */
 	inline constexpr std::size_t kPublishedEntryClasses = static_cast<std::size_t>(Api::EntryClass::Count);

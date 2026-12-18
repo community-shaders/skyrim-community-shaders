@@ -13,7 +13,7 @@
 #include <memory>
 #include <string>
 
-namespace DCLF::Runtime
+namespace SceneRenderer::Runtime
 {
 	/**
 	 * @brief The artifact kinds of DCLF's state graph, described in dclf-architecture.md, "The design".

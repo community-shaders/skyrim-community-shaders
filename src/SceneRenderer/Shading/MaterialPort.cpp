@@ -20,7 +20,7 @@
 #include <bit>
 #include <cstring>
 
-namespace DCLF::MaterialPort
+namespace SceneRenderer::MaterialPort
 {
 	bool Capture(const RE::BSShaderMaterial& a_material, MaterialSnapshot& a_out)
 	{

@@ -5,6 +5,7 @@
 // The animation job's fade updates are queued so FadeStateCS can repeat them. The game half drains them into its ticket.
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRecords.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +13,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF::SceneCapture
+namespace SceneRenderer::SceneCapture
 {
 	struct NodeRecord;
 }

@@ -2,7 +2,7 @@
 
 #include "Utils/Hash.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	RefusedNames::Claim RefusedNames::Take(Ineligible a_reason, bool a_hidden, std::string_view a_name, std::string_view a_parent)
 	{

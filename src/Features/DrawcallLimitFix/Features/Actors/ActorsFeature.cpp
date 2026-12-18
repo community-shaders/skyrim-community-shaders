@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Features/Actors/Actors.h"
 
 #include "ShaderCache.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

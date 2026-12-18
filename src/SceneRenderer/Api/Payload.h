@@ -5,7 +5,7 @@
 #include <memory>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/PayloadProducts.h.
 	class PayloadProductBuild;

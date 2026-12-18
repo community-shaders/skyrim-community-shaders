@@ -7,7 +7,7 @@
 
 #include <cstdint>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	std::uint32_t EngineRasterStateId(std::uint32_t a_fill, std::uint32_t a_cull, std::uint32_t a_bias, std::uint32_t a_scissor, std::uint32_t a_renderMode);
 

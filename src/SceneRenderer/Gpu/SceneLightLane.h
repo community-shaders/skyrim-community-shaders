@@ -15,7 +15,7 @@ namespace RE
 * The scene's lights, for ScenePublish. Hooks read them on the writer's thread and log what they read (SceneLights.h). The main thread takes the logs, keeps the newest
 * values and makes the table that a step carries.
 */
-namespace DCLF::ScenePublish::LightLane
+namespace SceneRenderer::ScenePublish::LightLane
 {
 	struct Counters
 	{

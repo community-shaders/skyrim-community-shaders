@@ -33,7 +33,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::LoadHold
+namespace SceneRenderer::LoadHold
 {
 	namespace
 	{
@@ -345,7 +345,7 @@ namespace DCLF::LoadHold
 				publication && publication->built, publication ? publication->commitFrame : 0u, hold.firstFrame, hold.heldThisFrame ? "yes" : "no", WaitedText(),
 				hold.actorsWithout3DFirst, hold.actorsWithout3DLast, FrameDriver::Get().DescribeClaimsGate());
 			// Names the textures a material wait is stuck on, and where each waits.
-			logger::warn("[DCLF] load hold: texture requests not answered: {}", GpuTextures::Get().DescribeWaiting(8));
+			logger::warn("[DCLF] load hold: texture requests not answered: {}", DCLF::GpuTextures::Get().DescribeWaiting(8));
 		}
 
 		/** @brief Render thread. Whether one world frame of a hold is settled. a_familyPrograms: a draw family's program is still building. */
@@ -523,7 +523,7 @@ namespace DCLF::LoadHold
 		const auto* publication = Scene::FrameView::Get().InstalledPublication();
 		if (!publication)
 			return "no installed publication";
-		const auto imports = GpuTextures::Get().GetStats();
+		const auto imports = DCLF::GpuTextures::Get().GetStats();
 		const auto streaming = TextureStreaming::GetStats();
 		return fmt::format(
 			"publication {} (committed at scene frame {}, settled {}), objects waiting: {}; imports pending {}, answered {}; streamed textures {}, with a "

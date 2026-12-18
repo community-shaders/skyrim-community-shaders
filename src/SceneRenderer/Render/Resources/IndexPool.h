@@ -19,7 +19,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief Every geometry slot's indices in one buffer, so plain indexed draws bind one index buffer and keep vertex reuse.
 	 * Ranges are per slot and never shared, since freed buffer addresses are reused at once. Render thread. */

@@ -31,7 +31,7 @@ namespace RE
 	class BSShader;
 }
 
-namespace DCLF::Family
+namespace SceneRenderer::Family
 {
 	/** @brief Which stage's descriptor the program's defines come from. */
 	enum class DefineStage : std::uint8_t

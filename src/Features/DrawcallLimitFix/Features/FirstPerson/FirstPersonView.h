@@ -6,6 +6,7 @@
 #include "SceneRenderer/Render/Epochs/ViewEpoch.h"
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "SceneRenderer/Api/Views.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstddef>

@@ -1,6 +1,7 @@
 // Hidden nodes feature registration.
 
 #include "Features/DrawcallLimitFix/Features/HiddenNodes/HiddenNodes.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::HiddenNodes
 {

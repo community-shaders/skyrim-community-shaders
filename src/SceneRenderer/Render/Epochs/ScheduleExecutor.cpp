@@ -15,7 +15,7 @@
 #include <atomic>
 #include <string>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -533,7 +533,7 @@ namespace DCLF::Draws
 		// Before the schedule is resolved, every DCLF epoch.
 		if (out.empty())
 			for (std::uint32_t segment = 0; segment < static_cast<std::uint32_t>(RenderGraphRuntime::Segment::Count); ++segment)
-				if (DCLF::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)))
+				if (SceneRenderer::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)))
 					add(static_cast<RenderGraphRuntime::Segment>(segment));
 		return out;
 	}
@@ -614,7 +614,7 @@ namespace DCLF::Draws
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	const FrameOrders& ScheduledFrameOrders()
 	{
@@ -622,7 +622,7 @@ namespace DCLF::Extensions
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	const Draws::GraphConditions& PassContext::Conditions() const
 	{

@@ -41,6 +41,7 @@
 #include "TextureStreaming/Census.h"
 #include "EnginePorts/Textures/TextureFeedback.h"
 #include "TextureStreaming/Streamer.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 
 #include <mutex>
@@ -118,7 +119,7 @@ namespace DCLF
 	namespace
 	{
 		/** @brief Runs one "dclf:<name>=<arg>" line. Returns false with a_error set for an unknown name. A bad argument is logged and ignored. */
-		bool RunDclfCommand(const std::string& a_command, DCLF::ToggleSet& a_toggles, std::string& a_error)
+		bool RunDclfCommand(const std::string& a_command, SceneRenderer::ToggleSet& a_toggles, std::string& a_error)
 		{
 			const std::string& command = a_command;
 			// Timing runs find their phases in the Tracy capture by this zone.
@@ -309,7 +310,7 @@ namespace DCLF
 			}
 			// "dclf:shadow-min-texels=<texels>" sets the sun cascades' size cull, 0 for off.
 			if (command.rfind("dclf:shadow-min-texels=", 0) == 0) {
-				DCLF::Draws::shadowMinTexels.store(std::strtof(command.c_str() + 23, nullptr), std::memory_order_relaxed);
+				SceneRenderer::Draws::shadowMinTexels.store(std::strtof(command.c_str() + 23, nullptr), std::memory_order_relaxed);
 				return true;
 			}
 			// "dclf:cull=off|frustum|occlusion" sets GPU culling's live mode.
@@ -321,14 +322,14 @@ namespace DCLF
 			// "dclf:pipeline=auto|gpu|cpu" applies with the revision that carries it. Also cpu-record=serial|indirect and cpu-batch, which
 			// applies from the next snapshot.
 			if (command.rfind("dclf:pipeline=", 0) == 0) {
-				if (const auto pipeline = DCLF::PipelineOf(command.substr(14)))
+				if (const auto pipeline = SceneRenderer::PipelineOf(command.substr(14)))
 					a_toggles.pipeline = *pipeline;
 				else
 					a_error = fmt::format("{}: not a pipeline (auto, gpu, cpu)", command);
 				return true;
 			}
 			if (command.rfind("dclf:cpu-batch=", 0) == 0) {
-				DCLF::Draws::SetBatchLanes(static_cast<std::uint32_t>(std::strtoul(command.c_str() + 15, nullptr, 10)));
+				SceneRenderer::Draws::SetBatchLanes(static_cast<std::uint32_t>(std::strtoul(command.c_str() + 15, nullptr, 10)));
 				return true;
 			}
 			if (command.rfind("dclf:cpu-record=", 0) == 0) {
@@ -338,7 +339,7 @@ namespace DCLF
 			}
 			// "dclf:loaded-capture=<0|1>": references captured on their loader threads, or every attach captures its subtree.
 			if (command.rfind("dclf:loaded-capture=", 0) == 0) {
-				DCLF::LoadedCapture::Enable(command.substr(20) != "0");
+				SceneRenderer::LoadedCapture::Enable(command.substr(20) != "0");
 				return true;
 			}
 			if (RunTextureStreamingCommand(command))
@@ -352,9 +353,9 @@ namespace DCLF
 				const auto name = command.substr(5, equals == std::string::npos ? std::string::npos : equals - 5);
 				const bool on = equals != std::string::npos && command.substr(equals + 1) != "0";
 				bool found = false;
-				for (const auto& info : DCLF::ToggleTable())
+				for (const auto& info : SceneRenderer::ToggleTable())
 					if (info.name == name) {
-						DCLF::SetToggleValue(a_toggles, info, on);
+						SceneRenderer::SetToggleValue(a_toggles, info, on);
 						found = true;
 					}
 				if (!found)
@@ -371,21 +372,21 @@ namespace DCLF
 		Testing::RegisterCommandPrefix("dclf:", [](const std::string& a_name, const std::string& a_arg, std::string& a_error) {
 			// A toggle command edits a copy of the requested set. Committing writes the toggles' setting, so it takes effect with its
 			// revision. Other commands leave the set as it was, which is no event.
-			auto toggles = DCLF::Toggles::Get().Requested();
+			auto toggles = SceneRenderer::Toggles::Get().Requested();
 			const bool ran = RunDclfCommand(a_arg.empty() ? a_name : a_name + "=" + a_arg, toggles, a_error);
-			DCLF::Toggles::Get().Commit(toggles, "cs-test");
+			SceneRenderer::Toggles::Get().Commit(toggles, "cs-test");
 			return ran;
 		});
 		// "settled" waits until frames draw under the requested toggles. Immediate with the feature off.
 		Testing::RegisterWait("settled", [] {
 			if (globals::state->IsFeatureDisabled("DrawcallLimitFix"))
 				return true;
-			const auto& requested = DCLF::Toggles::Get().Requested();
-			return DCLF::Toggles::Get().Frame() == requested &&
-			       DCLF::Draws::GraphBuiltForCpu() == DCLF::Draws::CpuPipelineForCell(requested, DCLF::Draws::AttachedGraphConditions().interior);
+			const auto& requested = SceneRenderer::Toggles::Get().Requested();
+			return SceneRenderer::Toggles::Get().Frame() == requested &&
+			       SceneRenderer::Draws::GraphBuiltForCpu() == SceneRenderer::Draws::CpuPipelineForCell(requested, SceneRenderer::Draws::AttachedGraphConditions().interior);
 		});
 		Testing::RegisterExitReport([] {
-			const auto moves = DCLF::Extensions::TransformMoveStats();
+			const auto moves = SceneRenderer::Extensions::TransformMoveStats();
 			logger::info("[DCLF] transform moves at exit: {} spilled (allocated past the queue), {} dropped while no build drained", moves.spilled, moves.dropped);
 		});
 	}

@@ -12,7 +12,7 @@
 #include <map>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief A quarter of slack over the held indices, to absorb fragmentation before a relayout. */
 	constexpr std::uint64_t PoolSlack(std::uint64_t a_indices)

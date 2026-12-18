@@ -6,6 +6,7 @@
 // two held groups, its mask (t55), the scene depth (t17) for its graph path, and a near depth twin.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

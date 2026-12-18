@@ -12,12 +12,12 @@
 #include <string_view>
 #include <utility>
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	struct Mode;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Which pipeline draws a cell (Draws::CpuPipelineForCell). A device without counted indirect draws always takes Cpu. */
 	enum class Pipeline : std::uint8_t

@@ -9,7 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	inline constexpr std::size_t kDrawFamilyLanes = static_cast<std::size_t>(Api::DrawFamily::Count);
 

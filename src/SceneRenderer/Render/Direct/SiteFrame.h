@@ -36,7 +36,7 @@ namespace org
 	class GloballyIndexedResource;
 }
 
-namespace DCLF::Direct::detail
+namespace SceneRenderer::Direct::detail
 {
 	using Clock = std::chrono::steady_clock;
 	inline constexpr std::size_t kSites = static_cast<std::size_t>(Site::kCount);

@@ -14,6 +14,7 @@
 #include "Features/LinearLighting.h"
 #include "Globals.h"
 #include "ShaderCache.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::LinearLighting
 {

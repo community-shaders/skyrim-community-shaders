@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <string>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	inline constexpr std::size_t kDeferredRanges = Api::kDeferredRanges;
 

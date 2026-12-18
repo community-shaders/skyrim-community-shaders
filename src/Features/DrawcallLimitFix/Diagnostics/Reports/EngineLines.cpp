@@ -6,6 +6,7 @@
 #include "SceneRenderer/Settings/Toggles.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 // The engine area's report lines.
 

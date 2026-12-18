@@ -12,7 +12,7 @@
 #include "SceneRenderer/Shading/MaterialSources.h"
 #include "Snapshot/EngineReads.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	static_assert(std::tuple_size_v<decltype(FrameView::FrameCapture::lighting)> == std::tuple_size_v<FrameLighting>);
 	static_assert(std::is_same_v<decltype(FrameView::FrameCapture::fog), FrameFog>);

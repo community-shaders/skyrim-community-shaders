@@ -19,7 +19,7 @@
 
 #include <cstring>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -325,8 +325,8 @@ namespace DCLF
 		for (std::size_t c = 0; c < 3; ++c)
 			shading.emitColor[c] = hasEmissive ? a_inputs.emissive[c] : 0.0f;
 		// Linear Lighting's LightingGeometryUpload: the colour in the working space, times its emissive multiplier too.
-		if (const auto* space = Integrations::LinearLighting::LiveWorkingSpace(); space && hasEmissive && !a_engineUnits) {
-			Integrations::LinearLighting::ToWorking(*space, shading.emitColor);
+		if (const auto* space = DCLF::Integrations::LinearLighting::LiveWorkingSpace(); space && hasEmissive && !a_engineUnits) {
+			DCLF::Integrations::LinearLighting::ToWorking(*space, shading.emitColor);
 			mult *= globals::features::linearLighting.settings.emitColorMult;
 		}
 		for (float& c : shading.emitColor)

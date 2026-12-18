@@ -3,7 +3,7 @@
 // The scene mirror and its reads: the mirror, the read counters, and the batch's pins.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorMirror
 	{

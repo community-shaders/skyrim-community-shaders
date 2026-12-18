@@ -4,6 +4,7 @@
 // Core owns the shared land material handling. LOD terrain belongs to Features/Lod.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

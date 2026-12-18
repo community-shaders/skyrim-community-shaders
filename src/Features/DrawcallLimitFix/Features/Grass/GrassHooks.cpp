@@ -7,6 +7,7 @@
 #include "GrassShared/GrassCapture.h"
 #include "SceneRenderer/EngineAccess/HookSites.h"
 #include "GrassShared/GrassMeshLibrary.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 #include <utility>

@@ -10,7 +10,7 @@
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -1002,7 +1002,7 @@ namespace DCLF::Draws
 		if (a_kept) {
 			BuildKeptShadowRegion(a_in, a_tables, a_lookups, a_out, *a_kept, a_scene, a_split);
 			CountModeDraws(a_out, &a_kept->modeCounts, a_scene ? static_cast<const void*>(a_scene) : &a_kept->scene, &a_kept->entriesCounted);
-			Diagnostics::Notify(Diagnostics::ShadowBuilt{ a_in, a_tables, a_lookups, a_out, *a_kept });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::ShadowBuilt{ a_in, a_tables, a_lookups, a_out, *a_kept });
 			return;
 		}
 		BuildModeInputs(a_in, a_tables, a_lookups, a_out);

@@ -7,7 +7,7 @@
 #include "SceneRenderer/Shading/ConstantEvaluator.h"
 #include "SceneRenderer/Scene/Model/Records.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief The per-frame engine values the frame evaluates, kept out of the tables because the frame owns these and the coordinator

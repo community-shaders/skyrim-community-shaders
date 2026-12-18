@@ -5,6 +5,7 @@
 
 #include "SceneRenderer/Api/EntryRanges.h"
 #include "SceneRenderer/Render/Resources/IndexRanges.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <span>

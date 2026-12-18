@@ -11,6 +11,7 @@
 #include "SceneRenderer/Settings/Toggles.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
 #include "Utils/VersionedRelocation.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::FirstPerson
 {

@@ -68,7 +68,7 @@ namespace Compat::SimpleDualSheath
 					}
 				}
 			}
-			const auto* api = DCLF::SceneWriter::Api();
+			const auto* api = SceneRenderer::SceneWriter::Api();
 			for (const auto& entry : flipped) {
 				// The mod already stored the bit, so Write would see no change and fire nothing. NotifyWritten reports the store.
 				api->NotifyWritten(entry.object.get(), SWF_FIELD_HIDDEN);
@@ -83,12 +83,12 @@ namespace Compat::SimpleDualSheath
 	{
 		if (!IsLoaded(Mod::SimpleDualSheath))
 			return;
-		const auto* api = DCLF::SceneWriter::Api();
-		if (!api || api->abiMinor < 2 || !DCLF::SceneWriter::Has(SWF_CAP_STRUCTURE)) {
+		const auto* api = SceneRenderer::SceneWriter::Api();
+		if (!api || api->abiMinor < 2 || !SceneRenderer::SceneWriter::Has(SWF_CAP_STRUCTURE)) {
 			logger::warn("[Compat] Simple Dual Sheath: SceneWriterFramework has no attach events or no writes; its sheathed left-hand weapons stay hidden in the render graph modes");
 			return;
 		}
-		if (!DCLF::SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached))
+		if (!SceneRenderer::SceneWriter::Subscribe(SWF_EVENT_CHILD_ATTACHED, &OnChildAttached))
 			return;
 		if (!::RenderGraph::Engine::MainTick::AddIdle("Simple Dual Sheath's hidden flips", &ReportFlips))
 			return;

@@ -3,7 +3,7 @@
 // The material and shared texture bindings, and the lookups they write with their resolve state and published copy.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorBindings
 	{
@@ -20,7 +20,7 @@ namespace DCLF::Scene
 		// Texture imports requested during a load, so the bindings made after it are answered from the import registry.
 		struct LoadPrewarm
 		{
-			GpuTextures::Replies replies;
+			DCLF::GpuTextures::Replies replies;
 			ankerl::unordered_dense::set<const void*> asked;
 			std::vector<std::shared_ptr<const void>> held;
 			std::uint64_t cookie = 1;

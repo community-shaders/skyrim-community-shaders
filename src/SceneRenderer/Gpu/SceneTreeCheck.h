@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	/** @brief What a check of the scene tree found: differences by kind, and the first few of each. */
 	class TreeReport

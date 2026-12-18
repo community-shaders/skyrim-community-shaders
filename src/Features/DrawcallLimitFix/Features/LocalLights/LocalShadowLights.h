@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SceneRenderer/Api/LightVolumes.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstdint>

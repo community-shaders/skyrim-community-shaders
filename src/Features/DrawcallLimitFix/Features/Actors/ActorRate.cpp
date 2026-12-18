@@ -14,6 +14,7 @@
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/LightViews.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <atomic>

@@ -9,6 +9,7 @@
 
 #include "SceneRenderer/Api/Feature.h"
 #include "SceneRenderer/Api/ShadowViews.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

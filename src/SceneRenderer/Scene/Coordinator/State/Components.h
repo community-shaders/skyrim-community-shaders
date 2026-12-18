@@ -3,7 +3,7 @@
 // The features' coordinator components: their states and seed requests, the root marks and the commit's vetoes.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorComponents
 	{

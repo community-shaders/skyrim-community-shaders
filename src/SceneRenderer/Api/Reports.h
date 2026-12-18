@@ -8,7 +8,7 @@
 #include <string>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief Where in the report a feature's lines go. Lines at one point run in registration order. */
 	enum class ReportPoint : std::uint8_t

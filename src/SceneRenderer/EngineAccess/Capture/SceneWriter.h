@@ -5,7 +5,7 @@
 
 #include <swf/swf.h>
 
-namespace DCLF::SceneWriter
+namespace SceneRenderer::SceneWriter
 {
 	/**
 	 * @brief The capabilities DCLF cannot run without, since it follows these writers by event alone: every family but the cell

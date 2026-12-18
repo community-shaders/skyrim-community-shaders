@@ -20,7 +20,7 @@
 #include <memory>
 #include <span>
 
-namespace DCLF::FrameValuesScatter
+namespace SceneRenderer::FrameValuesScatter
 {
 	namespace
 	{

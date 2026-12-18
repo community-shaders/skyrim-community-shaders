@@ -6,6 +6,7 @@
 #include "SceneRenderer/Render/IndirectDraws.h"
 #include "SceneRenderer/Observe/Hooks.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
 

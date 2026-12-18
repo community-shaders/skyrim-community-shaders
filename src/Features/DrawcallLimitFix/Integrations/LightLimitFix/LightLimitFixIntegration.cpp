@@ -12,13 +12,14 @@
 #include "Features/LightLimitFix.h"
 #include "Features/LightLimitFix/ORGLightCulling.h"
 #include "Features/LightLimitFix/ORGLocalShadows.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	// Core/Render/Shadow/ShadowPoints.cpp.
 	bool DrawsShadowViews();

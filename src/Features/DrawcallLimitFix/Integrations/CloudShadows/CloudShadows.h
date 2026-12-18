@@ -5,6 +5,7 @@
 // t26 is registered for its graph path only.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

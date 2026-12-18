@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/**
 	 * @brief Any thread, lock-free. Whether a feature writes every material row's frame variables each frame.

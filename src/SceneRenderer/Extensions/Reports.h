@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Render thread. Every registered feature's logged lines at a_point, in order. */
 	void ReportLinesAt(Api::ReportPoint a_point, std::uint32_t a_frame);

@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief CS_DCLF_RELEASE_GUARD=1. Counts engine objects whose last reference is dropped on the executor's threads (RenderGraph/Async/Lanes.h).

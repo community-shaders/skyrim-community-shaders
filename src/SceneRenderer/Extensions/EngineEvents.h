@@ -17,7 +17,7 @@ namespace RE
 	class NiAVObject;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief The owned fade roots that left and joined. */
 	class OwnedRootsChange
@@ -45,7 +45,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Most engine channels a batch holds keys for. Grow it before registering more. */
 	inline constexpr std::uint32_t kEngineChannelSlots = 6;

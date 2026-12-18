@@ -11,7 +11,7 @@
  * preprocessed source has every register declaration except the push blocks turned into reads through Common/DCLFFrameRecord.hlsli.
  * Standard library only, so tools/shader-compare runs it as the game does.
  */
-namespace DCLF::FrameSource
+namespace SceneRenderer::FrameSource
 {
 	// The register space of the bound pass-wide blocks (Options::boundBlocks): block ordinal n is register(bn, space9).
 	inline constexpr std::uint32_t kBoundBlockSpace = 9;

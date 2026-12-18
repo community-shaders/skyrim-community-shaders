@@ -19,7 +19,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct IndirectState;
 	struct ShadowIndirectState;
@@ -31,7 +31,7 @@ namespace org::services
 	class BumpArena;
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	using CullArena = org::services::BumpArena;
 

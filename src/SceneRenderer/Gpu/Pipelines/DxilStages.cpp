@@ -23,7 +23,7 @@
 #include <string_view>
 #include <vector>
 
-namespace DCLF::DxilStages
+namespace SceneRenderer::DxilStages
 {
 	namespace
 	{

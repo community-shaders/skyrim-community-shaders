@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransformsPool.h"
 #include "SceneRenderer/Observe/Observation.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::TextureTransforms
 {

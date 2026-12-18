@@ -25,7 +25,7 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace DCLF::LoadedCheck
+namespace SceneRenderer::LoadedCheck
 {
 	namespace
 	{

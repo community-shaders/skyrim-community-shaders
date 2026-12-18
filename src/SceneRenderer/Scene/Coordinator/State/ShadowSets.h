@@ -3,7 +3,7 @@
 // The shadow sets: each slot's shadow inputs, the texture and key indices and their order, and the emitted lists.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorShadowSets
 	{

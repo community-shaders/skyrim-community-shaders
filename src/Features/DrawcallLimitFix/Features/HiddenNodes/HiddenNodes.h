@@ -5,6 +5,7 @@
 // Core owns the channel, the dependency tracking and the Hidden verdict. See dclf-architecture.md, "Hidden bits by event".
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::HiddenNodes
 {

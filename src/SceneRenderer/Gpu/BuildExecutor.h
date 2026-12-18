@@ -9,7 +9,7 @@
 #include <functional>
 #include <memory>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	using org::async::BuildKind;
 	using org::async::kBuildKinds;

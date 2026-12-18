@@ -12,6 +12,7 @@
 #include "SceneRenderer/Runtime/KeptState.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 #include <utility>

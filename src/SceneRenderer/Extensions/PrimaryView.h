@@ -4,7 +4,7 @@
 
 #include "SceneRenderer/Api/PrimaryView.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Main thread, once, at the end of InstallFeatures. */
 	void ResolvePrimaryView(const Api::PrimaryViewContribution& a_registered);

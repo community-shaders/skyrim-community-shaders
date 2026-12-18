@@ -10,7 +10,7 @@
 #include "SceneRenderer/Handoff/ShadowViews.h"
 #include "SceneRenderer/Shading/LightingDescriptors.h"
 
-namespace DCLF::Eligibility
+namespace SceneRenderer::Eligibility
 {
 	// Geometry under a billboard turns to the drawn camera, so its rows need a turn. A switch draws one child at a time.
 	// An ordered node orders its leaves' blended passes, and that order does not survive drawing outside the native loop.

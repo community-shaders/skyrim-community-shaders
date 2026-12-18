@@ -25,12 +25,12 @@ namespace org
 	}
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief The fade roots a depth commit asks the judge about. Answers are Put back by the same index.
@@ -80,7 +80,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The input's entry, with its name owned. */
 	struct MainCullInputEntry

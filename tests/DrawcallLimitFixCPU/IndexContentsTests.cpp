@@ -48,8 +48,8 @@ namespace
 	std::uint32_t Firsts(const std::vector<Geometry>& a_set, const std::vector<Geometry>& a_pool, std::vector<std::uint32_t>& a_out)
 	{
 		const Pool pool(a_pool);
-		const auto resolved = DCLF::Direct::IndexContentsOf(a_set);
-		return DCLF::Direct::CurrentFirsts(std::span<const std::uint64_t>(resolved), std::span<const Range>(pool.ranges),
+		const auto resolved = SceneRenderer::Direct::IndexContentsOf(a_set);
+		return SceneRenderer::Direct::CurrentFirsts(std::span<const std::uint64_t>(resolved), std::span<const Range>(pool.ranges),
 			std::span<const std::uint32_t>(pool.firsts), kNoRange, a_out);
 	}
 }

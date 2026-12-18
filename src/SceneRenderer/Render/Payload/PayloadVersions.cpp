@@ -15,7 +15,7 @@
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/Runtime/IUploadService.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -241,9 +241,9 @@ namespace DCLF::Draws
 			case PayloadPart::Extras: {
 				// CS_DCLF_PERSISTENT_PARITY checks the extras rows against the observer's mirror as each version is built.
 				std::vector<float>* mirror = nullptr;
-				Diagnostics::Notify(Diagnostics::ExtrasSending{ a_version, a_previous, mirror });
+				DCLF::Diagnostics::Notify(DCLF::Diagnostics::ExtrasSending{ a_version, a_previous, mirror });
 				EmitExtras(a_source.views->extras, from, mirror, sink);
-				Diagnostics::Notify(Diagnostics::ExtrasSent{ a_version, a_source.views->extras, a_source.views->tables.get() });
+				DCLF::Diagnostics::Notify(DCLF::Diagnostics::ExtrasSent{ a_version, a_source.views->extras, a_source.views->tables.get() });
 				break;
 			}
 			case PayloadPart::Geometries: {

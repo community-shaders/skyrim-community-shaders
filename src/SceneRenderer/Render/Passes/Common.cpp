@@ -15,7 +15,7 @@
 #include <Render/RenderGraph/RenderGraph.h>
 #include <Resources/ExternalTextureResource.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	RenderGraph::BufferRef RecordingBufferRef(const org::RecordingContext& a_recording, const org::ResourceBindingToken& a_binding)
 	{

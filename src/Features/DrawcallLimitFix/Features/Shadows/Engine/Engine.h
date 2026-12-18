@@ -3,10 +3,11 @@
 // Shadows/Engine: the shadow epoch, which draws the shadow views and the occlusion maps. Holds its passes, its frame points, and
 // the hook on the engine's shadow-light selection that reaches FrameDriver. Shadows/Local, Shadows/Sun and OcclusionMaps build on it.
 // Core keeps the scene side: the revision participant, shadow tables, caster verdicts and the epoch's commit.
-// This namespace hides DCLF::Engine, so sources here must name the engine access DCLF::Engine in full.
+// This namespace hides SceneRenderer::Engine, so sources here must name the engine access SceneRenderer::Engine in full.
 // Included by the feature's sources and the feature list only.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

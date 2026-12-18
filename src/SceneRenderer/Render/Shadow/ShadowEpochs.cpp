@@ -25,7 +25,7 @@
 #include <OpenRenderGraph/Host/GpuPoint.h>
 #include <OpenRenderGraph/Host/HostAccess.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Draws
 	{

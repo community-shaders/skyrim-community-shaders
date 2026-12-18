@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Features/Effects/EffectDescriptors.h"
 #include "Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h"
 #include "RenderGraph/Fatal.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <bit>
 #include <cstring>

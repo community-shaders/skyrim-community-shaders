@@ -13,7 +13,7 @@ namespace org::services
 	struct BackingPoolHooks;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief DCLF's settings for OMS's graph host backing pools (GraphHostBackings.h), read from its switches. */
 	namespace PooledBackings

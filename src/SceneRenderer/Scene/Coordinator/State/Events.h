@@ -3,7 +3,7 @@
 // The structural events: properties and nodes changed, the switches' selections, and the entries' drawn ranges.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorEvents
 	{

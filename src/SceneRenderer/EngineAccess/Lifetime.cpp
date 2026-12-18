@@ -11,7 +11,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace DCLF::Engine::Lifetime
+namespace SceneRenderer::Engine::Lifetime
 {
 	namespace
 	{

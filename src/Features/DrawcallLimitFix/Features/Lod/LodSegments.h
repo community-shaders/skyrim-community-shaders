@@ -7,6 +7,7 @@
 
 #include "SceneRenderer/Api/EntryRanges.h"
 #include "Snapshot/CopyGroup.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::LodSegments
 {

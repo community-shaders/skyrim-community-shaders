@@ -9,7 +9,7 @@
 
 #include <Render/RenderGraph/RenderGraph.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Draws
 	{
@@ -236,7 +236,7 @@ namespace DCLF
 					auto& commands = a_recording.Commands();
 					commands.SetDescriptorHeaps(frame.resourceHeap, frame.samplerHeap);
 					const auto sequences = a_recording.Resolve(a_bindings.sequences).GetHandle();
-					const RenderGraph::BufferRef sequencesRef = DCLF::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
+					const RenderGraph::BufferRef sequencesRef = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
 					const rhi::IndexBufferView pool{ a_recording.Resolve(a_bindings.pool).GetHandle(), 0, 0, rhi::Format::R16_UInt };
 					const auto& families = Extensions::DrawFamilies();
 					static const std::shared_ptr<const void> kNothing;  // the face's pipeline is the shape's

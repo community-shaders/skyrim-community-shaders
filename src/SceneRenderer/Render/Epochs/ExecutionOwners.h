@@ -6,7 +6,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct MainPayload;
 	struct SceneBuffers;

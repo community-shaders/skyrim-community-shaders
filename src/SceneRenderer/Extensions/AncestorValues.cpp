@@ -4,7 +4,7 @@
 #include "SceneRenderer/Extensions/ClassifyInputs.h"
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

@@ -33,7 +33,7 @@
 #include "RenderGraph/Native/WorldPass.h"
 #include "StallProbe.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{
@@ -446,7 +446,7 @@ namespace DCLF::Scene
 			const bool detached = channels.categoryDetachSeen.exchange(false, std::memory_order_acq_rel);
 			const StallProbe::SlowScope slow("dclf: category capture", nullptr, 1000);
 			CaptureCategories(std::exchange(categoryCapturePending, false) || detached);
-			Diagnostics::Notify<Diagnostics::ScenePoint::MirrorProbePoint>();
+			DCLF::Diagnostics::Notify<DCLF::Diagnostics::ScenePoint::MirrorProbePoint>();
 		}
 		// Native's game half leaves the draw families' mirrors to its renders (FrameDriver::BeginFrame): their commits read them.
 		if (!t_gameHalf)

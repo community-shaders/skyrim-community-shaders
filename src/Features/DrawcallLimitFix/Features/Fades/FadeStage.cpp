@@ -13,6 +13,7 @@
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
@@ -23,7 +24,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct FadeStateBindings
 	{
@@ -47,7 +48,7 @@ namespace DCLF::Draws
 	{
 	public:
 		FadeStatePass(std::shared_ptr<Resources> a_resources, RenderGraphRuntime::Segment a_segment, bool a_queries = false) :
-			resources(std::move(a_resources)), fades(Features::Fades::SharedSceneOf(*resources->scene)), segment(a_segment), queryStage(a_queries) {}
+			resources(std::move(a_resources)), fades(DCLF::Features::Fades::SharedSceneOf(*resources->scene)), segment(a_segment), queryStage(a_queries) {}
 
 		FadeStateBindings Declare(org::PassBuilder& a_builder)
 		{
@@ -137,7 +138,7 @@ namespace DCLF::Draws
 
 	private:
 		std::shared_ptr<Resources> resources;
-		std::shared_ptr<const Features::Fades::FadeScene> fades;  // never null, the setup requires it
+		std::shared_ptr<const DCLF::Features::Fades::FadeScene> fades;  // never null, the setup requires it
 		RenderGraphRuntime::Segment segment;
 		bool queryStage = false;
 	};

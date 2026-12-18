@@ -15,7 +15,7 @@
 
 struct ID3D11ShaderResourceView;
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief The material slots' texture bindings.
@@ -66,13 +66,13 @@ namespace DCLF
 		ankerl::unordered_dense::map<ID3D11ShaderResourceView*, Cached> cache;
 		std::size_t cacheSweep = 0;
 		// Rejections included.
-		ankerl::unordered_dense::map<ID3D11ShaderResourceView*, GpuTextures::Binding> arrived;
+		ankerl::unordered_dense::map<ID3D11ShaderResourceView*, DCLF::GpuTextures::Binding> arrived;
 		// A slot set since then is resolved.
 		std::vector<std::uint64_t> usedSeen;
 		LogCursor cursor;  // the tables' material log
 		std::uint64_t relocationCursor = 0;  // GpuTextures::RelocatedViews
 		std::uint64_t cookie = 1;  // the requests' since the last reset: an answer with another is stale
-		GpuTextures::Replies replies{ &WakeSceneTextureReply };  // an answer wakes the scene pump
+		DCLF::GpuTextures::Replies replies{ &WakeSceneTextureReply };  // an answer wakes the scene pump
 		Stats stats;
 		Work work;
 

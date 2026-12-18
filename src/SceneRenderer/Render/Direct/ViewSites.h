@@ -14,14 +14,14 @@
 #include <memory>
 #include <span>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct RevisionShapes;
 	struct ViewFrame;
 	struct ViewResources;
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	/** @brief A face's draw family draw, such as the reflection's tree LOD. */
 	struct HostedFaceDraw
@@ -52,7 +52,7 @@ namespace DCLF::Direct
 	bool FirstPersonColourReached();
 }
 
-namespace DCLF::Direct::detail
+namespace SceneRenderer::Direct::detail
 {
 	struct FrameSlot;
 	struct SiteRun;

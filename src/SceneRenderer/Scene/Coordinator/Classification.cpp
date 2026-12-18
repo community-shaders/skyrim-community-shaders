@@ -13,7 +13,7 @@
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include <cassert>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	RE::NiNode* Coordinator::FindCategoryNode(RE::NiAVObject* a_object, Ineligible* a_parentReason, bool* a_unmirrored) const
 	{
@@ -901,12 +901,12 @@ namespace DCLF::Scene
 				break;
 			if (key != thirdPersonRoot && HiddenForWalk(key, *record)) {
 				// Diagnostic only. Pointers are never dereferenced.
-				if (Diagnostics::Armed<Diagnostics::RootViewHidden>() && FirstViewRoot()) {
+				if (DCLF::Diagnostics::Armed<DCLF::Diagnostics::RootViewHidden>() && FirstViewRoot()) {
 					const auto& globals = FrameGlobals::Current();
 					const bool sameRoot = ViewRootEntry(a_tracked.categoryNode);
 					if (sameRoot || (globals.firstPersonGeometry &&
 						std::ranges::binary_search(*globals.firstPersonGeometry, static_cast<const RE::NiAVObject*>(static_cast<const void*>(a_tracked.geometry.get())))))
-						Diagnostics::Notify(Diagnostics::RootViewHidden{ *this, a_tracked.geometry.get(), a_tracked.categoryNode, FirstViewRoot(), sameRoot, key, depth,
+						DCLF::Diagnostics::Notify(DCLF::Diagnostics::RootViewHidden{ *this, a_tracked.geometry.get(), a_tracked.categoryNode, FirstViewRoot(), sameRoot, key, depth,
 							(record->flags & static_cast<std::uint32_t>(RE::NiAVObject::Flag::kHidden)) != 0, globals.cullHidden });
 				}
 				return Ineligible::Hidden;

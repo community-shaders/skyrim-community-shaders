@@ -6,6 +6,7 @@
 // See dclf-architecture.md, "Decals and pass layers".
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
 

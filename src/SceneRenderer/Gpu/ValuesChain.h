@@ -9,7 +9,7 @@
 #include <optional>
 #include <utility>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	* @brief The order of the frame values' sampling and upload jobs. They run one at a time, so the rows they keep need no lock. A job takes its

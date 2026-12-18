@@ -23,7 +23,7 @@ namespace org
 	class VersionedBuffer;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 	namespace Draws
@@ -32,7 +32,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief Every table family's rows unbounded, until a fit bounds them. */
 	inline constexpr std::array<std::uint32_t, Extensions::kTableFamilySlots> kUnboundedFamilyRows = [] {
@@ -56,7 +56,7 @@ namespace DCLF::Draws
 	};
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a scene resources setup gets on the render thread. Make versioned buffers with Draws::MakeVersioned. */
 	class SceneResourcesSetup
@@ -148,7 +148,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The scene resources' states by registration. A slot may be null. */
 	using SceneResourceStates = std::vector<std::shared_ptr<void>>;

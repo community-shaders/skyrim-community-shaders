@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 	namespace Draws
@@ -18,7 +18,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief What a product's build reads on the snapshot builder, read-only, and what moved since its previous build.
@@ -36,7 +36,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief A payload's products by registration. A slot may be null. */
 	using PayloadProducts = std::vector<std::shared_ptr<const void>>;

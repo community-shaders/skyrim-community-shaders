@@ -9,7 +9,7 @@
 #include <cstddef>
 #include <iterator>
 
-namespace DCLF::MaterialPort
+namespace SceneRenderer::MaterialPort
 {
 	static_assert(static_cast<std::uint32_t>(RE::RENDER_TARGETS::kTOTAL) <= kHookRenderTargets);
 

@@ -26,12 +26,12 @@
 #include "SceneRenderer/Shading/FrameGlobals.h"
 #include "SceneRenderer/Scene/Model/Records.h"
 
-namespace DCLF::MeshDetail
+namespace SceneRenderer::MeshDetail
 {
 	class Detail;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	inline constexpr std::uint32_t kNoObjectSlot = ~0u;
 

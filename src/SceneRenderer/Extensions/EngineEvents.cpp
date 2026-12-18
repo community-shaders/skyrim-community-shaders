@@ -5,7 +5,7 @@
 #include "SceneRenderer/Render/IndirectDraws.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

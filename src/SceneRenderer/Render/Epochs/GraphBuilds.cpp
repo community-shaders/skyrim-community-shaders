@@ -17,7 +17,7 @@
 #include <utility>
 #include <OpenRenderGraph/Host/HostAccess.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -32,7 +32,7 @@ namespace DCLF
 		bool AnyDclfGraph(org::GraphHost& a_host)
 		{
 			for (std::uint32_t segment = 0; segment < static_cast<std::uint32_t>(RenderGraphRuntime::Segment::Count); ++segment)
-				if (DCLF::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)) &&
+				if (SceneRenderer::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)) &&
 					org::host::Graph(a_host, RenderGraphRuntime::EpochOf(static_cast<RenderGraphRuntime::Segment>(segment))))
 					return true;
 			return false;
@@ -43,7 +43,7 @@ namespace DCLF
 		{
 			for (const auto epoch : a_epochs)
 				if (epoch < static_cast<std::uint32_t>(RenderGraphRuntime::Segment::Count) &&
-					DCLF::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(epoch)))
+					SceneRenderer::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(epoch)))
 					return true;
 			return false;
 		}

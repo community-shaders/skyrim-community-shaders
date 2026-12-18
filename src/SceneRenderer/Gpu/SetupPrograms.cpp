@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::SetupPrograms
+namespace SceneRenderer::SetupPrograms
 {
 	struct Detail::Entry
 	{

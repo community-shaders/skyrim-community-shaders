@@ -9,7 +9,7 @@
 #include <Resources/Buffers/Buffer.h>
 #include <Resources/Buffers/VersionedBuffer.h>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

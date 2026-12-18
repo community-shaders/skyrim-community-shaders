@@ -12,7 +12,7 @@
 #include <memory>
 #include <string>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief Any thread. Wakes the snapshot builder. Coalesced, and a no-op before its first work. */
 	void WakeSnapshotBuilder();

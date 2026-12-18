@@ -30,14 +30,14 @@ namespace org::services
 	class NamedVersions;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct BuildDrawsLatch;
 	struct PassFrame;
 	struct Resources;
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	/** @brief The draw sites' late passes, one last in each site's epoch, in the CPU pipeline's graph only. */
 	std::span<const Api::PassDef> SitePassDefs();

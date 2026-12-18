@@ -10,7 +10,7 @@
 
 #include <ankerl/unordered_dense.h>
 
-namespace DCLF::SceneCoverage
+namespace SceneRenderer::SceneCoverage
 {
 	/** @brief Every geometry a publication's pass tracked, with why DCLF does not draw it (Ineligible), or 0. The keys are never dereferenced. */
 	using Tracked = ankerl::unordered_dense::map<const void*, std::uint8_t>;

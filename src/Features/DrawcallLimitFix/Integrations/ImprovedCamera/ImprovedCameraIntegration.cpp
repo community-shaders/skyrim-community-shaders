@@ -7,6 +7,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "SceneRenderer/Settings/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::ImprovedCamera
 {

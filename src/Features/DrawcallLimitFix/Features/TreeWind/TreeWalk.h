@@ -1,8 +1,10 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
+
 // The tree manager's animation walk as a move writer. Included by the feature's sources.
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class InstallContext;
 }

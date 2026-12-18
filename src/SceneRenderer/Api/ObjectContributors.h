@@ -27,7 +27,7 @@ namespace RE
 	class TESObjectREFR;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/ObjectContributors.h.
 	class ShadingDerivation;

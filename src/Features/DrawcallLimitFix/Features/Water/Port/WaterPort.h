@@ -11,6 +11,7 @@
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 #include "Snapshot/FrameSnapshot.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstddef>

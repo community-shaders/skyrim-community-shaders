@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

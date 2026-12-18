@@ -7,6 +7,7 @@
 
 #include "SceneRenderer/Api/CoordinatorComponents.h"
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ankerl/unordered_dense.h>
 

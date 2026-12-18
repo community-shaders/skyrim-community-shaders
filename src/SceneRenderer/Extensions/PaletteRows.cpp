@@ -2,7 +2,7 @@
 
 #include "SceneRenderer/Extensions/PaletteRows.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

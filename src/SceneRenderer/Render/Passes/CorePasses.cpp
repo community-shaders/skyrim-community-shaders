@@ -14,22 +14,22 @@
 #include "SceneRenderer/Observe/DrawEvents.h"
 #include "SceneRenderer/Observe/ReportEvents.h"
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
 		/** @brief diag.*: the observers' passes at Point, appended in the epoch's place. */
-		template <Diagnostics::MainGraphPasses::Point Point>
+		template <DCLF::Diagnostics::MainGraphPasses::Point Point>
 		void EmitDiagnostics(const Api::PassContext& a_context, Api::PassOut& a_out)
 		{
-			Diagnostics::Notify(Diagnostics::MainGraphPasses{ Point, a_context.Main(), a_context.epoch, a_out.Descs() });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::MainGraphPasses{ Point, a_context.Main(), a_context.epoch, a_out.Descs() });
 		}
 
 		/** @brief diag.object-picture: the diagnostics' object picture, when Diagnostics installed it. */
 		void EmitObjectPicture(const Api::PassContext& a_context, Api::PassOut& a_out)
 		{
-			if (Diagnostics::objectPicture.emit)
-				Diagnostics::objectPicture.emit(a_context, a_out);
+			if (DCLF::Diagnostics::objectPicture.emit)
+				DCLF::Diagnostics::objectPicture.emit(a_context, a_out);
 		}
 
 		// Each epoch's first pass copies the commit's latched values. It publishes its declared targets so a commit latches only
@@ -156,7 +156,7 @@ namespace DCLF::Draws
 			});
 		}
 
-		using DiagPoint = Diagnostics::MainGraphPasses::Point;
+		using DiagPoint = DCLF::Diagnostics::MainGraphPasses::Point;
 
 		constexpr Api::PassDef kCorePasses[] = {
 			// The frame values' scatter, first in the shadow and depth epochs. The frame's first committed one copies.

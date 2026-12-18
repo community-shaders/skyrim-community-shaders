@@ -16,6 +16,7 @@
 #include "SceneRenderer/Gpu/MovedBuffers.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassLayout.h"
 #include "RenderGraph/Async/EventQueue.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 struct ID3D11Buffer;
 

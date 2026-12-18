@@ -23,7 +23,7 @@
 #include "SceneRenderer/Scene/Model/Publication.h"
 #include "SceneRenderer/Scene/Coordinator/SharedBindings.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct FrameGlobals;
 	/** @brief OMS's Retired over a queue that lives as long as the process, like the engine event queues (RenderGraph/Async/EventQueue.h). */
@@ -31,7 +31,7 @@ namespace DCLF
 	using Retired = org::services::Retired<T, org::runtime::QueueTeardown::Leak>;
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	/**
 	 * @brief What a scene pass takes of the frame, posted latest-wins by the render thread. The post wakes the pump.

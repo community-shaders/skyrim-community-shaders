@@ -12,6 +12,7 @@
 #include "RenderGraph/Native/WorldPass.h"
 
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstddef>

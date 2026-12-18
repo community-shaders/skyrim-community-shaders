@@ -5,7 +5,7 @@
 
 #include <Render/PassBuilders.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/*
 	 * The colour BuildDraws appends visible forward draws with their view depth to their class's staging half. ForwardSortPass

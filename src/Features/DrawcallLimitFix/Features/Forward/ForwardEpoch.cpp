@@ -14,6 +14,7 @@
 #include "SceneRenderer/Settings/Toggles.h"
 #include "Globals.h"
 #include "Snapshot/EngineReads.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <d3d11.h>
 

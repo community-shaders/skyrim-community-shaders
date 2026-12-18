@@ -20,6 +20,7 @@
 #include "EnginePorts/Engine.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Utils/Logging.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <rhi_helpers.h>
 

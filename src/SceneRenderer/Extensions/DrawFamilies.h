@@ -30,7 +30,7 @@ namespace org
 	class RenderPassBuilder;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Draws
 	{
@@ -40,7 +40,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief The frame a family's frame callbacks run in. tables is null during serve. */
 	class DrawFamilyFrame
@@ -162,7 +162,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	inline constexpr std::size_t kDrawFamilies = static_cast<std::size_t>(Api::DrawFamily::Count);
 

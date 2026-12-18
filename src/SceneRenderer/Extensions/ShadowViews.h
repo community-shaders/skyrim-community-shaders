@@ -39,7 +39,7 @@ namespace DCLF::ShadowCameras
 	struct Camera;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief What importTarget gets for an ImportedTexture map: the texture and depth view to import, and whether they were supplied.
@@ -98,7 +98,7 @@ namespace DCLF::Api
 		const RE::BSShadowLight* light = nullptr;
 		std::uint32_t descriptor = 0;
 		std::uint32_t sceneFrame = 0;
-		const ShadowCameras::Camera* camera = nullptr;
+		const DCLF::ShadowCameras::Camera* camera = nullptr;
 		const RE::NiAVObject* focusTarget = nullptr;
 	};
 
@@ -113,7 +113,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	inline constexpr std::size_t kOcclusionMaps = static_cast<std::size_t>(Api::OcclusionMap::Count);
 	inline constexpr std::size_t kShadowSources = static_cast<std::size_t>(Api::ShadowSource::Count);
@@ -183,7 +183,7 @@ namespace DCLF::Extensions
 	/** @brief Any thread, after InstallFeatures. */
 	inline const ShadowSourceEntry& ShadowSourceOf(Api::ShadowSource a_source) { return ShadowViewsSet().sources[static_cast<std::size_t>(a_source)]; }
 	/** @brief Render thread. a_source's camera for a_request's view, or null for an unregistered source. */
-	inline const ShadowCameras::Camera* SourceCamera(Api::ShadowSource a_source, Api::ShadowSourceCamera& a_request)
+	inline const DCLF::ShadowCameras::Camera* SourceCamera(Api::ShadowSource a_source, Api::ShadowSourceCamera& a_request)
 	{
 		if (const auto& source = ShadowSourceOf(a_source); source.camera)
 			source.camera(a_request);

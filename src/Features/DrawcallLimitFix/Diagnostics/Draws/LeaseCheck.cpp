@@ -9,6 +9,7 @@
 #include "SceneRenderer/Scene/Model/Tables.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Diagnostics
 {

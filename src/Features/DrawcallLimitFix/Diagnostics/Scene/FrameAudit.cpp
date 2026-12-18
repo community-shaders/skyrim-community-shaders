@@ -11,6 +11,7 @@
 #include "SceneRenderer/Shading/LightingConstants.h"
 #include "TextureStreaming/Streamer.h"
 #include "Utils/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>

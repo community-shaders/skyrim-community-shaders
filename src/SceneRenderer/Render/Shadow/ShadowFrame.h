@@ -33,7 +33,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief A view the engine hook captured for this frame's shadow epoch. */
 	struct PendingView

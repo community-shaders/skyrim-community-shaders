@@ -10,6 +10,7 @@
 #include "GpuFrameTimer.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Vram/ProcessMemory.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <atomic>

@@ -7,6 +7,7 @@
 
 #include "RenderGraph/ComputeProgram.h"
 #include "Snapshot/Presented.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <ORGModuleServices/GrowableBufferTypes.h>
 #include <Resources/Buffers/Buffer.h>
 
@@ -14,7 +15,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 }

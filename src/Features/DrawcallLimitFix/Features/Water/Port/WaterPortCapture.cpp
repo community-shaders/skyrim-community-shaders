@@ -15,6 +15,7 @@
 #include "Features/UnifiedWater.h"
 #include "Globals.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <bit>
 #include <cstring>

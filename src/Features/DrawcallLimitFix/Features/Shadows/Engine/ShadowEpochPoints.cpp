@@ -5,6 +5,7 @@
 #include "SceneRenderer/Extensions/Triggers.h"
 #include "SceneRenderer/Render/IndirectDraws.h"
 #include "SceneRenderer/Settings/Toggles.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

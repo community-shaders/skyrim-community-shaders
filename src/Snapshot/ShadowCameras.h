@@ -13,6 +13,7 @@
 
 #include "RE/N/NiFrustum.h"
 #include "RE/N/NiPoint3.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace RE
 {

@@ -8,7 +8,7 @@
 
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct FrameGlobals;
 

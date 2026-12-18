@@ -3,6 +3,7 @@
 #include "DrawsState.h"
 #include "SceneRenderer/Observe/DrawEvents.h"
 #include "Observers.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Diagnostics
 {

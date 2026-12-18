@@ -13,7 +13,7 @@
 
 struct ID3D11Buffer;
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	class BufferSlots
 	{

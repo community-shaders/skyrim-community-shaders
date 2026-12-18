@@ -12,7 +12,7 @@
 #include "SceneRenderer/Shading/MaterialHookFrame.h"
 #include "SceneRenderer/Shading/MaterialPortVanilla.h"
 
-namespace DCLF::MaterialPort
+namespace SceneRenderer::MaterialPort
 {
 	/**
 	 * @brief A witness of everything the signature-sourced frame components read, and the gates their evaluation passes.

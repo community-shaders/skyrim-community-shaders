@@ -20,6 +20,7 @@
 
 #include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstdint>

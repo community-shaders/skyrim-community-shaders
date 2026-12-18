@@ -10,12 +10,13 @@
 // - WaterSceneRows.cpp: the per-object water row (a table family), the water material pool and the frame row.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <bit>
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	enum class Ineligible : std::uint8_t;
 	namespace SceneCapture

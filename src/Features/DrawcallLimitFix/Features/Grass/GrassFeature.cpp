@@ -1,6 +1,7 @@
 // The Grass feature's entry. Registers the object class, capture sink, tables, passes, draw family and diagnostics.
 
 #include "Features/DrawcallLimitFix/Features/Grass/Grass.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Grass
 {

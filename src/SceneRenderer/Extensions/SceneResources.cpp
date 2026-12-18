@@ -8,7 +8,7 @@
 #include "SceneRenderer/Extensions/SceneResources.h"
 #include "SceneRenderer/Extensions/VertexStreams.h"
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	std::shared_ptr<org::Buffer> SceneResourcesSetup::StructuredBuffer(std::uint32_t a_elements, std::uint32_t a_stride, const char* a_name, bool a_unorderedAccess) const
 	{
@@ -20,7 +20,7 @@ namespace DCLF::Api
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	SceneResourceStates SetUpSceneResources(rhi::Device a_device, bool a_smallStart)
 	{

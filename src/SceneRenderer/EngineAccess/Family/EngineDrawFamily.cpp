@@ -34,7 +34,7 @@
 #include <cstring>
 #include <format>
 
-namespace DCLF::Family
+namespace SceneRenderer::Family
 {
 	namespace
 	{
@@ -213,11 +213,11 @@ namespace DCLF::Family
 		return viewport;
 	}
 
-	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
-		GpuTextures::ResolveFailure* a_failure, SlotWindow a_window)
+	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
+		DCLF::GpuTextures::ResolveFailure* a_failure, SlotWindow a_window)
 	{
 		DCLF_ZONE("CS.DCLF.Family.SlotTexture");
-		auto& textures = GpuTextures::Get();
+		auto& textures = DCLF::GpuTextures::Get();
 		// An export is read by its graph id, never imported. The answers are kept for the frame (PublishedResources).
 		if (a_view && PublishedResources::IsExport(a_view))
 			return SlotResult::Published;
@@ -225,7 +225,7 @@ namespace DCLF::Family
 		auto binding = !a_view                         ? textures.NullOf(a_kind) :
 		               a_window == SlotWindow::Current ? textures.ResolveFollowingWindow(a_view, a_tag, a_failure) :
 		                                                 textures.ResolveBinding(a_view, a_tag, a_failure);
-		if (binding.index == GpuTextures::kInvalid)
+		if (binding.index == DCLF::GpuTextures::kInvalid)
 			return SlotResult::Failed;
 		a_index = binding.index;
 		if (binding.owner)
@@ -266,7 +266,7 @@ namespace DCLF::Family
 		return ids;
 	}
 
-	bool DrawnLater(std::string_view a_why) { return a_why.find(GpuTextures::kLaterBatch) != std::string_view::npos; }
+	bool DrawnLater(std::string_view a_why) { return a_why.find(DCLF::GpuTextures::kLaterBatch) != std::string_view::npos; }
 
 	void RefusalLog::Report(std::string_view a_reason, std::string_view a_detail)
 	{
@@ -407,14 +407,14 @@ namespace DCLF::Family
 
 	std::uint32_t SlotSampler(std::uint32_t a_addressMode, std::uint32_t a_filterMode, Owners& a_owners)
 	{
-		auto sampler = GpuTextures::Get().SamplerBinding(a_addressMode, a_filterMode);
+		auto sampler = DCLF::GpuTextures::Get().SamplerBinding(a_addressMode, a_filterMode);
 		if (sampler.owner)
 			a_owners.push_back(std::move(sampler.owner));
 		return sampler.index;
 	}
 
-	HeaderResult ResolveHeader(std::uint32_t a_register, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
-		GpuTextures::ResolveFailure* a_failure, ID3D11ShaderResourceView** a_view)
+	HeaderResult ResolveHeader(std::uint32_t a_register, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
+		DCLF::GpuTextures::ResolveFailure* a_failure, ID3D11ShaderResourceView** a_view)
 	{
 		CS_ENGINE_READ_MARK(BoundState, BoundState);
 		a_out = {};
@@ -431,21 +431,21 @@ namespace DCLF::Family
 		return ResolveHeaderView(view, a_kind, a_tag, a_out, a_owners, a_failure);
 	}
 
-	HeaderResult ResolveHeaderView(ID3D11ShaderResourceView* a_view, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
-		GpuTextures::ResolveFailure* a_failure)
+	HeaderResult ResolveHeaderView(ID3D11ShaderResourceView* a_view, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
+		DCLF::GpuTextures::ResolveFailure* a_failure)
 	{
 		a_out = {};
 		if (!a_view) {
-			a_out.index = GpuTextures::Get().NullOf(a_kind).index;
-			return a_out.index != GpuTextures::kInvalid ? HeaderResult::Ok : HeaderResult::Texture;
+			a_out.index = DCLF::GpuTextures::Get().NullOf(a_kind).index;
+			return a_out.index != DCLF::GpuTextures::kInvalid ? HeaderResult::Ok : HeaderResult::Texture;
 		}
 		a_out.publishedId = PublishedResources::ExportedId(a_view);
 		if (!a_out.publishedId.empty())
 			return HeaderResult::Ok;
 		if (IsBufferView(a_view))
 			return HeaderResult::Buffer;
-		auto binding = GpuTextures::Get().ResolveBinding(a_view, a_tag, a_failure);
-		if (binding.index == GpuTextures::kInvalid)
+		auto binding = DCLF::GpuTextures::Get().ResolveBinding(a_view, a_tag, a_failure);
+		if (binding.index == DCLF::GpuTextures::kInvalid)
 			return HeaderResult::Texture;
 		a_out.index = binding.index;
 		if (binding.owner)

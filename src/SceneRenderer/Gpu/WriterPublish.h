@@ -26,7 +26,7 @@ namespace RE
 * @brief Writers publish what they moved: the actor and object families of the simulation publication (further down). FrameValues'
 * move keys index the movers: a writer's key (its reference or node) names the movers whose rows it publishes.
 */
-namespace DCLF::WriterPublish
+namespace SceneRenderer::WriterPublish
 {
 	/** @brief What a mover's row is sampled from. Pointers the frame values' kept movers hold. */
 	struct Target

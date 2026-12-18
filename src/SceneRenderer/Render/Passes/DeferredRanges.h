@@ -14,12 +14,12 @@ namespace rhi
 	class CommandList;
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	struct WaterTarget;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief A deferred range of this frame's colour commit, for a CS stage's pass to draw (TakeGpuRange). Defined in DeferredRanges.cpp. */
 	struct GpuRange;

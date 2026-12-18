@@ -20,7 +20,7 @@
 
 #include <cassert>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{

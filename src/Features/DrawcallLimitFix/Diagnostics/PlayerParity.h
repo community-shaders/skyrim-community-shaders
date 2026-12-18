@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Diagnostics::PlayerParity
 {

@@ -14,7 +14,7 @@
 
 #include "RE/B/BSShadowLight.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

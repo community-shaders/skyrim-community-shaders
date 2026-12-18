@@ -2,7 +2,7 @@
 
 #include "SceneRenderer/Extensions/LatePoses.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

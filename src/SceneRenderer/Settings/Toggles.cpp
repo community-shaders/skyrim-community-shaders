@@ -11,7 +11,7 @@
 #include <atomic>
 #include <functional>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

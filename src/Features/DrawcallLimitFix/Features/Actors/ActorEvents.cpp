@@ -7,6 +7,7 @@
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/Extensions/EngineEvents.h"
 #include "RenderGraph/Fatal.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstddef>
 #include <cstdint>

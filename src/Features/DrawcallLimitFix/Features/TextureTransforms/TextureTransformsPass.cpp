@@ -20,12 +20,13 @@
 
 #include <cstdint>
 #include "SceneRenderer/Gpu/SetupPrograms.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <memory>
 #include <span>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{

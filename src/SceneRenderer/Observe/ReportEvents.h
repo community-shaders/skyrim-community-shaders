@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <span>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Api
 	{

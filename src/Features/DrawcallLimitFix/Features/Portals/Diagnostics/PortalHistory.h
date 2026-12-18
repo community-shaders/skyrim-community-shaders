@@ -21,6 +21,7 @@
 // here dereferences an engine pointer after the call. The packaging worker evaluates the roots against held contexts.
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContext.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Portals
 {

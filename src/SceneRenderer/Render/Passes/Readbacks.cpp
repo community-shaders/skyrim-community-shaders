@@ -5,7 +5,7 @@
 
 #include <Render/PassBuilders.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct EventReadbackBindings
 	{

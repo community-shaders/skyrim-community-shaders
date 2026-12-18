@@ -14,6 +14,7 @@
 #include "EnginePorts/ImageSpace/ImageSpace.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <atomic>
 

@@ -6,7 +6,7 @@
 
 #include "Deferred.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	RasterStateArray& EngineRasterStates()
 	{

@@ -4,7 +4,7 @@
 // Each member says which thread owns it. Cohesive groups live in the Impl/ headers as bases.
 // Shadow and occlusion view state belongs to ShadowEngine, which reaches Impl only through ShadowHost.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	using namespace Draws;
 }
@@ -21,7 +21,7 @@ namespace DCLF
 #include <atomic>
 #include <Render/RunRef.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Draws
 	{
@@ -94,7 +94,7 @@ namespace DCLF
 		struct FrameTextureBinding
 		{
 			ID3D11ShaderResourceView* view = nullptr;
-			GpuTextures::Binding binding;
+			DCLF::GpuTextures::Binding binding;
 		};
 		std::array<FrameTextureBinding, kTextureRegisters> frameTextureBindings{};
 		std::uint32_t frameTextureGeneration = ~0u;
@@ -267,7 +267,7 @@ namespace DCLF
 		float mainMinDepth = 0.0f, mainMaxDepth = 0.0f;
 
 		// Colour commits whose sun test ran without the sun's cascades.
-		Reports::Window sunTestWindow;
+		DCLF::Reports::Window sunTestWindow;
 		std::uint32_t sunTestEmpty = 0;
 
 		std::vector<GpuCascade> sunCascades;

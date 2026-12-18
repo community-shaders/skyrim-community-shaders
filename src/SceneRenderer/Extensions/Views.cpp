@@ -6,7 +6,7 @@
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{
@@ -144,7 +144,7 @@ namespace DCLF::Extensions
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	void CullHiddenNodes::Add(const RE::NiAVObject* a_node)
 	{

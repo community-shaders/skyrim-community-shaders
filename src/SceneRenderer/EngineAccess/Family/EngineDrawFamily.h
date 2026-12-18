@@ -36,7 +36,7 @@ namespace org
 	class RenderPassBuilder;
 }
 
-namespace DCLF::Family
+namespace SceneRenderer::Family
 {
 	/** @brief Leases and imports a latched draw holds until its run's GPU work is done. */
 	using Owners = std::vector<std::shared_ptr<const void>>;
@@ -140,8 +140,8 @@ namespace DCLF::Family
 	};
 
 	/** @brief A draw's texture slot: a_view's import, or the null view of the slot's kind. a_view is unwrapped first. */
-	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
-		GpuTextures::ResolveFailure* a_failure = nullptr, SlotWindow a_window = SlotWindow::Full);
+	SlotResult SlotTexture(ID3D11ShaderResourceView* a_view, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, std::uint32_t& a_index, Owners& a_owners,
+		DCLF::GpuTextures::ResolveFailure* a_failure = nullptr, SlotWindow a_window = SlotWindow::Full);
 
 	/** @brief A set of published ids. */
 	using PublishedIds = std::set<std::string, std::less<>>;
@@ -255,7 +255,7 @@ namespace DCLF::Family
 	struct Header
 	{
 		std::string publishedId;  // read by its index
-		std::uint32_t index = GpuTextures::kInvalid;  // otherwise a D3D11 view's import or the null view
+		std::uint32_t index = DCLF::GpuTextures::kInvalid;  // otherwise a D3D11 view's import or the null view
 	};
 
 	enum class HeaderResult : std::uint8_t
@@ -269,12 +269,12 @@ namespace DCLF::Family
 	 * @brief Resolves PS t<a_register> as CS binds it for the batch. Registers below 16 are refused.
 	 * CS binds these on DXVK's own context, not the engine's guest context, which keeps only the engine's binds.
 	 */
-	HeaderResult ResolveHeader(std::uint32_t a_register, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
-		GpuTextures::ResolveFailure* a_failure = nullptr, ID3D11ShaderResourceView** a_view = nullptr);
+	HeaderResult ResolveHeader(std::uint32_t a_register, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
+		DCLF::GpuTextures::ResolveFailure* a_failure = nullptr, ID3D11ShaderResourceView** a_view = nullptr);
 
 	/** @brief Resolves a_view as a header would read it: a published id, an import, or the null view of a_kind when a_view is null. */
-	HeaderResult ResolveHeaderView(ID3D11ShaderResourceView* a_view, GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
-		GpuTextures::ResolveFailure* a_failure = nullptr);
+	HeaderResult ResolveHeaderView(ID3D11ShaderResourceView* a_view, DCLF::GpuTextures::ViewKind a_kind, std::uint32_t a_tag, Header& a_out, Owners& a_owners,
+		DCLF::GpuTextures::ResolveFailure* a_failure = nullptr);
 
 	/**
 	 * @brief The leases and imports of a family's last two render frames with batches. The registries hold them weakly, so without this

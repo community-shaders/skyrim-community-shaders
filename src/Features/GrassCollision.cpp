@@ -483,7 +483,7 @@ namespace
 	constexpr float kNpcRangeMargin = 512.0f;
 
 	/** @brief A row from the actor's record. */
-	void RowOfRecord(const DCLF::WriterPublish::ActorRecord& a_record, ActorRow& a_out)
+	void RowOfRecord(const SceneRenderer::WriterPublish::ActorRecord& a_record, ActorRow& a_out)
 	{
 		a_out.position = a_record.vitals.position;
 		a_out.formID = a_record.formID;
@@ -521,13 +521,13 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	constexpr float range = MAX_ACTOR_DISTANCE + kNpcRangeMargin;
 	// Every actor's row from its record. A record without bodies (published before Grass Collision was on) is left out until the actor's
 	// next publish.
-	using DCLF::WriterPublish::ActorReader;
-	using DCLF::WriterPublish::ReaderCheck;
+	using SceneRenderer::WriterPublish::ActorReader;
+	using SceneRenderer::WriterPublish::ReaderCheck;
 	static std::vector<ActorRow> rows;
 	rows.clear();
-	if (const auto* records = DCLF::WriterPublish::ReadActors(a_builder.Built().sim.get()))
-		records->ForEach([&](const void*, const DCLF::WriterPublish::ActorRecord& a_record) {
-			DCLF::WriterPublish::NoteReader(ActorReader::GrassBodies, a_record.hasBodies ? ReaderCheck::FromRecord : ReaderCheck::NoRecord);
+	if (const auto* records = SceneRenderer::WriterPublish::ReadActors(a_builder.Built().sim.get()))
+		records->ForEach([&](const void*, const SceneRenderer::WriterPublish::ActorRecord& a_record) {
+			SceneRenderer::WriterPublish::NoteReader(ActorReader::GrassBodies, a_record.hasBodies ? ReaderCheck::FromRecord : ReaderCheck::NoRecord);
 			if (!a_record.hasBodies)
 				return;
 			if (a_record.formID == 0x14) {
@@ -862,7 +862,7 @@ void GrassCollision::PostPostLoad()
 {
 	Hooks::Install();
 	Snapshot::RegisterCapture(&GrassCollision::Capture);
-	DCLF::WriterPublish::SetBodiesSampler(&SampleBodies);
+	SceneRenderer::WriterPublish::SetBodiesSampler(&SampleBodies);
 	GrassShared::OnStoodDownFrame(&GrassCollision::StoodDownUpdate);
 	GrassShared::SetWindSource(&GrassCollision::StepSharedWind);
 }

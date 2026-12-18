@@ -6,6 +6,7 @@
 #include "SceneRenderer/Api/ObjectContributors.h"
 #include "SceneRenderer/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstddef>
 #include <cstdint>

@@ -9,6 +9,7 @@
 #include "Globals.h"
 #include "State.h"
 #include "Utils/Game.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <DirectXMath.h>
 

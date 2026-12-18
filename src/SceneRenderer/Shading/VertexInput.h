@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief The part of a BSGraphics::VertexDesc a pipeline depends on: attribute flags and offsets, without the stride in bits 0-3. */
 	constexpr std::uint64_t VertexLayoutOf(std::uint64_t a_vertexDesc) { return a_vertexDesc & ~0xFull; }

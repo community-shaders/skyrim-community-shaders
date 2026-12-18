@@ -2,6 +2,7 @@
 // material rows every frame, since the rows hold their records' captured value.
 
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransforms.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::TextureTransforms
 {

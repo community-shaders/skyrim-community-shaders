@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-namespace DCLF::HookSites
+namespace SceneRenderer::HookSites
 {
 	/**
 	 * @brief DCLF's engine hook sites, checked before any hook is written.

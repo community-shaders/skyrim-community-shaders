@@ -3,7 +3,7 @@
 // The shading events: the slots named for the next frame's shading sample, and LOD fade changes.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorShading
 	{

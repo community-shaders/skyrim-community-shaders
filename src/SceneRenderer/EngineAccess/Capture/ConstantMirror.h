@@ -11,7 +11,7 @@ struct ID3D11Buffer;
 struct ID3D11Resource;
 struct D3D11_BOX;
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief CPU copies of D3D11 buffers the graph needs but must not lock, which the game and CS rewrite with Map(WRITE_DISCARD) or

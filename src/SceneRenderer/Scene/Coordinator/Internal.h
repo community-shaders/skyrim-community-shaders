@@ -40,7 +40,7 @@
 #include <optional>
 #include <xbyak/xbyak.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Scene
 	{
@@ -347,7 +347,7 @@ namespace DCLF
 		explicit PartTimer(std::array<double, static_cast<std::size_t>(BuildPart::Count)>& a_parts,
 			std::array<double, static_cast<std::size_t>(BuildPart::Count)>* a_phaseParts = nullptr)
 		{
-			if (Diagnostics::Observe().profile) {
+			if (DCLF::Diagnostics::Observe().profile) {
 				parts = &a_parts;
 				phaseParts = a_phaseParts;
 				last = std::chrono::steady_clock::now();

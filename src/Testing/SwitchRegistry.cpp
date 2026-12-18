@@ -19,7 +19,7 @@ namespace Testing::SwitchRegistry
 		using enum Kind;
 
 		// Every switch the game reads, in alphabetical order (checked below). DCLF's Core reads its rows through
-		// DCLF::Switch. DCLF's features register their own (DCLF::RegisterSwitch). A name read at run time that is in
+		// SceneRenderer::Switch. DCLF's features register their own (SceneRenderer::RegisterSwitch). A name read at run time that is in
 		// neither is logged (NoteRead), so a new switch shows up. A key makes the row a typed cs-test config key.
 		// The game's dump of this table (CS_TEST_LIST_SWITCHES) is cs-test's schema: regenerate it after a change here.
 		constexpr Row kSwitches[] = {
@@ -301,13 +301,13 @@ namespace Testing::SwitchRegistry
 		bool FeatureSwitch([[maybe_unused]] std::string_view a_name)
 		{
 			bool found = false;
-			DCLF::ForEachFeatureSwitch([&](std::string_view a_row, std::string_view, bool, std::string_view) { found = found || a_row == a_name; });
+			SceneRenderer::ForEachFeatureSwitch([&](std::string_view a_row, std::string_view, bool, std::string_view) { found = found || a_row == a_name; });
 			return found;
 		}
 
 		bool DclfComplete()
 		{
-			return DCLF::FeatureSwitchesRegistered();
+			return SceneRenderer::FeatureSwitchesRegistered();
 		}
 	}
 
@@ -403,7 +403,7 @@ namespace Testing::SwitchRegistry
 				{ "default", std::string(row.defaultValue) }, { "choices", choices(row.choices) }, { "kind", std::string(KindName(row.kind)) },
 				{ "family", std::string(Family(row.name)) }, { "description", std::string(row.description) } });
 		// A feature's switch has no key. One on by default is a bool, and so is one whose text starts "1:", which 1 turns on.
-		DCLF::ForEachFeatureSwitch([&](std::string_view a_name, std::string_view a_kind, bool a_defaultOn, std::string_view a_description) {
+		SceneRenderer::ForEachFeatureSwitch([&](std::string_view a_name, std::string_view a_kind, bool a_defaultOn, std::string_view a_description) {
 			const bool offByDefault = !a_defaultOn && a_description.starts_with("1:");
 			rows.push_back({ { "name", std::string(a_name) }, { "key", "" }, { "type", a_defaultOn || offByDefault ? "bool" : "string" },
 				{ "default", a_defaultOn ? "1" : offByDefault ? "0" : "" }, { "choices", json::array() }, { "kind", std::string(a_kind) }, { "family", "dclf" },

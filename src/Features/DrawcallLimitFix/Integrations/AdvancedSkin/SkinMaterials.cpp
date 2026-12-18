@@ -30,6 +30,7 @@
 #include "Features/Skin.h"
 #include "Globals.h"
 #include "RenderGraph/Fatal.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::AdvancedSkin
 {
@@ -266,7 +267,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			// The nearest reference above the geometry names its owner. A detached node can outlive its reference, so only attached
 			// nodes are asked (ReferenceOf).
 			for (const RE::NiAVObject* at = a_geometry; at; at = at->parent)
-				if (const auto* owner = DCLF::Engine::Lifetime::ReferenceOf(*at)) {
+				if (const auto* owner = SceneRenderer::Engine::Lifetime::ReferenceOf(*at)) {
 					if (owner->GetFormType() == RE::FormType::ActorCharacter)
 						a_slot.keyedActor = owner, actorID = owner->GetFormID();
 					break;

@@ -23,6 +23,7 @@
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Snapshot/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>
@@ -124,7 +125,7 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 	{
 		// The sun direction's smoothing steps once per game update. Native's game half runs once per update. A frame the engine's own
 		// skeleton draws selects on the render owner, where a repeated snapshot must make the same cameras.
-		if (!DCLF::Scene::FrameView::InGameHalf() && Snapshot::Render().repeat)
+		if (!SceneRenderer::Scene::FrameView::InGameHalf() && Snapshot::Render().repeat)
 			return 0.0f;
 		return CS_ENGINE_READ(ShaderManagerState, CapturePoint, RE::BSShaderManager::State::GetSingleton()).timerValues[RE::BSShaderManager::kRealDelta];
 	}
@@ -537,14 +538,14 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 
 	RE::NiCamera* CreateCamera(const EngineData& a_data)
 	{
-		const DCLF::Engine::ScopedMemoryContext context(kMemoryContextId);
+		const SceneRenderer::Engine::ScopedMemoryContext context(kMemoryContextId);
 		void* memory = RE::MemoryManager::GetSingleton()->Allocate(kCameraSize, 0, false);
 		return memory ? a_data.cameraCtor(memory) : nullptr;
 	}
 
 	RE::BSShaderAccumulator* CreateAccumulator(const EngineData& a_data)
 	{
-		const DCLF::Engine::ScopedMemoryContext context(kMemoryContextId);
+		const SceneRenderer::Engine::ScopedMemoryContext context(kMemoryContextId);
 		void* memory = RE::MemoryManager::GetSingleton()->Allocate(kAccumulatorSize, 0, false);
 		return memory ? a_data.accumulatorCtor(memory, kAccumulatorArg) : nullptr;
 	}

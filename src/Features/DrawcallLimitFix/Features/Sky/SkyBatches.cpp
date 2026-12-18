@@ -23,6 +23,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/PublishedResources.h"
 #include "Utils/D3D.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <rhi_helpers.h>
 

@@ -9,7 +9,7 @@
 #include <span>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/EngineEvents.h.
 	class OwnedRootsChange;
@@ -133,7 +133,7 @@ namespace DCLF::Api
 
 #include <vector>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief An engine node class whose OnVisible visits its own ordered list instead of its children, such as a BGSDecalNode's decals.

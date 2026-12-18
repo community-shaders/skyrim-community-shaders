@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "RenderGraph/Async/EventQueue.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 struct ID3D11ShaderResourceView;
 

@@ -4,6 +4,7 @@
 // Registered so the reflection's faces read them too, and so the colour passes read the graph volumes on the ORG path.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

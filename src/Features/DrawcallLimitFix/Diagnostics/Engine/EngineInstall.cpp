@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Install.h"
 
 #include "SceneRenderer/Observe/ReleaseGuard.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Diagnostics
 {

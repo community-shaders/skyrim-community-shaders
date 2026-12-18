@@ -8,6 +8,7 @@
 
 #include "SceneRenderer/Api/Feature.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

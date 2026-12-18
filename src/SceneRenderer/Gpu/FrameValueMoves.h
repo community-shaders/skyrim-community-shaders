@@ -9,7 +9,7 @@
 
 #include <atomic>
 
-namespace DCLF::FrameValueMoves
+namespace SceneRenderer::FrameValueMoves
 {
 	/** @brief Keys of what an update pass moved. Never dereferenced. */
 	// Per frame there are thousands, so no wake. The next producer drains them.

@@ -19,8 +19,8 @@ struct ID3D11Buffer
 
 namespace
 {
-	using DCLF::MovedBuffers;
-	using DCLF::Draws::IndexRanges;
+	using SceneRenderer::MovedBuffers;
+	using SceneRenderer::Draws::IndexRanges;
 
 	void Require(bool a_holds, const char* a_what)
 	{
@@ -120,7 +120,7 @@ namespace
 			Mesh mesh{ a_slot, true, { { &a_vertices }, { &a_indices } }, { vertex->buffer.ref, index->buffer.ref }, vertex->owner, index->owner };
 			meshes.emplace(a_slot, std::move(mesh));
 		}
-		std::size_t Follow(Registry& a_registry) { return DCLF::FollowMovedMeshes(a_registry, cursor, meshes, changed, retired); }
+		std::size_t Follow(Registry& a_registry) { return SceneRenderer::FollowMovedMeshes(a_registry, cursor, meshes, changed, retired); }
 		bool Current(Registry& a_registry) const
 		{
 			for (const auto& [slot, mesh] : meshes)
@@ -151,7 +151,7 @@ namespace
 		Registry& registry;
 		std::vector<Record> records;
 		std::vector<Import> imports;
-		DCLF::Scene::BufferSlots slots;
+		SceneRenderer::Scene::BufferSlots slots;
 		MovedBuffers::Cursor cursor;
 		std::vector<ID3D11Buffer*> moved;
 		std::vector<std::uint32_t> named, log;
@@ -198,7 +198,7 @@ namespace
 						named.push_back(g);
 			}
 			std::size_t count = 0;
-			DCLF::Scene::FollowMovedSlots(registry, std::span<const std::uint32_t>(named), records, imports,
+			SceneRenderer::Scene::FollowMovedSlots(registry, std::span<const std::uint32_t>(named), records, imports,
 				[&](std::shared_ptr<const void> a_owner) { retired.push_back(std::move(a_owner)); },
 				[&](std::uint32_t a_slot) {
 					log.push_back(a_slot);
@@ -367,7 +367,7 @@ namespace
 		constexpr std::uint32_t kLarge = 10u << 20;  // 20 MB of 16-bit indices
 		for (std::uint32_t g = 0; g < 8; ++g)
 			tables.Set(g, buffers[g * 2], buffers[g * 2 + 1], 3000);
-		pool.capacity = DCLF::Draws::PoolSlack(8 * 3000);
+		pool.capacity = SceneRenderer::Draws::PoolSlack(8 * 3000);
 		pool.Check(tables, pool.Update(tables, false));
 		registry.BeginFrame();
 		(void)tables.Follow();
@@ -380,7 +380,7 @@ namespace
 		registry.BeginFrame(moved);
 		(void)tables.Follow();
 		tables.retired.clear();
-		pool.capacity = DCLF::Draws::PoolSlack(8 * 3000 + kLarge);
+		pool.capacity = SceneRenderer::Draws::PoolSlack(8 * 3000 + kLarge);
 		update = pool.Update(tables, false);
 		Require(update.copies.size() == 9 && pool.ranges.waiting.empty(), "growth takes it and keeps the rest");
 		pool.Check(tables, update);
@@ -398,7 +398,7 @@ namespace
 			tables.Set(g, buffers[g * 2], buffers[g * 2 + 1], g == 9 ? 2000000 : 3000);
 		(void)pool.Update(tables, true);
 		tables.Free(9);
-		pool.capacity = DCLF::Draws::PoolSlack(9 * 3000 + kLarge);
+		pool.capacity = SceneRenderer::Draws::PoolSlack(9 * 3000 + kLarge);
 		tables.Set(8, buffers[16], buffers[17], kLarge);
 		update = pool.Update(tables, true);
 		if (update.fragmented)
@@ -428,7 +428,7 @@ namespace
 		for (std::uint32_t g = 0; g < kSlots; ++g)
 			tables.Set(g, buffers[g * 2], buffers[g * 2 + 1], 300);
 		Pool pool;
-		pool.capacity = DCLF::Draws::PoolSlack(std::uint64_t(kSlots) * 300);
+		pool.capacity = SceneRenderer::Draws::PoolSlack(std::uint64_t(kSlots) * 300);
 		registry.BeginFrame();
 		(void)tables.Follow();
 		(void)pool.Update(tables, false);

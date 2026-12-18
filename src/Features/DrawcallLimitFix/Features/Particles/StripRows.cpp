@@ -4,6 +4,7 @@
 #include "SceneRenderer/Extensions/PaletteRows.h"
 #include "SceneRenderer/Extensions/QuadPattern.h"
 #include "Features/DrawcallLimitFix/Features/Particles/Particles.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 

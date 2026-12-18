@@ -4,6 +4,7 @@
 // A producer invariant failure rejects the bound, as the GPU does. Any thread. Reads only the words it is given.
 
 #include "SceneRenderer/Render/Direct/Cull.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <memory>

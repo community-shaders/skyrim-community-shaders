@@ -11,7 +11,7 @@
 #include <atomic>
 #include <mutex>
 
-namespace DCLF::SkinPartitionWatch
+namespace SceneRenderer::SkinPartitionWatch
 {
 	namespace
 	{

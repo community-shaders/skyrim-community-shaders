@@ -3,7 +3,7 @@
 // The dependents lists: the entries under each property, root and category node, and the root owners.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorDependents
 	{

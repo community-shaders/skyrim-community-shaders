@@ -28,7 +28,7 @@ namespace RenderGraph::Engine::Buffers
 	struct Direct;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief The game's D3D11 buffers as the render graph sees them.

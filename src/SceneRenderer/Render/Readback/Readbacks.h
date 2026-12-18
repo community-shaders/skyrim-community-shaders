@@ -29,13 +29,13 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct EntrySpace;
 	struct SceneTables;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 

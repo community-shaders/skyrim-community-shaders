@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	/** @brief Per geometry slot of a_geometries (the tables'), its index buffer's contents. 0 without one. */
 	template <class Geometries>

@@ -7,7 +7,7 @@
 
 #include <span>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief Emits the rows a table at a_contentEpoch lacks, as they are. Rows hold no addresses, so any backing takes the same bytes.

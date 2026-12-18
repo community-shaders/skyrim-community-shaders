@@ -14,7 +14,7 @@
 #include "SceneRenderer/Scene/EntrySpace.h"
 #include "SceneRenderer/Runtime/KeptState.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	/**
 	 * @brief Entry and geometry indices with their free lists, and a version per entry. Publish brings a pooled snapshot no reader

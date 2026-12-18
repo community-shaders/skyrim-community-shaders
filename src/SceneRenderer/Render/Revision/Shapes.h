@@ -17,7 +17,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct ShadowFrame;
 	struct ViewFrame;

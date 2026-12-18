@@ -6,6 +6,7 @@
 #include "SceneRenderer/Settings/Switches.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 

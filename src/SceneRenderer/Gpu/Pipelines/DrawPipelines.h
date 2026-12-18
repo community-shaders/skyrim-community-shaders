@@ -23,7 +23,7 @@
 #include "SceneRenderer/Api/Views.h"
 #include "RenderGraph/BufferRef.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Constant buffer registers b0-b13, separate per stage as in D3D11. */
 	inline constexpr std::uint32_t kConstantBufferRegisters = 14;

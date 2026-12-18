@@ -85,7 +85,7 @@ namespace
 		bool inWater = false;
 	};
 
-	WetnessInputs RecordInputs(const DCLF::WriterPublish::ActorVitals& a_vitals)
+	WetnessInputs RecordInputs(const SceneRenderer::WriterPublish::ActorVitals& a_vitals)
 	{
 		return { a_vitals.position, a_vitals.stamina, a_vitals.staminaPermanent, a_vitals.staminaTemporary, a_vitals.waterHeight, a_vitals.dead, a_vitals.inWater };
 	}
@@ -114,9 +114,9 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 		wetnessNpcCapture = capture;
 
 	// The inputs come from the actors' records.
-	using DCLF::WriterPublish::ActorReader;
-	using DCLF::WriterPublish::ReaderCheck;
-	const auto* records = DCLF::WriterPublish::ReadActors(a_builder.Built().sim.get());
+	using SceneRenderer::WriterPublish::ActorReader;
+	using SceneRenderer::WriterPublish::ReaderCheck;
+	const auto* records = SceneRenderer::WriterPublish::ReadActors(a_builder.Built().sim.get());
 
 	WetnessBlock block;
 	// a_actor is a key only.
@@ -190,7 +190,7 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 	constexpr RE::FormID kPlayer = 0x14;
 	if (records)
 		if (const auto* player = records->Record(CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))) {
-			DCLF::WriterPublish::NoteReader(ActorReader::Wetness, ReaderCheck::FromRecord);
+			SceneRenderer::WriterPublish::NoteReader(ActorReader::Wetness, ReaderCheck::FromRecord);
 			auto inputs = RecordInputs(player->vitals);
 			// The player's position is the main thread's own state (its movement runs after its 3D update).
 			inputs.position = static_cast<const RE::TESObjectREFR*>(CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))->GetPosition();
@@ -201,10 +201,10 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 		fadeStep = wetnessNpcFadeSeconds / fadeTime;
 		wetnessNpcFadeSeconds = 0.0f;
 		if (records)
-			records->ForEach([&](const void* a_actor, const DCLF::WriterPublish::ActorRecord& a_record) {
+			records->ForEach([&](const void* a_actor, const SceneRenderer::WriterPublish::ActorRecord& a_record) {
 				if (a_record.formID == kPlayer)
 					return;
-				DCLF::WriterPublish::NoteReader(ActorReader::Wetness, ReaderCheck::FromRecord);
+				SceneRenderer::WriterPublish::NoteReader(ActorReader::Wetness, ReaderCheck::FromRecord);
 				apply(static_cast<const RE::TESObjectREFR*>(a_actor), a_record.formID, RecordInputs(a_record.vitals));
 			});
 		wetnessNpcEntries.assign(block.actors.begin() + static_cast<std::ptrdiff_t>(first), block.actors.end());

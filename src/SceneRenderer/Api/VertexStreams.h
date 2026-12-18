@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/VertexStreams.h.
 	class VertexStreamSelect;

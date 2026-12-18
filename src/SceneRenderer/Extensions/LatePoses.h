@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief A registered late pose, with its name owned. */
 	struct LatePoseEntry

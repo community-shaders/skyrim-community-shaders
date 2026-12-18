@@ -4,12 +4,12 @@
 
 #include <cstdint>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	struct PaletteGeometrySource;
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The most quads of four vertices that 16-bit indices name. */
 	inline constexpr std::uint32_t kIndexedQuads = 0x10000 / 4;

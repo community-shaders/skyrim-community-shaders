@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <utility>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief No trigger is active. */
 	inline constexpr std::uint32_t kNoTrigger = ~0u;

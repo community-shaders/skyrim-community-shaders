@@ -21,6 +21,7 @@
 #include "TextureStreaming/MeshChunks.h"
 #include "TextureStreaming/Policy.h"
 #include "TextureStreaming/Streamer.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>

@@ -8,6 +8,7 @@
 #include "RenderGraph/Native/EngineAccess.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <chrono>

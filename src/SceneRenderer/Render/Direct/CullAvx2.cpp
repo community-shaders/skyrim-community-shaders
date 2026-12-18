@@ -6,7 +6,7 @@
 #include <cstring>
 #include <immintrin.h>
 
-namespace DCLF::Direct::Simd
+namespace SceneRenderer::Direct::Simd
 {
 	namespace
 	{

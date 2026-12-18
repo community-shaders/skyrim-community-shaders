@@ -6,6 +6,7 @@
 // Features/LocalLights owns the light selection. Included by the feature's sources only.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Shadows::Local
 {

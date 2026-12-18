@@ -4,6 +4,7 @@
 #include "SceneRenderer/Extensions/CoordinatorComponents.h"
 #include "SceneRenderer/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Lod::Gates
 {

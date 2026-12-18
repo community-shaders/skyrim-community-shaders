@@ -4,7 +4,7 @@
 #include "SceneRenderer/Render/IndirectDraws.h"
 #include "SceneRenderer/Settings/Toggles.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief Whether DCLF draws this frame's shadow views. It is decided before the first shadow map clear,
@@ -16,7 +16,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	void ListShadowViews()
 	{

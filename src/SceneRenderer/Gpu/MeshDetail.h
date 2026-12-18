@@ -16,7 +16,7 @@ namespace RE
  * A capture copies a mesh's positions and UVs, once per vertex buffer, since the engine may free its own copy later. The streaming worker
  * turns the copies into chunks.
  */
-namespace DCLF::MeshDetail
+namespace SceneRenderer::MeshDetail
 {
 	class Detail;
 

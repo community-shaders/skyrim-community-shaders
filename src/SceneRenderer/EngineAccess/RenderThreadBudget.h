@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief DCLF's render-thread time per frame, by bucket. Every DCLF hook the render thread enters is a Hook, counted by site.

@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 
 #include "SceneRenderer/Render/FrameDriver.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
 

@@ -3,7 +3,7 @@
 // Types and helpers for the shadow build. It covers caster classes, view bits and keys, and the shadow state kept
 // across frames. The build runs on DCLF's thread pool. Internal.h includes this file in a fixed order.
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief Whether the object is drawn only by the sun's volumetric lighting views in this mode.

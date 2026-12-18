@@ -38,6 +38,7 @@
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ORGModuleServices/GrowableBufferTypes.h>
 

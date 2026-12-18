@@ -24,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	namespace
 	{

@@ -6,6 +6,7 @@
 
 #include "SceneRenderer/EngineAccess/SceneClock.h"
 #include "SceneRenderer/Extensions/EngineEvents.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <Tracy/Tracy.hpp>
 #include <ankerl/unordered_dense.h>

@@ -175,13 +175,13 @@ namespace RenderGraph::Engine::ImageSpace
 		std::string StageGeometry(Pending& a_pending)
 		{
 			const auto draw = StepSource::DrawGeometry();
-			const auto* shape = static_cast<const DCLF::Family::TriShape*>(draw.shape);
-			DCLF::Family::Geometry geometry;
-			auto owners = std::make_shared<DCLF::Family::Owners>();
+			const auto* shape = static_cast<const SceneRenderer::Family::TriShape*>(draw.shape);
+			SceneRenderer::Family::Geometry geometry;
+			auto owners = std::make_shared<SceneRenderer::Family::Owners>();
 			std::string detail;
-			const auto result = DCLF::Family::LatchGeometry(shape, 0, draw.triangles, ~std::uint64_t(0), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, *owners, &detail);
-			if (result != DCLF::Family::GeometryResult::Ok)
-				return fmt::format("{} ({})", DCLF::Family::ReasonOf(result), detail);
+			const auto result = SceneRenderer::Family::LatchGeometry(shape, 0, draw.triangles, ~std::uint64_t(0), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, *owners, &detail);
+			if (result != SceneRenderer::Family::GeometryResult::Ok)
+				return fmt::format("{} ({})", SceneRenderer::Family::ReasonOf(result), detail);
 			if (geometry.firstIndex > 0xFFFF || geometry.stride > 0xFFFF)
 				return "its first index or stride does not fit the latch's 16-bit fields";
 			a_pending.at.frameSrv = geometry.vertexRef.viewSlot;

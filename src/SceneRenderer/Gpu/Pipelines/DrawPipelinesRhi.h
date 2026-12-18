@@ -14,7 +14,7 @@
 #include "SceneRenderer/Api/DeferredRanges.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief What an ExecuteIndirect of DCLF's draws binds. Invalid until the first pipeline is in the set. */
 	struct IndirectState

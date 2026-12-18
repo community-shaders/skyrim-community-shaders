@@ -17,7 +17,7 @@
 #include "SceneRenderer/Handoff/ShadowViews.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

@@ -8,6 +8,7 @@
 #include "EnginePorts/Queries/OcclusionQueries.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <cstddef>

@@ -16,7 +16,7 @@ namespace RE
 	class NiAVObject;
 }
 
-namespace DCLF::Engine::LiveReads
+namespace SceneRenderer::Engine::LiveReads
 {
 	/** @brief Marks a write hook's dispatch on this thread: the engine reads inside it are on the writer's thread. */
 	class HookScope

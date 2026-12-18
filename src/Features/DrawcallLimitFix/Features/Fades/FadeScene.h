@@ -12,6 +12,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatch.h"
 
 #include "RenderGraph/ComputeProgram.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <ORGModuleServices/GrowableBufferTypes.h>
 #include <Resources/Buffers/Buffer.h>
 
@@ -22,7 +23,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 	namespace Draws

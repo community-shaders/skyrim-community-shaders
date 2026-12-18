@@ -5,7 +5,7 @@
 // The scene revision participants, one per ShapeKind. Each owns its kind's part of making a revision, posting inputs and building
 // payloads ahead. They are always called in ShapeKind order, once per make, post or build, never per object.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief One revision make. Holds the publication and what the main participant's requirements pass on to the others. */
 	struct RevisionMake

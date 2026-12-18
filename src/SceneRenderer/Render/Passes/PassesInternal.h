@@ -5,7 +5,7 @@
 #include "SceneRenderer/Render/Internal.h"
 #include "SceneRenderer/Api/Passes.h"
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	// a_phase 0 follows the segment's shape, 2 is the phase 2 retest. a_conditions are those of the build that makes it.
 	std::shared_ptr<org::RenderPass> MakeBuildDrawsPass(std::shared_ptr<Resources> a_resources, const GraphConditions& a_conditions, RenderGraphRuntime::Segment a_segment,

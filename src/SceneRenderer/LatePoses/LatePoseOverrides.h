@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::LatePoses
+namespace SceneRenderer::LatePoses
 {
 	/** @brief A frame's late pose as plain data, with no engine reference. */
 	struct FramePlan

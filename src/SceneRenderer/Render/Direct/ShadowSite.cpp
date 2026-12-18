@@ -28,7 +28,7 @@
 #include <Tracy/Tracy.hpp>
 #include <Tracy/TracyC.h>
 
-namespace DCLF::Direct::detail
+namespace SceneRenderer::Direct::detail
 {
 	namespace
 	{
@@ -182,7 +182,7 @@ namespace DCLF::Direct::detail
 	}
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	using namespace detail;
 

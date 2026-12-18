@@ -45,7 +45,7 @@
 #include <ORGModuleServices/ShaderCompiler.h>
 #include "TextureStreaming/Streamer.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -336,7 +336,7 @@ namespace DCLF
 		const auto& dependencies = RenderGraphRuntime::ShaderSourceFiles();
 		const auto eager = PulledSource::EagerRowNames(dependencies);
 		const auto pulledOptions = PulledOptions(&eager);
-		if (!SwitchValue(Switch::StageDump).empty() || ReplayCapture::Enabled()) {
+		if (!SwitchValue(Switch::StageDump).empty() || DCLF::ReplayCapture::Enabled()) {
 			std::string textures;
 			for (std::size_t r = 0; r < pulledOptions.materialTexture.size(); ++r)
 				if (pulledOptions.materialTexture[r])
@@ -344,7 +344,7 @@ namespace DCLF
 			auto line = fmt::format(R"({{"kind":"options","generation":{},"materialTextures":[{}],"shadowMaskSlot":{},"samplerSlots":{},"lazyRows":true}})", a_generation,
 				textures, pulledOptions.shadowMaskSlot, pulledOptions.samplerSlots);
 			DumpStageLine(line);
-			ReplayCapture::NoteStageLine({}, std::move(line));
+			DCLF::ReplayCapture::NoteStageLine({}, std::move(line));
 		}
 		pulledSource = PulledLightingSource(source, pulledOptions);
 		utilitySource = ReadShaderFile(kUtilitySourcePath);
@@ -565,7 +565,7 @@ namespace DCLF
 				shift(L"-fvk-s-shift", kBindingShiftS);
 				shift(L"-fvk-u-shift", kBindingShiftU);
 			}
-			if (!SwitchValue(Switch::StageDump).empty() || ReplayCapture::Enabled()) {
+			if (!SwitchValue(Switch::StageDump).empty() || DCLF::ReplayCapture::Enabled()) {
 				std::string arguments = "[";
 				for (std::size_t i = 0; i < request.arguments.size(); ++i)
 					arguments += (i ? "," : "") + JsonString(Util::WStringToString(request.arguments[i]));
@@ -574,7 +574,7 @@ namespace DCLF
 					JsonString(a_sourceName), a_pixel, a_depthOnly, a_pulled, a_family, a_descriptor, JsonString(Util::WStringToString(request.target)),
 					JsonDefines(defines.first(communityShadersDefines)), JsonDefines(defines.subspan(communityShadersDefines)), arguments);
 				DumpStageLine(line);
-				ReplayCapture::NoteStageLine(ReplayCapture::StageKey(a_pixel, a_depthOnly, a_pulled, a_family, a_descriptor, a_pulled ? a_stage.literals : std::uint8_t(0),
+				DCLF::ReplayCapture::NoteStageLine(DCLF::ReplayCapture::StageKey(a_pixel, a_depthOnly, a_pulled, a_family, a_descriptor, a_pulled ? a_stage.literals : std::uint8_t(0),
 												 a_stage.runtimeVertex, a_stage.runtimePixel, a_pulled && a_stage.depthTex, a_pixel && !a_depthOnly && a_stage.lateDepth,
 												 a_pulled && a_stage.depthAlpha),
 					std::move(line));

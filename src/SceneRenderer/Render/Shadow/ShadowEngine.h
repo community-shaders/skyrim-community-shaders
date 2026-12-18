@@ -6,7 +6,7 @@
 // Members are touched from different threads. Each says which.
 // Included by Impl.h, before the struct.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Render thread. Lets slots whose views never draw in the same frame share draw arguments. */
 	void ShareDrawArgs(ShadowResources& a_state, std::span<const ShadowViewLayout> a_placements);

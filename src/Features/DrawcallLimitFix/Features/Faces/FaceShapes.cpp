@@ -8,6 +8,7 @@
 #include "SceneRenderer/Extensions/CoordinatorComponents.h"
 #include "SceneRenderer/Scene/Model/SceneMirror.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ankerl/unordered_dense.h>
 

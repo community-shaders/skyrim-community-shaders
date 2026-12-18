@@ -9,7 +9,7 @@
 #include <mutex>
 #include <vector>
 
-namespace DCLF::Direct::SiteStats
+namespace SceneRenderer::Direct::SiteStats
 {
 	namespace
 	{

@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace DCLF::LoadedCheck
+namespace SceneRenderer::LoadedCheck
 {
 	/**
 	 * @brief What the check compares, field by field: the capture's records, the materials' bytes and texture views, and what the hook

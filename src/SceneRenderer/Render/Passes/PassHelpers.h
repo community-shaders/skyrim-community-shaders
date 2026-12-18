@@ -10,7 +10,7 @@
 
 #include <Render/RunRef.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief Folds the camera translation into the view-projection, for CPU readers that project absolute positions. The fold

@@ -11,6 +11,7 @@
 #include "PlayerParity.h"
 #include "Reports/Draws.h"
 #include "Reports/Scene.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Diagnostics
 {

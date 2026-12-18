@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::ParticleShader
 {

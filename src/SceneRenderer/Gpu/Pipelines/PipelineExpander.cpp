@@ -13,7 +13,7 @@
 #include <set>
 #include <tuple>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace PipelineExpanderDetail
 	{

@@ -3,6 +3,7 @@
 // Particle snapshots for Features/Particles. Included by the feature's sources only.
 
 #include "SceneRenderer/Api/FrameValues.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <atomic>
@@ -20,7 +21,7 @@ namespace RE
 	class NiParticleSystem;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class InstallContext;
 }

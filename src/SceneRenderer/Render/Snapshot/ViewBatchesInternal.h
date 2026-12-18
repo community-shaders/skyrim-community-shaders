@@ -25,7 +25,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws::detail
+namespace SceneRenderer::Draws::detail
 {
 	using Direct::ViewType;
 	constexpr std::size_t View(ViewType a_view) { return static_cast<std::size_t>(a_view); }

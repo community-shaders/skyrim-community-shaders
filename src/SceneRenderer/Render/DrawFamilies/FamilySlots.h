@@ -18,7 +18,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief A family's slot: the forward key flags of a trees view's pipeline for it. */
 	struct FamilySlot

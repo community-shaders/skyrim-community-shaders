@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief What of an object a note's fields are bits of. */
 	enum class NoteKind : std::uint8_t

@@ -41,7 +41,7 @@ namespace
 		const std::filesystem::path input = a_argv[2], output = a_argv[3];
 		std::filesystem::path shaders;
 		bool lazy = false;
-		DCLF::PulledSource::Options options;
+		SceneRenderer::PulledSource::Options options;
 		for (int i = 4; i < a_argc; ++i) {
 			const std::string arg = a_argv[i];
 			const auto value = [&]() -> std::string { return i + 1 < a_argc ? a_argv[++i] : std::string{}; };
@@ -74,7 +74,7 @@ namespace
 				std::cerr << "no shader files under " << shaders.string() << "\n";
 				return 1;
 			}
-			eager = DCLF::PulledSource::EagerRowNames(files);
+			eager = SceneRenderer::PulledSource::EagerRowNames(files);
 			options.eager = &eager;
 		}
 		std::ifstream in(input, std::ios::binary);
@@ -83,7 +83,7 @@ namespace
 			std::cerr << "cannot read " << input.string() << "\n";
 			return 1;
 		}
-		const auto result = DCLF::PulledSource::Rewrite(source, options);
+		const auto result = SceneRenderer::PulledSource::Rewrite(source, options);
 		if (!result.error.empty()) {
 			std::cerr << "rewrite failed: " << result.error << "\n";
 			return 1;
@@ -120,13 +120,13 @@ namespace
 			return 1;
 		}
 		// DrawPipelines.h's kFramePushVS and kFramePushPS.
-		DCLF::FrameSource::Options options;
+		SceneRenderer::FrameSource::Options options;
 		options.pixel = stage == "--pixel";
 		options.vertexBlocks = (1u << 3) | (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8) | (1u << 11) | (1u << 12) | (1u << 13);
 		options.pixelBlocks = (1u << 3) | (1u << 5) | (1u << 6) | (1u << 8) | (1u << 9) | (1u << 10) | (1u << 12) | (1u << 13);
 		options.shadow = shadow;
 		options.boundBlocks = bound;
-		const auto result = DCLF::FrameSource::Rewrite(source, options);
+		const auto result = SceneRenderer::FrameSource::Rewrite(source, options);
 		if (!result.error.empty()) {
 			std::cerr << "d3d12 rewrite failed: " << result.error << "\n";
 			return 1;

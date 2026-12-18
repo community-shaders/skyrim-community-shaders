@@ -6,7 +6,7 @@
 #include "Utils/Zones.h"
 #include "Snapshot/EngineReads.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	void ShadowEngine::RequireSequences(RevisionMake& a_make, GrowthBuild& a_build)
 	{

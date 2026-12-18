@@ -10,13 +10,14 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace RE
 {
 	class BSGeometry;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class InstallContext;
 }

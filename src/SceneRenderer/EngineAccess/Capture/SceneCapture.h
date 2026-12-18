@@ -18,12 +18,12 @@
 
 struct ID3D11Buffer;
 
-namespace DCLF::MeshDetail
+namespace SceneRenderer::MeshDetail
 {
 	class Detail;
 }
 
-namespace DCLF::SceneCapture
+namespace SceneRenderer::SceneCapture
 {
 	/**
 	 * @brief Engine scene values as the scene work reads them. The scene work reads no engine memory. The hook that changed a value

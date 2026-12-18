@@ -10,7 +10,7 @@
 
 struct ID3D11ShaderResourceView;
 
-namespace DCLF::MaterialWrites
+namespace SceneRenderer::MaterialWrites
 {
 	/** @brief Installs the write hooks on Lighting's controllers and material vtables. */
 	void Install();

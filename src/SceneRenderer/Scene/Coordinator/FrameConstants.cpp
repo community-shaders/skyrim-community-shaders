@@ -18,7 +18,7 @@
 #include <cmath>
 #include <optional>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{
@@ -84,8 +84,8 @@ namespace DCLF::Scene
 		// Once per report window, since the coordinator's clock may skip frame numbers.
 		auto& r = materialRecordStats;
 		auto& s = materialSnapshotStats;
-		const std::uint32_t window = sceneFrame / Reports::Interval();
-		if (window != materialReportWindow && Diagnostics::Observe().stats) {
+		const std::uint32_t window = sceneFrame / DCLF::Reports::Interval();
+		if (window != materialReportWindow && DCLF::Diagnostics::Observe().stats) {
 			materialReportWindow = window;
 			logger::info("[DCLF] material captures: {} deduplicated ({} transforms only), {} relisted; evaluations pooled {} in {} rounds, joins' {} prepared "
 						 "{} inline; transform captures left to the frame values {}; applications pooled {}",
@@ -287,7 +287,7 @@ namespace DCLF::Scene
 			}
 			r.slotsApplied += slots.size();
 		}
-		if (w.passes >= kSignatureReportPasses && Diagnostics::Observe().stats) {
+		if (w.passes >= kSignatureReportPasses && DCLF::Diagnostics::Observe().stats) {
 			logger::info("[DCLF] material signature witness: moved on {} of {} passes, {} signature evaluations held", w.moved, w.passes, w.held);
 			w.passes = w.moved = w.held = 0;
 		}

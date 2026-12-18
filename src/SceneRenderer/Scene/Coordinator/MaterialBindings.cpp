@@ -3,13 +3,13 @@
 #include "Internal.h"
 #include "Utils/Zones.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{
 		// A character-light pass's t11 comes from the frame, so its record holds the modes but no view.
 		constexpr std::uint32_t kCharacterLightTexture = 11;
-		constexpr std::uint32_t kFeatureSourceTag = GpuTextures::Tag(GpuTextures::Source::Feature);
+		constexpr std::uint32_t kFeatureSourceTag = DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::Feature);
 		constexpr std::size_t kMaterialLogEntries = std::size_t(1) << 15;
 	}
 
@@ -23,7 +23,7 @@ namespace DCLF::Scene
 			mb.held.resize(tables.materials.size(), 0);
 		// A rejection is written too. An owner's last release runs on the cleanup queue, never on this thread.
 		std::vector<std::uint32_t> waiting;
-		mb.replies.Drain([&](GpuTextures::Reply&& a_reply) {
+		mb.replies.Drain([&](DCLF::GpuTextures::Reply&& a_reply) {
 			if (a_reply.cookie != mb.cookie) {
 				++mb.stats.stale;
 				return;
@@ -37,7 +37,7 @@ namespace DCLF::Scene
 			}
 			// The import was superseded by a move meanwhile, or the answer names another import still in progress, so the waiting slots
 			// ask again. A pending answer kept here would hold its slots with no request left to wake them.
-			if (a_reply.binding.pending || (a_reply.view && GpuTextures::Superseded(a_reply.binding.owner.get()))) {
+			if (a_reply.binding.pending || (a_reply.view && DCLF::GpuTextures::Superseded(a_reply.binding.owner.get()))) {
 				++mb.stats.superseded;
 				return;
 			}
@@ -87,7 +87,7 @@ namespace DCLF::Scene
 			std::uint32_t* index = nullptr;
 			ID3D11ShaderResourceView** seen = nullptr;
 			ID3D11ShaderResourceView* view = nullptr;
-			GpuTextures::Binding binding;
+			DCLF::GpuTextures::Binding binding;
 			bool feature = false, clear = false;
 			std::uint32_t at = 0;
 		};
@@ -113,7 +113,7 @@ namespace DCLF::Scene
 		{
 			const void* owner = OwnerOf(a_feature, a_at);
 			// Asked anew if a move superseded its import, holding the old one meanwhile.
-			if (sameGeneration && a_seen == a_view && owner && a_index != Lookups::kNone && !(a_view && GpuTextures::Superseded(owner)))
+			if (sameGeneration && a_seen == a_view && owner && a_index != Lookups::kNone && !(a_view && DCLF::GpuTextures::Superseded(owner)))
 				return;
 			auto binding = self.MaterialViewBinding(a_view, a_sourceTag, slot);
 			if (binding.pending) {
@@ -159,7 +159,7 @@ namespace DCLF::Scene
 	{
 		auto& mb = materialBindings;
 		std::vector<ID3D11ShaderResourceView*> moved;
-		const bool complete = GpuTextures::Get().RelocatedViews(mb.relocationCursor, moved);
+		const bool complete = DCLF::GpuTextures::Get().RelocatedViews(mb.relocationCursor, moved);
 		if (complete && moved.empty())
 			return;
 		// The log overran, so every slot checks its bindings.
@@ -177,9 +177,9 @@ namespace DCLF::Scene
 			if (!complete && entry.bindingBlock) {
 				const auto& block = *entry.bindingBlock;
 				for (std::size_t t = 0; t < std::min(block.textures.size(), entry.views.size()); ++t)
-					names = names || (entry.views[t] && GpuTextures::Superseded(block.textures[t].get()));
+					names = names || (entry.views[t] && DCLF::GpuTextures::Superseded(block.textures[t].get()));
 				for (std::size_t f = 0; f < std::min(block.features.size(), entry.featureViews.size()); ++f)
-					names = names || (entry.featureViews[f] && GpuTextures::Superseded(block.features[f].get()));
+					names = names || (entry.featureViews[f] && DCLF::GpuTextures::Superseded(block.features[f].get()));
 			}
 			if (!names)
 				continue;
@@ -207,7 +207,7 @@ namespace DCLF::Scene
 		if (mb.held.size() < tables.materials.size())
 			mb.held.resize(tables.materials.size(), 0);
 		const auto& material = tables.materials[a_slot];
-		const std::uint32_t textureGeneration = GpuTextures::Get().Generation();
+		const std::uint32_t textureGeneration = DCLF::GpuTextures::Get().Generation();
 		// Read before the entry is written, since a write copies its chunk when a publication shares it.
 		if (const auto& current = lookups.materials[a_slot]; !a_force && current.key == key && current.resolved && !mb.held[a_slot] &&
 															 current.recordVersion == tables.materialVersion[a_slot] && current.written == material.textureWritten &&
@@ -301,7 +301,7 @@ namespace DCLF::Scene
 		list.reserve(a_next.textures.size() + a_next.features.size());
 		list.insert(list.end(), a_next.textures.begin(), a_next.textures.end());
 		list.insert(list.end(), a_next.features.begin(), a_next.features.end());
-		a_next.lease = GpuTextures::Get().Seal(std::move(list));
+		a_next.lease = DCLF::GpuTextures::Get().Seal(std::move(list));
 		auto block = std::make_shared<const Lookups::MaterialOwners>(std::move(a_next));
 		shared = block;
 		++mb.work.sealed;
@@ -314,13 +314,13 @@ namespace DCLF::Scene
 		return block;
 	}
 
-	GpuTextures::Binding Coordinator::MaterialViewBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::uint32_t a_slot)
+	DCLF::GpuTextures::Binding Coordinator::MaterialViewBinding(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::uint32_t a_slot)
 	{
 		auto& mb = materialBindings;
 		if (const auto it = mb.arrived.find(a_view); it != mb.arrived.end())
 			return it->second;
 		if (const auto it = mb.cache.find(a_view); it != mb.cache.end()) {
-			if (auto owner = it->second.owner.lock(); owner && !(a_view && GpuTextures::Superseded(owner.get()))) {
+			if (auto owner = it->second.owner.lock(); owner && !(a_view && DCLF::GpuTextures::Superseded(owner.get()))) {
 				++mb.stats.cached;
 				return { it->second.index, std::move(owner) };
 			}
@@ -329,7 +329,7 @@ namespace DCLF::Scene
 		// The material does not keep its textures' views alive, so the slot pins each view. The request takes its own reference at once.
 		auto [waiters, asked] = mb.inFlight.try_emplace(a_view);
 		if (asked) {
-			GpuTextures::Get().Request(a_view, a_sourceTag, mb.replies, mb.cookie);
+			DCLF::GpuTextures::Get().Request(a_view, a_sourceTag, mb.replies, mb.cookie);
 			++mb.stats.requested;
 		}
 		if (mb.waiting.emplace(a_view, a_slot).second)

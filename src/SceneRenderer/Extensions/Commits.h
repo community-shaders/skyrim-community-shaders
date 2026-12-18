@@ -13,7 +13,7 @@ namespace org::services
 	class NamedVersions;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 	namespace Draws
@@ -24,7 +24,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a hook's commit gets on the render thread: the adopted set, the commit's uploads, its latched uploads and execution owners. */
 	class CommitContext
@@ -43,7 +43,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Render thread. Every registered hook's commit, in order. */
 	void RunCommitHooks(const Api::CommitContext& a_commit);

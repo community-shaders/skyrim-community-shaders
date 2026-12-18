@@ -7,6 +7,7 @@
 #include <span>
 #include <stdexcept>
 #include <vector>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::PortalBytecode
 {

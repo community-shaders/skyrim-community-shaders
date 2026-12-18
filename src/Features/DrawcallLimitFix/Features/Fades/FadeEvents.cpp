@@ -10,6 +10,7 @@
 #include "SceneRenderer/Extensions/RootStates.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Fatal.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <atomic>

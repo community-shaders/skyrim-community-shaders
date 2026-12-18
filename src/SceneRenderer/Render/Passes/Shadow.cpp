@@ -7,7 +7,7 @@
 
 #include <Render/RenderGraph/RenderGraph.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	class ShadowExtension final : public org::IRenderGraphExtension
 	{

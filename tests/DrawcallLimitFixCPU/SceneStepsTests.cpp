@@ -25,7 +25,7 @@
 
 namespace
 {
-	using namespace DCLF;
+	using namespace SceneRenderer;
 
 	std::string g_order;  // the order under test, for a failure's message
 

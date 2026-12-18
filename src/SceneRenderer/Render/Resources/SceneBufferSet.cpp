@@ -6,7 +6,7 @@
 
 #include <ORGModuleServices/ElasticCapacity.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{

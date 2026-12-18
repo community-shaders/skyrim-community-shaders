@@ -24,7 +24,7 @@ namespace RenderGraph
 	struct DeclaredRefs;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 	struct Lookups;
@@ -32,12 +32,12 @@ namespace DCLF
 	struct DrawSequence;
 }
 
-namespace DCLF::Draws::detail
+namespace SceneRenderer::Draws::detail
 {
 	class SceneLists;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct ScenePayload;
 	struct MainPayload;

@@ -15,7 +15,7 @@
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	const ViewEpochState* IndirectDraws::ViewState(Api::EngineView a_view) const
 	{
@@ -157,7 +157,7 @@ namespace DCLF
 		 */
 		void ResolveViewFrameTextures(ViewEpochState& a_state, std::vector<std::shared_ptr<const void>>& a_owners)
 		{
-			auto& textures = GpuTextures::Get();
+			auto& textures = DCLF::GpuTextures::Get();
 			if (a_state.frameTextureGeneration != textures.Generation()) {
 				a_state.frameTextureViews = {};
 				a_state.frameTextureBindings = {};

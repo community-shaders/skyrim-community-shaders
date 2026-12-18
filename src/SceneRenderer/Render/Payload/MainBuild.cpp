@@ -12,7 +12,7 @@
 #include "EnginePorts/Textures/TextureFeedback.h"
 #include "SceneRenderer/Render/Dropped.h"
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -227,7 +227,7 @@ namespace DCLF::Draws
 			MainBody& body;
 			std::shared_ptr<const StreamViews> streams;  // the frame's (Finish), or none: the build packs its own geometry slots
 			// Only read the clock when the report wants part timings.
-			const bool timeParts = Diagnostics::Observe().stats || Diagnostics::Observe().profile;
+			const bool timeParts = DCLF::Diagnostics::Observe().stats || DCLF::Diagnostics::Observe().profile;
 			const std::uint8_t rootPhases = Extensions::Views().rootPhases;
 			PairWork loopWork;  // the object loop's resolutions (merged after each)
 
@@ -512,7 +512,7 @@ namespace DCLF::Draws
 	void MainBuild::BeginStates()
 	{
 		// Per-object states are only for diagnostics.
-		if (Diagnostics::Observe().parity)
+		if (DCLF::Diagnostics::Observe().parity)
 			body.objectState.assign(tables.objects.size(), kObjectStateAbsent);
 	}
 
@@ -767,7 +767,7 @@ namespace DCLF::Draws
 		MaterialRowHeader& header) const
 	{
 		header.feedbackSlot = m;
-		header.feedbackRef = TextureFeedback::Ref();
+		header.feedbackRef = DCLF::TextureFeedback::Ref();
 		// The material's textures, else a projected technique's, else the null texture. t14 is the pipeline row's.
 		const bool resolved = lookup && lookup->resolved && lookup->key.first == tables.materialSlotKey[m].first && lookup->key.second == tables.materialSlotKey[m].second;
 		// A character-light pass reads the frame's kCharacterLightRegister instead of t11, so t11 gets the null texture.

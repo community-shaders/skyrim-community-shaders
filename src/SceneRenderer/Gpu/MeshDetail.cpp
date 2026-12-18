@@ -8,7 +8,7 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace DCLF::MeshDetail
+namespace SceneRenderer::MeshDetail
 {
 	class Detail
 	{

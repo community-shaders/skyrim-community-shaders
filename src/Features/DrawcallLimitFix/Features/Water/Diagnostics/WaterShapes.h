@@ -15,6 +15,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Water::Shapes
 {

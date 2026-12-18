@@ -5,6 +5,7 @@
 // streaming worker's low-priority thread.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
 

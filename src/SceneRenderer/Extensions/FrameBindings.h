@@ -29,12 +29,12 @@ namespace org
 	}
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a binding's select gets. It answers with buffer, or with index when called on the render thread. */
 	class FrameBindingSelect
@@ -49,7 +49,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Most frame bindings, because a build embeds their values. Grow this before registering more. */
 	inline constexpr std::size_t kFrameBindingSlots = 11;

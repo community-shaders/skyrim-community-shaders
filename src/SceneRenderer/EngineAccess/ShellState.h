@@ -3,7 +3,7 @@
 // Shell state that engine hooks outside the shell read: where the engine's passes are.
 // DCLF's hooks go in only when it installs, and it stays on for the session once installed, so no hook asks whether it runs.
 
-namespace DCLF::ShellState
+namespace SceneRenderer::ShellState
 {
 	/** @brief Where the engine's passes are. Render thread only, written by the shell's Main::RenderDepth thunk. */
 	struct EnginePasses

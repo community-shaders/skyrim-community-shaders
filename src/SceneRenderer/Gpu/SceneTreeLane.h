@@ -14,12 +14,12 @@
 * The scene tree in the plugin: the engine hooks send it messages, the composer's lane (ScenePublish.cpp) owns it, and any
 * thread reads its versions. dclf.tree_check compares it with a plain copy that gets the same messages (SceneTreeCheck.h).
 */
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	class AttachValues;
 }
 
-namespace DCLF::ScenePublish::TreeLane
+namespace SceneRenderer::ScenePublish::TreeLane
 {
 	struct Types
 	{

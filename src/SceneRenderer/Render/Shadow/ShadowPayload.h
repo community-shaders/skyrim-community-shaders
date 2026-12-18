@@ -3,7 +3,7 @@
 // The shadow payload. The shadow build makes it on DCLF's thread pool and the shadow epoch commits it on the render thread.
 // Also the inputs the shadow shapes are made from. Internal.h includes this file in a fixed order.
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief One 256-byte row of the shadow material table. It is the Utility shader's PerMaterial block (b1) followed by the

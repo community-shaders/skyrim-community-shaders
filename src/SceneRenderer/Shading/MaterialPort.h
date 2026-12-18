@@ -24,7 +24,7 @@ namespace RE
 	class BSShaderProperty;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief BSLightingShader::SetupMaterial ported, with Community Shaders' hooks on it as the material contributors.

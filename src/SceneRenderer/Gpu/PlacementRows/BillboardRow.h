@@ -10,7 +10,7 @@ namespace RE
 	class BSGeometry;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct BindlessPlacement;
 

@@ -18,7 +18,7 @@
 #include <exception>
 #include <functional>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	static_assert(Api::kMirroredKindNode == SceneCapture::kKindNode, "the Api's mirrored kind bits are the capture's");
 
@@ -1364,7 +1364,7 @@ namespace DCLF::Scene
 		         entry.entryClass != Api::EntryClass::None       ? EvaluateKind::EntryClass :
 		         entry.owner.ownerClass != Api::EntryClass::None ? (entry.candidateReason == Ineligible::None ? EvaluateKind::Owned : EvaluateKind::OwnedNoRecord) :
 		                                                           EvaluateKind::PerFrame;
-		const bool profileKinds = a_light && Diagnostics::Observe().profile;
+		const bool profileKinds = a_light && DCLF::Diagnostics::Observe().profile;
 		struct KindSample
 		{
 			EvalCounters* counters;
@@ -1569,7 +1569,7 @@ namespace DCLF::Scene
 			return;
 		const std::size_t count = order.size() - a_first;
 		const bool light = a_first == 0;
-		const bool profileKinds = light && Diagnostics::Observe().profile;
+		const bool profileKinds = light && DCLF::Diagnostics::Observe().profile;
 		const std::uint32_t mode = FanoutMode(count);
 		auto& f = fanoutStats;
 		++f.rounds;

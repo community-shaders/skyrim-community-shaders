@@ -3,7 +3,7 @@
 // The scene pump: the pass mode, the publication key and its pacing, and what a pass holds for the render thread.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorPump
 	{
@@ -11,7 +11,7 @@ namespace DCLF::Scene
 		std::atomic<bool> passesFull{ false };
 		std::uint64_t unpublishedNs = 0;
 		std::uint32_t unpublishedFrame = 0;
-		using PublishKey = DCLF::PublishKey;
+		using PublishKey = SceneRenderer::PublishKey;
 		PublishKey publishedKey;
 		bool publishedKeyValid = false;
 		bool publishForced = false;  // an input TakeCoordinatorInputs took publishes

@@ -66,10 +66,10 @@ namespace RE
 #include <cstdio>
 #include <cstdlib>
 
-using namespace DCLF;
+using namespace SceneRenderer;
 using SceneCapture::NodeRecord;
 
-namespace DCLF::SceneCapture
+namespace SceneRenderer::SceneCapture
 {
 	// Of the fields an update carries, the tests read these two.
 	void NodeRecord::Assign(const NodeRecord& a_from, std::uint32_t a_fields)

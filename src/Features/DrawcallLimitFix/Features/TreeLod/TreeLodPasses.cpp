@@ -10,6 +10,7 @@
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
@@ -24,7 +25,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct TreeLodCullBindings
 	{
@@ -34,7 +35,7 @@ namespace DCLF::Draws
 	struct TreeLodCullPrepared
 	{
 		std::shared_ptr<const ComputeProgram> program;
-		Features::TreeLod::TreeLodCullConstants constants{};
+		DCLF::Features::TreeLod::TreeLodCullConstants constants{};
 		std::shared_ptr<const org::LatchBlock> latch;
 		std::uint32_t groups = 0;
 		bool occlusion = false;  // the HZB test: its view is bound
@@ -47,7 +48,7 @@ namespace DCLF::Draws
 	class TreeLodCullPass final : public org::TypedRenderGraphPass<TreeLodCullPass, TreeLodCullPrepared, TreeLodCullBindings>
 	{
 	public:
-		TreeLodCullPass(std::shared_ptr<Resources> a_resources, std::shared_ptr<const Features::TreeLod::TreeLodTables> a_tables, std::uint32_t a_phase,
+		TreeLodCullPass(std::shared_ptr<Resources> a_resources, std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> a_tables, std::uint32_t a_phase,
 			RenderGraphRuntime::Segment a_segment, const GraphConditions& a_conditions) :
 			resources(std::move(a_resources)), tables(std::move(a_tables)), phase(a_phase), segment(a_segment), conditions(a_conditions) {}
 
@@ -78,15 +79,15 @@ namespace DCLF::Draws
 			prepared.latch = frame->latch;
 			auto& constants = prepared.constants;
 			constants.phase = phase;
-			const std::uint64_t records = shapes * TreeInstances::kMaxGroupInstances;
-			constants.retestOffset = static_cast<std::uint32_t>(sizeof(TreeInstances::VisibleHeader) + records * sizeof(std::uint32_t));
+			const std::uint64_t records = shapes * DCLF::TreeInstances::kMaxGroupInstances;
+			constants.retestOffset = static_cast<std::uint32_t>(sizeof(DCLF::TreeInstances::VisibleHeader) + records * sizeof(std::uint32_t));
 			if (Draws::OcclusionTested(conditions, *resources, *frame)) {
 				prepared.occlusion = true;
 				constants.hzbSizePacked = (resources->hzbWidth & 0xFFFF) | (resources->hzbHeight << 16);
 				constants.hzbMips = resources->hzbMips;
 			}
 			// Dispatched for full capacity; the shader stops at the real counts.
-			prepared.groups = static_cast<std::uint32_t>((records + Features::TreeLod::kTreeLodCullGroup - 1) / Features::TreeLod::kTreeLodCullGroup);
+			prepared.groups = static_cast<std::uint32_t>((records + DCLF::Features::TreeLod::kTreeLodCullGroup - 1) / DCLF::Features::TreeLod::kTreeLodCullGroup);
 			return prepared;
 		}
 
@@ -105,13 +106,13 @@ namespace DCLF::Draws
 			auto& commands = a_recording.Commands();
 			commands.BindLayout(a_frame.program->layout->GetHandle());
 			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
-			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, Features::TreeLod::kTreeLodCullConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
+			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, DCLF::Features::TreeLod::kTreeLodCullConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
 			commands.Dispatch(a_frame.groups, 1, 1);
 		}
 
 	private:
 		std::shared_ptr<Resources> resources;
-		std::shared_ptr<const Features::TreeLod::TreeLodTables> tables;
+		std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> tables;
 		std::uint32_t phase = 1;
 		RenderGraphRuntime::Segment segment;
 		GraphConditions conditions;  // the build's
@@ -124,12 +125,12 @@ namespace DCLF::Draws
 
 	struct TreeLodReadbackPrepared
 	{
-		std::shared_ptr<Features::TreeLod::TreeLodCounts> counts;
+		std::shared_ptr<DCLF::Features::TreeLod::TreeLodCounts> counts;
 		std::shared_ptr<org::Buffer> stages;  // CS_DCLF_TREE_LOD_STAGES
 	};
 
 	/** @brief Judges each stamped frame once, older than the newest, and logs each stage that did not stamp it. */
-	void JudgeTreeLodStages(Features::TreeLod::TreeLodCounts& a_counts, const std::uint32_t* a_words)
+	void JudgeTreeLodStages(DCLF::Features::TreeLod::TreeLodCounts& a_counts, const std::uint32_t* a_words)
 	{
 		using namespace DCLF::TreeInstances;
 		std::uint32_t newest = 0;
@@ -186,7 +187,7 @@ namespace DCLF::Draws
 	class TreeLodReadbackPass final : public org::TypedRenderGraphPass<TreeLodReadbackPass, TreeLodReadbackPrepared, TreeLodReadbackBindings>
 	{
 	public:
-		explicit TreeLodReadbackPass(std::shared_ptr<const Features::TreeLod::TreeLodTables> a_tables) :
+		explicit TreeLodReadbackPass(std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> a_tables) :
 			tables(std::move(a_tables)) {}
 
 		TreeLodReadbackBindings Declare(org::PassBuilder& a_builder)
@@ -212,7 +213,7 @@ namespace DCLF::Draws
 				return;
 			if (counts.filled[region]) {
 				counts.readback->ReadRegion(region, [&](const std::byte* a_bytes) {
-					TreeInstances::VisibleHeader header;
+					DCLF::TreeInstances::VisibleHeader header;
 					std::memcpy(&header, a_bytes, sizeof(header));
 					counts.frames.fetch_add(1, std::memory_order_relaxed);
 					counts.phaseOne.fetch_add(header.phaseOne[1], std::memory_order_relaxed);
@@ -223,15 +224,15 @@ namespace DCLF::Draws
 				});
 			}
 			auto& commands = a_recording.Commands();
-			counts.readback->RecordCopy(commands, region, 0, a_recording.Resolve(a_bindings.visible).GetHandle(), 0, sizeof(TreeInstances::VisibleHeader));
+			counts.readback->RecordCopy(commands, region, 0, a_recording.Resolve(a_bindings.visible).GetHandle(), 0, sizeof(DCLF::TreeInstances::VisibleHeader));
 			if (a_frame.stages)
-				counts.readback->RecordCopy(commands, region, sizeof(TreeInstances::VisibleHeader), a_frame.stages->GetAPIResource().GetHandle(), 0,
-					TreeInstances::kStageSlots * TreeInstances::kStageWords * 4);
+				counts.readback->RecordCopy(commands, region, sizeof(DCLF::TreeInstances::VisibleHeader), a_frame.stages->GetAPIResource().GetHandle(), 0,
+					DCLF::TreeInstances::kStageSlots * DCLF::TreeInstances::kStageWords * 4);
 			counts.filled[region] = 1;
 		}
 
 	private:
-		std::shared_ptr<const Features::TreeLod::TreeLodTables> tables;
+		std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> tables;
 	};
 }
 

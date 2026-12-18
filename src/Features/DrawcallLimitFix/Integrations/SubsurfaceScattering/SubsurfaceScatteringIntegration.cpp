@@ -8,6 +8,7 @@
 
 #include "Features/SubsurfaceScattering.h"
 #include "ShaderCache.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

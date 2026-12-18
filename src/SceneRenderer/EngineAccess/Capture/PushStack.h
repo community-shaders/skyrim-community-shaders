@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <utility>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief Values pushed by any thread, for one consumer. A push that has returned is seen by every later Drain, whatever the other

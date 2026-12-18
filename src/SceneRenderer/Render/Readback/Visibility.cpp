@@ -13,7 +13,7 @@
 #include <bit>
 #include <OpenRenderGraph/Host/HostAccess.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	using namespace Draws;
 
@@ -565,7 +565,7 @@ namespace DCLF
 		void ReportDecode(VisibilityDecode& a_decode)
 		{
 			if (++a_decode.passes >= 300) {
-				if (Diagnostics::Observe().stats)
+				if (DCLF::Diagnostics::Observe().stats)
 					logger::info("[DCLF] accumulated writes decode (A5): {} passes, {:.1f} us preparing ({:.2f} us a pass), {} slots visited ({:.1f} a pass), {} whole",
 						a_decode.passes, double(a_decode.prepareNs) / 1000.0, double(a_decode.prepareNs) / 1000.0 / double(a_decode.passes), a_decode.visits,
 						double(a_decode.visits) / double(a_decode.passes), a_decode.wholePasses);

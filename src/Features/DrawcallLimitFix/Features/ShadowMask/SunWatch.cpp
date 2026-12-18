@@ -35,6 +35,7 @@
 #include "Snapshot/GameCamera.h"
 #include "Snapshot/Publication.h"
 #include "Utils/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>
@@ -242,7 +243,7 @@ namespace DCLF::Features::ShadowMask
 {
 	namespace SunTraceImpl
 	{
-		using ViewTrace = DCLF::IndirectDraws::ShadowViewTrace;
+		using ViewTrace = SceneRenderer::IndirectDraws::ShadowViewTrace;
 
 		std::vector<ViewTrace> views;  // render thread: the views this frame's shadow maps captured (TraceSunMaps)
 
@@ -437,7 +438,7 @@ namespace DCLF::Features::ShadowMask
 		{
 			if (state.file)
 				std::fclose(state.file);
-			DCLF::IndirectDraws::SetShadowTraceBits(0);
+			SceneRenderer::IndirectDraws::SetShadowTraceBits(0);
 			const bool switchOpened = state.switchOpened;
 			state = {};
 			state.switchOpened = switchOpened;
@@ -472,7 +473,7 @@ namespace DCLF::Features::ShadowMask
 					return {};
 				state.stage = 1;
 				state.requested = false;
-				DCLF::IndirectDraws::SetShadowTraceBits(state.stage);
+				SceneRenderer::IndirectDraws::SetShadowTraceBits(state.stage);
 				return {};
 			}
 			if (!state.requested) {
@@ -500,7 +501,7 @@ namespace DCLF::Features::ShadowMask
 				state.setsDone = state.capture;
 				state.nextSet = std::chrono::steady_clock::now() + kSetPeriod;
 			}
-			DCLF::IndirectDraws::SetShadowTraceBits(state.stage);
+			SceneRenderer::IndirectDraws::SetShadowTraceBits(state.stage);
 			return {};
 		}
 	}
@@ -842,6 +843,6 @@ namespace DCLF::Features::Shadows::Native
 	{
 		auto& views = ShadowMask::SunTraceImpl::views;
 		views.clear();
-		DCLF::IndirectDraws::Get().TraceShadowViews(views);
+		SceneRenderer::IndirectDraws::Get().TraceShadowViews(views);
 	}
 }

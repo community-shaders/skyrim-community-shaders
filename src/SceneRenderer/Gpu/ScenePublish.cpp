@@ -44,7 +44,7 @@
 #include <mutex>
 #include <thread>
 
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	namespace
 	{

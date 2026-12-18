@@ -8,6 +8,7 @@
 
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

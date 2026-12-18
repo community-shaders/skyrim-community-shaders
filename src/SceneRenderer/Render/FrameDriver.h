@@ -23,7 +23,7 @@ namespace RE
 	class BSShadowLight;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct FrameTicket;
 

@@ -2,7 +2,7 @@
 
 // IndirectDraws::Impl's report counters. Included by Impl.h after Impl/SnapshotBuilder.h, which defines SnapshotTiming.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	// Report counters, each since the last report unless noted.
 	struct ImplStats

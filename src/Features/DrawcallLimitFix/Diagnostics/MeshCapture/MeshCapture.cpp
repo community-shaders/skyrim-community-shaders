@@ -14,6 +14,7 @@
 #include "State.h"
 #include "Utils/FileSystem.h"
 #include "Utils/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <OpenRenderGraph/Host/GpuPoint.h>
 #include <OpenRenderGraph/Host/HostAccess.h>

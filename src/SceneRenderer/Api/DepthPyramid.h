@@ -13,7 +13,7 @@ namespace org
 	class PixelBuffer;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/DepthPyramid.h.
 	class DepthPyramidSetup;

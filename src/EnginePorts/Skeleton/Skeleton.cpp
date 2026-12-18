@@ -56,7 +56,7 @@
 #include <tuple>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	// From DCLF's ShadowPoints.cpp. Render thread.
 	bool DrawsShadowViews();
@@ -1464,12 +1464,12 @@ namespace RenderGraph::Engine::Skeleton
 			if (!kHostInfo[h].dclf || a_build.hosted[h].empty())
 				return false;
 			// DCLF epochs run only once DCLF draws the world. The shadow epoch draws the views only if that frame's coverage decision took them.
-			if (!RenderGraph::Frame::Driver::Current().sceneDraws || !DCLF::EpochsRun())
+			if (!RenderGraph::Frame::Driver::Current().sceneDraws || !SceneRenderer::EpochsRun())
 				return false;
-			if (a_host == Host::ShadowView && !DCLF::DrawsShadowViews())
+			if (a_host == Host::ShadowView && !SceneRenderer::DrawsShadowViews())
 				return false;
 			// Menu 3D scenes also clear the main depth. Only RenderDepth's clear belongs to the Z-prepass.
-			if (a_host == Host::ZPrepass && !DCLF::InDepthPass())
+			if (a_host == Host::ZPrepass && !SceneRenderer::InDepthPass())
 				return false;
 			return GroupOf(a_group).hostedBuilt[h].load(std::memory_order_acquire) == a_build.generation;
 		}
@@ -1592,7 +1592,7 @@ namespace RenderGraph::Engine::Skeleton
 				return unplaced("no open stage has a place for it");
 			// The pre-depth stage's place comes after DCLF's shadow view. In a frame where that view draws the slices but its build does
 			// not host their clears yet, a clear there would wipe what it drew, so the clear lags instead.
-			if (host == Host::ShadowView && RenderGraph::Frame::Driver::Current().sceneDraws && DCLF::EpochsRun() && DCLF::DrawsShadowViews()) {
+			if (host == Host::ShadowView && RenderGraph::Frame::Driver::Current().sceneDraws && SceneRenderer::EpochsRun() && SceneRenderer::DrawsShadowViews()) {
 				static Util::ReasonLog s_hostLag("[ORG] engine skeleton: a shadow map clear lags (DCLF's shadow view draws the slices, and its build does not host the clear yet); nothing clears it this frame");
 				s_hostLag.Report(TargetName(a_target));
 				return true;

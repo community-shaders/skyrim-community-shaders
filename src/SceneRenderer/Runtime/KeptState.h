@@ -4,7 +4,7 @@
 
 // DCLF's persistent draw state is built from OMS's kept structures (org::async, KeptState.h), described in
 // dclf-architecture.md, "Persistent draw state". Storage reuse is org::async::keptStorageOptions.reuseStorage.
-namespace DCLF
+namespace SceneRenderer
 {
 	using org::async::ChangeJournal;
 	using org::async::EventLog;

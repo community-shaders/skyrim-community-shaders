@@ -5,6 +5,7 @@
 #include "Utils/Zones.h"
 
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <BasicTelemetry/Telemetry.h>
 

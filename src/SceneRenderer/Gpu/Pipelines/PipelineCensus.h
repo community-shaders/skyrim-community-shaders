@@ -8,7 +8,7 @@
 #include <span>
 #include <string>
 
-namespace DCLF::PipelineCensus
+namespace SceneRenderer::PipelineCensus
 {
 	/** @brief What a fragment stage does that decides when the GPU can test depth. Read from SPIR-V only. */
 	struct FragmentFacts

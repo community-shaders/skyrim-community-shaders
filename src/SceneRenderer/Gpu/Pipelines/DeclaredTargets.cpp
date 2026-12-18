@@ -13,7 +13,7 @@
 #include <array>
 #include <cstdint>
 
-namespace DCLF::DeclaredTargets
+namespace SceneRenderer::DeclaredTargets
 {
 	namespace
 	{

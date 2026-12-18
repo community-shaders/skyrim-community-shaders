@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegmentEvents.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Fatal.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Lod
 {

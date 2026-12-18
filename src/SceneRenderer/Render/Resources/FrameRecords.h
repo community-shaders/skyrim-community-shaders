@@ -25,7 +25,7 @@
 
 struct ID3D11ShaderResourceView;
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct PayloadVersions;
 	struct SceneBuffers;
@@ -69,6 +69,6 @@ namespace DCLF::Draws
 
 	/** @brief Holds a frame texture's binding while the register names the view it came from, since the t16+ imports only live that long.
 	 * Returns its descriptor index, or a_nullIndex for a null view. */
-	std::uint32_t HoldFrameTexture(ID3D11ShaderResourceView*& a_heldView, GpuTextures::Binding& a_held, ID3D11ShaderResourceView* a_view, std::uint32_t a_register,
+	std::uint32_t HoldFrameTexture(ID3D11ShaderResourceView*& a_heldView, DCLF::GpuTextures::Binding& a_held, ID3D11ShaderResourceView* a_view, std::uint32_t a_register,
 		std::uint32_t a_nullIndex, std::vector<std::shared_ptr<const void>>& a_owners);
 }

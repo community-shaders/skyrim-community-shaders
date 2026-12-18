@@ -23,22 +23,26 @@ namespace Snapshot
 	struct FrameSnapshot;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct FrameGlobals;
 	struct EntrySpace;
 	struct PipelineCatalog;
+}
+
+namespace DCLF
+{
 	namespace Diagnostics
 	{
 		struct SceneView;
 	}
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	class FrameView
 	{
-		friend struct Diagnostics::SceneView;
+		friend struct DCLF::Diagnostics::SceneView;
 
 	public:
 		using Tables = SceneTables;

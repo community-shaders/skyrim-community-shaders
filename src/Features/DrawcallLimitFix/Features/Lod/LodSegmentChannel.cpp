@@ -6,6 +6,7 @@
 #include "SceneRenderer/Observe/ReportEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegmentEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegments.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <memory>
 #include <span>

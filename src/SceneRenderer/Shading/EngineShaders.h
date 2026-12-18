@@ -2,7 +2,7 @@
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief The engine's BSLightingShader instance (0x14338ca00) DCLF's programs come from, as captured at a frame's start. Null before the engine makes it.

@@ -6,6 +6,7 @@
 #include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <Tracy/Tracy.hpp>
 #include <array>

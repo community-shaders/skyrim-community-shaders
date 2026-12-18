@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLod.h"
 
 #include "RenderGraph/ComputeProgram.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <ORGModuleServices/GrowableBufferTypes.h>
 #include <Render/RunReadback.h>
 #include <Resources/Buffers/Buffer.h>
@@ -19,7 +20,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 }

@@ -4,6 +4,7 @@
 // The install calls the registrations in a fixed order, with the writers last.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Fades
 {

@@ -11,6 +11,7 @@
 #include "SceneRenderer/Extensions/PaletteRows.h"
 #include "SceneRenderer/Extensions/QuadPattern.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <bit>

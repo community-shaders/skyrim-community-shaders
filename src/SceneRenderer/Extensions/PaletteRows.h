@@ -17,12 +17,12 @@
 
 struct ID3D11Buffer;
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct FrameGlobals;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief The geometry slot a class's draws read. units goes in and the rest comes out.
@@ -127,7 +127,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief The camera a render draws with: its world rotation (row-major, as NiCamera's world.rotate) and its eye. */
 	struct PaletteRowsCamera
@@ -162,7 +162,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief A class's entry, with its name owned. */
 	struct PaletteRowsEntry

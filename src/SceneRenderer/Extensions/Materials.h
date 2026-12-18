@@ -21,7 +21,7 @@ namespace RE
 	class BSShaderMaterial;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct MaterialRecord;
 	namespace MaterialPort
@@ -31,7 +31,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Most material contributors. Grow it before registering more. */
 	inline constexpr std::size_t kMaterialContributorSlots = 4;
@@ -79,7 +79,7 @@ namespace DCLF::Extensions
 	};
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief What a contributor's sample gets on the render thread at the frame's start.
@@ -160,7 +160,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief A contributor as registered and resolved, with its assigned feature texture slots, witness words and class. */
 	struct MaterialContributorEntry

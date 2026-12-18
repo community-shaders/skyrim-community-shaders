@@ -3,7 +3,7 @@
 // Stores kept across frames and journalled, so a buffer is sent only what changed since its content epoch.
 // Also the per-frame stream views made from them.
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 
 	// What a build addresses in an epoch's buffers. A change means the resources were recreated.

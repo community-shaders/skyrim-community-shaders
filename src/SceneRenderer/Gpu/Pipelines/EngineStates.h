@@ -5,7 +5,7 @@
 struct ID3D11BlendState;
 struct ID3D11RasterizerState;
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief The engine's fixed-function state tables and the globals that pick a decal's depth bias.

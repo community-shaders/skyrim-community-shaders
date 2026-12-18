@@ -39,7 +39,7 @@
 #include <thread>
 #include <vector>
 
-namespace DCLF::WriterPublish
+namespace SceneRenderer::WriterPublish
 {
 	namespace
 	{

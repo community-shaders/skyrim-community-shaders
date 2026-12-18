@@ -18,7 +18,7 @@
 #include "Features/LinearLighting.h"
 #include "Globals.h"
 
-namespace DCLF::GeometryPort
+namespace SceneRenderer::GeometryPort
 {
 	namespace
 	{

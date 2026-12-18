@@ -5,13 +5,14 @@
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
 #include "SceneRenderer/Extensions/TableFamilies.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ankerl/unordered_dense.h>
 
 #include <cstdint>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 }

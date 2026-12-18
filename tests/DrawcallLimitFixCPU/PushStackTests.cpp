@@ -48,13 +48,13 @@ namespace
 			number = std::exchange(a_other.number, 0);
 		}
 	};
-	using Captures = DCLF::PushStack<Capture>;
+	using Captures = SceneRenderer::PushStack<Capture>;
 
 	// Returns false once a push makes fewer moves than a_move.
 	bool StoppedPush(int a_move)
 	{
 		Captures captures;
-		DCLF::PushStack<int> events;
+		SceneRenderer::PushStack<int> events;
 		Capture::stopped = Capture::resume = false;
 		std::atomic<bool> ended{ false };
 		std::thread other([&] {
@@ -88,7 +88,7 @@ namespace
 	void Threads()
 	{
 		constexpr int kThreads = 4, kEach = 50'000;
-		DCLF::PushStack<int> captures, events;
+		SceneRenderer::PushStack<int> captures, events;
 		std::atomic<int> running{ kThreads };
 		std::vector<std::thread> threads;
 		for (int t = 0; t < kThreads; ++t)

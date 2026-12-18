@@ -5,6 +5,7 @@
 
 #include "SceneRenderer/Api/Views.h"
 #include "Snapshot/ShadowCameras.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstdint>

@@ -5,6 +5,7 @@
 // t30's view is the one PostDeferred bound, because the reflection state it was chosen by is reset at every Present.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

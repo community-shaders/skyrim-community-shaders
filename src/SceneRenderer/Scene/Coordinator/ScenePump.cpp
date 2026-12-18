@@ -23,7 +23,7 @@
 #include <sstream>
 #include <type_traits>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -118,7 +118,7 @@ namespace DCLF
 
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	void Coordinator::StartScenePump()
 	{
@@ -196,7 +196,7 @@ namespace DCLF::Scene
 			ToggleSnapshotScope toggles(&passSnapshot.toggles);
 			RunSceneWork();
 			// This lane owns the census state.
-			Diagnostics::Notify<Diagnostics::ScenePoint::SceneLaneWork>();
+			DCLF::Diagnostics::Notify<DCLF::Diagnostics::ScenePoint::SceneLaneWork>();
 		} catch (const std::exception& e) {
 			::RenderGraph::Fatal("DCLF scene pass", fmt::format("it threw: {}", e.what()));
 		}
@@ -236,14 +236,14 @@ namespace DCLF::Scene
 			IndirectDraws::Get().NoteScenePassDone(sceneFrame);
 		}
 		DCLF_ZONE_NAMED(passReportsZone, "CS.DCLF.Scene.PassReports", true);
-		Diagnostics::Notify(Diagnostics::ScenePassReport{ *this, sceneFrame });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::ScenePassReport{ *this, sceneFrame });
 		ReportMoverGate();
 		ReportPublicationPacing();
 	}
 
 	void Coordinator::ReportPublicationPacing()
 	{
-		const std::uint32_t window = sceneFrame / Reports::Interval();
+		const std::uint32_t window = sceneFrame / DCLF::Reports::Interval();
 		if (window == paceWindow)
 			return;
 		paceWindow = window;
@@ -313,7 +313,7 @@ namespace DCLF::Scene
 	void Coordinator::ReportMoverGate()
 	{
 		// The coordinator's clock may skip frame numbers.
-		const std::uint32_t window = sceneFrame / Reports::Interval();
+		const std::uint32_t window = sceneFrame / DCLF::Reports::Interval();
 		if (window == moverGateWindow)
 			return;
 		moverGateWindow = window;

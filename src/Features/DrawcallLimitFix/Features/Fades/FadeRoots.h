@@ -13,12 +13,12 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class RootListView;
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	/**
 	 * @brief One row per fade node, refcounted by the member slots that draw under it.

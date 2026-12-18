@@ -1,6 +1,7 @@
 // Decals feature registration: object classes, main ranges, decal capture and order.
 
 #include "Features/DrawcallLimitFix/Features/Decals/Decals.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Decals
 {

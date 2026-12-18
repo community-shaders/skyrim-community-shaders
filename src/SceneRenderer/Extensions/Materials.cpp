@@ -7,7 +7,7 @@
 #include <cstring>
 #include <tuple>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	static_assert(std::tuple_size_v<decltype(MaterialRecord::featureTextures)> == kFeatureTextureSlots,
 		"MaterialRecord::featureTextures is the row header's feature slots (kFeatureTextureSlots)");
@@ -155,7 +155,7 @@ namespace DCLF::Extensions
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	MaterialContributorEvaluation::MaterialContributorEvaluation(const Extensions::MaterialContributorInputs& a_inputs, std::size_t a_contributor, MaterialRecord* a_out) :
 		snapshot(a_inputs.snapshot), hook(a_inputs.hook), inputs(a_inputs), contributor(a_contributor), out(a_out)

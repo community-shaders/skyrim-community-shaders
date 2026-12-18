@@ -5,12 +5,12 @@
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	std::uint32_t FrameRowSetProducer::TextureTransformBuffer() const { return globals ? globals->material.vanilla.textureTransformBuffer : 0u; }
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	std::uint32_t FrameRowSetIndex(Api::FrameRowSetId a_pool) { return FrameValues::Get().RowSetIndex(a_pool); }
 

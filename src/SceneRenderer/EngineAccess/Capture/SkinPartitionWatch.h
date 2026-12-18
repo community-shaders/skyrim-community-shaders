@@ -22,7 +22,7 @@ namespace RE
 	class BSGeometry;
 }
 
-namespace DCLF::SkinPartitionWatch
+namespace SceneRenderer::SkinPartitionWatch
 {
 	/** @brief Installs the CreateDeepCopy detour and the partition destructor hook at PostPostLoad. */
 	void Install();

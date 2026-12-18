@@ -21,7 +21,7 @@
 #include <atomic>
 #include <span>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	std::uint32_t Coordinator::SetCapability()
 	{
@@ -914,7 +914,7 @@ namespace DCLF::Scene
 		publication->eventFrame = std::exchange(unpublishedFrame, 0u);
 		if (publication->eventNs) {
 			const auto nowNs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-			const std::uint32_t frameNow = DCLF::SceneClock::Step();
+			const std::uint32_t frameNow = SceneRenderer::SceneClock::Step();
 			pumpStats.publishMs.push_back(nowNs > publication->eventNs ? static_cast<double>(nowNs - publication->eventNs) / 1.0e6 : 0.0);
 			pumpStats.publishFrames.push_back(frameNow >= publication->eventFrame ? frameNow - publication->eventFrame : 0u);
 		}
@@ -1107,7 +1107,7 @@ namespace DCLF::Scene
 		PublishIfDue();
 		{
 			DCLF_ZONE("CS.DCLF.Scene.EndSceneFrame");
-			Diagnostics::Notify<Diagnostics::ScenePoint::MirrorCheckPoint>();
+			DCLF::Diagnostics::Notify<DCLF::Diagnostics::ScenePoint::MirrorCheckPoint>();
 			EndSceneFrame();
 		}
 		[[maybe_unused]] const double workMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - workStart).count();
@@ -1979,7 +1979,7 @@ namespace DCLF::Scene
 	}
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	PublishedScene LatestPublishedScene()
 	{

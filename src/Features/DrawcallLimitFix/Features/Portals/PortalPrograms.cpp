@@ -24,6 +24,7 @@
 #include "RenderGraph/Async/Retirement.h"
 #include "Snapshot/FrameCamera.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/GrowableBufferTypes.h>

@@ -12,6 +12,7 @@
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <d3d11.h>
 #include <winrt/base.h>

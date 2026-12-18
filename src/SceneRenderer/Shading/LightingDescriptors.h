@@ -11,14 +11,14 @@
 #include "SceneRenderer/Api/FrameValues.h"
 #include "SceneRenderer/Scene/Model/Records.h"
 
-namespace DCLF::SceneCapture
+namespace SceneRenderer::SceneCapture
 {
 	struct PropertyRecord;
 	struct LeafView;
 	struct AlphaRecord;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Why an object stays on the native render loop. */
 	enum class Ineligible : std::uint8_t

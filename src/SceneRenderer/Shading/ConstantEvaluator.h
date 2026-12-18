@@ -13,7 +13,7 @@
 
 struct ID3D11ShaderResourceView;
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Lighting shader constant variable counts. */
 	inline constexpr std::uint32_t kLightingVSVariables = 17;

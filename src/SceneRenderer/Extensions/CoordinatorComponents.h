@@ -14,7 +14,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 	struct FadeSeedItem;
@@ -25,7 +25,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a component's hook gets on the scene lane: the live tables, its state and the coordinator's services. */
 	class CoordinatorComponentContext
@@ -192,7 +192,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Any thread, after InstallFeatures. Whether the component that follows a_class takes its objects. */
 	bool EntryClassTaken(Api::EntryClass a_class);

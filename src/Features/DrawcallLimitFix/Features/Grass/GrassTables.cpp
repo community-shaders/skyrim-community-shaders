@@ -41,6 +41,7 @@
 #include <cmath>
 #include <cstdint>
 #include "SceneRenderer/Gpu/SetupPrograms.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 #include <memory>

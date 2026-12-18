@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	inline constexpr std::size_t kMainRangeSlots = static_cast<std::size_t>(Api::MainRangeSlot::Count);
 

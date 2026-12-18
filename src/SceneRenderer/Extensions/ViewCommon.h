@@ -7,7 +7,7 @@
 #include <array>
 #include <cstdint>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The phases and view bits of both families, and what Core derives from them. */
 	struct ViewBitTable

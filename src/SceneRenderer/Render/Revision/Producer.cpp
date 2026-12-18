@@ -16,7 +16,7 @@
 #include "SceneRenderer/Extensions/SceneResources.h"
 #include "SceneRenderer/Observe/DrawEvents.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Draws
 	{

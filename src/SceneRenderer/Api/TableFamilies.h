@@ -7,7 +7,7 @@
 #include <memory>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief A registered family. Extensions::TableFamilies finds its columns in any tables by this id. */
 	struct TableFamilyId

@@ -38,12 +38,12 @@
 #include <span>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	class FrameBlockViews;  // Resources/FrameSlots.h
 
@@ -279,7 +279,7 @@ namespace DCLF::Draws
 	 * @brief Builds VS_PerFrame (b12) for a camera as the engine's SetCameraData does (Snapshot::FrameCamera::WriteCamera), with the
 	 * render frame's jitter when a_jitter. Without a_previous, c16 and c41 are zero, as for a reflection face.
 	 */
-	void PerFrameBlock(const ShadowCameras::Camera& a_camera, std::span<const std::byte> a_frame, bool a_jitter, const PreviousCamera* a_previous, std::byte* a_out);
+	void PerFrameBlock(const DCLF::ShadowCameras::Camera& a_camera, std::span<const std::byte> a_frame, bool a_jitter, const PreviousCamera* a_previous, std::byte* a_out);
 	/** @brief The renderer's last VS_PerFrame upload, from the mirror or from Community Shaders' copy until the mirror sees a write. */
 	std::span<const std::byte> FrameBlockNow();
 
@@ -307,7 +307,7 @@ namespace DCLF::Draws
 	};
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief A view's frame state, render thread. The scene lane reads only LaneTargets and forwardCompatible, never `targets`.
@@ -362,7 +362,7 @@ namespace DCLF
 		// Frame textures (t16 up) as its last commit resolved them. Each binding is kept while its register names the same view.
 		std::array<std::uint32_t, kTextureRegisters> frameTextures{};
 		std::array<ID3D11ShaderResourceView*, kTextureRegisters> frameTextureViews{};
-		std::array<GpuTextures::Binding, kTextureRegisters> frameTextureBindings{};
+		std::array<DCLF::GpuTextures::Binding, kTextureRegisters> frameTextureBindings{};
 		std::uint32_t frameTextureGeneration = ~0u;
 		std::array<std::uint64_t, 2> nullTextures{};
 	};

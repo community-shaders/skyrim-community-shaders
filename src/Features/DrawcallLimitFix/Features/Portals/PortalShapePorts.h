@@ -5,6 +5,7 @@
 // function it ports and keeps its operand order, so results match bit for bit.
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cmath>

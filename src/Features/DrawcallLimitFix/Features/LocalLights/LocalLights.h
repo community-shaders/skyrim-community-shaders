@@ -7,6 +7,7 @@
 // The caster side is in Shadows/Local. Core keeps the shared shadow engine.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

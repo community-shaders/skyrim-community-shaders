@@ -14,6 +14,7 @@
 #include "SceneRenderer/Extensions/Views.h"
 #include "SceneRenderer/Scene/Coordinator/Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <fmt/ranges.h>
 
@@ -113,13 +114,13 @@ namespace DCLF::Diagnostics
 					if (differ & SceneCapture::PropertyRecord::kFlags)
 						what += fmt::format(" (flags {:#x} -> {:#x}, bits {:#x}; captured frame {} thread {} sequence {}, last written by {} at frame {}; now frame {} sequence {})",
 							a_mirror->flags, a_live.flags, a_mirror->flags ^ a_live.flags, a_mirror->capturedFrame, a_mirror->thread, a_mirror->sequence,
-							a_mirror->writer == 1 ? "a capture" : a_mirror->writer == 2 ? "an update" : "?", a_mirror->writtenFrame, DCLF::SceneClock::Step(),
+							a_mirror->writer == 1 ? "a capture" : a_mirror->writer == 2 ? "an update" : "?", a_mirror->writtenFrame, SceneRenderer::SceneClock::Step(),
 							SceneCapture::NextSequence());
 					if (differ & (SceneCapture::PropertyRecord::kAlphaValue | SceneCapture::PropertyRecord::kProjected | SceneCapture::PropertyRecord::kLandBlend))
 						what += fmt::format(" (alpha {} -> {}, projected [{}] -> [{}], land blend [{}] -> [{}]; captured frame {} thread {}, last written by {} at frame {}; now frame {})",
 							a_mirror->alpha, a_live.alpha, fmt::join(a_mirror->projected, " "), fmt::join(a_live.projected, " "), fmt::join(a_mirror->landBlend, " "),
 							fmt::join(a_live.landBlend, " "), a_mirror->capturedFrame, a_mirror->thread, a_mirror->writer == 1 ? "a capture" : a_mirror->writer == 2 ? "an update" : "?",
-							a_mirror->writtenFrame, DCLF::SceneClock::Step());
+							a_mirror->writtenFrame, SceneRenderer::SceneClock::Step());
 				}
 				if (named.contains(a_live.key)) {
 					for (std::uint32_t b = 0; b < 32; ++b)

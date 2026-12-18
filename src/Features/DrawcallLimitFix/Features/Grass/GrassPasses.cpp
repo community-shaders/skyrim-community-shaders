@@ -11,6 +11,7 @@
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
@@ -24,7 +25,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct GrassCullBindings
 	{
@@ -34,7 +35,7 @@ namespace DCLF::Draws
 	struct GrassCullPrepared
 	{
 		std::shared_ptr<const ComputeProgram> program;
-		Features::Grass::GrassCullConstants constants{};
+		DCLF::Features::Grass::GrassCullConstants constants{};
 		std::shared_ptr<const org::LatchBlock> latch;
 		std::uint32_t groups = 0;
 		bool occlusion = false;  // true when the HZB view is bound
@@ -47,7 +48,7 @@ namespace DCLF::Draws
 	class GrassCullPass final : public org::TypedRenderGraphPass<GrassCullPass, GrassCullPrepared, GrassCullBindings>
 	{
 	public:
-		GrassCullPass(std::shared_ptr<Resources> a_resources, std::shared_ptr<const Features::Grass::GrassTables> a_tables, std::uint32_t a_phase,
+		GrassCullPass(std::shared_ptr<Resources> a_resources, std::shared_ptr<const DCLF::Features::Grass::GrassTables> a_tables, std::uint32_t a_phase,
 			RenderGraphRuntime::Segment a_segment, const GraphConditions& a_conditions) :
 			resources(std::move(a_resources)), tables(std::move(a_tables)), phase(a_phase), segment(a_segment), conditions(a_conditions) {}
 
@@ -84,14 +85,14 @@ namespace DCLF::Draws
 			prepared.latch = frame->latch;
 			auto& constants = prepared.constants;
 			constants.phase = phase;
-			constants.retestOffset = static_cast<std::uint32_t>(NamedUnitsOf(a_preparation, tables->visible) * GrassInstances::kRetestOffsetPerUnit);
+			constants.retestOffset = static_cast<std::uint32_t>(NamedUnitsOf(a_preparation, tables->visible) * DCLF::GrassInstances::kRetestOffsetPerUnit);
 			if (Draws::OcclusionTested(conditions, *resources, *frame)) {
 				prepared.occlusion = true;
 				constants.hzbSizePacked = (resources->hzbWidth & 0xFFFF) | (resources->hzbHeight << 16);
 				constants.hzbMips = resources->hzbMips;
 			}
 			// Dispatched for full capacity. The shader stops at the live slot count or the retest count.
-			prepared.groups = static_cast<std::uint32_t>((slots + Features::Grass::kGrassCullGroup - 1) / Features::Grass::kGrassCullGroup);
+			prepared.groups = static_cast<std::uint32_t>((slots + DCLF::Features::Grass::kGrassCullGroup - 1) / DCLF::Features::Grass::kGrassCullGroup);
 			return prepared;
 		}
 
@@ -114,13 +115,13 @@ namespace DCLF::Draws
 			auto& commands = a_recording.Commands();
 			commands.BindLayout(a_frame.program->layout->GetHandle());
 			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
-			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, Features::Grass::kGrassCullConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
+			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, DCLF::Features::Grass::kGrassCullConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
 			commands.Dispatch(a_frame.groups, 1, 1);
 		}
 
 	private:
 		std::shared_ptr<Resources> resources;
-		std::shared_ptr<const Features::Grass::GrassTables> tables;
+		std::shared_ptr<const DCLF::Features::Grass::GrassTables> tables;
 		std::uint32_t phase = 1;
 		RenderGraphRuntime::Segment segment;
 		GraphConditions conditions;  // the build's
@@ -134,7 +135,7 @@ namespace DCLF::Draws
 	struct GrassArgsPrepared
 	{
 		std::shared_ptr<const ComputeProgram> program;
-		Features::Grass::GrassArgsConstants constants{};
+		DCLF::Features::Grass::GrassArgsConstants constants{};
 		std::uint32_t groups = 0;
 	};
 
@@ -144,7 +145,7 @@ namespace DCLF::Draws
 	class GrassArgsPass final : public org::TypedRenderGraphPass<GrassArgsPass, GrassArgsPrepared, GrassArgsBindings>
 	{
 	public:
-		GrassArgsPass(std::shared_ptr<const Features::Grass::GrassTables> a_tables, std::uint32_t a_mode) :
+		GrassArgsPass(std::shared_ptr<const DCLF::Features::Grass::GrassTables> a_tables, std::uint32_t a_mode) :
 			tables(std::move(a_tables)), mode(a_mode) {}
 
 		GrassArgsBindings Declare(org::PassBuilder& a_builder)
@@ -163,15 +164,15 @@ namespace DCLF::Draws
 		GrassArgsPrepared Prepare(const GrassArgsBindings&, const org::PassPrepareContext& a_preparation) const
 		{
 			GrassArgsPrepared prepared{};
-			const auto buckets = std::min<std::uint64_t>(NamedUnitsOf(a_preparation, tables->buckets), GrassInstances::kMaxBuckets);
+			const auto buckets = std::min<std::uint64_t>(NamedUnitsOf(a_preparation, tables->buckets), DCLF::GrassInstances::kMaxBuckets);
 			if (!tables->args || !buckets)
 				return prepared;
 			prepared.program = tables->args;
 			auto& constants = prepared.constants;
 			constants.mode = mode;
-			constants.drawSlots = static_cast<std::uint32_t>(buckets * GrassInstances::kTiers);
+			constants.drawSlots = static_cast<std::uint32_t>(buckets * DCLF::GrassInstances::kTiers);
 			// Dispatched for capacity. The shader stops at the live bucket count.
-			prepared.groups = (constants.drawSlots + Features::Grass::kGrassArgsGroup - 1) / Features::Grass::kGrassArgsGroup;
+			prepared.groups = (constants.drawSlots + DCLF::Features::Grass::kGrassArgsGroup - 1) / DCLF::Features::Grass::kGrassArgsGroup;
 			return prepared;
 		}
 
@@ -187,12 +188,12 @@ namespace DCLF::Draws
 			auto& commands = a_recording.Commands();
 			commands.BindLayout(a_frame.program->layout->GetHandle());
 			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
-			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, Features::Grass::kGrassArgsConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
+			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, DCLF::Features::Grass::kGrassArgsConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
 			commands.Dispatch(a_frame.groups, 1, 1);
 		}
 
 	private:
-		std::shared_ptr<const Features::Grass::GrassTables> tables;
+		std::shared_ptr<const DCLF::Features::Grass::GrassTables> tables;
 		std::uint32_t mode = 1;
 	};
 
@@ -203,14 +204,14 @@ namespace DCLF::Draws
 
 	struct GrassReadbackPrepared
 	{
-		std::shared_ptr<Features::Grass::GrassCounts> counts;
+		std::shared_ptr<DCLF::Features::Grass::GrassCounts> counts;
 	};
 
 	/** @brief Sums the slot's previous readback, then copies this frame's draws header into it. */
 	class GrassReadbackPass final : public org::TypedRenderGraphPass<GrassReadbackPass, GrassReadbackPrepared, GrassReadbackBindings>
 	{
 	public:
-		explicit GrassReadbackPass(std::shared_ptr<const Features::Grass::GrassTables> a_tables) :
+		explicit GrassReadbackPass(std::shared_ptr<const DCLF::Features::Grass::GrassTables> a_tables) :
 			tables(std::move(a_tables)) {}
 
 		GrassReadbackBindings Declare(org::PassBuilder& a_builder)
@@ -225,15 +226,15 @@ namespace DCLF::Draws
 			return { tables->counts };
 		}
 
-		static void Sum(Features::Grass::GrassCounts& a_counts, const GrassInstances::DrawsHeader& a_header)
+		static void Sum(DCLF::Features::Grass::GrassCounts& a_counts, const DCLF::GrassInstances::DrawsHeader& a_header)
 		{
 			auto add = [](std::atomic<std::uint64_t>& a_sum, std::uint32_t a_value) { a_sum.fetch_add(a_value, std::memory_order_relaxed); };
 			add(a_counts.frames, 1);
-			add(a_counts.live, a_header.stats[GrassInstances::kStatLive]);
-			add(a_counts.beyond, a_header.stats[GrassInstances::kStatFar]);
-			add(a_counts.outside, a_header.stats[GrassInstances::kStatOutside]);
-			add(a_counts.thinned, a_header.stats[GrassInstances::kStatThinned]);
-			add(a_counts.faded, a_header.stats[GrassInstances::kStatFaded]);
+			add(a_counts.live, a_header.stats[DCLF::GrassInstances::kStatLive]);
+			add(a_counts.beyond, a_header.stats[DCLF::GrassInstances::kStatFar]);
+			add(a_counts.outside, a_header.stats[DCLF::GrassInstances::kStatOutside]);
+			add(a_counts.thinned, a_header.stats[DCLF::GrassInstances::kStatThinned]);
+			add(a_counts.faded, a_header.stats[DCLF::GrassInstances::kStatFaded]);
 			add(a_counts.tested, a_header.tested);
 			add(a_counts.phaseOne, a_header.phaseOneInstances);
 			add(a_counts.retests, a_header.retests);
@@ -255,17 +256,17 @@ namespace DCLF::Draws
 				return;
 			if (counts.filled[region]) {
 				counts.readback->ReadRegion(region, [&](const std::byte* a_bytes) {
-					GrassInstances::DrawsHeader header;
+					DCLF::GrassInstances::DrawsHeader header;
 					std::memcpy(&header, a_bytes, sizeof(header));
 					Sum(counts, header);
 				});
 			}
-			counts.readback->RecordCopy(a_recording.Commands(), region, 0, a_recording.Resolve(a_bindings.draws).GetHandle(), 0, sizeof(GrassInstances::DrawsHeader));
+			counts.readback->RecordCopy(a_recording.Commands(), region, 0, a_recording.Resolve(a_bindings.draws).GetHandle(), 0, sizeof(DCLF::GrassInstances::DrawsHeader));
 			counts.filled[region] = 1;
 		}
 
 	private:
-		std::shared_ptr<const Features::Grass::GrassTables> tables;
+		std::shared_ptr<const DCLF::Features::Grass::GrassTables> tables;
 	};
 }
 

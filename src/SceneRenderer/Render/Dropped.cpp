@@ -10,7 +10,7 @@
 #include <set>
 #include <string>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

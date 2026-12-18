@@ -18,7 +18,7 @@
 #include "SceneRenderer/Scene/SceneWake.h"
 #include "SceneRenderer/Scene/Model/Lookups.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief The texture bindings every record or pipeline shares, made by the scene work as MaterialBindings makes the material slots'.
@@ -78,7 +78,7 @@ namespace DCLF
 		std::atomic<std::shared_ptr<const ProjectedCapture>> projectedPosted;
 		std::shared_ptr<const ProjectedCapture> projectedSeen;
 		std::uint32_t projectedPending = 0;  // bit per texture: its view asked for
-		std::shared_ptr<const GpuTextures::FixedBindings> fixed;
+		std::shared_ptr<const DCLF::GpuTextures::FixedBindings> fixed;
 		bool sharedChanged = false;  // a shared entry's owner changed since the binding block was sealed
 		std::vector<Mask> masks;
 		// The masks to look up this pass, each once. Everything else stands while the witnesses below stand.
@@ -107,9 +107,9 @@ namespace DCLF
 		ankerl::unordered_dense::map<ID3D11ShaderResourceView*, Cached> cache;
 		std::size_t cacheSweep = 0;
 		// Rejections included.
-		ankerl::unordered_dense::map<ID3D11ShaderResourceView*, GpuTextures::Binding> arrived;
+		ankerl::unordered_dense::map<ID3D11ShaderResourceView*, DCLF::GpuTextures::Binding> arrived;
 		std::uint64_t cookie = 1;  // the requests' since the last reset: an answer with another is stale
-		GpuTextures::Replies replies{ &WakeSceneTextureReply };  // an answer wakes the scene pump
+		DCLF::GpuTextures::Replies replies{ &WakeSceneTextureReply };  // an answer wakes the scene pump
 		Stats stats;
 	};
 }

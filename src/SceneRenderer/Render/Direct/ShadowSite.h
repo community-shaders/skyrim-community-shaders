@@ -18,13 +18,13 @@ namespace org::services
 	class NamedVersions;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct ShadowFrame;
 	struct ShadowResources;
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	/** @brief One view the shadow commit latched: its list, slot, view in the shape and latch. */
 	struct ShadowSiteView

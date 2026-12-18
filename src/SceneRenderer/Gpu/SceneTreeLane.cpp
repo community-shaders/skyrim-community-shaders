@@ -12,7 +12,7 @@
 #include <chrono>
 #include <deque>
 
-namespace DCLF::ScenePublish::TreeLane
+namespace SceneRenderer::ScenePublish::TreeLane
 {
 	namespace
 	{

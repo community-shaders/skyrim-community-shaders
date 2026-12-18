@@ -7,6 +7,7 @@
 // detach first), the world reset's remove-all (FUN_140648cd0 +0x584), and DetachChild overrides.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <string>

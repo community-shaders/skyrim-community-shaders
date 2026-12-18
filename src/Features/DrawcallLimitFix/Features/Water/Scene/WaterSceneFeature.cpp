@@ -14,6 +14,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
 #include "Snapshot/EngineReads.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <atomic>
 

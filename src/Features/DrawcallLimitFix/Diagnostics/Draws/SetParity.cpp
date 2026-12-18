@@ -12,6 +12,7 @@
 #include "SceneRenderer/Observe/DrawEvents.h"
 #include "Observers.h"
 #include "Snapshot/EngineReads.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Diagnostics
 {

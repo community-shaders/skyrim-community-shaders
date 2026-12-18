@@ -21,6 +21,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramsCpu.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
 #include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/GrowableBufferTypes.h>
@@ -155,7 +156,7 @@ namespace DCLF::Features::LocalLights
 					}
 				a_gates.columnBuilt = false;
 			}
-			const std::uint64_t columnKey = (DCLF::Scene::FrameView::Get().GetTablesGeneration() * 0x9E3779B97F4A7C15ull ^ rootsKey) + a_gates.generation;
+			const std::uint64_t columnKey = (SceneRenderer::Scene::FrameView::Get().GetTablesGeneration() * 0x9E3779B97F4A7C15ull ^ rootsKey) + a_gates.generation;
 			if (a_gates.columnBuilt && a_gates.columnKey == columnKey && a_gates.column.size() == a_tables.objectGeometry.size())
 				return;
 			a_gates.columnKey = columnKey;

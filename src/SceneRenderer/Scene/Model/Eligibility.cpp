@@ -12,7 +12,7 @@
 #include <mutex>
 #include <unordered_set>
 
-namespace DCLF::Eligibility
+namespace SceneRenderer::Eligibility
 {
 	bool Cacheable(Ineligible a_reason)
 	{

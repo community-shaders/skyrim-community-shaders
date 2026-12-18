@@ -12,6 +12,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Switches.h"
 #include "Utils/UI.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <imgui.h>
 

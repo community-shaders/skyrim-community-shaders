@@ -8,6 +8,7 @@
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "SceneRenderer/Render/Direct/Cull.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Fades
 {

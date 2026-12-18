@@ -16,6 +16,7 @@
 #include <cstring>
 
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Shadows::Sun
 {

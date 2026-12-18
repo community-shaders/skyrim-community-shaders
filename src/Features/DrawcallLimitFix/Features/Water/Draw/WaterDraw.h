@@ -10,6 +10,7 @@
 //   Each range picks its targets by frame: the normals mask or its swap, kMAIN or kRAW_WATER.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstdint>

@@ -16,7 +16,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	IndirectDraws::IndirectDraws() :
 		impl(std::make_unique<Impl>())
@@ -311,7 +311,7 @@ namespace DCLF
 		// Only the colour epoch reads back culling counters, since both epochs write the same count buffer.
 		if (ok) {
 			const MainPayload* depth = !depthOnly && impl->committedFrame[kAsyncZPrepass] == Scene::FrameView::Get().SceneStep() ? impl->committedPayload[kAsyncZPrepass] : nullptr;
-			Diagnostics::Notify(Diagnostics::MainEpochDone{ resources, *committed, depth, depthOnly, impl->InstalledPayload(), stats });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::MainEpochDone{ resources, *committed, depth, depthOnly, impl->InstalledPayload(), stats });
 		}
 
 		stats.cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

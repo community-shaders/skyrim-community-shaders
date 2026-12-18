@@ -15,6 +15,7 @@
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/CopyGroup.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/RenderGraph/RenderGraphExtension.h>

@@ -5,7 +5,7 @@
 #include <cstring>
 #include <immintrin.h>
 
-namespace DCLF::Direct::Simd
+namespace SceneRenderer::Direct::Simd
 {
 	void ParabolicAvx512(const Spheres& a_spheres, std::uint32_t a_count, const float* a_sphere, const float* a_plane, std::uint32_t a_flags, const std::uint64_t* a_dead,
 		std::uint8_t* a_pass)

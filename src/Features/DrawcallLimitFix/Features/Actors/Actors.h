@@ -7,6 +7,7 @@
 // See dclf-architecture.md, "Trees and actors".
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Shadows::Sun
 {

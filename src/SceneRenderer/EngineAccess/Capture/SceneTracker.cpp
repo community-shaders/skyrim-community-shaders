@@ -23,7 +23,7 @@
 #include <mutex>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -69,7 +69,7 @@ namespace DCLF
 		void StampWoken(SceneTracker::Event* a_event)
 		{
 			a_event->stampNs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-			a_event->stampFrame = DCLF::SceneClock::Step();
+			a_event->stampFrame = SceneRenderer::SceneClock::Step();
 		}
 
 		void OnChildAttached(const SWF_EventHeader* a_event, std::uintptr_t*, void*)

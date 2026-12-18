@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/**
 	 * @brief Main thread, once, before DCLF's threads start. Runs every feature's install, then every integration's, then the resolutions.

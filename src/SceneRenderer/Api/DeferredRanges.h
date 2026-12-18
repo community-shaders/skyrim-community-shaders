@@ -23,7 +23,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief Core's fixed slot per deferred range. Its pass key, count words and sequence range are Core's. */
 	enum class DeferredRangeSlot : std::uint8_t

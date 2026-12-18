@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <memory>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Capture
 {

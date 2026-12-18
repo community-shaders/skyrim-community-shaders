@@ -17,14 +17,17 @@ namespace DCLF
 	{
 		struct SceneView;
 	}
+}
 
+namespace SceneRenderer
+{
 	/**
 	 * @brief The coordinator's copy of the engine's scene, built from the records the hooks captured and applied in event order.
 	 * Only ApplyEvents writes it. Pool evaluations read it while it is unchanged. CS_DCLF_PARITY checks it against live captures.
 	 */
 	class SceneMirror
 	{
-		friend struct Diagnostics::SceneView;
+		friend struct DCLF::Diagnostics::SceneView;
 
 	public:
 		using KeySet = ankerl::unordered_dense::set<const void*>;

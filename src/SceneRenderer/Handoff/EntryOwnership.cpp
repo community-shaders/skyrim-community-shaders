@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	EntryOwnership& EntryOwnership::Get()
 	{

@@ -18,6 +18,7 @@
 #include "Snapshot/Publication.h"
 
 #include "SceneRenderer/Gpu/SetupPrograms.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <cstring>

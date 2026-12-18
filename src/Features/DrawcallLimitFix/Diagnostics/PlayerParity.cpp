@@ -14,6 +14,7 @@
 #include "SceneRenderer/Scene/Model/SceneMirror.h"
 #include "SceneRenderer/Settings/Switches.h"
 #include "SceneRenderer/Observe/MirrorEvents.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <imgui.h>
 
@@ -53,7 +54,7 @@ namespace DCLF::Diagnostics::PlayerParity
 		void Restart()
 		{
 			table = {};
-			table.offenders.sessionFrame = DCLF::SceneClock::Step();
+			table.offenders.sessionFrame = SceneRenderer::SceneClock::Step();
 			table.dirty = true;
 		}
 
@@ -161,7 +162,7 @@ namespace DCLF::Diagnostics::PlayerParity
 
 	void NoteMissed(const void* a_object, std::uint32_t a_form, std::uint8_t a_type, std::uint32_t a_fields, std::string_view a_example)
 	{
-		const auto frame = DCLF::SceneClock::Step();
+		const auto frame = SceneRenderer::SceneClock::Step();
 		// A write to a shared property or alpha shows on every reference whose mesh shares it, so it is one offender keyed by the object.
 		const bool shared = a_type == 2 || a_type == 3 || a_type == kEvicted;
 		const auto key = std::make_tuple(shared ? reinterpret_cast<std::uintptr_t>(a_object) : a_form, a_type, a_fields);
@@ -239,7 +240,7 @@ namespace DCLF::Diagnostics::PlayerParity
 		const auto offenders = Current();
 		out << fmt::format("Community Shaders {} (build {}), Drawcall Limit Fix compatibility monitor report\n", Plugin::VERSION.string(), Plugin::BUILD_DESCRIBE);
 		out << fmt::format("Game {}; monitor {}; {} checks since frame {}, now frame {}\n\n", REL::Module::get().version().string("."), Active() ? "on" : "off",
-			offenders->probes, offenders->sessionFrame, DCLF::SceneClock::Step());
+			offenders->probes, offenders->sessionFrame, SceneRenderer::SceneClock::Step());
 		out << "Each offender is engine state an object's reference holds that changed with no hook DCLF sees (another plugin's write, most\n"
 			   "likely): DCLF may draw it stale until something else updates it. The plugin is the reference's; the writer may be any plugin.\n\n";
 		out << fmt::format("Offenders: {}{}\n", offenders->entries.size(), offenders->overflow ? fmt::format(" (and {} more past the table's limit)", offenders->overflow) : "");

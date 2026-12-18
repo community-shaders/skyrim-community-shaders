@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief A buffer that grows by publishing new versions. Old versions stay unchanged for work recorded against them, so nothing waits.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
+
 // The culling counters' graph pass, which copies the colour epoch's count words to the host every execution.
 
 namespace DCLF::Diagnostics

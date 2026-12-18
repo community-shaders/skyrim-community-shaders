@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief The objects a capture read, each with its counters from before its first field was read. */
 	template <class Stamps>

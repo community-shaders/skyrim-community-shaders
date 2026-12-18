@@ -10,7 +10,7 @@
 
 #include "SceneRenderer/Scene/Model/Eligibility.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	class RefusedNames
 	{

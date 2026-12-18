@@ -7,6 +7,7 @@
 #include "SceneRenderer/Extensions/ClassifyInputs.h"
 #include "SceneRenderer/Extensions/LightVolumes.h"
 #include "SceneRenderer/Extensions/ShadowViews.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 

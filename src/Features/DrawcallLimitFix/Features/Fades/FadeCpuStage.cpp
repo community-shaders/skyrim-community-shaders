@@ -30,6 +30,7 @@
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <Tracy/Tracy.hpp>
 #include <Tracy/TracyC.h>
@@ -319,7 +320,7 @@ namespace DCLF::Features::Fades
 		bool RootInView(const CpuStageInput& a_input, std::uint32_t a_program, const FadeRootStatic& a_root, const float a_centre[3], float a_radius)
 		{
 			// Both tests use absolute planes, so a margin keeps rounding from culling. A zero radius stays zero so the portal test culls it.
-			const float margin = ::DCLF::Draws::CullPlaneMargin(a_input.fadeEye[0], a_input.fadeEye[1], a_input.fadeEye[2]);
+			const float margin = ::SceneRenderer::Draws::CullPlaneMargin(a_input.fadeEye[0], a_input.fadeEye[1], a_input.fadeEye[2]);
 			const float radius = a_radius > 0.0f ? a_radius + margin : a_radius;
 			const std::uint32_t count = a_input.programs.size() > kPortalSetBytes / 4 ? a_input.programs[kPortalSetBytes / 4] : 0u;
 			if (a_program >= count || (a_root.bits & kFadeRootPreprocessed))

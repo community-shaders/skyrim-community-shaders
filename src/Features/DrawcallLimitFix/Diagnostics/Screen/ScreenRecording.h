@@ -3,6 +3,7 @@
 #include "RenderGraph/Frame/SizeHistory.h"
 #include "RenderGraph/PassSizes.h"
 #include "RenderGraph/ScreenTaps.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstddef>
 #include <cstdint>

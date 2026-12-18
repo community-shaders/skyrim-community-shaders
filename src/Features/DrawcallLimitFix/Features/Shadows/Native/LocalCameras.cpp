@@ -10,6 +10,7 @@
 #include "Snapshot/ShadowCameras.h"
 #include "Features/LightLimitFix.h"
 #include "Globals.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +26,7 @@ namespace DCLF::Features::Shadows::Native
 	{
 		namespace
 		{
-			using DCLF::Engine::At;
+			using SceneRenderer::Engine::At;
 			using Descriptor = RE::BSShadowLight::ShadowmapDescriptor;
 
 			/** @brief An engine global by its Address Library ids, SE then AE. The address is looked up once. */
@@ -47,13 +48,13 @@ namespace DCLF::Features::Shadows::Native
 			// Engine globals (AE address in the comment).
 			std::uint16_t& ShadowMapSize() { return Global<std::uint16_t, 513206, 390938>(); }              // 0x142032ff4: a spot light's shadow map size
 			// ShadowSceneNode* per scene graph index, the main one first.
-			RE::ShadowSceneNode** SceneNodes() { return &DCLF::Engine::Global<RE::ShadowSceneNode*>(DCLF::Engine::Address::kShadowSceneNode); }
-			std::uint32_t& FocusCount() { return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount); }
-			std::byte*& FocusTargets() { return DCLF::Engine::Global<std::byte*>(DCLF::Engine::Address::kFocusTargets); }  // 16 bytes each, the node at +8
+			RE::ShadowSceneNode** SceneNodes() { return &SceneRenderer::Engine::Global<RE::ShadowSceneNode*>(SceneRenderer::Engine::Address::kShadowSceneNode); }
+			std::uint32_t& FocusCount() { return SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kFocusTargetCount); }
+			std::byte*& FocusTargets() { return SceneRenderer::Engine::Global<std::byte*>(SceneRenderer::Engine::Address::kFocusTargets); }  // 16 bytes each, the node at +8
 			float& FocusDistance() { return Global<float, 513753, 391721>(); }                              // 0x1420357c0: the focus port's falloff distance (450)
 			std::uint32_t& FocusMapSize() { return Global<std::uint32_t, 513751, 391718>(); }               // 0x1420357a8: the focus shadow map size (2048)
 			std::uint32_t& ShadowFreeMask() { return Global<std::uint32_t, 513748, 391715>(); }             // 0x142035798: the free slices of kSHADOWMAPS
-			std::uint32_t& CameraInsideMask() { return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kShadowInsideMask); }
+			std::uint32_t& CameraInsideMask() { return SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kShadowInsideMask); }
 			std::uint32_t& ScreenWidth() { return Global<std::uint32_t, 524978, 411459>(); }                // 0x14328c078
 			std::uint32_t& ScreenHeight() { return Global<std::uint32_t, 524979, 411460>(); }               // 0x14328c07c
 
@@ -124,7 +125,7 @@ namespace DCLF::Features::Shadows::Native
 			/** @brief The accumulator a spot light's UpdateCamera makes on first use: render mode 0xD, no decals. */
 			void MakeSpotAccumulator(Descriptor& a_descriptor)
 			{
-				const DCLF::Engine::ScopedMemoryContext context(kAccumulatorContext);
+				const SceneRenderer::Engine::ScopedMemoryContext context(kAccumulatorContext);
 				void* memory = RE::MemoryManager::GetSingleton()->Allocate(kAccumulatorSize, 0, false);
 				RE::BSShaderAccumulator* accumulator = memory ? MakeAccumulator()(memory, kAccumulatorCtorArg) : nullptr;
 				a_descriptor.shaderAccumulator.reset(accumulator);
@@ -542,7 +543,7 @@ namespace DCLF::Features::Shadows::Native
 					auto& descriptor = focus[i];
 					descriptor.isEnabled = true;
 					if (!descriptor.shaderAccumulator) {
-						const DCLF::Engine::ScopedMemoryContext context(kAccumulatorContext);
+						const SceneRenderer::Engine::ScopedMemoryContext context(kAccumulatorContext);
 						void* memory = RE::MemoryManager::GetSingleton()->Allocate(kAccumulatorSize, 0, false);
 						descriptor.shaderAccumulator.reset(memory ? MakeAccumulator()(memory, kAccumulatorCtorArg) : nullptr);
 						if (auto* made = descriptor.shaderAccumulator.get()) {

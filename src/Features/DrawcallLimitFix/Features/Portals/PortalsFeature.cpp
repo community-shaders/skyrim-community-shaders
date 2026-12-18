@@ -15,6 +15,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "EnginePorts/Engine.h"
 #include "Testing/Testing.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <atomic>
 #include <chrono>

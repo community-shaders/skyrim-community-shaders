@@ -8,7 +8,7 @@
 
 #include <OpenRenderGraph/Host/HostOptions.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	void ShadowEngine::BuildShadowCatalog()
 	{

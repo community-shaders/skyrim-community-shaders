@@ -36,7 +36,7 @@
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -317,7 +317,7 @@ namespace DCLF
 			// The culling must use the draws' ViewProj: the frame camera's, unjittered.
 			std::memcpy(a_cull.viewProj.data(), &Snapshot::FrameCamera::Main().data.CameraViewProjUnjittered, sizeof(float) * 16);
 			// Both epochs must rasterise identically for the colour EQUAL test, so their viewport and ViewProj are logged.
-			Diagnostics::Notify(Diagnostics::MainCullingSetup{ shape, a_commit.capture, depthOnly, a_commit.frameNumber, a_commit.tables.liveObjects, a_cull.viewProj });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::MainCullingSetup{ shape, a_commit.capture, depthOnly, a_commit.frameNumber, a_commit.tables.liveObjects, a_cull.viewProj });
 			a_commit.stats.drawn = drawCount;
 			++a_commit.stats.commitEpochs;
 		}
@@ -373,7 +373,7 @@ namespace DCLF
 				// The near twin test for terrain twin buckets. Without a test the latch stays zero.
 				if (const auto nearTest = Extensions::NearTwin().nearTest)
 					nearTest(a_latch.terrainNear);
-				Diagnostics::Notify(Diagnostics::CullLatchWritten{ a_latch, true });
+				DCLF::Diagnostics::Notify(DCLF::Diagnostics::CullLatchWritten{ a_latch, true });
 			}
 			// Both segments read LOD skin levels from the same fade states.
 			a_latch.fadeStatesIndex = CullBindingIndex(Api::CullBindingSlot::RootStates, *resources->scene, frameNumber, a_commit.adopted);
@@ -392,7 +392,7 @@ namespace DCLF
 			const auto& snapshot = Snapshot::Current();
 			sunTestEmpty += sunCascades.empty() && !(snapshot && snapshot->interior) ? 1 : 0;
 			if (sunTestWindow.Tick())
-				Diagnostics::Notify(Diagnostics::ColourSunTestReport{ std::exchange(sunTestEmpty, 0) });
+				DCLF::Diagnostics::Notify(DCLF::Diagnostics::ColourSunTestReport{ std::exchange(sunTestEmpty, 0) });
 			// The list stays whole as the build parity's reference. The latch takes the clamped count.
 			shadowVolumes.clear();
 			Api::LightVolumeSink sink(shadowVolumes);
@@ -619,7 +619,7 @@ namespace DCLF
 		a_latch.sunState = kSunTestOn;
 		a_latch.sunCascadeOffset = static_cast<std::uint32_t>(latchBlock.Offset(a_latchRun)) + MainLatchLayout::CascadeOffset();
 		a_latch.localShadowOffset = static_cast<std::uint32_t>(latchBlock.Offset(a_latchRun)) + layout.ShadowVolumeOffset();
-		Diagnostics::Notify(Diagnostics::CullLatchWritten{ a_latch, false });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::CullLatchWritten{ a_latch, false });
 	}
 
 	// Writes the revision's class table and map, which BuildDraws routes every colour draw by.
@@ -656,7 +656,7 @@ namespace DCLF
 		// The installed PayloadVersions already hold the committed payload. Nothing of it is uploaded here.
 		const PayloadVersions& parts = *InstalledPayload();
 		const std::uint32_t frameNumber = in.frameNumber;
-		auto& textures = GpuTextures::Get();
+		auto& textures = DCLF::GpuTextures::Get();
 		auto& mirror = ConstantMirror::Get();
 		const auto& adopted = Adopted();
 		CommitUploads uploads(commitStagedPool, adopted, &a_resources->scene->content);

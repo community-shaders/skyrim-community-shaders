@@ -11,7 +11,7 @@
 #include <map>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -60,7 +60,7 @@ namespace DCLF
 
 	bool FrameData::Enabled()
 	{
-		return Diagnostics::Observe().stats;
+		return DCLF::Diagnostics::Observe().stats;
 	}
 
 	void FrameData::EndFrame()

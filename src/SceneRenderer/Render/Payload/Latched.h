@@ -9,7 +9,7 @@
 #include <Render/LatchBlock.h>
 #include <Render/LatchedCopies.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	using LatchedCopy = org::LatchedCopy;
 	using LatchedList = org::LatchedList;

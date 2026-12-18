@@ -30,6 +30,7 @@
 #include "TextureStreaming/Policy.h"
 #include "TextureStreaming/Streamer.h"
 #include "Vram/OrgMemory.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>

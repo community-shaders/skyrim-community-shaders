@@ -15,7 +15,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace PipelineManifestDetail
 	{

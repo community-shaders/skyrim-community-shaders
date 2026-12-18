@@ -12,12 +12,12 @@ namespace org
 	class GraphHost;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct ToggleSet;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct Resources;
 	struct PassFrame;

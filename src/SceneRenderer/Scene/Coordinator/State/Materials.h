@@ -3,7 +3,7 @@
 // The material records: the held material captures, the rewrites' and joins' evaluations, and the signatures' applications.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorMaterials
 	{

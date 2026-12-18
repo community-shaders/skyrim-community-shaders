@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief A classify input. One needed by name reads false until every install has run. */
 	struct ClassifyInputId

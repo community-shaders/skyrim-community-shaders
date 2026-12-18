@@ -14,7 +14,7 @@
 #include <optional>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct FrameGlobals;
 	namespace LatePoses

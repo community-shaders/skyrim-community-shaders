@@ -5,7 +5,7 @@
 #include "SceneRenderer/Scene/Coordinator/Internal.h"
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	void SceneTables::GrowObjects(std::size_t a_count)
 	{

@@ -17,7 +17,7 @@
 #include "SceneRenderer/Scene/Model/SceneSet.h"
 #include "SceneRenderer/Settings/Toggles.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct PipelineCatalog;
 	struct EntrySpace;

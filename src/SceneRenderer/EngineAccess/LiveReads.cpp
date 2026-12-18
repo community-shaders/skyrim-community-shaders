@@ -6,7 +6,7 @@
 #include <array>
 #include <atomic>
 
-namespace DCLF::Engine::LiveReads
+namespace SceneRenderer::Engine::LiveReads
 {
 	namespace
 	{

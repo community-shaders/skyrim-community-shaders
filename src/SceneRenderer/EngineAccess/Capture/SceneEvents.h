@@ -18,7 +18,7 @@
 #include "SceneRenderer/Scene/SceneWake.h"
 #include "RenderGraph/Async/EventQueue.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	/** @brief Render thread, PostPostLoad. Installs every scene event hook below. */
 	void InstallSceneEvents();

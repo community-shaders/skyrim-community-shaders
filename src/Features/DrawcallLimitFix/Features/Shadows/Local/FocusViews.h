@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Snapshot/ShadowCameras.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstdint>
@@ -12,7 +13,7 @@ namespace RE
 	class NiAVObject;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class ShadowSourceCamera;
 	class ShadowFocusTargets;

@@ -5,7 +5,7 @@
 
 #include <fmt/format.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

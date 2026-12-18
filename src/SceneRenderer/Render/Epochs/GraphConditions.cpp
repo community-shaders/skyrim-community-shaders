@@ -21,7 +21,7 @@
 #include <vector>
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -104,7 +104,7 @@ namespace DCLF::Draws
 		// A pipeline change rebuilds DCLF's graphs. Frames keep the old ones until a Begin adopts a scene recorded on the new ones,
 		// with these conditions (its build state's). Entering or leaving an interior rebuilds the graph anyway.
 		next.cpuPipeline = CpuPipelineForCell(toggles, next.interior);
-		next.objectPicture = !next.cpuPipeline && Diagnostics::objectPicture.wanted && Diagnostics::objectPicture.wanted();
+		next.objectPicture = !next.cpuPipeline && DCLF::Diagnostics::objectPicture.wanted && DCLF::Diagnostics::objectPicture.wanted();
 		// The GPU-driven graph draws the forward families on the CPU pipeline's forward sites, recorded at execution after the commit.
 		if (!next.cpuPipeline) {
 			const auto& runtime = RenderGraphRuntime::Get();
@@ -133,7 +133,7 @@ namespace DCLF::Draws
 		// Only DCLF's epochs are rebuilt. A hosted segment has no graph of its own.
 		RenderGraph::Builds::Wanted rebuild;
 		for (std::uint32_t segment = 0; segment < static_cast<std::uint32_t>(RenderGraphRuntime::Segment::Count); ++segment)
-			if (DCLF::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)))
+			if (SceneRenderer::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)))
 				rebuild.epochs.push_back(RenderGraphRuntime::EpochOf(static_cast<RenderGraphRuntime::Segment>(segment)));
 		RenderGraph::Builds::Ask(std::move(rebuild), "Drawcall Limit Fix's graph conditions changed");
 	}

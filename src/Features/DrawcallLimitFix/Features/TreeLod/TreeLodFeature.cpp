@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLod.h"
 #include "SceneRenderer/Settings/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::TreeLod
 {

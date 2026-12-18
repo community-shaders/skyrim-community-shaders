@@ -8,7 +8,7 @@
 
 // View epoch report lines. The shared epochs' point, the accumulated visibility and the shadow capability.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	std::string IndirectDraws::SharedEpochReport()
 	{

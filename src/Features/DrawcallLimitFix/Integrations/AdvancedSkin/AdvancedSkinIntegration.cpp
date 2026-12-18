@@ -7,6 +7,7 @@
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/OwnerValues.h"
 
 #include "Features/Skin.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

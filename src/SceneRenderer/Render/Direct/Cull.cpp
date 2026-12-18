@@ -25,7 +25,7 @@
 #include <mutex>
 #include <new>
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	namespace
 	{

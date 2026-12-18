@@ -5,7 +5,7 @@
 
 #include <algorithm>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	DerivedUtilityTechniques EnumerateDerivedUtilityTechniques()
 	{

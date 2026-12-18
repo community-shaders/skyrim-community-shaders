@@ -17,7 +17,7 @@
 #include <chrono>
 #include <fstream>
 
-namespace DCLF::LoadedCapture
+namespace SceneRenderer::LoadedCapture
 {
 	namespace
 	{

@@ -7,7 +7,7 @@
 #include <atomic>
 #include <cstdint>
 
-namespace DCLF::PassStatsCapture
+namespace SceneRenderer::PassStatsCapture
 {
 	/** @brief True while a diagnostic capture records: the main passes record pipeline statistics, as under CS_DCLF_PASS_STATS. */
 	inline std::atomic<bool> active{ false };

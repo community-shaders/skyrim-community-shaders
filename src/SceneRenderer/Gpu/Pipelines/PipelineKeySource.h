@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief A manifest line's words. */
 	using PipelineWords = std::vector<std::uint32_t>;

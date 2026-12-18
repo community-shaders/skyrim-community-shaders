@@ -4,17 +4,17 @@
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "EnginePorts/Textures/GpuTextures.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
 		[[maybe_unused]] const bool textureHooksSet = [] {
-			GpuTextures::sceneHooks = {
+			DCLF::GpuTextures::sceneHooks = {
 				.postGate = [](std::uint64_t a_texture, std::uint64_t a_revision, std::function<void()> a_run) {
 					return SceneScheduler::Graph().PostTextureGate(a_texture, a_revision, std::move(a_run));
 				},
 				.describeWindow = [](std::uint64_t a_texture) { return SceneScheduler::Graph().DescribeTextureWindow(a_texture); },
-				.statistics = [] { return Diagnostics::Observe().stats; },
+				.statistics = [] { return DCLF::Diagnostics::Observe().stats; },
 			};
 			return true;
 		}();

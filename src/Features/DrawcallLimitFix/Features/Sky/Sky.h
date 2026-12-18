@@ -17,6 +17,7 @@
 #include "Features/DrawcallLimitFix/Integrations/PhysicalSky/PhysicalSky.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Snapshot/Retire.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstddef>

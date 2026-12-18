@@ -6,6 +6,7 @@
 // Core still owns the LOD fades and the IsLodLand and IsLodObject predicates. See dclf-architecture.md, "LOD".
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Lod
 {

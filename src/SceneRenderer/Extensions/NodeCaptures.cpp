@@ -5,7 +5,7 @@
 
 #include <vector>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

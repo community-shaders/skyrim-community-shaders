@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/Views.h.
 	class ViewPointContext;

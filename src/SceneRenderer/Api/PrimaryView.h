@@ -2,7 +2,7 @@
 
 // Handlers for the main view at the main pass's engine points. FrameDriver keeps the frame's bookkeeping and calls these.
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief The main view. One contribution only. Render thread, once per frame each.

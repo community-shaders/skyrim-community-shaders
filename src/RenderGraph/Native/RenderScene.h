@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Shadows::Native
 {
@@ -47,7 +48,7 @@ namespace RenderGraph::Engine::Native::Scene
 	{
 		bool valid = false;          // a world frame's game half ran
 		RE::NiCamera* camera = nullptr;  // the world camera, only for the engine's RenderSaoCs
-		// A routed update's DCLF frame ticket (a DCLF::FrameTicket): its render renders it. Null when both halves run at once.
+		// A routed update's DCLF frame ticket (a SceneRenderer::FrameTicket): its render renders it. Null when both halves run at once.
 		std::shared_ptr<const void> sceneTicket;
 		bool firstPerson = false;    // the first-person view is drawn
 		bool controlDriven = false;  // the movement controller's vfunc +0x78: RenderDepth's and RenderFirstPersonView's second argument

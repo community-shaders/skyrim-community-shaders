@@ -8,7 +8,7 @@ namespace RE
 	class BSShaderProperty;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief Any thread, lock-free, after the engine's write. Recaptures the material. Null is ignored. */
 	void NoteMaterialWritten(const RE::BSShaderMaterial* a_material);

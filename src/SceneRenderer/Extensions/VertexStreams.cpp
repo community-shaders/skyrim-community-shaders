@@ -7,7 +7,7 @@
 #include "SceneRenderer/Extensions/Registry.h"
 #include "SceneRenderer/Extensions/SceneResources.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

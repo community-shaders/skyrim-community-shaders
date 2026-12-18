@@ -8,6 +8,7 @@
 
 #include "SceneRenderer/Api/Feature.h"
 #include "EnginePorts/Textures/GpuTextures.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstddef>

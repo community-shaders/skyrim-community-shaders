@@ -34,7 +34,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF::MaterialWrites
+namespace SceneRenderer::MaterialWrites
 {
 	namespace
 	{
@@ -600,7 +600,7 @@ namespace DCLF::MaterialWrites
 	}
 }
 
-namespace DCLF::MaterialWrites
+namespace SceneRenderer::MaterialWrites
 {
 	namespace
 	{
@@ -609,7 +609,7 @@ namespace DCLF::MaterialWrites
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	// The transform moves' consumer side.
 	bool DrainTransformMoves(std::vector<const RE::BSShaderMaterial*>& a_out)
@@ -629,7 +629,7 @@ namespace DCLF::Extensions
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// The material-write sink a feature's hooks reach the write queues through.
 	void NoteMaterialWritten(const RE::BSShaderMaterial* a_material)

@@ -20,6 +20,7 @@
 
 #include "Features/RemoteControl/GpuCounters.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <rhi.h>
@@ -32,7 +33,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 
 	namespace
@@ -84,7 +85,7 @@ namespace DCLF::Draws
 			if (stats)
 				stats->Begin(commands, statsSlot, depthKind);
 			const auto counts = a_recording.Resolve(a_bindings.bucketCounts).GetHandle();
-			const RenderGraph::BufferRef sequencesRef = DCLF::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
+			const RenderGraph::BufferRef sequencesRef = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
 			const std::uint64_t phaseBase = a_prepared.phaseTwo ? std::uint64_t(frame.sequenceDraws) : 0;
 			auto drawCall = [&](const PassFrame::ZCall& a_call, bool a_offsetDepth) {
 				RecordBucketDraw(commands, frame.indirect.zDrawSignature, sequences, sequencesRef, phaseBase + a_call.first, a_call.pipeline, counts, a_call.bucket,
@@ -130,7 +131,7 @@ namespace DCLF::Draws
 		void CapturePass(const PassBindings& a_bindings, const PreparedDraws& a_prepared, org::PassRecordContext& a_recording, const char* a_name)
 		{
 			const auto& frame = *a_prepared.frame;
-			ReplayCapture::Pass pass;
+			DCLF::ReplayCapture::Pass pass;
 			pass.name = a_name;
 			pass.resourceHeap = frame.resourceHeap;
 			pass.samplerHeap = frame.samplerHeap;
@@ -146,9 +147,9 @@ namespace DCLF::Draws
 			pass.maxDepth = frame.maxDepth;
 			pass.argumentsOffset = PlainDrawArgumentsOffset();
 			pass.instanceWord = ::RenderGraph::Backend::D3D12InstanceWord();
-			const RenderGraph::BufferRef sequencesRef = DCLF::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
+			const RenderGraph::BufferRef sequencesRef = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
 			auto add = [&](std::uint32_t a_set, std::uint64_t a_first, rhi::PipelineHandle a_pipeline, std::uint32_t a_countWord, std::uint32_t a_capacity, bool a_offsetDepth) {
-				ReplayCapture::Bucket bucket{ .set = a_set, .first = a_first, .capacity = a_capacity, .countWord = a_countWord, .pipeline = a_pipeline };
+				DCLF::ReplayCapture::Bucket bucket{ .set = a_set, .first = a_first, .capacity = a_capacity, .countWord = a_countWord, .pipeline = a_pipeline };
 				const RenderGraph::BufferRef sequence = sequencesRef + a_first * sizeof(DrawSequence);
 				bucket.drawWords[kZDrawPushSequences] = sequence.viewSlot;
 				bucket.drawWords[kZDrawPushSequences + 1] = sequence.byteOffset;
@@ -175,7 +176,7 @@ namespace DCLF::Draws
 					add(bucket.set, bucket.first, frame.indirect.plainColour[bucket.set], frame.classPlan->MainCountWord(b), bucket.capacity, false);
 				}
 			}
-			ReplayCapture::RecordPass(a_recording.Commands(), std::move(pass));
+			DCLF::ReplayCapture::RecordPass(a_recording.Commands(), std::move(pass));
 		}
 
 		/** @brief Begins a draw pass identically on the command list and on a preprocess state list. */
@@ -331,7 +332,7 @@ namespace DCLF::Draws
 				commands.BindLayout(frame.indirect.zLayout);
 				commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, a_prepared.framePushWords.data());
 				commands.SetIndexBuffer(rhi::IndexBufferView{ a_recording.Resolve(a_bindings.pool).GetHandle(), 0, 0, rhi::Format::R16_UInt });
-				const RenderGraph::BufferRef sequencesRef = DCLF::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
+				const RenderGraph::BufferRef sequencesRef = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.sequences);
 				const auto counts = a_recording.Resolve(a_bindings.classCounts).GetHandle();
 				a_buckets([&](std::uint32_t a_first, rhi::PipelineHandle a_pipeline, std::uint32_t a_countWord, std::uint32_t a_capacity) {
 					RecordBucketDraw(commands, frame.indirect.zDrawSignature, sequences, sequencesRef, a_first, a_pipeline, counts, a_countWord, a_capacity);
@@ -608,7 +609,7 @@ namespace DCLF::Draws
 			const auto run = a_recording.Run();
 			const MainRecording pass{ frame, commands, sequences, count, classCounts, begin, depth, a_prepared.stats,
 				a_prepared.stats ? a_prepared.stats->RangeOf(run) : UINT32_MAX, run };
-			if (const char* captured = zPrepass ? (a_prepared.phaseTwo ? "Z-prepass phase two" : "Z-prepass") : "main opaque"; ReplayCapture::Wanted(captured))
+			if (const char* captured = zPrepass ? (a_prepared.phaseTwo ? "Z-prepass phase two" : "Z-prepass") : "main opaque"; DCLF::ReplayCapture::Wanted(captured))
 				CapturePass(a_bindings, a_prepared, a_recording, captured);
 			if (zPrepass) {
 				RecordDepthDraws(a_bindings, a_prepared, a_recording, pass);

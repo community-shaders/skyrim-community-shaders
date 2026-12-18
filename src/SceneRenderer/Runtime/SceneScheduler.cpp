@@ -1,7 +1,7 @@
 // SceneScheduler: DCLF's scopes and state graph on CS's shared executor. Created on first use, never destroyed.
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	Runtime::SceneGraph& SceneScheduler::Graph()
 	{

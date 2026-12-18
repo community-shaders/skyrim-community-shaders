@@ -23,12 +23,12 @@ namespace RE
 
 struct ID3D11ShaderResourceView;
 
-namespace DCLF::GeometryPort
+namespace SceneRenderer::GeometryPort
 {
 	struct PipelineFrame;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief What SetupTechnique reads of the engine, sampled at the frame's start so EvaluateTechnique depends only on its inputs. */
 	struct TechniqueInputs

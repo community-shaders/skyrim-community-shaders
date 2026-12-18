@@ -4,6 +4,7 @@
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/EngineAccess/HookSites.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeAnimation.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::TreeWind::TreeList
 {

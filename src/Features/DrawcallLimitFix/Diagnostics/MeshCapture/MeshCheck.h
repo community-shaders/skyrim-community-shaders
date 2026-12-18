@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
 
 #include "EnginePorts/Buffers/GeometryHistory.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ankerl/unordered_dense.h>
 

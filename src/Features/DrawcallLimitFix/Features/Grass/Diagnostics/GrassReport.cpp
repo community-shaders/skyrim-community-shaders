@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 
 #include "GrassShared/GrassFrame.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
 

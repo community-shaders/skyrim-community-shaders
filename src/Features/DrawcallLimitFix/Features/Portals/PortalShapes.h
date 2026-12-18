@@ -2,6 +2,7 @@
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cmath>

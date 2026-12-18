@@ -16,7 +16,7 @@ namespace org::services
 	struct ShaderCompileRequest;
 }
 
-namespace DCLF::DxilStages
+namespace SceneRenderer::DxilStages
 {
 	/** @brief Marks a D3D12 pulled build, whose source is preprocessed and rewritten before it compiles. */
 	inline constexpr const wchar_t* kFrameDefine = L"DCLF_D3D12_FRAME";

@@ -42,7 +42,7 @@
 #include <functional>
 #include <vector>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{
@@ -588,7 +588,7 @@ namespace DCLF::Extensions
 
 			Api::SwitchId RegisterSwitch(const Api::FeatureSwitch& a_switch) override
 			{
-				return DCLF::RegisterSwitch(a_switch, feature);
+				return SceneRenderer::RegisterSwitch(a_switch, feature);
 			}
 
 			Api::ClassifyInputId RegisterClassifyInput(const Api::ClassifyInputContribution& a_input) override

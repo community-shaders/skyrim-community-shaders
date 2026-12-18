@@ -37,7 +37,7 @@ namespace RE
 * - A geometry that left the index loses its records, so one that came back never stands on a record from before. Its serial is another one.
 * - A read is known to others only once its record is in the list. So whoever finds it there is in time for the same seal.
 */
-namespace DCLF::WriterPublish
+namespace SceneRenderer::WriterPublish
 {
 	/** @brief One geometry's published values. */
 	struct ObjectRecord

@@ -18,7 +18,7 @@ namespace org
 	class ExternalTextureResource;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief Core's fixed slot per range. A fixed slot keeps the feature's order through per-object ordinals.

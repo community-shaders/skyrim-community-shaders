@@ -7,6 +7,7 @@
 // and variants, EffectPrograms.cpp the shader programs, EffectFrame.cpp the frame inputs, and EffectWrites.cpp the write hooks.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <utility>

@@ -15,7 +15,7 @@
 #include <array>
 #include <memory>
 
-namespace DCLF::Direct::detail
+namespace SceneRenderer::Direct::detail
 {
 	namespace
 	{

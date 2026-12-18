@@ -12,6 +12,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "ShaderCache.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <vector>

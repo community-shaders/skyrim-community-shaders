@@ -23,6 +23,7 @@
 #include "SceneRenderer/Runtime/KeptState.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
 #include "EnginePorts/Targets/EngineTargetSet.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <memory>

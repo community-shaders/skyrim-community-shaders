@@ -6,7 +6,7 @@
 #include "SceneRenderer/Extensions/ShadowViews.h"
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	static_assert(kShadowEngineModes == Draws::kShadowModeCount && kOcclusionMaps == kOcclusionViews);
 	static_assert(static_cast<std::size_t>(Api::OcclusionMap::Sky) == kOcclusionSky &&

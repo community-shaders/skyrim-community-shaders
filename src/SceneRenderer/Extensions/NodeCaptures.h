@@ -15,7 +15,7 @@ namespace RE
 	class NiAVObject;
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief A registered node capture: its name, resolved RTTI and capture. */
 	struct NodeCaptureEntry

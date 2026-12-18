@@ -12,6 +12,7 @@
 #include "Snapshot/ShadowCameras.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF
 {

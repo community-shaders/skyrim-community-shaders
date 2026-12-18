@@ -12,6 +12,7 @@
 #include "SceneRenderer/Shading/MaterialPort.h"
 #include "SceneRenderer/Shading/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Features/Landscape/Landscape.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>

@@ -9,6 +9,7 @@
 #include "SceneRenderer/Scene/Model/SceneMirror.h"
 #include "SceneRenderer/Shading/LightingDescriptors.h"
 #include "SceneRenderer/Observe/ReportSchedule.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <memory>

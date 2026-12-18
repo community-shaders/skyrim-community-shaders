@@ -4,7 +4,7 @@
 #include <exception>
 #include <unordered_map>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	// Lifecycle IDs for tracked geometry and their actors. Coordinator thread only. Raw keys never escape this tracker.
 	// Reset keeps the allocation counter, so a new world cannot reuse an old publication's ID.

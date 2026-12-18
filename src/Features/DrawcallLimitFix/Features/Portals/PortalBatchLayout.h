@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <stdexcept>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Portals
 {

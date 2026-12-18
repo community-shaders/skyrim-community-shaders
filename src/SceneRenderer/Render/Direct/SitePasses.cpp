@@ -29,7 +29,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	namespace
 	{

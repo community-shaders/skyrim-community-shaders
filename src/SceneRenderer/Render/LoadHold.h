@@ -17,7 +17,7 @@ namespace Snapshot
 	struct FrameSnapshot;
 }
 
-namespace DCLF::LoadHold
+namespace SceneRenderer::LoadHold
 {
 	/** @brief Main thread, PostPostLoad. Installs the load coordinator hooks. A site another plugin changed is left alone and logged. */
 	void Install();

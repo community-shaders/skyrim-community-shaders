@@ -636,7 +636,7 @@ RE::NiPointLight* LightLimitFix::CreatePointLight::thunk(RE::TESObjectLIGH* ligh
 	// GenDynamic writes the light's fade and attenuation after it queued the light, and the extension data above: the scene family's
 	// record of it is read again here, on the creating thread.
 	if (niLight)
-		DCLF::ScenePublish::NoteLightWritten(niLight);
+		SceneRenderer::ScenePublish::NoteLightWritten(niLight);
 
 	return niLight;
 }
@@ -776,8 +776,8 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 			return;
 		// A light the simulation's step writes takes its values from the scene family's record at the last seal. The main thread's lights
 		// (the player's, projectiles') are read here on it, and so is every light in plain D3D11, which keeps no records of them.
-		DCLF::ScenePublish::LightRecord record{};
-		const bool published = a_capture && DCLF::ScenePublish::ReadLight(*bsLight, record);
+		SceneRenderer::ScenePublish::LightRecord record{};
+		const bool published = a_capture && SceneRenderer::ScenePublish::ReadLight(*bsLight, record);
 		if (published ? record.hidden : !IsValidLight(bsLight))
 			return;
 		auto& light = a_out.emplace_back();

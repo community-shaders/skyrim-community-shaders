@@ -6,6 +6,7 @@
 // The pass rules apply whether or not TruePBR is loaded. The contributor is only active while it is loaded.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstdint>

@@ -87,7 +87,7 @@
 #include <ankerl/unordered_dense.h>
 #include <chrono>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

@@ -18,7 +18,7 @@
 #include <cstring>
 #include <iterator>
 
-namespace DCLF::Draws::detail
+namespace SceneRenderer::Draws::detail
 {
 	namespace
 	{
@@ -761,10 +761,10 @@ namespace DCLF::Draws::detail
 }
 
 // The set's CPU copies of its sequences, the shared store first and then its own.
-const DCLF::DrawSequence* DCLF::Direct::ViewBatchSet::Sequence(std::uint32_t a_sequence) const
+const SceneRenderer::DrawSequence* SceneRenderer::Direct::ViewBatchSet::Sequence(std::uint32_t a_sequence) const
 {
 	if (a_sequence < persistentSequences) {
-		const auto* parts = static_cast<const DCLF::Draws::detail::SharedParts*>(shared.get());
+		const auto* parts = static_cast<const SceneRenderer::Draws::detail::SharedParts*>(shared.get());
 		return parts && parts->sequences ? &parts->sequences->At(a_sequence) : nullptr;
 	}
 	a_sequence -= persistentSequences;

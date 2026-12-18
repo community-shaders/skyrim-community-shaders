@@ -26,7 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	using namespace detail;
 

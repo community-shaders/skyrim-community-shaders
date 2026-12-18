@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 

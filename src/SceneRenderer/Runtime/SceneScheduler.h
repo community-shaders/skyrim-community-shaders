@@ -3,7 +3,7 @@
 #include "SceneRenderer/Runtime/SceneGraph.h"
 #include "RenderGraph/Async/Lanes.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief DCLF's scope and state graph on CS's shared executor (RenderGraph::Frame::SharedExecutor). See dclf-architecture.md, "The design".
@@ -14,6 +14,6 @@ namespace DCLF
 	public:
 		/** @brief The scope every feature job runs under. It is never cancelled. A job's own stop source cancels it. */
 		static const org::async::Scope& Scope();
-		static ::DCLF::Runtime::SceneGraph& Graph();
+		static ::SceneRenderer::Runtime::SceneGraph& Graph();
 	};
 }

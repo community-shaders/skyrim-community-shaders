@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	* @brief Numbers count up for everybody. A thread that takes some and has something to do before others may rely on them holds them open. Floor is the number below

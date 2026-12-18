@@ -2,8 +2,9 @@
 
 #include <cstdint>
 #include <string>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Scene
 	{

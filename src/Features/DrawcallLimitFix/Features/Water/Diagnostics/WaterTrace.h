@@ -20,6 +20,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace RE
 {

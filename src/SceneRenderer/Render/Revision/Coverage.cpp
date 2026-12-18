@@ -23,7 +23,7 @@
 #include <Render/Runtime/IDescriptorService.h>
 #include <Render/Runtime/IUploadService.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	void IndirectDraws::BuildPoint()
 	{
@@ -50,7 +50,7 @@ namespace DCLF
 	{
 		std::uint64_t builds = 0;
 		for (std::uint32_t segment = 0; segment < static_cast<std::uint32_t>(RenderGraphRuntime::Segment::Count); ++segment)
-			if (DCLF::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)))
+			if (SceneRenderer::IsDclfSegment(static_cast<RenderGraphRuntime::Segment>(segment)))
 				builds += a_host.BuildGeneration(RenderGraphRuntime::EpochOf(static_cast<RenderGraphRuntime::Segment>(segment)));
 		return builds;
 	}
@@ -141,7 +141,7 @@ namespace DCLF
 				const auto epoch = RenderGraphRuntime::EpochOf(kind);
 				const std::uint64_t staged = host->StagedGeneration(epoch);
 				next.epochBuilds[segment] = staged ? staged : host->BuildGeneration(epoch);
-				if (DCLF::IsDclfSegment(kind))
+				if (SceneRenderer::IsDclfSegment(kind))
 					next.buildGeneration += next.epochBuilds[segment];
 			}
 			if (auto* descriptors = host->Descriptors()) {

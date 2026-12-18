@@ -6,6 +6,7 @@
 // This header is light, so the LOD feature's capture can call in.
 
 #include "SceneRenderer/Api/EntryRanges.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <memory>

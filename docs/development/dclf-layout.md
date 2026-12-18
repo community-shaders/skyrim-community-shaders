@@ -79,7 +79,7 @@ beyond them only the graph conditions, the coverage, the revision's recordings, 
 maps' readiness and the draw families' decision (a family without `main.direct` is the engine's) branch on the mode.
 
 The shadow engine's epoch half is a feature too, `Features/Shadows/Engine` ("shadow-epochs", namespace
-`DCLF::Features::Shadows::Engine`): the shadow epoch's passes (`ShadowBuildDrawsPass`, `ShadowViewPass`, in `namespace DCLF::Draws`;
+`DCLF::Features::Shadows::Engine`): the shadow epoch's passes (`ShadowBuildDrawsPass`, `ShadowViewPass`, in `namespace SceneRenderer::Draws`;
 the latched copies; the index pool's copies and the culling counters' readback through Core's factories: `shadows.*`), which draw the
 occlusion maps with the shadow views, and its frame points, which `FrameDriver` calls at the engine's shadow points through the shadow
 epochs contract (`Api/ShadowEpochs.h`): the views' coverage and the shadow frame begun, the occlusion maps' readiness (at the shadow

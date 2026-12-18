@@ -7,6 +7,7 @@
 #include "SceneRenderer/EngineAccess/RenderThreadBudget.h"
 #include "SceneRenderer/EngineAccess/ShellState.h"
 #include "SceneRenderer/Render/IndirectDraws.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
 

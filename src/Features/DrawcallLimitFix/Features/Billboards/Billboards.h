@@ -5,6 +5,7 @@
 // See dclf-architecture.md, "Billboards and aligned particles".
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Billboards
 {

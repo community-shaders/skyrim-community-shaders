@@ -20,7 +20,7 @@
 #include <bit>
 #include <vector>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	// Each handler takes the values it compares into scratch on PRE and pushes on POST, on the writer's thread.
 	namespace
@@ -668,7 +668,7 @@ namespace DCLF::Scene
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	// A contributed node's list edit, from a feature's own hooks.
 	void PushNodeUpdate(const RE::NiAVObject* a_node, std::uint32_t a_fields)
@@ -677,7 +677,7 @@ namespace DCLF::Extensions
 	}
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	/**
 	 * @brief Fade resets, after SWF made the store: currentFade (+0x130) stored inline as 0 or 1, then frame bit 14 set or cleared.
@@ -739,7 +739,7 @@ namespace DCLF::Scene
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	// Pushes for the features' engine hooks, onto the scene's stack and Core's channels.
 

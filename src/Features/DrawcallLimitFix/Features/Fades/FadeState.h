@@ -6,6 +6,7 @@
 #include <string>
 
 #include "SceneRenderer/Scene/Model/Records.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF
 {

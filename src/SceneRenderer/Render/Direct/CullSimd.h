@@ -10,7 +10,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace DCLF::Direct::Simd
+namespace SceneRenderer::Direct::Simd
 {
 	/** @brief A batch's sphere columns. */
 	using Spheres = org::cpu::Spheres;

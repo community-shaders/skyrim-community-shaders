@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	void LightVolumeSink::Put(const LightVolume& a_volume)
 	{
@@ -24,7 +24,7 @@ namespace DCLF::Api
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	static_assert(sizeof(Api::LightVolume::sphere) == sizeof(Draws::GpuShadowVolume::sphere) &&
 				  sizeof(Api::LightVolume::planes) == sizeof(Draws::GpuShadowVolume::planes));

@@ -13,7 +13,7 @@
 
 #include <ORGModuleServices/Async/ThreadLogs.h>
 
-namespace DCLF::ScenePublish::LightLane
+namespace SceneRenderer::ScenePublish::LightLane
 {
 	Counters g_counts;
 

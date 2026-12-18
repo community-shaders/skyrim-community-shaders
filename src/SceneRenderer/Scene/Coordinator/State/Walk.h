@@ -5,7 +5,7 @@
 
 #include "SceneRenderer/Extensions/ClassifyInputs.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorWalk
 	{

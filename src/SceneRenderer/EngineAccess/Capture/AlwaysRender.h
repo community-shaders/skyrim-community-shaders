@@ -8,7 +8,7 @@
 // writer's thread. At an entry its records are seeded as an in-world attach seeds them, and it counts as in the world. At an exit
 // it leaves the world, unless an attach has put it under a room again.
 
-namespace DCLF::AlwaysRender
+namespace SceneRenderer::AlwaysRender
 {
 	/** @brief Subscribes to SWF_EVENT_ALWAYS_RENDER at install. SWF_CAP_ALWAYS_RENDER is one of SceneWriter::kRequiredCaps. */
 	void Install();

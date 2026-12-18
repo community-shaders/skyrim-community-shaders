@@ -5,6 +5,7 @@
 // another camera, which DCLF's main view already draws.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <string>

@@ -9,7 +9,7 @@ namespace org
 	struct EpochRecording;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief The shadow view slot sizes the revision code asks the frame to make buffers for. The latest request wins. */
 	struct ShadowSlotsRequest

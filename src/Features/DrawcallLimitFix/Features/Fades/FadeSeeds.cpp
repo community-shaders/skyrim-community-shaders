@@ -14,6 +14,7 @@
 #include "SceneRenderer/Runtime/KeptState.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 #include <utility>
@@ -64,7 +65,7 @@ namespace DCLF::Features::Fades
 		 */
 		void FadeSeedsFrameStart(const Api::FrameRowSetFrameStart& a_start)
 		{
-			const DCLF::Engine::LiveReads::HookScope hook;
+			const SceneRenderer::Engine::LiveReads::HookScope hook;
 			auto seeds = Scene::FrameView::Get().TakeComponentSeeds(Scene::FadeRootComponentId());
 			// A seed is drawn before FadeStateCS has stepped its generation, so it takes what the engine's OnVisible does before the
 			// node's first draw: a node last visible more than a frame ago goes straight to 1 or 0 by its fade value, and a tree or plant
@@ -75,7 +76,7 @@ namespace DCLF::Features::Fades
 				if (!seed.node)
 					continue;
 				// A detached node can outlive its reference: ReferenceOf gives it only while the node is attached.
-				if (const auto* reference = DCLF::Engine::Lifetime::ReferenceOf(*seed.node); reference && reference->IsActor())
+				if (const auto* reference = SceneRenderer::Engine::Lifetime::ReferenceOf(*seed.node); reference && reference->IsActor())
 					RecheckFadeAmount(seed.node.get());
 				auto& copy = unsentSeeds.emplace_back();
 				std::memcpy(copy.bytes.data(), static_cast<const void*>(seed.node.get()), FadeState::NodeBytes(FadeState::PlanOf(*seed.node)));

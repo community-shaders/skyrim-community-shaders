@@ -4,6 +4,7 @@
 // Registered so the reflection's faces, drawn before the main pass captures, read them too. Its occlusion map lives in Features/OcclusionMaps.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

@@ -18,7 +18,7 @@
 #include <atomic>
 #include <cmath>
 
-namespace DCLF::ScenePublish::ValueLane
+namespace SceneRenderer::ScenePublish::ValueLane
 {
 	namespace
 	{

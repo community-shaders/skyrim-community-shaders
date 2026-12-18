@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace RE
 {

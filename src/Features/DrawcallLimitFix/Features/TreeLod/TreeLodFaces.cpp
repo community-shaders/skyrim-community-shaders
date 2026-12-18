@@ -17,6 +17,7 @@
 #include "SceneRenderer/Render/Revision/Shapes.h"
 
 #include "RenderGraph/ComputeProgram.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
@@ -29,7 +30,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -52,7 +53,7 @@ namespace DCLF::Draws
 		{
 			std::shared_ptr<const ComputeProgram> program;
 			std::shared_ptr<const org::LatchBlock> latch;
-			Features::TreeLod::TreeLodCullConstants constants{};
+			DCLF::Features::TreeLod::TreeLodCullConstants constants{};
 			std::uint32_t faces = 0;
 			std::uint32_t groups = 0;
 		};
@@ -61,7 +62,7 @@ namespace DCLF::Draws
 		class TreeCullPass final : public org::TypedRenderGraphPass<TreeCullPass, TreePrepared, TreeBindings>
 		{
 		public:
-			TreeCullPass(std::shared_ptr<ViewResources> a_resources, std::shared_ptr<const Features::TreeLod::TreeLodTables> a_tables) :
+			TreeCullPass(std::shared_ptr<ViewResources> a_resources, std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> a_tables) :
 				resources(std::move(a_resources)), tables(std::move(a_tables)) {}
 
 			TreeBindings Declare(org::PassBuilder& a_builder)
@@ -91,7 +92,7 @@ namespace DCLF::Draws
 				prepared.faces = resources->traits->faces;
 				auto& constants = prepared.constants;
 				constants.phase = 1;
-				constants.retestOffset = static_cast<std::uint32_t>(sizeof(TreeInstances::VisibleHeader));  // never written: no occlusion test
+				constants.retestOffset = static_cast<std::uint32_t>(sizeof(DCLF::TreeInstances::VisibleHeader));  // never written: no occlusion test
 				return prepared;
 			}
 
@@ -113,14 +114,14 @@ namespace DCLF::Draws
 					constants.latchOffset = region + f * static_cast<std::uint32_t>(sizeof(BuildDrawsLatch));
 					constants.drawIndex = a_recording.Index(a_bindings.rows[f]);
 					constants.visibleIndex = a_recording.Index(a_bindings.visible[f]);
-					commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, Features::TreeLod::kTreeLodCullConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
+					commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, DCLF::Features::TreeLod::kTreeLodCullConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
 					commands.Dispatch(a_prepared.groups, 1, 1);
 				}
 			}
 
 		private:
 			std::shared_ptr<ViewResources> resources;
-			std::shared_ptr<const Features::TreeLod::TreeLodTables> tables;
+			std::shared_ptr<const DCLF::Features::TreeLod::TreeLodTables> tables;
 		};
 	}
 }

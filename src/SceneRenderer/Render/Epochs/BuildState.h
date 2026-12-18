@@ -25,7 +25,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief The shadow view slots' buffers and shadow maps as the render thread last made them. A shadow build declares

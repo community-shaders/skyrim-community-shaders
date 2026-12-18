@@ -5,7 +5,7 @@
 #include "Utils/Zones.h"
 #include "SceneRenderer/Observe/DrawEvents.h"
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -118,7 +118,7 @@ namespace DCLF::Draws
 		}
 		s.cursor.Advance(a_tables.changeLog);
 		TracyCZoneEnd(updateRecordsZone);
-		Diagnostics::Notify(Diagnostics::StoreUpdated<ObjectRecordStore>{ s, a_tables, a_frame });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::StoreUpdated<ObjectRecordStore>{ s, a_tables, a_frame });
 		{
 			DCLF_ZONE("CS.DCLF.Build.Objects.Snapshot");
 			a_out = s.records.View();
@@ -177,7 +177,7 @@ namespace DCLF::Draws
 					s.rewritten += s.packed.Set(g, pack(g)) ? 1u : 0u;
 		}
 		s.cursor.Advance(a_tables.geometryLog);
-		Diagnostics::Notify(Diagnostics::StoreUpdated<GeometryStore>{ s, a_tables, a_frame });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::StoreUpdated<GeometryStore>{ s, a_tables, a_frame });
 		a_out.slots = s.packed.View();
 	}
 }

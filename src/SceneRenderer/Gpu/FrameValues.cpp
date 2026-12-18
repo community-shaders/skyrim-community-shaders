@@ -2,7 +2,7 @@
 
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -330,7 +330,7 @@ namespace DCLF
 				SkinPartitionWatch::NoteHolder(&geometry, a_item.skinPartition);
 			const float* current = nullptr;
 			const float* previous = nullptr;
-			if (!DCLF::SkinPalettes::Sample(geometry, a_item.boneRows, current, previous))
+			if (!SceneRenderer::SkinPalettes::Sample(geometry, a_item.boneRows, current, previous))
 				return;
 			const auto* currentRows = reinterpret_cast<const PaletteRow*>(current);
 			const auto* previousRows = reinterpret_cast<const PaletteRow*>(previous);

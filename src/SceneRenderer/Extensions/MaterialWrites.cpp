@@ -4,7 +4,7 @@
 
 #include <atomic>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

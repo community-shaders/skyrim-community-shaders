@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace DCLF::Policy
+namespace SceneRenderer::Policy
 {
 	/**
 	 * @brief Questions where an observer changes what the main path does, such as a parity that needs the engine's own result.

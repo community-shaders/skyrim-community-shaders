@@ -17,6 +17,7 @@
 #include "Features/ViewAtmosphere/ORGViewAtmosphereReflection.h"
 #include "RenderGraph/Native/Native.h"
 #include "RenderGraph/PublishedResources.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <format>
 

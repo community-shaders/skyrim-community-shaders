@@ -21,6 +21,7 @@
 #include "State.h"
 #include "Utils/Logging.h"
 #include "Utils/VersionedRelocation.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <rhi_helpers.h>
 

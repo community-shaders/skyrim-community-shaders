@@ -10,20 +10,21 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Shadows::Local
 {
 	std::uint32_t EngineFocusTargetCount()
 	{
-		return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount);
+		return SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kFocusTargetCount);
 	}
 
 	const RE::NiAVObject* EngineFocusTarget(std::uint32_t a_index)
 	{
-		const auto* targets = DCLF::Engine::Global<const std::byte*>(DCLF::Engine::Address::kFocusTargets);
+		const auto* targets = SceneRenderer::Engine::Global<const std::byte*>(SceneRenderer::Engine::Address::kFocusTargets);
 		if (!targets || a_index >= EngineFocusTargetCount())
 			return nullptr;
-		return DCLF::Engine::At<const RE::NiAVObject*>(targets, std::size_t(a_index) * 16 + 8);
+		return SceneRenderer::Engine::At<const RE::NiAVObject*>(targets, std::size_t(a_index) * 16 + 8);
 	}
 
 	FocusFrame& FocusBoard()

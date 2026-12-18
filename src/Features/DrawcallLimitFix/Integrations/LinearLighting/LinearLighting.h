@@ -5,8 +5,9 @@
 // Lighting's SpecularColor (LightingMaterialUpload), and the working space the Effect port and the shading rows convert with.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	struct MaterialContributorSamples;
 }

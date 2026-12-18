@@ -29,6 +29,7 @@
 #include "RenderGraph/SharedConstants.h"
 #include "Utils/Hash.h"
 #include "Utils/Logging.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/PassBuilders.h>

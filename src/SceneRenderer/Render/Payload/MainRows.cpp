@@ -3,7 +3,7 @@
 #include "SceneRenderer/Render/Payload/MainRows.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{

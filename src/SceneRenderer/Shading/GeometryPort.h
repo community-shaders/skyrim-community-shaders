@@ -14,7 +14,7 @@ namespace RE
 	class BSLight;
 }
 
-namespace DCLF::GeometryPort
+namespace SceneRenderer::GeometryPort
 {
 	/**
 	 * @brief The render flags the native main pass hands SetupGeometry: 0x41, or 0x45 for blended decals.

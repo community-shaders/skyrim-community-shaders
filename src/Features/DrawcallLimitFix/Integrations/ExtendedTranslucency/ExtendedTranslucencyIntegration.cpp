@@ -5,6 +5,7 @@
 #include "SceneRenderer/Extensions/ObjectContributors.h"
 
 #include "Features/ExtendedTranslucency.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

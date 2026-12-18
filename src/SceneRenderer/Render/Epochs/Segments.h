@@ -2,7 +2,7 @@
 
 #include "RenderGraph/RenderGraphRuntime.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	* @brief Whether a render graph segment is one of DCLF's epochs, not a CS stage's.

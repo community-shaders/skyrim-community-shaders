@@ -25,7 +25,7 @@ namespace RE
 	class BSShaderMaterial;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief A lookup table: 64 entries a chunk, shared copy-on-write with published copies. Sharing is decided by a stamp that

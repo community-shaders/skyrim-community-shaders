@@ -24,7 +24,7 @@ namespace RE
 	class NiNode;
 }
 
-namespace DCLF::SceneCapture
+namespace SceneRenderer::SceneCapture
 {
 	struct Update;
 	struct Records;
@@ -65,7 +65,7 @@ namespace DCLF::SceneCapture
 *   calling thread) and refreshed by the publishes of the keys their writers move them under, the hidden bit's scene updates and each
 *   light's own world update (a flicker). The main thread keeps them (SceneLightLane.h), for it reads them right after the seal.
 */
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	/** @brief The row's other half: sunEntry, lodFadeNode and forwardSort, in the row's order. */
 	inline constexpr std::size_t kHalfFloats = 12;

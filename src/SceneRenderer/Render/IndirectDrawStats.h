@@ -8,7 +8,7 @@
 
 #include "SceneRenderer/Scene/Model/Records.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Why an epoch did not draw an object candidate. */
 	enum class DrawSkip : std::uint32_t

@@ -9,12 +9,12 @@
 #include <string>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct GpuShadowVolume;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief Where a sample puts its volumes: the colour commit's list, one GpuShadowVolume per put, in order.
@@ -33,7 +33,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The contribution's entry. Every field keeps its default when none is registered. */
 	struct LightVolumesEntry

@@ -2,6 +2,7 @@
 #include "SceneRenderer/Observe/ReportSchedule.h"
 
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsState.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 // The draws' build lines for the render thread's report.
 

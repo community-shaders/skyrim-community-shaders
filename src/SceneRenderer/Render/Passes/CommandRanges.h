@@ -3,7 +3,7 @@
 // The GPU counter ranges graph-recorded draws push into their command buffers, for a counters capture or a timestamp trace
 // (RemoteControl's GpuCounters). The shell sets them at static initialisation; while unset, no range is pushed.
 
-namespace DCLF::Draws::CommandRanges
+namespace SceneRenderer::Draws::CommandRanges
 {
 	struct Hooks
 	{

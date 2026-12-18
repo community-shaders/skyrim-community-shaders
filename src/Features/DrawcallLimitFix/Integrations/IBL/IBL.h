@@ -4,6 +4,7 @@
 // The water reflection's prepass binds them too, so the reflection's faces, drawn before the main pass captures, need them registered.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

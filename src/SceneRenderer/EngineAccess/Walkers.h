@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::Engine
+namespace SceneRenderer::Engine
 {
 	/** @brief The deepest parent chain a walk follows. Anything longer is not the scene graph. */
 	inline constexpr std::uint32_t kMaxParentDepth = 64;

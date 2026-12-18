@@ -12,6 +12,7 @@
 
 #include "RenderGraph/Frame/Recipe.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Schedule
 {

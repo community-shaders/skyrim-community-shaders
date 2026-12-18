@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	ConstantMirror& ConstantMirror::Get()
 	{

@@ -3,7 +3,7 @@
 
 #include <atomic>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{

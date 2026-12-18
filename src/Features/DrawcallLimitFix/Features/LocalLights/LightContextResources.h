@@ -3,12 +3,13 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class InstallContext;
 }
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 }

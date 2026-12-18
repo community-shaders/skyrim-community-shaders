@@ -12,7 +12,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Most table families, because a SceneFit bounds each one's rows. Grow this before registering more. */
 	inline constexpr std::uint32_t kTableFamilySlots = 4;

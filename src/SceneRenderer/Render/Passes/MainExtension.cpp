@@ -9,7 +9,7 @@
 
 #include <Render/RenderGraph/RenderGraph.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief The buffers a main commit may latch into, which its latched copies declare. */
 	std::vector<LatchedTarget> MainLatchedTargets(const Resources& a_resources)

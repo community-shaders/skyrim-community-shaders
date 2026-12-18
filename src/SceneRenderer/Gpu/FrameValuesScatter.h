@@ -14,12 +14,12 @@ namespace org
 	class RenderPass;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class PassContext;
 }
 
-namespace DCLF::FrameValuesScatter
+namespace SceneRenderer::FrameValuesScatter
 {
 	/** @brief The scatter pass, or null before the scene's set is made. Core registers it in the shadow and depth epochs. */
 	std::shared_ptr<org::RenderPass> MakePass(const Api::PassContext& a_context);

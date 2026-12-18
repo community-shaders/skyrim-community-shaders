@@ -12,7 +12,7 @@
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 
 	namespace Draws
@@ -250,9 +250,9 @@ namespace DCLF
 			return std::as_bytes(std::span(&Snapshot::FrameCamera::Main().data, 1));
 		}
 
-		void PerFrameBlock(const ShadowCameras::Camera& a_camera, std::span<const std::byte> a_frame, bool a_jitter, const PreviousCamera* a_previous, std::byte* a_out)
+		void PerFrameBlock(const DCLF::ShadowCameras::Camera& a_camera, std::span<const std::byte> a_frame, bool a_jitter, const PreviousCamera* a_previous, std::byte* a_out)
 		{
-			std::memcpy(a_out, a_frame.data(), ShadowCameras::kBlockBytes);
+			std::memcpy(a_out, a_frame.data(), DCLF::ShadowCameras::kBlockBytes);
 			auto* out = reinterpret_cast<float*>(a_out);
 			Snapshot::FrameCamera::Previous previous{};
 			if (a_previous)
@@ -375,13 +375,13 @@ namespace DCLF
 					if (LatchFrameBuffer(frame, frameBuffer, contents))
 						state.frameTextures[frameBuffer.textureRegister] = frameBuffer.copy->GetSRVInfo(0).slot.index;
 					else
-						state.frameTextures[frameBuffer.textureRegister] = GpuTextures::Get().NullBufferIndex(false);
+						state.frameTextures[frameBuffer.textureRegister] = DCLF::GpuTextures::Get().NullBufferIndex(false);
 				}
 			}
 			const auto shared = SharedDataBlock(), feature = FeatureDataBlock();
 			const std::uint32_t psMask = (1u << kPerFrameVertexRegister) | (shared.empty() ? 0u : 1u << kSharedDataRegister) | (feature.empty() ? 0u : 1u << kFeatureDataRegister);
 			const std::uint32_t vsMask = (1u << kPerFrameVertexRegister) | (1u << kFrameFogRegister) | (psMask & kStageSharedBlocks);
-			auto& textures = GpuTextures::Get();
+			auto& textures = DCLF::GpuTextures::Get();
 			const std::uint32_t nullIndex = textures.NullIndex() != kInvalidIndex ? textures.NullIndex() : 0u;
 			const DrawBindings record = FrameRecordOf(own->frameConstantsAddress, own->frameConstantsRef, *own->frameBlocks, vsMask, psMask, state.frameTextures, nullIndex, *InstalledPayload(),
 				{ FrameValues::Get().PlacementsIndex(), FrameValues::Get().PalettesIndex(), FrameValues::Get().ShadingIndex() }, adopted, *scene, frameNumber);

@@ -22,7 +22,7 @@
 * A hook that came before the index with a light, or with the keys that the light has now, doesn't find it. So the owner reads what is new in an index itself, after it published that
 * one: whoever wrote before finds the index too late, but is seen by that read. Whoever writes after finds the light.
 */
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	/** @brief A hook's read of a light. With keys: those its writers publish it under, and after them the objects above it, come as bytes. */
 	template <class Value>

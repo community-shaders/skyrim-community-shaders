@@ -31,7 +31,7 @@ namespace org::services
 	class NamedVersions;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct BuildState;
 	struct GraphConditions;
@@ -42,7 +42,7 @@ namespace DCLF::Draws
 	struct ViewResources;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a pass's setup gets on the render thread: the device and the scene's tables as far as they are made. */
 	class PassSetup
@@ -137,7 +137,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief Registers a graph resource under a_id. The graph then holds it strongly, tracks it and tags its memory with the id.

@@ -29,7 +29,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	class FrameBlockViews;
 	struct GraphConditions;

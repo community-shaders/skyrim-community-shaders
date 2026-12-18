@@ -12,7 +12,7 @@ mechanism is, why it exists, what it costs, and what would remove it. Concrete b
 render frame it names, then is released on a lane's drain:
 
 -   The engine lane takes scene publications, writer holds, materials and single engine references
-    (`DCLF::EngineReleases` in `Core/Engine/EngineReleases.h`, about 25 files push to it). The main thread drains it in an idle
+    (`SceneRenderer::EngineReleases` in `Core/Engine/EngineReleases.h`, about 25 files push to it). The main thread drains it in an idle
     callback (`MainTick::AddIdle` in `Snapshot/Publication.cpp`) after the update's frame jobs are joined.
 -   The frame lane takes each frame's holders: snapshots, DCLF's frame tickets and installed frames, a few an update. The main
     thread drains it right before the engine lane, without a budget, so the engine lane's backlog never holds a frame's state

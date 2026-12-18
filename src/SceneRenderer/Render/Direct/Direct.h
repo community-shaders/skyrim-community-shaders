@@ -30,19 +30,19 @@ namespace org::services
 	struct PublishedBufferVersion;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct DrawSequence;  // Core/Scene/Model/Records.h
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct GpuCascade;
 	struct GpuShadowVolume;
 	struct SunEntryProcess;
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	struct StrictGates;  // Cull.h
 

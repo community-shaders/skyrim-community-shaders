@@ -1,6 +1,7 @@
 // Forward feature registration: object classes, the trigger and report lines.
 
 #include "Features/DrawcallLimitFix/Features/Forward/Forward.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Forward
 {

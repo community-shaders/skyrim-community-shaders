@@ -8,7 +8,7 @@
 
 #include <cstdint>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct StreamViews;
 }

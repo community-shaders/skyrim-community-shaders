@@ -11,7 +11,7 @@
 #include <span>
 #include <string>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Most classify inputs, one bit each in a set. Grow this before registering more. */
 	inline constexpr std::size_t kClassifyInputSlots = 8;

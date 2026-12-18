@@ -1,6 +1,7 @@
 // MainView: the main view's draw passes and the main pass's points (see MainView.h).
 
 #include "Features/DrawcallLimitFix/Features/MainView/MainView.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::MainView
 {

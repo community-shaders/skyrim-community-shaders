@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContext.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <bit>

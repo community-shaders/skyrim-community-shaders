@@ -1108,17 +1108,17 @@ namespace RenderGraph::Engine::ImageSpace
 				return;
 			}
 			const auto draw = StepSource::DrawGeometry();
-			const auto* shape = static_cast<const DCLF::Family::TriShape*>(draw.shape);
+			const auto* shape = static_cast<const SceneRenderer::Family::TriShape*>(draw.shape);
 			ID3D11ShaderResourceView* view = nullptr;
 			std::int32_t input = -1;
 			StepSource::SpriteTexture(input, view);
-			DCLF::Family::Geometry geometry;
-			auto owners = std::make_shared<DCLF::Family::Owners>();
+			SceneRenderer::Family::Geometry geometry;
+			auto owners = std::make_shared<SceneRenderer::Family::Owners>();
 			std::string detail;
-			const auto result = DCLF::Family::LatchGeometry(shape, 0, draw.triangles, ~std::uint64_t(0), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, *owners, &detail);
-			if (result != DCLF::Family::GeometryResult::Ok) {
+			const auto result = SceneRenderer::Family::LatchGeometry(shape, 0, draw.triangles, ~std::uint64_t(0), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, geometry, *owners, &detail);
+			if (result != SceneRenderer::Family::GeometryResult::Ok) {
 				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,
-					fmt::format("a lens flare sprite's quad could not be staged: {} ({}); it draws nothing", DCLF::Family::ReasonOf(result), detail));
+					fmt::format("a lens flare sprite's quad could not be staged: {} ({}); it draws nothing", SceneRenderer::Family::ReasonOf(result), detail));
 				return;
 			}
 			// The vertex stage finds a vertex's sprite by dividing by one count, so every sprite must draw as many vertices.

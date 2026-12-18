@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Skins/Skins.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Skins
 {

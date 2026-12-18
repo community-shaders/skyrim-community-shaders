@@ -18,7 +18,7 @@
 
 #include "RenderGraph/Frame/FrameDriver.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{
@@ -61,7 +61,7 @@ namespace DCLF::Scene
 		// During a load the batch applies as usual. Only the pacing differs, one pass a Present and frame start.
 		if (channels.loadingSeen.load(std::memory_order_acquire))
 			++pumpStats.loading;
-		Diagnostics::Notify(Diagnostics::EventsCollecting{ *this });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::EventsCollecting{ *this });
 		auto batch = std::make_shared<EventBatch>();
 		// A throw hands the batch and its engine references to the render thread, never destroys it here.
 		BatchUnwindGuard unwindGuard(batch);
@@ -425,7 +425,7 @@ namespace DCLF::Scene
 		DCLF_ZONE("CS.DCLF.Scene.LoadPrewarm");
 		auto& w = loadPrewarm;
 		// Each import is kept while the load and its hold last, so the registry still has it when the bindings ask.
-		w.replies.Drain([&](GpuTextures::Reply&& a_reply) {
+		w.replies.Drain([&](DCLF::GpuTextures::Reply&& a_reply) {
 			if (a_reply.cookie != w.cookie)
 				return;
 			if (a_reply.binding.owner) {
@@ -453,7 +453,7 @@ namespace DCLF::Scene
 					continue;
 				// The record holds a reference on the view, so it is alive here. The request takes its own.
 				TextureStreaming::RequestBase(view);
-				GpuTextures::Get().Request(view, GpuTextures::Tag(GpuTextures::Source::Material), w.replies, w.cookie);
+				DCLF::GpuTextures::Get().Request(view, DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::Material), w.replies, w.cookie);
 				++w.requested;
 			}
 	}
@@ -471,7 +471,7 @@ namespace DCLF::Scene
 		a.mirrorCaptures += captures.size();
 		a.mirrorRecords += records;
 		mirrorPreps.resize(captures.size());
-		const std::uint32_t frame = DCLF::SceneClock::Step();
+		const std::uint32_t frame = SceneRenderer::SceneClock::Step();
 		const std::size_t jobs = captures.size() * SceneMirror::kTypes;
 		auto body = [&](std::size_t a_begin, std::size_t a_end) {
 			DCLF_ZONE("CS.DCLF.Scene.Mirror.PrepareShards");
@@ -528,7 +528,7 @@ namespace DCLF::Scene
 					SceneCapture::Update copy = a_event.update;
 					std::get<SceneCapture::GeometryRecord>(copy.record).key = sharers[i];
 					const auto [sharerType, sharer] = a_mirror.UpdateTaking(copy);
-					Diagnostics::Notify(Diagnostics::MirrorUpdateApplied{ sharerType, sharer, a_event.update.fields });
+					DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorUpdateApplied{ sharerType, sharer, a_event.update.fields });
 					if (sharer)
 						a_mirrorSkinGeometries.insert(sharer);
 				}
@@ -536,7 +536,7 @@ namespace DCLF::Scene
 					skinUpdate->key = sharers.front();
 			}
 			const auto [type, key] = a_mirror.UpdateTaking(a_event.update);
-			Diagnostics::Notify(Diagnostics::MirrorUpdateApplied{ type, key, a_event.update.fields });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorUpdateApplied{ type, key, a_event.update.fields });
 			// Entries named by a trait or skin input are classified again at the next delta walk, not polled every frame. So is a geometry
 			// whose renderer field changed alone (Extensions::PushPaletteUnitsUpdate): its geometry slot and palette block come from its
 			// palette units, which only a full write reads.
@@ -626,7 +626,7 @@ namespace DCLF::Scene
 		assert(nextPrep == mirrorPreps.size());
 		mirrorPreps.clear();
 		attachStats.mirrorApplyMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - applyStart).count();
-		Diagnostics::Notify(Diagnostics::MirrorEventsApplied{ *this, std::span(a_batch.channelKeys).first(Extensions::RegisteredEngineChannels().size()) });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorEventsApplied{ *this, std::span(a_batch.channelKeys).first(Extensions::RegisteredEngineChannels().size()) });
 	}
 
 	void Coordinator::DetachFromMirror(const void* a_root, std::uint64_t a_sequence)

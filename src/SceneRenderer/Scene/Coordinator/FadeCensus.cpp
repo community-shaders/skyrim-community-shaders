@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{

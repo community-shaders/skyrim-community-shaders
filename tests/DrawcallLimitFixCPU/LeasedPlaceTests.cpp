@@ -50,7 +50,7 @@ namespace
 			auto r = row;
 			auto t = record;
 			a_plant(r, t);
-			Expect(DCLF::GeometryOutsideLease(r, t, a_vertices, a_indices), a_want, a_case);
+			Expect(SceneRenderer::GeometryOutsideLease(r, t, a_vertices, a_indices), a_want, a_case);
 		};
 		outside(nullptr, "a right slot", [](Row&, Record&) {});
 		outside(nullptr, "a smaller buffer in a larger range", [](Row& r, Record& t) { r.vertexBufferSize -= 4, t.vertexBytes -= 4; });
@@ -67,16 +67,16 @@ namespace
 		outside("the record's indices", "the record's index ref", [](Row&, Record& t) { ++t.indexRef.viewSlot; });
 		outside("the record's indices", "the record's index address", [](Row&, Record& t) { t.indexAddress += 4; });
 		// The lease went and the row stayed.
-		Expect(DCLF::GeometryOutsideLease(row, record, Place{}, a_indices), "the row's vertex ref", "no vertex lease");
-		Expect(DCLF::GeometryOutsideLease(row, record, a_vertices, Place{}), "the row's index address", "no index lease");
-		Expect(DCLF::GeometryOutsideLease(Row{}, Record{}, Place{}, Place{}), nullptr, "a free slot");
-		Expect(DCLF::GeometryOutsideLease(Row{}, Record{}, a_vertices, a_indices), nullptr, "a slot without refs");
+		Expect(SceneRenderer::GeometryOutsideLease(row, record, Place{}, a_indices), "the row's vertex ref", "no vertex lease");
+		Expect(SceneRenderer::GeometryOutsideLease(row, record, a_vertices, Place{}), "the row's index address", "no index lease");
+		Expect(SceneRenderer::GeometryOutsideLease(Row{}, Record{}, Place{}, Place{}), nullptr, "a free slot");
+		Expect(SceneRenderer::GeometryOutsideLease(Row{}, Record{}, a_vertices, a_indices), nullptr, "a slot without refs");
 
 		const MeshRow mesh{ a_vertices.ref, a_indices.ref, 24 };
-		Expect(DCLF::MeshOutsideLease(mesh, a_vertices, a_indices), nullptr, "a right mesh");
-		Expect(DCLF::MeshOutsideLease(mesh, a_indices, a_indices), "the row's vertex ref", "a mesh over another's vertices");
-		Expect(DCLF::MeshOutsideLease(mesh, a_vertices, Place{}), "the row's index ref", "a mesh without its index lease");
-		Expect(DCLF::MeshOutsideLease(MeshRow{}, Place{}, Place{}), nullptr, "a free mesh slot");
+		Expect(SceneRenderer::MeshOutsideLease(mesh, a_vertices, a_indices), nullptr, "a right mesh");
+		Expect(SceneRenderer::MeshOutsideLease(mesh, a_indices, a_indices), "the row's vertex ref", "a mesh over another's vertices");
+		Expect(SceneRenderer::MeshOutsideLease(mesh, a_vertices, Place{}), "the row's index ref", "a mesh without its index lease");
+		Expect(SceneRenderer::MeshOutsideLease(MeshRow{}, Place{}, Place{}), nullptr, "a free mesh slot");
 	}
 }
 

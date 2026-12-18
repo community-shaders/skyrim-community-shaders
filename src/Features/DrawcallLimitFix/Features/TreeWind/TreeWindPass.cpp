@@ -8,6 +8,7 @@
 #include "SceneRenderer/Render/Resources/Helpers.h"
 
 #include "RenderGraph/ComputeProgram.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <rhi.h>
@@ -18,7 +19,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct TreeWindBindings
 	{
@@ -29,7 +30,7 @@ namespace DCLF::Draws
 	struct TreeWindFramePrepared
 	{
 		std::shared_ptr<const ComputeProgram> program;
-		Features::TreeWind::TreeWindConstants constants{};
+		DCLF::Features::TreeWind::TreeWindConstants constants{};
 		std::uint32_t groups = 0;
 	};
 
@@ -40,7 +41,7 @@ namespace DCLF::Draws
 	class TreeWindPass final : public org::TypedRenderGraphPass<TreeWindPass, TreeWindFramePrepared, TreeWindBindings>
 	{
 	public:
-		explicit TreeWindPass(std::shared_ptr<const Features::TreeWind::TreeWindScene> a_scene) :
+		explicit TreeWindPass(std::shared_ptr<const DCLF::Features::TreeWind::TreeWindScene> a_scene) :
 			scene(std::move(a_scene)) {}
 
 		TreeWindBindings Declare(org::PassBuilder& a_builder)
@@ -67,7 +68,7 @@ namespace DCLF::Draws
 			// Full capacity. The shader stops at the count.
 			const std::uint64_t trees = std::min({ NamedUnitsOf(a_preparation, scene->trees), NamedUnitsOf(a_preparation, scene->treeClocks),
 				NamedUnitsOf(a_preparation, scene->treeWindRows[0]), NamedUnitsOf(a_preparation, scene->treeWindRows[1]) });
-			constexpr std::uint32_t group = Features::TreeWind::kTreeWindGroup;
+			constexpr std::uint32_t group = DCLF::Features::TreeWind::kTreeWindGroup;
 			prepared.groups = static_cast<std::uint32_t>((trees + 1 + group - 1) / group);
 			return prepared;
 		}
@@ -85,12 +86,12 @@ namespace DCLF::Draws
 			auto& commands = a_recording.Commands();
 			commands.BindLayout(a_frame.program->layout->GetHandle());
 			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
-			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, Features::TreeWind::kTreeWindConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
+			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, DCLF::Features::TreeWind::kTreeWindConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
 			commands.Dispatch(a_frame.groups, 1, 1);
 		}
 
 	private:
-		std::shared_ptr<const Features::TreeWind::TreeWindScene> scene;
+		std::shared_ptr<const DCLF::Features::TreeWind::TreeWindScene> scene;
 	};
 }
 

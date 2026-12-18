@@ -25,8 +25,8 @@
 
 namespace
 {
-	using namespace DCLF;
-	using namespace DCLF::ScenePublish;
+	using namespace SceneRenderer;
+	using namespace SceneRenderer::ScenePublish;
 
 	std::string g_case;
 

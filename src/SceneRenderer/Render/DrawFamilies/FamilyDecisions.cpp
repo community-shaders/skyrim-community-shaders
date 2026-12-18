@@ -6,7 +6,7 @@
 
 #include <algorithm>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	bool DrawFamilyFrame::Pipelines(bool a_drawable) const
 	{
@@ -42,7 +42,7 @@ namespace DCLF::Api
 	}
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	void IndirectDraws::PublishFamilyRenderState()
 	{

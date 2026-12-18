@@ -9,6 +9,7 @@
 
 #include "SceneRenderer/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Features/Particles/ParticleSnapshots.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <string>

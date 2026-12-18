@@ -17,7 +17,7 @@
 #include <cstring>
 #include <initializer_list>
 
-namespace DCLF::MaterialPort
+namespace SceneRenderer::MaterialPort
 {
 	namespace
 	{

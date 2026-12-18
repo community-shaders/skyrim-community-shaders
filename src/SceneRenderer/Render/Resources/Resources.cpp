@@ -29,7 +29,7 @@
 #include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/RenderGraph/RenderGraphExtension.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -145,7 +145,7 @@ namespace DCLF::Draws
 	}
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	ShadowLatchLayout InitialShadowLatchLayout()
 	{
@@ -435,7 +435,7 @@ namespace DCLF::Draws
 	}
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -820,7 +820,7 @@ namespace DCLF
 			}
 		}
 		s.cursor.Advance(a_tables.changeLog);
-		Diagnostics::Notify(Diagnostics::StoreUpdated<DrawBoundStore>{ s, a_tables, producer.frame });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::StoreUpdated<DrawBoundStore>{ s, a_tables, producer.frame });
 	}
 
 	bool IndirectDraws::Impl::EnsureSceneBuffers(rhi::Device a_device)
@@ -1289,7 +1289,7 @@ namespace DCLF
 	}
 }
 
-DCLF::PassStatsCapture::Sample DCLF::PassStatsCapture::Read()
+SceneRenderer::PassStatsCapture::Sample SceneRenderer::PassStatsCapture::Read()
 {
 	std::shared_ptr<Draws::PassStats> stats;
 	{

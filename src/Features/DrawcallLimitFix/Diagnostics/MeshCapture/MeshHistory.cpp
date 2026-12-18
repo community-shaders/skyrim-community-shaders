@@ -3,6 +3,7 @@
 #include "Globals.h"
 #include "EnginePorts/Buffers/GeometryHistory.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Diagnostics::MeshHistory
 {

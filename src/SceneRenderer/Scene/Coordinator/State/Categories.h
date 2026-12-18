@@ -3,7 +3,7 @@
 // The category nodes the tracked content hangs under, the portal graphs' roots and the CategoryRoot views' roots.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorCategories
 	{

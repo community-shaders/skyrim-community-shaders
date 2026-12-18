@@ -12,7 +12,7 @@
  * @brief The pulled builds' source rewrite. Standard library only, with the game's inputs in Options, so the game and
  * tools/shader-compare make the same source from the same file.
  */
-namespace DCLF::PulledSource
+namespace SceneRenderer::PulledSource
 {
 	struct Options
 	{

@@ -5,6 +5,7 @@
 
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenSpaceShadows/ORGScreenSpaceShadows.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::ScreenSpaceShadows
 {

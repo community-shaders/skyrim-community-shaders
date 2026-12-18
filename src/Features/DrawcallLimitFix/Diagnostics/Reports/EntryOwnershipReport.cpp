@@ -4,6 +4,7 @@
 #include "SceneRenderer/Handoff/EntryOwnership.h"
 #include "SceneRenderer/Observe/Observation.h"
 #include "SceneRenderer/Observe/ReportSchedule.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Reports
 {

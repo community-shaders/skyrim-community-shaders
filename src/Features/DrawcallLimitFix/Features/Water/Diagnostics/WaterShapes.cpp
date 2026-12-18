@@ -14,6 +14,7 @@
 #include "Features/DrawcallLimitFix/Features/Lod/LodGateTrace.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>
@@ -106,7 +107,7 @@ namespace DCLF::Features::Water::Shapes
 		}
 
 		/** @brief BuildDrawsCS's Culled with the colour latch: the planes, then the bound's corners against the view's clip volume. */
-		bool FrustumCulled(const ::DCLF::Draws::BuildDrawsLatch& a_latch, const float a_bound[4])
+		bool FrustumCulled(const ::SceneRenderer::Draws::BuildDrawsLatch& a_latch, const float a_bound[4])
 		{
 			const float radius = a_bound[3], margin = a_latch.cullEye[3];
 			for (std::uint32_t p = 0; p < 6; ++p) {
@@ -155,7 +156,7 @@ namespace DCLF::Features::Water::Shapes
 		{
 			std::string note;  // why there are no words, empty when there are
 			std::vector<std::uint32_t> words;
-			::DCLF::Draws::BuildDrawsLatch latch{};
+			::SceneRenderer::Draws::BuildDrawsLatch latch{};
 			bool haveLatch = false;
 			org::async::KeptElements<BindlessPlacement> rows;
 		};
@@ -174,7 +175,7 @@ namespace DCLF::Features::Water::Shapes
 			}
 			try {
 				::DCLF::Diagnostics::MeshCapture::WaitForGpu("the capture's water shapes");
-				const auto buffer = ::DCLF::Draws::Target(draws->resources->visibility);
+				const auto buffer = ::SceneRenderer::Draws::Target(draws->resources->visibility);
 				if (!buffer) {
 					out.note = "skipped: no visibility buffer";
 					return out;

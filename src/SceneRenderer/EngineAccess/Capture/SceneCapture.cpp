@@ -32,7 +32,7 @@
 #include <chrono>
 #include <cstring>
 
-namespace DCLF::SceneCapture
+namespace SceneRenderer::SceneCapture
 {
 	namespace
 	{

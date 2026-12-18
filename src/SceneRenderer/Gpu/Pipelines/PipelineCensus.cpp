@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::PipelineCensus
+namespace SceneRenderer::PipelineCensus
 {
 	namespace
 	{

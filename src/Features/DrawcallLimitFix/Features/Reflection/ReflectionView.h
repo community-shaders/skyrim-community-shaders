@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Features/Reflection/Reflection.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "SceneRenderer/Api/Views.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <d3d11.h>
 #include <winrt/base.h>

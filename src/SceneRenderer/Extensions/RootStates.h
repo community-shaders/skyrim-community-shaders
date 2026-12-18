@@ -11,7 +11,7 @@
 #include <span>
 #include <string>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 	struct FrameGlobals;
@@ -25,7 +25,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief The listed roots of one tables, valid while those tables are held. The producer fills rows, nodes and index.
@@ -66,7 +66,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The contribution's entry, with its name owned. */
 	struct RootStatesEntry

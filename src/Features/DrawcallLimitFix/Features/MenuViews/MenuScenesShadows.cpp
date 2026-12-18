@@ -18,6 +18,7 @@
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 #include "Utils/Logging.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <format>
 #include <memory>

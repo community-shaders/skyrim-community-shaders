@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Adds likely neighbours of the keys already in the set. Run it after the manifest sources. */
 	class PipelineCombinationExpander final : public PipelineKeySource

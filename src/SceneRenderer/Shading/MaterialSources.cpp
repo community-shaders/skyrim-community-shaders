@@ -27,7 +27,7 @@
 #include "Globals.h"
 #include "SceneRenderer/Observe/Observation.h"
 
-namespace DCLF::MaterialSources
+namespace SceneRenderer::MaterialSources
 {
 	namespace
 	{

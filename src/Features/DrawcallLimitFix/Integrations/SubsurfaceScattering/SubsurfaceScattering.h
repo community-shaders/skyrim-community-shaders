@@ -5,6 +5,7 @@
 // captured with the node's record, and an IsBeastRace Lighting object flag set per join.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

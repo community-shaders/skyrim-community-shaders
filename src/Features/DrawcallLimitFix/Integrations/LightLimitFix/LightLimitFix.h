@@ -6,6 +6,7 @@
 // and the local shadow cache (t102, t103) as frame textures for its graph path.
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 

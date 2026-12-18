@@ -29,7 +29,7 @@
 #include <vector>
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace PipelinePrecompileDetail
 	{
@@ -321,7 +321,7 @@ namespace DCLF
 		// come from the manifest lines instead, and are checked once the render thread reads them.
 		auto& input = impl->renderInput;
 		if (!input.lighting) {
-			static const REL::Relocation<RE::BSShader**> lightingShader{ REL::Offset(DCLF::Engine::Address::kLightingShader) };
+			static const REL::Relocation<RE::BSShader**> lightingShader{ REL::Offset(SceneRenderer::Engine::Address::kLightingShader) };
 			if (auto* shader = *lightingShader.get(); shader && shader->shaderType.get() == RE::BSShader::Type::Lighting)
 				input.lighting = shader;
 		}

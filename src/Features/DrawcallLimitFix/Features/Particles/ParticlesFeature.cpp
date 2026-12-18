@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Features/Particles/Particles.h"
 #include "Features/DrawcallLimitFix/Features/Particles/MasterParticles.h"
 #include "SceneRenderer/Settings/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Particles
 {

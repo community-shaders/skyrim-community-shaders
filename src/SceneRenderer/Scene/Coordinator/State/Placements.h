@@ -4,7 +4,7 @@
 // still roots, and move events.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorPlacements
 	{

@@ -3,7 +3,7 @@
 // The hidden events: the entries by the nodes on their chain, and the hidden stores announced again at a later capture.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorHidden
 	{

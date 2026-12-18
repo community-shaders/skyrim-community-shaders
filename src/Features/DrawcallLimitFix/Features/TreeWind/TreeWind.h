@@ -10,6 +10,7 @@
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"  // the texture registers, the record flags
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeLodWind.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstddef>
 #include <cstdint>

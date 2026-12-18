@@ -7,7 +7,7 @@
 #include <optional>
 #include <vector>
 
-namespace DCLF::FrameSource
+namespace SceneRenderer::FrameSource
 {
 	namespace
 	{

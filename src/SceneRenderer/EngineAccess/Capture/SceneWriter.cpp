@@ -5,7 +5,7 @@
 
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF::SceneWriter
+namespace SceneRenderer::SceneWriter
 {
 	namespace
 	{

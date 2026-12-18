@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Resources/Buffers/Buffer.h>

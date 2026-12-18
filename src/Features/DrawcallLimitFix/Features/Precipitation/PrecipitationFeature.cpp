@@ -2,6 +2,7 @@
 // PrecipitationNative.cpp, the graph side PrecipitationDraws.cpp.
 
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstring>
 #include <string>

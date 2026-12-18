@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	StageLayout MakeStageLayout(std::uint32_t a_count, std::span<const std::pair<std::uint32_t, std::uint32_t>> a_sized, std::span<const std::uint32_t> a_scratch)
 	{
@@ -30,7 +30,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{
@@ -163,7 +163,7 @@ namespace DCLF::Extensions
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	std::uint8_t MaterialPortEvaluation::Port() const { return snapshot.port; }
 	std::uint32_t MaterialPortEvaluation::Size() const { return snapshot.size; }

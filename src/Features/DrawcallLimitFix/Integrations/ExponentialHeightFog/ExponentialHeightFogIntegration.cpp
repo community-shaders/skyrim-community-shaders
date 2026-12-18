@@ -5,6 +5,7 @@
 
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExponentialHeightFog/ORGExponentialHeightFog.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::ExponentialHeightFog
 {

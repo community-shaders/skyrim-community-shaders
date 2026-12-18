@@ -49,7 +49,7 @@ struct DrawcallLimitFix : Feature
 	/** @brief Any thread. */
 	PipelinePrecompileProgress GetPipelinePrecompileProgress() const;
 
-	/** @brief Play's pipeline builds and shader stages (DCLF::GetForegroundBuildProgress), for the overlay. */
+	/** @brief Play's pipeline builds and shader stages (SceneRenderer::GetForegroundBuildProgress), for the overlay. */
 	struct PlayPipelineProgress
 	{
 		bool active = false;  // builds queued or running
@@ -134,11 +134,11 @@ struct DrawcallLimitFix : Feature
 	void OnNativeGameHalfStart();
 	/**
 	* @brief Native, render owner: a routed render's DCLF frame start, before the render's Renderer::Begin (ExpectTicket: the Begin's
-	* revision adopts the ticket's scene) and after it (the render half of a_ticket, a DCLF::FrameTicket made by the game half).
+	* revision adopts the ticket's scene) and after it (the render half of a_ticket, a SceneRenderer::FrameTicket made by the game half).
 	*/
 	void ExpectNativeTicket(std::shared_ptr<const void> a_ticket);
 	void BeginNativeRenderHalf();
-	/** @brief Native, game thread: the ticket the last game half made (a DCLF::FrameTicket), null without DCLF. */
+	/** @brief Native, game thread: the ticket the last game half made (a SceneRenderer::FrameTicket), null without DCLF. */
 	std::shared_ptr<const void> NativeGameTicket() const;
 	/** @brief Native, game thread, at a publish: a_old's routed snapshot was never rendered; a_fresh's ticket takes its scene if it has none. */
 	void NativeTicketSuperseded(const std::shared_ptr<const void>& a_old, const std::shared_ptr<const void>& a_fresh);
@@ -152,8 +152,8 @@ struct DrawcallLimitFix : Feature
 	 */
 	enum OcclusionMap : std::uint32_t
 	{
-		kSkyOcclusion = 0,            // DCLF::Api::OcclusionMap::Sky
-		kPrecipitationOcclusion = 1,  // DCLF::Api::OcclusionMap::Precipitation
+		kSkyOcclusion = 0,            // SceneRenderer::Api::OcclusionMap::Sky
+		kPrecipitationOcclusion = 1,  // SceneRenderer::Api::OcclusionMap::Precipitation
 	};
 	/** @brief Before the shadow maps. Whether this frame's shadow epoch draws the map. Occluders still joining are left out until they join. */
 	bool OcclusionReady(OcclusionMap a_map);

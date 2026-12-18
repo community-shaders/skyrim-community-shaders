@@ -12,7 +12,7 @@ namespace org
 	class RenderPass;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/PassContext.h.
 	class PassContext;

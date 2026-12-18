@@ -21,13 +21,13 @@ namespace RE
 	class NiNode;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 	struct PipelineCatalog;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a view's work gets at its point. */
 	class ViewPointContext
@@ -89,7 +89,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	inline constexpr std::size_t kEngineViews = static_cast<std::size_t>(Api::EngineView::Count);
 	inline constexpr std::size_t kViewPoints = static_cast<std::size_t>(Api::ViewPoint::Count);

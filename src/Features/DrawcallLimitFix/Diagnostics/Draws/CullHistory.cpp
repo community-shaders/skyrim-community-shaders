@@ -1,4 +1,5 @@
 #include "CullHistory.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <deque>
 #include <mutex>

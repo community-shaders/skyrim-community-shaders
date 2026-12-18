@@ -12,7 +12,7 @@
 
 #include <ORGModuleServices/Async/SerializedTaskPump.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -47,7 +47,7 @@ namespace DCLF
 						const unsigned spare = executor.Workers() > executor.FrameJobs() ? executor.Workers() - executor.FrameJobs() : 1u;
 						return (std::max)(1u, (std::min)(executor.BackgroundLimit(), spare));
 					},
-				.recordStats = [] { return Diagnostics::Observe().stats; },
+				.recordStats = [] { return DCLF::Diagnostics::Observe().stats; },
 			});
 			return *pump;
 		}

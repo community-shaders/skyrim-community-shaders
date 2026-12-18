@@ -4,13 +4,14 @@
 // epoch draws its sequences once more, each by itself, over the finished depth. Covers the GPU-driven Z-prepass's bucket draws.
 
 #include "SceneRenderer/Scene/Model/Records.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class PassContext;
 	class PassOut;

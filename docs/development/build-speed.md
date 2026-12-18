@@ -97,7 +97,7 @@ a drive `W:`.
   Vulkan's headers (volk must come first, and it hides Vulkan's exported functions, which `Features/Upscaling` calls).
 - **File-local names in DCLF and `src/RenderGraph` must be unique within their batch.** Prefer names that say what they are
   (`kInputSlots`, `ContributorTable()`) over generic ones (`kSlots`, `Table()`, `State()`, `Resolved`) in anonymous namespaces,
-  and qualify namespaces that a sibling file could shadow (`DCLF::Engine::`, not `Engine::`, under
+  and qualify namespaces that a sibling file could shadow (`SceneRenderer::Engine::`, not `Engine::`, under
   `DCLF::Features::Shadows`). Adding a file can split or extend a batch, so a clash can appear in a neighbour you did not touch:
   rename the newer name.
 - **A unity build hides a missing include** (an earlier file in the batch included it). The PR preset and CI build without unity

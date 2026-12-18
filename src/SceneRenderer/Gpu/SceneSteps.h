@@ -11,7 +11,7 @@
 
 // How a job's scene table gets from the main thread's cut to its readers: the main thread sends a cut and runs on, the lane that owns the
 // composed state makes the table, and the readers are called with it. No engine types.
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	/** @brief Where the tests stop a thread between two steps. Nothing in the plugin. */
 	struct NoStops

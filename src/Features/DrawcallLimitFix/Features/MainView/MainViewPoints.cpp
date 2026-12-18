@@ -11,6 +11,7 @@
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/Tripwire/GuestDevice.h"
 #include "RenderGraph/Fatal.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <d3d11.h>
 

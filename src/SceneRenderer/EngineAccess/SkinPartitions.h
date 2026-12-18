@@ -6,7 +6,7 @@
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/Scene/Model/Records.h"
 
-namespace DCLF::SkinPartitions
+namespace SceneRenderer::SkinPartitions
 {
 	// NiSkinPartition::Unk_25 (AE 140d43a10) draws partition i when this table is non-zero at (index + singleLevel * 4) * 3 + the
 	// partition's LOD byte (+0x42). Read from AE 1.6.1170 at 0x14202a030, which nothing writes.

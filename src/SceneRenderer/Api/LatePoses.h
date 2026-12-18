@@ -11,7 +11,7 @@
 
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief A late pose contribution.

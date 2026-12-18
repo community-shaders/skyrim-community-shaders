@@ -56,6 +56,7 @@
 #include "Vram/DxvkMemory.h"
 #include "Vram/ProcessMemory.h"
 #include "Vram/VramLedger.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
 

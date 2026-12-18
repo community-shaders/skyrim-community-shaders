@@ -6,7 +6,7 @@
 
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief a_bytes bytes at a_ref lie in a_place, which has a ref, an address and a size. */
 	template <class Place>

@@ -31,7 +31,7 @@
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Tracy/TracyC.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	using org::async::RevisionFragment;
 
@@ -632,7 +632,7 @@ namespace DCLF
 		snapshot->publication = b.work->publication;
 		snapshot->draws = b.draws;
 		if (b.draws && b.draws->streams)
-			Diagnostics::Notify(Diagnostics::GeometryPosted{ *b.draws->streams });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::GeometryPosted{ *b.draws->streams });
 		b.drawsPosted = true;
 		snapshot->payload = b.payload;
 		snapshot->revision = std::move(a_revision);
@@ -710,7 +710,7 @@ namespace DCLF
 				posting.buffersSerial = versions->Serial();
 			posting.frameVersions = snapshot->frameVersions;
 			for (std::uint32_t segment = 0; segment < static_cast<std::uint32_t>(RenderGraphRuntime::Segment::Count); ++segment)
-				if (const auto kind = static_cast<RenderGraphRuntime::Segment>(segment); DCLF::IsDclfSegment(kind))
+				if (const auto kind = static_cast<RenderGraphRuntime::Segment>(segment); SceneRenderer::IsDclfSegment(kind))
 					posting.builds.emplace_back(RenderGraphRuntime::EpochOf(kind), snapshot->epochBuilds[segment]);
 		}
 		posting.value = std::move(snapshot);
@@ -919,7 +919,7 @@ namespace DCLF
 		if (auto* host = RenderGraphRuntime::Get().Host())
 			for (std::uint32_t segment = 0; segment < static_cast<std::uint32_t>(RenderGraphRuntime::Segment::Count); ++segment) {
 				const auto kind = static_cast<RenderGraphRuntime::Segment>(segment);
-				if (DCLF::IsDclfSegment(kind) && adopted->epochBuilds[segment] != host->BuildGeneration(RenderGraphRuntime::EpochOf(kind)))
+				if (SceneRenderer::IsDclfSegment(kind) && adopted->epochBuilds[segment] != host->BuildGeneration(RenderGraphRuntime::EpochOf(kind)))
 					return false;
 			}
 		return true;

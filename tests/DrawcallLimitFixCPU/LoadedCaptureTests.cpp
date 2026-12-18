@@ -31,7 +31,7 @@ namespace
 		std::abort();
 	}
 
-	using Stamps = DCLF::WriteStamps<10>;
+	using Stamps = SceneRenderer::WriteStamps<10>;
 
 	// ---- One object, its hooks, a loader and an attach, as steps that a test can put in any order.
 
@@ -153,7 +153,7 @@ namespace
 	void Threads()
 	{
 		constexpr int kRounds = 200'000;
-		static DCLF::WriteStamps<> stamps;
+		static SceneRenderer::WriteStamps<> stamps;
 		static std::atomic<int> value{ 0 };  // relaxed: a plain mov
 		static std::atomic<std::uint64_t> sequence{ 0 };
 		static std::uint64_t writeNumber = 0;
@@ -234,15 +234,15 @@ namespace
 	};
 	struct SharedAttach
 	{
-		DCLF::LoadedKeys<Stamps> keys;
-		DCLF::LoadedVerdict verdict;
+		SceneRenderer::LoadedKeys<Stamps> keys;
+		SceneRenderer::LoadedVerdict verdict;
 		int named = 0, value = 0;
 		std::uint64_t number = 0;
 	};
 
 	std::vector<std::function<void()>> SharedLoadThenAttach(SharedWorld& a_world, SharedAttach& a_attach, RepairFault a_fault)
 	{
-		using Property = DCLF::LoadedKeys<Stamps>::Property;
+		using Property = SceneRenderer::LoadedKeys<Stamps>::Property;
 		const auto stampProperty = [&] { a_attach.keys.properties.push_back(Property{ { &a_world.Named(), a_world.stamps.Of(&a_world.Named()) }, 0 }); };
 		const auto take = [&] {
 			a_attach.named = a_world.Named();
@@ -251,7 +251,7 @@ namespace
 		};
 		const auto read = [&] { a_attach.value = a_world.Value(a_attach.named); };
 		const auto number = [&] { a_attach.number = ++a_world.sequence; };
-		const auto judge = [&] { a_attach.verdict = DCLF::JudgeLoaded(a_world.stamps, a_attach.keys, [](std::size_t) { return false; }); };
+		const auto judge = [&] { a_attach.verdict = SceneRenderer::JudgeLoaded(a_world.stamps, a_attach.keys, [](std::size_t) { return false; }); };
 		const auto nameAgain = [&, a_fault] {
 			if (!a_attach.verdict.properties.empty() && a_fault != RepairFault::KeepsMaterial)
 				a_attach.named = a_world.Named();
@@ -334,7 +334,7 @@ namespace
 		const auto object = [](std::uintptr_t a_index) { return reinterpret_cast<const void*>(0x10000 + a_index * 16); };
 		const void *node = object(0), *skin = object(1), *swapped = object(2), *kept = object(3), *other = object(4), *alpha = object(5), *oldMaterial = object(6),
 				   *material = object(7), *unviewed = object(8);
-		using Keys = DCLF::LoadedKeys<Stamps>;
+		using Keys = SceneRenderer::LoadedKeys<Stamps>;
 		const auto key = [&](const void* a_key) { return Keys::Key{ a_key, stamps.Of(a_key) }; };
 		const auto load = [&] {
 			Keys keys;
@@ -345,7 +345,7 @@ namespace
 			return keys;
 		};
 		const auto judge = [&](const Keys& a_keys, std::size_t a_changed = ~std::size_t{ 0 }) {
-			return DCLF::JudgeLoaded(stamps, a_keys, [=](std::size_t a_at) { return a_at == a_changed; });
+			return SceneRenderer::JudgeLoaded(stamps, a_keys, [=](std::size_t a_at) { return a_at == a_changed; });
 		};
 		using Indices = std::vector<std::uint32_t>;
 		using Used = std::vector<std::uint8_t>;
@@ -384,7 +384,7 @@ namespace
 
 	void Table()
 	{
-		DCLF::LoadedTable<Entry> table;
+		SceneRenderer::LoadedTable<Entry> table;
 		int a = 0, b = 0, c = 0;
 		const auto put = [&](const void* a_root, int a_id, std::uint64_t a_now) { return table.Put(a_root, std::make_unique<Entry>(Entry{ a_id }), a_now, 100); };
 		Require(!put(&a, 1, 10) && !put(&b, 2, 20) && !put(&c, 3, 30), "a new root replaces nothing");
@@ -411,7 +411,7 @@ namespace
 	void TableLoad()
 	{
 		constexpr int kThreads = 4, kRoots = 20'000;
-		DCLF::LoadedTable<Entry> table(kThreads * kRoots);
+		SceneRenderer::LoadedTable<Entry> table(kThreads * kRoots);
 		static std::array<char, kThreads * kRoots> roots;
 		std::atomic<std::size_t> out{ 0 };
 		std::atomic<bool> loading{ true };
@@ -445,7 +445,7 @@ namespace
 	void TableRace()
 	{
 		constexpr int kRounds = 20'000;
-		DCLF::LoadedTable<Entry> table;
+		SceneRenderer::LoadedTable<Entry> table;
 		int root = 0;
 		std::barrier start(2), end(2);
 		std::size_t expired = 0;
@@ -468,10 +468,10 @@ namespace
 
 	void Notes()
 	{
-		using DCLF::NoteKind;
-		DCLF::WriteNotes notes;
+		using SceneRenderer::NoteKind;
+		SceneRenderer::WriteNotes notes;
 		int key = 0, other = 0;
-		const auto writer = [] { return DCLF::NoteWriter{ 7 }; };
+		const auto writer = [] { return SceneRenderer::NoteWriter{ 7 }; };
 		Require(!notes.Add(&key, NoteKind::Node, 1, writer), "an unwatched key keeps nothing");
 		const auto before = notes.Now();
 		notes.Watch(&key);
@@ -479,7 +479,7 @@ namespace
 		Require(notes.Covered(&key, NoteKind::Node, 1, before) == 0, "no write yet");
 		notes.Add(&key, NoteKind::Node, 0b0110, writer);
 		const auto between = notes.Now();
-		std::vector<DCLF::WriteNotes::Note> by;
+		std::vector<SceneRenderer::WriteNotes::Note> by;
 		Require(notes.Covered(&key, NoteKind::Node, 0b1110, before, &by) == 0b0110 && by.size() == 1 && by[0].writer.event == 7,
 			"a write covers its own fields and names its hook");
 		Require(notes.Covered(&key, NoteKind::Alpha, 0b1110, before) == 0, "a write of another record covers nothing");
@@ -514,7 +514,7 @@ namespace
 		std::vector<const void*> writes(kWrites);
 		for (auto& write : writes)
 			write = keys[random() % keys.size()];
-		static DCLF::WriteStamps<> stamps;
+		static SceneRenderer::WriteStamps<> stamps;
 		const auto mark = NsEach(kWrites, [&] {
 			for (const void* key : writes)
 				stamps.Mark(key);
@@ -542,12 +542,12 @@ namespace
 		});
 		std::printf("test of one key at the attach: %.1f ns\n", test);
 		for (const std::size_t held : { std::size_t{ 0 }, std::size_t{ 60'000 } }) {
-			DCLF::WriteNotes notes;
+			SceneRenderer::WriteNotes notes;
 			for (std::size_t key = 0; key < held; ++key)
 				notes.Watch(reinterpret_cast<const void*>(0x20000000000ull + key * 256));
 			const auto look = NsEach(kWrites, [&] {
 				for (const void* key : writes)
-					notes.Add(key, DCLF::NoteKind::Node, 1, [] { return DCLF::NoteWriter{}; });
+					notes.Add(key, SceneRenderer::NoteKind::Node, 1, [] { return SceneRenderer::NoteWriter{}; });
 			});
 			std::printf("look-up in a locked table of %zu keys: %.1f ns\n", held, look);
 		}

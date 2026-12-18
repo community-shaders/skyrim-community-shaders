@@ -13,7 +13,7 @@
 
 #include <ankerl/unordered_dense.h>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{

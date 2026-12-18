@@ -9,7 +9,7 @@ namespace RE
 	class BSGeometry;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief The DCLF set: the objects DCLF draws, by phase.

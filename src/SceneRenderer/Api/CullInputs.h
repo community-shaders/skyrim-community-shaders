@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/CullInputs.h.
 	class RootProgramsJudge;

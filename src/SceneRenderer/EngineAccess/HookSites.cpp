@@ -10,7 +10,7 @@
 
 #include <tlhelp32.h>
 
-namespace DCLF::HookSites
+namespace SceneRenderer::HookSites
 {
 	namespace
 	{

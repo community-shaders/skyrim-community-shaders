@@ -14,7 +14,7 @@
 * frame. A setup that runs later, in a frame (the scene tables, the main resources, a pass's state), reads it with Get(), which
 * never builds. A failed build is fatal at the join.
 */
-namespace DCLF::SetupPrograms
+namespace SceneRenderer::SetupPrograms
 {
 	namespace Detail
 	{

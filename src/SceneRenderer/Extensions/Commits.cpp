@@ -3,7 +3,7 @@
 #include "SceneRenderer/Extensions/Commits.h"
 #include "SceneRenderer/Extensions/Registry.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	void RunCommitHooks(const Api::CommitContext& a_commit)
 	{

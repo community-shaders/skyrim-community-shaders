@@ -124,12 +124,12 @@ void Skin::PruneGeometries()
 
 void Skin::RevalidateOwners(const Snapshot::FrameSnapshot* a_snapshot)
 {
-	using DCLF::WriterPublish::ActorReader;
-	using DCLF::WriterPublish::ReaderCheck;
+	using SceneRenderer::WriterPublish::ActorReader;
+	using SceneRenderer::WriterPublish::ReaderCheck;
 	std::lock_guard lock(mutex);
 	// A recorded geometry's owner and compatibility come from its surface record. One without a record is asked itself: its actor hasn't
 	// published since the geometry was keyed, or DCLF draws nothing of it.
-	const auto* records = a_snapshot ? DCLF::WriterPublish::ReadActors(a_snapshot->sim.get()) : nullptr;
+	const auto* records = a_snapshot ? SceneRenderer::WriterPublish::ReadActors(a_snapshot->sim.get()) : nullptr;
 	std::uint64_t fromRecord = 0, noRecord = 0;
 	for (auto& [geometry, entry] : geometries) {
 		const auto* published = records ? records->Find(geometry) : nullptr;
@@ -141,8 +141,8 @@ void Skin::RevalidateOwners(const Snapshot::FrameSnapshot* a_snapshot)
 		++noRecord;
 		entry.stale = IsStale(geometry, entry);
 	}
-	DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::FromRecord, fromRecord);
-	DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::NoRecord, noRecord);
+	SceneRenderer::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::FromRecord, fromRecord);
+	SceneRenderer::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::NoRecord, noRecord);
 }
 
 bool Skin::IsStale(RE::BSGeometry* a_geometry, const GeometryEntry& a_entry)

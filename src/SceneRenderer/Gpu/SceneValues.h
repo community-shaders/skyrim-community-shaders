@@ -16,7 +16,7 @@
 #include <vector>
 
 // The scene's values as of one cut, for as long as a job keeps them, while the lane that owns them writes the next ones. No engine types.
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	/** @brief Values of several kinds by key, and what changed of them. */
 	template <class... Kinds>

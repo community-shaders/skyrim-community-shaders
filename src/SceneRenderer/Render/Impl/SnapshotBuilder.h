@@ -4,7 +4,7 @@
 
 #include "RenderGraph/Frame/Starvation.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Direct
 	{

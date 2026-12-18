@@ -10,7 +10,7 @@
 #include <numeric>
 #include <Tracy/Tracy.hpp>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{

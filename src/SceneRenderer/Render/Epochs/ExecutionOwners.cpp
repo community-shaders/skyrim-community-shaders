@@ -4,7 +4,7 @@
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/Runtime/ResourceCleanupQueue.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	ExecutionOwners ExecutionOwners::Make()
 	{
@@ -23,6 +23,6 @@ namespace DCLF::Draws
 	void ExecutionOwners::Seal(SceneBuffers* a_scene)
 	{
 		if (a_scene)
-			Add(a_scene->content.Snapshot([](std::vector<std::shared_ptr<const void>> a_owners) { return GpuTextures::Get().Seal(std::move(a_owners)); }));
+			Add(a_scene->content.Snapshot([](std::vector<std::shared_ptr<const void>> a_owners) { return DCLF::GpuTextures::Get().Seal(std::move(a_owners)); }));
 	}
 }

@@ -22,20 +22,20 @@
 #include <span>
 #include <string>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct BindlessPlacement;
 	struct EntrySpace;
 	struct SceneTables;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct BuildDrawsLatch;
 	struct SceneBuffers;
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	/**
 	 * @brief A cull job's output memory for one frame slot (OMS's bump arena). A CulledBatch stays put until Reset at the slot's

@@ -5,7 +5,7 @@
 
 #include "SceneRenderer/Settings/Toggles.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	bool IndirectDraws::ResolveViewFaces(Api::EngineView a_view, bool a_on, const PipelineCatalog* a_catalog)
 	{

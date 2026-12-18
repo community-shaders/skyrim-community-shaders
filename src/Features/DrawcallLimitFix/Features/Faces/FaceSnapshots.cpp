@@ -7,6 +7,7 @@
 #include "SceneRenderer/EngineAccess/Walkers.h"
 #include "SceneRenderer/EngineAccess/HookSites.h"
 #include "SceneRenderer/Settings/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <ORGModuleServices/Async/LeasedArraySlots.h>
 
 #include <algorithm>

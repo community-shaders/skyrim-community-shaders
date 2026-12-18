@@ -41,12 +41,12 @@
 #include <mutex>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct SceneTables;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct ViewResources;
 	class FrameBlockViews;
@@ -376,7 +376,7 @@ namespace DCLF::Draws
 		/** @brief CS_DCLF_PASS_STATS: the statistics are on for the session and logged. */
 		static bool Enabled()
 		{
-			return Diagnostics::Observe().passStats;
+			return DCLF::Diagnostics::Observe().passStats;
 		}
 
 		/** @brief Whether the passes record their queries now. A change re-records the passes (their revision includes it). */
@@ -464,8 +464,8 @@ namespace DCLF::Draws
 					resource.Unmap(0, 0);
 				}
 			}
-			if (a_kind == kColour && samples[kColour] >= Reports::Interval() && Enabled()) {
-				Diagnostics::Notify(Diagnostics::PassStatsReport{ totals, samples });
+			if (a_kind == kColour && samples[kColour] >= DCLF::Reports::Interval() && Enabled()) {
+				DCLF::Diagnostics::Notify(DCLF::Diagnostics::PassStatsReport{ totals, samples });
 				totals = {};
 				samples = {};
 			}

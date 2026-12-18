@@ -14,7 +14,7 @@
 #include "SceneRenderer/Observe/Hooks.h"
 #include "SceneRenderer/Observe/MirrorEvents.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -141,7 +141,7 @@ namespace DCLF
 			a_record.sequence = sequence;
 			if constexpr (requires { a_record.writer; }) {
 				a_record.writer = 1;
-				a_record.writtenFrame = DCLF::SceneClock::Step();
+				a_record.writtenFrame = SceneRenderer::SceneClock::Step();
 			}
 		};
 		assert(!a_prepared || (a_prepared->nodes.size() == a_records.nodes.size() && a_prepared->geometries.size() == a_records.geometries.size() &&
@@ -211,7 +211,7 @@ namespace DCLF
 			for (const auto& n : a_records.nodes)
 				if (const auto it = left.find(n.key); it != left.end() && it->second > sequence)
 					returned.emplace_back(n.key, it->second);
-		Diagnostics::Notify(Diagnostics::MirrorCaptureApplied{ a_records });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorCaptureApplied{ a_records });
 	}
 
 	bool SceneMirror::CapturedAfter(const void* a_key, std::uint64_t a_sequence) const
@@ -313,7 +313,7 @@ namespace DCLF
 			if (nodes.erase(node))
 				recordsLetGo.push_back(node);
 		detachedGeometries.insert(detachedGeometries.end(), a_subtree.geometries.begin(), a_subtree.geometries.end());
-		Diagnostics::Notify(Diagnostics::MirrorDetached{ a_subtree.geometries, a_subtree.nodes });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorDetached{ a_subtree.geometries, a_subtree.nodes });
 	}
 
 	void SceneMirror::NoteDropped(const NodeRecord& a_before, const NodeRecord& a_after, std::uint64_t a_sequence)
@@ -373,7 +373,7 @@ namespace DCLF
 		}
 		++evictions;
 		evictedRecords += records;
-		Diagnostics::Notify(Diagnostics::MirrorEvicted{ a_key, rtti ? rtti->name : nullptr, records, a_what });
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorEvicted{ a_key, rtti ? rtti->name : nullptr, records, a_what });
 		if (firstEviction.empty()) {
 			std::size_t depth = 0;
 			for (const void* at = root->parent; at && depth < 64; at = Node(at) ? Node(at)->parent : nullptr)
@@ -600,7 +600,7 @@ namespace DCLF
 			recordsLetGo.push_back(key);
 		propertiesByMaterial.clear();
 		alphas.clear();
-		Diagnostics::Notify(Diagnostics::MirrorCleared{});
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorCleared{});
 	}
 
 	const NodeRecord* SceneMirror::Node(const void* a_key) const

@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct GpuCascade;
 	struct SunEntryProcess;
@@ -21,7 +21,7 @@ namespace DCLF::ShadowCameras
 	struct Planes;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief Where cascades go: the colour commit's list, one GpuCascade per put, in order. Planes 0-5 are the cull, 6-11 the caster volume.
@@ -33,7 +33,7 @@ namespace DCLF::Api
 		explicit SunCascadeSink(std::vector<Draws::GpuCascade>& a_out) :
 			out(a_out) {}
 
-		void Put(const ShadowCameras::Camera& a_cascade);
+		void Put(const DCLF::ShadowCameras::Camera& a_cascade);
 
 	private:
 		std::vector<Draws::GpuCascade>& out;
@@ -46,14 +46,14 @@ namespace DCLF::Api
 		explicit SunEntryPlanesSink(std::vector<Draws::SunEntryProcess>& a_out) :
 			out(a_out) {}
 
-		void Put(const ShadowCameras::Planes& a_planes);
+		void Put(const DCLF::ShadowCameras::Planes& a_planes);
 
 	private:
 		std::vector<Draws::SunEntryProcess>& out;
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The contribution's entry. Every field keeps its default when none is registered. */
 	struct SunVolumeEntry

@@ -15,7 +15,7 @@
 #include <format>
 #include <span>
 
-namespace DCLF::Runtime
+namespace SceneRenderer::Runtime
 {
 	namespace
 	{

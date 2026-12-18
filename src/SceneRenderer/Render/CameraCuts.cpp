@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <array>
 
-namespace DCLF::CameraCuts
+namespace SceneRenderer::CameraCuts
 {
 	namespace
 	{

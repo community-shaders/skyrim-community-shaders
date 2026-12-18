@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	void ChangedEntriesByScan(const EntrySpace* a_from, const EntrySpace& a_to, std::vector<std::uint32_t>& a_out)
 	{

@@ -4,6 +4,7 @@
 #include "SceneRenderer/Extensions/ShadowViews.h"
 #include "SceneRenderer/Render/FrameDriver.h"
 #include "SceneRenderer/Render/IndirectDraws.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::OcclusionMaps
 {

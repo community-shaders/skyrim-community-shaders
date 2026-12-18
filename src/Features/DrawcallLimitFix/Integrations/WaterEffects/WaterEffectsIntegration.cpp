@@ -4,6 +4,7 @@
 #include "SceneRenderer/Extensions/IntegrationStatus.h"
 
 #include "Features/WaterEffects.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::WaterEffects
 {

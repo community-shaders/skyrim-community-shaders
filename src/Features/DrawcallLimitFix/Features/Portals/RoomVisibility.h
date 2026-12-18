@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::RoomVisibility
 {

@@ -6,6 +6,7 @@
 // native driver's game half for the world, a menu scene's render for its lights. The float math keeps the engine's operation order.
 
 #include <cstdint>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace RE
 {

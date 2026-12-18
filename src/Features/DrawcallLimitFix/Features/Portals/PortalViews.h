@@ -17,6 +17,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalGraph.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace RE
 {
@@ -24,13 +25,16 @@ namespace RE
 	class NiNode;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace Api
 	{
 		class RootProgramsJudge;
 	}
+}
 
+namespace DCLF
+{
 	/**
 	 * @brief A port of the engine's portal and occluder walk for the main camera (FUN_1401a43c0, Traverse FUN_1414a41e0).
 	 * Builds one compound-frustum program per visible room and one for unbound space, using DCLF's own copy of the shape scratch.

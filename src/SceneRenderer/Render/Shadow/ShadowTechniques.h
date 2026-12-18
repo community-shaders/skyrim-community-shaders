@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief The Utility techniques DCLF's shadow, occlusion and refraction pipelines can draw with, and how many came from each. */
 	struct DerivedUtilityTechniques

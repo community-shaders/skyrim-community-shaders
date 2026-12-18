@@ -16,6 +16,7 @@
 #include "Deferred.h"
 #include "Globals.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstring>

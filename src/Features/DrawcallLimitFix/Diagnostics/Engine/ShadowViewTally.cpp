@@ -1,6 +1,7 @@
 // Shadow view tallies, render thread.
 
 #include "ShadowViewTally.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>

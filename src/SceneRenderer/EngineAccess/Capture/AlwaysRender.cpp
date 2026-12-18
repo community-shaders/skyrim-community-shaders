@@ -7,7 +7,7 @@
 #include "SceneRenderer/Gpu/ScenePublish.h"
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF::AlwaysRender
+namespace SceneRenderer::AlwaysRender
 {
 	namespace
 	{

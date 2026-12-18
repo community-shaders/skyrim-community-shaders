@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief The shadow epochs. One contribution only. Render thread, while DCLF runs.

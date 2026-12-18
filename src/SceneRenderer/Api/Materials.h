@@ -15,7 +15,7 @@ namespace RE
 	class BSShaderMaterial;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/Materials.h.
 	class MaterialContributorFrame;

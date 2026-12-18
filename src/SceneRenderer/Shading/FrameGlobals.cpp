@@ -31,7 +31,7 @@
 #include <ankerl/unordered_dense.h>
 #include <atomic>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -247,7 +247,7 @@ namespace DCLF
 		/** @brief The subtree at an engine moment, for the root view's diagnostics. */
 		void NoteSubtreeSynced(const char* a_moment, bool a_frameStart)
 		{
-			Diagnostics::Notify(Diagnostics::RootSubtreeSynced{ a_moment, a_frameStart, subtree.root, subtree.nodes, subtree.culled, subtree.walks, subtree.changes });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::RootSubtreeSynced{ a_moment, a_frameStart, subtree.root, subtree.nodes, subtree.culled, subtree.walks, subtree.changes });
 		}
 
 		// The render thread's latest capture and a few before it. An unscoped reader, which is a defect, may hold one past its replacement.

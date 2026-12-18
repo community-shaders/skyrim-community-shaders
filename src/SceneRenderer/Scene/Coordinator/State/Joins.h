@@ -3,7 +3,7 @@
 // The membership joins: the pass's membership passes, the bind queue and its evaluations, and the patches they make.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorJoins
 	{

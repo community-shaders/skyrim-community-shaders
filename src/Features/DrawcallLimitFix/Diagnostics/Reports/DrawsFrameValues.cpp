@@ -4,6 +4,7 @@
 #include "SceneRenderer/Gpu/FrameData.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/LatePoses/LatePoseOverrides.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 // Frame values and frame data report lines.
 

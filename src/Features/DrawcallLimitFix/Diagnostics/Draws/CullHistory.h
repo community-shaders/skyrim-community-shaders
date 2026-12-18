@@ -4,6 +4,7 @@
 // stage dropped objects in a bad frame: the frustum or portal stamps, the member results, the fade test or the HZB.
 
 #include "SceneRenderer/Render/Resources/GpuLayouts.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstdint>

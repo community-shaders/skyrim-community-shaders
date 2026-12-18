@@ -24,7 +24,7 @@
 #include "Snapshot/Retire.h"
 #include "Utils/MenuState.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Whether DCLF's first claims are installed. Render thread. */
 	bool DrawsWorld()
@@ -45,7 +45,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	FrameView& FrameView::Get()
 	{
@@ -66,7 +66,7 @@ namespace DCLF::Scene
 		frameGlobals = FrameGlobals::Capture();
 		SceneCapture::SetMainThread(::GetCurrentThreadId());
 		if (!t_gameHalf)
-			DCLF::SceneClock::Set(gameStep);
+			SceneRenderer::SceneClock::Set(gameStep);
 		captureNs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - captureStart).count());
 		++captureFrames;
 		// Posted after the capture. The post wakes the pump.
@@ -83,7 +83,7 @@ namespace DCLF::Scene
 		else
 			renderStep = a_ticketStep;
 		renderSerial.fetch_add(1, std::memory_order_acq_rel);
-		DCLF::SceneClock::Set(renderStep);
+		SceneRenderer::SceneClock::Set(renderStep);
 	}
 
 	bool FrameView::GameSide()
@@ -394,7 +394,7 @@ namespace DCLF::Scene
 	}
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	bool InNativeGameHalf()
 	{

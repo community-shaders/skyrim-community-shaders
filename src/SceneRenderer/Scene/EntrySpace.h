@@ -11,7 +11,7 @@
 #include <ankerl/unordered_dense.h>
 
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct EntrySpaceChanges;
 

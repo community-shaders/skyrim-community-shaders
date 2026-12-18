@@ -7,9 +7,9 @@
 
 #include <cstring>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
-	void SunCascadeSink::Put(const ShadowCameras::Camera& a_cascade)
+	void SunCascadeSink::Put(const DCLF::ShadowCameras::Camera& a_cascade)
 	{
 		auto& cascade = out.emplace_back();
 		for (std::uint32_t p = 0; p < 6; ++p) {
@@ -20,7 +20,7 @@ namespace DCLF::Api
 		cascade.masks[1] = a_cascade.caster.mask;
 	}
 
-	void SunEntryPlanesSink::Put(const ShadowCameras::Planes& a_planes)
+	void SunEntryPlanesSink::Put(const DCLF::ShadowCameras::Planes& a_planes)
 	{
 		auto& process = out.emplace_back();
 		for (std::uint32_t p = 0; p < 6; ++p)
@@ -30,7 +30,7 @@ namespace DCLF::Api
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

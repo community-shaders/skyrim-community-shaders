@@ -26,6 +26,7 @@
 #include "Features/RemoteControl/GpuCounters.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/PassBuilders.h>
 #include <Render/LatchBlock.h>
 #include <Render/PreparedTablePublisher.h>
@@ -40,7 +41,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 
 	struct ShadowCasterRowsBindings
@@ -366,7 +367,7 @@ namespace DCLF::Draws
 			}
 			// One plain indexed indirect draw per bucket. A plain draw cannot bind its own vertex buffer, so the vertex stage fetches
 			// through its first instance's caster row (Utility.hlsl, DCLF_PULLED).
-			const RenderGraph::BufferRef casterRowsRef = DCLF::Draws::RecordingBufferRef(a_recording, a_bindings.casterRows);
+			const RenderGraph::BufferRef casterRowsRef = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.casterRows);
 			auto split = [](std::uint32_t* a_words, std::uint64_t a_value) {
 				a_words[0] = static_cast<std::uint32_t>(a_value);
 				a_words[1] = static_cast<std::uint32_t>(a_value >> 32);
@@ -377,8 +378,8 @@ namespace DCLF::Draws
 			const bool d3d12 = ::RenderGraph::Backend::IsD3D12();
 			RenderGraph::BufferRef viewBlocksRef, constantsRef;
 			if (d3d12) {
-				viewBlocksRef = DCLF::Draws::RecordingBufferRef(a_recording, a_bindings.viewBlocks);
-				constantsRef = DCLF::Draws::RecordingBufferRef(a_recording, a_bindings.constants);
+				viewBlocksRef = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.viewBlocks);
+				constantsRef = SceneRenderer::Draws::RecordingBufferRef(a_recording, a_bindings.constants);
 				if (!viewBlocksRef || !constantsRef || !a_prepared.blockViewsMade) {
 					static std::atomic<bool> warned{ false };
 					if (!warned.exchange(true))

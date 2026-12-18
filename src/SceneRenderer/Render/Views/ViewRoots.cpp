@@ -7,7 +7,7 @@
 #include "SceneRenderer/Extensions/Views.h"
 #include "SceneRenderer/Settings/Toggles.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	std::uint32_t IndirectDraws::ViewLodRootsOwned(Api::EngineView a_view)
 	{

@@ -11,7 +11,7 @@
 #include <memory>
 #include <shared_mutex>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

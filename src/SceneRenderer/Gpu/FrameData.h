@@ -15,7 +15,7 @@ namespace org
 	class LatchBlock;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief Counts the bytes the render thread writes for the GPU each frame, by destination. Fed from latched copies, staged

@@ -4,7 +4,7 @@
 #include "SceneRenderer/Extensions/ProgramFamilies.h"
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	namespace
 	{

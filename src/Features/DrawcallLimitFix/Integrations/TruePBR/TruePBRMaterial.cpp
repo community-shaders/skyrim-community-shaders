@@ -16,6 +16,7 @@
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 

@@ -6,6 +6,7 @@
 #include "SceneRenderer/Extensions/PaletteRows.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Features/Particles/Particles.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cmath>
 #include <cstring>

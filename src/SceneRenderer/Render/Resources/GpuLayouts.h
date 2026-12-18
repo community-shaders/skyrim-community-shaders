@@ -14,7 +14,7 @@
 #include <limits>
 #include <span>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	constexpr const char* kExtensionId = "cs.dclf.main-opaque";
 	constexpr const char* kShadowExtensionId = "cs.dclf.shadow";

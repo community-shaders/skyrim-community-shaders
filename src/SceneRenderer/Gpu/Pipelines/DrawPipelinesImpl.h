@@ -56,7 +56,7 @@
 #include "SceneRenderer/Observe/Policy.h"
 #include "SceneRenderer/Gpu/Pipelines/PipelineCensus.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	// Inline so the names stay unqualified without sharing DCLF's linkage names.
 	inline namespace DrawPipelinesDetail
@@ -1012,7 +1012,7 @@ namespace DCLF
 			std::vector<std::vector<std::uint32_t>> classMembers;
 			ankerl::unordered_dense::map<StateClassKey, std::uint32_t, StateClassHash, StateClassEqual> classIndex;
 			std::atomic<std::uint32_t> stateClasses{ 0 }, largestClass{ 0 };
-			Diagnostics::ParityCounter classParity;
+			DCLF::Diagnostics::ParityCounter classParity;
 			std::atomic<std::uint64_t> classParityChecks{ 0 }, classParityMismatches{ 0 };
 			std::uint64_t revision = 0;
 			bool dirty = false;  // publish the catalog at the end of the pass

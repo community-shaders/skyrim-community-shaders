@@ -5,7 +5,7 @@
 #include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Observe/ReportSchedule.h"
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	void Coordinator::DrainMoveEvents(bool a_full)
 	{
@@ -448,12 +448,12 @@ namespace DCLF::Scene
 	void Coordinator::ReportPlacementDeltas()
 	{
 		// The coordinator's clock may skip frame numbers.
-		const std::uint32_t window = sceneFrame / Reports::Interval();
+		const std::uint32_t window = sceneFrame / DCLF::Reports::Interval();
 		if (window == placementDeltaWindow)
 			return;
 		placementDeltaWindow = window;
 		auto& d = placementDeltaStats;
-		if (Diagnostics::Observe().stats && (d.plans || d.dirtyRoots || d.scans)) {
+		if (DCLF::Diagnostics::Observe().stats && (d.plans || d.dirtyRoots || d.scans)) {
 			const double plans = d.plans ? static_cast<double>(d.plans) : 1.0;
 			logger::info("[DCLF] placement deltas: {} plans ({} resets, {} resized); per plan movers +{:.1f} ~{:.1f} -{:.1f}, roots +{:.1f} -{:.1f}, dependents +{:.1f} ~{:.1f} "
 						 "-{:.1f}; touched {} movers, {} roots, {} dependents, {} planned slots in the change log; dirty roots {} ({} whole), dependents scheduled {} of {} "

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace DCLF::SceneCapture
+namespace SceneRenderer::SceneCapture
 {
 	/** @brief What a captured object is (NodeRecord::kind). */
 	enum NodeKind : std::uint16_t

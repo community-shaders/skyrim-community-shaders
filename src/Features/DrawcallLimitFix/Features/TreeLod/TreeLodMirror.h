@@ -15,6 +15,7 @@
 #include "SceneRenderer/Gpu/MovedBuffers.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeInstancesLayout.h"
 #include "RenderGraph/Async/EventQueue.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 struct ID3D11Buffer;
 

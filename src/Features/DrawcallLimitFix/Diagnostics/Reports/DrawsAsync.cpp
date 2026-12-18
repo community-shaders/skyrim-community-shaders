@@ -6,7 +6,7 @@
 
 // IndirectDraws' report lines at the render thread's report. Async work, view epochs, snapshots and revisions.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	std::string IndirectDraws::AsyncReport()
 	{
@@ -19,9 +19,9 @@ namespace DCLF
 		Extensions::ReportTextAt(Api::ReportPoint::AsyncWork, text);
 		Extensions::ReportTextAt(Api::ReportPoint::AsyncWorkFamilies, text);
 		// The builds' store lines are composed in the snapshot builder's pass and printed with its report, a report behind.
-		if (auto line = Reports::FrameValuesLine(); !line.empty())
+		if (auto line = DCLF::Reports::FrameValuesLine(); !line.empty())
 			text += line + "\n";
-		if (auto line = Reports::FrameDataLine(); !line.empty())
+		if (auto line = DCLF::Reports::FrameDataLine(); !line.empty())
 			text += line + "\n";
 		// Rows naming descriptors. Steady while the scene's bindings are, so a growing count is a range never replaced.
 		if (impl->scene) {

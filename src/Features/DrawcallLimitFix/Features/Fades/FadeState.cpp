@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/DrawnView.h"
 #include "RenderGraph/Native/Native.h"
 #include "Snapshot/Publication.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <atomic>

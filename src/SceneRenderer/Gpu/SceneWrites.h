@@ -33,7 +33,7 @@
 * - A key's publish looked in a tree that may lack an object. When the object comes with a value read before that publish, the object is owed:
 *   the next hook that names it reads it, or the main thread before its next cut.
 */
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	/** @brief a_key's value as a hook read it: the a_order-th read of it. */
 	template <class V>

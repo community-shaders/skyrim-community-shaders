@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <iterator>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -238,7 +238,7 @@ namespace DCLF::Draws
 	}
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	void IndirectDraws::ResolveLookups(const void* a_tables, const PipelineCatalog* a_catalog, Lookups& a_lookups, LookupsResolveState& a_state)
 	{
@@ -271,7 +271,7 @@ namespace DCLF
 		if (!impl)
 			return;
 		// Publish the import context and fixed bindings before the scene work runs.
-		GpuTextures::Get().PublishImportContext();
+		DCLF::GpuTextures::Get().PublishImportContext();
 		UpdateShadowCapability();
 		// The shadow pipelines' format, from the engine target set's declarations at setup (DeclaredTargets). It never changes.
 		auto& engine = *impl->shadowEngine;

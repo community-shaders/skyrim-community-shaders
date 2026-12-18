@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a switch is for. The startup summary groups switches by this. */
 	enum class SwitchKind : std::uint8_t

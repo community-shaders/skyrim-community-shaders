@@ -7,6 +7,7 @@
 // flares read of it goes to the render side as the light set (LightSet.h).
 
 #include <cstdint>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace RE
 {

@@ -3,14 +3,15 @@
 #include "SceneRenderer/Render/Payload/Versioned.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <memory>
 #include <string>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	class SceneResourcesSetup;
 }
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct Resources;
 	struct SceneBuffers;

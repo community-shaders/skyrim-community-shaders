@@ -10,7 +10,7 @@
 #include <cmath>
 #include <limits>
 
-namespace DCLF::PlacementRows
+namespace SceneRenderer::PlacementRows
 {
 	namespace
 	{

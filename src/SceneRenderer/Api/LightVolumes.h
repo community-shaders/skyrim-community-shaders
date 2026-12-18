@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	// Defined in Core/Extensions/LightVolumes.h.
 	class LightVolumeSink;

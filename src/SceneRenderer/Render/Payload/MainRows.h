@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief A main-pass row's bytes. It holds no addresses, so a backing can take it as is. */
 	template <std::size_t Bytes>

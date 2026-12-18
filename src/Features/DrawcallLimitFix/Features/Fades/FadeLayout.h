@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	constexpr const char* kFadeStateShader = "DrawcallLimitFix/Features/Fades/FadeStateCS.hlsl";
 	// Must match the HLSL.

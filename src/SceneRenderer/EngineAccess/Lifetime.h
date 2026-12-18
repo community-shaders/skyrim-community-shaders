@@ -40,7 +40,7 @@ namespace RE
 	class TESObjectREFR;
 }
 
-namespace DCLF::Engine::Lifetime
+namespace SceneRenderer::Engine::Lifetime
 {
 	/**
 	 * @brief An engine object's identity: compared and hashed, never followed. Keeps a record's key from being cast back into a pointer
@@ -135,7 +135,7 @@ namespace DCLF::Engine::Lifetime
 }
 
 template <class T>
-struct std::hash<DCLF::Engine::Lifetime::EngineKey<T>>
+struct std::hash<SceneRenderer::Engine::Lifetime::EngineKey<T>>
 {
-	std::size_t operator()(const DCLF::Engine::Lifetime::EngineKey<T>& a_key) const noexcept { return std::hash<const void*>{}(a_key.Raw()); }
+	std::size_t operator()(const SceneRenderer::Engine::Lifetime::EngineKey<T>& a_key) const noexcept { return std::hash<const void*>{}(a_key.Raw()); }
 };

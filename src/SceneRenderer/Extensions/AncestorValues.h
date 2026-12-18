@@ -11,13 +11,13 @@
 #include <cstdint>
 #include <string>
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Key node to value. The render thread posts a copy to the scene lane. */
 	using AncestorValueMap = ankerl::unordered_dense::map<const void*, std::int32_t>;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief Where a fill puts the map. Core posts its copy once filled. */
 	class AncestorMapSink
@@ -36,7 +36,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The contribution's entry. Every field keeps its default when none is registered. */
 	struct AncestorValueEntry

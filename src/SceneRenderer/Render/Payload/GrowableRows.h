@@ -1,7 +1,7 @@
 #pragma once
 
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/**
 	 * @brief Fixed-stride constant-buffer rows in one device buffer of the scene's set that grows instead of capping.

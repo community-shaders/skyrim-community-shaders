@@ -5,7 +5,7 @@
 
 #include <ORGModuleServices/ContentOwners.h>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	using ContentOwners = org::services::ContentOwners;
 }

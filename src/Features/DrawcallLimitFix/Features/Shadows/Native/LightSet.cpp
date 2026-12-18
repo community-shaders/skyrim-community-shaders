@@ -17,6 +17,7 @@
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <bit>
@@ -31,17 +32,17 @@ namespace DCLF::Features::Shadows::Native
 		namespace Address
 		{
 			// The shadow settings the masks read (AE, SE).
-			inline constexpr DCLF::Engine::Offset kSceneShadows{ { 390933 }, { 513204 } };     // bool: the scene's shadows are on
-			inline constexpr DCLF::Engine::Offset kFilterMode{ { 390942 }, { 513194 } };       // std::uint32_t: the shadow filter; 2 and 3 (AE 1.7: 2-4) take the Poisson radius
-			inline constexpr DCLF::Engine::Offset kFilterBits{ { 390941 }, { 513193 } };       // std::uint32_t: the filter's descriptor bits (AE 1.7: the filter's number, as kFilterMode); 0 samples t3
-			inline constexpr DCLF::Engine::Offset kPoissonRadius{ { 391759 }, { 513773 } };    // float
-			inline constexpr DCLF::Engine::Offset kMapResolution{ { 415268 }, { 528318 } };    // std::uint32_t
-			inline constexpr DCLF::Engine::Offset kFarParam{ { 415264 }, { 528316 } };         // float: ShadowLightParam.z for a light with +0x63 set
-			inline constexpr DCLF::Engine::Offset kSunBiasScale{ { 391869 }, { 513809 } };     // float: AlphaTestRef.y's factor for a cascaded light
-			inline constexpr DCLF::Engine::Offset kSecondBiasScale{ { 391716 }, { 513749 } };  // float: AlphaTestRef.z's factor
-			inline constexpr DCLF::Engine::Offset kBiasScale{ { 415265 }, { 528317 } };        // float: both biases' last factor
-			inline constexpr DCLF::Engine::Offset kFocusFadeFar{ { 391768 }, { 513779 } };     // float: the focus shadows' fade end distance
-			inline constexpr DCLF::Engine::Offset kFocusFadeStart{ { 391765 }, { 513777 } };   // float: where the fade starts, as a fraction of far^2
+			inline constexpr SceneRenderer::Engine::Offset kSceneShadows{ { 390933 }, { 513204 } };     // bool: the scene's shadows are on
+			inline constexpr SceneRenderer::Engine::Offset kFilterMode{ { 390942 }, { 513194 } };       // std::uint32_t: the shadow filter; 2 and 3 (AE 1.7: 2-4) take the Poisson radius
+			inline constexpr SceneRenderer::Engine::Offset kFilterBits{ { 390941 }, { 513193 } };       // std::uint32_t: the filter's descriptor bits (AE 1.7: the filter's number, as kFilterMode); 0 samples t3
+			inline constexpr SceneRenderer::Engine::Offset kPoissonRadius{ { 391759 }, { 513773 } };    // float
+			inline constexpr SceneRenderer::Engine::Offset kMapResolution{ { 415268 }, { 528318 } };    // std::uint32_t
+			inline constexpr SceneRenderer::Engine::Offset kFarParam{ { 415264 }, { 528316 } };         // float: ShadowLightParam.z for a light with +0x63 set
+			inline constexpr SceneRenderer::Engine::Offset kSunBiasScale{ { 391869 }, { 513809 } };     // float: AlphaTestRef.y's factor for a cascaded light
+			inline constexpr SceneRenderer::Engine::Offset kSecondBiasScale{ { 391716 }, { 513749 } };  // float: AlphaTestRef.z's factor
+			inline constexpr SceneRenderer::Engine::Offset kBiasScale{ { 415265 }, { 528317 } };        // float: both biases' last factor
+			inline constexpr SceneRenderer::Engine::Offset kFocusFadeFar{ { 391768 }, { 513779 } };     // float: the focus shadows' fade end distance
+			inline constexpr SceneRenderer::Engine::Offset kFocusFadeStart{ { 391765 }, { 513777 } };   // float: where the fade starts, as a fraction of far^2
 		}
 
 		// BSShadowLight fields past CommonLib's.
@@ -105,7 +106,7 @@ namespace DCLF::Features::Shadows::Native
 		out.descriptors = ReadDescriptors(a_light);
 		if (out.drawFocusShadows) {
 			// FUN_1414fbd30 projects one focus descriptor per focus target.
-			const auto count = (std::min)(DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount), 4u);
+			const auto count = (std::min)(SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kFocusTargetCount), 4u);
 			const auto& focus = data.focusShadowmapDescriptors;
 			out.focus.resize(count);
 			for (std::uint32_t i = 0; i < count; ++i) {
@@ -156,24 +157,24 @@ namespace DCLF::Features::Shadows::Native
 	MaskSettings ReadMaskSettings()
 	{
 		MaskSettings out;
-		out.filterMode = DCLF::Engine::Global<std::uint32_t>(Address::kFilterMode);
-		out.filterBits = DCLF::Engine::Global<std::uint32_t>(Address::kFilterBits);
-		out.sceneShadows = DCLF::Engine::Global<bool>(Address::kSceneShadows);
-		out.focusTargets = out.sceneShadows && DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount) != 0;
-		out.poisson = DCLF::Engine::Global<float>(Address::kPoissonRadius);
-		out.resolution = static_cast<float>(DCLF::Engine::Global<std::uint32_t>(Address::kMapResolution));
-		out.farParam = DCLF::Engine::Global<float>(Address::kFarParam);
-		out.biasScale = DCLF::Engine::Global<float>(Address::kBiasScale);
-		out.sunBiasScale = DCLF::Engine::Global<float>(Address::kSunBiasScale);
-		out.secondBiasScale = DCLF::Engine::Global<float>(Address::kSecondBiasScale);
+		out.filterMode = SceneRenderer::Engine::Global<std::uint32_t>(Address::kFilterMode);
+		out.filterBits = SceneRenderer::Engine::Global<std::uint32_t>(Address::kFilterBits);
+		out.sceneShadows = SceneRenderer::Engine::Global<bool>(Address::kSceneShadows);
+		out.focusTargets = out.sceneShadows && SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kFocusTargetCount) != 0;
+		out.poisson = SceneRenderer::Engine::Global<float>(Address::kPoissonRadius);
+		out.resolution = static_cast<float>(SceneRenderer::Engine::Global<std::uint32_t>(Address::kMapResolution));
+		out.farParam = SceneRenderer::Engine::Global<float>(Address::kFarParam);
+		out.biasScale = SceneRenderer::Engine::Global<float>(Address::kBiasScale);
+		out.sunBiasScale = SceneRenderer::Engine::Global<float>(Address::kSunBiasScale);
+		out.secondBiasScale = SceneRenderer::Engine::Global<float>(Address::kSecondBiasScale);
 		// SetupTechnique's FocusShadowFadeParam: each target's squared distance (the first float of its 16-byte entry) fades it out
 		// between start * far^2 and far^2.
-		out.focusCount = (std::min)(DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount), 4u);
+		out.focusCount = (std::min)(SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kFocusTargetCount), 4u);
 		if (out.focusCount) {
-			const float fadeEnd = DCLF::Engine::Global<float>(Address::kFocusFadeFar);
-			const float start = DCLF::Engine::Global<float>(Address::kFocusFadeStart);
+			const float fadeEnd = SceneRenderer::Engine::Global<float>(Address::kFocusFadeFar);
+			const float start = SceneRenderer::Engine::Global<float>(Address::kFocusFadeStart);
 			const float farSquared = fadeEnd * fadeEnd;
-			const auto* targets = DCLF::Engine::Global<const std::byte*>(DCLF::Engine::Address::kFocusTargets);
+			const auto* targets = SceneRenderer::Engine::Global<const std::byte*>(SceneRenderer::Engine::Address::kFocusTargets);
 			for (std::uint32_t i = 0; i < out.focusCount && targets; ++i) {
 				const float distance = Field<float>(targets, std::size_t(i) * 16);
 				out.focusFade[i] = start * farSquared <= distance ? (farSquared - distance) / (farSquared - start * farSquared) : 1.0f;

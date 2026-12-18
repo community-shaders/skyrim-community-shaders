@@ -17,7 +17,7 @@
 #include <string_view>
 #include <utility>
 
-namespace DCLF::Family
+namespace SceneRenderer::Family
 {
 	/** @brief Constants and draw counts, a region of each per run. Never resized: recordings name its regions. */
 	struct DrawStorage

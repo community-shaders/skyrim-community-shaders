@@ -11,7 +11,7 @@
 
 struct ID3D11Buffer;
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief The object table's GPU layout, uploaded as is. 16-byte aligned with no implicit padding. */
 	struct ObjectRecord

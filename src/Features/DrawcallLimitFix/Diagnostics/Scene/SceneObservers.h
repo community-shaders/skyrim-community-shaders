@@ -5,6 +5,7 @@
 #include "SceneView.h"
 #include "SceneRenderer/Observe/Hooks.h"
 #include "SceneRenderer/Observe/Observation.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <utility>
 

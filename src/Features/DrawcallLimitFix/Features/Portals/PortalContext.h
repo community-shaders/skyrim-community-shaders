@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Portals
 {

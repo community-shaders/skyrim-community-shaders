@@ -7,6 +7,7 @@
 // See dclf-architecture.md, "First person as a view bit".
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <cstdint>
 #include <memory>

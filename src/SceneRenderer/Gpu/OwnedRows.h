@@ -7,10 +7,10 @@
 
 #include <ORGModuleServices/OwnedRows.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	using DescriptorIndex = org::services::DescriptorIndex;
 	/** @brief A row plus the owners of the descriptors it names, bound from GpuTextures. */
 	template <class Row>
-	using OwnedRow = org::services::OwnedRow<Row, GpuTextures::Binding>;
+	using OwnedRow = org::services::OwnedRow<Row, DCLF::GpuTextures::Binding>;
 }

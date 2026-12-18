@@ -3,6 +3,7 @@
 // The sky's draws computed from the sky root the game half took, the camera and a few engine globals.
 
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <d3d11.h>
 #include <winrt/base.h>

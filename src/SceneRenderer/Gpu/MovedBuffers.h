@@ -15,7 +15,7 @@
 
 struct ID3D11Buffer;
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief The log. Its registry's thread only. */
 	class MovedBuffers

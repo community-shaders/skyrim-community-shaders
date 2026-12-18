@@ -5,7 +5,7 @@
 
 #include "SceneRenderer/Api/ShadowEpochs.h"
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Main thread, once, at the end of InstallFeatures. */
 	void ResolveShadowEpochs(const Api::ShadowEpochsContribution& a_registered);

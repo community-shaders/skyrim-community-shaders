@@ -22,6 +22,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Tracy/Tracy.hpp>
 #include <algorithm>
 #include <bit>

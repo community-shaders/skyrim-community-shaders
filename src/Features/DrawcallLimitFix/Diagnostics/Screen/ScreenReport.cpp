@@ -1,5 +1,6 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Screen/ScreenCapture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Screen/ScreenRecording.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <objbase.h>
 

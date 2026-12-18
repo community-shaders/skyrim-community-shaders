@@ -16,6 +16,7 @@
 #include "SceneRenderer/Scene/Model/Tables.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
 #include "SceneRenderer/Observe/SoleHolds.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,7 @@
 #include <cstring>
 #include <type_traits>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{
@@ -321,7 +322,7 @@ namespace DCLF::Scene
 			auto [family, roots] = LiveRootsOf(a_context);
 			auto& state = a_context.State<FadeRootState>();
 			// Take the recheck first so one for an unlisted node does not linger.
-			const bool recheck = Features::Fades::TakeRecheck(a_node);
+			const bool recheck = DCLF::Features::Fades::TakeRecheck(a_node);
 			++state.amountEvents;
 			state.rechecks += recheck ? 1u : 0u;
 			const auto it = roots.fadeRootIndex.find(a_node);
@@ -477,7 +478,7 @@ namespace DCLF::Scene
 	void OwnerLines(const Api::CoordinatorComponentContext& a_context, std::string& a_text)
 	{
 		// Nodes that only these owners keep alive.
-		Diagnostics::SoleHolds owners;
+		DCLF::Diagnostics::SoleHolds owners;
 		for (const auto& owner : a_context.State<FadeRootState>().owners)
 			owners.Add(owner.get());
 		const auto& roots = LiveRootsOf(a_context).roots;
@@ -588,7 +589,7 @@ namespace DCLF::Scene
 		const auto& state = a_context.State<FadeRootState>();
 		const auto list = Extensions::RootListOf(a_context.tables);
 		const auto& mirror = a_context.Mirror();
-		const auto writeBack = Features::Fades::PeekWriteBackCensus(true);
+		const auto writeBack = DCLF::Features::Fades::PeekWriteBackCensus(true);
 		RE::NiPoint3 player{};
 		bool havePlayer = false;
 		if (auto* character = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton())) {
@@ -656,8 +657,8 @@ namespace DCLF::Scene
 			entry["appliedFrame"] = appliedFrame;
 			roots.push_back(std::move(entry));
 		}
-		const auto writers = Features::Fades::PeekFadeWriterCounts();
-		const auto seeds = Features::Fades::PeekSeedCounts();
+		const auto writers = DCLF::Features::Fades::PeekFadeWriterCounts();
+		const auto seeds = DCLF::Features::Fades::PeekSeedCounts();
 		json totals = json::object();
 		totals["rootsListed"] = listed;
 		totals["rootsFading"] = candidates.size();

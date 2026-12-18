@@ -7,6 +7,7 @@
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatch.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatchLayout.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <Render/PassBuilders.h>
 

@@ -16,7 +16,7 @@
 
 // The scene graph as one lane keeps it from the engine hooks' messages, and as any thread reads it from versions. No engine types, no engine
 // reads and no locks: an object's address is a key.
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	/** @brief An object as an attach's message brings it. */
 	struct TreeObject

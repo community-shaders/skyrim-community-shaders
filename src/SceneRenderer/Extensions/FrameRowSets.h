@@ -12,7 +12,7 @@
 #include <optional>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct FrameGlobals;
 	struct SceneTables;
@@ -22,7 +22,7 @@ namespace DCLF
 	}
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What a row set's frame start gets. globals is null when none were captured. */
 	class FrameRowSetFrameStart
@@ -122,7 +122,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Render thread, from one kick to the next. The descriptor of a_pool's version, or 0 without a producer. */
 	std::uint32_t FrameRowSetIndex(Api::FrameRowSetId a_pool);

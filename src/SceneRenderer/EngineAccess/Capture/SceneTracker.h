@@ -8,7 +8,7 @@
 #include <span>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief The scene's event stack: attaches, detaches, hook value updates and channel events, from any thread.

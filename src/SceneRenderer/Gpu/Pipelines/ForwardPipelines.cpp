@@ -40,7 +40,7 @@
 #include "SceneRenderer/Observe/Policy.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{

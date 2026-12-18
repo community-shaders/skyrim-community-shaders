@@ -6,6 +6,7 @@
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <span>
 

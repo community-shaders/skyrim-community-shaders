@@ -10,7 +10,7 @@ namespace RE
 	class NiSourceTexture;
 }
 
-namespace DCLF::MaterialPort
+namespace SceneRenderer::MaterialPort
 {
 	/** @brief Render target views HookFrame keeps. RE::RENDER_TARGETS::kTOTAL must fit, which the .cpp checks. */
 	inline constexpr std::uint32_t kHookRenderTargets = 128;

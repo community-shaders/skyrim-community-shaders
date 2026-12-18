@@ -5,6 +5,7 @@
 // a coordinator component tracks the face shapes (FaceShapes.cpp), and a vertex stream uploads the positions (FacePositions.cpp).
 
 #include "SceneRenderer/Api/Feature.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Faces
 {

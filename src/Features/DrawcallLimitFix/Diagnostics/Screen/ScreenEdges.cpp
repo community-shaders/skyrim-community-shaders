@@ -1,4 +1,5 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Screen/ScreenRecording.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <DirectXPackedVector.h>
 #include <DirectXTex.h>

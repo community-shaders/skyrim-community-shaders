@@ -55,7 +55,7 @@
 #include <thread>
 #include <vector>
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	std::uint64_t IndexContentsSerials::Of(const std::vector<std::uint64_t>& a_contents)
 	{
@@ -70,7 +70,7 @@ namespace DCLF::Direct
 	}
 }
 
-namespace DCLF::Direct::detail
+namespace SceneRenderer::Direct::detail
 {
 	namespace
 	{
@@ -1289,7 +1289,7 @@ namespace DCLF::Direct::detail
 	}
 }
 
-namespace DCLF::Direct
+namespace SceneRenderer::Direct
 {
 	using namespace detail;
 

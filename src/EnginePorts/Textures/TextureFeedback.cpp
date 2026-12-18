@@ -7,6 +7,7 @@
 #include "RenderGraph/UndeclaredAccess.h"
 #include "RenderGraph/Validation/Memcheck.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Runtime.h>

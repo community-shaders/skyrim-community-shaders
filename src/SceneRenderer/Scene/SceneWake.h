@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief What woke the scene pump. A source wakes a pass only when its effect is wanted before the frame's own pass.

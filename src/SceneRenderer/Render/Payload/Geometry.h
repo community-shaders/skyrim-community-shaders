@@ -2,7 +2,7 @@
 
 // Per-object helpers shared by the builds on DCLF's pool and the commits on the render thread.
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief Visits the geometry slots an object draws, in BuildDrawsCS's order. A skin follows nextPartition for each partition in its mask. */
 	template <class F>

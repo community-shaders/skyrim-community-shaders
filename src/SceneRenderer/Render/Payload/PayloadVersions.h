@@ -27,7 +27,7 @@ namespace org
 	class RenderPassBuilder;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief The payload's buffers, one version chain each. */
 	enum class PayloadPart : std::uint8_t

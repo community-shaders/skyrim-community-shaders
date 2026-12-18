@@ -13,10 +13,11 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <bit>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{

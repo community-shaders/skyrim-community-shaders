@@ -8,6 +8,7 @@
 #include "SceneRenderer/Observe/SoleHolds.h"
 #include "SceneRenderer/Scene/Coordinator/Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 // The render thread's scene lines, and the lines at the gate releases' point.
 

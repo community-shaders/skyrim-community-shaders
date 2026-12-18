@@ -1,6 +1,7 @@
 // Switch nodes: the leaves under an NiSwitchNode DCLF draws while every switch on their path selects them.
 
 #include "Features/DrawcallLimitFix/Features/SwitchNodes/SwitchNodes.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::SwitchNodes
 {

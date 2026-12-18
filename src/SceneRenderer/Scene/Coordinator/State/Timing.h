@@ -2,7 +2,7 @@
 
 // The parts a scene pass is timed by under CS_DCLF_PROFILE and CS_DCLF_STATS, with their report names.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	enum class BuildPart : std::uint32_t
 	{

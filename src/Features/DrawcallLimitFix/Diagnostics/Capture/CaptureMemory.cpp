@@ -20,6 +20,7 @@
 #include "Vram/OrgMemory.h"
 #include "Vram/ProcessMemory.h"
 #include "Vram/Target.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 

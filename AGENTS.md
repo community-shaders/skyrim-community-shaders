@@ -50,7 +50,7 @@ render graph) is also selectable.
 
 - Do not include often-edited render-graph headers (`Frame/FrameDescription.h`, `Frame/RecipeTable.h`) from widely included headers (DCLF's `Api/*.h`, `RenderGraphRuntime.h`). Include the narrow header (`Frame/SegmentId.h`) or forward-declare.
 - `include/PCHRenderGraph.h` takes only stable submodule headers, never project headers and never Vulkan or volk headers. Do not add project headers to `include/PCH.h`.
-- In DCLF and `src/RenderGraph`, give file-local (anonymous-namespace) names specific names, and qualify namespaces a sibling file could shadow (`DCLF::Engine::`). A unity batch is one translation unit, so two files' `kSlots` or `State()` clash.
+- In DCLF and `src/RenderGraph`, give file-local (anonymous-namespace) names specific names, and qualify namespaces a sibling file could shadow (`SceneRenderer::Engine::`). A unity batch is one translation unit, so two files' `kSlots` or `State()` clash.
 - A unity build hides missing includes. CI and the PR preset build without it; check changed files with `-DSC_UNITY_BUILD=OFF` before pushing.
 
 **Include layers** (`tools/layer-rules.txt`, checked by `python tools/layer-check.py` in pre-commit):

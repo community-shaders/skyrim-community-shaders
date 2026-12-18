@@ -47,7 +47,7 @@
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h"
 #include "SceneRenderer/Render/Dropped.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -57,7 +57,7 @@ namespace DCLF
 		/** @brief A pulled Lighting stage's key in the replay capture, as ShaderPrograms names its stage line. */
 		std::string ReplayStageKey(const ShaderStageSpec& a_stage)
 		{
-			return ReplayCapture::StageKey(a_stage.pixel, a_stage.depth, true, false, a_stage.descriptor, a_stage.literals, a_stage.runtimeVertex, a_stage.runtimePixel,
+			return DCLF::ReplayCapture::StageKey(a_stage.pixel, a_stage.depth, true, false, a_stage.descriptor, a_stage.literals, a_stage.runtimeVertex, a_stage.runtimePixel,
 				a_stage.depthTex, a_stage.pixel && !a_stage.depth && a_stage.lateDepth, a_stage.depthAlpha);
 		}
 
@@ -399,7 +399,7 @@ namespace DCLF
 			if (const auto family = KeyFamily(a_key.rasterFlags); family != Api::ProgramFamily::Count)
 				l.programFamilyCounters[static_cast<std::size_t>(family)].ready.fetch_add(1, std::memory_order_relaxed);
 		});
-		if (published == Versions<SetVersion>::PublishResult::Published && Diagnostics::Observe().parity)
+		if (published == Versions<SetVersion>::PublishResult::Published && DCLF::Diagnostics::Observe().parity)
 			if (const auto version = l.versions.published.load())
 				if (deviceGenerated)
 					CheckClasses(*version);
@@ -768,8 +768,8 @@ namespace DCLF
 			if (!depthOnly) {
 				BuildPulledColour(a_device, a_zLayout, a_program->pulledVertex, a_program->pulledPixel, desc,
 					fmt::format("{} {}", forward ? "Lighting forward" : terrainGroup ? "Lighting terrain" : RasterDecalGroup(a_key.rasterFlags) ? "Lighting decal" : "Lighting main", keyName), *built);
-				if (built->pulledColour && ReplayCapture::Enabled())
-					ReplayCapture::NotePipeline(built->pulledColour->GetHandle(), { keyName, ReplayStageKey(ShaderPrograms::LightingStages(a_key)[3]),
+				if (built->pulledColour && DCLF::ReplayCapture::Enabled())
+					DCLF::ReplayCapture::NotePipeline(built->pulledColour->GetHandle(), { keyName, ReplayStageKey(ShaderPrograms::LightingStages(a_key)[3]),
 						ReplayStageKey(ShaderPrograms::LightingStages(a_key)[5]) });
 				continue;
 			}
@@ -814,8 +814,8 @@ namespace DCLF
 			mark.depth.ds.back = mark.depth.ds.front;
 			mark.raster.rs.depthBias -= kFocusMarkDepthBias;
 			mark.Create(a_device, built->pulledMark, fmt::format("{} pulled focus mark", keyName));
-			if (built->pulledDepth && ReplayCapture::Enabled())
-				ReplayCapture::NotePipeline(built->pulledDepth->GetHandle(), { keyName + " depth",
+			if (built->pulledDepth && DCLF::ReplayCapture::Enabled())
+				DCLF::ReplayCapture::NotePipeline(built->pulledDepth->GetHandle(), { keyName + " depth",
 					ReplayStageKey(ShaderPrograms::LightingStages(a_key)[zVertexStage]),
 					pulledPixel ? ReplayStageKey(ShaderPrograms::LightingStages(a_key)[4]) : std::string{} });
 		}

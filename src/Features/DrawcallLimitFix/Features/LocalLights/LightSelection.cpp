@@ -18,6 +18,7 @@
 
 #include "State.h"
 #include "Utils/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <cmath>

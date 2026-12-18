@@ -1,6 +1,7 @@
 // Shadows/Engine: the shadow epoch's passes and frame points, the occlusion maps drawn in it (see Engine.h).
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Engine/Engine.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Shadows::Engine
 {

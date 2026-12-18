@@ -26,7 +26,7 @@
 #include <string>
 #include <vector>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	/** @brief A readable name for the part of the frame-constants buffer at a_offset. */
 	std::string FrameConstantsPart(std::uint64_t a_offset);

@@ -12,11 +12,11 @@
 #include <cstring>
 #include <typeinfo>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	void ReleaseGuard::Install()
 	{
-		const auto& observe = Diagnostics::Observe();
+		const auto& observe = DCLF::Diagnostics::Observe();
 		if (installed || (!observe.releaseGuard && !observe.lifetimeCheck))
 			return;
 		counting = observe.releaseGuard;

@@ -12,7 +12,7 @@
 
 struct ID3D11ShaderResourceView;
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct MaterialRecord;
 	namespace MaterialPort

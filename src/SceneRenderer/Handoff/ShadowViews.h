@@ -15,12 +15,12 @@ namespace RE
 	class BSShaderAccumulator;
 }
 
-namespace DCLF::SceneCapture
+namespace SceneRenderer::SceneCapture
 {
 	struct LeafView;
 }
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief Why the engine would draw no shadow-map pass for an object, from GetRenderPasses_ShadowMapOrMask. None means a caster.

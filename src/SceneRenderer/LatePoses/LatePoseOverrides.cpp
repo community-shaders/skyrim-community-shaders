@@ -14,7 +14,7 @@
 #include <cmath>
 #include <cstddef>
 
-namespace DCLF::LatePoses
+namespace SceneRenderer::LatePoses
 {
 	namespace
 	{

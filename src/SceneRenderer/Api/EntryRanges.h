@@ -7,7 +7,7 @@
 #include <memory>
 #include <vector>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief One drawn index range: DrawIndexed(indexCount, firstIndex, 0) over the entry's renderer data. */
 	struct EntryRange

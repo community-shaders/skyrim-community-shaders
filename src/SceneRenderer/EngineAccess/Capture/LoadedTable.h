@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief Entries by root, oldest first. An entry owns references on what it names, so a root in the table is never a reused address.

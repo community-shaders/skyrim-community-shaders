@@ -25,7 +25,7 @@ namespace RE
 	class TESObjectREFR;
 }
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief What a shading contribution's derive gets: the sampled property, its fade node, and the zero-filled feature block to write.
@@ -55,7 +55,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief Number of Lighting technique slots a contribution may name. */
 	inline constexpr std::uint32_t kTechniqueSlots = 32;

@@ -5,6 +5,7 @@
 // and the water port's constants (Features/Water/Port).
 
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <string>
 #include <vector>

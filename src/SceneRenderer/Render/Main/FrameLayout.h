@@ -33,7 +33,7 @@ namespace org
 	class RenderGraph;
 }
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	struct ZBucketPlan;
 	struct SetClassPlan;

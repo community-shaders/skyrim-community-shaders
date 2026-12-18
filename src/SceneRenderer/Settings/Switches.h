@@ -8,7 +8,7 @@
 #include <string>
 #include <string_view>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/**
 	 * @brief Every CS_* switch Core reads, in the startup summary's order. Each is a row of the switch table

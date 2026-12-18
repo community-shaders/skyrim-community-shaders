@@ -9,7 +9,7 @@
 #include <span>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief Which extension's resources an epoch's passes are made from. */
 	enum class EpochShape : std::uint8_t

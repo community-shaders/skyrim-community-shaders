@@ -7,7 +7,7 @@
 #include <mutex>
 #include <string>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct ImplProducer
 	{

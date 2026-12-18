@@ -8,6 +8,7 @@
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <Render/LatchBlock.h>
 #include <Render/RenderGraph/ScheduleTrace.h>

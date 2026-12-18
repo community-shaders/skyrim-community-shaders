@@ -13,7 +13,7 @@
 #include <map>
 #include <numeric>
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	namespace
 	{

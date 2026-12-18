@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Shadows::Local
 {

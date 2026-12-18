@@ -12,7 +12,7 @@
 #include <memory>
 #include <string>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/** @brief What the pyramid's setup gets on the render thread: the device and the main view's extent. */
 	class DepthPyramidSetup
@@ -23,7 +23,7 @@ namespace DCLF::Api
 	};
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	/** @brief The contribution's entry, with its names owned. */
 	struct DepthPyramidEntry

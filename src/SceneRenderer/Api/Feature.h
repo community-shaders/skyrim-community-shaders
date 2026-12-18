@@ -38,7 +38,7 @@
 #include <string>
 #include <string_view>
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	/**
 	 * @brief What a feature registers with. Valid only during install, which runs once on the main thread before DCLF's threads start.

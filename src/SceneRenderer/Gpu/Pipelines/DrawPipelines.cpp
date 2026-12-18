@@ -51,7 +51,7 @@
 #include "SceneRenderer/Render/Dropped.h"
 #include "RenderGraph/Fatal.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	bool DrawPipelines::Impl::ToRHI(D3D11_BLEND a_factor, rhi::BlendFactor& a_out)
 	{

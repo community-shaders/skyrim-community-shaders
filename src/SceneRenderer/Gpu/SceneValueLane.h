@@ -19,7 +19,7 @@
 #include <type_traits>
 #include <vector>
 
-namespace DCLF::ScenePublish
+namespace SceneRenderer::ScenePublish
 {
 	// ---- What is kept, and what the hooks write of it. What is compared as bytes has no padding ----
 

@@ -4,7 +4,7 @@
 
 #include "SceneRenderer/Extensions/Registry.h"
 
-namespace DCLF::Api
+namespace SceneRenderer::Api
 {
 	static_assert(kMirroredKindTree == SceneCapture::kKindTree, "the Api's mirrored kind bits are the capture's");
 	static_assert(kMirroredKindCaptured == SceneCapture::kKindCaptured, "the Api's mirrored kind bits are the capture's");
@@ -286,7 +286,7 @@ namespace DCLF::Api
 	}
 }
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	const std::shared_ptr<void>& Coordinator::ComponentState(std::uint32_t a_component)
 	{
@@ -660,7 +660,7 @@ namespace DCLF::Scene
 	}
 }
 
-namespace DCLF::Extensions
+namespace SceneRenderer::Extensions
 {
 	void ComponentsAdopt(std::uint32_t a_frame, const void* a_claims, std::span<const std::vector<std::shared_ptr<const void>>> a_deltas)
 	{

@@ -9,6 +9,7 @@
 
 #include "Features/Skylighting.h"
 #include "Features/Skylighting/ORGSkylighting.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::Skylighting
 {

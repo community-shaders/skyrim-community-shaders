@@ -3,7 +3,7 @@
 // The publication: the pooled table snapshots and their replay, and the publication's sequence, commit and claims.
 // A private base of Scene::Coordinator. Its functions are declared in Coordinator.h.
 
-namespace DCLF::Scene
+namespace SceneRenderer::Scene
 {
 	struct CoordinatorPublication
 	{
@@ -23,7 +23,7 @@ namespace DCLF::Scene
 		static constexpr std::size_t kReplayMaterialGrain = 32;
 		std::shared_ptr<SceneTables> publishedTables;
 		std::shared_ptr<const void> publishedRetirement;
-		using PublicationDeltas = DCLF::PublicationDeltas;
+		using PublicationDeltas = SceneRenderer::PublicationDeltas;
 		std::uint64_t publicationSequence = 0;
 		std::uint32_t publicationCommitFrame = 0;    // the commit the next publication applies
 		std::uint32_t publicationCommitToggles = 0;  // the toggles generation that commit was made under

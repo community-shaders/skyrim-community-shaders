@@ -4,6 +4,7 @@
 // The game thread takes it in Build, before its walk, and the main context carries it to the render side.
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapePorts.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <cstddef>

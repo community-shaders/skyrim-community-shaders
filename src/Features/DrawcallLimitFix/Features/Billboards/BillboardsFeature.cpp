@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Billboards/Billboards.h"
 #include "SceneRenderer/Settings/Switches.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Features::Billboards
 {

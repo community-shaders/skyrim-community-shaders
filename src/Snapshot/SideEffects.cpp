@@ -410,7 +410,7 @@ namespace Snapshot::SideEffects
 		* sphere is the union of the geometry bounds of the actor's newest published record, which is what the render draws. An actor
 		* with no record yet (DCLF lists none of its geometry) has only its root bound; a radius of zero keeps its last sphere.
 		*/
-		std::array<float, 4> ActorSphere(const RE::Actor& a_actor, const RE::BSFadeNode& a_fade, const DCLF::WriterPublish::ActorTable* a_published,
+		std::array<float, 4> ActorSphere(const RE::Actor& a_actor, const RE::BSFadeNode& a_fade, const SceneRenderer::WriterPublish::ActorTable* a_published,
 			const ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>>& a_last)
 		{
 			if (const auto* record = a_published ? a_published->Record(&a_actor) : nullptr) {
@@ -534,7 +534,7 @@ namespace Snapshot::SideEffects
 			static ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>> lastSphere;
 			static ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>> nextSphere;
 			nextSphere.clear();
-			const auto* published = DCLF::WriterPublish::ReadActors(a_snapshot.sim.get());
+			const auto* published = SceneRenderer::WriterPublish::ReadActors(a_snapshot.sim.get());
 			entries.clear();
 			x.clear();
 			y.clear();
@@ -661,10 +661,10 @@ namespace Snapshot::SideEffects
 		*/
 		void StepFade(std::byte* a_node, std::uint32_t a_plan, const float (&a_camera)[4])
 		{
-			using namespace DCLF::Engine;
+			using namespace SceneRenderer::Engine;
 			namespace FadeAddress = DCLF::Features::Fades::Address;
 			const std::int32_t counter = Global<std::int32_t>(FadeAddress::kFadeFrameCounter);
-			if ((a_plan == DCLF::kFadeRootLeaf || a_plan == DCLF::kFadeRootTree) && Global<std::uint8_t>(Address::kFadeLodUpdates)) {
+			if ((a_plan == SceneRenderer::kFadeRootLeaf || a_plan == SceneRenderer::kFadeRootTree) && Global<std::uint8_t>(Address::kFadeLodUpdates)) {
 				using Distance = float (*)(void*, const float*, std::int32_t*);
 				using LevelUpdate = void (*)(void*, std::int32_t);
 				std::int32_t level = 0;
@@ -708,7 +708,7 @@ namespace Snapshot::SideEffects
 				At<std::int32_t>(a_node, kLastVisible) = counter;
 			}();
 			// BSTreeNode::OnVisible's LOD fix-up, after BSLeafAnimNode's.
-			if (a_plan == DCLF::kFadeRootTree)
+			if (a_plan == SceneRenderer::kFadeRootTree)
 				if (const auto* lod = At<const std::byte*>(a_node, kTreeLodSwitch); lod && At<std::int32_t>(lod, 0x12C) > 0) {
 					At<std::uint8_t>(a_node, kLodType) = static_cast<std::uint8_t>((At<std::uint8_t>(a_node, kLodType) & 0xAF) | 0x20);
 					At<float>(a_node, kLodBlend) = 0.0f;
@@ -741,7 +741,7 @@ namespace Snapshot::SideEffects
 						continue;
 					++stats.animatedRoots;
 					bool dclf = false;
-					if (DCLF::Extensions::ListedVerdictOf(root, dclf)) {
+					if (SceneRenderer::Extensions::ListedVerdictOf(root, dclf)) {
 						++stats.animatedByDclf;
 						continue;
 					}
@@ -762,7 +762,7 @@ namespace Snapshot::SideEffects
 				// A root DCLF lists is DCLF's to fade even before its first visibility verdict.
 				const std::uint32_t plan = roots[i]->AsFadeNode() && !DCLF::Features::Fades::FadeWrittenByDclf(roots[i].get()) ?
 				                               DCLF::FadeState::PlanOf(*roots[i]) :
-				                               DCLF::kFadeRootOther;
+				                               SceneRenderer::kFadeRootOther;
 				animatedVerdicts.push_back({ std::move(roots[i]), visible, plan });
 			}
 		}
@@ -774,10 +774,10 @@ namespace Snapshot::SideEffects
 			const bool haveCamera = FadeCamera(camera);
 			for (const auto& verdict : animatedVerdicts) {
 				AtomicFlags(verdict.root.get(), verdict.visible ? kFlagAccumulated : 0u, verdict.visible ? 0u : kFlagAccumulated);
-				if (verdict.visible && verdict.plan != DCLF::kFadeRootOther && haveCamera) {
+				if (verdict.visible && verdict.plan != SceneRenderer::kFadeRootOther && haveCamera) {
 					StepFade(reinterpret_cast<std::byte*>(verdict.root.get()), verdict.plan, camera);
 					// The tree LOD fix-up stores the LOD type directly; the scene family reads the root's geometries again at the next take.
-					DCLF::ScenePublish::NoteFade(verdict.root.get());
+					SceneRenderer::ScenePublish::NoteFade(verdict.root.get());
 					groupStats.fadesStepped.fetch_add(1, std::memory_order_relaxed);
 				}
 			}

@@ -16,7 +16,7 @@
 #include <OpenRenderGraph/Host/EpochBuilds.h>
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	using org::async::RevisionFragment;
 
@@ -122,7 +122,7 @@ namespace DCLF
 		{
 			for (std::size_t segment = 0; segment < a_inputs.epochBuilds.size(); ++segment) {
 				const auto kind = static_cast<RenderGraphRuntime::Segment>(segment);
-				if (!DCLF::IsDclfSegment(kind))
+				if (!SceneRenderer::IsDclfSegment(kind))
 					continue;
 				const auto builds = a_host.BuildsOf(RenderGraphRuntime::EpochOf(kind));
 				const std::uint64_t recordsOn = builds.staged ? builds.staged : builds.attached;

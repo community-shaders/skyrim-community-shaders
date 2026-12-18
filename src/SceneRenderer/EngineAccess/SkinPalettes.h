@@ -5,7 +5,7 @@
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 
-namespace DCLF::SkinPalettes
+namespace SceneRenderer::SkinPalettes
 {
 	inline constexpr std::uint32_t kRowsPerBone = 3;  // float4 rows per bone
 	inline constexpr std::uint32_t kMaxRows = 240;  // the engine's palette limit, 80 bones

@@ -13,6 +13,7 @@
 #include "SceneRenderer/Render/LoadHold.h"
 
 #include "ShaderCache.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include <Render/PassBuilders.h>
 #include <rhi.h>
 

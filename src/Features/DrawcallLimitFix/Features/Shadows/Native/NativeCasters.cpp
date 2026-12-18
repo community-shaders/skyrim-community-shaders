@@ -27,6 +27,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Snapshot/EngineReads.h"
 #include "State.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -50,14 +51,14 @@ namespace DCLF::Features::Shadows::Native
 		}
 
 		// The selection's globals (AE address).
-		std::uint32_t& LightCount() { return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kShadowLightCount); }
+		std::uint32_t& LightCount() { return SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kShadowLightCount); }
 		std::uint32_t& MaskCounter() { return Global<std::uint32_t>(528092, 415037); }  // 0x14338c908: the next mask index
-		std::uint32_t& InsideMask() { return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kShadowInsideMask); }
+		std::uint32_t& InsideMask() { return SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kShadowInsideMask); }
 		std::uint8_t& FocusFound() { return Global<std::uint8_t>(528096, 415041); }                 // 0x14338c912
 		std::uint32_t& KeptLights() { return Global<std::uint32_t>(528090, 415035); }               // 0x14338c900: gLastFrameEnabledShadowCasterLightCount
 		RE::BSShadowLight*& LastFocusHost() { return Global<RE::BSShadowLight*>(528315, 415267); }  // 0x1433dcfb8
 		std::uint8_t& LensFlaresOn() { return Global<std::uint8_t>(513349, 391128); }               // 0x142033658: lens flares are on
-		RE::ShadowSceneNode* SceneNode() { return DCLF::Engine::Global<RE::ShadowSceneNode*>(DCLF::Engine::Address::kShadowSceneNode); }
+		RE::ShadowSceneNode* SceneNode() { return SceneRenderer::Engine::Global<RE::ShadowSceneNode*>(SceneRenderer::Engine::Address::kShadowSceneNode); }
 
 		constexpr std::uint32_t kMemoryContext = 0x1D;  // the TLS memory context the shadow lights' Render runs under
 
@@ -145,15 +146,15 @@ namespace DCLF::Features::Shadows::Native
 
 		RE::NiCamera* WorldCamera()
 		{
-			const auto* graph = DCLF::Engine::Global<const std::byte*>(DCLF::Engine::Address::kWorldSceneGraph);
-			return graph ? DCLF::Engine::At<RE::NiCamera*>(graph, 0x128) : nullptr;
+			const auto* graph = SceneRenderer::Engine::Global<const std::byte*>(SceneRenderer::Engine::Address::kWorldSceneGraph);
+			return graph ? SceneRenderer::Engine::At<RE::NiCamera*>(graph, 0x128) : nullptr;
 		}
 
 		/** @brief The sun's part of the selection (107132's first branch) and of CalculateActive's start. */
 		void SelectSun(RE::ShadowSceneNode& a_node, RE::NiCamera& a_world, bool a_focusOn)
 		{
 			auto* sun = a_node.GetRuntimeData().sunShadowDirLight;
-			if (DCLF::Engine::Global<std::uint8_t>(DCLF::Engine::Address::kSunOff)) {
+			if (SceneRenderer::Engine::Global<std::uint8_t>(SceneRenderer::Engine::Address::kSunOff)) {
 				if (sun)
 					ReturnShadowmaps(*sun);
 				return;
@@ -191,7 +192,7 @@ namespace DCLF::Features::Shadows::Native
 		 */
 		void AfterFullFrustum()
 		{
-			CallTarget<AfterFullFrustumFn>(100414, 107132, 0x4B, 0x15A)(SceneNode(), DCLF::Engine::Global<void**>(DCLF::Engine::Address::kListProcesses)[0]);
+			CallTarget<AfterFullFrustumFn>(100414, 107132, 0x4B, 0x15A)(SceneNode(), SceneRenderer::Engine::Global<void**>(SceneRenderer::Engine::Address::kListProcesses)[0]);
 		}
 	}
 
@@ -263,7 +264,7 @@ namespace DCLF::Features::Shadows::Native
 		MaskCounter() = 0;
 		InsideMask() = 0;
 		ResetAccumulated(*node);
-		const bool focusOn = DCLF::Engine::Global<std::uint8_t>(DCLF::Engine::Address::kFocusShadows) != 0 && DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount) != 0;
+		const bool focusOn = SceneRenderer::Engine::Global<std::uint8_t>(SceneRenderer::Engine::Address::kFocusShadows) != 0 && SceneRenderer::Engine::Global<std::uint32_t>(SceneRenderer::Engine::Address::kFocusTargetCount) != 0;
 		FocusFound() = 0;
 		keptThisFrame = 0;
 		lastFit.valid = false;
@@ -287,7 +288,7 @@ namespace DCLF::Features::Shadows::Native
 		if (const auto* selection = node ? LightSelection::Get().Current(Scene::FrameView::Get().SceneStep()) : nullptr) {
 			// The light walk RenderShadowMaps and the masks make: each kept light once, from its first slot. The selection may keep more
 			// lights than shadowLightsAccum holds, so its own copy of the slots is walked.
-			const DCLF::Engine::ScopedMemoryContext context(kMemoryContext);
+			const SceneRenderer::Engine::ScopedMemoryContext context(kMemoryContext);
 			std::vector<RE::BSShadowLight*> slots;
 			for (const auto* light : selection->slots)
 				slots.push_back(const_cast<RE::BSShadowLight*>(light));
@@ -325,10 +326,10 @@ namespace DCLF::Features::Shadows::Native
 		}
 		// The main accumulator keeps the camera and flag the engine's RenderShadowMaps gave it. FrameGlobals reads the accumulator. Nothing
 		// registers passes into it.
-		if (auto* main = DCLF::Engine::Global<RE::BSShaderAccumulator*>(DCLF::Engine::Address::kMainAccumulator); main && WorldCamera()) {
+		if (auto* main = SceneRenderer::Engine::Global<RE::BSShaderAccumulator*>(SceneRenderer::Engine::Address::kMainAccumulator); main && WorldCamera()) {
 			auto* mainBytes = reinterpret_cast<std::byte*>(main);
-			DCLF::Engine::At<std::uint8_t>(mainBytes, 0x5C) = 1;
-			DCLF::Engine::At<RE::NiCamera*>(mainBytes, 0x10) = WorldCamera();
+			SceneRenderer::Engine::At<std::uint8_t>(mainBytes, 0x5C) = 1;
+			SceneRenderer::Engine::At<RE::NiCamera*>(mainBytes, 0x10) = WorldCamera();
 		}
 		// The selection's working storage stays in the game half; the render side reads copies.
 		set->boards.views = std::make_shared<const ShadowViews>(ShadowViews::Get());

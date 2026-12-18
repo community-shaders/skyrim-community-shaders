@@ -10,6 +10,7 @@
 #include "SceneRenderer/EngineAccess/Capture/SceneEvents.h"
 #include "SceneRenderer/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <bit>

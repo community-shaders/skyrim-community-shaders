@@ -31,7 +31,7 @@
 #include <sstream>
 #include <tuple>
 
-namespace DCLF::Family
+namespace SceneRenderer::Family
 {
 	namespace Pipeline = ::RenderGraph::Engine::Pipeline;
 	namespace ProgramsDetail = ::RenderGraph::Programs;

@@ -4,7 +4,7 @@
 // Report lines for scene revisions and snapshots. The frame's lines, and the snapshot builder's, composed in its pass and posted
 // for the frame's report.
 
-namespace DCLF
+namespace SceneRenderer
 {
 	std::string IndirectDraws::Impl::SnapshotReport()
 	{
@@ -29,7 +29,7 @@ namespace DCLF
 			scenesDropped[3], snapshotsWithoutDraws.exchange(0, std::memory_order_relaxed));
 		text += fmt::format("[DCLF] snapshot builds (ms, avg/p95/max): draws ahead {} ({} built), shapes {}, recordings wait {}; commit to adoption (frames): p50 {}, p95 {}, "
 							"max {}\n",
-			Reports::Spread(ahead, 2), aheadBuilt, Reports::Spread(shapes, 2), Reports::Spread(recordings, 2), percentile(50), percentile(95), adoptionLatency.empty() ? 0u : adoptionLatency.back());
+			DCLF::Reports::Spread(ahead, 2), aheadBuilt, DCLF::Reports::Spread(shapes, 2), DCLF::Reports::Spread(recordings, 2), percentile(50), percentile(95), adoptionLatency.empty() ? 0u : adoptionLatency.back());
 		// From the oldest event a publication carried to the frame that installed it, skipped publications included.
 		if (!eventAdoptionMs.empty()) {
 			std::sort(eventAdoptionFrames.begin(), eventAdoptionFrames.end());
@@ -123,7 +123,7 @@ namespace DCLF
 				growths.empty() ? std::string("no seal") : growths, std::exchange(rv.growthWaits, 0), std::exchange(rv.buildWaits, 0),
 				std::exchange(rv.staleBuildWaits, 0));
 		if (auto& bound = producer.drawBound; bound.updates) {
-			auto& parity = Diagnostics::DrawsState::Get().kept.drawBound;
+			auto& parity = DCLF::Diagnostics::DrawsState::Get().kept.drawBound;
 			text += fmt::format("[DCLF] scene draw bound: {} updates, {:.1f} slots changed an update, {} draws over {} slots, {} resyncs; parity {} checked, {} differ{}\n",
 				bound.updates, static_cast<double>(bound.changes) / bound.updates, bound.draws, bound.produced.size(), bound.resyncs, parity.checks,
 				parity.mismatches, parity.Verdict(true));
@@ -216,7 +216,7 @@ namespace DCLF
 					r.floor ? fmt::format("{}", *r.floor) : std::string("none"));
 			}
 		}
-		auto& kept = Diagnostics::DrawsState::Get().kept;
+		auto& kept = DCLF::Diagnostics::DrawsState::Get().kept;
 		if (auto* store = &objectStore; store->updates) {
 			auto& parity = kept.objects;
 			text += fmt::format("[DCLF] persistent object records: {} updates, {:.1f} records rewritten an update, {} records held, {} resyncs, {} collisions; parity {} checked, {} differ{}\n",
@@ -268,7 +268,7 @@ namespace DCLF
 			store->updates = store->rewritten = store->resyncs = 0;
 			kept.geometry.Reset();
 		}
-		if (auto& leases = Diagnostics::DrawsState::Get().leases; leases.posts.load(std::memory_order_relaxed))
+		if (auto& leases = DCLF::Diagnostics::DrawsState::Get().leases; leases.posts.load(std::memory_order_relaxed))
 			text += fmt::format("[DCLF] geometry leases: {} snapshots, {} geometry rows and {} grass and tree LOD mesh rows lie in what they lease\n",
 				leases.posts.exchange(0, std::memory_order_relaxed), leases.geometryRows.exchange(0, std::memory_order_relaxed),
 				leases.meshRows.exchange(0, std::memory_order_relaxed));

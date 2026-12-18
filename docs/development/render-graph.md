@@ -290,7 +290,7 @@ value it signals after that work: `GraphHost::NoteExternalSlotUse` does it for D
 **What happened.** On the RX 6600 (AMD's Windows driver, 2026-11-11), Community Shaders deadlocked on the first world frame after
 `coc`. That frame rebuilds DCLF's epochs about 200 times, so many old graphs' resources retire at once. A dump showed:
 
--   The render thread in `DCLF::IndirectDraws::AdoptCurrentSnapshot`, timed out after 5 s waiting for epoch recordings from ORG's host
+-   The render thread in `SceneRenderer::IndirectDraws::AdoptCurrentSnapshot`, timed out after 5 s waiting for epoch recordings from ORG's host
     thread.
 -   The host thread in `GraphHost::PrepareTicket` -> `Runtime::Retire` -> `TrackedHandle::Reset` -> `Allocation::ReleaseThis` ->
     `vkDestroyBuffer` -> `NtGdiDdDDIFreeGpuVirtualAddress`, blocked in the kernel with little CPU time.
@@ -905,7 +905,7 @@ lanes; new code uses them from the start.
     under one prefix and counts the rest (`Count`). For what can happen every frame.
 -   **Engine startup: `RenderGraph::Engine::InstallGameHooks`, `Reserve`, `Setup`** (`src/RenderGraph/Engine/Engine.h`). The
     one call each from `Hooks::Install` and `State::Setup` into the engine subsystems; a new subsystem is added there.
--   **Engine draw families: `DCLF::Family`** (`src/Features/DrawcallLimitFix/Core/Engine/Family/`). What a family that computes the
+-   **Engine draw families: `SceneRenderer::Family`** (`src/Features/DrawcallLimitFix/Core/Engine/Family/`). What a family that computes the
     engine's draws of a batch needs (the sky, the water, the shadow masks and the screen blood use it):
     - `BeginBatch()` at each batch: once a game frame it runs `GpuResources::Frame().BeginFrame()` (dropped leases, DXVK's buffer
       moves), which grass and tree LOD otherwise ran alone. A family leases its buffers at each batch, so it follows a move by itself;

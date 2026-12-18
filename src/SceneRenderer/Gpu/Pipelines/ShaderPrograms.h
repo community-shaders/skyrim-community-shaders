@@ -15,7 +15,7 @@
 #include "SceneRenderer/Gpu/Pipelines/DrawFamilyLaneSlots.h"
 #include "SceneRenderer/Scene/Model/Records.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	// The Effect family's slot must match Records.h's effect key bits.
 	static_assert(ProgramFamilySlotOf(Api::ProgramFamily::Effect).keyBit == kRasterEffect &&

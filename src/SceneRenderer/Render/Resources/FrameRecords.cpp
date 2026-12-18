@@ -15,7 +15,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace DCLF::Draws
+namespace SceneRenderer::Draws
 {
 	namespace
 	{
@@ -211,7 +211,7 @@ namespace DCLF::Draws
 		return state ? std::as_bytes(std::span(state->lastFeatureData)) : std::span<const std::byte>();
 	}
 
-	std::uint32_t HoldFrameTexture(ID3D11ShaderResourceView*& a_heldView, GpuTextures::Binding& a_held, ID3D11ShaderResourceView* a_view, std::uint32_t a_register,
+	std::uint32_t HoldFrameTexture(ID3D11ShaderResourceView*& a_heldView, DCLF::GpuTextures::Binding& a_held, ID3D11ShaderResourceView* a_view, std::uint32_t a_register,
 		std::uint32_t a_nullIndex, std::vector<std::shared_ptr<const void>>& a_owners)
 	{
 		if (!a_view) {
@@ -222,10 +222,10 @@ namespace DCLF::Draws
 			return a_nullIndex;  // the shared lookup root already owns the null descriptor
 		}
 		// A superseded import holds its old storage and that storage's chunk for as long as it is held here.
-		if (a_heldView != a_view || !a_held.owner || a_held.index == GpuTextures::kInvalid || GpuTextures::Superseded(a_held.owner.get())) {
+		if (a_heldView != a_view || !a_held.owner || a_held.index == DCLF::GpuTextures::kInvalid || DCLF::GpuTextures::Superseded(a_held.owner.get())) {
 			DCLF_ZONE("CS.DCLF.FrameRecords.HoldFrameTexture");
 			a_heldView = a_view;
-			a_held = GpuTextures::Get().ResolveBinding(a_view, GpuTextures::Tag(GpuTextures::Source::FrameSlot, a_register));
+			a_held = DCLF::GpuTextures::Get().ResolveBinding(a_view, DCLF::GpuTextures::Tag(DCLF::GpuTextures::Source::FrameSlot, a_register));
 		}
 		if (a_held.owner)
 			a_owners.push_back(a_held.owner);

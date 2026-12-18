@@ -12,7 +12,7 @@
 
 #include <cstdlib>
 
-namespace DCLF::PooledBackings
+namespace SceneRenderer::PooledBackings
 {
 	namespace
 	{

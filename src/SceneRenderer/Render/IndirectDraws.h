@@ -39,6 +39,10 @@ namespace DCLF
 	{
 		struct DrawsView;
 	}
+}
+
+namespace SceneRenderer
+{
 	struct Lookups;
 	struct FrameValueTarget;
 	struct LookupsResolveState;
@@ -58,10 +62,18 @@ namespace DCLF
 		struct SceneBuffers;
 		struct ViewFace;
 	}
+}
+
+namespace DCLF
+{
 	namespace TreeInstances
 	{
 		struct DrawRow;
 	}
+}
+
+namespace SceneRenderer
+{
 	namespace Api
 	{
 		enum class DrawFamily : std::uint8_t;
@@ -467,7 +479,7 @@ namespace DCLF
 		~IndirectDraws();
 
 	private:
-		friend struct Diagnostics::DrawsView;
+		friend struct DCLF::Diagnostics::DrawsView;
 		IndirectDraws();
 
 		/** @brief Commits and submits one main epoch, Z-prepass or colour. */

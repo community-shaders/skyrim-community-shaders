@@ -22,6 +22,7 @@
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/Skeleton/SkeletonSites.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
 #include <bit>
@@ -52,12 +53,12 @@ namespace DCLF::Features::Shadows::Engine
 		};
 
 		template <class T>
-		T& Global(const DCLF::Engine::Offset& a_offset)
+		T& Global(const SceneRenderer::Engine::Offset& a_offset)
 		{
-			return DCLF::Engine::Global<T>(a_offset);
+			return SceneRenderer::Engine::Global<T>(a_offset);
 		}
 
-		std::uint32_t FocusCount() { return Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount); }
+		std::uint32_t FocusCount() { return Global<std::uint32_t>(SceneRenderer::Engine::Address::kFocusTargetCount); }
 
 		/** @brief The light's RenderShadowmap calls, in its Render's order, without its writes. */
 		void ListDraws(RE::BSShadowLight& a_light, Kind a_kind, std::vector<Draw>& a_draws)
@@ -94,7 +95,7 @@ namespace DCLF::Features::Shadows::Engine
 		/** @brief Fills each draw's view and mode. Returns what a draw lacks for it, or null. */
 		const char* FindViews(std::vector<Draw>& a_draws)
 		{
-			const auto& views = DCLF::ShadowViews::Get();
+			const auto& views = SceneRenderer::ShadowViews::Get();
 			for (auto& draw : a_draws) {
 				auto* accumulator = draw.descriptor->shaderAccumulator.get();
 				const auto* data = accumulator ? &accumulator->GetRuntimeData() : nullptr;
@@ -180,7 +181,7 @@ namespace DCLF::Features::Shadows::Engine
 			Global<const RE::BSShaderAccumulator*>(Address::kCurrentAccumulator) = a_left.accumulator;
 			RE::BSShaderManager::SetRenderMode(static_cast<RE::BSShaderManager::etRenderMode>(a_left.mode));
 			if (a_parabolic)
-				Global<float>(DCLF::Engine::Address::kParabolaRadius) = -1.0f;
+				Global<float>(SceneRenderer::Engine::Address::kParabolaRadius) = -1.0f;
 		}
 
 		/**
@@ -246,7 +247,7 @@ namespace DCLF::Features::Shadows::Engine
 					// The second hemisphere takes the first's target. The globals are SetupTechnique's ParabolaParam.
 					if (slot == 1)
 						descriptor.renderTarget = descriptors[0].renderTarget;
-					Global<float>(DCLF::Engine::Address::kParabolaSide) = draw.parabola[1];
+					Global<float>(SceneRenderer::Engine::Address::kParabolaSide) = draw.parabola[1];
 				}
 				Native::MapDraw* record = nullptr;
 				if (a_record) {
@@ -293,7 +294,7 @@ namespace DCLF::Features::Shadows::Engine
 		DCLF_ZONE("CS.DCLF.ShadowMaps.Native");
 		const auto undrawn = [&](std::string_view a_why) {
 			::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::DrawInputs, ::RenderGraph::Frame::SegmentId::Count,
-				fmt::format("DCLF: frame {}: the {} light at ({:.0f} {:.0f} {:.0f}), radius {:.0f}, has no shadow: {}", DCLF::Scene::FrameView::Get().SceneStep(),
+				fmt::format("DCLF: frame {}: the {} light at ({:.0f} {:.0f} {:.0f}), radius {:.0f}, has no shadow: {}", SceneRenderer::Scene::FrameView::Get().SceneStep(),
 					kKindNames[static_cast<std::size_t>(a_light.kind)], a_light.position[0], a_light.position[1], a_light.position[2], a_light.radius, a_why));
 			return false;
 		};
@@ -303,10 +304,10 @@ namespace DCLF::Features::Shadows::Engine
 			return false;
 		const bool parabolic = a_light.kind == Kind::Parabolic;
 		// Where the frame's views were decided, what keeps DCLF from drawing them was named already.
-		bool drawn = DCLF::ShadowViews::Get().DclfDraws();
+		bool drawn = SceneRenderer::ShadowViews::Get().DclfDraws();
 		if (drawn)
 			for (const auto& draw : a_light.draws)
-				if (const auto why = DCLF::IndirectDraws::Get().CaptureShadowView(draw.view, draw.mode, draw.parabola); !why.empty())
+				if (const auto why = SceneRenderer::IndirectDraws::Get().CaptureShadowView(draw.view, draw.mode, draw.parabola); !why.empty())
 					drawn = undrawn(fmt::format("view {} (mode {:#x}): {}", draw.view, draw.mode, why));
 		for (const auto& draw : a_light.draws)
 			if (draw.clear && draw.target >= 0)

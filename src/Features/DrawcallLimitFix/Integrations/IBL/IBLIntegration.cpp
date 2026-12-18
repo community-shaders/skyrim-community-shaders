@@ -7,6 +7,7 @@
 
 #include "Features/IBL.h"
 #include "Features/IBL/ORGIBL.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 namespace DCLF::Integrations::IBL
 {

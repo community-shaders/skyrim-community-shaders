@@ -18,6 +18,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/ShaderTarget.h"
 #include "Utils/Align.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ORGModuleServices/ShaderCompiler.h>
 #include <OpenRenderGraph/Host/HostAccess.h>

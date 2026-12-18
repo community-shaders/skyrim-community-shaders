@@ -16,7 +16,7 @@
 #include "SceneRenderer/Scene/Model/Tables.h"
 #include "SceneRenderer/Scene/Model/FrameTables.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	/** @brief Constant groups PerTechnique, PerMaterial and PerGeometry, b0-b2 in Lighting.hlsl. */
 	inline constexpr std::uint32_t kPerTechnique = 0;

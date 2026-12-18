@@ -21,7 +21,7 @@ namespace Simulation::Publication::Times::Detail
 
 namespace
 {
-	using namespace DCLF::WriterPublish;
+	using namespace SceneRenderer::WriterPublish;
 	using Clock = Simulation::Publication::Clock;
 	using Geometry = const RE::BSGeometry*;
 

@@ -5,8 +5,9 @@
 #include <array>
 #include <cstdint>
 #include <string_view>
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct LightingDescriptors;
 	enum class Ineligible : std::uint8_t;

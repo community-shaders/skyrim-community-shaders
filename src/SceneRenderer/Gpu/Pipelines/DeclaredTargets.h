@@ -5,7 +5,7 @@
 
 #include <dxgiformat.h>
 
-namespace DCLF
+namespace SceneRenderer
 {
 	struct TargetFormats;
 

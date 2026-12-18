@@ -61,7 +61,7 @@
 #include "State.h"
 #include "Testing/Testing.h"
 
-namespace DCLF
+namespace SceneRenderer
 {
 	namespace
 	{
@@ -146,7 +146,7 @@ namespace DCLF
 				return std::exchange(a_seen, id) != id;
 			};
 			if (auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)) {
-				auto& textures = GpuTextures::Get();
+				auto& textures = DCLF::GpuTextures::Get();
 				auto& colours = renderer->GetRuntimeData().renderTargets;
 				for (std::size_t i = 0; i < std::size(colours) && i < table.colours.size(); ++i) {
 					const bool shape = !(table.colours[i] == s_seen.colours[i]);
@@ -451,7 +451,7 @@ namespace DCLF
 		LoadHold::OnFrameStart();
 		LoadedCapture::Update();
 		AlwaysRender::Update();
-		Diagnostics::Notify(Diagnostics::FrameBegin{});
+		DCLF::Diagnostics::Notify(DCLF::Diagnostics::FrameBegin{});
 		auto& scene = Scene::Coordinator::Get();
 		auto& view = Scene::FrameView::Get();
 		auto& draws = IndirectDraws::Get();
@@ -511,7 +511,7 @@ namespace DCLF
 			RenderThreadBudget::Part exchange(RenderThreadBudget::Bucket::Exchange);
 			if (view.HasInstalled() && (!view.NotDrawingYet() || coveredLast.load(std::memory_order_acquire) == view.StopsApplied() + 1))
 				view.InstallClaims();
-			Diagnostics::Notify(Diagnostics::GateReleasesReport{ view.SceneStep() });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::GateReleasesReport{ view.SceneStep() });
 			// Release the LOD gates the installed publications flipped.
 			Extensions::ComponentsAdopt(view.SceneStep(), view.AdoptedClaims(), view.AdoptedDeltas());
 			view.ClearAdoptedDeltas();
@@ -759,7 +759,7 @@ namespace DCLF
 		// Once per frame number. Menus and loads hold the number still while Presents continue.
 		static std::uint32_t reportedFrame = ~0u;
 		if (const std::uint32_t frame = Scene::FrameView::Get().SceneStep(); std::exchange(reportedFrame, frame) != frame)
-			Diagnostics::Notify(Diagnostics::RenderThreadReport{ frame });
+			DCLF::Diagnostics::Notify(DCLF::Diagnostics::RenderThreadReport{ frame });
 		// Native's render thread leaves the load screen note to the game half (each ticket's), which owns the scene pass's load state
 		// and the switch events' thread.
 		if (!RenderGraph::Engine::Native::RenderThread::OnRenderThread())

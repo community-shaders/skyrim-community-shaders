@@ -17,7 +17,7 @@ namespace
 
 	struct Scene
 	{
-		DCLF::PushStack<int> records, keys;
+		SceneRenderer::PushStack<int> records, keys;
 		int value = kOld;       // the pass's record of the object
 		int classified = kOld;  // what its last classification read
 
@@ -32,7 +32,7 @@ namespace
 				if (++drains == 1)
 					a_between();
 			};
-			DCLF::ChangeOrder::Drain(
+			SceneRenderer::ChangeOrder::Drain(
 				[&] {
 					named = keys.Drain([](int) {});
 					drained();
@@ -53,12 +53,12 @@ namespace
 	{
 		Scene scene;
 		std::counting_semaphore<kPushes> allowed{ 0 }, made{ 0 };
-		const auto step = [&](DCLF::PushStack<int>& a_queue, int a_value) {
+		const auto step = [&](SceneRenderer::PushStack<int>& a_queue, int a_value) {
 			allowed.acquire();
 			a_queue.Push(a_value);
 			made.release();
 		};
-		std::thread writer([&] { DCLF::ChangeOrder::Push([&] { step(scene.records, kNew); }, [&] { step(scene.keys, 0); }); });
+		std::thread writer([&] { SceneRenderer::ChangeOrder::Push([&] { step(scene.records, kNew); }, [&] { step(scene.keys, 0); }); });
 		const auto let = [&](int a_pushes) {
 			for (int i = 0; i < a_pushes; ++i) {
 				allowed.release();
@@ -78,7 +78,7 @@ namespace
 	bool LateValueReaches(int a_capturePass)
 	{
 		constexpr std::uint64_t kCapture = 5, kLoad = 6;
-		DCLF::ChangeOrder::LateValues<int> loads;
+		SceneRenderer::ChangeOrder::LateValues<int> loads;
 		int held = 0;
 		for (int pass = 0; pass <= a_capturePass; ++pass) {
 			if (pass == a_capturePass)
