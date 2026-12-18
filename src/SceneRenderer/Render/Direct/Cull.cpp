@@ -25,6 +25,8 @@
 #include <mutex>
 #include <new>
 
+#include <Render/Runtime/PushStack.h>
+
 namespace SceneRenderer::Direct
 {
 	namespace
@@ -129,13 +131,9 @@ namespace SceneRenderer::Direct
 			std::function<void(const std::shared_ptr<const CullFrame>&)> then;
 			Waiter* next = nullptr;
 		};
-		std::atomic<Waiter*> waiters{ nullptr };
+		org::runtime::IntrusiveStack<Waiter, &Waiter::next, org::runtime::QueueTeardown::Leak> waiters;
 
-		void PushWaiter(Waiter* a_waiter)
-		{
-			a_waiter->next = waiters.load(std::memory_order_relaxed);
-			while (!waiters.compare_exchange_weak(a_waiter->next, a_waiter, std::memory_order_release, std::memory_order_relaxed)) {}
-		}
+		void PushWaiter(Waiter* a_waiter) { waiters.Push(a_waiter); }
 		bool Reached(std::uint32_t a_published, std::uint32_t a_wanted) { return static_cast<std::int32_t>(a_published - a_wanted) >= 0; }
 
 		/** @brief Runs every waiter the newest frame satisfies, each exactly once, and puts the rest back. */
@@ -146,7 +144,7 @@ namespace SceneRenderer::Direct
 				if (!current)
 					return;
 				Waiter* later = nullptr;
-				for (Waiter* w = waiters.exchange(nullptr, std::memory_order_acq_rel); w;) {
+				for (Waiter* w = waiters.TakeAll(std::memory_order_acq_rel); w;) {
 					Waiter* following = w->next;
 					if (Reached(current->sceneFrame, w->frame)) {
 						w->then(current);

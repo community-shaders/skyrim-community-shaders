@@ -139,12 +139,10 @@ namespace DCLF::Features::Fades
 			DCLF_ZONE("CS.DCLF.FadeWriteBack");
 			auto& state = *fades->fadeWriteBack;
 			const auto list = tables ? Extensions::RootListOf(*tables) : Api::RootListView{};
-			// Sort by frame. The stack is newest first, and recordings may finish out of order.
+			// Sort by frame, because recordings may finish out of order.
 			std::vector<FadeWriteBack::Batch*> batches;
-			for (auto* batch = state.batches.exchange(nullptr, std::memory_order_acquire); batch; batch = batch->next)
-				batches.push_back(batch);
+			state.batches.Drain([&](FadeWriteBack::Batch* a_batch) { batches.push_back(a_batch); });
 			state.pendingBatches.fetch_sub(batches.size(), std::memory_order_relaxed);
-			std::reverse(batches.begin(), batches.end());
 			std::stable_sort(batches.begin(), batches.end(), [](const auto* a_a, const auto* a_b) { return a_a->frame < a_b->frame; });
 			auto stores = std::make_unique<FadeWriteBack::Stores>();
 			stores->tables = tables;

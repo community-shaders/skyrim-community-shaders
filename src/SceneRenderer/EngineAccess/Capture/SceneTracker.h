@@ -164,7 +164,8 @@ namespace SceneRenderer
 			const std::shared_ptr<SceneCapture::Records>& a_captured = nullptr, std::uint32_t a_slot = 0, bool* a_categoryEdit = nullptr);
 		static void CountCategoryEdit();
 
-		std::atomic<Event*> head{ nullptr };
+		// Newest first. The events hold engine references, so what is left at process end stays.
+		org::runtime::IntrusiveStack<Event, &Event::next, org::runtime::QueueTeardown::Leak> head;
 		bool installed = false;
 	};
 }

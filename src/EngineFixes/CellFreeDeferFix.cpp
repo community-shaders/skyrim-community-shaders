@@ -6,6 +6,8 @@
 #include <atomic>
 #include <chrono>
 
+#include <Render/Runtime/PushStack.h>
+
 namespace
 {
 	using Clock = std::chrono::steady_clock;
@@ -44,7 +46,8 @@ namespace
 	// simulation lane when it runs the game's update) and once by the exit report; never by the loader, which shares only the
 	// slots with them. Only whole chains are pushed and only the whole stack is taken, never one entry: a push links to
 	// whatever the head is when its exchange succeeds, so a head freed and allocated again in between does no harm (no ABA).
-	std::atomic<Pending*> g_pending{ nullptr };
+	// What is left at process end stays: the entries hold engine blocks, which nothing may free then.
+	org::runtime::IntrusiveStack<Pending, &Pending::next, org::runtime::QueueTeardown::Leak> g_pending;
 	std::atomic<std::size_t> g_pendingCount{ 0 };
 	std::atomic<std::size_t> g_pendingBytes{ 0 };
 
@@ -85,9 +88,7 @@ namespace
 	/** @brief Pushes the chain a_first .. a_last. The release publishes the entries, and the drops they stand for, to the thread that takes them. */
 	void Push(Pending* a_first, Pending* a_last)
 	{
-		a_last->next = g_pending.load(std::memory_order_relaxed);
-		while (!g_pending.compare_exchange_weak(a_last->next, a_first, std::memory_order_release, std::memory_order_relaxed)) {
-		}
+		g_pending.PushChain(a_first, a_last);
 	}
 
 	/**
@@ -105,7 +106,7 @@ namespace
 	void Drain()
 	{
 		Pending *first = nullptr, *last = nullptr;
-		for (auto* entry = g_pending.exchange(nullptr, std::memory_order_acquire); entry;) {
+		for (auto* entry = g_pending.TakeAll(); entry;) {
 			auto* next = entry->next;
 			if (Covered(entry->stamp)) {
 				entry->next = first;

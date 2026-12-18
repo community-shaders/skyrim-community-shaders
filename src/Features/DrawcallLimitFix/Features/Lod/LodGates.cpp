@@ -20,6 +20,8 @@
 #include <thread>
 #include <vector>
 
+#include <Render/Runtime/PushStack.h>
+
 namespace DCLF::Features::Lod::LodGates
 {
 	namespace
@@ -356,20 +358,10 @@ namespace DCLF::Features::Lod::LodGates
 			}
 		}
 
-		// Lock-free stacks for outcomes and newly opened gates.
-		struct OutcomeNode
-		{
-			Outcome outcome;
-			OutcomeNode* next = nullptr;
-		};
-		std::atomic<OutcomeNode*> outcomes{ nullptr };
+		// Lock-free stacks for outcomes and newly opened gates. They live as long as the process.
+		org::runtime::PushStack<Outcome, org::runtime::QueueTeardown::Leak> outcomes;
 
-		void PostOutcome(const Outcome& a_outcome)
-		{
-			auto* node = new OutcomeNode{ a_outcome, outcomes.load(std::memory_order_relaxed) };
-			while (!outcomes.compare_exchange_weak(node->next, node, std::memory_order_release, std::memory_order_relaxed)) {
-			}
-		}
+		void PostOutcome(const Outcome& a_outcome) { outcomes.Push(a_outcome); }
 
 		// Posted after the gate's own event, so the coordinator sees it in that batch or later. Idempotent.
 		void PostKept(std::uint64_t a_token, const std::array<RE::NiAVObject*, 2>& a_nodes)
@@ -381,13 +373,12 @@ namespace DCLF::Features::Lod::LodGates
 			Extensions::WakeChannel(gatesChannel);
 		}
 
-		struct OpenedNode
+		struct Opened
 		{
 			Gate* gate;
 			std::uint64_t token;
-			OpenedNode* next = nullptr;
 		};
-		std::atomic<OpenedNode*> opened{ nullptr };
+		org::runtime::PushStack<Opened, org::runtime::QueueTeardown::Leak> opened;
 
 		// Render thread only.
 		ankerl::unordered_dense::map<std::uint64_t, Gate*> renderGates;
@@ -870,9 +861,7 @@ namespace DCLF::Features::Lod::LodGates
 			for (const auto& block : gate->outgoing)
 				side.held[block.block] = { gate, gate->token };
 			side.open.push_back(gate);
-			auto* node = new OpenedNode{ gate, gate->token, opened.load(std::memory_order_relaxed) };
-			while (!opened.compare_exchange_weak(node->next, node, std::memory_order_release, std::memory_order_relaxed)) {
-			}
+			opened.Push({ gate, gate->token });
 			CaptureGate(gate->token, gate->incomingNodes, gate->outgoingNodes);
 			counters.opened.fetch_add(1, std::memory_order_relaxed);
 			a_build.Reset();
@@ -1092,13 +1081,7 @@ namespace DCLF::Features::Lod::LodGates
 
 		void AbsorbOpened()
 		{
-			auto* node = opened.exchange(nullptr, std::memory_order_acquire);
-			while (node) {
-				auto* next = node->next;
-				renderGates[node->token] = node->gate;
-				delete node;
-				node = next;
-			}
+			opened.Drain([&](Opened&& a_opened) { renderGates[a_opened.token] = a_opened.gate; });
 			if (renderGates.size() < renderPruneMark)
 				return;
 			// Forced gates leave stale entries behind. They are pruned when the map doubles.
@@ -1271,20 +1254,7 @@ namespace DCLF::Features::Lod::LodGates
 
 	void DrainOutcomes(void (*a_visit)(void*, const Outcome&), void* a_context)
 	{
-		OutcomeNode* node = outcomes.exchange(nullptr, std::memory_order_acquire);
-		OutcomeNode* oldest = nullptr;
-		while (node) {
-			auto* next = node->next;
-			node->next = oldest;
-			oldest = node;
-			node = next;
-		}
-		while (oldest) {
-			auto* next = oldest->next;
-			a_visit(a_context, oldest->outcome);
-			delete oldest;
-			oldest = next;
-		}
+		outcomes.Drain([&](Outcome&& a_outcome) { a_visit(a_context, a_outcome); });
 	}
 
 	Totals Take()

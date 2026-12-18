@@ -214,9 +214,7 @@ namespace SceneRenderer
 
 	void SceneTracker::PushChain(Event* a_oldest, Event* a_newest, std::uint32_t a_wakes)
 	{
-		a_oldest->next = head.load(std::memory_order_relaxed);
-		while (!head.compare_exchange_weak(a_oldest->next, a_newest, std::memory_order_release, std::memory_order_relaxed)) {
-		}
+		head.PushChain(a_newest, a_oldest);
 		for (std::uint32_t wake = 0; wake < static_cast<std::uint32_t>(SceneWake::Count); ++wake)
 			if (a_wakes & (1u << wake))
 				WakeScenePass(static_cast<SceneWake>(wake));
@@ -441,16 +439,7 @@ namespace SceneRenderer
 
 	SceneTracker::Event* SceneTracker::Drain()
 	{
-		// The stack holds the newest event first. Reverse it to replay in order.
-		Event* newestFirst = head.exchange(nullptr, std::memory_order_acquire);
-		Event* oldestFirst = nullptr;
-		while (newestFirst) {
-			Event* next = newestFirst->next;
-			newestFirst->next = oldestFirst;
-			oldestFirst = newestFirst;
-			newestFirst = next;
-		}
-		return oldestFirst;
+		return head.TakeInOrder();
 	}
 
 	void SceneTracker::FreeEvents(Event* a_head)

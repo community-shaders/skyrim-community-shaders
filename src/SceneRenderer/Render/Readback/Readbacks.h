@@ -12,6 +12,7 @@
 
 #include <OpenRenderGraph/Host/GpuPoint.h>
 #include <Render/LatchBlock.h>
+#include <Render/Runtime/PushStack.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>
@@ -144,7 +145,7 @@ namespace SceneRenderer::Draws
 		std::vector<Batch*> pending;
 		bool carryReset = false;  // a missed reset arm, so the next batch restarts the decoder
 		// Lock-free stack of decoded batches. The task pushes and the render thread takes all.
-		std::atomic<Batch*> decoded{ nullptr };
+		org::runtime::IntrusiveStack<Batch, &Batch::next> decoded;
 		std::atomic<bool> running{ false };
 		// Decoder only. One task at a time, ordered by `running`.
 		std::vector<RootVisibility> roots;
@@ -168,7 +169,7 @@ namespace SceneRenderer::Draws
 		std::atomic<bool> refreshWanted{ true };
 		std::atomic<std::uint32_t> cutFrame{ 0 };
 		// Lock-free stack of prepared writes. The task pushes and Main::Update's entry takes all.
-		std::atomic<Writes*> writes{ nullptr };
+		org::runtime::IntrusiveStack<Writes, &Writes::next> writes;
 		// Main thread state. The installed publication's tables at the last write pass, and the cut it wrote.
 		std::shared_ptr<const SceneTables> writtenTables;
 		Api::RootListView writtenRoots;  // valid while writtenTables is held
@@ -195,18 +196,8 @@ namespace SceneRenderer::Draws
 
 		~VisibilityReadback()
 		{
-			for (Batch* batch = decoded.exchange(nullptr); batch;) {
-				Batch* following = batch->next;
-				delete batch;
-				batch = following;
-			}
 			for (Batch* batch : pending)
 				delete batch;
-			for (Writes* prepared = writes.exchange(nullptr); prepared;) {
-				Writes* following = prepared->next;
-				delete prepared;
-				prepared = following;
-			}
 		}
 	};
 

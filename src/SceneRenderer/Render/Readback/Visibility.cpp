@@ -22,7 +22,7 @@ namespace SceneRenderer
 		using Readback = VisibilityReadback;
 
 		// Lock-free stack of CPU batches. Any thread pushes, and the frame start takes it whole.
-		std::atomic<Readback::Batch*> cpuVisibility{ nullptr };
+		org::runtime::IntrusiveStack<Readback::Batch, &Readback::Batch::next, org::runtime::QueueTeardown::Leak> cpuVisibility;
 
 		inline constexpr std::uint32_t kUnlisted = ~0u;
 		// An object's share in its plain entry.
@@ -1129,7 +1129,7 @@ namespace SceneRenderer
 		/** @brief Render thread. Releases the last task's decoded batches. */
 		void ReleaseDecoded(Readback& a_readback)
 		{
-			auto* batch = a_readback.decoded.exchange(nullptr, std::memory_order_acquire);
+			auto* batch = a_readback.decoded.TakeAll();
 			while (batch) {
 				auto* following = batch->next;
 				Release(batch);
@@ -1163,15 +1163,11 @@ namespace SceneRenderer
 					if (FadeTrack::Enabled())
 						FadeTrack::Take(*batch);
 				}
-				if (auto* writes = PrepareWrites(*readback, state, *batches.back(), reset)) {
-					writes->next = readback->writes.load(std::memory_order_relaxed);
-					while (!readback->writes.compare_exchange_weak(writes->next, writes, std::memory_order_release, std::memory_order_relaxed)) {}
-				}
+				if (auto* writes = PrepareWrites(*readback, state, *batches.back(), reset))
+					readback->writes.Push(writes);
 				// Back to the render thread, which releases their tables.
-				for (auto* batch : batches) {
-					batch->next = readback->decoded.load(std::memory_order_relaxed);
-					while (!readback->decoded.compare_exchange_weak(batch->next, batch, std::memory_order_release, std::memory_order_relaxed)) {}
-				}
+				for (auto* batch : batches)
+					readback->decoded.Push(batch);
 				readback->decodeNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
 					std::memory_order_relaxed);
 				readback->running.store(false, std::memory_order_release);
@@ -1224,14 +1220,13 @@ namespace SceneRenderer
 
 	void Draws::PostCpuVisibility(VisibilityReadback::Batch* a_batch)
 	{
-		a_batch->next = cpuVisibility.load(std::memory_order_relaxed);
-		while (!cpuVisibility.compare_exchange_weak(a_batch->next, a_batch, std::memory_order_release, std::memory_order_relaxed)) {}
+		cpuVisibility.Push(a_batch);
 	}
 
 	void IndirectDraws::KickVisibilityReadback()
 	{
 		// CPU batches join the harvested ones. Without a readback they are freed here.
-		for (auto* batch = cpuVisibility.exchange(nullptr, std::memory_order_acquire); batch;) {
+		for (auto* batch = cpuVisibility.TakeAll(); batch;) {
 			auto* following = batch->next;
 			batch->next = nullptr;
 			if (impl->scene && impl->scene->visibilityReadback)
@@ -1260,14 +1255,8 @@ namespace SceneRenderer
 			return;
 		auto& r = *impl->scene->visibilityReadback;
 		const auto start = std::chrono::steady_clock::now();
-		// The stack is newest first, so reverse it into frame order.
-		Readback::Writes* ordered = nullptr;
-		for (auto* list = r.writes.exchange(nullptr, std::memory_order_acquire); list;) {
-			auto* following = list->next;
-			list->next = ordered;
-			ordered = list;
-			list = following;
-		}
+		// In push order, which is frame order.
+		Readback::Writes* ordered = r.writes.TakeInOrder();
 		const std::uint32_t cut = r.cutFrame.load(std::memory_order_acquire);
 		const bool wrote = ordered != nullptr;
 		for (auto* list = ordered; list;) {
