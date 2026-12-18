@@ -154,6 +154,7 @@ public:
 		bool isDefine = false;
 		bool isHidden = false;
 		bool isTopLevel = false;
+		bool hasRootAlias = false;  ///< Unambiguous ungrouped address for weather files and overlays after group recovery.
 		std::string uniqueName;
 		std::vector<UIBindingInfo> uiBindings;
 		bool ignorePerfMode = false;
@@ -179,7 +180,7 @@ public:
 	static int GetComponentCount(UIVariableType type);
 	/** @brief The ini key a variable is saved under: its UniqueName, else Group.UIName. */
 	static std::string GetVariableIniKey(const UIVariable& uiVar);
-	/** @brief Removes spaces around dots, which D3DPreprocess and ENB's #x place differently. */
+	/** @brief Matches INI keys regardless of case and spaces around dots. */
 	static std::string NormalizeIniKey(std::string_view key);
 	static void CaptureBaseValue(UIVariable& uiVar);
 	/** @brief Records the current value as the shader default. Only meaningful before the ini is applied. */
@@ -308,7 +309,7 @@ public:
 	bool SetVectorVariable(const std::string& variableName, const void* data, uint32_t size);
 
 	void UpdateExternBindings();
-	void RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
+	bool RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
 
 	/** @brief The uniform of that name, on either path; invalid when the effect has none. */
 	EffectValue GetValue(const std::string& name);
@@ -331,7 +332,9 @@ private:
 
 	void LoadTechniques();
 	void LoadUITechniques();
-	ID3D11RenderTargetView* GetRenderTargetView(const std::string& renderTargetName, ID3D11RenderTargetView* fallback);
+	TextureManager::Texture* GetRenderTarget(const std::string& renderTargetName, TextureManager::Texture* fallback);
+	ID3D11ShaderResourceView* CopyPassInput(const TextureManager::Texture& input);
+	TextureManager::Texture passInputCopy;
 
 	void LoadUIVariableValue(UIVariable& uiVar);
 	/** @brief Graph mode: rewrites and parses one preprocessed text. False, with the parse error, when it does not parse. */

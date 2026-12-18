@@ -192,6 +192,12 @@ namespace Util
 		shaderCompileFailures.clear();
 	}
 
+	std::uint64_t GetShaderCompileFailureGeneration()
+	{
+		std::lock_guard lock(shaderCompileFailuresMutex);
+		return shaderCompileGeneration;
+	}
+
 	// CompileShader's shaders share the main cache's persistent store, which survives cache invalidation.
 	namespace
 	{

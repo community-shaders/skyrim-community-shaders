@@ -22,6 +22,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Mode.h"
 #include "RenderGraph/Testing/OrgCommands.h"
+#include "Presets/UnifiedPresetCatalog.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/EditorIDCache.h"
@@ -225,6 +226,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				Scheduling::EngineJobs::LogEngineState();
 				Simulation::Lane::OnDataLoaded();
 				Simulation::Physics::OnDataLoaded();
+				UnifiedPresetCatalog::GetSingleton().ShowBaselineConflicts();
 				EngineFix::InstallOnDataLoadedFixes();
 				FrameAnnotations::OnDataLoaded();
 

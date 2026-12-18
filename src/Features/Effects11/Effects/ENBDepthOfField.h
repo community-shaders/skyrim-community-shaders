@@ -19,7 +19,7 @@ public:
 	std::string GetChainTechnique() const;
 
 	/** @brief Marks the focus history as written, as Execute does, after a frame the ORG FX runtime rendered. */
-	void MarkHistoryValid() { historyValid = true; }
+	void MarkHistoryValid() { apertureValid = focusValid = true; }
 
 protected:
 	void CreateEffectTextures() override;
@@ -29,9 +29,11 @@ private:
 	uint32_t idFocusingTime = 0xFFFFFFFF;
 	uint32_t idEnableAdaptation = 0xFFFFFFFF;
 	bool idsCached = false;
-	bool historyValid = false;
+	bool apertureValid = false;
+	bool focusValid = false;
 	std::string fallbackTechnique;
 
 	ID3D11ShaderResourceView* apertureSRV = nullptr;
 	uint32_t apertureFrame = UINT32_MAX;
+	bool swapHistory = false;
 };

@@ -131,6 +131,12 @@ public:
 	// Raised by each reset on the render graph: the probe volumes are declared on it, so a reset is a new version of each.
 	// Not a saved setting.
 	CS::Setting<std::uint32_t> resets = 0;
+	// D3D11 volumes only: frames in an interior cell so far, freed past kReleaseInteriorFrames.
+	uint32_t interiorFrames = 0;
+	static constexpr uint32_t kReleaseInteriorFrames = 60;
+	bool probeVolumesFailed = false;
+	uint probeVolumesFailFrame = 0;
+	static constexpr uint kProbeVolumeRetryFrames = 300;
 	bool inOcclusion = false;
 	// World height of the probe grid's bottom layer, from the snapped grid origin.
 	float probeGridBottomZ = -FLT_MAX;
@@ -181,12 +187,19 @@ public:
 
 	/** @brief Clears the accumulation frames array to force a full rebuild of skylighting probes. */
 	void ResetSkylighting();
-	/** @brief Creates the D3D11 probe volumes (texProbeArray and the rest), unless they exist. */
-	void CreateProbeVolumes();
 	/** @brief The probe update on the render graph in graph mode, whose volumes replace the D3D11 ones; false: D3D11's dispatch. */
 	bool UpdateProbesOnGraph();
 	/** @brief Keeps a_shadowMap, the sun's shadow cascades (the shadow mask's t4). */
 	void CaptureShadowCascadeSRV(ID3D11ShaderResourceView* a_shadowMap);
+	/**
+	 * @brief Creates the D3D11 probe volumes when missing and queues a rebuild. Outside graph mode only.
+	 * @return True when the volumes exist. A failed allocation leaves all five null and is retried after kProbeVolumeRetryFrames.
+	 */
+	bool EnsureProbeVolumes();
+	/** @brief Frees the D3D11 probe volumes; nothing samples them inside an interior cell. */
+	void ReleaseProbeVolumes();
+	/** @brief Binds the probe volumes and zenith map to the pixel shader slots. */
+	void BindProbeVolumes();
 
 	std::chrono::time_point<std::chrono::system_clock> lastUpdateTimer = std::chrono::system_clock::now();
 

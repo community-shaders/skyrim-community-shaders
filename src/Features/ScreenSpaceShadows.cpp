@@ -78,15 +78,13 @@ void ScreenSpaceShadows::DrawSettings()
 
 void ScreenSpaceShadows::InvalidateRaymarchShaders()
 {
-	if (raymarchCS) {
-		raymarchCS->Release();
-		raymarchCS = nullptr;
-	}
+	pendingRaymarchShaders.Cancel();
+	raymarchShaders.clear();
 }
 
 void ScreenSpaceShadows::ClearShaderCache()
 {
-	InvalidateRaymarchShaders();
+	raymarchInvalidateRequested = true;
 }
 
 uint ScreenSpaceShadows::GetScaledSampleCount()
@@ -114,23 +112,42 @@ uint ScreenSpaceShadows::ScaleSampleCount(uint a_multiplier, float2 a_renderSize
 
 ID3D11ComputeShader* ScreenSpaceShadows::GetComputeRaymarch()
 {
-	uint scaledSampleCount = GetScaledSampleCount();
-
-	if (scaledSampleCount != lastCompiledSampleCount) {
-		lastCompiledSampleCount = scaledSampleCount;
+	if (raymarchInvalidateRequested.exchange(false))
 		InvalidateRaymarchShaders();
+	pendingRaymarchShaders.Publish();
+	// With nothing queued, a null variant is a failed compile. Retry those once the compile failure
+	// memo has been cleared, which the file watcher does on any shader or include edit.
+	if (!pendingRaymarchShaders.Pending()) {
+		const auto failureGeneration = Util::GetShaderCompileFailureGeneration();
+		if (failureGeneration != raymarchFailureGeneration) {
+			raymarchFailureGeneration = failureGeneration;
+			std::erase_if(raymarchShaders, [](const auto& entry) { return !entry.second; });
+		}
 	}
-
-	if (!raymarchCS) {
-		auto sampleCount = std::format("{}", scaledSampleCount);
-		std::vector<std::pair<const char*, const char*>> defines{ { "SAMPLE_COUNT", sampleCount.c_str() } };
+	const uint scaledSampleCount = GetScaledSampleCount();
+	const auto [slot, inserted] = raymarchShaders.try_emplace(scaledSampleCount);
+	if (inserted) {
+		const auto& sampleCount = raymarchSampleCountText.try_emplace(scaledSampleCount, std::format("{}", scaledSampleCount)).first->second;
+		Util::AsyncShaderSet::Defines defines{ { "SAMPLE_COUNT", sampleCount.c_str() } };
 		// TERRAIN_BLENDING flips DepthTexture's HLSL type from `Texture2D<unorm float>`
 		// (R24_UNORM_X8_TYPELESS game depth) to `Texture2D<float>` (R32_FLOAT blendedDepth).
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", "" });
-		raymarchCS = (ID3D11ComputeShader*)Util::CompileShader(L"Data\\Shaders\\ScreenSpaceShadows\\RaymarchCS.hlsl", defines, "cs_5_0");
+		pendingRaymarchShaders.Add(slot->second, L"Data\\Shaders\\ScreenSpaceShadows\\RaymarchCS.hlsl", std::move(defines));
 	}
-	return raymarchCS;
+	if (slot->second)
+		return slot->second.get();
+
+	ID3D11ComputeShader* closest = nullptr;
+	uint distance = UINT_MAX;
+	for (const auto& [count, shader] : raymarchShaders) {
+		const uint delta = count > scaledSampleCount ? count - scaledSampleCount : scaledSampleCount - count;
+		if (shader && delta < distance) {
+			closest = shader.get();
+			distance = delta;
+		}
+	}
+	return closest;
 }
 
 bool ScreenSpaceShadows::ShouldDraw() const
@@ -201,6 +218,10 @@ void ScreenSpaceShadows::DrawShadows()
 
 	auto context = globals::d3d::context;
 
+	auto* raymarch = GetComputeRaymarch();
+	if (!raymarch)
+		return;
+
 	// Setup common render state.
 	// SSS always uses 24/32-bit depth, never the R16_UNORM half-precision path.
 	// With TerrainBlending loaded the SRV is R32_FLOAT (blendedDepthTexture);
@@ -224,7 +245,7 @@ void ScreenSpaceShadows::DrawShadows()
 		globals::state->BeginPerfEvent("SSS - Ray March");
 	}
 
-	context->CSSetShader(GetComputeRaymarch(), nullptr, 0);
+	context->CSSetShader(raymarch, nullptr, 0);
 
 	const auto dispatches = BuildDispatches(Util::DisplaySize());
 	for (uint32_t i = 0; i < dispatches.count; i++) {
