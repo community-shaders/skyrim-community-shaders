@@ -49,11 +49,6 @@ namespace RenderGraph::Relocation
 			});
 		}
 
-		bool SameHandle(rhi::ResourceHandle a_a, rhi::ResourceHandle a_b) noexcept
-		{
-			return a_a.index == a_b.index && a_a.generation == a_b.generation;
-		}
-
 		// Erases the weak entries that expired.
 		template <class T>
 		void Prune(std::vector<std::weak_ptr<T>>& a_list)
@@ -328,7 +323,7 @@ namespace RenderGraph::Relocation
 				if (!registration || !registration->adopting)
 					continue;
 				const auto resource = registration->resource.lock();
-				if (resource && SameHandle(resource->GetAPIResource().GetHandle(), *registration->adopting))
+				if (resource && resource->GetAPIResource().GetHandle() == *registration->adopting)
 					registration->storages.clear();
 				else if (resource)
 					Count().followFailed.fetch_add(1, std::memory_order_relaxed);

@@ -7,6 +7,7 @@
 #include <rhi_memcheck.h>
 
 #if BASICRHI_ENABLE_MEMCHECK
+#	include <rhi_memcheck_config.h>
 #	include <rhi_memcheck_layer.h>
 
 #	include <chrono>
@@ -24,31 +25,15 @@ namespace RenderGraph::Memcheck
 		// Stop::First and Stop::Break end the game here; a test run ends with "fatal: memcheck: <kind> in '<pass>'".
 		void OnFatal(const char* a_message) noexcept { RenderGraph::Fatal("memcheck", a_message); }
 
+		/** @brief Where findings go without ORG_MEMCHECK_DIR: a folder per session beside the log. */
 		std::string SessionFolder()
 		{
-			if (const auto chosen = Switches::Path("ORG_MEMCHECK_DIR"); !chosen.empty())
-				return chosen.string();
 			const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 			std::tm local{};
 			localtime_s(&local, &now);
 			char stamp[32];
 			std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local);
 			return (Switches::Directory() / "CommunityShaders-Memcheck" / stamp).string();
-		}
-
-		// "<from>-<to>": presents counted from the first one.
-		void ReadWindow(rhi::memcheck::Config& a_config)
-		{
-			const auto window = Switches::Value("ORG_MEMCHECK_FRAMES");
-			if (window.empty())
-				return;
-			const auto dash = window.find('-');
-			if (dash == std::string::npos) {
-				logger::warn("[MEMCHECK] ORG_MEMCHECK_FRAMES='{}' is not <from>-<to>; no window", window);
-				return;
-			}
-			a_config.armFrom = std::strtoull(window.substr(0, dash).c_str(), nullptr, 10);
-			a_config.armTo = std::strtoull(window.substr(dash + 1).c_str(), nullptr, 10);
 		}
 
 		void Report()
@@ -73,28 +58,20 @@ namespace RenderGraph::Memcheck
 
 	void Install(rhi::Device& a_device)
 	{
-		const auto mode = Switches::Value("ORG_MEMCHECK");
-		if (mode.empty() || mode == "0")
-			return;
-		rhi::memcheck::Config config;
-		if (mode == "guards" || mode == "1")
-			config.mode = rhi::memcheck::Mode::Guards;
-		else if (mode == "content")
-			config.mode = rhi::memcheck::Mode::Content;
-		else {
-			logger::error("[MEMCHECK] ORG_MEMCHECK='{}' is not 0, guards or content; memcheck is off", mode);
+		auto read = rhi::memcheck::ConfigFromSwitches([](std::string_view a_name) { return Switches::Find(a_name); });
+		if (!read.error.empty()) {
+			logger::error("[MEMCHECK] {}", read.error);
 			return;
 		}
-		const auto stop = Switches::Value("ORG_MEMCHECK_STOP");
-		config.stop = stop == "first" ? rhi::memcheck::Stop::First : stop == "break" ? rhi::memcheck::Stop::Break : rhi::memcheck::Stop::Collect;
-		config.guardMargin = Switches::Number("ORG_MEMCHECK_GUARD", 4096);
-		config.strictForeign = Switches::On("ORG_MEMCHECK_STRICT");
-		config.selfTest = Switches::On("ORG_MEMCHECK_SELFTEST");
-		config.exclude = Switches::List("ORG_MEMCHECK_EXCLUDE");
-		config.resources = Switches::List("ORG_MEMCHECK_RESOURCES");
-		config.dumpDir = SessionFolder();
+		if (read.config.mode == rhi::memcheck::Mode::Off)
+			return;
+		for (const auto& warning : read.warnings)
+			logger::warn("[MEMCHECK] {}", warning);
+		const auto& mode = read.mode;
+		auto& config = read.config;
+		if (config.dumpDir.empty())
+			config.dumpDir = SessionFolder();
 		config.fatal = &OnFatal;
-		ReadWindow(config);
 		std::string reason;
 		if (!rhi::memcheck::Install(a_device, config, reason)) {
 			logger::error("[MEMCHECK] not installed: {}", reason);

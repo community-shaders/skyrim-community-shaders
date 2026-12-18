@@ -243,6 +243,8 @@ namespace Testing::SwitchRegistry
 			{ .name = "ORG_RELOCATION_STRESS", .key = "org.relocation_stress", .type = Int, .defaultValue = "0", .description = "<n>: ORG moves n ReadOnly graph backings at each relocation commit, to test the follow path" },
 			{ .name = "ORG_RELOCATION_STRESS_FRAMES", .key = "org.relocation_stress_frames", .type = Int, .defaultValue = "0", .description = "<n>: the stress switch stops after n frames, so a run shows whether what its moves left behind is freed; 0: it never stops" },
 			{ .name = "ORG_RELOCATION_STRESS_SEED", .key = "org.relocation_stress_seed", .type = Int, .description = "where the stress switch's turn through its candidates starts; logged at each run, so a run can be repeated" },
+			{ .name = "ORG_STAGED_REVISION_DIAG", .key = "org.staged_revision_diag", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "true: a staged recording stale by a pass's revision logs the rows that changed, and a graph staged by run logs whether it takes its copies in run order" },
+			{ .name = "ORG_UPDATE_PROFILE", .key = "org.update_profile", .type = Int, .defaultValue = "0", .kind = Diagnostic, .description = "<n>: ORG logs where a persistent graph's update spends its time every n updates (0: never)" },
 			{ .name = "SARP_D3D12_DRED", .kind = Diagnostic, .description = "0|1: D3D12's DRED off or on, over the default (on with the debug layer or crash markers)" },
 			{ .name = "SARP_D3D12_GPU_VALIDATION", .type = Bool, .kind = Diagnostic, .description = "1, with the D3D12 debug layer (org.validation): GPU-based validation too" },
 			{ .name = "VK_INSTANCE_LAYERS", .kind = Diagnostic, .description = "the Vulkan loader's own: layers to enable" },

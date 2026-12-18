@@ -161,7 +161,7 @@ namespace FrameGen
 	std::optional<bool> NativePresenter::OutputTakesHdr10() const
 	{
 		const auto* device = NativeDevice::g_device;
-		if (!device || !device->swapchain)
+		if (!device || !device->presenter || !device->presenter->Swapchain())
 			return std::nullopt;
 		return device->hdr10Supported.load(std::memory_order_relaxed);
 	}

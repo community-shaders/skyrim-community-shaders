@@ -77,21 +77,6 @@ namespace RenderGraph::ExternalWork
 		{
 			SubmitUploads(a_state, TakeQueuedUploads(a_state));
 		}
-
-		Access WholeIn(org::Resource& a_resource, rhi::ResourceAccessType a_access, rhi::ResourceLayout a_layout)
-		{
-			return { &a_resource, {}, { a_access, a_layout, rhi::ResourceSyncState::Copy } };
-		}
-	}
-
-	Access CopySource(org::Resource& a_resource)
-	{
-		return WholeIn(a_resource, rhi::ResourceAccessType::CopySource, rhi::ResourceLayout::CopySource);
-	}
-
-	Access CopyDestination(org::Resource& a_resource)
-	{
-		return WholeIn(a_resource, rhi::ResourceAccessType::CopyDest, rhi::ResourceLayout::CopyDest);
 	}
 
 	void Start(std::shared_ptr<org::Runtime> a_runtime, rhi::Device a_device)

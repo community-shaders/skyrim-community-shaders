@@ -77,7 +77,7 @@ namespace DCLF::Diagnostics::ObjectPicture
 			rhi::PipelineHandle VariantOf(rhi::PipelineHandle a_depth) const
 			{
 				for (const auto& [depth, variant] : pipelines.pipelines)
-					if (SameHandle(depth, a_depth))
+					if (depth == a_depth)
 						return variant->GetHandle();
 				return {};
 			}

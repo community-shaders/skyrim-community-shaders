@@ -374,8 +374,8 @@ namespace SceneRenderer
 			       deferred == o.deferred && sequenceDraws == o.sequenceDraws &&
 			       sequenceDecals == o.sequenceDecals && cullMode == o.cullMode &&
 			       width == o.width && height == o.height &&
-			       minDepth == o.minDepth && maxDepth == o.maxDepth && SameHandle(resourceHeap, o.resourceHeap) &&
-			       SameHandle(samplerHeap, o.samplerHeap) && SameIndirect(indirect, o.indirect) && latch == o.latch &&
+			       minDepth == o.minDepth && maxDepth == o.maxDepth && resourceHeap == o.resourceHeap &&
+			       samplerHeap == o.samplerHeap && SameIndirect(indirect, o.indirect) && latch == o.latch &&
 			       same(zPlan, o.zPlan) && same(classPlan, o.classPlan);
 		}
 

@@ -23,14 +23,14 @@ namespace SceneRenderer::Api
 		// The adopted revision is the render side's, as it last published it.
 		const auto* render = IndirectDraws::Get().FamilyInputs();
 		const auto adopted = render ? render->adopted[static_cast<std::size_t>(family)] : nullptr;
-		const bool recorded = adopted && Draws::SameHandle(adopted->depth, pipelines.depth) && Draws::SameHandle(adopted->colour, pipelines.colour) &&
-		                      Draws::SameHandle(adopted->colour2, pipelines.colour2);
+		const bool recorded = adopted && adopted->depth == pipelines.depth && adopted->colour == pipelines.colour &&
+		                      adopted->colour2 == pipelines.colour2;
 		const bool owned = built && a_drawable && recorded;
 		if (owned) {
 			auto& published = scene->familyPipelines[static_cast<std::size_t>(family)];
 			const auto current = published.Load();
-			if (!current || !Draws::SameHandle(current->depth, pipelines.depth) || !Draws::SameHandle(current->colour, pipelines.colour) ||
-				!Draws::SameHandle(current->colour2, pipelines.colour2))
+			if (!current || current->depth != pipelines.depth || current->colour != pipelines.colour ||
+				current->colour2 != pipelines.colour2)
 				published.Publish(std::make_shared<const FamilyPipelines>(pipelines));
 		}
 		const bool failed = catalog && catalog->families[static_cast<std::size_t>(family)].failed;

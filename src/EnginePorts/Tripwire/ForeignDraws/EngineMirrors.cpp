@@ -232,7 +232,7 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			// The engine texture changed size or backing since: the next bind makes a new mirror, and this one keeps its last copy.
 			if (!source || !SameBacking(source->GetAPIResource().GetHandle(), mirror->backing))
 				continue;
-			accesses.push_back(ExternalWork::CopySource(*source));
+			accesses.push_back(org::ExternalClient::Access::CopySource(*source));
 			copies->push_back({ mirror, std::move(source) });
 		}
 		if (copies->empty())

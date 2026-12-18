@@ -132,7 +132,7 @@ namespace SceneRenderer
 				}
 				const auto colour = a_slotPipelines[p];
 				auto it = std::find_if(a_out.buckets.begin(), a_out.buckets.end(),
-					[&](const auto& a_bucket) { return SameHandle(a_bucket.depth, depth) && SameHandle(a_bucket.colour, colour); });
+					[&](const auto& a_bucket) { return a_bucket.depth == depth && a_bucket.colour == colour; });
 				if (it == a_out.buckets.end())
 					it = a_out.buckets.insert(a_out.buckets.end(), ViewFrame::Bucket{ depth, colour, 0, 0 });
 				it->capacity += a_main.zBucketCapacity[p];

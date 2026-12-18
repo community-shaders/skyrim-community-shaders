@@ -7,6 +7,7 @@
 #include <rhi.h>
 #include <rhi_interop.h>
 #include <rhi_shader_abi.h>
+#include <rhi_dx12_agility.h>
 
 #if defined(CS_ORG_HAS_D3D12)
 #	include <d3d12.h>
@@ -24,10 +25,6 @@ namespace RenderGraph::Engine
 		constexpr std::uint32_t kResourceDescriptors = 1'000'000;
 		constexpr std::uint32_t kSamplerDescriptors = 2048;
 
-		// From d3d12.h, spelled out so no GUID library is needed.
-		constexpr GUID kClsidSdkConfiguration = { 0x7cda6aca, 0xa03e, 0x49c8, { 0x94, 0x58, 0x03, 0x34, 0xd2, 0x0e, 0x07, 0xce } };
-		constexpr GUID kIidDeviceFactory = { 0x61f307d3, 0xd34e, 0x4e7c, { 0x83, 0x74, 0x3b, 0xa4, 0xde, 0x23, 0xcc, 0xcb } };
-
 		/** @brief Null means the system runtime. a_reason is set when the SDK was asked for and failed, which is an error, not a fallback. */
 		winrt::com_ptr<::IUnknown> AgilityFactory(std::string& a_reason)
 		{
@@ -39,38 +36,17 @@ namespace RenderGraph::Engine
 					Switches::Value("CS_ORG_D3D12_SDK"));
 				return nullptr;
 			}
-			std::filesystem::path directory = Switches::IsSet("CS_ORG_D3D12_SDK_PATH") ? std::filesystem::path(Switches::Value("CS_ORG_D3D12_SDK_PATH")) :
-			                                                                             std::filesystem::path("Data/SKSE/Plugins/CommunityShaders/D3D12");
-			std::error_code error;
-			directory = std::filesystem::absolute(directory, error);
-			if (error || !std::filesystem::exists(directory / "D3D12Core.dll", error)) {
-				a_reason = fmt::format("CS_ORG_D3D12_SDK={} asks for an Agility SDK, but {} has no D3D12Core.dll", version, directory.string());
-				return nullptr;
-			}
-			using GetInterface = HRESULT(WINAPI*)(REFCLSID, REFIID, void**);
-			const HMODULE d3d12 = ::LoadLibraryW(L"d3d12.dll");
-			const auto getInterface = d3d12 ? reinterpret_cast<GetInterface>(::GetProcAddress(d3d12, "D3D12GetInterface")) : nullptr;
-			if (!getInterface) {
-				a_reason = "the system's d3d12.dll has no D3D12GetInterface, so it cannot load an Agility SDK";
-				return nullptr;
-			}
-			winrt::com_ptr<ID3D12SDKConfiguration1> configuration;
-			HRESULT hr = getInterface(kClsidSdkConfiguration, __uuidof(ID3D12SDKConfiguration1), configuration.put_void());
-			if (FAILED(hr) || !configuration) {
-				a_reason = fmt::format("the system's D3D12 runtime has no ID3D12SDKConfiguration1 (hr {:#010x}), so it is too old for an Agility SDK in a plugin",
-					static_cast<std::uint32_t>(hr));
-				return nullptr;
-			}
-			// D3D12SDKPath expects a trailing separator.
-			const std::string path = directory.string() + "\\";
+			const std::filesystem::path directory = Switches::IsSet("CS_ORG_D3D12_SDK_PATH") ? std::filesystem::path(Switches::Value("CS_ORG_D3D12_SDK_PATH")) :
+			                                                                                   std::filesystem::path("Data/SKSE/Plugins/CommunityShaders/D3D12");
+			std::string reason;
 			winrt::com_ptr<::IUnknown> factory;
-			hr = configuration->CreateDeviceFactory(version, path.c_str(), kIidDeviceFactory, factory.put_void());
-			if (FAILED(hr) || !factory) {
-				a_reason = fmt::format("the Agility SDK {} in {} could not be loaded (hr {:#010x}). Its D3D12Core.dll must be that version.", version,
-					directory.string(), static_cast<std::uint32_t>(hr));
+			factory.attach(static_cast<::IUnknown*>(rhi::dx12::LoadAgilityFactory(version, directory, reason)));
+			if (!factory) {
+				a_reason = fmt::format("CS_ORG_D3D12_SDK={} asks for an Agility SDK, but {}", version, reason);
 				return nullptr;
 			}
-			logger::info("[ORG] D3D12: Agility SDK {} from {}", version, directory.string());
+			std::error_code error;
+			logger::info("[ORG] D3D12: Agility SDK {} from {}", version, std::filesystem::absolute(directory, error).string());
 			return factory;
 		}
 

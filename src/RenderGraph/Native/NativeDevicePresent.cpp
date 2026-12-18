@@ -64,78 +64,74 @@ namespace RenderGraph::Engine::Native
 			return backBuffer != nullptr;
 		}
 
-		bool NativeState::MakePresentObjects()
+		bool NativeState::MakePresenter(rhi::SwapchainPtr a_swapchain, uint32_t a_width, uint32_t a_height, uint32_t a_bufferCount)
 		{
-			if (Rhi().CreateTimeline(presentTimeline, 0, "CS native present") != rhi::Result::Ok || !presentTimeline)
+			org::services::Presenter::Desc desc;
+			desc.device = Rhi();
+			desc.queue = graphics;
+			desc.window = window;
+			desc.swapchain = std::move(a_swapchain);
+			desc.width = a_width;
+			desc.height = a_height;
+			desc.bufferCount = a_bufferCount;
+			desc.format = swapchainFormat;
+			desc.frameLatencyWait = OnD3D12();
+			desc.timeCopies = GpuTimingSource::Collecting();
+			desc.name = "CS native present";
+			// False once the client shut down at the window's close: nothing is shown any more.
+			desc.submit = [](std::span<const org::ExternalClient::Access> a_accesses, const std::function<void(rhi::CommandList&)>& a_record,
+							  std::shared_ptr<const void> a_keepAlive, std::span<const rhi::TimelinePoint> a_signals) {
+				return ::RenderGraph::ExternalWork::Submit("native present copy", a_accesses, a_record, std::move(a_keepAlive), a_signals);
+			};
+			auto& hooks = desc.hooks;
+			hooks.log = [](org::services::Presenter::LogLevel a_level, const std::string& a_text) {
+				switch (a_level) {
+				case org::services::Presenter::LogLevel::Info:
+					logger::info("[ORG native] {}", a_text);
+					break;
+				case org::services::Presenter::LogLevel::Warning:
+					logger::warn("[ORG native] {}", a_text);
+					break;
+				default:
+					logger::error("[ORG native] {}", a_text);
+					break;
+				}
+			};
+			hooks.fatal = [](const std::string& a_text) { RenderGraph::Fatal("native device", a_text); };
+			// The present's own waits are over: from here the submission thread records the copy and presents.
+			hooks.waitsDone = [this] { LeaveWaiting(); };
+			hooks.beforePresent = [](uint64_t a_presents) {
+				if (a_presents % 600 == 0)
+					::RenderGraph::RawAccess::Summary();
+			};
+			hooks.afterPresent = [this](const org::services::Presenter::Presented& a_presented) {
+				presentCallStats.Add(a_presented.call);
+				// The overlay's present interval and the submission thread's CPU time (FrameTiming).
+				FrameTiming::RegisterThread(FrameTiming::Thread::Submit);
+				FrameTiming::OnPresented();
+				if (a_presented.presents == 1)
+					Stage("first present", fmt::format("{}x{}, result {}", width, height, static_cast<int>(a_presented.result)));
+				// BasicRHI only queues validation messages. They reach the log when drained.
+				if (validation)
+					Rhi().CheckDebugMessages();
+			};
+			hooks.copyTimed = [](uint64_t a_beginTick, uint64_t a_endTick, double a_ms) {
+				GpuTimingSource::Range range;
+				range.name = "native present copy";
+				range.queue = GpuTimingSource::Queue::Graphics;
+				// A sub-range keeps it out of the queue's walk, so it adds a row and changes no other range's self time.
+				range.kind = GpuTimingSource::RangeKind::Sub;
+				range.beginTick = a_beginTick;
+				range.endTick = a_endTick;
+				range.ms = a_ms;
+				GpuTimingSource::AddExternalRange(std::move(range));
+			};
+			presenter = org::services::Presenter::Create(std::move(desc));
+			if (!presenter)
 				return false;
-			MakePresentTimer();
+			if (presenter->CopiesTimed())
+				logger::info("[ORG native] the present copy is timed on the GPU (\"native present copy\" in the [GpuEvents] lines)");
 			return true;
-		}
-
-		void NativeState::MakePresentTimer()
-		{
-			if (!GpuTimingSource::Collecting())
-				return;
-			rhi::QueryPoolDesc desc{};
-			desc.type = rhi::QueryType::Timestamp;
-			desc.count = kPresentSlots * 2;
-			const uint64_t ticksPerSecond = Rhi().GetTimestampCalibration(rhi::QueueKind::Graphics).ticksPerSecond;
-			if (!ticksPerSecond || Rhi().CreateQueryPool(desc, presentTimer.pool) != rhi::Result::Ok || !presentTimer.pool) {
-				logger::warn("[ORG native] the present copy has no GPU timer: the timestamp queries could not be made");
-				presentTimer = {};
-				return;
-			}
-			presentTimer.pool->SetName("CS native present copy");
-			presentTimer.stride = (std::max)(presentTimer.pool->GetQueryResultInfo().elementSize, 8u);
-			const rhi::ResourceDesc bufferDesc = rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, presentTimer.stride * desc.count, rhi::HeapType::Readback, {}, "CS native present copy timestamps");
-			if (Rhi().CreateCommittedResource(bufferDesc, presentTimer.readback) != rhi::Result::Ok || !presentTimer.readback) {
-				logger::warn("[ORG native] the present copy has no GPU timer: the timestamp readback could not be made");
-				presentTimer = {};
-				return;
-			}
-			presentTimer.msPerTick = 1000.0 / static_cast<double>(ticksPerSecond);
-			logger::info("[ORG native] the present copy is timed on the GPU (\"native present copy\" in the [GpuEvents] lines)");
-		}
-
-		void NativeState::BeginPresentTimer(rhi::CommandList& a_list, uint32_t a_slot)
-		{
-			if (!presentTimer.pool)
-				return;
-			a_list.ResetQueries(presentTimer.pool->GetHandle(), a_slot * 2, 2);
-			a_list.WriteTimestamp(presentTimer.pool->GetHandle(), a_slot * 2, rhi::Stage::Top);
-		}
-
-		void NativeState::EndPresentTimer(rhi::CommandList& a_list, uint32_t a_slot)
-		{
-			if (!presentTimer.pool)
-				return;
-			a_list.WriteTimestamp(presentTimer.pool->GetHandle(), a_slot * 2 + 1, rhi::Stage::Bottom);
-			a_list.ResolveQueryData(presentTimer.pool->GetHandle(), a_slot * 2, 2, presentTimer.readback->GetHandle(), presentTimer.stride * a_slot * 2);
-		}
-
-		void NativeState::ReadPresentTimer(uint32_t a_slot)
-		{
-			if (!presentTimer.pool || !std::exchange(presentTimer.pending[a_slot], false))
-				return;
-			void* mapped = nullptr;
-			presentTimer.readback->Map(&mapped, presentTimer.stride * a_slot * 2, presentTimer.stride * 2);
-			if (!mapped)
-				return;
-			uint64_t ticks[2]{};
-			std::memcpy(&ticks[0], static_cast<const std::byte*>(mapped), sizeof(uint64_t));
-			std::memcpy(&ticks[1], static_cast<const std::byte*>(mapped) + presentTimer.stride, sizeof(uint64_t));
-			presentTimer.readback->Unmap(0, 0);
-			if (!ticks[0] || ticks[1] < ticks[0])
-				return;
-			GpuTimingSource::Range range;
-			range.name = "native present copy";
-			range.queue = GpuTimingSource::Queue::Graphics;
-			// A sub-range keeps it out of the queue's walk, so it adds a row and changes no other range's self time.
-			range.kind = GpuTimingSource::RangeKind::Sub;
-			range.beginTick = ticks[0];
-			range.endTick = ticks[1];
-			range.ms = static_cast<double>(ticks[1] - ticks[0]) * presentTimer.msPerTick;
-			GpuTimingSource::AddExternalRange(std::move(range));
 		}
 
 		NativeState::PresentSource NativeState::CurrentSource() const
@@ -167,10 +163,7 @@ namespace RenderGraph::Engine::Native
 
 		void NativeState::WaitPresents()
 		{
-			if (!presentValue || presentTimeline->HostWait(presentValue) == rhi::Result::Ok)
-				return;
-			lost = true;
-			logger::error("[ORG native] the presents' copies never finished on the GPU; nothing more is shown");
+			(void)presenter->WaitPresents();
 		}
 
 		HRESULT NativeState::Resize(uint32_t a_count, uint32_t a_width, uint32_t a_height, DXGI_FORMAT a_format, ResizeRequest& a_request)
@@ -230,45 +223,7 @@ namespace RenderGraph::Engine::Native
 
 		void NativeState::ResizeSwapchain(uint32_t a_count, uint32_t a_width, uint32_t a_height)
 		{
-			ZoneScopedN("CS.Native.ResizeSwapchain");
-			if (lost.load(std::memory_order_relaxed))
-				return;
-			// A minimized window's surface has no size: the resize waits for the restore, whose present recreates the swap chain.
-			if (!WindowDrawable()) {
-				swapBufferCount = a_count;
-				resizeRequested = true;
-				logger::info("[ORG native] the swap chain resize to {}x{} waits for the window to have a client area", a_width, a_height);
-				return;
-			}
-			WaitPresents();
-			if (lost.load(std::memory_order_relaxed))
-				return;
-			if (swapchain->ResizeBuffers(a_count, a_width, a_height, swapchainFormat, 0) != rhi::Result::Ok)
-				RenderGraph::Fatal("native device", fmt::format("the swap chain could not be resized to {}x{} with {} images", a_width, a_height, a_count));
-			swapBufferCount = a_count;
-			swapWidth = a_width;
-			swapHeight = a_height;
-			// Vulkan makes the images at the surface's size, which can differ from the size asked for.
-			swapchain->Extent(swapWidth, swapHeight);
-			// The resize remade the images, so a mode change reported before it is served.
-			resizeRequested = false;
-			logger::info("[ORG native] swap chain resized to {}x{} on the submission thread", swapWidth, swapHeight);
-		}
-
-		bool NativeState::WindowDrawable() const
-		{
-			RECT client{};
-			return !::IsIconic(window) && ::GetClientRect(window, &client) && client.right > client.left && client.bottom > client.top;
-		}
-
-		void NativeState::RecreateSwapchain()
-		{
-			uint32_t w = swapWidth, h = swapHeight;
-			if (RECT client{}; ::GetClientRect(window, &client) && client.right > client.left && client.bottom > client.top) {
-				w = static_cast<uint32_t>(client.right - client.left);
-				h = static_cast<uint32_t>(client.bottom - client.top);
-			}
-			ResizeSwapchain(swapBufferCount, w, h);
+			(void)presenter->Resize(a_count, a_width, a_height);
 		}
 
 		void NativeState::LeaveWaiting()
@@ -285,11 +240,11 @@ namespace RenderGraph::Engine::Native
 		{
 			// Another swap chain or vsync: the render thread's waits before a frame change length.
 			FreeSlice::ResetHistory();
+			auto& swapchain = presenter->Swapchain();
 			const bool hdr10 = swapchain->ColorSpace() == rhi::SwapchainColorSpace::Hdr10St2084;
 			const bool layer = swapchain->Caps().presentationLayer;
 			// HDR10's images are 10-bit, and the present copies kFRAMEBUFFER bit for bit: a kFRAMEBUFFER the surface made 8-bit has no HDR10.
-			hdr10Supported.store(swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084) && format == DXGI_FORMAT_R10G10B10A2_UNORM,
-				std::memory_order_relaxed);
+			hdr10Supported.store(presenter->Hdr10Usable(format == DXGI_FORMAT_R10G10B10A2_UNORM), std::memory_order_relaxed);
 			std::lock_guard guard(presentationLock);
 			adoptedPresentation.serial = a_serial;
 			adoptedPresentation.format = static_cast<std::uint32_t>(hdr10 ? rhi::Format::R10G10B10A2_UNorm : swapchainFormat);
@@ -305,46 +260,44 @@ namespace RenderGraph::Engine::Native
 				return fmt::format("frame generation {}, {}, vsync {}, tearing {}", static_cast<int>(a_config.method), a_config.hdr ? "HDR10" : "SDR",
 					a_config.vsync, a_config.tearing);
 			};
-			if (lost.load(std::memory_order_relaxed))
+			if (Lost())
 				return;
 			const auto start = std::chrono::steady_clock::now();
 			WaitPresents();
-			if (lost.load(std::memory_order_relaxed))
+			if (Lost())
 				return;
 			// HDR10 the output cannot show presents SDR, and so does a kFRAMEBUFFER the surface made 8-bit: HDR10's images are 10-bit,
 			// and the present copies bit for bit.
-			const bool hdr = a_config.hdr && swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084) &&
-			                 format == DXGI_FORMAT_R10G10B10A2_UNORM;
+			const bool hdr = a_config.hdr && presenter->Hdr10Usable(format == DXGI_FORMAT_R10G10B10A2_UNORM);
 			if (a_config.hdr && !hdr)
 				logger::warn("[ORG native] HDR is on, but the display path does not take HDR10 (ST.2084, Rec. 2020){}. Presenting SDR.",
 					format == DXGI_FORMAT_R10G10B10A2_UNORM ? "" : ", and kFRAMEBUFFER is not 10-bit");
-			swapchain.Reset();
-			// The step stored last, so a feature load change waiting for a replacement goes through whichever request runs.
-			const auto tornDown = FrameGen::NativePresenter::Get().TornDown();
-			if (tornDown && !tornDown())
-				RenderGraph::Fatal("native device", fmt::format("the presentation's torn-down step failed for {}", describe()));
+			// The presenter keeps the window, size, image count and format.
 			rhi::SwapchainDesc desc{};
-			desc.hwnd = window;
-			desc.width = swapWidth;
-			desc.height = swapHeight;
-			desc.format = swapchainFormat;
-			desc.bufferCount = swapBufferCount;
 			desc.presentationLayer = a_config.method != FrameGen::Method::kNone;
 			// A layer bakes the present mode in (FidelityFX's swap chain does), so make it with the mode the vsync asks for.
 			// BasicRHI picks the first mode from allowTearing.
 			desc.allowTearing = a_config.tearing && !(desc.presentationLayer && a_config.vsync);
 			desc.colorSpace = hdr ? rhi::SwapchainColorSpace::Hdr10St2084 : rhi::SwapchainColorSpace::SrgbNonlinear;
-			if (const auto created = Rhi().CreateSwapchain(desc, swapchain); created != rhi::Result::Ok || !swapchain)
+			// The step stored last, so a feature load change waiting for a replacement goes through whichever request runs.
+			const auto tornDown = [&] {
+				const auto step = FrameGen::NativePresenter::Get().TornDown();
+				if (step && !step())
+					RenderGraph::Fatal("native device", fmt::format("the presentation's torn-down step failed for {}", describe()));
+			};
+			// A presentation layer keeps the vsync it was made for in its presents.
+			rhi::Result created = rhi::Result::Ok;
+			const auto replaced = presenter->Replace(desc, desc.presentationLayer ? std::optional<bool>(a_config.vsync) : std::nullopt, tornDown, &created);
+			if (replaced == org::services::Presenter::Outcome::Failed)
 				RenderGraph::Fatal("native device", fmt::format("the swap chain could not be made for {} (BasicRHI result {})", describe(), static_cast<int>(created)));
+			if (replaced != org::services::Presenter::Outcome::Done)
+				return;
 			if (!SetSwapchainLatency())
 				RenderGraph::Fatal("native device", fmt::format("the new swap chain refused a frame latency of {}", frameLatency + 1));
-			// A fresh swap chain has no mode change pending.
-			resizeRequested = false;
-			layerVsync = desc.presentationLayer ? std::optional<bool>(a_config.vsync) : std::nullopt;
 			PublishPresentation(a_serial, a_config.vsync);
 			FrameGen::NativePresenter::Get().Replaced(a_serial);
 			logger::info("[ORG native] presentation replaced (request {}): {}; {} images {}x{}, presentation layer {}, {:.1f} ms", a_serial, describe(),
-				swapchain->ImageCount(), swapWidth, swapHeight, desc.presentationLayer,
+				presenter->Swapchain()->ImageCount(), presenter->Width(), presenter->Height(), desc.presentationLayer,
 				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 		}
 
@@ -368,7 +321,7 @@ namespace RenderGraph::Engine::Native
 
 		bool NativeState::SetSwapchainLatency()
 		{
-			return swapchain && swapchain->SetMaximumFrameLatency(frameLatency + 1) == rhi::Result::Ok;
+			return presenter && presenter->Swapchain() && presenter->Swapchain()->SetMaximumFrameLatency(frameLatency + 1) == rhi::Result::Ok;
 		}
 
 		void NativeState::PaceQueuedPresent(bool a_freeSlice)
@@ -411,6 +364,7 @@ namespace RenderGraph::Engine::Native
 				const uint64_t copy = pacedCopies[paced % kPacedPresents].load(std::memory_order_acquire);
 				// The wait's first part frees queued driver memory, in a budget under the wait the slice predicts. The submission
 				// thread has finished the previous present by now, so the frees overlap no present recording.
+				auto& presentTimeline = presenter->Timeline();
 				const bool slice = a_freeSlice && copy && presentTimeline;
 				if (slice) {
 					FreeSlice::Begin(FreeSlice::Window::Pace);
@@ -440,7 +394,7 @@ namespace RenderGraph::Engine::Native
 			PresentSource source;
 			{
 				std::lock_guard guard(presentLock);
-				if (lost.load(std::memory_order_relaxed) || !backBuffer)
+				if (Lost() || !backBuffer)
 					return S_OK;
 				// The version current now, since the render thread may adopt the next one before this present runs.
 				source = CurrentSource();
@@ -459,7 +413,7 @@ namespace RenderGraph::Engine::Native
 					wait();
 				{
 					std::lock_guard guard(presentLock);
-					const uint64_t before = presentValue;
+					const uint64_t before = presenter->PresentValue();
 					// Reflex and DLSS-G read the present's frame from PresentStart: set here, where the frame presents.
 					if (markerFrame)
 						Streamline::GetSingleton()->SetPCLMarkerForFrame(Streamline::PclMarker::PresentStart, markerFrame);
@@ -468,7 +422,8 @@ namespace RenderGraph::Engine::Native
 						Streamline::GetSingleton()->SetPCLMarkerForFrame(Streamline::PclMarker::PresentEnd, markerFrame);
 					presentTaskStats.Add(std::chrono::steady_clock::now() - start);
 					LogPresentStats();
-					pacedCopies[queued % kPacedPresents].store(presentValue != before ? presentValue : 0, std::memory_order_release);
+					const uint64_t after = presenter->PresentValue();
+					pacedCopies[queued % kPacedPresents].store(after != before ? after : 0, std::memory_order_release);
 				}
 				LeaveWaiting();
 				donePresents.fetch_add(1, std::memory_order_release);
@@ -494,138 +449,10 @@ namespace RenderGraph::Engine::Native
 
 		HRESULT NativeState::PresentLocked(UINT a_syncInterval, const PresentSource& a_source)
 		{
-			if (lost.load(std::memory_order_relaxed))
-				return S_OK;  // already reported, and the game's frame still ends
-			// A minimized window shows nothing. A pending recreate stays pending until the window has a client area again.
-			if (!WindowDrawable())
-				return S_OK;
-			if (std::exchange(resizeRequested, false))
-				RecreateSwapchain();
-			if (!backBuffer || !a_source.graph)
-				return S_OK;
-			const uint32_t slot = static_cast<uint32_t>(presents % kPresentSlots);
-			bool slotLost = false;
-			if (slotValues[slot]) {
-				ZoneScopedN("CS.Native.PresentSlotWait");
-				slotLost = presentTimeline->HostWait(slotValues[slot]) != rhi::Result::Ok;
-			}
-			if (slotLost) {
-				lost = true;
-				logger::error("[ORG native] a present's copy never finished on the GPU; nothing more is shown");
-				return S_OK;
-			}
-			ReadPresentTimer(slot);
-
-			// D3D12 Present does not block for frame latency, so pace on the swap chain's waitable object. Vulkan's Present blocks itself.
-			if (OnD3D12()) {
-				const auto paced = swapchain->WaitForFrameLatency(1'000'000'000ull);
-				if (paced != rhi::Result::Ok && paced != rhi::Result::Unsupported) {
-					static std::atomic_flag logged;
-					if (!logged.test_and_set())
-						logger::warn("[ORG native] the swap chain's frame latency wait returned {} (logged once)", static_cast<int>(paced));
-				}
-			}
-			const uint32_t index = swapchain->CurrentImageIndex();
-			const rhi::ResourceHandle target = swapchain->Image(index);
-			// The present's own waits are over: from here the submission thread records the copy and presents.
-			LeaveWaiting();
-			// The slot is the graph's, so the copy always goes through the ledger. A refusal has no other path.
-			return PresentThroughLedger(*a_source.graph, a_source.graph, a_source.width, a_source.height, slot, target, a_syncInterval);
-		}
-
-		HRESULT NativeState::PresentThroughLedger(org::Resource& a_backBuffer, std::shared_ptr<const void> a_keepAlive, uint32_t a_width, uint32_t a_height,
-			uint32_t a_slot, rhi::ResourceHandle a_target, UINT a_syncInterval)
-		{
-			const auto source = a_backBuffer.GetAPIResource().GetHandle();
-			// A mode change can remake the swap chain alone, and a resize lands before kFRAMEBUFFER's version, so copy the smaller size.
-			// Vulkan makes the images at the surface's size, which a window still being dragged has changed since the request, so the
-			// images' own size bounds the copy.
-			uint32_t imageWidth = swapWidth, imageHeight = swapHeight;
-			swapchain->Extent(imageWidth, imageHeight);
-			const uint32_t copyWidth = (std::min)(a_width, imageWidth), copyHeight = (std::min)(a_height, imageHeight);
-			const std::array accesses{ ::RenderGraph::ExternalWork::CopySource(a_backBuffer) };
-			const rhi::TimelinePoint signal{ presentTimeline->GetHandle(), presentValue + 1 };
-			const bool submitted = ::RenderGraph::ExternalWork::Submit(
-				"native present copy", accesses,
-				[&](rhi::CommandList& a_list) {
-					BeginPresentTimer(a_list, a_slot);
-					rhi::TextureBarrier before{};
-					before.texture = a_target;
-					before.beforeSync = rhi::ResourceSyncState::None;
-					before.afterSync = rhi::ResourceSyncState::Copy;
-					before.beforeAccess = rhi::ResourceAccessType::None;
-					before.afterAccess = rhi::ResourceAccessType::CopyDest;
-					before.beforeLayout = rhi::ResourceLayout::Undefined;
-					before.afterLayout = rhi::ResourceLayout::CopyDest;
-					before.discard = true;
-					a_list.Barriers({ { &before, 1 }, {}, {} });
-					rhi::TextureCopyRegion to{};
-					to.texture = a_target;
-					to.width = copyWidth;
-					to.height = copyHeight;
-					rhi::TextureCopyRegion from{};
-					from.texture = source;
-					from.width = copyWidth;
-					from.height = copyHeight;
-					a_list.CopyTextureRegion(to, from);
-					EndPresentTimer(a_list, a_slot);
-					rhi::TextureBarrier after = before;
-					after.beforeSync = rhi::ResourceSyncState::Copy;
-					after.afterSync = rhi::ResourceSyncState::None;
-					after.beforeAccess = rhi::ResourceAccessType::CopyDest;
-					after.afterAccess = rhi::ResourceAccessType::Present;
-					after.beforeLayout = rhi::ResourceLayout::CopyDest;
-					after.afterLayout = rhi::ResourceLayout::Present;
-					after.discard = false;
-					a_list.Barriers({ { &after, 1 }, {}, {} });
-				},
-				std::move(a_keepAlive), { &signal, 1 });
-			// The client shut down at the window's close: nothing is shown any more.
-			if (!submitted)
-				return S_OK;
-			slotValues[a_slot] = ++presentValue;
-			presentTimer.pending[a_slot] = static_cast<bool>(presentTimer.pool);
-			return FinishPresent(signal, a_syncInterval);
-		}
-
-		HRESULT NativeState::FinishPresent(const rhi::TimelinePoint& a_signal, UINT a_syncInterval)
-		{
-			++presents;
-			if (presents % 600 == 0)
-				::RenderGraph::RawAccess::Summary();
-
-			rhi::PresentSyncDesc sync{};
-			sync.queue = graphics;
-			sync.wait = a_signal;
-			// A presentation layer keeps the vsync it was made with. A change is a replacement (the frame generation controller asks
-			// for it), never a recreate inside the present, which would skip the replacement's torn-down step.
-			const bool vsync = layerVsync.value_or(a_syncInterval > 0);
-			rhi::Result presented;
-			{
-				ZoneScopedN("CS.Native.SwapchainPresent");
-				const auto start = std::chrono::steady_clock::now();
-				presented = swapchain->Present(vsync, sync);
-				presentCallStats.Add(std::chrono::steady_clock::now() - start);
-			}
-			// The overlay's present interval and the submission thread's CPU time (FrameTiming).
-			FrameTiming::RegisterThread(FrameTiming::Thread::Submit);
-			FrameTiming::OnPresented();
-			if (presents == 1)
-				Stage("first present", fmt::format("{}x{}, result {}", width, height, static_cast<int>(presented)));
-			// BasicRHI only queues validation messages. They reach the log when drained.
-			if (validation)
-				Rhi().CheckDebugMessages();
-			if (presented == rhi::Result::ModeChanged) {
-				resizeRequested = true;
-			} else if (presented != rhi::Result::Ok) {
-				static std::atomic_flag logged;
-				if (!logged.test_and_set())
-					logger::error("[ORG native] Present failed ({})", static_cast<int>(presented));
-				if (presented == rhi::Result::DeviceLost || presented == rhi::Result::DeviceRemoved || presented == rhi::Result::DeviceHung)
-					lost = true;
-				else
-					resizeRequested = true;
-			}
+			// The slot is the graph's, so the copy always goes through the ledger. A lost device is already reported, and the game's
+			// frame still ends.
+			(void)presenter->Present(backBuffer && a_source.graph ? a_source.graph.get() : nullptr, a_source.graph, a_source.width, a_source.height,
+				a_syncInterval > 0);
 			return S_OK;
 		}
 

@@ -36,6 +36,7 @@
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/Native/D3D12Device.h"
+#include <ORGModuleServices/Presenter.h>
 #include "EnginePorts/Skeleton/SkeletonSites.h"
 #include "RenderGraph/ExternalWork.h"
 #include "RenderGraph/Fatal.h"
@@ -500,9 +501,11 @@ namespace RenderGraph::Engine::Native
 		/** @brief NativeState's part: the swap chain, the back buffer slot and the present's pacing. Most of it under presentLock. */
 		struct NativeStatePresentation
 		{
-			static constexpr uint32_t kPresentSlots = 3;
-
-			rhi::SwapchainPtr swapchain;
+			/**
+			 * @brief The swap chain and the present tail: the copy into its image, the present slots on its timeline, D3D12's frame
+			 * latency wait, mode changes and a lost device. Made with the device; every call under presentLock.
+			 */
+			std::unique_ptr<org::services::Presenter> presenter;
 			HWND window = nullptr;
 			// kFRAMEBUFFER's format, which is the swap chain images' own, so the present copies between equal formats.
 			DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -513,22 +516,12 @@ namespace RenderGraph::Engine::Native
 			// What the engine asked for last (ResizeBuffers). Render thread, under presentLock.
 			uint32_t bufferCount = 2;
 			uint32_t width = 0, height = 0;
-			// The swap chain's own size and image count. The submission thread changes them after the presents queued before the
-			// resize (ResizeSwapchain), under presentLock.
-			uint32_t swapBufferCount = 2;
-			uint32_t swapWidth = 0, swapHeight = 0;
 			// The latest swap chain resize asked for. An older one still queued does nothing.
 			std::atomic<uint64_t> resizesAsked = 0;
 			uint32_t frameLatency = 2;
 			// What GetBuffer answers: the startup version's handle, then kFRAMEBUFFER's field once the set adopted the slot.
 			winrt::com_ptr<ID3D11Texture2D> backBuffer;
 
-			// Each present slot's copy value on the present timeline. A slot is reused once the timeline passes it.
-			std::array<uint64_t, kPresentSlots> slotValues{};
-			rhi::TimelinePtr presentTimeline;
-			uint64_t presentValue = 0;
-			uint64_t presents = 0;
-			bool resizeRequested = false;
 			/**
 			 * @brief kFRAMEBUFFER's slot, made with the swap chain. The present copies its current version. Native makes its versions
 			 * until the engine target set adopts it at Engine::Setup (AdoptBackBufferSlot); the set makes them after that.
@@ -542,19 +535,6 @@ namespace RenderGraph::Engine::Native
 				std::shared_ptr<org::Resource> graph;
 				uint32_t width = 0, height = 0;
 			};
-			/**
-			 * @brief The "native present copy" GPU range: a timestamp pair around each present's copy, resolved into a readback buffer
-			 * and read when its slot comes round again. On while GpuTimingSource collects (CS_GPU_EVENT_TIMERS).
-			 */
-			struct PresentTimer
-			{
-				rhi::QueryPoolPtr pool;
-				rhi::ResourcePtr readback;
-				uint64_t stride = 8;
-				double msPerTick = 0.0;
-				std::array<bool, kPresentSlots> pending{};
-			} presentTimer;
-			std::atomic<bool> lost = false;
 			std::mutex presentLock;
 			// The presentation (NativePresenter::RequestConfig). Requests come from any thread, and NativePresenter counts them. The
 			// submission thread replaces the swap chain under presentLock and publishes what it made under presentationLock, which
@@ -562,8 +542,6 @@ namespace RenderGraph::Engine::Native
 			std::mutex presentationLock;
 			PresentationState adoptedPresentation{};
 			std::function<void()> leaving;  // under presentationLock
-			// With a presentation layer, the vsync the swap chain was made for. Submission thread, under presentLock.
-			std::optional<bool> layerVsync;
 			PresentationState framePresentation{};  // render owner
 			// Whether the output took HDR10 when the swap chain was last made, for a presentation taken before it is replaced.
 			std::atomic<bool> hdr10Supported = false;
@@ -766,21 +744,14 @@ namespace RenderGraph::Engine::Native
 			 */
 			bool MakeBackBuffer();
 
-			/** @brief The present's timeline and timer. Its copies are recorded through the external client. */
-			bool MakePresentObjects();
+			/**
+			 * @brief The presenter over the swap chain made for a_desc: its timeline, and the copy's timer when the GPU timers collect.
+			 * Its hooks log, time the copy for GpuTimingSource and run CS's steps around the swap chain's Present.
+			 */
+			bool MakePresenter(rhi::SwapchainPtr a_swapchain, uint32_t a_width, uint32_t a_height, uint32_t a_bufferCount);
 
-			/** @brief The present copy's timestamps, when the GPU timers collect. Without them the copy is untimed, which is logged. */
-			void MakePresentTimer();
-
-			/** @brief Starts a_slot's timed range on a_list. */
-			void BeginPresentTimer(rhi::CommandList& a_list, uint32_t a_slot);
-
-			/** @brief Ends a_slot's timed range on a_list and resolves it for EndPresentSlot. */
-			void EndPresentTimer(rhi::CommandList& a_list, uint32_t a_slot);
-
-			/** @brief After a_slot's last present finished on the GPU: hands its copy's time to GpuTimingSource. */
-			void ReadPresentTimer(uint32_t a_slot);
-
+			/** @brief Whether nothing more is shown: the device is lost, or the window closed. */
+			bool Lost() const { return !presenter || presenter->Lost(); }
 
 			/** @brief The slot's current version as a present copies it. Empty when it has no readable description. Under presentLock. */
 			PresentSource CurrentSource() const;
@@ -820,21 +791,6 @@ namespace RenderGraph::Engine::Native
 
 			/** @brief Submission thread, under presentLock. Resizes the swap chain once its images are free. A failure is fatal. */
 			void ResizeSwapchain(uint32_t a_count, uint32_t a_width, uint32_t a_height);
-
-			/**
-			 * @brief Remakes the swap chain after Present reports a mode change or failure, at the window's client size. The thread that
-			 * presents, under presentLock: the submission thread when presents are queued. The back buffer stays, since the engine draws
-			 * through its views. A window resized before the engine's resize reached the render side (the render thread presents on) gives
-			 * a Vulkan surface of the new size: images made at the old size would be the surface's, and the present copy would write past
-			 * them. The engine's own resize follows and queues its size.
-			 */
-			void RecreateSwapchain();
-
-			/**
-			 * @brief Whether the window has a client area a swap chain can match. A minimized window has none, and a Vulkan surface
-			 * then has a 0x0 extent no swap chain can be made at. Presents and swap chain resizes wait for it.
-			 */
-			bool WindowDrawable() const;
 
 			/** @brief The queued present's closure left its own waits (waitingPresent): notes when, and clears waitingPresent. Submission thread. */
 			void LeaveWaiting();
@@ -884,18 +840,14 @@ namespace RenderGraph::Engine::Native
 			 */
 			void LogPresentStats();
 
-			/** @brief The present under presentLock: copies a_source, a version of kFRAMEBUFFER's slot, into the swap chain image. */
-			HRESULT PresentLocked(UINT a_syncInterval, const PresentSource& a_source);
-
 			/**
-			 * @brief The present's copy through ORG's external client, which moves the back buffer out of wherever the frame left it.
-			 * The swap chain image is not the graph's, so its barriers are recorded here. A client that cannot submit is fatal.
+			 * @brief The present under presentLock: the presenter copies a_source, a version of kFRAMEBUFFER's slot, into the swap
+			 * chain image through ORG's external client, which moves the back buffer out of wherever the frame left it, and presents.
+			 * A swap chain a mode change or failure asked to remake is remade first, at the window's client size: a window resized
+			 * before the engine's resize reached the render side gives a Vulkan surface of the new size. The back buffer stays, since
+			 * the engine draws through its views.
 			 */
-			HRESULT PresentThroughLedger(org::Resource& a_backBuffer, std::shared_ptr<const void> a_keepAlive, uint32_t a_width, uint32_t a_height,
-				uint32_t a_slot, rhi::ResourceHandle a_target, UINT a_syncInterval);
-
-			/** @brief Runs the present after the copy was submitted. */
-			HRESULT FinishPresent(const rhi::TimelinePoint& a_signal, UINT a_syncInterval);
+			HRESULT PresentLocked(UINT a_syncInterval, const PresentSource& a_source);
 
 			void FillDesc(DXGI_SWAP_CHAIN_DESC& a_out) const;
 		};
