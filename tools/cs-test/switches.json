@@ -1156,6 +1156,16 @@
 			"description": "1: every 120 frames, the frame's collider and collision-shape counts and the path that ran them ([GRASS COLLISION])"
 		},
 		{
+			"name": "CS_HANG_FENCE_KICK",
+			"key": "cs.hang_fence_kick",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "1: 3 s into a D3D12 stall, the fences the stuck queues wait for, already reached, are signalled again from the CPU and the queues described again a second later"
+		},
+		{
 			"name": "CS_HANG_WATCHDOG",
 			"key": "cs.hang_watchdog",
 			"type": "int",
@@ -1747,6 +1757,16 @@
 			"kind": "test",
 			"family": "cs",
 			"description": "cost attribution: the listed engine events' draws are dropped in turn (GpuEventTimers.cpp)"
+		},
+		{
+			"name": "CS_PHYSSKY_CLOUDMAPS_REPEAT",
+			"key": "cs.physsky_cloudmaps_repeat",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "a number N: every N frames with no cloud map work pending, Physical Sky queues each cloud map manager's last update again, so the pre-main stage switches to a recording with the cloud maps client on and back (D3D12 switch-in stress)"
 		},
 		{
 			"name": "CS_POSE_WATCH",

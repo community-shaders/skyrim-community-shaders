@@ -6,6 +6,10 @@
 #include "RenderGraph/Validation/Memcheck.h"
 #include "Utils/VulkanLayers.h"
 
+#include <dxgi1_4.h>
+// Not rhi_interop_dx12.h: it brings DirectX-Headers' d3d12.h, which clashes with this unit's Windows SDK headers.
+#include <rhi_interop.h>
+
 #include <OpenRenderGraph/Host/HostOptions.h>
 
 namespace RenderGraph::Engine::Native
@@ -691,6 +695,38 @@ namespace RenderGraph::Engine::Native
 	rhi::QueueProgress GraphicsProgress()
 	{
 		return g_device && g_device->graphics ? g_device->graphics.Progress() : rhi::QueueProgress{};
+	}
+
+	std::string DescribePresentation()
+	{
+		auto* device = g_device;
+		if (!device || !device->swapchain || !OnD3D12())
+			return {};
+		std::string text = fmt::format("presents {} queued, {} done", device->queuedPresents.load(std::memory_order_relaxed),
+			device->donePresents.load(std::memory_order_relaxed));
+		rhi::D3D12SwapchainInfo info{};
+		if (!rhi::QueryNativeSwapchain(device->swapchain.Get(), rhi::RHI_IID_D3D12_SWAPCHAIN, &info, sizeof(info)))
+			return text;
+		auto* chain = static_cast<IDXGISwapChain3*>(info.swapchain);
+		if (!chain)
+			return text;
+		UINT last = 0;
+		if (SUCCEEDED(chain->GetLastPresentCount(&last)))
+			text += fmt::format("; DXGI last present count {}", last);
+		// The presents the display has taken: frozen counts with presents queued mean the flip queue holds the frames.
+		DXGI_FRAME_STATISTICS stats{};
+		if (const HRESULT hr = chain->GetFrameStatistics(&stats); SUCCEEDED(hr))
+			text += fmt::format(", frame statistics: present {} refresh {} sync refresh {}", stats.PresentCount, stats.PresentRefreshCount,
+				stats.SyncRefreshCount);
+		else
+			text += fmt::format(", frame statistics unavailable (0x{:08X})", static_cast<std::uint32_t>(hr));
+		// A test present shows nothing and returns DXGI_STATUS_OCCLUDED when the window cannot be seen.
+		const HRESULT test = chain->Present(0, DXGI_PRESENT_TEST);
+		text += fmt::format(", test present 0x{:08X}", static_cast<std::uint32_t>(test));
+		if (device->window)
+			text += fmt::format(", window {}{}", IsIconic(device->window) ? "minimized" : "shown",
+				GetForegroundWindow() == device->window ? " in the foreground" : " in the background");
+		return text;
 	}
 
 	uint64_t AdapterLuid()

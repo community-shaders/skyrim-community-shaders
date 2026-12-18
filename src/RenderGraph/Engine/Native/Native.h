@@ -218,6 +218,10 @@ namespace RenderGraph::Engine::Native
 	/** @brief The native graphics queue's progress. Empty off native mode. */
 	rhi::QueueProgress GraphicsProgress();
 
+	/** @brief For a stall report, on D3D12: the native presents queued and done, the swap chain's present counts and frame statistics,
+	 * a test present's result and the window's state. Empty off native D3D12. Any thread; reads racily. */
+	std::string DescribePresentation();
+
 	/** @name What DXVK's interop device exports give the profilers in guest mode. */
 	/** @{ */
 	/** @brief The native Vulkan device as DXVK describes its own, without extension or feature lists. False on D3D12. */

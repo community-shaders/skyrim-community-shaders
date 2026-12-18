@@ -4,6 +4,7 @@
 #include "CrashDump.h"
 #include "Testing/Testing.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <rhi_interop_vulkan.h>
 #include <rhi_interop.h>
@@ -19,6 +20,7 @@ namespace HangWatchdog
 	{
 		constexpr std::uint64_t kDefaultSeconds = 15;
 		constexpr int kMaxReports = 3;
+		constexpr std::uint64_t kProbeMs = 3000;  // a stall this long has its queues described, well before the report
 		constexpr std::size_t kKeptReports = 6;           // older CommunityShaders-Hang-* pairs are deleted when a new one is written
 		constexpr std::uint32_t kHelperTimeoutMs = 180000;  // a dump of a large process can take a while
 
@@ -202,6 +204,32 @@ namespace HangWatchdog
 			spdlog::default_logger()->flush();
 		}
 
+		/**
+		 * @brief Early in a stall, before the report: each D3D12 queue's first unfinished submission and the fences it waits for. A
+		 * queue held although every fence it waits for has passed its value is held by something outside these fences, or lost its
+		 * wake-up. With CS_HANG_FENCE_KICK=1 those fences are signalled again from the CPU at the value they hold, and the queues are
+		 * described again a second later: a queue that moved had lost its wake-up. The swap chain's present counts are logged
+		 * beside them: counts that stay frozen while presents are queued mean presentation holds the frames.
+		 */
+		void ProbeQueues()
+		{
+			auto* host = RenderGraphRuntime::Get().Host();
+			if (!host)
+				return;
+			const auto before = rhi::dx12::DescribeStalledQueues(host->Device(), false);
+			if (before.empty())
+				return;
+			logger::warn("[HANG] presents stopped {} s ago; D3D12 queues: {}", kProbeMs / 1000, before);
+			logger::warn("[HANG] presentation: {}", RenderGraph::Engine::Native::DescribePresentation());
+			if (!Switches::On("CS_HANG_FENCE_KICK"))
+				return;
+			logger::warn("[HANG] fence kick: {}", rhi::dx12::DescribeStalledQueues(host->Device(), true));
+			std::this_thread::sleep_for(std::chrono::seconds(1));
+			logger::warn("[HANG] fence kick, a second later: {}", rhi::dx12::DescribeStalledQueues(host->Device(), false));
+			logger::warn("[HANG] presentation, a second later: {}", RenderGraph::Engine::Native::DescribePresentation());
+			spdlog::default_logger()->flush();
+		}
+
 		void Report(std::uint64_t a_stalledMs)
 		{
 			const auto thread = renderThread.load(std::memory_order_relaxed);
@@ -212,6 +240,7 @@ namespace HangWatchdog
 		{
 			SetThreadDescription(GetCurrentThread(), L"CS hang watchdog");
 			int reports = 0;
+			bool probed = false;  // the current stall's queues were described
 			bool stalled = false;  // the current stall was reported (or found, past the report limit)
 			std::uint64_t lastMinuteLogged = 0;
 			std::uint64_t lastProgress = Progress(), lastProgressTick = 0, lastDeactivatedTick = 0;
@@ -232,6 +261,12 @@ namespace HangWatchdog
 					continue;
 				const auto now = GetTickCount64();
 				const auto stalledMs = now > beat ? now - beat : 0;
+				if (stalledMs < kProbeMs)
+					probed = false;
+				else if (!probed && !IsDebuggerPresent()) {
+					probed = true;
+					ProbeQueues();
+				}
 				if (stalledMs < thresholdMs) {
 					if (stalled) {
 						logger::warn("[HANG] the render thread presented again; it had stopped for over {:.1f} s", static_cast<double>(thresholdMs) / 1000.0);

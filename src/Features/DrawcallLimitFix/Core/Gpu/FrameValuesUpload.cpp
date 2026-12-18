@@ -259,28 +259,39 @@ namespace DCLF
 		using namespace FrameValuesScatter;
 		namespace Retirement = ::RenderGraph::Frame::Retirement;
 		const auto full = FullBound(a_job.targets);
-		// The overflow comes back from the upload it was lent to once that upload is done. When it wrote there, its frame's scatter,
+		// An overflow region comes back from the upload it was lent to once that upload is done. When it wrote there, its frame's scatter,
 		// submitted by now, reads it until the GPU passes this point.
-		if (overflowLentTo && done.load(std::memory_order_acquire) >= overflowLentTo) {
-			if (overflowUsedBy.load(std::memory_order_acquire) == overflowLentTo)
-				overflowBusyUntil = Retirement::SubmittedPoint();
-			overflowLentTo = 0;
+		OverflowSlot* free = nullptr;
+		const std::uint64_t completed = Retirement::Clock()->Completed();
+		for (auto& slot : overflowSlots) {
+			if (slot.lentTo && done.load(std::memory_order_acquire) >= slot.lentTo) {
+				if (slot.usedBy.load(std::memory_order_acquire) == slot.lentTo)
+					slot.busyUntil = Retirement::SubmittedPoint();
+				slot.lentTo = 0;
+			}
+			if (!free && !slot.lentTo && completed >= slot.busyUntil)
+				free = &slot;
 		}
-		const bool lend = !overflowLentTo && Retirement::Clock()->Completed() >= overflowBusyUntil;
+		const bool lend = free != nullptr;
 		if (lend) {
 			// Made again with half again the bound when the set outgrew it, or when it is over three times the bound. A free one is not
 			// read any more. It is in host memory: it holds the bound, about the scattered versions' size, and only a load's whole
 			// writes or a burst use it.
-			const bool outgrown = overflowLayout.tableEntries < full.entries || overflowLayout.dataBytes < full.dataBytes;
-			const bool oversized = overflowLayout.Bytes() > 3 * LayoutAt(0, full.entries, full.dataBytes).Bytes();
-			if (!overflow || outgrown || oversized) {
-				overflowLayout = LayoutAt(0, full.entries + full.entries / 2, full.dataBytes + full.dataBytes / 2);
-				overflow = ::RenderGraph::AcquireStaging("frame values scatter overflow", overflowLayout.Bytes(), org::FrameArena::OversizeMemory::Host);
-				overflowSize.store(overflowLayout.Bytes(), std::memory_order_relaxed);
+			auto& slot = *free;
+			const bool outgrown = slot.layout.tableEntries < full.entries || slot.layout.dataBytes < full.dataBytes;
+			const bool oversized = slot.layout.Bytes() > 3 * LayoutAt(0, full.entries, full.dataBytes).Bytes();
+			if (!slot.region || outgrown || oversized) {
+				slot.layout = LayoutAt(0, full.entries + full.entries / 2, full.dataBytes + full.dataBytes / 2);
+				slot.region = ::RenderGraph::AcquireStaging("frame values scatter overflow", slot.layout.Bytes(), org::FrameArena::OversizeMemory::Host);
+				std::uint64_t total = 0;
+				for (const auto& other : overflowSlots)
+					total += other.region ? other.layout.Bytes() : 0;
+				overflowSize.store(total, std::memory_order_relaxed);
 			}
-			a_job.overflow = overflow;
-			a_job.overflowLayout = overflowLayout;
-			overflowLentTo = a_job.seq;
+			a_job.overflow = slot.region;
+			a_job.overflowLayout = slot.layout;
+			a_job.overflowSlot = static_cast<std::size_t>(&slot - overflowSlots.data());
+			slot.lentTo = a_job.seq;
 		} else {
 			fullReservations.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -300,7 +311,17 @@ namespace DCLF
 			entries = std::clamp<std::uint64_t>(2 * peakEntries, std::min<std::uint64_t>(1024, full.entries), full.entries);
 		}
 		a_job.layout = LayoutAt(headerBytes, entries, dataBytes);
-		const std::uint64_t step = StagingBytes(a_job.layout.Bytes());
+		// A step goes up at once and down only after kStepDownKicks kicks in a row fit a lower one. The size swings between
+		// steps as the windows' peaks change; going down at once would leave the larger step's chunks empty, the arena would free
+		// them, and the next swing up would make them again (on D3D12 each is a committed buffer, several ms to make or release).
+		constexpr std::uint32_t kStepDownKicks = 600;
+		std::uint64_t step = StagingBytes(a_job.layout.Bytes());
+		if (step >= stagingStep || ++lowerStepKicks >= kStepDownKicks) {
+			stagingStep = step;
+			lowerStepKicks = 0;
+		} else {
+			step = stagingStep;
+		}
 		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", step, kStagingMemory);
 		// Past three quarters of a ladder step, the next step's chunks are made ahead on a background worker, as many as this step
 		// has. A new step then takes chunks that exist, and its driver allocations (several ms each on D3D12) leave this thread.
@@ -341,7 +362,7 @@ namespace DCLF
 		} else if (a_job.overflow && fits(a_job.overflowLayout)) {
 			region = &a_job.overflow;
 			layout = &a_job.overflowLayout;
-			overflowUsedBy.store(a_job.seq, std::memory_order_release);
+			overflowSlots[a_job.overflowSlot].usedBy.store(a_job.seq, std::memory_order_release);
 			overflowUploads.fetch_add(1, std::memory_order_relaxed);
 		} else {
 			return false;

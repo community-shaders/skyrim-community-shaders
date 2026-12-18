@@ -667,21 +667,34 @@ namespace DCLF
 		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 }, npcSettlesSkipped{ 0 };
 		std::atomic<std::uint64_t> sampleUs{ 0 }, uploadUs{ 0 }, maxTotalUs{ 0 };
 		std::atomic<std::uint64_t> stagingReserved{ 0 }, stagingWriteUs{ 0 }, wholeResends{ 0 }, overflowUploads{ 0 }, fullReservations{ 0 };
-		// The scatter's staging. Each upload has a region of its own, sized for the recent uploads, and Kick lends it the overflow
-		// region, which holds any upload, when no earlier upload may still use it. Otherwise its own region holds any upload.
-		// Render thread: the overflow region, the upload it is lent to, and the retirement point the GPU must pass before it is
+		// The scatter's staging. Each upload has a region of its own, sized for the recent uploads, and Kick lends it an overflow
+		// region, which holds any upload, when one is free: no earlier upload may still use it. Otherwise its own region holds any
+		// upload. One overflow region was busy for the frames its upload took on the GPU, so in a burst of large uploads most
+		// frames reserved the whole bound (tens of MB) in their own regions, and the arena made and freed chunks of that size
+		// as bursts came and went. A slot per frame in flight keeps one free.
+		// Render thread: each slot's region, the upload it is lent to, and the retirement point the GPU must pass before it is
 		// written again.
-		RenderGraph::Staging overflow;
-		FrameValuesScatter::Layout overflowLayout;
-		std::uint64_t overflowLentTo = 0, overflowBusyUntil = 0;
+		static constexpr std::size_t kOverflowSlots = 4;
+		struct OverflowSlot
+		{
+			RenderGraph::Staging region;
+			FrameValuesScatter::Layout layout;
+			std::uint64_t lentTo = 0, busyUntil = 0;
+			// Chain: the upload that wrote the region last.
+			std::atomic<std::uint64_t> usedBy{ 0 };
+		};
+		std::array<OverflowSlot, kOverflowSlots> overflowSlots;
 		// Render thread: the kicks in the current window of upload needs, and the last window's peaks.
 		std::uint32_t needWindowKicks = 0;
 		// The ladder step whose next step's chunks were last asked for ahead (PrewarmNextStep), so each step asks once.
 		std::uint64_t prewarmedStep = 0;
+		// The ladder step the scatter regions take, and the kicks in a row that needed a lower one.
+		std::uint64_t stagingStep = 0;
+		std::uint32_t lowerStepKicks = 0;
 		std::uint64_t needDataLast = 0, needEntriesLast = 0;
-		// Chain: the upload that wrote the overflow region last, and this window's peak need.
-		std::atomic<std::uint64_t> overflowUsedBy{ 0 }, needData{ 0 }, needEntries{ 0 };
-		std::atomic<std::uint64_t> overflowSize{ 0 };  // the overflow region's bytes, for the report
+		// Chain: this window's peak need.
+		std::atomic<std::uint64_t> needData{ 0 }, needEntries{ 0 };
+		std::atomic<std::uint64_t> overflowSize{ 0 };  // the overflow regions' bytes, for the report
 
 		/** @brief A first-person member's rows and palettes, sampled at Kick before Main::Draw moves the skeleton into its root's space. */
 		struct RootViewSample
@@ -735,6 +748,7 @@ namespace DCLF
 			// The upload's own staging region (the header, then its table and rows) and the overflow region Kick lent it, or null.
 			RenderGraph::Staging header, overflow;
 			FrameValuesScatter::Layout layout, overflowLayout;
+			std::size_t overflowSlot = 0;  // the slot of the lent overflow region
 			bool lastScattered = false;
 			struct RegisteredPart
 			{
