@@ -127,6 +127,10 @@ namespace
 		{ "DofReadFocus", 16, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
 		{ "DofFocus", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
 		{ "DofFocusHistory", 1, DXGI_FORMAT_R32_FLOAT, Lifetime::History },
+		// A pass's input when its RenderTarget annotation names that input (Effect::CopyPassInput), one per chain texture shape.
+		{ "PassInput", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, Lifetime::Transient },
+		{ "PassInputSDR", 0, DXGI_FORMAT_R10G10B10A2_UNORM, Lifetime::Transient },
+		{ "PassInput1024", 1024, DXGI_FORMAT_R16G16B16A16_FLOAT, Lifetime::Transient },
 		// What FX11 reads through a null view.
 		{ "Black", 1, DXGI_FORMAT_R8G8B8A8_UNORM, Lifetime::Persistent },
 		{ "RenderTargetRGBA32", 0, DXGI_FORMAT_R8G8B8A8_UNORM, Lifetime::History },
@@ -1240,14 +1244,15 @@ struct ORGFxRuntime::Impl
 			return resource;
 		}
 
-		/** @brief As Effect::RenderPasses. */
-		void FxTechnique(Fx a_fx, std::uint32_t a_technique, std::string_view a_targetName, const Res& a_color, const std::vector<std::pair<std::string_view, Res>>& a_names)
+		/** @brief As Effect::RenderPasses. @return Whether a pass draws. */
+		bool FxTechnique(Fx a_fx, std::uint32_t a_technique, std::string_view a_targetName, const Res& a_color, const std::vector<std::pair<std::string_view, Res>>& a_names)
 		{
 			auto& e = impl.EffectOf(a_fx);
 			const auto* spec = FindSpec(a_targetName);
 			const Res target = Tex(a_targetName);
 			if (!spec || !target)
-				return;
+				return false;
+			bool drawn = false;
 			const std::uint32_t width = spec->size ? spec->size : frame->width;
 			const std::uint32_t height = spec->size ? spec->size : frame->height;
 			const rhi::Format format = rhi::helpers::ToRHI(FormatOf(*spec));
@@ -1256,7 +1261,7 @@ struct ORGFxRuntime::Impl
 				std::string reason;
 				if (!ApplyPassStates(e.desc, technique.passes[p], state, reason)) {
 					FailEffect(e, fmt::format("{}: technique '{}': {}", e.Name(), technique.name, reason));
-					return;
+					return false;
 				}
 				// Tessellation needs a patch list and the quad is a triangle list, so D3D11 draws nothing.
 				const auto sets = [&](OrgFx::Stage a_stage) {
@@ -1265,17 +1270,21 @@ struct ORGFxRuntime::Impl
 				};
 				if (sets(OrgFx::Stage::Hull) || sets(OrgFx::Stage::Domain)) {
 					logger::info("[ORG] Effects11: {} technique '{}' pass {} sets tessellation shaders on a quad and draws nothing, as on D3D11", e.Name(), technique.name, p);
+					// D3D11 applies the pass and draws, so the technique counts as rendered.
+					drawn = true;
 					continue;
 				}
 				// The target has one sample, so a mask without sample 0 writes nothing.
 				if (!(state.sampleMask & 1u)) {
 					logger::info("[ORG] Effects11: {} technique '{}' pass {} has a sample mask without sample 0 and draws nothing", e.Name(), technique.name, p);
+					// D3D11 applies the pass and draws, so the technique counts as rendered.
+					drawn = true;
 					continue;
 				}
 				std::shared_ptr<const RasterProgram> program;
 				if (!FxPass(e, a_technique, p, format, state, program, reason)) {
 					FailEffect(e, std::move(reason));
-					return;
+					return false;
 				}
 				auto draw = std::make_shared<DrawSpec>();
 				draw->name = fmt::format("Effects11::{} {} pass {}", e.Name(), technique.name, p);
@@ -1298,7 +1307,7 @@ struct ORGFxRuntime::Impl
 				const auto layout = OrgFx::LayoutPass(e.lowered, e.desc, a_technique, p);
 				if (!layout.ok) {
 					FailEffect(e, fmt::format("{}: technique '{}' pass {}: {}", e.Name(), technique.name, p, layout.error));
-					return;
+					return false;
 				}
 				draw->push.assign(layout.pushWords, PushWord{});
 				draw->push[0] = { PushWord::Kind::LatchHandle, 0 };
@@ -1320,7 +1329,9 @@ struct ORGFxRuntime::Impl
 				}
 				++frame->fxPasses;
 				AddStep(std::shared_ptr<const DrawSpec>(std::move(draw)), fmt::format("{}.{}.p{}", e.Name(), technique.name, p));
+				drawn = true;
 			}
+			return drawn;
 		}
 
 		struct ChainResult
@@ -1330,7 +1341,10 @@ struct ORGFxRuntime::Impl
 			bool inTemp = false;
 		};
 
-		/** @brief Effect::ExecuteTechniqueSequence, ping-ponging between a_output and a_temp. */
+		/**
+		* @brief Effect::ExecuteTechniqueSequence: each technique reads the chain's last write (a_input at first) and writes the
+		* other of a_output and a_temp, or the target its RenderTarget annotation names. A technique that draws nothing is skipped.
+		*/
 		ChainResult Sequence(Fx a_fx, const std::string& a_chain, const Res& a_input, std::string_view a_output, std::string_view a_temp,
 			const std::vector<std::pair<std::string_view, Res>>& a_names)
 		{
@@ -1341,7 +1355,7 @@ struct ORGFxRuntime::Impl
 			if (a_chain.empty() || it == fx11.techniques.end() || it->second.empty())
 				return result;
 			auto& sequence = it->second;
-			std::uint32_t swapCounter = 0;
+			Res input = a_input;
 			for (auto& info : sequence) {
 				if (!fx11.IsTechniqueEnabled(info))
 					continue;
@@ -1351,32 +1365,47 @@ struct ORGFxRuntime::Impl
 					FailEffect(e, fmt::format("{}: technique '{}' was not parsed", e.Name(), name));
 					return result;
 				}
-				Res input;
-				std::string_view output;
-				if (sequence.size() == 1 || swapCounter == 0) {
-					input = a_input;
-					output = a_output;
-				} else if ((swapCounter & 1) == 0) {
-					input = Tex(a_temp);
-					output = a_output;
-				} else {
-					input = Tex(a_output);
-					output = a_temp;
-				}
-				if (!info.renderTargetName.empty()) {
-					// A name FX11 cannot find leaves the output at the chain's, as there.
+				std::string_view output = result.inOutput ? a_temp : a_output;
+				// A name FX11 cannot find leaves the output at the chain's, as there.
+				if (!info.renderTargetName.empty())
 					if (const auto target = RenderTargetOf(info.renderTargetName, OwnTargets(a_fx)); !target.empty())
 						output = target;
-				} else
-					++swapCounter;
-				FxTechnique(a_fx, technique->second, output, input, a_names);
+				// A named target can select the previous write again. The pass reads a copy, as FX11's.
+				Res color = input;
+				if (color && color == Tex(output))
+					color = PassInput(output, color);
+				if (!FxTechnique(a_fx, technique->second, output, color, a_names))
+					continue;
 				if (output == a_output || output == a_temp) {
 					result.executed = true;
 					result.inOutput = output == a_output;
 					result.inTemp = !result.inOutput;
+					input = Tex(output);
 				}
 			}
 			return result;
+		}
+
+		/**
+		* @brief Copies a_source, the texture a_target names, into the PassInput row of its shape. @return The copy, or a_source when
+		* no row has that shape: Resolve then reads black for it, as D3D11 reads a view of the bound target.
+		*/
+		Res PassInput(std::string_view a_target, const Res& a_source)
+		{
+			const auto* spec = FindSpec(a_target);
+			if (!spec)
+				return a_source;
+			for (const std::string_view row : { "PassInput", "PassInputSDR", "PassInput1024" }) {
+				const auto* copy = FindSpec(row);
+				if (copy->size != spec->size || FormatOf(*copy) != FormatOf(*spec))
+					continue;
+				const Res target = Tex(row);
+				CopyTexture(fmt::format("pass-input-{}", a_target), a_source, target, spec->size ? spec->size : frame->width,
+					spec->size ? spec->size : frame->height);
+				return target;
+			}
+			logger::warn("[ORG] Effects11: no pass input copy has {}'s shape; the pass reads black", a_target);
+			return a_source;
 		}
 
 		/** @brief Effect::effectTextureCache names, FX11's then the graph's. */
@@ -1488,12 +1517,15 @@ struct ORGFxRuntime::Impl
 			if (run(Fx::Bloom)) {
 				const auto chain = Sequence(Fx::Bloom, ChainOf(Fx::Bloom), downsampled, "Bloom", "BloomTemp",
 					{ { "TextureDownsampled", downsampled }, { "TextureOriginal", original } });
-				bloom = Tex(chain.executed && !chain.inOutput ? "BloomTemp" : "Bloom");
+				// enbeffect.fx reads black unless the chain wrote this frame (ENBBloom::HasOutput).
+				if (chain.executed)
+					bloom = Tex(chain.inOutput ? "Bloom" : "BloomTemp");
 			}
 			if (run(Fx::Lens)) {
 				const auto chain = Sequence(Fx::Lens, ChainOf(Fx::Lens), downsampled, "Lens", "HDRTemp",
 					{ { "TextureDownsampled", downsampled }, { "TextureOriginal", original } });
-				lens = Tex(chain.executed && !chain.inOutput ? "HDRTemp" : "Lens");
+				if (chain.executed)
+					lens = Tex(chain.inOutput ? "Lens" : "HDRTemp");
 			}
 
 			// 6. Adaptation: sun-masked mip, down to 16x16, then blended with last frame's value.
