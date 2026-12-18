@@ -48,6 +48,13 @@ namespace RenderGraph::Engine::Buffers
 	/** @brief Nullopt for a plain D3D11 buffer or outside graph mode. a_buffer must stay alive during the call. Any thread. */
 	std::optional<Direct> Resolve(ID3D11Buffer* a_buffer);
 
+	/**
+	* @brief Any thread. Writes a_size bytes at a_offset of a static geometry buffer, as another plugin's UpdateSubresource asks (a body
+	* morph uploaded straight to the GPU). The bytes are staged now and reach the object's current range in the next graph submission's
+	* upload pass, before any draw of it. False when a_buffer is not a geometry pool object or the write falls outside it.
+	*/
+	bool WriteGeometry(ID3D11Buffer* a_buffer, std::uint64_t a_offset, const void* a_data, std::uint64_t a_size);
+
 	/** @brief Like Resolve, without making a ref. Any thread. */
 	bool Owns(ID3D11Buffer* a_buffer);
 

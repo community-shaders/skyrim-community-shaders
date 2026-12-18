@@ -1,5 +1,6 @@
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/TripwireHandles.h"
+#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
 #include "Snapshot/EngineReads.h"
 
 #include <d3d11_4.h>
@@ -14,6 +15,7 @@
 
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <algorithm>
@@ -2212,10 +2214,60 @@ namespace RenderGraph::Engine::Tripwire
 		TW_CONTEXT_FORWARD(Unmap, Detail::UnwrapAt(a_resource, twSite), a_subresource);
 	}
 
+	namespace
+	{
+		/**
+		 * @brief Whether a_resource is one of the engine's GPU-only vertex buffers: a mesh's or a skin partition's. Another plugin
+		 * that writes one, as a body morph uploaded straight to the GPU does, means it for the drawn mesh.
+		 */
+		bool EngineVertexBuffer(ID3D11Resource* a_resource)
+		{
+			D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+			a_resource->GetType(&dimension);
+			if (dimension != D3D11_RESOURCE_DIMENSION_BUFFER)
+				return false;
+			D3D11_BUFFER_DESC desc{};
+			static_cast<ID3D11Buffer*>(a_resource)->GetDesc(&desc);
+			return (desc.BindFlags & D3D11_BIND_VERTEX_BUFFER) && desc.Usage == D3D11_USAGE_DEFAULT && !desc.CPUAccessFlags;
+		}
+
+		std::atomic<std::uint64_t> foreignVertexWrites{ 0 }, foreignVertexDrops{ 0 };
+	}
+
 	void STDMETHODCALLTYPE DeviceContextHandle::UpdateSubresource(ID3D11Resource* a_resource, UINT a_subresource, const D3D11_BOX* a_box, const void* a_data,
 		UINT a_rowPitch, UINT a_depthPitch)
 	{
 		TW_CONTEXT_SITE(UpdateSubresource);
+		// Another plugin's write into an engine vertex buffer is applied, not dropped as its other writes into engine handles are.
+		// CS draws the engine's meshes from these buffers, so the write reaches every pass that reads them. It needs no order with the
+		// plugin's draw lists: a vertex write only has to land before the draws that read it. A geometry pool object takes it through the
+		// graph's uploads, from any thread. Native orders any other buffer's copy behind the GPU's use of it, from any thread. Guest
+		// forwards it to DXVK's immediate context, which only the main thread may use.
+		if (a_resource && a_data && IsHandle(a_resource) && ForeignDraws::IsForeign(twCaller) && EngineVertexBuffer(a_resource)) {
+			auto* const buffer = static_cast<ID3D11Buffer*>(a_resource);
+			D3D11_BUFFER_DESC desc{};
+			buffer->GetDesc(&desc);
+			const std::uint64_t from = a_box ? a_box->left : 0;
+			const std::uint64_t size = a_box ? std::uint64_t(a_box->right) - a_box->left : desc.ByteWidth;
+			const bool pooled = size && Buffers::WriteGeometry(buffer, from, a_data, size);
+			const bool applied = pooled || (twNative ? twNative->updateSubresource != nullptr : ::FrameAnchors::IsMainThread() && core.Wrapped());
+			if (!applied) {
+				if (foreignVertexDrops.fetch_add(1, std::memory_order_relaxed) == 0)
+					logger::warn("[Tripwire] another plugin wrote an engine vertex buffer off the main thread in guest mode; dropped (logged once)");
+				core.Record(twSite.slot, twSite.method, twCaller, false, "into an engine vertex buffer off the main thread, dropped");
+				return;
+			}
+			if (foreignVertexWrites.fetch_add(1, std::memory_order_relaxed) == 0)
+				logger::info("[Tripwire] another plugin writes engine vertex buffers (a GPU body morph); the writes are applied");
+			if (pooled)
+				return;
+			if (twNative)
+				return twNative->updateSubresource(a_resource, a_subresource, a_box, a_data, a_rowPitch, a_depthPitch);
+			if (DropsUnbacked("UpdateSubresource", false, { a_resource }))
+				return;
+			TW_CONTEXT_FORWARD(UpdateSubresource, Detail::UnwrapAt(a_resource, twSite), a_subresource, a_box, a_data, a_rowPitch, a_depthPitch);
+			return;
+		}
 		TW_FOREIGN_IMMEDIATE(return, UpdateSubresource(a_resource, a_subresource, a_box, a_data, a_rowPitch, a_depthPitch), a_resource);
 		TW_FOREIGN_GUEST_WRITE(return, a_resource);
 		if (DropsUnbacked("UpdateSubresource", false, { a_resource }))

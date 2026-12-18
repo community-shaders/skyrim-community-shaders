@@ -312,6 +312,24 @@ namespace RenderGraph::Engine::Buffers
 		(void)DeclareLateRef(a_builder, ring, RefAccess::Read, "Engine::DynamicRing", nullptr, unchecked);
 	}
 
+	bool WriteGeometry(ID3D11Buffer* a_buffer, std::uint64_t a_offset, const void* a_data, std::uint64_t a_size)
+	{
+		if (!a_buffer || !a_data || !a_size || !Engine::GraphMode())
+			return false;
+		const auto item = Tripwire::GeometryOf(a_buffer);
+		auto* host = RenderGraphRuntime::Get().Host();
+		if (!item || !host || a_offset + a_size > item->Bytes())
+			return false;
+		auto& uploads = org::host::GetRuntime(*host).Uploads();
+		if (!uploads)
+			return false;
+		// Into the object's current range, which the upload holds until it has run. A move the compactor already copied misses it, and
+		// the plugin's next write lands in the new range.
+		auto range = item->Current();
+		uploads->UploadOwned(a_data, a_size, a_size, org::runtime::UploadTarget::FromShared(range->Resource()), range->Offset() + a_offset, range);
+		return true;
+	}
+
 	std::optional<Direct> Resolve(ID3D11Buffer* a_buffer)
 	{
 		if (!a_buffer || !Engine::GraphMode())
