@@ -196,6 +196,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_PASS_SKIP" },
 			{ .name = "CS_POSE_WATCH", .key = "cs.pose_watch", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1, with the stall probe on: every second the log gives the game updates and how many changed the player's and a nearby NPC's animated pose (three bones' local transforms, and their world transforms relative to the actor's 3D root), at the capture and at Main::Update's return, with the longest time without a change (PoseWatch.h)" },
 			{ .name = "CS_PROFILER_LOG" },
+			{ .name = "CS_REFERENCES_MAP_LOCK", .key = "cs.references_map_lock", .kind = Test, .description = "0: the save system's references maps are read and changed without a lock again, so the cell loader can crash in a moved references lookup (References Map Lock Fix off)" },
 			{ .name = "CS_REFLEX_REPORT", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: every five seconds, the driver's Reflex frame report (GPU busy time and frame period, simulation and submit to GPU end) in the log's [Reflex] lines" },
 			{ .name = "CS_RENDERDOC_CAPTURE_DIR", .kind = Test, .description = "a folder for RenderDoc's captures instead of the game's CommunityShaders/Captures, which lab slots clean after a run" },
 			{ .name = "CS_RENDERDOC_DLL" },

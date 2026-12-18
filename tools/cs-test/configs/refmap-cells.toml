@@ -1,0 +1,81 @@
+# References Map Lock Fix: one short flight leg across exterior cells (4000 units a second, 1500 over the ground), so the cell
+# loader reads REFR records on IO threads while the main thread unloads the cells behind. The log's "[Engine Fixes] References
+# Map Lock" lines count the lock's lookups and changes and how many waited. The save's main-menu boxes: No to activating its
+# inactive plugins (their masters are missing), then Yes to loading without the missing ones.
+# Compose it with a mode: native-vulkan+refmap-cells, d3d11+refmap-cells; CS_REFERENCES_MAP_LOCK=0 runs it without the fix.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "load-start"
+frames = 60
+do = "msgbox"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "msgbox"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "msgbox"
+arg = "0"
+
+# base's god_mode already runs tgm at world-ready; a second tgm would turn it off.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "fly"
+arg = "1:4000:1500:random:1:1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 120
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

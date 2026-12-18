@@ -1,0 +1,84 @@
+# refmap-cow for a lab without a save of its own (the SE lab): a new game started from the main menu with coc, then the same
+# cow jumps. Compose it: native-vulkan+refmap-cow-newgame.
+extends = ["base"]
+
+[game]
+save = "none"
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "main-menu"
+frames = 60
+do = "console"
+arg = "coc riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "msgbox"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "cow tamriel 7 0"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "cow tamriel 7 5"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "cow tamriel 7 10"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "cow tamriel 3 10"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "mark"
+arg = "cells-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

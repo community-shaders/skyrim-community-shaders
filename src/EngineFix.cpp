@@ -11,6 +11,7 @@
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "EngineFixes/LightListSearchFix.h"
 #include "EngineFixes/LoadingActorMoveFix.h"
+#include "EngineFixes/ReferencesMapLockFix.h"
 #include "EngineFixes/RegionLightEmittanceFix.h"
 #include "EngineFixes/ScaleformTargetReleaseFix.h"
 #include "EngineFixes/ShaderTypeFlagFix.h"
@@ -35,6 +36,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static LandQuadBuildFix landQuadBuildFix;
 	static LightListSearchFix lightListSearchFix;
 	static LoadingActorMoveFix loadingActorMoveFix;
+	static ReferencesMapLockFix referencesMapLockFix;
 	static RegionLightEmittanceFix regionLightEmittanceFix;
 	static ScaleformTargetReleaseFix scaleformTargetReleaseFix;
 	static ShaderTypeFlagFix shaderTypeFlagFix;
@@ -60,6 +62,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&landQuadBuildFix,
 		&lightListSearchFix,
 		&loadingActorMoveFix,
+		&referencesMapLockFix,
 		&regionLightEmittanceFix,
 		&scaleformTargetReleaseFix,
 		&shaderTypeFlagFix,

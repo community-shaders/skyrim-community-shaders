@@ -1,0 +1,78 @@
+# refmap-cells for the other runtimes' labs (AE 1.7.104's Save67, the SE lab's save), whose saves open no main-menu boxes, so
+# it has no msgbox steps before the load (they would wait for a load that has already started). One msgbox after world-ready
+# answers No to a box the save may open in the world (the SE lab's CC Survival Mode prompt). The fly step does not move the
+# player on 1.7.104, so four cow jumps across Whiterun's exterior cells make the cell loader read REFR records instead.
+# Compose it: native-vulkan+refmap-cow.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "msgbox"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "cow tamriel 7 0"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "cow tamriel 7 5"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "cow tamriel 7 10"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "cow tamriel 3 10"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "mark"
+arg = "cells-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

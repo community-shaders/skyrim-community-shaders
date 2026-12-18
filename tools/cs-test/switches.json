@@ -2036,6 +2036,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_REFERENCES_MAP_LOCK",
+			"key": "cs.references_map_lock",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "0: the save system's references maps are read and changed without a lock again, so the cell loader can crash in a moved references lookup (References Map Lock Fix off)"
+		},
+		{
 			"name": "CS_REFLEX_REPORT",
 			"key": "",
 			"type": "bool",
