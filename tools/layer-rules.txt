@@ -61,7 +61,7 @@ except SceneRenderer/Shading/GeometryPort.cpp -> Features/LinearLighting.h: see 
 except SceneRenderer/Shading/LightingConstants.cpp -> Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h: see above
 except SceneRenderer/Shading/LightingConstants.cpp -> Features/LinearLighting.h: see above
 
-# the main view records the pass capture's copies in its passes: needs a capture recording hook in Core/Observe/.
+# the main view records the pass capture's copies in its passes: needs a capture recording hook in SceneRenderer/Observe/.
 except Features/DrawcallLimitFix/Features/MainView/MainViewPasses.cpp -> Features/DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h: see above
 
 # CS features read DCLF's native shadow light set and local shadow views: needs an Api/ shadow lights contract.

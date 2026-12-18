@@ -6,7 +6,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/Views.h.
+	// Defined in SceneRenderer/Extensions/Views.h.
 	class ViewPointContext;
 
 	/** @brief The engine points a view's work runs at while DCLF runs: the render half's on the render thread, FrameStartGame in the game half. */

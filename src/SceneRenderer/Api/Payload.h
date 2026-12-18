@@ -7,7 +7,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/PayloadProducts.h.
+	// Defined in SceneRenderer/Extensions/PayloadProducts.h.
 	class PayloadProductBuild;
 
 	/**

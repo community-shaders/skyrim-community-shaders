@@ -11,7 +11,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/Views.h.
+	// Defined in SceneRenderer/Extensions/Views.h.
 	class ViewCoverage;
 	class ViewRootCapture;
 
@@ -129,7 +129,7 @@ namespace SceneRenderer::Api
 	/** @brief a_root's bit in a view's owned roots word. */
 	inline constexpr std::uint32_t ViewRootBit(ViewRoot a_root) { return 1u << static_cast<std::uint32_t>(a_root); }
 
-	// Defined in Core/Extensions/Views.h.
+	// Defined in SceneRenderer/Extensions/Views.h.
 	class ViewRootFrame;
 
 	/** @brief Says whether a covered view's faces draw a root's members. owned reads only registered data, never the engine. */
@@ -139,7 +139,7 @@ namespace SceneRenderer::Api
 		bool (*owned)(const ViewRootFrame& a_frame) = nullptr;
 	};
 
-	// Defined in Core/Extensions/Views.h.
+	// Defined in SceneRenderer/Extensions/Views.h.
 	class CullHiddenNodes;
 
 	/** @brief Whether a cull hidden source lists its nodes with their current hidden bit, or always as hidden. */

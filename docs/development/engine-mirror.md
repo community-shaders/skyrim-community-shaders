@@ -12,13 +12,13 @@ kept scabbard's parent chain to a freed fade node.
 
 - **Write hooks.** SceneWriterFramework (SWF, `extern/SceneWriterFramework`) hook families call CS on the writer's thread
   before and after each engine write: attaches and detaches, moves, fades, switch indices, property and material writes,
-  controllers, render passes. Handlers live in `Core/Engine/Capture/SceneEvents.cpp`, `Core/Gpu/WriterPublish.cpp`,
-  `Core/Shading/MaterialWrites.cpp` and in features (`Features/Effects/EffectWrites.cpp`, `Features/Water/Scene/`).
+  controllers, render passes. Handlers live in `SceneRenderer/EngineAccess/Capture/SceneEvents.cpp`, `SceneRenderer/Gpu/WriterPublish.cpp`,
+  `SceneRenderer/Shading/MaterialWrites.cpp` and in features (`Features/Effects/EffectWrites.cpp`, `Features/Water/Scene/`).
   A handler runs under `Engine::LiveReads::HookScope`, so its reads are not counted.
 - **Records.** `ScenePublish` keeps records by address: nodes (transform, bound, fade), properties (flags, fade node, shading
   inputs), alphas, geometries, placements (with skin palettes), and each geometry's structure (its parent chain keys, ordered
   node, fade nodes, owner). `WriterPublish` keeps the actor and object families, sealed per lane step; an object record that
-  repeats the one before it isn't sent (`Core/Gpu/ObjectRecords.h` says when that is safe). The coordinator's
+  repeats the one before it isn't sent (`SceneRenderer/Gpu/ObjectRecords.h` says when that is safe). The coordinator's
   `SceneMirror` holds the scene's node, geometry and property records, built from the same events.
 - **Write points on the main thread.** State the engine writes only on the main thread can be read on the main thread at the
   frame's start or at the frame values' input point (`FrameDriver::BuildFrame`), where none of its writers runs. Those reads
@@ -48,7 +48,7 @@ the scene path: a miss is a write hook coverage gap.
 ## Writes between a load and its attach
 
 A loader thread finishes a reference's 3D some time before the main thread attaches it. DCLF captures the subtree there, on SWF's 3D
-loaded event, and the attach uses that capture (`Core/Engine/Capture/LoadedCapture.h`). `dclf.loaded_capture=false`
+loaded event, and the attach uses that capture (`SceneRenderer/EngineAccess/Capture/LoadedCapture.h`). `dclf.loaded_capture=false`
 (`CS_DCLF_LOADED_CAPTURE=0`), or `dclf:loaded-capture=0` while the game runs, makes every attach capture its subtree itself.
 
 - **Every write hook marks the object it names** (`LoadedCapture::NoteWrite`) after the engine's store and before it takes its sequence
@@ -64,7 +64,7 @@ loaded event, and the attach uses that capture (`Core/Engine/Capture/LoadedCaptu
 
 `--set dclf.loaded_check=1` (`CS_DCLF_LOADED_CHECK`) checks that each write has a hook: it captures the subtree at
 the load, compares that with the attach's capture and with what the scene index reads beside it, and names the hook behind every
-difference (`Core/Engine/Capture/LoadedCheck.h`).
+difference (`SceneRenderer/EngineAccess/Capture/LoadedCheck.h`).
 
 - The exit report's `[DCLF] loaded check:` lines count each field by hook, below the root and at the root, and end in `<- OK` or
   `<- DIFFERS`. Differences of the root are only counted, since an attach reads its root again.

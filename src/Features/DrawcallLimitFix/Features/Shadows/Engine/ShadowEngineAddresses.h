@@ -1,6 +1,6 @@
 #pragma once
 
-// Engine addresses only Shadows/Engine reads. Shared ones stay in Core/Engine/EngineAccess.h. Included by the feature's sources only.
+// Engine addresses only Shadows/Engine reads. Shared ones stay in SceneRenderer/EngineAccess/EngineAccess.h. Included by the feature's sources only.
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"

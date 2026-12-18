@@ -37,7 +37,7 @@ flags 0)` at **SE 99956 `+0x1D` / AE 106601 `+0x21`**, then the first-person vie
 ## The family
 
 Both graph modes draw the blood from game data (`BloodSplatterNative.cpp`); the engine's splatter cull and submit never run. The shared
-pieces are `Core/Engine/Family` (render-graph.md, "Shared helpers for engine families"; programs and setup are in
+pieces are `SceneRenderer/EngineAccess/Family` (render-graph.md, "Shared helpers for engine families"; programs and setup are in
 [primary-path.md](./primary-path.md)).
 
 - **The game half** runs RenderWorld's light flare setup on the game thread and copies its outputs and ScreenSplatter::Update's into

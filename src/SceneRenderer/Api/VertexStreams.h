@@ -14,7 +14,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/VertexStreams.h.
+	// Defined in SceneRenderer/Extensions/VertexStreams.h.
 	class VertexStreamSelect;
 	class VertexStreamUpload;
 

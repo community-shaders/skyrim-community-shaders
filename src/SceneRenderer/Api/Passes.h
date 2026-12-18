@@ -14,7 +14,7 @@ namespace org
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/PassContext.h.
+	// Defined in SceneRenderer/Extensions/PassContext.h.
 	class PassContext;
 	class PassOut;
 	class PassSetup;

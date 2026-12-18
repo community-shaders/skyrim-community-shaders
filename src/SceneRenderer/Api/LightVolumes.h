@@ -9,7 +9,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/LightVolumes.h.
+	// Defined in SceneRenderer/Extensions/LightVolumes.h.
 	class LightVolumeSink;
 
 	/**

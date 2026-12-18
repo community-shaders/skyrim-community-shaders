@@ -81,7 +81,7 @@ namespace DCLF::Features::Streaming
 		constexpr std::uint8_t kFeedbackTicks = 32;
 		std::vector<float> feedbackFootprint;
 		std::vector<std::uint8_t> feedbackAge;
-		// The newest copy's words (Core/Gpu/TextureFeedback.h).
+		// The newest copy's words (SceneRenderer/Gpu/TextureFeedback.h).
 		std::vector<std::uint32_t> feedbackCopy;
 		std::vector<const RE::BSShaderMaterial*> reporter;  // the material each slot's report is of: a slot may pass to another
 

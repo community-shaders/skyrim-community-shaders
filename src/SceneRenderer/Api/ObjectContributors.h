@@ -29,10 +29,10 @@ namespace RE
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/ObjectContributors.h.
+	// Defined in SceneRenderer/Extensions/ObjectContributors.h.
 	class ShadingDerivation;
 	class LightingJoinView;
-	// Defined in Core/Extensions/MaterialPorts.h.
+	// Defined in SceneRenderer/Extensions/MaterialPorts.h.
 	class MaterialPortCapture;
 	class MaterialPortDerivation;
 	class MaterialPortEvaluation;

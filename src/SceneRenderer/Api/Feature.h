@@ -1,7 +1,7 @@
 #pragma once
 
 // DCLF's extension API. A feature is a name plus an install function that registers the extension points it fills.
-// Api/ uses only Api/, standard and ORG types. The contexts its callbacks receive are defined by Core in Core/Extensions/.
+// Api/ uses only Api/, standard and ORG types. The contexts its callbacks receive are defined by Core in SceneRenderer/Extensions/.
 
 #include "SceneRenderer/Api/AncestorValues.h"
 #include "SceneRenderer/Api/ClassifyInputs.h"

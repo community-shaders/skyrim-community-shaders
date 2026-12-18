@@ -159,7 +159,7 @@ list(FILTER _cs_dclf_plugin_sources EXCLUDE REGEX "/SceneGraph\.cpp$")
 include("${CS_ORG_ROOT}/ORGModuleServices/cmake/SphereCull.cmake")
 target_compile_options(ORGSphereCull PRIVATE "$<$<CONFIG:DEBUG>:${SC_DEBUG_OPTS}>" "$<$<CONFIG:RELEASE>:${SC_RELEASE_OPTS}>")
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::SphereCull)
-# The CPU cull's paraboloid and portal kernels (Core/Render/Direct/CullSimd.h): each file built for its instruction set alone, without
+# The CPU cull's paraboloid and portal kernels (SceneRenderer/Render/Direct/CullSimd.h): each file built for its instruction set alone, without
 # the game's PCH (built for the baseline), and chosen at run time by what the CPU supports.
 set(_cs_dclf_simd ${CMAKE_SOURCE_DIR}/src/SceneRenderer/Render/Direct)
 set_source_files_properties(${_cs_dclf_simd}/CullAvx2.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS /arch:AVX2)

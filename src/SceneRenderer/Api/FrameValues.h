@@ -12,7 +12,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/FrameRowSets.h.
+	// Defined in SceneRenderer/Extensions/FrameRowSets.h.
 	class FrameRowSetFrameStart;
 	class FrameRowSetKick;
 	class FrameRowSetProducer;
@@ -67,7 +67,7 @@ namespace SceneRenderer::Api
 		std::uint32_t (*postRows)() = nullptr;
 	};
 
-	// Defined in Core/Extensions/PaletteRows.h.
+	// Defined in SceneRenderer/Extensions/PaletteRows.h.
 	struct PaletteGeometrySource;
 	class PaletteRowsKick;
 	class PaletteRowsRun;

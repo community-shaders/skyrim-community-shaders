@@ -2,7 +2,7 @@
 
 The engine's shadow mask passes, the residue census's `RT kSHADOW_MASK DS none` classes (1-2.5 draws a frame in the world, about 1.7 in
 the inventory), drawn by ORG through Drawcall Limit Fix's engine draw family helpers
-(`Core/Engine/Family`, render-graph.md "Shared helpers for engine families"). The code is
+(`SceneRenderer/EngineAccess/Family`, render-graph.md "Shared helpers for engine families"). The code is
 `src/Features/DrawcallLimitFix/Features/ShadowMask/` and `package/Shaders/Utility.hlsl`'s ORG build. RE done in Ghidra on 2026-11-11, SE 1.5.97 and AE 1.6.1170; AE 1.7.104 is not checked. IDs are Address Library IDs.
 
 ## RE

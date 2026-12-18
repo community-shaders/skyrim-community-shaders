@@ -1,7 +1,7 @@
 #pragma once
 
 // The main cull input: what the main camera's cull reads besides the frustum, from a walk a feature makes after Main::Update's own.
-// Features/Portals provides it. Without it DCLF owns no scene entry (Core/Handoff/EntryOwnership).
+// Features/Portals provides it. Without it DCLF owns no scene entry (SceneRenderer/Handoff/EntryOwnership).
 // Each fade root gets a program index into the feature's programs. Core never decodes it; the GPU cull shaders do.
 // Cull bindings: the buffers Core's cull reads at fixed descriptor words, each one supplied by a feature.
 
@@ -12,7 +12,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/CullInputs.h.
+	// Defined in SceneRenderer/Extensions/CullInputs.h.
 	class RootProgramsJudge;
 	class CullBindingSelect;
 

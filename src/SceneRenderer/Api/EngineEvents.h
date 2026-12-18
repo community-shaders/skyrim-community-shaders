@@ -11,7 +11,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/EngineEvents.h.
+	// Defined in SceneRenderer/Extensions/EngineEvents.h.
 	class OwnedRootsChange;
 	class KeySink;
 

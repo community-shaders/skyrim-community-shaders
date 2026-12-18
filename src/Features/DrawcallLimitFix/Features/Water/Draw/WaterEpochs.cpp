@@ -1,5 +1,5 @@
 // DCLF's water at the main pass's mask and water batches: one deferred range each of what this frame's colour commit culled
-// (Core/Render/Passes/DeferredRanges.cpp), range 0 the mask and range 1 the surface. WaterBatches.cpp reaches them first at each batch.
+// (SceneRenderer/Render/Passes/DeferredRanges.cpp), range 0 the mask and range 1 the surface. WaterBatches.cpp reaches them first at each batch.
 // - By default the water family's anchor pass draws them in the stage that holds the batch (deferred+water, under water the sun
 //   stage's surface), as the CPU-driven pipeline always does: the batch takes the range (Draws::TakeGpuRange) for its run.
 // - With CS_DCLF_WATER_STAGE=0, a GPU-driven frame submits them as DCLF's water.mask and water.surface epochs, which share

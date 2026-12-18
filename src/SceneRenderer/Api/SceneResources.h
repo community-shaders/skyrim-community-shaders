@@ -10,7 +10,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/SceneResources.h.
+	// Defined in SceneRenderer/Extensions/SceneResources.h.
 	class SceneResourcesSetup;
 	class SceneResourcesGraph;
 	class SceneResourcesRequirements;

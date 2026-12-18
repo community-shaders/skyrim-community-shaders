@@ -13,7 +13,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/CoordinatorComponents.h.
+	// Defined in SceneRenderer/Extensions/CoordinatorComponents.h.
 	class CoordinatorComponentContext;
 	class ResidentRecount;
 	class AccumulatedPatch;

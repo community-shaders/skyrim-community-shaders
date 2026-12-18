@@ -17,7 +17,7 @@ namespace RE
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/Materials.h.
+	// Defined in SceneRenderer/Extensions/Materials.h.
 	class MaterialContributorFrame;
 	class MaterialContributorEvaluation;
 

@@ -3,7 +3,7 @@
 // FirstPerson: DCLF draws the player's first-person skeleton
 // (arms, weapons, shield, magic hands) as a view of the one scene. Its members are found under the first-person root
 // and drawn by two epochs, one at the depth commit and one at the colour render.
-// Core keeps what every bucketed view shares, keyed by the view's slot (Core/Render/Views/ViewSlots.h, Core/Extensions/Views.h).
+// Core keeps what every bucketed view shares, keyed by the view's slot (SceneRenderer/Render/Views/ViewSlots.h, SceneRenderer/Extensions/Views.h).
 // See dclf-architecture.md, "First person as a view bit".
 
 #include "SceneRenderer/Api/Feature.h"

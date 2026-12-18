@@ -95,7 +95,7 @@ threads, and nothing in `RendererData` points at it. It belongs with P4.3's text
   read SRVs and write UAVs. All through the immediate context, so DXVK's own objects must sit in the fields unless that context is a
   wrapping tripwire guest.
 - CS: `FrameAnchors::EngineTarget`/`EngineDepth`/`EngineCubemap`/`D3D11Texture`/`ImportDepth` (about 30 call sites in the ports),
-  DCLF's `Core/Render/Resources` (main targets, depth, refraction normals, shadow mask, view targets, shadow maps), `Deferred.cpp`
+  DCLF's `SceneRenderer/Render/Resources` (main targets, depth, refraction normals, shadow mask, view targets, shadow maps), `Deferred.cpp`
   (replaces kINDIRECT, kINDIRECT_DOWNSCALED, kRAWINDIRECT, kRAWINDIRECT_DOWNSCALED, kRAWINDIRECT_PREVIOUS,
   kRAWINDIRECT_PREVIOUS_DOWNSCALED, kWATER_1, kWATER_2 with its own textures), HDR Display (upgrades seven LDR targets to RGBA16F, and
   points kFRAMEBUFFER at its own texture each frame), Upscaling (kMAIN, the depth and their copies), `Vram::TagGameRenderTargets`.

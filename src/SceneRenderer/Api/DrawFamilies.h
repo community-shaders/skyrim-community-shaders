@@ -13,7 +13,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/DrawFamilies.h.
+	// Defined in SceneRenderer/Extensions/DrawFamilies.h.
 	class DrawFamilyFrame;
 	class DrawFamilyDeclare;
 	class DrawFamilyDirect;

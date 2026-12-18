@@ -8,7 +8,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/Commits.h.
+	// Defined in SceneRenderer/Extensions/Commits.h.
 	class CommitContext;
 
 	/** @brief The commit a hook runs in. */

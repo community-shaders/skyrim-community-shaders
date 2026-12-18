@@ -15,7 +15,7 @@ namespace org
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/DepthPyramid.h.
+	// Defined in SceneRenderer/Extensions/DepthPyramid.h.
 	class DepthPyramidSetup;
 
 	/**

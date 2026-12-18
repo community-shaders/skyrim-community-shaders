@@ -1,6 +1,6 @@
 #pragma once
 
-// The pipeline lane's part of each draw family's fixed slot. The rest is in Core/Render/DrawFamilies/FamilySlots.h.
+// The pipeline lane's part of each draw family's fixed slot. The rest is in SceneRenderer/Render/DrawFamilies/FamilySlots.h.
 // It lives here, below the render layer, so ShaderPrograms and DrawPipelines can read it.
 
 #include "SceneRenderer/Api/DrawFamilies.h"

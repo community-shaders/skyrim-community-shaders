@@ -1,7 +1,7 @@
 #ifndef __DCLF_TEXTURE_FEEDBACK_DEPENDENCY_HLSL__
 #define __DCLF_TEXTURE_FEEDBACK_DEPENDENCY_HLSL__
 
-// Texture streaming's feedback (Drawcall Limit Fix, Core/Gpu/TextureFeedback.h), for pixel stages that test depth before shading.
+// Texture streaming's feedback (Drawcall Limit Fix, SceneRenderer/Gpu/TextureFeedback.h), for pixel stages that test depth before shading.
 // The footprint is log2 of the UV one pixel covers, which needs no texture's size: the worker turns it into each texture's mip. One pixel
 // in 64 writes, on a pattern that moves each frame. A word keeps its epoch's finest value with the epoch in its high 16 bits; an epoch is
 // the pattern's 64 frames. A write lost to a race comes back on a later frame.

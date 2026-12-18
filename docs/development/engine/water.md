@@ -85,7 +85,7 @@ kWATER_DISPLACEMENT at t2 as the engine binds it, through GpuTextures.
 
 ## The family
 
-CS draws the water in both graph modes; the engine's two water batches never run. The shared pieces are `Core/Engine/Family`
+CS draws the water in both graph modes; the engine's two water batches never run. The shared pieces are `SceneRenderer/EngineAccess/Family`
 (render-graph.md, "Shared helpers for engine families"; programs, setup and the published inputs' rule are in
 [primary-path.md](./primary-path.md)).
 

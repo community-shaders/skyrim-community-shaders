@@ -21,7 +21,7 @@
 
 namespace SceneRenderer
 {
-	// Core/Render/Shadow/ShadowPoints.cpp.
+	// SceneRenderer/Render/Shadow/ShadowPoints.cpp.
 	bool DrawsShadowViews();
 }
 

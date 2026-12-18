@@ -13,7 +13,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/FrameBindings.h.
+	// Defined in SceneRenderer/Extensions/FrameBindings.h.
 	class FrameBindingSelect;
 
 	/**

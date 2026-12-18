@@ -134,15 +134,15 @@ All paths are under `src/`.
 
 | What | Where | Notes |
 |---|---|---|
-| Frame ticket | `Core/Render/FrameTicket.h` | The game half's product: frame globals, scene step, installed frame, late-pose plan, sampling sequence, ticket parts, the scene fragment. |
-| Game half and render half | `Core/Render/FrameDriver.{h,cpp}` | `GameFrameStart` (game), `BeginFrame` (render), `GameHalfEnd`, `TicketSuperseded`. |
+| Frame ticket | `SceneRenderer/Render/FrameTicket.h` | The game half's product: frame globals, scene step, installed frame, late-pose plan, sampling sequence, ticket parts, the scene fragment. |
+| Game half and render half | `SceneRenderer/Render/FrameDriver.{h,cpp}` | `GameFrameStart` (game), `BeginFrame` (render), `GameHalfEnd`, `TicketSuperseded`. |
 | Ticket parts | `FrameDriver.h` `TicketPart`, `RegisterTicketPart`, `TicketPartOf` | WaterScene, SkyRoot, Fades, AnimatedFades, FirstPerson, Portals, WorldMembranes, Precipitation. A part may have a fold for skipped tickets. |
-| Frame values producer | `Core/Gpu/FrameValues.{h,cpp}`, `Api/FrameValues.h` | `KickSample` per ticket on the game half; `Kick` per render on the render side; staged records applied in ticket order; `perRender` pools. |
-| Scene state per half | `Core/Scene/FrameView/` | `InstalledFrame` copied per ticket and adopted per render; `SceneStep`, `RenderSerial`. |
+| Frame values producer | `SceneRenderer/Gpu/FrameValues.{h,cpp}`, `Api/FrameValues.h` | `KickSample` per ticket on the game half; `Kick` per render on the render side; staged records applied in ticket order; `perRender` pools. |
+| Scene state per half | `SceneRenderer/Scene/FrameView/` | `InstalledFrame` copied per ticket and adopted per render; `SceneStep`, `RenderSerial`. |
 | Shadow light set | `Features/Shadows/Native/LightSet.{h,cpp}` | Captured shadow lights, boards and portal context; the render side reads only this. |
 | Portal walk per ticket | `Features/Portals/PortalViews.h` | `FrameContext()`, `FramePrograms()` read the ticket's walk. |
-| Cull history | `Core/Render/Direct/Cull.h` | `MainStampBefore`: "in view last frame" is the last render that stamped. |
-| Load hold | `Core/Render/LoadHold.{h,cpp}` | Holds presents after a load until the scene is ready; counts game snapshots and load epochs. |
+| Cull history | `SceneRenderer/Render/Direct/Cull.h` | `MainStampBefore`: "in view last frame" is the last render that stamped. |
+| Load hold | `SceneRenderer/Render/LoadHold.{h,cpp}` | Holds presents after a load until the scene is ready; counts game snapshots and load epochs. |
 | Frame audit | `Diagnostics/Scene/FrameAudit.cpp` | Per-shot check that placement rows match their objects. |
 | Sun watch | `Features/ShadowMask/SunWatch.cpp` | Logs any change of the sun inputs at the world masks. |
 

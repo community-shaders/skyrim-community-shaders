@@ -83,7 +83,7 @@ off. A merged mesh is one shape over a whole cell, so the camera is inside its s
 for a moment when it first comes into view.
 
 **Chunks** (`CS_DCLF_TEX_MESH_CHUNKS=1`, off by default) estimate by part of a mesh instead (`TextureStreaming/MeshChunks.h`). A shape's capture
-copies its positions and UVs, once per vertex buffer (`Core/Gpu/MeshDetail.cpp`), and the streaming worker splits the triangles by place into
+copies its positions and UVs, once per vertex buffer (`SceneRenderer/Gpu/MeshDetail.cpp`), and the streaming worker splits the triangles by place into
 chunks of about 256, 64 at most, each with its box and its UV density. Each tick spends at most 100 ms on new meshes. The estimate takes every
 chunk's distance and density, and the finest wins. Inside a box the surface counts as half the box's thinnest side away. Skinned and dynamic
 shapes, and meshes whose chunks are not made yet, keep the sphere.

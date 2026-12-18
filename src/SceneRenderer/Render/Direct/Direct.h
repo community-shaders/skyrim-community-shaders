@@ -32,7 +32,7 @@ namespace org::services
 
 namespace SceneRenderer
 {
-	struct DrawSequence;  // Core/Scene/Model/Records.h
+	struct DrawSequence;  // SceneRenderer/Scene/Model/Records.h
 }
 
 namespace SceneRenderer::Draws

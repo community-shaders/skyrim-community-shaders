@@ -27,7 +27,7 @@ Rules (always errors):
      schedule decides where it runs). Only Schedule/ and SceneRenderer/ may; Diagnostics/ stays exempt.
 
 Diagnostics/ may be included from anywhere but Api/ and Core/: Core announces what happens through its observer contract
-(Core/Observe/: hook points, Observation, Policy, report points), and Diagnostics subscribes at Install.
+(SceneRenderer/Observe/: hook points, Observation, Policy, report points), and Diagnostics subscribes at Install.
 
 Baseline (an error when exceeded, shrunk with --update):
   - the functions over the complexity thresholds (lizard, when installed: pip install lizard): their number may only fall, and

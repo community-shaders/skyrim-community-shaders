@@ -11,7 +11,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/AncestorValues.h.
+	// Defined in SceneRenderer/Extensions/AncestorValues.h.
 	class AncestorMapSink;
 
 	/**

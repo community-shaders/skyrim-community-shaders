@@ -15,7 +15,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/ShadingFields.h.
+	// Defined in SceneRenderer/Extensions/ShadingFields.h.
 	class ShadingFieldCapture;
 
 	/** @brief A shading row field filled from an owner's value. Core owns the byte layout. */

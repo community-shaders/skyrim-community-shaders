@@ -13,7 +13,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/ShadowViews.h.
+	// Defined in SceneRenderer/Extensions/ShadowViews.h.
 	class OcclusionTargetImport;
 	class OccluderLeaf;
 	class OcclusionCamera;
@@ -73,7 +73,7 @@ namespace SceneRenderer::Api
 	};
 	/**
 	 * @brief A shadow source. Views of a source nobody registered are not drawn.
-	 * The feature computes the cameras itself, using Core's camera math in Core/Render/Shadow/ShadowCameras.h.
+	 * The feature computes the cameras itself, using Core's camera math in SceneRenderer/Render/Shadow/ShadowCameras.h.
 	 *
 	 * - camera: render thread, per view. Leaves the camera null when the source has none this frame.
 	 * - lightKept: Spot and Point only. Called once per kept light at the end of light selection.

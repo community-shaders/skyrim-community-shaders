@@ -9,7 +9,7 @@ namespace DCLF::Diagnostics
 	/** @brief Registers the observers this run's switches ask for and installs their engine hooks. PostPostLoad, before DCLF's threads start. */
 	void Install();
 
-	/** @brief The report lines and captures Core hands work to (Core/Observe/ReportEvents.h). Always, whatever the switches. */
+	/** @brief The report lines and captures Core hands work to (SceneRenderer/Observe/ReportEvents.h). Always, whatever the switches. */
 	void InstallReports();
 	void InstallEngine();
 	void InstallScene();

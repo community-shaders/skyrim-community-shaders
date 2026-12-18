@@ -9,7 +9,7 @@
 
 namespace SceneRenderer::Api
 {
-	// Defined in Core/Extensions/SunVolume.h.
+	// Defined in SceneRenderer/Extensions/SunVolume.h.
 	class SunCascadeSink;
 	class SunEntryPlanesSink;
 

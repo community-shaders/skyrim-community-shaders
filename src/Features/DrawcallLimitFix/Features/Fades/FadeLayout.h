@@ -1,7 +1,7 @@
 #pragma once
 
 // FadeStateCS's shader, constants and group size. These must match the HLSL.
-// The rows it reads and writes are in Core/Scene/Model/Records.h because the cull reads them too.
+// The rows it reads and writes are in SceneRenderer/Scene/Model/Records.h because the cull reads them too.
 
 #include <cstdint>
 

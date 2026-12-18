@@ -335,7 +335,7 @@ under its own mutexes, so a free blocked on the deleter thread also blocks other
 `RenderGraphRuntime::EmitExternalCommands(record, user, waits, signals, bindsState, label, fullBarrier)` (render thread) queues
 `record(user, VkCommandBuffer)` into DXVK's command stream (`dxvkEmitExternalCommands`): DXVK's CS thread runs it once, in D3D11
 stream order, on its own command buffer, outside any render pass. DCLF's CPU-driven pipeline draws through it
-(`Core/Render/Direct/Sites.cpp`; dclf-architecture.md, "The CPU-driven pipeline"). The contract:
+(`SceneRenderer/Render/Direct/Sites.cpp`; dclf-architecture.md, "The CPU-driven pipeline"). The contract:
 
 -   **Entry.** DXVK has flushed its barriers (all earlier D3D11 work is visible) and every image is in its default layout
     (`DxvkOrgInteropImageInfo::layout`: its resting layout, GENERAL only for storage images and unified layouts), deferred

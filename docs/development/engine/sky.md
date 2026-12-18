@@ -121,7 +121,7 @@ and no depth target. The last layer is copied into the occlusion cubemap at the 
 ## The family
 
 CS draws the sky in both graph modes. The engine's sky batch never runs: `SkyNative.cpp` computes the draws the engine's
-BeginPass, SetupTechnique and SetupGeometry would make, from what the game half took, and the shared pieces in `Core/Engine/Family`
+BeginPass, SetupTechnique and SetupGeometry would make, from what the game half took, and the shared pieces in `SceneRenderer/EngineAccess/Family`
 run them (render-graph.md, "Shared helpers for engine families"; programs, setup and the published inputs' rule are in
 [primary-path.md](./primary-path.md)).
 

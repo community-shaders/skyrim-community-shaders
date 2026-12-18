@@ -18,7 +18,7 @@ namespace SceneRenderer::MaterialPort
 	/**
 	 * @brief The per-frame engine sources Community Shaders' SetupMaterial hooks read, sampled on the render thread at the frame's start.
 	 * A contributor's own frame state is in its sample, not here.
-	 * Core/Extensions/Materials.h forward-declares this by name, so it must stay a struct, never an alias.
+	 * SceneRenderer/Extensions/Materials.h forward-declares this by name, so it must stay a struct, never an alias.
 	 */
 	struct HookFrame
 	{
