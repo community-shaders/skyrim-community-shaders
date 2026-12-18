@@ -259,7 +259,7 @@ namespace DCLF::Features::Decals
 	{
 		return a_context.RegisterCoordinatorComponent({ .name = "decal-order",
 			.make = &MakeOrder,
-			.residency = { .left = &LeaveMember, .allLeft = &ClearMembers },
+			.residency = { .left = &LeaveMember },
 			.accumulate = { .patched = &JoinMember, .joinsDone = &OrderDecals },
 			.walk = { .begun = &WalkBegun, .rewritten = &Rewritten },
 			.retirement = { .reset = &ClearMembers } });

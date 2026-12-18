@@ -955,7 +955,6 @@ namespace DCLF
 		void ComponentsRecount(bool a_rebuild, std::span<const std::uint32_t> a_touched);
 		/** @brief Runs before the tables are cleared. */
 		void ComponentsReset();
-		void ComponentsAllLeft();
 		void ComponentsAccumulated(std::uint32_t a_slot, std::uint64_t a_chain);
 		void ComponentsRewritten(std::uint32_t a_slot, bool a_written, std::uint32_t a_partitionsBefore, std::uint32_t a_partitionsNow);
 		void ComponentsJoinsDone();

@@ -268,11 +268,6 @@ namespace DCLF::Features::TreeWind
 		return treeFamily;
 	}
 
-	const Extensions::TableFamilyColumns* TreeFamilyOf(const SceneTables& a_tables)
-	{
-		return a_tables.families.Find(treeFamily);
-	}
-
 	const TreeTables& TreesOf(const SceneTables& a_tables)
 	{
 		static const TreeTables kNone;

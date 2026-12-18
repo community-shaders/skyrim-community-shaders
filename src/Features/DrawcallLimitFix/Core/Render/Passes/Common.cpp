@@ -135,47 +135,6 @@ namespace DCLF::Draws
 		PayloadPools::DeclareReads(a_builder);
 	}
 
-	void RecordPreprocessedDraws(org::PassRecordContext& a_recording, PreprocessStates& a_preprocess, const rhi::PassBeginInfo& a_begin, rhi::DescriptorHeapHandle a_resourceHeap,
-		rhi::DescriptorHeapHandle a_samplerHeap, rhi::PipelineLayoutHandle a_layout, const std::array<std::uint32_t, kFramePushWords>& a_push, rhi::ResourceHandle a_arguments,
-		std::span<const IndirectCall> a_calls, const char* a_preprocessRange)
-	{
-		if (a_calls.empty())
-			return;
-		auto& commands = a_recording.Commands();
-		void* const nvCommands = CommandRanges::Active() ? rhi::vulkan::get_cmd_list(commands) : nullptr;
-		auto beginDrawPass = [&](rhi::CommandList& a_list) {
-			a_list.SetDescriptorHeaps(a_resourceHeap, a_samplerHeap);
-			a_list.BeginPass(a_begin);
-			a_list.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleList);
-			a_list.BindLayout(a_layout);
-			a_list.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, a_push.data());
-		};
-		if (std::ranges::none_of(a_calls, CallDrawable))
-			return;
-		// Preprocess every call before the pass with the execution's exact state, then execute them in order.
-		auto& state = a_preprocess.Begin(a_recording.Run());
-		beginDrawPass(state);
-		const bool preprocessRange = nvCommands && a_preprocessRange && CommandRanges::hooks.push(nvCommands, a_preprocessRange);
-		for (const auto& call : a_calls) {
-			const bool callRange = nvCommands && call.preprocessRange && CommandRanges::hooks.push(nvCommands, call.preprocessRange);
-			commands.PreprocessIndirect(state, call.signature, a_arguments, call.argumentsOffset, call.counts, call.countOffset, call.capacity);
-			if (nvCommands)
-				CommandRanges::hooks.pop(nvCommands, callRange);
-		}
-		if (nvCommands)
-			CommandRanges::hooks.pop(nvCommands, preprocessRange);
-		state.EndPass();
-		state.End();
-		beginDrawPass(commands);
-		for (const auto& call : a_calls) {
-			const bool range = nvCommands && call.range && CommandRanges::hooks.push(nvCommands, call.range);
-			commands.ExecuteIndirect(call.signature, a_arguments, call.argumentsOffset, call.counts, call.countOffset, call.capacity);
-			if (nvCommands)
-				CommandRanges::hooks.pop(nvCommands, range);
-		}
-		commands.EndPass();
-	}
-
 	bool CallDrawable(const IndirectCall& a_call)
 	{
 		if (a_call.signature.valid())

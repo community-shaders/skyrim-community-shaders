@@ -32,8 +32,6 @@ namespace DCLF::Features::TreeWind
 
 	/** @brief The trees' family's registration. */
 	Api::TableFamilyId TreeFamilyId();
-	/** @brief The trees' family in a_tables, or null before any tree was listed. */
-	const Extensions::TableFamilyColumns* TreeFamilyOf(const SceneTables& a_tables);
 	/** @brief The trees' columns in a_tables (empty ones before the coordinator first wrote them). */
 	const TreeTables& TreesOf(const SceneTables& a_tables);
 

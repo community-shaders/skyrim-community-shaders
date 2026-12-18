@@ -122,16 +122,6 @@ namespace DCLF
 		});
 	}
 
-	const float* ExtraRowsOf(const SceneTables& a_tables, std::uint32_t a_objectIndex)
-	{
-		if (a_objectIndex >= a_tables.extraOffset.size())
-			return nullptr;
-		const std::uint32_t offset = a_tables.extraOffset[a_objectIndex];
-		if (offset == kNoExtraRows || std::size_t(offset + kExtraRows) * 4 > a_tables.extraRows.size())
-			return nullptr;
-		return &a_tables.extraRows[std::size_t(offset) * 4];
-	}
-
 	void CaptureExtrasInputs(std::array<float, 2>& a_landBlend, std::array<float, 4>& a_projectedGlobals)
 	{
 		// Shader timer 0 and the grid centres, read from engine globals.

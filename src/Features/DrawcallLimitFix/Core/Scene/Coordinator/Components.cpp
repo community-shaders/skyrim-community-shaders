@@ -365,14 +365,6 @@ namespace DCLF::Scene
 				registered[c].retirement.reset({ tables, ComponentState(c), *this, c });
 	}
 
-	void Coordinator::ComponentsAllLeft()
-	{
-		const auto registered = Extensions::RegisteredCoordinatorComponents();
-		for (std::uint32_t c = 0; c < registered.size(); ++c)
-			if (registered[c].residency.allLeft)
-				registered[c].residency.allLeft({ tables, ComponentState(c), *this, c });
-	}
-
 	void Coordinator::ComponentsAccumulated(std::uint32_t a_slot, std::uint64_t a_chain)
 	{
 		const auto registered = Extensions::RegisteredCoordinatorComponents();

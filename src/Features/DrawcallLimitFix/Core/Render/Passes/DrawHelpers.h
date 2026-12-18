@@ -97,13 +97,6 @@ namespace DCLF::Draws
 	 * call reaching a recording is a defect. It is logged once and its draws are lost.
 	 */
 	bool CallDrawable(const IndirectCall& a_call);
-	/**
-	 * @brief One explicitly preprocessed draw pass. Each call is preprocessed on the frame slot's state list, set up exactly
-	 * as the execution will be, then the pass executes them in order.
-	 */
-	void RecordPreprocessedDraws(org::PassRecordContext& a_recording, PreprocessStates& a_preprocess, const rhi::PassBeginInfo& a_begin, rhi::DescriptorHeapHandle a_resourceHeap,
-		rhi::DescriptorHeapHandle a_samplerHeap, rhi::PipelineLayoutHandle a_layout, const std::array<std::uint32_t, kFramePushWords>& a_push, rhi::ResourceHandle a_arguments,
-		std::span<const IndirectCall> a_calls, const char* a_preprocessRange = nullptr);
 
 	/** @brief The frame push words of the main frame constants, for draw passes outside IndirectDraws. */
 	std::array<std::uint32_t, kFramePushWords> MainFramePushWords(std::uint64_t a_frameConstants, RenderGraph::BufferRef a_frameConstantsRef, const FrameBlockViews* a_blocks);

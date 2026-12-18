@@ -118,9 +118,6 @@ namespace DCLF
 		std::array<std::uint32_t, 3> psProjectedUVParamsSize{};
 	};
 
-	/** @brief The object's extras rows, or null when it has none. */
-	const float* ExtraRowsOf(const SceneTables& a_tables, std::uint32_t a_objectIndex);
-
 	/**
 	 * @brief Per-frame inputs that complete an object's static extras with its placement. Sampled by each main commit.
 	 * The vertex part goes to VS b13 c3-c7 and the pixel part to PS b13 c16.

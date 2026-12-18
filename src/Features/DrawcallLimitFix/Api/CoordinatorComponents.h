@@ -125,14 +125,12 @@ namespace DCLF::Api
 		 * @brief Follows a slot's residency.
 		 *
 		 * - resident: may be called again for a slot already listed.
-		 * - allLeft: called before left runs for each resident.
 		 * - recount: recount the same slots the coordinator just recounted.
 		 */
 		struct Residency
 		{
 			void (*resident)(const CoordinatorComponentContext& a_context, std::uint32_t a_slot) = nullptr;
 			void (*left)(const CoordinatorComponentContext& a_context, std::uint32_t a_slot) = nullptr;
-			void (*allLeft)(const CoordinatorComponentContext& a_context) = nullptr;
 			void (*recount)(const CoordinatorComponentContext& a_context, const ResidentRecount& a_recount) = nullptr;
 		};
 
