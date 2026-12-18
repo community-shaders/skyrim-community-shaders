@@ -452,7 +452,7 @@ VS_OUTPUT DCLFGrassVertex(VS_INPUT input, float3 a_origin, uint4 a_frame, uint a
 	vsout.Fade = fade;
 #		else
 	previousEyeRel += float3(WindVector.xy, 0) * (windPrev * vertexTerm);
-	vsout.Color = float4(input.InstanceData1.www * input.Color.xyz, fade);
+	vsout.Color = float4(input.Color.xyz, fade);
 #			ifndef GRASS_LIGHTING
 	float3 instanceNormal = float3(input.InstanceData2.z, input.InstanceData3.zw);
 	vsout.DirLightAngle = saturate(dot(DirLightDirection.xyz, instanceNormal));
