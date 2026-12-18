@@ -752,11 +752,12 @@ PS_OUTPUT main(PS_INPUT input)
 		if (inReflection && ViewAtmosphere::ReflectionEnabled()) {
 			uint tailWidth, tailHeight;
 			PhysSky::TexSkyTail.GetDimensions(tailWidth, tailHeight);
-			float3 tail = PhysSky::TexSkyTail.SampleLevel(PhysSky::SampSv, PhysSky::SkyViewLutUv(skyViewDir, tailHeight), 0).rgb;
-#			if defined(PROCEDURAL_AURORA)
-			tail += auroraColor * PhysSky::SampleViewCelestialTr(skyViewDir, PhysSky::SampSv);
-#			endif
+			const float3 tail = PhysSky::TexSkyTail.SampleLevel(PhysSky::SampSv, PhysSky::SkyViewLutUv(skyViewDir, tailHeight), 0).rgb;
 			skyColor = PhysSky::CompositeReflectionMedium(tail, skyViewDir, PhysSky::AP_MAX_DIST, PhysSky::SampSv, true);
+#			if defined(PROCEDURAL_AURORA)
+			// Added after the medium: the celestial transmittance already covers it
+			skyColor += auroraColor * PhysSky::SampleViewCelestialTr(skyViewDir, PhysSky::SampSv);
+#			endif
 		} else if (SharedData::physSkyData.enableVolumetricClouds && (inReflection || !SharedData::PostWaterComposite))
 			skyColor = inReflection ? PhysSky::CompositeVolumetricCloudsCube(physSkyColor, skyViewDir, PhysSky::SampSv) : PhysSky::CompositeVolumetricCloudsUv(physSkyColor, physSkyScreenUV, PhysSky::SampSv);
 		psout.Color = lerp(float4(skyColor, 1.0f), psout.Color, SharedData::physSkyData.vanillaMix);
