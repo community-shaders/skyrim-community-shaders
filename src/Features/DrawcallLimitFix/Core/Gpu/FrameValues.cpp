@@ -960,6 +960,9 @@ namespace DCLF
 		std::uint32_t needWindowKicks = 0;
 		// The ladder step whose next step's chunks were last asked for ahead (PrewarmNextStep), so each step asks once.
 		std::uint64_t prewarmedStep = 0;
+		// The ladder step the scatter regions take, and the kicks in a row that needed a lower one.
+		std::uint64_t stagingStep = 0;
+		std::uint32_t lowerStepKicks = 0;
 		std::uint64_t needDataLast = 0, needEntriesLast = 0;
 		// Chain: the upload that wrote the overflow region last, and this window's peak need.
 		std::atomic<std::uint64_t> overflowUsedBy{ 0 }, needData{ 0 }, needEntries{ 0 };
@@ -3350,7 +3353,17 @@ namespace DCLF
 			entries = std::clamp<std::uint64_t>(2 * peakEntries, std::min<std::uint64_t>(1024, full.entries), full.entries);
 		}
 		a_job.layout = LayoutAt(headerBytes, entries, dataBytes);
-		const std::uint64_t step = StagingBytes(a_job.layout.Bytes());
+		// A step goes up at once and down only after kStepDownKicks kicks in a row fit a lower one. The size swings between
+		// steps as the windows' peaks change; going down at once would leave the larger step's chunks empty, the arena would free
+		// them, and the next swing up would make them again (on D3D12 each is a committed buffer, several ms to make or release).
+		constexpr std::uint32_t kStepDownKicks = 600;
+		std::uint64_t step = StagingBytes(a_job.layout.Bytes());
+		if (step >= stagingStep || ++lowerStepKicks >= kStepDownKicks) {
+			stagingStep = step;
+			lowerStepKicks = 0;
+		} else {
+			step = stagingStep;
+		}
 		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", step, StagingMemory());
 		// Past three quarters of a ladder step, the next step's chunks are made ahead on a background worker, as many as this step
 		// has. A new step then takes chunks that exist, and its driver allocations (several ms each on D3D12) leave this thread.
