@@ -2599,6 +2599,26 @@
 			"description": ""
 		},
 		{
+			"name": "ORG_INLINE_KEEP",
+			"key": "org.inline_keep",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "native mode. 1 (default): an inline late batch keeps up to six recorded lists, keyed by its passes' skip answers and record keys, and submits a matching one again. 0: every inline late batch records again each run (the full recording cost, for measurement)"
+		},
+		{
+			"name": "ORG_INLINE_RECORD_TIMING",
+			"key": "org.inline_record_timing",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "native mode: time each inline late batch recording and each of its passes' Record, and log the totals per batch every 600 recordings"
+		},
+		{
 			"name": "ORG_LATCH_OWNER_CHECK",
 			"key": "org.latch_owner_check",
 			"type": "int",
