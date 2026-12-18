@@ -24,10 +24,12 @@ src/Features/DrawcallLimitFix/
       Coordinator/    the coordinator's core: tracked entries, slots, walk, set and claims, pump (State/: its components)
       FrameView/      the render thread's half of the scene
       Model/          records, tables, publication, the mirror, eligibility, lookups
+    Observe/        the observer contract: hook points (Hooks.h) and their events, Observation, Policy, the report schedule and
+                    report points (ReportEvents.h), the replay capture's pipeline notes, ParityCounter, ReleaseGuard
     Handoff/        the entries DCLF has whole, the shadow views
     Shading/        the material port framework (Lighting's and the geometry port), material sources and writes, constants,
                     lighting descriptors, frame globals, vertex input
-    Gpu/            frame values, frame data, pooled backings, the build executor, GPU resources and textures,
+    Gpu/            frame values, frame data, pooled backings, the build executor, GPU resources,
                     Pipelines/ (one file per family), PlacementRows/
     Render/         IndirectDraws (IndirectDraws.h; its implementation: Impl.h, Impl/, Internal.h), the frame driver,
                     Snapshot/ (the snapshot builder; ViewBatches: the CPU pipeline's per-view batches), Revision/, Payload/,
@@ -45,7 +47,8 @@ src/Features/DrawcallLimitFix/
                   CloudShadows, ExponentialHeightFog, DynamicCubemaps, Skylighting, TerrainShadows, WaterEffects, IBL,
                   ScreenSpaceShadows);
                   IntegrationList.cpp
-  Diagnostics/    the observer infrastructure (Hooks.h, Observation, Policy, Install), the parity checks that span
+  Native/         native mode's world composition (RenderWorld, RenderDepth), which draws the ports' passes in Main::Draw's order
+  Diagnostics/    the observers (Install subscribes them to Core/Observe/'s hook points), the parity checks that span
                   features (Scene/, Engine/, Draws/), the feature-level probes (Feature/), the periodic report (Reports/),
                   the schedule dump and the test harness
   Schedule/       the frame's schedule: its triggers, every epoch and its passes' keys in order (Frame.cpp), which only
@@ -266,8 +269,7 @@ Every caster view (sun, spot, point, focus) is drawn by one shadow engine: one e
 one set of resources and index pool, one latch block and one key group (`kKeyShadow`); the occlusion maps' views are the shadow epoch's
 too, after the placements, latched by the same commit. Casters are keyed by the engine's render mode, not by source, so the sources own no phase or view bit. The
 features take the parts that are theirs through `Api/ShadowViews.h` (`RegisterOcclusionMap`, `RegisterShadowSource`) and `Api/SunVolume.h` (`RegisterSunVolume`), with their Core companions `Core/Extensions/ShadowViews.h` and
-`Core/Extensions/SunVolume.h`; the engine itself, its capability and captures, both epochs, the light candidates, the camera math
-(`Core/Render/Shadow/ShadowCameras.h`) and the views list's input (the selection's `LightSlots`, `Core/Handoff/ShadowViews.h`), the
+`Core/Extensions/SunVolume.h`; the engine itself, its capability and captures, both epochs, the light candidates, the views list's input (the selection's `LightSlots`, `Core/Handoff/ShadowViews.h`), the
 caster phases and modes, and the shadows' toggles stay Core's. The camera boards are the sources' features' (below). The light selection is Features/LocalLights' (below), and its
 volumes reach Core on the light volumes contract (`Api/LightVolumes.h`).
 
@@ -288,7 +290,7 @@ volumes reach Core on the light volumes contract (`Api/LightVolumes.h`).
   node), for a spot or point source
   `lightKept`, called at the end of the light selection for each kept light of its kind, in the selection's order,
   and for any source the optional `frameStart` (render thread, in the frame driver after the frame requests are served), in source order.
-  Its cameras are the feature's, written into its boards by CS's caster selection (Features/Shadows/Native) (with Core's camera math: Features/Shadows/Sun's `SunBoard`,
+  Its cameras are the feature's, written into its boards by CS's caster selection (Features/Shadows/Native) (with the camera math in Snapshot/ShadowCameras.h: Features/Shadows/Sun's `SunBoard`,
   Features/Shadows/Local's `LightsBoard` and `FocusBoard`; render thread, read in place by their source's `camera`, the sun volume
   and the actors' rate, Features/Actors DEPENDS {Shadows/Sun, Shadows/Local}). The selection's
   slots are the views list's input, Core's (`ShadowViews::LightSlots`, published by Features/LocalLights). The view list covers a view only while its kind's source is
@@ -409,11 +411,12 @@ Every pass DCLF adds to the graph is an `Api::PassDef` (`Api/Passes.h`): a key, 
    - An integration includes `Api/` and `Core/`.
    - The dependencies are the check's `DEPENDS` (Shadows/Sun: Shadows/Engine, Shadows/Local; Shadows/Local: Shadows/Engine;
      OcclusionMaps: Shadows/Engine; LocalLights: Portals; FirstPerson: Actors, Skins; Effects: Skins; Actors: Shadows/Sun, Shadows/Local).
-   - `Diagnostics/` may be included from anywhere. Production code reaches it only through its observer contract (`Hooks.h`,
-     `Observation`, `Policy`), which the parity rework redefines ("Not yet in place").
+   - `Api/` and `Core/` never include `Diagnostics/`: Core announces what happens through its observer contract (`Core/Observe/`:
+     hook points, `Observation`, `Policy`, report points), and `Diagnostics::Install` subscribes. Features, integrations and the
+     shell may include `Diagnostics/`.
 4. **A dependency installs first.** Every feature `DEPENDS` names is listed in `Features/FeatureList.cpp` before the feature that
    depends on it, so its registrations (toggles, classes, report lines) run first.
-5. **The top level is closed.** Every file is in `Api/`, `Core/`, `Features/`, `Integrations/`, `Diagnostics/` or `Schedule/`,
+5. **The top level is closed.** Every file is in `Api/`, `Core/`, `Features/`, `Integrations/`, `Native/`, `Diagnostics/` or `Schedule/`,
    none at the tree's root, and `Core/` holds only the subfolders in the tree above (`TOP_LEVEL`, `CORE_SUBFOLDERS`). A new layer
    folder doesn't grow back.
 6. **Passes reach the graph through the schedule's executor alone.**

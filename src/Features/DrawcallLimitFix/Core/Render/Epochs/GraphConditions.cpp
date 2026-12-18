@@ -4,7 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/BuildManager.h"
 #include "RenderGraph/Fatal.h"
@@ -104,7 +104,7 @@ namespace DCLF::Draws
 		// A pipeline change rebuilds DCLF's graphs. Frames keep the old ones until a Begin adopts a scene recorded on the new ones,
 		// with these conditions (its build state's). Entering or leaving an interior rebuilds the graph anyway.
 		next.cpuPipeline = CpuPipelineForCell(toggles, next.interior);
-		next.objectPicture = !next.cpuPipeline && Diagnostics::ObjectPicture::Wanted();
+		next.objectPicture = !next.cpuPipeline && Diagnostics::objectPicture.wanted && Diagnostics::objectPicture.wanted();
 		// The GPU-driven graph draws the forward families on the CPU pipeline's forward sites, recorded at execution after the commit.
 		if (!next.cpuPipeline) {
 			const auto& runtime = RenderGraphRuntime::Get();

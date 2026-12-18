@@ -50,6 +50,12 @@ SKSE plugin providing advanced DirectX 11 graphics modifications for Skyrim SE/A
 - In DCLF and `src/RenderGraph`, give file-local (anonymous-namespace) names specific names, and qualify namespaces a sibling file could shadow (`DCLF::Engine::`). A unity batch is one translation unit, so two files' `kSlots` or `State()` clash.
 - A unity build hides missing includes. CI and the PR preset build without it; check changed files with `-DSC_UNITY_BUILD=OFF` before pushing.
 
+**Include layers** (`tools/layer-rules.txt`, checked by `python tools/layer-check.py` in pre-commit):
+
+- `src/` is layered: the render graph, engine ports, native device and snapshots (`RenderGraph/`, `Snapshot/`, `Simulation/`, `Scheduling/`), then DCLF's `Api/`, its `Core/` (the scene renderer), its ports (`Features/`, `Integrations/`, `Schedule/`, `Native/`), its shell, and its `Diagnostics/` last. A file includes only its own layer and the ones its rule allows.
+- A lower layer reaches a higher one through a hook it declares and the higher layer fills (`RenderGraph/Engine/Native/SceneClient.h`, `GpuTextures::SceneHooks`, `Core/Observe/` hook points), never by including it. CS features and `src/` hubs reach DCLF through `Api/` or the shell (`Features/DrawcallLimitFix.h`).
+- The rules file lists the includes that still go the wrong way, each with what removes it. Don't add to it; the check fails on an exception the tree no longer needs.
+
 ### Custom CMake Targets
 
 **Quick targets** (common):

@@ -23,8 +23,8 @@ Rules (always errors):
      it uses), and names no RenderGraphRuntime::Segment:: value (a pass reads its epoch from the Api::PassContext it was made with: the
      schedule decides where it runs). Only Schedule/ and Core/ may; Diagnostics/ stays exempt.
 
-Diagnostics/ may be included from anywhere: production code reaches it only through its observer contract (Hooks.h, Observation,
-Policy), which the parity rework will redefine.
+Diagnostics/ may be included from anywhere but Api/ and Core/: Core announces what happens through its observer contract
+(Core/Observe/: hook points, Observation, Policy, report points), and Diagnostics subscribes at Install.
 
 Baseline (an error when exceeded, shrunk with --update):
   - the functions over the complexity thresholds (lizard, when installed: pip install lizard): their number may only fall, and
@@ -47,8 +47,8 @@ SHELL = {SRC / "Features" / "DrawcallLimitFix.h", SRC / "Features" / "DrawcallLi
 BASELINE = ROOT / "tools" / "dclf-layout-baseline.json"
 
 # Rule 5: the DCLF tree's top-level folders, and Core's subfolders (docs/development/dclf-layout.md, "The target").
-TOP_LEVEL = {"Api", "Core", "Features", "Integrations", "Diagnostics", "Schedule"}
-CORE_SUBFOLDERS = {"Runtime", "Engine", "Settings", "Scene", "Handoff", "Shading", "Gpu", "Render", "Extensions"}
+TOP_LEVEL = {"Api", "Core", "Features", "Integrations", "Diagnostics", "Schedule", "Native"}
+CORE_SUBFOLDERS = {"Runtime", "Engine", "Settings", "Scene", "Handoff", "LatePoses", "Shading", "Gpu", "Render", "Extensions", "Observe"}
 # Features/<X> -> the other features it may include (and that are listed before it in Features/FeatureList.cpp).
 DEPENDS = {
     "Shadows/Engine": set(),
@@ -123,7 +123,9 @@ def allowed(source, target):
     if source == "Schedule" or target == "Schedule":
         return source == "Schedule" and target == "Api"  # the shell alone includes Schedule/ (from outside the tree)
     if target == "Diagnostics":
-        return True
+        return source not in ("Api", "Core")
+    if target == "Native":
+        return source.startswith("Features/")  # a feature's hook drives the native world's steps (ShadowMask's masks)
     if source == "Api":
         return target == "Api"
     if source == "Core":

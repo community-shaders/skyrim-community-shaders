@@ -95,7 +95,7 @@ The finest of the two wins, after the budget's pull-back. The render thread's on
 commit hook.
 
 **Feedback's path.** The shader writes a word per material slot in a video memory buffer, through a device address in the material row
-(`Core/Gpu/TextureFeedback.cpp`). Only one pixel in 64 writes, on a pattern that moves each frame. A word keeps the finest value of its epoch
+(`RenderGraph/Engine/Textures/TextureFeedback.cpp`). Only one pixel in 64 writes, on a pattern that moves each frame. A word keeps the finest value of its epoch
 (64 frames, the pattern's period) and holds the epoch in its high 16 bits, so the CPU never clears it. Writes are not atomic: a value lost to
 a race comes back on a later frame. The colour epoch's last pass, `cs.dclf.texture-feedback-readback`, copies the words (256 KiB, and 4 KiB for grass) into its
 run's region of a readback buffer. At the next colour commit of that run the copy is done, and the worker reads the newest such copy at its

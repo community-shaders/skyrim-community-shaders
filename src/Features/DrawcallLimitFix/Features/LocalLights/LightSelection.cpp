@@ -9,7 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"

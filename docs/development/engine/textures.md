@@ -57,7 +57,7 @@ failed loads on loader threads). Nothing synchronizes it with the GPU; D3D11's d
 
 ## How CS reads them today
 
-- **DCLF** (`Core/Gpu/GpuTextures.cpp`): materials, grass, tree LOD, landscape seams and frame textures resolve the view a
+- **DCLF** (`RenderGraph/Engine/Textures/GpuTextures.cpp`): materials, grass, tree LOD, landscape seams and frame textures resolve the view a
   block holds (`rendererTexture->resourceView`) through `GpuTextures::Request` or `ResolveBinding`. The import marks the
   image stable in DXVK (`dxvkTrackInteropResources` or `dxvkGetInteropResourceInfo`), wraps it in BasicRHI and writes an
   ORG descriptor. Pinless imports follow DXVK's relocations.

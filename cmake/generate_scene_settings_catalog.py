@@ -4355,9 +4355,11 @@ def build_entries(source_dir: Path) -> list[dict[str, object]]:
     src_paths = list((source_dir / "src").rglob("*.cpp")) + list((source_dir / "src").rglob("*.h"))
     src_paths += [source_dir / "src" / "TruePBR.cpp", source_dir / "src" / "TruePBR.h"]
     # Drawcall Limit Fix's tree has no scene settings (its switches are its own), and its namespaced helper structs reuse
-    # names a feature's settings components use (Camera): resolved by name, they would make those components ambiguous.
+    # names a feature's settings components use (Camera): resolved by name, they would make those components ambiguous. Its
+    # camera math (Snapshot/ShadowCameras.h, DCLF::ShadowCameras::Camera) lives outside the tree and is skipped the same way.
     dclf_tree = source_dir / "src" / "Features" / "DrawcallLimitFix"
-    src_paths = sorted({p for p in src_paths if p.exists() and dclf_tree not in p.parents})
+    dclf_outside = {source_dir / "src" / "Snapshot" / "ShadowCameras.h", source_dir / "src" / "Snapshot" / "ShadowCameras.cpp"}
+    src_paths = sorted({p for p in src_paths if p.exists() and dclf_tree not in p.parents and p not in dclf_outside})
 
     macros = collect_nlohmann_macros(src_paths)
     for type_name, fields in collect_json_initializer_fields(src_paths).items():

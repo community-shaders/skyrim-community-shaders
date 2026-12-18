@@ -7,7 +7,7 @@
 // In native mode no D3D11 work runs, so a draw reads a zero view of the declared kind. Every reader takes zero as no contribution.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 
 #include <array>
 #include <cstddef>

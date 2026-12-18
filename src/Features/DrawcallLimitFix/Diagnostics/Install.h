@@ -1,9 +1,14 @@
 #pragma once
 
-// The areas' installs, called by Diagnostics::Install in this order. Each subscribes the observers its switches ask for.
+// Diagnostics' install, and the areas' installs it calls in this order. Each area subscribes the observers its switches ask for.
 
 namespace DCLF::Diagnostics
 {
+	/** @brief Registers the observers this run's switches ask for and installs their engine hooks. PostPostLoad, before DCLF's threads start. */
+	void Install();
+
+	/** @brief The report lines and captures Core hands work to (Core/Observe/ReportEvents.h). Always, whatever the switches. */
+	void InstallReports();
 	void InstallEngine();
 	void InstallScene();
 	void InstallDraws();

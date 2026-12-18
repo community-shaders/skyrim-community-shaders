@@ -3,7 +3,7 @@
 
 #include "Internal.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/AncestorValues.h"

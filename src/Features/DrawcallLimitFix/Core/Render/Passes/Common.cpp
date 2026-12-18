@@ -8,7 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
-#include "Features/RemoteControl/GpuCounters.h"
+#include "Features/DrawcallLimitFix/Core/Render/Passes/CommandRanges.h"
 #include "RenderGraph/DxvkImageImport.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
@@ -148,7 +148,7 @@ namespace DCLF::Draws
 		if (a_calls.empty())
 			return;
 		auto& commands = a_recording.Commands();
-		void* const nvCommands = GpuCounters::CommandBufferRangesActive() ? rhi::vulkan::get_cmd_list(commands) : nullptr;
+		void* const nvCommands = CommandRanges::Active() ? rhi::vulkan::get_cmd_list(commands) : nullptr;
 		auto beginDrawPass = [&](rhi::CommandList& a_list) {
 			a_list.SetDescriptorHeaps(a_resourceHeap, a_samplerHeap);
 			a_list.BeginPass(a_begin);
@@ -161,23 +161,23 @@ namespace DCLF::Draws
 		// Preprocess every call before the pass with the execution's exact state, then execute them in order.
 		auto& state = a_preprocess.Begin(a_recording.Run());
 		beginDrawPass(state);
-		const bool preprocessRange = nvCommands && a_preprocessRange && GpuCounters::PushCommandBufferRange(nvCommands, a_preprocessRange);
+		const bool preprocessRange = nvCommands && a_preprocessRange && CommandRanges::hooks.push(nvCommands, a_preprocessRange);
 		for (const auto& call : a_calls) {
-			const bool callRange = nvCommands && call.preprocessRange && GpuCounters::PushCommandBufferRange(nvCommands, call.preprocessRange);
+			const bool callRange = nvCommands && call.preprocessRange && CommandRanges::hooks.push(nvCommands, call.preprocessRange);
 			commands.PreprocessIndirect(state, call.signature, a_arguments, call.argumentsOffset, call.counts, call.countOffset, call.capacity);
 			if (nvCommands)
-				GpuCounters::PopCommandBufferRange(nvCommands, callRange);
+				CommandRanges::hooks.pop(nvCommands, callRange);
 		}
 		if (nvCommands)
-			GpuCounters::PopCommandBufferRange(nvCommands, preprocessRange);
+			CommandRanges::hooks.pop(nvCommands, preprocessRange);
 		state.EndPass();
 		state.End();
 		beginDrawPass(commands);
 		for (const auto& call : a_calls) {
-			const bool range = nvCommands && call.range && GpuCounters::PushCommandBufferRange(nvCommands, call.range);
+			const bool range = nvCommands && call.range && CommandRanges::hooks.push(nvCommands, call.range);
 			commands.ExecuteIndirect(call.signature, a_arguments, call.argumentsOffset, call.counts, call.countOffset, call.capacity);
 			if (nvCommands)
-				GpuCounters::PopCommandBufferRange(nvCommands, range);
+				CommandRanges::hooks.pop(nvCommands, range);
 		}
 		commands.EndPass();
 	}

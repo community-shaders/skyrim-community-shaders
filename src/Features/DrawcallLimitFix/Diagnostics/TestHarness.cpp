@@ -1,7 +1,7 @@
 // DCLF's test commands ("dclf:<name>=<arg>") and waits, registered with the test runner when DCLF installs.
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "TestHarness.h"
 #include "Testing/Testing.h"
 #include "RenderGraph/Engine/Bink/Bink.h"
@@ -39,7 +39,7 @@
 #include "Vram/VramLedger.h"
 #include "Features/DrawcallLimitFix/Features/TextureStreaming/TextureStreaming.h"
 #include "TextureStreaming/Census.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
+#include "RenderGraph/Engine/Textures/TextureFeedback.h"
 #include "TextureStreaming/Streamer.h"
 
 

@@ -4,7 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Direct/IndexContents.h"
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatchesInternal.h"
 #include "Utils/Hash.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 

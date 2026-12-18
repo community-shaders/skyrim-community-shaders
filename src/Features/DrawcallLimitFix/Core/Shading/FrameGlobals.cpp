@@ -1,7 +1,7 @@
 // FrameGlobals.h's capture at the frame's start, the first-person subtree's cull bits, and the scoped reads.
 
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Shading/GeometryPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "Snapshot/FrameCamera.h"
@@ -18,8 +18,8 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MembershipPass.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/RootViewEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/RootViewEvents.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Utils/Game.h"
 

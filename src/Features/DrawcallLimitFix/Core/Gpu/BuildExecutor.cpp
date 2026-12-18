@@ -3,7 +3,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
 
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 #include "RenderGraph/Async/Lanes.h"
 
 #include <algorithm>

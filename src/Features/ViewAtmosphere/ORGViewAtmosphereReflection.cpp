@@ -5,7 +5,7 @@
 
 #include "Features/CloudShadows.h"
 #include "Features/CloudShadows/ORGCloudShadows.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/IBL.h"
 #include "Features/IBL/ORGIBL.h"

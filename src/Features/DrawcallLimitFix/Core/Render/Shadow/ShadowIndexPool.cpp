@@ -3,8 +3,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
-#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
 #include "RenderGraph/Fatal.h"
 
 namespace DCLF
@@ -123,7 +122,7 @@ namespace DCLF
 				p.firstsSerial = ++s_firstsSerials;
 			p.cursor.Advance(a_tables.geometryLog);
 			p.indicesFilled.Filled(indices);
-			Diagnostics::MeshHistory::NotePool(update, p);
+			Diagnostics::Notify(Diagnostics::IndexPoolUpdated{ update, p });
 
 			UploadFirsts(p, update, firsts, count, a_uploads);
 			return UploadCopies(p, update, copiesCapacity, a_latch, a_latchRun, a_poolOffset, a_uploads);

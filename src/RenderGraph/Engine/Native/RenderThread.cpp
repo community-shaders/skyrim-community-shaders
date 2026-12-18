@@ -4,7 +4,7 @@
 
 #include "RenderGraph/Engine/Native/RenderThread.h"
 
-#include "Features/DrawcallLimitFix.h"
+#include "RenderGraph/Engine/Native/SceneClient.h"
 #include "Features/Upscaling/Streamline.h"
 #include "RenderGraph/Engine/Native/EndWaitMover.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
@@ -739,7 +739,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		const auto* old = PayloadOf(a_old);
 		const auto* fresh = PayloadOf(a_fresh);
 		if (old && fresh)
-			globals::features::drawcallLimitFix.NativeTicketSuperseded(old->prepared.sceneTicket, fresh->prepared.sceneTicket);
+			sceneClient.ticketSuperseded(old->prepared.sceneTicket, fresh->prepared.sceneTicket);
 	}
 
 	void NoteWindowResize(RE::BSGraphics::Renderer* a_renderer)
@@ -772,7 +772,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		// The adopted snapshot's DCLF ticket: this Begin's revision adopts its scene (a repeat adopts nothing).
 		const auto& snapshot = Snapshot::Current();
 		if (const auto* payload = snapshot ? PayloadOf(*snapshot) : nullptr)
-			globals::features::drawcallLimitFix.ExpectNativeTicket(payload->prepared.sceneTicket);
+			sceneClient.expectTicket(payload->prepared.sceneTicket);
 	}
 
 	void InstallHooks()

@@ -14,7 +14,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/VertexStreams.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"

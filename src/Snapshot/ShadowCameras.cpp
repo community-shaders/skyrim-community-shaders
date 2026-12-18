@@ -1,8 +1,7 @@
 // Ports of the engine's camera, plane and viewport math. Keep the engine's operation order so results match bit for bit.
 
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Snapshot/FrameCamera.h"
 
 #include <algorithm>
@@ -185,7 +184,7 @@ namespace DCLF::ShadowCameras
 		// Each class sums in its own order. Keep it, so float results match the engine.
 		const float squared = a_frustumOrder ? (dy * dy + dx * dx) + dz * dz : (dx * dx + dy * dy) + dz * dz;
 		const float lodAdjust = const_cast<RE::NiCamera&>(a_view).GetRuntimeData2().lodAdjust;
-		return (squared - a_radius * a_radius) * lodAdjust >= Engine::Global<float>(Engine::Address::kLodFadeCutoff);
+		return (squared - a_radius * a_radius) * lodAdjust >= *reinterpret_cast<const float*>(REL::RelocationID(528316, 415264).address());  // the shadow lights' UpdateCamera lodFade cutoff
 	}
 
 	void CullPlanes(const RE::NiCullingProcess* a_process, const RE::NiCamera& a_camera, Planes& a_out)

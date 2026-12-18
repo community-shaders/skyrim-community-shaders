@@ -3,7 +3,7 @@
 
 #include "Internal.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 
 namespace DCLF::Scene
 {

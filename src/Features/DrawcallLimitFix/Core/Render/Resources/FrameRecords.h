@@ -6,7 +6,7 @@
 // volk must come before every Vulkan header in this translation unit.
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
 #include "RenderGraph/BufferRef.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"

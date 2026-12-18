@@ -4,7 +4,7 @@
 // CS's water update and the cubemap fix.
 
 #include "Features/DrawcallLimitFix/Api/Views.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 
 #include <array>
 #include <cstdint>

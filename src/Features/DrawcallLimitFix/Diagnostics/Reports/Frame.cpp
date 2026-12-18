@@ -2,7 +2,7 @@
 // volk must come before every Vulkan header in this translation unit (DxvkSource.h includes vulkan.h).
 #include <rhi_interop_vulkan.h>
 
-#include "Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 #include "Scene.h"
 #include "Engine.h"
 #include "Draws.h"
@@ -19,7 +19,7 @@
 #include "Features/DrawcallLimitFix/Features/TextureStreaming/TextureStreaming.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "RenderGraph/Relocation/DxvkSource.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
@@ -34,7 +34,7 @@
 #include "RenderGraph/MemoryWindow.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 #include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 
 namespace DCLF::Reports

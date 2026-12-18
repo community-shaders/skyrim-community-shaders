@@ -16,7 +16,7 @@
 #include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "Features/DrawcallLimitFix/Diagnostics/ParityCounter.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ParityCounter.h"
 
 struct ID3D11ShaderResourceView;
 

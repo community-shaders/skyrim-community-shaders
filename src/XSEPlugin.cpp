@@ -35,9 +35,6 @@
 #include "Simulation/Lane/Physics.h"
 #include "Simulation/Publication.h"
 #include "Simulation/Step.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Capture/RadeonPanel.h"
 #include "Scheduling/EngineThreads.h"
 #include "Testing/PageHeapReads.h"
 #include "Testing/Testing.h"
@@ -105,7 +102,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	// The port switches native and guest mode turn on, before anything reads them.
 	RenderGraph::Engine::Native::ApplySwitches();
 	// The AMD GPU capture's tool listens before the device exists, and its profile mode sets the debug label switches.
-	DCLF::Capture::Radeon::Launch();
+	DrawcallLimitFix::LaunchRadeonPanel();
 	SKSE::Init(a_skse);
 	// SKSE::Init replaced the log with CommonLib's; its sinks go behind the fan-out sink, so a diagnostic capture can copy the lines
 	// it logs (Utils/LogTee.h).
@@ -378,9 +375,7 @@ bool Load()
 		// With the simulation lane or without it, as the setting says.
 		Simulation::Install();
 		Simulation::Publication::Install();
-		DCLF::WriterPublish::InstallActors();
-		DCLF::WriterPublish::InstallObjects();
-		DCLF::ScenePublish::InstallScene();
+		DrawcallLimitFix::InstallPublishers();
 		logger::info("Calling feature Load methods");
 		Feature::ForEachLoadedFeature("Load", [](Feature* feature) { feature->Load(); });
 	}

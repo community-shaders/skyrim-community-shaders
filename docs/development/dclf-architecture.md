@@ -2080,7 +2080,7 @@ pass, so it was not kept.
     captured inside the deferred pass (`DrawPipelines::CaptureEngineStates`), because Community Shaders swaps the blend table for its
     deferred variants there. An attachment the pixel stage has no output for gets write mask 0 (`SpirvReflection::outputLocations`),
     as DXVK builds the engine's pipeline.
--   **Textures** (`Core/Gpu/GpuTextures`): one import per SRV, made stable in DXVK and imported into BasicRHI without ownership, with
+-   **Textures** (`RenderGraph/Engine/Textures/GpuTextures`): one import per SRV, made stable in DXVK and imported into BasicRHI without ownership, with
     the layout DXVK reports (`DxvkImageImport`: SHADER_READ_ONLY for a sampled colour image, DEPTH_STENCIL_READ_ONLY for depth,
     simultaneous access only in GENERAL), with a view in ORG's shader-visible heap; a null SRV reads zero through a
     null descriptor. `Request` (any thread) never imports on the caller: the import thread answers, and a draw whose texture is

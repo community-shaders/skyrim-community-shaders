@@ -64,6 +64,27 @@ struct DrawcallLimitFix : Feature
 	 * screen, or play's pipeline builds are queued.
 	 */
 	bool WantsWideBackground() const;
+
+	// The rest of CS calls into DCLF through the shell. These forward to DCLF's parts that CS's boot, menu and features use.
+
+	/** @brief Whether CS_DCLF leaves DCLF on: anything but 0 (unset means on). */
+	static bool SwitchedOn();
+	/** @brief XSE load, before Main's init: the actor, object and scene publishers' hooks on the game's writers. */
+	static void InstallPublishers();
+	/** @brief Boot, before the device exists: the AMD GPU capture's tool listener, whose profile mode sets the debug label switches. */
+	static void LaunchRadeonPanel();
+	/** @brief The diagnostic capture key: records a capture now. */
+	static void RequestCapture();
+	/** @brief Whether the load hold keeps Present from showing the world. */
+	static bool PresentsHeld();
+	/** @brief What the load hold waits for, for a screenshot's caption. */
+	static std::string DescribeLoadHold();
+	/** @brief The frame rows' audit, for a screenshot's caption. */
+	static std::string AuditFrameRows();
+	/** @brief TESWaterReflections::Update of a reflection CS owns, which no hooked call runs. */
+	static void UpdateWaterReflection(RE::TESWaterReflections* a_reflection);
+	/** @brief The Lighting technique the engine's GetRenderPasses selects from a property's flags. */
+	static std::uint32_t SelectLightingTechnique(std::uint64_t a_flags);
 	virtual void SetupResources() override;
 	/** @brief After every feature's SetupResources. Sets up the engine draw families. */
 	virtual void PostSetupResources() override;

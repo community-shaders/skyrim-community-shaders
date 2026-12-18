@@ -4,7 +4,7 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Local/LightViews.h"
 
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"

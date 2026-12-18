@@ -27,7 +27,7 @@
 #include "Features/ViewAtmosphere.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/D3D11Wrapper.h"
 #include "RenderGraph/Engine/Targets/TargetRef.h"

@@ -2,7 +2,7 @@
 // object extras, technique rows, and the pipeline constants the render thread posts back.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
@@ -13,7 +13,7 @@
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 
 #include <cmath>
 #include <optional>

@@ -3,8 +3,9 @@
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/Events.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/SceneEvents.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
 
 #include <algorithm>
 #include <atomic>

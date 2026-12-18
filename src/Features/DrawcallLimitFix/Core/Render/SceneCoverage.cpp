@@ -1,7 +1,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/SceneCoverage.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/SceneTreeLane.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 #include <atomic>
 #include <utility>

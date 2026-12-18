@@ -8,8 +8,8 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraph/Engine/Native/WorldPass.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "Utils/Zones.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 #include "Features/DrawcallLimitFix/Features/Water/WaterNative.h"

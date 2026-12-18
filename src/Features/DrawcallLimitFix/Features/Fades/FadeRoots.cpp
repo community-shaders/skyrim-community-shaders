@@ -15,7 +15,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/SoleHolds.h"
+#include "Features/DrawcallLimitFix/Core/Observe/SoleHolds.h"
 
 #include <algorithm>
 #include <cmath>

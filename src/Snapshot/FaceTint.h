@@ -41,6 +41,12 @@ namespace Snapshot::FaceTint
 	/** @brief The engine's name (SE and AE) for the texture it points the player's face material at on a race menu tint change. */
 	inline constexpr const char* kPlayerFaceTint = "Player face tint";
 
+	/**
+	 * @brief Told of the face tint textures a batch of bakes replaced, main thread: the scene renderer's material writes, which set
+	 * it at static initialisation.
+	 */
+	inline void (*tintsReplaced)(std::vector<RE::NiPointer<RE::NiSourceTexture>> a_heads) = nullptr;
+
 	/** @brief One queued job's bake. Made and let go on the main thread; the render side reads it through the adopted snapshot. */
 	struct Bake
 	{

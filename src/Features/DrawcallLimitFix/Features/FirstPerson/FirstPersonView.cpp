@@ -5,7 +5,7 @@
 // because FrameValues takes its rows and palettes at the frame's start.
 
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPersonView.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 

@@ -16,9 +16,10 @@
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Draws.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -464,7 +465,7 @@ namespace DCLF::Draws
 				}
 			}
 			if (a_kind == kColour && samples[kColour] >= Reports::Interval() && Enabled()) {
-				Reports::PassStatsLine(totals, samples);
+				Diagnostics::Notify(Diagnostics::PassStatsReport{ totals, samples });
 				totals = {};
 				samples = {};
 			}

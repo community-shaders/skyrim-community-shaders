@@ -5,9 +5,9 @@
 #include "RenderGraph/Fatal.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DxilStages.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PulledSource.h"
-#include "Features/DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReplayNotes.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowTechniques.h"
 

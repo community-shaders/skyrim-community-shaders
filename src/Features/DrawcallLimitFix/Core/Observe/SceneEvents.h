@@ -1,10 +1,10 @@
 #pragma once
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/MirrorEvents.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/RootViewEvents.h"
+#include "Snapshot/ShadowCameras.h"
+#include "Features/DrawcallLimitFix/Core/Observe/MirrorEvents.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
+#include "Features/DrawcallLimitFix/Core/Observe/RootViewEvents.h"
 
 #include <vector>
 
@@ -18,6 +18,7 @@ namespace DCLF::Diagnostics
 	{
 		MirrorCheckPoint,        // at a pass's end (its events all drained)
 		MirrorProbePoint,        // render thread, frame start, the live scene captured for the mirror's observers
+		SceneLaneWork,           // after a pass's scene work, on the scene lane (the diagnostic capture's lane work)
 	};
 
 	// Scene hook points. Each runs on its Notify's thread, which is the coordinator's pass unless noted, and reads the

@@ -11,7 +11,7 @@
 #include "StallProbe.h"
 
 #include "Features/CameraLatencyFix/LateLook.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/FrameAnchors.h"

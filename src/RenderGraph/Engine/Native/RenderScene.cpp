@@ -8,7 +8,6 @@
 
 #include "Deferred.h"
 #include "EngineZones.h"
-#include "Features/DrawcallLimitFix.h"
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/LightLimitFix.h"
@@ -16,6 +15,7 @@
 #include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Native/SceneClient.h"
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
@@ -247,7 +247,7 @@ namespace RenderGraph::Engine::Native::Scene
 			ZoneScopedN("CS.Native.RenderScene.Game");
 			{
 				const StallProbe::SlowScope slow("scene prepare: DCLF game half start");
-				globals::features::drawcallLimitFix.OnNativeGameHalfStart();
+				sceneClient.gameHalfStart();
 			}
 			Prepared p;
 			p.valid = true;
@@ -263,7 +263,7 @@ namespace RenderGraph::Engine::Native::Scene
 				return Point<std::uintptr_t (*)(RE::Main*)>(0xD3, 0xD3, 0xD3, "SetupSunAndSky")(a_main);
 			}();
 			if (t_routedGameHalf)
-				p.sceneTicket = globals::features::drawcallLimitFix.NativeGameTicket();
+				p.sceneTicket = sceneClient.gameTicket();
 			if (firstPersonRoot)
 				Flags(firstPersonRoot) |= kHidden;
 			{
@@ -351,7 +351,7 @@ namespace RenderGraph::Engine::Native::Scene
 			// DCLF confirms the late poses with the scene graph as the render half sees it.
 			{
 				const StallProbe::SlowScope slow("scene prepare: DCLF game half end");
-				globals::features::drawcallLimitFix.OnNativeGameHalfEnd();
+				sceneClient.gameHalfEnd();
 			}
 			// +0xA78, Main::Draw's tail (SE 100425, AE 107143): the sun's occlusion query flag, the engine's per-frame releases (an
 			// accumulator's pass list, a frozen ImageSpace texture, the batch renderer's last state), and the fade enable count (CS's, Snapshot/SideEffects.h).
@@ -370,7 +370,7 @@ namespace RenderGraph::Engine::Native::Scene
 		{
 			// A routed render: DCLF's frame start renders the game half's ticket.
 			if (a_frame.sceneTicket)
-				globals::features::drawcallLimitFix.BeginNativeRenderHalf();
+				sceneClient.beginRenderHalf();
 			// The water work the captures queued up to the adopted snapshot draws where Main::Draw's SetupSunAndSky point ran it, also under a
 			// menu that pauses or freezes its background, so the queue does not grow while one shows.
 			WaterEffects::Render();

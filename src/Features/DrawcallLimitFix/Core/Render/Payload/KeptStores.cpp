@@ -2,8 +2,8 @@
 // Only the snapshot builder calls this, one caller at a time.
 
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
+#include "Utils/Zones.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
 
 namespace DCLF::Draws
 {

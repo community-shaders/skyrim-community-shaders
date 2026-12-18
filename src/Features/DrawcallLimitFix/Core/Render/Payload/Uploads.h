@@ -7,7 +7,7 @@
 // Features include this header directly, so it must stay self-contained.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameData.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/OwnedRows.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/ContentOwners.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Latched.h"

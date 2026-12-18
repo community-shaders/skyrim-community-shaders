@@ -3,7 +3,7 @@
 // game side into the frame's globals; the commit reads them from there.
 
 // Helpers.h first. volk must precede every Vulkan header in the translation unit.
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/NamedRefs.h"
 #include "Features/DrawcallLimitFix/Features/Grass/GrassTables.h"
@@ -15,8 +15,8 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/GrassCollision.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/TextureFeedback.h"
 #include "TextureStreaming/Streamer.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
@@ -25,8 +25,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
 #include "Features/DrawcallLimitFix/Features/Grass/Diagnostics/GrassEvents.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/LeaseEvents.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/LeaseEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/PresentationClock.h"
 

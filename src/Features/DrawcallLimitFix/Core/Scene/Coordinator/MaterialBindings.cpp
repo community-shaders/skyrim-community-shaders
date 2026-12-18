@@ -1,7 +1,7 @@
 // Coordinator::UpdateMaterialBindings and its helpers. Scene lane.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 namespace DCLF::Scene
 {

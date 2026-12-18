@@ -1,8 +1,7 @@
 #include "WaterReflectionCubemapFix.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
+#include "Features/DrawcallLimitFix.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -10,8 +9,6 @@
 
 namespace
 {
-	namespace ReflectionFaces = DCLF::Features::Reflection::ReflectionFaces;
-
 	/** @brief Builds a dynamic cubemap reflection the way TESWaterReflections' constructor builds an exterior water's, with no water material. */
 	RE::TESWaterReflections* CreateDynamicReflections()
 	{
@@ -37,7 +34,7 @@ void WaterReflectionCubemapFix::Install()
 	stl::detour_thunk<Main_RenderWaterEffects>(REL::RelocationID(35561, 36560));
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
 	// With DCLF, CS's water update records the faces and calls RenderExteriorCubemap itself. CS_DCLF=0 keeps the engine's face render.
-	faceHook = !RenderGraph::Engine::GraphMode() || !DCLF::SwitchOnUnlessZero(DCLF::Switch::Dclf);
+	faceHook = !RenderGraph::Engine::GraphMode() || !DrawcallLimitFix::SwitchedOn();
 	if (faceHook)
 		stl::write_vfunc<0x35, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
 }
@@ -98,7 +95,7 @@ void WaterReflectionCubemapFix::RenderExteriorCubemap(bool a_mapOpen)
 
 	// TESWaterSystem::Update holds this lock while it updates the water's own reflections
 	RE::BSSpinLockGuard guard(waterSystem->lock);
-	ReflectionFaces::UpdateReflection(exteriorReflections);
+	DrawcallLimitFix::UpdateWaterReflection(exteriorReflections);
 }
 
 void WaterReflectionCubemapFix::Main_RenderWaterEffects::thunk()

@@ -1,6 +1,6 @@
 #include "Snapshot/PrecipitationOcclusion.h"
 
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "Snapshot/EngineReads.h"

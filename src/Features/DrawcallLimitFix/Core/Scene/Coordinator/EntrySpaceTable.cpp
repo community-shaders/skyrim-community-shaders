@@ -1,7 +1,7 @@
 // EntrySpaceTable's reset and snapshot publication. Coordinator thread.
 
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/EntrySpaceTable.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 

@@ -7,7 +7,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 
 #include "Deferred.h"
 #include "Features/CloudShadows.h"

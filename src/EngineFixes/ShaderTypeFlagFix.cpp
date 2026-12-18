@@ -1,6 +1,6 @@
 #include "ShaderTypeFlagFix.h"
 
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "Features/DrawcallLimitFix.h"
 
 #include <mutex>
 #include <unordered_set>
@@ -126,7 +126,7 @@ void ShaderTypeFlagFix::BSLightingShaderProperty_LinkObject::thunk(RE::BSLightin
 		return;
 
 	// Clearing one flag can uncover the next technique in the engine's order.
-	while (const auto technique = TechniqueOf(DCLF::SelectLightingTechnique(a_property->flags.underlying()))) {
+	while (const auto technique = TechniqueOf(DrawcallLimitFix::SelectLightingTechnique(a_property->flags.underlying()))) {
 		if (layout->Holds(technique->reads))
 			break;
 		a_property->flags.reset(technique->flag);

@@ -1,6 +1,6 @@
 #pragma once
 
-// DCLF's profiling zones. Each is a Tracy zone, and while a telemetry phase records it is also a BasicTelemetry scope and a
+// Profiling zones for DCLF and the code it drives. Each is a Tracy zone, and while a telemetry phase records it is also a BasicTelemetry scope and a
 // per-thread tally (BasicTelemetry's TallyScope), so a capture holds DCLF's CPU time by scope and thread in any build.
 // Outside a phase a zone costs one relaxed load on top of Tracy. The BasicTelemetry scope is not opened then, because its
 // constructor reads the session through an atomic shared pointer, which takes a lock.

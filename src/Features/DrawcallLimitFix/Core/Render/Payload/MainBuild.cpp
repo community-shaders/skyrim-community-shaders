@@ -4,12 +4,12 @@
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "RenderGraph/Fatal.h"
 #include "Utils/Hash.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "RenderGraph/Engine/Textures/TextureFeedback.h"
 #include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 
 namespace DCLF::Draws

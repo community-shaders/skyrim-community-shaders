@@ -108,9 +108,6 @@ namespace DCLF::Diagnostics
 		Subscribe<On<Point>>(a_observer);
 	}
 
-	/** @brief Registers the observers this run's switches ask for and installs their engine hooks. PostPostLoad, before DCLF's threads start. */
-	void Install();
-
 	// Frame events, render thread, in frame order.
 
 	/** @brief Main::Draw's early hook, every frame. */

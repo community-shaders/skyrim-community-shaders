@@ -600,6 +600,15 @@ namespace DCLF::MaterialWrites
 	}
 }
 
+namespace DCLF::MaterialWrites
+{
+	namespace
+	{
+		// The face tint bakes (Snapshot/FaceTint.h) report what they replaced here.
+		[[maybe_unused]] const bool faceTintHookSet = (Snapshot::FaceTint::tintsReplaced = &NoteFaceTintsReplaced, true);
+	}
+}
+
 namespace DCLF::Extensions
 {
 	// The transform moves' consumer side.

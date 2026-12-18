@@ -5,7 +5,7 @@
 
 // volk must come before every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "RenderGraph/ComputeProgram.h"

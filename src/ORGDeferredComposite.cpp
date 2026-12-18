@@ -17,7 +17,7 @@
 #include "Features/Skylighting/ORGSkylighting.h"
 #include "Features/TerrainBlending.h"
 #include "Globals.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Textures/GpuTextures.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
