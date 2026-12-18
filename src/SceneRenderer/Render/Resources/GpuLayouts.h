@@ -673,7 +673,12 @@ namespace SceneRenderer::Draws
 		// 16-byte aligned for the headers' Load4.
 		std::uint32_t ClassTableOffset() const { return (PoolOffset() + 4 * static_cast<std::uint32_t>(sizeof(std::uint32_t)) + 15u) & ~15u; }
 		std::uint32_t ClassMapOffset() const { return ClassTableOffset() + (kClassHeaderWords + classes * kClassWords) * static_cast<std::uint32_t>(sizeof(std::uint32_t)); }
-		std::uint32_t Bytes() const { return ClassMapOffset() + (kClassHeaderWords + classMapWords) * static_cast<std::uint32_t>(sizeof(std::uint32_t)); }
+		// The camera that drew the depth pyramid, which depth phase 1 tests it with under CS_DCLF_HZB_PREV_CAMERA.
+		std::uint32_t PreviousCameraOffset() const
+		{
+			return (ClassMapOffset() + (kClassHeaderWords + classMapWords) * static_cast<std::uint32_t>(sizeof(std::uint32_t)) + 15u) & ~15u;
+		}
+		std::uint32_t Bytes() const { return PreviousCameraOffset() + static_cast<std::uint32_t>(sizeof(GpuFaceRecord)); }
 	};
 	// A view set's reach: cullPlanes[5] holds a world sphere (centre, radius) a bound must touch, and cullPlaneMask leaves plane 5 out.
 	constexpr std::uint32_t kCullSphere = 0x400000;

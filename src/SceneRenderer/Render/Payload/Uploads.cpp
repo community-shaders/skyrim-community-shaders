@@ -7,6 +7,7 @@
 #include "SceneRenderer/Render/Direct/Sites.h"
 #include "SceneRenderer/Render/Epochs/GraphConditions.h"
 #include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
+#include "SceneRenderer/Render/Resources/DepthPyramids.h"
 #include "SceneRenderer/Render/Resources/FrameRecords.h"
 #include "SceneRenderer/Extensions/Commits.h"
 #include "SceneRenderer/Extensions/LightVolumes.h"
@@ -162,6 +163,30 @@ namespace SceneRenderer
 
 	namespace
 	{
+		/**
+		 * @brief Depth segment, under CS_DCLF_HZB_PREV_CAMERA: hands phase 1 the camera that drew the main pyramid, its slot 0
+		 * history, and keeps this frame's camera for the next. Without a build this frame the next frame has no camera to use.
+		 */
+		void LatchPreviousCamera(const Draws::MainCommit& a_commit, const org::RunRef& a_latchRun, BuildDrawsLatch& a_latch)
+		{
+			static const bool on = SwitchEnabled(Switch::HzbPrevCamera);
+			auto* pyramid = on && a_commit.resources ? a_commit.resources->hzbPyramid.get() : nullptr;
+			if (!pyramid || pyramid->history.empty())
+				return;
+			auto& history = pyramid->history[0];
+			if (history.valid) {
+				GpuFaceRecord record{};
+				std::memcpy(record.viewProj, history.viewProj.data(), sizeof(record.viewProj));
+				std::memcpy(record.eye, history.eye.data(), sizeof(record.eye));
+				const std::uint32_t offset = a_commit.latchLayout.PreviousCameraOffset();
+				LatchWriteValue(a_commit.latchBlock, "main previous camera", a_latchRun, offset, record);
+				a_latch.faceRecordOffset = static_cast<std::uint32_t>(a_commit.latchBlock.Offset(a_latchRun)) + offset;
+			}
+			std::memcpy(history.viewProj.data(), a_latch.viewProj, sizeof(a_latch.viewProj));
+			history.eye = { a_latch.cullEye[0], a_latch.cullEye[1], a_latch.cullEye[2] };
+			history.valid = (a_latch.cullFlags & 0xFu) >= 2;
+		}
+
 		/** @brief A draw input defect: fatal in development builds. Release counts it, logs the first and draws on. */
 		void NoteDrawInputs(std::string_view a_what)
 		{
@@ -733,6 +758,8 @@ namespace SceneRenderer
 		std::uint32_t poolCopies = 0;
 		if (depthOnly && a_resources->pool)
 			poolCopies = WriteDepthBuckets(commit, latchRun, latch);
+		if (depthOnly)
+			LatchPreviousCamera(commit, latchRun, latch);
 		if (!depthOnly) {
 			WriteShadowLatch(commit, latchRun, latch);
 			WriteClassRegion(commit, latchRun, latch);

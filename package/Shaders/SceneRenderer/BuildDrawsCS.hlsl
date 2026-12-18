@@ -980,12 +980,19 @@ bool ParabolicRejected(float3 a_centre, float a_radius)
 	return back ? (code & 2u) == 0 : (code & 1u) == 0;
 }
 
-// Occlusion against the HZB, with diagnostic counters.
+// Occlusion against the HZB, with diagnostic counters. Depth phase 1 projects with the camera that drew the HZB when its latch
+// names one (CS_DCLF_HZB_PREV_CAMERA).
 bool Occluded(float3 boundCentre, float boundRadius)
 {
 	HzbView view;
 	view.ViewProj = ViewProj;
 	view.Eye = CullEye;
+	if (FaceRecordOffset != 0 && CullPhase() == kPhaseOne) {
+		ByteAddressBuffer latch = ResourceDescriptorHeap[LatchIndex];
+		view.ViewProj = float4x4(asfloat(latch.Load4(FaceRecordOffset)), asfloat(latch.Load4(FaceRecordOffset + 16)),
+			asfloat(latch.Load4(FaceRecordOffset + 32)), asfloat(latch.Load4(FaceRecordOffset + 48)));
+		view.Eye = asfloat(latch.Load3(FaceRecordOffset + 64));
+	}
 	view.Index = HzbIndex;
 	view.BaseSize = HzbUnpackSize(HzbSizePacked);
 	view.Mips = HzbMips;
