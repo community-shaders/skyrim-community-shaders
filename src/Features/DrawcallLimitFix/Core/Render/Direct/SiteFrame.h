@@ -109,6 +109,28 @@ namespace DCLF::Direct::detail
 		}
 	};
 
+	/**
+	 * @brief Opens once a count of arrivals is in, then runs what waited on it, on the thread that brought the last. Thread-safe.
+	 * Starts at one arrival.
+	 */
+	class RecordLatch
+	{
+	public:
+		/** @brief Expects a_count more arrivals. Before the latch opens. */
+		void Expect(std::uint32_t a_count);
+		void Arrive();
+		/** @brief Opens it now, whatever is still expected. */
+		void Open();
+		/** @brief Runs a_then once the latch is open: at once when it is. */
+		void Then(std::function<void()> a_then);
+
+	private:
+		std::mutex lock;
+		std::uint32_t pending = 1;
+		bool open = false;
+		std::vector<std::function<void()>> waiters;
+	};
+
 	/** @brief One view of a site in a frame, with its cull inputs and culled batches. */
 	struct SiteView
 	{
@@ -133,6 +155,8 @@ namespace DCLF::Direct::detail
 		std::atomic<int> stageGate{ 0 };
 		std::atomic<bool> staged{ false };
 		std::vector<StagedForwardDraw> stagedDraws;
+		// Opens when a recording would no longer wait for the view: its culls are all in, and a staged view is sorted.
+		std::shared_ptr<RecordLatch> drawable = std::make_shared<RecordLatch>();
 	};
 
 	struct FrameSlot;
@@ -166,6 +190,11 @@ namespace DCLF::Direct::detail
 		std::shared_ptr<void> shadowState, viewState, familyState;
 		// The CPU-frame timeline value after which its site stats can be read.
 		std::uint64_t frameValue = 0;
+		// Opens when its late pass would no longer wait for any view it records (SitePass::WhenRecordable), armed when its
+		// commit adopts it (AdoptSiteRun). marksOnly: the run records only its focus marks, so only they count.
+		std::shared_ptr<RecordLatch> recordable = std::make_shared<RecordLatch>();
+		bool recordableArmed = false;
+		bool marksOnly = false;
 	};
 
 	/** @brief Everything a CPU frame's sites made, kept until the frame's signal completes. */
@@ -378,6 +407,12 @@ namespace DCLF::Direct::detail
 	};
 
 	bool RecordExecutingSite(Site a_site, rhi::CommandList& a_list, const org::RunRef* a_run = nullptr, const SiteImages* a_images = nullptr);
+
+	/**
+	 * @brief Committing thread, after the commit. Calls a_ready once the run a_run's commit kept for a_site has every view its
+	 * recording waits for: at once when it has, or when there is no such run, otherwise on the pool worker that finishes the last.
+	 */
+	void WhenSiteRecordable(Site a_site, const org::RunRef& a_run, std::function<void()> a_ready);
 
 	/** @brief Points a first-person run's views at a_images (SiteImages): the main colours, then its depth target. */
 	void UseFirstPersonImages(SiteRun& a_run, const SiteImages& a_images);
