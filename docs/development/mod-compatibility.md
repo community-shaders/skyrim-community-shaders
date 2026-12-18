@@ -239,8 +239,15 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
   composite (`ImportD3D12Resource`). CS's ImGui frame draws the newest finished one
   full-screen on its background draw list, a frame or two behind the plugins. A ring texture is reused once the GPU has finished
   the frames that read it.
-  - Plugins cannot use the engine's objects: a native handle passed to the side device becomes null. A list that binds a null
-    shader, input layout or geometry buffer (objects a plugin made before the side device existed) is dropped rather than run.
+  - Engine textures reach the side device as mirrors (`ForeignDraws/EngineMirrors`). A plugin that makes a shader resource or
+    depth-stencil view of an engine texture, or binds one of the engine's views, gets a view of a side-device texture of the
+    same size and format. Native copies the engine texture into it, under the queue lock and in submission order, before
+    running the lists that read it at its present, so a plugin reads that frame's scene (depth, main colour, any render
+    target). The copy happens only in frames that bind a mirror (`[ORG] foreign draws: ... mirrored` in the log). Mirrors are
+    copies, not the engine's memory: what a plugin writes to one does not reach the engine. Other native handles (constant
+    buffers, samplers, shaders, geometry) still become null, and a list that binds a null shader, input layout or geometry
+    buffer (objects a plugin made before the side device existed) is dropped rather than run. Config `compat-foreigndepth`
+    draws a foreign full-screen triangle that samples the engine's depth and main colour.
   - A routed native frame runs no Main::DrawFrame, so PGLite's redirect of its interface call never ran. Native's GameFrame
     calls that redirect after the interface's record; Scaleform's DrawInterface hook returns at once inside it
     (`RenderThread::InInterfaceRedirect`). Frames that draw the interface inline call it through the redirect too.

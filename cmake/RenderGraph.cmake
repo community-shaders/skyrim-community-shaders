@@ -127,6 +127,9 @@ endif()
 # D3D11On12's header brings the Windows SDK's d3d12.h, which clashes with DirectX-Headers' in a unity batch.
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/RenderGraph/Engine/Tripwire/ForeignDraws/SideDeviceD3D12.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+# volk must come before any Vulkan header there, which a unity batch cannot promise.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/RenderGraph/Engine/Tripwire/ForeignDraws/EngineMirrors.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # Debug info in the render-graph libraries, so hang and crash dumps name their frames and locals (they build without it).
 foreach(_org_target IN ITEMS OpenRenderGraph BasicRHI)
     target_compile_options(${_org_target} PRIVATE ${SC_DEBUG_INFO})
