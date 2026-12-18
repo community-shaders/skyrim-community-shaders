@@ -58,6 +58,17 @@ namespace ExtendedMaterials
 		return taps;
 	}
 
+	// Per-tap shadow strength, faded toward the far tap set so the near/far quality switch has no step.
+	inline float4 ParallaxShadowTapWeights(float quality, float farFade)
+	{
+		const float4 tapIndex = float4(0, 1, 2, 3);
+		float tapCount = (float)ParallaxShadowTapCount(quality);
+		float farTapCount = (float)ParallaxShadowTapCount(ParallaxFarShadowQuality);
+		float4 nearWeights = (float4)(tapIndex < tapCount) * (4.0 / tapCount);
+		float4 farWeights = (float4)(tapIndex < farTapCount) * (4.0 / farTapCount);
+		return ShadowIntensity * lerp(nearWeights, farWeights, farFade);
+	}
+
 	float ScaleDisplacement(float displacement, DisplacementParams params)
 	{
 		return (displacement - 0.5) * params.HeightScale;

@@ -210,13 +210,11 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 #if !defined(LANDSCAPE)
 // https://advances.realtimerendering.com/s2006/Tatarchuk-POM.pdf
 // With EM_PARALLAX_CUSTOM_HEIGHT the taps read EMParallaxCustomHeight, and the caller passes sh0 from it.
-float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, float sh0, Texture2D<float4> tex, SamplerState texSampler, uint channel, float quality, float noise, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset)
+float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, float sh0, Texture2D<float4> tex, SamplerState texSampler, uint channel, float quality, float farFade, float noise, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset)
 {
 	[branch] if (quality > 0.0)
 	{
 		sh0 = AdjustDisplacementNormalized(sh0, params);
-		uint tapCount = ParallaxShadowTapCount(quality);
-		float shadowStrength = ShadowIntensity * (4.0 / tapCount);
 		float2 rayDir = L.xy * 0.1 * params.HeightScale;
 		float4 multipliers = rcp((float4(1, 2, 3, 4) + noise));
 		float4 sh = sh0.xxxx;
@@ -252,7 +250,7 @@ float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, f
 				sh.w = AdjustDisplacementNormalized(tex.SampleLevel(texSampler, coords + rayDir * multipliers.w, mipLevel)[channel], params);
 		}
 #	endif
-		return 1.0 - saturate(dot(max(0, sh - sh0), shadowStrength));
+		return 1.0 - saturate(dot(max(0, sh - sh0), ParallaxShadowTapWeights(quality, farFade)));
 	}
 	return 1.0;
 }

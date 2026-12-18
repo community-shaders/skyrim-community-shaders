@@ -316,10 +316,9 @@ bool ComputeTerrainParallaxShadowBaseHeight(PS_INPUT input, float2 coords, float
 }
 
 // Soft shadow along light L, marched like the object path: up to four taps toward the
-// light, summed with the same 4/tapCount strength so terrain and meshes match.
-float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6], float3 L, float sh0, uint tapCount, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
+// light, weighted like the object path (ParallaxShadowTapWeights) so terrain and meshes match.
+float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6], float3 L, float sh0, uint tapCount, float4 tapWeights, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
 {
-	float shadowStrength = ShadowIntensity * (4.0 / tapCount);
 	float2 rayDir = L.xy * 0.1;
 	float4 multipliers = rcp(float4(1, 2, 3, 4) + noise);
 	float occlusion = 0.0;
@@ -329,24 +328,24 @@ float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6
 		{
 			float heights[6] = { 0, 0, 0, 0, 0, 0 };
 			float shi = TERRAIN_HEIGHT_AT(coords + rayDir * multipliers[i], mipLevels, 1.0, heights);
-			occlusion += max(0, shi - sh0);
+			occlusion += max(0, shi - sh0) * tapWeights[i];
 		}
 	}
-	return 1.0 - saturate(occlusion * shadowStrength);
+	return 1.0 - saturate(occlusion);
 }
 
 float GetParallaxSoftShadowMultiplierTerrain(PS_INPUT input, float2 coords, float mipLevel[6], float3 L, float sh0, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
 {
 	if (quality > 0.0)
-		return TerrainParallaxSoftShadow(input, coords, mipLevel, L, sh0, TerrainPointShadowTapCount, noise, params, sharedOffset);
+		return TerrainParallaxSoftShadow(input, coords, mipLevel, L, sh0, TerrainPointShadowTapCount, ShadowIntensity * float4(4, 0, 0, 0), noise, params, sharedOffset);
 	return 1.0;
 }
 
 // Directional shadow is evaluated once per pixel, so it uses the full object-path tap count.
-float EvaluateTerrainDirectionalParallaxShadowMultiplier(PS_INPUT input, float2 coords, float mipLevels[6], float3 lightDirection, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, float sh0)
+float EvaluateTerrainDirectionalParallaxShadowMultiplier(PS_INPUT input, float2 coords, float mipLevels[6], float3 lightDirection, float quality, float farFade, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, float sh0)
 {
 	if (quality > 0.0)
-		return TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, sh0, ParallaxShadowTapCount(quality), noise, params, sharedOffset);
+		return TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, sh0, ParallaxShadowTapCount(quality), ParallaxShadowTapWeights(quality, farFade), noise, params, sharedOffset);
 	return 1.0;
 }
 
