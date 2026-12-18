@@ -14,6 +14,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
 #include "Features/DrawcallLimitFix/Core/Shading/GeometryPort.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPortFrame.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
@@ -388,6 +389,46 @@ namespace DCLF::Features::MenuViews::Scenes
 
 		/** @brief The FrameBuffer (VS_PerFrame, b12) rows SetCameraData writes for the menu camera. */
 		void FrameRows(const Inputs& a_in, float (*a_out)[4]);
+		/** @brief FrameBuffer rows for a camera's row-major matrices and posAdjust: no previous camera, the frame's ratios. */
+		void CameraFrameRows(const std::array<float, 16>& a_view, const std::array<float, 16>& a_proj, const std::array<float, 16>& a_viewProj, const RE::NiPoint3& a_eye,
+			float (*a_out)[4]);
+
+		/** @brief An Effect draw's constants, descriptors and material record. */
+		struct EffectResult
+		{
+			EffectSceneConstants constants{};
+			std::uint32_t pass = 0, vertex = 0, pixel = 0, rawPixel = 0;
+			MaterialRecord record{};
+		};
+
+		/**
+		 * @brief What an Effect property's draw reads of its geometry (EffectFactsOf). A menu scene reads them where its scene is written,
+		 * and the sky's game half copies them into the frame ticket.
+		 */
+		struct EffectFacts
+		{
+			std::uint32_t pass = 0, vertex = 0, pixel = 0, rawPixel = 0;  // the pass and shader descriptors
+			MaterialPort::MaterialSnapshot material;
+			float softFalloffDepth = 0.0f;  // the material's
+			RE::NiColor emittance{ 1.0f, 1.0f, 1.0f };
+			float alpha = 1.0f;  // the property's
+			RE::NiTransform world, previousWorld;
+			RE::NiPoint3 modelCentre{};  // the model bound's centre
+			bool particles = false;      // a particle system's quads
+			// The geometry, for what is read only where the scene is written: a lit pass's lights, weapon blood's alpha property, a
+			// particle system's quads. Null in a copy, which refuses those passes.
+			const RE::BSGeometry* live = nullptr;
+		};
+		/**
+		 * @brief Reads a_geometry's Effect facts, with the world's descriptors or, for a_skyObject, a sky object's
+		 * (Effects::DeriveSkyEffectDescriptors). False, with why, when it has no pass or its material has no port. Reads the engine.
+		 */
+		bool EffectFactsOf(const RE::BSGeometry& a_geometry, bool a_skyObject, EffectFacts& a_out, std::string& a_why);
+		/**
+		 * @brief The Effect draw a_facts make as BSEffectShader's Setup functions would bind it, World and PreviousWorld less a_in's eyes.
+		 * False, with why, for a variant it does not draw. a_why starts with "no shader" while CS's shader cache has not compiled the shaders.
+		 */
+		bool ComputeEffect(const Inputs& a_in, const EffectFacts& a_facts, EffectResult& a_out, std::string& a_why);
 
 		/** @brief What a draw needs besides its constants: the states the engine's batch leaves for it. */
 		struct DrawState

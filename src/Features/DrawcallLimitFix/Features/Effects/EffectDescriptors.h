@@ -29,6 +29,13 @@ namespace DCLF::Features::Effects
 	 */
 	Ineligible DeriveEffectDescriptors(const SceneCapture::PropertyRecord& a_property, const SceneCapture::LeafView& a_leaf, LightingDescriptors& a_out);
 
+	/**
+	 * @brief The descriptors of a sky-object pass (property flag bit 45), which the world refuses as a variant: GetRenderPasses gives it
+	 * accumulation hint 0x12, and the sky family draws it at the head of geometry group 13. EffectVariant for a pass that is not a sky
+	 * object or has another variant.
+	 */
+	Ineligible DeriveSkyEffectDescriptors(const SceneCapture::PropertyRecord& a_property, const SceneCapture::LeafView& a_leaf, LightingDescriptors& a_out);
+
 	/** @brief Effect variants DCLF does not draw. The blend pair counts only once the alpha property blends. */
 	enum EffectVariantBit : std::uint32_t
 	{

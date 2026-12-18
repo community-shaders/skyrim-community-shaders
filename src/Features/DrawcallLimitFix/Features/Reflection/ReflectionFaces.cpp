@@ -109,6 +109,8 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			view.world.scale = a_cube.scale;
 			view.frustum = a_cube.frustum;
 			ShadowCameras::CameraMatrices(view.world, view.frustum, a_cube.port, a_camera);
+			view.view = a_camera.view;
+			view.proj = a_camera.proj;
 			view.viewProj = a_camera.viewProj;
 			view.eye = view.world.translate;
 			view.rect = ShadowCameras::Viewport(a_cube.port, a_size[0], a_size[1]);

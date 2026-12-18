@@ -128,11 +128,23 @@ run them (render-graph.md, "Shared helpers for engine families"; programs, setup
 - **Where it runs** (`SkyBatches.cpp`). The main view's sky, the sun's occlusion query and the sun glare run at the frame driver's points
   inside RenderWorld. A water reflection face's sky runs when the reflection epoch draws the face (`PrepareFace`, `SubmitFace`).
 - **The draws.** The game half takes the sky root's objects into the frame ticket (`TicketPart::SkyRoot`): per pass the property's
-  values, its textures (held, since a weather change can release them) and its geometry. `BuildMain` makes the main view's, the sky's and
-  then the cloud layers', in the engine's order; `BuildFace` makes the passes the engine's face cull would register, with the face's
-  camera. Sky-object effects (hint `0x12`) are not the sky family's. A draw whose program still builds or whose texture streams in is
+  values, its textures (held, since a weather change can release them) and its geometry. `BuildMain` makes the main view's, the sky's,
+  then the sky-object effects', then the cloud layers', in the engine's order; `BuildFace` makes the passes the engine's face cull would
+  register, with the face's camera. A draw whose program still builds or whose texture streams in is
   left out until it is ready, and a load hold waits for it. A batch, a face or a pass that cannot be drawn is a tap error that names it
   (`[DCLF] sky: ...`, `[DCLF] reflection faces: a face is not drawn`).
+- **Sky-object effects.** A `BSEffectShaderProperty` with flag bit 45 under the sky root (the storm skies' nebulae in Azurite Weathers'
+  `HeavyStormSky.nif`, for one) gets accumulation hint `0x12`: each registration is put at geometry group 13's head, so they
+  draw newest first, after the sky batch and before the clouds, in the main view and the faces. The game half takes what its draw
+  reads (`Scenes::Native::EffectFactsOf`: the descriptors with `SkyObject`, bit 24, which puts the vertices on the far plane; the
+  material; the transforms). The draw is Effect.hlsl's ORG build, with the menu scenes' constants (`Scenes::Native::ComputeEffect`),
+  its bytes latched after the run's sky constants. Its states are `RenderPersistentPassList`'s cull and alpha test, then
+  `BSEffectShader::SetupGeometry`'s (AE `0x1414eab10`): depth mode from the depth flags, depth bias mode 2, the alpha property's blend
+  (`FUN_14150bc80`). The main view's pixel stage is the `Deferred` form, as in CS's deferred pass. An effect under the sky's aurora
+  root (the weather's aurora model: vanilla ribbons, or a storm's nebulae) carries CS's `IsAurora` bit, so Procedural Aurora hides it
+  in the shader and Effects11 grades it, as `State::UpdateEffectShaderPermutation` does in the engine's draw.
+- **Physical Sky's storm replacement.** Geometry the replacement owns (`PhysicalSky::IsReplacedSkyGeometry`) never reaches the
+  engine's pass lists (its `AppendVirtual` and `GetRenderPasses` hooks). The capture leaves it out the same way.
 - **No sky.** In a cell without one the engine keeps the sky root and hides it, with the sun glare's node, for the whole stay (the sky
   mode's setter, AE `0x14040a2e0`, called as the cell is entered). Its culls then register nothing. The part says so
   (`RootObjects::shown`), and the main view and the faces draw no sky. The sun's occlusion query does not depend on the root: the Sun

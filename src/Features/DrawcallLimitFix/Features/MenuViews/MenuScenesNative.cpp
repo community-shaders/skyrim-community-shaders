@@ -90,14 +90,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			Lights lights;
 		};
 
-		/** @brief An Effect draw's constants, descriptors and material record. */
-		struct EffectResult
-		{
-			EffectSceneConstants constants{};
-			std::uint32_t pass = 0, vertex = 0, pixel = 0, rawPixel = 0;
-			MaterialRecord record{};
-		};
-
 		/** @brief CS's permutation block for a draw: the extra shader descriptor and Linear Lighting's two words, as CS's hooks set them. */
 		struct Permutation
 		{
@@ -367,6 +359,14 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 	{
 		std::memset(a_out, 0, kFrameBytes);
 		Snapshot::FrameCamera::WriteCamera(a_in.camera.view, a_in.camera.proj, a_in.camera.viewProj, a_in.eye, { 0.0f, 0.0f }, a_in.localMap ? nullptr : &a_in.previous, &a_out[0][0]);
+		FrameTailRows(a_out);
+	}
+
+	void CameraFrameRows(const std::array<float, 16>& a_view, const std::array<float, 16>& a_proj, const std::array<float, 16>& a_viewProj, const RE::NiPoint3& a_eye,
+		float (*a_out)[4])
+	{
+		std::memset(a_out, 0, kFrameBytes);
+		Snapshot::FrameCamera::WriteCamera(a_view, a_proj, a_viewProj, a_eye, { 0.0f, 0.0f }, nullptr, &a_out[0][0]);
 		FrameTailRows(a_out);
 	}
 
@@ -717,107 +717,148 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			}
 		}
 
-		/** @brief The Effect draw of a_geometry as BSEffectShader's Setup functions would bind it. The lit, membrane, soft and projected variants are refused. */
+	}
+
+	bool EffectFactsOf(const RE::BSGeometry& a_geometry, bool a_skyObject, EffectFacts& a_out, std::string& a_why)
+	{
+		a_out = {};
+		const auto* property = netimmerse_cast<const RE::BSEffectShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
+		if (!property || !property->material) {
+			a_why = "not an Effect property with a material";
+			return false;
+		}
+		{
+			SceneCapture::LiveLeaf leaf(a_geometry);
+			LightingDescriptors derived{};
+			const auto reason = !leaf.view.property ? Ineligible::NotLightingShader :
+			                    a_skyObject         ? Effects::DeriveSkyEffectDescriptors(*leaf.view.property, leaf.view, derived) :
+			                                          Effects::DeriveEffectDescriptors(*leaf.view.property, leaf.view, derived);
+			if (derived.derivedPass == kNotDerived || (reason != Ineligible::None && derived.pass == 0)) {
+				a_why = std::format("no pass descriptor ({})", kIneligibleNames[static_cast<std::size_t>(reason)]);
+				return false;
+			}
+			a_out.pass = derived.pass;
+			a_out.vertex = derived.vertex;
+			a_out.pixel = derived.pixel;
+			a_out.rawPixel = derived.rawPixel;
+		}
+		if (!MaterialPort::Capture(*property->material, a_out.material) || a_out.material.port != Effects::kMaterialKindEffect) {
+			a_why = "the Effect material port does not cover its material";
+			return false;
+		}
+		a_out.softFalloffDepth = static_cast<const RE::BSEffectShaderMaterial*>(property->material)->softFalloffDepth;
+		if (const auto* emittance = property->emittanceColor)
+			a_out.emittance = *emittance;
+		a_out.alpha = property->alpha;
+		a_out.world = a_geometry.world;
+		a_out.previousWorld = a_geometry.previousWorld;
+		a_out.modelCentre = a_geometry.GetModelData().modelBound.center;
+		a_out.particles = IsParticles(a_geometry, a_out.pass);
+		return true;
+	}
+
+	/** @brief The Effect draw of a_facts as BSEffectShader's Setup functions would bind it. The membrane and projected variants are refused. */
+	bool ComputeEffect(const Inputs& a_in, const EffectFacts& a_facts, EffectResult& a_out, std::string& a_why)
+	{
+		namespace EF = Effects::EffectFlag;
+		a_out = {};
+		a_out.pass = a_facts.pass;
+		a_out.vertex = a_facts.vertex;
+		a_out.pixel = a_facts.pixel;
+		a_out.rawPixel = a_facts.rawPixel;
+		// A particle system's quads are expanded by CS (ParticleSnapshots::ExpandNow); their subtexture rects are resolved there. A skinned
+		// draw's bones are its palettes (BoneRows).
+		const bool particles = a_facts.particles;
+		constexpr std::uint32_t kUnported = EF::Particles | EF::StripParticles | EF::Membrane | EF::ProjectedUv | EF::TexCoordIndex;
+		if (a_out.pass & kUnported & ~(particles ? EF::Particles | EF::TexCoordIndex : 0u)) {
+			a_why = std::format("an Effect variant the native menu scene does not draw (pass {:#x})", a_out.pass);
+			return false;
+		}
+		// A copy holds no lights or alpha property: the lit and weapon blood passes read them where the scene is written.
+		if (!a_facts.live && (a_out.pass & (EF::Lighting | EF::Blood | EF::Particles))) {
+			a_why = std::format("a lit, weapon blood or particle Effect pass from a copy (pass {:#x})", a_out.pass);
+			return false;
+		}
+		std::span<const std::uint8_t> vsTable, psTable;
+		if (!EffectShaders(a_out, vsTable, psTable, a_why))
+			return false;
+		const auto& space = Extensions::MaterialSpaceOf(Effects::kMaterialKindEffect);
+		const auto& vsLayout = space.vs.layout;
+		const auto& psLayout = space.ps.layout;
+		auto& c = a_out.constants;
+		EffectTechnique(a_in, a_out.pass, vsLayout, psLayout, vsTable, psTable, c);
+
+		// PerMaterial (the Effect material port, which converts BaseColor into Linear Lighting's working space).
+		if (!MaterialPort::Evaluate(a_facts.material, a_out.pass, a_in.material, a_out.record)) {
+			a_why = "the Effect material port does not cover its material";
+			return false;
+		}
+		auto& linear = globals::features::linearLighting;
+		const bool linearOn = linear.loaded && linear.IsLinearLightingActive();
+		// A Soft pass's LightingInfluence.y is far * near / softFalloffDepth (SetupMaterial, with the camera SetupTechnique took); the port
+		// keeps the depth itself for DCLF's shader, which divides.
+		if (a_out.pass & EF::Soft) {
+			const auto& camera = a_in.camera.frustum;
+			a_out.record.ps.floats[psLayout.offset[Effects::kEffectPSLightingInfluence] + 1] = camera.fFar * camera.fNear / a_facts.softFalloffDepth;
+		}
+		Pack(a_out.record.vs, vsLayout, vsTable, Effects::kEffectVSGroups[1], Effects::kEffectVSFirstVariable[1], c.vsMaterial, kEffectVSMaterialRows);
+		Pack(a_out.record.ps, psLayout, psTable, Effects::kEffectPSGroups[1], Effects::kEffectPSFirstVariable[1], c.psMaterial, kEffectPSMaterialRows);
+
+		// PerGeometry (SetupGeometry, AE 0x1414eab10): World and PreviousWorld less posAdjust, and PropertyColor.
+		ConstantBlock vs2, ps2;
+		vs2.Reset();
+		ps2.Reset();
+		// A particle system's World folds its model bound's centre into the translation (SetupGeometry, AE 0x1414eab10). A skinned pass
+		// writes no World: its palettes place it.
+		if (!(a_out.pass & EF::Skinned)) {
+			const auto centre = particles ? a_facts.modelCentre : RE::NiPoint3{};
+			WorldRows(a_facts.world, a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSWorld), centre);
+			// A particle system's PreviousWorld is its World (SetupGeometry copies the rows).
+			if (particles)
+				WorldRows(a_facts.world, a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSPreviousWorld), centre);
+			else
+				WorldRows(a_facts.previousWorld, a_in.havePrevious ? a_in.previousEye : a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSPreviousWorld), centre);
+		}
+		{
+			float* colour = Variable(ps2, psLayout, Effects::kEffectPSPropertyColor);
+			RE::NiColor rgb = a_facts.emittance;
+			// Linear Lighting's EffectGeometryUpload converts it, unless the pass maps greyscale to colour.
+			if (linearOn && !(a_out.rawPixel & EF::GrayscaleToColor))
+				rgb = linear.SRGBToWorking(rgb);
+			colour[0] = rgb.red;
+			colour[1] = rgb.green;
+			colour[2] = rgb.blue;
+			colour[3] = a_facts.alpha;
+		}
+		if (a_out.pass & EF::Lighting)
+			EffectLightRows(a_in, *a_facts.live, a_out.pass, linearOn, ps2, psLayout);
+		// Weapon blood's AlphaTestRef (SetupGeometry's Blood branch): the alpha property's threshold times the exe's 1/255, then the two
+		// globals BSTempEffectWeaponBlood writes. w is left as the last draw wrote it; the shader does not read it.
+		if (a_out.pass & EF::Blood) {
+			static const REL::Relocation<const float*> blood{ REL::Offset(Effects::Address::kEffectBlood) };
+			const auto* alpha = a_facts.live->GetGeometryRuntimeData().alphaProperty.get();
+			float* ref = Variable(ps2, psLayout, Effects::kEffectPSAlphaTestRef);
+			ref[0] = alpha ? AlphaRefOf(*alpha) : 0.0f;
+			ref[1] = blood.get()[0];
+			ref[2] = blood.get()[1];
+		}
+		Pack(vs2, vsLayout, vsTable, Effects::kEffectVSGroups[2], Effects::kEffectVSFirstVariable[2], c.vsGeometry, kEffectVSGeometryRows);
+		Pack(ps2, psLayout, psTable, Effects::kEffectPSGroups[2], Effects::kEffectPSFirstVariable[2], c.psGeometry, kEffectPSGeometryRows);
+		return true;
+	}
+
+	namespace
+	{
+		/** @brief ComputeEffect of a menu scene's geometry, read where its scene is written. */
 		bool ComputeEffect(const Inputs& a_in, const RE::BSGeometry& a_geometry, EffectResult& a_out, std::string& a_why)
 		{
-			namespace EF = Effects::EffectFlag;
-			a_out = {};
-			const auto* property = netimmerse_cast<const RE::BSEffectShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
-			if (!property || !property->material) {
-				a_why = "not an Effect property with a material";
+			EffectFacts facts;
+			if (!EffectFactsOf(a_geometry, false, facts, a_why)) {
+				a_out = {};
 				return false;
 			}
-			{
-				SceneCapture::LiveLeaf leaf(a_geometry);
-				LightingDescriptors derived{};
-				const auto reason = leaf.view.property ? Effects::DeriveEffectDescriptors(*leaf.view.property, leaf.view, derived) : Ineligible::NotLightingShader;
-				if (derived.derivedPass == kNotDerived || (reason != Ineligible::None && derived.pass == 0)) {
-					a_why = std::format("no pass descriptor ({})", kIneligibleNames[static_cast<std::size_t>(reason)]);
-					return false;
-				}
-				a_out.pass = derived.pass;
-				a_out.vertex = derived.vertex;
-				a_out.pixel = derived.pixel;
-				a_out.rawPixel = derived.rawPixel;
-			}
-			// A particle system's quads are expanded by CS (ParticleSnapshots::ExpandNow); their subtexture rects are resolved there. A skinned
-			// draw's bones are its palettes (BoneRows).
-			const bool particles = IsParticles(a_geometry, a_out.pass);
-			constexpr std::uint32_t kUnported = EF::Particles | EF::StripParticles | EF::Membrane | EF::ProjectedUv | EF::TexCoordIndex;
-			if (a_out.pass & kUnported & ~(particles ? EF::Particles | EF::TexCoordIndex : 0u)) {
-				a_why = std::format("an Effect variant the native menu scene does not draw (pass {:#x})", a_out.pass);
-				return false;
-			}
-			std::span<const std::uint8_t> vsTable, psTable;
-			if (!EffectShaders(a_out, vsTable, psTable, a_why))
-				return false;
-			const auto& space = Extensions::MaterialSpaceOf(Effects::kMaterialKindEffect);
-			const auto& vsLayout = space.vs.layout;
-			const auto& psLayout = space.ps.layout;
-			auto& c = a_out.constants;
-			EffectTechnique(a_in, a_out.pass, vsLayout, psLayout, vsTable, psTable, c);
-
-			// PerMaterial (the Effect material port, which converts BaseColor into Linear Lighting's working space).
-			MaterialPort::MaterialSnapshot snapshot;
-			if (!MaterialPort::Capture(*property->material, snapshot) || snapshot.port != Effects::kMaterialKindEffect ||
-				!MaterialPort::Evaluate(snapshot, a_out.pass, a_in.material, a_out.record)) {
-				a_why = "the Effect material port does not cover its material";
-				return false;
-			}
-			auto& linear = globals::features::linearLighting;
-			const bool linearOn = linear.loaded && linear.IsLinearLightingActive();
-			// A Soft pass's LightingInfluence.y is far * near / softFalloffDepth (SetupMaterial, with the camera SetupTechnique took); the port
-			// keeps the depth itself for DCLF's shader, which divides.
-			if (a_out.pass & EF::Soft) {
-				const auto& camera = a_in.camera.frustum;
-				const float depth = static_cast<const RE::BSEffectShaderMaterial*>(property->material)->softFalloffDepth;
-				a_out.record.ps.floats[psLayout.offset[Effects::kEffectPSLightingInfluence] + 1] = camera.fFar * camera.fNear / depth;
-			}
-			Pack(a_out.record.vs, vsLayout, vsTable, Effects::kEffectVSGroups[1], Effects::kEffectVSFirstVariable[1], c.vsMaterial, kEffectVSMaterialRows);
-			Pack(a_out.record.ps, psLayout, psTable, Effects::kEffectPSGroups[1], Effects::kEffectPSFirstVariable[1], c.psMaterial, kEffectPSMaterialRows);
-
-			// PerGeometry (SetupGeometry, AE 0x1414eab10): World and PreviousWorld less posAdjust, and PropertyColor.
-			ConstantBlock vs2, ps2;
-			vs2.Reset();
-			ps2.Reset();
-			// A particle system's World folds its model bound's centre into the translation (SetupGeometry, AE 0x1414eab10). A skinned pass
-			// writes no World: its palettes place it.
-			if (!(a_out.pass & EF::Skinned)) {
-				const auto centre = particles ? a_geometry.GetModelData().modelBound.center : RE::NiPoint3{};
-				WorldRows(a_geometry.world, a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSWorld), centre);
-				// A particle system's PreviousWorld is its World (SetupGeometry copies the rows).
-				if (particles)
-					WorldRows(a_geometry.world, a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSPreviousWorld), centre);
-				else
-					WorldRows(a_geometry.previousWorld, a_in.havePrevious ? a_in.previousEye : a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSPreviousWorld), centre);
-			}
-			{
-				float* colour = Variable(ps2, psLayout, Effects::kEffectPSPropertyColor);
-				const auto* emittance = property->emittanceColor;
-				RE::NiColor rgb = emittance ? *emittance : RE::NiColor{ 1.0f, 1.0f, 1.0f };
-				// Linear Lighting's EffectGeometryUpload converts it, unless the pass maps greyscale to colour.
-				if (linearOn && !(a_out.rawPixel & EF::GrayscaleToColor))
-					rgb = linear.SRGBToWorking(rgb);
-				colour[0] = rgb.red;
-				colour[1] = rgb.green;
-				colour[2] = rgb.blue;
-				colour[3] = property->alpha;
-			}
-			if (a_out.pass & EF::Lighting)
-				EffectLightRows(a_in, a_geometry, a_out.pass, linearOn, ps2, psLayout);
-			// Weapon blood's AlphaTestRef (SetupGeometry's Blood branch): the alpha property's threshold times the exe's 1/255, then the two
-			// globals BSTempEffectWeaponBlood writes. w is left as the last draw wrote it; the shader does not read it.
-			if (a_out.pass & EF::Blood) {
-				static const REL::Relocation<const float*> blood{ REL::Offset(Effects::Address::kEffectBlood) };
-				const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
-				float* ref = Variable(ps2, psLayout, Effects::kEffectPSAlphaTestRef);
-				ref[0] = alpha ? AlphaRefOf(*alpha) : 0.0f;
-				ref[1] = blood.get()[0];
-				ref[2] = blood.get()[1];
-			}
-			Pack(vs2, vsLayout, vsTable, Effects::kEffectVSGroups[2], Effects::kEffectVSFirstVariable[2], c.vsGeometry, kEffectVSGeometryRows);
-			Pack(ps2, psLayout, psTable, Effects::kEffectPSGroups[2], Effects::kEffectPSFirstVariable[2], c.psGeometry, kEffectPSGeometryRows);
-			return true;
+			facts.live = &a_geometry;
+			return ComputeEffect(a_in, facts, a_out, a_why);
 		}
 
 		/**

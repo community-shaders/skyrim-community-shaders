@@ -1,0 +1,4 @@
+# Procedural Aurora turned off, so the weather's aurora model (vanilla ribbons, or a storm's nebulae) draws instead of being
+# hidden. Compose it after a scenario, native-vulkan+storm-nebula+aurora-off.
+[features]
+ProceduralAurora = false

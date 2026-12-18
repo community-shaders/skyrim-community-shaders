@@ -71,9 +71,9 @@ namespace DCLF::Features::Sky::Native
 	void RegisterRootCapture();
 
 	/**
-	 * @brief Render thread, at the main pass's sky batch. The sky batch's and cloud layers' draws from the sky root, in the engine's
-	 * draw order. It draws the values the game half took.
-	 * Sky-object effects are not the family's and are left out. False, with a_why, when a pass cannot be computed.
+	 * @brief Render thread, at the main pass's sky batch. The sky batch's, the sky-object effects' and the cloud layers' draws from the
+	 * sky root, in the engine's draw order. It draws the values the game half took. An effect that cannot be drawn is left out and
+	 * refused (logged). False, with a_why, when a pass cannot be computed.
 	 */
 	bool BuildMain(const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why);
 
@@ -85,8 +85,7 @@ namespace DCLF::Features::Sky::Native
 
 	/**
 	 * @brief A face's draws, with the face's camera: the passes the engine's face cull of the sky root would register, in its draw
-	 * order. False, with a_why, when the face shows something the native face cannot draw (a sky-object effect) or a pass cannot be
-	 * computed.
+	 * order, the sky-object effects as BuildMain draws them. False, with a_why, when a pass cannot be computed.
 	 */
 	bool BuildFace(const FaceView& a_view, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why);
 
