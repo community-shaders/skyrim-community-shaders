@@ -56,7 +56,6 @@ namespace SceneRenderer
 			{ PlainSnowSparkle, "CS_DCLF_PLAIN_SNOW_SPARKLE", Reduced::UnlessOne },
 			// A view set's or the main view's pipeline choice, over its own, for measurement.
 			{ ViewOcclusion, "CS_DCLF_VIEW_OCCLUSION", N },
-			{ ViewColour, "CS_DCLF_VIEW_COLOUR", N },
 			{ HzbPrevCamera, "CS_DCLF_HZB_PREV_CAMERA", N },
 			// Parity checks: a live path against a from-scratch reference, logging each mismatch.
 			{ Parity, "CS_DCLF_PARITY", N },

@@ -48,14 +48,13 @@ namespace SceneRenderer::Extensions
 	namespace
 	{
 		/**
-		 * @brief A view set's pipeline after CS_DCLF_VIEW_OCCLUSION and CS_DCLF_VIEW_COLOUR, which name sets and modes for
+		 * @brief A view set's pipeline after CS_DCLF_VIEW_OCCLUSION, which names sets and cull modes for
 		 * measurement. A mode the set's target cannot take is left to the registration's check, which refuses it.
 		 */
 		Api::ViewPipeline SwitchedPipeline(std::string_view a_feature, const Api::ViewContribution& a_view)
 		{
 			using Pipeline = Api::ViewPipeline;
 			auto pipeline = a_view.shape.pipeline;
-			const bool depthOnly = a_view.targetImport == Api::ViewTargetImport::OwnedDepth;
 			// Each comma-separated "<set>:<mode>" naming this set.
 			const auto modesFor = [&](Switch a_switch, auto&& a_apply) {
 				std::string_view rest = SwitchValue(a_switch);
@@ -75,17 +74,6 @@ namespace SceneRenderer::Extensions
 					pipeline.cull = Pipeline::Cull::TwoPass;
 				else if (a_mode == "frustum" && pipeline.cull == Pipeline::Cull::TwoPass)
 					pipeline.cull = Pipeline::Cull::Frustum;
-			});
-			modesFor(Switch::ViewColour, [&](std::string_view a_mode) {
-				if (depthOnly || pipeline.depth == Pipeline::Depth::Main)
-					return;
-				if (a_mode == "equal") {
-					pipeline.depth = Pipeline::Depth::Own;
-					pipeline.colour = Pipeline::Colour::Equal;
-				} else if (a_mode == "direct") {
-					pipeline.depth = Pipeline::Depth::None;
-					pipeline.colour = Pipeline::Colour::Direct;
-				}
 			});
 			const auto& own = a_view.shape.pipeline;
 			if (pipeline.cull != own.cull || pipeline.depth != own.depth || pipeline.colour != own.colour)
@@ -986,14 +974,13 @@ namespace SceneRenderer::Extensions
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} with a depth-only target, which needs a query set "
 						"without trees and with a size", feature, view.shape.name));
 				// The pipeline config against the target: a depth-only target is depth Own with no colour, and only it; depth Main is the
-				// main depth's target; a colour set's own depth stage is there for EQUAL; TwoPass needs a frustum and a per-face depth.
+				// main depth's target; only a depth-only set has a depth stage of its own; TwoPass needs a frustum and a per-face depth.
 				const bool depthOnly = view.targetImport == Api::ViewTargetImport::OwnedDepth;
 				const bool mainDepth = view.targetImport == Api::ViewTargetImport::DepthTarget;
-				const bool pipelineValid = pipeline.cull <= Pipeline::Cull::TwoPass && pipeline.depth <= Pipeline::Depth::Main && pipeline.colour <= Pipeline::Colour::Equal &&
+				const bool pipelineValid = pipeline.cull <= Pipeline::Cull::TwoPass && pipeline.depth <= Pipeline::Depth::Main && pipeline.colour <= Pipeline::Colour::Direct &&
 				                           depthOnly == (pipeline.colour == Pipeline::Colour::None) && (!depthOnly || pipeline.depth == Pipeline::Depth::Own) &&
 				                           mainDepth == (pipeline.depth == Pipeline::Depth::Main) &&
-				                           (pipeline.colour != Pipeline::Colour::Equal || pipeline.depth != Pipeline::Depth::None) &&
-				                           (pipeline.depth != Pipeline::Depth::Own || depthOnly || pipeline.colour == Pipeline::Colour::Equal) &&
+				                           (pipeline.depth != Pipeline::Depth::Own || depthOnly) &&
 				                           (pipeline.cull != Pipeline::Cull::TwoPass || pipeline.depth != Pipeline::Depth::Main) &&
 				                           pipeline.hzbSlots <= Api::kMaxViewHzbSlots && (!pipeline.hzbSlots || pipeline.hzbSlots >= view.shape.faces);
 				if (!pipelineValid)

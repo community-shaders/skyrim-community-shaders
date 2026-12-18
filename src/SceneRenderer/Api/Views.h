@@ -88,11 +88,10 @@ namespace SceneRenderer::Api
 	 *   then rebuilds it from this frame's first draws and retests what the first test rejected, drawing the rescued in a second
 	 *   range. It needs a per-face depth layer, and turns into Frustum where there are no pyramids (no gpu-occlusion feature, or
 	 *   the cull mode below 2) and in CPU-pipeline frames.
-	 * - depth: Own draws the depth pipelines into the set's per-face depth before colour. Main draws them into the main depth
+	 * - depth: Own draws the depth pipelines into the set's per-face depth (a depth-only set). Main draws them into the main depth
 	 *   (first person). None draws no depth stage: colour writes depth.
 	 * - colour: None draws no colour (a depth-only set). Direct draws the colour pipelines with depth writes, over the set's depth
-	 *   stage if it has one. Equal draws them after the depth stage, testing EQUAL with no depth write, so each pixel is shaded
-	 *   once. Both stages draw the same buckets from one cull, so their vertex programs must give bit-identical positions.
+	 *   stage if it has one.
 	 * - hzbSlots: TwoPass only, the pyramid's layers. 0 is one per face. A face names its layer (Draws::ViewFace::slot).
 	 * - hzbMaxBase: TwoPass only, the cap on the pyramid's mip 0 longer side. A coarser base is cheaper and still conservative.
 	 */
@@ -114,7 +113,6 @@ namespace SceneRenderer::Api
 		{
 			None,
 			Direct,
-			Equal,
 		};
 		Cull cull = Cull::Frustum;
 		Depth depth = Depth::None;
