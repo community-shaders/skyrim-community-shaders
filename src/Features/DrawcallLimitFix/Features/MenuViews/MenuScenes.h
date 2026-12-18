@@ -30,6 +30,11 @@
 #include <string_view>
 #include <vector>
 
+namespace DCLF::ShadowCameras
+{
+	struct Planes;
+}
+
 namespace DCLF::Features::MenuViews::Scenes
 {
 	enum class View : std::uint8_t
@@ -525,6 +530,93 @@ namespace DCLF::Features::MenuViews::Scenes
 		void RenderLocalMap(const void* a_renderer);
 		/** @brief Render thread, at setup: queues the programs the local map's draws take, so its first render draws them all. */
 		void QueueLocalMapPrograms();
+
+		// Shared by the menu scenes' draws (MenuScenesNative.cpp) and the world membranes (MenuScenesMembranes.cpp).
+		/**
+		 * @brief What a membrane pass reads of its geometry: the geometry for its buffers, and the values the game changes, either read
+		 * now (FactsOf) or copied by the game half (native, WorldMembraneCopy).
+		 */
+		struct MembraneFacts
+		{
+			const RE::BSGeometry* geometry = nullptr;  // its renderer data, skin partition buffers and name
+			const RE::BSEffectShaderData* data = nullptr;
+			const RE::NiTransform* world = nullptr;
+			const RE::NiTransform* previousWorld = nullptr;
+			float radius = 0.0f;      // the world bound's
+			std::uint64_t flags = 0;  // the Lighting property's
+			bool lighting = false;    // a Lighting property
+			bool material = false;    // with a material
+			const RE::NiBound* fadeBound = nullptr;  // the fade node's world bound, null without one
+			const RE::NiTexture* normalTexture = nullptr;  // the material's
+			const RE::NiTexture* diffuseTexture = nullptr;
+			bool alpha = false;  // an alpha property
+			std::uint16_t alphaFlags = 0;
+			std::uint8_t alphaThreshold = 0;
+			std::uint32_t partitions = ~0u;  // DrawnPartitions' mask; ~0u reads the geometry's
+			const std::byte* bones = nullptr;  // the world pass's palettes in BoneRows' layout (PlaceOf); null samples the geometry's
+			// The game half's buffers: the renderer data's at 0 for a shape with its own, else each partition's at its index.
+			const Family::TriShape* const* shapes = nullptr;
+			const std::uint32_t* triangles = nullptr;
+			std::uint32_t shapeCount = 0;
+			// The world pass's positions of a dynamic shape, which its vertex buffer does not hold. Its glow must lie on what that pass drew.
+			std::uint32_t positionsAt = ~0u;  // where the run's latch holds them, ~0u for none
+			bool AlphaTesting() const { return alpha && (alphaFlags & (1u << 9)); }
+			bool AlphaBlending() const { return alpha && (alphaFlags & 1u); }
+			RE::NiAlphaProperty::AlphaFunction Source() const { return static_cast<RE::NiAlphaProperty::AlphaFunction>((alphaFlags >> 1) & 0xF); }
+			RE::NiAlphaProperty::AlphaFunction Destination() const { return static_cast<RE::NiAlphaProperty::AlphaFunction>((alphaFlags >> 5) & 0xF); }
+		};
+
+		/** @brief a_geometry's membrane facts, read now. */
+		MembraneFacts FactsOf(const RE::BSGeometry& a_geometry);
+
+		/**
+		 * @brief The membrane pass descriptor BSLightingShaderProperty::GetRenderPasses (AE 0x1414adfb0) adds for a Lighting property with
+		 * effect data (an enchantment glow), or 0 when it adds none.
+		 */
+		std::uint32_t MembranePassOf(const MembraneFacts& a_facts);
+
+		std::uint32_t MembranePassOf(const RE::BSGeometry& a_geometry);
+
+		/** @brief The reason a draw is left out while its program builds on the program service (the next session prebuilds it). */
+		inline constexpr const char* kBuilding = "its program is still building";
+
+		/** @brief A membrane whose object the world pass does not draw now, so there is nothing for its glow to lie on. */
+		inline constexpr const char* kNotDrawn = "the scene does not draw its object now";
+
+		/** @brief A dynamic shape the world pass does not draw yet, such as a head that has just loaded. */
+		inline constexpr const char* kNoPositions = "the scene has no positions of its dynamic shape yet";
+
+		/**
+		 * @brief The skin partitions a skinned shape without renderer data of its own draws, a bit each (0 for a shape with its own). Such a
+		 * shape, the book's pages for one, draws each partition's buffers as the engine's skinned draw does: the partitions row 3 draws
+		 * (DCLF's world rule), every one with the whole skin's palette (the bone setter, AE 0x14150be30).
+		 */
+		std::uint32_t DrawnPartitions(const RE::BSGeometry& a_geometry);
+
+		/** @brief DrawnPartitions, the game half's copy when a_facts holds one. */
+		std::uint32_t DrawnPartitions(const RE::BSGeometry& a_geometry, const MembraneFacts* a_facts);
+
+		/**
+		 * @brief The draw's geometry by device address, and its index count. A skinned shape without renderer data draws partition
+		 * a_partition (DrawnPartitions); ~0u takes its first drawn one. A skin whose palette update makes no matrices (a first-person hand
+		 * on a loading model) is left out. A world membrane (a_facts) reads only the game half's buffers and the drawn palettes. A menu scene's draw
+		 * reads its geometry: Render runs right after the root's update on the same thread, under the manager's lock, so the palette
+		 * update and the partitions are read where the scene is written, as the engine's own render reads them.
+		 */
+		const char* AddGeometry(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw& a_draw, RenderGraph::BufferRef& a_vertexRef,
+			RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex, std::string& a_detail,
+			std::uint32_t a_partition = ~0u, const MembraneFacts* a_facts = nullptr);
+
+		/**
+		 * @brief A Lighting property's membrane pass, in the membrane group (accumulation hint 3). The engine gave every observed menu
+		 * membrane hint 3, its fade node's fade (0 for a menu model) notwithstanding. a_copied: the facts are the game half's copy, which
+		 * the draw reads instead of the geometry's values.
+		 */
+		const char* AddMembrane(const Inputs& a_in, const MembraneFacts& a_facts, bool a_copied, bool a_closestPoint, const std::array<std::int32_t, kMaxColours>& a_targets,
+			Run& a_run, std::uint32_t& a_frame, std::string& a_detail);
+
+		/** @brief Whether a bound is outside the camera's frustum: a sphere is outside a plane when n.c - d < -r (ShadowCameras::Planes). */
+		bool Outside(const RE::NiBound& a_bound, const ShadowCameras::Planes& a_planes);
 
 		/**
 		 * @brief The main pass's membrane group (FUN_1414b3d50, after the opaque pass and the deferred composite, before the water) in both
