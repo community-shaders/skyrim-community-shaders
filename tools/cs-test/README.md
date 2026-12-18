@@ -728,13 +728,13 @@ back recently, from sources close to the lead's), or start a new stage name: its
 back last (`status` shows each stage's generation; `<lab>\ShaderCaches\<stage>.json`'s time says when). Don't reuse an old
 stage name whose cache predates the current sources by days: pick a new name instead. Keep `build.shader_cache` at its default
 (`warm`); `cold` is only for runs that test compiling itself, and `private` for runs that must not change the shared cache.
-A lead's first run on a stage should log "shader cache from stage ...'s shared one", not a long compile.
+A first run on a new stage should log "shader cache from stage ...'s shared one", not a long compile.
 
 **Builds.** Always build through `tools\lab-build.cmd`, run from the main checkout for any worktree:
 
 ```
-cmd //c "C:\...\cs-org-dxvk\tools\lab-build.cmd C:\...\org-port-worktrees\<name>"            # build\Opt, 4 jobs
-cmd //c "C:\...\cs-org-dxvk\tools\lab-build.cmd --configure C:\...\<name> build\Opt -j 4"       # first time: configure too
+cmd //c "<checkout>\tools\lab-build.cmd <worktree>"                               # build\Opt, 4 jobs
+cmd //c "<checkout>\tools\lab-build.cmd --configure <worktree> build\Opt -j 4"     # first time: configure too
 ```
 
 It sets up the Visual Studio tools, waits while a timing hold is up (`hold wait`, in the queue under the worktree's name), then
