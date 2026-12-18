@@ -15,6 +15,7 @@
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
+#include <RenderPasses/RunReadbackPass.h>
 #include <rhi.h>
 
 #include <algorithm>
@@ -197,36 +198,9 @@ namespace SceneRenderer::Draws
 		std::uint32_t mode = 1;
 	};
 
-	struct GrassReadbackBindings
+	namespace
 	{
-		org::ResourceBindingToken draws;
-	};
-
-	struct GrassReadbackPrepared
-	{
-		std::shared_ptr<DCLF::Features::Grass::GrassCounts> counts;
-	};
-
-	/** @brief Sums the slot's previous readback, then copies this frame's draws header into it. */
-	class GrassReadbackPass final : public org::TypedRenderGraphPass<GrassReadbackPass, GrassReadbackPrepared, GrassReadbackBindings>
-	{
-	public:
-		explicit GrassReadbackPass(std::shared_ptr<const DCLF::Features::Grass::GrassTables> a_tables) :
-			tables(std::move(a_tables)) {}
-
-		GrassReadbackBindings Declare(org::PassBuilder& a_builder)
-		{
-			return { a_builder.CopySource(tables->draws) };
-		}
-
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(0); }
-
-		GrassReadbackPrepared Prepare(const GrassReadbackBindings&, const org::PassPrepareContext&) const
-		{
-			return { tables->counts };
-		}
-
-		static void Sum(DCLF::Features::Grass::GrassCounts& a_counts, const DCLF::GrassInstances::DrawsHeader& a_header)
+		void SumGrassCounts(DCLF::Features::Grass::GrassCounts& a_counts, const DCLF::GrassInstances::DrawsHeader& a_header)
 		{
 			auto add = [](std::atomic<std::uint64_t>& a_sum, std::uint32_t a_value) { a_sum.fetch_add(a_value, std::memory_order_relaxed); };
 			add(a_counts.frames, 1);
@@ -244,30 +218,31 @@ namespace SceneRenderer::Draws
 			add(a_counts.colourDraws, a_header.colourDraws[0]);
 			add(a_counts.pbrDraws, a_header.colourDraws[1]);
 		}
+	}
 
-		static void Record(const GrassReadbackBindings& a_bindings, const GrassReadbackPrepared& a_frame, org::PassRecordContext& a_recording)
-		{
-			if (!a_frame.counts)
-				return;
-			auto& counts = *a_frame.counts;
+	/** @brief Sums the region's previous readback, then copies this frame's draws header into it. */
+	static std::shared_ptr<org::RenderPass> MakeGrassReadbackPass(std::shared_ptr<const DCLF::Features::Grass::GrassTables> a_tables)
+	{
+		org::RunReadbackPassDesc desc;
+		desc.readback = a_tables->counts ? a_tables->counts->readback : nullptr;
+		desc.sources.push_back([tables = a_tables](org::PassBuilder& a_builder) { return a_builder.CopySource(tables->draws); });
+		desc.fixed.copies.push_back({ 0, 0, 0, sizeof(DCLF::GrassInstances::DrawsHeader) });
+		desc.beforeCopies = [counts = a_tables->counts](std::uint32_t a_region, org::PassRecordContext&) {
 			// The region's lease retires before it records again, so its last copy has finished.
-			const std::uint32_t region = counts.readback->RegionOf(a_recording.Run());
-			if (region >= counts.filled.size())
-				return;
-			if (counts.filled[region]) {
-				counts.readback->ReadRegion(region, [&](const std::byte* a_bytes) {
+			if (!counts || a_region >= counts->filled.size())
+				return false;
+			if (counts->filled[a_region]) {
+				counts->readback->ReadRegion(a_region, [&](const std::byte* a_bytes) {
 					DCLF::GrassInstances::DrawsHeader header;
 					std::memcpy(&header, a_bytes, sizeof(header));
-					Sum(counts, header);
+					SumGrassCounts(*counts, header);
 				});
 			}
-			counts.readback->RecordCopy(a_recording.Commands(), region, 0, a_recording.Resolve(a_bindings.draws).GetHandle(), 0, sizeof(DCLF::GrassInstances::DrawsHeader));
-			counts.filled[region] = 1;
-		}
-
-	private:
-		std::shared_ptr<const DCLF::Features::Grass::GrassTables> tables;
-	};
+			counts->filled[a_region] = 1;
+			return true;
+		};
+		return org::MakeRunReadbackPass(std::move(desc));
+	}
 }
 
 namespace DCLF::Features::Grass
@@ -331,7 +306,7 @@ namespace DCLF::Features::Grass
 		{
 			if (a_context.Interior())
 				return nullptr;
-			return std::make_shared<Draws::GrassReadbackPass>(a_context.State<GrassTables>());
+			return Draws::MakeGrassReadbackPass(a_context.State<GrassTables>());
 		}
 	}
 
