@@ -75,7 +75,7 @@ private:
 	/** @brief Per-period variables that blend into one base effect variable. */
 	struct TimeOfDayGroup
 	{
-		ID3DX11EffectVariable* baseVariable = nullptr;
+		EffectValue baseVariable;
 		int components = 1;
 		bool exteriorWeather = false;
 		std::vector<TimeOfDayEntry> entries;

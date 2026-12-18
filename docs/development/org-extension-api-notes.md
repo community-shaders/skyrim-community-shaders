@@ -1255,8 +1255,8 @@ Keys used so far:
   wants them run as passes at a point of the frame, with their variables in CS's menu and ini, without FX11 or D3D11.
 - **Who:** CS's Effects11 (ENB presets at the tonemap, through FX11 today); post-processing plugins that embed FX11 or
   write their own D3D11 passes for the same purpose.
-- **Where it fits:** the ORG FX runtime (`docs/development/org-fx-runtime.md`). Its parser and lowering
-  (`src/Features/Effects11/ORG/`) are std-only for this reason. An export would take the effect text (or a file and an
+- **Where it fits:** the ORG FX runtime (`docs/development/org-fx-runtime.md`). Its parser, value store and lowering are
+  ORGModuleServices' FX compiler (`ORGModuleServices::Fx`), a library for this reason. An export would take the effect text (or a file and an
   include folder), the textures it reads by name (graph resources, or CS's own names such as `TextureDepth`), an anchor
   and order key; and return the UI variables and a handle to set values and choose techniques. Values reach the GPU as a
   latched values region per pass; the texture and sampler handles go in the push block (up to 30 per effect), since the

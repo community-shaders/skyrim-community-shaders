@@ -18,15 +18,17 @@ namespace RenderGraph::Engine
 * @brief Effects11's ORG FX runtime, in graph mode. The preset's .fx passes run as graph passes at the Tonemap anchor in place
 * of EffectManager::ExecuteEffects. See docs/development/org-fx-runtime.md.
 *
-* Each effect is parsed from FX11's preprocessed text and lowered to bindless HLSL on the render thread.
+* Effect::LoadFXFile parses each effect from its preprocessed text (FX11 never compiles it in graph mode); the runtime lowers it to
+* bindless HLSL on the render thread.
 * The chain is planned with FX11's ping-pong resolved into fixed textures, declared on the display size. The chain's programs are
 * one declared program on the display size and Effects11's shape writes: its key lists every program
 * the plan asks for, and the programs lane compiles them before the revision starts. The client is declared on the same values:
 * its key reads the shape and the built programs, and its make builds the chain. So a new plan, its builds and the textures' new
-* versions switch in together, and the render thread never compiles. The tonemap's targets and FX11's compiled effects are not
+* versions switch in together, and the render thread never compiles. The tonemap's targets and the loaded effects are not
 * frame variables: Prepare observes them and invalidates both keys when they change.
-* FX11 stays the value store, and the commit copies its variables' bytes into one latch region per pass.
-* A .fx file the graph cannot run (no text, as an encrypted one; a parse, lowering or DXC failure) is skipped: the chain runs
+* Each effect's values are Effect::values (org::services::fx::Values), which the UI and EffectManager write; the commit copies
+* their constant buffers into one latch region per pass.
+* A .fx file the graph cannot run (an encrypted one, a parse, lowering or DXC failure) is skipped: the chain runs
 * without it, or not at all without enbeffect.fx, and GraphSkips lists it. Any other plan or build failure is fatal.
 * FX11 never draws the chain in graph mode: a frame without a held plan (no stage holds the chain, or it lags behind a
 * revision) draws the game's own tonemap, logged. A reload after the plan runs the plan's last values.
@@ -37,7 +39,7 @@ class ORGFxRuntime : public RenderGraph::Port<ORGFxRuntime>
 public:
 	static constexpr std::string_view kName = "Effects11";
 
-	/** @brief Call before FX11 reloads the effects, whose variables the commit reads. The next revision plans again. */
+	/** @brief Call before Effects11 reloads the effects, whose values the commit reads. The next revision plans again. */
 	void Invalidate();
 
 	/**

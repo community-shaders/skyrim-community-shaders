@@ -98,7 +98,7 @@ void ExtendedEffect::RebuildTimeOfDayGroups()
 
 	for (size_t i = 0; i < uiVariables.size(); ++i) {
 		auto& uiVar = uiVariables[i];
-		if (uiVar.timePeriod.empty() || !uiVar.effectVariable)
+		if (uiVar.timePeriod.empty() || !uiVar.value)
 			continue;
 		const auto& name = uiVar.name;
 		const auto& period = uiVar.timePeriod;
@@ -108,11 +108,8 @@ void ExtendedEffect::RebuildTimeOfDayGroups()
 		std::string baseName = name.substr(0, name.size() - period.size());
 		auto groupIt = groupOfBase.find(baseName);
 		if (groupIt == groupOfBase.end()) {
-			auto baseVarIt = variables.find(baseName);
-			if (baseVarIt == variables.end())
-				continue;
-			auto* baseVar = baseVarIt->second.get();
-			if (!baseVar || !baseVar->IsValid())
+			const auto baseVar = GetValue(baseName);
+			if (!baseVar)
 				continue;
 
 			groupIt = groupOfBase.emplace(std::move(baseName), timeOfDayGroups.size()).first;
@@ -162,9 +159,9 @@ void ExtendedEffect::ApplyTimeOfDayInterpolation()
 					result[c] += uiVar.vectorValue[c] * weight;
 		}
 		if (group.components == 1)
-			group.baseVariable->AsScalar()->SetFloat(result[0]);
+			group.baseVariable.SetFloat(result[0]);
 		else
-			group.baseVariable->AsVector()->SetFloatVector(result);
+			group.baseVariable.SetFloatVector(result);
 	}
 }
 
@@ -198,7 +195,7 @@ void ExtendedEffect::LoadWeatherData()
 		for (const auto& uiVar : uiVariables) {
 			if (uiVar.isLabel)
 				continue;
-			if (!uiVar.effectVariable && !uiVar.isDefine)
+			if (!uiVar.value && !uiVar.isDefine)
 				continue;
 			if (!IsWeatherSeparated(uiVar))
 				continue;
@@ -247,7 +244,7 @@ void ExtendedEffect::RebuildWeatherCaches()
 		const auto& uiVar = uiVariables[i];
 		if (uiVar.isLabel || uiVar.isPatched)
 			continue;
-		if (!uiVar.effectVariable && !uiVar.isDefine)
+		if (!uiVar.value && !uiVar.isDefine)
 			continue;
 		if (!IsWeatherSeparated(uiVar))
 			continue;
@@ -365,12 +362,12 @@ void ExtendedEffect::ApplyWeatherBlending(float blendFactor, uint32_t currentWea
 			blended[c] = lastVal + blendFactor * (currentVal - lastVal);
 		}
 
-		if (!uiVar.effectVariable)
+		if (!uiVar.value)
 			continue;
 		if (slot.components == 1)
-			uiVar.effectVariable->AsScalar()->SetFloat(uiVar.floatValue);
+			uiVar.value.SetFloat(uiVar.floatValue);
 		else
-			uiVar.effectVariable->AsVector()->SetFloatVector(uiVar.vectorValue);
+			uiVar.value.SetFloatVector(uiVar.vectorValue);
 	}
 }
 

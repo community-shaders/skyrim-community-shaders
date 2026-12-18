@@ -2,9 +2,14 @@
 
 #include <Effects11/d3dx11effect.h>
 #include <filesystem>
+#include <memory>
 #include <winrt/base.h>
 
+#include <ORGModuleServices/Fx/FxModel.h>
+#include <ORGModuleServices/Fx/FxValues.h>
+
 #include "../TextureManager.h"
+#include "EffectValue.h"
 #include "Profiler.h"
 
 class Effect
@@ -63,7 +68,8 @@ public:
 
 	struct TechniqueInfo
 	{
-		winrt::com_ptr<ID3DX11EffectTechnique> technique;
+		std::string name;
+		ID3DX11EffectTechnique* fx11 = nullptr;  // the D3D11 path's technique; null in graph mode
 		std::string renderTargetName;
 		std::vector<TechniqueBinding> bindings;
 		uint32_t passCount = 0;
@@ -73,7 +79,6 @@ public:
 
 	winrt::com_ptr<ID3DX11Effect> effect;
 	std::unordered_map<std::string, std::vector<TechniqueInfo>> techniques;
-	std::unordered_map<std::string, winrt::com_ptr<ID3DX11EffectVariable>> variables;
 
 	std::unordered_map<std::string, TextureManager::Texture> effectTextureCache;
 	std::unordered_map<std::string, winrt::com_ptr<ID3D11ShaderResourceView>> customTextureCache;
@@ -114,7 +119,7 @@ public:
 		std::string name;
 		std::string displayName;
 		std::string group;
-		winrt::com_ptr<ID3DX11EffectVariable> effectVariable;
+		EffectValue value;  // invalid for labels and #define-backed values
 
 		// Value storage
 		union
@@ -216,10 +221,22 @@ public:
 	std::vector<std::string> errors;
 
 	/**
-	 * @brief The preprocessed text FX11 compiled (patches, extender syntax, includes, stringify macros, #line stripped), which the
-	 * ORG FX runtime parses. Empty when the effect came from an encrypted binary or only the raw-source fallback compiled.
+	 * @brief Graph mode: the preprocessed text (patches, extender syntax, includes, stringify macros, #line stripped) after the
+	 * DXC rewrites (FxRewrite.h), which desc was parsed from and the ORG FX runtime lowers. Empty on the D3D11 path.
 	 */
 	std::string preprocessedSource;
+
+	/**
+	 * @brief What the effect declares: parsed from preprocessedSource in graph mode, FX11's reflection on the D3D11 path
+	 * (EffectReflection.h). The UI, techniques and bindings read it on both paths. Null until the effect loads.
+	 */
+	std::shared_ptr<const org::services::fx::EffectDesc> desc;
+
+	/**
+	 * @brief Graph mode's uniform values, in place of FX11's: the UI, the common variables and the effect's own write them, and
+	 * the ORG FX runtime copies them into each pass's region. A reload makes a new one. Null on the D3D11 path.
+	 */
+	std::shared_ptr<org::services::fx::Values> values;
 
 	// Source-parsed group map and declaration order (compiled effect reorders variable types)
 	std::unordered_map<std::string, std::string> sourceGroupMap;
@@ -241,7 +258,7 @@ public:
 	struct ExternBindingInfo
 	{
 		std::string bindingName;
-		winrt::com_ptr<ID3DX11EffectVariable> variable;
+		EffectValue variable;
 	};
 	std::vector<ExternBindingInfo> externBindings;
 
@@ -278,31 +295,23 @@ public:
 	/** @brief Renders a single technique into output. @return False when the effect or technique is missing or invalid and nothing was rendered. */
 	bool ExecuteTechnique(const std::string& techniqueName, TextureManager::Texture& output);
 
-	// Allow EffectManager to setup common variables
+	/** @brief FX11's effect, on the D3D11 path; null in graph mode, where FX11 never compiles the effect. */
 	ID3DX11Effect* GetEffect() const { return effect.get(); }
 
-	// Helper function to set shader resource variables (non-static version for this effect)
+	/** @brief Binds a texture to FX11's variable. Graph mode binds textures by name in the ORG FX runtime, so there it does nothing. */
 	bool SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource);
 
 	// Texture creation helper
 	static TextureManager::Texture CreateTexture(uint32_t width, uint32_t height, DXGI_FORMAT format, const std::string& debugName);
 
-	// Static helper functions for any effect
-	static bool SetShaderResourceVariable(ID3DX11Effect* effect, const std::string& variableName, ID3D11ShaderResourceView* resource);
-	static bool SetVectorVariable(ID3DX11Effect* effect, const std::string& variableName, const void* data, uint32_t size);
-
-	// Helper function for safe vector variable access
+	/** @brief Copies a_size bytes into the uniform of that name, as FX11's SetRawValue. False when it has none of that size. */
 	bool SetVectorVariable(const std::string& variableName, const void* data, uint32_t size);
 
 	void UpdateExternBindings();
 	void RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
 
-	// UI annotation helpers (public for ENBExtender access)
-	std::string GetUIAnnotation(ID3DX11EffectVariable* variable, const std::string& annotationName);
-	static std::string GetTechniqueAnnotation(ID3DX11EffectTechnique* technique, const std::string& annotationName);
-	static std::string GetGroupAnnotation(ID3DX11EffectGroup* group, const std::string& annotationName);
-
-	ID3DX11EffectVariable* GetCachedVariable(const std::string& name);
+	/** @brief The uniform of that name, on either path; invalid when the effect has none. */
+	EffectValue GetValue(const std::string& name);
 	TextureManager::Texture* GetCachedCommonTexture(const std::string& name);
 	void ClearVariableCache();
 
@@ -313,11 +322,9 @@ private:
 	/** @brief Builds variable, texture, technique and UI state from the created effect. */
 	void ReflectCompiledEffect();
 
-	std::unordered_map<std::string, ID3DX11EffectVariable*> variableCache;
+	std::unordered_map<std::string, EffectValue> valueCache;
 	std::unordered_map<std::string, TextureManager::Texture*> commonTexturePointerCache;
 	std::unordered_map<ID3D11RenderTargetView*, std::pair<uint32_t, uint32_t>> rtvDimensionCache;
-
-	void EnumerateAllVariables();
 
 	void SetupCustomTextures();
 	ID3D11ShaderResourceView* LoadTextureFromFile(const std::string& filename);
@@ -327,6 +334,8 @@ private:
 	ID3D11RenderTargetView* GetRenderTargetView(const std::string& renderTargetName, ID3D11RenderTargetView* fallback);
 
 	void LoadUIVariableValue(UIVariable& uiVar);
+	/** @brief Graph mode: rewrites and parses one preprocessed text. False, with the parse error, when it does not parse. */
+	bool ParseForGraph(std::string a_text, std::string& a_error);
 	void LoadVariableFromString(UIVariable& uiVar, const std::string& value);
 
 	/** @brief Each ini key once, with the last value written to it, in first-write order. */

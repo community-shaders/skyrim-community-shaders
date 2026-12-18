@@ -93,7 +93,7 @@ namespace Util::SettingsPatches
 					case Effect::UIVariableType::Float:
 						try {
 							float val = std::stof(patch.value);
-							if (uiVar.effectVariable && SUCCEEDED(uiVar.effectVariable->AsScalar()->SetFloat(val))) {
+							if (uiVar.value.SetFloat(val)) {
 								uiVar.floatValue = val;
 								patched = true;
 							}
@@ -102,7 +102,7 @@ namespace Util::SettingsPatches
 					case Effect::UIVariableType::Int:
 						try {
 							int val = std::stoi(patch.value);
-							if (uiVar.effectVariable && SUCCEEDED(uiVar.effectVariable->AsScalar()->SetInt(val))) {
+							if (uiVar.value.SetInt(val)) {
 								uiVar.intValue = val;
 								patched = true;
 							}
@@ -114,7 +114,7 @@ namespace Util::SettingsPatches
 							std::transform(lv.begin(), lv.end(), lv.begin(), ::tolower);
 							if (lv == "true" || lv == "1" || lv == "false" || lv == "0") {
 								bool val = (lv == "true" || lv == "1");
-								if (uiVar.effectVariable && SUCCEEDED(uiVar.effectVariable->AsScalar()->SetBool(val))) {
+								if (uiVar.value.SetBool(val)) {
 									uiVar.boolValue = val;
 									patched = true;
 								}

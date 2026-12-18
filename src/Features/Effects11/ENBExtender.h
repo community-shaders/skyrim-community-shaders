@@ -52,8 +52,10 @@ namespace ENBExtender
 
 	// UI variable processing
 	void ParseSourceGroupScopes(const std::string& preprocessedSource, Effect& effect);
-	bool ProcessExtenderStringVariable(ID3DX11EffectVariable* variable, const D3DX11_EFFECT_VARIABLE_DESC& varDesc, std::vector<std::string>& groupStack, Effect& effect);
-	bool CreateUIVariable(Effect::UIVariable& out, ID3DX11EffectVariable* variable, const D3DX11_EFFECT_VARIABLE_DESC& varDesc, const D3DX11_EFFECT_TYPE_DESC& typeDesc, const std::vector<std::string>& groupStack, Effect& effect);
+	/** @brief A string global: a UIGroupBegin/End marker, a separator or a label. */
+	bool ProcessExtenderStringVariable(const org::services::fx::Variable& variable, std::vector<std::string>& groupStack, Effect& effect);
+	/** @brief The UI variable of a numeric global with a UIName, writing through value. False when it shows none. */
+	bool CreateUIVariable(Effect::UIVariable& out, const org::services::fx::Variable& variable, const EffectValue& value, const std::vector<std::string>& groupStack, Effect& effect);
 	void InsertUIDefines(Effect& effect);
 
 	// Post-load processing

@@ -1050,7 +1050,7 @@ void EffectManager::PublishAdaptedLuminance(ID3D11ShaderResourceView* a_adaptati
 
 void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
 {
-	if (!effect.GetEffect())
+	if (!effect.IsCompiled())
 		return;
 
 	auto renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);

@@ -1,4 +1,6 @@
 #include "Effect.h"
+#include "EffectReflection.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include <d3dcompiler.h>
@@ -6,6 +8,8 @@
 #include <sstream>
 
 #include <DirectXTex.h>
+#include <ORGModuleServices/Fx/FxParser.h>
+#include <ORGModuleServices/Fx/FxRewrite.h>
 
 #include "../ENBExtender.h"
 #include "../IniSerialization.h"
@@ -61,7 +65,7 @@ bool Effect::Load()
 	for (auto& uiVar : uiVariables) {
 		if (uiVar.isLabel)
 			continue;
-		if (!uiVar.effectVariable && !uiVar.isDefine)
+		if (!uiVar.value && !uiVar.isDefine)
 			continue;
 		std::string iniKey = GetVariableIniKey(uiVar);
 		if (iniKey.empty())
@@ -84,8 +88,7 @@ bool Effect::Load()
 					} catch (...) {}
 				}
 			}
-			if (uiVar.effectVariable)
-				uiVar.effectVariable->AsVector()->SetFloatVector(uiVar.vectorValue);
+			uiVar.value.SetFloatVector(uiVar.vectorValue);
 		} else {
 			auto* realKey = findIniKey(iniKey);
 			if (!realKey)
@@ -127,7 +130,7 @@ void Effect::CaptureBaseValue(UIVariable& uiVar)
 void Effect::CaptureDefaultValue(UIVariable& uiVar)
 {
 	// #define-backed values are read from the preset ini while preprocessing, so they have no shader default
-	if (uiVar.isLabel || uiVar.isDefine || !uiVar.effectVariable)
+	if (uiVar.isLabel || uiVar.isDefine || !uiVar.value)
 		return;
 	switch (uiVar.type) {
 	case UIVariableType::Float:
@@ -187,7 +190,7 @@ std::vector<std::pair<std::string, std::string>> Effect::SerializeValues() const
 	for (const auto& uiVar : uiVariables) {
 		if (uiVar.isLabel || uiVar.isPatched)
 			continue;
-		if (!uiVar.effectVariable && !uiVar.isDefine)
+		if (!uiVar.value && !uiVar.isDefine)
 			continue;
 		std::string iniKey = GetVariableIniKey(uiVar);
 		if (iniKey.empty())
@@ -308,7 +311,6 @@ bool Effect::Apply()
 void Effect::Unload()
 {
 	techniques.clear();
-	variables.clear();
 	customTextureCache.clear();
 	uiVariables.clear();
 	separators.clear();
@@ -324,6 +326,8 @@ void Effect::Unload()
 	ClearVariableCache();
 
 	effect = nullptr;
+	desc.reset();
+	values.reset();
 
 	filePresent = false;
 	errors.clear();
@@ -361,7 +365,15 @@ bool Effect::LoadFXFile()
 	}
 	mainFile.close();
 
+	// Graph mode never compiles with FX11: each text below is parsed for the ORG FX runtime instead, and the UI reads the parse.
+	const bool graph = RenderGraph::Engine::GraphMode();
+
 	if (ENBExtender::IsEncryptedSource(sourceCode)) {
+		if (graph) {
+			// Only FX11 reads ENB Extender's compiled binary, and graph mode has no FX11.
+			errors.push_back("Encrypted preset: its effects run only on the D3D11 path (CS_ORG=0)");
+			return false;
+		}
 		uiDefines.clear();
 		std::string error;
 		if (!ENBExtender::CreateEncryptedEffect(filePath, effect, error)) {
@@ -389,7 +401,10 @@ bool Effect::LoadFXFile()
 
 	auto filePathStr = filePath.string();
 
+	std::string graphError;
 	auto compile = [&](const std::string& source, ID3DInclude* include) -> bool {
+		if (graph)
+			return ParseForGraph(source, graphError);
 		winrt::com_ptr<ID3DBlob> compiled, err;
 		HRESULT hr = D3DCompile(source.c_str(), source.size(), filePathStr.c_str(),
 			nullptr, include, nullptr, "fx_5_0", 0, 0, compiled.put(), err.put());
@@ -420,13 +435,6 @@ bool Effect::LoadFXFile()
 		return { static_cast<const char*>(blob->GetBufferPointer()), blob->GetBufferSize() };
 	};
 
-	// The ORG FX runtime parses the text that compiled. D3DPreprocess's blob ends with the string's terminator, which is not text.
-	auto keepPreprocessed = [&](std::string a_text) {
-		while (!a_text.empty() && a_text.back() == '\0')
-			a_text.pop_back();
-		preprocessedSource = std::move(a_text);
-	};
-
 	auto tryPreprocessAndCompile = [&](const std::string& source, ID3DInclude* include,
 									   const std::vector<std::string>& extraStringifyMacros = {}) -> bool {
 		auto pp = preprocess(source, include);
@@ -436,10 +444,7 @@ bool Effect::LoadFXFile()
 			ENBExtender::ExpandStringifyMacros(pp, extraStringifyMacros);
 		ENBExtender::ParseSourceGroupScopes(pp, *this);
 		ENBExtender::StripLineDirectives(pp);
-		if (!compile(pp, nullptr))
-			return false;
-		keepPreprocessed(std::move(pp));
-		return true;
+		return compile(pp, nullptr);
 	};
 
 	bool compiled = false;
@@ -456,8 +461,6 @@ bool Effect::LoadFXFile()
 			ENBExtender::ParseSourceGroupScopes(pp, *this);
 			ENBExtender::StripLineDirectives(pp);
 			compiled = compile(pp, nullptr);
-			if (compiled)
-				keepPreprocessed(std::move(pp));
 		}
 	}
 
@@ -467,6 +470,21 @@ bool Effect::LoadFXFile()
 		auto inlined = ENBExtender::InlineIncludes(sourceCode, enbseriesPath, iniPathStr, iniSection, dirs, visited, uiDefines);
 		ENBExtender::ExpandStringificationMacros(inlined);
 		compiled = tryPreprocessAndCompile(inlined, nullptr);
+	}
+
+	if (!compiled && graph) {
+		// The raw source through the include handler, as FX11's last attempt below compiles it.
+		ENBExtender::PresetInclude ppInclude(enbseriesPath, uiDefines, iniPathStr, iniSection);
+		auto pp = preprocess(sourceCode, &ppInclude);
+		if (!pp.empty()) {
+			ENBExtender::StripLineDirectives(pp);
+			compiled = ParseForGraph(std::move(pp), graphError);
+		}
+		if (!compiled) {
+			logger::error("[EFFECTS11] '{}' does not parse for the render graph: {}", filePathStr, graphError.empty() ? "preprocessing failed" : graphError);
+			errors.push_back(graphError.empty() ? "Preprocessing failed" : graphError);
+			return false;
+		}
 	}
 
 	if (!compiled) {
@@ -498,12 +516,6 @@ bool Effect::LoadFXFile()
 			errors.push_back("Failed to create effect from compiled shader");
 			return false;
 		}
-		// The ORG FX runtime parses the text FXC compiled here: the raw source through the same include handler.
-		ENBExtender::PresetInclude ppInclude(enbseriesPath, uiDefines, iniPathStr, iniSection);
-		if (auto pp = preprocess(sourceCode, &ppInclude); !pp.empty()) {
-			ENBExtender::StripLineDirectives(pp);
-			keepPreprocessed(std::move(pp));
-		}
 	}
 
 	ReflectCompiledEffect();
@@ -512,9 +524,33 @@ bool Effect::LoadFXFile()
 	return true;
 }
 
+bool Effect::ParseForGraph(std::string a_text, std::string& a_error)
+{
+	while (!a_text.empty() && a_text.back() == '\0')
+		a_text.pop_back();
+	auto rewrite = org::services::fx::RewriteForDxc(a_text);
+	auto parsed = std::make_shared<org::services::fx::EffectDesc>(org::services::fx::Parse(rewrite.text));
+	if (parsed->Count(org::services::fx::Severity::Error)) {
+		for (const auto& d : parsed->diagnostics)
+			if (d.severity == org::services::fx::Severity::Error) {
+				a_error = fmt::format("line {}: {}", d.line, d.message);
+				break;
+			}
+		return false;
+	}
+	for (const auto& d : rewrite.diagnostics)
+		logger::info("[EFFECTS11] {} line {}: {}", GetName(), d.line, d.message);
+	preprocessedSource = std::move(rewrite.text);
+	desc = std::move(parsed);
+	return true;
+}
+
 void Effect::ReflectCompiledEffect()
 {
-	EnumerateAllVariables();
+	if (effect)
+		desc = std::make_shared<org::services::fx::EffectDesc>(EffectReflection::FromFx11(effect.get()));
+	else
+		values = std::make_shared<org::services::fx::Values>(desc);
 	SetupCustomTextures();
 	LoadTechniques();
 	LoadUITechniques();
@@ -538,8 +574,8 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 	if (sequence.empty())
 		return {};
 
-	auto* cachedVar = GetCachedVariable("TextureColor");
-	auto sourceTexture = cachedVar ? cachedVar->AsShaderResource() : nullptr;
+	auto* colorVar = GetValue("TextureColor").Fx11();
+	auto* sourceTexture = colorVar ? colorVar->AsShaderResource() : nullptr;
 
 	uint32_t swapCounter = 0;
 	uint32_t passOffset = 0;
@@ -553,7 +589,7 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 	for (size_t i = 0; i < sequence.size(); ++i) {
 		auto& techniqueInfo = sequence[i];
 
-		if (!techniqueInfo.technique)
+		if (!techniqueInfo.fx11)
 			continue;
 
 		if (!IsTechniqueEnabled(techniqueInfo))
@@ -580,9 +616,9 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 		}
 
 		if (sourceTexture && sourceTexture->IsValid())
-			sourceTexture->AsShaderResource()->SetResource(inputSRV);
+			sourceTexture->SetResource(inputSRV);
 
-		RenderPasses(techniqueInfo.technique.get(), outputRTV, passOffset);
+		RenderPasses(techniqueInfo.fx11, outputRTV, passOffset);
 		passOffset += techniqueInfo.passCount;
 
 		// A technique with a RenderTarget annotation writes a side target and leaves the chain result
@@ -612,17 +648,17 @@ bool Effect::ExecuteTechnique(const std::string& techniqueName, TextureManager::
 
 void Effect::SetupCustomTextures()
 {
-	for (auto& [varName, effectVar] : variables) {
-		std::string resourceName = GetUIAnnotation(effectVar.get(), "ResourceName");
+	// Graph mode imports the loaded files by ResourceName (ORGFxRuntime); the D3D11 path binds them to FX11's variables here.
+	for (const auto* variable : EffectReflection::Globals(*desc)) {
+		if (variable->type.cls != org::services::fx::TypeClass::Texture)
+			continue;
+		const auto resourceName = EffectReflection::VariableAnnotation(variable->annotations, "ResourceName");
 		if (resourceName.empty())
 			continue;
-
-		auto srv = LoadTextureFromFile(resourceName);
-		if (srv) {
-			auto shaderResourceVar = effectVar->AsShaderResource();
-			if (shaderResourceVar && shaderResourceVar->IsValid())
-				shaderResourceVar->SetResource(srv);
-		}
+		auto* srv = LoadTextureFromFile(resourceName);
+		if (srv && effect)
+			if (auto* resource = effect->GetVariableByName(variable->name.c_str())->AsShaderResource(); resource && resource->IsValid())
+				resource->SetResource(srv);
 	}
 }
 
@@ -662,57 +698,36 @@ ID3D11ShaderResourceView* Effect::LoadTextureFromFile(const std::string& filenam
 
 void Effect::LoadTechniques()
 {
-	D3DX11_EFFECT_DESC effectDesc;
-	if (FAILED(effect->GetDesc(&effectDesc)))
-		return;
-
-	for (UINT g = 0; g < effectDesc.Groups; ++g) {
-		auto group = effect->GetGroupByIndex(g);
-		if (!group || !group->IsValid())
-			continue;
-
-		D3DX11_GROUP_DESC groupDesc;
-		if (FAILED(group->GetDesc(&groupDesc)))
-			continue;
-
-		bool isNamedGroup = groupDesc.Name && groupDesc.Name[0];
-
-		for (UINT t = 0; t < groupDesc.Techniques; ++t) {
-			auto technique = group->GetTechniqueByIndex(t);
-			if (!technique || !technique->IsValid())
-				continue;
-
-			D3DX11_TECHNIQUE_DESC techDesc;
-			if (FAILED(technique->GetDesc(&techDesc)))
-				continue;
-
+	for (const auto& group : EffectReflection::Groups(*desc)) {
+		for (const auto index : group.techniques) {
+			const auto& technique = desc->techniques[index];
 			std::string key;
-			if (isNamedGroup) {
-				key = std::string(groupDesc.Name);
+			if (group.group) {
+				key = group.group->name;
 			} else {
-				std::string techName = techDesc.Name ? std::string(techDesc.Name) : ("technique" + std::to_string(t));
-
 				// ENB convention: numbered follow-up techniques (Name1, Name2, ...) belong to the base technique (Name)
-				std::string baseName = techName;
+				std::string baseName = technique.name;
 				while (!baseName.empty() && std::isdigit(static_cast<unsigned char>(baseName.back())))
 					baseName.pop_back();
 
-				if (!baseName.empty() && baseName != techName && techniques.contains(baseName))
+				if (!baseName.empty() && baseName != technique.name && techniques.contains(baseName))
 					key = baseName;
 				else
-					key = techName;
+					key = technique.name;
 			}
 
 			TechniqueInfo info;
-			info.technique.copy_from(technique);
-			info.renderTargetName = GetTechniqueAnnotation(technique, "RenderTarget");
-			info.passCount = techDesc.Passes;
+			info.name = technique.name;
+			if (effect)
+				info.fx11 = effect->GetTechniqueByName(technique.name.c_str());
+			info.renderTargetName = EffectReflection::ObjectAnnotation(technique.annotations, "RenderTarget");
+			info.passCount = static_cast<uint32_t>(technique.passes.size());
 
 			for (int bi = 0; bi < 16; ++bi) {
-				std::string bindVal = GetTechniqueAnnotation(technique, "UIBinding" + std::to_string(bi));
+				std::string bindVal = EffectReflection::ObjectAnnotation(technique.annotations, "UIBinding" + std::to_string(bi));
 				if (!bindVal.empty())
 					info.bindings.push_back({ bindVal, false });
-				std::string invVal = GetTechniqueAnnotation(technique, "UIInvBinding" + std::to_string(bi));
+				std::string invVal = EffectReflection::ObjectAnnotation(technique.annotations, "UIInvBinding" + std::to_string(bi));
 				if (!invVal.empty())
 					info.bindings.push_back({ invVal, true });
 			}
@@ -727,56 +742,28 @@ void Effect::LoadUITechniques()
 	uiTechniques.clear();
 	selectedTechniqueIndex = 0;
 
-	D3DX11_EFFECT_DESC effectDesc;
-	if (FAILED(effect->GetDesc(&effectDesc)))
-		return;
-
 	ENBExtender::LoadTechniqueDropdownMetadata(*this);
 
 	uint32_t defaultIndex = 0;
+	auto isDefault = [](const std::string& a_value) { return !a_value.empty() && a_value != "0" && a_value != "false"; };
 
-	for (UINT g = 0; g < effectDesc.Groups; ++g) {
-		auto group = effect->GetGroupByIndex(g);
-		if (!group || !group->IsValid())
-			continue;
-
-		D3DX11_GROUP_DESC groupDesc;
-		if (FAILED(group->GetDesc(&groupDesc)))
-			continue;
-
-		bool isNamedGroup = groupDesc.Name && groupDesc.Name[0];
-
-		if (isNamedGroup) {
-			std::string uiName = GetGroupAnnotation(group, "UIName");
+	for (const auto& group : EffectReflection::Groups(*desc)) {
+		if (group.group) {
+			std::string uiName = EffectReflection::ObjectAnnotation(group.group->annotations, "UIName");
 			if (uiName.empty())
 				continue;
-
-			std::string isDefault = GetGroupAnnotation(group, "UIDefault");
-			if (!isDefault.empty() && isDefault != "0" && isDefault != "false")
+			if (isDefault(EffectReflection::ObjectAnnotation(group.group->annotations, "UIDefault")))
 				defaultIndex = static_cast<uint32_t>(uiTechniques.size());
-
-			uiTechniques.push_back({ std::string(groupDesc.Name), uiName });
+			uiTechniques.push_back({ group.group->name, uiName });
 		} else {
-			for (UINT t = 0; t < groupDesc.Techniques; ++t) {
-				auto technique = group->GetTechniqueByIndex(t);
-				if (!technique || !technique->IsValid())
-					continue;
-
-				D3DX11_TECHNIQUE_DESC techDesc;
-				if (FAILED(technique->GetDesc(&techDesc)))
-					continue;
-
-				std::string uiName = GetTechniqueAnnotation(technique, "UIName");
+			for (const auto index : group.techniques) {
+				const auto& technique = desc->techniques[index];
+				std::string uiName = EffectReflection::ObjectAnnotation(technique.annotations, "UIName");
 				if (uiName.empty())
 					continue;
-
-				std::string techName = techDesc.Name ? std::string(techDesc.Name) : "";
-
-				std::string isDefault = GetTechniqueAnnotation(technique, "UIDefault");
-				if (!isDefault.empty() && isDefault != "0" && isDefault != "false")
+				if (isDefault(EffectReflection::ObjectAnnotation(technique.annotations, "UIDefault")))
 					defaultIndex = static_cast<uint32_t>(uiTechniques.size());
-
-				uiTechniques.push_back({ techName, uiName });
+				uiTechniques.push_back({ technique.name, uiName });
 			}
 		}
 	}
@@ -803,44 +790,24 @@ ID3D11RenderTargetView* Effect::GetRenderTargetView(const std::string& renderTar
 
 void Effect::LoadUIVariables()
 {
-	D3DX11_EFFECT_DESC effectDesc;
-	if (FAILED(effect->GetDesc(&effectDesc)))
-		return;
-
 	uiVariables.clear();
 
 	std::vector<std::string> groupStack;
 
-	for (UINT i = 0; i < effectDesc.GlobalVariables; ++i) {
-		auto variable = effect->GetVariableByIndex(i);
-		if (!variable || !variable->IsValid())
-			continue;
-
-		D3DX11_EFFECT_VARIABLE_DESC varDesc;
-		if (FAILED(variable->GetDesc(&varDesc)))
-			continue;
-
-		D3DX11_EFFECT_TYPE_DESC typeDesc;
-		auto effectType = variable->GetType();
-		if (FAILED(effectType->GetDesc(&typeDesc)))
-			continue;
-
-		if (typeDesc.Class == D3D_SVC_OBJECT && typeDesc.Type == D3D_SVT_STRING) {
-			ENBExtender::ProcessExtenderStringVariable(variable, varDesc, groupStack, *this);
+	for (const auto* variable : EffectReflection::Globals(*desc)) {
+		if (variable->type.cls == org::services::fx::TypeClass::String) {
+			ENBExtender::ProcessExtenderStringVariable(*variable, groupStack, *this);
 			continue;
 		}
 
-		auto externBinding = GetUIAnnotation(variable, "ExternBinding");
+		auto externBinding = EffectReflection::VariableAnnotation(variable->annotations, "ExternBinding");
 		if (!externBinding.empty()) {
-			ExternBindingInfo eb;
-			eb.bindingName = externBinding;
-			eb.variable.copy_from(variable);
-			externBindings.push_back(std::move(eb));
+			externBindings.push_back({ std::move(externBinding), GetValue(variable->name) });
 			continue;
 		}
 
 		UIVariable uiVar = {};
-		if (ENBExtender::CreateUIVariable(uiVar, variable, varDesc, typeDesc, groupStack, *this)) {
+		if (ENBExtender::CreateUIVariable(uiVar, *variable, GetValue(variable->name), groupStack, *this)) {
 			LoadUIVariableValue(uiVar);
 			CaptureDefaultValue(uiVar);
 			uiVariables.push_back(std::move(uiVar));
@@ -850,100 +817,6 @@ void Effect::LoadUIVariables()
 	ENBExtender::InsertUIDefines(*this);
 
 	logger::info("[EFFECTS11] Loaded {} UI variables for effect '{}'", uiVariables.size(), GetName());
-}
-
-static std::string ReadAnnotationValue(ID3DX11EffectVariable* annotation)
-{
-	if (!annotation || !annotation->IsValid())
-		return "";
-
-	auto stringVar = annotation->AsString();
-	if (stringVar && stringVar->IsValid()) {
-		LPCSTR value = nullptr;
-		if (SUCCEEDED(stringVar->GetString(&value)) && value)
-			return std::string(value);
-	}
-
-	auto scalarVar = annotation->AsScalar();
-	if (scalarVar && scalarVar->IsValid()) {
-		auto annType = annotation->GetType();
-		D3DX11_EFFECT_TYPE_DESC typeDesc;
-		if (annType && SUCCEEDED(annType->GetDesc(&typeDesc))) {
-			switch (typeDesc.Type) {
-			case D3D_SVT_INT:
-				{
-					int v;
-					if (SUCCEEDED(scalarVar->GetInt(&v)))
-						return std::to_string(v);
-					break;
-				}
-			case D3D_SVT_FLOAT:
-				{
-					float v;
-					if (SUCCEEDED(scalarVar->GetFloat(&v)))
-						return std::to_string(v);
-					break;
-				}
-			case D3D_SVT_BOOL:
-				{
-					bool v;
-					if (SUCCEEDED(scalarVar->GetBool(&v)))
-						return std::to_string(v ? 1 : 0);
-					break;
-				}
-			default:
-				break;
-			}
-		}
-		int intValue;
-		if (SUCCEEDED(scalarVar->GetInt(&intValue)))
-			return std::to_string(intValue);
-	}
-	return "";
-}
-
-std::string Effect::GetUIAnnotation(ID3DX11EffectVariable* variable, const std::string& annotationName)
-{
-	if (!variable)
-		return "";
-
-	auto annotation = variable->GetAnnotationByName(annotationName.c_str());
-	if (annotation && annotation->IsValid()) {
-		auto result = ReadAnnotationValue(annotation);
-		if (!result.empty())
-			return result;
-	}
-
-	D3DX11_EFFECT_VARIABLE_DESC varDesc;
-	if (FAILED(variable->GetDesc(&varDesc)))
-		return "";
-	for (UINT i = 0; i < varDesc.Annotations; ++i) {
-		auto ann = variable->GetAnnotationByIndex(i);
-		if (!ann || !ann->IsValid())
-			continue;
-		D3DX11_EFFECT_VARIABLE_DESC annDesc;
-		if (FAILED(ann->GetDesc(&annDesc)))
-			continue;
-		if (_stricmp(annDesc.Name, annotationName.c_str()) == 0)
-			return ReadAnnotationValue(ann);
-	}
-	return "";
-}
-
-std::string Effect::GetTechniqueAnnotation(ID3DX11EffectTechnique* technique, const std::string& annotationName)
-{
-	if (!technique)
-		return "";
-	auto annotation = technique->GetAnnotationByName(annotationName.c_str());
-	return ReadAnnotationValue(annotation);
-}
-
-std::string Effect::GetGroupAnnotation(ID3DX11EffectGroup* group, const std::string& annotationName)
-{
-	if (!group)
-		return "";
-	auto annotation = group->GetAnnotationByName(annotationName.c_str());
-	return ReadAnnotationValue(annotation);
 }
 
 bool Effect::IsPerComponentVector(const UIVariable& uiVar)
@@ -987,18 +860,18 @@ void Effect::LoadUIVariableValue(UIVariable& uiVar)
 {
 	switch (uiVar.type) {
 	case UIVariableType::Float:
-		uiVar.effectVariable->AsScalar()->GetFloat(&uiVar.floatValue);
+		uiVar.value.GetFloat(uiVar.floatValue);
 		break;
 	case UIVariableType::Int:
-		uiVar.effectVariable->AsScalar()->GetInt(&uiVar.intValue);
+		uiVar.value.GetInt(uiVar.intValue);
 		break;
 	case UIVariableType::Bool:
-		uiVar.effectVariable->AsScalar()->GetBool(&uiVar.boolValue);
+		uiVar.value.GetBool(uiVar.boolValue);
 		break;
 	case UIVariableType::Float2:
 	case UIVariableType::Float3:
 	case UIVariableType::Float4:
-		uiVar.effectVariable->AsVector()->GetFloatVector(uiVar.vectorValue);
+		uiVar.value.GetFloatVector(uiVar.vectorValue);
 		break;
 	}
 }
@@ -1009,13 +882,11 @@ void Effect::LoadVariableFromString(UIVariable& uiVar, const std::string& value)
 		switch (uiVar.type) {
 		case UIVariableType::Float:
 			uiVar.floatValue = std::stof(value);
-			if (uiVar.effectVariable)
-				uiVar.effectVariable->AsScalar()->SetFloat(uiVar.floatValue);
+			uiVar.value.SetFloat(uiVar.floatValue);
 			break;
 		case UIVariableType::Int:
 			uiVar.intValue = std::stoi(value);
-			if (uiVar.effectVariable)
-				uiVar.effectVariable->AsScalar()->SetInt(uiVar.intValue);
+			uiVar.value.SetInt(uiVar.intValue);
 			break;
 		case UIVariableType::Bool:
 			{
@@ -1027,8 +898,7 @@ void Effect::LoadVariableFromString(UIVariable& uiVar, const std::string& value)
 					uiVar.boolValue = false;
 				else
 					uiVar.boolValue = std::stoi(value) != 0;
-				if (uiVar.effectVariable)
-					uiVar.effectVariable->AsScalar()->SetBool(uiVar.boolValue);
+				uiVar.value.SetBool(uiVar.boolValue);
 			}
 			break;
 		case UIVariableType::Float2:
@@ -1044,8 +914,7 @@ void Effect::LoadVariableFromString(UIVariable& uiVar, const std::string& value)
 					if (ss.peek() == ',')
 						ss >> sep;
 				}
-				if (uiVar.effectVariable)
-					uiVar.effectVariable->AsVector()->SetFloatVector(uiVar.vectorValue);
+				uiVar.value.SetFloatVector(uiVar.vectorValue);
 			}
 			break;
 		}
@@ -1057,23 +926,23 @@ void Effect::LoadVariableFromString(UIVariable& uiVar, const std::string& value)
 void Effect::UpdateUIVariables()
 {
 	for (auto& uiVar : uiVariables) {
-		if (!uiVar.effectVariable)
+		if (!uiVar.value)
 			continue;
 
 		switch (uiVar.type) {
 		case UIVariableType::Float:
-			uiVar.effectVariable->AsScalar()->SetFloat(uiVar.floatValue);
+			uiVar.value.SetFloat(uiVar.floatValue);
 			break;
 		case UIVariableType::Int:
-			uiVar.effectVariable->AsScalar()->SetInt(uiVar.intValue);
+			uiVar.value.SetInt(uiVar.intValue);
 			break;
 		case UIVariableType::Bool:
-			uiVar.effectVariable->AsScalar()->SetBool(uiVar.boolValue);
+			uiVar.value.SetBool(uiVar.boolValue);
 			break;
 		case UIVariableType::Float2:
 		case UIVariableType::Float3:
 		case UIVariableType::Float4:
-			uiVar.effectVariable->AsVector()->SetFloatVector(uiVar.vectorValue);
+			uiVar.value.SetFloatVector(uiVar.vectorValue);
 			break;
 		}
 	}
@@ -1085,39 +954,17 @@ void Effect::RenderImGui()
 {
 }
 
-void Effect::EnumerateAllVariables()
+EffectValue Effect::GetValue(const std::string& name)
 {
-	D3DX11_EFFECT_DESC effectDesc;
-	if (FAILED(effect->GetDesc(&effectDesc)))
-		return;
-
-	variables.clear();
-
-	for (UINT i = 0; i < effectDesc.GlobalVariables; ++i) {
-		auto variable = effect->GetVariableByIndex(i);
-		if (!variable || !variable->IsValid())
-			continue;
-
-		D3DX11_EFFECT_VARIABLE_DESC varDesc;
-		if (FAILED(variable->GetDesc(&varDesc)))
-			continue;
-
-		variables[varDesc.Name].copy_from(variable);
-	}
-}
-
-ID3DX11EffectVariable* Effect::GetCachedVariable(const std::string& name)
-{
-	if (!effect)
-		return nullptr;
-
-	auto it = variableCache.find(name);
-	if (it != variableCache.end())
+	if (const auto it = valueCache.find(name); it != valueCache.end())
 		return it->second;
-
-	auto variable = effect->GetVariableByName(name.c_str());
-	variableCache[name] = variable;
-	return variable;
+	EffectValue value;
+	if (effect)
+		value = EffectValue(effect->GetVariableByName(name.c_str()));
+	else if (values)
+		value = EffectValue(values->Find(name));
+	valueCache[name] = value;
+	return value;
 }
 
 TextureManager::Texture* Effect::GetCachedCommonTexture(const std::string& name)
@@ -1133,58 +980,26 @@ TextureManager::Texture* Effect::GetCachedCommonTexture(const std::string& name)
 
 void Effect::ClearVariableCache()
 {
-	variableCache.clear();
+	valueCache.clear();
 	commonTexturePointerCache.clear();
 	rtvDimensionCache.clear();
 }
 
 bool Effect::SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource)
 {
-	auto variable = GetCachedVariable(variableName);
-	if (variable) {
-		auto srVar = variable->AsShaderResource();
-		if (srVar && srVar->IsValid()) {
-			srVar->SetResource(resource);
-			return true;
-		}
-	}
-	return false;
-}
-
-bool Effect::SetShaderResourceVariable(ID3DX11Effect* effect, const std::string& variableName, ID3D11ShaderResourceView* resource)
-{
-	if (!effect)
+	auto* variable = GetValue(variableName).Fx11();
+	if (!variable)
 		return false;
-
-	auto variable = effect->GetVariableByName(variableName.c_str())->AsShaderResource();
-	if (variable && variable->IsValid()) {
-		variable->SetResource(resource);
-		return true;
-	}
-	return false;
-}
-
-bool Effect::SetVectorVariable(ID3DX11Effect* effect, const std::string& variableName, const void* data, uint32_t size)
-{
-	if (!effect)
+	auto* srVar = variable->AsShaderResource();
+	if (!srVar || !srVar->IsValid())
 		return false;
-
-	auto variable = effect->GetVariableByName(variableName.c_str());
-	if (variable && variable->IsValid()) {
-		variable->SetRawValue(data, 0, size);
-		return true;
-	}
-	return false;
+	srVar->SetResource(resource);
+	return true;
 }
 
 bool Effect::SetVectorVariable(const std::string& variableName, const void* data, uint32_t size)
 {
-	auto variable = GetCachedVariable(variableName);
-	if (variable && variable->IsValid()) {
-		variable->SetRawValue(data, 0, size);
-		return true;
-	}
-	return false;
+	return GetValue(variableName).SetRawValue(data, 0, size);
 }
 
 TextureManager::Texture Effect::CreateTexture(uint32_t width, uint32_t height, DXGI_FORMAT format, const std::string& debugName)
@@ -1212,34 +1027,32 @@ void Effect::UpdateExternBindings()
 	auto invWvp = fb.GetCameraViewProjInverse();
 
 	for (auto& eb : externBindings) {
-		if (!eb.variable)
-			continue;
-		auto* vec = eb.variable->AsVector();
-		if (!vec || !vec->IsValid())
+		const auto& vec = eb.variable;
+		if (!vec)
 			continue;
 
 		if (eb.bindingName == "InvCamRotMatColumn0")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&invView.m[0]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&invView.m[0]));
 		else if (eb.bindingName == "InvCamRotMatColumn1")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&invView.m[1]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&invView.m[1]));
 		else if (eb.bindingName == "InvCamRotMatColumn2")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&invView.m[2]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&invView.m[2]));
 		else if (eb.bindingName == "WVPMatColumn0")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&wvp.m[0]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&wvp.m[0]));
 		else if (eb.bindingName == "WVPMatColumn1")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&wvp.m[1]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&wvp.m[1]));
 		else if (eb.bindingName == "WVPMatColumn2")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&wvp.m[2]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&wvp.m[2]));
 		else if (eb.bindingName == "WVPMatColumn3")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&wvp.m[3]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&wvp.m[3]));
 		else if (eb.bindingName == "InvWVPMatColumn0")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&invWvp.m[0]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&invWvp.m[0]));
 		else if (eb.bindingName == "InvWVPMatColumn1")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&invWvp.m[1]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&invWvp.m[1]));
 		else if (eb.bindingName == "InvWVPMatColumn2")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&invWvp.m[2]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&invWvp.m[2]));
 		else if (eb.bindingName == "InvWVPMatColumn3")
-			vec->SetFloatVector(reinterpret_cast<const float*>(&invWvp.m[3]));
+			vec.SetFloatVector(reinterpret_cast<const float*>(&invWvp.m[3]));
 	}
 }
 

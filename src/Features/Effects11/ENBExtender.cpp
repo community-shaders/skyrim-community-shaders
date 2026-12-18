@@ -7,7 +7,8 @@
 #include <sstream>
 #include <unordered_set>
 
-#include "Features/Effects11/ORG/FxSourceText.h"
+#include <ORGModuleServices/Fx/FxSourceText.h>
+#include "Effects/EffectReflection.h"
 #include "Features/Effects11/ShaderPatches.h"
 #include "Globals.h"
 #include "Overlays/PresetOverlays.h"
@@ -58,15 +59,16 @@ namespace ENBExtender
 		return (it != effect.sourceOrderMap.end()) ? it->second : INT_MAX;
 	}
 
-	static std::string GetStringVariableValue(ID3DX11EffectVariable* variable)
+	/** @brief A string global's value; empty for any other variable. */
+	static std::string GetStringVariableValue(const org::services::fx::Variable& variable)
 	{
-		auto* strVar = variable->AsString();
-		if (strVar && strVar->IsValid()) {
-			LPCSTR val = nullptr;
-			if (SUCCEEDED(strVar->GetString(&val)) && val && val[0] != '\0')
-				return val;
-		}
-		return {};
+		return variable.type.cls == org::services::fx::TypeClass::String ? variable.initializerText : std::string();
+	}
+
+	/** @brief A variable's annotation, as FX11's GetUIAnnotation read it. */
+	static std::string GetAnnotation(const org::services::fx::Variable& variable, const char* name)
+	{
+		return EffectReflection::VariableAnnotation(variable.annotations, name);
 	}
 
 	int SafeStoi(const std::string& s, int fallback)
@@ -342,14 +344,14 @@ namespace ENBExtender
 
 	void StripStringifyDefines(std::string& source, std::vector<std::string>& macroNames)
 	{
-		OrgFx::SourceText::StripStringifyDefines(source, macroNames);
+		org::services::fx::SourceText::StripStringifyDefines(source, macroNames);
 	}
 
 	void ExpandStringifyMacros(std::string& source, const std::vector<std::string>& macroNames)
 	{
 		for (auto& name : macroNames)
 			logger::debug("[ENBEXTENDER] Expanding stringification macro: {}", name);
-		OrgFx::SourceText::ExpandStringifyMacros(source, macroNames);
+		org::services::fx::SourceText::ExpandStringifyMacros(source, macroNames);
 	}
 
 	// Source-based group scoping (compiled effect reorders variable types, so source text is the ground truth for declaration order)
@@ -431,12 +433,12 @@ namespace ENBExtender
 
 	// Group metadata tracking
 
-	static void CollectGroupMeta(const std::string& groupPath, ID3DX11EffectVariable* variable, Effect& effect)
+	static void CollectGroupMeta(const std::string& groupPath, const org::services::fx::Variable& variable, Effect& effect)
 	{
 		if (groupPath.empty())
 			return;
 		auto& gm = effect.groupMeta[groupPath];
-		auto get = [&](const char* name) { return effect.GetUIAnnotation(variable, name); };
+		auto get = [&](const char* name) { return GetAnnotation(variable, name); };
 		if (gm.displayName.empty()) {
 			auto s = get("UIGroupName");
 			if (!s.empty())
@@ -463,10 +465,10 @@ namespace ENBExtender
 
 	// Shared annotation application (file-local, used by CreateUIVariable and ProcessExtenderStringVariable)
 
-	static void ApplyAnnotations(Effect::UIVariable& uiVar, ID3DX11EffectVariable* variable,
+	static void ApplyAnnotations(Effect::UIVariable& uiVar, const org::services::fx::Variable& variable,
 		const std::vector<std::string>& groupStack, Effect& effect)
 	{
-		auto get = [&](const char* name) { return effect.GetUIAnnotation(variable, name); };
+		auto get = [&](const char* name) { return GetAnnotation(variable, name); };
 
 		auto explicitGroup = get("UIGroup");
 		uiVar.group = ResolveGroup(uiVar.name, explicitGroup, groupStack, effect);
@@ -542,11 +544,11 @@ namespace ENBExtender
 
 	// CreateUIVariable — consolidated annotation reading for compiled effect variables
 
-	bool CreateUIVariable(Effect::UIVariable& out, ID3DX11EffectVariable* variable,
-		const D3DX11_EFFECT_VARIABLE_DESC& varDesc, const D3DX11_EFFECT_TYPE_DESC& typeDesc,
+	bool CreateUIVariable(Effect::UIVariable& out, const org::services::fx::Variable& variable, const EffectValue& value,
 		const std::vector<std::string>& groupStack, Effect& effect)
 	{
-		auto get = [&](const char* name) { return effect.GetUIAnnotation(variable, name); };
+		namespace fx = org::services::fx;
+		auto get = [&](const char* name) { return GetAnnotation(variable, name); };
 
 		std::string uiName = get("UIName");
 		if (uiName.empty())
@@ -555,30 +557,30 @@ namespace ENBExtender
 			Trim(uiName);
 
 		out = {};
-		out.name = varDesc.Name;
+		out.name = variable.name;
 		out.displayName = uiName;
-		out.effectVariable.copy_from(variable);
+		out.value = value;
 
-		if (typeDesc.Class == D3D_SVC_SCALAR) {
-			switch (typeDesc.Type) {
-			case D3D_SVT_FLOAT:
+		// Scalars of FX11's D3D_SVT_FLOAT (half too), INT and BOOL; float vectors of 2 to 4 components that are not arrays.
+		const auto& type = variable.type;
+		if (type.cls != fx::TypeClass::Numeric || type.matrix)
+			return false;
+		const bool isFloat = type.scalar == fx::Scalar::Float || type.scalar == fx::Scalar::Half;
+		if (!EffectReflection::IsVector(type)) {
+			if (isFloat)
 				out.type = Effect::UIVariableType::Float;
-				break;
-			case D3D_SVT_INT:
+			else if (type.scalar == fx::Scalar::Int)
 				out.type = Effect::UIVariableType::Int;
-				break;
-			case D3D_SVT_BOOL:
+			else if (type.scalar == fx::Scalar::Bool)
 				out.type = Effect::UIVariableType::Bool;
-				break;
-			default:
+			else
 				return false;
-			}
-		} else if (typeDesc.Class == D3D_SVC_VECTOR && typeDesc.Type == D3D_SVT_FLOAT && typeDesc.Elements == 0) {
-			if (typeDesc.Columns == 2)
+		} else if (isFloat && variable.arraySize == 0) {
+			if (type.cols == 2)
 				out.type = Effect::UIVariableType::Float2;
-			else if (typeDesc.Columns == 3)
+			else if (type.cols == 3)
 				out.type = Effect::UIVariableType::Float3;
-			else if (typeDesc.Columns == 4)
+			else if (type.cols == 4)
 				out.type = Effect::UIVariableType::Float4;
 			else
 				return false;
@@ -633,10 +635,9 @@ namespace ENBExtender
 
 	// ProcessExtenderStringVariable
 
-	bool ProcessExtenderStringVariable(ID3DX11EffectVariable* variable, const D3DX11_EFFECT_VARIABLE_DESC& varDesc,
-		std::vector<std::string>& groupStack, Effect& effect)
+	bool ProcessExtenderStringVariable(const org::services::fx::Variable& variable, std::vector<std::string>& groupStack, Effect& effect)
 	{
-		auto get = [&](const char* name) { return effect.GetUIAnnotation(variable, name); };
+		auto get = [&](const char* name) { return GetAnnotation(variable, name); };
 
 		if (IsTruthy(get("UIGroupBegin"))) {
 			std::string groupName = GetStringVariableValue(variable);
@@ -657,9 +658,9 @@ namespace ENBExtender
 
 		if (IsTruthy(get("UISeparator"))) {
 			Effect::SeparatorInfo sep;
-			sep.name = varDesc.Name;
-			sep.group = ResolveGroup(varDesc.Name, get("UIGroup"), groupStack, effect);
-			sep.sourceOrder = GetSourceOrder(varDesc.Name, effect);
+			sep.name = variable.name;
+			sep.group = ResolveGroup(variable.name, get("UIGroup"), groupStack, effect);
+			sep.sourceOrder = GetSourceOrder(variable.name, effect);
 			auto orderStr = get("UIOrdering");
 			if (!orderStr.empty()) {
 				sep.ordering = SafeStoi(orderStr);
@@ -678,7 +679,7 @@ namespace ENBExtender
 			return true;
 
 		Effect::UIVariable labelVar = {};
-		labelVar.name = varDesc.Name;
+		labelVar.name = variable.name;
 		labelVar.displayName = labelText;
 		labelVar.isLabel = true;
 		ApplyAnnotations(labelVar, variable, groupStack, effect);
@@ -788,44 +789,24 @@ namespace ENBExtender
 
 	void LoadTechniqueDropdownMetadata(Effect& effect)
 	{
-		if (!effect.IsCompiled())
+		if (!effect.desc)
 			return;
-		auto* fx = effect.GetEffect();
-		if (!fx)
-			return;
-		D3DX11_EFFECT_DESC effectDesc;
-		if (FAILED(fx->GetDesc(&effectDesc)))
-			return;
+		const auto& desc = *effect.desc;
 
-		ID3DX11EffectGroup* annotationGroup = nullptr;
-		ID3DX11EffectTechnique* annotationTechnique = nullptr;
-
-		for (UINT g = 0; g < effectDesc.Groups; ++g) {
-			auto* group = fx->GetGroupByIndex(g);
-			if (!group || !group->IsValid())
-				continue;
-			D3DX11_GROUP_DESC groupDesc;
-			if (FAILED(group->GetDesc(&groupDesc)))
-				continue;
-
-			if (groupDesc.Name && groupDesc.Name[0]) {
-				annotationGroup = group;
+		// The first named fxgroup's annotations, else those of the first technique outside any.
+		const org::services::fx::Annotations* annotations = nullptr;
+		for (const auto& group : EffectReflection::Groups(desc)) {
+			if (group.group) {
+				annotations = &group.group->annotations;
 				break;
-			} else if (!annotationTechnique && groupDesc.Techniques > 0) {
-				auto* tech = group->GetTechniqueByIndex(0);
-				if (tech && tech->IsValid())
-					annotationTechnique = tech;
 			}
+			if (!annotations && !group.techniques.empty())
+				annotations = &desc.techniques[group.techniques.front()].annotations;
 		}
-
-		if (!annotationGroup && !annotationTechnique)
+		if (!annotations)
 			return;
 
-		auto get = [&](const char* name) -> std::string {
-			if (annotationGroup)
-				return Effect::GetGroupAnnotation(annotationGroup, name);
-			return Effect::GetTechniqueAnnotation(annotationTechnique, name);
-		};
+		auto get = [&](const char* name) { return EffectReflection::ObjectAnnotation(*annotations, name); };
 
 		auto str = [&](const char* name, std::string& out) { auto s = get(name); if (!s.empty()) out = s; };
 		auto flag = [&](const char* name, bool& out) { auto s = get(name); if (!s.empty()) out = IsTruthy(s); };
@@ -846,7 +827,7 @@ namespace ENBExtender
 
 	void StripLineDirectives(std::string& source)
 	{
-		OrgFx::SourceText::StripLineDirectives(source);
+		org::services::fx::SourceText::StripLineDirectives(source);
 	}
 
 	static std::string ReadAndProcessInclude(const std::filesystem::path& fullPath,
@@ -1085,7 +1066,7 @@ namespace ENBExtender
 
 	bool IsEncryptedSource(std::string_view source)
 	{
-		return OrgFx::SourceText::IsEncrypted(source);
+		return org::services::fx::SourceText::IsEncrypted(source);
 	}
 
 	/** @brief Maps the game root's enbseries onto the selected preset's for one ENBExt_Compile call. */
@@ -1303,27 +1284,22 @@ namespace ENBExtender
 	static std::vector<std::string> CollectGroupScopes(Effect& effect)
 	{
 		std::vector<std::string> scopes{ std::string{} };
-		D3DX11_EFFECT_DESC effectDesc;
-		if (FAILED(effect.effect->GetDesc(&effectDesc)))
+		if (!effect.desc)
 			return scopes;
 
 		std::vector<std::string> groupStack;
-		for (UINT i = 0; i < effectDesc.GlobalVariables; ++i) {
-			auto* variable = effect.effect->GetVariableByIndex(i);
-			D3DX11_EFFECT_TYPE_DESC typeDesc;
-			if (!variable || !variable->IsValid() || FAILED(variable->GetType()->GetDesc(&typeDesc)))
-				continue;
-			if (typeDesc.Class != D3D_SVC_OBJECT || typeDesc.Type != D3D_SVT_STRING)
+		for (const auto* variable : EffectReflection::Globals(*effect.desc)) {
+			if (variable->type.cls != org::services::fx::TypeClass::String)
 				continue;
 
-			if (IsTruthy(effect.GetUIAnnotation(variable, "UIGroupBegin"))) {
-				std::string groupName = GetStringVariableValue(variable);
+			if (IsTruthy(GetAnnotation(*variable, "UIGroupBegin"))) {
+				std::string groupName = GetStringVariableValue(*variable);
 				if (groupName.empty())
-					groupName = effect.GetUIAnnotation(variable, "UIGroup");
+					groupName = GetAnnotation(*variable, "UIGroup");
 				if (groupName.empty())
 					continue;
 				groupStack.push_back(groupName);
-			} else if (IsTruthy(effect.GetUIAnnotation(variable, "UIGroupEnd")) && !groupStack.empty()) {
+			} else if (IsTruthy(GetAnnotation(*variable, "UIGroupEnd")) && !groupStack.empty()) {
 				groupStack.pop_back();
 			} else {
 				continue;
@@ -1342,7 +1318,7 @@ namespace ENBExtender
 
 		std::vector<Effect::UIVariable*> vars;
 		for (auto& uiVar : effect.uiVariables)
-			if (!uiVar.isLabel && !uiVar.isDefine && !uiVar.isTopLevel && uiVar.group.empty() && uiVar.uniqueName.empty() && uiVar.effectVariable)
+			if (!uiVar.isLabel && !uiVar.isDefine && !uiVar.isTopLevel && uiVar.group.empty() && uiVar.uniqueName.empty() && uiVar.value)
 				vars.push_back(&uiVar);
 		if (vars.empty())
 			return;

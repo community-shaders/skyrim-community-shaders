@@ -444,9 +444,6 @@ include(cmake/RenderGraph.cmake)
 # The persistent shader cache.
 include("${CS_ORG_ROOT}/ORGModuleServices/cmake/ShaderStore.cmake")
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::ShaderStore)
-# tree-sitter and its HLSL grammar, for Effects11's DXC rewrites of preset text (src/Features/Effects11/ORG/FxRewrite.cpp).
-include(cmake/TreeSitterHlsl.cmake)
-target_link_libraries(${PROJECT_NAME} PRIVATE cs_tree_sitter_hlsl)
 
 # #######################################################################################################################
 # # Feature version detection
@@ -967,7 +964,7 @@ set(_DXVK_LICENSE "${CMAKE_SOURCE_DIR}/extern/dxvk/LICENSE")
 set(_FFX_LICENSE "${CMAKE_SOURCE_DIR}/extern/Streamline/external/fidelityfx-sdk/LICENSE.txt")
 set(_XESS_LICENSE "${CMAKE_SOURCE_DIR}/extern/Streamline/external/xess/LICENSE.txt")
 set(_XESS_THIRD_PARTY_NOTICES "${CMAKE_SOURCE_DIR}/extern/Streamline/external/xess/third-party-programs.txt")
-# Linked into the plugin (cmake/TreeSitterHlsl.cmake), both MIT.
+# Linked into the plugin (cmake/TreeSitter.cmake; the grammar through ORGModuleServices::Fx), both MIT.
 set(_TREE_SITTER_LICENSE "${CMAKE_SOURCE_DIR}/extern/tree-sitter/LICENSE")
 set(_TREE_SITTER_HLSL_LICENSE "${CMAKE_SOURCE_DIR}/extern/tree-sitter-hlsl/LICENSE")
 install(

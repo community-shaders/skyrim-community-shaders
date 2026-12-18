@@ -10,9 +10,8 @@
 
 #include <cstring>
 
-#include "FxLower.h"
-#include "FxParser.h"
-#include "FxRewrite.h"
+#include <ORGModuleServices/Fx/FxLower.h>
+#include <ORGModuleServices/Fx/FxValues.h>
 
 #include "Features/Effects11.h"
 #include "Features/Effects11/EffectManager.h"
@@ -60,6 +59,8 @@
 #include <unordered_map>
 #include <variant>
 #include <vector>
+
+namespace OrgFx = org::services::fx;
 
 namespace
 {
@@ -276,14 +277,6 @@ namespace
 		}
 	};
 
-	/** @brief Copied into a pass's region every frame. */
-	struct ValueCopy
-	{
-		ID3DX11EffectVariable* variable = nullptr;
-		std::uint32_t offset = 0;
-		std::uint32_t size = 0;
-	};
-
 	/**
 	* @brief FX11's Apply sets only the states a pass names, so a pass that names none keeps the last one set.
 	* Depth-stencil state does nothing here because Effects11 binds no depth view.
@@ -323,14 +316,13 @@ namespace
 	struct FxEffect
 	{
 		EffectBase* fx11 = nullptr;
-		winrt::com_ptr<ID3DX11Effect> compiled;
-		std::string text;  // FX11's preprocessed text after the DXC rewrites (FxRewrite.h): what desc and lowered are made from
+		std::shared_ptr<OrgFx::Values> compiled;  // the effect's values as loaded; a reload makes new ones
+		std::string text;                         // the effect's text after the DXC rewrites: what desc and lowered are made from
 		bool built = false;
 		bool ok = false;
 		std::string reason;
 		OrgFx::EffectDesc desc;
 		OrgFx::LoweredEffect lowered;
-		std::vector<ValueCopy> values;
 		std::int32_t screenSize = -1;
 		std::uint32_t screenSizeBytes = 0;
 		std::vector<org::OwnedDescriptorBinding> samplers;  // per resource slot, empty for textures
@@ -451,8 +443,8 @@ namespace
 	struct EffectValues
 	{
 		EffectBase* fx11 = nullptr;
-		winrt::com_ptr<ID3DX11Effect> compiled;  // keeps the variables below alive
-		std::vector<ValueCopy> values;
+		std::shared_ptr<OrgFx::Values> compiled;  // kept, so a shape planned before a reload still reads the values it was planned for
+		std::vector<OrgFx::ValueRegion> regions;  // each constant buffer's place in a pass's region
 		std::uint32_t valuesSize = 0;
 		std::int32_t screenSize = -1;
 		std::uint32_t screenSizeBytes = 0;
@@ -799,17 +791,8 @@ namespace
 		return fx11 ? fx11->GetSelectedTechnique() : std::string();
 	}
 
-	std::string TechniqueName(ID3DX11EffectTechnique* a_technique)
-	{
-		D3DX11_TECHNIQUE_DESC desc{};
-		if (!a_technique || FAILED(a_technique->GetDesc(&desc)) || !desc.Name)
-			return {};
-		return desc.Name;
-	}
-
 	/**
-	* @brief What the last tonemap found that is not a variable yet: which targets it reads and writes, and FX11's compiled
-	* effects. Both keys read it from the revision. The engine's slots are stable, so the targets change only when the tonemap
+	* @brief What the last tonemap found that is not a variable yet: which targets it reads and writes, and the loaded effects. Both keys read it from the revision. The engine's slots are stable, so the targets change only when the tonemap
 	* names other ones, and their formats with them.
 	*/
 	struct FxSeen
@@ -817,7 +800,7 @@ namespace
 		Res input, output;
 		rhi::Format inputFormat = rhi::Format::Unknown;
 		rhi::Format outputFormat = rhi::Format::Unknown;
-		std::array<const void*, kEffects> compiled{};  // each effect's ID3DX11Effect, null while it is not compiled
+		std::array<const void*, kEffects> compiled{};  // each effect's values, null while it is not loaded
 		bool ready = false;                            // the manager is initialized with a preset loaded
 
 		bool operator==(const FxSeen&) const = default;
@@ -980,48 +963,18 @@ struct ORGFxRuntime::Impl
 			return false;
 		};
 		auto* fx11 = e.fx11;
-		if (!fx11 || !fx11->IsCompiled() || !fx11->GetEffect())
-			return fail("FX11 did not compile it");
-		if (fx11->preprocessedSource.empty())
-			return fail("no preprocessed text (an encrypted preset, or only FX11's raw-source fallback compiled it)");
-		auto rewrite = OrgFx::RewriteForDxc(fx11->preprocessedSource);
-		for (const auto& d : rewrite.diagnostics)
-			logger::info("[ORG] Effects11: {} line {}: {}", e.Name(), d.line, d.message);
-		e.text = std::move(rewrite.text);
-		const auto& text = e.text;
-
-		e.desc = OrgFx::Parse(text);
-		if (e.desc.Count(OrgFx::Severity::Error))
-			return fail("parse error, " + FirstError(e.desc.diagnostics));
-		e.lowered = OrgFx::LowerEffect(text, e.desc);
+		if (!fx11 || !fx11->IsCompiled() || !fx11->desc || !fx11->values)
+			return fail("it did not load");
+		// Effect::LoadFXFile parsed the rewritten text for the UI, and its values are laid out by the same parse.
+		e.text = fx11->preprocessedSource;
+		e.desc = *fx11->desc;
+		e.compiled = fx11->values;
+		e.lowered = OrgFx::LowerEffect(e.text, e.desc);
 		if (!e.lowered.ok)
 			return fail("lowering failed, " + FirstError(e.lowered.diagnostics));
-
-		// FX11 keeps the values, so its $Globals and cbuffers must match the lowered layout. Offsets are from each cbuffer's start.
-		auto* effect = fx11->GetEffect();
-		e.compiled.copy_from(effect);
-		for (const auto& v : e.desc.variables) {
-			if (v.bufferOffset < 0 || v.modifiers.isStatic)
-				continue;
-			const auto region = RegionOf(e.lowered, v.cbuffer);
-			if (!region)
-				return fail(fmt::format("'{}' is in cbuffer '{}', which the lowering has no region for", v.name, v.cbuffer));
-			auto* variable = effect->GetVariableByName(v.name.c_str());
-			if (!variable || !variable->IsValid())
-				return fail(fmt::format("FX11 has no variable '{}'", v.name));
-			D3DX11_EFFECT_VARIABLE_DESC variableDesc{};
-			D3DX11_EFFECT_TYPE_DESC typeDesc{};
-			if (FAILED(variable->GetDesc(&variableDesc)) || FAILED(variable->GetType()->GetDesc(&typeDesc)))
-				return fail(fmt::format("FX11 cannot describe '{}'", v.name));
-			if (variableDesc.BufferOffset != static_cast<std::uint32_t>(v.bufferOffset))
-				return fail(fmt::format("'{}' is at byte {} of FX11's $Globals, {} of the parser's", v.name, variableDesc.BufferOffset, v.bufferOffset));
-			const std::uint32_t offset = region->offset + static_cast<std::uint32_t>(v.bufferOffset);
-			if (offset >= e.lowered.valuesSize)
-				continue;
-			const std::uint32_t size = (std::min)({ typeDesc.UnpackedSize, v.bufferSize, e.lowered.valuesSize - offset });
-			if (size)
-				e.values.push_back({ variable, offset, size });
-		}
+		for (const auto& region : e.lowered.regions)
+			if (e.compiled->Bytes(region.cbuffer).size() < region.size)
+				return fail(fmt::format("cbuffer '{}' has {} bytes of values, the lowering {}", region.cbuffer, e.compiled->Bytes(region.cbuffer).size(), region.size));
 		if (const auto* screenSize = e.desc.FindVariable("ScreenSize"); screenSize && screenSize->bufferOffset >= 0 && RegionOf(e.lowered, screenSize->cbuffer)) {
 			e.screenSize = static_cast<std::int32_t>(RegionOf(e.lowered, screenSize->cbuffer)->offset) + screenSize->bufferOffset;
 			e.screenSizeBytes = (std::min)(screenSize->bufferSize, 16u);
@@ -1103,7 +1056,7 @@ struct ORGFxRuntime::Impl
 				if (!inputs.runs[i])
 					continue;
 				const auto& e = impl.effects[i];
-				frame->effects[i] = { e.fx11, e.compiled, e.values, e.lowered.valuesSize, e.screenSize, e.screenSizeBytes };
+				frame->effects[i] = { e.fx11, e.compiled, e.lowered.regions, e.lowered.valuesSize, e.screenSize, e.screenSizeBytes };
 			}
 		}
 
@@ -1390,9 +1343,9 @@ struct ORGFxRuntime::Impl
 			auto& sequence = it->second;
 			std::uint32_t swapCounter = 0;
 			for (auto& info : sequence) {
-				if (!info.technique || !fx11.IsTechniqueEnabled(info))
+				if (!fx11.IsTechniqueEnabled(info))
 					continue;
-				const auto name = TechniqueName(info.technique.get());
+				const auto& name = info.name;
 				const auto technique = e.techniques.find(name);
 				if (technique == e.techniques.end()) {
 					FailEffect(e, fmt::format("{}: technique '{}' was not parsed", e.Name(), name));
@@ -1963,7 +1916,7 @@ struct ORGFxRuntime::Impl
 		return nullptr;
 	}
 
-	/** @brief What this tonemap's targets and FX11's effects are. */
+	/** @brief What this tonemap's targets and the loaded effects are. */
 	static FxSeen Observe(const RenderGraph::Engine::TonemapTargets& a_targets)
 	{
 		FxSeen now;
@@ -1971,7 +1924,7 @@ struct ORGFxRuntime::Impl
 		now.ready = manager.IsInitialized() && manager.IsPresetLoaded();
 		for (std::size_t i = 0; i < kEffects; ++i) {
 			auto* fx11 = Fx11Of(static_cast<Fx>(i));
-			now.compiled[i] = fx11 && fx11->IsCompiled() ? static_cast<const void*>(fx11->GetEffect()) : nullptr;
+			now.compiled[i] = fx11 && fx11->IsCompiled() ? static_cast<const void*>(fx11->values.get()) : nullptr;
 		}
 		now.input = a_targets.input;
 		now.output = a_targets.output;
@@ -2037,7 +1990,7 @@ struct ORGFxRuntime::Impl
 			ranFrame = globals::state->frameCount;
 	}
 
-	/** @brief As EffectManager::UpdateEffectValues sets FX11's variables. */
+	/** @brief Runs EffectManager::UpdateEffectValues on each effect's values, as before FX11's Execute, and copies them into the regions. */
 	bool Write(const Frame& a_shape)
 	{
 		auto& manager = EffectManager::GetSingleton();
@@ -2046,10 +1999,10 @@ struct ORGFxRuntime::Impl
 				continue;
 			const auto& e = a_shape.effects[i];
 			if (!e.compiled)
-				Fatal("a plan runs an effect it holds no compiled effect for");
-			// FX11 reloaded the effect after the plan. The plan keeps its compiled effect, so until the next plan is adopted the run
-			// writes the values that effect last had. FX11 never renders the frame.
-			const bool reloaded = !e.fx11 || e.fx11->GetEffect() != e.compiled.get();
+				Fatal("a plan runs an effect it holds no values for");
+			// The effect reloaded after the plan. The plan keeps the values it was planned for, so until the next plan is adopted the
+			// run writes the values that effect last had.
+			const bool reloaded = !e.fx11 || e.fx11->values != e.compiled;
 			// Once a run, whichever shapes it writes.
 			if (!reloaded && updatedFrame[i] != globals::state->frameCount) {
 				manager.UpdateEffectValues(*e.fx11);
@@ -2060,8 +2013,11 @@ struct ORGFxRuntime::Impl
 			}
 			auto& image = images[i];
 			image.assign(e.valuesSize, 0);
-			for (const auto& value : e.values)
-				value.variable->GetRawValue(image.data() + value.offset, 0, value.size);
+			for (const auto& region : e.regions) {
+				const auto bytes = e.compiled->Bytes(region.cbuffer);
+				if (region.offset < image.size())
+					std::memcpy(image.data() + region.offset, bytes.data(), (std::min)({ bytes.size(), std::size_t{ region.size }, image.size() - region.offset }));
+			}
 		}
 		const org::RunRef run = RenderGraph::RunGate::Current();
 		const auto& latch = *a_shape.latch;
@@ -2157,7 +2113,7 @@ void ORGFxRuntime::Impl::PrepareFrame(const RenderGraph::Engine::TonemapTargets&
 		noChainFrames.Report("a tonemap after this frame's stage, such as a menu scene's");
 		return;
 	}
-	// Not frame variables: a change of the targets or of FX11's compiled effects plans again at the next revision.
+	// Not frame variables: a change of the targets or a reloaded effect plans again at the next revision.
 	const auto now = Observe(a_targets);
 	observed.Observe(now);
 	frameInput = a_targets.input;
