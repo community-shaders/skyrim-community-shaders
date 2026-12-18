@@ -486,8 +486,11 @@ namespace DCLF::Draws
 		}
 		// The permutation is per pipeline. Its one per-object bit is read only by Effect.hlsl, never by Lighting.hlsl.
 		const auto& permutation = tables.permutations[p];
-		const std::uint32_t data[8] = { permutation.vertexShaderDescriptor, permutation.pixelShaderDescriptor, permutation.extraShaderDescriptor,
-			permutation.extraFeatureDescriptor, 0, 0, 0, 0 };
+		// A ProjectedUV pass samples the shared projected textures, so the diffuse's sRGB bit follows lookups.sharedVersion.
+		const bool projected = (tables.pipelines[p].passDescriptor & Extensions::FamilyRules(tables.pipelines[p].rasterFlags).projectedPassBit) != 0;
+		const std::uint32_t extra = permutation.extraShaderDescriptor |
+		                            (projected && lookups.projectedDiffuseSRGB ? static_cast<std::uint32_t>(State::ExtraShaderDescriptors::ProjectedTextureIsSRGB) : 0u);
+		const std::uint32_t data[8] = { permutation.vertexShaderDescriptor, permutation.pixelShaderDescriptor, extra, permutation.extraFeatureDescriptor, 0, 0, 0, 0 };
 		std::memcpy(row.bytes.data() + kPipelineRowPermutation, data, sizeof(data));
 		// The header holds no addresses. The draws' sequences carry them.
 		auto& header = HeaderOf(row);

@@ -1,0 +1,84 @@
+# The user's Save115 in snow: a rock with projected snow on the left, snow terrain on the right. Its plugins are not all in the
+# profile, so the load opens message boxes: No (button 1) on the first, which would activate inactive plugins whose masters are
+# missing (known-mod-issues.md), then Yes (button 0) on the boxes that ask to load without missing content. Then quick's steps.
+# The first box is anchored at loading-screen: the harness asks for the named save after the main menu's load-start, so a step
+# at load-start waits for a later load. A box that is not open is a warning. The
+# three end well before world-ready, since a step at world-ready waits for one after the previous step.
+# Compose it: native-vulkan+snow-rock, d3d11+snow-rock.
+extends = ["quick"]
+
+[game]
+save = "Save115_00000000_0_507269736F6E6572_Tamriel_000001_20261218032141_1_1"
+
+[[steps]]
+at = "loading-screen"
+frames = 30
+do = "msgbox"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "msgbox"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "msgbox"
+arg = "0"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+# AI and combat off, so the guard and the camera stay where the save has them: tai alone leaves combat running.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+# Game time held at the save's hour, so the sun and the weather do not move while the shot waits.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+# The guard may have opened the Health Low tutorial before god mode, which pauses the game and covers the shot.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# A fixed time rather than a frame count: D3D11 runs more frames a second than the graph modes, and 60 frames after world-ready
+# its shot still fell in the load's fade-in. Six seconds also lets eye adaptation settle.
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "start"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+

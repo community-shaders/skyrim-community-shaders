@@ -2839,6 +2839,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		projBaseColor *= Color::LinearSRGBToWorking(ProjectedUVParams2.xyz);
 		projBaseColor = max(0, projBaseColor.xyz * MaterialObjectRGBScale.xyz);
 #				endif
+#			elif defined(ENABLE_LL)
+		// The material object's colour tints the projected texture, which DiffuseToWorking already took to linear, so it scales it
+		// as it is, as in the TRUE_PBR branch. Decoded as sRGB, vanilla's grey tint (about 0.45) would leave the snow at a fifth of
+		// the texture's albedo, far darker than snow-covered land.
+		projBaseColor *= Color::LinearSRGBToWorking(ProjectedUVParams2.xyz);
 #			else
 		projBaseColor *= ColorManagement::SRGBToWorking(ProjectedUVParams2.xyz);
 #			endif
