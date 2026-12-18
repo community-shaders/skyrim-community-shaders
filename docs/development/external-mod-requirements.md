@@ -26,7 +26,8 @@ if (swf)
 There are two calls:
 
 - `NotifyWritten(object, fields)` reports a store the plugin already made. `swf.h` lists which object each `SWF_FIELD_*` expects.
-  DCLF also takes `SWF_FIELD_HIDDEN` on an `NiAVObject*` for a hidden bit the plugin stored itself.
+  DCLF also takes `SWF_FIELD_HIDDEN` on an `NiAVObject*` for a hidden bit the plugin stored itself, `SWF_FIELD_FADE` on a
+  `BSFadeNode*` for its current fade, and `SWF_FIELD_CHILDREN` on an `NiNode*` whose child slots the plugin rewrote in place.
 - `Write(kind, object, value)` makes the store for the plugin and reports it (`SWF_WRITE_HIDDEN`, `SWF_WRITE_SHADER_PROPERTY`,
   `SWF_WRITE_ALPHA_PROPERTY`, `SWF_WRITE_ALPHA_FLAGS`). Prefer it where a `kind` exists. It reports nothing when the field
   already holds the value, so it cannot report a store made before it.
@@ -183,6 +184,69 @@ plugins or Papyrus scripts ask for. Only RaceMenu sees all of them.
 | Change in OBody | Where | DCLF workaround it removes |
 | --- | --- | --- |
 | `NotifyWritten(geometry, SWF_FIELD_SKIN)` for each skinned geometry of the actor after `ApplyBodyMorphs` | `OBody::ApplyMorphs` | `CreateDeepCopy` watch, for OBody's morphs |
+
+## DCMF
+
+Based on the public DCMF source (`github.com/DisizMod/DCMF`, 1.7.0).
+
+DCMF writes into the actor's 3D straight from its appliers. Most of them run on the main thread, in its call at
+Main::Update+0x748 (SE), which comes after the frame's draw call, so DCLF sees them at the next frame. The rest run in its
+`BSFadeNode` and `BSFaceGenNiNode` `UpdateDownwardPass` hooks and its Present hook. These are the stores no engine writer makes:
+
+- **Skin sets** (`apply/Skin.cpp`): texture pointers stored into the material's slots in `Wear`, `Reassert` (every frame), `Restore`
+  and `Late`. For a tint map, `MapTint` and `UnmapTint` give the shape a new material through `SetMaterial` and `SetFlags`, and then
+  store its subsurface, detail and tint maps.
+- **Material values** (`apply/Material.cpp`): the property's emissive colour and multiple, and the material's specular, gloss, rim
+  light and tint colour.
+- **Overlays** (`apply/Overlay.cpp`): `materialAlpha` stored every frame in `Write`, the overlay hidden with `SetAppCulled` (a store
+  into the flags), and the overlays reordered in their parent's child array in `Sort`, `parentIndex` included.
+- **Alpha** (`apply/ActorProperty.cpp`): `BSFadeNode::currentFade` stored every frame in `SetFade`.
+- **Body morphs** (`apply/BodyMorph.cpp`): the morphed vertices uploaded with `UpdateSubresource` into the vertex buffers of the
+  shape's skin partition. With the SMP patch on, `WriteRaw` also stores its own copy of the partition into
+  `NiSkinInstance::skinPartition`.
+
+### What Community Shaders handles itself
+
+- **A setter followed by stores.** After `SetMaterial`, `SetFlags` or one of a material's own rewrites on an attached shape, DCLF
+  reads the material and the shader property again on the main thread before the next frame is drawn, and takes them again if they
+  changed. The stores `MapTint` makes after its setters are seen, so a tint-mapped body is drawn with its tint map.
+- **Body morphs.** Another plugin's `UpdateSubresource` into one of the engine's vertex buffers is applied, in every mode, from
+  any thread. The one exception is guest mode for a buffer made before the render graph started, which takes only the main
+  thread's writes; DCMF makes its writes there.
+
+Everything else above is not seen until something else captures the shape again, such as its 3D being attached again: a skin set
+worn or changed with no setter call, any material value, overlay alpha and visibility, the alpha fade, the overlay order and the
+SMP partition swap. A material value or slot DCMF reasserts every frame stays at what DCLF last captured.
+
+### Needed
+
+Connect to SWF as under [Reporting writes through SWF](#reporting-writes-through-swf), then:
+
+1. After storing texture slots or values into a material or its shader property, call
+   `NotifyWritten(shaderProperty, SWF_FIELD_MATERIAL)` once for the property, on the thread that made the stores. This covers
+   `Wear`, `Reassert` (only in a frame that changed a slot), `Restore`, `Late`, `MapTint`/`UnmapTint`, `Material.cpp`'s writes and
+   the overlay's emissive and tint writes.
+2. Set an overlay's alpha with `shader->SetMaterialAlpha(alpha)` (`BSLightingShaderProperty` vtable slot 0x31) instead of storing
+   `materialAlpha`. The engine's setter is hooked, so no report is needed.
+3. Hide and show an overlay with `Write(SWF_WRITE_HIDDEN, clone, hidden)` instead of `SetAppCulled`.
+4. After `skin->skinPartition = ...` in `WriteRaw`, in both directions, call `NotifyWritten(geometry, SWF_FIELD_SKIN)` for every
+   geometry that uses that skin instance, the overlays on it included.
+5. After `SetFade`, call `NotifyWritten(fadeNode, SWF_FIELD_FADE)`. Only in a frame that changed the value.
+6. After `Sort` moved children of a node, call `NotifyWritten(parent, SWF_FIELD_CHILDREN)` once per parent.
+
+Writes to a shape that is not attached yet need no report, such as a new overlay's properties before `AttachChild`.
+
+**Recommended:** give an overlay's shader property the actor's fade node when attaching it, as under
+[Overlay fade node](#overlay-fade-node-recommended) for RaceMenu.
+
+| Change in DCMF | Where | What it fixes in DCLF |
+| --- | --- | --- |
+| `NotifyWritten(property, SWF_FIELD_MATERIAL)` after slot or value stores | `Skin.cpp`, `Material.cpp`, `Overlay.cpp` | Skin sets, material channels and overlay colours stay at their last capture |
+| `SetMaterialAlpha` instead of storing `materialAlpha` | `Overlay.cpp` `Write` | Overlays stay at alpha 0 and are not drawn |
+| `Write(SWF_WRITE_HIDDEN, ...)` instead of `SetAppCulled` | `Overlay.cpp` | Overlays shown or hidden late |
+| `NotifyWritten(geometry, SWF_FIELD_SKIN)` after the partition swap | `BodyMorph.cpp` `WriteRaw` | The SMP body's partition swap, seen only by DCLF's `CreateDeepCopy` watch |
+| `NotifyWritten(fadeNode, SWF_FIELD_FADE)` after `SetFade` | `ActorProperty.cpp` | The alpha channel's fade |
+| `NotifyWritten(parent, SWF_FIELD_CHILDREN)` after `Sort` | `Overlay.cpp` | Overlay order |
 
 ## Simple Dual Sheath
 
