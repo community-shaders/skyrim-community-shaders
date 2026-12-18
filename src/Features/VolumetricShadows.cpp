@@ -331,33 +331,22 @@ void VolumetricShadows::SetSharedShadowMapSRV(ID3D11DeviceContext* a_context, ID
 	a_context->PSSetShaderResources(kSharedShadowMapShaderSlot, 1, &a_srv);
 }
 
-void VolumetricShadows::DrawDebugSection()
+std::vector<ViewMode::Definition> VolumetricShadows::GetViewModes()
 {
-	Util::DebugSection section;
-	if (!section)
-		return;
-
-	static float debugRescale = .3f;
-	ImGui::SliderFloat(T(TKEY("view_resize"), "View Resize"), &debugRescale, 0.f, 1.f);
-
-	auto DisplayRT = [&](const char* label, ID3D11Texture2D* tex, ID3D11ShaderResourceView* srv, uint32_t mip) {
-		if (srv && tex) {
-			D3D11_TEXTURE2D_DESC desc;
-			tex->GetDesc(&desc);
-			const uint32_t width = std::max(desc.Width >> mip, 1u);
-			const uint32_t height = std::max(desc.Height >> mip, 1u);
-			char buf[128];
-			snprintf(buf, sizeof(buf), "%s (%ux%u)", label, width, height);
-			if (ImGui::TreeNode(buf)) {
-				ImGui::Image(srv, { width * debugRescale, height * debugRescale });
-				ImGui::TreePop();
-			}
-		}
-	};
-
+	std::vector<ViewMode::Definition> views;
 	// Mip 0 holds cascade 1, mip 1 holds cascade 0.
-	DisplayRT(T(TKEY("buffer_cascade_0"), "VSM Cascade 0"), shadowCopyTexture, shadowCopyMip1SRV, 1);
-	DisplayRT(T(TKEY("buffer_cascade_1"), "VSM Cascade 1"), shadowCopyTexture, shadowCopyMip0SRV, 0);
+	const std::pair<const char*, ID3D11ShaderResourceView * VolumetricShadows::*> cascades[] = {
+		{ "cascade_0", &VolumetricShadows::shadowCopyMip1SRV },
+		{ "cascade_1", &VolumetricShadows::shadowCopyMip0SRV },
+	};
+	for (size_t i = 0; i < std::size(cascades); i++) {
+		const auto member = cascades[i].second;
+		auto view = ViewMode::MakeTextureView(cascades[i].first, i == 0 ? T(TKEY("buffer_cascade_0"), "VSM Cascade 0") : T(TKEY("buffer_cascade_1"), "VSM Cascade 1"), T(TKEY("view_cascade_description"), "The sun shadow cascade copied for volumetric lighting, as its first moment (depth)."), [this, member]() { return this->*member; }, ViewMode::Extent::Whole);
+		// R16G16 holds depth and depth squared; the first reads as a depth map.
+		view.texture.channels = ViewMode::Channels::R;
+		views.push_back(std::move(view));
+	}
+	return views;
 }
 
 void VolumetricShadows::LoadSettings(json&)

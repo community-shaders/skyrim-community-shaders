@@ -57,6 +57,8 @@ struct PhysicalSky final : public Feature
 	void DrawSettings() override;
 	bool HasDebugSection() const override { return true; }
 	void DrawDebugSection() override;
+	/** @brief Sky LUTs, cloud buffers and the cloud texture, cubemap and volume panels, for View Modes. */
+	std::vector<ViewMode::Definition> GetViewModes() override;
 	void SettingsGeneral();
 	void SettingsCelestials();
 	void SettingsAtmosphere();
@@ -442,6 +444,8 @@ struct PhysicalSky final : public Feature
 	// through a 2D view built from the resource itself.
 	ankerl::unordered_dense::map<ID3D11Resource*, winrt::com_ptr<ID3D11ShaderResourceView>> debugCubeFaceSrvs;
 	int32_t debugCubeFace = 0;
+	/** @brief Thumbnail scale shared by the View Modes panels. */
+	float debugViewScale = 0.2f;
 	eastl::unique_ptr<Texture2D> debugApSlice = nullptr;
 	TexturePreview texturePreview;
 	std::array<bool, 2> showCloudWeatherPreview{};

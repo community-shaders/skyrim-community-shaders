@@ -77,12 +77,28 @@ void LocalExposure::DrawSettings()
 		ImGui::TextUnformatted(T("feature.post_processing.local_exposure.shadow_threshold_tooltip", "Protects tones near middle grey before shadow lifting begins."));
 }
 
-void LocalExposure::DrawDebugSection()
+std::vector<ViewMode::Definition> LocalExposure::GetViewModes()
 {
-	Util::SectionCard card("##LocalExposureBuffers", ICON_TI_EYE, T("feature.post_processing.local_exposure.debug_card_buffers", "Buffers"));
-	static float debugRescale = .3f;
-	ImGui::SliderFloat(T("feature.post_processing.local_exposure.view_resize", "View Resize"), &debugRescale, 0.f, 1.f);
-	BUFFER_VIEWER_NODE_TITLE(texLogLuminance, T("feature.post_processing.local_exposure.buffer_scene_log_luminance", "Scene Log Luminance"), debugRescale);
+	auto logView = [](std::string a_id, std::string a_name, std::string a_description, std::function<ID3D11ShaderResourceView*()> a_get) {
+		auto view = ViewMode::MakeTextureView(std::move(a_id), std::move(a_name), std::move(a_description), std::move(a_get));
+		view.texture.channels = ViewMode::Channels::R;
+		view.texture.encoding = ViewMode::Encoding::Heatmap;
+		view.texture.rangeMin = -12.0f;
+		view.texture.rangeMax = 4.0f;
+		view.texture.valueLabel = T("feature.post_processing.local_exposure.view_log_luminance_legend", "Log2 luminance (EV)");
+		return view;
+	};
+	std::vector<ViewMode::Definition> views;
+	views.push_back(logView("log_luminance", T("feature.post_processing.local_exposure.buffer_scene_log_luminance", "Scene Log Luminance"),
+		T("feature.post_processing.local_exposure.view_log_luminance_description", "Scene brightness in EV, before local exposure. Shows which areas get lifted or compressed."),
+		[this]() { return GetLogLuminanceSRV(); }));
+	views.push_back(logView("luminance_grid", T("feature.post_processing.local_exposure.view_luminance_grid", "Luminance Grid"),
+		T("feature.post_processing.local_exposure.view_luminance_grid_description", "The coarse grid of scene brightness the exposure is smoothed over."),
+		[this]() { return GetLuminanceGridSRV(); }));
+	views.push_back(logView("blurred_luminance", T("feature.post_processing.local_exposure.view_blurred_luminance", "Blurred Luminance"),
+		T("feature.post_processing.local_exposure.view_blurred_luminance_description", "The smoothed brightness each pixel's exposure is taken from."),
+		[this]() { return GetBlurredLuminanceSRV(); }));
+	return views;
 }
 
 void LocalExposure::RestoreDefaultSettings()

@@ -361,15 +361,9 @@ void PhysicalGlare::DrawSettings()
 	}
 }
 
-void PhysicalGlare::DrawDebugSection()
+std::vector<ViewMode::Definition> PhysicalGlare::GetViewModes()
 {
-	Util::SectionCard card("##PhysicalGlarePsf", ICON_TI_SPARKLES, T("feature.post_processing.physical_glare.debug_card_psf", "Glare Kernel"));
-	if (!outputReady || !texGlarePacked || !texGlarePacked->srv) {
-		Util::SettingHint(T("feature.post_processing.physical_glare.debug_no_kernel", "The glare kernel has not been generated yet."), false);
-		return;
-	}
-	Util::SettingHint(T("feature.post_processing.physical_glare.debug_kernel_hint", "The packed point spread function the glare is convolved with."), false);
-	ImGui::Image(texGlarePacked->srv.get(), { 256.f, 256.f });
+	return { ViewMode::MakeTextureView("glare_kernel", T("feature.post_processing.physical_glare.debug_card_psf", "Glare Kernel"), T("feature.post_processing.physical_glare.debug_kernel_hint", "The packed point spread function the glare is convolved with."), [this]() -> ID3D11ShaderResourceView* { return outputReady && texGlarePacked ? texGlarePacked->srv.get() : nullptr; }, ViewMode::Extent::Whole) };
 }
 
 void PhysicalGlare::RestoreDefaultSettings()

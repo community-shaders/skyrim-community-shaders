@@ -230,16 +230,23 @@ void LensFlare::DrawDebugSection()
 		ImGui::SliderInt(T("feature.post_processing.lens_flare.blur_iterations", "Blur Iterations"), &debugsettings.blurIterations, 1, 4);
 		tooltip(T("feature.post_processing.lens_flare.tooltip_blur_iterations", "Kawase blur cycles (down+up). 1 = sharp, 2+ = smoother"));
 	}
+}
 
-	Util::SectionCard card("##LensFlareBuffers", ICON_TI_EYE, T("feature.post_processing.lens_flare.debug_card_buffers", "Buffers"));
-	static float debugRescale = .25f;
-	ImGui::SliderFloat(T("feature.post_processing.lens_flare.view_resize", "View Resize"), &debugRescale, 0.f, 1.f);
-	BUFFER_VIEWER_NODE_TITLE(texThreshold, T("feature.post_processing.lens_flare.buffer_threshold", "Threshold (half-res)"), debugRescale);
-	BUFFER_VIEWER_NODE_TITLE(texGhostHalo, T("feature.post_processing.lens_flare.buffer_ghost_halo", "Ghost + Halo (half-res)"), debugRescale);
-	BUFFER_VIEWER_NODE_TITLE(texBlurTemp, T("feature.post_processing.lens_flare.buffer_blur_temp", "Blur Temp (quarter-res)"), debugRescale);
+std::vector<ViewMode::Definition> LensFlare::GetViewModes()
+{
+	using ViewMode::MakeTextureView;
+	auto srv = [this](const eastl::unique_ptr<Texture2D>& a_texture) -> ID3D11ShaderResourceView* { return outputReady && a_texture ? a_texture->srv.get() : nullptr; };
+	std::vector<ViewMode::Definition> views;
+	views.push_back(MakeTextureView("threshold", T("feature.post_processing.lens_flare.buffer_threshold", "Threshold (half-res)"),
+		T("feature.post_processing.lens_flare.view_threshold_description", "The bright parts of the image that produce flares."), [this, srv]() { return srv(texThreshold); }));
+	views.push_back(MakeTextureView("ghost_halo", T("feature.post_processing.lens_flare.buffer_ghost_halo", "Ghost + Halo (half-res)"),
+		T("feature.post_processing.lens_flare.view_ghost_halo_description", "The ghosts and halo before blurring."), [this, srv]() { return srv(texGhostHalo); }));
+	views.push_back(MakeTextureView("blur_temp", T("feature.post_processing.lens_flare.buffer_blur_temp", "Blur Temp (quarter-res)"),
+		T("feature.post_processing.lens_flare.view_blur_temp_description", "The blur's intermediate buffer."), [this, srv]() { return srv(texBlurTemp); }));
 	if (settings.GhostModeInt >= (int)GhostMode::Quality) {
-		BUFFER_VIEWER_NODE_TITLE(texFFTResult, T("feature.post_processing.lens_flare.buffer_fft_result", "FFT Convolution Result"), debugRescale);
+		views.push_back(MakeTextureView("fft_result", T("feature.post_processing.lens_flare.buffer_fft_result", "FFT Convolution Result"), T("feature.post_processing.lens_flare.view_fft_result_description", "The flare after FFT convolution with the aperture."), [this, srv]() { return srv(texFFTResult); }, ViewMode::Extent::Whole));
 	}
+	return views;
 }
 
 void LensFlare::RestoreDefaultSettings()

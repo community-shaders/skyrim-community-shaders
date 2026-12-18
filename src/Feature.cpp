@@ -43,6 +43,7 @@
 #include "Features/UnifiedWater.h"
 #include "Features/Upscaling.h"
 #include "Features/ViewAtmosphere.h"
+#include "Features/ViewModes.h"
 #include "Features/VolumetricLighting.h"
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
@@ -278,6 +279,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::csEditor,
 		&globals::features::sceneManager,
 		&globals::features::screenshotFeature,
+		&globals::features::viewModes,
 		&globals::features::linearLighting,
 		&globals::features::effects11,
 		&globals::features::rainRefraction,

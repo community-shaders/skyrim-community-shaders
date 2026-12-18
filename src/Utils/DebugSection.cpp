@@ -1,5 +1,6 @@
 #include "DebugSection.h"
 
+#include "Features/ViewModes.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -14,6 +15,19 @@ namespace Util
 	namespace
 	{
 		bool debugSectionsHidden = false;
+		/** @brief The feature whose page is drawn; its views go in its Debug section. */
+		Feature* viewsFeature = nullptr;
+		/** @brief Open sections; views are drawn only by the outermost, so a nested effect section does not repeat them. */
+		int openSections = 0;
+	}
+
+	DebugSectionViewsScope::DebugSectionViewsScope(Feature* a_feature) :
+		previous(std::exchange(viewsFeature, a_feature))
+	{}
+
+	DebugSectionViewsScope::~DebugSectionViewsScope()
+	{
+		viewsFeature = previous;
 	}
 
 	HideDebugSectionsGuard::HideDebugSectionsGuard(bool hide) :
@@ -33,6 +47,7 @@ namespace Util
 	DebugSection::DebugSection() :
 		visible(false)
 	{
+		openSections++;
 		if (!ShowDebugSections())
 			return;
 
@@ -96,6 +111,13 @@ namespace Util
 		ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + textSize.y + pad * 0.5f));
 		ImGui::Dummy(ImVec2(availableWidth, 0.0f));
 		visible = expanded;
+	}
+
+	DebugSection::~DebugSection()
+	{
+		openSections--;
+		if (visible && openSections == 0 && viewsFeature)
+			globals::features::viewModes.DrawFeatureViews(viewsFeature);
 	}
 
 	void DebugSection::Hint(const char* text) const

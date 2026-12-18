@@ -109,27 +109,12 @@ void Skin::DrawSettings()
 		Invalidate();
 }
 
-void Skin::DrawDebugSection()
+std::vector<ViewMode::Definition> Skin::GetViewModes()
 {
-	Util::DebugSection section;
-	if (!section)
-		return;
-
-	std::lock_guard lock(mutex);
-	const auto entry = textures.find(settings.DetailTexture);
-	if (entry == textures.end() || !entry->second->resource.view)
-		return;
-
-	const auto& view = entry->second->resource.view;
-	winrt::com_ptr<ID3D11Resource> resource;
-	view->GetResource(resource.put());
-	const auto texture = resource.as<ID3D11Texture2D>();
-	D3D11_TEXTURE2D_DESC desc{};
-	texture->GetDesc(&desc);
-	if (ImGui::TreeNode("##skin_detail", "%s (%ux%u)", T("feature.skin.global_detail_dds", "Global detail DDS"), desc.Width, desc.Height)) {
-		ImGui::Image(view.get(), ImVec2(static_cast<float>(desc.Width), static_cast<float>(desc.Height)));
-		ImGui::TreePop();
-	}
+	return { ViewMode::MakeTextureView("detail_texture", T("feature.skin.global_detail_dds", "Global detail DDS"), T("feature.skin.view_detail_texture_description", "The skin detail texture currently loaded, as the shaders sample it."), [this]() -> ID3D11ShaderResourceView* {
+			std::lock_guard lock(mutex);
+			const auto entry = textures.find(settings.DetailTexture);
+			return entry != textures.end() ? entry->second->resource.view.get() : nullptr; }, ViewMode::Extent::Whole) };
 }
 
 void Skin::DrawGlobalSettings()

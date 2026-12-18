@@ -276,8 +276,8 @@ struct PhysicalGlare : public PostProcessFeature
 	virtual void SaveSettings(json&) override;
 
 	virtual void DrawSettings() override;
-	virtual bool HasDebugSection() const override { return true; }
-	virtual void DrawDebugSection() override;
+	/** @brief The glare kernel, for View Modes. */
+	virtual std::vector<ViewMode::Definition> GetViewModes() override;
 
 	virtual void Draw(TextureInfo&) override;
 

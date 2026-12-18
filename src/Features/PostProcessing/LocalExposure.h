@@ -102,8 +102,8 @@ struct LocalExposure : public PostProcessFeature
 	virtual void LoadSettings(json&) override;
 	virtual void SaveSettings(json&) override;
 	virtual void DrawSettings() override;
-	virtual bool HasDebugSection() const override { return true; }
-	virtual void DrawDebugSection() override;
+	/** @brief Luminance buffers, for View Modes. */
+	virtual std::vector<ViewMode::Definition> GetViewModes() override;
 
 	virtual void Draw(TextureInfo&) override;
 

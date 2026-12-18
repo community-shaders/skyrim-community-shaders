@@ -1645,118 +1645,118 @@ void PhysicalSky::DrawDebugSection()
 		for (size_t moon = 0; moon < moonPhotometry.size(); ++moon)
 			ImGui::Text(T(TKEY("moon_photometry"), "%s: phase %.3f, full-moon texture luminance %.4f"), moonNames[moon], moonPhotometry[moon].phase, GetWorkingLuminance(moonPhotometry[moon].fullMean));
 	}
+}
 
-	ImGui::SeparatorText(T(TKEY("textures"), "Textures"));
-	{
-		static float debugScale = 0.2f;
-		ImGui::SliderFloat(T(TKEY("view_scale"), "View Scale"), &debugScale, 0.1f, 1.f);
+std::vector<ViewMode::Definition> PhysicalSky::GetViewModes()
+{
+	using ViewMode::MakeTextureView;
+	std::vector<ViewMode::Definition> views;
+	auto srv = [](const eastl::unique_ptr<Texture2D>& a_texture) -> ID3D11ShaderResourceView* { return a_texture ? a_texture->srv.get() : nullptr; };
+	auto texture = [&](const char* a_id, std::string a_name, std::string a_description, eastl::unique_ptr<Texture2D> PhysicalSky::* a_member, ViewMode::Extent a_extent, const std::string& a_group) {
+		views.push_back(MakeTextureView(a_id, std::move(a_name), std::move(a_description), [this, srv, a_member]() { return srv(this->*a_member); }, a_extent, a_group));
+	};
+	// Thumbnail panels share one scale, shown at the top of each.
+	auto scaleSlider = [this]() { ImGui::SliderFloat(T(TKEY("view_scale"), "View Scale"), &debugViewScale, 0.1f, 1.f); };
+	using E = ViewMode::Extent;
 
-		static const char* cubeFaces[] = { "+X", "-X", "+Y", "-Y", "+Z", "-Z" };
-		if (ImGui::SliderInt(T(TKEY("cubemap_face"), "Cubemap Face"), &debugCubeFace, 0, 5, cubeFaces[debugCubeFace]))
-			debugCubeFaceSrvs.clear();
+	const std::string sky = T(TKEY("sky"), "Sky");
+	texture("transmittance_lut", T(TKEY("view_transmittance_lut"), "Transmittance LUT"), T(TKEY("view_transmittance_lut_description"), "Light left after crossing the atmosphere, by height and sun angle."), &PhysicalSky::texTrLut, E::Whole, sky);
+	texture("multiscattering_lut", T(TKEY("view_multiscattering_lut"), "Multiple Scattering LUT"), T(TKEY("view_multiscattering_lut_description"), "Light scattered more than once in the atmosphere, by height and sun angle."), &PhysicalSky::texMsLut, E::Whole, sky);
+	texture("sky_view_lut", T(TKEY("view_sky_view_lut"), "Sky View LUT"), T(TKEY("view_sky_view_lut_description"), "The sky's colour in every direction from the camera."), &PhysicalSky::texSvLut, E::Whole, sky);
+	texture("sky_tail", T(TKEY("view_sky_tail"), "Sky Tail"), T(TKEY("view_sky_tail_description"), "The sky beyond the sky view LUT's range."), &PhysicalSky::texSkyTail, E::Whole, sky);
+	texture("aerial_perspective_shadow", T(TKEY("view_ap_shadow"), "Aerial Perspective Shadow"), T(TKEY("view_ap_shadow_description"), "How much of the aerial perspective the sun reaches."), &PhysicalSky::texApShadow, E::Whole, sky);
+	views.push_back(ViewMode::MakePanelView("aerial_perspective_volume", T(TKEY("view_ap_volume"), "Aerial Perspective Volume"), T(TKEY("view_ap_volume_description"), "One slice of the 3D aerial perspective volume."), [this, scaleSlider]() {
+			scaleSlider();
+			DrawDebugVolume(texApLut ? texApLut->srv.get() : nullptr, "texApLut", debugApSlice, debugViewScale); }, sky));
 
-		if (ImGui::TreeNode(T(TKEY("sky"), "Sky"))) {
-			BUFFER_VIEWER_NODE(texTrLut, debugScale);
-			BUFFER_VIEWER_NODE(texMsLut, debugScale);
-			BUFFER_VIEWER_NODE(texSvLut, debugScale);
-			BUFFER_VIEWER_NODE(texSkyTail, debugScale);
-			BUFFER_VIEWER_NODE(texApShadow, debugScale);
-			DrawDebugVolume(texApLut ? texApLut->srv.get() : nullptr, "texApLut", debugApSlice, debugScale);
+	const std::string shape = T(TKEY("cloud_shape"), "Cloud Shape");
+	views.push_back(ViewMode::MakePanelView("cloud_shape", T(TKEY("view_cloud_shape"), "Cloud Shape Textures"), T(TKEY("view_cloud_shape_description"), "The NDF, weather, noise and cirrus textures the clouds are built from, with channel and range controls."), [this, scaleSlider]() {
+			scaleSlider();
+		ndfManager.DrawPreview();
+		localNdfManager.DrawDebug(ndfTexManager, debugViewScale);
+		const auto ndf = ndfManager.GetNdf(settings.cloudMap, ndfTexManager);
+		DrawDebugCloudTexture(ndf.height, "ndfHeight", T(TKEY("debug_ndf_height"), "NDF height / shaping start"), debugViewScale);
+		DrawDebugCloudTexture(ndf.modeling, "ndfModeling", T(TKEY("debug_ndf_modeling"), "NDF coverage / types"), debugViewScale);
+		if (ImGui::TreeNode(T(TKEY("debug_weather_noise"), "Shared weather noise inputs"))) {
+			const char* labels[] = {
+				T(TKEY("debug_weather_noise_0"), "Noise input 0"),
+				T(TKEY("debug_weather_noise_1"), "Noise input 1"),
+				T(TKEY("debug_weather_noise_2"), "Noise input 2"),
+				T(TKEY("debug_weather_noise_3"), "Noise input 3")
+			};
+			for (uint32_t i = 0; i < 4; ++i) {
+				const auto id = std::format("weatherNoise{}", i);
+				DrawDebugCloudTexture(ndfManager.GetNoiseInputs()[i], id.c_str(), labels[i], debugViewScale, true);
+			}
 			ImGui::TreePop();
 		}
-
-		if (ImGui::TreeNode(T(TKEY("cloud_shape"), "Cloud Shape"))) {
-			ndfManager.DrawPreview();
-			localNdfManager.DrawDebug(ndfTexManager, debugScale);
-			const auto ndf = ndfManager.GetNdf(settings.cloudMap, ndfTexManager);
-			DrawDebugCloudTexture(ndf.height, "ndfHeight", T(TKEY("debug_ndf_height"), "NDF height / shaping start"), debugScale);
-			DrawDebugCloudTexture(ndf.modeling, "ndfModeling", T(TKEY("debug_ndf_modeling"), "NDF coverage / types"), debugScale);
-			if (ImGui::TreeNode(T(TKEY("debug_weather_noise"), "Shared weather noise inputs"))) {
-				const char* labels[] = {
-					T(TKEY("debug_weather_noise_0"), "Noise input 0"),
-					T(TKEY("debug_weather_noise_1"), "Noise input 1"),
-					T(TKEY("debug_weather_noise_2"), "Noise input 2"),
-					T(TKEY("debug_weather_noise_3"), "Noise input 3")
-				};
-				for (uint32_t i = 0; i < 4; ++i) {
-					const auto id = std::format("weatherNoise{}", i);
-					DrawDebugCloudTexture(ndfManager.GetNoiseInputs()[i], id.c_str(), labels[i], debugScale, true);
+		DrawDebugCloudTexture(baseShapeNoiseSrv.get(), "activeShape", T(TKEY("debug_active_shape"), "Active cloud shape noise"), debugViewScale);
+		DrawDebugCloudTexture(cloudProfileLutSrv.get(), "activeProfile", T(TKEY("debug_active_profile"), "Active vertical profile LUT"), debugViewScale);
+		DrawDebugCloudTexture(cloudAdjustmentLutSrv.get(), "activeAdjustment", T(TKEY("debug_active_adjustment"), "Active top expansion / warp LUT"), debugViewScale);
+		const auto cirrus = cirrusMapManager.GetTextures();
+		DrawDebugCloudTexture(midCloudMapManager.Weather(), "middleWeather", T(TKEY("debug_middle_weather"), "Middle cloud density / weighted bottom / weighted top"), debugViewScale);
+		DrawDebugCloudTexture(cirrus.weather, "cirrusWeather", T(TKEY("debug_cirrus_weather"), "Active cirrus coverage / type"), debugViewScale);
+		DrawDebugCloudTexture(cirrus.patterns, "cirrusPatterns", T(TKEY("debug_cirrus_patterns"), "Active cirrus patterns"), debugViewScale);
+		for (const auto& endpoint : settings.cloudLayer.cirrus.weather.states) {
+			try {
+				const auto state = endpoint.at("value").get<CirrusWeatherState>();
+				if (!state.localMap.empty()) {
+					const auto id = std::format("cirrusLocal{}", state.localMap);
+					DrawDebugCloudTexture(ndfTexManager.Query(state.localMap), id.c_str(), T(TKEY("debug_cirrus_local"), "Cirrus local coverage / type / mask"), debugViewScale);
 				}
-				ImGui::TreePop();
+			} catch (const nlohmann::json::exception&) {
 			}
-			DrawDebugCloudTexture(baseShapeNoiseSrv.get(), "activeShape", T(TKEY("debug_active_shape"), "Active cloud shape noise"), debugScale);
-			DrawDebugCloudTexture(cloudProfileLutSrv.get(), "activeProfile", T(TKEY("debug_active_profile"), "Active vertical profile LUT"), debugScale);
-			DrawDebugCloudTexture(cloudAdjustmentLutSrv.get(), "activeAdjustment", T(TKEY("debug_active_adjustment"), "Active top expansion / warp LUT"), debugScale);
-			const auto cirrus = cirrusMapManager.GetTextures();
-			DrawDebugCloudTexture(midCloudMapManager.Weather(), "middleWeather", T(TKEY("debug_middle_weather"), "Middle cloud density / weighted bottom / weighted top"), debugScale);
-			DrawDebugCloudTexture(cirrus.weather, "cirrusWeather", T(TKEY("debug_cirrus_weather"), "Active cirrus coverage / type"), debugScale);
-			DrawDebugCloudTexture(cirrus.patterns, "cirrusPatterns", T(TKEY("debug_cirrus_patterns"), "Active cirrus patterns"), debugScale);
-			for (const auto& endpoint : settings.cloudLayer.cirrus.weather.states) {
-				try {
-					const auto state = endpoint.at("value").get<CirrusWeatherState>();
-					if (!state.localMap.empty()) {
-						const auto id = std::format("cirrusLocal{}", state.localMap);
-						DrawDebugCloudTexture(ndfTexManager.Query(state.localMap), id.c_str(), T(TKEY("debug_cirrus_local"), "Cirrus local coverage / type / mask"), debugScale);
-					}
-				} catch (const nlohmann::json::exception&) {
-				}
-			}
-			if (ImGui::TreeNode(T(TKEY("debug_noise_sources"), "Generated and source textures"))) {
-				DrawDebugCloudTexture(cloudNoiseGenerator.Shape(), "generatedShape", T(TKEY("debug_generated_shape"), "Generated cloud shape noise"), debugScale);
-				DrawDebugCloudTexture(cloudNoiseGenerator.Adjustment(), "generatedAdjustment", T(TKEY("debug_generated_adjustment"), "Generated top expansion / warp LUT"), debugScale);
-				DrawDebugCloudTexture(importedShapeNoiseSrv.get(), "importedShape", T(TKEY("debug_imported_shape"), "Cloud shape DDS input"), debugScale);
-				DrawDebugCloudTexture(importedAdjustmentLutSrv.get(), "sourceAdjustment", T(TKEY("debug_source_adjustment"), "Adjustment DDS input"), debugScale);
-				ImGui::TreePop();
-			}
-			ImGui::TreePop();
 		}
+		if (ImGui::TreeNode(T(TKEY("debug_noise_sources"), "Generated and source textures"))) {
+			DrawDebugCloudTexture(cloudNoiseGenerator.Shape(), "generatedShape", T(TKEY("debug_generated_shape"), "Generated cloud shape noise"), debugViewScale);
+			DrawDebugCloudTexture(cloudNoiseGenerator.Adjustment(), "generatedAdjustment", T(TKEY("debug_generated_adjustment"), "Generated top expansion / warp LUT"), debugViewScale);
+			DrawDebugCloudTexture(importedShapeNoiseSrv.get(), "importedShape", T(TKEY("debug_imported_shape"), "Cloud shape DDS input"), debugViewScale);
+			DrawDebugCloudTexture(importedAdjustmentLutSrv.get(), "sourceAdjustment", T(TKEY("debug_source_adjustment"), "Adjustment DDS input"), debugViewScale);
+			ImGui::TreePop();
+		} }, shape));
 
-		if (ImGui::TreeNode(T(TKEY("cloud_trace"), "Cloud Trace"))) {
-			BUFFER_VIEWER_NODE(texVolLowTr, debugScale);
-			BUFFER_VIEWER_NODE(texVolLowLum, debugScale);
-			BUFFER_VIEWER_NODE(texVolLowAux, debugScale);
-			ImGui::TreePop();
-		}
+	const std::string trace = T(TKEY("cloud_trace"), "Cloud Trace");
+	texture("trace_transmittance", T(TKEY("view_trace_transmittance"), "Trace Transmittance"), T(TKEY("view_trace_description"), "The quarter-resolution cloud trace, before reprojection."), &PhysicalSky::texVolLowTr, E::Screen, trace);
+	texture("trace_luminance", T(TKEY("view_trace_luminance"), "Trace Luminance"), T(TKEY("view_trace_description"), "The quarter-resolution cloud trace, before reprojection."), &PhysicalSky::texVolLowLum, E::Screen, trace);
+	texture("trace_aux", T(TKEY("view_trace_aux"), "Trace Depth / Metadata"), T(TKEY("view_trace_description"), "The quarter-resolution cloud trace, before reprojection."), &PhysicalSky::texVolLowAux, E::Screen, trace);
 
-		if (ImGui::TreeNode(T(TKEY("cloud_reproject"), "Cloud Reproject"))) {
-			BUFFER_VIEWER_NODE(texVolTr, debugScale);
-			BUFFER_VIEWER_NODE(texVolLum, debugScale);
-			BUFFER_VIEWER_NODE(texVolAux, debugScale);
-			BUFFER_VIEWER_NODE(texVolFilteredTr, debugScale);
-			BUFFER_VIEWER_NODE(texVolFilteredLum, debugScale);
-			ImGui::TreePop();
-		}
+	const std::string reproject = T(TKEY("cloud_reproject"), "Cloud Reproject");
+	texture("transmittance", T(TKEY("view_transmittance"), "Transmittance"), T(TKEY("view_reproject_description"), "The full-resolution cloud result after reprojection."), &PhysicalSky::texVolTr, E::Screen, reproject);
+	texture("luminance", T(TKEY("view_luminance"), "Luminance"), T(TKEY("view_reproject_description"), "The full-resolution cloud result after reprojection."), &PhysicalSky::texVolLum, E::Screen, reproject);
+	texture("aux", T(TKEY("view_aux"), "Depth / Metadata"), T(TKEY("view_reproject_description"), "The full-resolution cloud result after reprojection."), &PhysicalSky::texVolAux, E::Screen, reproject);
+	texture("filtered_transmittance", T(TKEY("view_filtered_transmittance"), "Filtered Transmittance"), T(TKEY("view_filtered_description"), "The blurred cloud result that is composited."), &PhysicalSky::texVolFilteredTr, E::Screen, reproject);
+	texture("filtered_luminance", T(TKEY("view_filtered_luminance"), "Filtered Luminance"), T(TKEY("view_filtered_description"), "The blurred cloud result that is composited."), &PhysicalSky::texVolFilteredLum, E::Screen, reproject);
 
-		if (ImGui::TreeNode(T(TKEY("cloud_history"), "Cloud History"))) {
-			BUFFER_VIEWER_NODE(texVolHistoryTr, debugScale);
-			BUFFER_VIEWER_NODE(texVolHistoryLum, debugScale);
-			BUFFER_VIEWER_NODE(texVolHistoryAux, debugScale);
-			ImGui::TreePop();
-		}
+	const std::string history = T(TKEY("cloud_history"), "Cloud History");
+	texture("history_transmittance", T(TKEY("view_history_transmittance"), "History Transmittance"), T(TKEY("view_history_description"), "Last frame's cloud result, reprojected into this one."), &PhysicalSky::texVolHistoryTr, E::Screen, history);
+	texture("history_luminance", T(TKEY("view_history_luminance"), "History Luminance"), T(TKEY("view_history_description"), "Last frame's cloud result, reprojected into this one."), &PhysicalSky::texVolHistoryLum, E::Screen, history);
+	texture("history_aux", T(TKEY("view_history_aux"), "History Depth / Metadata"), T(TKEY("view_history_description"), "Last frame's cloud result, reprojected into this one."), &PhysicalSky::texVolHistoryAux, E::Screen, history);
 
-		if (ImGui::TreeNode(T(TKEY("cloud_cubemap"), "Cloud Cubemap"))) {
-			DrawDebugCube(texVolCubeTraceTr.get(), "texVolCubeTraceTr", debugScale);
-			DrawDebugCube(texVolCubeTraceLum.get(), "texVolCubeTraceLum", debugScale);
-			DrawDebugCube(texVolCubeTraceAux.get(), "texVolCubeTraceAux", debugScale);
-			DrawDebugCube(texVolCubeTr.get(), "texVolCubeTr", debugScale);
-			DrawDebugCube(texVolCubeLum.get(), "texVolCubeLum", debugScale);
-			DrawDebugCube(texVolCubeAux.get(), "texVolCubeAux", debugScale);
-			DrawDebugCube(texVolCubeHistoryTr.get(), "texVolCubeHistoryTr", debugScale);
-			DrawDebugCube(texVolCubeHistoryLum.get(), "texVolCubeHistoryLum", debugScale);
-			DrawDebugCube(texVolCubeHistoryAux.get(), "texVolCubeHistoryAux", debugScale);
-			ImGui::TreePop();
-		}
+	const std::string cubemap = T(TKEY("cloud_cubemap"), "Cloud Cubemap");
+	views.push_back(ViewMode::MakePanelView("cloud_cubemap", T(TKEY("view_cloud_cubemap"), "Cloud Cubemap Faces"), T(TKEY("view_cloud_cubemap_description"), "One face of each cloud cubemap stage, used for reflections and ambient light."), [this, scaleSlider]() {
+			scaleSlider();
+			static const char* cubeFaces[] = { "+X", "-X", "+Y", "-Y", "+Z", "-Z" };  // i18n-ignore: axis names
+			if (ImGui::SliderInt(T(TKEY("cubemap_face"), "Cubemap Face"), &debugCubeFace, 0, 5, cubeFaces[debugCubeFace]))
+				debugCubeFaceSrvs.clear();
+			DrawDebugCube(texVolCubeTraceTr.get(), "texVolCubeTraceTr", debugViewScale);
+			DrawDebugCube(texVolCubeTraceLum.get(), "texVolCubeTraceLum", debugViewScale);
+			DrawDebugCube(texVolCubeTraceAux.get(), "texVolCubeTraceAux", debugViewScale);
+			DrawDebugCube(texVolCubeTr.get(), "texVolCubeTr", debugViewScale);
+			DrawDebugCube(texVolCubeLum.get(), "texVolCubeLum", debugViewScale);
+			DrawDebugCube(texVolCubeAux.get(), "texVolCubeAux", debugViewScale);
+			DrawDebugCube(texVolCubeHistoryTr.get(), "texVolCubeHistoryTr", debugViewScale);
+			DrawDebugCube(texVolCubeHistoryLum.get(), "texVolCubeHistoryLum", debugViewScale);
+			DrawDebugCube(texVolCubeHistoryAux.get(), "texVolCubeHistoryAux", debugViewScale); }, cubemap));
 
-		if (ImGui::TreeNode(T(TKEY("cloud_lighting"), "Cloud Lighting"))) {
-			BUFFER_VIEWER_NODE(texVolCloudAmbientSH, 4.f);
-			BUFFER_VIEWER_NODE(texCloudAmbientLighting, 1.f);
-			DrawDebugCloudTexture(texShadowVolume ? texShadowVolume->srv.get() : nullptr, "cloud_shadow_transport", T(TKEY("cloud_shadow_transport"), "Cloud Shadow Transport"), debugScale);
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::TextWrapped("%s", T(TKEY("cloud_shadow_transport_desc"), "Red stores sunlight transmittance; green stores optical depth for multiple scattering. Select a channel and display range to inspect thick cloud paths."));
-			DrawDebugCloudTexture(texShadowVolumeRaw ? texShadowVolumeRaw->srv.get() : nullptr, "cloud_shadow_integration", T(TKEY("cloud_shadow_integration"), "Cloud Shadow Integration"), debugScale);
-			ImGui::TreePop();
-		}
-	}
+	const std::string lighting = T(TKEY("cloud_lighting"), "Cloud Lighting");
+	texture("cloud_ambient_sh", T(TKEY("view_cloud_ambient_sh"), "Cloud Ambient SH"), T(TKEY("view_cloud_ambient_sh_description"), "The cloud ambient light as spherical harmonics."), &PhysicalSky::texVolCloudAmbientSH, E::Whole, lighting);
+	texture("cloud_ambient_lighting", T(TKEY("view_cloud_ambient_lighting"), "Cloud Ambient Lighting"), T(TKEY("view_cloud_ambient_lighting_description"), "The ambient light the clouds receive."), &PhysicalSky::texCloudAmbientLighting, E::Whole, lighting);
+	views.push_back(ViewMode::MakePanelView("cloud_shadow_volume", T(TKEY("view_cloud_shadow_volume"), "Cloud Shadow Volume"), T(TKEY("cloud_shadow_transport_desc"), "Red stores sunlight transmittance; green stores optical depth for multiple scattering. Select a channel and display range to inspect thick cloud paths."), [this, scaleSlider]() {
+			scaleSlider();
+			DrawDebugCloudTexture(texShadowVolume ? texShadowVolume->srv.get() : nullptr, "cloud_shadow_transport", T(TKEY("cloud_shadow_transport"), "Cloud Shadow Transport"), debugViewScale);
+			DrawDebugCloudTexture(texShadowVolumeRaw ? texShadowVolumeRaw->srv.get() : nullptr, "cloud_shadow_integration", T(TKEY("cloud_shadow_integration"), "Cloud Shadow Integration"), debugViewScale); }, lighting));
+
+	return views;
 }
 
 #undef I18N_KEY_PREFIX
