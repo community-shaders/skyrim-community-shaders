@@ -23,6 +23,7 @@ namespace Skin
 	{
 		float4 skinPerGeometry;
 		float4 skinMaterialFlags;
+		float4 paintParams;  // roughness, metallic, overlay enabled, face tint mask enabled
 		SharedData::SkinData skinPerGeometryProfile;
 	};
 
@@ -38,6 +39,55 @@ namespace Skin
 #endif
 #if defined(CS_SKIN_SHADING)
 	Texture2D<float4> TexSkinDetailNormal : register(t72);
+	Texture2D<float4> PaintMask : register(t107);
+
+	// RaceMenu already blends overlay geometry by texture and slider alpha.
+	// Fade the additional reflection at faint edges without squaring opacity.
+	float3 ResolvePaint(float2 uv, float alpha, SamplerState samp)
+	{
+		if (paintParams.z > 0)
+			return float3(paintParams.xy, smoothstep(0.0, 0.25, alpha));
+		[branch] if (paintParams.w > 0)
+		{
+			float3 mask = PaintMask.SampleLevel(samp, uv, 0).rgb;
+			return saturate(float3(mask.xy / max(mask.z, 1e-6), mask.z));
+		}
+		return 0;
+	}
+
+	void ApplyPaintDirect(inout DirectLightingOutput result, DirectContext light, float3 paint, float3 f0)
+	{
+		if (paint.z <= 0)
+			return;
+		float3 N = light.worldNormal;
+		float3 V = light.viewDir;
+		float3 L = LightDisk::SpecularDirection(N, V, light.lightDir, light.lightDisk);
+		float3 H = normalize(V + L);
+		float nl = saturate(dot(N, L));
+		float nv = max(1e-4, abs(dot(N, V)));
+		float r = max(0.05, paint.x);
+		float d = BRDF::D_GGX(r, saturate(dot(N, H))) * LightDisk::GGXNormalization(r, light.lightDisk);
+		float3 f = BRDF::F_Schlick(f0, saturate(dot(V, H)));
+		float3 irradiance = light.lightColor * light.detailedShadow * Color::BRDFScale;
+		float cosine = LightDisk::DiffuseCosine(dot(N, light.lightDir), light.lightDisk);
+		result.diffuse = lerp(result.diffuse, irradiance * cosine * (1 - f) * (1 - paint.y), paint.z);
+		result.specular = lerp(result.specular, irradiance * nl * Math::PI * d * BRDF::Vis_Smith(r, nv, nl) * f, paint.z);
+		result.transmission *= 1 - paint.z;
+	}
+
+	void ApplyPaintIndirect(inout IndirectLobeWeights result, IndirectContext light, inout MaterialProperties material, float3 paint, float3 f0)
+	{
+		if (paint.z <= 0)
+			return;
+		float3 spec = 0;
+#	if defined(DYNAMIC_CUBEMAPS)
+		float2 env = BRDF::EnvBRDF(paint.x, saturate(dot(light.worldNormal, light.viewDir)));
+		spec = f0 * env.x + env.y;
+#	endif
+		result.diffuse = lerp(result.diffuse, material.BaseColor * (1 - paint.y), paint.z);
+		result.specular = lerp(result.specular, spec, paint.z);
+		material.Roughness = lerp(material.Roughness, paint.x, paint.z);
+	}
 	SamplerState DetailSampler : register(s15);
 
 	float3x3 SurfaceBasis(float3 position, float3 normal, float2 uv)

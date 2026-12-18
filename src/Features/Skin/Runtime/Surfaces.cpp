@@ -93,12 +93,15 @@ namespace SkinSurfaces
 		std::string_view name = geometryName;
 		static constexpr std::array<std::string_view, 5> parts{ "Body", "Hands", "Feet", "Face", "Hair" };
 		const auto separator = name.find(" [");
-		if (separator == std::string_view::npos || std::ranges::find(parts, name.substr(0, separator)) == parts.end())
+		// BSFixedString can retain another caller's casing, even across slots on the same actor.
+		if (separator == std::string_view::npos || std::ranges::none_of(parts, [&](auto part) {
+				return part.size() == separator && _strnicmp(name.data(), part.data(), separator) == 0;
+			}))
 			return false;
 		name.remove_prefix(separator + 2);
-		if (name.starts_with("SOvl"))
+		if (name.size() >= 4 && _strnicmp(name.data(), "SOvl", 4) == 0)
 			name.remove_prefix(4);
-		else if (name.starts_with("Ovl"))
+		else if (name.size() >= 3 && _strnicmp(name.data(), "Ovl", 3) == 0)
 			name.remove_prefix(3);
 		else
 			return false;

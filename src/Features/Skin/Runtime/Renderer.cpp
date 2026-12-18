@@ -1,4 +1,5 @@
 #include "Features/Skin.h"
+#include "Paint.h"
 
 #include "CSEditor/EditorWindow.h"
 #include "Globals.h"
@@ -38,6 +39,7 @@ void Skin::SetupResources()
 
 void Skin::DataLoaded()
 {
+	SkinPaint::Install();
 	std::lock_guard lock(mutex);
 	SkinCharacters::Reload();
 	Invalidate(true);
@@ -66,6 +68,8 @@ void Skin::GameReset()
 {
 	std::lock_guard lock(mutex);
 	// References and their 3D are about to be replaced. Materials, character files and drafts do not depend on the save.
+	SkinPaint::Reset();
+	paintMask = nullptr;
 	geometries.clear();
 	actorWetnessMap.clear();
 	pendingViews = {};
@@ -235,6 +239,7 @@ void Skin::Prepare(GeometryEntry& a_entry, const SkinCharacters::State& a_state)
 void Skin::Prepass()
 {
 	std::lock_guard lock(mutex);
+	SkinPaint::Prepass(settings.EnableSkin);
 	const auto characters = SkinCharacters::Get();
 	RestoreSampler();
 	const bool open = EditorWindow::GetSingleton()->open;
@@ -324,7 +329,11 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	PerGeometryData data{};
 	data.profile = MakeData(Resolve({}, settings.DefaultProfile), false);
 	data.profile.skinParams.w = 0;
-	if (a_pass && a_pass->geometry && !SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {
+	const bool overlay = a_pass && SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty);
+	paintMask = nullptr;
+	if (settings.EnableSkin)
+		SkinPaint::Bind(a_pass, overlay, data.paint, paintMask);
+	if (a_pass && a_pass->geometry && a_pass->shaderProperty && !overlay) {
 		// GetWetness walks the parent chain to find the actor; skip statics, which are never skinned.
 		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned))
 			data.skinPerGeometry = GetWetness(a_pass->geometry);
@@ -367,6 +376,11 @@ void Skin::SetShaderResources(ID3D11DeviceContext* a_context)
 	for (size_t i = 0; i < slots.size(); ++i) {
 		auto* view = pendingViews[i].get();
 		a_context->PSSetShaderResources(slots[i], 1, &view);
+	}
+	if (paintMask || paintMaskBound) {
+		auto* mask = paintMask.get();
+		a_context->PSSetShaderResources(107, 1, &mask);
+		paintMaskBound = mask != nullptr;
 	}
 	if (pendingViews[2] && detailSampler) {
 		a_context->PSGetSamplers(15, 1, savedSampler.put());

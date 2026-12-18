@@ -1,0 +1,56 @@
+const vm=require('vm'),fs=require('fs'),assert=require('assert/strict');
+class Clip{
+ constructor(p){this._parent=p;this._visible=true;this.depth=0;this.draws=[];}
+ createEmptyMovieClip(n){return this[n]=new Clip(this)}
+ getNextHighestDepth(){return ++this.depth}
+ createTextField(n){this[n]={setTextFormat(){},setNewTextFormat(){}}}
+ beginFill(c,a){this.draws.push(c)}
+ endFill(){}moveTo(){}lineTo(){}
+}
+for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice(2)]){
+ const f=Object.assign(new Clip(),{_y:372.45,_visible:false,buttonPanel:{_y:96},presetPanel:{_y:124},currentSelectionLeft:{},currentSelectionRight:{},_sliderCount:4,UpdateSelection(){},onAccept(){m.ShowColorField(false);},onCancel(){m.ShowColorField(false);},handleInput(){return 'native'}});
+ let saved={},log=[],id,temp;
+ const m={colorField:f,itemList:{entryList:[{sliderID:7,position:9}]},ShowColorField(open,args){f._visible=open;f._currentSlider=0;if(open)f.entry=args.entry},pmBridge(op,x,y){
+ log.push(op);if(op==='begin'){id=x+'-'+y;temp=null;return saved[id]??5050}
+ if(op==='preview')temp=101*x+y;if(op==='accept'&&temp!=null)saved[id]=temp;
+ }};
+ let fail=false,ops=[],paths=[];
+ const cg={
+  SavePreset(path,json){assert.equal(this,cg);ops.push(['save',path,json]);return fail},
+  LoadPreset(path,data,json){assert.equal(this,cg);data.marker=42;ops.push(['load',path,json]);return fail},
+  ReadPreset(){ops.push(['preview']);return false}
+ };
+ const original=m.pmBridge;
+ m.pmBridge=function(op,path,y){if(op==='savePreset'||op==='loadPreset')paths.push([op,path]);return original(op,path,y)};
+ const host={_parent:m,stop(){},TextFormat:function(){},_global:{skse:{plugins:{CharGen:cg}}}};
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),host,{timeout:1500});
+ assert.equal(log[0],'ready');
+
+ const path='Data/SKSE/Plugins/CharGen/Presets/test/a 你好.JSLOT',data={};
+ cg.ReadPreset(path,{},true);
+ fail=true;assert.equal(cg.SavePreset(path,true),true);assert.equal(cg.LoadPreset(path,{},true),true);
+ fail=false;cg.LoadPreset('a.slot',{},false);cg.SavePreset('a.slot',true);assert.equal(paths.length,0);
+ assert.equal(cg.SavePreset(path,true),false);assert.equal(cg.LoadPreset(path,data,true),false);
+ assert.equal(data.marker,42);assert.deepEqual(paths,[['savePreset',path],['loadPreset',path]]);
+ assert.equal(ops.length,7);
+ const p=f.pmRows,key=navEquivalent=>f.handleInput({navEquivalent,value:'keyDown'});
+ assert.equal(p.row0.hit.draws.length,71);
+ for(let t of [7,256,257,258,259]){
+ m.ShowColorField(true,{entry:{tintType:t,tintIndex:2}});
+ assert.equal(id,t+'-2');assert.equal(p.row0.num.text,'0.50');assert.equal(p.row1.num.text,'0.00');
+ assert.equal(p._y,105);assert.equal(f.buttonPanel._y,179);assert.equal(f.presetPanel._y,207);assert.equal(f.buttonPanel._y-p._y-68,6);
+ assert.equal(key('right'),'native');
+ for(let i=0;i<4;i++)key('down');key('right');assert.equal(p.row0.num.text,'0.51');
+ key('down');key('end');assert.equal(p.row1.num.text,'1.00');key('down');assert.equal(f._currentSlider,0);
+ let hit=p.row0.hit;hit._xmouse=34.5;hit.onPress();assert.equal(p.row0.num.text,'0.25');hit._xmouse=13.8;p.onEnterFrame();hit.onReleaseOutside();
+ assert.equal(p.row0.num.text,'0.10');f.onAccept();assert.equal(saved[id],1110);
+ assert.equal(f._y,372.45);assert.equal(f.buttonPanel._y,96);assert.equal(f.presetPanel._y,124);
+ m.ShowColorField(true,{entry:{tintType:t,tintIndex:2}});key('up');key('home');assert.equal(p.row1.num.text,'0.00');f.onCancel();
+ assert.equal(saved[id],1110);assert.equal(p._visible,false);
+ }
+ m.ShowColorField(true,{entry:{tintType:128}});assert.equal(p.active,false);f.onCancel();
+ m.ShowColorField(true,{entry:{tintType:7}});assert.equal(id,'7-9');
+ for(let i=0;i<=100;i++){p.set(1,i);assert.equal(p.row1.num.text,(i/100).toFixed(2));}
+ m.ShowColorField(false);assert.equal(log.at(-1),'cancel');
+ console.log('PASS',file,'5 layer types, navigation, drag, accept, cancel, every displayed value');
+}
