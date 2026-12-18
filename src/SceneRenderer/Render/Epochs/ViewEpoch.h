@@ -59,6 +59,8 @@ namespace SceneRenderer::Draws
 	constexpr std::uint32_t kMaxViewFaces = Api::kMaxViewFaces;
 	// A face's VS_PerFrame (b12, VS and PS) as the engine writes it for the view's camera: at most a D3D11 block's worth.
 	constexpr std::uint32_t kViewBlockBytes = 1024;
+	// A two-pass set's retest list, in (input, face) entries. A face's first pass draws what does not fit instead of listing it.
+	constexpr std::uint32_t kViewRetestCapacity = 1u << 16;
 	static_assert(kViewBlockBytes % 256 == 0);  // pushed per face, 16-byte aligned for the descriptor-buffer model's pointer loads
 
 	/** @brief What tells the views apart. */
@@ -173,10 +175,12 @@ namespace SceneRenderer::Draws
 		ViewLatchLayout latchLayout;
 		// Each pipeline slot's bucket. Part of the shape, as PassFrame::zPlan is.
 		std::shared_ptr<const std::vector<std::uint32_t>> map;
+		// Set when the set culls in two passes this revision: its pyramid, whose per-layer history the commit reads and moves on.
+		std::shared_ptr<DepthPyramid> pyramid;
 
 		bool SameShape(const ViewFrame& o) const
 		{
-			return latch == o.latch && latched == o.latched && resourceHeap == o.resourceHeap && samplerHeap == o.samplerHeap &&
+			return latch == o.latch && latched == o.latched && resourceHeap == o.resourceHeap && samplerHeap == o.samplerHeap && pyramid == o.pyramid &&
 			       SameIndirect(indirect, o.indirect) && width == o.width && height == o.height && depthRange == o.depthRange &&
 			       sequenceDraws == o.sequenceDraws && buckets == o.buckets && push == o.push && forwardRanges == o.forwardRanges &&
 			       forwardEntry == o.forwardEntry && faces == o.faces && (map == o.map || (map && o.map && *map == *o.map));
@@ -218,6 +222,12 @@ namespace SceneRenderer::Draws
 		bool rebuildPending = false;
 		std::shared_ptr<const ComputeProgram> buildDraws;
 		rhi::CommandSignaturePtr dispatchSignature;
+		// TwoPass sets. The pyramid comes from Core's store and is made with the faces' depth array. The retest list holds
+		// kViewRetestCapacity entries; its dispatch arguments are reset from the latch each frame.
+		std::shared_ptr<DepthPyramid> pyramid;
+		std::shared_ptr<org::Buffer> retests, retestDispatch;
+		std::shared_ptr<const ComputeProgram> retestProgram, hzbProgram;
+		rhi::CommandSignaturePtr retestSignature;
 	};
 
 	struct BuildState;
@@ -277,6 +287,8 @@ namespace SceneRenderer::Draws
 			std::uint32_t units = 0;
 		};
 		std::array<Faces, Extensions::kDrawFamilies> faces;
+		// The set's pyramid when it culls in two passes this revision, else null.
+		std::shared_ptr<DepthPyramid> pyramid;
 	};
 	std::shared_ptr<ViewFrame> MakeViewShape(const ViewResources& a_resources, const ViewShapeInputs& a_in);
 
@@ -336,6 +348,7 @@ namespace SceneRenderer::Draws
 		std::uint32_t width = 0, height = 0;
 		float depthRange = 1.0f;
 		std::uint64_t techniquesLeftOut = 0;  // lighting techniques (bit = technique) the view does not draw
+		std::shared_ptr<DepthPyramid> pyramid;  // a TwoPass set's, once its depth array is made
 		bool operator==(const ViewInputs&) const = default;
 	};
 }

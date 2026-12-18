@@ -341,7 +341,8 @@ namespace SceneRenderer
 			producer.latches.views[v] = layout;
 			logger::info("[DCLF] {} latch: {} pipeline slots, {} buckets, {} class map words", traits.name, layout.slots, layout.buckets, layout.classMapWords);
 		}
-		buffers.Require(a_build, a_view.bucketCounts, traits.faces * layout.buckets);
+		// A two-pass set's second pass counts into a second block per face.
+		buffers.Require(a_build, a_view.bucketCounts, layout.phases * traits.faces * layout.buckets);
 		buffers.Require(a_build, a_view.sequences, a_draws);
 	}
 
@@ -364,7 +365,7 @@ namespace SceneRenderer
 				continue;
 			const auto& layout = latches.views[v];
 			SceneBufferSet::Require(a_build, handles.views[v], layout.Bytes(), LatchLayoutKey(layout));
-			SceneBufferSet::Require(a_build, handles.viewZeros[v], std::max<std::uint32_t>(layout.buckets * 4, sizeof(kZeroCounts)), 0);
+			SceneBufferSet::Require(a_build, handles.viewZeros[v], std::max<std::uint32_t>({ layout.buckets * 4, static_cast<std::uint32_t>(sizeof(kZeroCounts)), Api::kMaxViewHzbSlots * 4 }), 0);
 		}
 	}
 }

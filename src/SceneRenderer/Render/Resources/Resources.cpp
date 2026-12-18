@@ -45,6 +45,12 @@ namespace SceneRenderer::Draws
 		const SetupPrograms::Compute kPreparePortalQueries{ "DCLF prepare portal queries", [] { return BuildDrawsDesc(L"PreparePortalQueries"); } };
 		const SetupPrograms::Compute kShadowCasterRows{ "DCLF shadow caster rows", [] { return BuildDrawsDesc(L"ShadowCasterRows"); } };
 		const SetupPrograms::Compute kViewFaces{ "DCLF view faces", [] { return BuildDrawsDesc(L"ViewFaces"); } };
+		const SetupPrograms::Compute kViewFacesRetest{ "DCLF view faces retest", [] { return BuildDrawsDesc(L"ViewFacesRetest"); } };
+		// A two-pass view set's pyramid has a layer per face slot, so its kernel is OMS's array build.
+		const SetupPrograms::Compute kViewHzb{ "DCLF view HZB", [] {
+			return ComputeProgram::Desc{ .source = org::services::kHzbShader, .constantWords = org::services::kHzbConstantWords,
+				.defines = { { org::services::kHzbArrayDefine, L"1" } } };
+		} };
 		const SetupPrograms::Compute kShadowViews{ "DCLF shadow views", [] { return BuildDrawsDesc(L"ShadowViews"); } };
 		const SetupPrograms::Compute kForwardSort{ "DCLF forward sort",
 			[] { return ComputeProgram::Desc{ .source = kForwardSortShader, .constantWords = kForwardSortConstantWords }; } };
@@ -379,6 +385,24 @@ namespace SceneRenderer::Draws
 		}
 
 		/** @brief The HZB, the pyramid store's main entry. Without the pyramid's producer, culling stays frustum-only with no phase 2 passes. */
+		/**
+		 * @brief A two-pass view set's pyramid over its faces' depth array, a layer per slot, made in Core's store. Null without the
+		 * gpu-occlusion feature or for any other set.
+		 */
+		std::shared_ptr<DepthPyramid> MakeViewPyramid(const ViewTraits& a_traits, const ViewResources& a_view, std::uint32_t a_width, std::uint32_t a_height)
+		{
+			const auto& pipeline = a_traits.pipeline;
+			if (pipeline.cull != Api::ViewPipeline::Cull::TwoPass || !DepthPyramidStore::Enabled() || !a_view.retests || !a_view.hzbProgram || !a_width || !a_height)
+				return nullptr;
+			const std::uint32_t slots = pipeline.hzbSlots ? pipeline.hzbSlots : a_traits.faces;
+			const auto layout = org::services::PlanHzbArrayLayout(a_width, a_height, slots, pipeline.hzbMaxBase);
+			auto pyramid = DepthPyramidStore::Get().Make(DepthPyramidStore::EntryOf(a_traits.kind), fmt::format("{}.hzb", a_traits.prefix), layout);
+			if (pyramid)
+				logger::info("[DCLF] {} depth pyramid: {} layers of {}x{}, {} mips, first stored level {}", a_traits.name, layout.layers, layout.width, layout.height,
+					layout.mips, layout.firstStoredLevel);
+			return pyramid;
+		}
+
 		void SetUpHzb(Resources& a_state, rhi::Device a_device)
 		{
 			a_state.hzbState = Extensions::SetUpDepthPyramid(a_device, a_state.width, a_state.height);
@@ -1079,10 +1103,29 @@ namespace SceneRenderer
 		state->count = CreateWords(kCountWords, true, name("draw-count").c_str());
 		// First sizes. RequireView grows them to hold the view's plan.
 		const std::uint32_t buckets = org::services::GrowthPolicy::Doubling(16).NextAs(0u, ViewLatchLayout::Initial(traits).buckets);
-		state->bucketCounts = MakeVersioned(CreateWords(std::uint64_t(buckets) * traits.faces, true, name("bucket-counts").c_str()),
+		state->bucketCounts = MakeVersioned(CreateWords(std::uint64_t(buckets) * traits.faces * ViewLatchLayout::Initial(traits).phases, true, name("bucket-counts").c_str()),
 			{ .extent = { 0, 4, 4 }, .policy = org::services::GrowthPolicy::Headroom(0) });
-		state->sequences = MakeVersioned(CreateWords(std::uint64_t(traits.faces) * 64u * sizeof(DrawSequence) / 4, true, name("sequences").c_str()),
-			{ .extent = { 0, traits.faces * sizeof(DrawSequence), 4 }, .policy = org::services::GrowthPolicy::Doubling(64) });
+		// A two-pass set's second pass has a range per face after every face's first.
+		const std::uint32_t phases = ViewLatchLayout::Initial(traits).phases;
+		state->sequences = MakeVersioned(CreateWords(std::uint64_t(phases) * traits.faces * 64u * sizeof(DrawSequence) / 4, true, name("sequences").c_str()),
+			{ .extent = { 0, phases * traits.faces * sizeof(DrawSequence), 4 }, .policy = org::services::GrowthPolicy::Doubling(64) });
+		if (traits.pipeline.cull == Api::ViewPipeline::Cull::TwoPass && DepthPyramidStore::Enabled()) {
+			// Without any of these the set culls in one pass.
+			auto retestProgram = kViewFacesRetest.Get();
+			auto hzbProgram = kViewHzb.Get();
+			rhi::CommandSignaturePtr retestSignature;
+			if (retestProgram)
+				retestSignature = CreateDispatchSignature(device, retestProgram->layout->GetHandle());
+			if (retestProgram && hzbProgram && retestSignature) {
+				state->retests = CreateWords(kViewRetestCapacity, true, name("retests").c_str());
+				state->retestDispatch = CreateWords(4, true, name("retest-dispatch").c_str());
+				state->retestProgram = std::move(retestProgram);
+				state->hzbProgram = std::move(hzbProgram);
+				state->retestSignature = std::move(retestSignature);
+			} else {
+				logger::warn("[DCLF] the {} view's second pass could not be set up; it culls in one pass", traits.name);
+			}
+		}
 		// The faces' draw family rows and lists, one per face. The lists grow with the scene tables.
 		for (std::size_t d = 0; d < Extensions::kDrawFamilies && traits.trees; ++d) {
 			const auto family = static_cast<Api::DrawFamily>(d);
@@ -1159,7 +1202,10 @@ namespace SceneRenderer
 				logger::warn("[DCLF] the {} {} could not be imported (not in the general layout?); the faces {}", traits.name, traits.target, LeftOutPhrase(true));
 			return false;
 		}
-		// DCLF's own depth for the faces, at the engine's precision. Its depth target 6 is R24G8.
+		// DCLF's own depth for the faces, at the engine's precision. Its depth target 6 is R24G8. One image cleared per face, or,
+		// with a pyramid, a layer per face that the pyramid is built from.
+		r.pyramid = traits.pipeline.cull == Api::ViewPipeline::Cull::TwoPass ? MakeViewPyramid(traits, r, info.image.extent.width, info.image.extent.height) : nullptr;
+		const bool layered = r.pyramid != nullptr;
 		org::TextureDescription depthDesc{};
 		depthDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 		depthDesc.imageDimensions.push_back({ info.image.extent.width, info.image.extent.height, 0, 0 });
@@ -1167,6 +1213,12 @@ namespace SceneRenderer
 		depthDesc.channels = 1;
 		depthDesc.hasDSV = true;
 		depthDesc.dsvFormat = depthDesc.format;
+		if (layered) {
+			depthDesc.arraySize = traits.faces;
+			depthDesc.isArray = traits.faces > 1;
+			depthDesc.hasSRV = true;
+			depthDesc.srvFormat = rhi::helpers::DepthReadFormat(depthDesc.format);
+		}
 		r.depth = org::PixelBuffer::CreateSharedUnmaterialized(depthDesc);
 		r.depth->SetName(fmt::format("{}.depth", traits.prefix));
 		r.depthFormat = depthDesc.format;
@@ -1210,6 +1262,7 @@ namespace SceneRenderer
 			r.target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
 			r.target->SetName(fmt::format("{}.{}", traits.prefix, traits.target));
 			r.depthFormat = desc.format;
+			r.pyramid = MakeViewPyramid(traits, r, shape.width, shape.height);
 		} else {
 			if (!shape.width || !shape.height || view.targets.colour == DXGI_FORMAT_UNKNOWN || view.targets.depth == DXGI_FORMAT_UNKNOWN)
 				return false;
