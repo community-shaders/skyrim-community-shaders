@@ -1,0 +1,42 @@
+{
+    "format": 1,
+    "meshes": {
+        "clutter\\woodfires\\campfire01burning.nif": [
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "note": "test: one flame three times larger (a baked kind keeps its proportions: h scales it)",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [28, 28, 120]
+                    }
+                ],
+                "signature": "dba4321d"
+            },
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "note": "test: one flame three times larger (a baked kind keeps its proportions: h scales it)",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [28, 28, 120]
+                    }
+                ],
+                "signature": "8cf09df3"
+            },
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "note": "test: one flame three times larger (a baked kind keeps its proportions: h scales it)",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [28, 28, 120]
+                    }
+                ]
+            }
+        ]
+    }
+}

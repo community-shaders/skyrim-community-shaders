@@ -45,6 +45,7 @@
 #include "Features/UnifiedWater.h"
 #include "Features/Upscaling.h"
 #include "Features/ViewAtmosphere.h"
+#include "Features/VolumetricFire.h"
 #include "Features/VolumetricLighting.h"
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
@@ -97,6 +98,7 @@ namespace globals
 		TerrainShadows terrainShadows{};
 		TreeWind treeWind{};
 		UnifiedWater unifiedWater{};
+		VolumetricFire volumetricFire{};
 		VolumetricLighting volumetricLighting{};
 		ViewAtmosphere viewAtmosphere{};
 		WaterEffects waterEffects{};
