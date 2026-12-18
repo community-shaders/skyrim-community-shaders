@@ -372,6 +372,11 @@ void PostProcessing::ProcessSettings(json& o_json)
 	}
 }
 
+void PostProcessing::CollectPresetFiles(const json& a_settings, std::map<std::string, std::filesystem::path>& a_files) const
+{
+	ColorGrading::CollectLutFiles(a_settings, a_files);
+}
+
 void PostProcessing::SaveSettings(json& o_json)
 {
 	if (!pendingSettings.empty()) {
