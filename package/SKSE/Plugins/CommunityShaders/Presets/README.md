@@ -72,7 +72,7 @@ At most one CS or Effects 11 pack is applied at a time: the **active** pack. App
 
 A pack declared `"type": "Baseline"` without an Effects 11 payload is pipeline-neutral: its CS Presets and form edits stack beside the active pack under any pipeline, but it never becomes the active pack or switches the pipeline. The active pack and the enabled pipeline-neutral packs are kept as `enabledScenePackIds` in the `Presets` section of `SettingsUser.json`, and the Scene Manager, weather and location overwrites, form edits and pack-relative file paths read from all of them.
 
-- Two of these packs conflict when they set the same scene setting, form record, transition control or `sceneControl` entry to different values. Baseline values never cause a conflict; their usual last-applied-wins order applies. Applying a conflicting pack asks first, then disables the packs it conflicts with.
+- Two of these packs conflict when they set the same scene setting, form record or transition control to different values. Baseline values never cause a conflict; their usual last-applied-wins order applies. Applying a conflicting pack asks first, then disables the packs it conflicts with.
 - **Disable Preset** turns off one pack. Disabling the active pack leaves the pipeline-neutral packs enabled.
 
 ## Default packs
@@ -87,4 +87,4 @@ Packs are found under both the Data (VFS) path and the Community Shaders mod's o
 
 When present, `<PackId>.json` can set name, author, version, description, tags, artwork paths (`logo` / `cover` / `screenshots`, relative to the pack folder), and backend paths (`effects11.path`, `backends`). `type` (`CS`, `E11` or `Baseline`) sets which group the pack is listed under; without it the group is inferred from the payloads found. Applying always loads every payload present. Without metadata the UI uses the folder name, ReadMe text, and inferred E11/CS Presets content and artwork.
 
-`sceneControl` (feature short name to `true`) hands features Effects 11 replaces back to Community Shaders. It is the pack's default: the user's own choice for the pack is kept in `SettingsUser.json`, and the manifest is never rewritten for it.
+`sceneControl` (feature short name to `true`) hands features Effects 11 replaces back to Community Shaders. Only the active CS or Effects 11 pack's `sceneControl` applies; a Baseline pack's is ignored. It is the pack's default: the user's own choice for the pack is kept in `SettingsUser.json`, and the manifest is never rewritten for it.
