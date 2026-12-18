@@ -5,6 +5,7 @@
 - **[VSCode Setup](./vscode-setup.md)** - IDE configuration, extensions, and auto-deploy
 - **[Debugging](./debugging.md)** - Start here when something looks wrong, is slow or crashes: the workflow, which tool to use, and setting up automated game runs
 - **[Shader Workflow](./shader-workflow.md)** - Fast shader iteration and deployment
+- **[Writing ORG passes](./org-passes.md)** - How to write and schedule render-graph passes in CS: the pass contract, scheduling, recording ahead and on workers, resources, readback, synchronization rules, worked examples
 - **[Shader rules](./shader-rules.md)** - Correctness and performance rules for native-path shaders, per GPU generation: early exits, helper lanes, early depth, constants, descriptor indexing, unwritten reads, waves, precision
 - **[Build speed](./build-speed.md)** - Why incremental builds are fast (unity batches, the render-graph PCH, narrow headers) and the rules that keep them fast
 - **[Nsight Perf](./nsight-perf.md)** - GPU hardware counters per render pass, D3D11 and DXVK/Vulkan backends (Developer Tools, `NVPERF_SUPPORT`, `CS_NVPERF_*`)

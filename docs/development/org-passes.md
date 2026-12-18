@@ -41,11 +41,11 @@ left. Between queues it inserts the waits. A pass that declares everything it to
 
 **Threads.** Three kinds of code run on three kinds of thread:
 
-| Code | Thread | May read |
-| --- | --- | --- |
-| Setup, `DeclareClient` key and make, the client's `commit` | the render owner (`FrameAnchors::IsRenderOwner`) | CS state, the adopted revision (`Frame::Revision::Adopted()`) |
-| A pass's `Declare`, `Update`, `Prepare` | the graph's preparation owner, at a build or revision | what the pass was made with |
-| A pass's `Record` | the host's thread, or a late recording worker | only its arguments and `a_recording.Run()` |
+| Code                                                       | Thread                                                | May read                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------- |
+| Setup, `DeclareClient` key and make, the client's `commit` | the render owner (`FrameAnchors::IsRenderOwner`)      | CS state, the adopted revision (`Frame::Revision::Adopted()`) |
+| A pass's `Declare`, `Update`, `Prepare`                    | the graph's preparation owner, at a build or revision | what the pass was made with                                   |
+| A pass's `Record`                                          | the host's thread, or a late recording worker         | only its arguments and `a_recording.Run()`                    |
 
 No code in a pass reads engine memory, D3D11 objects or game-thread state. Native mode adds the game and render split on top of
 this; render-thread.md section 4 lists its rules.
@@ -106,17 +106,17 @@ public:
 `org::PassBuilder` (`extern/OpenRenderGraph/include/Render/PassBuilders.h`) has one method per access. Each returns a
 `DeclaredResourceUse`; `.View()` gives the token for the shader's descriptor index.
 
-| Use | Method | Notes |
-| --- | --- | --- |
-| Shader read | `ShaderResource(r, org::SrvView{...})` | a mip or slice through the view |
-| Shader write | `UnorderedAccess(r, org::UavView{...})` | also read-write |
-| Clear by UAV | `UnorderedAccessClear(r)` | |
-| Colour target | `RenderTarget(r, org::RtvView{...})`, `RenderTargetClear(r)` | |
-| Depth | `DepthRead(r)`, `DepthReadWrite(r)` | |
-| Constants | `ConstantBuffer(r)` | CS's shared constants use `SharedConstants::Declare` |
-| Copies | `CopySource(r)`, `CopyDestination(r)` | return a `ResourceBindingToken` |
-| Indirect arguments | `IndirectArguments(r)` | |
-| Vertex and index buffers | `VertexBuffer(r)`, `IndexBuffer(r)` | |
+| Use                      | Method                                                       | Notes                                                |
+| ------------------------ | ------------------------------------------------------------ | ---------------------------------------------------- |
+| Shader read              | `ShaderResource(r, org::SrvView{...})`                       | a mip or slice through the view                      |
+| Shader write             | `UnorderedAccess(r, org::UavView{...})`                      | also read-write                                      |
+| Clear by UAV             | `UnorderedAccessClear(r)`                                    |                                                      |
+| Colour target            | `RenderTarget(r, org::RtvView{...})`, `RenderTargetClear(r)` |                                                      |
+| Depth                    | `DepthRead(r)`, `DepthReadWrite(r)`                          |                                                      |
+| Constants                | `ConstantBuffer(r)`                                          | CS's shared constants use `SharedConstants::Declare` |
+| Copies                   | `CopySource(r)`, `CopyDestination(r)`                        | return a `ResourceBindingToken`                      |
+| Indirect arguments       | `IndirectArguments(r)`                                       |                                                      |
+| Vertex and index buffers | `VertexBuffer(r)`, `IndexBuffer(r)`                          |                                                      |
 
 `r` is a graph resource, a versioned slot (`org::ResourceResolverAndRange(*slot)`), a `FrameAnchors::Texture` or a registered
 name. Ranges narrow a use to mips or slices (`org::Mip`, `org::Slice`, `FromMip`, `UpToSlice`). A declared use outside the
@@ -186,16 +186,16 @@ function:
 
 `ClientDesc`'s main fields:
 
-| Field | What it does |
-| --- | --- |
-| `id` | `"cs.<feature>"`. It must appear in a step of the recipe table, or registration is a recipe mismatch. |
-| `passes` | `PassDesc`s: `name`, `anchor`, `order`, `kind` (`Compute`, `Copy`, `Render`), `queue`, `make`, `atExecution`. |
-| `registerResources` | registers the client's resources with the graph at each build. |
-| `commit` | render owner, each run, before submission: writes the run's latches, opens gates. |
-| `gates` | the client's run gates, closed at each run before any commit. |
-| `executed` | after a run whose submission held this registration's passes. The signal that work reached the GPU. |
-| `active`, `declared` | whether the client works this run, or this frame. Off: its passes record only barriers. |
-| `sharedConstants` | the stage copies CS's FrameBuffer, SharedData, FeatureData and Permutation into graph buffers. |
+| Field                | What it does                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `id`                 | `"cs.<feature>"`. It must appear in a step of the recipe table, or registration is a recipe mismatch.         |
+| `passes`             | `PassDesc`s: `name`, `anchor`, `order`, `kind` (`Compute`, `Copy`, `Render`), `queue`, `make`, `atExecution`. |
+| `registerResources`  | registers the client's resources with the graph at each build.                                                |
+| `commit`             | render owner, each run, before submission: writes the run's latches, opens gates.                             |
+| `gates`              | the client's run gates, closed at each run before any commit.                                                 |
+| `executed`           | after a run whose submission held this registration's passes. The signal that work reached the GPU.           |
+| `active`, `declared` | whether the client works this run, or this frame. Off: its passes record only barriers.                       |
+| `sharedConstants`    | the stage copies CS's FrameBuffer, SharedData, FeatureData and Permutation into graph buffers.                |
 
 ### Where it runs and in what order
 
@@ -206,12 +206,12 @@ function:
    then each step's passes by `order`. `order` only decides between passes with no resource dependency. Independent passes may
    run in any order, so never rely on `order` for correctness.
 4. **Conditions.** Choose by how often the condition changes:
-   - per session or per setting: the client's key (no client, or another set of passes);
-   - per frame: `declared` (read at frame start from settings and scene state);
-   - per run: a run gate. A gated dispatch or draw reads its group or vertex counts from the gate, so a closed gate records
-     nothing and the kept recording stays valid (`RenderGraph::RunGate`, `src/RenderGraph/RunGate.h`).
-   Work that must happen once (a reset, a first fill) is a gate entry the commit opens until `executed` says it ran. It is never
-   a pass that leaves the graph.
+    - per session or per setting: the client's key (no client, or another set of passes);
+    - per frame: `declared` (read at frame start from settings and scene state);
+    - per run: a run gate. A gated dispatch or draw reads its group or vertex counts from the gate, so a closed gate records
+      nothing and the kept recording stays valid (`RenderGraph::RunGate`, `src/RenderGraph/RunGate.h`).
+      Work that must happen once (a reset, a first fill) is a gate entry the commit opens until `executed` says it ran. It is never
+      a pass that leaves the graph.
 
 DCLF's passes are `Api::PassDef`s scheduled by its own table (`Schedule/Frame.cpp`). The rules about declarations, recording and
 threads are the same.
@@ -274,11 +274,11 @@ never keep it to write later. `ORG_LATCH_OWNER_CHECK` reports a write from the w
 `Buffer`. Each owns an ORG resource named `"Feature::Name"`. The client registers it in `registerResources` (`twin.Register(graph)`)
 and passes declare `twin.Graph()`. Every twin states its lifetime:
 
-| `Lifetime` | Contents | Aliased |
-| --- | --- | --- |
-| `Transient` | written before any read, every frame; read only in that frame | yes, unless exported |
-| `History` | read in a later frame (ping-pong, accumulation) | never |
-| `Persistent` | written once, or on a settings change | never |
+| `Lifetime`   | Contents                                                      | Aliased              |
+| ------------ | ------------------------------------------------------------- | -------------------- |
+| `Transient`  | written before any read, every frame; read only in that frame | yes, unless exported |
+| `History`    | read in a later frame (ping-pong, accumulation)               | never                |
+| `Persistent` | written once, or on a settings change                         | never                |
 
 - A transient's first use in a frame must be a write. Reading it before writing reads another resource's memory.
 - `Options::d3d11` exports D3D11 views for readers that are not ported. An exported resource is never aliased.

@@ -430,13 +430,13 @@ chase a defect:
 
 The lab machine's card changes between rounds; the run's log names the adapter. These cards have been used, with what each finds:
 
-| GPU | Generation | Finds |
-| --- | --- | --- |
-| RTX 5080 | NVIDIA Blackwell | The reference. Barrier and heap-read defects specific to NVIDIA. |
-| RX 6600 | AMD RDNA2 | The equality miscompile, NonUniform loops, wave-size cliffs, heap page faults, early-depth loss. |
-| Radeon iGPU (780M class) | AMD RDNA3 | Scratch spills and bandwidth costs, which a small GPU magnifies. |
-| GTX 1070 Ti | NVIDIA Pascal | Constant-buffer cost, the descriptor-sets model, 15 uniform buffers per stage, no fp16. |
-| GTX 980 Ti | NVIDIA Maxwell | The same caps as Pascal; slow cold pipeline builds. |
+| GPU                      | Generation       | Finds                                                                                            |
+| ------------------------ | ---------------- | ------------------------------------------------------------------------------------------------ |
+| RTX 5080                 | NVIDIA Blackwell | The reference. Barrier and heap-read defects specific to NVIDIA.                                 |
+| RX 6600                  | AMD RDNA2        | The equality miscompile, NonUniform loops, wave-size cliffs, heap page faults, early-depth loss. |
+| Radeon iGPU (780M class) | AMD RDNA3        | Scratch spills and bandwidth costs, which a small GPU magnifies.                                 |
+| GTX 1070 Ti              | NVIDIA Pascal    | Constant-buffer cost, the descriptor-sets model, 15 uniform buffers per stage, no fp16.          |
+| GTX 980 Ti               | NVIDIA Maxwell   | The same caps as Pascal; slow cold pipeline builds.                                              |
 
 Users have reported results from RX 7800 XT and RX 9070 XT cards. There is no GCN card in the lab, so test helper-lane rules by
 reading the code against the rule above.
