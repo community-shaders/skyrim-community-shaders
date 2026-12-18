@@ -1138,7 +1138,7 @@ shaders build to DXIL. The rest of native mode is the same code, except:
 -   **Queue sharing**: BasicRHI's queue sharing hooks are not installed (no Vulkan queue lock).
 -   **Drawcall Limit Fix** draws the main view's Lighting geometry (Z-prepass and colour) with its pulled builds and plain
     counted draws only. Its layouts are root constants alone; a pulled build reads the pass's frame record itself (preprocessed,
-    then `FrameSource::Rewrite`), and its stages are reflected from DXIL (`DxilStages`). D3D12 sets no DCLF switch: DCLF reads the
+    then `FrameSource::Rewrite`, as the OMS compiler's source transform), and its stages are reflected from DXIL (`DxilStages`). D3D12 sets no DCLF switch: DCLF reads the
     device's indirect-command features at setup, and without pipeline sets it draws colour with plain draws only. Shaders read DCLF's buffers through buffer view refs (`DeviceLoad`, `Common/DeviceRef.hlsli`: a raw view's
     heap slot and a byte offset, BasicRHI's `Device::GetBufferViewRef`), the same code on SPIR-V and DXIL.
 

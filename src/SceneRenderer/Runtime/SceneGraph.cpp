@@ -5,6 +5,7 @@
 #include "SceneRenderer/Runtime/SceneGraph.h"
 #include "RenderGraph/Async/Executor.h"
 
+#include <ORGModuleServices/Async/GraphDiagnostics.h>
 #include <ORGModuleServices/Async/StateGraph.h>
 #include <ORGModuleServices/Async/VersionGrowthArtifact.h>
 #include <ORGModuleServices/Async/VersionedBufferPosts.h>
@@ -86,11 +87,8 @@ namespace SceneRenderer::Runtime
 
 	std::string SceneGraph::DescribeTextureWindow(std::uint64_t a_texture) const
 	{
-		static constexpr const char* kReadiness[] = { "missing", "blocked", "queued", "preparing", "CPU ready", "upload submitted", "GPU ready", "published",
-			"superseded", "cancelled" };
 		const auto snapshot = graph->Snapshot(Graph::ArtifactKey{ kTextureWindow, a_texture, 0 });
-		const auto readiness = static_cast<std::size_t>(snapshot.readiness);
-		const char* state = readiness < std::size(kReadiness) ? kReadiness[readiness] : "failed";
+		const auto state = org::async::ReadinessName(snapshot.readiness);
 		std::string waits;
 		if (const auto& set = snapshot.gpuSubmissions; set && set->describe)
 			waits = std::format(", waits on {} (complete {})", set->describe(), set->isComplete ? set->isComplete() : false);

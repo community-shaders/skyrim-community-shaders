@@ -582,7 +582,7 @@ namespace SceneRenderer
 			return request;
 		}
 
-		/** @brief Compiles a_request. A D3D12 pulled build is rewritten first on the build executor, which costs about a small compile. */
+		/** @brief Compiles a_request. A D3D12 pulled build is preprocessed and rewritten in its compile, unless the store keeps its text. */
 		void CompileStage(org::services::ShaderCompiler& a_compiler, org::services::ShaderCompileRequest a_request, org::services::ShaderCompiler::CompletionCallback a_done)
 		{
 			// The capture's stages.csv: what compiles the stage again, under its module's hash.
@@ -593,35 +593,13 @@ namespace SceneRenderer
 						Util::WStringToString(define.value));
 				a_done = [done = std::move(a_done), note = std::move(note)](const org::services::ShaderArtifact& a_artifact) {
 					if (a_artifact)
-						PipelineCensus::NoteStage(a_artifact.binary, note);
+						PipelineCensus::Census().NoteStage(a_artifact.binary, note);
 					done(a_artifact);
 				};
 			}
-			if (!DxilStages::NeedsFrameSource(a_request)) {
-				(void)a_compiler.CompileAsync(std::move(a_request), std::move(a_done));
-				return;
-			}
-			// Copied, because the task may outlive the caller's sources.
-			auto source = std::make_shared<std::string>(reinterpret_cast<const char*>(a_request.source.data()), a_request.source.size());
-			a_request.source = std::as_bytes(std::span(source->data(), source->size()));
-			auto task = [request = std::move(a_request), source, done = std::move(a_done)]() mutable {
-				(void)source;  // held until the rewrite replaces it
-				std::string storage, error;
-				auto* compiler = RenderGraphRuntime::Get().ShaderCompiler();
-				if (!compiler)
-					error = "no runtime shader compiler";
-				else if (DxilStages::PrepareFrameSource(request, storage, error)) {
-					// The compiler copies the rewritten source before this returns.
-					(void)compiler->CompileAsync(std::move(request), std::move(done));
-					return;
-				}
-				org::services::ShaderArtifact failed{};
-				failed.format = org::services::ShaderBinaryFormat::Dxil;
-				failed.diagnostics = std::move(error);
-				done(failed);
-			};
-			if (!BuildSubmitter(BuildKind::Stage)(std::function<void()>(std::move(task))))
-				logger::error("[DCLF] the build executor refused a D3D12 stage's preparation");
+			if (DxilStages::NeedsFrameSource(a_request))
+				DxilStages::AddFrameTransform(a_request);
+			(void)a_compiler.CompileAsync(std::move(a_request), std::move(a_done));
 		}
 
 		void RequestStage(org::services::ShaderCompiler& a_compiler, const StagePtr& a_stage, org::services::ShaderCompileRequest a_request)

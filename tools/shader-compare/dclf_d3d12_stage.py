@@ -16,7 +16,7 @@ DCLF_D3D12_SHADOW_FRAME for Utility) to pulled stages, as ShaderPrograms.cpp Mak
 The chain, as the game runs it on D3D12:
   1. pulled stages: dclf-shadertool rewrite (PulledSource);
   2. stages with DCLF_D3D12_FRAME: prepend #include "Common/DCLFFrameRecord.hlsli", then dxc -P with -E main -T <target> -HV 2018
-     and the defines and -I (DxilStages::PrepareFrameSource), then dclf-shadertool d3d12 (FrameSource::Rewrite);
+     and the defines and -I (DxilStages::AddFrameTransform, OMS ShaderSourceTransform), then dclf-shadertool d3d12 (FrameSource::Rewrite);
   3. dxc -E main -T <target> -HV 2018 [-Zi -Qembed_debug] -D... -I <Shaders> (ORGModuleServices ShaderCompiler BuildArguments).
 DXC is the Vulkan SDK's dxc.exe beside the game's dxcompiler.dll (1.9, which signs DXIL itself, so no dxil.dll is needed).
 """

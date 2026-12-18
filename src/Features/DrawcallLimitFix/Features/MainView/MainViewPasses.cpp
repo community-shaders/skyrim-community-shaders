@@ -394,7 +394,7 @@ namespace SceneRenderer::Draws
 							const auto& bucket = frame.classPlan->main[b];
 							const auto pipeline = frame.indirect.plainColour[bucket.set];
 							if (labels) {
-								const auto name = PipelineCensus::NameOf((std::uint64_t(pipeline.index) << 32) | pipeline.generation);
+								const auto name = PipelineCensus::Census().NameOf((std::uint64_t(pipeline.index) << 32) | pipeline.generation);
 								drawLabel(fmt::format("cs.dclf.colour.bucket {}: {}", b, name.empty() ? std::string("unnamed pipeline") : name));
 							}
 							a_draw(bucket.first, pipeline, frame.classPlan->MainCountWord(b), bucket.capacity);

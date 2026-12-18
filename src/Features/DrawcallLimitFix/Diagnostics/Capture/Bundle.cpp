@@ -639,10 +639,10 @@ namespace DCLF::Capture
 		}
 		// Every pipeline and stage DCLF made this session: pipelines.csv names the shaders a GPU profile shows, with the check of each
 		// fragment stage against its depth state; stages.csv has the defines that compile each stage again.
-		Write(s, s.dir / "pipelines.csv", PipelineCensus::PipelinesCsv(), "pipelines.csv");
-		Write(s, s.dir / "stages.csv", PipelineCensus::StagesCsv(), "stages.csv");
+		Write(s, s.dir / "pipelines.csv", PipelineCensus::Census().PipelinesCsv(), "pipelines.csv");
+		Write(s, s.dir / "stages.csv", PipelineCensus::Census().StagesCsv(), "stages.csv");
 		s.Note("pipelines.csv findings", fmt::format("{} pipelines with a depth test defect (logged as warnings), {} without early tests that could have them",
-											 PipelineCensus::Findings(), PipelineCensus::Advisories()));
+											 PipelineCensus::Census().Findings(), PipelineCensus::Census().Advisories()));
 		s.Note("driver pipeline statistics", ::Switches::IsSet("DXVK_PIPELINE_STATS") ?
 		                                         "on: PipelineStats lines in logs/CommunityShaders.log, named as in pipelines.csv" :
 		                                         "off: set DXVK_PIPELINE_STATS=1 (or take an AMD profile capture) to log them");
