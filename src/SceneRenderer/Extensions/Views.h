@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -74,7 +75,7 @@ namespace SceneRenderer::Api
 	class ViewRootFrame
 	{
 	public:
-		EngineView view;
+		ViewSetId view;
 	};
 
 	/** @brief Where a cull hidden source lists its nodes, and whether they are listed as hidden or with their current bit. */
@@ -91,7 +92,7 @@ namespace SceneRenderer::Api
 
 namespace SceneRenderer::Extensions
 {
-	inline constexpr std::size_t kEngineViews = static_cast<std::size_t>(Api::EngineView::Count);
+	inline constexpr std::size_t kViewSets = Api::kMaxViewSets;
 	inline constexpr std::size_t kViewPoints = static_cast<std::size_t>(Api::ViewPoint::Count);
 	inline constexpr std::size_t kViewRoots = static_cast<std::size_t>(Api::ViewRoot::Count);
 
@@ -114,26 +115,28 @@ namespace SceneRenderer::Extensions
 		bool coveredInitially = false;
 		bool (*covered)(const Api::ViewCoverage&) = nullptr;
 		void (*captureRoot)(Api::ViewRootCapture&) = nullptr;
+		Api::ViewCpuList cpuList = Api::ViewCpuList::None;
 		// Per ViewPoint, the features' work in registration order.
 		std::array<std::vector<void (*)(const Api::ViewPointContext&)>, kViewPoints> work;
 	};
 	/** @brief Every view's entry, and what Core's per-object paths read of them. */
 	struct ViewSet
 	{
-		std::array<ViewEntry, kEngineViews> views;
+		std::array<ViewEntry, kViewSets> views;
+		std::uint32_t count = 0;  // registered sets, from index 0
 		std::uint8_t phases = 0;
 		std::uint8_t rootPhases = 0;    // exclusive phases
 		std::uint8_t lodPhases = 0;     // beside the main phase
 		std::uint32_t viewBits = 0;
 		std::uint32_t rootViewBits = 0;
 		// The CategoryRoot views, in slot order.
-		std::array<Api::EngineView, kEngineViews> rootViews{};
+		std::array<Api::ViewSetId, kViewSets> rootViews{};
 		std::uint32_t rootCount = 0;
 		// The order the set decision tests views: CategoryRoot views first, main-ready first, then the rest, each in slot order.
-		std::array<Api::EngineView, kEngineViews> decideOrder{};
+		std::array<Api::ViewSetId, kViewSets> decideOrder{};
 		std::uint32_t decideCount = 0;
 		// The view whose forward keys carry no view bits. The pipeline lane uses it for keys no other view's bits name.
-		Api::EngineView plainKeyView = Api::EngineView::Count;
+		Api::ViewSetId plainKeyView = Api::kNoViewSet;
 		// Per root, its view root contribution's owned, or null. A draw family's faces root is owned by the family's entry instead.
 		std::array<bool (*)(const Api::ViewRootFrame&), kViewRoots> rootOwned{};
 		// Roots of the view root contributions. A residue watch covers these besides the owned ones.
@@ -149,12 +152,34 @@ namespace SceneRenderer::Extensions
 
 	/** @brief Any thread, after InstallFeatures. */
 	inline const ViewSet& Views() { return Detail::resolvedViews; }
-	/** @brief Any thread, after InstallFeatures. */
-	inline const ViewEntry& ViewEntryOf(Api::EngineView a_view) { return Views().views[static_cast<std::size_t>(a_view)]; }
-	/** @brief Any thread, after InstallFeatures. Whether a feature took a_view. */
-	inline bool ViewRegistered(Api::EngineView a_view) { return ViewEntryOf(a_view).registered; }
+	/** @brief Any thread, after InstallFeatures. An entry with every default for an id that names no set. */
+	inline const ViewEntry& ViewEntryOf(Api::ViewSetId a_view)
+	{
+		static const ViewEntry kNone{};
+		return a_view.index < Views().count ? Views().views[a_view.index] : kNone;
+	}
+	/** @brief Any thread, after InstallFeatures. Whether a_view names a registered set. */
+	inline bool ViewRegistered(Api::ViewSetId a_view) { return ViewEntryOf(a_view).registered; }
+	/** @brief Any thread, after InstallFeatures. How many sets are registered. Their ids are 0 to this less one. */
+	inline std::uint32_t ViewSetCount() { return Views().count; }
+	/** @brief Any thread, after InstallFeatures. The set whose shape has a_name, or none. */
+	inline Api::ViewSetId ViewSetNamed(std::string_view a_name)
+	{
+		for (std::uint32_t v = 0; v < Views().count; ++v)
+			if (Views().views[v].name == a_name)
+				return Api::ViewSetAt(v);
+		return Api::kNoViewSet;
+	}
+	/** @brief Any thread, after InstallFeatures. The set the CPU pipeline's a_list draws, or none. */
+	inline Api::ViewSetId ViewOfCpuList(Api::ViewCpuList a_list)
+	{
+		for (std::uint32_t v = 0; v < Views().count && a_list != Api::ViewCpuList::None; ++v)
+			if (Views().views[v].cpuList == a_list)
+				return Api::ViewSetAt(v);
+		return Api::kNoViewSet;
+	}
 	/** @brief Main thread, once, at the end of InstallFeatures. Resolves the views, their work, the view roots and the cull hidden sources. */
-	void ResolveViews(std::span<const Api::ViewContribution, kEngineViews> a_views, std::span<const Api::ViewWork> a_work,
+	void ResolveViews(std::span<const Api::ViewContribution> a_views, std::span<const Api::ViewWork> a_work,
 		std::span<const Api::ViewRootContribution, kViewRoots> a_roots, std::span<const Api::CullHiddenSource> a_cullHidden);
 
 	/** @brief Render thread, at the frame's start. Appends every cull hidden source's nodes. The caller sorts the list. */
@@ -164,19 +189,19 @@ namespace SceneRenderer::Extensions
 	 * @brief Any thread, after InstallFeatures. The view a forward key belongs to: the view whose bits it carries, or else the plain key view.
 	 * Its targets and culling are that view's.
 	 */
-	inline Api::EngineView ForwardKeyView(std::uint32_t a_flags)
+	inline Api::ViewSetId ForwardKeyView(std::uint32_t a_flags)
 	{
 		const auto& views = Views();
-		for (std::size_t v = 0; v < kEngineViews; ++v) {
+		for (std::size_t v = 0; v < kViewSets; ++v) {
 			const std::uint32_t bits = views.views[v].keys.keyFlags;
 			if (views.views[v].registered && bits && (a_flags & bits) == bits)
-				return static_cast<Api::EngineView>(v);
+				return Api::ViewSetAt(v);
 		}
 		return views.plainKeyView;
 	}
 
 	/** @brief Whether decals on a_view's entries draw in its forward part. */
-	inline bool ViewForwardDecals(Api::EngineView a_view)
+	inline bool ViewForwardDecals(Api::ViewSetId a_view)
 	{
 		return ViewEntryOf(a_view).forwardDecals;
 	}

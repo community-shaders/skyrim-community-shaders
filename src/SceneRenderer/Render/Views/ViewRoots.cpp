@@ -9,7 +9,7 @@
 
 namespace SceneRenderer
 {
-	std::uint32_t IndirectDraws::ViewLodRootsOwned(Api::EngineView a_view)
+	std::uint32_t IndirectDraws::ViewLodRootsOwned(Api::ViewSetId a_view)
 	{
 		// A root is owned when DCLF's faces draw its family, when that family has nothing to draw, or when its contribution's
 		// rootOwned says so.

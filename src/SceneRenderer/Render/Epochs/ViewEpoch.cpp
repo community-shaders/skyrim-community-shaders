@@ -23,7 +23,7 @@ namespace SceneRenderer
 			// Made once, the first time a view's traits are read after InstallFeatures.
 			static const auto kTraits = [] {
 				std::array<ViewTraits, kViews> traits{};
-				for (const auto& slot : kViewSlots) {
+				for (const auto& slot : ViewSlots()) {
 					const auto& entry = Extensions::ViewEntryOf(slot.view);
 					const auto& shape = entry.shape;
 					const auto& epochs = ViewEpochsOf(slot.view);
@@ -103,7 +103,7 @@ namespace SceneRenderer
 			}
 
 			// Per view, the latch regions already holding the shape's maps and face tables. Render thread.
-			std::array<Draws::LatchRegionsHeld, static_cast<std::size_t>(Api::EngineView::Count)> viewShapeRegions;
+			std::array<Draws::LatchRegionsHeld, Api::kMaxViewSets> viewShapeRegions;
 		}
 
 		std::uint32_t SetClassOf(const Lookups* a_lookups, const IndirectState& a_indirect, std::uint32_t a_slot)
@@ -277,7 +277,7 @@ namespace SceneRenderer
 		// Slots the tables gained since the map was made get no bucket, since none of their draws is the frame's.
 		const std::uint32_t slots = std::min(std::max(static_cast<std::uint32_t>(map.size()), InstalledPipelineSlots()), layout.slots);
 		// The maps and face tables belong to the shape, whose map is made with it. Written only when this run's region holds another's.
-		auto& held = viewShapeRegions[static_cast<std::size_t>(a_shape.kind)].Of(latchRun, a_shape.latch, a_shape.map, slots);
+		auto& held = viewShapeRegions[a_shape.kind.index].Of(latchRun, a_shape.latch, a_shape.map, slots);
 		TracyCZoneN(mapsZone, "CS.DCLF.View.Maps", true);
 		TracyCZoneValue(mapsZone, slots);
 		if (!Draws::LatchRegionsHeld::Hold(held, 0)) {

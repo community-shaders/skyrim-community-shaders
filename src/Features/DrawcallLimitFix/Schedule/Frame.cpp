@@ -21,7 +21,6 @@ namespace DCLF::Schedule
 		using Segment = RenderGraphRuntime::Segment;
 
 		constexpr std::uint32_t SegmentOf(Segment a_segment) { return static_cast<std::uint32_t>(a_segment); }
-		constexpr std::uint32_t ViewOf(Api::EngineView a_view) { return static_cast<std::uint32_t>(a_view); }
 		constexpr std::uint32_t MainOf(Api::MainShape a_shape) { return static_cast<std::uint32_t>(a_shape); }
 
 		// The engine points the epochs are submitted at, in the order a frame reaches them.
@@ -136,12 +135,12 @@ namespace DCLF::Schedule
 			{ .id = "main.colour", .label = "colour", .trigger = "opaque.after", .segment = SegmentOf(Segment::MainOpaque), .shape = Api::EpochShape::Main, .shapeIndex = MainOf(Api::MainShape::Colour), .claims = true, .passes = kMainColour },
 			{ .id = "shadow", .label = "shadow", .trigger = "shadow-maps.after", .segment = SegmentOf(Segment::ShadowView), .shape = Api::EpochShape::Shadow, .shapeIndex = 0, .passes = kShadow },
 			// The reflection's faces, hosted by the depth epoch. That saves an epoch per frame with its barriers and latched copies.
-			{ .id = "reflection", .label = "reflection", .trigger = "depth.committed", .segment = SegmentOf(Segment::ZPrepass), .shape = Api::EpochShape::View, .shapeIndex = ViewOf(Api::EngineView::Reflection), .hostedBy = "main.depth" },
+			{ .id = "reflection", .label = "reflection", .trigger = "depth.committed", .segment = SegmentOf(Segment::ZPrepass), .shape = Api::EpochShape::View, .viewSet = "reflection", .hostedBy = "main.depth" },
 			{ .id = "forward", .label = "forward", .trigger = "blended.draw", .segment = SegmentOf(Segment::Forward), .shape = Api::EpochShape::Main, .shapeIndex = MainOf(Api::MainShape::Colour), .sharesWith = "main.colour", .claims = true, .passes = kForward },
 			// First person's depth, hosted by the depth epoch and committed there. The first-person camera is set in Main::Draw before RenderDepth.
 			// That saves an epoch per first-person frame. Its colour epoch keeps sharing its shape.
-			{ .id = "fp.depth", .label = "first-person depth", .trigger = "depth.committed", .segment = SegmentOf(Segment::ZPrepass), .shape = Api::EpochShape::View, .shapeIndex = ViewOf(Api::EngineView::FirstPerson), .hostedBy = "main.depth" },
-			{ .id = "fp.colour", .label = "first-person colour", .trigger = "fp.colour-render", .segment = SegmentOf(Segment::FirstPerson), .shape = Api::EpochShape::View, .shapeIndex = ViewOf(Api::EngineView::FirstPerson), .sharesWith = "fp.depth", .passes = kFirstPersonColour },
+			{ .id = "fp.depth", .label = "first-person depth", .trigger = "depth.committed", .segment = SegmentOf(Segment::ZPrepass), .shape = Api::EpochShape::View, .viewSet = "first-person", .hostedBy = "main.depth" },
+			{ .id = "fp.colour", .label = "first-person colour", .trigger = "fp.colour-render", .segment = SegmentOf(Segment::FirstPerson), .shape = Api::EpochShape::View, .viewSet = "first-person", .sharesWith = "fp.depth", .passes = kFirstPersonColour },
 			// The water's mask and surface. They draw what the colour commit culled, and only they draw their members, so they decide
 			// the frame's claims too. Without water their passes do nothing.
 			{ .id = "water.mask", .label = "water mask", .trigger = "water.mask-batch", .segment = SegmentOf(Segment::WaterMask), .shape = Api::EpochShape::Main, .shapeIndex = MainOf(Api::MainShape::Colour), .sharesWith = "main.colour", .claims = true, .passes = kWaterMask },

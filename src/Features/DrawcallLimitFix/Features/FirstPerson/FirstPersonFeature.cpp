@@ -18,8 +18,7 @@ namespace DCLF::Features::FirstPerson
 
 		Api::ViewContribution Contribution()
 		{
-			return { .view = Api::EngineView::FirstPerson,
-				.forwardDecals = true,
+			return { .forwardDecals = true,
 				.phase = kSetFirstPerson,
 				.membership = Api::ViewMembership::CategoryRoot,
 				.keys = { .forwardRasterToForwardPart = true, .keyFlags = kForwardKeyFirstPerson, .cullBackFaces = true },
@@ -42,17 +41,18 @@ namespace DCLF::Features::FirstPerson
 				.targetImport = Api::ViewTargetImport::DepthTarget,
 				.coveredInitially = false,
 				.covered = &Covered,
-				.captureRoot = &CaptureRoot };
+				.captureRoot = &CaptureRoot,
+				.cpuList = Api::ViewCpuList::FirstPerson };
 		}
 
 		void Install(Api::InstallContext& a_context)
 		{
-			a_context.RegisterView(Contribution());
+			gView = a_context.RegisterView(Contribution());
 			// The game half reads the engine; the render half's start must run before the coverage, which decides whether the members are drawn.
-			a_context.RegisterViewWork({ .view = Api::EngineView::FirstPerson, .point = Api::ViewPoint::FrameStartGame, .run = &BeginGameFrame });
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::FrameStartGame, .run = &BeginGameFrame });
 			RegisterTicketPart(TicketPart::FirstPerson, &TakeTicketPart);
-			a_context.RegisterViewWork({ .view = Api::EngineView::FirstPerson, .point = Api::ViewPoint::FrameStartBeforeCoverage, .run = &BeginFrame });
-			a_context.RegisterViewWork({ .view = Api::EngineView::FirstPerson, .point = Api::ViewPoint::DepthCommitted, .run = &ExecuteDepth });
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::FrameStartBeforeCoverage, .run = &BeginFrame });
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::DepthCommitted, .run = &ExecuteDepth });
 			a_context.RegisterCullHiddenSource({ .bit = Api::CullHiddenBit::Hidden, .nodes = &CullHiddenSkeleton });
 			a_context.RegisterReportLines({ .name = "first person", .point = Api::ReportPoint::AsyncWork, .text = &Lines });
 			SubscribeRootViewChecks();

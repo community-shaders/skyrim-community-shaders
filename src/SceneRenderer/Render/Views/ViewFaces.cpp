@@ -7,7 +7,7 @@
 
 namespace SceneRenderer
 {
-	bool IndirectDraws::ResolveViewFaces(Api::EngineView a_view, bool a_on, const PipelineCatalog* a_catalog)
+	bool IndirectDraws::ResolveViewFaces(Api::ViewSetId a_view, bool a_on, const PipelineCatalog* a_catalog)
 	{
 		if (!TraitsOf(a_view).trees)
 			return false;
@@ -31,7 +31,7 @@ namespace SceneRenderer
 		return waited;
 	}
 
-	void IndirectDraws::DecideViewFaces(Api::EngineView a_view)
+	void IndirectDraws::DecideViewFaces(Api::ViewSetId a_view)
 	{
 		if (!TraitsOf(a_view).trees)
 			return;
@@ -51,12 +51,12 @@ namespace SceneRenderer
 		}
 	}
 
-	void IndirectDraws::SetViewRootsShown(Api::EngineView a_view, std::uint32_t a_roots)
+	void IndirectDraws::SetViewRootsShown(Api::ViewSetId a_view, std::uint32_t a_roots)
 	{
 		impl->View(a_view).rootsShown = a_roots;
 	}
 
-	void IndirectDraws::SetViewTechniquesLeftOut(Api::EngineView a_view, std::uint64_t a_techniques)
+	void IndirectDraws::SetViewTechniquesLeftOut(Api::ViewSetId a_view, std::uint64_t a_techniques)
 	{
 		if (impl->View(a_view).techniquesLeftOut.exchange(a_techniques, std::memory_order_relaxed) != a_techniques)
 			impl->PostRevisionInputs();
@@ -90,7 +90,7 @@ namespace SceneRenderer
 		for (std::size_t v = 0; v < views.views.size(); ++v) {
 			if (views.views[v].phase != a_phase)
 				continue;
-			const auto& slotPipelines = View(static_cast<ViewKind>(v)).slotPipelines;
+			const auto& slotPipelines = View(Api::ViewSetAt(v)).slotPipelines;
 			const std::uint32_t p = a_slot < a_tables.objects.size() ? a_tables.objects[a_slot].pipelineIndex : ~0u;
 			return p < slotPipelines.size() && slotPipelines[p].valid();
 		}

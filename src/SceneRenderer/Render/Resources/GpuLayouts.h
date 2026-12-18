@@ -18,8 +18,6 @@ namespace SceneRenderer::Draws
 {
 	constexpr const char* kExtensionId = "cs.dclf.main-opaque";
 	constexpr const char* kShadowExtensionId = "cs.dclf.shadow";
-	constexpr const char* kReflectionExtensionId = "cs.dclf.reflection";
-	constexpr const char* kFirstPersonExtensionId = "cs.dclf.first-person";
 	// BSGraphics::VertexDesc: the position attribute's flag in the first stream (bit 44) and in the second (bit 54 + attribute 0).
 	constexpr std::uint64_t kPositionInFirstStream = 1ull << 44;
 	constexpr std::uint64_t kPositionInSecondStream = 1ull << 54;

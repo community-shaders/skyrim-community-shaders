@@ -56,10 +56,10 @@ namespace SceneRenderer::Draws
 	 * @brief Render thread, at the graph's build and never per frame: makes a_shape's epoch passes in schedule order. A Main
 	 * epoch also makes its hosted views' passes. Only a_graphEpoch's passes are made, UINT32_MAX for every epoch.
 	 */
-	void GatherScheduled(Api::EpochShape a_shape, Api::EngineView a_view, const Api::PassContext& a_base, std::uint32_t a_graphEpoch,
+	void GatherScheduled(Api::EpochShape a_shape, Api::ViewSetId a_view, const Api::PassContext& a_base, std::uint32_t a_graphEpoch,
 		std::vector<org::ExternalPassDesc>& a_out);
 	/** @brief Render thread: the graph epochs an extension gathering a_shape is made into, including the Main epochs hosting a view. */
-	std::vector<std::uint32_t> ExtensionEpochs(Api::EpochShape a_shape, Api::EngineView a_view = {});
+	std::vector<std::uint32_t> ExtensionEpochs(Api::EpochShape a_shape, Api::ViewSetId a_view = {});
 	/** @brief Any thread, after InstallFeatures: whether epoch row a_epoch has CPU pipeline passes, which its site then executes. */
 	bool CpuPipelineRecords(std::uint32_t a_epoch);
 	/** @brief Any thread, after InstallFeatures: whether an epoch of a_segment has CPU pipeline passes. */

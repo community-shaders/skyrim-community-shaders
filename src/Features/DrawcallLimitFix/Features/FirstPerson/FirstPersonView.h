@@ -15,8 +15,6 @@
 
 namespace DCLF::Features::FirstPerson
 {
-	inline constexpr Api::EngineView kView = Api::EngineView::FirstPerson;
-
 	struct FirstPersonFrame
 	{
 		std::uint32_t slots = 0, pipelinesReady = 0;

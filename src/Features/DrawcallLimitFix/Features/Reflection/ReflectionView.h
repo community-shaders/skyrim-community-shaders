@@ -20,7 +20,8 @@
 
 namespace DCLF::Features::Reflection
 {
-	inline constexpr Api::EngineView kView = Api::EngineView::Reflection;
+	// The reflection's view set, from its registration at install. Read-only after.
+	inline Api::ViewSetId gView;
 
 	/** @brief The view's frame state. */
 	struct ReflectionFrame

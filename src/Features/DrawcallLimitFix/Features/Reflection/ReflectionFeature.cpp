@@ -25,8 +25,7 @@ namespace DCLF::Features::Reflection
 		 */
 		Api::ViewContribution Contribution()
 		{
-			return { .view = kView,
-				.phase = kSetReflection,
+			return { .phase = kSetReflection,
 				.membership = Api::ViewMembership::LodTechniques,
 				.keys = { .lodTechniquesOnly = true },
 				.shape = { .faces = kFaces,
@@ -42,7 +41,8 @@ namespace DCLF::Features::Reflection
 				.area = Api::ViewArea::Target,
 				.targetImport = Api::ViewTargetImport::ColourWithOwnDepth,
 				.coveredInitially = true,
-				.covered = &Covered };
+				.covered = &Covered,
+				.cpuList = Api::ViewCpuList::Reflection };
 		}
 
 		/** @brief Installs the water reflection's hooks first of the early hooks, before Core's observers. */
@@ -55,16 +55,16 @@ namespace DCLF::Features::Reflection
 			});
 			ReflectionFaces::SetRootsOwned([] {
 				RenderThreadBudget::Hook budget(RenderThreadBudget::Site::ReflectionFace);
-				return IndirectDraws::Get().ViewLodRootsOwned(kView);
+				return IndirectDraws::Get().ViewLodRootsOwned(gView);
 			});
 		}
 
 		void Install(Api::InstallContext& a_context)
 		{
 			// DCLF draws the LOD the water's cube map reflects from its own tables on the GPU; the sky family draws the faces' sky.
-			a_context.RegisterView(Contribution());
-			a_context.RegisterViewWork({ .view = kView, .point = Api::ViewPoint::FrameStartAfterTreeLod, .run = &Prepare });
-			a_context.RegisterViewWork({ .view = kView, .point = Api::ViewPoint::DepthCommitted, .run = &Execute });
+			gView = a_context.RegisterView(Contribution());
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::FrameStartAfterTreeLod, .run = &Prepare });
+			a_context.RegisterViewWork({ .view = gView, .point = Api::ViewPoint::DepthCommitted, .run = &Execute });
 			// The engine's update hides these.
 			a_context.RegisterCullHiddenSource({ .bit = Api::CullHiddenBit::AsNow, .nodes = &CullHiddenByUpdate });
 			a_context.RegisterReportLines({ .name = "reflection", .point = Api::ReportPoint::AsyncWorkViews, .text = &Lines });

@@ -117,7 +117,7 @@ namespace SceneRenderer::Draws
 	/** @brief What a view's epoch passes record against. Per-frame values live in its latch. */
 	struct ViewFrame
 	{
-		ViewKind kind = ViewKind::Reflection;
+		ViewKind kind;
 		rhi::DescriptorHeapHandle resourceHeap{}, samplerHeap{};
 		IndirectState indirect{};  // the version holds these
 		std::shared_ptr<const org::LatchBlock> latch;

@@ -93,8 +93,8 @@ namespace SceneRenderer::Extensions
 			std::vector<ShadingContributionEntry> shadingContributions;
 			std::vector<FrameGlobalsEntry> frameGlobals;
 			std::uint32_t frameGlobalsFloats = 0;
-			// Per view, its contribution. EngineView::Count means none.
-			std::array<Api::ViewContribution, kEngineViews> views{};
+			// The view sets' contributions, in registration order: a set's id is its index.
+			std::vector<Api::ViewContribution> views;
 			std::vector<Api::ViewWork> viewWork;
 			std::array<Api::ViewRootContribution, kViewRoots> viewRoots{};
 			std::vector<Api::CullHiddenSource> cullHiddenSources;
@@ -915,21 +915,24 @@ namespace SceneRenderer::Extensions
 				return { first };
 			}
 
-			void RegisterView(const Api::ViewContribution& a_view) override
+			Api::ViewSetId RegisterView(const Api::ViewContribution& a_view) override
 			{
 				// The phase and view bit are checked against Core's and other views' once all are registered.
-				if (a_view.view >= Api::EngineView::Count || !a_view.phase || !a_view.shape.viewBits || !a_view.covered ||
+				if (!a_view.phase || !a_view.shape.viewBits || !a_view.covered || a_view.shape.name.empty() || a_view.shape.prefix.empty() ||
 					(a_view.membership == Api::ViewMembership::CategoryRoot && !a_view.captureRoot))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete view contribution", feature));
-				auto& entry = lists.views[static_cast<std::size_t>(a_view.view)];
-				if (entry.view != Api::EngineView::Count)
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes view {}, which another feature has", feature, static_cast<std::uint32_t>(a_view.view)));
-				entry = a_view;
+				for (const auto& other : lists.views)
+					if (other.shape.name == a_view.shape.name || other.shape.prefix == a_view.shape.prefix)
+						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, whose name or prefix another set has", feature, a_view.shape.name));
+				if (lists.views.size() >= Api::kMaxViewSets)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {}, past Api::kMaxViewSets: grow it first", feature, a_view.shape.name));
+				lists.views.push_back(a_view);
+				return Api::ViewSetAt(lists.views.size() - 1);
 			}
 
 			void RegisterViewWork(const Api::ViewWork& a_work) override
 			{
-				if (a_work.view >= Api::EngineView::Count || a_work.point >= Api::ViewPoint::Count || !a_work.run)
+				if (!a_work.view || a_work.point >= Api::ViewPoint::Count || !a_work.run)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered incomplete view work", feature));
 				lists.viewWork.push_back(a_work);
 			}

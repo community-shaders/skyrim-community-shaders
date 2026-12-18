@@ -60,7 +60,7 @@ namespace SceneRenderer
 		if (main)
 			for (std::size_t v = 0; v < next.mainViews.size(); ++v)
 				next.mainViews[v] = main->views[v].lock();
-		for (const auto& slot : kViewSlots) {
+		for (const auto& slot : ViewSlots()) {
 			const auto& view = View(slot.view).resources;
 			if (!view)
 				continue;

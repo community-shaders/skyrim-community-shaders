@@ -820,7 +820,7 @@ namespace SceneRenderer::Scene
 		if (group != 1 && group != 2)
 			return;
 		const auto view = ViewRootOf(a_tracked.categoryNode);
-		if (view == Api::EngineView::Count || !Extensions::ViewForwardDecals(view))
+		if (view == Api::kNoViewSet || !Extensions::ViewForwardDecals(view))
 			return;
 		// The forward pixel stage drops its kind's Deferred bit, as LightingShaderDescriptors does for a forward key.
 		a_descriptors.pixel &= ~Extensions::PortRules(a_descriptors.port).deferredPixelBit;
@@ -897,7 +897,7 @@ namespace SceneRenderer::Scene
 		for (const auto* record = mirror.Node(key); record; child = key, key = record->parent, record = key ? mirror.Node(key) : nullptr, ++depth) {
 			// The first-person root's kHidden belongs to the view, since the engine toggles it within the frame (FUN_140736150 at the camera
 			// switch). The chain stops before it.
-			if (ViewRootOf(key) != Api::EngineView::Count)
+			if (ViewRootOf(key) != Api::kNoViewSet)
 				break;
 			if (key != thirdPersonRoot && HiddenForWalk(key, *record)) {
 				// Diagnostic only. Pointers are never dereferenced.

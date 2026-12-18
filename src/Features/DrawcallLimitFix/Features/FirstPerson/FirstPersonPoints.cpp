@@ -44,7 +44,7 @@ namespace DCLF::Features::FirstPerson
 	void CullPoint()
 	{
 		// The hidden bits as the first-person cull saw them. Next frame's member chains read these.
-		if (Extensions::ViewRegistered(kView))
+		if (Extensions::ViewRegistered(gView))
 			if (auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))
 				FrameGlobals::NoteFirstPersonCulled(player->Get3D(true));
 	}

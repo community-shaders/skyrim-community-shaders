@@ -881,7 +881,7 @@ namespace SceneRenderer
 			DXGI_FORMAT shadowFormat = DXGI_FORMAT_UNKNOWN;
 			std::shared_ptr<const std::vector<ShadowRasterState>> shadowStates;
 			std::array<RE::BSShader*, kDrawFamilyLanes> drawFamilySource{};
-			std::array<ForwardTargets, Extensions::kEngineViews> viewTargets{};
+			std::array<ForwardTargets, Extensions::kViewSets> viewTargets{};
 			// Every deferred state asked for, valid or not, and each range's target formats.
 			std::shared_ptr<const ankerl::unordered_dense::map<std::uint64_t, DeferredEngineState>> deferredStates;
 			std::array<DeferredTargets, Api::kDeferredRanges> deferredTargets{};

@@ -68,14 +68,14 @@ namespace SceneRenderer::Draws
 		std::shared_ptr<const GraphConditions> conditions;
 		std::shared_ptr<Resources> main;
 		// The views drawing from the main resources when this was made.
-		std::array<std::shared_ptr<ViewResources>, static_cast<std::size_t>(Api::EngineView::Count)> mainViews{};
+		std::array<std::shared_ptr<ViewResources>, Api::kMaxViewSets> mainViews{};
 		std::array<ViewBuild, kViews> views{};
 		std::shared_ptr<ShadowResources> shadow;
 		std::shared_ptr<const ShadowSlotBuffers> shadowSlots;
 		std::vector<std::shared_ptr<const void>> passStates;
 
 		/** @brief The view's part, empty for a view not made. */
-		const ViewBuild& View(ViewKind a_kind) const { return views[static_cast<std::size_t>(a_kind)]; }
+		const ViewBuild& View(ViewKind a_kind) const { return views[a_kind.index]; }
 		/** @brief The part whose resources are a_view, null for none. */
 		const ViewBuild* ViewOf(const ViewResources* a_view) const;
 		/** @brief The conditions this state builds for. Defaults when it has none. */

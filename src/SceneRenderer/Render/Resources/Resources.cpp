@@ -534,7 +534,7 @@ namespace SceneRenderer
 		width = target.Width;
 		height = target.Height;
 		// The views draw from the main resources, so they are rebuilt at their next import, before the graph is built.
-		for (const auto& slot : kViewSlots)
+		for (const auto& slot : ViewSlots())
 			if (const auto& view = View(slot.view).resources) {
 				view->main = state;
 				view->rebuildPending = true;
@@ -621,7 +621,7 @@ namespace SceneRenderer
 		width = resources->width;
 		height = resources->height;
 		// The views draw from the main resources the frame runs. A view set up after the hand-over joined the old ones only.
-		for (const auto& slot : kViewSlots)
+		for (const auto& slot : ViewSlots())
 			if (const auto& view = View(slot.view).resources; view && view->main == previous) {
 				view->main = resources;
 				resources->views[ViewIndex(slot.view)] = view;
@@ -1166,7 +1166,7 @@ namespace SceneRenderer
 		r.targetTexture = a_texture;
 		r.width = info.image.extent.width;
 		r.height = info.image.extent.height;
-		host->AddExtension(kViewSlots[ViewIndex(a_kind)].extensionId, [kind = a_kind, id = kViewSlots[ViewIndex(a_kind)].extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
+		host->AddExtension(ViewSlotOf(a_kind).extensionId, [kind = a_kind, id = ViewSlotOf(a_kind).extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
 		logger::info("[DCLF] {} {} imported: {}x{}, {} faces, format {}", traits.name, traits.target, r.width, r.height, info.image.arrayLayers, static_cast<int>(view.targets.colour));
 		PostRevisionInputs();
 		return true;
@@ -1190,7 +1190,7 @@ namespace SceneRenderer
 			if (!slot) {
 				static std::uint32_t logged = 0;
 				if (logged++ < 4)
-					logger::warn("[DCLF] kPOST_ZPREPASS_COPY has no declared slot; {} {}", kKeyGroupNames[kViewSlots[ViewIndex(a_kind)].keyGroup], LeftOutPhrase(false));
+					logger::warn("[DCLF] kPOST_ZPREPASS_COPY has no declared slot; {} {}", KeyGroupName(ViewSlotOf(a_kind).keyGroup), LeftOutPhrase(false));
 				return false;
 			}
 			r.target = std::move(slot);
@@ -1199,7 +1199,7 @@ namespace SceneRenderer
 				static_cast<int>(Targets::ViewFormat(Targets::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY, Targets::View::Dsv))));
 		}
 		r.rebuildPending = false;
-		host->AddExtension(kViewSlots[ViewIndex(a_kind)].extensionId, [kind = a_kind, id = kViewSlots[ViewIndex(a_kind)].extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
+		host->AddExtension(ViewSlotOf(a_kind).extensionId, [kind = a_kind, id = ViewSlotOf(a_kind).extensionId] { return MakeViewExtension(BuildingState(id), kind); }, ExtensionEpochs(Api::EpochShape::View, a_kind));
 		PostRevisionInputs();
 		return true;
 	}

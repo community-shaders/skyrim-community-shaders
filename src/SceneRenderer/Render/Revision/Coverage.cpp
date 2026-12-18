@@ -171,7 +171,7 @@ namespace SceneRenderer
 			if (next.mainKnown[shape])
 				NativeMainSize(frameVersions, shape == kDepthShape, next.viewport[shape]);
 		// A Target view's size is its imported target's. Other views use the main colour viewport.
-		for (const auto& slot : kViewSlots) {
+		for (const auto& slot : ViewSlots()) {
 			const auto& view = View(slot.view);
 			const bool target = Extensions::ViewEntryOf(slot.view).area == Api::ViewArea::Target;
 			next.views[ViewIndex(slot.view)] = { view.resources, view.targets,
@@ -222,7 +222,7 @@ namespace SceneRenderer
 					!rv.covered[e] && rv.engine[e] == EngineState::None && RenderGraph::Frame::Recipes::Table::CoveredSegment(traits.segment))
 					RenderGraph::Frame::Driver::NoteTapError(RenderGraph::Frame::Driver::TapError::Uncovered, RenderGraph::Frame::SegmentId::Count,
 						fmt::format("DCLF: the {} epoch of frame {} is not covered: {}", traits.name, frame, CoverageState()));
-		for (const auto& slot : kViewSlots)
+		for (const auto& slot : ViewSlots())
 			if (Extensions::ViewEntryOf(slot.view).covered)
 				impl->DecideViewCoverage(slot.view, host, main, frame);
 		return main;
@@ -336,7 +336,7 @@ namespace SceneRenderer
 				if (EpochTraitsOf(e).segment == RenderGraphRuntime::Segment::Forward && !Direct::ForwardBatches())
 					rv.covered[e] = false;
 				// The same for first person's colour.
-				if (const auto& traits = EpochTraitsOf(e); traits.shape == ShapeKind::View && traits.index == Draws::ViewIndex(Api::EngineView::FirstPerson) &&
+				if (const auto& traits = EpochTraitsOf(e); traits.shape == ShapeKind::View && traits.index == Draws::ViewIndex(Extensions::ViewOfCpuList(Api::ViewCpuList::FirstPerson)) &&
 					!Direct::ForwardBatches())
 					rv.covered[e] = false;
 			}

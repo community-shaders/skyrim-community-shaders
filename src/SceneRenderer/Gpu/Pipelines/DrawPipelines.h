@@ -363,7 +363,7 @@ namespace SceneRenderer
 			bool failed = false;  // for good
 		};
 		ankerl::unordered_dense::map<ForwardPipelineKey, ForwardEntry, ForwardPipelineKeyHash> forwardEntries;
-		std::array<ForwardTargets, static_cast<std::size_t>(Api::EngineView::Count)> viewTargets{};
+		std::array<ForwardTargets, Api::kMaxViewSets> viewTargets{};
 
 		const Entry* Find(const PipelineKey& a_key) const
 		{
@@ -498,7 +498,7 @@ namespace SceneRenderer
 		/** @brief Render thread. Asks for a forward pipeline. Repeats are dropped. */
 		void RequestForward(const ForwardPipelineKey& a_key);
 		/** @brief Render thread. A view's forward targets. A change rebuilds every forward pipeline. */
-		void SetViewForwardTargets(Api::EngineView a_view, const ForwardTargets& a_targets);
+		void SetViewForwardTargets(Api::ViewSetId a_view, const ForwardTargets& a_targets);
 		/** @brief Render thread. Counts a frame whose draw family waited for its pipelines. */
 		void NoteFamilyWait(Api::DrawFamily a_family, bool a_waited) { stats.drawFamilies[static_cast<std::size_t>(a_family)].waits += a_waited ? 1u : 0u; }
 		/** @brief Render thread. Counts a frame whose forward view waited for a pipeline. */

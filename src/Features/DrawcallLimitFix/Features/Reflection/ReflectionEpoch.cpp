@@ -43,7 +43,7 @@ namespace DCLF::Features::Reflection
 	{
 		DCLF_ZONE("CS.DCLF.ExecuteReflection");
 		auto& draws = IndirectDraws::Get();
-		if (!draws.ViewState(kView))
+		if (!draws.ViewState(gView))
 			return;
 		auto& reflection = FrameState();
 		++reflection.updates;
@@ -61,12 +61,12 @@ namespace DCLF::Features::Reflection
 		// The faces draw from the frame's whole publication and their own frame constants. The cube is imported later, at the faces' capture.
 		IndirectDraws::ViewListed listed;
 		DCLF_ZONE_NAMED(reflectionSetup, "CS.DCLF.Reflection.Setup", true);
-		if (draws.TakeViewInputs(kView, IndirectDraws::ViewInputsFrom::DepthThisFrameTargetAfter, listed) != IndirectDraws::ViewInputsTaken::Taken)
+		if (draws.TakeViewInputs(gView, IndirectDraws::ViewInputsFrom::DepthThisFrameTargetAfter, listed) != IndirectDraws::ViewInputsTaken::Taken)
 			return skip(3);
-		if (!FrameIndirectStateValid() || !draws.SetUpView(kView) || !draws.ImportViewTarget(kView, reflection.cube.get()))
+		if (!FrameIndirectStateValid() || !draws.SetUpView(gView) || !draws.ImportViewTarget(gView, reflection.cube.get()))
 			return skip(4);
 		// Not covered this frame: the faces have no LOD.
-		if (!draws.ViewCovered(kView))
+		if (!draws.ViewCovered(gView))
 			return skip(1);
 		std::array<Draws::ViewFace, kFaces> views{};
 		for (std::uint32_t f = 0; f < kFaces; ++f)
@@ -75,7 +75,7 @@ namespace DCLF::Features::Reflection
 		std::uint32_t drawn = 0;
 		std::array<std::uint64_t, 2> nullTextures{};
 		DCLF_ZONE_NAMED(reflectionSubmit, "CS.DCLF.Reflection.Submit", true);
-		switch (draws.SubmitViewEpoch(kView, 0, listed, views, &drawn, &nullTextures)) {
+		switch (draws.SubmitViewEpoch(gView, 0, listed, views, &drawn, &nullTextures)) {
 		case ViewSubmit::NoRevision:
 			return skip(1);
 		case ViewSubmit::NoOwners:
@@ -94,7 +94,7 @@ namespace DCLF::Features::Reflection
 
 	std::string Report()
 	{
-		const auto* state = IndirectDraws::Get().ViewState(kView);
+		const auto* state = IndirectDraws::Get().ViewState(gView);
 		if (!state)
 			return {};
 		auto& reflection = FrameState();

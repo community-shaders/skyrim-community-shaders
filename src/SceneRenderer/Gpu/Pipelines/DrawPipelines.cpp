@@ -410,7 +410,7 @@ namespace SceneRenderer
 		// The main targets and the shadow format are set once at setup. New forward targets restart the forward pipelines.
 		bool inputsChanged = false;
 		if (auto input = inputSlot.Take()) {
-			for (std::size_t v = 0; l.input && v < Extensions::kEngineViews; ++v)
+			for (std::size_t v = 0; l.input && v < Extensions::kViewSets; ++v)
 				if (l.input->viewTargets[v].colour != DXGI_FORMAT_UNKNOWN && !(l.input->viewTargets[v] == input->viewTargets[v])) {
 					RecreateForward(l.input->viewTargets[v], input->viewTargets[v]);
 					break;

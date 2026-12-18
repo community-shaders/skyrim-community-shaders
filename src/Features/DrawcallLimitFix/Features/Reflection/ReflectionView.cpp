@@ -55,7 +55,7 @@ namespace DCLF::Features::Reflection
 	void FaceOriented(const ShadowCameras::Camera& a_camera, std::uint32_t a_face)
 	{
 		auto& draws = IndirectDraws::Get();
-		const auto* state = draws.ViewState(kView);
+		const auto* state = draws.ViewState(gView);
 		if (!state)
 			return;
 		auto& reflection = FrameState();
@@ -70,7 +70,7 @@ namespace DCLF::Features::Reflection
 		if (!(state->targets == targets) && state->targets.colour != DXGI_FORMAT_UNKNOWN)
 			logger::info("[DCLF] reflection faces' targets changed: colour {} -> {}, depth {} -> {}", static_cast<int>(state->targets.colour),
 				static_cast<int>(targets.colour), static_cast<int>(state->targets.depth), static_cast<int>(targets.depth));
-		draws.SetViewTargets(kView, targets);
+		draws.SetViewTargets(gView, targets);
 		++reflection.facesCaptured;
 		if (reflection.executedFrame == Scene::FrameView::Get().SceneStep())
 			++reflection.lateFaces;
@@ -94,7 +94,7 @@ namespace DCLF::Features::Reflection
 		// Request the forward pipelines of every LOD slot the frame uses, for the faces' targets. They are ready a few frames later.
 		// A slot without a ready pipeline is missing from the faces meanwhile.
 		auto& draws = IndirectDraws::Get();
-		const auto* state = draws.ViewState(kView);
+		const auto* state = draws.ViewState(gView);
 		if (!state)
 			return;
 		auto& reflection = FrameState();
@@ -102,13 +102,13 @@ namespace DCLF::Features::Reflection
 		if (state->targets.colour == DXGI_FORMAT_UNKNOWN)
 			if (auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer))
 				if (auto* face = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].cubeSideRTV[0])) {
-					draws.SetViewTargets(kView, { TargetOf(face).format, DXGI_FORMAT_D24_UNORM_S8_UINT });
+					draws.SetViewTargets(gView, { TargetOf(face).format, DXGI_FORMAT_D24_UNORM_S8_UINT });
 					draws.PostViewInputs();
 				}
-		const bool on = state->targets.colour != DXGI_FORMAT_UNKNOWN && Extensions::ViewRegistered(kView);
+		const bool on = state->targets.colour != DXGI_FORMAT_UNKNOWN && Extensions::ViewRegistered(gView);
 		auto& drawPipelines = DrawPipelines::Get();
 		if (on)
-			drawPipelines.SetViewForwardTargets(kView, state->targets);
+			drawPipelines.SetViewForwardTargets(gView, state->targets);
 		// The faces draw the LOD of the roots the engine's update adds (bReflectLODLand, bReflectLODObjects, bReflectLODTrees). The
 		// land and object techniques of a root left out are left out of the view's slots, and the tree families' faces draw nothing.
 		// The roots are the last captured faces', so a changed setting reaches the faces with the next revision.
@@ -118,8 +118,8 @@ namespace DCLF::Features::Reflection
 			leftOut |= TechniqueBit(Technique::LODLand) | TechniqueBit(Technique::LODLandNoise);
 		if (!(roots & ReflectionFaces::kReflectObjects))
 			leftOut |= TechniqueBit(Technique::LODObjects) | TechniqueBit(Technique::LODObjectHD);
-		draws.SetViewTechniquesLeftOut(kView, leftOut);
-		draws.SetViewRootsShown(kView, (roots & ReflectionFaces::kReflectTrees) ? ~0u : ~Api::ViewRootBit(Api::ViewRoot::LodTrees));
+		draws.SetViewTechniquesLeftOut(gView, leftOut);
+		draws.SetViewRootsShown(gView, (roots & ReflectionFaces::kReflectTrees) ? ~0u : ~Api::ViewRootBit(Api::ViewRoot::LodTrees));
 		static std::uint32_t loggedRoots = ReflectionFaces::kReflectAll;
 		if (roots != loggedRoots) {
 			loggedRoots = roots;
@@ -127,17 +127,17 @@ namespace DCLF::Features::Reflection
 		}
 		IndirectDraws::ViewPipelineCounts pipelines;
 		if (on)
-			pipelines = draws.ResolveViewPipelines(kView, *a_context.tables, a_context.catalog, {}, true);
+			pipelines = draws.ResolveViewPipelines(gView, *a_context.tables, a_context.catalog, {}, true);
 		else
-			draws.DropViewPipelines(kView);
-		const bool facesWaited = draws.ResolveViewFaces(kView, on, a_context.catalog);
+			draws.DropViewPipelines(gView);
+		const bool facesWaited = draws.ResolveViewFaces(gView, on, a_context.catalog);
 		drawPipelines.NoteForwardWait(pipelines.waited || facesWaited);
 		reflection.lodSlots = pipelines.slots;
 		reflection.programsReady = pipelines.programs;
 		reflection.pipelinesReady = pipelines.ready;
 		if (on)
-			draws.SetUpView(kView);
-		draws.DecideViewFaces(kView);
+			draws.SetUpView(gView);
+		draws.DecideViewFaces(gView);
 	}
 
 	void CullHiddenByUpdate(Api::CullHiddenNodes& a_nodes)

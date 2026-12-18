@@ -1,11 +1,13 @@
 #pragma once
 
-// Engine views that Core's view machinery can draw in the engine's place, but only once a feature takes them.
+// View sets: views Core's view machinery draws from the scene list, registered by features at install. A set may draw an engine
+// view in the engine's place.
 // Also the feature's work at a view's engine points, and the engine roots a covered view's faces draw instead of the engine.
 
 #include "SceneRenderer/Api/Settings.h"
 #include "SceneRenderer/Api/ViewCommon.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -15,14 +17,33 @@ namespace SceneRenderer::Api
 	class ViewCoverage;
 	class ViewRootCapture;
 
-	/** @brief An engine view Core can draw once a feature takes it. The order is Core's slot order. */
-	enum class EngineView : std::uint8_t
+	/** @brief How many view sets an install may register. Per-set arrays in Core hold this many. */
+	inline constexpr std::size_t kMaxViewSets = 4;
+
+	/**
+	 * @brief A view set, as InstallContext::RegisterView handed it out: an index in registration order, fixed for the process.
+	 * Default-constructed, it names no set.
+	 */
+	struct ViewSetId
 	{
-		// The water reflection's cube faces, drawn once per frame, with tree LOD per face.
-		Reflection,
-		// The player's first-person skeleton, with a depth epoch, a colour epoch and a forward part.
-		FirstPerson,
-		Count,
+		std::uint8_t index = 0xFF;
+		constexpr bool Valid() const { return index != 0xFF; }
+		constexpr explicit operator bool() const { return Valid(); }
+		constexpr bool operator==(const ViewSetId&) const = default;
+	};
+	inline constexpr ViewSetId kNoViewSet{};
+	/** @brief The set at a_index, for loops over per-set arrays. */
+	constexpr ViewSetId ViewSetAt(std::size_t a_index) { return { static_cast<std::uint8_t>(a_index) }; }
+
+	/**
+	 * @brief Which of the CPU-driven pipeline's fixed view lists draws a set in CPU frames. A set with None is GPU-culled only and
+	 * draws nothing in a CPU frame, because those frames record none of the view epochs' passes.
+	 */
+	enum class ViewCpuList : std::uint8_t
+	{
+		None,
+		Reflection,   // cube faces drawn by the depth site
+		FirstPerson,  // the depth site's first-person depth, then the first-person colour site
 	};
 
 	/** @brief How a view's entries join its set phase. */
@@ -94,7 +115,6 @@ namespace SceneRenderer::Api
 	 */
 	struct ViewContribution
 	{
-		EngineView view = EngineView::Count;
 		bool forwardDecals = false;
 		std::uint8_t phase = 0;
 		ViewMembership membership = ViewMembership::LodTechniques;
@@ -106,12 +126,13 @@ namespace SceneRenderer::Api
 		bool coveredInitially = false;
 		bool (*covered)(const ViewCoverage& a_coverage) = nullptr;
 		void (*captureRoot)(ViewRootCapture& a_capture) = nullptr;
+		ViewCpuList cpuList = ViewCpuList::None;
 	};
 
 	/** @brief A feature's work for a view at an engine point. Runs once per frame on the render thread. */
 	struct ViewWork
 	{
-		EngineView view = EngineView::Count;
+		ViewSetId view;
 		ViewPoint point = ViewPoint::Count;
 		void (*run)(const ViewPointContext& a_context) = nullptr;
 	};

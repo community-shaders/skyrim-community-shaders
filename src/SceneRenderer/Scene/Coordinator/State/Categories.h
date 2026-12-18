@@ -21,7 +21,7 @@ namespace SceneRenderer::Scene
 		ankerl::unordered_dense::map<const RE::NiAVObject*, AlwaysRenderRoot> alwaysRenderRoots;
 		// The first-person root's kHidden is view-scoped, since Main::Draw shows it only for first person. ClassifyFrame stops at it
 		// before the hidden test, and its hidden events announce nothing.
-		std::array<const RE::NiNode*, Extensions::kEngineViews> viewRoots{};
+		std::array<const RE::NiNode*, Extensions::kViewSets> viewRoots{};
 		CoordinatorTracked::TrackSource addSource = CoordinatorTracked::TrackSource::AttachEvent;
 		std::size_t validationCursor = 0;
 	};

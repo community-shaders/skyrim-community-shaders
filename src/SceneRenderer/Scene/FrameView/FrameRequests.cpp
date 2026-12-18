@@ -355,7 +355,7 @@ namespace SceneRenderer::Scene
 					if (auto* node = root.root) {
 						current.insert(node);
 						currentRoots.try_emplace(node, CategoryCapture::Root{ RE::NiPointer<RE::NiAVObject>(node), node, node });
-						a_capture.viewRoots[static_cast<std::size_t>(view)] = node;
+						a_capture.viewRoots[view.index] = node;
 					}
 				}
 			}

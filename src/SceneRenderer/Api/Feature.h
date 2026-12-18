@@ -110,8 +110,11 @@ namespace SceneRenderer::Api
 		virtual void RegisterShading(const ShadingContribution& a_shading) = 0;
 		/** @brief Registers frame globals. All registrations share Extensions::kFrameGlobalsFloats floats. */
 		virtual FrameGlobalsSlot RegisterFrameGlobals(const FrameGlobalsContribution& a_globals) = 0;
-		/** @brief Registers a view. Its phase and view bits must not clash with Core's or another view's. */
-		virtual void RegisterView(const ViewContribution& a_view) = 0;
+		/**
+		 * @brief Registers a view set. Its phase and view bits must not clash with Core's or another set's. Returns the set's id, which its
+		 * work, schedule rows (by its shape's name) and the view calls name it by.
+		 */
+		virtual ViewSetId RegisterView(const ViewContribution& a_view) = 0;
 		/** @brief Registers work on a view some feature contributes. */
 		virtual void RegisterViewWork(const ViewWork& a_work) = 0;
 		/** @brief Registers a view root. A root belongs to one contribution or draw family. */
