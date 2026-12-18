@@ -487,6 +487,11 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     distances, perhaps the outdoor weather's, and not at colour grading alone. **Next:** the same steps without CS; if
     it is clean there, turn features off by halves (those that read the sky or the weather first), and log the fog
     constants and the sky's weather and transition each frame from the load on.
+-   **Object LOD stays drawn after its full objects have loaded (engine).** At several points in a flight, a distant
+    object's LOD is still drawn after its cell has attached and its full objects are drawn, so both show. The engine
+    doesn't hide or unload the LOD when the full object loads. Seen in native flight runs (`cpuperf-fly`), 2026-12-18.
+    **Next:** fly the same path in d3d11 (CS on, DCLF and the render graph off) and without CS to confirm it's the
+    engine's. Then decide whether CS should hide LOD for attached cells itself.
 
 ## Timing windows
 
