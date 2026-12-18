@@ -337,7 +337,7 @@ namespace GrassExtensions
 					globals::d3d::context->PSSetConstantBuffers(static_cast<UINT>(level), 1, &buffer);
 				}
 			}
-			
+
 			const auto* shaderProperty = static_cast<RE::BSShaderProperty*>(pass->geometry->GetGeometryRuntimeData().shaderProperty.get());
 			// TruePBR marks converted grass properties with kMenuScreen.
 			state->SetGrassFlags(shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting),
