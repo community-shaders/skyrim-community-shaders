@@ -320,6 +320,21 @@ namespace GrassExtensions
 			LegacyGraphicsCompatibility::BindLegacyGrassPerGeometryToPixelShader();
 
 			auto state = globals::state;
+
+			// A grass pixel shader from a pre-1.7.99 Shaders.bsa lacks the full PerGeometry group, so bind the vertex shader's group instead.
+			if (state->customPixelShader && !LegacyGraphicsCompatibility::IsLegacyVersion()) {
+				const auto level = RE::BSGraphics::ConstantGroupLevel::PerGeometry;
+				REX::W32::D3D11_BUFFER_DESC desc{};
+
+				if (auto* pixelBuffer = globals::game::shadowState->GetPSConstantGroup(level).buffer)
+					pixelBuffer->GetDesc(&desc);
+
+				if (desc.byteWidth < 0x160) {
+					auto* buffer = reinterpret_cast<ID3D11Buffer*>(globals::game::shadowState->GetVSConstantGroup(level).buffer);
+					globals::d3d::context->PSSetConstantBuffers(static_cast<UINT>(level), 1, &buffer);
+				}
+			}
+
 			const auto* shaderProperty = static_cast<RE::BSShaderProperty*>(pass->geometry->GetGeometryRuntimeData().shaderProperty.get());
 			// TruePBR marks converted grass properties with kMenuScreen.
 			state->SetGrassFlags(shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting),
