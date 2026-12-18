@@ -17,6 +17,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/Mode.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
 #include "Snapshot/FaceTint.h"
@@ -866,6 +867,9 @@ namespace RenderGraph::Engine::Native::RenderThread
 				::GetCurrentThreadId());
 		});
 		Tripwire::ForeignDraws::EndThreadFrame();
+		// Lockstep has no render thread to present meanwhile: the caller's own thread draws the next frame.
+		if (RenderGraph::Mode::Lockstep())
+			return;
 		auto& presents = g_presents;
 		std::unique_lock lock(presents.mutex);
 		const auto seen = presents.count;

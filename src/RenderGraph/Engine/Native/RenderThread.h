@@ -114,7 +114,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 
 	/**
 	* @brief A foreign Present in place of the frame end: the calling thread's D3D11 draws go to the next real present, which this waits
-	* for, so a plugin's loop runs at the render thread's pace. The wait is bounded, as a parked render thread presents nothing.
+	* for, so a plugin's loop runs at the render thread's pace. The wait is bounded, as a parked render thread presents nothing. Lockstep has
+	* no render thread, so it does not wait.
 	*/
 	void ServeForeignPresent();
 

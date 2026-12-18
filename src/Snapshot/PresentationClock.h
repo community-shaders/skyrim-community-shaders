@@ -32,7 +32,7 @@ namespace Snapshot::PresentationClock
 	using Clock = Simulation::Publication::Clock;
 	inline constexpr std::size_t kClocks = 2;
 
-	/** @brief Presentation interpolation can run: the native renderer. Any thread. */
+	/** @brief Presentation interpolation can run: the native renderer, multithreaded (not in lockstep). Any thread. */
 	bool Available();
 
 	/** @brief The Motion Interpolation setting as saved (true by default). Any thread. */

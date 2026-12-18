@@ -10,6 +10,7 @@
 
 #include "../../Globals.h"
 #include "../../RenderGraph/Engine/Native/RenderThread.h"
+#include "../../RenderGraph/Mode.h"
 #include "../../RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
 
@@ -269,8 +270,9 @@ void Streamline::SetPCLMarkerForFrame(PclMarker a_marker, uint32_t a_frameId)
 		g_sl.slPCLSetMarker(static_cast<sl::PCLMarker>(a_marker), *token);
 }
 
-// With native's queued present, the present markers come from the submission thread around the swap chain's Present.
+// With native's queued present, the present markers come from the submission thread around the swap chain's Present: the render
+// thread's presents, and in lockstep every routed update's.
 bool Streamline::PresentMarkersOnSubmit()
 {
-	return RenderGraph::Engine::Native::RenderThread::Running() && RenderGraphRuntime::Get().QueuesPresent();
+	return (RenderGraph::Engine::Native::RenderThread::Running() || RenderGraph::Mode::Lockstep()) && RenderGraphRuntime::Get().QueuesPresent();
 }

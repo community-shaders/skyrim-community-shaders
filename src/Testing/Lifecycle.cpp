@@ -2,6 +2,7 @@
 #include "RenderGraph/Engine/LoadingScreen/LoadingScreen.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
+#include "RenderGraph/Mode.h"
 #include "Snapshot/EngineReads.h"
 #include "Testing/Internal.h"
 #include "Testing/SwitchRegistry.h"
@@ -203,7 +204,8 @@ namespace Testing
 			if (worldReady && (loading || mainMenu))
 				worldReady = false;
 		}
-		if (neverRouted && RenderGraph::Engine::Native::RenderThread::Running())
+		// Lockstep renders routed updates on the game thread: there is no render thread to wait for.
+		if (neverRouted && (RenderGraph::Engine::Native::RenderThread::Running() || RenderGraph::Mode::Lockstep()))
 			neverRouted = false;
 		UpdatePhase(run);
 	}

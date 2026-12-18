@@ -25,6 +25,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameClock.h"
+#include "RenderGraph/Mode.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Lane/Physics.h"
 #include "Simulation/Publication.h"
@@ -592,14 +593,17 @@ namespace Snapshot
 					Retire::LetGo(std::exchange(Game().dropped, std::move(a_fresh)));
 					return;
 				}
-				// The interface drawn by the producer: the render thread stops, and this thread renders the update itself.
+				// This thread renders the update itself when the producer draws the interface (the render thread stops first), and in
+				// lockstep, where no render thread runs: the next update starts once this one's render half has ended. Its End runs other
+				// plugins' hooks at the timer call in place, on this thread.
+				const bool renderHere = interfaceInline || RenderGraph::Mode::Lockstep();
 				if (interfaceInline)
 					Routed::Park(Routed::ParkReason::Interface);
-				else
+				else if (!renderHere)
 					Routed::RunPresentHooks();  // other plugins' hooks at End's timer call, on this thread where DrawFrame's End runs them
 				Publish(a_fresh);
 				LogFirst(*a_fresh);
-				if (interfaceInline) {
+				if (renderHere) {
 					Routed::RenderHalf();
 					return;
 				}

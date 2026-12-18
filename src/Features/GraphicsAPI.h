@@ -25,6 +25,10 @@
  *
  * The ini and the settings file take any capitalization of these names (see FromKey):
  * dxvk, guest or legacy-compat (DXVK Vulkan); vulkan or vk; d3d12 or dx12; d3d11 or dx11.
+ *
+ * The native modes also take "Multithreaded engine" (saved as "Multithreaded", on when missing): on, the render thread, the
+ * simulation lane and presentation interpolation; off, lockstep (RenderGraph::Mode::Lockstep), input, update and render in order on
+ * the main thread, the compatibility mode. CS_ORG_NATIVE_LOCKSTEP overrides it; a test run without that switch is multithreaded.
  */
 struct GraphicsAPI : Feature
 {
@@ -58,6 +62,9 @@ struct GraphicsAPI : Feature
 	/** @brief The mode this session runs on. */
 	static Mode BootMode();
 
+	/** @brief Whether this session's native mode is multithreaded (true outside native mode too). */
+	static bool BootMultithreaded();
+
 	/** @brief What decided BootMode(). */
 	static Source BootSource();
 
@@ -89,6 +96,7 @@ struct GraphicsAPI : Feature
 	/** @brief The mode a start with no choice runs: native Vulkan. */
 	static Mode DefaultMode();
 
-	// The menu's choice, applied at the next start.
+	// The menu's choices, applied at the next start.
 	Mode selected = Mode::NativeVulkan;
+	bool multithreaded = true;
 };

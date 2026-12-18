@@ -6,6 +6,7 @@
 #include "Snapshot/Presented.h"
 
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Mode.h"
 #include "Simulation/Step.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
@@ -166,7 +167,8 @@ namespace Snapshot::PresentationClock
 
 	bool Available()
 	{
-		static const bool native = RenderGraph::Engine::Native::Requested();
+		// Lockstep renders each update once, right after it: there is nothing to blend between.
+		static const bool native = RenderGraph::Engine::Native::Requested() && !RenderGraph::Mode::Lockstep();
 		return native;
 	}
 

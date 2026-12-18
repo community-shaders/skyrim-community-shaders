@@ -1776,6 +1776,16 @@
 			"description": "1: native mode: debug labels and object names without the validation layer, for profilers (RGP, Nsight); on D3D12 also AMD's marker extension; the AMD GPU capture's profile mode sets it"
 		},
 		{
+			"name": "CS_ORG_NATIVE_LOCKSTEP",
+			"key": "org.lockstep",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "true: native mode in lockstep, the menu's \"Multithreaded engine\" off: input, update and render in order on the main thread, no render thread, the simulation lane off (unless cs.sim_lane is set) and no presentation interpolation; overrides the setting. Native only"
+		},
+		{
 			"name": "CS_ORG_NATIVE_SYNC_PRESENT",
 			"key": "",
 			"type": "bool",

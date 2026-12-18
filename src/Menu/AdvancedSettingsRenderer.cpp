@@ -19,6 +19,7 @@
 #include "Menu.h"
 #include "Menu/Icons/helpers/IconFonts.h"
 #include "Menu/MenuIcons.h"
+#include "RenderGraph/Mode.h"
 #include "ShaderCache.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Step.h"
@@ -149,6 +150,9 @@ void AdvancedSettingsRenderer::RenderSimulationSection()
 {
 	Util::SectionCard card("##Simulation", ICON_TI_SETTINGS, T("menu.advanced.simulation", "Simulation Lane"));
 	{
+		// Lockstep (Graphics API's Multithreaded engine off) runs the engine's own order whatever the setting says.
+		const bool lockstep = RenderGraph::Mode::Lockstep();
+		const Util::DisableGuard disable(lockstep);
 		bool decoupled = Simulation::Setting() == Simulation::Variant::Lane;
 		if (ImGui::Checkbox(T("menu.advanced.simulation_decoupled", "Decouple NPC Simulation"), &decoupled))
 			Simulation::SetSetting(decoupled ? Simulation::Variant::Lane : Simulation::Variant::EngineUpdate);
@@ -156,6 +160,8 @@ void AdvancedSettingsRenderer::RenderSimulationSection()
 			"Steps non-player characters, physics, scripts and the world at the rate below, while your character, the camera, input and "
 			"menus update as fast as the game runs. Many animating characters then no longer slow down your own updates. "
 			"Turn it off to step everything together, as the game does without Community Shaders. A change takes a restart."));
+		if (lockstep)
+			Util::SettingHint(T("menu.advanced.simulation_lockstep_hint", "Off while Multithreaded engine is off (Graphics API)."));
 	}
 	{
 		const Util::DisableGuard disable(Simulation::Running() != Simulation::Variant::Lane);
