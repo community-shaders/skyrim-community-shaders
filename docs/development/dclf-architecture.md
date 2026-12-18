@@ -2374,7 +2374,7 @@ the frame rows (`EffectFrame.cpp`) and the controllers' write hooks (`EffectWrit
 -   **What DCLF draws**: blended static meshes (hint 1) in the forward sort; decals (hints 2/3) in the decal groups (`DEFERRED` pixel
     stage); skinned effects through the palettes; opaque effects (below); the Lighting variant (`kEffectLighting`); weapon blood.
 -   **Still variants** (`EffectVariantBit`, `Ineligible::EffectVariant`), the engine's: a shape that is not a `BSTriShape` or
-    particle system, a skin mismatch (the Skinned bit without a skin instance), a decal that registers no pass, sky objects (bit 45), wireframe (bit 48), Lighting
+    particle system, a skin mismatch (the Skinned bit without a skin instance), a decal that registers no pass, sky objects (bit 45, drawn by the sky family, `engine/sky.md`), wireframe (bit 48), Lighting
     without Light Limit Fix, projected UV, an unrecognised blend pair, and the
     particle causes.
 -   **Membership.** The membership pass is derived from the property every time (`MakeMembershipPass`).
@@ -3103,7 +3103,7 @@ with set phase `kSetReflection` and view bit `kViewReflection`.
     `0x14052083f` trees; the sky's is `0x140520854`). These are the cube camera's only roots: no cell root is ever added. A face is drawn
     once DCLF can draw both kinds (`IndirectDraws::ViewLodRootsOwned`), which the load hold waits for. A tree LOD family with nothing to
     draw counts as drawn (`DrawFamilyFrame::empty`): some LOD setups have no tree LOD. DCLF draws the faces' sky itself
-    (`Features/Sky`). A sky-object effect in a face is left out, a tap error that names it; the main view's are not the sky family's.
+    (`Features/Sky`), with its sky-object effects.
 -   **Programs and pipelines**: `ShaderPrograms::FindForward(vertex, pixel)` (a main pipeline's pulled vertex stage and the colour pixel
     stage without `Deferred`); `FindDrawFamilyForward` (DistantTree with `AlphaTest`). Pipelines resolve from a catalog passed
     explicitly (`ForwardPipelineOf(catalog, key, targets)`), so a revision resolves from its publication's catalog. The Z-prepass
@@ -3356,7 +3356,7 @@ keeps a subset of the GPU's draws. No HZB: more overdraw in colour, which draws 
 Nothing of the world in the graph modes: `Main::RenderWorld`, `RenderDepth`, `RenderShadowMaps` and the first-person render are not
 entered. CS draws what is not an object of DCLF's set with families of its own (water, sky, grass, precipitation, blood splatter, the
 menus' scenes; `Features/`), and what no one draws yet is a gap:
--   **Classes DCLF refuses**: the effect variants not ported (sky objects,
+-   **Classes DCLF refuses**: the effect variants not ported (sky objects outside the sky root,
     wireframe, the effect Lighting variant without Light Limit Fix, projected UV, unrecognised blend pairs, membrane, mesh
     particle systems), and an object whose geometry
     buffer the game can map (`UnstableBuffer`; none in Whiterun with this load order, a RaceMenu body morph elsewhere). The log names

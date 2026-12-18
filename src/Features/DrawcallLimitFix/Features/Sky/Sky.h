@@ -77,6 +77,12 @@ namespace DCLF::Features::Sky
 	/** @brief ProgramKey::variant: SKY_ORG_FACES, the face's target alone, then Cloud Shadows' layer for a cloud draw. */
 	inline constexpr std::uint32_t kVariantFaces = 1;
 
+	/**
+	 * @brief A sky-object effect's latched bytes (Draw::effect): Effect.hlsl's EffectOrgDraw (MenuViews' EffectSceneConstants), then its
+	 * FrameBuffer rows from this offset.
+	 */
+	inline constexpr std::uint32_t kEffectFrameAt = 752;
+
 	struct Draw
 	{
 		Family::ProgramKey key;
@@ -89,6 +95,10 @@ namespace DCLF::Features::Sky
 		std::uint32_t stencilRef = 0;  // the shadow state's stencil reference (command list state, not the pipeline's)
 		Family::Viewport viewport;
 		DrawConstants constants{};
+		// A sky-object effect's draw (an Effect.hlsl program): its bytes (kEffectFrameAt), latched after every draw's constants at
+		// effectOffset, which Submit sets. Empty for a sky draw, whose program reads constants.
+		std::vector<std::byte> effect;
+		std::uint32_t effectOffset = 0;
 	};
 
 	/**
@@ -123,6 +133,7 @@ namespace DCLF::Features::Sky
 		std::array<std::uint32_t, 4> headerIndices{};           // kHeaderRegisters: imports, published ids' indices or null views
 		Integrations::PhysicalSky::OrgHandles physSky{};        // Physical Sky's resources and samplers, latched with every draw
 		std::uint64_t revision = 0;                             // what the recording depends on (SkyDraws.cpp, Run::Hash)
+		std::uint32_t latchBytes = 0;                           // every draw's constants, then the effects' bytes (Submit)
 		Family::Owners owners;                                  // the textures' imports and the buffers' leases
 		// View::Sun only. Whether the depth target is kPOST_ZPREPASS_COPY rather than kMAIN's.
 		bool sunCopyDepth = false;
@@ -143,6 +154,7 @@ namespace DCLF::Features::Sky
 		std::uint32_t face = 0;
 		RE::NiTransform world;               // the face camera's world transform
 		RE::NiFrustum frustum;               // the cube camera's frustum
+		std::array<float, 16> view{}, proj{};  // SetCameraData's view and projection, row-major
 		std::array<float, 16> viewProj{};    // SetCameraData's view-projection, row-major (the shadow state's camera data)
 		RE::NiPoint3 eye;                    // the camera position, also the face's posAdjust
 		std::array<std::uint32_t, 4> rect{};  // the face's viewport
@@ -218,6 +230,8 @@ namespace DCLF::Features::Sky
 		std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building = nullptr);
 		/** @brief Changes when a program Program returned may be replaced (Family::EngineDrawPrograms::Epoch), so a kept one is dropped. */
 		std::uint64_t ProgramEpoch();
+		/** @brief The Effect.hlsl program for a sky-object effect's key, or null, as Program. */
+		std::shared_ptr<const void> EffectProgram(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building = nullptr);
 		/** @brief Keeps a batch's imports and leases alive when it ran nothing, so the next batches find them. */
 		void Keep(Family::Owners&& a_owners);
 		/** @brief Runs a_run's anchor. False means its draws were not drawn, and that is logged. */

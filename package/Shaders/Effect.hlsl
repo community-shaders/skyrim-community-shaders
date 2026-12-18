@@ -3,7 +3,8 @@
 
 #if defined(CS_ORG_BINDLESS) && !defined(DCLF_BINDLESS)
 // The ORG build of the engine's Effect draws, drawn by Drawcall Limit Fix's menu scenes family
-// (Features/DrawcallLimitFix/Features/MenuViews): a menu model's glow and the main menu's mist. A draw's engine constants (both
+// (Features/DrawcallLimitFix/Features/MenuViews): a menu model's glow and the main menu's mist; and by its sky family
+// (Features/DrawcallLimitFix/Features/Sky): the sky-object effects, such as storm nebulae. A draw's engine constants (both
 // stages' PerTechnique, PerMaterial and PerGeometry, the alpha test reference), CS's permutation block, its textures' and samplers'
 // heap indices and its geometry are one latch region; a skinned draw's palettes are another (Common/Skinned.hlsli). FrameBuffer
 // (the engine's VS_PerFrame), SharedData and FeatureData are the shared constants. The world's CS features are off, as in

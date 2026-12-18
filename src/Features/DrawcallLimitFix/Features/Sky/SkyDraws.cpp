@@ -67,6 +67,16 @@ namespace DCLF::Features::Sky::SkyDraws
 		};
 		static_assert(sizeof(SkyBlock) == 52, "Sky.hlsl's push block is 52 bytes");
 
+		/** @brief Effect.hlsl's push block (EFFECT_ORG_RESOURCES), in list order, as the menu scenes' builds take it. */
+		struct EffectBlock
+		{
+			SharedConstants::Handles shared;
+			ShaderBindings::Latch draw;
+			ShaderBindings::Latch bones;  // never read: the sky's effects are not skinned
+			ShaderBindings::Latch frame;
+		};
+		static_assert(sizeof(EffectBlock) == 40, "Effect.hlsl's push block is 40 bytes");
+
 		enum class Part : std::uint8_t
 		{
 			Main,        // every draw, on the GBuffer targets with the depth target
@@ -265,10 +275,18 @@ namespace DCLF::Features::Sky::SkyDraws
 				bool clearFirst = part == Part::FaceSky && c.clearsFace;
 				// Consecutive draws into the same targets share one rendering pass.
 				RasterProgram::PassRun passes(a_recording);
+				EffectBlock effectBlock{ .shared = block.shared };
 				const auto draw = [&](const RasterProgram& a_program, std::uint32_t a_index, std::span<const RasterProgram::Colour> a_colours,
 									  rhi::QueryPoolHandle a_queries = {}, std::uint32_t a_query = 0) {
 					const auto& latched = run.draws[a_index];
 					block.draw = ShaderBindings::LatchOf(*storage.latch, latchRun, a_index * kDrawStride);
+					// A sky-object effect's program reads its own bytes, with Effect.hlsl's push block.
+					const bool effect = !latched.effect.empty();
+					if (effect) {
+						effectBlock.draw = ShaderBindings::LatchOf(*storage.latch, latchRun, latched.effectOffset);
+						effectBlock.bones = effectBlock.draw;
+						effectBlock.frame = ShaderBindings::LatchOf(*storage.latch, latchRun, latched.effectOffset + kEffectFrameAt);
+					}
 					const bool clears = std::exchange(clearFirst, false);
 					const RasterProgram::Depth depth{ .view = &a_bindings.depth, .readOnly = false, .load = clears ? rhi::LoadOp::Clear : rhi::LoadOp::Load,
 						.clear = 1.0f, .clearStencil = clears };
@@ -279,8 +297,8 @@ namespace DCLF::Features::Sky::SkyDraws
 					return a_program.Draw(passes, { .colours = { colours.data(), a_colours.size() },
 													  .depth = a_bindings.hasDepth ? &depth : nullptr,
 													  .viewport = { .x = latched.viewport.rect[0], .y = latched.viewport.rect[1], .width = latched.viewport.rect[2], .height = latched.viewport.rect[3], .minDepth = latched.viewport.depthRange[0], .maxDepth = latched.viewport.depthRange[1] },
-													  .constants = ShaderBindings::Data(block),
-													  .debugName = "Sky",
+													  .constants = effect ? ShaderBindings::Data(effectBlock) : ShaderBindings::Data(block),
+													  .debugName = effect ? "SkyEffect" : "Sky",
 													  .stencilReference = latched.stencilRef,
 													  .indirect = &storage.gate->Latch(),
 													  .indirectOffset = storage.gate->Offset(a_index),
@@ -389,6 +407,11 @@ namespace DCLF::Features::Sky::SkyDraws
 															.shaderType = static_cast<std::uint32_t>(RE::BSShader::Type::Sky),
 															.variantDefines = &VariantDefines,
 															.stagesOf = &StagesOf } };
+			// The sky-object effects' programs: Effect.hlsl's ORG build, keyed as the menu scenes' Effect programs are.
+			Family::EngineDrawPrograms effects{ "sky (Effect)", { .source = "Effect.hlsl",
+																	.languageVersion = L"2018",
+																	.constantWords = ShaderBindings::Words<EffectBlock>(),
+																	.shaderType = static_cast<std::uint32_t>(RE::BSShader::Type::Effect) } };
 		};
 
 		/**
@@ -536,9 +559,18 @@ namespace DCLF::Features::Sky::SkyDraws
 				const org::RunRef latchRun = org::host::CurrentRun(*host);
 				// The k-th face the pre-depth stage's run draws this frame, 0 on an anchor's own epoch.
 				const std::uint32_t instance = (std::min)(FrameAnchors::TapInstance(), client->instances - 1);
-				client->draws[instance].Commit(client->id, latchRun, run, [](const Draw& a_draw) -> const DrawConstants& { return a_draw.constants; });
-				if (!run)
+				// Every draw's constants, then the effects' bytes at their offsets (Submit).
+				const auto storage = client->draws[instance].Store(client->id, latchRun, run, run ? run->latchBytes : 0);
+				if (!run || !storage)
 					return;
+				for (std::uint32_t i = 0; i < run->draws.size(); ++i) {
+					const auto& draw = run->draws[i];
+					storage->latch->WriteValue(latchRun, i * kDrawStride, draw.constants);
+					if (!draw.effect.empty())
+						storage->latch->Write(latchRun, draw.effectOffset, std::span<const std::byte>(draw.effect));
+					if (draw.program)
+						storage->gate->OpenDraw(latchRun, i, draw.indexCount, 1);
+				}
 				// A new readback chunk changes the key, so the next revision registers the client again with it.
 				if (client->queries && client->queries->Commit(latchRun, std::span<const std::int32_t>(&run->query, 1), instance))
 					client->readbacks->Observe(client->queries->Readbacks().size());
@@ -567,6 +599,7 @@ namespace DCLF::Features::Sky::SkyDraws
 	{
 		auto& state = GetState();
 		state.programs.Prebuild();
+		state.effects.Prebuild();
 		const bool cloudShadows = globals::features::cloudShadows.loaded;
 		// The sky's pixel stages read Cloud Shadows' occlusion (t25) from the graph.
 		if (cloudShadows && !ORGCloudShadows::Get().IsActive())
@@ -632,6 +665,11 @@ namespace DCLF::Features::Sky::SkyDraws
 		return GetState().programs.Epoch();
 	}
 
+	std::shared_ptr<const void> EffectProgram(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building)
+	{
+		return GetState().effects.Get(a_key, a_shader, a_building);
+	}
+
 	void Keep(Family::Owners&& a_owners)
 	{
 		GetState().clients.Keep(std::move(a_owners));
@@ -642,6 +680,16 @@ namespace DCLF::Features::Sky::SkyDraws
 		if (!a_run)
 			return false;
 		const auto view = static_cast<std::size_t>(a_run->view);
+		// The effects' bytes follow every draw's constants, each 16-byte aligned.
+		std::size_t bytes = a_run->draws.size() * kDrawStride;
+		for (auto& draw : a_run->draws) {
+			if (draw.effect.empty())
+				continue;
+			bytes = (bytes + 15) & ~std::size_t{ 15 };
+			draw.effectOffset = static_cast<std::uint32_t>(bytes);
+			bytes += draw.effect.size();
+		}
+		a_run->latchBytes = static_cast<std::uint32_t>(bytes);
 		a_run->revision = a_run->Hash();
 		return GetState().clients.Submit(view, std::move(a_run));
 	}
@@ -650,7 +698,7 @@ namespace DCLF::Features::Sky::SkyDraws
 	{
 		const auto& state = GetState();
 		return fmt::format("{} runs ({} drawn), {} draws, {} programs; occlusion queries: {}", state.clients.Runs(), state.clients.Executed(), state.clients.Draws(),
-			state.programs.Built(), ::RenderGraph::Engine::OcclusionQueries::Status());
+			state.programs.Built() + state.effects.Built(), ::RenderGraph::Engine::OcclusionQueries::Status());
 	}
 }
 
@@ -671,6 +719,7 @@ namespace DCLF::Features::Sky
 			hash.Mix(draw.occlusionProgram.get());
 			hash.Mix((std::uint64_t(draw.occlusion) << 32) | static_cast<std::uint32_t>(draw.layer));
 			hash.Mix(draw.stencilRef);
+			hash.Mix(draw.effectOffset);
 			for (const auto v : draw.viewport.rect)
 				hash.Mix(v);
 			std::uint32_t range[2];

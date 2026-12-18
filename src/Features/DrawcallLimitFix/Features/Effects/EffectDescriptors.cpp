@@ -105,6 +105,8 @@ namespace DCLF::Features::Effects
 				if (f & Bit(Flag::kGrayscaleToPaletteAlpha))
 					d |= GrayscaleToAlpha;
 			}
+			if (f & Bit(Flag::kBillboard))
+				d |= SkyObject;
 			constexpr std::uint64_t kVertexNormals = 0x200800000000000ull;
 			if ((vertexDesc & kVertexNormals) && (!alpha || (alpha->flags & (1u << 9))) && (f & Bit(Flag::kZBufferTest)) && (f & Bit(Flag::kZBufferWrite)))
 				d |= MotionVectorsNormals;
@@ -219,6 +221,20 @@ namespace DCLF::Features::Effects
 		if (const Ineligible reason = EffectDrawOf(a_property, a_leaf, draw); reason != Ineligible::None)
 			return reason;
 		WriteEffectDescriptors(EffectPassOf(a_property, a_leaf, draw.particles), a_property.flags, draw, a_out);
+		return Ineligible::None;
+	}
+
+	Ineligible DeriveSkyEffectDescriptors(const SceneCapture::PropertyRecord& a_property, const SceneCapture::LeafView& a_leaf, LightingDescriptors& a_out)
+	{
+		// The sky draws the pass itself, so the sky-object variant is no refusal here. A blend pair the alpha setup leaves as it finds it
+		// keeps the sky's blend mode at the draw.
+		const std::uint32_t variants = EffectVariantsOf(a_property, a_leaf);
+		if (!(variants & kEffectVariantSkyObject) || (variants & ~(kEffectVariantSkyObject | kEffectVariantBlendPair)) || ParticleGeometryType(a_leaf.Type()))
+			return Ineligible::EffectVariant;
+		EffectDraw draw;
+		draw.blending = a_leaf.AlphaBlending();
+		draw.blendMode = draw.blending ? AlphaBlendModeOf(*a_leaf.alpha) : 0u;
+		WriteEffectDescriptors(EffectPassOf(a_property, a_leaf, false), a_property.flags, draw, a_out);
 		return Ineligible::None;
 	}
 
