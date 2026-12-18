@@ -36,7 +36,7 @@ def main():
     entries = {
         "PortalBatchCS.hlsl": ["Inline"],
         "Features/Fades/FadeStateCS.hlsl": ["PreparePortalQueries", "main"],
-        "BuildDrawsCS.hlsl": ["ClearPortalQueries", "PreparePortalQueries", "main", "ShadowViews"],
+        "BuildDrawsCS.hlsl": ["ClearPortalQueries", "PreparePortalQueries", "main", "ShadowViews", "ViewFaces"],
         "ParabolicQueriesCS.hlsl": ["main"],
         "ParabolicStateCS.hlsl": ["Seed", "Scan", "AddOffsets", "Resolve"],
     }

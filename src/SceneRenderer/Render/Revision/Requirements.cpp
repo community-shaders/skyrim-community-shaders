@@ -341,8 +341,7 @@ namespace SceneRenderer
 			producer.latches.views[v] = layout;
 			logger::info("[DCLF] {} latch: {} pipeline slots, {} buckets, {} class map words", traits.name, layout.slots, layout.buckets, layout.classMapWords);
 		}
-		for (std::uint32_t f = 0; f < traits.faces; ++f)
-			buffers.Require(a_build, a_view.bucketCounts[f], layout.buckets);
+		buffers.Require(a_build, a_view.bucketCounts, traits.faces * layout.buckets);
 		buffers.Require(a_build, a_view.sequences, a_draws);
 	}
 

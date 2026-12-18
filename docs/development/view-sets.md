@@ -139,8 +139,9 @@ org::services::RecordBuckets(commands, PlainBucketSource(signature, sequences, c
 
 ## Limits
 
-- Each face scans the whole scene list. That is cheap for a few faces but not for dozens; a cull that tests several faces in one
-  scan is not there yet.
+- The cull scans the scene list once per set (BuildDrawsCS's `ViewFaces`): each thread reads an input once and tests it against
+  every face's latch in turn, writing the faces' bucket counts face-major into one buffer (face f's counts start at f times the
+  latch layout's bucket count). The per-face work still grows with the face count; only the scan is shared.
 - Each face has its own bucket count buffer, so faces x buckets indirect calls are recorded. A rule that folds slots into few
   buckets keeps this small.
 - The pipeline rule chooses among Lighting permutations; a set that needs its own pixel program (a G-buffer for probes) needs a

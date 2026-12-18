@@ -175,7 +175,8 @@ namespace SceneRenderer::Draws
 		std::shared_ptr<Resources> main;
 		Versioned sequences;
 		std::shared_ptr<org::Buffer> count;
-		std::array<Versioned, kMaxViewFaces> bucketCounts;
+		// Face-major: face f's words start at f times the latch layout's buckets, so one scan writes every face's counts.
+		Versioned bucketCounts;
 		std::shared_ptr<org::Buffer> blocks;
 		std::uint64_t blocksAddress = 0;
 		// Laid out like the main frame slots and written by its commit from this frame's sources. Null for first person, which uses the main resources'.

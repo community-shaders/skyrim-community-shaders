@@ -43,6 +43,7 @@ namespace SceneRenderer::Draws
 		const SetupPrograms::Compute kClearPortalQueries{ "DCLF clear portal queries", [] { return BuildDrawsDesc(L"ClearPortalQueries"); } };
 		const SetupPrograms::Compute kPreparePortalQueries{ "DCLF prepare portal queries", [] { return BuildDrawsDesc(L"PreparePortalQueries"); } };
 		const SetupPrograms::Compute kShadowCasterRows{ "DCLF shadow caster rows", [] { return BuildDrawsDesc(L"ShadowCasterRows"); } };
+		const SetupPrograms::Compute kViewFaces{ "DCLF view faces", [] { return BuildDrawsDesc(L"ViewFaces"); } };
 		const SetupPrograms::Compute kShadowViews{ "DCLF shadow views", [] { return BuildDrawsDesc(L"ShadowViews"); } };
 		const SetupPrograms::Compute kForwardSort{ "DCLF forward sort",
 			[] { return ComputeProgram::Desc{ .source = kForwardSortShader, .constantWords = kForwardSortConstantWords }; } };
@@ -1060,7 +1061,7 @@ namespace SceneRenderer
 			NoteDropped("views", a_what, traits.name);
 			return false;
 		};
-		auto buildDraws = kBuildDraws.Get();
+		auto buildDraws = kViewFaces.Get();
 		auto state = std::make_shared<ViewResources>();
 		state->traits = &traits;
 		state->main = resources;
@@ -1071,9 +1072,8 @@ namespace SceneRenderer
 		state->count = CreateWords(kCountWords, true, name("draw-count").c_str());
 		// First sizes. RequireView grows them to hold the view's plan.
 		const std::uint32_t buckets = org::services::GrowthPolicy::Doubling(16).NextAs(0u, ViewLatchLayout::Initial(traits).buckets);
-		for (std::uint32_t f = 0; f < traits.faces; ++f)
-			state->bucketCounts[f] = MakeVersioned(CreateWords(buckets, true, name(traits.faces > 1 ? fmt::format("bucket-counts{}", f) : "bucket-counts").c_str()),
-				{ .extent = { 0, 4, 4 }, .policy = org::services::GrowthPolicy::Headroom(0) });
+		state->bucketCounts = MakeVersioned(CreateWords(std::uint64_t(buckets) * traits.faces, true, name("bucket-counts").c_str()),
+			{ .extent = { 0, 4, 4 }, .policy = org::services::GrowthPolicy::Headroom(0) });
 		state->sequences = MakeVersioned(CreateWords(std::uint64_t(traits.faces) * 64u * sizeof(DrawSequence) / 4, true, name("sequences").c_str()),
 			{ .extent = { 0, traits.faces * sizeof(DrawSequence), 4 }, .policy = org::services::GrowthPolicy::Doubling(64) });
 		// The faces' draw family rows and lists, one per face. The lists grow with the scene tables.

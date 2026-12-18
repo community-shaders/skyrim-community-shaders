@@ -37,7 +37,7 @@ namespace SceneRenderer
 			struct BuildBindings
 			{
 				org::DeclaredViewToken sequences, count, visibility, poolFirsts;
-				std::array<org::DeclaredViewToken, kMaxViewFaces> bucketCounts;
+				org::DeclaredViewToken bucketCounts;
 			};
 
 			struct BuildPrepared
@@ -46,12 +46,11 @@ namespace SceneRenderer
 				std::shared_ptr<const org::LatchBlock> latch;
 				rhi::CommandSignatureHandle signature{};
 				BuildDrawsConstants constants{};
-				std::uint32_t faces = 0;
 			};
 
 			/**
-			 * @brief A view's cull: BuildDrawsCS's single phase, frustum only, one dispatch per face. A face not drawn gets a
-			 * dispatch of 0 groups.
+			 * @brief A view's cull: BuildDrawsCS's ViewFaces, single phase, one scan of the inputs that tests each against every face
+			 * and writes the faces' bucket counts face-major. A face not drawn tests nothing.
 			 */
 			class ViewBuildDrawsPass final : public org::TypedRenderGraphPass<ViewBuildDrawsPass, BuildPrepared, BuildBindings>
 			{
@@ -69,8 +68,7 @@ namespace SceneRenderer
 					// Only read in the single phase, never written.
 					bindings.visibility = a_builder.UnorderedAccess(*main.visibility).View();
 					bindings.poolFirsts = a_builder.ShaderResource(*main.scene->pool->firsts).View();
-					for (std::uint32_t f = 0; f < resources->traits->faces; ++f)
-						bindings.bucketCounts[f] = a_builder.UnorderedAccess(*resources->bucketCounts[f]).View();
+					bindings.bucketCounts = a_builder.UnorderedAccess(*resources->bucketCounts).View();
 					FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadRowSets);
 					DeclarePayloadReads(a_builder);
 					return bindings;
@@ -88,12 +86,15 @@ namespace SceneRenderer
 					prepared.program = resources->buildDraws;
 					prepared.latch = frame->latch;
 					prepared.signature = resources->dispatchSignature->GetHandle();
-					prepared.faces = resources->traits->faces;
+					const std::uint32_t faces = resources->traits->faces;
 					auto& constants = prepared.constants;
 					SetRowStrides(constants);
 					constants.phaseBits = 0;  // the single phase, frustum only, nothing published
 					// Bucket draws are bounded by their buckets. This bounds the other path, which nothing takes.
-					constants.phaseTwoBase = prepared.faces * frame->sequenceDraws;
+					constants.phaseTwoBase = faces * frame->sequenceDraws;
+					// ViewFaces reads the face count and the counts' face stride from these two words.
+					constants.rootProgramsIndex = faces;
+					constants.memberQueriesIndex = frame->latchLayout.buckets;
 					return prepared;
 				}
 
@@ -109,11 +110,8 @@ namespace SceneRenderer
 					auto& commands = a_recording.Commands();
 					commands.BindLayout(a_prepared.program->layout->GetHandle());
 					commands.BindPipeline(a_prepared.program->Pipeline(a_recording));
-					for (std::uint32_t f = 0; f < a_prepared.faces; ++f) {
-						auto constants = viewed;
-						constants.bucketCountsIndex = a_recording.Index(a_bindings.bucketCounts[f]);
-						RecordLatchedDispatch(constants, *a_prepared.latch, a_prepared.signature, f * static_cast<std::uint32_t>(sizeof(BuildDrawsLatch)), a_recording);
-					}
+					viewed.bucketCountsIndex = a_recording.Index(a_bindings.bucketCounts);
+					RecordLatchedDispatch(viewed, *a_prepared.latch, a_prepared.signature, 0, a_recording);
 				}
 
 			private:
@@ -134,7 +132,7 @@ namespace SceneRenderer
 				std::array<org::DeclaredViewToken, kMaxViewFaces> colours;  // a face's cube slice each, or the main targets
 				org::DeclaredViewToken depth;
 				org::ResourceBindingToken sequences, pool;
-				std::array<org::ResourceBindingToken, kMaxViewFaces> bucketCounts;
+				org::ResourceBindingToken bucketCounts;
 				std::array<std::array<org::ResourceBindingToken, kMaxViewFaces>, Extensions::kDrawFamilies> faceLists;  // by draw family
 			};
 
@@ -181,8 +179,7 @@ namespace SceneRenderer
 					bindings.sequences = a_builder.IndirectArguments(*resources->sequences).Resource();
 					a_builder.ShaderResource(*resources->sequences, noViews);
 					bindings.pool = a_builder.IndexBuffer(*scene.pool->indices);
-					for (std::uint32_t f = 0; f < faces; ++f)
-						bindings.bucketCounts[f] = a_builder.IndirectArguments(*resources->bucketCounts[f]).Resource();
+					bindings.bucketCounts = a_builder.IndirectArguments(*resources->bucketCounts).Resource();
 					// Read through device addresses, but declared so the graph orders them after their uploads.
 					a_builder.ShaderResource(resources->frameConstants ? resources->frameConstants : main.frameConstants, noViews);
 					// A view with its own frame constants also has its own copies of the main frame buffers.
@@ -291,8 +288,9 @@ namespace SceneRenderer
 						commands.BindLayout(frame.indirect.zLayout);
 						commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, frame.push[f].data());
 						commands.SetIndexBuffer(pool);
-						const auto counts = a_recording.Resolve(a_bindings.bucketCounts[f]).GetHandle();
-						org::services::RecordBuckets(commands, PlainBucketSource(frame.indirect.zDrawSignature, sequences, counts), std::uint64_t(f) * frame.sequenceDraws,
+						const auto counts = a_recording.Resolve(a_bindings.bucketCounts).GetHandle();
+						org::services::RecordBuckets(commands,
+							PlainBucketSource(frame.indirect.zDrawSignature, sequences, counts, std::uint64_t(f) * frame.latchLayout.buckets), std::uint64_t(f) * frame.sequenceDraws,
 							frame.buckets, [&](rhi::CommandList& a_list, const ViewFrame::Bucket& a_bucket, std::uint64_t a_record) {
 								a_list.BindPipeline(mode == DrawMode::Depth ? a_bucket.depth : a_bucket.colour);
 								PushBucketDrawWords(a_list, sequencesRef, a_record);
@@ -435,8 +433,8 @@ namespace SceneRenderer
 			std::array<bool, Extensions::kDrawFamilies> families{};
 			for (std::size_t d = 0; d < Extensions::kDrawFamilies; ++d)
 				families[d] = FamilySetUp(a_scene, static_cast<Api::DrawFamily>(d)) && a_view.faceLists[d][0];
+			out.push_back({ nullptr, a_view.bucketCounts });
 			for (std::uint32_t f = 0; f < a_view.traits->faces; ++f) {
-				out.push_back({ nullptr, a_view.bucketCounts[f] });
 				for (std::size_t d = 0; d < Extensions::kDrawFamilies; ++d)
 					if (families[d]) {
 						out.push_back({ a_view.faceRows[d][f], nullptr });

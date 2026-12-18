@@ -13,6 +13,8 @@
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <ORGModuleServices/Passes/BucketPlan.h>
 
+#include <algorithm>
+
 namespace SceneRenderer
 {
 
@@ -246,7 +248,7 @@ namespace SceneRenderer
 			const auto bucketBytes = static_cast<std::uint32_t>(std::max<std::size_t>(frame->buckets.size() + frame->forwardRanges.size(), 1) * sizeof(std::uint32_t));
 			for (std::uint32_t f = 0; f < traits.faces; ++f) {
 				const std::uint32_t face = latches.layout.FaceOffset(f);
-				fromZeros.copies.push_back({ a_resources.bucketCounts[f]->Key(), 0, bucketBytes, 0 });
+				fromZeros.copies.push_back({ a_resources.bucketCounts->Key(), 0, bucketBytes, std::uint64_t(f) * latches.layout.buckets * 4 });
 				fromLatch.copies.push_back({ a_resources.blocks.get(), face, kViewBlockBytes, std::uint64_t(f) * kViewBlockBytes });
 				for (std::size_t d = 0; d < Extensions::kDrawFamilies; ++d)
 					if (frame->faces[d].pipeline.valid() && a_resources.faceRows[d][f] && a_resources.faceLists[d][f]) {
@@ -314,8 +316,11 @@ namespace SceneRenderer
 		const auto* view = state.resources.get();
 		std::vector<std::uint32_t> table;
 		std::uint32_t drawn = 0;
-		for (std::uint32_t f = 0; f < a_faces.size() && f < traits.faces; ++f) {
-			const auto& face = a_faces[f];
+		// ViewFaces scans the inputs once for every face, with face 0's dispatch. A face not drawn, or not given, tests nothing.
+		static const ViewFace kNotDrawn{};
+		const bool anyDrawn = std::any_of(a_faces.begin(), a_faces.begin() + std::min<std::size_t>(a_faces.size(), traits.faces), [](const ViewFace& a_face) { return a_face.drawn; });
+		for (std::uint32_t f = 0; f < traits.faces; ++f) {
+			const auto& face = f < a_faces.size() ? a_faces[f] : kNotDrawn;
 			// The face's bucket table, then one forward entry per state class.
 			if (!Draws::LatchRegionsHeld::Hold(held, 1 + f)) {
 				table.clear();
@@ -332,7 +337,7 @@ namespace SceneRenderer
 			}
 			const std::uint32_t inputs = face.drawn ? a_inputs : 0u;
 			BuildDrawsLatch latch{};
-			latch.dispatch[0] = (inputs + 63) / 64;
+			latch.dispatch[0] = f == 0 && anyDrawn ? (a_inputs + 63) / 64 : 0u;
 			latch.dispatch[1] = 1;
 			latch.dispatch[2] = 1;
 			latch.drawCount = inputs;

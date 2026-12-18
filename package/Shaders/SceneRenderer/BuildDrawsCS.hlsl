@@ -50,7 +50,7 @@ cbuffer BuildDrawsConstants : register(b0)
 	uint PushBucketCountsIndex;
 	// Shadow views and depth. Each geometry slot's first index in the index pool, ~0 without one.
 	uint PoolFirstsIndex;
-	// Main query preparation. Each root's program. Draw construction reads MemberResultsIndex instead.
+	// Main query preparation. Each root's program. Draw construction reads MemberResultsIndex instead. ViewFaces: the set's face count.
 	uint RootProgramsIndex;
 	// Colour segment. The forward range. Visible forward draws append to their class's staging half with view depth in firstInstance.
 	uint ForwardBase;
@@ -59,7 +59,7 @@ cbuffer BuildDrawsConstants : register(b0)
 	uint RefractionCapacity;
 	// Colour segment. A count word per class and range. 0 elsewhere.
 	uint ClassCountsIndex;
-	uint MemberQueriesIndex;
+	uint MemberQueriesIndex;  // ViewFaces: each face's bucket count words, the stride of its face-major counts
 	uint MemberResultsIndex;
 	uint MemberClaimsIndex;
 	// Depth phases. Phase 1 appends its OccludedRetest inputs here and grows phase 2's dispatch by a group per 64 entries.
@@ -74,6 +74,7 @@ static uint CountIndex;
 static uint LatchOffset;
 static uint PhaseTwoBase;
 static uint BucketCountsIndex;
+static uint BucketCountsBase;  // bytes: a face's first word in face-major bucket counts
 // A shadow view's shared caster rows, and each object's first row in them. 0 elsewhere.
 static uint CasterRowsIndex;
 static uint CasterFirstsIndex;
@@ -353,6 +354,7 @@ void LoadLatch()
 	LatchOffset = PushLatchOffset;
 	PhaseTwoBase = PushPhaseTwoBase;
 	BucketCountsIndex = PushBucketCountsIndex;
+	BucketCountsBase = 0;
 	CasterRowsIndex = 0;
 	CasterFirstsIndex = 0;
 	LoadViewLatch();
@@ -1610,7 +1612,7 @@ void BuildInput(uint draw, DrawInputWords a_words)
 					continue;
 				}
 				RWByteAddressBuffer bucketCounts = ResourceDescriptorHeap[BucketCountsIndex];
-				bucketCounts.InterlockedAdd(bucketKey * 4, 1, slot);
+				bucketCounts.InterlockedAdd(BucketCountsBase + bucketKey * 4, 1, slot);
 				if (slot < bucket.y) {
 					uint drawn;
 					count.InterlockedAdd(phase == kPhaseTwo ? kCountDrawnPhaseTwo : kCountDrawn, 1, drawn);
@@ -1779,6 +1781,38 @@ void BuildInput(uint draw, DrawInputWords a_words)
 	BuildInput(draw, LoadInputWords(inputs, draw));
 }
 
+// A view set's faces in one scan: a thread per input reads it once and tests it against each face's latch in turn, appending to that
+// face's buckets. The faces' latches follow each other from PushLatchOffset, and their bucket counts are face-major in one buffer.
+// Face 0's latch holds the dispatch for every face; a face not drawn has a DrawCount of 0.
+static const uint kViewLatchBytes = 416;
+[numthreads(64, 1, 1)] void ViewFaces(uint3 dispatchID : SV_DispatchThreadID) {
+	LoadLatch();
+	const uint draw = dispatchID.x;
+	const uint faces = RootProgramsIndex;
+	ByteAddressBuffer inputs = ResourceDescriptorHeap[InputsBuffer];
+	DrawInputWords words = (DrawInputWords)0;
+	uint viewMask = 0;
+	bool loaded = false;
+	[loop] for (uint face = 0; face < faces; ++face) {
+		if (face != 0) {
+			LatchOffset = PushLatchOffset + face * kViewLatchBytes;
+			LoadViewLatch();
+		}
+		BucketCountsBase = face * MemberQueriesIndex * 4;
+		if (draw >= DrawCount)
+			continue;
+		if (!loaded) {
+			viewMask = inputs.Load(draw * kInputStride + 16);
+			words = LoadInputWords(inputs, draw);
+			loaded = true;
+		}
+		// No view bits keeps every input. One unsigned compare, as in the main entry.
+		if ((viewMask & ViewBits) < min(ViewBits, 1u))
+			continue;
+		BuildInput(draw, words);
+	}
+}
+
 // A row of the views' table, a view's latch offset and outputs for one dispatch per view.
 struct ShadowBuildView
 {
@@ -1798,6 +1832,7 @@ void LoadShadowView(ShadowBuildView a_view)
 	LatchOffset = PushLatchOffset + a_view.LatchAt;
 	PhaseTwoBase = a_view.SequenceDraws;
 	BucketCountsIndex = a_view.BucketCounts;
+	BucketCountsBase = 0;
 	CasterRowsIndex = a_view.CasterRows;
 	CasterFirstsIndex = a_view.CasterFirsts;
 	LoadViewLatch();
