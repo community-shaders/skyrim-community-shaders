@@ -804,13 +804,10 @@ phase (`Core/Scene/Model/SceneSet.h`, `Core/Scene/Coordinator/SceneSet.cpp`).
     between them, and the snapshot builder makes the draws, payload and revision from that publication's own tables. So every claim
     is one its publication draws. `CheckClaimsDrawable` checks this from the change log and reports a claim the records do not draw
     (`<- UNDRAWN CLAIM`); it hands nothing back to the engine.
-    -   Until 2026-11-06 a revocation (`RevokeUndrawnClaims`, from the async model of October, when claims were installed apart from
-        an older revision) took back any claim whose slot had a structural change since the last publication. That window included
-        the commit's own pass, so every object that joined in the pass that wrote its record was revoked for one publication. A
-        revoked caster was then drawn by nobody in the shadow views the engine no longer culls (the empty light culls, the sun's
-        whole skip), which showed as a one-frame shadow flicker. In the Bannered Mare, Havok clutter (plates, a wine bottle, a book)
-        moves between the cell's nodes as it wakes and sleeps, with DCLF on or off, and every move re-tracks the object. A Whiterun
-        tour revoked 20,194 claims in 30 seconds.
+    -   No claim is taken back for a structural change in the same publication: an object joins in the pass that writes its
+        record, and taking its claim back would leave a caster drawn by nobody in the shadow views the engine no longer culls
+        (a one-frame shadow flicker). Havok clutter that moves between a cell's nodes as it wakes and sleeps is re-tracked on
+        every move, so such a rule would hit it constantly.
 -   **The claims** (`SetSnapshot`, read through `FrameView::FrameClaims`) are installed with the revision from the same publication, so a
     frame draws exactly the set its claims name.
 -   **An object DCLF cannot draw yet is drawn by nobody.** A bound, eligible object that waits (`setWaiting`: a pipeline compiling, a
@@ -1441,8 +1438,7 @@ payload's parts by value. A commit builds nothing, prepares nothing and compares
     the phase-2 tour, a condition change rebuilt epochs 3, 1, 2, 6 and 8 in 0.04-6.75 ms and kept light culling's.
 -   **Open epochs.** An epoch leaves every resource as its last use left it, and the next takes it from there through ORG's ledgers
     (admitted at submission, predicted from the frame before). Only DXVK's images go back to their home state, on the graphics queue.
-    -   The render thread's admission, handoff and commit cost about as much as closed epochs did. In the optimized build
-        (2026-11-01, Whiterun), the submit phases sum to 79 us a frame over the five epochs, against 84 us closed.
+    -   The render thread's admission, handoff and commit cost about as much as closing each epoch would.
     -   The handoff lists a predicted plan needs are recorded once per frame slot and submitted again.
 -   **In-stream epochs.** The async epochs' graphics work runs inside DXVK's command list ("Ordering against
     D3D11" in `render-graph.md`). DXVK's list is split only where a segment waits for compute work that waits for the stream: 1.3
@@ -1487,10 +1483,11 @@ latch's `drawCount` of 0 skips its view.
     build behind tree wind and the whole fade chain. The epoch's copy passes (tree LOD's counts, the visibility and fade events'
     readbacks, the shadow cull counters) prefer the graphics queue. The graph's copy queue is a transfer-family queue,
     where each would add a cross-queue hop and, inside an in-stream epoch, a split of DXVK's list.
--   **ORG's own queues take `dxvkLockQueueSubmissions`** (since 2026-11-26), not DXVK's submission lock. The compute, copy and
+-   **ORG's own queues take `dxvkLockQueueSubmissions`**, not DXVK's submission lock. The compute, copy and
     upload queues are ones DXVK never submits to. DXVK holds `dxvkLockQueueSubmissions` around each of its own `vkQueueSubmit`
     calls and never across a present; its submission lock is held through presents, and frame generation's present waits there
-    for the frame's GPU work, which may wait for a compute batch or an upload still to be submitted: guest+fg deadlocked.
+    for the frame's GPU work, which may wait for a compute batch or an upload still to be submitted: taking that lock deadlocks
+    frame generation.
     Some lock is needed: a compute submission of only semaphore operations overlapping DXVK's submission
     thread faulted the GPU at VA 0 (under the lock, 0 losses in 40 startups).
     Queue-level calls (`LockQueue`) and graphics submissions from other threads still take DXVK's submission lock. The stream's
@@ -1511,7 +1508,7 @@ depth and the draw families use plain indirect draws, and so do the colour range
     `IndirectCommandsFeatureInfo::countedDraws`) every cell draws CPU-driven (`GpuPipelineSupported`).
 -   **The pulled colour stages index descriptors per draw without `NonUniformResourceIndex`** (the instance names the draw). On an
     RX 6600 (driver 2.0.353) a probe that marked every pixel wave holding several draws' pixels marked none, in 171 Lighting
-    pipelines over a view of many abutting draws (2026-11-08), GPU-driven and CPU-driven alike: the driver does not pack draws into
+    pipelines over a view of many abutting draws, GPU-driven and CPU-driven alike: the driver does not pack draws into
     one wave there.
 -   **Explicit preprocessing.** The main colour signature (pipeline index, push data - the rows, the object word and the
     geometry's two vertex buffer views, a pad and the rows' five block addresses, twenty-four words - index buffer,
@@ -1621,9 +1618,7 @@ rebuilds the graph there, so a frame's passes always match its conditions.
 -   **Two-pass occlusion**: the cull mode is occlusion (`dclf:cull=`, `CS_DCLF_CULL`). Without it, the HZB and the whole phase 2 block
     are left out, and the depth epoch is portal and frustum culling, the prepass, then colour. Every phase 1 HZB test asks
     `Draws::OcclusionTested`, which also requires the graph built with the HZB pass, so no cull reads a stale pyramid.
--   Measured in Dragonsreach (2026-10-22, 55 s launch, alternating 300-frame phases): the interior skip and no occlusion remove 25
-    ranges, about 140 us of serialised NvPerf time, but only 0.03-0.04 ms of frame time (6.47 to 6.44 ms; DCLF off 5.74 ms). Phase 2
-    rescued nothing there.
+-   Both save GPU ranges more than frame time: an interior's culls and phase 2 block are short, and phase 2 rescues little there.
 
 **The HZB** (Features/GpuOcclusion: `HzbPass.cpp`, over OMS `Passes/HzbPass` and its `Hzb.hlsl`; the test is OMS's
 `ORGModuleServices/HzbTest.hlsli`, shared by BuildDrawsCS and TreeLodCullCS):
@@ -2017,10 +2012,8 @@ Switching an integration when its feature is ported:
     export, since the rule compares views. A register with no view of its own registers without one.
 4.  Check one run's log for the `reads the graph resource` line and compare `dclf:shot` images with the feature's switch on and off.
 
-Open defect (2026-11-09): switching the path mid-scene lost the device on the RX 6600 in both directions, within a frame of
-`Main-pass graph resources` being logged again. A run that starts on either path is clean. The suspect was the new main resources
-a path change made; since 2026-11-10 a path change no longer makes them. Recheck before a producer flips its graph path while a
-cell is loaded.
+A path change mid-scene does not make new main resources. Switching paths while a cell is loaded is less tested than a run that
+starts on either path: check it on AMD before a producer flips its graph path at run time.
 
 ### Object rows
 
@@ -2328,10 +2321,9 @@ Core keeps the ranges, the `kRasterForward` bits, `ForwardSortCS`, the shared ep
     -   **Accepted differences against the GPU path.** No HZB test: the depth test still hides the pixels, at the cost of their overdraw. Frustum
         by sphere (the CPU cull's). LOD selection reads the observer's this-frame state while the shaders read `t120`, the GPU's state a frame
         behind, so the two can briefly disagree around a level change, and animated updates reach the observer a frame late.
-    -   **Measured** (2026-11-03, Dev-Fast, /Od): campfire and decal spot match DCLF off; no LOD skin among the forward lanes at the campfire
-        or on the tour, so the LOD path is not yet seen drawing; Whiterun 250-560 draws a frame, about 30 us culling on the pool and
-        250-530 us recording. Refraction drew one lane on the first-person run; its image has not been compared against DCLF off.
-        Optimized build, Whiterun, one run each: 95.9 fps with this path, 95.5 with the deleted GPU path, worst frame 32 and 31 ms, no skipped frame.
+    -   **Checked:** a campfire and a decal spot match DCLF off. The LOD skin path and the refraction lane are not yet compared
+        against DCLF off. In Whiterun the path draws a few hundred draws a frame, with tens of microseconds of culling on the pool
+        and a few hundred of recording.
 -   **Views.** Main camera and first person's forward part. Shadow views draw no blended Lighting: the caster rule rejects
     alpha-blended properties.
 
@@ -2908,7 +2900,7 @@ full-screen Utility pass per light into the mask (render target `0x12`) from the
 reads the shadow maps DCLF's shadow views drew and the depth DCLF's Z-prepass wrote, so it covers DCLF's pixels, with no receiver
 registration. The full-screen path is taken while the byte at `0x142032fd0` is set (default; no code writes it); the per-receiver mask
 passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not what fills the mask then.
--   **Checked** (2026-10-26, with a target dump): in Dragonsreach (a paraboloid light) the engine's mask at opaque-end on a DCLF frame
+-   **Checked** (with a target dump): in Dragonsreach (a paraboloid light) the engine's mask at opaque-end on a DCLF frame
     and a native frame of the same frozen view agree (channel 0's mean 0.427788 and 0.427787; 471 of 8.3M texels apart by more than
     64/255), and the presented image with DCLF's own evaluation and with the engine's mask differ no more than two frames of the
     engine's mask do. The exterior (Tamriel: the directional light and a local one) was checked by eye.
