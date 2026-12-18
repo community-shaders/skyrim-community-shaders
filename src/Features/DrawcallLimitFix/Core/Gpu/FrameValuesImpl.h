@@ -116,6 +116,9 @@ namespace DCLF
 		 * reads video memory about three times faster than host memory, and the job writes either equally fast.
 		 */
 		constexpr auto kStagingMemory = org::FrameArena::OversizeMemory::Arena;
+
+		/** @brief A staging area's regions in order (FrameValues::Impl::AcquireParts), kept alive by the area's holder. */
+		using StagingParts = std::vector<const org::FrameArena::Region*>;
 	}
 
 	namespace
@@ -672,12 +675,14 @@ namespace DCLF
 		// upload. One overflow region was busy for the frames its upload took on the GPU, so in a burst of large uploads most
 		// frames reserved the whole bound (tens of MB) in their own regions, and the arena made and freed chunks of that size
 		// as bursts came and went. A slot per frame in flight keeps one free.
-		// Render thread: each slot's region, the upload it is lent to, and the retirement point the GPU must pass before it is
+		// Each staging area is split in regions of at most FrameValuesScatter::kStagingPartBytes (StagingParts).
+		// Render thread: each slot's regions, the upload it is lent to, and the retirement point the GPU must pass before it is
 		// written again.
 		static constexpr std::size_t kOverflowSlots = 4;
 		struct OverflowSlot
 		{
 			RenderGraph::Staging region;
+			StagingParts parts;
 			FrameValuesScatter::Layout layout;
 			std::uint64_t lentTo = 0, busyUntil = 0;
 			// Chain: the upload that wrote the region last.
@@ -686,9 +691,9 @@ namespace DCLF
 		std::array<OverflowSlot, kOverflowSlots> overflowSlots;
 		// Render thread: the kicks in the current window of upload needs, and the last window's peaks.
 		std::uint32_t needWindowKicks = 0;
-		// The ladder step whose next step's chunks were last asked for ahead (PrewarmNextStep), so each step asks once.
+		// The step whose next step's chunks were last asked for ahead, so each step asks once.
 		std::uint64_t prewarmedStep = 0;
-		// The ladder step the scatter regions take, and the kicks in a row that needed a lower one.
+		// The step the own staging takes (StagingStep), and the kicks in a row that needed a lower one.
 		std::uint64_t stagingStep = 0;
 		std::uint32_t lowerStepKicks = 0;
 		std::uint64_t needDataLast = 0, needEntriesLast = 0;
@@ -745,8 +750,10 @@ namespace DCLF
 			Snapshot::FrameCamera::BodyTurn bodyTurn;
 			// An upload's: the adopted versions it writes, its scatter header, and whether the last upload's scatter ran.
 			FrameValueTargets targets;
-			// The upload's own staging region (the header, then its table and rows) and the overflow region Kick lent it, or null.
+			// The upload's own staging (the header, then its table and rows) and the overflow staging Kick lent it, or null. Each
+			// holds its regions (AcquireParts), and points at the first: the header's and the table's.
 			RenderGraph::Staging header, overflow;
+			StagingParts headerParts, overflowParts;
 			FrameValuesScatter::Layout layout, overflowLayout;
 			std::size_t overflowSlot = 0;  // the slot of the lent overflow region
 			bool lastScattered = false;
@@ -979,6 +986,14 @@ namespace DCLF
 		static ScatterBound FullBound(const FrameValueTargets& a_targets);
 		/** @brief A table of a_entries from a_at (16-byte aligned), then a_dataBytes of rows. */
 		static FrameValuesScatter::Layout LayoutAt(std::uint64_t a_at, std::uint64_t a_entries, std::uint64_t a_dataBytes);
+		/**
+		 * @brief Staging for a_layout with room for a_bytes in all: one region up to kStagingPartBytes, else regions of that size, the
+		 * first holding the layout's header and table, the rest rows only. A first region that needs more for its header and table
+		 * than a part holds is made that large. a_layout.dataBytes becomes the rows the regions hold whatever the chunks' sizes (a
+		 * chunk never spans two regions). Returns a holder of every region that points at the first, and lists them in a_parts.
+		 */
+		static RenderGraph::Staging AcquireParts(std::string_view a_area, FrameValuesScatter::Layout& a_layout, std::uint64_t a_bytes,
+			org::FrameArena::OversizeMemory a_memory, StagingParts& a_parts);
 		/** @brief Render thread, at Kick. The upload's staging: its own region and the overflow region if lent. Together they hold any upload. */
 		void ReserveStaging(Job& a_job);
 		/** @brief The journals' floors for the drawn arrays: the oldest content a version holds. nullopt keeps nothing. */

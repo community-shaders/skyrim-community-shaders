@@ -97,15 +97,15 @@ namespace RenderGraph
 		return Staging(counted, counted->region.get());
 	}
 
-	bool PrewarmStaging(std::string_view a_area, std::uint64_t a_bytes, std::uint64_t a_likeBytes, org::FrameArena::OversizeMemory a_memory)
+	bool PrewarmStaging(std::string_view a_area, std::uint64_t a_bytes, std::uint32_t a_count, org::FrameArena::OversizeMemory a_memory)
 	{
 		auto* runtime = org::Runtime::Current();
 		if (!runtime || !runtime->Arena())
 			return false;
 		return Frame::Detach(Frame::Executor::Background, "staging chunks made ahead",
-			[arena = runtime->Arena(), area = std::string(a_area), a_bytes, a_likeBytes, a_memory] {
+			[arena = runtime->Arena(), area = std::string(a_area), a_bytes, a_count, a_memory] {
 				ZoneScopedN("CS.Staging.Prewarm");
-				const auto made = arena->Prewarm(a_bytes, a_likeBytes, a_memory);
+				const auto made = arena->PrewarmEmpty(a_bytes, a_count, a_memory);
 				ZoneValue(made);
 				if (made)
 					logger::info("[ORG] staging: {} chunk(s) of {:.1f} MB made ahead for {}", made, static_cast<double>(a_bytes) / (1024.0 * 1024.0), area);

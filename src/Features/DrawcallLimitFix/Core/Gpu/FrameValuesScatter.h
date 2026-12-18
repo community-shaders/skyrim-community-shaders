@@ -33,11 +33,12 @@ namespace DCLF::FrameValuesScatter
 	 * @brief The start of the upload's own staging region. Kick writes it with the targets and no chunks. The upload job writes the
 	 * table and the rows, in its own region or in the lent overflow region, then their view, the table's place and the chunk count,
 	 * before it signals. A run reads it once its batch's frame wait passed. A BufferRef per target (FrameValueBuffers order) follows it.
+	 * view and table name the region with the chunk table; each chunk names the region holding its rows.
 	 */
 	struct Header
 	{
 		std::uint32_t chunks = 0;
-		std::uint32_t view = 0;   // the region holding the table and the rows
+		std::uint32_t view = 0;   // the region holding the chunk table
 		std::uint32_t table = 0;  // the chunk table's first byte in that view
 		std::uint32_t targets = 0;
 	};
@@ -56,13 +57,27 @@ namespace DCLF::FrameValuesScatter
 		std::uint64_t Bytes() const { return dataAt + dataBytes; }
 	};
 
-	/** @brief One copy of at most kChunkBytes, 16-byte aligned at both ends. srcByte counts from the view's start. */
+	/**
+	 * @brief One copy of at most kChunkBytes, 16-byte aligned at both ends, from the staging region whose view it names. srcByte
+	 * counts from that view's start. A staging area larger than kStagingPartBytes is split in several regions (FrameValues'
+	 * AcquireParts), so each chunk names its own.
+	 */
 	struct Chunk
 	{
 		std::uint32_t target = 0;
 		std::uint32_t dstByte = 0;
 		std::uint32_t srcByte = 0;
 		std::uint32_t bytes = 0;
+		std::uint32_t view = 0;
+		std::uint32_t padding[3]{};
 	};
-	static_assert(sizeof(Chunk) == 16);
+	static_assert(sizeof(Chunk) == 32);
+
+	/**
+	 * @brief The largest staging region the scatter takes: a staging area larger than this is split in regions of this size. On
+	 * D3D12 an arena chunk this size or larger is a committed buffer of its own, which the render thread releases in the free slices
+	 * at about 0.3-0.55 ms a MB; a 4 MB one fits a frame's slack where the 8-39 MB regions of one piece took 2-11 ms. Smaller chunks
+	 * would share the arena's 32 MB blocks, whose release costs as much as a large chunk's.
+	 */
+	inline constexpr std::uint64_t kStagingPartBytes = 4ull << 20;
 }

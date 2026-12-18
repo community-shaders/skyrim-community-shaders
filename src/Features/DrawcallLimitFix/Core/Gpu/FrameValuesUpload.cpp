@@ -7,19 +7,20 @@ namespace DCLF
 	namespace
 	{
 		/**
-		 * @brief The bytes to ask the arena for a scatter region of @p a_bytes: past 4 MB the next step of a x1.5 ladder from 1 MB.
-		 * The bound grows a little with each load, and a region of a new size fits none of the arena's empty chunks: a burst of
-		 * frames would make one chunk per frame in flight. On the ladder the last burst's chunks fit until the bound grows past the step.
+		 * @brief The bytes to ask for a scatter staging area of @p a_bytes: up to a part, the bytes (the arena rounds them to a power
+		 * of two), past it whole parts. Past a part the area is split in parts of one size, which any area's empty chunks fit.
 		 */
 		std::uint64_t StagingBytes(std::uint64_t a_bytes)
 		{
-			if (a_bytes <= org::FrameArena::kLargeOversizeBytes)
-				return a_bytes;
-			std::uint64_t size = 1ull << 20;
-			while (size < a_bytes)
-				size += size / 2;
-			return size;
+			using FrameValuesScatter::kStagingPartBytes;
+			return a_bytes <= kStagingPartBytes ? a_bytes : (a_bytes + kStagingPartBytes - 1) / kStagingPartBytes * kStagingPartBytes;
 		}
+
+		/** @brief Owns a split staging area's regions. */
+		struct PartsHolder
+		{
+			std::vector<RenderGraph::Staging> parts;
+		};
 	}
 
 	void FrameValues::Impl::RunUpload(Job& a_job)
@@ -254,6 +255,36 @@ namespace DCLF
 		return layout;
 	}
 
+	RenderGraph::Staging FrameValues::Impl::AcquireParts(std::string_view a_area, FrameValuesScatter::Layout& a_layout, std::uint64_t a_bytes,
+		org::FrameArena::OversizeMemory a_memory, StagingParts& a_parts)
+	{
+		using namespace FrameValuesScatter;
+		a_parts.clear();
+		a_bytes = (std::max)(a_bytes, a_layout.Bytes());
+		if (a_bytes <= kStagingPartBytes) {
+			auto region = ::RenderGraph::AcquireStaging(a_area, a_bytes, a_memory);
+			a_parts.push_back(region.get());
+			return region;
+		}
+		// Each region after the first may leave up to a chunk unused at the end of the one before it, since a chunk's rows stay in
+		// one region: those regions count kChunkBytes less. Whole parts of a_bytes hold that much less, and at least the layout's rows.
+		const std::uint64_t whole = a_bytes / kStagingPartBytes;
+		const std::uint64_t wanted = (std::max)(a_layout.dataBytes, a_bytes - a_layout.dataAt - (whole > 0 ? whole - 1 : 0) * kChunkBytes);
+		const std::uint64_t first = (std::max)(kStagingPartBytes, (a_layout.dataAt + kChunkBytes + 255) & ~std::uint64_t(255));
+		auto holder = std::make_shared<PartsHolder>();
+		holder->parts.push_back(::RenderGraph::AcquireStaging(a_area, first, a_memory));
+		std::uint64_t rows = first - a_layout.dataAt;
+		while (rows < wanted) {
+			holder->parts.push_back(::RenderGraph::AcquireStaging(a_area, kStagingPartBytes, a_memory));
+			rows += kStagingPartBytes - kChunkBytes;
+		}
+		for (const auto& part : holder->parts)
+			a_parts.push_back(part.get());
+		a_layout.dataBytes = rows;
+		const auto* front = holder->parts.front().get();
+		return RenderGraph::Staging(std::move(holder), front);
+	}
+
 	void FrameValues::Impl::ReserveStaging(Job& a_job)
 	{
 		using namespace FrameValuesScatter;
@@ -282,13 +313,14 @@ namespace DCLF
 			const bool oversized = slot.layout.Bytes() > 3 * LayoutAt(0, full.entries, full.dataBytes).Bytes();
 			if (!slot.region || outgrown || oversized) {
 				slot.layout = LayoutAt(0, full.entries + full.entries / 2, full.dataBytes + full.dataBytes / 2);
-				slot.region = ::RenderGraph::AcquireStaging("frame values scatter overflow", slot.layout.Bytes(), org::FrameArena::OversizeMemory::Host);
+				slot.region = AcquireParts("frame values scatter overflow", slot.layout, StagingBytes(slot.layout.Bytes()), org::FrameArena::OversizeMemory::Host, slot.parts);
 				std::uint64_t total = 0;
 				for (const auto& other : overflowSlots)
 					total += other.region ? other.layout.Bytes() : 0;
 				overflowSize.store(total, std::memory_order_relaxed);
 			}
 			a_job.overflow = slot.region;
+			a_job.overflowParts = slot.parts;
 			a_job.overflowLayout = slot.layout;
 			a_job.overflowSlot = static_cast<std::size_t>(&slot - overflowSlots.data());
 			slot.lentTo = a_job.seq;
@@ -322,12 +354,13 @@ namespace DCLF
 		} else {
 			step = stagingStep;
 		}
-		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", step, kStagingMemory);
-		// Past three quarters of a ladder step, the next step's chunks are made ahead on a background worker, as many as this step
-		// has. A new step then takes chunks that exist, and its driver allocations (several ms each on D3D12) leave this thread.
-		if (step > org::FrameArena::kLargeOversizeBytes && a_job.layout.Bytes() * 4 > step * 3 && step != prewarmedStep) {
+		a_job.header = AcquireParts("frame values scatter", a_job.layout, step, kStagingMemory, a_job.headerParts);
+		// Past three quarters of a split step, half again its parts are made ahead on a background worker, empty. A larger step then
+		// takes parts that exist, and their driver allocations (a few ms each on D3D12) leave this thread.
+		if (step > kStagingPartBytes && a_job.layout.Bytes() * 4 > step * 3 && step != prewarmedStep) {
 			prewarmedStep = step;
-			(void)::RenderGraph::PrewarmStaging("frame values scatter", step + step / 2, step, kStagingMemory);
+			(void)::RenderGraph::PrewarmStaging("frame values scatter", kStagingPartBytes,
+				static_cast<std::uint32_t>(a_job.headerParts.size() / 2 + 1), kStagingMemory);
 		}
 		const Header written{ .targets = static_cast<std::uint32_t>(a_job.targets.size()) };
 		std::memcpy(a_job.header->mapped, &written, sizeof(written));
@@ -354,13 +387,13 @@ namespace DCLF
 		raise(needData, dataBytes);
 		raise(needEntries, chunks);
 		const auto fits = [&](const Layout& a_layout) { return chunks <= a_layout.tableEntries && dataBytes <= a_layout.dataBytes; };
-		const RenderGraph::Staging* region = nullptr;
+		const StagingParts* parts = nullptr;
 		const Layout* layout = nullptr;
 		if (fits(a_job.layout)) {
-			region = &a_job.header;
+			parts = &a_job.headerParts;
 			layout = &a_job.layout;
 		} else if (a_job.overflow && fits(a_job.overflowLayout)) {
-			region = &a_job.overflow;
+			parts = &a_job.overflowParts;
 			layout = &a_job.overflowLayout;
 			overflowSlots[a_job.overflowSlot].usedBy.store(a_job.seq, std::memory_order_release);
 			overflowUploads.fetch_add(1, std::memory_order_relaxed);
@@ -369,22 +402,35 @@ namespace DCLF
 		}
 		const auto start = std::chrono::steady_clock::now();
 		if (chunks) {
-			std::byte* base = (*region)->mapped;
-			auto* table = reinterpret_cast<Chunk*>(base + layout->tableAt);
-			// srcByte counts from the view's start, which is the region's chunk.
-			const std::uint64_t dataFromView = (*region)->offset + layout->dataAt;
-			std::uint64_t at = 0;
+			const auto& regions = *parts;
+			auto* table = reinterpret_cast<Chunk*>(regions[0]->mapped + layout->tableAt);
+			// The rows follow the table in the first region, then fill each next region from its start. A chunk's rows stay in one
+			// region (AcquireParts counted the space that leaves). srcByte counts from the view's start, which is the region's chunk.
+			std::size_t part = 0;
+			std::uint64_t at = layout->dataAt;
 			std::size_t c = 0;
 			for (const auto& piece : scatterPieces) {
-				std::memcpy(base + layout->dataAt + at, piece.data, piece.bytes);
-				for (std::uint64_t copied = 0; copied < piece.bytes; copied += kChunkBytes)
-					table[c++] = { piece.buffer, static_cast<std::uint32_t>(piece.dstOffset + copied), static_cast<std::uint32_t>(dataFromView + at + copied),
-						static_cast<std::uint32_t>(std::min<std::uint64_t>(kChunkBytes, piece.bytes - copied)) };
-				at += (piece.bytes + 15) & ~std::uint64_t(15);
+				for (std::uint64_t copied = 0; copied < piece.bytes; copied += kChunkBytes) {
+					const std::uint64_t bytes = (std::min<std::uint64_t>)(kChunkBytes, piece.bytes - copied);
+					const std::uint64_t padded = (bytes + 15) & ~std::uint64_t(15);
+					if (at + padded > regions[part]->size) {
+						if (part + 1 >= regions.size()) {
+							logger::error("[DCLF] frame values: the scatter's rows outgrew their {} staging regions", regions.size());
+							return false;
+						}
+						++part;
+						at = 0;
+					}
+					const auto* region = regions[part];
+					std::memcpy(region->mapped + at, static_cast<const std::byte*>(piece.data) + copied, bytes);
+					table[c++] = { .target = piece.buffer, .dstByte = static_cast<std::uint32_t>(piece.dstOffset + copied),
+						.srcByte = static_cast<std::uint32_t>(region->offset + at), .bytes = static_cast<std::uint32_t>(bytes), .view = region->srvIndex };
+					at += padded;
+				}
 			}
 			auto* header = reinterpret_cast<Header*>(a_job.header->mapped);
-			header->view = (*region)->srvIndex;
-			header->table = static_cast<std::uint32_t>((*region)->offset + layout->tableAt);
+			header->view = regions[0]->srvIndex;
+			header->table = static_cast<std::uint32_t>(regions[0]->offset + layout->tableAt);
 			// The table, rows and view before the count: the scatter reads the count first.
 			std::atomic_thread_fence(std::memory_order_release);
 			header->chunks = static_cast<std::uint32_t>(chunks);
