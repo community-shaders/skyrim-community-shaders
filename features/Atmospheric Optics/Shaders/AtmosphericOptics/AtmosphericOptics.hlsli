@@ -35,7 +35,7 @@ namespace AtmosphericOptics
 	static const float ParhelicIntensity = 0.2;
 	static const float ParhelicReach = 100.0;  // degrees from the sun where the arcs fade out
 	static const float PillarIntensity = 2.2;
-	static const float MoonPillarGain = 2.5;          // moonlight is dim, so its pillar needs a lift to read like the sun's
+	static const float MoonPillarGain = 2.0;          // moonlight is dim, so its pillar needs a lift to read like the sun's
 	static const float PillarFadeStart = 16.0 * Deg;  // pillars fade out over this height, before the 40° early-out
 	static const float PillarFadeEnd = 36.0 * Deg;
 	static const float SparkleIntensity = 4.0;  // diamond dust glints near the light
@@ -427,7 +427,7 @@ namespace AtmosphericOptics
 				float r = length(p);
 				float up = max(p.y, 0.0);
 				float width = exp(-Sq(p.x / (0.55 * exp(-up / 4.0) + 0.15)));
-				float height = p.y >= 0.0 ? exp(-up / 2.2) : exp(p.y / 1.3) * step(0.0, viewElev);
+				float height = p.y >= 0.0 ? exp(-up / 1.5) : exp(p.y / 1.1) * step(0.0, viewElev);
 				float base = 0.6 * exp(-max(r - 1.0, 0.0) / 0.3) * exp(-Sq(p.x / 0.55));
 				shape = MoonPillarGain * (width * height + base) * smoothstep(0.95, 1.0, r);
 			}

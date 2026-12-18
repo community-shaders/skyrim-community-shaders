@@ -636,6 +636,15 @@ PS_OUTPUT main(PS_INPUT input)
 
 #		elif defined(MOONMASK)
 	psout.Color.xyzw = baseColor;
+#			if defined(ATMOSPHERIC_OPTICS)
+	// The mask hides the stars behind a moon, so it also has to carry the halo glow drawn there
+	bool opticsInMask = AtmosphericOptics::Enabled();
+#				if defined(PHYSICAL_SKY)
+	opticsInMask = opticsInMask && !SharedData::physSkyData.enabled;
+#				endif
+	[branch] if (opticsInMask)
+		psout.Color.xyz = AtmosphericOptics::ApplySky(psout.Color.xyz, normalize(input.WorldPosition.xyz));
+#			endif
 
 	if (baseColor.w - AlphaTestRefRS.x < 0) {
 		discard;
