@@ -2966,7 +2966,7 @@ passes (render modes `0x10`/`0x11`, `GetRenderPasses_ShadowMapOrMask`) are not w
 -   **The sun's full-frustum processes** (the engine culls the scene once per `fullFrustumCullingProcessArray` entry before the
     cascades, and a cascade walks only entries some process kept) are written once per frame slot into a region of the shadow latch
     block (`ShadowLatchLayout::SunEntryOffset`, 112-byte `SunEntryProcess` records), named by every sun view's latch
-    (`BuildDrawsLatch::sunEntryOffset`), any number of them. `BuildDrawsLatch` is 416 bytes, its payload block included.
+    (`BuildDrawsLatch::sunEntryOffset`), any number of them. `BuildDrawsLatch` is 432 bytes, its payload block included.
 
 #### The sun's casters
 

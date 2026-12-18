@@ -107,14 +107,24 @@ namespace SceneRenderer::Draws
 		std::uint32_t faceBytes = kViewBlockBytes;
 		std::uint32_t frameBytes = 0;  // none when drawing with the main frame constants
 		std::uint32_t classMapWords = 0;  // none without a forward part
-		static ViewLatchLayout Initial(const ViewTraits& a_traits) { return { a_traits.faces, 64, 4, a_traits.trees ? Extensions::DrawFamilyFaceBytes() : kViewBlockBytes }; }
+		std::uint32_t phases = 1;         // 2 for a set that culls in two passes: a second table per face, and the face records
+		static ViewLatchLayout Initial(const ViewTraits& a_traits)
+		{
+			return { a_traits.faces, 64, 4, a_traits.trees ? Extensions::DrawFamilyFaceBytes() : kViewBlockBytes, 0, 0,
+				a_traits.pipeline.cull == Api::ViewPipeline::Cull::TwoPass ? 2u : 1u };
+		}
 		std::uint32_t MapOffset() const { return faces * static_cast<std::uint32_t>(sizeof(BuildDrawsLatch)); }
-		std::uint32_t TableOffset(std::uint32_t a_face) const { return MapOffset() + slots * 4 + a_face * buckets * 8; }
+		// Each phase's tables follow the previous phase's, a table per face.
+		std::uint32_t TableOffset(std::uint32_t a_face, std::uint32_t a_phase = 0) const { return MapOffset() + slots * 4 + (a_phase * faces + a_face) * buckets * 8; }
 		// [set indices, 0, 0, 0] then a word per set index, 16-byte aligned because the table ends on 8.
-		std::uint32_t ClassMapOffset() const { return (TableOffset(faces) + 15u) & ~15u; }
+		std::uint32_t ClassMapOffset() const { return (TableOffset(0, phases) + 15u) & ~15u; }
+		// With two phases: the retest dispatch's reset arguments, then each face's GpuFaceRecord.
+		std::uint32_t RetestResetOffset() const { return (ClassMapOffset() + (kClassHeaderWords + classMapWords) * 4 + 15u) & ~15u; }
+		std::uint32_t RecordOffset(std::uint32_t a_face) const { return RetestResetOffset() + 16 + a_face * static_cast<std::uint32_t>(sizeof(GpuFaceRecord)); }
 		std::uint32_t FaceOffset(std::uint32_t a_face) const
 		{
-			return ((ClassMapOffset() + (kClassHeaderWords + classMapWords) * 4 + 255u) & ~255u) + a_face * faceBytes;
+			const std::uint32_t records = phases > 1 ? RecordOffset(faces) : RetestResetOffset();
+			return ((records + 255u) & ~255u) + a_face * faceBytes;
 		}
 		std::uint32_t FrameOffset() const { return (FaceOffset(faces) + 255u) & ~255u; }
 		std::uint32_t Bytes() const { return frameBytes ? FrameOffset() + frameBytes : FaceOffset(faces); }

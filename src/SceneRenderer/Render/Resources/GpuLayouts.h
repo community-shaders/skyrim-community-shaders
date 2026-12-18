@@ -424,7 +424,22 @@ namespace SceneRenderer::Draws
 		std::uint32_t animatedRowsCount = 0;
 		// Under kCullMinProjected: the least projected radius in pixels, and the projection's pixels per unit at unit distance.
 		float minPixels = 0.0f, pixelScale = 0.0f;
+		// A view set face that culls in two passes, at byte 416. Its previous camera's GpuFaceRecord, bytes into the latch block, or
+		// 0 when its pyramid layer holds no depth to test against. Then its layer of the set's depth pyramid, and the capacity of
+		// the set's retest list in entries.
+		std::uint32_t faceRecordOffset = 0;
+		std::uint32_t faceSlot = 0;
+		std::uint32_t retestCapacity = 0;
+		std::uint32_t facePad = 0;
 	};
+	/** @brief The camera that drew a depth pyramid layer, as BuildDrawsCS's first face phase reads it. */
+	struct GpuFaceRecord
+	{
+		float viewProj[16];  // row-major and relative to eye, as BuildDrawsLatch::viewProj
+		float eye[3];
+		float pad = 0.0f;
+	};
+	static_assert(sizeof(GpuFaceRecord) == 80, "BuildDrawsCS reads the record's eye at byte 64");
 	// focusRoot for a target that is not a listed root, so no input matches.
 	constexpr std::uint32_t kFocusRootNone = 0xFFFFFFFFu;
 	// Byte offset that BuildDrawsCS, FadeStateCS and PortalBatchCS read as kLatchPortalPrograms.
@@ -434,7 +449,8 @@ namespace SceneRenderer::Draws
 	// Byte offset that CullEye.hlsli reads as kLatchCullEye.
 	constexpr std::uint32_t kLatchCullEyeOffset = 368;
 	static_assert(offsetof(BuildDrawsLatch, minPixels) == 408, "BuildDrawsCS reads minPixels and pixelScale at byte 408");
-	static_assert(sizeof(BuildDrawsLatch) == 416 && offsetof(BuildDrawsLatch, previousVisibilityStamp) == 400 && offsetof(BuildDrawsLatch, animatedRowsCount) == 404 && offsetof(BuildDrawsLatch, materialRowsRef) == 384 && offsetof(BuildDrawsLatch, animatedRowsRef) == 392 &&
+	static_assert(offsetof(BuildDrawsLatch, faceRecordOffset) == 416, "BuildDrawsCS reads the face words at byte 416");
+	static_assert(sizeof(BuildDrawsLatch) == 432 && offsetof(BuildDrawsLatch, previousVisibilityStamp) == 400 && offsetof(BuildDrawsLatch, animatedRowsCount) == 404 && offsetof(BuildDrawsLatch, materialRowsRef) == 384 && offsetof(BuildDrawsLatch, animatedRowsRef) == 392 &&
 				  offsetof(BuildDrawsLatch, cullEye) == kLatchCullEyeOffset && offsetof(BuildDrawsLatch, animatedRowsLo) == 348 && offsetof(BuildDrawsLatch, frameRowsRef) == 356 && offsetof(BuildDrawsLatch, fadeRootBoundsIndex) == kLatchFadeRootBoundsOffset && offsetof(BuildDrawsLatch, slotLayoutsOffset) == 336 && offsetof(BuildDrawsLatch, minCasterRadius) == 340 && offsetof(BuildDrawsLatch, portalProgramsIndex) == kLatchPortalProgramsOffset &&
 				  offsetof(BuildDrawsLatch, lightContextsIndex) == 324 && offsetof(BuildDrawsLatch, strictContext) == 332 && offsetof(BuildDrawsLatch, terrainNear) == 304 && offsetof(BuildDrawsLatch, classTableOffset) == 292 &&
 				  offsetof(BuildDrawsLatch, classMapOffset) == 296 && offsetof(BuildDrawsLatch, focusRoot) == 268 && offsetof(BuildDrawsLatch, fadeSeedsIndex) == 288 && offsetof(BuildDrawsLatch, inputsIndex) == 256 &&

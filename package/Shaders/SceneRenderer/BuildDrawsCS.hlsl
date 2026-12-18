@@ -5,6 +5,7 @@
 
 #include "SceneRenderer/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
+#include "ORGModuleServices/RetestList.hlsli"
 #include "SceneRenderer/ParabolicPrograms.hlsli"
 #include "DrawcallLimitFix/PortalPrograms.hlsli"
 #include "DrawcallLimitFix/PortalQueries.hlsli"
@@ -63,7 +64,8 @@ cbuffer BuildDrawsConstants : register(b0)
 	uint MemberResultsIndex;
 	uint MemberClaimsIndex;
 	// Depth phases. Phase 1 appends its OccludedRetest inputs here and grows phase 2's dispatch by a group per 64 entries.
-	// Phase 2 runs over the list. 0 makes phase 2 run over every input.
+	// Phase 2 runs over the list. 0 makes phase 2 run over every input. ViewFaces: the set's retest list, entries packed with
+	// their face (RetestPack).
 	uint RetestsIndex;
 	uint RetestDispatchIndex;
 }
@@ -75,6 +77,15 @@ static uint LatchOffset;
 static uint PhaseTwoBase;
 static uint BucketCountsIndex;
 static uint BucketCountsBase;  // bytes: a face's first word in face-major bucket counts
+// A view set face's two-phase occlusion. 0 tests none. 1 tests last frame's depth from the face's previous camera and puts what it
+// rejects on the retest list. 2 tests the listed inputs against this frame's depth. Only ViewFaces and ViewFacesRetest set it.
+static uint FacePhase;
+static uint FaceIndex;
+// From the face's latch: its previous camera's record (0 for none), its layer of the view's depth pyramid, and the retest list's
+// capacity in entries.
+static uint FaceRecordOffset;
+static uint FaceSlot;
+static uint RetestCapacity;
 // A shadow view's shared caster rows, and each object's first row in them. 0 elsewhere.
 static uint CasterRowsIndex;
 static uint CasterFirstsIndex;
@@ -318,8 +329,12 @@ void LoadViewLatch()
 	SunCascadeOffset = sunRegions.x;
 	SunEntryOffset = sunRegions.y;
 	LocalShadowOffset = sunRegions.z;
-	// Each depth phase has its own bucket table; they share the slot-to-bucket map.
-	BucketTableOffset = latch.Load(LatchOffset + (((PhaseBits >> 4) & 0xFu) == 2 ? 244 : 236));
+	// Each depth phase has its own bucket table; they share the slot-to-bucket map. So does each face phase.
+	BucketTableOffset = latch.Load(LatchOffset + (((PhaseBits >> 4) & 0xFu) == 2 || FacePhase == 2 ? 244 : 236));
+	const uint3 face = latch.Load3(LatchOffset + 416);
+	FaceRecordOffset = face.x;
+	FaceSlot = face.y;
+	RetestCapacity = face.z;
 	BucketMapOffset = latch.Load(LatchOffset + 248);
 	FadeStatesIndex = latch.Load(LatchOffset + 240);
 	PlacementsIndex = latch.Load(LatchOffset + 252);
@@ -355,6 +370,7 @@ void LoadLatch()
 	PhaseTwoBase = PushPhaseTwoBase;
 	BucketCountsIndex = PushBucketCountsIndex;
 	BucketCountsBase = 0;
+	FacePhase = 0;
 	CasterRowsIndex = 0;
 	CasterFirstsIndex = 0;
 	LoadViewLatch();
@@ -1001,6 +1017,28 @@ bool Occluded(float3 boundCentre, float boundRadius)
 	return result.Occluded;
 }
 
+// A view set face's occlusion against its layer of the view's depth pyramid. Phase 1 projects with the camera that drew the
+// pyramid, and keeps everything when there was none.
+bool FaceOccluded(float3 boundCentre, float boundRadius)
+{
+	HzbView view;
+	view.ViewProj = ViewProj;
+	view.Eye = CullEye;
+	if (FacePhase == 1) {
+		if (FaceRecordOffset == 0)
+			return false;
+		ByteAddressBuffer latch = ResourceDescriptorHeap[LatchIndex];
+		view.ViewProj = float4x4(asfloat(latch.Load4(FaceRecordOffset)), asfloat(latch.Load4(FaceRecordOffset + 16)),
+			asfloat(latch.Load4(FaceRecordOffset + 32)), asfloat(latch.Load4(FaceRecordOffset + 48)));
+		view.Eye = asfloat(latch.Load3(FaceRecordOffset + 64));
+	}
+	view.Index = HzbIndex;
+	view.BaseSize = HzbUnpackSize(HzbSizePacked);
+	view.Mips = HzbMips;
+	view.UvScale = HzbUnpackUvScale(HzbUvScalePacked);
+	return HzbTestLayer(view, FaceSlot, boundCentre, boundRadius).Occluded;
+}
+
 // Stamps the feedback word of a phase 1 input that passed the frustum and portal test, and returns whether its root's fade dropped it.
 bool StampFrustum(ByteAddressBuffer a_inputs, uint a_inputOffset, uint a_flags, uint a_objectIndex, bool a_count)
 {
@@ -1457,6 +1495,19 @@ void BuildInput(uint draw, DrawInputWords a_words)
 			count.InterlockedAdd(kCountCulled, 1, scratch);
 			if (phase == kPhaseOne)
 				CountMemberRejection(objectIndex, inputs.Load(inputOffset + 48) != 0xFFFFFFFFu);
+		} else if (FacePhase != 0) {
+			// Phase 1 keeps what does not fit on the list and counts what it lists. Phase 2 counts what this frame's depth brings
+			// back, so the faces' final rejections are the difference.
+			occlusionRejected = FaceOccluded(bound.xyz, bound.w);
+			if (occlusionRejected && FacePhase == 1) {
+				RWByteAddressBuffer retests = ResourceDescriptorHeap[RetestsIndex];
+				RWByteAddressBuffer dispatch = ResourceDescriptorHeap[RetestDispatchIndex];
+				occlusionRejected = RetestAppend(count, kCountRetests, retests, RetestCapacity, dispatch, RetestPack(draw, FaceIndex));
+				if (occlusionRejected)
+					count.InterlockedAdd(kCountOccluded, 1, scratch);
+			} else if (!occlusionRejected && FacePhase == 2) {
+				count.InterlockedAdd(kCountRescuedByPhaseTwo, 1, scratch);
+			}
 		} else if (CullMode() >= 2 && Occluded(bound.xyz, bound.w)) {
 			occlusionRejected = true;
 			count.InterlockedAdd(kCountOccluded, 1, scratch);
@@ -1615,7 +1666,7 @@ void BuildInput(uint draw, DrawInputWords a_words)
 				bucketCounts.InterlockedAdd(BucketCountsBase + bucketKey * 4, 1, slot);
 				if (slot < bucket.y) {
 					uint drawn;
-					count.InterlockedAdd(phase == kPhaseTwo ? kCountDrawnPhaseTwo : kCountDrawn, 1, drawn);
+					count.InterlockedAdd(phase == kPhaseTwo || FacePhase == 2 ? kCountDrawnPhaseTwo : kCountDrawn, 1, drawn);
 					ByteAddressBuffer poolFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
 					if (forwardBucket) {
 						// First-person forward staging, a main-format sequence with its sort key.
@@ -1784,9 +1835,12 @@ void BuildInput(uint draw, DrawInputWords a_words)
 // A view set's faces in one scan: a thread per input reads it once and tests it against each face's latch in turn, appending to that
 // face's buckets. The faces' latches follow each other from PushLatchOffset, and their bucket counts are face-major in one buffer.
 // Face 0's latch holds the dispatch for every face; a face not drawn has a DrawCount of 0.
-static const uint kViewLatchBytes = 416;
+static const uint kViewLatchBytes = 432;
 [numthreads(64, 1, 1)] void ViewFaces(uint3 dispatchID : SV_DispatchThreadID) {
 	LoadLatch();
+	// A view set that culls in two passes has a depth pyramid. Each face's latch says whether its pyramid layer has a camera.
+	FacePhase = HzbIndex != 0 ? 1u : 0u;
+	FaceIndex = 0;
 	const uint draw = dispatchID.x;
 	const uint faces = RootProgramsIndex;
 	ByteAddressBuffer inputs = ResourceDescriptorHeap[InputsBuffer];
@@ -1799,6 +1853,7 @@ static const uint kViewLatchBytes = 416;
 			LoadViewLatch();
 		}
 		BucketCountsBase = face * MemberQueriesIndex * 4;
+		FaceIndex = face;
 		if (draw >= DrawCount)
 			continue;
 		if (!loaded) {
@@ -1811,6 +1866,26 @@ static const uint kViewLatchBytes = 416;
 			continue;
 		BuildInput(draw, words);
 	}
+}
+
+// A view set's second pass: a thread per entry ViewFaces put on the retest list, tested against this frame's depth pyramid and drawn
+// into its face's second count block and second bucket table. The dispatch is the one the appends grew.
+[numthreads(64, 1, 1)] void ViewFacesRetest(uint3 dispatchID : SV_DispatchThreadID) {
+	LoadLatch();
+	FacePhase = 2;
+	RWByteAddressBuffer count = ResourceDescriptorHeap[CountIndex];
+	if (dispatchID.x >= min(count.Load(kCountRetests), RetestCapacity))
+		return;
+	RWByteAddressBuffer retests = ResourceDescriptorHeap[RetestsIndex];
+	const uint entry = retests.Load(dispatchID.x * 4);
+	const uint draw = RetestIndexOf(entry);
+	FaceIndex = RetestFaceOf(entry);
+	LatchOffset = PushLatchOffset + FaceIndex * kViewLatchBytes;
+	LoadViewLatch();
+	// The second count blocks follow the first, one per face.
+	BucketCountsBase = (RootProgramsIndex + FaceIndex) * MemberQueriesIndex * 4;
+	ByteAddressBuffer inputs = ResourceDescriptorHeap[InputsBuffer];
+	BuildInput(draw, LoadInputWords(inputs, draw));
 }
 
 // A row of the views' table, a view's latch offset and outputs for one dispatch per view.
@@ -1833,6 +1908,7 @@ void LoadShadowView(ShadowBuildView a_view)
 	PhaseTwoBase = a_view.SequenceDraws;
 	BucketCountsIndex = a_view.BucketCounts;
 	BucketCountsBase = 0;
+	FacePhase = 0;
 	CasterRowsIndex = a_view.CasterRows;
 	CasterFirstsIndex = a_view.CasterFirsts;
 	LoadViewLatch();
