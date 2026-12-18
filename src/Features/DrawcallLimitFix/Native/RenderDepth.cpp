@@ -7,15 +7,15 @@
 // SE 0x1412e21a0): the depth range and targets set, the first-person accumulator rendered (DCLF's colour point) and finished, the sun
 // glare culled and drawn over first person (Sky's glare client), the sun's second occlusion query.
 
-#include "RenderGraph/Engine/Native/RenderDepth.h"
+#include "Features/DrawcallLimitFix/Native/RenderDepth.h"
 
-#include "Features/DrawcallLimitFix.h"
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 #include "Features/TerrainBlending.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
+#include "RenderGraph/Engine/Native/SceneClient.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "Snapshot/EngineReads.h"
@@ -55,7 +55,7 @@ namespace RenderGraph::Engine::Native
 			Access::MustTake(Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL), "RenderDepth's clear of the main depth");
 			// StartAccumulating(world camera, depth accumulator, 0x21), ClearItemsList and RenderFirstPersonView_End are not called: nothing
 			// registers into the depth accumulator, so its pre-resolve draws nothing. Then DCLF's point after the world's depth draws.
-			globals::features::drawcallLimitFix.DepthPassDrawn();
+			sceneClient.depthPassDrawn();
 			// The focus targets' stencil marks (one StartAccumulating per focus target, stencil reference index + 1) come from DCLF's depth
 			// epoch, committed at the point above: its focus mark views redraw each target's members with stencil index + 1.
 			// The first-person block: its cull, camera and node shift and draw are not made (DCLF draws first person). Its draw point remains.
