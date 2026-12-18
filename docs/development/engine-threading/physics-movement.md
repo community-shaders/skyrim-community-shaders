@@ -316,7 +316,7 @@ ragdolls.
 
 ## 5. Third-party physics
 
-### 5.1 Faster HDT-SMP (source in `external_refs/hdtSMP64`, installed in C:\Modding\MO2) [V from source]
+### 5.1 Faster HDT-SMP (source in `external_refs/hdtSMP64`, installed in the AE lab instance) [V from source]
 
 - `MainHooks::Update` hooks the main loop's call of Main::Update (SE 35551 +0x11F / AE 36544 +0x160) and sends `FrameEvent`
   **after Main::Update returns**: on the main thread, `SkyrimPhysicsWorld::ProcessEvent(FrameEvent)` reads the skeletons'

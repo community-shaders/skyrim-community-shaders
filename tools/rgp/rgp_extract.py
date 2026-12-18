@@ -24,7 +24,11 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rgp_markers  # noqa: E402
 
-DEFAULT_OPENRGP = os.environ.get("OPENRGP", r"C:\Modding\CS-AB\OpenRGP\build-ucrt\openrgp.exe")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cs-test"))
+from cstest.paths import DEFAULT_ROOT  # noqa: E402
+
+# OpenRGP built under the lab root (CS_TEST_ROOT), unless OPENRGP names it.
+DEFAULT_OPENRGP = os.environ.get("OPENRGP", os.path.join(os.environ.get("CS_TEST_ROOT", str(DEFAULT_ROOT)), "OpenRGP", "build-ucrt", "openrgp.exe"))
 # Any llvm-readobj decodes the PAL metadata notes (the LLVM release and AMD's tool-suite copy both do).
 READOBJ_CANDIDATES = [os.environ.get("AMD_LLVM_READOBJ", ""), r"C:\Program Files\LLVM\bin\llvm-readobj.exe",
                       os.path.expandvars(r"%USERPROFILE%\Downloads\RadeonDeveloperToolSuite\utils\lc\opencl\bin\llvm-readobj.exe")]

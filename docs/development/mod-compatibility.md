@@ -24,8 +24,8 @@ A mod that does not load without CS is "doesn't load on this setup". It is not a
 
 ## Setup
 
-- **Instance:** the AE test instance `C:\Modding\MO2`, game 1.6.1170, profile Default. The archives are in
-  `C:\Users\matth\Downloads\mods`.
+- **Instance:** the AE test instance (`CS_TEST_MO2`), game 1.6.1170, profile Default. The archives are kept
+  outside the instance, in a downloads folder.
 - **Mods:** each one has its own MO2 folder named `Compat - <mod>`. They are disabled in the Default profile, so the normal
   tests' mod list and plugins.txt do not change. A run turns them on with `game.mods_on`. Their plugins go into the lab slot's
   plugins.txt after the profile's own, for that run only, with masters first (tools/cs-test/README.md, "Lab").
@@ -52,7 +52,7 @@ A mod that does not load without CS is "doesn't load on this setup". It is not a
 
 ## Mods
 
-Load check: with CS off, the 2026-12-02 runs (`C:\Modding\CS-AB\runs\1202-0528*-csoff*`, `*-csoff2`, `*-nojc*`, `*-bis-*`).
+Load check: with CS off, the 2026-12-02 runs (`<root>\runs\1202-0528*-csoff*`, `*-csoff2`, `*-nojc*`, `*-bis-*`).
 "Loads" means SKSE's "loaded correctly", the mod's own log written, and the game alive 60 s into the save.
 
 | Mod | Version | Archive | MO2 folder | Plugins | Load check, CS off | Batch |
@@ -292,7 +292,7 @@ Each batch lead adds a section per mod: modes tested, category, cause, approach,
 
 ### Actors, animation and the scene graph (lead compat-actors, 2026-12-02)
 
-Runs are `C:\Modding\CS-AB\runs\1202-06*-cact-*` (stage `cact`, branch `test/compat-actors`), with the whole batch on unless the
+Runs are `<root>\runs\1202-06*-cact-*` (stage `cact`, branch `test/compat-actors`), with the whole batch on unless the
 label names one mod:
 
 - `ca-d3d11`, `ca-guest`, `ca-nvk`, `ca-nd12`: the four modes, all passed.
@@ -331,7 +331,7 @@ through src/Compat. Simple Dual Sheath's direct hidden stores are reported throu
 
 ### Rendering and HUD batch (compat-render)
 
-Runs are in `C:\Modding\CS-AB\runs\1202-*-crender-*` (stage `crender`: org_integration 6a2e34559 plus this batch's commits),
+Runs are in `<root>\runs\1202-*-crender-*` (stage `crender`: org_integration 6a2e34559 plus this batch's commits),
 on AE 1.6.1170. Categories: A (works everywhere), B (works in guest, broken in native), C (broken in guest and native). The
 number after B or C is the sub-category: 1 (fixable on CS's side), 2 (fixable in guest only), 3 (needs an API integration or a
 substantial change).
@@ -460,7 +460,7 @@ overlay API."
 
 ### Menus, scripts and threading (lead compat-menus, 2026-12-02)
 
-Runs are `C:\Modding\CS-AB\runs\1202-07*-cmenus-*` and `1202-08*-cmenus-*` (stage `cmenus`, branch `test/compat-menus`), with
+Runs are `<root>\runs\1202-07*-cmenus-*` and `1202-08*-cmenus-*` (stage `cmenus`, branch `test/compat-menus`), with
 the whole batch on unless the label says otherwise:
 
 - `cm-d3d11`, `cm-guest`, `cm-native-vulkan`, `cm-nd12`: the four modes, all passed. `cm-guest-nomods`: guest without the batch.

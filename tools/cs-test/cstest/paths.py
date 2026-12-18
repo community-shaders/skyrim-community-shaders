@@ -1,5 +1,6 @@
 """Where things are. Every path can be moved with an environment variable, which the tests use."""
 
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -72,12 +73,12 @@ def game_kind_from_mo2(mo2):
 
 @dataclass
 class Paths:
-    root: Path  # C:\Modding\CS-AB: runs, stages, locks
+    root: Path  # runs, stages, locks (DEFAULT_ROOT)
     mo2: Path
     profile: str
     documents: Path  # the user's Documents: the game's INIs and saves are read from here, never written
     game: Path = None  # the installed game: only read and hard-linked
-    lab: Path = None  # D:\CSLab, on the game's volume
+    lab: Path = None  # the slots, on the game's volume (DEFAULT_LAB)
     helper: Path = field(default=HELPER_BUILD)
     refs_manifest: Path = field(default=REFS_MANIFEST)
     kind: GameKind = field(default=SKYRIM)
@@ -128,7 +129,11 @@ class Paths:
         return self.documents / "My Games" / SKSE_FOLDER
 
 
+# The lab machine's defaults. Each has an environment override (CS_TEST_MO2, CS_TEST_ROOT, CS_TEST_LAB); other machines
+# set those rather than edit these.
 DEFAULT_MO2 = Path(r"C:\Modding\MO2")  # the AE instance; others (SE) key their reference shots apart (shotref.ref_key)
+DEFAULT_ROOT = Path(r"C:\Modding\CS-AB")
+DEFAULT_LAB = Path(r"D:\CSLab")
 
 
 def default_paths():
@@ -136,13 +141,22 @@ def default_paths():
     game = os.environ.get("CS_TEST_GAME")
     documents = os.environ.get("CS_TEST_DOCUMENTS")
     return Paths(
-        root=Path(os.environ.get("CS_TEST_ROOT", r"C:\Modding\CS-AB")),
+        root=Path(os.environ.get("CS_TEST_ROOT", str(DEFAULT_ROOT))),
         mo2=mo2,
         profile=os.environ.get("CS_TEST_PROFILE", "Default"),
         documents=Path(documents) if documents else _documents(),
         game=Path(game) if game else game_from_mo2(mo2),
-        lab=Path(os.environ.get("CS_TEST_LAB", r"D:\CSLab")),
+        lab=Path(os.environ.get("CS_TEST_LAB", str(DEFAULT_LAB))),
         helper=Path(os.environ.get("CS_TEST_LAB_HELPER", str(HELPER_BUILD))),
         refs_manifest=Path(os.environ.get("CS_TEST_REFS", str(REFS_MANIFEST))),
         kind=game_kind_from_mo2(mo2),
     )
+
+
+def lab_setting(key, root=None):
+    """A machine setting from <root>\\lab\\settings.json (slot count, tool folders), or None when it is not set."""
+    root = Path(root) if root else Path(os.environ.get("CS_TEST_ROOT", str(DEFAULT_ROOT)))
+    try:
+        return json.loads((root / "lab" / "settings.json").read_text(encoding="utf-8")).get(key)
+    except (OSError, ValueError, AttributeError):
+        return None

@@ -8,11 +8,15 @@ the handback, and the game then stays unfocused to the end. Run it beside a fore
 """
 import sys
 import time
+from pathlib import Path
 
 import win32gui
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cstest import paths  # noqa: E402
+
 # Lab slot 0, where an exclusive run plays.
-LOG = r"D:\CSLab\slots\0\home\Documents\My Games\Skyrim Special Edition\SKSE\CommunityShaders.log"
+LOG = str(paths.default_paths().lab / "slots" / "0" / "home" / "Documents" / "My Games" / "Skyrim Special Edition" / "SKSE" / "CommunityShaders.log")
 delay = float(sys.argv[1])
 hold = float(sys.argv[2])
 started = time.time()

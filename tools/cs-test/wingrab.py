@@ -3,7 +3,7 @@ desktop, about 18 ms at 1920x1080, so a sample of the presented frames).
 
 usage: python tools/cs-test/wingrab.py <out dir> <seconds> [start glob]
 Capture starts when the window appears, or when a file matches the start glob (a run's shot, e.g.
-"C:/Modding/CS-AB/runs/*-mylabel/shots/fg*.png"), and lasts the given seconds or until the window closes.
+"<root>/runs/*-mylabel/shots/fg*.png"), and lasts the given seconds or until the window closes.
 Writes stats.csv (t, mean luma, black share, white share, change vs previous) and a PNG of every frame that is an outlier
 (black or white share over 20%, a mean luma jump over 6, or a change three times the recent median), plus one PNG every 5 s.
 """

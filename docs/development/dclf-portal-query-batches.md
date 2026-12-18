@@ -224,7 +224,7 @@ non-profiling configuration and a profiling-only unused parameter. The common pr
 The missing Streamline packaging dependency was rebuilt with `tools/build-streamline.ps1 -Required`; all four fork plugins were produced.
 The complete `BuildDevFast.bat` build subsequently passed. `prepare_shaders`, `COPY_SHADERS`, and `DEPLOY_ALL` passed for `ALL/Debug`.
 All 23 SHA-256 comparisons matched: the Debug plugin, nine shaders checked from source to prepared output and from prepared output to
-the deployed files, and four Streamline plugins. The deployment directory is `C:/Modding/MO2/mods/Community Shaders DXVK ORG`.
+the deployed files, and four Streamline plugins. The deployment directory is `<MO2>/mods/Community Shaders DXVK ORG`.
 The machine-readable comparisons are in `build/portal-deployment-verification.json`. `COPY_SHADERS` alone does not deploy native dependencies; use `DEPLOY_ALL`
 after rebuilding Streamline. Run preparation and deployment serially in a given build directory: `prepare_shaders` can build the DLL,
 and concurrent MSBuild targets contend for the same tracking files. The final serial Debug deployment passed. After adding shader files, finish CMake regeneration and rerun preparation before validation; an earlier staging run omitted the new parabolic files. The final prepared and deployed trees include both parabolic files.

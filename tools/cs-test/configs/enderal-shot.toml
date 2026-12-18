@@ -1,5 +1,5 @@
 # Enderal at the lab save (vyn -7 1): two shots once settled, for comparing modes (the distance blur, DoF).
-# CS_TEST_MO2="C:\Modding\MO2 Enderal" CS_TEST_LAB=D:\CSLab-Enderal CS_TEST_DOCUMENTS=D:\CSLab-Enderal\documents
+# CS_TEST_MO2="<Enderal MO2 instance>" CS_TEST_LAB=<Enderal lab> CS_TEST_DOCUMENTS=<Enderal lab>\documents
 extends = ["base"]
 
 [run]

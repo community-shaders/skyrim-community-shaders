@@ -85,7 +85,7 @@ The harness writes this file. All keys are present; empty means none.
   "version": 1,
   "name": "native-vulkan+quick",
   "run_id": "1112-151815-p35-native-quick-refs2",
-  "run_dir": "C:\\Modding\\CS-AB\\runs\\1112-151815-p35-native-quick-refs2",
+  "run_dir": "<root>\\runs\\1112-151815-p35-native-quick-refs2",
   "env": { "CS_ORG_NATIVE": "1", "CS_DCLF_CULL": "frustum", "DXVK_DEBUG": "hang" },
   "features_disabled": ["Upscaling"],
   "features_enabled": [],
@@ -233,7 +233,7 @@ CommonLib stops the game at the lookup of an id the running library lacks, and a
 shows up on that runtime alone.
 
 ```bash
-python tools/re/address_audit.py --library-dir "C:/Modding/MO2 1.7.104/mods/Address Library for SKSE Plugins/SKSE/Plugins"
+python tools/re/address_audit.py --library-dir "<MO2 instance>/mods/Address Library for SKSE Plugins/SKSE/Plugins"
 python tools/re/address_audit.py --se version-1-5-97-0.bin --ae versionlib-1-6-1170-0.bin --ae17 versionlib-1-7-104-0.bin
 python tools/re/address_audit.py --forms-only   # no libraries: only that every id use is in a form the tool reads
 ```

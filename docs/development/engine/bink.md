@@ -267,7 +267,7 @@ the UI texture (5.5.9 above).
 
 ## Test plan
 
-The instance (C:\Modding\MO2, profile Default) does not skip the logo: no profile INI sets `sIntroSequence`, the game's
+The AE lab instance (profile Default) does not skip the logo: no profile INI sets `sIntroSequence`, the game's
 `Data\Video\BGS_Logo.bik` is present, and no installed plugin skips it. But the logo plays on the MoviePlayer thread, so it
 always takes the engine's path; it shows only that the hooks pass it through (no crash, the logo plays, the line above).
 

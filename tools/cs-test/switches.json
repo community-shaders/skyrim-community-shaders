@@ -63,34 +63,14 @@
 	],
 	"switches": [
 		{
-			"name": "BASICRHI_BARRIER_PROBE",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "other",
-			"family": "basicrhi",
-			"description": ""
-		},
-		{
-			"name": "BASICRHI_BARRIER_PROBE_FILE",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "other",
-			"family": "basicrhi",
-			"description": ""
-		},
-		{
 			"name": "BASICRHI_COMMAND_POOL_PROBE",
 			"key": "",
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "<n>, Vulkan: at the first command pool, n more are made and kept, each with one recorded empty buffer, so the kernel VRAM counter's difference against a run without it is the driver's command memory per pool (BasicRHI)"
 		},
 		{
 			"name": "BASICRHI_COMMAND_POOL_PROBE_SHARED",
@@ -98,9 +78,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1, with BASICRHI_COMMAND_POOL_PROBE: the n buffers in one shared pool instead, to measure the memory per buffer"
 		},
 		{
 			"name": "BASICRHI_COMMAND_POOL_SITES",
@@ -108,9 +88,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1, Vulkan: each live command pool's creating call stack, logged with the driver objects line by call site"
 		},
 		{
 			"name": "BASICRHI_D3D12_RESET_TRACE",
@@ -118,9 +98,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1: BasicRHI's D3D12 backend keeps the stack of each command list's last reset, and logs it with the warning for a list reset while it records"
 		},
 		{
 			"name": "BASICRHI_DEVICE_MEMORY_REPORT",
@@ -138,9 +118,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1, D3D12: every barrier waits for and blocks all work, so a missing or too narrow sync scope shows as a change in what the frame draws"
 		},
 		{
 			"name": "BASICRHI_DX12_SUBMIT_LOG",
@@ -158,9 +138,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1, D3D12: every graphics pipeline without depth, stencil or culling, to tell a draw its depth or stencil test rejects from one that never rasterizes"
 		},
 		{
 			"name": "BASICRHI_HEAP_BIND_REPEAT",
@@ -168,9 +148,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "<n>, Vulkan: each descriptor heap bind is recorded n more times, to measure what a bind costs on the GPU"
 		},
 		{
 			"name": "BASICRHI_KEPT_LIST_CHECK",
@@ -198,9 +178,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "<file>, Vulkan: each live memory report also writes every live allocation there, largest first; {n} in the path is the report's number"
 		},
 		{
 			"name": "BASICRHI_PAD_LISTS",
@@ -208,9 +188,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "<n>, Vulkan: n empty command buffers after each list of every submission, to measure a command buffer boundary's GPU cost"
 		},
 		{
 			"name": "BASICRHI_RELEASE_COMMAND_MEMORY",
@@ -218,9 +198,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1, Vulkan: command buffer resets hand the driver's command memory back instead of keeping it for the next recording (attribution; costs a re-allocation at every recording)"
 		},
 		{
 			"name": "BASICRHI_SPLIT_SUBMITS",
@@ -228,9 +208,19 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1, Vulkan: every list of a submission in a queue submission of its own, to measure a submission's GPU cost"
+		},
+		{
+			"name": "BASICRHI_STREAMLINE_LOG",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "basicrhi",
+			"description": "1: Streamline's log, verbose, in the CommunityShaders log (native mode's Streamline)"
 		},
 		{
 			"name": "BASICRHI_UNBOUND_HEAPS_CHECK",
@@ -243,14 +233,24 @@
 			"description": "1: Vulkan descriptor-buffer model: log a draw or dispatch on a list with no descriptor heaps set since it began, an ExecuteCommands or generated commands (the first 16, with the pass)"
 		},
 		{
+			"name": "BASICRHI_VK_BINARY_KEY_DUMP",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "basicrhi",
+			"description": "<file>: each pipeline binary lookup appends whether the store had it and a hash of each part of the key; diff two runs' files to find the part that changed"
+		},
+		{
 			"name": "BASICRHI_VK_BINDING",
 			"key": "",
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "basicrhi",
-			"description": ""
+			"description": "buffer|heap: native Vulkan's binding model, instead of the device's best (descriptor heap where it has it, else descriptor buffer)"
 		},
 		{
 			"name": "BASICRHI_VK_CRASH_MARKERS",
@@ -258,9 +258,19 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1: BasicRHI's native crash markers and fault reports (whichever of VK_AMD_buffer_marker, VK_NV_device_diagnostic_checkpoints and VK_EXT_device_fault the device has), also on the device adopted from DXVK"
+		},
+		{
+			"name": "BASICRHI_VK_CRASH_MARKER_DRAWS",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "basicrhi",
+			"description": "1, with crash markers on: a native marker per draw, named by its arguments, so a device lost inside one pipeline's draws names the draw"
 		},
 		{
 			"name": "BASICRHI_VK_DUMP_ISA",
@@ -268,9 +278,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "<dir>: each Vulkan pipeline's executable statistics and ISA, where the driver gives them (VK_KHR_pipeline_executable_properties), written there"
 		},
 		{
 			"name": "BASICRHI_VK_DUMP_LOWERED",
@@ -278,9 +288,19 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "<dir>: each shader module the binding model lowers, written there, so a GPU fault's shader hash can be decoded (tools/aftermath-decode --lowered)"
+		},
+		{
+			"name": "BASICRHI_VK_FRAGMENT_HEAP_STORAGE_USE",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "basicrhi",
+			"description": "1|0: forces on or off the dead storage buffer read the lowering gives fragment modules on AMD's proprietary driver, whose pipeline creation fails without it"
 		},
 		{
 			"name": "BASICRHI_VK_LIMITS",
@@ -288,9 +308,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "basicrhi",
-			"description": ""
+			"description": "base: every device limit the binding model evaluation reads is clamped to the Vulkan base-spec minimum, to try a smaller device's capacities"
 		},
 		{
 			"name": "BASICRHI_VK_MAX_DESCRIPTORS",
@@ -298,9 +318,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "basicrhi",
-			"description": ""
+			"description": "<n>: every device descriptor count is clamped to n, to try a smaller device's capacities"
 		},
 		{
 			"name": "BASICRHI_VK_MODULE_IDENTIFIERS",
@@ -358,9 +378,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1: each lowered shader module is checked by the SPIR-V validator before the driver gets it"
 		},
 		{
 			"name": "BASICRHI_VK_VIEW_REF_POISON",
@@ -378,9 +398,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "1: a row of memory figures a second in CS-AB-memory.csv, which tools/cs-test/compare.py reads (Vram/MemProbe.h)"
 		},
 		{
 			"name": "CS_AMD_GPU_CAPTURE",
@@ -398,16 +418,6 @@
 			"description": "the AMD GPU capture's mode, over the menu's choice: Radeon Developer Panel's tool started at load for an RGP profile, RMV memory trace or RGD crash dump that the diagnostic capture adds to its zip (Diagnostics/Capture/RadeonPanel.h)"
 		},
 		{
-			"name": "CS_D3D12_SOURCE_DUMP",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "other",
-			"family": "cs",
-			"description": ""
-		},
-		{
 			"name": "CS_DCLF",
 			"key": "dclf.enabled",
 			"type": "bool",
@@ -416,16 +426,6 @@
 			"kind": "feature",
 			"family": "dclf",
 			"description": "0: DCLF does not install"
-		},
-		{
-			"name": "CS_DCLF_ATTACH_TIMES",
-			"key": "dclf.attach_times",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "1: attach-times.csv, hook-times.csv and hook-steps.csv in the run folder at exit: the attach hook's time for every attach in the world with its root, source and the hooks of the world update after it, every SceneWriterFramework handler's calls and time, and the main thread's by scene step (Core/Engine/Capture/AttachTimes.h)"
 		},
 		{
 			"name": "CS_DCLF_CAPTURE",
@@ -500,39 +500,6 @@
 			"kind": "parity",
 			"family": "dclf",
 			"description": "1: native keeps the engine's main camera walk and its world bound refreshes"
-		},
-		{
-			"name": "CS_DCLF_FV_PREWARM",
-			"key": "dclf.fv_prewarm",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "0: a new size of the frame values scatter staging makes its chunks when the render thread first asks for them. 1 (default): past three quarters of a size, the next size's chunks are made ahead on a background worker (FrameValues::ReserveStaging, org::FrameArena::Prewarm)"
-		},
-		{
-			"name": "CS_DCLF_FV_STAGING",
-			"key": "dclf.fv_staging",
-			"type": "enum",
-			"default": "vram",
-			"choices": [
-				"vram",
-				"host"
-			],
-			"kind": "feature",
-			"family": "dclf",
-			"description": "where each upload's frame values scatter staging lives (FrameValues::ReserveStaging, sized from the recent uploads; the shared overflow region is always in host memory): vram (default): the frame arena's memory, device-local host-visible where the device has it, which the scatter reads at video memory speed; host: host memory, read over the bus (about 3x the scatter's GPU time on an RTX 5080), no video memory"
-		},
-		{
-			"name": "CS_DCLF_INDEX_LANE",
-			"key": "dclf.index_lane",
-			"type": "int",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "holds each step's table back by this many milliseconds, to show what a late one does: the frame values' sampling job waits for it on its chain (Core/Gpu/ScenePublish.cpp). 0: off"
 		},
 		{
 			"name": "CS_DCLF_LATE_POSE",
@@ -669,16 +636,6 @@
 			"description": "1: log the main camera's portal walk every 300 walks: start rooms, portals, occluders, programs; 2: also one line per root with its room, and one line per room placement of a reference in an interior with rooms. A diagnostic capture writes one dump with every root to its portals.txt whatever this is set to"
 		},
 		{
-			"name": "CS_DCLF_PORTAL_PARITY",
-			"key": "",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "parity",
-			"family": "dclf",
-			"description": "1: walk the portal graph's copy at the game camera after each main walk and log where its words differ from the walk's"
-		},
-		{
 			"name": "CS_DCLF_PORTAL_TRACE",
 			"key": "",
 			"type": "string",
@@ -794,9 +751,9 @@
 			"type": "bool",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "dclf",
-			"description": ""
+			"description": "1: pipeline statistics per CPU pipeline site, logged periodically ([DCLF] site stats)"
 		},
 		{
 			"name": "CS_DCLF_STAGE_DUMP",
@@ -999,26 +956,6 @@
 			"description": "1 (default): the deferred+water stage's water passes draw DCLF's claimed water (under water the surface in the sun stage), and the frame has no water mask or water surface epoch and no water, post-water or sun water stage. 0: DCLF's water.mask and water.surface epochs draw it in a GPU-driven frame, splitting the stages around them"
 		},
 		{
-			"name": "CS_DCLF_WORLD_MEMBRANES",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "feature",
-			"family": "dclf",
-			"description": "1 (default): CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite, from the game half's copy. 0: graph modes draw none"
-		},
-		{
-			"name": "CS_DCLF_WORLD_MEMBRANES_DUMP",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "N: the log gives every draw's latched constants and the frame rows of the first frame with N world membrane draws or more"
-		},
-		{
 			"name": "CS_DISABLE_FEATURES",
 			"key": "cs.disable_features",
 			"type": "string",
@@ -1034,9 +971,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "comma-separated feature short names that load at boot for this run even when the saved settings disable them (write [features] instead)"
 		},
 		{
 			"name": "CS_ENGINE_JOBS",
@@ -1047,16 +984,6 @@
 			"kind": "test",
 			"family": "cs",
 			"description": "0: Skyrim's JobThreads run its job lists instead of CS's scheduler (Scheduling/EngineJobs.h), to tell a fault of the takeover from the engine's own; needs CS_SIM_LANE=off"
-		},
-		{
-			"name": "CS_ENGINE_TEXTURE_POOL",
-			"key": "",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "0: native engine textures with contents are placed only up to 2 MB, on Vulkan only, in the allocator's shared blocks, instead of up to 16 MB on both backends in ORG's EngineTextures pool"
 		},
 		{
 			"name": "CS_ENGINE_ZONES",
@@ -1084,9 +1011,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "1: Streamline's hardware probe reports no DLSS-G, so the FSR frame generation path is taken"
 		},
 		{
 			"name": "CS_FOREIGN_DRAWS",
@@ -1104,69 +1031,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
-			"family": "cs",
-			"description": ""
-		},
-		{
-			"name": "CS_FREE_SLICE",
-			"key": "cs.free_slice",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "0: native's driver memory frees run where the memory is released (the deleter thread, list resets) instead of waiting in BasicRHI's queue for the render thread's waits (RenderGraph/Engine/Native/FreeSlice.h)"
-		},
-		{
-			"name": "CS_FREE_SLICE_FORCE_PRESENTS",
-			"key": "",
-			"type": "int",
-			"default": "60",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "<presents>: a queued driver free this many presents old makes the next free slice free the oldest entry even when it does not fit the slice's budget"
-		},
-		{
-			"name": "CS_FREE_SLICE_INACTIVE",
-			"key": "",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "0: the deactivated game's 50 ms render pace frees no queued driver memory (FreeSlice::Window::Inactive)"
-		},
-		{
-			"name": "CS_FREE_SLICE_MIN_MS",
-			"key": "",
-			"type": "string",
-			"default": "0.25",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "<ms>: the free slice's budget when the render thread has no wait to free in (Floor); only frees estimated to fit it run"
-		},
-		{
-			"name": "CS_FREE_SLICE_PRESENT_WAIT",
-			"key": "",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "0: the render thread frees no queued driver memory while it waits for the previous present (FreeSlice::Window::PresentWait), only in the frame latency wait and the limiter's sleep"
-		},
-		{
-			"name": "CS_FREE_SLICE_REFLEX",
-			"key": "",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "0: the render thread frees no queued driver memory before Reflex's sleep (FreeSlice::Window::Reflex)"
+			"description": "<n>: the frame-pace timeline's depth, 0 to the game's frames in flight (0 turns the render thread's own pacing off)"
 		},
 		{
 			"name": "CS_FXC_REQUEST_DUMP",
@@ -1194,9 +1061,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "where GPUPerfAPI's DLLs are (default the DXVK runtime folder)"
 		},
 		{
 			"name": "CS_GPU_COUNTERS_RANGES",
@@ -1234,9 +1101,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "<event>|<event>...: D3D11 pipeline statistics for those engine events, logged every CS_GPU_EVENT_TIMERS frames ([GpuStats])"
 		},
 		{
 			"name": "CS_GPU_EVENT_TIMERS",
@@ -1254,9 +1121,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "<groups>: a synthetic GPU load of that many groups each frame (GpuEventTimers; a graph pass at the Present anchor with CS_GPU_TIMERS=graph)"
 		},
 		{
 			"name": "CS_GPU_OP_PROBE",
@@ -1264,9 +1131,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "set: each D3D11 call is a GPU event of its own, unless it sits inside a native batch"
 		},
 		{
 			"name": "CS_GPU_TIMERS",
@@ -1274,19 +1141,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
-		},
-		{
-			"name": "CS_GRASS_CACHE_READ",
-			"key": "cs.grass_cache_read",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "0: the engine reads a cached grass group into its fixed 256 KB buffer again, which a larger group overruns into the game's heap (Grass Cache Read Fix off)"
+			"description": "graph: the profiler, CS_PROFILER_LOG and CS_GPU_EVENT_TIMERS read GPU time from the render graph only, with no D3D11 query (always so in native mode)"
 		},
 		{
 			"name": "CS_GRASS_COLLISION_STATS",
@@ -1294,9 +1151,9 @@
 			"type": "bool",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "1: every 120 frames, the frame's collider and collision-shape counts and the path that ran them ([GRASS COLLISION])"
 		},
 		{
 			"name": "CS_HANG_WATCHDOG",
@@ -1339,16 +1196,6 @@
 			"description": "1: with S0's probes, data breakpoints on the player's controller phantom, a player body, an NPC body and the Havok step time, re-armed every 5 s; hits counted by thread and world lock (not with CS_SIM_LANE_WATCH)"
 		},
 		{
-			"name": "CS_LAND_QUAD_BUILD",
-			"key": "cs.land_quad_build",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "0: the engine builds each land quadrant four times per land attach again (Land Quad Build Fix off)"
-		},
-		{
 			"name": "CS_MIRROR_OBSERVE_LIVE",
 			"key": "cs.mirror_observe_live",
 			"type": "bool",
@@ -1376,7 +1223,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "cs",
-			"description": ""
+			"description": "1: the plain D3D11 runtime instead of DXVK, with no render graph (the graphics API menu's D3D11 mode sets it)"
 		},
 		{
 			"name": "CS_NATIVE_INACTIVE_PACE",
@@ -1399,24 +1246,14 @@
 			"description": "0: a frame-rate limiter another plugin runs inside Renderer::End (SSE Display Tweaks) holds native's recorded frames there, instead of the render thread sleeping that long before the next frame"
 		},
 		{
-			"name": "CS_NATIVE_UPLOAD_SEGMENTS",
-			"key": "",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "0: each native texture's initial data is staged in an upload buffer of its own (power-of-two sizes, idle ones kept up to 64 MB) instead of a range of a 64 MB upload segment"
-		},
-		{
 			"name": "CS_NVPERF_BASELINE",
 			"key": "",
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "with CS_NVPERF_TEMPLATE: a report (label or .json path) to compare the trace with"
 		},
 		{
 			"name": "CS_NVPERF_HALF_WIDTH",
@@ -1424,9 +1261,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "with CS_NVPERF_TEMPLATE: the template's relativeHalfWidth (e.g. 0.01)"
 		},
 		{
 			"name": "CS_NVPERF_LABEL",
@@ -1434,9 +1271,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "with CS_NVPERF_TEMPLATE: the report's name (default: the template's)"
 		},
 		{
 			"name": "CS_NVPERF_MAX_REPEATS",
@@ -1444,9 +1281,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "with CS_NVPERF_TEMPLATE: the template's most repeats"
 		},
 		{
 			"name": "CS_NVPERF_MAX_SAMPLES",
@@ -1454,9 +1291,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "with CS_NVPERF_TEMPLATE: the template's most samples"
 		},
 		{
 			"name": "CS_NVPERF_MIN_SAMPLES",
@@ -1464,9 +1301,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "with CS_NVPERF_TEMPLATE: the template's fewest samples"
 		},
 		{
 			"name": "CS_NVPERF_REPEATS",
@@ -1474,9 +1311,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "with CS_NVPERF_TEMPLATE: the template's repeats"
 		},
 		{
 			"name": "CS_NVPERF_SAMPLES",
@@ -1484,9 +1321,9 @@
 			"type": "int",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "a headless Nsight Perf capture's samples (default 3)"
 		},
 		{
 			"name": "CS_NVPERF_START_FRAME",
@@ -1494,9 +1331,9 @@
 			"type": "int",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "the present a headless Nsight Perf capture starts at (default 1200)"
 		},
 		{
 			"name": "CS_NVPERF_TEMPLATE",
@@ -1504,9 +1341,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "a template to run as a headless Nsight Perf trace (docs/development/nsight-perf.md)"
 		},
 		{
 			"name": "CS_ORG",
@@ -1524,9 +1361,9 @@
 			"type": "bool",
 			"default": "0",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "1: every alias plan's placements, ranks and exclusions, and each pair of one graph's transients that share memory"
 		},
 		{
 			"name": "CS_ORG_ASYNC_COMPUTE",
@@ -1539,24 +1376,14 @@
 			"description": "1|0: passes that ask for the compute queue run there, or on the graphics queue. Unset: the graphics queue on AMD, where the split submissions cost more than the overlap gains"
 		},
 		{
-			"name": "CS_ORG_AUTO_ALIAS",
-			"key": "org.auto_alias",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "org",
-			"description": "0: the render graph places every transient in its own memory (no automatic aliasing; manual pools still alias)"
-		},
-		{
 			"name": "CS_ORG_BINK_SHOT",
 			"key": "org.bink_shot",
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "org",
-			"description": ""
+			"description": "<n>[,<n>...]: the Present of each listed decoded Bink frame is saved as dclf-shots/bink-<n>.png"
 		},
 		{
 			"name": "CS_ORG_BUFFER_CENSUS",
@@ -1574,9 +1401,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "<version>, with native D3D12: load the Agility SDK of that D3D12SDKVersion (D3D12Core.dll from CS_ORG_D3D12_SDK_PATH, else Data/SKSE/Plugins/CommunityShaders/D3D12). Unset: the system runtime"
 		},
 		{
 			"name": "CS_ORG_D3D12_SDK_PATH",
@@ -1584,9 +1411,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "the folder CS_ORG_D3D12_SDK loads D3D12Core.dll from"
 		},
 		{
 			"name": "CS_ORG_DEFRAG",
@@ -1624,9 +1451,9 @@
 			"type": "int",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "<n>: the engine constants summary line's window (default 600 frames)"
 		},
 		{
 			"name": "CS_ORG_ENGINE_DRAW_TAP",
@@ -1644,19 +1471,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
-			"family": "org",
-			"description": ""
-		},
-		{
-			"name": "CS_ORG_GEOMETRY_MOVES",
-			"key": "org.geometry_moves",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "native modes: the engine's static geometry moves all the time, needed or not, to test who keeps its place. With org.relocation_poison a reader of the old place reads the pattern"
+			"description": "<n>: a debug mode of Exponential Height Fog's graph path (1, 2 or 5 to 9; docs/development/render-graph.md)"
 		},
 		{
 			"name": "CS_ORG_GRAPH_RESOURCES_FRAME",
@@ -1664,63 +1481,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
-			"family": "org",
-			"description": ""
-		},
-		{
-			"name": "CS_ORG_HOLD_SUBMITS",
-			"key": "org.hold_submits",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "0: the submission thread hands each group of epochs to the queue at once, also while the GPU has work ahead of it. Unset: it keeps them back meanwhile and submits them together (native mode)"
-		},
-		{
-			"name": "CS_ORG_LATE_RECORD",
-			"key": "org.late_record",
-			"type": "enum",
-			"default": "worker",
-			"choices": [
-				"inline",
-				"worker-join",
-				"worker"
-			],
-			"kind": "diagnostic",
-			"family": "org",
-			"description": "native mode: where inline late batches whose passes opt in (DCLF's CPU-pipeline sites, and with org.late_record_anchors the anchor families and late anchor passes) are recorded. inline: on the render thread after the commit; worker-join: on a late recording worker while the render thread waits (finds code bound to the render thread); worker (default): on a worker while the render thread goes on, the submission thread waiting for it"
-		},
-		{
-			"name": "CS_ORG_LATE_RECORD_ANCHORS",
-			"key": "org.late_record_anchors",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "org",
-			"description": "native mode, with org.late_record worker or worker-join. 1 (default): the anchor families (sky, water, precipitation, shadow mask, blood splatter) and the late anchor passes (fullscreen, dispatch, copy and depth copy steps, deferred clears and ranges, skeleton clears, terrain blending, grass collision, terrain shadows, dynamic cubemaps) may be recorded on a late recording worker. 0: they record on the thread that committed their run, and their batches stay there"
-		},
-		{
-			"name": "CS_ORG_LATE_RECORD_WORKERS",
-			"key": "org.late_record_workers",
-			"type": "int",
-			"default": "1",
-			"choices": [],
-			"kind": "other",
-			"family": "org",
-			"description": "with org.late_record worker or worker-join: how many late recording workers may record at once (default 1)"
-		},
-		{
-			"name": "CS_ORG_LEVEL_ORDER",
-			"key": "org.level_order",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "other",
-			"family": "org",
-			"description": "0: every graph runs its passes in authored order. Unset: by how many others they have to wait for, so that independent ones share their waits and overlap on the GPU"
+			"description": "<n>: at frame n, log which pass writes what another epoch reads"
 		},
 		{
 			"name": "CS_ORG_MISMATCH_FATAL",
@@ -1731,16 +1494,6 @@
 			"kind": "other",
 			"family": "org",
 			"description": "0: a frame anchor mismatch is not fatal (it is in every build but the Release profile)"
-		},
-		{
-			"name": "CS_ORG_MOVE_LOAD",
-			"key": "org.move_load",
-			"type": "int",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "org",
-			"description": "<n>: a load for measuring what moves cost: n 256 KB textures move at each relocation commit, and the relocation mover drains blocks all the time"
 		},
 		{
 			"name": "CS_ORG_NATIVE",
@@ -1776,16 +1529,6 @@
 			"description": "1: native mode: debug labels and object names without the validation layer, for profilers (RGP, Nsight); on D3D12 also AMD's marker extension; the AMD GPU capture's profile mode sets it"
 		},
 		{
-			"name": "CS_ORG_NATIVE_SYNC_PRESENT",
-			"key": "",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "org",
-			"description": "1: native: each present waits for the GPU to go idle, which tells a cross-frame memory reuse race from a GPU ordering bug"
-		},
-		{
 			"name": "CS_ORG_NATIVE_VALIDATION",
 			"key": "org.validation",
 			"type": "bool",
@@ -1816,16 +1559,6 @@
 			"description": "false: no on-disk pipeline cache (Data/ShaderCache/v3/pipelines-*.bin); every pipeline is built again each run"
 		},
 		{
-			"name": "CS_ORG_PRESENT_COPY_SKIP",
-			"key": "",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "org",
-			"description": "1 (development builds): the present keeps its barriers and skips its copy to the swap chain, for timing; the screen shows garbage"
-		},
-		{
 			"name": "CS_ORG_RAW_ACCESS_CHECK",
 			"key": "org.raw_access_check",
 			"type": "bool",
@@ -1841,9 +1574,9 @@
 			"type": "bool",
 			"default": "0",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "1|passes: the recordings kept across frames carry pass timestamps; lists: list timestamps only; 0: none. Unset: while the profiler has a reader"
 		},
 		{
 			"name": "CS_ORG_SHARED_CONSTANTS_CHECK",
@@ -1851,9 +1584,9 @@
 			"type": "bool",
 			"default": "0",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "1: after each epoch that uploads CS's shared constants, read the D3D11 buffers back and log whether the bytes match (stalls)"
 		},
 		{
 			"name": "CS_ORG_SHOT_PHYSSKY",
@@ -1861,9 +1594,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "apshadow|cubelum|cubetr|tracelum|tracetr|traceaux: a shot copies that Physical Sky texture as it is at the capture point; a small half-float one is also logged as hex"
 		},
 		{
 			"name": "CS_ORG_SHOT_TARGET",
@@ -1871,9 +1604,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "<n>: a shot copies engine render target n instead of the framebuffer, as it is at the capture point"
 		},
 		{
 			"name": "CS_ORG_SHUFFLE_PASSES",
@@ -1891,9 +1624,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "org",
-			"description": ""
+			"description": "1: Subsurface Scattering's albedo-free copy is a history texture, born cleared, outside the deferred stage's pool, to test whether it overwrites other memory"
 		},
 		{
 			"name": "CS_ORG_TAP_ERROR_TEST",
@@ -1901,9 +1634,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "org",
-			"description": ""
+			"description": "<frame>: one tap error at the first frame Begin from that frame on, to test the error policy and the menu's warning"
 		},
 		{
 			"name": "CS_ORG_TRIPWIRE_LOG",
@@ -1931,9 +1664,9 @@
 			"type": "bool",
 			"default": "0",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "org",
-			"description": ""
+			"description": "1: at startup, the Tripwire handles' self-test (refcounting, QueryInterface, GetDesc, debug names, forbidden calls, forwarding and unwrapping)"
 		},
 		{
 			"name": "CS_ORG_TRIPWIRE_WATCH_ALL",
@@ -1941,9 +1674,9 @@
 			"type": "bool",
 			"default": "0",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "1: guest resource, view, shader, state and query handles log the first use of every method per call site"
 		},
 		{
 			"name": "CS_ORG_VK_RESOURCE_HEAP",
@@ -1966,16 +1699,6 @@
 			"description": "org: ORG's allocator counts beside DXVK's memory, for the VRAM heaps and texture streaming's budget"
 		},
 		{
-			"name": "CS_ORG_WINDOW_MOVES",
-			"key": "org.window_moves",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "other",
-			"family": "org",
-			"description": "graph modes (0 turns it off): the relocation mover empties the texture streaming pool's sparse blocks, copying each shown window to a block that stays on the GPU (org::relocation::Mover)"
-		},
-		{
 			"name": "CS_PAGE_HEAP_READS",
 			"key": "cs.page_heap_reads",
 			"type": "string",
@@ -1991,9 +1714,9 @@
 			"type": "int",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "how many times CS_PASS_SKIP's list is cycled (default 2)"
 		},
 		{
 			"name": "CS_PASS_SAMPLE",
@@ -2001,9 +1724,9 @@
 			"type": "bool",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "set: a sampler thread profiles the main thread during CS_PASS_SKIP runs and logs each thread's share of wall time"
 		},
 		{
 			"name": "CS_PASS_SKIP",
@@ -2011,9 +1734,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "cost attribution: the listed engine events' draws are dropped in turn (GpuEventTimers.cpp)"
 		},
 		{
 			"name": "CS_POSE_WATCH",
@@ -2031,9 +1754,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "<frames>: the profiling window's rolling averages, logged every that many collected frames, sorted by cost"
 		},
 		{
 			"name": "CS_REFERENCES_MAP_LOCK",
@@ -2056,24 +1779,14 @@
 			"description": "1: every five seconds, the driver's Reflex frame report (GPU busy time and frame period, simulation and submit to GPU end) in the log's [Reflex] lines"
 		},
 		{
-			"name": "CS_RENDERDOC_CAPTURE_DIR",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "a folder for RenderDoc's captures instead of the game's CommunityShaders/Captures, which lab slots clean after a run"
-		},
-		{
 			"name": "CS_RENDERDOC_DLL",
 			"key": "",
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "the RenderDoc DLL to load instead of the installed one"
 		},
 		{
 			"name": "CS_RENDERDOC_REF_ALL",
@@ -2081,29 +1794,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
-			"family": "cs",
-			"description": ""
-		},
-		{
-			"name": "CS_RHI_CENSUS",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "other",
-			"family": "cs",
-			"description": ""
-		},
-		{
-			"name": "CS_SCHED_STATS",
-			"key": "cs.sched_stats",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "1: every 10 s the log gives how long enqueues into the scheduler's arenas from threads outside them took (p50, p99, max); how busy the workers and host threads were; how often work waited while a thread that could take it idled (the timer thread samples it every millisecond); and each job class's runs, run and wait times and runners started"
+			"description": "0: RenderDoc's \"reference all resources\" option off (on by default: DXVK resources outlive its frame tracking)"
 		},
 		{
 			"name": "CS_SHADER_DXC",
@@ -2174,9 +1867,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "1: Streamline's verbose log"
 		},
 		{
 			"name": "CS_SNAPSHOT_CADENCE",
@@ -2214,9 +1907,9 @@
 			"type": "bool",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "0: Streamline loads neither DLSS nor DLSS-G (DLSS-G's plugin adds VK_NV_optical_flow even when DXVK runs on another vendor's GPU)"
 		},
 		{
 			"name": "CS_STREAMLINE_REFLEX",
@@ -2227,16 +1920,6 @@
 			"kind": "other",
 			"family": "cs",
 			"description": "0: Streamline does not load Reflex, PCL or DLSS-G (for Nsight captures)"
-		},
-		{
-			"name": "CS_SUBMIT_TRACE",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "<file>: BasicRHI's submission trace, with each submission's GPU begin and end, written to the file at every native present (RenderGraph/SubmitTraceFile.h)"
 		},
 		{
 			"name": "CS_TEST_CHAIN_HOOK",
@@ -2254,9 +1937,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "<seconds>: a worker thread faults that long after load, to test the crash dump path"
 		},
 		{
 			"name": "CS_TEST_HANG",
@@ -2264,9 +1947,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "<seconds>: that long after the watch starts, the render thread stalls past the watchdog's limit, to test the hang report (not in Release)"
 		},
 		{
 			"name": "CS_TEST_LIST_SWITCHES",
@@ -2314,19 +1997,9 @@
 			"type": "bool",
 			"default": "",
 			"choices": [],
-			"kind": "other",
-			"family": "cs",
-			"description": ""
-		},
-		{
-			"name": "CS_UPROF_STRICT",
-			"key": "",
-			"type": "bool",
-			"default": "",
-			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "1: CS_UPROF_WINDOW's resume and pause wait until uProf has acted on them (slow)"
+			"description": "1: the texture survey, which changes nothing; dclf:tex-census writes texture-census-<n>.json"
 		},
 		{
 			"name": "CS_UPROF_WINDOW",
@@ -2344,9 +2017,9 @@
 			"type": "bool",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "test",
 			"family": "cs",
-			"description": ""
+			"description": "1: frame generation and HDR stay on while the game window is unfocused"
 		},
 		{
 			"name": "CS_VK_CLIENT_PRIORITY",
@@ -2374,9 +2047,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "<module>=<priority>,...: with CS_VK_DRIVER_TRACE, a module's residency priority (docs/development/vram-spill-lab.md)"
 		},
 		{
 			"name": "CS_VK_SPILL",
@@ -2384,9 +2057,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "<module>,...: with CS_VK_DRIVER_TRACE, those modules' device memory in system memory from creation"
 		},
 		{
 			"name": "CS_VRAM_BUDGET_MIB",
@@ -2409,16 +2082,6 @@
 			"description": "1: the VRAM attribution's debug mode: creation call sites and ORG's allocation ledger"
 		},
 		{
-			"name": "CS_WRITER_OBSERVE",
-			"key": "cs.writer_observe",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "1: every value writer publishes beside today's reads, and the sampling job compares each due mover's live row and bone world transforms with its newest publish; the log's [DCLF] writer publish lines count every mismatch by writer and name what mismatched (WriterPublish.h)"
-		},
-		{
 			"name": "DXVK_CONFIG",
 			"key": "",
 			"type": "string",
@@ -2426,7 +2089,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own options; CS adds its compiler thread count (unless the value names one) and RenderDoc's options before DXVK reads it"
 		},
 		{
 			"name": "DXVK_DEBUG",
@@ -2446,7 +2109,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own: VRAM Budget's Defer Texture Allocation setting writes 0 here when it is off; a value already set stays"
 		},
 		{
 			"name": "DXVK_DEVICE_MEMORY_REPORT",
@@ -2454,9 +2117,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own: 1 logs the driver's own memory by object type every 10 s"
 		},
 		{
 			"name": "DXVK_FILTER_DEVICE_NAME",
@@ -2476,7 +2139,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own; CS sets 1 before DXVK loads, so DXVK exposes HDR colour spaces"
 		},
 		{
 			"name": "DXVK_HUD",
@@ -2484,9 +2147,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own: its HUD"
 		},
 		{
 			"name": "DXVK_LOG_LEVEL",
@@ -2494,9 +2157,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own: its log level"
 		},
 		{
 			"name": "DXVK_LOG_PATH",
@@ -2504,9 +2167,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own: where its logs go"
 		},
 		{
 			"name": "DXVK_PIPELINE_STATS",
@@ -2524,9 +2187,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own: where it dumps shaders; DCLF also writes each pipeline's pixel SPIR-V there, named by its label"
 		},
 		{
 			"name": "DXVK_VIEW_TRACE",
@@ -2534,9 +2197,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "dxvk",
-			"description": ""
+			"description": "DXVK's own (CS's build): 1 remembers freed views, so the hang report names the views freed while a stuck thread's registers point into them"
 		},
 		{
 			"name": "ORG_BLOCK_REPORT",
@@ -2574,9 +2237,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "<file>: at exit, ORG writes the newest graph's compile structure there, for its replay tests"
 		},
 		{
 			"name": "ORG_LATCH_OWNER_CHECK",
@@ -2762,9 +2425,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "0|1: D3D12's DRED off or on, over the default (on with the debug layer or crash markers)"
 		},
 		{
 			"name": "SARP_D3D12_GPU_VALIDATION",
@@ -2772,9 +2435,9 @@
 			"type": "bool",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "basicrhi",
-			"description": ""
+			"description": "1, with the D3D12 debug layer (org.validation): GPU-based validation too"
 		},
 		{
 			"name": "VK_INSTANCE_LAYERS",
@@ -2782,9 +2445,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "vk",
-			"description": ""
+			"description": "the Vulkan loader's own: layers to enable"
 		},
 		{
 			"name": "VK_LAYER_PATH",
@@ -2792,9 +2455,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "vk",
-			"description": ""
+			"description": "the Vulkan loader's own: where to look for layers"
 		},
 		{
 			"name": "VK_LOADER_DEBUG",
@@ -2802,9 +2465,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "vk",
-			"description": ""
+			"description": "the Vulkan loader's own: its debug log"
 		},
 		{
 			"name": "VK_LOADER_LAYERS_DISABLE",
@@ -2822,9 +2485,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "vk",
-			"description": ""
+			"description": "the Vulkan loader's own: the layers to enable (comma-separated globs)"
 		}
 	]
 }

@@ -195,7 +195,7 @@ measured with that bug, so their savings and frame times need measuring again. `
 With the fix (Dev-Fast, AE 1.6.1170, a save overlooking distant land, one run each): 1,103 MiB of game textures, against 4,633 MiB with
 streaming off. All 498 loads left to the engine succeeded, and terrain and tree LOD match streaming off by eye.
 
-Dev-Fast, AE 1.6.1170, RTX 5080, 3840x2160, `C:\Modding\MO2`, one run each unless noted.
+Dev-Fast, AE 1.6.1170, RTX 5080, 3840x2160, the AE lab instance, one run each unless noted.
 
 | Game textures in the VRAM dump | Whiterun | Dragonsreach after it |
 | --- | --- | --- |

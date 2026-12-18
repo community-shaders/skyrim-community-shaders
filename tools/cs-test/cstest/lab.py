@@ -1,6 +1,6 @@
 """Lab slots: copies of the game that run side by side, one game each (README "Lab").
 
-The lab folder (D:\\CSLab) sits on the game's volume, so the game's files hard-link into it:
+The lab folder (CS_TEST_LAB, paths.DEFAULT_LAB) sits on the game's volume, so the game's files hard-link into it:
 
     mods/<mod>/        copies of the MO2 mods that live on another volume; mods/_overwrite/ is MO2's overwrite folder
     ShaderCache/       the first shared shader cache; it seeds each stage's cache
@@ -836,7 +836,7 @@ class LaunchGate:
 
 
 def write_active(paths, run_id, label, slot, numbers):
-    """C:\\Modding\\CS-AB\\lab\\active\\<run id>.json: which slot a run uses and where its files are (perf-tools' trun.sh reads it)."""
+    """<root>\\lab\\active\\<run id>.json: which slot a run uses and where its files are (perf-tools' trun.sh reads it)."""
     path = paths.locks / "active" / f"{run_id}.json"
     locks.write_json(path, {"pid": os.getpid(), "run_id": run_id, "label": label, "slot": slot.number, "slots": numbers,
                             "home": str(slot.home), "skse": str(slot.skse), "log": str(slot.skse / LOG_FILE),

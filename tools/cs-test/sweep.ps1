@@ -5,7 +5,8 @@ param([string]$Configs = 'rx6600-sweep', [string]$Stage = 'p35', [string]$Label 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 # The run's status file is in its lab slot: lab\active\<run id>.json names it once the run has its slots.
-$active = "C:\Modding\CS-AB\lab\active"
+$labRoot = if ($env:CS_TEST_ROOT) { $env:CS_TEST_ROOT } else { & python -c "import sys; sys.path.insert(0, sys.argv[1]); from cstest import paths; print(paths.DEFAULT_ROOT)" $PSScriptRoot }
+$active = Join-Path $labRoot "lab\active"
 $status = $null
 $sets = @(); foreach ($s in ($Set -split ";" | Where-Object { $_ })) { $sets += @('--set', $s) }
 $job = Start-Job -ScriptBlock {

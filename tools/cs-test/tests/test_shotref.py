@@ -131,7 +131,9 @@ def test_ref_key_keeps_other_instances_apart():
     from types import SimpleNamespace
     from pathlib import Path
 
-    ae = SimpleNamespace(mo2=Path(r"C:\Modding\MO2"))
+    from cstest import paths
+
+    ae = SimpleNamespace(mo2=paths.DEFAULT_MO2)
     se = SimpleNamespace(mo2=Path(r"D:\MO2 installations\MO2 1.5.97 Dev"))
     assert shotref.ref_key(ae, "native-vulkan+quick", "start") == "native-vulkan+quick/start"
     assert shotref.ref_key(se, "native-vulkan+quick", "start") == "MO2 1.5.97 Dev:native-vulkan+quick/start"

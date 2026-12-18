@@ -1,7 +1,7 @@
 # VRAM under pressure: what a spill costs, and the priorities
 
 What it costs when a resource ends up in system memory, what the driver demotes first, and the tools to measure both. Measured
-2026-11-03 on an RTX 5080 at 3840x2160, Release profile, in `C:\Modding\MO2`.
+2026-11-03 on an RTX 5080 at 3840x2160, Release profile, in the AE lab instance.
 
 ## Summary
 
