@@ -614,8 +614,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 			EndWait::Sleep();
 			// Reflex's wake time is absolute: queued driver frees run first, in a budget under the sleeps it predicts, and the sleep is
 			// shorter by what they took.
-			static const bool s_reflexSlice = !Switches::Off("CS_FREE_SLICE_REFLEX");
-			const bool slice = s_reflexSlice && FreeSlice::On() && Streamline::GetSingleton()->ReflexSleepsRender();
+			const bool slice = FreeSlice::On() && Streamline::GetSingleton()->ReflexSleepsRender();
 			if (slice) {
 				FreeSlice::Begin(FreeSlice::Window::Reflex);
 				FreeSlice::Run();
@@ -636,9 +635,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 				const StallProbe::RenderScope probe(StallProbe::RenderPart::Reflex);
 				constexpr double kInactiveMs = 50.0;
 				// Queued driver frees run first, in the pace's known length; the sleep is shorter by what they took.
-				static const bool s_inactiveSlice = !Switches::Off("CS_FREE_SLICE_INACTIVE");
 				double sliceMs = 0.0;
-				if (s_inactiveSlice && FreeSlice::On()) {
+				if (FreeSlice::On()) {
 					FreeSlice::Begin(FreeSlice::Window::Inactive, kInactiveMs);
 					FreeSlice::Run();
 					sliceMs = FreeSlice::End();

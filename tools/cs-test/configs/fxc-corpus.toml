@@ -6,7 +6,7 @@ extends = ["base"]
 compile = 900
 
 [cs]
-fxc_request_dump = 'C:\Modding\CS-AB\fxc-corpus'
+fxc_request_dump = '<root>\fxc-corpus'  # <root> is the lab root (CS_TEST_ROOT)
 
 [[steps]]
 at = "world-ready"

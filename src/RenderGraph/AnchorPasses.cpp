@@ -278,7 +278,7 @@ namespace RenderGraph::AnchorPasses
 			// pins (LatchBlock). Its pipeline is the recording's pinned version. So a kept late batch keeps its list.
 			static constexpr bool kRecordKeyedBySkip = true;
 			// A late recording worker may record it: Record reads only its run, bindings and frame data.
-			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+			static constexpr bool kRecordOnWorker = true;
 
 			// A gated draw left closed this run is not recorded. A draw that clears its target is always recorded.
 			static bool SkipsAtExecution(const DrawBindings&, const DrawFrame& a_frame, const org::PassRecordContext& a_recording)
@@ -349,7 +349,7 @@ namespace RenderGraph::AnchorPasses
 			// As FullscreenPass: the run only through SkipsAtExecution and pinned latch regions.
 			static constexpr bool kRecordKeyedBySkip = true;
 			// A late recording worker may record it: Record reads only its run, bindings and frame data.
-			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+			static constexpr bool kRecordOnWorker = true;
 
 			// A gated dispatch left closed this run is not recorded.
 			static bool SkipsAtExecution(const DispatchBindings&, const SpecFrame<Dispatch>& a_frame, const org::PassRecordContext& a_recording)
@@ -428,7 +428,7 @@ namespace RenderGraph::AnchorPasses
 			// Its commands depend on the run only through SkipsAtExecution, so a kept late batch keeps its list.
 			static constexpr bool kRecordKeyedBySkip = true;
 			// A late recording worker may record it: Record reads only its run, bindings and frame data.
-			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+			static constexpr bool kRecordOnWorker = true;
 
 			// A gated copy left closed this run is not recorded.
 			static bool SkipsAtExecution(const CopyBindings&, const CopyFrame& a_frame, const org::PassRecordContext& a_recording)
@@ -588,7 +588,7 @@ namespace RenderGraph::AnchorPasses
 			// Its commands depend on the run only through SkipsAtExecution, as CopyPass's.
 			static constexpr bool kRecordKeyedBySkip = true;
 			// A late recording worker may record it: Record reads only its run, bindings and frame data.
-			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+			static constexpr bool kRecordOnWorker = true;
 
 			static bool SkipsAtExecution(const DepthCopyBindings&, const DepthCopyFrame& a_frame, const org::PassRecordContext& a_recording)
 			{

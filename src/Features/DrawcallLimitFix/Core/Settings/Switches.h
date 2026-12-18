@@ -19,7 +19,6 @@ namespace DCLF
 		// Features: unset is DCLF's full featureset; the startup log names a run that narrows one.
 		Dclf,
 		Shrink,
-		FrameValuesStaging,
 		Cull,
 		CpuPipeline,
 		CpuRecord,
@@ -49,7 +48,7 @@ namespace DCLF
 	 * @brief A switch's value from the environment, else from the switches file, else empty.
 	 * The file is <Documents>\My Games\Skyrim Special Edition\SKSE\CommunityShaders-DCLF.ini, flat NAME=value lines.
 	 * It exists because Mod Organizer 2 hands the game its own environment block, so a launcher's exported switches never arrive.
-	 * The render graph's CS_ORG_* switches are read from the environment only, matching RenderGraphRuntime.
+	 * The render graph's CS_ORG_* switches are not in this list: RenderGraphRuntime reads them through ::Switches.
 	 * Every switch is read once, on first use of any, so none can change under a running frame.
 	 */
 	const std::string& SwitchValue(Switch a_switch);

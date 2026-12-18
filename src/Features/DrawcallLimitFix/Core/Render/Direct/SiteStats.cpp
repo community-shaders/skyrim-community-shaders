@@ -1,5 +1,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Direct/SiteStats.h"
 
+#include "Utils/Switches.h"
+
 #include <rhi_helpers.h>
 
 #include <array>
@@ -91,10 +93,7 @@ namespace DCLF::Direct::SiteStats
 
 	bool Enabled()
 	{
-		static const bool enabled = [] {
-			char value[8]{};
-			return ::GetEnvironmentVariableA("CS_DCLF_SITE_STATS", value, sizeof(value)) && value[0] == '1';
-		}();
+		static const bool enabled = ::Switches::On("CS_DCLF_SITE_STATS");
 		return enabled;
 	}
 

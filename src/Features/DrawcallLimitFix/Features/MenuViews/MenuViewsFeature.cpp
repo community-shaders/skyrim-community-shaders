@@ -54,23 +54,11 @@ namespace DCLF::Features::MenuViews
 													   Menu3DRender::func.address() != 0, LocalMapRender::func.address() != 0));
 		}
 
-		/** @brief CS_DCLF_WORLD_MEMBRANES as read at install: whether CS draws the world's membranes. */
-		bool g_worldMembranes = true;
-
-		void Install(Api::InstallContext& a_context)
+		void Install(Api::InstallContext&)
 		{
 			// The frame may render on CS's render thread, so the game half copies the scene graph and the effect data into the frame
 			// ticket (TicketPart::WorldMembranes).
-			const auto worldMembranes = a_context.RegisterSwitch({ .name = "CS_DCLF_WORLD_MEMBRANES", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Never,
-				.description = "1 (default): CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the "
-							   "deferred composite, from the game half's copy. 0: graph modes draw none",
-				.after = "CS_DCLF_PLAIN_SNOW_SPARKLE" });
-			a_context.RegisterSwitch({ .name = "CS_DCLF_WORLD_MEMBRANES_DUMP", .kind = Api::SwitchKind::Diagnostic,
-				.description = "N: the log gives every draw's latched constants and the frame rows of the first frame with N world membrane draws or more",
-				.after = "CS_DCLF_WORLD_MEMBRANES" });
-			g_worldMembranes = SwitchValue(worldMembranes) != "0";
-			if (g_worldMembranes)
-				Scenes::Native::RegisterWorldMembranesCapture();
+			Scenes::Native::RegisterWorldMembranesCapture();
 			InstallSceneHooks();
 			Family::AddSetup("menu scenes", &Scenes::SceneDraws::Setup);
 		}
@@ -82,11 +70,6 @@ namespace DCLF::Features::MenuViews
 		{
 			return std::string("menu scenes: ") + Scenes::SceneDraws::Status();
 		}
-	}
-
-	bool WorldMembranesEnabled()
-	{
-		return g_worldMembranes;
 	}
 
 	void DrawWorldMembranes()

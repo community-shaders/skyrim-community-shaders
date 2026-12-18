@@ -50,12 +50,6 @@ namespace rhi
 namespace RenderGraph
 {
 	using BuildManager = org::services::StagedBuilds;
-
-	/**
-	 * @brief Whether the anchor family passes and the late anchor passes may be recorded on a late recording worker
-	 * (a typed pass's RecordOnWorker()). Off (CS_ORG_LATE_RECORD_ANCHORS=0), they record on the thread that committed their run.
-	 */
-	bool AnchorPassesRecordOnWorker();
 }
 
 namespace org

@@ -593,9 +593,6 @@ void RenderDoc::ClearFrameCaptures()
 
 std::filesystem::path RenderDoc::GetCapturesPath() const
 {
-	// CS_RENDERDOC_CAPTURE_DIR moves the captures out of the game's folder, which cs-test's lab slots clean after a run.
-	if (auto dir = Switches::Path("CS_RENDERDOC_CAPTURE_DIR"); !dir.empty())
-		return dir;
 	return Util::PathHelpers::GetCommunityShaderPath() / "Captures";
 }
 

@@ -37,7 +37,7 @@ namespace FrameGen
 		/**
 		 * @brief At every present: copies kFRAMEBUFFER's slot (the frame, interface included) into DXVK's back buffer, in DXVK's stream,
 		 * inside the "CS present copy" GPU event. Nothing before the engine target set holds kFRAMEBUFFER (the engine then draws into
-		 * DXVK's back buffer). CS_ORG_PRESENT_COPY_SKIP=1 skips the copy. Render thread.
+		 * DXVK's back buffer). Render thread.
 		 */
 		void CopyFrame(IDXGISwapChain* a_swapChain) override;
 		/** @brief Flushes the frame's work to DXVK, as its present would. */

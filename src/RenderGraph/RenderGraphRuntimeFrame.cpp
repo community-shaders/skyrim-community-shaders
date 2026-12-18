@@ -4,7 +4,6 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraph/Frame/RevisionRecordings.h"
-#include "RenderGraph/Relocation/MoveLoad.h"
 #include "RenderGraphRuntimeInternal.h"
 #include "StallProbe.h"
 #include "Vram/BlockTrim.h"
@@ -145,36 +144,23 @@ namespace
 	* - The shared blocks and those of the textures loaded from files (org::MemoryGroup::StaticTextures), native mode: textures that are
 	*   only read, while video memory use is over the shared target (Vram/Target.h). A shared block with a buffer or a written texture in it never empties, so there is little to gain from
 	*   moving textures while there is room. CS_ORG_DEFRAG=1 compacts them always, 0 never.
-	* - CS_ORG_WINDOW_MOVES, on unless 0, any graph mode: the spill pool, whose texture streaming windows move by re-version. It is
-	*   the pool's only compaction.
+	* - Any graph mode: the spill pool, whose texture streaming windows move by re-version. It is the pool's only compaction.
 	*/
 	void StartMover(bool a_native)
 	{
 		static const bool always = Switches::On("CS_ORG_DEFRAG"), never = Switches::Off("CS_ORG_DEFRAG");
-		static const bool windows = !Switches::Off("CS_ORG_WINDOW_MOVES");
 		auto& mover = org::relocation::Mover::Get();
 		const bool shared = a_native && !never && (always || Vram::Target().Over());
 		if (mover.Running()) {
 			mover.SetSharedOn(shared);
 			return;
 		}
-		if (!windows && (!a_native || never))
-			return;
 		org::relocation::MoverSettings settings{};
 		settings.shared.on = shared;
-		settings.spill.on = windows;
+		settings.spill.on = true;
 		// Textures only: after a buffer move DCLF's scene set does not take the new device addresses before its frames draw
 		// (native Vulkan stops on an uncovered epoch, "addresses current false"), so buffers stay where they are.
 		settings.shared.moveBuffers = settings.spill.moveBuffers = false;
-		if (Switches::Number("CS_ORG_MOVE_LOAD")) {
-			settings.periodMilliseconds = 1;
-			settings.restSeconds = 0;
-			for (auto* pool : { &settings.shared, &settings.spill }) {
-				pool->startFreeFraction = 0.0;
-				pool->maxFill = 1.0;
-				pool->spare = 0.0;
-			}
-		}
 		mover.Start(settings);
 	}
 
@@ -236,7 +222,6 @@ void RenderGraphRuntime::SealPresented()
 		StartMover(impl->native);
 		// Short of memory, the frame placement closes its gaps without waiting for quiet.
 		impl->host->SetFramePlacementMemoryShort(Vram::Target().Over());
-		RenderGraph::Relocation::MoveLoadFrame();
 	}
 	// Empty allocator blocks go back to the driver over the video memory target.
 	if (impl && impl->host && FrameAnchors::IsRenderOwner())

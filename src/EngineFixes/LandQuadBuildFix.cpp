@@ -49,10 +49,6 @@ namespace
 
 void LandQuadBuildFix::Install()
 {
-	if (Switches::Off("CS_LAND_QUAD_BUILD")) {
-		logger::info("[Engine Fixes] {} off (CS_LAND_QUAD_BUILD=0)", GetName());
-		return;
-	}
 	stl::detour_thunk<AttachQuadMeshes>(REL::RelocationID(18334, 18750));
 	stl::detour_thunk<CreateQuadGeometry>(REL::RelocationID(18380, 18806));
 }

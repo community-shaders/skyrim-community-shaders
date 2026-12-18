@@ -130,7 +130,7 @@ namespace DCLF::Draws
 			// The commands depend on the run only through the answer below, so a kept late batch keeps its list while it holds.
 			static constexpr bool kRecordKeyedBySkip = true;
 			// A late recording worker may record it: Record reads only its run, bindings and frame data.
-			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+			static constexpr bool kRecordOnWorker = true;
 
 			/** @brief Asked only when the pass records at execution, which a range with several target sets does. */
 			static bool SkipsAtExecution(const DeferredBindings&, const DeferredPrepared& a_prepared, const org::PassRecordContext& a_recording)

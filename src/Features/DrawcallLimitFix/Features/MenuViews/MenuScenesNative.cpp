@@ -2661,8 +2661,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		 */
 		std::shared_ptr<const void> CaptureWorldMembranes()
 		{
-			if (!WorldMembranesEnabled())
-				return nullptr;
 			static std::deque<std::shared_ptr<WorldMembraneCapture>> retained;
 			while (!retained.empty() && retained.front().use_count() == 1)
 				retained.pop_front();
@@ -2794,8 +2792,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				logger::info("[DCLF] world membranes: a frame draws none: {} ({} shader effects)", a_why, a_effects);
 			}
 		};
-		if (!WorldMembranesEnabled())
-			return;
 		// The game half's copy: the effect data's attach walk (AE 17330) gave the effects' Lighting geometries the shared effect data,
 		// which adds their membrane pass.
 		const auto* captured = static_cast<const WorldMembraneCapture*>(TicketPartOf(TicketPart::WorldMembranes));
@@ -2840,38 +2836,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				RefuseWorldMembrane(*facts.geometry, detail.starts_with("no shader") ? kBuilding : why, detail);
 		}
 		const auto draws = run->draws.size();
-		// CS_DCLF_WORLD_MEMBRANES_DUMP=N logs every draw's latched constants and the frame rows of the first frame with N draws or more.
-		{
-			static const std::uint64_t dumpAt = std::strtoull(RegisteredSwitchValue("CS_DCLF_WORLD_MEMBRANES_DUMP").c_str(), nullptr, 10);
-			static std::atomic_flag dumped;
-			if (dumpAt && draws >= dumpAt && !dumped.test_and_set()) {
-				const auto rows = [&](const char* a_what, const float (*a_rows)[4], std::size_t a_count) {
-					for (std::size_t i = 0; i < a_count; ++i)
-						logger::info("[DIAG] membrane   {} c{}: {} {} {} {}", a_what, i, a_rows[i][0], a_rows[i][1], a_rows[i][2], a_rows[i][3]);
-				};
-				for (std::size_t d = 0; d < run->draws.size(); ++d) {
-					const auto& draw = run->draws[d];
-					if (draw.latchOffset == ~0u || draw.latchOffset + sizeof(EffectSceneConstants) > run->latch.size())
-						continue;
-					EffectSceneConstants c;
-					std::memcpy(&c, run->latch.data() + draw.latchOffset, sizeof(c));
-					logger::info("[DIAG] membrane draw {}: descriptors {:#x} {:#x} {:#x} {:#x} renderToUI {} alphaTestRef {} textures {} {} {} {} {} samplers {} {} {} {} {}", d,
-						c.descriptors[0], c.descriptors[1], c.descriptors[2], c.descriptors[3], c.renderToUI, c.alphaTestRef, c.textures[0], c.textures[1], c.textures[2],
-						c.textures[3], c.textures[4], c.samplers[0], c.samplers[1], c.samplers[2], c.samplers[3], c.samplers[4]);
-					rows("vsTechnique", c.vsTechnique, kEffectVSTechniqueRows);
-					rows("vsMaterial", c.vsMaterial, kEffectVSMaterialRows);
-					rows("vsGeometry", c.vsGeometry, kEffectVSGeometryRows);
-					rows("psTechnique", c.psTechnique, kEffectPSTechniqueRows);
-					rows("psMaterial", c.psMaterial, kEffectPSMaterialRows);
-					rows("psGeometry", c.psGeometry, kEffectPSGeometryRows);
-					if (d == 0 && draw.frameOffset != ~0u && draw.frameOffset + kFrameBytes <= run->latch.size()) {
-						float frameRows[kFrameRows][4];
-						std::memcpy(frameRows, run->latch.data() + draw.frameOffset, kFrameBytes);
-						rows("frame", frameRows, kFrameRows);
-					}
-				}
-			}
-		}
 		bool taken = false;
 		if (draws)
 			taken = SceneDraws::Hand(std::move(run));

@@ -110,7 +110,7 @@ namespace DCLF::Features::Water::WaterDraws
 		public:
 			// A late recording worker may record it: Record reads its run's committed draws (Find/Skips by Run()), latches by run,
 			// and the client's caches, which stay unchanged until the next frame begins.
-			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
+			static constexpr bool kRecordOnWorker = true;
 
 			explicit WaterPass(std::shared_ptr<Client> a_client) :
 				client(std::move(a_client)) {}

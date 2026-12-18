@@ -5,6 +5,10 @@ a copy of the game built from the Mod Organizer 2 profile (see Lab).
 The contract with the game is in `docs/development/testing.md`. To choose a tool for a problem, or to set cs-test up on another
 machine, start with [docs/development/debugging.md](../../docs/development/debugging.md).
 
+Paths below use `<root>` for the lab root (`CS_TEST_ROOT`: runs, stages, locks), `<lab>` for the slot folder (`CS_TEST_LAB`) and
+`<MO2>` for the Mod Organizer 2 instance (`CS_TEST_MO2`). Their defaults are the lab machine's, in `cstest/paths.py`; machine
+settings without an environment variable (slot count, `tracy_dir`) go in `<root>\lab\settings.json`.
+
 Python 3.13, standard library only. The tests need pytest (`python -m pip install pytest`).
 
 ```
@@ -30,11 +34,11 @@ check-schema [<CommunityShaders-Switches.json>]
 - **stage** mirrors a build into the MO2 mod `CS AB <name>` and deletes stale files. A run copies the stage into its slot; the
   stage's own lock keeps the two apart, so staging never waits for a game.
   - From a worktree: `build/<preset>/CommunityShaders.dll`, `.pdb` and `CommunityShadersCrashDump.exe` go to `SKSE/Plugins`; `package/Shaders` and every `features/*/Shaders` go to `Shaders`.
-  - The first stage of a name needs `--base-aio` (or `C:\Modding\CS-AB\aio\<name>`) for the files a DLL build lacks.
+  - The first stage of a name needs `--base-aio` (or `<root>\aio\<name>`) for the files a DLL build lacks.
   - From an AIO folder: the whole folder.
   - From a worktree it first runs the worktree's `tools/re/address_audit.py` against the instance's Address Library mod and
     refuses the stage on a miss (`--no-address-audit` skips it; docs/development/testing.md, "Address Library audit").
-  - It writes `C:\Modding\CS-AB\stages\<name>.json`: the git shas of CS, `extern/OpenRenderGraph` and `extern/BasicRHI`, and the DLL's sha256 and time.
+  - It writes `<root>\stages\<name>.json`: the git shas of CS, `extern/OpenRenderGraph` and `extern/BasicRHI`, and the DLL's sha256 and time.
 - **run** resolves the config, prints its difference from `base`, and runs it. It prints one summary line and writes `result.json`.
   - `--dry-run` prints the resolved JSON and touches nothing.
   - The exit code is 0 only for `passed`.
@@ -52,7 +56,7 @@ check-schema [<CommunityShaders-Switches.json>]
 - **schema** copies the game's switch dump (by default the newest run folder's) to `switches.json`, the schema, and lists what changed. It refuses a dump made with DCLF off.
 - **check-schema** compares `switches.json` with the game's switch dump. It changes nothing.
 
-A run's name is `<config>` or `a+b`. A run folder is `C:\Modding\CS-AB\runs\<MMdd-HHmmss>-<stage>-<config>[-<label>]`.
+A run's name is `<config>` or `a+b`. A run folder is `<root>\runs\<MMdd-HHmmss>-<stage>-<config>[-<label>]`.
 
 ## Configs
 
@@ -62,6 +66,7 @@ Configs are `configs/*.toml`. A config may `extends = ["base", ...]`; each file 
 - `--set` values are TOML when they parse (`true`, `12`, `[...]`), else plain text: `--set game.save=MySave`, `--set 'steps=[{at="world-ready", frames=5, do="exit"}]'`.
 - `<table>.*` (in `--set`, `--base` and `--vary`) matches only that table's sweep keys: the features.
 - A key that is not in the schema, a wrong type, or an unknown `[env]` name is a config error before launch.
+- `<root>` in a switch's value becomes the lab root at launch, so a config can name a folder there without a machine path.
 
 The shipped configs:
 
@@ -347,7 +352,7 @@ shot_refs = ["start"]   # about 30 configs set it (grep shot_refs configs/); men
 ```
 
 - The reference is per run name and shot: `native-vulkan+quick/start` and `guest+quick/start` are separate. `refs.json`
-  (in the repo) maps each key to a PNG's sha256 and the run it came from. The PNGs are in `<root>\refs` (`C:\Modding\CS-AB\refs`),
+  (in the repo) maps each key to a PNG's sha256 and the run it came from. The PNGs are in `<root>\refs`,
   named by their sha256. `CS_TEST_REFS` moves the manifest.
 - `ref accept <run>` makes a passed run's shots the references: the config's `shot_refs` (else every shot), or `--shot`.
   Nothing accepts a reference by itself. Look at the shots first, and commit `refs.json`.
@@ -629,7 +634,7 @@ Do not edit `switches.json` by hand. A new typed key is a `.key` on the table's 
 ## Lab
 
 Each game runs from a lab slot, so several run at once (the idea comes from Oculory's Save Lab). The lab folder is
-`D:\CSLab` (`CS_TEST_LAB`), on the game's volume so the game's files hard-link:
+`<lab>` (`CS_TEST_LAB`), on the game's volume so the game's files hard-link:
 
 - `mods\<mod>\`: copies of the profile's enabled mods (and `_overwrite\`, MO2's overwrite folder, without its shader cache and
   RenderDoc captures), because the mods are on C: and a hard link cannot cross volumes. Each run brings them up to date; with
@@ -685,7 +690,7 @@ goes into every slot's `SKSE\Plugins`. It loads first, since SKSE loads plugins 
 
 It is not part of Community Shaders: a run may stage another branch or an old revision, and those would lack it.
 
-**Slots.** `--slots N` (else `CS_TEST_SLOTS`, else `C:\Modding\CS-AB\lab\settings.json`'s `"slots"`, else 3) is how many runs
+**Slots.** `--slots N` (else `CS_TEST_SLOTS`, else `<root>\lab\settings.json`'s `"slots"`, else 3) is how many runs
 go at once. A run takes the first free slot (`lab\slot-<n>.lock`); `--wait S` waits for one. An exclusive run takes every slot,
 so no other game runs beside it: `run.exclusive = true` (the perf and VRAM configs, `fg-dlss`), and every run with `game.uncapped` or
 `fg.presentmon`. A run that turns frame generation on (an `fg` step or the saved setting, such as `core-validation`) also takes
@@ -705,7 +710,7 @@ reads it empty. Every plugin has its own CommonLib build, so the gate is what ma
 `lab\active\<run id>.json` names a running run's slot, home, log and status file (perf-tools' `trun.sh` reads it).
 
 **SE 1.5.97.** The same tool runs the SE instance with its own lab and documents, sharing the locks:
-`CS_TEST_MO2="D:\MO2 installations\MO2 1.5.97 Dev" CS_TEST_LAB=D:\CSLab-SE CS_TEST_DOCUMENTS=D:\CSLab-SE\documents`. Stage and run
+`CS_TEST_MO2="<SE MO2 instance>" CS_TEST_LAB=<SE lab> CS_TEST_DOCUMENTS=<SE lab>\documents`. Stage and run
 as usual. The SE profile has no Start On Save, so name a save in the private documents (`--set game.save=SETest`), or coc from the
 main menu in the steps. The SE game folder ships its own `d3dcompiler_47.dll`, so its first run compiles every shader again. Turn
 off TressFXSSE there (`game.mods_off`): it crashed the game at start-up. Add `*TerrainHelper.esp` to the SE profile's
@@ -720,7 +725,7 @@ other about CPU use: the hold below does it. The director keeps the roster.
 
 **Shader caches.** Leads never cold-compile the shader set. Either reuse a stage whose shared cache is warm (one a run put
 back recently, from sources close to the lead's), or start a new stage name: its cache is seeded from the stage cache a run put
-back last (`status` shows each stage's generation; `D:\CSLab\ShaderCaches\<stage>.json`'s time says when). Don't reuse an old
+back last (`status` shows each stage's generation; `<lab>\ShaderCaches\<stage>.json`'s time says when). Don't reuse an old
 stage name whose cache predates the current sources by days: pick a new name instead. Keep `build.shader_cache` at its default
 (`warm`); `cold` is only for runs that test compiling itself, and `private` for runs that must not change the shared cache.
 A lead's first run on a stage should log "shader cache from stage ...'s shared one", not a long compile.
@@ -758,7 +763,7 @@ A hold lasts at most 60 minutes; take it again to renew it. It counts as release
 who does once a minute. `roster` prints the leads; the director sets them with `roster set <name> active|finished "<note>"`.
 A lead listed as finished cannot take a hold.
 
-**Files.** Both live beside the slot locks, in `<root>\lab` (`C:\Modding\CS-AB\lab`, or `CS_TEST_ROOT`), so every worktree sees
+**Files.** Both live beside the slot locks, in `<root>\lab`, so every worktree sees
 the same ones: `hold.json` (the hold and the queue, written with a temporary file and a rename under `hold.lock`) and
 `active-leads.txt` (one lead per line: name, state, note).
 

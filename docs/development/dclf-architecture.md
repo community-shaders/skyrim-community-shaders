@@ -1072,8 +1072,7 @@ are the scene set's.
     bytes bound any upload. Each upload gets a region of its own, twice the recent peak (about 4 MB in a city), and `Kick` lends it
     the overflow region, which holds the bound (about 32 MB), when no earlier upload may still read it; otherwise the own region
     holds the bound. A delta whose runs outgrow its table is sent whole, which always fits. The own regions are in the frame arena's
-    memory, device-local where the device has it (`CS_DCLF_FV_STAGING=host` moves them to host memory: about 3x the scatter's GPU
-    time); the overflow is in host memory, since only a load's whole writes or a burst use it.
+    memory, device-local where the device has it (host memory costs about 3x the scatter's GPU time); the overflow is in host memory, since only a load's whole writes or a burst use it.
 -   **Growth.** Rows past a version's size wait for the revision that holds them; nothing is copied to a bigger buffer by
     FrameValues. A shading field whose value names another row set's row (`ShadingFieldContribution::rowsOf`, `rowWord`) keeps its
     earlier bytes while the frame's version lacks that row (`HoldFields`), so a draw never reads past a version. The frame values

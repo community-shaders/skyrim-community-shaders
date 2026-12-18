@@ -121,6 +121,13 @@ namespace Switches
 			else if (const auto inFile = File().find(name); inFile != File().end())
 				value = inFile->second;
 		}
+#if defined(CS_RELEASE_PROFILE)
+		// Release builds take no lab test hooks: a switch the table marks as a test reads as unset.
+		if (const auto* row = Testing::SwitchRegistry::Find(name); value && row && row->kind == Testing::SwitchRegistry::Kind::Test) {
+			logger::warn("[Switches] {} is a lab test switch, which Release builds ignore", name);
+			value = std::nullopt;
+		}
+#endif
 		state.values.emplace(std::move(name), value);
 		return value;
 	}

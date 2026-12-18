@@ -33,7 +33,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		constexpr double kLimiterMarginMs = 0.25;
 		// After a present the render thread did not make: a menu's or a loading screen's thread, where a hitch is not seen.
 		constexpr double kUnroutedMs = 2.0;
-		// Force: the queue holds this much, this many entries, or its oldest entry is ForcePresents() presents old.
+		// Force: the queue holds this much, this many entries, or its oldest entry is kForcePresents presents old.
 		constexpr std::uint64_t kForceBytes = 128ull << 20;
 		constexpr std::uint32_t kForceCount = 64;
 		// Drain: this many entries or this much memory (kDrainBytes or kDrainBudgetShare of the budget, the larger).
@@ -47,21 +47,10 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		constexpr double kOverrunNoiseMs = 0.05;
 		constexpr std::uint64_t kStatsPresents = 600;
 
-		double FloorMs()
-		{
-			static const double s_ms = [] {
-				const std::string value = Switches::Value("CS_FREE_SLICE_MIN_MS");
-				const double ms = value.empty() ? 0.0 : std::strtod(value.c_str(), nullptr);
-				return ms > 0.0 ? ms : 0.25;
-			}();
-			return s_ms;
-		}
-
-		std::uint64_t ForcePresents()
-		{
-			static const std::uint64_t s_presents = (std::max)(Switches::Number("CS_FREE_SLICE_FORCE_PRESENTS", 60), std::uint64_t{ 1 });
-			return s_presents;
-		}
+		// The slice's budget when the render thread has no wait to free in (Floor): only frees estimated to fit it run.
+		constexpr double kFloorMs = 0.25;
+		// A queued free this many presents old makes the next slice free the oldest entry even when it does not fit the budget (Force).
+		constexpr std::uint64_t kForcePresents = 60;
 
 		enum class Level : std::uint8_t
 		{
@@ -173,7 +162,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		State g_state;
 		std::atomic_flag g_consuming = ATOMIC_FLAG_INIT;
 
-		// 0 not decided yet, 1 on, 2 off.
+		// 0 not decided yet (no native device), 1 on.
 		std::atomic<int> g_on{ 0 };
 		std::atomic<bool> g_drainRequested{ false };
 		std::atomic<std::uint64_t> g_budget{ 0 };
@@ -270,11 +259,6 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		const int on = g_on.load(std::memory_order_acquire);
 		if (on)
 			return on == 1;
-		static const bool s_switch = !Switches::Off("CS_FREE_SLICE");
-		if (!s_switch) {
-			g_on.store(2, std::memory_order_release);
-			return false;
-		}
 		if (!Native::Active())
 			return false;
 		const auto device = Native::Device();
@@ -283,7 +267,7 @@ namespace RenderGraph::Engine::Native::FreeSlice
 		int expected = 0;
 		if (g_on.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
 			device->Get().SetDeferredFrees(true);
-			logger::info("[ORG native] driver memory frees run in the render thread's waits (CS_FREE_SLICE=0: where the memory is released)");
+			logger::info("[ORG native] driver memory frees run in the render thread's waits");
 		}
 		return g_on.load(std::memory_order_acquire) == 1;
 	}
@@ -357,15 +341,15 @@ namespace RenderGraph::Engine::Native::FreeSlice
 			s.items = freed;
 			s.bytes = stats.bytes[0] + stats.bytes[1];
 			s.empty = true;
-		} else if (stats.bytes[0] + stats.bytes[1] >= kForceBytes || stats.count >= kForceCount || age >= ForcePresents()) {
+		} else if (stats.bytes[0] + stats.bytes[1] >= kForceBytes || stats.count >= kForceCount || age >= kForcePresents) {
 			s.level = Level::Force;
-			s.budgetMs = (std::max)(target, FloorMs());
+			s.budgetMs = (std::max)(target, kFloorMs);
 		} else if (target > 0.0) {
 			s.level = Level::Slack;
 			s.budgetMs = target;
 		} else {
 			s.level = Level::Floor;
-			s.budgetMs = FloorMs();
+			s.budgetMs = kFloorMs;
 		}
 	}
 

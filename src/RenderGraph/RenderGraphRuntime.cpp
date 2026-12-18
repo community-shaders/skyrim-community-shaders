@@ -12,7 +12,6 @@
 #include "RenderGraphRuntimeInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
 #include "RenderGraph/PassSizes.h"
-#include "RenderGraph/Relocation/MoveLoad.h"
 
 namespace
 {
@@ -216,12 +215,6 @@ RenderGraphRuntime::DeviceDescription RenderGraphRuntime::Describe()
 	return describedDevice;
 }
 
-bool RenderGraph::AnchorPassesRecordOnWorker()
-{
-	static const bool onWorker = !Switches::Off("CS_ORG_LATE_RECORD_ANCHORS");
-	return onWorker;
-}
-
 namespace RenderGraph::RuntimeDetail
 {
 	void FaultIsFatal(std::string_view a_what)
@@ -273,13 +266,6 @@ std::shared_ptr<org::Runtime> RenderGraphRuntime::CreateOrgRuntime(const rhi::De
 		auto settings = org::runtime::GetOpenRenderGraphSettings();
 		settings.autoAliasEnableLogging = true;
 		org::runtime::SetOpenRenderGraphSettings(settings);
-	}
-	// Diagnostic: CS_ORG_AUTO_ALIAS=0 places every transient in its own memory (AutoAliasMode::Off); manual pools still alias.
-	if (Switches::Off("CS_ORG_AUTO_ALIAS")) {
-		auto settings = org::runtime::GetOpenRenderGraphSettings();
-		settings.autoAliasMode = 0;
-		org::runtime::SetOpenRenderGraphSettings(settings);
-		logger::info("[ORG] automatic transient aliasing off (CS_ORG_AUTO_ALIAS=0)");
 	}
 	// CS_ORG_PASS_STATISTICS=0: no pass timestamps and no readback of them. The statistics take this when the runtime below creates them.
 	// On in every build: while the profiler is idle the kept recordings write no timestamps (FollowProfilerTimestamps), and the
@@ -352,9 +338,6 @@ bool RenderGraphRuntime::Initialize()
 		// Native mode checked its device when it made it.
 		RenderGraph::RequireDeviceFeatures(state->device->Get());
 	}
-	// CS_SUBMIT_TRACE=<file> turns on BasicRHI's submission trace before any list is recorded, so every kept list is named.
-	if (Switches::IsSet("CS_SUBMIT_TRACE"))
-		rhi::submittrace::Enable(true);
 	if ((*state->device)->CreateTimeline(state->nativeTimelines, 0, "CS native timeline lookup") != rhi::Result::Ok || !state->nativeTimelines)
 		return disable("BasicRHI could not create a timeline on DXVK's Vulkan device");
 
@@ -607,7 +590,6 @@ namespace
 		desc.name = "Engine::Geometry";
 		if (!a_native)
 			desc.largestInPage = 0;
-		desc.always = Switches::On("CS_ORG_GEOMETRY_MOVES");
 		if (Switches::IsSet("ORG_RELOCATION_OVERLAP_CHECK"))
 			desc.check = Switches::On("ORG_RELOCATION_OVERLAP_CHECK");
 		if (Switches::IsSet("ORG_RELOCATION_POISON"))
@@ -625,7 +607,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 			auto settings = org::runtime::GetOpenRenderGraphSettings();
 			settings.useAsyncCompute = asyncCompute;
 			settings.passShuffleSeed = std::strtoull(Switches::Value("CS_ORG_SHUFFLE_PASSES").c_str(), nullptr, 10);
-			settings.passOrder = Switches::Off("CS_ORG_LEVEL_ORDER") ? org::runtime::PassOrder::Authored : org::runtime::PassOrder::ByLevel;
+			settings.passOrder = org::runtime::PassOrder::ByLevel;
 			// Memcheck's content checks look between passes: one pass per batch, and the compute queue's passes on the graphics queue.
 			if (const auto* memcheck = rhi::memcheck::Active(); memcheck && memcheck->serial) {
 				settings.useAsyncCompute = false;
@@ -658,7 +640,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// Tickets queued together share queue submissions where they can.
 		desc.mergeTicketSubmissions = state->native;
 		// The group stays open while the GPU has enough queued anyway: fewer, longer submissions.
-		desc.holdTicketSubmissions = state->native && !Switches::Off("CS_ORG_HOLD_SUBMITS");
+		desc.holdTicketSubmissions = state->native;
 		// The seal queues on the submission thread after the frame's epochs. Native mode queues the present there too, and the
 		// render thread waits only when the previous present is still queued.
 		desc.queuedSeals = true;
@@ -805,22 +787,10 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 			logger::info(
 				"[ORG] native: no external epochs; every epoch submits directly, and passes recorded at execution are recorded "
 				"inline into their epoch's command list");
-			// CS_ORG_LATE_RECORD: where the late batches whose passes opt in are recorded (DCLF's CPU-pipeline sites).
-			using LateRecording = org::GraphHost::LateRecording;
-			auto lateRecording = LateRecording::Worker;
-			if (Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "inline"))
-				lateRecording = LateRecording::Inline;
-			else if (Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker-join"))
-				lateRecording = LateRecording::WorkerJoin;
-			else if (Switches::IsSet("CS_ORG_LATE_RECORD") && !Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker"))
-				logger::warn("[ORG] CS_ORG_LATE_RECORD={} is not inline, worker-join or worker; late batches are recorded on a worker", Switches::Value("CS_ORG_LATE_RECORD"));
-			if (lateRecording != LateRecording::Inline) {
-				const auto workers = static_cast<std::uint32_t>((std::max<std::uint64_t>)(Switches::Number("CS_ORG_LATE_RECORD_WORKERS", 1), 1));
-				state->host->SetLateRecordingConcurrency(workers);
-				state->host->SetLateRecording(lateRecording);
-				logger::info("[ORG] late batches whose passes opt in are recorded on {} late recording worker(s){}", workers,
-					lateRecording == LateRecording::WorkerJoin ? ", the render thread waiting for each (worker-join)" : "");
-			}
+			// The late batches whose passes opt in (DCLF's CPU-pipeline sites, the anchor families) are recorded on a late recording worker.
+			state->host->SetLateRecordingConcurrency(1);
+			state->host->SetLateRecording(org::GraphHost::LateRecording::Worker);
+			logger::info("[ORG] late batches whose passes opt in are recorded on a late recording worker");
 		}
 		if (!state->native) {
 			state->inStreamEpochs = epochs;
@@ -927,7 +897,6 @@ void RenderGraphRuntime::Shutdown()
 		return;
 	// No more polls of DXVK's moves. Registrations still alive keep the source until they go.
 	RenderGraph::Relocation::DxvkSource::Uninstall();
-	RenderGraph::Relocation::StopMoveLoad();
 	// Let the build thread finish and drop unattached graphs before anything of the host goes.
 	if (impl->builds)
 		impl->builds->Shutdown();

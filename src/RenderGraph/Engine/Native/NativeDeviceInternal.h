@@ -781,8 +781,6 @@ namespace RenderGraph::Engine::Native
 			/** @brief After a_slot's last present finished on the GPU: hands its copy's time to GpuTimingSource. */
 			void ReadPresentTimer(uint32_t a_slot);
 
-			/** @brief CS_ORG_PRESENT_COPY_SKIP=1 (development builds): the present keeps its barriers and skips its copy, for timing. */
-			static bool SkipPresentCopy();
 
 			/** @brief The slot's current version as a present copies it. Empty when it has no readable description. Under presentLock. */
 			PresentSource CurrentSource() const;

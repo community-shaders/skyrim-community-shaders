@@ -17,7 +17,7 @@ valid. No rule knows a pass or a host by name.
 
 -   **Order.** Passes that conflict on a resource always keep their authored order. The others run as authored too, or level by
     level (`PassOrder`, described in ORG's `docs/persistent-epochs.md`): independent passes then wait together, once, and overlap
-    on the GPU. CS orders them by level. `CS_ORG_LEVEL_ORDER=0` keeps the authored order, to compare the two.
+    on the GPU. CS orders them by level.
 -   **Read groups.** Reads of a texture in the same layout on one queue do not wait for each other. They share one barrier, which
     names every stage that reads. The same goes for reads of a buffer.
 -   **Wait groups.** A wait group is a run of passes in one batch where no pass depends on another. All their barriers are recorded
@@ -28,7 +28,7 @@ valid. No rule knows a pass or a host by name.
     gain a little. It would need events for each recorded list, and the host's estimate of each pass's time.
 -   **Submissions.** A submission costs the GPU some time. While the GPU still has work queued, the submission thread keeps tickets
     back and submits them together (`SubmitHold` in ORG). It never waits for a fixed time, and never keeps back work that something
-    waits for, such as a present. `CS_ORG_HOLD_SUBMITS=0` turns this off.
+    waits for, such as a present. Native modes hold tickets; guest mode does not.
 -   **Compute queue.** Passes that prefer it run on the graphics queue on AMD cards, where the waits between the queues cost more
     than the overlap gains. `CS_ORG_ASYNC_COMPUTE` sets it for any card.
 

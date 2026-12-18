@@ -20,9 +20,15 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cs-test'))
+from cstest.paths import DEFAULT_MO2, DEFAULT_ROOT  # noqa: E402
+
+# The Mod Organizer 2 instance and lab root, as cs-test finds them (CS_TEST_MO2, CS_TEST_ROOT).
+MO2 = os.environ.get('CS_TEST_MO2', str(DEFAULT_MO2))
+LAB_ROOT = os.environ.get('CS_TEST_ROOT', str(DEFAULT_ROOT))
 SDK = os.environ.get('VULKAN_SDK', r'C:\VulkanSDK\1.4.357.0')
-MOD = r'C:\Modding\MO2\mods\CS AB dclf'
-STORE = 'C:/Modding/MO2/overwrite/ShaderCache/v3'  # with the run's variant live
+MOD = os.path.join(MO2, 'mods', 'CS AB dclf')
+STORE = os.path.join(MO2, 'overwrite', 'ShaderCache', 'v3')  # with the run's variant live
 # ShaderStore.cpp's RecordHeader: magic, format, codec, reserved, key (high, low), stored size, raw size, hash.
 RECORD = struct.Struct('<IBBHQQIIQQ')
 RECORD_MAGIC = 0x52435353
@@ -377,7 +383,7 @@ def validate(done, spirv_val):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--requests', default=r'C:\Modding\CS-AB\fxc-corpus\fxc-requests.jsonl')
+    parser.add_argument('--requests', default=os.path.join(LAB_ROOT, 'fxc-corpus', 'fxc-requests.jsonl'))
     parser.add_argument('--store', default=STORE)
     parser.add_argument('--out', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'build', 'dxc-survey'))
     parser.add_argument('--only', default='', help='a regular expression on the root path')

@@ -345,20 +345,6 @@ namespace DCLF
 			ApplyOtherHalf(a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
 		}
 
-		/** @brief The writers' diagnostic's sampler (CS_WRITER_OBSERVE): a mover's row and its layer's, on the writer's thread. */
-		void SamplePublished(const WriterPublish::Target& a_target, WriterPublish::Sample& a_out)
-		{
-			const auto& geometry = *a_target.geometry;
-			FrameValues::SampleRow(geometry, a_target.listedRoot, geometry.GetGeometryRuntimeData().shaderProperty.get(), a_out.row);
-			if (a_target.layer) {
-				a_out.layer = a_out.row;
-				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_out.layer.lodFadeNode);
-			}
-			const auto& previous = DrawnPreviousWorld(geometry);
-			a_out.drawnIsWorld = &previous == &geometry.world;
-			a_out.moving = std::memcmp(&geometry.world, &previous, sizeof(RE::NiTransform)) != 0;
-		}
-
 		/**
 		 * @brief The move keys an object answers to: itself, every reference on its chain, or every node above it if there is none, and its
 		 * nearest ordered node. A superset of the scene pass's keys, so the producer samples whatever the light path would. From the scene
@@ -385,28 +371,16 @@ namespace DCLF
 		}
 
 		/**
-		 * @brief Where the uploads' own staging regions live (CS_DCLF_FV_STAGING): the arena's memory, device-local where the device
-		 * has it, unless the switch says host. The scatter reads video memory faster than host memory, and the job writes either equally fast.
+		 * @brief Where the uploads' own staging regions live: the arena's memory, device-local where the device has it. The scatter
+		 * reads video memory about three times faster than host memory, and the job writes either equally fast.
 		 */
-		org::FrameArena::OversizeMemory StagingMemory()
-		{
-			static const auto memory = SwitchValue(Switch::FrameValuesStaging) == "host" ? org::FrameArena::OversizeMemory::Host :
-			                                                                                 org::FrameArena::OversizeMemory::Arena;
-			return memory;
-		}
+		constexpr auto kStagingMemory = org::FrameArena::OversizeMemory::Arena;
 
 		/**
 		 * @brief The bytes to ask the arena for a scatter region of @p a_bytes: past 4 MB the next step of a x1.5 ladder from 1 MB.
 		 * The bound grows a little with each load, and a region of a new size fits none of the arena's empty chunks: a burst of
 		 * frames would make one chunk per frame in flight. On the ladder the last burst's chunks fit until the bound grows past the step.
 		 */
-		/** @brief CS_DCLF_FV_PREWARM: the next ladder step's staging chunks are made ahead on a worker (default), or 0: when a step first asks. */
-		bool PrewarmOn()
-		{
-			static const bool s_on = !::Switches::Off("CS_DCLF_FV_PREWARM");
-			return s_on;
-		}
-
 		std::uint64_t StagingBytes(std::uint64_t a_bytes)
 		{
 			if (a_bytes <= org::FrameArena::kLargeOversizeBytes)
@@ -437,7 +411,6 @@ namespace DCLF
 		Impl()
 		{
 			MakeRegistered();
-			WriterPublish::SetSampler(&SamplePublished);
 			WriterPublish::SetTransformSampler(&SampleTransformPublished);
 			ScenePublish::SetPlacementSampler(&SampleTransformPublished);
 		}
@@ -2099,7 +2072,6 @@ namespace DCLF
 		TracyCZoneEnd(sBegin);
 		MarkDue(a_job);
 		HandKeptSet();
-		WriterPublish::BeginSample();
 		part.emplace(StallProbe::GroupPart::SampleList, t_partSnapshot);
 		TracyCZoneN(sList, "CS.DCLF.FV.S.ListItems", true);
 		auto& items = sampleItems;
@@ -2170,15 +2142,6 @@ namespace DCLF
 		TracyCZoneN(sItems, "CS.DCLF.FV.S.SampleItems", true);
 		SampleItems(a_job, items, sampleOut, changed);
 		TracyCZoneEnd(sItems);
-		if (WriterPublish::Observing()) {
-			DCLF_ZONE_NAMED(sObserve, "CS.DCLF.FV.S.WriterObserve", true);
-			for (const auto& entry : items) {
-				const auto& item = *entry.item;
-				if (item.geometry && !item.firstPerson && item.itemClass == Api::FrameValueItemClass::None)
-					WriterPublish::ObserveDue({ item.geometry.get(), item.listedRoot.get(), item.layerSlot != kNoObjectSlot }, entry.mover);
-			}
-			WriterPublish::ObserveIdle();
-		}
 		part.emplace(StallProbe::GroupPart::SampleRoots, t_partSnapshot);
 		part->Values(static_cast<std::uint32_t>(dueRoots.size()));
 		TracyCZoneN(sRoots, "CS.DCLF.FV.S.SampleRoots", true);
@@ -3351,12 +3314,12 @@ namespace DCLF
 		}
 		a_job.layout = LayoutAt(headerBytes, entries, dataBytes);
 		const std::uint64_t step = StagingBytes(a_job.layout.Bytes());
-		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", step, StagingMemory());
+		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", step, kStagingMemory);
 		// Past three quarters of a ladder step, the next step's chunks are made ahead on a background worker, as many as this step
 		// has. A new step then takes chunks that exist, and its driver allocations (several ms each on D3D12) leave this thread.
-		if (step > org::FrameArena::kLargeOversizeBytes && a_job.layout.Bytes() * 4 > step * 3 && step != prewarmedStep && PrewarmOn()) {
+		if (step > org::FrameArena::kLargeOversizeBytes && a_job.layout.Bytes() * 4 > step * 3 && step != prewarmedStep) {
 			prewarmedStep = step;
-			(void)::RenderGraph::PrewarmStaging("frame values scatter", step + step / 2, step, StagingMemory());
+			(void)::RenderGraph::PrewarmStaging("frame values scatter", step + step / 2, step, kStagingMemory);
 		}
 		const Header written{ .targets = static_cast<std::uint32_t>(a_job.targets.size()) };
 		std::memcpy(a_job.header->mapped, &written, sizeof(written));
@@ -5395,7 +5358,6 @@ namespace DCLF
 		c.overflowUploads = s.overflowUploads.exchange(0);
 		c.fullReservations = s.fullReservations.exchange(0);
 		c.overflowBytes = s.overflowSize.load(std::memory_order_relaxed);
-		c.hostStaging = StagingMemory() == org::FrameArena::OversizeMemory::Host;
 		return c;
 	}
 

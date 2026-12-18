@@ -23,9 +23,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import uprofdb
+from . import paths, uprofdb
 
-TRACY_DIRS = [os.environ.get("CS_TEST_TRACY_DIR", ""), r"C:\Users\matth\Downloads\windows-0.15.0", r"C:\Users\matth\source\repos\SARP\tracy"]
 UPROF_CLI = Path(os.environ.get("CS_TEST_UPROF", r"C:\Program Files\AMD\AMDuProf\bin\AMDuProfCLI.exe"))
 RENDER_THREAD = re.compile(r"\[FrameTiming\] render thread: (\d+)")
 # The render thread's frame: one Present hook a frame.
@@ -40,14 +39,14 @@ class ProfileError(Exception):
 
 
 def tool(name):
-    """A Tracy tool from CS_TEST_TRACY_DIR, the usual folders or PATH."""
-    for folder in TRACY_DIRS:
+    """A Tracy tool from CS_TEST_TRACY_DIR, else the lab settings' "tracy_dir", else PATH."""
+    for folder in (os.environ.get("CS_TEST_TRACY_DIR"), paths.lab_setting("tracy_dir")):
         if folder and (Path(folder) / name).exists():
             return Path(folder) / name
     found = shutil.which(name)
     if found:
         return Path(found)
-    raise ProfileError(f"{name} not found: set CS_TEST_TRACY_DIR to the Tracy 0.15 tools' folder")
+    raise ProfileError(f"{name} not found: set CS_TEST_TRACY_DIR (or tracy_dir in <root>\\lab\\settings.json) to the Tracy 0.15 tools' folder")
 
 
 def mark_index(steps, mark):

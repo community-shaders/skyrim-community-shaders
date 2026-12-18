@@ -20,6 +20,8 @@
  * The file exists because the game does not reliably inherit the environment of whatever started it: Mod Organizer 2 hands the
  * game its own environment block, so switches exported by a launcher script never arrive.
  *
+ * Release builds (CS_RELEASE_PROFILE) read a switch the table marks as a lab test (SwitchRegistry::Kind::Test) as unset.
+ *
  * Each switch keeps the value it had when first read; only Set changes it later. Any thread. Each call takes a lock, so keep a
  * hot-path switch in a local static.
  */

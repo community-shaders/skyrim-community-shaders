@@ -12,7 +12,6 @@
 /// AMDProfileController does, but finds a collection attached with --pid too. The collection must start paused
 /// (AMDuProfCLI collect --start-paused) to listen; until one runs, the window does nothing. Resume and pause are requests
 /// the profiler acts on a little later, so a window should span a frame region, not a zone of a few microseconds.
-/// CS_UPROF_STRICT=1 makes each wait until the profiler has acted.
 ///
 /// Not in Release builds; there these do nothing.
 namespace UProfWindow

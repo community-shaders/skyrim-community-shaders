@@ -392,10 +392,6 @@ namespace DCLF
 		Camera camera;
 		std::array<std::byte, 0x188> walkCamera{};            // a copy walk's camera bytes
 		std::shared_ptr<const Portals::GraphCopy> graphCopy;  // Build's copy of the graph, for its context
-		/** @brief Runs the copy walk at the game camera against Build's words under CS_DCLF_PORTAL_PARITY. Game thread, AfterBuild. */
-		void CheckCopyParity(const Portals::Context& a_context);
-		/** @brief CS_DCLF_PORTAL_PARITY=1. */
-		static bool ParityWanted();
 		// DCLF's copies of the engine's shape scratch. States are 0 untested, 1 accepted, 2 rejected, and FUN_1401a4a00 resets them
 		// before each walk. Edge flags persist across frames.
 		ankerl::unordered_dense::map<const void*, Flags> edgeFlags;

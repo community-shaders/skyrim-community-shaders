@@ -396,8 +396,7 @@ place that says how objects are packed:
     more than 10 % of the geometry plus 32 MB. Objects above 2 MB have a buffer of their own and never move.
 -   **Guest mode** gives each object a buffer of its own, so nothing moves: DXVK can't take new memory for a wrapped buffer.
 
-`org.geometry_moves = true` moves objects all the time, needed or not. Together with `org.relocation_poison` and
-`org.relocation_overlap_check` it finds whoever keeps a place that he doesn't hold.
+`org.relocation_poison` and `org.relocation_overlap_check` find whoever keeps a place that he doesn't hold.
 
 Each buffer the engine makes is one object, a `RangeItem`. The object's `Current()` is a `Range`: bytes at a place, which never change
 and never move. A moved object gets another range, with the same bytes.

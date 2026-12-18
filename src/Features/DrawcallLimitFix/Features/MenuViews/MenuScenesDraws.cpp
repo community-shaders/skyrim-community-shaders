@@ -426,8 +426,6 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		state.water.Prebuild();
 		namespace RF = ::RenderGraph::Frame;
 		for (std::size_t v = 0; v < kViews; ++v) {
-			if (static_cast<View>(v) == View::WorldMembrane && !WorldMembranesEnabled())
-				continue;
 			const auto client = MakeClient(static_cast<View>(v));
 			state.clients.Declare<Family::NoKey>(
 				v, client, RF::DependsOn(), [](const RF::Inputs&) -> std::optional<Family::NoKey> { return Family::NoKey{}; },

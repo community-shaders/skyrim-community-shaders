@@ -27,11 +27,16 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cs-test'))
+from cstest.paths import DEFAULT_MO2  # noqa: E402
+
+# The Mod Organizer 2 instance, as cs-test finds it (CS_TEST_MO2).
+MO2 = os.environ.get('CS_TEST_MO2', str(DEFAULT_MO2))
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 SDK = os.environ.get('VULKAN_SDK', r'C:\VulkanSDK\1.4.357.0')
 SHADERTOOL = os.path.join(ROOT, 'build', 'shader-tools', 'dclf-shadertool.exe')
-DEFAULT_SHADERS = r'C:\Modding\MO2\mods\CS AB pascal\Shaders'
+DEFAULT_SHADERS = os.path.join(MO2, 'mods', 'CS AB pascal', 'Shaders')
 # The game's options line (CS_DCLF_STAGE_DUMP), used when no options line is given.
 DEFAULT_OPTIONS = {'materialTextures': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91],
                    'shadowMaskSlot': 14, 'samplerSlots': 16, 'lazyRows': True}

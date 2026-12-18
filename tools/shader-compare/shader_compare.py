@@ -37,12 +37,17 @@ import struct
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cs-test'))
+from cstest.paths import DEFAULT_MO2  # noqa: E402
+
+# The Mod Organizer 2 instance, as cs-test finds it (CS_TEST_MO2).
+MO2 = os.environ.get('CS_TEST_MO2', str(DEFAULT_MO2))
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 SDK = os.environ.get('VULKAN_SDK', r'C:\VulkanSDK\1.4.357.0')
 FXC = r'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\fxc.exe'
-MO2_MOD = r'C:\Modding\MO2\mods\Community Shaders DXVK ORG'
-MO2_CACHE = r'C:\Modding\MO2\overwrite\ShaderCache'
+MO2_MOD = os.path.join(MO2, 'mods', 'Community Shaders DXVK ORG')
+MO2_CACHE = os.path.join(MO2, 'overwrite', 'ShaderCache')
 SHADERTOOL = os.path.join(ROOT, 'build', 'shader-tools', 'dclf-shadertool.exe')
 DXBC_COMPILER = os.path.join(ROOT, 'build', 'dxbc-spirv-tools', 'tools', 'dxbc_compiler.exe')
 STATS = os.path.join(ROOT, 'build', 'shader-tools', 'spv-pipeline-stats.exe')
