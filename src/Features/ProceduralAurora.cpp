@@ -608,8 +608,12 @@ void ProceduralAurora::OnSkyUpdate(RE::Sky* a_sky)
 	const auto worldspace = player ? player->GetWorldspace() : nullptr;
 	if (worldspace != lastWorldspace || realmListChanged.exchange(false)) {
 		lastWorldspace = worldspace;
-		inOtherRealm.store(IsWorldspaceDisabled(worldspace), std::memory_order_relaxed);
+		worldspaceDisabled = IsWorldspaceDisabled(worldspace);
 	}
+	// Always-visible aurora models are scripted skies (eclipse, Bloodmoon, realm vortexes), so they keep their own art
+	const auto weather = a_sky ? a_sky->currentWeather : nullptr;
+	const bool specialSky = weather && weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kPermAurora);
+	inOtherRealm.store(worldspaceDisabled || specialSky, std::memory_order_relaxed);
 	const bool hideRibbons = IsActive() && !inOtherRealm.load(std::memory_order_relaxed);
 	if (!hideRibbons && !ribbonsCulled)
 		return;
