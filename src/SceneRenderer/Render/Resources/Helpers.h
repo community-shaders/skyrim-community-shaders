@@ -14,6 +14,7 @@
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>
+#include <rhi_helpers.h>
 
 #include <algorithm>
 #include <atomic>
@@ -29,25 +30,6 @@ namespace SceneRenderer::Draws
 	// compute queue, or the graphics queue where the device has none for it.
 	inline constexpr org::QueueKind AsyncComputeQueue() { return org::QueueKind::Compute; }
 
-	// The format that reads a depth resource's depth aspect in a shader, as DXGI names it.
-	inline rhi::Format DepthReadFormat(rhi::Format a_format)
-	{
-		switch (a_format) {
-		case rhi::Format::D24_UNorm_S8_UInt:
-		case rhi::Format::R24G8_Typeless:
-			return rhi::Format::R24_UNorm_X8_Typeless;
-		case rhi::Format::D32_Float_S8X24_UInt:
-		case rhi::Format::R32G8X24_Typeless:
-			return rhi::Format::R32_Float_X8X24_Typeless;
-		case rhi::Format::D32_Float:
-			return rhi::Format::R32_Float;
-		case rhi::Format::D16_UNorm:
-			return rhi::Format::R16_UNorm;
-		default:
-			return a_format;
-		}
-	}
-
 	// A power of two that only grows, so the recording settles while preprocess memory stays near what the frame draws.
 	// Never past a_limit, even when the buffer shrinks under the current count.
 	inline std::uint32_t GrowCapacity(std::uint32_t a_current, std::uint32_t a_needed, std::uint32_t a_limit)
@@ -57,15 +39,9 @@ namespace SceneRenderer::Draws
 		return std::min(a_limit, std::max(256u, std::bit_ceil(a_needed)));
 	}
 
-	template <class H>
-	bool SameHandle(const H& a, const H& b)
-	{
-		return a.index == b.index && a.generation == b.generation;
-	}
-
 	inline bool SameIndirect(const IndirectState& a, const IndirectState& b)
 	{
-		if (a.valid != b.valid || !SameHandle(a.layout, b.layout) || a.classes.size() != b.classes.size())
+		if (a.valid != b.valid || a.layout != b.layout || a.classes.size() != b.classes.size())
 			return false;
 		// Each state class's sets, signatures and pipeline counts. The class map is the commit's.
 		for (std::size_t c = 0; c < a.classes.size(); ++c) {
@@ -73,10 +49,10 @@ namespace SceneRenderer::Draws
 			if (left.pipelines != right.pipelines)
 				return false;
 			for (std::size_t v = 0; v < left.sets.size(); ++v)
-				if (!SameHandle(left.sets[v], right.sets[v]) || !SameHandle(left.signatures[v], right.signatures[v]))
+				if (left.sets[v] != right.sets[v] || left.signatures[v] != right.signatures[v])
 					return false;
 		}
-		return SameHandle(a.zLayout, b.zLayout) && SameHandle(a.zDrawSignature, b.zDrawSignature) && SameHandle(a.refraction, b.refraction) &&
+		return a.zLayout == b.zLayout && a.zDrawSignature == b.zDrawSignature && a.refraction == b.refraction &&
 		       a.refractionFormat == b.refractionFormat;
 	}
 

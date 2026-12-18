@@ -599,9 +599,6 @@ namespace RenderGraph::Engine::Native
 			state->width = (std::max)(static_cast<uint32_t>(client.right - client.left), 1u);
 			state->height = (std::max)(static_cast<uint32_t>(client.bottom - client.top), 1u);
 		}
-		state->swapBufferCount = state->bufferCount;
-		state->swapWidth = state->width;
-		state->swapHeight = state->height;
 		rhi::SwapchainDesc swapchainDesc{};
 		swapchainDesc.hwnd = state->window;
 		swapchainDesc.width = state->width;
@@ -611,11 +608,12 @@ namespace RenderGraph::Engine::Native
 		swapchainDesc.allowTearing = true;
 		// DLSS-G attaches to every swap chain made while it is loaded, and this one has no presentation layer.
 		Streamline::GetSingleton()->UnloadDLSSGBeforeFirstSwapchain();
-		if (state->Rhi().CreateSwapchain(swapchainDesc, state->swapchain) != rhi::Result::Ok || !state->swapchain)
+		rhi::SwapchainPtr swapchain;
+		if (state->Rhi().CreateSwapchain(swapchainDesc, swapchain) != rhi::Result::Ok || !swapchain)
 			Fail("the native swap chain", "BasicRHI could not create a swap chain on the game's window");
 		// A surface without the format asked for gets another (NVIDIA's X11 has no 10-bit format at 24-bit depth). kFRAMEBUFFER takes
 		// the images' format, since the present copies it bit for bit: a 10-bit frame copied into 8-bit images shows as noise.
-		if (const rhi::Format images = state->swapchain->ImageFormat(); images != rhi::Format::Unknown && images != state->swapchainFormat) {
+		if (const rhi::Format images = swapchain->ImageFormat(); images != rhi::Format::Unknown && images != state->swapchainFormat) {
 			const DXGI_FORMAT substitute = BackBufferFormatOf(images);
 			if (substitute == DXGI_FORMAT_UNKNOWN)
 				Fail("the native swap chain", fmt::format("its images have BasicRHI format {}, which no back buffer format matches", static_cast<int>(images)));
@@ -626,18 +624,20 @@ namespace RenderGraph::Engine::Native
 			state->swapchainFormat = images;
 		}
 		// HDR Display switches the colour space later.
-		(void)ConfigureSwapchain(state->swapchain.Get(), { .hdr = false, .maximumFrameLatency = state->frameLatency });
+		// The presenter owns the swap chain from here.
+		if (!state->MakePresenter(std::move(swapchain), state->width, state->height, state->bufferCount))
+			Fail("the native swap chain", "the present's timeline could not be made");
+		(void)ConfigureSwapchain(state->presenter->Swapchain().Get(), { .hdr = false, .maximumFrameLatency = state->frameLatency });
 		state->PublishPresentation(0, false);
 		state->framePresentation = state->adoptedPresentation;
-		if (!state->MakePresentObjects())
-			Fail("the native swap chain", "the present's timeline could not be made");
 		g_device = state;
 		if (!state->MakeBackBuffer())
 			Fail("the native back buffer", "BasicRHI could not make it (see the [ORG native] line above)");
-		const auto caps = state->swapchain->Caps();
+		auto& presentSwapchain = state->presenter->Swapchain();
+		const auto caps = presentSwapchain->Caps();
 		Stage("swap chain", fmt::format("{} {}x{} DXGI format {}, {} images, tearing {}, HDR10 {}; the game asked for {} ({})", ::RenderGraph::Backend::Name(::RenderGraph::Backend::Active()), state->width, state->height,
-								static_cast<int>(state->format), state->swapchain->ImageCount(), caps.tearing,
-								state->swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084), a_desc->Windowed ? "windowed" : "fullscreen",
+								static_cast<int>(state->format), presentSwapchain->ImageCount(), caps.tearing,
+								presentSwapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084), a_desc->Windowed ? "windowed" : "fullscreen",
 								static_cast<int>(a_desc->BufferDesc.Format)));
 
 		// Every call on these handles is a native service or a tripwire.
@@ -700,12 +700,12 @@ namespace RenderGraph::Engine::Native
 	std::string DescribePresentation()
 	{
 		auto* device = g_device;
-		if (!device || !device->swapchain || !OnD3D12())
+		if (!device || !device->presenter || !device->presenter->Swapchain() || !OnD3D12())
 			return {};
 		std::string text = fmt::format("presents {} queued, {} done", device->queuedPresents.load(std::memory_order_relaxed),
 			device->donePresents.load(std::memory_order_relaxed));
 		rhi::D3D12SwapchainInfo info{};
-		if (!rhi::QueryNativeSwapchain(device->swapchain.Get(), rhi::RHI_IID_D3D12_SWAPCHAIN, &info, sizeof(info)))
+		if (!rhi::QueryNativeSwapchain(device->presenter->Swapchain().Get(), rhi::RHI_IID_D3D12_SWAPCHAIN, &info, sizeof(info)))
 			return text;
 		auto* chain = static_cast<IDXGISwapChain3*>(info.swapchain);
 		if (!chain)
@@ -819,7 +819,7 @@ namespace RenderGraph::Engine::Native
 		RenderGraphRuntime::Get().DrainSubmissions("the window closing", true);
 		std::lock_guard guard(g_device->presentLock);
 		g_device->WaitPresents();
-		g_device->lost = true;  // nothing more is presented
-		logger::info("[ORG native] the window closes: presents stopped after {} frames", g_device->presents);
+		g_device->presenter->MarkLost();  // nothing more is presented
+		logger::info("[ORG native] the window closes: presents stopped after {} frames", g_device->presenter->Presents());
 	}
 }

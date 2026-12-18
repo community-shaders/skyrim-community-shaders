@@ -6,6 +6,7 @@
 #include <OpenRenderGraph/Host/EpochBuilds.h>
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <OpenRenderGraph/Host/HostFramePlacement.h>
+#include <OpenRenderGraph/Switches.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/RenderGraph/LateRecording.h>
 #include <Render/RenderGraph/RenderGraphTypes.h>
@@ -265,6 +266,8 @@ void RenderGraphRuntime::RequestDeviceFeatures(HMODULE a_dxvkD3D11)
 
 std::shared_ptr<org::Runtime> RenderGraphRuntime::CreateOrgRuntime(const rhi::DevicePtr& a_device)
 {
+	// ORG reads its own ORG_* switches through CS's, so values from the switches file and a test configuration reach it too.
+	org::runtime::SetSwitchSource([](std::string_view a_name) { return Switches::Find(a_name); });
 	// Diagnostic: CS_ORG_ALIAS_LOG=1 logs every alias plan's placements, ranks and exclusions.
 	if (Switches::Equals("CS_ORG_ALIAS_LOG", "1")) {
 		auto settings = org::runtime::GetOpenRenderGraphSettings();
@@ -594,10 +597,6 @@ namespace
 		desc.name = "Engine::Geometry";
 		if (!a_native)
 			desc.largestInPage = 0;
-		if (Switches::IsSet("ORG_RELOCATION_OVERLAP_CHECK"))
-			desc.check = Switches::On("ORG_RELOCATION_OVERLAP_CHECK");
-		if (Switches::IsSet("ORG_RELOCATION_POISON"))
-			desc.poison = Switches::On("ORG_RELOCATION_POISON");
 		return org::RangePool::Create(std::move(desc));
 	}
 }
@@ -682,10 +681,7 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// Whole-frame placement of graph transients (ORG_FRAME_PLACEMENT, 0 turns it off).
 		// The host packs every epoch's transients over the frame instead of each graph packing its own.
 		{
-			org::FramePlacementSettings placement{};
-			placement.enabled = !Switches::Off("ORG_FRAME_PLACEMENT");
-			placement.logLifetimes = Switches::On("ORG_FRAME_PLACEMENT_LOG");
-			placement.checkUses = placement.logLifetimes;
+			auto placement = org::FramePlacementSettings::FromSwitches(true);
 			// Fragment epochs (DCLF's) can run more than once a frame.
 			// A resource that crosses their runs must span the whole epoch.
 			for (const auto& entry : RenderGraph::Frame::Recipes::PositionedEpochs())
@@ -693,17 +689,6 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 					placement.repeatedEpochs.push_back(entry.epoch);
 			state->host->SetFramePlacement(std::move(placement));
 		}
-		// The relocation stress switch (ORG_RELOCATION_STRESS). ORG reads it from the environment when its relocation service
-		// is first used, which may be before CommunityShaders.env or the test configuration was applied. Set it from the switch.
-		// The same for the stress seed and the relocation checks.
-		if (Switches::IsSet("ORG_RELOCATION_STRESS_SEED"))
-			org::relocation::Service::Get().SetStressSeed(Switches::Number("ORG_RELOCATION_STRESS_SEED"));
-		if (Switches::IsSet("ORG_RELOCATION_STRESS"))
-			org::relocation::Service::Get().SetStress(static_cast<std::uint32_t>((std::min<std::uint64_t>)(Switches::Number("ORG_RELOCATION_STRESS"), 4096)));
-		if (Switches::IsSet("ORG_RELOCATION_OVERLAP_CHECK"))
-			org::relocation::Service::Get().SetOverlapCheck(Switches::On("ORG_RELOCATION_OVERLAP_CHECK"));
-		if (Switches::IsSet("ORG_RELOCATION_POISON"))
-			org::relocation::Service::Get().SetPoison(Switches::On("ORG_RELOCATION_POISON"));
 		state->geometry = MakeGeometryPool(state->native);
 		// The sealed-write check: a write to a sealed (Static) resource stops development builds, as a mismatch does.
 		org::relocation::SetSealedWriteHandler([](std::string_view a_message) {

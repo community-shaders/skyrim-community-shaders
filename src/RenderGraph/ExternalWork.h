@@ -22,10 +22,6 @@ namespace RenderGraph::ExternalWork
 {
 	using Access = org::ExternalClient::Access;
 
-	Access CopySource(org::Resource& a_resource);
-
-	Access CopyDestination(org::Resource& a_resource);
-
 	/**
 	 * @brief Makes the client on a_runtime, with a_device's graphics, compute and copy queues in the graphs' slot order. Native
 	 * mode's device creation, once. Open submissions: native mode has no home states, so the ledgers carry what each leaves.

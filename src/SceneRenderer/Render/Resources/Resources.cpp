@@ -719,7 +719,7 @@ namespace SceneRenderer
 		depthDesc.hasDSV = true;
 		depthDesc.dsvFormat = depthDesc.format;
 		depthDesc.hasSRV = true;
-		depthDesc.srvFormat = DepthReadFormat(depthDesc.format);
+		depthDesc.srvFormat = rhi::helpers::DepthReadFormat(depthDesc.format);
 		a_state.nativeDepth = ImportImage(a_device, a_capture.depth.get(), info.image, depthDesc, "DCLF native depth");
 		if (!a_state.nativeDepth)
 			return NotReady(11, "the main-pass depth could not be imported");
@@ -1276,7 +1276,7 @@ namespace SceneRenderer
 		desc.dsvFormat = desc.format;
 		// Readable too, since an occlusion map's readers sample it.
 		desc.hasSRV = true;
-		desc.srvFormat = DepthReadFormat(desc.format);
+		desc.srvFormat = rhi::helpers::DepthReadFormat(desc.format);
 		static constexpr const char* kNames[kFirstOcclusionTarget] = { "DCLF shadow maps (ESRAM)", "DCLF shadow maps", "DCLF volumetric shadow maps (ESRAM)" };
 		const char* name = IsOcclusionTarget(a_index) ? Extensions::OcclusionMapOf(a_index - kFirstOcclusionTarget).targetName.c_str() : kNames[a_index];
 		auto imported = ImportImage(host->Device(), a_texture, info.image, desc, name);

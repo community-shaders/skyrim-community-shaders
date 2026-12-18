@@ -63,7 +63,7 @@ namespace SceneRenderer::Draws
 		rhi::PipelineHandle pipeline{};
 		bool operator==(const DeferredCall& o) const
 		{
-			return set == o.set && first == o.first && capacity == o.capacity && countWord == o.countWord && stencilRef == o.stencilRef && SameHandle(pipeline, o.pipeline);
+			return set == o.set && first == o.first && capacity == o.capacity && countWord == o.countWord && stencilRef == o.stencilRef && pipeline == o.pipeline;
 		}
 	};
 
@@ -103,7 +103,7 @@ namespace SceneRenderer::Draws
 			bool terrainNear = false;
 			bool operator==(const ZCall& o) const
 			{
-				return bucket == o.bucket && first == o.first && capacity == o.capacity && SameHandle(pipeline, o.pipeline) && terrainNear == o.terrainNear;
+				return bucket == o.bucket && first == o.first && capacity == o.capacity && pipeline == o.pipeline && terrainNear == o.terrainNear;
 			}
 		};
 		std::vector<ZCall> zCalls;

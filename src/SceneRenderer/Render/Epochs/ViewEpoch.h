@@ -130,7 +130,7 @@ namespace SceneRenderer::Draws
 			std::uint32_t first = 0, capacity = 0;
 			bool operator==(const Bucket& o) const
 			{
-				return SameHandle(depth, o.depth) && SameHandle(colour, o.colour) && first == o.first && capacity == o.capacity;
+				return depth == o.depth && colour == o.colour && first == o.first && capacity == o.capacity;
 			}
 		};
 		std::vector<Bucket> buckets;
@@ -145,7 +145,7 @@ namespace SceneRenderer::Draws
 			rhi::PipelineHandle pipeline{};
 			rhi::CommandSignatureHandle signature{};
 			std::uint32_t groups = 0;
-			bool operator==(const Faces& o) const { return SameHandle(pipeline, o.pipeline) && SameHandle(signature, o.signature) && groups == o.groups; }
+			bool operator==(const Faces& o) const { return pipeline == o.pipeline && signature == o.signature && groups == o.groups; }
 		};
 		std::array<Faces, Extensions::kDrawFamilies> faces;
 		// Latched copies. Unwritten copies are zeroed apart from the faces' values.
@@ -158,7 +158,7 @@ namespace SceneRenderer::Draws
 
 		bool SameShape(const ViewFrame& o) const
 		{
-			return latch == o.latch && latched == o.latched && SameHandle(resourceHeap, o.resourceHeap) && SameHandle(samplerHeap, o.samplerHeap) &&
+			return latch == o.latch && latched == o.latched && resourceHeap == o.resourceHeap && samplerHeap == o.samplerHeap &&
 			       SameIndirect(indirect, o.indirect) && width == o.width && height == o.height && depthRange == o.depthRange &&
 			       sequenceDraws == o.sequenceDraws && buckets == o.buckets && push == o.push && forwardRanges == o.forwardRanges &&
 			       forwardEntry == o.forwardEntry && faces == o.faces && (map == o.map || (map && o.map && *map == *o.map));
