@@ -233,6 +233,16 @@
 			"description": ""
 		},
 		{
+			"name": "BASICRHI_VK_SPLIT_RESET",
+			"key": "org.vk_split_reset",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "basicrhi",
+			"description": "native Vulkan. 1: reset each primary command list with vkResetCommandBuffer before its begin, so the reset and the begin show as separate Tracy zones (RHI.Vulkan.ResetList.vkResetCommandBuffer, RHI.Vulkan.ResetList.Begin)"
+		},
+		{
 			"name": "BASICRHI_UNBOUND_HEAPS_CHECK",
 			"key": "org.unbound_heaps_check",
 			"type": "int",
