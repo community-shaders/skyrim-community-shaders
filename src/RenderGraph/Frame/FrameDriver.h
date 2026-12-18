@@ -23,6 +23,12 @@
 */
 namespace RenderGraph::Frame::Driver
 {
+	/**
+	 * @brief Whether a client wants background jobs to take every worker: the scene renderer's load hold, or its play pipeline builds
+	 * queued for a load's objects. Set at static initialisation; while null, no client asks.
+	 */
+	inline bool (*wantsWideBackground)() = nullptr;
+
 	/** @brief Installs the driver's hooks (Engine::InstallGameHooks, after the Bink hooks). Logs the switch's state. */
 	void Install();
 

@@ -61,7 +61,6 @@
 #include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/Upscaling.h"
 #include "PoseWatch.h"
 #include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/Engine/Native/Native.h"

@@ -33,10 +33,9 @@
 #include <bit>
 #include <numbers>
 
-#include "DrawcallLimitFix/Core/Settings/Switches.h"
 #include "DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Publication.h"
 #include "Utils/Switches.h"
@@ -96,7 +95,7 @@ uint32_t LightLimitFix::LocalShadowResolutionFor(uint32_t a_setting, uint32_t a_
 bool LightLimitFix::LocalShadowsFollowDCLF()
 {
 	// DCLF draws only on the render graph. CS_DCLF=0: DCLF installs nothing, so the engine still selects and draws the shadow lights.
-	return ORGLocalShadows::On() && globals::features::drawcallLimitFix.loaded && DCLF::SwitchValue(DCLF::Switch::Dclf) != "0";
+	return ORGLocalShadows::On() && globals::features::drawcallLimitFix.loaded && DrawcallLimitFix::SwitchedOn();
 }
 
 void LightLimitFix::DrawLocalShadowSettings()

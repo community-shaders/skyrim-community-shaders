@@ -23,7 +23,6 @@
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
 #include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
 #include "Features/DrawcallLimitFix/Core/Observe/LeaseEvents.h"
-#include "Features/DrawcallLimitFix.h"
 
 #include <algorithm>
 #include <thread>

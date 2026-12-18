@@ -10,7 +10,11 @@
 #include "Deferred.h"
 #include "DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
 #include "DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
+#include "DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "DrawcallLimitFix/Diagnostics/Capture/RadeonPanel.h"
+#include "DrawcallLimitFix/Diagnostics/Scene/FrameAudit.h"
+#include "DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
 #include "DrawcallLimitFix/Core/Render/CameraCuts.h"
 #include "DrawcallLimitFix/Core/Shading/MaterialSources.h"
@@ -50,8 +54,11 @@
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Native/RenderDepth.h"
+#include "Features/DrawcallLimitFix/Native/RenderDepth.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
+#include "RenderGraph/Engine/Native/SceneClient.h"
+#include "DrawcallLimitFix/Core/Render/Passes/CommandRanges.h"
+#include "RemoteControl/GpuCounters.h"
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
@@ -62,7 +69,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
@@ -96,6 +103,28 @@ namespace
 	{
 		return DCLF::Engine::Supported();
 	}
+
+	// The render graph's frame and native frame call DCLF, and DCLF's draws call GpuCounters, through these, set before any frame runs.
+	[[maybe_unused]] const bool clientHooksSet = [] {
+		DCLF::Draws::CommandRanges::hooks = { .active = &GpuCounters::CommandBufferRangesActive,
+			.push = &GpuCounters::PushCommandBufferRange,
+			.pop = &GpuCounters::PopCommandBufferRange };
+		RenderGraph::Frame::Driver::wantsWideBackground = [] {
+			return globals::features::drawcallLimitFix.loaded && globals::features::drawcallLimitFix.WantsWideBackground();
+		};
+		RenderGraph::Engine::Native::sceneClient = {
+			.gameHalfStart = [] { globals::features::drawcallLimitFix.OnNativeGameHalfStart(); },
+			.gameTicket = [] { return globals::features::drawcallLimitFix.NativeGameTicket(); },
+			.gameHalfEnd = [] { globals::features::drawcallLimitFix.OnNativeGameHalfEnd(); },
+			.beginRenderHalf = [] { globals::features::drawcallLimitFix.BeginNativeRenderHalf(); },
+			.depthPassDrawn = [] { globals::features::drawcallLimitFix.DepthPassDrawn(); },
+			.ticketSuperseded = [](const std::shared_ptr<const void>& a_old, const std::shared_ptr<const void>& a_fresh) {
+				globals::features::drawcallLimitFix.NativeTicketSuperseded(a_old, a_fresh);
+			},
+			.expectTicket = [](std::shared_ptr<const void> a_ticket) { globals::features::drawcallLimitFix.ExpectNativeTicket(std::move(a_ticket)); },
+		};
+		return true;
+	}();
 }
 
 void DrawcallLimitFix::PostLoad()
@@ -952,3 +981,25 @@ void DrawcallLimitFix::OnUpdateSubresource(ID3D11Resource* a_resource, const D3D
 		mirror.OnUpdateSubresource(a_resource, a_box, a_data);
 }
 
+bool DrawcallLimitFix::SwitchedOn() { return DCLF::SwitchOnUnlessZero(DCLF::Switch::Dclf); }
+
+void DrawcallLimitFix::InstallPublishers()
+{
+	DCLF::WriterPublish::InstallActors();
+	DCLF::WriterPublish::InstallObjects();
+	DCLF::ScenePublish::InstallScene();
+}
+
+void DrawcallLimitFix::LaunchRadeonPanel() { DCLF::Capture::Radeon::Launch(); }
+
+void DrawcallLimitFix::RequestCapture() { DCLF::Capture::RequestNow(); }
+
+bool DrawcallLimitFix::PresentsHeld() { return DCLF::LoadHold::PresentsHeld(); }
+
+std::string DrawcallLimitFix::DescribeLoadHold() { return DCLF::LoadHold::DescribeWaiting(); }
+
+std::string DrawcallLimitFix::AuditFrameRows() { return DCLF::Diagnostics::AuditFrameRows(); }
+
+void DrawcallLimitFix::UpdateWaterReflection(RE::TESWaterReflections* a_reflection) { DCLF::Features::Reflection::ReflectionFaces::UpdateReflection(a_reflection); }
+
+std::uint32_t DrawcallLimitFix::SelectLightingTechnique(std::uint64_t a_flags) { return DCLF::SelectLightingTechnique(a_flags); }

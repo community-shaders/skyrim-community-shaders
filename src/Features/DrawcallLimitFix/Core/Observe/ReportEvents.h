@@ -3,8 +3,11 @@
 // The points where Core hands work to the diagnostics' reports and captures. Diagnostics subscribes to them at Install (Hooks.h),
 // so Core names no diagnostics code: with nothing subscribed each point costs one flag test.
 
+#include "Features/DrawcallLimitFix/Api/EntryRanges.h"
+
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace DCLF
 {
@@ -51,6 +54,13 @@ namespace DCLF::Diagnostics
 	struct ColourSunTestReport
 	{
 		std::uint32_t empty;
+	};
+
+	/** @brief A shape's entry ranges changed, for the mesh history. */
+	struct EntryRangesChanged
+	{
+		const void* shape;
+		std::span<const Api::EntryRange> ranges;
 	};
 
 	/**

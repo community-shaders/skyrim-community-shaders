@@ -8,8 +8,7 @@
 
 #include <PCH.h>
 
-#include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/FrameAudit.h"
+#include "Features/DrawcallLimitFix.h"
 #include "Features/HDRDisplay.h"
 #include "Features/HDRDisplay/ORGHDRDisplay.h"
 #include "Features/PhysicalSky.h"
@@ -1049,7 +1048,7 @@ void ScreenshotFeature::ProcessCaptureRequest()
 				logger::info("[TEST] shot {} rendered snapshot {} (render frame {}), eye {:.0f} {:.0f} {:.0f}, view rows ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}){}",
 					captureOutputPath.stem().string(), Snapshot::CurrentId(), Snapshot::Render().frame, eye.x, eye.y, eye.z, view._11, view._12, view._13, view._21,
 					view._22, view._23, view._31, view._32, view._33,
-					Snapshot::FrameCamera::Owned() ? "; " + DCLF::LoadHold::DescribeWaiting() + "; " + DCLF::Diagnostics::AuditFrameRows() : std::string());
+					Snapshot::FrameCamera::Owned() ? "; " + DrawcallLimitFix::DescribeLoadHold() + "; " + DrawcallLimitFix::AuditFrameRows() : std::string());
 			}
 #endif
 			try {
@@ -1456,7 +1455,7 @@ void ScreenshotFeature::StepBurst()
 		return;
 	burst.lastPresent = present;
 	// A frame whose present a load hold keeps back is never on screen, so a burst does not take it (Hooks.cpp's frameEnd).
-	if (DCLF::LoadHold::PresentsHeld() && !globals::features::upscaling.IsFrameGenerationActive())
+	if (DrawcallLimitFix::PresentsHeld() && !globals::features::upscaling.IsFrameGenerationActive())
 		return;
 	// Every capture asked (a frame skipped for each that could not be taken, at most as many as the count): once each is handed to
 	// the lane, the lane writes the files after them. A capture the render graph lost is given up after 600 frames.

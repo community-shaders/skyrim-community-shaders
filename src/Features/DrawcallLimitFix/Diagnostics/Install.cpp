@@ -22,6 +22,7 @@ namespace DCLF::Diagnostics
 		Subscribe<PassStatsReport>([](const PassStatsReport& a_event) { DCLF::Reports::PassStatsLine(a_event.totals, a_event.samples); });
 		Subscribe<ColourSunTestReport>([](const ColourSunTestReport& a_event) { DCLF::Reports::ColourSunTestLine(a_event.empty); });
 		Subscribe<ScenePoint::SceneLaneWork>([](const On<ScenePoint::SceneLaneWork>&) { DCLF::Capture::RunSceneLaneWork(); });
+		Subscribe<EntryRangesChanged>([](const EntryRangesChanged& a_event) { MeshHistory::NoteEntryRanges(a_event.shape, a_event.ranges); });
 		Subscribe<IndexPoolUpdated>([](const IndexPoolUpdated& a_event) { MeshHistory::NotePool(a_event.update, a_event.pool); });
 		objectPicture = { .wanted = &ObjectPicture::Wanted, .emit = &ObjectPicture::Emit };
 	}

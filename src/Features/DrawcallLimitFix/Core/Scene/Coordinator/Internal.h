@@ -28,7 +28,6 @@
 #include "Features/DrawcallLimitFix/Core/Observe/Policy.h"
 #include "Features/DrawcallLimitFix/Core/Observe/SceneEvents.h"
 #include "Utils/Zones.h"
-#include "Features/Skylighting.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "Snapshot/CopyGroup.h"
 #include "State.h"

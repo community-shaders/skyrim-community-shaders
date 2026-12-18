@@ -13,6 +13,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Internal.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
 
 #include <fmt/ranges.h>
 

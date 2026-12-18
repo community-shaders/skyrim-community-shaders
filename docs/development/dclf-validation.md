@@ -176,10 +176,10 @@ The render graph's own switches, and BasicRHI's `BASICRHI_VK_CRASH_MARKERS`, are
 ### How the checks work
 
 -   **The normal path does no validation.** It trusts its producers. Every check is an observer the run installs at
-    `Diagnostics::Install()`, before DCLF's threads start (`Diagnostics/Observation.h`, `Hooks.h`). The main path knows the
-    observers only through `Diagnostics::Observe()` and the questions in `Diagnostics/Policy.h`, whose answers with every switch
+    `Diagnostics::Install()`, before DCLF's threads start (`Core/Observe/Observation.h`, `Hooks.h`). The main path knows the
+    observers only through `Diagnostics::Observe()` and the questions in `Core/Observe/Policy.h`, whose answers with every switch
     off are the normal path's.
--   **One check changes what the main path does,** and `Diagnostics/Policy.cpp` names it: `CS_DCLF_PARITY` checks a slice of the
+-   **One check changes what the main path does,** and `Core/Observe/Policy.cpp` names it: `CS_DCLF_PARITY` checks a slice of the
     tracked set against the scene graph and drops entries whose detach was missed (`ValidateTrackedSlice`), and neutralises a bound
     record that names a slot no member holds (`NeutraliseDanglingSlots`).
 -   **Schedule.** The rebuild checks run every 60 frames or scene passes, each at its own offset so their rebuilds do not share
@@ -187,7 +187,7 @@ The render graph's own switches, and BasicRHI's `BASICRHI_VK_CRASH_MARKERS`, are
     frames after their epoch: set parity three frames later.
 -   **Verdicts.** A line ends in ` <- OK`, or in a tag naming what differed, often followed by `first: ...` naming the first
     case. A line with nothing checked carries no verdict. `<- DIFFER` is the generic tag of many stores' checks
-    (`Diagnostics/ParityCounter.h`).
+    (`Core/Observe/ParityCounter.h`).
 
 Reading a log:
 -   Read every report interval, not only the tail. A run that visits two cells reports two answers.
@@ -249,7 +249,7 @@ The player-facing parity mode (`Diagnostics/PlayerParity.cpp`): the menu's "Watc
 `CS_DCLF_PLAYER_PARITY=1` at the start, or `dclf:compat=0|1`. It runs only checks that leave the main path as it is. It uses
 mirror parity's probe and check. It also takes the leak observer's set
 members drawn natively, and the mirror's evictions (a subtree that left the world by no hooked detach). Its observers are
-switchable (`Diagnostics/Hooks.h`, `SubscribeSwitchable`). The render thread switches them at `FrameBegin`. While the monitor is
+switchable (`Core/Observe/Hooks.h`, `SubscribeSwitchable`). The render thread switches them at `FrameBegin`. While the monitor is
 off, each of their events costs its one flag test.
 
 Each missed difference, leak or eviction is an offender. A node or geometry offender is keyed by its owning reference: the
@@ -502,7 +502,7 @@ renderer), and baselines for function complexity (lizard, when installed). It ex
 
 ### The release guard
 
-`CS_DCLF_RELEASE_GUARD` (`Diagnostics/Engine/ReleaseGuard.cpp`): engine objects' last releases on DCLF's threads, by class. An
+`CS_DCLF_RELEASE_GUARD` (`Core/Observe/ReleaseGuard.cpp`): engine objects' last releases on DCLF's threads, by class. An
 engine destructor run off the main thread can run Havok teardown and crash.
 
 ### GPU timing
@@ -563,7 +563,7 @@ Before reading parity or timing, check in each run's log:
         resource's state before and after, and cross-queue waits) to `<log directory>/graph-trace-<frame>/epoch-<n>.txt`, to see
         which pass writes what another epoch reads. `CS_ORG_GRAPH_RESOURCES_FRAME=<n>` does the same at frame n.
         `configs/river-trace.toml` takes one just before its first shot.
-    -   `telemetry=<label>` starts a BasicTelemetry session for a phase, and `telemetry=off` ends the last. Each writes per-Present frame times, scope totals, off-CPU stalls and DCLF's zones by thread to `<log directory>/dclf-telemetry`, and a frame time summary and each thread's DCLF zone time to the log. DCLF's zones are `DCLF_ZONE` / `DCLF_ZONE_NAMED` (`Diagnostics/Zones.h`), which open a Tracy zone and, during a phase only, a BasicTelemetry scope and a per-thread tally, so they record in builds without Tracy too. Use them in place of `ZoneScopedN` / `ZoneNamedN` under the tree.
+    -   `telemetry=<label>` starts a BasicTelemetry session for a phase, and `telemetry=off` ends the last. Each writes per-Present frame times, scope totals, off-CPU stalls and DCLF's zones by thread to `<log directory>/dclf-telemetry`, and a frame time summary and each thread's DCLF zone time to the log. DCLF's zones are `DCLF_ZONE` / `DCLF_ZONE_NAMED` (`Utils/Zones.h`), which open a Tracy zone and, during a phase only, a BasicTelemetry scope and a per-thread tally, so they record in builds without Tracy too. Use them in place of `ZoneScopedN` / `ZoneNamedN` under the tree.
     -   `mark=<label>` marks a phase's boundary in the log; `org:gpu-window=<label>` makes the GPU event timers
         (`CS_GPU_EVENT_TIMERS`, with an interval too large to reach) log the frames from there to the next window as one block,
         frames in flight included ("[GpuEvents] window '<label>'"; `-` is not logged).

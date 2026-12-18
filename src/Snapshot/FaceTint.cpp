@@ -1,6 +1,5 @@
 #include "Snapshot/FaceTint.h"
 
-#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -235,7 +234,8 @@ namespace Snapshot::FaceTint
 			}
 			queue->clear();
 			lock->Unlock();
-			DCLF::MaterialWrites::NoteFaceTintsReplaced(std::move(replaced));
+			if (tintsReplaced)
+				tintsReplaced(std::move(replaced));
 
 			Block block;
 			block.bakes.assign(game.pending.begin(), game.pending.end());

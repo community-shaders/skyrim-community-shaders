@@ -2,7 +2,8 @@
 // into Core's kept ranges, which the walk reads as one geometry slot per range.
 
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
-#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegmentEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegments.h"
 
@@ -37,7 +38,7 @@ namespace DCLF::Features::Lod
 				const bool changed = next != *kept;
 				if (changed) {
 					++stats.changed;
-					Diagnostics::MeshHistory::NoteEntryRanges(key, next);
+					Diagnostics::Notify(Diagnostics::EntryRangesChanged{ key, next });
 				}
 				a_context.SetEntryRanges(key, std::move(next), changed);
 			}

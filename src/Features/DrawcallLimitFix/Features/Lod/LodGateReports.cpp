@@ -4,7 +4,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Spread.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Spread.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
 
 #include <algorithm>

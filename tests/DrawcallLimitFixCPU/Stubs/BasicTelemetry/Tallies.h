@@ -1,6 +1,6 @@
 #pragma once
 
-// DCLF's zones (Diagnostics/Zones.h) without the telemetry behind them.
+// DCLF's zones (Utils/Zones.h) without the telemetry behind them.
 namespace basic_telemetry
 {
 	struct Callsite

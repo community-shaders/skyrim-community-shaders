@@ -2,11 +2,12 @@
 
 #include "Engine.h"
 #include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
-#include "Spread.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Spread.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Reports.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneState.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/SoleHolds.h"
+#include "Features/DrawcallLimitFix/Core/Observe/SoleHolds.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Internal.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
 
 // The render thread's scene lines, and the lines at the gate releases' point.
 
