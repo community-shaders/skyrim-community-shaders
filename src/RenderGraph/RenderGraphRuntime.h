@@ -52,8 +52,9 @@ namespace RenderGraph
 	using BuildManager = org::services::StagedBuilds;
 
 	/**
-	 * @brief Whether the anchor family passes and the late anchor passes may be recorded on a late recording worker
-	 * (a typed pass's RecordOnWorker()). Off (CS_ORG_LATE_RECORD_ANCHORS=0), they record on the thread that committed their run.
+	 * @brief Whether CS's late passes (anchor families, late anchor passes, and the other passes recorded at execution) may be
+	 * recorded on a late recording worker (a typed pass's RecordOnWorker()). Off (CS_ORG_LATE_RECORD_ANCHORS=0), they record on
+	 * the thread that committed their run. DCLF's sites and ImGui's passes always may.
 	 */
 	bool AnchorPassesRecordOnWorker();
 }
@@ -163,9 +164,10 @@ public:
 	/** @brief The persistent graph host; null when inactive. */
 	org::GraphHost* Host();
 
-	/** @brief Render thread, before it blocks: records the late recording jobs no worker took yet (GraphHost::HelpLateRecording). */
-	void HelpLateRecording();
-	/** @brief Render thread: waits for every late recording handed out so far (GraphHost::JoinLateRecording). */
+	/**
+	 * @brief Render thread: waits for every late recording handed out so far (GraphHost::JoinLateRecording). Before another thread
+	 * drives the host (a park).
+	 */
 	void JoinLateRecording();
 
 	/** @brief Where the engine's static vertex and index buffers lie (Engine/Buffers/EngineBuffers.h). Null while inactive. Any thread. */

@@ -1700,17 +1700,37 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "native mode, with org.late_record worker or worker-join. 1 (default): the anchor families (sky, water, precipitation, shadow mask, blood splatter) and the late anchor passes (fullscreen, dispatch, copy and depth copy steps, deferred clears and ranges, skeleton clears, terrain blending, grass collision, terrain shadows, dynamic cubemaps) may be recorded on a late recording worker. 0: they record on the thread that committed their run, and their batches stay there"
+			"description": "native mode, with org.late_record worker or worker-join. 1 (default): every late pass may be recorded on a late recording worker: the anchor families (sky, water, precipitation, shadow mask, blood splatter), the late anchor passes (fullscreen, dispatch, copy and depth copy steps, deferred clears and ranges, skeleton clears, terrain blending, grass collision, terrain shadows, dynamic cubemaps), the deferred composite, Scaleform displays, menu scenes, Bink, the upscaler's evaluate and frame generation inputs, screenshots and capture taps. 0: they record on the thread that committed their run, and their batches stay there"
+		},
+		{
+			"name": "CS_ORG_LATE_RECORD_FRAME_JOIN",
+			"key": "org.late_record_frame_join",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "native mode, with org.late_record worker: 1 waits at each frame's start for the last frame's late recordings (the render thread records the queued ones). 0 (default): a job owns its ticket and reads only its run, so it may finish while the next frame starts"
+		},
+		{
+			"name": "CS_ORG_LATE_RECORD_STRICT",
+			"key": "org.late_record_strict",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "native mode, with org.late_record worker and org.late_record_anchors on: an inline late batch recorded on the render thread (a pass that does not opt in to workers) or at its submission is fatal. Default: on wherever org.mismatch_fatal is (every build but the Release profile); 0 only counts and logs it (ORG.LateRecord.Fallbacks)"
 		},
 		{
 			"name": "CS_ORG_LATE_RECORD_WORKERS",
 			"key": "org.late_record_workers",
 			"type": "int",
-			"default": "1",
+			"default": "",
 			"choices": [],
 			"kind": "other",
 			"family": "org",
-			"description": "with org.late_record worker or worker-join: how many late recording workers may record at once (default 1)"
+			"description": "with org.late_record worker or worker-join: how many late recording workers may record at once (default 2 on a CPU with 8 or more hardware threads, else 1)"
 		},
 		{
 			"name": "CS_ORG_LEVEL_ORDER",

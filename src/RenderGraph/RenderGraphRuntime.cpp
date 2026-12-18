@@ -7,10 +7,13 @@
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <OpenRenderGraph/Host/HostFramePlacement.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/RenderGraph/LateRecording.h>
 #include <Render/RenderGraph/RenderGraphTypes.h>
 
 #include "RenderGraphRuntimeInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
+#include "RenderGraph/Fatal.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/PassSizes.h"
 #include "RenderGraph/Relocation/MoveLoad.h"
 
@@ -815,11 +818,20 @@ bool RenderGraphRuntime::ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, cons
 			else if (Switches::IsSet("CS_ORG_LATE_RECORD") && !Switches::EqualsNoCase("CS_ORG_LATE_RECORD", "worker"))
 				logger::warn("[ORG] CS_ORG_LATE_RECORD={} is not inline, worker-join or worker; late batches are recorded on a worker", Switches::Value("CS_ORG_LATE_RECORD"));
 			if (lateRecording != LateRecording::Inline) {
-				const auto workers = static_cast<std::uint32_t>((std::max<std::uint64_t>)(Switches::Number("CS_ORG_LATE_RECORD_WORKERS", 1), 1));
+				// Two runners where the CPU has room, so a frame's jobs rarely queue behind one another and the submission seldom
+				// records one itself (ORG.LateRecord.ByWaiter).
+				const std::uint64_t defaultWorkers = std::thread::hardware_concurrency() >= 8 ? 2 : 1;
+				const auto workers = static_cast<std::uint32_t>((std::max<std::uint64_t>)(Switches::Number("CS_ORG_LATE_RECORD_WORKERS", defaultWorkers), 1));
 				state->host->SetLateRecordingConcurrency(workers);
 				state->host->SetLateRecording(lateRecording);
-				logger::info("[ORG] late batches whose passes opt in are recorded on {} late recording worker(s){}", workers,
-					lateRecording == LateRecording::WorkerJoin ? ", the render thread waiting for each (worker-join)" : "");
+				// Every late pass opts in to workers, so a batch recorded on the render thread or at its submission is a defect. It stops
+				// the game where a frame mismatch does (every build but the Release profile), unless CS_ORG_LATE_RECORD_STRICT=0 or the
+				// anchor passes stay on the render thread (CS_ORG_LATE_RECORD_ANCHORS=0).
+				const bool strict = RenderGraph::Frame::Driver::MismatchFatal() && RenderGraph::AnchorPassesRecordOnWorker() && !Switches::Off("CS_ORG_LATE_RECORD_STRICT");
+				org::SetLateRecordingStrict(strict ? +[](std::string_view a_what) { RenderGraph::Fatal("late recording", a_what); } : nullptr);
+				logger::info("[ORG] late batches whose passes opt in are recorded on {} late recording worker(s){}{}", workers,
+					lateRecording == LateRecording::WorkerJoin ? ", the render thread waiting for each (worker-join)" : "",
+					strict ? "; a batch recorded elsewhere is fatal (CS_ORG_LATE_RECORD_STRICT)" : "");
 			}
 		}
 		if (!state->native) {
@@ -1041,12 +1053,6 @@ const std::string& RenderGraphRuntime::GetDisabledReason() const
 org::GraphHost* RenderGraphRuntime::Host()
 {
 	return IsActive() ? impl->host.get() : nullptr;
-}
-
-void RenderGraphRuntime::HelpLateRecording()
-{
-	if (auto* host = Host())
-		host->HelpLateRecording();
 }
 
 void RenderGraphRuntime::JoinLateRecording()
