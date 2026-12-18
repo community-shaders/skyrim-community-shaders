@@ -1970,6 +1970,46 @@ namespace Testing
 				});
 				return true;
 			});
+			// "setter-store-player": the player's skin shapes given a face material as DCMF's skin sets give one a tint map: a new FaceGen
+			// material through SetMaterial, its subsurface and detail maps stored straight into it, the face flags through SetFlags, then
+			// its tint map stored straight into it with no setter after. The skin's diffuse map stands in for the tint and detail maps.
+			RegisterCommand("setter-store-player", [](const std::string&, std::string&) {
+				AddTask([] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* root = player ? player->Get3D(false) : nullptr;
+					if (!root)
+						return;
+					using Feature = RE::BSShaderMaterial::Feature;
+					using Flag8 = RE::BSShaderProperty::EShaderPropertyFlag8;
+					std::uint32_t changed = 0;
+					RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) {
+						auto* shader = netimmerse_cast<RE::BSLightingShaderProperty*>(a_geometry->GetGeometryRuntimeData().shaderProperty.get());
+						auto* from = shader ? static_cast<RE::BSLightingShaderMaterialBase*>(shader->material) : nullptr;
+						if (!from || from->GetFeature() != Feature::kFaceGenRGBTint || !from->diffuseTexture)
+							return RE::BSVisit::BSVisitControl::kContinue;
+						const auto diffuse = from->diffuseTexture;
+						const auto subsurface = from->rimSoftLightingTexture;
+						auto* made = RE::BSLightingShaderMaterialBase::CreateMaterial(Feature::kFaceGen);
+						if (!made)
+							return RE::BSVisit::BSVisitControl::kContinue;
+						made->CopyBaseMembers(from);
+						shader->SetMaterial(made, true);
+						// CreateMaterial takes it from the thread's scrap heap; SetMaterial kept a copy.
+						made->~BSLightingShaderMaterialBase();
+						RE::MemoryManager::GetSingleton()->GetThreadScrapHeap()->Deallocate(made);
+						auto* face = static_cast<RE::BSLightingShaderMaterialFacegen*>(shader->material);
+						face->subsurfaceTexture = subsurface;
+						face->detailTexture = diffuse;
+						shader->SetFlags(Flag8::kFaceGenRGBTint, false);
+						shader->SetFlags(Flag8::kFace, true);
+						face->tintTexture = diffuse;
+						++changed;
+						return RE::BSVisit::BSVisitControl::kContinue;
+					});
+					logger::info("[TEST] setter-store-player: {} skin shapes given a face material", changed);
+				});
+				return true;
+			});
 			// "player-tint": hair=<rrggbb>, skin=<aarrggbb> or update. The colours as RaceMenu's sliders set them (racemenu.psc): hair through
 			// its own colour form and Game.UpdateHairColor, skin through the skin tone mask (type 6) and Game.UpdateTintMaskColors. "update" is
 			// what it does after a preset load: both calls, then the player's 3D is made again.
