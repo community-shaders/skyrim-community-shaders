@@ -949,13 +949,23 @@ namespace DCLF
 		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 }, npcSettlesSkipped{ 0 };
 		std::atomic<std::uint64_t> sampleUs{ 0 }, uploadUs{ 0 }, maxTotalUs{ 0 };
 		std::atomic<std::uint64_t> stagingReserved{ 0 }, stagingWriteUs{ 0 }, wholeResends{ 0 }, overflowUploads{ 0 }, fullReservations{ 0 };
-		// The scatter's staging. Each upload has a region of its own, sized for the recent uploads, and Kick lends it the overflow
-		// region, which holds any upload, when no earlier upload may still use it. Otherwise its own region holds any upload.
-		// Render thread: the overflow region, the upload it is lent to, and the retirement point the GPU must pass before it is
+		// The scatter's staging. Each upload has a region of its own, sized for the recent uploads, and Kick lends it an overflow
+		// region, which holds any upload, when one is free: no earlier upload may still use it. Otherwise its own region holds any
+		// upload. One overflow region was busy for the frames its upload took on the GPU, so in a burst of large uploads most
+		// frames reserved the whole bound (tens of MB) in their own regions, and the arena made and freed chunks of that size
+		// as bursts came and went. A slot per frame in flight keeps one free.
+		// Render thread: each slot's region, the upload it is lent to, and the retirement point the GPU must pass before it is
 		// written again.
-		RenderGraph::Staging overflow;
-		FrameValuesScatter::Layout overflowLayout;
-		std::uint64_t overflowLentTo = 0, overflowBusyUntil = 0;
+		static constexpr std::size_t kOverflowSlots = 4;
+		struct OverflowSlot
+		{
+			RenderGraph::Staging region;
+			FrameValuesScatter::Layout layout;
+			std::uint64_t lentTo = 0, busyUntil = 0;
+			// Chain: the upload that wrote the region last.
+			std::atomic<std::uint64_t> usedBy{ 0 };
+		};
+		std::array<OverflowSlot, kOverflowSlots> overflowSlots;
 		// Render thread: the kicks in the current window of upload needs, and the last window's peaks.
 		std::uint32_t needWindowKicks = 0;
 		// The ladder step whose next step's chunks were last asked for ahead (PrewarmNextStep), so each step asks once.
@@ -964,9 +974,9 @@ namespace DCLF
 		std::uint64_t stagingStep = 0;
 		std::uint32_t lowerStepKicks = 0;
 		std::uint64_t needDataLast = 0, needEntriesLast = 0;
-		// Chain: the upload that wrote the overflow region last, and this window's peak need.
-		std::atomic<std::uint64_t> overflowUsedBy{ 0 }, needData{ 0 }, needEntries{ 0 };
-		std::atomic<std::uint64_t> overflowSize{ 0 };  // the overflow region's bytes, for the report
+		// Chain: this window's peak need.
+		std::atomic<std::uint64_t> needData{ 0 }, needEntries{ 0 };
+		std::atomic<std::uint64_t> overflowSize{ 0 };  // the overflow regions' bytes, for the report
 
 		/** @brief A first-person member's rows and palettes, sampled at Kick before Main::Draw moves the skeleton into its root's space. */
 		struct RootViewSample
@@ -1020,6 +1030,7 @@ namespace DCLF
 			// The upload's own staging region (the header, then its table and rows) and the overflow region Kick lent it, or null.
 			RenderGraph::Staging header, overflow;
 			FrameValuesScatter::Layout layout, overflowLayout;
+			std::size_t overflowSlot = 0;  // the slot of the lent overflow region
 			bool lastScattered = false;
 			struct RegisteredPart
 			{
@@ -3312,28 +3323,39 @@ namespace DCLF
 		using namespace FrameValuesScatter;
 		namespace Retirement = ::RenderGraph::Frame::Retirement;
 		const auto full = FullBound(a_job.targets);
-		// The overflow comes back from the upload it was lent to once that upload is done. When it wrote there, its frame's scatter,
+		// An overflow region comes back from the upload it was lent to once that upload is done. When it wrote there, its frame's scatter,
 		// submitted by now, reads it until the GPU passes this point.
-		if (overflowLentTo && done.load(std::memory_order_acquire) >= overflowLentTo) {
-			if (overflowUsedBy.load(std::memory_order_acquire) == overflowLentTo)
-				overflowBusyUntil = Retirement::SubmittedPoint();
-			overflowLentTo = 0;
+		OverflowSlot* free = nullptr;
+		const std::uint64_t completed = Retirement::Clock()->Completed();
+		for (auto& slot : overflowSlots) {
+			if (slot.lentTo && done.load(std::memory_order_acquire) >= slot.lentTo) {
+				if (slot.usedBy.load(std::memory_order_acquire) == slot.lentTo)
+					slot.busyUntil = Retirement::SubmittedPoint();
+				slot.lentTo = 0;
+			}
+			if (!free && !slot.lentTo && completed >= slot.busyUntil)
+				free = &slot;
 		}
-		const bool lend = !overflowLentTo && Retirement::Clock()->Completed() >= overflowBusyUntil;
+		const bool lend = free != nullptr;
 		if (lend) {
 			// Made again with half again the bound when the set outgrew it, or when it is over three times the bound. A free one is not
 			// read any more. It is in host memory: it holds the bound, about the scattered versions' size, and only a load's whole
 			// writes or a burst use it.
-			const bool outgrown = overflowLayout.tableEntries < full.entries || overflowLayout.dataBytes < full.dataBytes;
-			const bool oversized = overflowLayout.Bytes() > 3 * LayoutAt(0, full.entries, full.dataBytes).Bytes();
-			if (!overflow || outgrown || oversized) {
-				overflowLayout = LayoutAt(0, full.entries + full.entries / 2, full.dataBytes + full.dataBytes / 2);
-				overflow = ::RenderGraph::AcquireStaging("frame values scatter overflow", overflowLayout.Bytes(), org::FrameArena::OversizeMemory::Host);
-				overflowSize.store(overflowLayout.Bytes(), std::memory_order_relaxed);
+			auto& slot = *free;
+			const bool outgrown = slot.layout.tableEntries < full.entries || slot.layout.dataBytes < full.dataBytes;
+			const bool oversized = slot.layout.Bytes() > 3 * LayoutAt(0, full.entries, full.dataBytes).Bytes();
+			if (!slot.region || outgrown || oversized) {
+				slot.layout = LayoutAt(0, full.entries + full.entries / 2, full.dataBytes + full.dataBytes / 2);
+				slot.region = ::RenderGraph::AcquireStaging("frame values scatter overflow", slot.layout.Bytes(), org::FrameArena::OversizeMemory::Host);
+				std::uint64_t total = 0;
+				for (const auto& other : overflowSlots)
+					total += other.region ? other.layout.Bytes() : 0;
+				overflowSize.store(total, std::memory_order_relaxed);
 			}
-			a_job.overflow = overflow;
-			a_job.overflowLayout = overflowLayout;
-			overflowLentTo = a_job.seq;
+			a_job.overflow = slot.region;
+			a_job.overflowLayout = slot.layout;
+			a_job.overflowSlot = static_cast<std::size_t>(&slot - overflowSlots.data());
+			slot.lentTo = a_job.seq;
 		} else {
 			fullReservations.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -3404,7 +3426,7 @@ namespace DCLF
 		} else if (a_job.overflow && fits(a_job.overflowLayout)) {
 			region = &a_job.overflow;
 			layout = &a_job.overflowLayout;
-			overflowUsedBy.store(a_job.seq, std::memory_order_release);
+			overflowSlots[a_job.overflowSlot].usedBy.store(a_job.seq, std::memory_order_release);
 			overflowUploads.fetch_add(1, std::memory_order_relaxed);
 		} else {
 			return false;
