@@ -40,17 +40,6 @@ namespace SceneRenderer::Api
 	/** @brief The set at a_index, for loops over per-set arrays. */
 	constexpr ViewSetId ViewSetAt(std::size_t a_index) { return { static_cast<std::uint8_t>(a_index) }; }
 
-	/**
-	 * @brief Which of the CPU-driven pipeline's fixed view lists draws a set in CPU frames. A set with None is GPU-culled only and
-	 * draws nothing in a CPU frame, because those frames record none of the view epochs' passes.
-	 */
-	enum class ViewCpuList : std::uint8_t
-	{
-		None,
-		Reflection,   // cube faces drawn by the depth site
-		FirstPerson,  // the depth site's first-person depth, then the first-person colour site
-	};
-
 	/** @brief How a view's entries join its set phase. */
 	enum class ViewMembership : std::uint8_t
 	{
@@ -157,7 +146,11 @@ namespace SceneRenderer::Api
 		bool coveredInitially = false;
 		bool (*covered)(const ViewCoverage& a_coverage) = nullptr;
 		void (*captureRoot)(ViewRootCapture& a_capture) = nullptr;
-		ViewCpuList cpuList = ViewCpuList::None;
+		// The CPU-driven pipeline draws the set in CPU frames too, in a list of its own. Without it the set is GPU-culled only and draws
+		// nothing in a CPU frame, because those frames record none of the view epochs' passes. The depth site draws a set without a
+		// depth pass face by face into its own target. A set with a depth pass draws its depth after main depth and its colour at the
+		// first-person site, so only one such set can take part.
+		bool cpuPipeline = false;
 		// Null draws every slot with its own descriptors.
 		ViewSetPipelineRule pipelines = nullptr;
 	};

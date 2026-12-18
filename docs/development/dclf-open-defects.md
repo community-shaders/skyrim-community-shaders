@@ -246,7 +246,7 @@ Known gaps in the ORG ports of Community Shaders features.
     shape left to the engine`), and fix each reason.
 -   **Placed lights that cast shadows do not light the first-person arms** in guest and native. A draw takes such a light only
     through its shadow mask, which the cull makes from the frame's shadow volumes, and first person's cull view
-    (`FirstPersonCullView`, and the view latch's `localShadowOffset` on the GPU) has none. In HelgenKeep01's fire room the
+    (`ViewSetCullView`, and the view latch's `localShadowOffset` on the GPU) has none. In HelgenKeep01's fire room the
     fire's light rims the arms in D3D11 only, likely for this reason (the light itself was not checked). Lights without
     shadows reach them. **Next:** give first person's view the main
     colour view's volumes. They are laid out for the colour commit and first person's list is culled at the depth commit, so

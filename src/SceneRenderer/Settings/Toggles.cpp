@@ -1,6 +1,7 @@
 // Toggles: the flag table with seeds and menu entries, the packed active set, and its writes through a setting.
 #include "SceneRenderer/Settings/Toggles.h"
 
+#include "SceneRenderer/Extensions/Views.h"
 #include "SceneRenderer/Render/Direct/Direct.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "RenderGraph/Fatal.h"
@@ -31,9 +32,9 @@ namespace SceneRenderer
 		constexpr std::uint32_t kPipelineBit = 32, kCpuRecordBit = 34;
 		constexpr std::string_view kPipelineNames[] = { "auto", "gpu", "cpu" };
 
-		constexpr std::string_view kCpuViewNames[] = { "main", "decal", "forward", "refraction", "sun", "spot", "point", "sky", "precipitation", "reflection",
-			"first-person", "water" };
-		static_assert(std::size(kCpuViewNames) == Direct::kViewTypes);
+		// The fixed lists' names. A view set's list takes its set's name.
+		constexpr std::string_view kCpuViewNames[] = { "main", "decal", "forward", "refraction", "sun", "spot", "point", "sky", "precipitation" };
+		static_assert(std::size(kCpuViewNames) == static_cast<std::size_t>(Direct::ViewType::ViewSetFirst));
 
 		/**
 		 * @brief The record mode with no CS_DCLF_CPU_RECORD: indirect, which moves the driver's per-draw cost off the CPU.
@@ -101,7 +102,12 @@ namespace SceneRenderer
 
 	std::string_view CpuViewName(std::size_t a_view)
 	{
-		return a_view < std::size(kCpuViewNames) ? kCpuViewNames[a_view] : std::string_view{};
+		const auto type = static_cast<Direct::ViewType>(a_view);
+		if (a_view < std::size(kCpuViewNames))
+			return kCpuViewNames[a_view];
+		if (Direct::IsViewSetType(type))
+			return Extensions::ViewRegistered(Direct::SetOfViewType(type)) ? std::string_view(Extensions::ViewEntryOf(Direct::SetOfViewType(type)).name) : std::string_view{};
+		return a_view == static_cast<std::size_t>(Direct::ViewType::Water) ? "water" : std::string_view{};
 	}
 
 	std::span<const ToggleInfo> ToggleTable()

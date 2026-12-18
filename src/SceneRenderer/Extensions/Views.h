@@ -115,7 +115,7 @@ namespace SceneRenderer::Extensions
 		bool coveredInitially = false;
 		bool (*covered)(const Api::ViewCoverage&) = nullptr;
 		void (*captureRoot)(Api::ViewRootCapture&) = nullptr;
-		Api::ViewCpuList cpuList = Api::ViewCpuList::None;
+		bool cpuPipeline = false;
 		Api::ViewSetPipelineRule pipelines = nullptr;
 		// Per ViewPoint, the features' work in registration order.
 		std::array<std::vector<void (*)(const Api::ViewPointContext&)>, kViewPoints> work;
@@ -171,13 +171,10 @@ namespace SceneRenderer::Extensions
 				return Api::ViewSetAt(v);
 		return Api::kNoViewSet;
 	}
-	/** @brief Any thread, after InstallFeatures. The set the CPU pipeline's a_list draws, or none. */
-	inline Api::ViewSetId ViewOfCpuList(Api::ViewCpuList a_list)
+	/** @brief Any thread, after InstallFeatures. Whether the CPU pipeline draws a_view in CPU frames. */
+	inline bool ViewInCpuPipeline(Api::ViewSetId a_view)
 	{
-		for (std::uint32_t v = 0; v < Views().count && a_list != Api::ViewCpuList::None; ++v)
-			if (Views().views[v].cpuList == a_list)
-				return Api::ViewSetAt(v);
-		return Api::kNoViewSet;
+		return ViewRegistered(a_view) && Views().views[a_view.index].cpuPipeline;
 	}
 	/** @brief Main thread, once, at the end of InstallFeatures. Resolves the views, their work, the view roots and the cull hidden sources. */
 	void ResolveViews(std::span<const Api::ViewContribution> a_views, std::span<const Api::ViewWork> a_work,

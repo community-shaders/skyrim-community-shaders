@@ -22,7 +22,7 @@ The contribution's parts:
 - `targetImport`: where the faces draw (below).
 - `phase`, `membership`, `covered`, `captureRoot`, `forwardDecals`: engine ownership. Leave `phase` at 0 for a set that takes
   nothing from the engine.
-- `cpuList`: which of the CPU pipeline's fixed lists draws the set in CPU frames. New sets leave it at `None`.
+- `cpuPipeline`: the CPU pipeline draws the set in CPU frames too (below).
 
 ### Ownership or query
 
@@ -33,7 +33,7 @@ work back takes one.
 A set without a phase only queries: its `viewBits` name existing owners' bits, such as `kViewMain | kViewReflection` for "opaque
 and alpha-tested members, plus the LOD". Core covers it whenever its epochs have recordings and its target exists. The install
 refuses a query of the ordered families' bits (`kViewDecal`, `kViewForward`, `kViewRefraction`, `kViewWater`): a set draws
-unordered buckets, and those need ordinal slots or sorted ranges. A query set may not have a forward part, a depth pass, a CPU list
+unordered buckets, and those need ordinal slots or sorted ranges. A query set may not have a forward part, a depth pass, `cpuPipeline`
 or a category root either.
 
 Rule of thumb: a phase only for engine hand-back, a new view bit only for a new eligibility rule, a material only through the
@@ -105,8 +105,16 @@ The feature registers view work (`RegisterViewWork`) at a `ViewPoint` and makes 
 ## CPU frames
 
 A CPU-pipeline frame (`dclf:pipeline=cpu`, and Auto in interiors) records none of the view epochs' GPU passes: the revision has no
-recordings for them. A set with `cpuList = None` therefore draws nothing in a CPU frame and should say so in its report. Reflection
-and first person draw there through the CPU pipeline's own lists.
+recordings for them. A set without `cpuPipeline` therefore draws nothing in a CPU frame and should say so in its report.
+
+With `cpuPipeline`, the CPU pipeline gives the set a list of its own (`Direct::ViewTypeOfSet`), filled from the set's view bit,
+and culls each face from the values the view's latch has, the face's `CullShape` included. Its depth site draws the set:
+
+- A set without a depth pass (reflection) draws face by face into the target the feature imports (`ColourWithOwnDepth`), with a
+  depth of the site's own, then its tree LOD. An `Owned` target is refused: the graph makes it, and a CPU frame records no graph
+  passes for the set.
+- A set with a depth pass (first person) draws its depth into the main depth after main depth, then its colour and forward part at
+  the first-person site. The site has room for one such set.
 
 ## Drawing buckets in a pass of your own
 

@@ -447,7 +447,23 @@ namespace SceneRenderer::Direct
 			return true;
 		}
 
-		/** @brief Any other view's lane. Its drops, then its frustum or paraboloid, then its strict gates. */
+		/** @brief Whether a view set's reach drops a bound: outside its sphere, or projected smaller than its least size. Mirrors BuildDrawsCS. */
+		bool ReachRejected(const CullView& a_view, const float (&a_bound)[4])
+		{
+			if (a_view.cullFlags & Draws::kCullSphere) {
+				const float dx = a_bound[0] - a_view.reachSphere[0], dy = a_bound[1] - a_view.reachSphere[1], dz = a_bound[2] - a_view.reachSphere[2];
+				if (!((std::sqrt((dx * dx + dy * dy) + dz * dz) - a_bound[3]) - a_view.reachSphere[3] < 0.0f))
+					return true;
+			}
+			if (a_view.cullFlags & Draws::kCullMinProjected) {
+				const float dx = a_bound[0] - a_view.cullEye[0], dy = a_bound[1] - a_view.cullEye[1], dz = a_bound[2] - a_view.cullEye[2];
+				const float distance = std::sqrt((dx * dx + dy * dy) + dz * dz);
+				return distance > a_bound[3] && a_bound[3] * a_view.pixelScale < a_view.minPixels * distance;
+			}
+			return false;
+		}
+
+		/** @brief Any other view's lane. Its drops, then its frustum or paraboloid, then its reach and strict gates. */
 		bool ViewKept(const CullView& a_view, const CullFrame& a_frame, const Lane& a_lane, bool a_inFrustum, bool a_parabolicDecided)
 		{
 			if (a_lane.flags & kLaneCullOnly)
@@ -459,6 +475,8 @@ namespace SceneRenderer::Direct
 			// The wide paraboloid pass may already have decided it, otherwise run the per-lane test.
 			const bool rejected = (a_view.cullFlags & Draws::kCullParabolic) && !a_parabolicDecided ? ParabolicRejected(a_view, a_lane.bound) : !a_inFrustum;
 			if (rejected)
+				return false;
+			if ((a_view.cullFlags & (Draws::kCullSphere | Draws::kCullMinProjected)) && a_lane.bound[3] >= 0.0f && ReachRejected(a_view, a_lane.bound))
 				return false;
 			if (a_view.strictContext && a_view.strict && a_view.strict->rejects && a_lane.bound[3] >= 0.0f &&
 				a_view.strict->rejects(*a_view.strict, a_view.strictContext - 1, a_lane.object, a_lane.bound, a_lane.bound[3] + a_view.planeMargin))
@@ -742,7 +760,7 @@ namespace SceneRenderer::Direct
 		const Spheres spheres = SpheresOf(a_batch, a_parity);
 		const bool parabolicDecided = PassOf(a_batch, spheres, count, a_view, pass.data());
 		const bool mainCamera = MainCamera(a_view.type) && !a_view.focusMark;
-		const bool mainFamily = mainCamera || a_view.type == ViewType::Reflection || a_view.type == ViewType::FirstPerson;
+		const bool mainFamily = mainCamera || IsViewSetType(a_view.type);
 		thread_local std::vector<std::uint8_t> portalRejected;
 		const bool portalBatch = mainCamera && a_frame.portalTestBatch;
 		if (portalBatch) {
@@ -933,6 +951,11 @@ namespace SceneRenderer::Direct
 		view.planeMargin = a_latch.cullEye[3];
 		ApplyPlaneMargin(view);
 		view.minCasterRadius = a_latch.minCasterRadius;
+		if (a_latch.cullFlags & Draws::kCullSphere)
+			view.reachSphere = { a_latch.cullPlanes[5][0], a_latch.cullPlanes[5][1], a_latch.cullPlanes[5][2], a_latch.cullPlanes[5][3] + view.planeMargin };
+		view.cullEye = { a_latch.cullEye[0], a_latch.cullEye[1], a_latch.cullEye[2] };
+		view.minPixels = a_latch.minPixels;
+		view.pixelScale = a_latch.pixelScale;
 		view.strictContext = a_latch.lightContextsIndex && a_latch.strictGatesIndex ? a_latch.strictContext : 0u;
 		view.sunTest = (a_latch.sunState & Draws::kSunTestOn) != 0;
 		return view;
@@ -972,13 +995,8 @@ namespace SceneRenderer::Direct
 		return CullViewOfLatch(a_type, a_view, a_latch);
 	}
 
-	CullView ReflectionCullView(std::uint32_t a_face, const Draws::BuildDrawsLatch& a_latch)
+	CullView ViewSetCullView(ViewType a_type, std::uint32_t a_face, const Draws::BuildDrawsLatch& a_latch)
 	{
-		return CullViewOfLatch(ViewType::Reflection, a_face, a_latch);
-	}
-
-	CullView FirstPersonCullView(const Draws::BuildDrawsLatch& a_latch)
-	{
-		return CullViewOfLatch(ViewType::FirstPerson, 0, a_latch);
+		return CullViewOfLatch(a_type, a_face, a_latch);
 	}
 }

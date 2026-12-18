@@ -190,8 +190,6 @@ namespace SceneRenderer::Direct
 	CullView ShadowCullView(ViewType a_type, std::uint32_t a_slot, const Draws::BuildDrawsLatch& a_latch, std::span<const Draws::SunEntryProcess> a_sunEntry);
 	/** @brief An occlusion map view. */
 	CullView OcclusionCullView(ViewType a_type, std::uint32_t a_view, const Draws::BuildDrawsLatch& a_latch);
-	/** @brief A water reflection face. */
-	CullView ReflectionCullView(std::uint32_t a_face, const Draws::BuildDrawsLatch& a_latch);
-	/** @brief The first-person view. */
-	CullView FirstPersonCullView(const Draws::BuildDrawsLatch& a_latch);
+	/** @brief A face of a view set's list. */
+	CullView ViewSetCullView(ViewType a_type, std::uint32_t a_face, const Draws::BuildDrawsLatch& a_latch);
 }

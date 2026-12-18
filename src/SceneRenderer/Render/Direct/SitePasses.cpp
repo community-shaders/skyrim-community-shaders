@@ -178,7 +178,7 @@ namespace SceneRenderer::Direct
 		{
 			const auto& main = *a_context.Main();
 			std::vector<std::shared_ptr<Draws::ViewResources>> hosted(a_context.hosted.begin(), a_context.hosted.end());
-			// The reflection's faces draw into its cube here. Use the build state's target, since the render thread imports the live one.
+			// A face-drawn set's faces (the reflection's) draw into its target here. Use the build state's target, since the render thread imports the live one.
 			struct Cube
 			{
 				FrameAnchors::Texture target;
@@ -186,7 +186,7 @@ namespace SceneRenderer::Direct
 			};
 			std::vector<Cube> cubes;
 			for (const auto& view : hosted)
-				if (const auto* built = a_context.Build().ViewOf(view.get()); built && built->target && view->traits && Extensions::ViewEntryOf(view->traits->kind).cpuList == Api::ViewCpuList::Reflection)
+				if (const auto* built = a_context.Build().ViewOf(view.get()); built && built->target && view->traits && DrawsOwnTarget(Direct::ViewTypeOfSet(view->traits->kind)))
 					cubes.push_back({ built->target, view->traits->faces });
 			return MakeSitePass(Site::Depth, {}, { main.nativeDepth },
 				[resources = a_context.Main(), hosted = std::move(hosted), cubes = std::move(cubes)](org::PassBuilder& a_builder) {

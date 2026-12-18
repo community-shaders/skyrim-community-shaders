@@ -927,7 +927,7 @@ namespace SceneRenderer::Extensions
 				// the ordered families' bits (decals, forward, refraction, water), which need ordinal slots or sorted ranges, are refused.
 				constexpr std::uint32_t ordered = Draws::kViewDecal | Draws::kViewForward | Draws::kViewRefraction | Draws::kViewWater;
 				if (!owns && ((a_view.shape.viewBits & ordered) || a_view.membership == Api::ViewMembership::CategoryRoot || a_view.forwardDecals ||
-								 a_view.cpuList != Api::ViewCpuList::None || a_view.shape.forwardPart || a_view.shape.depthPass))
+								 a_view.cpuPipeline || a_view.shape.forwardPart || a_view.shape.depthPass))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registers view set {} without a phase, but with ordered view bits or engine ownership", feature,
 						a_view.shape.name));
 				for (const auto& other : lists.views)

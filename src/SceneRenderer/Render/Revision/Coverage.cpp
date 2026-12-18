@@ -334,8 +334,9 @@ namespace SceneRenderer
 				// so missing ones leave the epoch uncovered with no engine state: a tap error while DCLF draws.
 				if (EpochTraitsOf(e).segment == RenderGraphRuntime::Segment::Forward && !Direct::ForwardBatches())
 					rv.covered[e] = false;
-				// The same for first person's colour.
-				if (const auto& traits = EpochTraitsOf(e); traits.shape == ShapeKind::View && traits.index == Draws::ViewIndex(Extensions::ViewOfCpuList(Api::ViewCpuList::FirstPerson)) &&
+				// The same for a CPU-drawn set's forward part (first person's colour).
+				if (const auto& traits = EpochTraitsOf(e); traits.shape == ShapeKind::View && traits.index < Api::kMaxViewSets &&
+					Extensions::ViewInCpuPipeline(Api::ViewSetAt(traits.index)) && Extensions::ViewEntryOf(Api::ViewSetAt(traits.index)).shape.forwardPart &&
 					!Direct::ForwardBatches())
 					rv.covered[e] = false;
 			}

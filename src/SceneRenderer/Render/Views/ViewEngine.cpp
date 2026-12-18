@@ -273,11 +273,10 @@ namespace SceneRenderer
 			return;
 		const auto shape = fragment->Value<ViewFrame>();
 		const auto& traits = TraitsOf(a_view);
-		// Only a set one of the CPU pipeline's fixed lists draws can be posted to its sites.
-		const auto cpuList = Extensions::ViewEntryOf(a_view).cpuList;
-		if (cpuList == Api::ViewCpuList::None)
+		// Only a set the CPU pipeline draws can be posted to its sites.
+		if (!Extensions::ViewInCpuPipeline(a_view))
 			return;
-		const auto type = cpuList == Api::ViewCpuList::Reflection ? Direct::ViewType::Reflection : Direct::ViewType::FirstPerson;
+		const auto type = Direct::ViewTypeOfSet(a_view);
 		// Build each drawn face's cull from the same values CommitView latches.
 		std::vector<Direct::CullView> faces;
 		const std::uint32_t frameNumber = Scene::FrameView::Get().SceneStep();
@@ -288,7 +287,8 @@ namespace SceneRenderer
 			latch.cullFlags = traits.frustumCull ? 1u : 0u;
 			latch.visibilityStamp = frameNumber & 0x0FFFFFFFu;
 			LatchCullCamera(latch, a_faces[f].viewProj, a_faces[f].eye);
-			faces.push_back(type == Direct::ViewType::Reflection ? Direct::ReflectionCullView(f, latch) : Direct::FirstPersonCullView(latch));
+			ApplyViewCullShape(a_faces[f].cull, latch);
+			faces.push_back(Direct::ViewSetCullView(type, f, latch));
 		}
 		std::vector<Direct::HostedFaceDraw> families;
 		auto keep = std::make_shared<std::vector<std::shared_ptr<const void>>>();

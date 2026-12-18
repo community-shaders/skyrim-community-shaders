@@ -52,7 +52,7 @@ namespace SceneRenderer::Extensions
 			a_entry.coveredInitially = a_view.coveredInitially;
 			a_entry.covered = a_view.covered;
 			a_entry.captureRoot = a_view.captureRoot;
-			a_entry.cpuList = a_view.cpuList;
+			a_entry.cpuPipeline = a_view.cpuPipeline;
 			a_entry.pipelines = a_view.pipelines;
 		}
 
@@ -120,14 +120,17 @@ namespace SceneRenderer::Extensions
 		set.count = static_cast<std::uint32_t>(a_views.size());
 		for (std::uint32_t v = 0; v < set.count; ++v)
 			FillRegistered(set.views[v], a_views[v]);
-		std::uint8_t cpuLists = 0;
-		for (std::uint32_t v = 0; v < set.count; ++v)
-			if (const auto list = set.views[v].cpuList; list != Api::ViewCpuList::None) {
-				const std::uint8_t bit = static_cast<std::uint8_t>(1u << static_cast<std::uint32_t>(list));
-				if (cpuLists & bit)
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("view set {} takes a CPU pipeline list another set has", set.views[v].name));
-				cpuLists |= bit;
-			}
+		// The CPU pipeline draws a set with a depth pass at the first-person site, which has room for one. A set drawn face by face
+		// needs a target the depth site can import: an owned one is made by the graph, which CPU frames do not record.
+		std::uint32_t cpuDepthPasses = 0;
+		for (std::uint32_t v = 0; v < set.count; ++v) {
+			const auto& entry = set.views[v];
+			if (!entry.cpuPipeline)
+				continue;
+			if (entry.shape.depthPass ? ++cpuDepthPasses > 1 : entry.targetImport != Api::ViewTargetImport::ColourWithOwnDepth)
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("view set {} asks for the CPU pipeline, which draws only one set with a depth pass and "
+					"draws faces only into a colour target the feature imports", entry.name));
+		}
 		for (const auto& work : a_work) {
 			if (work.view.index >= set.count)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("work was registered for view set {}, which no feature registered", work.view.index));

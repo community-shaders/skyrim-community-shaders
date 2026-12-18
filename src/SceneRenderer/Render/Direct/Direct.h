@@ -10,6 +10,7 @@
 // The GPU-driven graph also sends the forward family through this pipeline.
 
 #include "RenderGraph/Async/EventQueue.h"
+#include "SceneRenderer/Api/Views.h"
 
 #include <array>
 #include <atomic>
@@ -63,13 +64,34 @@ namespace SceneRenderer::Direct
 		Point,
 		SkyOccluder,
 		PrecipOccluder,
-		Reflection,
-		FirstPerson,
+		// One list per view set the CPU pipeline draws (Api::ViewContribution::cpuPipeline), in set order.
+		ViewSetFirst,
 		// The deferred ranges' members (water): the colour commit culls them once, and the water mask and surface sites draw them.
-		Water,
+		Water = ViewSetFirst + Api::kMaxViewSets,
 		kCount
 	};
 	inline constexpr std::size_t kViewTypes = static_cast<std::size_t>(ViewType::kCount);
+
+	/** @brief The list a view set draws from. */
+	constexpr ViewType ViewTypeOfSet(Api::ViewSetId a_view)
+	{
+		return static_cast<ViewType>(static_cast<std::uint32_t>(ViewType::ViewSetFirst) + a_view.index);
+	}
+	/** @brief Whether a_type is a view set's list. */
+	constexpr bool IsViewSetType(ViewType a_type)
+	{
+		return a_type >= ViewType::ViewSetFirst && a_type < ViewType::Water;
+	}
+	/** @brief The view set whose list a_type is. Only for a view set's list. */
+	constexpr Api::ViewSetId SetOfViewType(ViewType a_type)
+	{
+		return Api::ViewSetAt(static_cast<std::uint32_t>(a_type) - static_cast<std::uint32_t>(ViewType::ViewSetFirst));
+	}
+	/**
+	 * @brief Whether a_type is a view set's list drawn face by face into the set's own target, not into the main targets.
+	 * Any thread, after InstallFeatures.
+	 */
+	bool DrawsOwnTarget(ViewType a_type);
 
 	/** @brief How per-frame views are recorded (dclf:cpu-record). The values are the toggle word's. 1 was Parallel and reads as Indirect. */
 	enum class RecordMode : std::uint8_t
@@ -281,6 +303,11 @@ namespace SceneRenderer::Direct
 		float planeMargin = 0.0f;
 		float treeHeightBase = 0.0f;  // BSTreeNode::OnVisible's height test base, +infinity when off
 		float minCasterRadius = 0.0f;  // kCullMinTexels
+		// A view set's reach, as BuildDrawsCS's ReachRejected tests it: kCullSphere's world sphere, grown by planeMargin, and
+		// kCullMinProjected's least size against the cull eye.
+		std::array<float, 4> reachSphere{};
+		std::array<float, 3> cullEye{};
+		float minPixels = 0.0f, pixelScale = 0.0f;
 		std::uint32_t strictContext = 0;  // portal-strict point light's atlas entry + 1, 0 when not gated
 		bool sunTest = false;  // the colour pass's sun test (kSunTestOn)
 		// Main camera lists culled only for their kAccumulated verdicts. Nothing is kept.

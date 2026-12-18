@@ -1,10 +1,10 @@
-// The CPU-driven pipeline's view sites: the depth site's hosted views (the reflection faces and first-person depth) and
-// the first-person colour site.
+// The CPU-driven pipeline's view sites: the depth site's hosted view sets, and the first-person colour site.
 //
-// Reflection faces draw into the cube's slice, which is loaded because the engine's sky is there, with a depth of the
-// site's own that each face clears. The face's tree LOD is a rendering of its own after the face's draws.
-// First-person depth draws into the main depth after main depth. First-person colour draws its buckets into kMAIN and
-// the motion vectors against kPOST_ZPREPASS_COPY, then the forward range back to front onto every main target.
+// A set without a depth pass (the reflection) draws face by face into its target's slice, which is loaded because the engine's
+// sky is there, with a depth of the site's own that each face clears. The face's tree LOD is a rendering of its own after the
+// face's draws.
+// A set with a depth pass (first person) draws its depth into the main depth after main depth. Its colour draws its buckets
+// into kMAIN and the motion vectors against kPOST_ZPREPASS_COPY, then the forward range back to front onto every main target.
 // Lanes bind pipelines as the view's shape has them, so a lane the GPU map sends to no bucket draws nothing here either.
 
 // Main/Resources.h goes first because volk must come before every Vulkan header.
@@ -68,7 +68,7 @@ namespace SceneRenderer::Direct::detail
 		struct ViewTargets
 		{
 			std::shared_ptr<org::GloballyIndexedResource> target;  // held because the views are of it
-			rhi::ResourcePtr depth;  // the reflection faces' own depth
+			rhi::ResourcePtr depth;  // the faces' own depth
 			rhi::DescriptorHeapPtr rtvHeap, dsvHeap;
 			std::array<rhi::DescriptorSlot, Draws::kMaxViewFaces> colours{};
 			rhi::DescriptorSlot dsv{};
@@ -91,7 +91,8 @@ namespace SceneRenderer::Direct::detail
 		/** @brief A hosted view of a frame: its commit's inputs, then its pipelines, targets and face views once attached. */
 		struct HostedView
 		{
-			ViewType type = ViewType::Reflection;
+			ViewType type = ViewType::ViewSetFirst;
+			bool depthPass = false;  // drawn into the main targets, as first person is, not face by face
 			std::shared_ptr<const Draws::ViewFrame> shape;
 			std::shared_ptr<Draws::ViewResources> resources;
 			std::vector<HostedFaceDraw> families;
@@ -170,10 +171,11 @@ namespace SceneRenderer::Direct::detail
 			return state;
 		}
 
-		/** @brief Render thread: the reflection's cube slice RTVs and the faces' own depth. */
-		std::shared_ptr<const ViewTargets> ReflectionTargets(FrameSlot& a_slot, const Draws::ViewResources& a_view)
+		/** @brief Render thread: a face-drawn set's target slice RTVs and the faces' own depth. */
+		std::shared_ptr<const ViewTargets> FaceTargets(FrameSlot& a_slot, ViewType a_type, const Draws::ViewResources& a_view)
 		{
-			static std::shared_ptr<const ViewTargets> current;
+			static std::array<std::shared_ptr<const ViewTargets>, Api::kMaxViewSets> sets;
+			auto& current = sets[SetOfViewType(a_type).index];
 			const rhi::Format depthFormat = a_view.depth ? a_view.depth->GetFormat() : rhi::Format::Unknown;
 			// A new image of the same resource (a placement or a defrag move) needs new views too.
 			if (current && current->target == a_view.target.Current() && current->width == a_view.width && current->height == a_view.height &&
@@ -265,12 +267,12 @@ namespace SceneRenderer::Direct::detail
 		void PrepareHostedView(FrameSlot& a_slot, SiteRun& a_depth, HostedView& a_view)
 		{
 			const auto& shape = *a_view.shape;
-			const bool reflection = a_view.type == ViewType::Reflection;
+			const bool faces = !a_view.depthPass;
 			a_view.pipelines = ViewPipelines(shape, a_slot.set->buckets[static_cast<std::size_t>(a_view.type)]);
-			a_view.targets = reflection ? ReflectionTargets(a_slot, *a_view.resources) : FirstPersonTargets(a_slot, *a_view.resources);
+			a_view.targets = faces ? FaceTargets(a_slot, a_view.type, *a_view.resources) : FirstPersonTargets(a_slot, *a_view.resources);
 			a_view.main = a_depth.targets;
 			a_view.valid = a_depth.valid && a_view.targets->valid && a_view.main && a_view.main->valid && shape.indirect.valid && shape.width && shape.height &&
-			               (reflection || a_view.main->count >= 2);
+			               (faces || a_view.main->count >= 2);
 			for (auto& face : a_view.faces) {
 				auto& b = face.bindings;
 				b = a_depth.bindings;
@@ -282,8 +284,8 @@ namespace SceneRenderer::Direct::detail
 				b.offsetDepth = false;
 				if (face.face < shape.push.size())
 					b.framePush = shape.push[face.face];
-				// Reflection lanes draw the faces' forward pipelines, first-person depth its Z-prepass ones.
-				auto& site = NewView(a_slot, a_depth, a_view.type, face.view, !reflection);
+				// Face-drawn lanes draw the faces' forward pipelines, a depth pass its Z-prepass ones.
+				auto& site = NewView(a_slot, a_depth, a_view.type, face.view, !faces);
 				site.bindings = &b;
 				face.site = &site;
 			}
@@ -309,8 +311,8 @@ namespace SceneRenderer::Direct::detail
 			list.EndPass();
 		}
 
-		/** @brief The reflection faces. Each draws into its loaded cube slice with the faces' depth cleared, then its tree LOD. */
-		void RecordReflection(SiteOut& a_out, SiteRun& a_run, HostedView& a_view)
+		/** @brief A set's faces. Each draws into its loaded target slice with the faces' depth cleared, then its tree LOD. */
+		void RecordFaces(SiteOut& a_out, SiteRun& a_run, HostedView& a_view)
 		{
 			const auto& shape = *a_view.shape;
 			const auto& targets = *a_view.targets;
@@ -347,10 +349,10 @@ namespace SceneRenderer::Direct::detail
 				begin.height = shape.height;
 				begin.minDepth = 0.0f;
 				begin.maxDepth = shape.depthRange;
-				begin.debugName = "DCLF direct reflection face";
+				begin.debugName = "DCLF direct view face";
 				RecordViewPass(a_out, a_run, *face.site, begin, face.bindings);
 				depth.depthLoad = rhi::LoadOp::Load;
-				begin.debugName = "DCLF direct reflection face trees";
+				begin.debugName = "DCLF direct view face trees";
 				RecordFaceFamilies(a_out, a_run, a_view, face, begin);
 			}
 		}
@@ -389,12 +391,12 @@ namespace SceneRenderer::Direct::detail
 			return;
 		auto run = std::make_shared<HostedRun>();
 		for (auto& view : std::exchange(frame.pending, {})) {
-			const auto kind = Extensions::ViewOfCpuList(view->type == ViewType::Reflection ? Api::ViewCpuList::Reflection : Api::ViewCpuList::FirstPerson);
-			if (!kind)
+			const auto kind = SetOfViewType(view->type);
+			if (!Extensions::ViewInCpuPipeline(kind))
 				continue;
 			a_shapes.views[Draws::ViewIndex(kind)] = view->shape;
 			PrepareHostedView(a_slot, a_depth, *view);
-			if (view->type == ViewType::FirstPerson)
+			if (view->depthPass)
 				frame.firstPerson = view;
 			run->views.push_back(std::move(view));
 		}
@@ -410,8 +412,8 @@ namespace SceneRenderer::Direct::detail
 		for (const auto& view : run->views) {
 			if (!view->valid)
 				continue;
-			if (view->type == ViewType::Reflection)
-				RecordReflection(a_out, a_run, *view);
+			if (!view->depthPass)
+				RecordFaces(a_out, a_run, *view);
 			else
 				RecordFirstPersonDepth(a_out, a_run, *view);
 		}
@@ -497,7 +499,7 @@ namespace SceneRenderer::Direct::detail
 		// In a GPU-driven frame the graph draws the buckets, and the lanes are only the forward part.
 		if (slot.ownsEpochs) {
 			list.BeginPass(begin);
-			RecordContext colour{ list, *slot.set, ViewType::FirstPerson, 0, Site::FirstPerson, false, run->colour, &slot.counters };
+			RecordContext colour{ list, *slot.set, run->view->type, 0, Site::FirstPerson, false, run->colour, &slot.counters };
 			colour.mainTargets = false;  // kMAIN and the motion vectors only
 			if (BeginList(colour))
 				for (const auto* batch : batches)
@@ -512,7 +514,7 @@ namespace SceneRenderer::Direct::detail
 		begin.colors = { colours.data(), main.count };
 		begin.debugName = "DCLF direct first-person forward";
 		list.BeginPass(begin);
-		RecordContext forward{ list, *slot.set, ViewType::FirstPerson, 0, Site::FirstPerson, false, run->forward, &slot.counters };
+		RecordContext forward{ list, *slot.set, run->view->type, 0, Site::FirstPerson, false, run->forward, &slot.counters };
 		if (BeginList(forward))
 			RecordForward(forward, batches);
 		list.EndPass();
@@ -531,6 +533,7 @@ namespace SceneRenderer::Direct
 			return;
 		auto view = std::make_shared<HostedView>();
 		view->type = a_commit.type;
+		view->depthPass = !DrawsOwnTarget(a_commit.type);
 		view->shape = a_commit.shape;
 		view->resources = a_commit.resources;
 		view->families.assign(a_commit.families.begin(), a_commit.families.end());
@@ -577,7 +580,7 @@ namespace SceneRenderer::Direct
 				auto& kept = FirstPersonRowsOf(*slot);
 				if (kept.size() < rows->size())
 					kept.resize(rows->size());
-				for (const auto& batch : slot->set->List(ViewType::FirstPerson))
+				for (const auto& batch : slot->set->List(view->type))
 					for (std::uint32_t lane = 0; lane < batch.count; ++lane)
 						if (const std::uint32_t object = batch.object[lane]; (!batch.flags || (batch.flags[lane] & kLaneForward)) && object < rows->size())
 							kept[object] = ForwardSortRowOf((*rows)[object]);
@@ -595,8 +598,12 @@ namespace SceneRenderer::Direct
 
 	bool ViewSiteLive(std::uint32_t a_view)
 	{
-		// Only the sets the CPU pipeline's fixed lists draw have a site.
-		const auto kind = Api::ViewSetAt(a_view);
-		return Extensions::ViewRegistered(kind) && Extensions::ViewEntryOf(kind).cpuList != Api::ViewCpuList::None;
+		// Only the sets the CPU pipeline draws have a site.
+		return Extensions::ViewInCpuPipeline(Api::ViewSetAt(a_view));
+	}
+
+	bool DrawsOwnTarget(ViewType a_type)
+	{
+		return IsViewSetType(a_type) && Extensions::ViewInCpuPipeline(SetOfViewType(a_type)) && !Extensions::ViewEntryOf(SetOfViewType(a_type)).shape.depthPass;
 	}
 }

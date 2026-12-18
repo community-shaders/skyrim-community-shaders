@@ -398,10 +398,10 @@ namespace SceneRenderer::Direct
 
 	RecordPass PassOf(ViewType a_view, bool a_depthPass)
 	{
+		if (IsViewSetType(a_view))
+			return a_depthPass ? RecordPass::Depth : RecordPass::Colour;
 		switch (a_view) {
 		case ViewType::Main:
-		case ViewType::Reflection:
-		case ViewType::FirstPerson:
 			return a_depthPass ? RecordPass::Depth : RecordPass::Colour;
 		case ViewType::Decal:
 			return a_depthPass ? RecordPass::DecalDepth : RecordPass::Colour;
@@ -435,10 +435,10 @@ namespace SceneRenderer::Direct
 		auto& list = a_context.list;
 		list.SetDescriptorHeaps(bindings.resourceHeap, bindings.samplerHeap);
 		list.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleList);
-		// Pushed pipelines are built for the main pass's formats. The reflection faces draw into an R16G16B16A16 cube, so they keep
+		// Pushed pipelines are built for the main pass's formats. A set's faces draw into its own target (the reflection's R16G16B16A16 cube), so they keep
 		// their view pipelines (VUID-vkCmdDrawIndexed-dynamicRenderingUnusedAttachments-08911). D3D12 builds no unpulled pipelines.
 		a_context.pushedColour = !a_context.indirect && !::RenderGraph::Backend::IsD3D12() && bindings.main && bindings.main->layout.valid() &&
-		                         ((a_context.pass == RecordPass::Colour && a_context.view != ViewType::Reflection && a_context.mainTargets &&
+		                         ((a_context.pass == RecordPass::Colour && !DrawsOwnTarget(a_context.view) && a_context.mainTargets &&
 		                              !bindings.main->colour.empty()) ||
 		                          (a_context.pass == RecordPass::Depth && !bindings.offsetDepth && !bindings.main->depth.empty()));
 		BindListLayout(a_context, false);

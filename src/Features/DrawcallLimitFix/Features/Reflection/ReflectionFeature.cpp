@@ -48,7 +48,7 @@ namespace DCLF::Features::Reflection
 				.targetImport = Api::ViewTargetImport::ColourWithOwnDepth,
 				.coveredInitially = true,
 				.covered = &Covered,
-				.cpuList = Api::ViewCpuList::Reflection,
+				.cpuPipeline = true,
 				.pipelines = &LodPipelines };
 		}
 

@@ -339,11 +339,10 @@ namespace SceneRenderer::Direct::detail
 		case ViewType::Point:
 		case ViewType::SkyOccluder:
 		case ViewType::PrecipOccluder:
-		case ViewType::Reflection:
 			return true;
 		default:
-			// Ordered streams and first person, whose colour draws its depth view's batches with other words.
-			return false;
+			// Ordered streams, and a set with a depth pass (first person), whose colour draws its depth view's batches with other words.
+			return IsViewSetType(a_view.type) && DrawsOwnTarget(a_view.type);
 		}
 	}
 

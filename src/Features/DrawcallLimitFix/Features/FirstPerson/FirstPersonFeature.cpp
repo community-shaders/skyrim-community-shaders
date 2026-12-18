@@ -49,7 +49,7 @@ namespace DCLF::Features::FirstPerson
 				.coveredInitially = false,
 				.covered = &Covered,
 				.captureRoot = &CaptureRoot,
-				.cpuList = Api::ViewCpuList::FirstPerson,
+				.cpuPipeline = true,
 				.pipelines = &BucketPipelines };
 		}
 

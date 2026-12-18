@@ -325,8 +325,12 @@ namespace SceneRenderer::Draws::detail
 		{
 			if (a_in.catalog)
 				zGroups = GetIndirectState(*a_in.catalog).zGroups;
-			reflectionBit = Extensions::ViewEntryOf(Extensions::ViewOfCpuList(Api::ViewCpuList::Reflection)).viewBit;
-			firstPersonBit = Extensions::ViewEntryOf(Extensions::ViewOfCpuList(Api::ViewCpuList::FirstPerson)).viewBit;
+			// The view sets the CPU pipeline draws, by their own bits. A query set has none and is refused the CPU pipeline.
+			for (std::uint32_t v = 0; v < Api::kMaxViewSets; ++v)
+				if (const auto set = Api::ViewSetAt(v); Extensions::ViewInCpuPipeline(set)) {
+					setBits[v] = Extensions::ViewEntryOf(set).viewBit;
+					setForward[v] = Extensions::ViewEntryOf(set).shape.forwardPart;
+				}
 			for (std::uint32_t v = 0; v < kOcclusionViews; ++v) {
 				const std::uint32_t bit = Extensions::OcclusionMapOf(v).viewBit;
 				// The bit values come from Features/OcclusionMaps and must match GpuLayouts.h.
@@ -386,8 +390,9 @@ namespace SceneRenderer::Draws::detail
 					AddMain(ViewType::Forward, a_input, mainRuns(), 0, a_input.pipelineIndex);
 				if (drawable && (mask & kViewRefraction))
 					AddMain(ViewType::Refraction, a_input, mainRuns(), 0, 0).bucketKey = 0;
-				if (drawable && forward && firstPersonBit && (mask & firstPersonBit) && !(mask & kViewRefraction))
-					AddMain(ViewType::FirstPerson, a_input, mainRuns(), 0, a_input.pipelineIndex);
+				for (std::uint32_t v = 0; v < Api::kMaxViewSets; ++v)
+					if (drawable && forward && setForward[v] && (mask & setBits[v]) && !(mask & kViewRefraction))
+						AddMain(Direct::ViewTypeOfSet(Api::ViewSetAt(v)), a_input, mainRuns(), 0, a_input.pipelineIndex);
 				return out;
 			}
 			if (!decalGroup && !forward && (mask & (kViewMain | kViewMainCull))) {
@@ -402,10 +407,9 @@ namespace SceneRenderer::Draws::detail
 				AddMain(ViewType::Forward, a_input, mainRuns(), 0, a_input.pipelineIndex);
 			if (drawable && (mask & kViewRefraction))
 				AddMain(ViewType::Refraction, a_input, mainRuns(), 0, 0).bucketKey = 0;
-			if (drawable && reflectionBit && (mask & reflectionBit))
-				AddMain(ViewType::Reflection, a_input, mainRuns(), 0, a_input.pipelineIndex);
-			if (drawable && firstPersonBit && (mask & firstPersonBit))
-				AddMain(ViewType::FirstPerson, a_input, mainRuns(), 0, a_input.pipelineIndex);
+			for (std::uint32_t v = 0; v < Api::kMaxViewSets; ++v)
+				if (drawable && (mask & setBits[v]))
+					AddMain(Direct::ViewTypeOfSet(Api::ViewSetAt(v)), a_input, mainRuns(), 0, a_input.pipelineIndex);
 			// A deferred range's member (water): its key's main set, whose range pipelines the water sites bind.
 			if (drawable && (mask & kViewWater))
 				AddMain(ViewType::Water, a_input, mainRuns(), 0, a_input.pipelineIndex);
@@ -484,7 +488,8 @@ namespace SceneRenderer::Draws::detail
 		std::vector<std::uint8_t> actorRoots;  // by fade root, forward-only sets only
 		std::vector<std::uint32_t> zGroups;
 		const SceneTables* tables = nullptr;
-		std::uint32_t reflectionBit = 0, firstPersonBit = 0;
+		std::array<std::uint32_t, Api::kMaxViewSets> setBits{};
+		std::array<bool, Api::kMaxViewSets> setForward{};
 		std::array<std::uint32_t, kOcclusionViews> occlusionBits{};
 		std::array<ViewType, kOcclusionViews> occlusionView{};
 	};

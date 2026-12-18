@@ -37,7 +37,7 @@ namespace SceneRenderer::Direct
 	/** @brief A hosted view's commit inside the depth commit, which its site draws from. */
 	struct HostedViewCommit
 	{
-		ViewType type = ViewType::Reflection;  // Reflection or FirstPerson
+		ViewType type = ViewType::ViewSetFirst;  // the set's list
 		std::shared_ptr<const Draws::ViewFrame> shape;  // the revision's shape it committed against
 		std::shared_ptr<Draws::ViewResources> resources;
 		std::span<const CullView> faces;  // per drawn face, from the latch its commit wrote

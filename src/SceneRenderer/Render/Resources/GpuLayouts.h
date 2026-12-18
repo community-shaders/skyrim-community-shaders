@@ -468,8 +468,8 @@ namespace SceneRenderer::Draws
 
 	// A pipeline slot with no bucket (BuildDrawsCS's kNoPipeline).
 	constexpr std::uint32_t kNoBucket = 0xFFFFFFFFu;
-	// A first-person forward slot's map word. The low bits hold its range's table entry.
-	constexpr std::uint32_t kFirstPersonForwardBucket = 0x40000000u;
+	// A view forward part's slot map word (first person's). The low bits hold its range's table entry.
+	constexpr std::uint32_t kViewForwardBucket = 0x40000000u;
 	constexpr std::uint32_t kSunTestOn = 1u << 31;
 
 	/** @brief One view's row in the table read by BuildDrawsCS's single ShadowViews dispatch. */

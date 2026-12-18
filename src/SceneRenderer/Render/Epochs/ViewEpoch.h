@@ -302,6 +302,12 @@ namespace SceneRenderer::Draws
 		org::cpu::CullShape cull;
 	};
 
+	/**
+	 * @brief Writes a face's cull shape into its latch: planes 0-4 as absolute planes, the sphere in plane 5 and the least projected
+	 * size. An untested latch (cullFlags 0) stays untested. The CPU pipeline's cull reads the same latch values.
+	 */
+	void ApplyViewCullShape(const org::cpu::CullShape& a_cull, BuildDrawsLatch& a_latch);
+
 	/** @brief What a view's revision shapes read from the frame. */
 	struct ViewInputs
 	{
