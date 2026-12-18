@@ -47,7 +47,8 @@ namespace Skin
 	{
 		if (paintParams.z > 0)
 			return float3(paintParams.xy, smoothstep(0.0, 0.25, alpha));
-		[branch] if (paintParams.w > 0) {
+		[branch] if (paintParams.w > 0)
+		{
 			float3 mask = PaintMask.SampleLevel(samp, uv, 0).rgb;
 			return saturate(float3(mask.xy / max(mask.z, 1e-6), mask.z));
 		}

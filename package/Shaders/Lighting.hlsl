@@ -2590,9 +2590,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 		EvaluateLighting(pointLightContext, material,
 			tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
-#		if defined(CS_SKIN_SHADING)
+#			if defined(CS_SKIN_SHADING)
 		Skin::ApplyPaintDirect(pointLightOutput, pointLightContext, paint, paintF0);
-#		endif
+#			endif
 #			if defined(WETNESS_EFFECTS)
 		if (waterRoughnessSpecular < 1)
 			EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, pointLightOutput);
@@ -2722,9 +2722,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 		EvaluateLighting(pointLightContext, material,
 			tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
-#		if defined(CS_SKIN_SHADING)
+#			if defined(CS_SKIN_SHADING)
 		Skin::ApplyPaintDirect(pointLightOutput, pointLightContext, paint, paintF0);
-#		endif
+#			endif
 #			if defined(WETNESS_EFFECTS)
 		if (waterRoughnessSpecular < 1)
 			EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, pointLightOutput);
