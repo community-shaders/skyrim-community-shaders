@@ -64,3 +64,27 @@ This one is not related to CS: plain D3D11 shows it the same way. It is listed s
 - **Workaround for tests:** ignore one-frame weapon or scabbard jumps in the first few seconds after a load (cs-test config
   `loadflicker`), or hide that script for the run.
 - **Status:** a mod issue; nothing for CS to fix.
+
+## Activating plugins whose masters are missing: crash at the first load (not caused by CS)
+
+This one is an engine bug, not related to CS: plain D3D11 shows it the same way. It is listed so the next load-crash hunt
+doesn't chase it.
+
+- **Modes:** all, D3D11 included. Seen on AE 1.6.1170.
+- **What the player sees:** loading a save from the main menu shows "$SaveGameInactiveContent" (the save uses plugins that
+  are present but inactive). Choosing Yes crashes about ten seconds into the load. Choosing No loads normally.
+- **Cause:**
+  - The save lists plugins that are in the data folder but inactive, and one of their masters is no longer installed
+    (seen with the SREX AIO Northern Roads patches after Northern Roads was removed).
+  - Yes activates them and asks for a full reset. `Main::ResetGame` frees every form and calls `TESDataHandler::LoadFiles`.
+  - LoadFiles checks every active plugin's masters first and returns at the first one that is missing, before loading
+    anything. ResetGame ignores that result, so the game carries on with no plugins loaded. CrashLogger shows
+    `PLUGINS: Light 0 Regular 0 Total 0`.
+  - InitPlayer finds no player base form (form 7), stores null, and `TESObjectREFR::InitItemImpl` reads through it:
+    access violation at `SkyrimSE.exe+0x1D74A0` (`mov rax, [rcx+0x30]`, rcx = 0x30), under `Actor::InitItemImpl` on the
+    main thread, with the player in no cell.
+- **Related:** a Yes whose plugins do load still frees every form while plugins keep pointers they looked up at
+  kDataLoaded, which SKSE sends only once. Those pointers then point at freed memory.
+- **Workaround:** answer No, or install the missing master, or remove the plugins that need it. Lab runs on such saves
+  press the boxes with the `msgbox` step (cs-test config `content-quick`).
+- **Status:** an engine and load-order issue; nothing for CS to fix.

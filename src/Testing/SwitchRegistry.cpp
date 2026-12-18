@@ -56,7 +56,6 @@ namespace Testing::SwitchRegistry
 			{ .name = "BASICRHI_VK_VIEW_REF_POISON", .description = "1: a released buffer view ref pair covers an unbound address range that names it, so a stale ref faults there and the fault report names the pair" },
 			{ .name = "CS_AB_PROBE" },
 			{ .name = "CS_AMD_GPU_CAPTURE", .type = Enum, .defaultValue = "off", .choices = "off|profile|memory|crash", .kind = Diagnostic, .description = "the AMD GPU capture's mode, over the menu's choice: Radeon Developer Panel's tool started at load for an RGP profile, RMV memory trace or RGD crash dump that the diagnostic capture adds to its zip (Diagnostics/Capture/RadeonPanel.h)" },
-			{ .name = "CS_CONTENT_RELOAD", .key = "cs.content_reload", .kind = Test, .description = "0: the game activates a save's inactive plugins even when their masters are not in the data folder, and the reload ends with no forms (Content Reload Fix off)" },
 			{ .name = "CS_D3D12_SOURCE_DUMP" },
 			{ .name = "CS_DCLF", .key = "dclf.enabled", .type = Bool, .defaultValue = "1", .kind = Feature, .description = "0: DCLF does not install" },
 			{ .name = "CS_DCLF_ATTACH_TIMES", .key = "dclf.attach_times", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: attach-times.csv, hook-times.csv and hook-steps.csv in the run folder at exit: the attach hook's time for every attach in the world with its root, source and the hooks of the world update after it, every SceneWriterFramework handler's calls and time, and the main thread's by scene step (Core/Engine/Capture/AttachTimes.h)" },
