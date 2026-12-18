@@ -1,7 +1,7 @@
 // Tree LOD's scene resources, what they post and latch in the depth commit, and the depth commit's uploads into them.
 
 // Helpers.h first, because volk must precede every Vulkan header.
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/NamedRefs.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLod.h"
@@ -18,8 +18,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/Diagnostics/TreeLodEvents.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/LeaseEvents.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/LeaseEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
 #include "Features/TreeWind.h"
 
 #include "RenderGraph/ComputeProgram.h"

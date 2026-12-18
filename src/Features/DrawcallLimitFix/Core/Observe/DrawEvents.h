@@ -3,8 +3,8 @@
 // Hook points of the draws area, for the diagnostics observers. Each is announced with Diagnostics::Notify on the thread its
 // comment names. An event that hands something back carries a reference the main path pre-fills with its own answer.
 
-#include "DrawsView.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Engine/ShadowViewTally.h"
+#include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "Features/DrawcallLimitFix/Core/Render/Resources/IndexRanges.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 
 namespace DCLF::Diagnostics
@@ -44,6 +44,13 @@ namespace DCLF::Diagnostics
 		bool depthOnly;
 		std::uint32_t frame, liveObjects;
 		const std::array<float, 16>& viewProj;
+	};
+
+	/** @brief An index pool took its update. Render thread. */
+	struct IndexPoolUpdated
+	{
+		const Draws::IndexRanges::Update& update;
+		const Draws::IndexRanges& pool;
 	};
 
 	/** @brief The main epochs' graph passes are being listed. An observer may append its own at `point`. */

@@ -13,8 +13,8 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/Events.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/SceneEvents.h"
 #include "RenderGraph/Fatal.h"
 
 #include <bit>

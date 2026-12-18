@@ -4,7 +4,7 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"

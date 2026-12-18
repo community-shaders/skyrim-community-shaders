@@ -29,62 +29,6 @@
 #include <set>
 #include <unordered_map>
 
-namespace DCLF::ReplayCapture
-{
-	namespace
-	{
-		std::mutex notesMutex;
-		std::unordered_map<std::uint64_t, PipelineNote> pipelineNotes;  // by handle index and generation
-		std::unordered_map<std::string, std::string> stageLines;
-		std::string optionsLine;
-
-		std::uint64_t HandleKey(rhi::PipelineHandle a_handle) { return (std::uint64_t(a_handle.generation) << 32) | a_handle.index; }
-
-		std::string Directory()
-		{
-			// Switches caches the value, so this is a map lookup.
-			return ::Switches::Value("CS_DCLF_CAPTURE");
-		}
-	}
-
-	bool Enabled()
-	{
-		// The backend is chosen after the first callers ask, so only the directory is cached.
-		return !Directory().empty() && ::RenderGraph::Backend::IsD3D12();
-	}
-
-	std::string StageKey(bool a_pixel, bool a_depth, bool a_pulled, bool a_family, std::uint32_t a_descriptor, std::uint8_t a_literals, std::uint32_t a_runtimeVertex,
-		std::uint32_t a_runtimePixel, bool a_depthTex, bool a_lateDepth, bool a_depthAlpha)
-	{
-		const std::string key =
-			fmt::format("{:d}{:d}{:d}{:d}{}{}{}.{:08X}", a_pixel, a_depth, a_pulled, a_family, a_depthTex ? "t" : "", a_lateDepth ? "l" : "", a_depthAlpha ? "a" : "",
-				a_descriptor);
-		if (!a_literals)
-			return key;
-		// Only the words the stage takes, so equal stages share a key.
-		return fmt::format("{}.{:d}.{:08X}.{:08X}", key, a_literals, (a_literals & 1) ? a_runtimeVertex : 0u, (a_literals & 2) ? a_runtimePixel : 0u);
-	}
-
-	void NotePipeline(rhi::PipelineHandle a_pipeline, PipelineNote a_note)
-	{
-		if (!Enabled() || !a_pipeline.valid())
-			return;
-		std::lock_guard lock(notesMutex);
-		pipelineNotes[HandleKey(a_pipeline)] = std::move(a_note);
-	}
-
-	void NoteStageLine(const std::string& a_key, std::string a_line)
-	{
-		if (!Enabled())
-			return;
-		std::lock_guard lock(notesMutex);
-		if (a_key.empty())
-			optionsLine = std::move(a_line);
-		else
-			stageLines[a_key] = std::move(a_line);
-	}
-}
-
 #if !defined(CS_ORG_HAS_D3D12)
 namespace DCLF::ReplayCapture
 {
@@ -980,17 +924,7 @@ namespace DCLF::ReplayCapture
 						writtenBytes += a_bytes.size();
 						return JsonString(file);
 					};
-					PipelineNote note;
-					std::string vertexLine = "null", pixelLine = "null";
-					{
-						std::lock_guard lock(notesMutex);
-						if (const auto found = pipelineNotes.find(key); found != pipelineNotes.end())
-							note = found->second;
-						if (const auto found = stageLines.find(note.vertexStage); !note.vertexStage.empty() && found != stageLines.end())
-							vertexLine = found->second;
-						if (const auto found = stageLines.find(note.pixelStage); !note.pixelStage.empty() && found != stageLines.end())
-							pixelLine = found->second;
-					}
+					const auto [note, vertexLine, pixelLine] = NotesOf(key);
 					pipelineJson[key] = fmt::format(R"({{"key":{},"vs":{},"ps":{},"vsStage":{},"psStage":{},"state":{}}})", JsonString(note.key), writeStage(info.vs, "vs"),
 						writeStage(info.ps, "ps"), vertexLine, pixelLine, PipelineState(info));
 					if (pass.name == "main opaque" && firstColourTargets.empty()) {
@@ -1028,11 +962,8 @@ namespace DCLF::ReplayCapture
 			const auto& first = *mapped.front().recorded;
 			std::string out;
 			out += fmt::format("{{\n\"version\":1,\n\"frame\":{},\n\"adapter\":{},\n\"resourceHeapSlots\":1000000,\"samplerHeapSlots\":2048,\n", a_frame, JsonString(adapter));
-			{
-				std::lock_guard lock(notesMutex);
-				if (!optionsLine.empty())
-					out += fmt::format("\"stageOptions\":{},\n", optionsLine);
-			}
+			if (const auto optionsLine = OptionsLine(); !optionsLine.empty())
+				out += fmt::format("\"stageOptions\":{},\n", optionsLine);
 			out += "\"resources\":[\n";
 			for (const auto& resource : resources) {
 				const auto& d = resource.desc;

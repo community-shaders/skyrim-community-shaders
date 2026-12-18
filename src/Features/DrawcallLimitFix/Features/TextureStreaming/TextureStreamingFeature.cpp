@@ -16,7 +16,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Publication.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 #include "State.h"
 #include "TextureStreaming/MeshChunks.h"
 #include "TextureStreaming/Policy.h"

@@ -3,7 +3,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Install.h"
 
 #include "SceneObservers.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 
 namespace DCLF::Diagnostics
 {

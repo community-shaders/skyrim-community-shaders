@@ -3,7 +3,7 @@
 
 #include "Internal.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
@@ -15,7 +15,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 
 #include <algorithm>
 #include <atomic>

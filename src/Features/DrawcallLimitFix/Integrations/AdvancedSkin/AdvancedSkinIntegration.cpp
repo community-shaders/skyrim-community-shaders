@@ -1,7 +1,7 @@
 // Advanced Skin's wetness field: its membership hook and its capture with the frame values' inputs (native's game half). Its material table is in SkinMaterials.cpp.
 
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/IntegrationStatus.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/OwnerValues.h"

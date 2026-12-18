@@ -15,14 +15,14 @@
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Revision.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/VertexStreams.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/LeaseEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/LeaseEvents.h"
 #include "Features/DrawcallLimitFix.h"
 
 #include <algorithm>

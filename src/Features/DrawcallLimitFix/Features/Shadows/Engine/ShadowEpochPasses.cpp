@@ -21,7 +21,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Revision/Shapes.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowFrame.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Records.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 
 #include "Features/RemoteControl/GpuCounters.h"
 #include "RenderGraph/Backend.h"

@@ -1,7 +1,7 @@
 // The main epochs' commit on the render thread. It writes the frame's values into the selected revision's shape
 // and uploads the depth commit's scene streams.
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
@@ -20,8 +20,8 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/SunVolume.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/VertexStreams.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Draws.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
 #include "Snapshot/Publication.h"
 
 #include "RenderGraph/Fatal.h"
@@ -392,7 +392,7 @@ namespace DCLF
 			const auto& snapshot = Snapshot::Current();
 			sunTestEmpty += sunCascades.empty() && !(snapshot && snapshot->interior) ? 1 : 0;
 			if (sunTestWindow.Tick())
-				Reports::ColourSunTestLine(std::exchange(sunTestEmpty, 0));
+				Diagnostics::Notify(Diagnostics::ColourSunTestReport{ std::exchange(sunTestEmpty, 0) });
 			// The list stays whole as the build parity's reference. The latch takes the clamped count.
 			shadowVolumes.clear();
 			Api::LightVolumeSink sink(shadowVolumes);

@@ -1,7 +1,7 @@
 // Buffer resolution and leases. Each instance runs on its owner's thread.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 #include <chrono>
 #include <exception>
@@ -18,7 +18,7 @@
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Resources/RangePool.h>
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 
 namespace DCLF
 {

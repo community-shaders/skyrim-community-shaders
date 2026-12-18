@@ -1,5 +1,5 @@
 // Writers for the frame record, the frame-wide rows and the frame buffers' copies. Render thread.
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/FrameRecords.h"
 #include "RenderGraph/BufferRefs.h"

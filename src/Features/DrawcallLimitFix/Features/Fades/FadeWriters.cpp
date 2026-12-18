@@ -2,7 +2,7 @@
 // animation job threads, cull threads in the OnVisible detours, and the render side reading its ticket's batch.
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"  // WriteFadeStores
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"

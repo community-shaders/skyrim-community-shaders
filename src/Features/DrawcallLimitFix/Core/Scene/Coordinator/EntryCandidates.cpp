@@ -2,7 +2,7 @@
 // their EntrySpaceTable, and published when an entry moved.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Render/Dropped.h"

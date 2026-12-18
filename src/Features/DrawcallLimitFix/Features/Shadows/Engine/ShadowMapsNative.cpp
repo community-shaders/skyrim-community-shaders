@@ -18,7 +18,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowFrame.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Skeleton/SkeletonSites.h"
 #include "RenderGraph/Frame/FrameDriver.h"

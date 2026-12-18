@@ -3,7 +3,7 @@
 // A CategoryRoot view's hook points, observed by the first-person feature's diagnostics. Core announces them and the feature
 // keeps the counts, logs and report lines.
 
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneView.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 
 #include <cstdint>

@@ -2,12 +2,12 @@
 
 #include "Features/DrawcallLimitFix/Diagnostics/Install.h"
 
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "Events.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
 #include "CullCounters.h"
-#include "LeaseEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/LeaseEvents.h"
 #include "Observers.h"
 
 namespace DCLF::Diagnostics

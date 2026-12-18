@@ -2,8 +2,7 @@
 // The frame never kicks or joins them. Also decides whether a pass publishes and when.
 
 #include "Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Capture/Capture.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
@@ -11,7 +10,8 @@
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Fatal.h"
 
@@ -202,7 +202,7 @@ namespace DCLF::Scene
 			ToggleSnapshotScope toggles(&passSnapshot.toggles);
 			RunSceneWork();
 			// This lane owns the census state.
-			DCLF::Capture::RunSceneLaneWork();
+			Diagnostics::Notify<Diagnostics::ScenePoint::SceneLaneWork>();
 		} catch (const std::exception& e) {
 			::RenderGraph::Fatal("DCLF scene pass", fmt::format("it threw: {}", e.what()));
 		}
@@ -242,7 +242,7 @@ namespace DCLF::Scene
 			IndirectDraws::Get().NoteScenePassDone(sceneFrame);
 		}
 		DCLF_ZONE_NAMED(passReportsZone, "CS.DCLF.Scene.PassReports", true);
-		Reports::ScenePassEnd(*this, sceneFrame);
+		Diagnostics::Notify(Diagnostics::ScenePassReport{ *this, sceneFrame });
 		ReportMoverGate();
 		ReportPublicationPacing();
 	}

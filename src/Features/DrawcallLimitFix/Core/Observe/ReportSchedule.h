@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 
 #include <atomic>
 #include <cstdint>
@@ -107,8 +107,4 @@ namespace DCLF::Reports
 		QueryPerformanceFrequency(&frequency);
 		return 1000.0 / static_cast<double>(frequency.QuadPart);
 	}
-
-	/** @brief The frame's report lines. Render thread, Present, while DCLF runs. */
-	void RenderThread(std::uint32_t a_frame);
-
 }

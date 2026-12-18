@@ -4,7 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/CameraCuts.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
 #include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderThread.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
@@ -46,9 +46,9 @@
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Scene.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 #include "Globals.h"
 #include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/Fatal.h"
@@ -512,7 +512,7 @@ namespace DCLF
 			RenderThreadBudget::Part exchange(RenderThreadBudget::Bucket::Exchange);
 			if (view.HasInstalled() && (!view.NotDrawingYet() || coveredLast.load(std::memory_order_acquire) == view.StopsApplied() + 1))
 				view.InstallClaims();
-			Reports::GateReleases(view.SceneStep());
+			Diagnostics::Notify(Diagnostics::GateReleasesReport{ view.SceneStep() });
 			// Release the LOD gates the installed publications flipped.
 			Extensions::ComponentsAdopt(view.SceneStep(), view.AdoptedClaims(), view.AdoptedDeltas());
 			view.ClearAdoptedDeltas();
@@ -760,7 +760,7 @@ namespace DCLF
 		// Once per frame number. Menus and loads hold the number still while Presents continue.
 		static std::uint32_t reportedFrame = ~0u;
 		if (const std::uint32_t frame = Scene::FrameView::Get().SceneStep(); std::exchange(reportedFrame, frame) != frame)
-			Reports::RenderThread(frame);
+			Diagnostics::Notify(Diagnostics::RenderThreadReport{ frame });
 		// Native's render thread leaves the load screen note to the game half (each ticket's), which owns the scene pass's load state
 		// and the switch events' thread.
 		if (!RenderGraph::Engine::Native::RenderThread::OnRenderThread())

@@ -1,7 +1,7 @@
 // Policy's answers, derived from the run's Observation. Any thread, since Observe() is immutable.
-#include "Policy.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Policy.h"
 
-#include "Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 
 namespace DCLF::Policy
 {

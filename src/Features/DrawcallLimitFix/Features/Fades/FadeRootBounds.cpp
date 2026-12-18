@@ -3,7 +3,7 @@
 // A member's placement row is no substitute: a member the walk does not sample, such as a head part under a helmet, has none.
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"

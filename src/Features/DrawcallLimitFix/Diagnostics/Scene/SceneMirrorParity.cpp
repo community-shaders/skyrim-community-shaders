@@ -6,7 +6,7 @@
 
 #include "SceneObservers.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "SceneState.h"
 
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"

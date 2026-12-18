@@ -25,7 +25,7 @@
 #include <memory>
 
 #include "Globals.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 
 namespace DCLF::MaterialSources
 {

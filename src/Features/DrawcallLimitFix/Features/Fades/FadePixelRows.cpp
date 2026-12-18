@@ -3,7 +3,7 @@
 // PixelRowsCS writes one row per object slot once a frame, first in the depth segment. Pixel shaders read them at t116.
 
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 

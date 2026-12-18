@@ -2,8 +2,8 @@
 
 #include "Features/DrawcallLimitFix/Core/Extensions/Reports.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/EntryOwnership.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
-#include "Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 
 namespace DCLF::Reports
 {

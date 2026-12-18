@@ -12,7 +12,7 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContext.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalGraph.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"

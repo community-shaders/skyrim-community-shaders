@@ -1,7 +1,7 @@
 // DCLF's test commands ("dclf:<name>=<arg>") and waits, registered with the test runner when DCLF installs.
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/LoadedCapture.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "TestHarness.h"
 #include "Testing/Testing.h"
 #include "RenderGraph/Engine/Bink/Bink.h"

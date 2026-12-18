@@ -1,7 +1,7 @@
 #include "Scene.h"
 
 #include "Engine.h"
-#include "Schedule.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportSchedule.h"
 #include "Spread.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Reports.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/SceneState.h"

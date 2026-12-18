@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Diagnostics/Install.h"
 
-#include "ReleaseGuard.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReleaseGuard.h"
 
 namespace DCLF::Diagnostics
 {

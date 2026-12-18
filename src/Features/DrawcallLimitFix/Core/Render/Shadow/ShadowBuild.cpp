@@ -2,8 +2,8 @@
 // Runs on DCLF's thread pool as part of the snapshot build. The sun and point-light exclusions are built elsewhere.
 
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
+#include "Utils/Zones.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Render/Dropped.h"

@@ -8,7 +8,7 @@
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/ImageRegistry.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -30,7 +30,7 @@
 #include "TextureStreaming/Census.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 #include "TextureStreaming/Policy.h"
 #include "TextureStreaming/Streamer.h"
 #include "Vram/OrgMemory.h"

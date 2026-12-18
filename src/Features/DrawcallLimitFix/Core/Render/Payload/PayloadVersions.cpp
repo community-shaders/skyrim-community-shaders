@@ -1,10 +1,10 @@
 // The payload parts' version chains and backing pools, and the frame's payload read from the installed snapshot.
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "RenderGraph/BufferRefs.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
 
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
 #include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/Fatal.h"
 #include <ORGModuleServices/ElasticCapacity.h>

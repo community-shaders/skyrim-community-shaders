@@ -1,9 +1,9 @@
 // The NiRefObject::DeleteThis patch and its counting, on whatever thread releases.
 
-#include "ReleaseGuard.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReleaseGuard.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 #include "Snapshot/CopyGroup.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "Scheduling/EngineJobs.h"

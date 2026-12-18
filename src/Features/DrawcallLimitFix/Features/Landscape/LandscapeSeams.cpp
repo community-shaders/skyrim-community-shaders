@@ -2,7 +2,7 @@
 // The row holds the weights' and borrowed textures' descriptors, and slot 1 names the quad's row of a quad table, a frame-value
 // pool read at t39. Row 0 is all zero, so its valid flag is off.
 #include "EngineFixes/LandscapeSeamsFix.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"

@@ -2,7 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameData.h"
 
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
 
 #include <Render/LatchBlock.h>
 

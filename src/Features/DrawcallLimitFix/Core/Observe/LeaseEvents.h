@@ -4,7 +4,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/LeasedPlace.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
 
 #include <cstdint>
 

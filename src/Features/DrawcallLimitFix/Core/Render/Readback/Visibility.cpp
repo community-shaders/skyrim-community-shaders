@@ -4,7 +4,7 @@
 // See dclf-architecture.md, "The visibility events".
 
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/EntrySpaceTable.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"

@@ -11,8 +11,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/IndexPoolPass.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
-#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
+#include "Features/DrawcallLimitFix/Core/Observe/DrawEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ReportEvents.h"
 
 namespace DCLF::Draws
 {
@@ -23,6 +23,13 @@ namespace DCLF::Draws
 		void EmitDiagnostics(const Api::PassContext& a_context, Api::PassOut& a_out)
 		{
 			Diagnostics::Notify(Diagnostics::MainGraphPasses{ Point, a_context.Main(), a_context.epoch, a_out.Descs() });
+		}
+
+		/** @brief diag.object-picture: the diagnostics' object picture, when Diagnostics installed it. */
+		void EmitObjectPicture(const Api::PassContext& a_context, Api::PassOut& a_out)
+		{
+			if (Diagnostics::objectPicture.emit)
+				Diagnostics::objectPicture.emit(a_context, a_out);
 		}
 
 		// Each epoch's first pass copies the commit's latched values. It publishes its declared targets so a commit latches only
@@ -171,7 +178,7 @@ namespace DCLF::Draws
 			// The diagnostics' anchors.
 			{ .key = "diag.before-colour", .emit = &EmitDiagnostics<DiagPoint::kBeforeColour> },
 			{ .key = "diag.after-colour", .emit = &EmitDiagnostics<DiagPoint::kAfterColour> },
-			{ .key = "diag.object-picture", .emit = &Diagnostics::ObjectPicture::Emit },
+			{ .key = "diag.object-picture", .emit = &EmitObjectPicture },
 			{ .key = "diag.after-depth", .emit = &EmitDiagnostics<DiagPoint::kAfterDepth> },
 		};
 	}

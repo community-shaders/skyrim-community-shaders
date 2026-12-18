@@ -3,7 +3,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 
 #include <Tracy/Tracy.hpp>
 #include <algorithm>
@@ -11,8 +11,8 @@
 #include <cassert>
 #include <fmt/ranges.h>
 
-#include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Scene/MirrorEvents.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Hooks.h"
+#include "Features/DrawcallLimitFix/Core/Observe/MirrorEvents.h"
 
 namespace DCLF
 {

@@ -3,7 +3,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Render/Dropped.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Channels.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Utils/Zones.h"
 #include "Globals.h"
 #include "Snapshot/EngineReads.h"
 

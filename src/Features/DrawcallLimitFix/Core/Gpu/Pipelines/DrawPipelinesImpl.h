@@ -51,9 +51,9 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
-#include "Features/DrawcallLimitFix/Diagnostics/ParityCounter.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Observation.h"
+#include "Features/DrawcallLimitFix/Core/Observe/ParityCounter.h"
+#include "Features/DrawcallLimitFix/Core/Observe/Policy.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/PipelineCensus.h"
 
 namespace DCLF
