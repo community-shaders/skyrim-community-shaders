@@ -280,7 +280,7 @@ namespace DCLF::Draws
 				for (const std::uint32_t state : classStates)
 					if (lookups.ShadowMapPipeline(m, state, slot) == Lookups::kNone)
 						return wait("no pipeline under state", state);
-				if (IsStreamObject(tables, o) || (VertexLayoutOf(tables.geometries[object.geometryIndex].vertexDesc) & kPositionInSecondStream))
+				if (IsStreamObject(tables, o) || PositionInSecondStream(VertexLayoutOf(tables.geometries[object.geometryIndex].vertexDesc)))
 					return 3;
 				return 1;
 			}
@@ -964,7 +964,7 @@ namespace DCLF::Draws
 					}
 					// Faces and second-stream casters need this walk's positions.
 					const std::uint32_t streamIndex = StreamGeometry(a_tables, o, a_in.addresses.streamBuffer);
-					if (streamIndex == ~0u && (IsStreamObject(a_tables, o) || (key.vertexLayout & kPositionInSecondStream))) {
+					if (streamIndex == ~0u && (IsStreamObject(a_tables, o) || PositionInSecondStream(key.vertexLayout))) {
 						continue;
 					}
 					// No plane test here. BuildDraws tests the sun entry sphere on the GPU.

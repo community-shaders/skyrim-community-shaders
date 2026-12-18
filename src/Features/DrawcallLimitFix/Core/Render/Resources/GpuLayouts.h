@@ -20,8 +20,17 @@ namespace DCLF::Draws
 	constexpr const char* kShadowExtensionId = "cs.dclf.shadow";
 	constexpr const char* kReflectionExtensionId = "cs.dclf.reflection";
 	constexpr const char* kFirstPersonExtensionId = "cs.dclf.first-person";
-	// BSGraphics::VertexDesc: the position attribute's flag in the second stream (bit 54 + attribute 0).
+	// BSGraphics::VertexDesc: the position attribute's flag in the first stream (bit 44) and in the second (bit 54 + attribute 0).
+	constexpr std::uint64_t kPositionInFirstStream = 1ull << 44;
 	constexpr std::uint64_t kPositionInSecondStream = 1ull << 54;
+	/**
+	 * @brief Whether a vertex layout reads its positions from the second stream (a dynamic shape's). Bit 54 is also VF_FULLPREC, which
+	 * a full-precision static mesh sets beside bit 44, so the first stream wins as in the engine's input layout (VertexInput.cpp's SlotOf).
+	 */
+	constexpr bool PositionInSecondStream(std::uint64_t a_layout)
+	{
+		return (a_layout & kPositionInSecondStream) && !(a_layout & kPositionInFirstStream);
+	}
 	// Size of the point light table. Shaders get it as DCLF_POINT_LIGHT_TABLE_LIGHTS.
 	constexpr std::uint32_t kPointLightTableLights = 128;
 	// Shadow render modes 0xD plain, 0xE clamped, 0xF paraboloid, then one per occlusion view (render mode 0x1C).
