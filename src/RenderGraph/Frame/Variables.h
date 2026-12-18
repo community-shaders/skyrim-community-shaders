@@ -113,7 +113,7 @@ namespace RenderGraph::Frame::Vars
 	};
 
 	/**
-	* @brief The engine's ImageSpace shape: the loops its effects run and the water's textures (frame revision plan, 6.7).
+	* @brief The engine's ImageSpace shape: the loops its effects run and the water's textures.
 	* ImageSpace raises it at events: at Setup, at each Begin until the engine has made its ImageSpace, when a hook first sees an
 	* effect object, and when the hook that runs a part of the shape sees it change (ImageSpace.cpp, RaiseShape).
 	*/

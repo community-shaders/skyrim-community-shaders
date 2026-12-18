@@ -161,7 +161,7 @@ namespace DCLF
 		std::uint64_t versionsCheckedRevision = ~0ull;
 		std::uint64_t versionsCheckedScene = ~0ull;  // the serial of the scene checked last
 		// Frames whose coverage ran at least one DCLF epoch, in the session. The frame revision waits for DCLF's scene only while
-		// this moves (Frame::Revision, plan 7.8).
+		// this moves (Frame::Revision).
 		std::atomic<std::uint64_t> sceneRecordedFrames{ 0 };
 		// Snapshots adopted with staged builds since the last report.
 		std::uint64_t stagedAdoptions = 0;

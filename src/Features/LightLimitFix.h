@@ -650,7 +650,7 @@ public:
 		bool EnableParticleLightsCulling = true;
 		bool EnableLightsVisualisation = false;
 		uint LightsVisualisationMode = 0;
-		// The cache's shape follows these (frame revision plan, 6.13).
+		// The cache's shape follows these.
 		CS::Setting<bool> EnableLocalShadows = false;
 		CS::Setting<std::uint32_t> LocalShadowSlots = 16;
 		CS::Setting<std::uint32_t> LocalShadowResolution = 0;

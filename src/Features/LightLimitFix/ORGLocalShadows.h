@@ -17,7 +17,7 @@
 * names them (LightLimitFix::FollowDCLFShadowViews). Both are Persistent, exported for the engine at t102 and t103, and published for DCLF and the fog.
 * Per-frame values go through the latch and each possible copy is gated, so the recordings stay the same.
 *
-* The cache follows the frame revisions (frame revision plan, 6.13). It is declared once at setup on EnableLocalShadows,
+* The cache follows the frame revisions. It is declared once at setup on EnableLocalShadows,
 * LocalShadowResolution, LocalShadowSlots and the engine's shadow map (EngineShadowMap): a new resolution is a new version, adopted
 * with its revision, and it is one texel per slot while the cache is off. A new slot count is a new slice count, a version too (ORG
 * array-size versions): its revision waits for graphs built for the new count, then switches them in with it, so it takes a few

@@ -1211,7 +1211,7 @@ allocations and sub-allocators' ranges, native D3D12 and guest mode.
 These stand in the engine's `ID3D11*` and `IDXGISwapChain` fields once ORG owns what is behind
 them (`src/RenderGraph/Engine/Tripwire/Tripwire.h`). P4.2-P4.6 install them, each for its creation
 functions. The engine side of P4.1 (which interfaces the engine asks for, the guest device's pointers) is in
-[engine/p4.1-tripwire.md](engine/p4.1-tripwire.md).
+[engine/tripwire-handles.md](engine/tripwire-handles.md).
 
 -   **What a handle does.** IUnknown works (atomic count, Release from any thread). `QueryInterface` answers only the
     handle's interface chain. `GetDesc` returns the creation description, and debug names are kept. Every other method
@@ -1231,7 +1231,7 @@ functions. The engine side of P4.1 (which interfaces the engine asks for, the gu
     the guest goes in. The other state tables and the query pools come after it. So the handles for objects made before
     the guest go in at one later point: the hook on `Renderer::Init`'s last call (SE 75445+0x310, AE 77226+0x9C3). It
     wraps the state tables, the query pools and the startup targets once. Objects made after the guest get their handles
-    at creation. The order is in [engine/p4.1-tripwire.md](engine/p4.1-tripwire.md) ("Startup order").
+    at creation. The order is in [engine/tripwire-handles.md](engine/tripwire-handles.md) ("Startup order").
 -   **ORG resource lookup.** `Tripwire::GraphResourceOf(pointer)` returns the ORG resource behind a handle, or behind a
     plain DXVK object that `AttachGraphResource` tagged (private data). A guest handle tags its wrapped object, so the
     lookup also works on what a forwarded getter returns.

@@ -326,7 +326,7 @@ namespace DCLF::Scene
 		auto& g = moverGateStats;
 		if (g.perFrameWalks) {
 			const double walks = static_cast<double>(g.perFrameWalks);
-			logger::info("[DCLF] mover gate (A1: the light path by event, the plan as a delta): {} per-frame walks ({} ungated); per walk {:.1f} per-frame entries taken, "
+			logger::info("[DCLF] mover gate (the light path by event, the plan as a delta): {} per-frame walks ({} ungated); per walk {:.1f} per-frame entries taken, "
 						 "{:.1f} left for want of an event; placement set {} movers, "
 						 "{} roots ({} still); {} plans ({} with written slots, {} with the set changed; {} candidates the same as the last), {} per-frame walks made none; "
 						 "mirror updates classifying again {} nodes, {} geometries",

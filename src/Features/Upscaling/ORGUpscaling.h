@@ -21,7 +21,7 @@
 * Frame generation's hudless colour is copied at the UI stage's FrameGeneration step, and its inputs (FSR-FG's prepare) are a pass
 * of the same step after the copy. Plain D3D11 mode keeps them in the DXVK interop command ring.
 *
-* Its textures and clients are declared on variables (frame revision plan 6.14), so they switch in with the revision that changes
+* Its textures and clients are declared on variables, so they switch in with the revision that changes
 * them. The upscaled texture follows DisplaySize, UpscaleMethod and frame generation, and is one texel when nothing evaluates into
 * it. The hudless colour has one texture per format (kHudlessFormats): the one HdrEnabled and the presenter's format choose is at
 * the display size, the others one texel. The Upscale client follows the display size, the method and the quality (the depth

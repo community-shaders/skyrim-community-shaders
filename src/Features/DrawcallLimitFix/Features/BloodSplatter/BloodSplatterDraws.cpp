@@ -1,7 +1,7 @@
 // The blood splatter render graph side. One client at the EngineDraws anchor draws the latched draws into the back buffer.
 // It is the UI stage's first step, and its pass records at execution because the draws are only known then.
 // The client is declared on the display size and the presenter's format. A new back buffer slot registers it again with the
-// next frame revision (frame revision plan, 6.19).
+// next frame revision.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>

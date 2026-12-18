@@ -13,7 +13,7 @@
 *
 * The engine's CPU side runs as before. Inside the VL render every DispatchCSShader is withheld, and the apply and blur are
 * detoured whole. The blur's call runs the VolumetricLighting anchor, which holds all the passes, each gated except the depth copy.
-* The density volume is a declared transient on the feature's size settings and the Interior variable (frame revision plan 6.12),
+* The density volume is a declared transient on the feature's size settings and the Interior variable,
 * and the client follows it and the inputs the VL render finds: each registration makes its own volume, aliased in its builds'
 * pool. A change switches in with its revision; until then the old one draws. The feature gives the engine the adopted revision's
 * quality, so the engine's volume size is always the adopted registration's (a mismatch is fatal).

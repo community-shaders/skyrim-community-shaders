@@ -1,6 +1,6 @@
 // The water family's render graph side. One client per view at the EngineDraws anchor, made once, draws a batch's latched draws in
 // engine order with the engine's stencil state and reference per draw.
-// The clients are declared at setup and registered by the next frame revision (frame revision plan, 6.19).
+// The clients are declared at setup and registered by the next frame revision.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>

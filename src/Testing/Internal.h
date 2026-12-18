@@ -140,7 +140,7 @@ namespace Testing
 	/** @brief Commands: runs a registered command. Render thread. */
 	bool RunCommand(const std::string& a_name, const std::string& a_arg, std::string& a_error);
 
-	/** @brief Commands: the generic commands (Commands.cpp), registered at load. */
+	/** @brief Commands: the generic commands (Commands.cpp, PlayerInput.cpp, SettingCommands.cpp), registered at load. */
 	void RegisterGenericCommands();
 
 	/** @brief Commands: the work some commands spread over frames (move, turn, cast). Once per step clock frame. */
@@ -171,6 +171,32 @@ namespace Testing
 
 	/** @brief The running route's steering: the heading at its next point, on the main thread (the "route" command). */
 	void SteerRoute();
+
+	/**
+	 * @brief Commands: runs a_task on the main thread, through the game-thread queue after the frame's jobs (MainTick). There the
+	 * engine is on one thread and its serving thread is idle, so a coc shows the loading screen as the console's does. SKSE's
+	 * tasks run in a frame job ("Main render end"): a coc there loads the cells inside the frame-job wait, with no loading
+	 * screen and no Present.
+	 */
+	void AddTask(std::function<void()> a_task);
+
+	/** @brief Commands: gives a_signal, which a "signal:" wait takes. Any thread. */
+	void GiveSignal(const std::string& a_signal);
+
+	/** @brief Player input (PlayerInput.cpp): registers the move, turn, look, mouse, route and fly commands. */
+	void RegisterPlayerInputCommands();
+
+	/** @brief Player input: the frame's share of a mouse sweep, a move, a turn and a route. Once per step clock frame. */
+	void TickPlayerInput();
+
+	/** @brief "feature" (SettingCommands.cpp): "<ShortName>=0|1" switches a feature off or on. */
+	bool SetFeature(const std::string& a_arg, std::string& a_error);
+
+	/** @brief "setting": "<ShortName>.<key>=<JSON value>", or "<ShortName>={...}" for several, written as the menu writes them. */
+	bool SetSetting(const std::string& a_arg, std::string& a_error);
+
+	/** @brief The value a_key ("a.b[3].c") names inside a_settings, or null. a_path gets the key with the names as stored. */
+	json* FindSettingByKey(json& a_settings, std::string_view a_key, std::string& a_path);
 
 	/** @brief Waits: whether a_condition holds. a_known is false for a name no one registered. Render thread. */
 	bool WaitHolds(const std::string& a_condition, bool& a_known);

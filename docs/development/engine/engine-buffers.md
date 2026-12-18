@@ -1,19 +1,19 @@
-# P4.5: engine buffers on ORG
+# Engine buffers on ORG
 
 Reverse engineering and design: the engine's
 vertex and index buffers, `BSGraphics::TriShape` ownership, and the dynamic ring. Found with Ghidra (GhidraMCP) and the
 Address Library on 2026-11-10, SE 1.5.97 and AE 1.6.1170. It extends R6.4 and R6.5 of
-[engine-d3d11-surface.md](../engine-d3d11-surface.md), and corrects one point of the plan row (below).
+[engine-d3d11-surface.md](../engine-d3d11-surface.md), and corrects one point of it (below).
 
-## What changes the plan row
+## What it changes
 
 - **75592 is not a vertex or index buffer function.** It creates the constant buffer pools (R3). Static geometry buffers
   are created by three functions behind the geometry facade (below), and 75593 creates the dynamic ring. Constant
   buffers do not share either path: they are DYNAMIC buffers mapped with WRITE_DISCARD by the shaders' Setup functions,
-  and they belong to P2.6/P5.7. P4.5 leaves them alone.
+  and they go with the constant buffer ports, not here.
 - **A tripwire handle cannot sit in a TriShape while DXVK's context is the engine's.** DXVK's `IASetVertexBuffers` and
   `IASetIndexBuffer` cast the pointer to `D3D11Buffer` (`d3d11_context.cpp`), so a handle crashes there. Handles go in
-  only when P4.1's wrapping context is the engine's (`Tripwire::GuestContextInstalled()`, `CS_ORG_TRIPWIRE_GUEST=1`).
+  only when the tripwire's wrapping context ([tripwire-handles.md](tripwire-handles.md)) is the engine's (`Tripwire::GuestContextInstalled()`, `CS_ORG_TRIPWIRE_GUEST=1`).
   Otherwise the field keeps the guest DXVK buffer made from the ORG buffer, and `Tripwire::AttachGraphResource` ties the
   ORG buffer to it.
 - **The guest wrapper has no CPU access.** `dxvkCreateBufferFromVkBuffer` accepts only DEFAULT usage. So the ring cannot
@@ -64,7 +64,7 @@ takes `Renderer::Lock`. Releases (75480, 75492) run on whichever thread drops th
 `Release` on the IB, then the VB, then the raw copies are freed. Nothing orders a release against the GPU: D3D11's
 deferred destruction covers it today.
 
-Not covered by these functions, and kept on D3D11 by P4.5:
+Not covered by these functions, and kept on D3D11:
 
 - 75593's quad index buffer (`0x143025f38`, 524734) and particle corner VB (`0x143025f40`, 524735). They are created in
   `InitD3D`, before the render graph exists.

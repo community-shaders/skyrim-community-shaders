@@ -197,7 +197,7 @@ The game rewrites this file about once a second and at every milestone and outco
 
 The harness writes the final `result.json` in the run folder. It holds the outcome, the reason, the milestones, the stage manifest, the resolved configuration, the shots, the first error and the error counts by message kind. It also has the harness's own checks: `shot_refs` (reference shots), `flicker` (bursts), `live_image`, `graph_frames`, `detectors` (the snapshot detectors' summary) and `cpu_load` (seconds in the world when other processes saturated the CPUs). See `tools/cs-test/README.md`.
 
-Native renders routed world updates on its own render thread (`docs/development/render-thread-handoff.md`). Steps still run on the game thread and count game updates; shots and bursts are taken on the render side and name the snapshot they rendered, so a step that asks for a picture gets the first render of the next game update or later.
+Native renders routed world updates on its own render thread (`docs/development/render-thread.md`). Steps still run on the game thread and count game updates; shots and bursts are taken on the render side and name the snapshot they rendered, so a step that asks for a picture gets the first render of the next game update or later.
 
 ## `CommunityShaders-Switches.json` (switch dump)
 

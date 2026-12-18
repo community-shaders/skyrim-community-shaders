@@ -119,7 +119,7 @@ public:
 		static bool Register();
 	};
 
-	/** @brief The shape settings are CS::Setting (frame revision plan 6.6): they set the graph path's programs, textures and client. */
+	/** @brief The shape settings are CS::Setting: they set the graph path's programs, textures and client. */
 	struct Settings
 	{
 		CS::Setting<bool> Enabled = true;

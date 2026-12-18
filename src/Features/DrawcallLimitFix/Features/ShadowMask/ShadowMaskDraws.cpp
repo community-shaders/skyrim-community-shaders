@@ -1,6 +1,6 @@
 // The shadow mask family's render graph side. One client per view at the EngineDraws anchor draws a batch's latched draws into
 // kSHADOW_MASK in engine order with CS's Utility.hlsl. Each client is declared on the display size, so a new kSHADOW_MASK slot
-// registers it again with the next frame revision (frame revision plan, 6.19).
+// registers it again with the next frame revision.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>

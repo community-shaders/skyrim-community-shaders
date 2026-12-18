@@ -43,7 +43,7 @@ public:
 	};
 	static_assert(sizeof(GpuBendSettings) == 32);
 
-	/** @brief The CPU settings. Enable sets the raymarch pass, SampleCount the program (frame revision plan 6.4). */
+	/** @brief The CPU settings. Enable sets the raymarch pass, SampleCount the program. */
 	struct BendSettings
 	{
 		float SurfaceThickness = 0.02f;

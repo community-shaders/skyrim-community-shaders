@@ -71,7 +71,7 @@ namespace
 {
 	/**
 	* @brief Tells Effects11 its settings were written, which raises the variables the render graph's declarations follow
-	* (frame revision plan, 6.10 and 6.11). Call it with the manager's lock released, since it reads settings.
+	*. Call it with the manager's lock released, since it reads settings.
 	*/
 	void NoteEffects11SettingsWrite()
 	{
