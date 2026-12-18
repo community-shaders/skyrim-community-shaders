@@ -10,12 +10,12 @@ namespace DCLF::Diagnostics
 		Observation Read()
 		{
 			Observation o;
-			o.parity = SwitchEnabled(Switch::Parity);
-			o.stats = SwitchEnabled(Switch::Stats);
-			o.passStats = SwitchEnabled(Switch::PassStats);
-			o.profile = SwitchEnabled(Switch::Profile);
-			o.releaseGuard = SwitchEnabled(Switch::ReleaseGuard);
-			o.lifetimeCheck = SwitchEnabled(Switch::LifetimeCheck);
+			o.parity = SceneRenderer::SwitchEnabled(SceneRenderer::Switch::Parity);
+			o.stats = SceneRenderer::SwitchEnabled(SceneRenderer::Switch::Stats);
+			o.passStats = SceneRenderer::SwitchEnabled(SceneRenderer::Switch::PassStats);
+			o.profile = SceneRenderer::SwitchEnabled(SceneRenderer::Switch::Profile);
+			o.releaseGuard = SceneRenderer::SwitchEnabled(SceneRenderer::Switch::ReleaseGuard);
+			o.lifetimeCheck = SceneRenderer::SwitchEnabled(SceneRenderer::Switch::LifetimeCheck);
 			return o;
 		}
 	}

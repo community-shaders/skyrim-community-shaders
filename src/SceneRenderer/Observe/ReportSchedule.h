@@ -25,7 +25,7 @@ namespace DCLF::Reports
 	/** @brief The report window in frames. Read once, after the features registered their switches. */
 	inline std::uint32_t Interval()
 	{
-		static const std::uint32_t interval = AnyObserverSwitch() ? kInterval : kQuietInterval;
+		static const std::uint32_t interval = SceneRenderer::AnyObserverSwitch() ? kInterval : kQuietInterval;
 		return interval;
 	}
 

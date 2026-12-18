@@ -39,7 +39,7 @@ namespace DCLF::Diagnostics
 	/** @brief A coordinator pass ended at sceneFrame. Coordinator. */
 	struct ScenePassReport
 	{
-		Scene::Coordinator& store;
+		SceneRenderer::Scene::Coordinator& store;
 		std::uint32_t sceneFrame;
 	};
 
@@ -60,7 +60,7 @@ namespace DCLF::Diagnostics
 	struct EntryRangesChanged
 	{
 		const void* shape;
-		std::span<const Api::EntryRange> ranges;
+		std::span<const SceneRenderer::Api::EntryRange> ranges;
 	};
 
 	/**
@@ -70,7 +70,7 @@ namespace DCLF::Diagnostics
 	struct ObjectPictureHooks
 	{
 		bool (*wanted)() = nullptr;
-		void (*emit)(const Api::PassContext& a_context, Api::PassOut& a_out) = nullptr;
+		void (*emit)(const SceneRenderer::Api::PassContext& a_context, SceneRenderer::Api::PassOut& a_out) = nullptr;
 	};
 	inline ObjectPictureHooks objectPicture;
 }

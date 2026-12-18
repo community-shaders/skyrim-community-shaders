@@ -149,7 +149,7 @@ namespace SceneRenderer
 		const NamedVersions& adopted;
 		CommitUploads& uploads;
 		LatchedUploads& latched;
-		GpuTextures& textures;
+		DCLF::GpuTextures& textures;
 		ConstantMirror& mirror;
 		const PassFrame& shape;
 		const std::shared_ptr<const PassFrame>& revisionShape;
