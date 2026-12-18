@@ -185,7 +185,7 @@ namespace ProceduralAurora
 			float gas = Fbm2(p + (q - 0.5) * 2.0 + float2(0.0, -t * 0.06));
 			float smoke = smoothstep(0.3, 0.72, gas);
 
-			float border = smoothstep(borderStart, 0.02 + 0.03 * softness + 0.06 * zenith, d + (saturate(gas) - 0.5) * gasLift);
+			float border = smoothstep(borderStart, 0.035 + 0.03 * softness + 0.06 * zenith, d + (saturate(gas) - 0.5) * gasLift);
 			[branch] if (border > 0.0)
 			{
 				float hp = max(d, 0.0);
@@ -200,8 +200,11 @@ namespace ProceduralAurora
 				const float slide = frac(t / 4096.0) * 4096.0 * lerp(0.25, 0.7, storm) * (Hash11(ribbon * 7.31 + seed) > 0.5 ? 1.0 : -1.0);
 				float s1 = 1.0 - abs(Noise(float2(xs * 7.0 + rseed + slide * 0.35, t * 0.03)) * 2.0 - 1.0);
 				float s2 = 1.0 - abs(Noise(float2(xs * 19.0 + rseed * 1.7 - slide * 0.25, t * 0.03)) * 2.0 - 1.0);
+				// Stripes finer than a pixel fade to their average, so small or low-res views don't sparkle
+				s1 = lerp(0.33, s1 * s1, saturate(1.5 - uWidth * 7.0 * 1.5));
+				s2 = lerp(0.33, s2 * s2, saturate(1.5 - uWidth * 19.0 * 1.5));
 				// Far curtains lose their ray detail to distance
-				float stripes = lerp(0.18 + 1.05 * s1 * s1 + 0.45 * s2 * s2, 0.62, far * 0.7);
+				float stripes = lerp(0.18 + 1.05 * s1 + 0.45 * s2, 0.62, far * 0.7);
 
 				// Sharp ray streaks, only paid for when the slider asks for them
 				const float rayStrength = SharedData::proceduralAuroraSettings.RayStrength * lerp(0.7, 1.15, storm);
@@ -328,8 +331,8 @@ namespace ProceduralAurora
 	// Curtains in the order the Curtains setting adds them: the large ribbons first, the faint distant arcs last
 	static const uint CurtainOrder[RibbonCount + DistantCount] = { 0, 3, 1, 4, 2, 5, 6 };
 	static const float DistantPatternScale = 1.6;
-	static const float DistantBrightness = 0.35;
-	static const float WaveAmplitude = 0.14;  // radians
+	static const float DistantBrightness = 0.6;
+	static const float WaveAmplitude = 0.1;  // radians
 	static const float WaveDensity = 2.5;
 
 	float CatmullRom(float p0, float p1, float p2, float p3, float t)
@@ -407,7 +410,7 @@ namespace ProceduralAurora
 		// Whole ribbons snake up and down. The waves are read around a ring, which has no seam, and fade out before
 		// the zenith, where every azimuth meets.
 		const float2 ring = cdir.xy * (WaveDensity / max(length(cdir.xy), 1e-4));
-		const float waveScale = WaveAmplitude * FoldStrength * (1.0 - smoothstep(1.2, 1.45, elevation)) * (1.0 + 0.5 * surge);
+		const float waveScale = WaveAmplitude * FoldStrength * (1.0 - smoothstep(1.2, 1.45, elevation)) * (1.0 + 0.3 * surge);
 		// Bigger curtains stretch the pattern along the ribbon too, so fewer, wider folds fill the same length
 		const float size = SharedData::proceduralAuroraSettings.CurtainSize;
 		const float curtainCount = clamp(SharedData::proceduralAuroraSettings.CurtainCount, 0.0, (float)(RibbonCount + DistantCount));
@@ -424,10 +427,10 @@ namespace ProceduralAurora
 			const float4 range = RibbonRange[(uint)arc.x];
 			const float2 bounds = RibbonBounds(range, size * 1.15);
 			[branch] if (ribbonElevation < bounds.x - WaveAmplitude * 1.5 || ribbonElevation > bounds.y + WaveAmplitude * 1.5) continue;
-			// Each ribbon sways up to 0.175 radians sideways; the waves only move it up and down, so pixels off its span skip both
+			// Each ribbon sways up to 0.125 radians sideways; the waves only move it up and down, so pixels off its span skip both
 			float a = azimuth - arc.y - range.x;
 			a -= 6.2831853 * floor(a / 6.2831853);
-			[branch] if (a > range.y + 0.175 && a < 6.2831853 - 0.175) continue;
+			[branch] if (a > range.y + 0.125 && a < 6.2831853 - 0.125) continue;
 			const float4 motion = SharedData::proceduralAuroraSettings.RibbonMotion[j];
 			const float sway = motion.x;
 			a = azimuth - arc.y - sway - range.x;
@@ -502,6 +505,12 @@ namespace ProceduralAurora
 		// Patches of it slowly pulse in and out
 		const float veil = smoothstep(0.02, 0.25, elevation) * (1.0 - smoothstep(0.6, 1.3, elevation)) * smoothstep(0.4, 0.85, veilNoise) * lerp(0.4, 1.3, smoothstep(0.3, 0.7, Noise(ring * 1.5 + float2(cseed, t * 0.06))));
 		color += (SharedData::proceduralAuroraSettings.BodyDisplayColor * veil * SharedData::proceduralAuroraSettings.Atmosphere.y + SharedData::proceduralAuroraSettings.CrownColor.xyz * smoothstep(0.5, 1.1, elevation) * smoothstep(0.3, 0.7, veilNoise) * 0.7 * SharedData::proceduralAuroraSettings.Atmosphere.z) * (0.06 * SharedData::proceduralAuroraSettings.Brightness * lerp(0.6, 1.2, storm));
+		// Far-off curtains pile up into a glow just over the horizon, the part of the sky water reflects most
+		// Seen edge-on from afar they read as faint upright rays, green at the base and red above
+		const float horizonRays = 0.5 + Noise(float2(azimuth * 24.0 + cseed, t * 0.03));
+		const float horizonGlow = smoothstep(0.0, 0.04, elevation) * (1.0 - smoothstep(0.12, 0.45, elevation)) * smoothstep(0.35, 0.8, veilNoise) * horizonRays;
+		const float3 horizonColor = lerp(SharedData::proceduralAuroraSettings.BodyDisplayColor, SharedData::proceduralAuroraSettings.CrownColor.xyz, smoothstep(0.06, 0.3, elevation));
+		color += horizonColor * (horizonGlow * 0.9 * SharedData::proceduralAuroraSettings.Atmosphere.y * SharedData::proceduralAuroraSettings.Brightness * lerp(0.6, 1.2, storm));
 
 		float peak = max(color.r, max(color.g, color.b));
 		color /= 1.0 + peak * 0.5;

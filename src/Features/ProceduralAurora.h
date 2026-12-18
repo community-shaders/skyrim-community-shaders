@@ -35,7 +35,7 @@ public:
 	{
 		bool Enabled = true;
 		float Brightness = 0.92f;
-		float Speed = 0.4f;  // real auroras drift slowly; storms speed up on their own
+		float Speed = 0.3f;  // real auroras drift slowly; storms speed up on their own
 		float RayStrength = 0.3f;
 		float Softness = 0.35f;
 		float Haze = 0.9f;

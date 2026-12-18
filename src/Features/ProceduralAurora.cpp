@@ -84,8 +84,8 @@ namespace
 	constexpr int kMaxCurtains = 7;  // RibbonCount + DistantCount in ProceduralAurora.hlsli
 
 	// Values behind each simple choice; the last choice of every row is Custom
-	constexpr std::array kMotionSpeed = { 0.2f, 0.4f, 0.7f };
-	constexpr std::array<std::array<float, 2>, 3> kDetail = { { { 0.6f, 0.1f }, { 0.35f, 0.3f }, { 0.15f, 0.7f } } };  // softness, ray strength
+	constexpr std::array kMotionSpeed = { 0.15f, 0.3f, 0.55f };
+	constexpr std::array<std::array<float, 2>, 3> kDetail = { { { 0.6f, 0.1f }, { 0.35f, 0.3f }, { 0.25f, 0.7f } } };  // softness, ray strength
 	constexpr std::array kStormChance = { 0.08f, 0.2f, 0.45f };
 	constexpr int kCustom = 3;
 	constexpr int kSurprise = 7;  // colors combo: the presets, then Surprise me, then Custom
@@ -536,7 +536,7 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 		clockNight = nightIndex;
 		animationTime = 0.0;
 	}
-	animationTime += std::clamp(delta, 0.0, 0.1) * settings.Speed * std::lerp(0.6, 1.7, static_cast<double>(night.storm));
+	animationTime += std::clamp(delta, 0.0, 0.1) * settings.Speed * std::lerp(0.7, 1.3, static_cast<double>(night.storm));
 	data.Time = static_cast<float>(animationTime);
 	data.Softness = settings.Softness;
 	// Ease toward the vanilla visibility so the aurora never pops; snap on the first frame and after time jumps
@@ -577,8 +577,8 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	for (int j = 0; j < kMaxCurtains; j++) {
 		const float waveSeed = Frac(seed * 0.0713f + kArcSeeds[j] * 0.317f) * 64.0f;
 		data.RibbonMotion[j] = {
-			(Noise(waveSeed, t * 0.02f) - 0.5f) * 0.35f,
-			1.0f + 0.15f * (Noise(waveSeed + 5.0f, t * 0.025f) * 2.0f - 1.0f),
+			(Noise(waveSeed, t * 0.02f) - 0.5f) * 0.25f,
+			1.0f + 0.06f * (Noise(waveSeed + 5.0f, t * 0.015f) * 2.0f - 1.0f),
 			std::lerp(0.8f, 1.2f, Noise(waveSeed + 9.0f, t * 0.05f)),
 			t * 0.03f * (Hash11(waveSeed) > 0.5f ? 1.0f : -1.0f)
 		};
