@@ -331,19 +331,6 @@ namespace Simulation::Lane
 		return Tail::t_writerDepth != 0;
 	}
 
-	void NoteSceneWrite(bool a_npcRoot, std::uintptr_t a_caller) noexcept
-	{
-		if (!Tail::g_outstanding.load(std::memory_order_relaxed) || Tail::OnMainThread())
-			return;
-		if (a_npcRoot)
-			Tail::g_npcRootWritesBeside.fetch_add(1, std::memory_order_relaxed);
-		if (!Tail::g_reading.load(std::memory_order_acquire))
-			return;
-		(a_npcRoot ? Tail::g_npcRootWrites : Tail::g_nodeWrites).fetch_add(1, std::memory_order_relaxed);
-		std::scoped_lock lock(Tail::g_writeCallersLock);
-		++Tail::g_writeCallers[a_caller];
-	}
-
 	std::string StatsLine()
 	{
 		return fmt::format("[Lane] totals: {} passes, {} lane steps, {} main-only; {} lane call sites skipped, {} player parts skipped in the frame jobs, {} texture transform flips undone, {} presents released stage 9 early",

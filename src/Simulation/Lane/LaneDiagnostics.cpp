@@ -149,18 +149,6 @@ namespace Simulation::Lane
 			constexpr const char* kJobNames[kJobs] = { "Garbage", "Ref movement", "Havok reset", "Poll controls", "Post process", "Face morphing", "Post reset", "VM render-safe", "IO" };
 			constexpr const char* kSiteNames[] = { "entry", "temp effects", "epilogue" };
 
-			std::string WriteCallers()
-			{
-				std::scoped_lock lock(g_writeCallersLock);
-				std::string out;
-				const auto base = REL::Module::get().base();
-				for (const auto& [caller, count] : g_writeCallers) {
-					const bool game = caller >= base && caller < base + 0x10000000;
-					out += fmt::format("{}{:#x}{} x{}", out.empty() ? "; their callers: " : ", ", game ? caller - base + 0x140000000 : caller, game ? "" : " (not the game)", count);
-				}
-				return out;
-			}
-
 			/** @brief The read windows by site, for the sites that opened one. */
 			std::string SiteWindows()
 			{
@@ -196,13 +184,11 @@ namespace Simulation::Lane
 					"[Lane] tail: {} overlapped steps ({} read patches); list 4 wait {:.3f} ms a step, head jobs {:.3f} ms; the tail ran {:.3f} ms a step after its release "
 					"(at most {:.3f}); {} joins ({} at the lane pass, {} done at a pass start, {} special, {} for idle callbacks, {} other; {} waited), join wait {:.3f} ms, join work {:.3f} ms; "
 					"{} stage resets kept; {} UI pumps on the main thread; read windows {} ({} waited, {:.4f} ms a window, at most {:.3f} ms); writers {} ({} waited, {:.3f} ms "
-					"in all); writers inside a window {}; mounted joins {}; jobs deferred or skipped: {}; scene writes on other threads while reading: {} NPC roots, {} nodes "
-					"(beside a tail, any time: {} NPC roots)",
+					"in all); writers inside a window {}; mounted joins {}; jobs deferred or skipped: {}",
 					s.steps.load(), g_cavesPatched, s.list4WaitNs.load() / 1e6 / steps, s.headNs.load() / 1e6 / steps, s.tailNs.load() / 1e6 / steps, s.tailMaxNs.load() / 1e6,
 					s.joins.load(), s.joinsAtLane.load(), s.joinsDone.load(), s.joinsSpecial.load(), s.joinsIdle.load(), s.joinsOther.load(), s.joinsWaited.load(), s.joinWaitNs.load() / 1e6 / joins,
 					s.joinWorkNs.load() / 1e6 / joins, s.resetsSkipped.load(), s.uiPumps.load(), s.windows.load(), s.windowWaits.load(), s.windowWaitNs.load() / 1e6 / windows,
-					s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped, g_npcRootWrites.load(), g_nodeWrites.load(),
-					g_npcRootWritesBeside.load()) +
+					s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped) +
 				       fmt::format("; head jobs at a tick or pass start {} and at a join {} ({:.3f} ms after list 4's end on average, at most {:.3f}), joins that waited for "
 								   "list 4 {} ({:.3f} ms), step proper outside the writer span {} times ({} waited {:.3f} ms to take it back), player ragdoll post physics at the join {}, "
 								   "texture flips owed at the join {}",
@@ -210,7 +196,7 @@ namespace Simulation::Lane
 						   s.headDelayNs.load() / 1e6 / (std::max<std::uint64_t>)(s.headsAtTick.load() + s.headsAtJoin.load(), 1), s.headDelayMaxNs.load() / 1e6,
 						   s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
 						   s.playerRagdolls.load(), s.flipsAtJoin.load()) +
-				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}; world batch ends put off {}, ended at a join {}; queued constraint and action adds kept over a remove flush {}, cancelled {}; water collision updates put off {}, run at a join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load(), s.batchEndsDeferred.load(), s.batchEndsAtJoin.load(), s.queuedAddsKept.load(), s.queuedAddsCancelled.load(), s.waterDeferred.load(), s.waterAtJoin.load()) + SiteWindows() + WriteCallers();
+				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}; world batch ends put off {}, ended at a join {}; queued constraint and action adds kept over a remove flush {}, cancelled {}; water collision updates put off {}, run at a join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load(), s.batchEndsDeferred.load(), s.batchEndsAtJoin.load(), s.queuedAddsKept.load(), s.queuedAddsCancelled.load(), s.waterDeferred.load(), s.waterAtJoin.load()) + SiteWindows();
 			}
 		}
 	}

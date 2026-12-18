@@ -114,9 +114,6 @@ namespace Simulation::Lane
 			extern float g_laneGame, g_laneReal;
 			extern std::uint32_t g_entryWindow;
 			extern std::atomic<bool> g_reading;
-			extern std::atomic<std::uint64_t> g_npcRootWrites, g_nodeWrites, g_npcRootWritesBeside;
-			extern std::mutex g_writeCallersLock;
-			extern std::unordered_map<std::uintptr_t, std::uint64_t> g_writeCallers;
 
 			enum Job : std::uint32_t
 			{

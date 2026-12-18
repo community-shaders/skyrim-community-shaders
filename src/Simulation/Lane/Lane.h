@@ -80,12 +80,6 @@ namespace Simulation::Lane
 	bool InWriter() noexcept;
 
 	/**
-	* @brief Any thread: a node's world pass ran (CS_WRITER_OBSERVE's hooks). Counted when it runs on a thread other than the
-	* main one while a read window holds the tail's writers: the overlapped lane's race-1 watch.
-	*/
-	void NoteSceneWrite(bool a_npcRoot, std::uintptr_t a_caller) noexcept;
-
-	/**
 	* @brief Main thread, in guest and d3d11, right before the swap chain's present, which blocks for the GPU or the display: releases
 	* the frame jobs that wait for the present (stage event 9: list 7 and list 6's end), so they run during that wait instead of after
 	* it, where the main thread would wait for them at the frame-job wait. Only in a pass whose frame jobs run.

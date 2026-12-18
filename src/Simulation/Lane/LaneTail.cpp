@@ -55,11 +55,6 @@ namespace Simulation::Lane
 			std::uint32_t g_entryWindow = 0;             // main thread: the window open after Main::Update's entry (its id), closed at the stage reset
 			std::uint32_t g_epilogueWindow = 0;          // main thread: the window open before Main::Update's epilogue (its id), closed at its return
 			std::atomic<bool> g_reading{ false };        // the window is open and its writers in flight have ended: nothing may write
-			// The watch on scene writes (with CS_WRITER_OBSERVE's node pass hooks): node passes on other threads while reading.
-			std::atomic<std::uint64_t> g_npcRootWrites{ 0 }, g_nodeWrites{ 0 }, g_npcRootWritesBeside{ 0 };
-			// Their callers (the game's address of the call), for the exit report.
-			std::mutex g_writeCallersLock;
-			std::unordered_map<std::uintptr_t, std::uint64_t> g_writeCallers;
 			std::array<std::atomic<std::uint64_t>, kJobs> g_skipped{};
 
 			// Cell animations' writer span: 1 holds a count, 2 let it go for the step proper.
