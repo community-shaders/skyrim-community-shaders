@@ -86,7 +86,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		{
 		public:
 			// A late recording worker may record it: Record reads its run's committed draws (Find/Skips by Run()), latches by run,
-			// and the client's caches, which stay unchanged until the next frame begins.
+			// and fields the client fixed at setup, so it needs nothing of the frame that follows.
 			static bool RecordOnWorker() { return ::RenderGraph::AnchorPassesRecordOnWorker(); }
 
 			explicit PrecipitationPass(std::shared_ptr<Client> a_client) :

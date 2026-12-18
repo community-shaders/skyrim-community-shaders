@@ -1,5 +1,6 @@
 #include "RenderGraph/Frame/Variables.h"
 
+#include "Render/Runtime/LateRecordingThread.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/SizeHistory.h"
 #include "Utils/Game.h"
@@ -348,6 +349,9 @@ namespace RenderGraph::Frame::Vars
 
 		const std::shared_ptr<const VariableSnapshot>& Adopted()
 		{
+			// The render thread adopts it at a frame's start. A pass recorded on a late recording worker reads its run instead.
+			if (org::runtime::OnLateRecordingWorker()) [[unlikely]]
+				org::runtime::NoteOnLateRecordingWorker("Vars::Lane::Adopted()");
 			return FrameVariableSet().adopted;
 		}
 
