@@ -292,13 +292,13 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     zoomed frame and the size-change frames, held for longer. **To repeat it:** a river config with `upscale` steps and
     shots 120 frames after each.
 -   **The device is lost under heavy texture moves, in the first load (RX 7800 XT, native Vulkan and guest). Set aside.**
-    3 of 61 runs with 64 texture moves a frame (`org.move_load=64`), 0.4 to 0.5 s after the world first showed behind the
+    3 of 61 runs with 64 forced texture moves a frame, 0.4 to 0.5 s after the world first showed behind the
     loading screen. None of 24 runs with normal moves or none, which is too few to clear normal play.
     - Windows logged event 141 (a GPU engine stopped answering) within seconds of each loss, so the stuck work dates from the
       loading screen. The graphics queue still seemed to finish frames, which points at the copy or compute queue. That is
       inferred: the crash markers were off in all three runs (`dxvk.debug = ""`), so nothing named the work.
     - Validation with the same load and the synchronization checks was clean.
-    - **To repeat it:** a cs-test config with `org.move_load=64`, `game.uncapped=true` and `run.exclusive=true` that exits 400
+    - **To repeat it:** a build that forces 64 texture moves a frame (cs-test has no switch for it), `game.uncapped=true` and `run.exclusive=true` that exits 400
       frames after `world-ready`, about 40 s a run. Keep `dxvk.debug = "hang"` on. About 60 runs are needed to be 95 % sure of
       a loss. Each loss resets the GPU, so ask whoever uses the PC first.
     - **Next:** start with native Vulkan, where every command list is ours. If the markers show every list idle, BasicRHI's Vulkan
@@ -347,7 +347,7 @@ chased unless one recurs with a DCLF or CS frame on the stack:
       world-ready, while a second game ran beside it. No error line, no crash log, no Windows event (Windows logs none for
       this game). Cause unknown. 21 repeats of that start under a debugger flew on. Four other starts ended while loading with
       exit code 0x80000003, which may be the debugger's own breakpoints. **Next:** let cs-test log the game's exit code.
--   **Constant geometry moves fill video memory during a long loading screen.** Only with `org.geometry_moves`. With D3D12
+-   **Constant geometry moves fill video memory during a long loading screen.** Only when every object moves each frame (a stress build). With D3D12
     validation on, the loading screen waits about 50 s for pipelines, and the places meshes left aren't let go meanwhile: 496
     pages (7.9 GB) for 116 MB of meshes, still so 18 s after world-ready. Without validation the pool stays at 13 to 17 pages.
     **Next:** find who holds the old places while the world isn't drawn, and why they went late afterwards.

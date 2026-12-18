@@ -60,7 +60,6 @@ only `0` turns it off. Parity, diagnostic and test switches are off unless set.
 | `CS_DCLF_CPU_BATCH` | 4096 | The CPU pipeline's batch lanes, rounded up to a multiple of 8. Live: `dclf:cpu-batch=`. |
 | `CS_DCLF_PLAIN_SNOW_SPARKLE` | on (unless 1) | `0`: a snow layer with a plain material (vanilla glaciers and ice) draws without sparkle instead of the Snow class's default. See [the engine bugs](#in-the-engine). |
 | `CS_DCLF_TREE_LIST_ALL` | **off** | `1`: the tree manager's list loop gets DCLF's verdict for every `BSTreeNode` DCLF lists; off: for the trees DCLF owns alone. |
-| `CS_DCLF_WORLD_MEMBRANES` | **on** | CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite; native from the game half's copy (`TicketPart::WorldMembranes`). `0`: graph modes draw none. |
 | `CS_DCLF_TEX_STREAM` | on (unless 0) | `0`: the game's textures stay whole, not shells with streamed mip windows. Read at the first texture load ([texture-streaming.md](./texture-streaming.md)). |
 | `CS_DCLF_TEX_DISTANCE` | the menu's | `0`: texture streaming has no distance estimate, over the menu's setting. |
 | `CS_DCLF_TEX_FEEDBACK` | the menu's | `0`: texture streaming has no shader feedback, over the menu's setting. |
@@ -94,7 +93,7 @@ Each compares a live path with a reference built from scratch and flags every mi
 | `CS_DCLF_PORTAL_DUMP` | `1`: every 300 walks of a graph with rooms, the main camera's walk as `[DCLF] portal dump` lines: the rooms holding the near point, each walk, each portal crossed or refused and why, each occluder's state (DCLF's and the engine's), every program against the engine's visibility map (guest and d3d11), and the stream, records and plane sets of program 1 and the start rooms. `2`: the same, plus an `every root:` line per root with its room, and a `[DCLF] room placement:` line per reference placed in the rooms of an interior (its 3D's world bound as the engine's room test read it, its parent before and after, and the caller). A [diagnostic capture](#the-diagnostic-capture) takes one dump with every root's line into its `portals.txt` whatever this is set to. |
 | `CS_DCLF_PORTAL_TRACE` | `1`: inline portal batches write each query's decision trace. |
 | `CS_DCLF_PORTAL_UNIFORM_SCAN` | `1`: portal batches are evaluated with the diagnostic uniform instruction scan. |
-| `CS_DCLF_SITE_STATS` | `1`: pipeline statistics per CPU pipeline site, logged periodically (`[DCLF] site stats on`). Read from the environment only. |
+| `CS_DCLF_SITE_STATS` | `1`: pipeline statistics per CPU pipeline site, logged periodically (`[DCLF] site stats on`). |
 | `CS_DCLF_STAGE_DUMP` | `<dir>`: every DCLF stage request's compile inputs, the Lighting programs' descriptor pairs and the pulled rewrite's options, as JSON lines in `<dir>/stages.jsonl`, for `tools/shader-compare`. |
 | `CS_DCLF_TABLE_START` | `small`: the growable GPU tables start with a few rows, so growth runs early and often. |
 
@@ -127,7 +126,7 @@ The other switches a test run sets:
 
 ### Other switches DCLF runs depend on
 
-Read from the environment only. The epoch and submission switches are registered in `src/Testing/SwitchRegistry.cpp`, not in
+Read through `Switches`, like DCLF's own. The epoch and submission switches are registered in `src/Testing/SwitchRegistry.cpp`, not in
 DCLF's registry, so DCLF's startup summary does not list them.
 
 | Switch | Where | Meaning |
@@ -786,7 +785,7 @@ the composite never reads. DCLF's rule: derive write mode 11 for those decals; t
     outside SceneWriterFramework's detour of the function, and after it replaces each PBR quad's property with a
     `BSLightingShaderMaterialPBRLandscape` one. SWF's event had fired inside, so the mirror kept the engine's property.
 -   Evidence: mirror parity missed 144-324 `geometry property` changes a window on `Block (3, 0)` terrain quads, with as many
-    properties absent from the mirror and 100 `<- UNPINNED PROPERTY` a window; `CS_DCLF_MIRROR_WATCH=geometry:Block (3, 0)` named
+    properties absent from the mirror and 100 `<- UNPINNED PROPERTY` a window; a write watch on `Block (3, 0)` named
     `TruePBR::TESObjectLAND_SetupMaterial`. The decal setup's property and alpha flags writes are the same kind.
 -   Fix: CS's own writes to objects in the scene go through SWF's `Write` (`DrawcallLimitFix::WriteShaderProperty`, `WriteAlphaFlags`,
     `WriteHidden`: `SWF_EVENT_SCENE_WRITE` around the store), as do Unified Water's and Wetness Effects' `SetAppCulled` (inline

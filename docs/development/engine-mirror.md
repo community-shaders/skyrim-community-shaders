@@ -72,11 +72,7 @@ difference (`Core/Engine/Capture/LoadedCheck.h`).
 - It also compares each early capture that an attach used with the attach's own. An old value in it ends in `<- STALE`, and is fatal too.
 - `dclf.loaded_check=2` also edits one field of each kind with no hook told, checks that each edit is found, and puts the value back.
 
-`--set dclf.attach_times=true` writes what attaches cost: `attach-times.csv` (a row per attach in the world), `hook-times.csv`
-(every SWF handler), `hook-steps.csv` (the main thread's by scene step) and `loaded-captures.csv` (what waits for an attach, each
-second) in the run folder. An attach's row has the hook's time, the parts of it in the capture and in the scene index, and the
-handlers up to the end of the world update that follows. The exit report's `[DCLF] loaded capture:` lines have the loaders' time and the totals.
-Don't combine it with the check, whose own work is in those times.
+The exit report's `[DCLF] loaded capture:` lines have the loaders' time and the totals.
 
 `--set dclf.publish_times=true` writes what publishing costs: `publish-times.csv` in the run folder has a row a step, with each write hook's
 time over all threads (the scene lane's reads, the writer's own reads and the rest), the parts of the seal, and the waits for the
