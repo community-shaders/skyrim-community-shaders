@@ -9,7 +9,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "GpuFrameTimer.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "Vram/ProcessMemory.h"
+#include <BasicTelemetry/ProcessMemory.h>
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <array>
@@ -45,7 +45,7 @@ namespace DCLF::Capture
 		std::uint32_t workingSetMB = 0;         // the process's pages in RAM, read with vramMB
 		float renderWaitMs = 0.0f;              // of presentMs, the render thread's wait for the GPU or the display
 		std::array<float, 3> threadCpuMs{};     // CPU time of the main, render and submission threads since the last Present
-		Vram::ProcessMemory::GpuClocks clocks;  // read off the render thread after every 10th Present
+		basic_telemetry::process_memory::GpuClocks clocks;  // read off the render thread after every 10th Present
 		bool loading = false;
 		bool running = false;  // DCLF ran this frame
 		bool cpuPipeline = false;
@@ -96,7 +96,7 @@ namespace DCLF::Capture
 
 		// The GPU's clocks are read by a worker, one read at a time.
 		std::mutex clocksMutex;
-		Vram::ProcessMemory::GpuClocks clocks;
+		basic_telemetry::process_memory::GpuClocks clocks;
 		std::atomic<bool> clocksReading{ false };
 
 		// The main passes' pipeline statistics, sampled with vramMB while the window records.

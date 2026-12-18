@@ -16,7 +16,7 @@
 #include "Vram/DxvkMemory.h"
 #include "Vram/OrgMemory.h"
 #include "Vram/OwnImages.h"
-#include "Vram/ProcessMemory.h"
+#include <BasicTelemetry/ProcessMemory.h>
 
 #include "RenderGraph/RenderGraphRuntime.h"
 
@@ -856,7 +856,7 @@ namespace Vram
 		const auto reports = DxvkHeapReports();
 		// Plain D3D11 has no Vulkan heaps: the kernel's figure for this process.
 		if (reports.empty())
-			return ProcessMemory::ReadGpu().localUsage;
+			return basic_telemetry::process_memory::ReadGpu().localUsage;
 		std::uint64_t usage = 0;
 		for (const auto& report : reports)
 			if (report.heapFlags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
@@ -881,11 +881,11 @@ namespace Vram
 			json["nonLocalReconciliation"].push_back({ { "label", line.label }, { "bytes", line.bytes }, { "depth", line.depth },
 				{ "kind", static_cast<int>(line.kind) }, { "note", line.note } });
 		// The kernel's figures for this process, which do not depend on the API: compare them with the heaps' usage.
-		if (const auto gpu = ProcessMemory::ReadGpu(); gpu.valid)
+		if (const auto gpu = basic_telemetry::process_memory::ReadGpu(); gpu.valid)
 			json["kernel"] = { { "localUsage", gpu.localUsage }, { "localBudget", gpu.localBudget }, { "nonLocalUsage", gpu.nonLocalUsage },
 				{ "nonLocalBudget", gpu.nonLocalBudget } };
 		// The process's memory: private bytes count driver commit that is not in RAM; the working set is what is.
-		if (const auto process = ProcessMemory::ReadProcess(); process.valid)
+		if (const auto process = basic_telemetry::process_memory::ReadProcess(); process.valid)
 			json["process"] = { { "privateBytes", process.privateBytes }, { "workingSet", process.workingSet }, { "peakWorkingSet", process.peakWorkingSet } };
 		json["relocation"] = RelocationJson();
 		json["engineTextures"] = EngineTexturesJson(snapshot);

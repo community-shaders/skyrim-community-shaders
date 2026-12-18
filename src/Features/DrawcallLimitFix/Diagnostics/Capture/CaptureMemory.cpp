@@ -18,7 +18,7 @@
 #include "Utils/FileSystem.h"
 #include "Vram/DxvkMemory.h"
 #include "Vram/OrgMemory.h"
-#include "Vram/ProcessMemory.h"
+#include <BasicTelemetry/ProcessMemory.h>
 #include "Vram/Target.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -163,7 +163,7 @@ namespace DCLF::Capture
 
 	std::string MemoryJson(std::uint32_t a_luidLow, std::int32_t a_luidHigh)
 	{
-		using namespace Vram::ProcessMemory;
+		using namespace basic_telemetry::process_memory;
 		json j;
 		const auto process = ReadProcess();
 		const auto system = ReadSystem();

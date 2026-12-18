@@ -4,7 +4,7 @@
 
 #include "Snapshot/EngineReads.h"
 #include "Utils/Switches.h"
-#include "Vram/ProcessMemory.h"
+#include <BasicTelemetry/ProcessMemory.h>
 
 #include <Windows.h>
 #include <psapi.h>
@@ -54,11 +54,11 @@ namespace MemProbe
 	inline Reading Read()
 	{
 		Reading reading;
-		const auto gpu = Vram::ProcessMemory::ReadGpu();
+		const auto gpu = basic_telemetry::process_memory::ReadGpu();
 		reading.localUsage = gpu.localUsage;
 		reading.localBudget = gpu.localBudget;
 		reading.nonLocalUsage = gpu.nonLocalUsage;
-		const auto process = Vram::ProcessMemory::ReadProcess();
+		const auto process = basic_telemetry::process_memory::ReadProcess();
 		reading.privateBytes = process.privateBytes;
 		reading.workingSet = process.workingSet;
 		reading.peakWorkingSet = process.peakWorkingSet;

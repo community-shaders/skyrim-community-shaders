@@ -54,7 +54,7 @@
 #include "Utils/Notifications.h"
 #include "Utils/UI.h"
 #include "Vram/DxvkMemory.h"
-#include "Vram/ProcessMemory.h"
+#include <BasicTelemetry/ProcessMemory.h>
 #include "Vram/VramLedger.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -345,7 +345,7 @@ namespace DCLF::Capture
 			if (a_session->clocksReading.exchange(true, std::memory_order_acq_rel))
 				return;
 			const bool posted = ::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Streaming, "DCLF capture GPU clocks", [a_session] {
-				const auto clocks = Vram::ProcessMemory::ReadGpuClocks(a_session->luidLow, a_session->luidHigh);
+				const auto clocks = basic_telemetry::process_memory::ReadGpuClocks(a_session->luidLow, a_session->luidHigh);
 				{
 					std::lock_guard lock(a_session->clocksMutex);
 					a_session->clocks = clocks;
@@ -709,10 +709,10 @@ namespace DCLF::Capture
 			// The driver's and the kernel's figures cost calls into them: every 10th Present, carried between. The pass statistics too.
 			if ((a_session.frames.size() + a_session.framesDropped) % kVramSampleFrames == 0) {
 				a_session.vramMB = static_cast<std::uint32_t>(Vram::DeviceLocalUsage() >> 20);
-				const auto gpu = Vram::ProcessMemory::ReadGpu(a_session.luidLow, a_session.luidHigh);
+				const auto gpu = basic_telemetry::process_memory::ReadGpu(a_session.luidLow, a_session.luidHigh);
 				a_session.budgetMB = static_cast<std::uint32_t>(gpu.localBudget >> 20);
 				a_session.nonLocalMB = static_cast<std::uint32_t>(gpu.nonLocalUsage >> 20);
-				const auto process = Vram::ProcessMemory::ReadProcess();
+				const auto process = basic_telemetry::process_memory::ReadProcess();
 				a_session.privateMB = static_cast<std::uint32_t>(process.privateBytes >> 20);
 				a_session.workingSetMB = static_cast<std::uint32_t>(process.workingSet >> 20);
 				ReadClocks(a_shared);
