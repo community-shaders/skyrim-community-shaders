@@ -2469,6 +2469,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	dirDetailedShadow *= dirFrontContactShadow;
 #	endif
 
+#	if defined(CS_SKIN_SHADING)
+	const float3 paint = Skin::ResolvePaint(uvOriginal, baseColor.a, SampColorSampler);
+	const float3 paintF0 = lerp(0.04.xxx, saturate(material.BaseColor * ColorManagement::SRGBToWorking(input.Color.xyz)), paint.y);
+#	endif
 	float3 diffuseColor = 0.0.xxx;
 	float3 specularColor = 0.0.xxx;
 	float3 transmissionColor = 0.0.xxx;
@@ -2516,6 +2520,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float2 uvOriginal_ddy = ddy(uvOriginal);
 	EvaluateLighting(dirLightContext, material,
 		tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, dirLightOutput);
+#	if defined(CS_SKIN_SHADING)
+	Skin::ApplyPaintDirect(dirLightOutput, dirLightContext, paint, paintF0);
+#	endif
 	dirLightOutput.transmission *= dirTransmissionContactShadow;
 #	if defined(WETNESS_EFFECTS)
 	if (waterRoughnessSpecular < 1)
@@ -2583,6 +2590,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 		EvaluateLighting(pointLightContext, material,
 			tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
+#		if defined(CS_SKIN_SHADING)
+		Skin::ApplyPaintDirect(pointLightOutput, pointLightContext, paint, paintF0);
+#		endif
 #			if defined(WETNESS_EFFECTS)
 		if (waterRoughnessSpecular < 1)
 			EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, pointLightOutput);
@@ -2712,6 +2722,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 		EvaluateLighting(pointLightContext, material,
 			tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
+#		if defined(CS_SKIN_SHADING)
+		Skin::ApplyPaintDirect(pointLightOutput, pointLightContext, paint, paintF0);
+#		endif
 #			if defined(WETNESS_EFFECTS)
 		if (waterRoughnessSpecular < 1)
 			EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, pointLightOutput);
@@ -2896,6 +2909,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 	GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material,
 		uvOriginal);
+#	if defined(CS_SKIN_SHADING)
+	Skin::ApplyPaintIndirect(indirectLobeWeights, indirectContext, material, paint, paintF0);
+#	endif
 #	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
 	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material)) : 1.0f;
 #	endif
@@ -2913,8 +2929,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if !defined(TRUE_PBR)
 	if (HasSpecular()) {
-		indirectLobeWeights.specular *= MaterialData.yyy;
-		specularColor *= MaterialData.yyy;
+		float specularScale = MaterialData.y;
+#		if defined(CS_SKIN_SHADING)
+		specularScale = lerp(specularScale, 1.0, paint.z);
+#		endif
+		indirectLobeWeights.specular *= specularScale;
+		specularColor *= specularScale;
 	}
 #	endif
 

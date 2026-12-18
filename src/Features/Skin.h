@@ -77,10 +77,11 @@ struct Skin : Feature
 	{
 		float4 skinPerGeometry;
 		float4 materialFlags;
+		float4 paint;
 		SkinData profile;
 	};
 	static_assert(sizeof(SkinData) == 112);
-	static_assert(sizeof(PerGeometryData) == 144);
+	static_assert(sizeof(PerGeometryData) == 160);
 	SkinData GetCommonBufferData();
 
 	enum class Layer
@@ -194,9 +195,11 @@ private:
 	std::unordered_map<std::string, SkinLibrary::Pointer> library;
 	std::unordered_map<uint32_t, ActorWetnessCacheEntry> actorWetnessMap;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, SkinMaterials::TextureCount> pendingViews;
+	winrt::com_ptr<ID3D11ShaderResourceView> paintMask;
 	winrt::com_ptr<ID3D11SamplerState> detailSampler;
 	winrt::com_ptr<ID3D11SamplerState> savedSampler;
 	bool samplerBound = false;
+	bool paintMaskBound = false;
 	eastl::unique_ptr<ConstantBuffer> PerGeometryCB;
 	PerGeometryData uploadedPerGeometryData{};
 	bool perGeometryUploaded = false;
