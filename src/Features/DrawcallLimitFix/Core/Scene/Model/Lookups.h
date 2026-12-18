@@ -121,6 +121,8 @@ namespace DCLF
 		std::uint32_t nullTexture = kNone;
 		std::array<std::uint32_t, 4> projectedTextures{ kNone, kNone, kNone, kNone };
 		std::array<std::shared_ptr<const void>, 4> projectedOwners{};
+		// The projected diffuse view (slot 3) has an sRGB format, so sampling decodes it. Lighting.hlsl then skips its own decode.
+		bool projectedDiffuseSRGB = false;
 		ankerl::unordered_dense::map<ShadowPipelineKey, std::uint32_t, ShadowPipelineKeyHash> shadowPipelines;
 		// A shadow input names its caster's key slot, not a pipeline, so one slot serves every mode. Append-only.
 		// shadowMapRows[mode][state][slot] is that slot's pipeline, or kNone while missing.

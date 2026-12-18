@@ -3,6 +3,8 @@
 #include "Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 
+#include <DirectXTex.h>
+
 namespace DCLF::Scene
 {
 	namespace
@@ -288,6 +290,17 @@ namespace DCLF::Scene
 				sb.projectedPending |= 1u << i;
 			else
 				sb.projectedPending &= ~(1u << i);
+			if (i == 0 && view) {
+				// As LinearLighting's SetupGeometry hook decides it for the engine's own draws: from the bound view's format.
+				D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+				view->GetDesc(&desc);
+				const bool srgb = DirectX::IsSRGB(desc.Format);
+				if (lookups.projectedDiffuseSRGB != srgb) {
+					lookups.projectedDiffuseSRGB = srgb;
+					lookups.sharedVersion = lookups.NextVersion();
+					sb.sharedChanged = true;
+				}
+			}
 			const bool ownerChanged = lookups.projectedOwners[i].get() != binding.owner.get();
 			const bool indexChanged = lookups.projectedTextures[i] != binding.index;
 			if (!ownerChanged && !indexChanged)
