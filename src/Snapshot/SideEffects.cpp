@@ -17,7 +17,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesAddresses.h"

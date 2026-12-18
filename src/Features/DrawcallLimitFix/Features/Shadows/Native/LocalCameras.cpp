@@ -7,7 +7,7 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LocalCameras.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Features/LightLimitFix.h"
 #include "Globals.h"
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Observe/MirrorEvents.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Observe/RootViewEvents.h"

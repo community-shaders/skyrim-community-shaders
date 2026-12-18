@@ -3,7 +3,7 @@
 #include "Features/CameraLatencyFix.h"
 #include "Features/CameraLatencyFix/LookHooks.h"
 #include "Features/CameraLatencyFix/UpdateChain.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Snapshot/ShadowCameras.h"
 #include "Globals.h"
 #include "Input/InputThread.h"
 #include "Menu.h"
