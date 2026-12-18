@@ -105,6 +105,8 @@ struct LinearLighting : Feature
 	bool IsACEScgActive() const { return IsLinearLightingActive() && configuredACEScg; }
 	RE::NiColor SRGBToWorking(RE::NiColor color) const;
 	void SRGBToWorking(float* color) const;
+	/** @brief Lighting emissive in the working space; a color above 1 keeps its excess as linear intensity. */
+	RE::NiColor EmissiveToWorking(const RE::BSLightingShaderProperty& property) const;
 	RE::NiColor LightColorToWorking(const RE::NiLight* light, bool effect = false) const;
 	bool IsSunlightOverridden(const RE::NiLight* light) const;
 	/** @brief Whether any light currently carries a working-space sunlight override. */
