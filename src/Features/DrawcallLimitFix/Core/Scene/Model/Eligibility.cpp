@@ -122,7 +122,14 @@ namespace DCLF::Eligibility
 				flaggedShape = true;
 			}
 		}
-		if (type != RE::BSGeometry::Type::kTriShape && !multiIndex && !flaggedShape) {
+		// A ranged type's leaf whose property is a port's that takes it, such as terrain LOD water's BSSubIndexTriShape, whose segments the
+		// terrain manager disables over loaded cells. It is drawn over its ranges like object LOD.
+		bool portRanged = false;
+		if (!flaggedShape && Extensions::GeometryTypeRanged(g.type)) {
+			const auto* port = SceneCapture::LeafView::Port(a_leaf.property);
+			portRanged = port && Extensions::PortTakesRanged(port->port);
+		}
+		if (type != RE::BSGeometry::Type::kTriShape && !multiIndex && !flaggedShape && !portRanged) {
 			// A particle geometry with a material port's property is that port's to classify. It has no renderer data, its vertices come from
 			// its palette block: ParticleSnapshots, or a type that sizes its own block (GeometryTypeContribution::paletteUnits).
 			if ((ParticleGeometryType(g.type) || Extensions::GeometryTypeContributionOf(g.type).paletteUnits) && Extensions::GeometryTypeOn(g.type)) {
@@ -150,7 +157,7 @@ namespace DCLF::Eligibility
 			const auto* port = SceneCapture::LeafView::Port(a_leaf.property);
 			if (!port || !Extensions::PortOn(port->port))
 				return Ineligible::NotLightingShader;
-			if (type != RE::BSGeometry::Type::kTriShape)
+			if (type != RE::BSGeometry::Type::kTriShape && !portRanged)
 				return Ineligible::EffectVariant;
 			LightingDescriptors descriptors;
 			const Ineligible reason = Extensions::DerivePort(port->port, *port, a_leaf, descriptors);

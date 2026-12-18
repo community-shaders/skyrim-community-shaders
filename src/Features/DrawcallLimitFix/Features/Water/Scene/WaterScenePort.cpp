@@ -371,7 +371,7 @@ namespace DCLF::Features::Water::WaterScene
 				.first = { vs.first[0], vs.first[1], vs.first[2] }, .names = vs.names },
 			.ps = { .variables = kPsVariables, .sized = ps.sized, .groups = { ps.groups[0], ps.groups[1], ps.groups[2] },
 				.first = { ps.first[0], ps.first[1], ps.first[2] }, .names = ps.names },
-			.rules = { .passEnumBase = Port::kSurfacePassBase, .techniqueRows = false, .rawPermutation = true, .signatureComponents = false },
+			.rules = { .passEnumBase = Port::kSurfacePassBase, .techniqueRows = false, .rawPermutation = true, .signatureComponents = false, .rangedGeometry = true },
 			.capture = &CaptureWater,
 			.derive = &DeriveWater,
 			.evaluate = &EvaluateWater,
