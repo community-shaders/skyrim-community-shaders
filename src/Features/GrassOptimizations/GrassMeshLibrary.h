@@ -125,10 +125,19 @@ private:
 	uint32_t lodGeneration = 0;
 };
 
+/** @brief How a grass type takes the grass wind, chosen from its GRAS record when the engine loads the type. */
+enum class GrassWindClass : uint32_t
+{
+	kNormal = 0,      // Full grass wind.
+	kStill = 1,       // Low ground cover its author froze with a near-zero wave period: no wind at all.
+	kUnderwater = 2,  // Placed under water: the vanilla wave along the model's own axis, no air wind.
+};
+
 /** @brief Property and geometry inputs shared by every instance in an optimized draw. */
 struct GrassDrawParams
 {
 	float wavePeriod = 1.0f;
+	GrassWindClass windClass = GrassWindClass::kNormal;
 	std::array<float, 2> windDirection{};
 	bool uniformScale = false;
 	bool pbrMaterial = false;
@@ -188,6 +197,7 @@ struct GrassBucketKeyHash
 			combine(value);
 
 		combine(k.draw.wavePeriod);
+		combine(static_cast<uint32_t>(k.draw.windClass));
 
 		for (float value : k.draw.windDirection)
 			combine(value);

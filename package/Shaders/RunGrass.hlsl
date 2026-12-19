@@ -299,7 +299,11 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	}
 #		endif
 
-	const float vertexTerm = WindVector.z * (0.5 * (input.Color.w * input.Color.w));
+	// Vertex alpha squared sets how far each vertex sways. Some meshes leave alpha high down to the ground, which slides the whole plant;
+	// capping the sway by height above the ground keeps the base planted. Meshes with alpha 0 at the base are unchanged.
+	// A negative canopy is the bounds' top for low, wide meshes, which is a fair height scale here too.
+	const float swayHeight = saturate(input.Position.z / max(abs(GrassCanopyHeights[flags >> GrassInstance::FlagTierShift]), 1.0));
+	const float vertexTerm = WindVector.z * (0.5 * min(input.Color.w * input.Color.w, swayHeight));
 	msPosition.xyz += float3(WindVector.xy, 0) * (wind.x * vertexTerm);
 	const float3 eyeRel = msPosition.xyz - FrameBuffer::CameraPosAdjust.xyz;
 	const float4 projSpacePosition = mul(FrameBuffer::CameraViewProj, float4(eyeRel, 1.0));

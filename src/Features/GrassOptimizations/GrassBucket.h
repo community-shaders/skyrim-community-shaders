@@ -82,6 +82,7 @@ struct GrassShapeRegistration
 	RE::BSMultiStreamInstanceTriShape* native = nullptr;
 	GrassMeshLibrary::RegisteredMesh* mesh = nullptr;
 	RE::NiPointer<RE::BSMultiStreamInstanceTriShape> geometry;
+	GrassWindClass windClass = GrassWindClass::kNormal;
 
 	std::atomic<bool> registered{ true };
 	// The lifecycle mutex protects groups, while the render thread owns chunks.

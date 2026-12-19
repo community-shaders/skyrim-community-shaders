@@ -45,8 +45,8 @@ public:
 		// Gusts: 0 = off.
 		float WindGustStrength = 1.0f;
 		// Flutter: fast shaking of the grass during gusts. Strength 0 = off; speed in shakes per second.
-		float WindFlutterStrength = 0.5f;
-		float WindFlutterSpeed = 3.0f;
+		float WindFlutterStrength = 0.2f;
+		float WindFlutterSpeed = 2.5f;
 		// Share of the rolling ripple left in a full storm (1 = unchanged); storms are then mostly gusts and flutter.
 		float WindStormRipple = 0.30f;
 		// Storm waves: extra speed (0 = vanilla speed) and how irregular their length and height are (0 = regular).
