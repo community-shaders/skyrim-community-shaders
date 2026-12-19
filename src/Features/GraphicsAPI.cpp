@@ -31,6 +31,8 @@ namespace
 	Boot g_boot;
 	// Why the chosen DirectX 12 runs on Vulkan this session, or empty.
 	std::string g_d3d12Fallback;
+	// DirectX 12 runs on the Agility SDK CS ships, not the system's runtime.
+	bool g_d3d12Agility = false;
 
 	/** @brief The mode the switches ask for, or Mode::Count when neither CS_ORG_NATIVE nor CS_NATIVE_D3D11 is set. */
 	GraphicsAPI::Mode FromSwitches()
@@ -254,17 +256,41 @@ namespace
 	}
 }
 
+namespace
+{
+	/**
+	 * @brief A DirectX 12 choice runs on Native Vulkan when neither the system's D3D12 runtime nor the Agility SDK CS ships can make
+	 * the device it needs (RenderGraph::Engine::ResolveD3D12Runtime). Vulkan draws the same frames, so the game starts instead of
+	 * failing. CS_ORG_D3D12_SDK forces a runtime for tests, so with it set the device creation reports the failure instead.
+	 * @return True when the mode changed to Native Vulkan.
+	 */
+	bool FallBackFromD3D12(GraphicsAPI::Mode& a_mode, GraphicsAPI::Source a_source)
+	{
+		if (a_mode != GraphicsAPI::Mode::NativeD3D12 || Switches::IsSet("CS_ORG_D3D12_SDK"))
+			return false;
+		std::string reason;
+		if (RenderGraph::Engine::ResolveD3D12Runtime(reason, g_d3d12Agility))
+			return false;
+		logger::warn("[Graphics API] DirectX 12 (set by {}) cannot run here: {}. Running on Native Vulkan", SourceName(a_source), reason);
+		g_d3d12Fallback = std::move(reason);
+		a_mode = GraphicsAPI::Mode::NativeVulkan;
+		return true;
+	}
+}
+
 void GraphicsAPI::ApplyAtBoot()
 {
 	Boot boot{ DefaultMode(), Source::Default };
 	const Saved saved = Testing::Configured() ? Saved{} : FromSettings();
 	if (const auto mode = FromSwitches(); mode != Mode::Count) {
-		// Set by the user or a test configuration: left exactly as it is.
+		// Set by the user or a test configuration: left as it is, but for DirectX 12 where it cannot run.
 		boot.mode = mode;
 		boot.source = Source::Environment;
+		if (FallBackFromD3D12(boot.mode, boot.source))
+			Switches::Set("CS_ORG_NATIVE_BACKEND", "vulkan");
 		ApplyThreading(boot, saved);
 		g_boot = boot;
-		logger::info("[Graphics API] {} (set by the switches: CS_ORG_NATIVE={}, CS_ORG_NATIVE_BACKEND={}, CS_NATIVE_D3D11={})", ModeName(mode),
+		logger::info("[Graphics API] {} (set by the switches: CS_ORG_NATIVE={}, CS_ORG_NATIVE_BACKEND={}, CS_NATIVE_D3D11={})", ModeName(boot.mode),
 			Switches::Value("CS_ORG_NATIVE"), Switches::Value("CS_ORG_NATIVE_BACKEND"), Switches::Value("CS_NATIVE_D3D11"));
 		return;
 	}
@@ -282,15 +308,7 @@ void GraphicsAPI::ApplyAtBoot()
 		logger::error("[Graphics API] {} (set by {}) is not in this build; running on DXVK Vulkan", ModeName(boot.mode), SourceName(boot.source));
 		boot.mode = Mode::DXVK;
 	}
-	// Windows 10's D3D12 runtime cannot make the device DirectX 12 needs, and only an executable can bring a newer one without
-	// CS_ORG_D3D12_SDK. Vulkan draws the same frames, so a choice made in the menu or the ini runs there instead of failing.
-	if (boot.mode == Mode::NativeD3D12 && !Switches::IsSet("CS_ORG_D3D12_SDK")) {
-		if (std::string reason; !RenderGraph::Engine::SystemD3D12RuntimeSupported(reason)) {
-			logger::warn("[Graphics API] DirectX 12 (set by {}) cannot run here: {}. Running on Native Vulkan", SourceName(boot.source), reason);
-			g_d3d12Fallback = std::move(reason);
-			boot.mode = Mode::NativeVulkan;
-		}
-	}
+	FallBackFromD3D12(boot.mode, boot.source);
 	if (boot.mode == Mode::D3D11) {
 		Switches::Set("CS_NATIVE_D3D11", "1");
 	} else if (boot.mode != Mode::DXVK) {
@@ -300,6 +318,15 @@ void GraphicsAPI::ApplyAtBoot()
 	ApplyThreading(boot, saved);
 	g_boot = boot;
 	logger::info("[Graphics API] {} (set by {})", ModeName(boot.mode), SourceName(boot.source));
+}
+
+void GraphicsAPI::LogBoot()
+{
+	logger::info("[Graphics API] {} (set by {})", ModeName(g_boot.mode), SourceName(g_boot.source));
+	if (!g_d3d12Fallback.empty())
+		logger::warn("[Graphics API] DirectX 12 cannot run here: {}. Running on Native Vulkan", g_d3d12Fallback);
+	else if (g_d3d12Agility)
+		logger::info("[Graphics API] DirectX 12 runs on the Agility SDK Community Shaders ships");
 }
 
 bool GraphicsAPI::BootMultithreaded()
@@ -363,8 +390,14 @@ void GraphicsAPI::DrawSettings()
 		ImGui::PushTextWrapPos(0.0f);
 		ImGui::TextColored(theme.StatusPalette.Warning, "%s",
 			I18n::GetSingleton()->Format(TKEY("d3d12_fallback"), { { "reason", g_d3d12Fallback } },
-				"DirectX 12 was chosen, but it cannot run on this system ({reason}), so the game runs on Vulkan. Update Windows to Windows 11 "
-				"to use DirectX 12.").c_str());
+				"DirectX 12 was chosen, but it cannot run on this system ({reason}), so the game runs on Vulkan. DirectX 12 needs Windows 11, "
+				"or Windows 10 22H2 with its updates from September 2023 or later.").c_str());
+		ImGui::PopTextWrapPos();
+	} else if (g_d3d12Agility && boot == Mode::NativeD3D12) {
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextUnformatted(T(TKEY("d3d12_agility"),
+			"This version of Windows has an older DirectX 12, so the game runs on the DirectX 12 Agility SDK that Community Shaders "
+			"includes."));
 		ImGui::PopTextWrapPos();
 	}
 	ImGui::Spacing();

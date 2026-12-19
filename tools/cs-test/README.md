@@ -33,7 +33,7 @@ check-schema [<CommunityShaders-Switches.json>]
 
 - **stage** mirrors a build into the MO2 mod `CS AB <name>` and deletes stale files. A run copies the stage into its slot; the
   stage's own lock keeps the two apart, so staging never waits for a game.
-  - From a worktree: `build/<preset>/CommunityShaders.dll`, `.pdb` and `CommunityShadersCrashDump.exe` go to `SKSE/Plugins`; `package/Shaders` and every `features/*/Shaders` go to `Shaders`.
+  - From a worktree: `build/<preset>/CommunityShaders.dll`, `.pdb` and `CommunityShadersCrashDump.exe` go to `SKSE/Plugins`, `build/<preset>/D3D12Agility` (the Agility SDK's `D3D12Core.dll`) to `SKSE/Plugins/CommunityShaders/D3D12`; `package/Shaders` and every `features/*/Shaders` go to `Shaders`.
   - The first stage of a name needs `--base-aio` (or `<root>\aio\<name>`) for the files a DLL build lacks.
   - From an AIO folder: the whole folder.
   - From a worktree it first runs the worktree's `tools/re/address_audit.py` against the instance's Address Library mod and
@@ -87,6 +87,7 @@ The shipped configs:
 | `ragdoll-cost` | the Havok step's and the ragdoll loop's cost: the guard fight with twenty bandits placed, a mark (`fight`) ten seconds in, `killall` and a mark (`ragdoll`); the `[Physics]` and `[PhysicsCost]` segment tables time the step, its psi steps and the ragdoll loop; set `cs.havok_timing=true` or a Havok cost switch; timing run; compose it, `native-vulkan+ragdoll-cost` |
 | `ragdolls` | Havok-heavy: the save's guard fight with AI and combat on for ten seconds, then `killall`, a shot 300 frames later; the engine job counts check every list; compose it, `d3d11+ragdolls`, `native-vulkan+ragdolls` |
 | `guest-quick`, `native-quick`, `native-d3d12-quick` || a mode with `quick`'s steps ||
+| `agility-whiterun` | native D3D12's Agility SDK route: DLSS on, a coc into Whiterun, two shots; `native-d3d12+agility-whiterun --set env.CS_ORG_D3D12_SIMULATE=win10` makes the device with the shipped SDK as on Windows 10, `win10-old` checks the fallback to native Vulkan |
 | `boot` | exits at pipelines-ready: shaders compiled, DCLF's startup pipelines built and saved (`--set build.shader_cache=cold` for a cold compile) |
 | `gpuav`, `gpuav-start` | GPU-assisted validation in place of the layer's other checks, with device-generated commands and the precompile off; compose it last, `native-vulkan+reloc-sync+gpuav`. `gpuav-start` is 12000 frames at the start location, the repeat of the NVIDIA driver crash in `dclf-open-defects.md` |
 | `tabout` | the tabbed-out window: `CS_TEST_UNFOCUSED=1` and `CS_UPSCALE_UNFOCUSED=0`, so the game sees another process in the foreground, with FSR (`saved_settings`), three shots over 20 s; compose it, `native-vulkan+tabout`, `guest+tabout`, `d3d11+tabout` |

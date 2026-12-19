@@ -887,6 +887,12 @@ if(CS_DXC_RUNTIME_DLLS)
     install(FILES ${CS_DXC_RUNTIME_DLLS} DESTINATION SKSE/Plugins/CommunityShaders/bin COMPONENT DXVK)
 endif()
 
+# The D3D12 Agility SDK's runtime for native DirectX 12 (cmake/RenderGraph.cmake), in a folder of its own: D3D12 loads it by
+# path, and it must not sit where the loader finds it for d3d12.dll's own D3D12Core.dll.
+if(CS_D3D12_AGILITY_DLL)
+    install(FILES "${CS_D3D12_AGILITY_DLL}" "${CS_D3D12_AGILITY_LICENSE}" DESTINATION SKSE/Plugins/CommunityShaders/D3D12 COMPONENT SKSE)
+endif()
+
 # Prebuilt runtimes ship from package/; locally built fork plugins are staged below.
 # FSR requires the pinned Vulkan runtime to be present and unmodified.
 set(_FFX_VK_RUNTIME "${CMAKE_SOURCE_DIR}/package/SKSE/Plugins/CommunityShaders/bin/amd_fidelityfx_vk.dll")
@@ -1011,6 +1017,8 @@ set(
     "${_FFX_LICENSE}"
     "${_XESS_LICENSE}"
     "${_XESS_THIRD_PARTY_NOTICES}"
+    ${CS_D3D12_AGILITY_DLL}
+    ${CS_D3D12_AGILITY_LICENSE}
 )
 
 # #######################################################################################################################
@@ -1102,6 +1110,10 @@ if(AUTO_PLUGIN_DEPLOYMENT OR AIO_ZIP_TO_DIST)
             tree-sitter-hlsl.license.txt
     )
         file(APPEND "${_runtime_paths_file}" "SKSE/Plugins/CommunityShaders/bin/${_runtime_name}\n")
+    endforeach()
+    foreach(_agility_file IN LISTS CS_D3D12_AGILITY_DLL CS_D3D12_AGILITY_LICENSE)
+        get_filename_component(_agility_name "${_agility_file}" NAME)
+        file(APPEND "${_runtime_paths_file}" "SKSE/Plugins/CommunityShaders/D3D12/${_agility_name}\n")
     endforeach()
 
     # Ensure SKSE/Plugins dir exists
@@ -1214,6 +1226,14 @@ if(AUTO_PLUGIN_DEPLOYMENT OR AIO_ZIP_TO_DIST)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_TREE_SITTER_LICENSE}" "${_aio_runtime_dir}/tree-sitter.license.txt"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_TREE_SITTER_HLSL_LICENSE}" "${_aio_runtime_dir}/tree-sitter-hlsl.license.txt"
     )
+
+    foreach(_agility_file IN LISTS CS_D3D12_AGILITY_DLL CS_D3D12_AGILITY_LICENSE)
+        list(
+            APPEND _prepare_aio_cmds
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${AIO_DIR}/SKSE/Plugins/CommunityShaders/D3D12"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_agility_file}" "${AIO_DIR}/SKSE/Plugins/CommunityShaders/D3D12/"
+        )
+    endforeach()
 
     # Remove CORE from AIO if it exists (keep rest intact)
     list(

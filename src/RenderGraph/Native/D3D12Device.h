@@ -28,22 +28,23 @@ namespace RenderGraph::Engine
 	};
 
 	/**
-	* @brief Creates the render graph's D3D12 device through BasicRHI, for CS_ORG_NATIVE_BACKEND=d3d12.
-	*
-	* Only an executable can export D3D12SDKVersion, so CS loads the Agility SDK through a device factory when CS_ORG_D3D12_SDK
-	* names its version. Without it the system's D3D12 runtime is used.
+	* @brief Creates the render graph's D3D12 device through BasicRHI, for CS_ORG_NATIVE_BACKEND=d3d12, on the runtime
+	* ResolveD3D12Runtime chooses.
 	* The device needs Shader Model 6.6, resource binding tier 3 and enhanced barriers.
 	* @return False with a_reason set when the device could not be made.
 	*/
 	bool CreateD3D12Device(const D3D12DeviceOptions& a_options, std::shared_ptr<rhi::DevicePtr>& a_device, std::string& a_reason);
 
 	/**
-	* @brief Whether the system's D3D12 runtime gives a device ID3D12Device10, which BasicRHI's D3D12 backend cannot run without.
-	* Windows 10's runtime has none; only an Agility SDK (CS_ORG_D3D12_SDK) or Windows 11 brings it. Makes and drops a device on the
-	* default adapter. True when that cannot be told (no hardware device there), so the real device creation decides.
-	* @return False with a_reason set when the runtime is too old.
+	* @brief Chooses, once per process, the D3D12 runtime the device is made on. BasicRHI's D3D12 backend needs ID3D12Device10
+	* (enhanced barriers), which Windows 10's runtime lacks, and only an executable can export D3D12SDKVersion. So the system
+	* runtime is used when it has ID3D12Device10, else the Agility SDK shipped in SKSE/Plugins/CommunityShaders/D3D12, loaded
+	* through the system runtime's device factory (independent devices: Windows 10 22H2 with its 2023 updates, or Windows 11).
+	* CS_ORG_D3D12_SDK forces one, for tests. Makes and drops a device on the default adapter to check.
+	* @param a_agility Set when the device will come from the Agility SDK.
+	* @return False with a_reason set when DirectX 12 cannot run here.
 	*/
-	bool SystemD3D12RuntimeSupported(std::string& a_reason);
+	bool ResolveD3D12Runtime(std::string& a_reason, bool& a_agility);
 
 	struct D3D12PresentOptions
 	{
