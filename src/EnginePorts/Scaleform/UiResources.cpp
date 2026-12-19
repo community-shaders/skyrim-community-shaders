@@ -1,9 +1,11 @@
 #include "EnginePorts/Scaleform/UiResources.h"
 
 #include "RenderGraph/Native/Native.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/Retire.h"
+#include "Testing/Testing.h"
 #include "Utils/D3D.h"
 
 #include <winrt/base.h>
@@ -45,6 +47,8 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 
 		std::array<void*, kTextureSlots + 1> g_textureVtable{};
 		std::array<void*, kTargetSlots + 1> g_targetVtable{};
+		// The renderer GFx made CS's first texture for, kept for the test command.
+		std::atomic<void*> g_renderer{ nullptr };
 
 		struct VideoMode
 		{
@@ -534,7 +538,11 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			return true;
 		}
 
-		/** @brief InitTexture from an engine texture (slot 12, SE 0x140f601d0): keeps it with a reference and makes a view. */
+		/**
+		 * @brief InitTexture from a D3D11 texture (slot 12, SE 0x140f601d0). An engine texture is kept with a reference and gets a
+		 * view. Another plugin's texture lives on the side device (ForeignDraws), which native cannot read, so the texture is a
+		 * native copy of its contents instead: plugins that draw their own icons (PNG icon injectors) make them once from a file.
+		 */
 		bool TextureInitExternal(Texture* a_self, ID3D11Texture2D* a_texture)
 		{
 			a_self->made = static_cast<std::uint8_t>(TextureMade::External);
@@ -544,6 +552,21 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			}
 			ReleaseData(*a_self);
 			a_self->failed = static_cast<std::uint8_t>(TextureFailure::None);
+			if (Tripwire::ForeignDraws::SideTextureContents contents; Tripwire::ForeignDraws::ReadSideTexture(a_texture, contents)) {
+				a_self->made = static_cast<std::uint8_t>(TextureMade::SideCopy);
+				std::vector<D3D11_SUBRESOURCE_DATA> data;
+				for (std::size_t level = 0; level < contents.levels.size(); ++level)
+					data.push_back({ contents.levels[level].data(), contents.rowPitches[level], 0 });
+				a_self->desc = contents.desc;
+				a_self->desc.Usage = D3D11_USAGE_DEFAULT;
+				a_self->desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+				a_self->desc.CPUAccessFlags = 0;
+				a_self->desc.MiscFlags = 0;
+				if (!Make(*a_self, data.data(), true))
+					return false;
+				DataChanged(*a_self);
+				return true;
+			}
 			if (a_texture) {
 				a_texture->AddRef();
 				a_self->texture = a_texture;
@@ -638,11 +661,61 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		Set(target, 0, &TargetDestroy);
 		Set(target, 1, &TargetInit);
 		Set(target, 7, &TargetInitViews);
+#if !defined(CS_RELEASE_PROFILE)
+		// For test runs: "call scaleform.side-texture" inits a CS texture from a texture another plugin made, as PNG icon injectors
+		// do, and passes when the texture got a view the replay can draw.
+		::Testing::RegisterFeatureCommand("scaleform", "side-texture", [](const std::string&, std::string& a_error) {
+			auto* renderer = g_renderer.load(std::memory_order_relaxed);
+			auto* device = Device();
+			if (!renderer || !device) {
+				a_error = "no renderer or device yet";
+				return false;
+			}
+			constexpr UINT kSize = 64;
+			std::vector<std::uint32_t> pixels(kSize * kSize);
+			for (UINT y = 0; y < kSize; ++y)
+				for (UINT x = 0; x < kSize; ++x)
+					pixels[y * kSize + x] = ((x / 8 + y / 8) & 1) ? 0xFF00FFFFu : 0x80FF0000u;
+			D3D11_TEXTURE2D_DESC desc{};
+			desc.Width = desc.Height = kSize;
+			desc.MipLevels = desc.ArraySize = 1;
+			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			desc.SampleDesc.Count = 1;
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			const D3D11_SUBRESOURCE_DATA data{ pixels.data(), kSize * 4, 0 };
+			winrt::com_ptr<ID3D11Texture2D> pluginTexture;
+			{
+				// The engine device's create as another module calls it: native mode puts it on the side device.
+				const auto* plugin = reinterpret_cast<const void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTickCount64"));
+				const Tripwire::ForeignDraws::OuterCaller caller(plugin);
+				if (FAILED(device->CreateTexture2D(&desc, &data, pluginTexture.put())) || !pluginTexture) {
+					a_error = "the plugin texture could not be made";
+					return false;
+				}
+			}
+			auto* texture = reinterpret_cast<Texture*>(CreateTexture(renderer));
+			const bool init = TextureInitExternal(texture, pluginTexture.get());
+			const auto made = texture->made;
+			const bool view = texture->view != nullptr;
+			const auto failure = texture->failed;
+			Release(texture);
+			logger::info("[ORG] Scaleform: side-texture test: plugin texture {} a handle; init {}, made {}, view {}, failure \"{}\"",
+				Tripwire::IsHandle(pluginTexture.get()) ? "is" : "is not", init, made, view, FailureName(failure));
+			if (!init || !view) {
+				a_error = std::string("the texture got no view: ") + FailureName(failure);
+				return false;
+			}
+			return true;
+		});
+#endif
 		logger::info("[ORG] Scaleform: GFx's textures and render targets are CS objects; their contents and later writes go through CS");
 	}
 
 	RE::GTexture* CreateTexture(void* a_renderer)
 	{
+		if (void* expected = nullptr; a_renderer)
+			g_renderer.compare_exchange_strong(expected, a_renderer, std::memory_order_relaxed);
 		auto* texture = new Texture{};
 		texture->vtable = g_textureVtable.data() + 1;
 		texture->refCount = 1;
@@ -963,7 +1036,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			"serial,object,refs,made,failed,width,height,mips,format,usage,bind,cpu,has_texture,has_view,mapped,updates,unmaps,last_upload_stream,pending_uploads,"
 			"tripwire_wraps,native,native_serial,native_initial_data,native_written,native_ownership,native_promoted,native_graph_owned,native_stored_format,"
 			"native_view_format,native_swizzle\n";
-		static constexpr const char* kMade[] = { "none", "image", "dynamic", "external" };
+		static constexpr const char* kMade[] = { "none", "image", "dynamic", "external", "side copy" };
 		for (const auto& row : rows) {
 			RenderGraph::Engine::Native::ResourceFacts facts{};
 			const bool native = row.texture && RenderGraph::Engine::Native::DescribeFacts(row.texture.get(), facts);

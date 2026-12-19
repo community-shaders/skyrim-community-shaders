@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <vector>
 
 #include "EnginePorts/Tripwire/Tripwire.h"
 
@@ -128,6 +129,22 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 
 	/** @brief Native mode, a plugin's CreateDepthStencilView on the side device: on an engine texture, a view of its mirror. */
 	HRESULT CreateSideDepthStencilView(ID3D11Resource* a_resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* a_desc, ID3D11DepthStencilView** a_out);
+
+	/** @brief A side-device texture's description and the bytes of each mip level, as ReadSideTexture copies them. */
+	struct SideTextureContents
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		std::vector<std::vector<std::byte>> levels;
+		std::vector<UINT> rowPitches;
+	};
+
+	/**
+	 * @brief Native mode: when a_texture is another plugin's texture on the side device, copies its levels to the CPU (a staging
+	 * copy and a wait on the side device) and returns true. Native cannot read a side texture, so a CS object handed one (a GFx
+	 * texture a plugin inits from its own D3D11 texture) keeps a native copy made from these bytes. False for anything else: a
+	 * handle, guest mode, a texture array or a multisampled texture. Any thread.
+	 */
+	bool ReadSideTexture(ID3D11Texture2D* a_texture, SideTextureContents& a_out);
 
 	/** @brief Native mode: the side device a device call from a_caller goes to, or null when the call is not another plugin's. */
 	ID3D11Device* NativeDevice(const void* a_caller);

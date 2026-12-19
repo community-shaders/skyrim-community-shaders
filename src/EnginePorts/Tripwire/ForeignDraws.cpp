@@ -843,6 +843,64 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		return side ? EngineMirrors::CreateDepthStencilView(*side, a_resource, a_desc, a_out) : E_FAIL;
 	}
 
+	bool ReadSideTexture(ID3D11Texture2D* a_texture, SideTextureContents& a_out)
+	{
+		if (!a_texture || !NativeSide() || IsHandle(a_texture))
+			return false;
+		auto* side = Side();
+		if (!side)
+			return false;
+		winrt::com_ptr<ID3D11Device> owner;
+		a_texture->GetDevice(owner.put());
+		if (owner.get() != side->device.get())
+			return false;
+		D3D11_TEXTURE2D_DESC desc{};
+		a_texture->GetDesc(&desc);
+		if (desc.ArraySize != 1 || desc.SampleDesc.Count != 1 || desc.MipLevels == 0)
+			return false;
+
+		D3D11_TEXTURE2D_DESC stagingDesc = desc;
+		stagingDesc.Usage = D3D11_USAGE_STAGING;
+		stagingDesc.BindFlags = 0;
+		stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		stagingDesc.MiscFlags = 0;
+		winrt::com_ptr<ID3D11Texture2D> staging;
+		if (FAILED(side->device->CreateTexture2D(&stagingDesc, nullptr, staging.put()))) {
+			logger::warn("[ORG] foreign draws: a side texture ({}x{}, format {}) could not be read: no staging texture", desc.Width, desc.Height,
+				static_cast<int>(desc.Format));
+			return false;
+		}
+		Util::SetResourceName(staging.get(), "ForeignDraws::SideTextureReadback");
+
+		a_out = {};
+		a_out.desc = desc;
+		// The immediate context is multithread protected, and Map waits for the copy.
+		side->immediate->CopyResource(staging.get(), a_texture);
+		for (UINT level = 0; level < desc.MipLevels; ++level) {
+			const UINT width = (std::max)(desc.Width >> level, 1u);
+			const UINT height = (std::max)(desc.Height >> level, 1u);
+			std::size_t rowPitch = 0, slicePitch = 0;
+			if (FAILED(DirectX::ComputePitch(desc.Format, width, height, rowPitch, slicePitch)) || rowPitch == 0) {
+				a_out = {};
+				return false;
+			}
+			const std::size_t rows = slicePitch / rowPitch;
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			if (FAILED(side->immediate->Map(staging.get(), level, D3D11_MAP_READ, 0, &mapped)) || !mapped.pData) {
+				logger::warn("[ORG] foreign draws: a side texture ({}x{}, format {}) could not be read: map failed", desc.Width, desc.Height,
+					static_cast<int>(desc.Format));
+				a_out = {};
+				return false;
+			}
+			auto& bytes = a_out.levels.emplace_back(slicePitch);
+			for (std::size_t row = 0; row < rows; ++row)
+				std::memcpy(bytes.data() + row * rowPitch, static_cast<const std::byte*>(mapped.pData) + row * mapped.RowPitch, rowPitch);
+			side->immediate->Unmap(staging.get(), level);
+			a_out.rowPitches.push_back(static_cast<UINT>(rowPitch));
+		}
+		return true;
+	}
+
 	void ComposeNative()
 	{
 		if (!NativeSide() || !Enabled())

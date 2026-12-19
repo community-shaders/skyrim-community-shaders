@@ -139,6 +139,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		Image,     // InitTexture from a GImage
 		Dynamic,   // InitDynamicTexture (the glyph cache, filter and render targets)
 		External,  // InitTexture from an engine texture
+		SideCopy,  // InitTexture from another plugin's side-device texture, kept as a native copy of its contents
 	};
 
 	/** @brief Why a CS texture's last Init made no data (Texture::failed). */
