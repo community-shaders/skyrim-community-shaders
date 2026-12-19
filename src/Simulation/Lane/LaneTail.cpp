@@ -428,6 +428,12 @@ namespace Simulation::Lane
 				g_headRun = false;
 				g_cave.laneOn = 0;
 				g_watch.window.store(false, std::memory_order_release);
+				// The world's add and remove batch that passes beside the tail left open: ended now that the tail's jobs are done, and
+				// before the deferred jobs, since vanilla ends it at Main::Update's entry, before that pass's frame jobs run. Engine code
+				// treats an open batch as a load in progress: a body a death turns dynamic is moved to its world only when no batch is
+				// open (bhkBlendCollisionObject::Func43, AE 78910), so a kill in Post process's task pool would leave shields and
+				// other loose bodies outside the world, frozen where the actor stood.
+				RunOwedBatchEnds();
 				{
 					// The deferred jobs run as the job threads would have: the lane step's time in the globals, their events on set 0.
 					const AsJobThread asJob;
@@ -479,8 +485,6 @@ namespace Simulation::Lane
 				}
 				for (auto& count : g_deferred)
 					count.store(0, std::memory_order_relaxed);
-				// The world's add and remove batch that passes beside the tail left open: flushed now, after the frame jobs.
-				RunOwedBatchEnds();
 				// The water collision update the tail left: after the batch ends, so no phantom it lists holds freed zones.
 				RunOwedWaterCollisions();
 				// The tail's controllers (Cell animations) wrote the other texture transform buffer: the next pass's start flips to it.
@@ -650,7 +654,8 @@ namespace Simulation::Lane
 			* paired with the begin at +0x8E. It flushes the world's queued adds and removes (AE 77916-77920) under the world's write lock.
 			* Cell animations reads bodies and the water phantoms' overlap lists outside that lock (the water collision update, AE 32089),
 			* and vanilla never flushes beside it: the flush follows the frame-job wait. So a pass beside the tail leaves the batch open
-			* and the join ends it, after the frame jobs. Meanwhile the main thread's adds and removes queue, and the tail's step flushes
+			* and the join ends it, once the tail's jobs are done and before the jobs deferred to the join, which vanilla runs with the
+			* batch closed. Meanwhile the main thread's adds and removes queue, and the tail's step flushes
 			* the queued removes at its own start (AE 77851 +0x97), on its thread, before Cell animations goes on. InstallBatchQueues keeps
 			* the remove flushes from dropping the constraints and actions that wait for the join.
 			*/
