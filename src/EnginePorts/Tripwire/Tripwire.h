@@ -198,10 +198,16 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief An input layout handle's elements, with semantic names owned by the handle. */
 	std::span<const D3D11_INPUT_ELEMENT_DESC> InputElements(const void* a_object);
 
-	/** @brief The object a handle wraps without a reference. a_object itself when not a handle, null for a native handle. */
+	/**
+	 * @brief The object a handle wraps without a reference, through any handles it wraps in turn. a_object itself when not a handle; for
+	 * a native handle, the innermost handle in native mode and null otherwise.
+	 */
 	IUnknown* UnwrapObject(IUnknown* a_object);
 
-	/** @brief The D3D11 object a handle wraps without a reference: null for a native handle. a_object itself when not a handle. */
+	/**
+	 * @brief The D3D11 object a handle wraps without a reference, through any handles it wraps in turn: null for a native handle.
+	 * a_object itself when not a handle.
+	 */
 	IUnknown* WrappedObject(IUnknown* a_object);
 
 	template <class T>

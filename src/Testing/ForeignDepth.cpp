@@ -134,6 +134,35 @@ float4 PSMain(V i) : SV_Target
 }
 )";
 
+		/**
+		 * @brief The render target views another plugin makes of engine targets, as a loading-screen plugin makes one of the texture
+		 * behind kFRAMEBUFFER's shader resource view: the texture from the view's GetResource, the view from the engine's device. A
+		 * native target's handle wraps another handle, and the side device must get null for it (E_INVALIDARG), never a handle.
+		 */
+		void ProbeEngineViews()
+		{
+			// The engine's device, as plugins take it: a handle in both graph modes, where CS's own is DXVK's in guest mode.
+			auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+			auto* device = renderer ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder) : nullptr;
+			using CreateRTV = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, ID3D11Resource*, const D3D11_RENDER_TARGET_VIEW_DESC*, ID3D11RenderTargetView**);
+			const auto createRTV = device ? Foreign<CreateRTV>(device, Tripwire::Kind::Device, "CreateRenderTargetView") : nullptr;
+			if (!renderer || !createRTV)
+				return;
+			for (const auto target : { RE::RENDER_TARGETS::kFRAMEBUFFER, RE::RENDER_TARGETS::kMAIN }) {
+				auto* view = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[target].SRV);
+				winrt::com_ptr<ID3D11Resource> resource;
+				if (view)
+					view->GetResource(resource.put());
+				const auto texture = resource.try_as<ID3D11Texture2D>();
+				if (!texture)
+					continue;
+				winrt::com_ptr<ID3D11RenderTargetView> rtv;
+				const HRESULT result = createRTV(device, texture.get(), nullptr, rtv.put());
+				logger::info("[TEST] foreigndepth: another plugin's render target view of \"{}\": hr {:#x}, view {}", Tripwire::Describe(texture.get()).name,
+					static_cast<std::uint32_t>(result), fmt::ptr(rtv.get()));
+			}
+		}
+
 		/** @brief The shaders and the blend, made on the engine's device from outside CS: the side device's in native mode. */
 		bool Make()
 		{
@@ -170,6 +199,7 @@ float4 PSMain(V i) : SV_Target
 			}
 			logger::info("[TEST] foreigndepth: shaders made on the engine's device from outside CS (vertex {}, pixel {}; handles: {}, {})", fmt::ptr(g_state.vs),
 				fmt::ptr(g_state.ps), Tripwire::IsHandle(g_state.vs), Tripwire::IsHandle(g_state.ps));
+			ProbeEngineViews();
 			return true;
 		}
 
