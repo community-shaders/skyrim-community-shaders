@@ -2,6 +2,7 @@
 
 #if !defined(CS_RELEASE_PROFILE)
 
+#include "SceneRenderer/Gpu/WriterPublish.h"
 #include "Utils/Switches.h"
 #include "Utils/Hash.h"
 
@@ -11,6 +12,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <mutex>
 
 namespace PoseWatch
 {
@@ -155,8 +158,63 @@ namespace PoseWatch
 		};
 		std::array<PaletteWatch, 2> palettes;  // the player's, the NPC's
 
+		/** @brief The player's newest record against its bones at each point (WriterPublish::AuditRecordLag), over a second. */
+		struct LagStats
+		{
+			std::uint32_t samples = 0, lagging = 0, bones = 0;
+			float maxDelta = 0.0f;
+			std::map<std::string, std::uint32_t> worst;  // the worst bone per lagging sample
+
+			void Add(const SceneRenderer::WriterPublish::RecordLag& a_lag)
+			{
+				++samples;
+				bones = a_lag.bones;
+				if (!a_lag.differing)
+					return;
+				++lagging;
+				maxDelta = (std::max)(maxDelta, a_lag.maxDelta);
+				++worst[a_lag.worstBone];
+			}
+
+			std::string TakeLine()
+			{
+				std::vector<std::pair<std::uint32_t, std::string>> top;
+				for (const auto& [name, count] : worst)
+					top.emplace_back(count, name);
+				std::ranges::sort(top, std::greater{});
+				std::string names;
+				for (std::size_t i = 0; i < top.size() && i < 4; ++i)
+					names += fmt::format("{}{} x{}", i ? ", " : "", top[i].second, top[i].first);
+				auto line = fmt::format("record lag: {} of {} samples ({} bones), max {:.2f} units, worst bones: {}", lagging, samples, bones, maxDelta, names);
+				*this = {};
+				return line;
+			}
+		};
+
+		// The renders' skin seams over a second (OnSkinSeams).
+		struct SeamStats
+		{
+			std::mutex lock;
+			std::uint32_t renders = 0, gapped = 0, blocks = 0, blending = 0, shared = 0;
+			SkinSeams worst;
+
+			std::string TakeLine()
+			{
+				std::scoped_lock guard(lock);
+				auto line = fmt::format(
+					"skin seams: {} renders, {} with a shared bone apart by over 0.05 units; last {} blocks ({} blending), {} shared bones; "
+					"widest {:.3f} units between blocks of {} and {} rows (blending {} and {})",
+					renders, gapped, blocks, blending, shared, worst.maxGap, worst.rowsA, worst.rowsB, worst.blendingA, worst.blendingB);
+				renders = gapped = 0;
+				worst = {};
+				return line;
+			}
+		};
+		SeamStats seams;
+
 		struct State
 		{
+			std::array<LagStats, kPoints> lag;
 			Watched player, npc;
 			std::int64_t secondStartNs = 0;
 			std::uint32_t updates = 0;
@@ -242,9 +300,12 @@ namespace PoseWatch
 					logger::info("[PoseWatch] {:.2f} s, {} updates, at {}: player: {}; NPC {:08X} {}: {}", static_cast<double>(now - state.secondStartNs) / 1e9,
 						state.updates, kPointNames[p], state.player.TakeLine(point), npc ? npc->GetFormID() : 0u, npc ? npc->GetName() : "none",
 						state.npc.TakeLine(point));
+					logger::info("[PoseWatch] at {}: player {}", kPointNames[p], state.lag[p].TakeLine());
 				}
 				logger::info("[PoseWatch] {:.2f} s, {} updates, frame values: player: {}; NPC: {}", static_cast<double>(now - state.secondStartNs) / 1e9,
 					state.updates, palettes[0].TakeLine(), palettes[1].TakeLine());
+				logger::info("[PoseWatch] player {}", seams.TakeLine());
+				logger::info("[PoseWatch] {}", SceneRenderer::WriterPublish::TakeMixedRecordLine());
 				state.updates = 0;
 				state.secondStartNs = now;
 			}
@@ -252,6 +313,8 @@ namespace PoseWatch
 		}
 		state.player.Sample(a_point, now);
 		state.npc.Sample(a_point, now);
+		if (auto* player = RE::PlayerCharacter::GetSingleton(); player && player->Get3D(false))
+			state.lag[static_cast<std::size_t>(a_point)].Add(SceneRenderer::WriterPublish::AuditRecordLag(*player));
 	}
 
 	void OnPaletteSampled(const RE::BSGeometry& a_geometry, const float* a_current, std::uint32_t a_rows) noexcept
@@ -280,6 +343,20 @@ namespace PoseWatch
 				watch.changed.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
+	}
+
+	void OnSkinSeams(const SkinSeams& a_seams) noexcept
+	{
+		if (!On())
+			return;
+		std::scoped_lock guard(seams.lock);
+		++seams.renders;
+		seams.gapped += a_seams.maxGap > 0.05f ? 1 : 0;
+		seams.blocks = a_seams.blocks;
+		seams.blending = a_seams.blending;
+		seams.shared = a_seams.shared;
+		if (a_seams.maxGap > seams.worst.maxGap)
+			seams.worst = a_seams;
 	}
 
 	void OnMoveKey(const void* a_key, KeyStep a_step) noexcept

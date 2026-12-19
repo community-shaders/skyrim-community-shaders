@@ -33,8 +33,8 @@ namespace SceneRenderer::WriterPublish
 	{
 		const RE::BSGeometry* geometry = nullptr;
 		const RE::NiAVObject* listedRoot = nullptr;
-		bool layer = false;  // the mover has a layer row
-		bool rows = true;    // the actor family samples its row and palette; false for a surface only (a skin slot FrameValues does not list)
+		bool layer = false;      // the mover has a layer row
+		bool rows = true;        // the actor family samples its row and palette; false for a surface only (a skin slot FrameValues does not list)
 		RE::FormID actorID = 0;  // the actor that owns the geometry (the actor family publishes it), 0 for none
 		// The skin as the plan captured it, which the actor's publish compares with the skin it reads (null and 0 without a skin).
 		const void* skinPartition = nullptr;
@@ -213,6 +213,23 @@ namespace SceneRenderer::WriterPublish
 	* family samples its skins the same way.
 	*/
 	bool SamplePaletteRows(const RE::BSGeometry& a_geometry, std::vector<std::array<float, 4>>& a_out);
+	/** @brief How far an actor's newest record trails its skins' bones now (RecordLag). */
+	struct RecordLag
+	{
+		std::uint32_t geometries = 0;  // skinned geometries in the record compared
+		std::uint32_t bones = 0;       // their bones
+		std::uint32_t differing = 0;   // bones whose palette translation moved since the record
+		float maxDelta = 0.0f;         // the largest such move, in game units
+		std::string worstBone;         // the bone it belongs to
+		std::uint64_t seq = 0;         // the record's publish order
+	};
+	/**
+	* @brief Diagnostic: a_actor's newest record against its skins' palettes from their bones now. A bone written after the record was
+	* published shows here. Main thread, with the actor's 3D stable (the capture, an update's end).
+	*/
+	RecordLag AuditRecordLag(const RE::TESObjectREFR& a_actor);
+	/** @brief Diagnostic (the pose watch): the last second's actor records that mix two poses, as a log line. Any thread. */
+	std::string TakeMixedRecordLine();
 	/** @brief The sampling job: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
 	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord);
 

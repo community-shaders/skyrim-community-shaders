@@ -1,5 +1,6 @@
 // The frame values' upload job: gathers the sampled rows, scatters them to the row sets and blends the drawn rows to presentation time.
 
+#include "PoseWatch.h"
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
 
 namespace SceneRenderer
@@ -65,8 +66,11 @@ namespace SceneRenderer
 			TurnDrawn(a_job);
 			ExpandHeld(a_job, drawn.applied == appliedSeq);
 			const auto& out = drawn.rows.Get();
-			if (StallProbe::On())
+			if (StallProbe::On()) {
 				MeasureDrawnBodies(a_job.seq, drawn.palettes.Get());
+				if (PoseWatch::On())
+					MeasureSkinSeams(drawn.palettes.Get());
+			}
 			StoreLiveSpheres(a_job, out);
 			StoreForwardRows(a_job, out);
 			PostSnapshotSpheres(a_job, out);

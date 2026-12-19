@@ -1,0 +1,6 @@
+# The fingers report's movement, animation and physics plugins that the lab has: compose it after the scenario,
+# native-vulkan+fingers-sprint+fingers-user+fingers-mods.
+
+[game]
+mods_on = ["Compat - Bobbing Framework", "Compat - Animation Motion Revolution", "Compat - Animation Queue Fix", "Compat - Open Animation Replacer",
+	"Compat - Precision", "Compat - GPUSMPPhysicsNG", "Compat - KS Hairdos SMP", "Compat - Hair Suppression Fix"]

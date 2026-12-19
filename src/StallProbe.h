@@ -251,6 +251,8 @@ namespace StallProbe
 	/** @brief DCLF's texture transforms upload, with the stall probe on: one render's draw of the watched entry. Any thread. */
 	void OnTextureWatch(const TextureWatch& a_watch) noexcept;
 
+	/** @brief Every palette block (bone offset, rows) of the player's skins sampled in the last second. Any thread. */
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> PlayerBlocks() noexcept;
 	/** @brief The palette block (bone offset, rows) OnActorPalette named for a_row; rows 0 for none. Any thread. */
 	std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow a_row) noexcept;
 
@@ -409,6 +411,7 @@ namespace StallProbe
 	inline void OnPhysicsSkin(std::uint32_t, const void*) noexcept {}
 	inline void OnTextureWatch(const TextureWatch&) noexcept {}
 	inline std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow) noexcept { return {}; }
+	inline std::vector<std::pair<std::uint32_t, std::uint32_t>> PlayerBlocks() noexcept { return {}; }
 	inline void OnValuesKick(std::uint64_t) noexcept {}
 	inline void OnDrawnRows(std::uint64_t, const std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedRow::kCount)>&,
 		const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>&, const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>&,
