@@ -240,7 +240,8 @@ namespace RenderGraph::Engine::Tripwire
 			::RenderGraph::Engine::Tripwire::Detail::ThroughPatches(_ReturnAddress()));                               \
 		if constexpr (::RenderGraph::Engine::Tripwire::ForeignDraws::Forwards(#Name)) {                               \
 			if (auto* const twForeign = ::RenderGraph::Engine::Tripwire::ForeignDraws::For(twCaller,                  \
-					::RenderGraph::Engine::Tripwire::ForeignDraws::Draws(#Name))) {                                   \
+					::RenderGraph::Engine::Tripwire::ForeignDraws::Draws(#Name),                                      \
+					::RenderGraph::Engine::Tripwire::ForeignDraws::Dispatches(#Name))) {                              \
 				[[maybe_unused]] const ::RenderGraph::Engine::Tripwire::Detail::CallSite twSite{ nullptr,             \
 					static_cast<std::uint16_t>(Slot::Name), #Name, twCaller };                                        \
 				return twForeign->Name Args;                                                                          \

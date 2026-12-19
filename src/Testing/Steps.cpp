@@ -6,6 +6,7 @@
 
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
+#	include "Testing/ForeignCompute.h"
 #	include "Testing/ForeignDepth.h"
 #	include "Testing/Internal.h"
 #	include "Utils/GameThread.h"
@@ -437,6 +438,7 @@ namespace Testing
 	void OnGameUpdate()
 	{
 		ForeignDepth::OnGameUpdate();
+		ForeignCompute::OnGameUpdate();
 		stepClock.fetch_add(1, std::memory_order_relaxed);
 		updatedSincePresent.store(true, std::memory_order_relaxed);
 		stepsDue.store(true, std::memory_order_relaxed);

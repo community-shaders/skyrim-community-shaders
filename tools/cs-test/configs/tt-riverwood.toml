@@ -1,0 +1,83 @@
+# Texture transforms in the presentation measurement: Riverwood (the river's waterfall foam and rapids are effect meshes whose float
+# controllers scroll their UVs), standing still for about 10 s with the stall probe on. stall-texture.csv records each render's draw of
+# the first scrolling texcoord entry (drawn and newest offset, the pair's times, the presentation time) and how many entries jumped.
+# tools/cs-test/uvscroll.py <run> scores how evenly the drawn offset moves across renders. Compose it with a mode:
+# native-vulkan+tt-riverwood.
+extends = ["base"]
+
+[env]
+CS_STALL_PROBE = "1"
+
+[run]
+timing = true
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+# The coc's world-ready.
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "mark"
+arg = "walk-start"
+
+[[steps]]
+at = "previous"
+frames = 700
+do = "mark"
+arg = "walk-end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"

@@ -66,14 +66,15 @@ namespace RenderGraph::Engine::Tripwire
 	}
 
 	// Native mode: another plugin's work outside draws (copies, updates, maps, queries) on its own objects goes to the immediate
-	// context of its own device (ForeignDraws' side device). An engine handle among the objects drops the call, since that device
-	// cannot reach the engine's resources.
+	// context of its own device (ForeignDraws' side device), after the compute it recorded before it (RunCompute). An engine handle
+	// among the objects drops the call, since that device cannot reach the engine's resources.
 #define TW_FOREIGN_IMMEDIATE(Drop, Call, ...)                                  \
 	if (twNative)                                                             \
 		if (auto* const twSide = ForeignDraws::NativeImmediate(twCaller)) {   \
 			if (ForeignDraws::AnyHandle({ __VA_ARGS__ })) {                   \
 				Drop;                                                         \
 			}                                                                 \
+			ForeignDraws::RunCompute();                                       \
 			return twSide->Call;                                              \
 		}
 
