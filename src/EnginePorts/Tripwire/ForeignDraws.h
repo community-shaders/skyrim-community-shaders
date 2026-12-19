@@ -74,7 +74,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	 * @brief The deferred context a context call made from a_caller goes to, or null when the call is the engine's or CS's, outside
 	 * guest mode, or with the switch off. a_draws marks a draw or dispatch, which makes the thread's list worth running. Any thread.
 	 */
-	ID3D11DeviceContext* For(const void* a_caller, bool a_draws);
+	ID3D11DeviceContext* For(const void* a_caller, bool a_draws, bool a_dispatches = false);
+
+	/**
+	* @brief Native mode, the calling thread, before another plugin's call on the side device's immediate context (a copy, update, map
+	* or query): the thread's open list runs there first when it holds dispatches and no draws. A plugin's compute (GPU physics, a
+	* solver) and the copies that read its results back then run in the order it made them, each list once. Without this the
+	* dispatches waited for the present with the overlay's draws, where a newer list replaced an older one that had not run, and the
+	* copies read whichever step ran last. A list with draws stays the overlay's.
+	*/
+	void RunCompute();
 
 	/**
 	 * @brief A foreign OMSetRenderTargets on a_context: handle render targets become the overlay target. A handle depth view becomes
@@ -227,10 +236,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 		return !getter && a_name.find("PrivateData") == std::string_view::npos && a_name != "FinishCommandList";
 	}
 
-	/** @brief Whether a context method draws (or dispatches): a list with one is run. */
+	/** @brief Whether a context method draws: a list with one is run at the present, into the overlay. */
 	constexpr bool Draws(std::string_view a_name)
 	{
-		return a_name.starts_with("Draw") || a_name.starts_with("Dispatch") || a_name == "ExecuteCommandList";
+		return a_name.starts_with("Draw") || a_name == "ExecuteCommandList";
+	}
+
+	/** @brief Whether a context method dispatches compute: a list with one and no draw runs in call order (RunCompute). */
+	constexpr bool Dispatches(std::string_view a_name)
+	{
+		return a_name.starts_with("Dispatch");
 	}
 
 	/**

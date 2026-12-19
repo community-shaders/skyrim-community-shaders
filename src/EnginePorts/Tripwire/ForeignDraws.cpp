@@ -44,6 +44,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			winrt::com_ptr<ID3D11DeviceContext> context;
 			bool touched = false;  // a call went into the open list
 			bool drew = false;     // a draw went into the open list
+			bool dispatched = false;  // a dispatch went into the open list (RunCompute)
+			bool ranCompute = false;  // RunCompute ran a list since the thread's last boundary
 			bool poisoned = false; // the open list binds a null shader, input layout or geometry buffer (PoisonList)
 			std::vector<std::pair<ID3D11Resource*, UINT>> maps;  // maps open on the deferred context
 			std::string firstCaller;
@@ -591,7 +593,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		return !IsGameCode(a_caller) && !IsOwnCode(a_caller) && Enabled();
 	}
 
-	ID3D11DeviceContext* For(const void* a_caller, bool a_draws)
+	ID3D11DeviceContext* For(const void* a_caller, bool a_draws, bool a_dispatches)
 	{
 		a_caller = EffectiveCaller(a_caller);
 		if (IsGameCode(a_caller) || IsOwnCode(a_caller) || !Enabled())
@@ -604,8 +606,37 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			logger::info("[ORG] foreign draws: thread {} records {} on the engine's context into a deferred context", ::GetCurrentThreadId(), record->firstCaller);
 		}
 		record->touched = true;
-		record->drew |= a_draws;
+		// Guest mode runs compute with the draws at the present.
+		record->drew |= a_draws || (a_dispatches && !NativeSide());
+		record->dispatched |= a_dispatches;
 		return record->context.get();
+	}
+
+	void RunCompute()
+	{
+		auto* record = t_record.get();
+		if (!record || !record->dispatched || !record->context || !NativeSide())
+			return;
+		// A list with draws stays the overlay's, and a list cannot end with a map open or while it reads engine textures through
+		// mirrors, which only the present refreshes. Those run at the present as before.
+		if (record->drew || !record->maps.empty() || !record->mirrors.empty())
+			return;
+		auto* const side = Side();
+		if (!side)
+			return;
+		// TRUE keeps the list's binds on the deferred context, so the calls after it record with the state the plugin set.
+		winrt::com_ptr<ID3D11CommandList> list;
+		if (FAILED(record->context->FinishCommandList(TRUE, list.put())))
+			return;
+		const bool poisoned = std::exchange(record->poisoned, false);
+		record->touched = false;
+		record->dispatched = false;
+		if (poisoned)
+			return;
+		side->immediate->ExecuteCommandList(list.get(), TRUE);
+		for (auto* written : std::exchange(record->writes, {}))
+			NoteSideWrite(written);
+		record->ranCompute = true;
 	}
 
 	void SetRenderTargets(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth)
@@ -701,6 +732,12 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		auto* record = t_record.get();
 		if (!record || !record->context)
 			return;
+		// The thread's compute runs at its boundary at the latest, once, and goes to the GPU with the copies that read its results, as
+		// the game's present would have sent it. Its next readback then finds the step done a frame later, at every frame.
+		RunCompute();
+		if (std::exchange(record->ranCompute, false))
+			if (auto* const side = Side())
+				side->immediate->Flush();
 		// A list cannot end with a map open; the thread's next boundary ends it.
 		if (!record->maps.empty())
 			return;
@@ -711,7 +748,8 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			BindOverlay(record->context.get());
 			ResetBlend(*record);
 		}
-		bool drew = record->drew && list;
+		// Compute RunCompute could not run (a map or mirror open) runs at the present as a draw list does.
+		bool drew = (record->drew || record->dispatched) && list;
 		if (record->poisoned && drew) {
 			static std::once_flag s_logged;
 			std::call_once(s_logged, [&] {
@@ -722,6 +760,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		}
 		record->touched = false;
 		record->drew = false;
+		record->dispatched = false;
 		record->poisoned = false;
 		auto mirrors = std::exchange(record->mirrors, {});
 		auto writes = std::exchange(record->writes, {});
