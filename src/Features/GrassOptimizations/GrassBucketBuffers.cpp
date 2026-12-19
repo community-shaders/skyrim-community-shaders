@@ -93,7 +93,7 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		data.geometry = geometry;
 		// Underwater grass keeps the model's own wave direction; the air wind's direction does not reach it.
 		const float2 windDirection = draw.windClass == GrassWindClass::kUnderwater ? float2{ draw.windDirection[0], draw.windDirection[1] } :
-		                                                                              grassWind.GetWindDirection({ draw.windDirection[0], draw.windDirection[1] });
+		                                                                             grassWind.GetWindDirection({ draw.windDirection[0], draw.windDirection[1] });
 		data.geometry.windVector[0] = windDirection.x;
 		data.geometry.windVector[1] = windDirection.y;
 		// Nor does the storm sway boost.
