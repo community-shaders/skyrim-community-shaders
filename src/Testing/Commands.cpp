@@ -8,6 +8,8 @@
 #	include "Features/CameraLatencyFix/LateLook.h"
 #	include "RenderGraph/RenderGraphRuntime.h"
 #	include <Resources/RangePool.h>
+#	include "SceneRenderer/Gpu/GpuResources.h"
+#	include "SceneRenderer/Scene/Coordinator/Coordinator.h"
 #	include "Snapshot/EngineReads.h"
 #	include "Snapshot/FrameCamera.h"
 #	include "Testing/ForeignDepth.h"
@@ -1026,6 +1028,16 @@ namespace Testing
 					const auto lines = geometry->MakeReport().Lines();
 					for (std::size_t i = 0; i < std::min<std::size_t>(lines.size(), 3); ++i)
 						logger::info("[TEST] geometry pool: {}", lines[i]);
+					for (const auto& kind : geometry->MakeReport().kinds)
+						logger::info("[TEST] geometry pool kind: {} {} ranges, {:.1f} MB", kind.kind, kind.ranges, kind.bytes / 1048576.0);
+				}
+				{
+					auto& coordinator = SceneRenderer::Scene::Coordinator::Get();
+					logger::info("[TEST] DCLF: tracked {}, objects {}; {}", coordinator.GetStats().tracked, coordinator.GetStats().objects,
+						coordinator.DescribeScenePump().text);
+					const auto scene = SceneRenderer::GpuResources::Scene().GetStats();
+					const auto frame = SceneRenderer::GpuResources::Frame().GetStats();
+					logger::info("[TEST] DCLF leases: scene cached {}, frame cached {}", scene.cached, frame.cached);
 				}
 				return true;
 			});
@@ -2000,6 +2012,15 @@ namespace Testing
 					return false;
 				}
 				manager->Save(a_arg.c_str());
+				return true;
+			});
+			// "quit-to-menu": back to the main menu from the world, as the pause menu's Quit to Main Menu does (Main's reset flag, read at
+			// the end of the frame).
+			RegisterCommand("quit-to-menu", [](const std::string&, std::string&) {
+				AddTask([] {
+					if (auto* main = RE::Main::GetSingleton())
+						main->GetRuntimeData().resetGame = true;
+				});
 				return true;
 			});
 			RegisterCommand("load", [](const std::string& a_arg, std::string& a_error) {

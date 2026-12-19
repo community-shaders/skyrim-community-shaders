@@ -1,0 +1,88 @@
+# The world left and entered again several ways, for the release DCLF makes when the world ends: Whiterun, Quit to Main Menu, a load
+# from the menu, a load from inside the game, Quit to Main Menu again, and a last load, with a mark at each stop. A use of what was
+# let go would crash or fail a check; a slow reload shows in the marks' times. Compose it with a mode: native-vulkan+vram-loop.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[env]
+CS_AB_PROBE = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "mark"
+arg = "whiterun-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "quit-to-menu"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "menu-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "mark"
+arg = "loaded-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "mark"
+arg = "loaded-in-game"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "quit-to-menu"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "menu-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "mark"
+arg = "loaded-2"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "exit"
+
+[expect]
+reach = "world-ready"
