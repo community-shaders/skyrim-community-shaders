@@ -330,12 +330,12 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		flags |= GrassInstance::FlagSimpleShading;
 
 	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
-#ifdef GRASS_WIND
-	// Only normal grass takes the grass wind. Still ground cover gets none; underwater grass keeps the vanilla wave.
-	[branch] if (Bucket.WindClass == WindClassNormal)
-		wind = ApplyGrassWind(wind, data1.xy, world.xy, dv.xy, float2(Bucket.StormTimer, Bucket.StormPrevTimer));
-	else if (Bucket.WindClass == WindClassStill)
+	// Only normal grass takes the grass wind. Still ground cover gets none, with or without it; underwater grass keeps the vanilla wave.
+	[branch] if (Bucket.WindClass == WindClassStill)
 		wind = 0.0;
+#ifdef GRASS_WIND
+	else if (Bucket.WindClass == WindClassNormal)
+		wind = ApplyGrassWind(wind, data1.xy, world.xy, dv.xy, float2(Bucket.StormTimer, Bucket.StormPrevTimer));
 #endif
 
 	return tier;

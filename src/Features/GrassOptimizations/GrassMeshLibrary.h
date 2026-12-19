@@ -138,6 +138,8 @@ struct GrassDrawParams
 {
 	float wavePeriod = 1.0f;
 	GrassWindClass windClass = GrassWindClass::kNormal;
+	// Cap sway by height above the ground, for meshes with vertex alpha at their base.
+	bool pinBase = true;
 	std::array<float, 2> windDirection{};
 	bool uniformScale = false;
 	bool pbrMaterial = false;
@@ -198,6 +200,7 @@ struct GrassBucketKeyHash
 
 		combine(k.draw.wavePeriod);
 		combine(static_cast<uint32_t>(k.draw.windClass));
+		combine(k.draw.pinBase);
 
 		for (float value : k.draw.windDirection)
 			combine(value);

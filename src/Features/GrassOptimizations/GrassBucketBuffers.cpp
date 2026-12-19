@@ -149,6 +149,7 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		};
 
 		data.cull = cull;
+		data.pinBase = draw.pinBase ? 1.0f : 0.0f;
 		const float2 stormTimers = grassWind.GetStormTimers(timeBase, prevTimeBase, draw.wavePeriod);
 		cullEntries.push_back({ .cull = cull, .stormTimer = stormTimers.x, .stormPrevTimer = stormTimers.y, .windClass = static_cast<uint32_t>(draw.windClass) });
 		++slot;

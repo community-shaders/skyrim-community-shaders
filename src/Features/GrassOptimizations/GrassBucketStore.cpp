@@ -3,6 +3,7 @@
 #include "Features/GrassLighting.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 
+#include <DirectXPackedVector.h>
 #include <numbers>
 #include <thread>
 
@@ -49,8 +50,10 @@ GrassWindClass GrassBucketStore::ClassifyWind(const RE::GrassParam* param, const
 		const auto state = grass->data.underwater.get();
 		const float waterDistance = static_cast<float>(grass->data.distanceFromWaterLevel);
 
-		// Plants placed only under water. A shallow plant ("at most N below") that is taller than N reaches out of the water and keeps the air wind.
-		if (state == State::kBelowOnlyAtLeast || state == State::kBothAtMostBelow)
+		// Plants placed only under water. "Both" types also grow on dry land, so they keep the air wind.
+		// A shallow plant ("at most N below") that is taller than N reaches out of the water and keeps the air wind too.
+		// "At least N below" plants are deep-water kelp and river-bed grass, often taller than N, so they get no height check.
+		if (state == State::kBelowOnlyAtLeast)
 			return GrassWindClass::kUnderwater;
 		if (state == State::kBelowOnlyAtMost && canopyHeight <= waterDistance)
 			return GrassWindClass::kUnderwater;
@@ -66,6 +69,57 @@ GrassWindClass GrassBucketStore::ClassifyWind(const RE::GrassParam* param, const
 	return GrassWindClass::kNormal;
 }
 
+bool GrassBucketStore::NeedsBasePin(const RE::BSMultiStreamInstanceTriShape* shape)
+{
+	// Unreadable meshes keep the pin, which only ever holds a base down.
+	if (!shape)
+		return true;
+	auto* geometry = const_cast<RE::BSMultiStreamInstanceTriShape*>(shape);
+	const auto* data = geometry->GetGeometryRuntimeData().rendererData;
+	const uint32_t vertexCount = geometry->GetTrishapeRuntimeData().vertexCount;
+	if (!data || !data->rawVertexData || !vertexCount)
+		return true;
+	auto desc = data->vertexDesc;  // Its accessors are not const.
+	if (!desc.HasFlag(RE::BSGraphics::Vertex::Flags::VF_COLORS))
+		return false;  // No vertex alpha: vanilla wind does not move the mesh, and the cap would change nothing.
+
+	const uint32_t stride = desc.GetSize();
+	const uint32_t colorOffset = desc.GetAttributeOffset(RE::BSGraphics::Vertex::Attribute::VA_COLOR);
+	const bool full = desc.HasFlag(RE::BSGraphics::Vertex::Flags::VF_FULLPREC);
+	if (stride < (full ? 3 * sizeof(float) : 3 * sizeof(uint16_t)) || colorOffset + 4 > stride)
+		return true;
+
+	const auto heightOf = [&](uint32_t v) {
+		const auto* vertex = data->rawVertexData + static_cast<size_t>(stride) * v;
+		if (full) {
+			float z;
+			std::memcpy(&z, vertex + 2 * sizeof(float), sizeof(z));
+			return z;
+		}
+		uint16_t z;
+		std::memcpy(&z, vertex + 2 * sizeof(uint16_t), sizeof(z));
+		return DirectX::PackedVector::XMConvertHalfToFloat(z);
+	};
+
+	float lo = FLT_MAX, hi = -FLT_MAX;
+	for (uint32_t v = 0; v < vertexCount; ++v) {
+		const float z = heightOf(v);
+		lo = std::min(lo, z);
+		hi = std::max(hi, z);
+	}
+
+	// Vanilla grass paints alpha 0 at the ground. A mesh needs the pin only if a vertex near its base has alpha.
+	constexpr float kBaseBand = 0.1f;
+	constexpr uint8_t kBaseAlpha = 26;  // About 0.1.
+	const float baseTop = lo + std::max(hi - lo, 0.0f) * kBaseBand;
+	for (uint32_t v = 0; v < vertexCount; ++v) {
+		const uint8_t alpha = data->rawVertexData[static_cast<size_t>(stride) * v + colorOffset + 3];
+		if (alpha > kBaseAlpha && heightOf(v) <= baseTop)
+			return true;
+	}
+	return false;
+}
+
 void GrassBucketStore::RegisterModel(RE::BSMultiStreamInstanceTriShape* shape, const char* modelPath, GrassWindClass windClass)
 {
 	if (!shape || !modelPath || !*modelPath)
@@ -79,6 +133,7 @@ void GrassBucketStore::RegisterModel(RE::BSMultiStreamInstanceTriShape* shape, c
 	registration->native = shape;
 	registration->mesh = &mesh;
 	registration->windClass = windClass;
+	registration->pinBase = NeedsBasePin(shape);
 	registration->geometry.reset(static_cast<RE::BSMultiStreamInstanceTriShape*>(shape->Clone()));
 
 	if (!registration->geometry)
@@ -169,6 +224,7 @@ void GrassBucketStore::CaptureEngineGroup(const std::shared_ptr<GrassShapeRegist
 		return;
 
 	capture->drawResources.key.draw.windClass = registration->windClass;
+	capture->drawResources.key.draw.pinBase = registration->pinBase;
 	capture->shape = registration;
 	capture->slice.owner = registration.get();
 	capture->slice.engineGroup = engineGroup;

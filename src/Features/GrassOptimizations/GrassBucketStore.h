@@ -73,6 +73,9 @@ public:
 	/** @brief Chooses a grass type's wind class from its GRAS record and model bounds. */
 	static GrassWindClass ClassifyWind(const RE::GrassParam* param, const RE::BSMultiStreamInstanceTriShape* shape);
 
+	/** @brief True when vertices near the mesh's base have alpha, so wind would slide the base unless sway is capped by height. */
+	static bool NeedsBasePin(const RE::BSMultiStreamInstanceTriShape* shape);
+
 	/** @brief Copies an engine group's instance data for background packing. */
 	void CaptureEngineGroup(RE::BSMultiStreamInstanceTriShape* shape, uint32_t engineGroup);
 

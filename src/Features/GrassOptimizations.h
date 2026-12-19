@@ -216,7 +216,10 @@ private:
 	struct CullBucketSlot
 	{
 		CullBucketCB cull;
-		std::array<std::byte, 256 - sizeof(CullBucketCB)> cullPadding;
+		// Read only by RunGrass (GrassPinBase, c6): 1 = cap sway by height so a base with vertex alpha stays planted.
+		float pinBase;
+		float drawPad[3];
+		std::array<std::byte, 256 - sizeof(CullBucketCB) - 16> cullPadding;
 		TruePBR::GrassPBRConstants material;
 		std::array<std::byte, 256 - sizeof(TruePBR::GrassPBRConstants)> materialPadding;
 		GrassPerGeometry geometry;
