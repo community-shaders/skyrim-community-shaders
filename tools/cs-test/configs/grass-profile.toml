@@ -1,0 +1,37 @@
+# Grass rendering cost: the user's Save122, a field of dense 3D grass (Nahlfrod and Cathedral grass) covering most of the
+# screen. Time stops so the frame holds still; after grass has had ten seconds to stream in, one 5 s DCLF capture. Add
+# --set env.CS_AMD_GPU_CAPTURE=profile-traced for an RGP profile with instruction tracing in the zip.
+# Compose it with a mode: native-vulkan+grass-profile.
+extends = ["base"]
+
+[run]
+timeout_s = 480
+
+[game]
+save = "Save122_00000000_0_507269736F6E6572_Tamriel_000017_20261219073959_1_1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "grass"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "capture"
+arg = "5"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "exit"
+
+[expect]
+reach = "world-ready"
