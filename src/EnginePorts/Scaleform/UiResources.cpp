@@ -47,6 +47,8 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 
 		std::array<void*, kTextureSlots + 1> g_textureVtable{};
 		std::array<void*, kTargetSlots + 1> g_targetVtable{};
+		// Contents of watched side textures handed on as uploads (TextureInitExternal), for the test command.
+		std::atomic<std::uint64_t> g_sideCopyUpdates{ 0 };
 		// The renderer GFx made CS's first texture for, kept for the test command.
 		std::atomic<void*> g_renderer{ nullptr };
 
@@ -177,6 +179,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 
 		void ReleaseData(Texture& a_texture)
 		{
+			Tripwire::ForeignDraws::UnwatchSideTexture(std::exchange(a_texture.sideWatch, 0));
 			if (a_texture.texture)
 				a_texture.texture->Release();
 			if (a_texture.view)
@@ -564,6 +567,24 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 				a_self->desc.MiscFlags = 0;
 				if (!Make(*a_self, data.data(), true))
 					return false;
+				// A plugin may keep writing its texture (a live map, an icon it redraws): each write reaches the copy as an upload of
+				// the stream open when the new contents were read, as GFx's own Map and Update do.
+				winrt::com_ptr<ID3D11Texture2D> copy;
+				copy.copy_from(a_self->texture);
+				a_self->sideWatch = Tripwire::ForeignDraws::WatchSideTexture(a_texture, [copy](const Tripwire::ForeignDraws::SideTextureContents& a_contents) {
+					const auto sequence = g_uploadSequence.load(std::memory_order_acquire);
+					for (std::size_t level = 0; level < a_contents.levels.size(); ++level) {
+						Upload upload;
+						upload.sequence = sequence;
+						upload.texture = copy;
+						upload.subresource = static_cast<UINT>(level);
+						upload.whole = true;
+						upload.rowPitch = a_contents.rowPitches[level];
+						upload.bytes = a_contents.levels[level];
+						UiResources::Queue(std::move(upload));
+					}
+					g_sideCopyUpdates.fetch_add(1, std::memory_order_relaxed);
+				});
 				DataChanged(*a_self);
 				return true;
 			}
@@ -662,20 +683,70 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		Set(target, 1, &TargetInit);
 		Set(target, 7, &TargetInitViews);
 #if !defined(CS_RELEASE_PROFILE)
-		// For test runs: "call scaleform.side-texture" inits a CS texture from a texture another plugin made, as PNG icon injectors
-		// do, and passes when the texture got a view the replay can draw.
-		::Testing::RegisterFeatureCommand("scaleform", "side-texture", [](const std::string&, std::string& a_error) {
-			auto* renderer = g_renderer.load(std::memory_order_relaxed);
+		// For test runs, a plugin's texture handed to GFx, as PNG icon injectors and live maps do. "call scaleform.side-texture" makes
+		// one on the side device, inits a CS texture from it (it must get a view the replay can draw), then writes new contents into
+		// it as the plugin would. "call scaleform.side-texture=check", some frames later, passes when those contents reached the CS
+		// texture: the watch read them, the upload was applied, and the texture reads back as the new contents.
+		::Testing::RegisterFeatureCommand("scaleform", "side-texture", [](const std::string& a_arg, std::string& a_error) {
+			struct Held
+			{
+				winrt::com_ptr<ID3D11Texture2D> plugin;
+				Texture* texture = nullptr;
+				std::uint64_t updatesBefore = 0;
+			};
+			static Held s_held;
+			constexpr UINT kSize = 64;
+			constexpr std::uint32_t kFirst = 0xFF00FFFFu, kSecond = 0xFF20C040u;
 			auto* device = Device();
-			if (!renderer || !device) {
+			auto* context = Context();
+			const auto* plugin = reinterpret_cast<const void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTickCount64"));
+			if (a_arg == "check") {
+				if (!s_held.texture || !context) {
+					a_error = "no side texture from an earlier call";
+					return false;
+				}
+				const auto updates = g_sideCopyUpdates.load(std::memory_order_relaxed) - s_held.updatesBefore;
+				auto* copy = s_held.texture->texture;
+				const auto pending = copy ? PendingUploads(copy) : 0;
+				// Read the CS texture back on the engine's device.
+				std::uint32_t pixel = 0;
+				bool read = false;
+				if (copy) {
+					D3D11_TEXTURE2D_DESC desc = s_held.texture->desc;
+					desc.Usage = D3D11_USAGE_STAGING;
+					desc.BindFlags = 0;
+					desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+					winrt::com_ptr<ID3D11Texture2D> staging;
+					if (SUCCEEDED(device->CreateTexture2D(&desc, nullptr, staging.put()))) {
+						context->CopyResource(staging.get(), copy);
+						D3D11_MAPPED_SUBRESOURCE mapped{};
+						if (SUCCEEDED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)) && mapped.pData) {
+							pixel = *static_cast<const std::uint32_t*>(mapped.pData);
+							read = true;
+							context->Unmap(staging.get(), 0);
+						}
+					}
+				}
+				logger::info("[ORG] Scaleform: side-texture check: {} content update(s) handed on, {} upload(s) pending, read back {} pixel 0x{:08X} (want 0x{:08X})",
+					updates, pending, read ? "ok" : "failed", pixel, kSecond);
+				Release(std::exchange(s_held.texture, nullptr));
+				s_held.plugin = nullptr;
+				if (!updates || pending) {
+					a_error = fmt::format("the new contents did not reach the CS texture ({} updates, {} pending)", updates, pending);
+					return false;
+				}
+				if (read && pixel != kSecond) {
+					a_error = fmt::format("the CS texture reads 0x{:08X}, not the new contents", pixel);
+					return false;
+				}
+				return true;
+			}
+			auto* renderer = g_renderer.load(std::memory_order_relaxed);
+			if (!renderer || !device || !context) {
 				a_error = "no renderer or device yet";
 				return false;
 			}
-			constexpr UINT kSize = 64;
-			std::vector<std::uint32_t> pixels(kSize * kSize);
-			for (UINT y = 0; y < kSize; ++y)
-				for (UINT x = 0; x < kSize; ++x)
-					pixels[y * kSize + x] = ((x / 8 + y / 8) & 1) ? 0xFF00FFFFu : 0x80FF0000u;
+			std::vector<std::uint32_t> pixels(kSize * kSize, kFirst);
 			D3D11_TEXTURE2D_DESC desc{};
 			desc.Width = desc.Height = kSize;
 			desc.MipLevels = desc.ArraySize = 1;
@@ -687,7 +758,6 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			winrt::com_ptr<ID3D11Texture2D> pluginTexture;
 			{
 				// The engine device's create as another module calls it: native mode puts it on the side device.
-				const auto* plugin = reinterpret_cast<const void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTickCount64"));
 				const Tripwire::ForeignDraws::OuterCaller caller(plugin);
 				if (FAILED(device->CreateTexture2D(&desc, &data, pluginTexture.put())) || !pluginTexture) {
 					a_error = "the plugin texture could not be made";
@@ -699,12 +769,22 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 			const auto made = texture->made;
 			const bool view = texture->view != nullptr;
 			const auto failure = texture->failed;
-			Release(texture);
-			logger::info("[ORG] Scaleform: side-texture test: plugin texture {} a handle; init {}, made {}, view {}, failure \"{}\"",
-				Tripwire::IsHandle(pluginTexture.get()) ? "is" : "is not", init, made, view, FailureName(failure));
+			const bool watched = texture->sideWatch != 0;
+			logger::info("[ORG] Scaleform: side-texture test: plugin texture {} a handle; init {}, made {}, view {}, watched {}, failure \"{}\"",
+				Tripwire::IsHandle(pluginTexture.get()) ? "is" : "is not", init, made, view, watched, FailureName(failure));
 			if (!init || !view) {
+				Release(texture);
 				a_error = std::string("the texture got no view: ") + FailureName(failure);
 				return false;
+			}
+			// The plugin writes new contents, on the engine's context as plugins do: it reaches the side immediate context.
+			Release(std::exchange(s_held.texture, texture));
+			s_held.plugin = pluginTexture;
+			s_held.updatesBefore = g_sideCopyUpdates.load(std::memory_order_relaxed);
+			std::ranges::fill(pixels, kSecond);
+			{
+				const Tripwire::ForeignDraws::OuterCaller caller(plugin);
+				context->UpdateSubresource(pluginTexture.get(), 0, nullptr, pixels.data(), kSize * 4, 0);
 			}
 			return true;
 		});

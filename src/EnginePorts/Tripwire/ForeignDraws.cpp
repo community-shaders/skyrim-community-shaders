@@ -52,11 +52,13 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			UINT sampleMask = 0xffffffffu;
 			bool onOverlay = true;  // render target 0 is the overlay
 			std::vector<EngineMirrors::MirrorPtr> mirrors;  // engine textures the open list reads through their mirrors
+			std::vector<ID3D11Resource*> writes;            // watched side textures the open list writes (WatchSideTexture)
 
 			// Under lock: the owner sets them at its boundary, the presenting thread reads them.
 			std::mutex lock;
 			winrt::com_ptr<ID3D11CommandList> latest;
 			std::vector<EngineMirrors::MirrorPtr> latestMirrors;  // the mirrors latest reads
+			std::vector<ID3D11Resource*> latestWrites;            // the watched side textures latest writes
 			bool executed = false;
 			Clock::time_point boundary{};
 		};
@@ -172,6 +174,157 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 			logger::info("[ORG] foreign draws: {}", on ? "other plugins' draws on the engine's context go to deferred contexts and are composited at the present" :
 			                                              "off; other plugins' draws on the engine's context are dropped");
 			return on;
+		}
+
+		/** @brief A staging copy of a side texture with every level, for ReadSideTexture and the watches. Null on failure (logged). */
+		winrt::com_ptr<ID3D11Texture2D> MakeStaging(SideDevice::Backend& a_side, const D3D11_TEXTURE2D_DESC& a_desc)
+		{
+			D3D11_TEXTURE2D_DESC desc = a_desc;
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.BindFlags = 0;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			desc.MiscFlags = 0;
+			winrt::com_ptr<ID3D11Texture2D> staging;
+			if (FAILED(a_side.device->CreateTexture2D(&desc, nullptr, staging.put()))) {
+				logger::warn("[ORG] foreign draws: a side texture ({}x{}, format {}) could not be read: no staging texture", a_desc.Width, a_desc.Height,
+					static_cast<int>(a_desc.Format));
+				return nullptr;
+			}
+			Util::SetResourceName(staging.get(), "ForeignDraws::SideTextureReadback");
+			return staging;
+		}
+
+		/** @brief Whether a texture can be read level by level: one slice, one sample, at least one level. */
+		bool Readable(const D3D11_TEXTURE2D_DESC& a_desc)
+		{
+			return a_desc.ArraySize == 1 && a_desc.SampleDesc.Count == 1 && a_desc.MipLevels != 0;
+		}
+
+		/**
+		 * @brief Reads every level of a staging texture a copy was recorded into. a_wait false gives up, with a_stillDrawing set, while
+		 * the GPU has not finished the copy. False on failure.
+		 */
+		bool ReadStaging(ID3D11DeviceContext* a_immediate, ID3D11Texture2D* a_staging, const D3D11_TEXTURE2D_DESC& a_desc, bool a_wait,
+			SideTextureContents& a_out, bool& a_stillDrawing)
+		{
+			a_stillDrawing = false;
+			a_out = {};
+			a_out.desc = a_desc;
+			for (UINT level = 0; level < a_desc.MipLevels; ++level) {
+				const UINT width = (std::max)(a_desc.Width >> level, 1u);
+				const UINT height = (std::max)(a_desc.Height >> level, 1u);
+				std::size_t rowPitch = 0, slicePitch = 0;
+				if (FAILED(DirectX::ComputePitch(a_desc.Format, width, height, rowPitch, slicePitch)) || rowPitch == 0)
+					return false;
+				const std::size_t rows = slicePitch / rowPitch;
+				D3D11_MAPPED_SUBRESOURCE mapped{};
+				const HRESULT hr = a_immediate->Map(a_staging, level, D3D11_MAP_READ, a_wait ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+				if (hr == DXGI_ERROR_WAS_STILL_DRAWING) {
+					a_stillDrawing = true;
+					return false;
+				}
+				if (FAILED(hr) || !mapped.pData) {
+					logger::warn("[ORG] foreign draws: a side texture ({}x{}, format {}) could not be read: map failed", a_desc.Width, a_desc.Height,
+						static_cast<int>(a_desc.Format));
+					return false;
+				}
+				auto& bytes = a_out.levels.emplace_back(slicePitch);
+				for (std::size_t row = 0; row < rows; ++row)
+					std::memcpy(bytes.data() + row * rowPitch, static_cast<const std::byte*>(mapped.pData) + row * mapped.RowPitch, rowPitch);
+				a_immediate->Unmap(a_staging, level);
+				a_out.rowPitches.push_back(static_cast<UINT>(rowPitch));
+			}
+			return true;
+		}
+
+		/** @brief One watched side texture (WatchSideTexture). */
+		struct SideWatch
+		{
+			std::uint64_t token = 0;
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			D3D11_TEXTURE2D_DESC desc{};
+			SideContentsCallback onContents;
+			winrt::com_ptr<ID3D11Texture2D> staging;
+			bool dirty = false;    // written since its last copy into staging
+			bool reading = false;  // a copy into staging waits to be read
+		};
+
+		struct SideWatches
+		{
+			// Callbacks run under it, so UnwatchSideTexture returning means no callback of that watch runs any more.
+			std::mutex lock;
+			std::vector<SideWatch> watches;
+			std::atomic<std::uint32_t> count{ 0 };
+			std::uint64_t next = 1;
+		};
+
+		SideWatches& Watches()
+		{
+			static SideWatches s_watches;
+			return s_watches;
+		}
+
+		bool IsWatched(SideWatches& a_watches, const ID3D11Resource* a_resource)
+		{
+			return std::ranges::any_of(a_watches.watches, [&](const SideWatch& a_watch) { return a_watch.texture.get() == a_resource; });
+		}
+
+		/** @brief A write recorded in this thread's open list, kept for the present that runs the list. */
+		void NoteListWriteOf(ID3D11Resource* a_resource)
+		{
+			auto& watches = Watches();
+			if (!a_resource || watches.count.load(std::memory_order_acquire) == 0 || !t_record)
+				return;
+			{
+				std::scoped_lock lock(watches.lock);
+				if (!IsWatched(watches, a_resource))
+					return;
+			}
+			if (std::ranges::find(t_record->writes, a_resource) == t_record->writes.end())
+				t_record->writes.push_back(a_resource);
+		}
+
+		/**
+		 * @brief Native's present, render thread: hands the contents of finished copies to their callbacks, then copies each texture
+		 * written since into its staging texture. A texture written again while its copy waits is copied again into the same
+		 * staging texture, so the read gets the newest contents.
+		 */
+		void RefreshSideWatches()
+		{
+			auto& watches = Watches();
+			if (watches.count.load(std::memory_order_acquire) == 0)
+				return;
+			auto* side = Side();
+			if (!side)
+				return;
+			auto* immediate = side->immediate.get();
+			std::scoped_lock lock(watches.lock);
+			bool copied = false;
+			for (auto& watch : watches.watches) {
+				if (watch.reading && !watch.dirty) {
+					SideTextureContents contents;
+					bool stillDrawing = false;
+					if (ReadStaging(immediate, watch.staging.get(), watch.desc, false, contents, stillDrawing)) {
+						watch.reading = false;
+						watch.onContents(contents);
+					} else if (!stillDrawing)
+						watch.reading = false;
+				}
+				if (watch.dirty) {
+					if (!watch.staging)
+						watch.staging = MakeStaging(*side, watch.desc);
+					if (!watch.staging) {
+						watch.dirty = false;
+						continue;
+					}
+					immediate->CopyResource(watch.staging.get(), watch.texture.get());
+					watch.dirty = false;
+					watch.reading = true;
+					copied = true;
+				}
+			}
+			if (copied)
+				immediate->Flush();
 		}
 
 		/** @brief The overlay at the swap chain's size, made or remade under the overlay lock. Null without a swap chain. */
@@ -466,8 +619,10 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 				if (!overlay)
 					overlay = OverlayTarget(viewport);
 				views[i] = overlay.get();
-			} else
+			} else {
 				views[i] = a_views[i];
+				NoteListWrite(a_views[i]);
+			}
 		}
 		ID3D11DepthStencilView* depth = a_depth;
 		if (a_depth && NativeSide()) {
@@ -537,6 +692,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			return false;
 		record->maps.erase(open);
 		record->context->Unmap(a_resource, a_subresource);
+		NoteListWriteOf(a_resource);
 		return true;
 	}
 
@@ -568,15 +724,18 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		record->drew = false;
 		record->poisoned = false;
 		auto mirrors = std::exchange(record->mirrors, {});
+		auto writes = std::exchange(record->writes, {});
 		std::lock_guard guard(record->lock);
 		record->boundary = Clock::now();
 		if (drew) {
 			record->latest = std::move(list);
 			record->latestMirrors = std::move(mirrors);
+			record->latestWrites = std::move(writes);
 			record->executed = false;
 		} else if (record->executed) {
 			record->latest = nullptr;
 			record->latestMirrors.clear();
+			record->latestWrites.clear();
 		}
 	}
 
@@ -856,49 +1015,64 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			return false;
 		D3D11_TEXTURE2D_DESC desc{};
 		a_texture->GetDesc(&desc);
-		if (desc.ArraySize != 1 || desc.SampleDesc.Count != 1 || desc.MipLevels == 0)
+		if (!Readable(desc))
 			return false;
-
-		D3D11_TEXTURE2D_DESC stagingDesc = desc;
-		stagingDesc.Usage = D3D11_USAGE_STAGING;
-		stagingDesc.BindFlags = 0;
-		stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-		stagingDesc.MiscFlags = 0;
-		winrt::com_ptr<ID3D11Texture2D> staging;
-		if (FAILED(side->device->CreateTexture2D(&stagingDesc, nullptr, staging.put()))) {
-			logger::warn("[ORG] foreign draws: a side texture ({}x{}, format {}) could not be read: no staging texture", desc.Width, desc.Height,
-				static_cast<int>(desc.Format));
+		const auto staging = MakeStaging(*side, desc);
+		if (!staging)
 			return false;
-		}
-		Util::SetResourceName(staging.get(), "ForeignDraws::SideTextureReadback");
-
-		a_out = {};
-		a_out.desc = desc;
-		// The immediate context is multithread protected, and Map waits for the copy.
+		// The immediate context is multithread protected, and the waiting Map follows the copy.
 		side->immediate->CopyResource(staging.get(), a_texture);
-		for (UINT level = 0; level < desc.MipLevels; ++level) {
-			const UINT width = (std::max)(desc.Width >> level, 1u);
-			const UINT height = (std::max)(desc.Height >> level, 1u);
-			std::size_t rowPitch = 0, slicePitch = 0;
-			if (FAILED(DirectX::ComputePitch(desc.Format, width, height, rowPitch, slicePitch)) || rowPitch == 0) {
-				a_out = {};
-				return false;
-			}
-			const std::size_t rows = slicePitch / rowPitch;
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			if (FAILED(side->immediate->Map(staging.get(), level, D3D11_MAP_READ, 0, &mapped)) || !mapped.pData) {
-				logger::warn("[ORG] foreign draws: a side texture ({}x{}, format {}) could not be read: map failed", desc.Width, desc.Height,
-					static_cast<int>(desc.Format));
-				a_out = {};
-				return false;
-			}
-			auto& bytes = a_out.levels.emplace_back(slicePitch);
-			for (std::size_t row = 0; row < rows; ++row)
-				std::memcpy(bytes.data() + row * rowPitch, static_cast<const std::byte*>(mapped.pData) + row * mapped.RowPitch, rowPitch);
-			side->immediate->Unmap(staging.get(), level);
-			a_out.rowPitches.push_back(static_cast<UINT>(rowPitch));
-		}
-		return true;
+		bool stillDrawing = false;
+		return ReadStaging(side->immediate.get(), staging.get(), desc, true, a_out, stillDrawing);
+	}
+
+	std::uint64_t WatchSideTexture(ID3D11Texture2D* a_texture, SideContentsCallback a_onContents)
+	{
+		if (!a_texture || !a_onContents || !NativeSide())
+			return 0;
+		SideWatch watch;
+		watch.texture.copy_from(a_texture);
+		a_texture->GetDesc(&watch.desc);
+		if (!Readable(watch.desc))
+			return 0;
+		watch.onContents = std::move(a_onContents);
+		auto& watches = Watches();
+		std::scoped_lock lock(watches.lock);
+		watch.token = watches.next++;
+		const auto token = watch.token;
+		watches.watches.push_back(std::move(watch));
+		watches.count.store(static_cast<std::uint32_t>(watches.watches.size()), std::memory_order_release);
+		return token;
+	}
+
+	void UnwatchSideTexture(std::uint64_t a_token)
+	{
+		if (!a_token)
+			return;
+		auto& watches = Watches();
+		std::scoped_lock lock(watches.lock);
+		std::erase_if(watches.watches, [&](const SideWatch& a_watch) { return a_watch.token == a_token; });
+		watches.count.store(static_cast<std::uint32_t>(watches.watches.size()), std::memory_order_release);
+	}
+
+	void NoteSideWrite(ID3D11Resource* a_resource)
+	{
+		auto& watches = Watches();
+		if (!a_resource || watches.count.load(std::memory_order_acquire) == 0)
+			return;
+		std::scoped_lock lock(watches.lock);
+		for (auto& watch : watches.watches)
+			if (watch.texture.get() == a_resource)
+				watch.dirty = true;
+	}
+
+	void NoteListWrite(ID3D11View* a_view)
+	{
+		if (!a_view || Watches().count.load(std::memory_order_acquire) == 0)
+			return;
+		winrt::com_ptr<ID3D11Resource> resource;
+		a_view->GetResource(resource.put());
+		NoteListWriteOf(resource.get());
 	}
 
 	void ComposeNative()
@@ -906,9 +1080,11 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		if (!NativeSide() || !Enabled())
 			return;
 		EndThreadFrame();
+		RefreshSideWatches();
 		auto& state = GetState();
 		std::vector<winrt::com_ptr<ID3D11CommandList>> lists;
 		std::vector<EngineMirrors::MirrorPtr> mirrors;
+		std::vector<ID3D11Resource*> writes;
 		{
 			const auto now = Clock::now();
 			std::lock_guard guard(state.lock);
@@ -923,6 +1099,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 				lists.push_back(thread->latest);
 				for (const auto& mirror : thread->latestMirrors)
 					EngineMirrors::AddUnique(mirrors, mirror);
+				writes.insert(writes.end(), thread->latestWrites.begin(), thread->latestWrites.end());
 				thread->executed = true;
 			}
 		}
@@ -990,6 +1167,9 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		for (auto& list : lists)
 			immediate->ExecuteCommandList(list.get(), FALSE);
 		EngineMirrors::EndUse(*side, mirrors);
+		// The next present copies what the lists wrote into watched textures.
+		for (auto* written : writes)
+			NoteSideWrite(written);
 
 		// Mode 3 with blending off: the ring texture gets straight alpha for ImGui's own blend.
 		static constexpr struct

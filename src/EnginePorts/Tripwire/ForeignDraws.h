@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -145,6 +146,40 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	 * handle, guest mode, a texture array or a multisampled texture. Any thread.
 	 */
 	bool ReadSideTexture(ID3D11Texture2D* a_texture, SideTextureContents& a_out);
+
+	/** @brief Called with a watched side texture's new contents, on the render thread at native's present. */
+	using SideContentsCallback = std::function<void(const SideTextureContents&)>;
+
+	/**
+	 * @brief Native mode: watches a side texture another plugin may keep writing (rendering into it, UpdateSubresource, Map, copies,
+	 * clears), so a native copy of it can follow. A write on the side immediate context marks it at once; a write recorded in a
+	 * plugin's list marks it when native's present runs the list. At each present a marked texture is copied into a staging
+	 * texture on the side device, and the copy is read without waiting once the GPU finished it, at a later present, and handed
+	 * to a_onContents. A texture nothing writes costs nothing. Writes through the side device's own context, which a plugin can
+	 * only reach past the engine's handles, are not seen. Returns a token for UnwatchSideTexture, 0 off native mode. Any thread.
+	 */
+	std::uint64_t WatchSideTexture(ID3D11Texture2D* a_texture, SideContentsCallback a_onContents);
+
+	/** @brief Ends a watch. Its callback is not called after this returns. Any thread. */
+	void UnwatchSideTexture(std::uint64_t a_token);
+
+	/** @brief A plugin's write to a_resource on the side immediate context (a copy, update or unmap into it). Cheap when nothing is watched. */
+	void NoteSideWrite(ID3D11Resource* a_resource);
+
+	/** @brief Notes a plugin's write into a_resource on the side immediate context when it leaves scope, after the call made it. */
+	struct SideWrite
+	{
+		explicit SideWrite(ID3D11Resource* a_resource) noexcept :
+			resource(a_resource) {}
+		~SideWrite() { NoteSideWrite(resource); }
+		SideWrite(const SideWrite&) = delete;
+		SideWrite& operator=(const SideWrite&) = delete;
+
+		ID3D11Resource* resource;
+	};
+
+	/** @brief A plugin's write through a_view recorded in its thread's open list (a render target or UAV bind, a clear, mips). */
+	void NoteListWrite(ID3D11View* a_view);
 
 	/** @brief Native mode: the side device a device call from a_caller goes to, or null when the call is not another plugin's. */
 	ID3D11Device* NativeDevice(const void* a_caller);
