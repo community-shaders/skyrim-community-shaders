@@ -58,7 +58,6 @@ only `0` turns it off. Parity, diagnostic and test switches are off unless set.
 | `CS_DCLF_PLAIN_SNOW_SPARKLE` | on (unless 1) | `0`: a snow layer with a plain material (vanilla glaciers and ice) draws without sparkle instead of the Snow class's default. See [the engine bugs](#in-the-engine). |
 | `CS_DCLF_TREE_LIST_ALL` | **off** | `1`: the tree manager's list loop gets DCLF's verdict for every `BSTreeNode` DCLF lists; off: for the trees DCLF owns alone. |
 | `CS_DCLF_VIEW_OCCLUSION` | each set's own | `<set>:twopass` or `<set>:frustum`, comma-separated: the named view set culls in two passes against its own depth pyramid (needs gpu-occlusion), or by its frustum only. `0`: every set by its frustum only (view-sets.md). |
-| `CS_DCLF_HZB_PREV_CAMERA` | **off** | `1`: the main cull tests last frame's pyramid with the camera that built it, not this frame's. |
 | `CS_DCLF_TEX_STREAM` | on (unless 0) | `0`: the game's textures stay whole, not shells with streamed mip windows. Read at the first texture load ([texture-streaming.md](./texture-streaming.md)). |
 | `CS_DCLF_TEX_DISTANCE` | the menu's | `0`: texture streaming has no distance estimate, over the menu's setting. |
 | `CS_DCLF_TEX_FEEDBACK` | the menu's | `0`: texture streaming has no shader feedback, over the menu's setting. |

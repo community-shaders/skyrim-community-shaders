@@ -981,7 +981,7 @@ bool ParabolicRejected(float3 a_centre, float a_radius)
 }
 
 // Occlusion against the HZB, with diagnostic counters. Depth phase 1 projects with the camera that drew the HZB when its latch
-// names one (CS_DCLF_HZB_PREV_CAMERA).
+// names one, so the bound and the depths it is tested against are in the same view.
 bool Occluded(float3 boundCentre, float boundRadius)
 {
 	HzbView view;

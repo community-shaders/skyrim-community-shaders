@@ -164,13 +164,12 @@ namespace SceneRenderer
 	namespace
 	{
 		/**
-		 * @brief Depth segment, under CS_DCLF_HZB_PREV_CAMERA: hands phase 1 the camera that drew the main pyramid, its slot 0
+		 * @brief Depth segment: hands phase 1 the camera that drew the main pyramid, its slot 0
 		 * history, and keeps this frame's camera for the next. Without a build this frame the next frame has no camera to use.
 		 */
 		void LatchPreviousCamera(const Draws::MainCommit& a_commit, const org::RunRef& a_latchRun, BuildDrawsLatch& a_latch)
 		{
-			static const bool on = SwitchEnabled(Switch::HzbPrevCamera);
-			auto* pyramid = on && a_commit.resources ? a_commit.resources->hzbPyramid.get() : nullptr;
+			auto* pyramid = a_commit.resources ? a_commit.resources->hzbPyramid.get() : nullptr;
 			if (!pyramid || pyramid->history.empty())
 				return;
 			auto& history = pyramid->history[0];

@@ -673,7 +673,7 @@ namespace SceneRenderer::Draws
 		// 16-byte aligned for the headers' Load4.
 		std::uint32_t ClassTableOffset() const { return (PoolOffset() + 4 * static_cast<std::uint32_t>(sizeof(std::uint32_t)) + 15u) & ~15u; }
 		std::uint32_t ClassMapOffset() const { return ClassTableOffset() + (kClassHeaderWords + classes * kClassWords) * static_cast<std::uint32_t>(sizeof(std::uint32_t)); }
-		// The camera that drew the depth pyramid, which depth phase 1 tests it with under CS_DCLF_HZB_PREV_CAMERA.
+		// The camera that drew the depth pyramid, which depth phase 1 tests it with.
 		std::uint32_t PreviousCameraOffset() const
 		{
 			return (ClassMapOffset() + (kClassHeaderWords + classMapWords) * static_cast<std::uint32_t>(sizeof(std::uint32_t)) + 15u) & ~15u;

@@ -502,16 +502,6 @@
 			"description": "1: native keeps the engine's main camera walk and its world bound refreshes"
 		},
 		{
-			"name": "CS_DCLF_HZB_PREV_CAMERA",
-			"key": "",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "feature",
-			"family": "dclf",
-			"description": "1: the main view's first occlusion pass tests last frame's depth pyramid with the camera that drew it; 0 (default): with this frame's camera"
-		},
-		{
 			"name": "CS_DCLF_LATE_POSE",
 			"key": "",
 			"type": "string",
