@@ -5,6 +5,8 @@
 
 #include "Utils/Zones.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
+
+#include <mutex>
 #include "Snapshot/EngineReads.h"
 
 #include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
@@ -495,6 +497,44 @@ namespace SceneRenderer::Family
 		if (!hold.draws)
 			return refuse(Driver::TapError::NotInDescription, "its stage's schedule does not have the client on");
 		return true;
+	}
+
+	namespace
+	{
+		struct RecentRegistry
+		{
+			std::mutex lock;
+			std::vector<RecentOwners*> all;
+		};
+		RecentRegistry& Recent()
+		{
+			static RecentRegistry registry;
+			return registry;
+		}
+	}
+
+	RecentOwners::RecentOwners()
+	{
+		auto& registry = Recent();
+		const std::scoped_lock guard(registry.lock);
+		registry.all.push_back(this);
+	}
+
+	RecentOwners::~RecentOwners()
+	{
+		auto& registry = Recent();
+		const std::scoped_lock guard(registry.lock);
+		std::erase(registry.all, this);
+	}
+
+	void RecentOwners::ReleaseAll()
+	{
+		auto& registry = Recent();
+		const std::scoped_lock guard(registry.lock);
+		for (auto* recent : registry.all) {
+			recent->current.clear();
+			recent->previous.clear();
+		}
 	}
 
 	void RecentOwners::Add(std::shared_ptr<const Owners> a_owners)

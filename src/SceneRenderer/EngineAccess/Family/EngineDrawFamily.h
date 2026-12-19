@@ -285,7 +285,16 @@ namespace SceneRenderer::Family
 	class RecentOwners
 	{
 	public:
+		RecentOwners();
+		~RecentOwners();
+		RecentOwners(const RecentOwners&) = delete;
+		RecentOwners& operator=(const RecentOwners&) = delete;
 		void Add(std::shared_ptr<const Owners> a_owners);
+		/**
+		 * @brief Render thread, when the world ended (FrameDriver::LeaveWorld). Every family's kept owners go: no frame draws their
+		 * batches until the next world, and they hold the last world's scene. Each submission holds its own until the GPU is done.
+		 */
+		static void ReleaseAll();
 
 	private:
 		std::uint32_t frame = 0;  // current's

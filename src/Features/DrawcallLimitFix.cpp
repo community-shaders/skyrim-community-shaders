@@ -134,8 +134,28 @@ void DrawcallLimitFix::PostLoad()
 		SceneRenderer::SceneWriter::Elect();
 }
 
+namespace
+{
+	/** @brief The main menu opening ends the world, as a quit to it does: DCLF lets go of its last world scene. */
+	class MainMenuSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	{
+	public:
+		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+		{
+			if (a_event && a_event->opening && a_event->menuName == RE::MainMenu::MENU_NAME)
+				SceneRenderer::FrameDriver::Get().LeaveWorld();
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	};
+}
+
 void DrawcallLimitFix::DataLoaded()
 {
+	if (installed)
+		if (auto* ui = RE::UI::GetSingleton()) {
+			static MainMenuSink sink;
+			ui->GetEventSource<RE::MenuOpenCloseEvent>()->AddEventSink(&sink);
+		}
 	// Patches another plugin rewrote after SWF's install, each logged with its module, kept for the menu.
 	SceneRenderer::SceneWriter::CheckIntegrity();
 	SceneRenderer::DeclaredTargets::InitShadows();
@@ -145,6 +165,9 @@ void DrawcallLimitFix::DataLoaded()
 void DrawcallLimitFix::GameReset()
 {
 	SceneRenderer::LoadedCapture::Clear();
+	// A load or a new game ends the world that was loaded. The old scene goes before the new world's cells come.
+	if (installed)
+		SceneRenderer::FrameDriver::Get().LeaveWorld();
 }
 
 void DrawcallLimitFix::StartPipelinePrecompile()

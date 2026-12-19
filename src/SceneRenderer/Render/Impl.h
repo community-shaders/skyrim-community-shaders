@@ -228,6 +228,7 @@ namespace SceneRenderer
 				if (payload.use_count() == 1)
 					payload->Reset();
 			mainCache.ResetIdleBodies();
+			shadowEngine->ResetIdleShadowPayloads();
 		}
 		std::shared_ptr<MainPayload> AcquirePayload()
 		{

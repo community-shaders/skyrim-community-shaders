@@ -1057,6 +1057,30 @@ namespace SceneRenderer::Scene
 			if (applied)
 				ComponentsChannelKeys(Api::ChannelApply::AfterBatch);
 		}
+		// Out of the world no frame runs the walk that frees slots, and no publication takes the open batch. The tables are reset as at
+		// a load, and the batch is closed here. It goes once the publications made before are let go, which the frame side does when
+		// the world ends.
+		if (worldLeft.load(std::memory_order_acquire)) {
+			if (!tablesLeftWorld) {
+				tablesLeftWorld = true;
+				ResetSlotTables();
+				InvalidateObjectIndices();
+				accumulatedPasses.clear();
+				ReleaseWorldTables();
+			}
+			// The frame side returns the publications it held as it lets go, after this lane first saw the world end, and wakes a pass
+			// once it did. Each batch returns as the last publication that may name it goes. Its leases go now, since no epoch runs.
+			DropReturnedPublications();
+			if (!retirement.Open().Empty()) {
+				retirement.Open().lastPublication = publicationSequence;
+				publishedRetirement = retirement.Publish();
+			}
+			RecycleRetired();
+			retiredImports.clear();
+			GpuResources::Scene().BeginFrame();
+		} else {
+			tablesLeftWorld = false;
+		}
 		if (!full) {
 			++pumpStats.eventsOnly;
 			inSceneTask = false;
@@ -1885,6 +1909,23 @@ namespace SceneRenderer::Scene
 			ReplayGeometryColumns(*idle, *publishedTables, PlanTablesReplay(*idle, *publishedTables, tablesPoolReplayable[i]), replayGeometryMarks, uncounted);
 			idle->geometryLog = publishedTables->geometryLog;
 		}
+	}
+
+	void Coordinator::ReleaseWorldTables()
+	{
+		FinishTablesSpare();
+		publishedTables.reset();
+		// Its material owners hold the world's textures.
+		publishedLookups.reset();
+		publishedLookupsKey = {};
+		{
+			// Texture streaming reads the latest scene's tables and lookups, which would keep the world's leases and textures wanted.
+			std::scoped_lock lock(LatestSceneMutex());
+			LatestScene() = {};
+		}
+		tablesPool.clear();
+		tablesPoolReplayable.clear();
+		retiredImports.clear();
 	}
 
 	void Coordinator::PublishTables()

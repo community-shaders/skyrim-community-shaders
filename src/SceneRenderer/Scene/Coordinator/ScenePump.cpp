@@ -137,6 +137,23 @@ namespace SceneRenderer::Scene
 		passesFull.store(a_full, std::memory_order_release);
 	}
 
+	void Coordinator::LeaveWorld()
+	{
+		worldLeft.store(true, std::memory_order_release);
+		WakeScenePass(SceneWake::Detach);
+	}
+
+	void Coordinator::WakeLeftWorld()
+	{
+		if (worldLeft.load(std::memory_order_acquire))
+			WakeScenePass(SceneWake::Detach);
+	}
+
+	void Coordinator::EnterWorld()
+	{
+		worldLeft.store(false, std::memory_order_release);
+	}
+
 	Coordinator::ScenePumpState Coordinator::DescribeScenePump() const
 	{
 		ScenePumpState state;

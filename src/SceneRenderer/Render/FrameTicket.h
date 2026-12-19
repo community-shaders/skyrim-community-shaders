@@ -55,7 +55,8 @@ namespace SceneRenderer
 		mutable std::atomic<bool> sceneHanded{ false };
 		// Native: the game half's end confirmed the late-pose plan (LatePoses::ConfirmFrame). Written once before the ticket is published.
 		mutable bool latePosesConfirmed = false;
-		// Native's game half: what its frame start installed, which its renders adopt. Null in guest.
-		std::shared_ptr<const Scene::FrameView::InstalledFrame> installed;
+		// Native's game half: what its frame start installed, which its renders adopt. Null in guest. Mutable because a parked render
+		// thread's last routed snapshot keeps the world's last ticket through the menu: the render side drops it once the world ended.
+		mutable std::shared_ptr<const Scene::FrameView::InstalledFrame> installed;
 	};
 }

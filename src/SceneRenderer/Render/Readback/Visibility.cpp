@@ -1241,6 +1241,44 @@ namespace SceneRenderer
 		Dispatch(impl->scene->visibilityReadback);
 	}
 
+	void IndirectDraws::LeaveWorldVisibility()
+	{
+		if (!impl->scene || !impl->scene->visibilityReadback)
+			return;
+		auto& r = *impl->scene->visibilityReadback;
+		for (auto& armed : r.armed) {
+			// The next world's first batch restarts the decoder, as after a missed arm.
+			r.carryReset = r.carryReset || armed.armed;
+			armed = {};
+		}
+		for (auto* batch : r.pending)
+			Release(batch);
+		r.pending.clear();
+		ReleaseDecoded(r);
+		for (auto* batch = cpuVisibility.TakeAll(); batch;) {
+			auto* following = batch->next;
+			Release(batch);
+			batch = following;
+		}
+	}
+
+	void IndirectDraws::LeaveWorldWrites()
+	{
+		if (!impl->scene || !impl->scene->visibilityReadback)
+			return;
+		auto& r = *impl->scene->visibilityReadback;
+		for (auto* list = r.writes.TakeInOrder(); list;) {
+			auto* following = list->next;
+			delete list;
+			list = following;
+		}
+		r.writtenTables.reset();
+		r.writtenRoots = {};
+		r.writtenCandidates.reset();
+		// The writes dropped here are wanted again in full.
+		r.refreshWanted.store(true, std::memory_order_release);
+	}
+
 	void IndirectDraws::NoteCameraCut(std::uint32_t a_frame)
 	{
 		if (!impl->scene || !impl->scene->visibilityReadback)

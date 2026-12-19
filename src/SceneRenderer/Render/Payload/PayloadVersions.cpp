@@ -108,6 +108,7 @@ namespace SceneRenderer::Draws
 			org::services::BufferChains chains{ ChainsDesc() };  // the snapshot builder's, apart from the any-thread reads
 			std::uint64_t sources = 0;                          // the snapshot builder's: MakeSource's serials
 			bool uploaderReported = false;                      // the snapshot builder's
+			std::vector<std::weak_ptr<const PayloadSource>> sourcesMade;  // the snapshot builder's, for ReleaseKeeps
 			std::shared_ptr<const ScenePayload> installed;      // render thread: the frame's (Install)
 		};
 		/** @brief Never destroyed, because leases and build results can arrive while the process tears down. */
@@ -332,8 +333,23 @@ namespace SceneRenderer::Draws
 			units[Part(PayloadPart::PipelineRows)] = a_main ? a_main->body->pipelineRows.Count() : 0;
 			units[Part(PayloadPart::Inputs)] = out->shadowInputsAt + (out->shadowList ? out->shadowList->size() : 0);
 			units[Part(PayloadPart::ShadowRows)] = a_shadow ? a_shadow->materialRows.Count() : 0;
+			auto& made = Parts().sourcesMade;
+			std::erase_if(made, [](const auto& a_source) { return a_source.expired(); });
+			made.push_back(out);
 			out->serial = ++Parts().sources;
 			return out;
+		}
+
+		bool ReleaseKeeps()
+		{
+			auto& s = Parts();
+			if (!s.chains.Settle())
+				return false;
+			for (const auto& made : s.sourcesMade)
+				if (const auto source = made.lock())
+					source->keep.reset();
+			s.sourcesMade.clear();
+			return true;
 		}
 
 		bool Settle()

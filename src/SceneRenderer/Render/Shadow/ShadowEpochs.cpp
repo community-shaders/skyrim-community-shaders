@@ -892,17 +892,21 @@ namespace SceneRenderer
 		return in;
 	}
 
+	void ShadowEngine::ResetIdleShadowPayloads()
+	{
+		for (auto& payload : shadowPayloadPool)
+			if (payload.use_count() == 1)
+				payload->Reset();
+	}
+
 	std::shared_ptr<ShadowPayload> ShadowEngine::AcquireShadowPayload()
 	{
 		// Reset idle payloads so they keep nothing alive.
-		std::shared_ptr<ShadowPayload> free;
+		ResetIdleShadowPayloads();
 		for (auto& payload : shadowPayloadPool)
-			if (payload.use_count() == 1) {
-				payload->Reset();
-				if (!free)
-					free = payload;
-			}
-		return free ? free : shadowPayloadPool.emplace_back(std::make_shared<ShadowPayload>());
+			if (payload.use_count() == 1)
+				return payload;
+		return shadowPayloadPool.emplace_back(std::make_shared<ShadowPayload>());
 	}
 
 	void ShadowEngine::ReadShadowCullCounters(std::uint32_t a_frame, const org::RunRef& a_run, IndirectDraws::ShadowStats& a_stats)

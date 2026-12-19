@@ -56,7 +56,9 @@ namespace SceneRenderer::Draws
 	 * The parts' chains read it by part index (OMS BufferChains). */
 	struct PayloadSource final : org::services::BufferChainSource
 	{
-		std::shared_ptr<const void> keep;  // the publication's draws (DrawPublication), which the pointers below are into
+		// The publication's draws (DrawPublication), which the pointers below are into. The chains hold their last versions' sources
+		// after the builds read them, so ReleaseKeeps lets go of it once the world ended.
+		mutable std::shared_ptr<const void> keep;
 		const StreamViews* views = nullptr;
 		const GeometryDrawsOut* geometries = nullptr;  // the main payload's geometryDraws, else the shadow payload's geometries
 		const MainPayload* main = nullptr;             // NewestMainPayload (null: none)
@@ -116,6 +118,11 @@ namespace SceneRenderer::Draws
 			const ShadowPayload* a_shadow);
 		/** @brief Snapshot builder. Takes finished builds into the chains. True when none is in flight. Nothing is posted while false. */
 		bool Settle();
+		/**
+		 * @brief Snapshot builder, once the world ended. With no build in flight, the sources made so far let go of the draws they
+		 * keep, which no build reads again. False while a build is in flight.
+		 */
+		bool ReleaseKeeps();
 		/** @brief Snapshot builder, with Settle true. Posts a new version of each changed part. False when nothing could be posted. */
 		bool Post(const std::shared_ptr<const PayloadSource>& a_source, const std::shared_ptr<org::runtime::IUploadService>& a_uploads);
 		/** @brief Snapshot builder, once Settle is true after Post. Null when a part failed. */

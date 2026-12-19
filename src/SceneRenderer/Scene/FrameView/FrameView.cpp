@@ -287,6 +287,25 @@ namespace SceneRenderer::Scene
 			logger::info("[DCLF] frame {}: a frame revision left DCLF's scene on old versions, so nothing of it draws until DCLF's next scene", SceneStep());
 	}
 
+	void FrameView::LeaveWorldGameSide()
+	{
+		StopDrawing();
+		ReturnPublication(std::move(installed));
+		acceptedTables.reset();
+		frameLookups.reset();
+		frameCatalog.reset();
+		frameEntryCandidates.reset();
+		frameTablesGeneration = 0;
+		PublishFrameClaims(nullptr);
+	}
+
+	void FrameView::LeaveWorldRenderSide()
+	{
+		std::atomic_store(&renderClaims, std::shared_ptr<const SetSnapshot>{});
+		if (renderFrame)
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(renderFrame));
+	}
+
 	void FrameView::ApplyAskedStops()
 	{
 		const std::uint64_t asked = stopsAsked.load(std::memory_order_acquire);

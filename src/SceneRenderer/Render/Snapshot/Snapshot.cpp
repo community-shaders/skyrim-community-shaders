@@ -3,6 +3,7 @@
 // adopts it at a Begin, with the staged builds it was recorded on, alone or with the revision whose versions it recorded against.
 // A Begin never waits for one.
 
+#include "SceneRenderer/Render/Shadow/ShadowEngine.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "SceneRenderer/Render/FrameDriver.h"
 #include "SceneRenderer/Gpu/NamedRefs.h"
@@ -456,6 +457,31 @@ namespace SceneRenderer
 		DCLF_ZONE("CS.DCLF.SnapshotBuilder");
 		// Drop retired snapshots here, never on the render thread.
 		retiredSnapshots.Drop();
+		// The world ended: let go of what was kept for its last scene, unless a make waits for its recordings (a later pass then).
+		if (const std::uint64_t asked = builderLeavesAsked.load(std::memory_order_acquire);
+			asked != builderLeavesApplied && snapshotBuilder.stage != SnapshotBuilder::Stage::Recordings) {
+			builderLeavesApplied = asked;
+			auto& b = snapshotBuilder;
+			(void)snapshotWorkSlot.Take();
+			b.work.reset();
+			b.held.reset();
+			b.draws.reset();
+			b.payload.reset();
+			b.payloadSource.reset();
+			b.payloadFailed = false;
+			if (b.viewBatches)
+				b.viewBatches->Reset();
+			b.posted = {};
+			b.stage = SnapshotBuilder::Stage::Idle;
+			shadowEngine->aheadShadow = {};
+			sourceKeepsLeft = true;
+		}
+		// The payload chains keep their last versions' sources, and those the world's draws. They let go once no build is in flight,
+		// unless a new world's work came first: its sources are its own.
+		if (sourceKeepsLeft && (snapshotBuilder.work || snapshotBuilder.held))
+			sourceKeepsLeft = false;
+		else if (sourceKeepsLeft && PayloadPools::ReleaseKeeps())
+			sourceKeepsLeft = false;
 		ResetIdlePayloads();
 		if (producerReportWanted.exchange(false, std::memory_order_acq_rel))
 			producerReportSlot.Post(std::make_unique<std::string>(ProducerReport()));
@@ -770,6 +796,19 @@ namespace SceneRenderer
 		}
 	}
 
+	void IndirectDraws::ScenePassedOver(const std::shared_ptr<const void>& a_scene)
+	{
+		const auto* snapshot = static_cast<const Impl::SceneSnapshot*>(a_scene.get());
+		if (!impl || !snapshot || !snapshot->serial)
+			return;
+		auto& s = *impl;
+		s.snapshotTakenFrame.store(Scene::FrameView::Get().NextSceneStep(), std::memory_order_release);
+		for (std::uint64_t seen = s.snapshotTaken.load(std::memory_order_acquire);
+			snapshot->serial > seen && !s.snapshotTaken.compare_exchange_weak(seen, snapshot->serial, std::memory_order_acq_rel);) {
+		}
+		WakeSnapshotBuilder();
+	}
+
 	void IndirectDraws::InstallScene(const std::shared_ptr<const void>& a_scene)
 	{
 		if (!impl || !a_scene)
@@ -820,6 +859,32 @@ namespace SceneRenderer
 			if (auto replaced = std::exchange(s.adoptedSnapshot, std::move(snapshot)))
 				s.retiredSnapshots.Push(std::move(replaced));
 		}
+		WakeSnapshotBuilder();
+	}
+
+	void IndirectDraws::LeaveWorld()
+	{
+		if (!impl)
+			return;
+		auto& s = *impl;
+		// Keep the replaced payload versions from reuse until submitted work retires, as an adoption does.
+		PayloadPools::BindInstalled(::RenderGraph::Frame::Retirement::SubmittedPoint());
+		PayloadPools::Install(nullptr);
+		Extensions::InstallPayloadProducts(nullptr);
+		s.installedPayload.reset();
+		s.installedDraws.reset();
+		s.revisions.active = {};
+		s.adoptedSet = nullptr;
+		s.snapshotStale = true;
+		if (auto replaced = std::exchange(s.adoptedSnapshot, nullptr))
+			s.retiredSnapshots.Push(std::move(replaced));
+		// The last shadow execution's owners, which name the adopted scene. Its submission holds its own until the GPU is done.
+		// Its committed payload keeps the scene's stream views.
+		if (s.shadowEngine) {
+			s.shadowEngine->shadowExecutionOwner.reset();
+			s.shadowEngine->committedShadow.reset();
+		}
+		s.builderLeavesAsked.fetch_add(1, std::memory_order_acq_rel);
 		WakeSnapshotBuilder();
 	}
 

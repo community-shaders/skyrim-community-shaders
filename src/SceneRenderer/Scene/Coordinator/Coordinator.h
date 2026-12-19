@@ -232,6 +232,16 @@ namespace SceneRenderer
 		void StartScenePump();
 		/** @brief Render thread. With a_full false a pass applies events only. */
 		void SetScenePassMode(bool a_full);
+		/**
+		 * @brief Main thread, when the world ends (FrameDriver::LeaveWorld). No world frame takes a publication until EnterWorld, so a
+		 * pass closes the retirement batch the unloaded world's detaches filled instead, and the batch goes once the publications that
+		 * may name it are let go.
+		 */
+		void LeaveWorld();
+		/** @brief Any thread, once the frame side let go of the world. A pass drops the publications it returned. */
+		void WakeLeftWorld();
+		/** @brief Main thread, at the next world update's ticket. */
+		void EnterWorld();
 		/** @brief The scene pump's state for a stall report: the running pass's thread (0 for none) and a line for the log. */
 		struct ScenePumpState
 		{
@@ -443,6 +453,8 @@ namespace SceneRenderer
 			bool Empty() const { return slots.empty() && imports.empty() && references.empty() && owners.empty() && plain.empty(); }
 		};
 		org::services::RetirementChain<RetiredBatch> retirement;
+		std::atomic<bool> worldLeft{ false };  // LeaveWorld to EnterWorld
+		bool tablesLeftWorld = false;          // scene lane: the tables were reset since the world ended
 		std::size_t referencesReleased = 0;  // since the last report
 		void ReleaseMaterial(MaterialReference&& a_material)
 		{
@@ -1079,6 +1091,8 @@ namespace SceneRenderer
 		void PublishScene();
 		void TakeDeltas(PublicationDeltas& a_deltas);
 		void DropReturnedPublications();
+		/** @brief Scene lane, once the world ends. Lets go of the pooled and published tables, whose geometry imports hold leases. */
+		void ReleaseWorldTables();
 		void RetireIntoChain();
 		void RecycleRetired();
 		void RefreshIdleTables();

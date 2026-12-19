@@ -1655,8 +1655,12 @@ namespace SceneRenderer::Direct
 		QueueFrameSignal();
 		s.signalQueuedFor = nullptr;
 		auto* slot = std::exchange(s.current, nullptr);
-		if (!slot)
+		if (!slot) {
+			// A frame without DCLF's work, such as the main menu's. The world's last frames keep their slots, and with them their
+			// scene, until the next frame start reuses them, so the ones the GPU finished are let go here.
+			ReleaseCompletedSlots();
 			return;
+		}
 		if (!slot->ownsEpochs) {
 			CloseForwardSlot(*slot);
 			++s.window.frames;

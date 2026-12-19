@@ -175,6 +175,10 @@ namespace SceneRenderer
 		}
 		// Replaced snapshots go back to the builder to drop, so nothing of a snapshot is released on the render thread.
 		Retired<SceneSnapshot> retiredSnapshots;
+		// LeaveWorld's asks, and those the builder applied.
+		std::atomic<std::uint64_t> builderLeavesAsked{ 0 };
+		std::uint64_t builderLeavesApplied = 0;  // the builder's
+		bool sourceKeepsLeft = false;            // the builder's: the payload sources still keep the left world's draws
 		/** @brief The builder's state. One pass at a time on the pool, woken by posts, completions and growths. */
 		struct SnapshotBuilder
 		{

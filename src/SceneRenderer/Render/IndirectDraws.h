@@ -212,6 +212,16 @@ namespace SceneRenderer
 		/** @brief Hands a publication to the snapshot builder, latest wins. */
 		void PostSnapshotWork(std::shared_ptr<const void> a_publication);
 		/**
+		 * @brief Render thread, at a frame end that draws no world after the world ended (FrameDriver::LeaveWorld). The adopted scene goes
+		 * back to the builder, which then lets go of the work, draws and payload it kept for the last world scene.
+		 */
+		void LeaveWorld();
+		/**
+		 * @brief Main thread, out of the world. a_scene was taken out of the post and will not be adopted: the builder's gate counts it as
+		 * taken, as a Begin's take does (SceneTaken), so it makes the next world's scenes.
+		 */
+		void ScenePassedOver(const std::shared_ptr<const void>& a_scene);
+		/**
 		 * @brief Marks frame a_frame's scene pass as done. The builder publishes a payload only for a snapshot the frame will adopt.
 		 */
 		void NoteScenePassDone(std::uint32_t a_frame);
@@ -281,6 +291,13 @@ namespace SceneRenderer
 		 * kAccumulated is what the engine's main cull would leave on a node it saw, and game code reads it.
 		 */
 		void WriteAccumulated(const std::function<bool(const void*)>& a_owned);
+		/**
+		 * @brief Render thread, when the world ended. The visibility readback's armed regions and undecoded batches name the last world's
+		 * tables, and no world frame harvests or decodes them until the next world, so they are let go here.
+		 */
+		void LeaveWorldVisibility();
+		/** @brief Main thread, when the world ended. Lets go of the last write pass's tables and the writes no Main::Update will take. */
+		void LeaveWorldWrites();
 		/** @brief Main thread. DCLF's last verdict for an owned root, visible if not written yet. Reads no engine memory. */
 		bool AccumulatedVerdict(const void* a_root) const;
 		/** @brief Main thread. DCLF's verdict for any root it lists, false when it has none. Reads no engine memory. */
