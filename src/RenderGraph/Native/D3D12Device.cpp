@@ -171,6 +171,32 @@ namespace RenderGraph::Engine
 #endif
 	}
 
+	bool SystemD3D12RuntimeSupported(std::string& a_reason)
+	{
+		a_reason.clear();
+#if !defined(CS_ORG_HAS_D3D12)
+		return true;
+#else
+		using CreateDevice = HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
+		const HMODULE d3d12 = ::LoadLibraryW(L"d3d12.dll");
+		if (!d3d12) {
+			a_reason = "the system has no d3d12.dll";
+			return false;
+		}
+		const auto create = reinterpret_cast<CreateDevice>(::GetProcAddress(d3d12, "D3D12CreateDevice"));
+		winrt::com_ptr<ID3D12Device> device;
+		if (!create || FAILED(create(nullptr, D3D_FEATURE_LEVEL_12_0, __uuidof(ID3D12Device), device.put_void())) || !device) {
+			logger::info("[ORG] D3D12: no feature level 12_0 device on the default adapter to check the runtime with; the device creation decides");
+			return true;
+		}
+		if (const auto device10 = device.try_as<ID3D12Device10>(); !device10) {
+			a_reason = "the system's D3D12 runtime has no ID3D12Device10 (enhanced barriers): Windows 10's runtime is too old, Windows 11 has it";
+			return false;
+		}
+		return true;
+#endif
+	}
+
 	bool ConfigureSwapchain(rhi::Swapchain& a_swapchain, const D3D12PresentOptions& a_options)
 	{
 		bool ok = true;

@@ -1496,6 +1496,7 @@
     "feature.extended_translucency.softness_tooltip": "Control the softness of the alpha increase, increase the softness reduce the increased amount of alpha.",
     "feature.extended_translucency.transparency_increase": "Transparency Increase",
     "feature.extended_translucency.transparency_increase_tooltip": "Translucent material will make the material more opaque on average, which could be different from the intent. Reduce the alpha to counter this effect and increase the dynamic range of the output.",
+    "feature.graphics_api.d3d12_fallback": "DirectX 12 was chosen, but it cannot run on this system ({reason}), so the game runs on Vulkan. Update Windows to Windows 11 to use DirectX 12.",
     "feature.graphics_api.description": "Chooses the graphics API Community Shaders runs the game on. Takes effect after a restart.",
     "feature.graphics_api.key_feature_1": "DXVK guest: the game's Direct3D 11 translated to Vulkan (legacy)",
     "feature.graphics_api.key_feature_2": "Vulkan: Community Shaders draws the game on its own Vulkan device (default)",

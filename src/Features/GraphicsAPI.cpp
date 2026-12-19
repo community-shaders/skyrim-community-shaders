@@ -6,6 +6,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
+#include "RenderGraph/Native/D3D12Device.h"
 #include "State.h"
 #include "Testing/Testing.h"
 #include "Utils/FileSystem.h"
@@ -28,6 +29,8 @@ namespace
 	};
 
 	Boot g_boot;
+	// Why the chosen DirectX 12 runs on Vulkan this session, or empty.
+	std::string g_d3d12Fallback;
 
 	/** @brief The mode the switches ask for, or Mode::Count when neither CS_ORG_NATIVE nor CS_NATIVE_D3D11 is set. */
 	GraphicsAPI::Mode FromSwitches()
@@ -279,6 +282,15 @@ void GraphicsAPI::ApplyAtBoot()
 		logger::error("[Graphics API] {} (set by {}) is not in this build; running on DXVK Vulkan", ModeName(boot.mode), SourceName(boot.source));
 		boot.mode = Mode::DXVK;
 	}
+	// Windows 10's D3D12 runtime cannot make the device DirectX 12 needs, and only an executable can bring a newer one without
+	// CS_ORG_D3D12_SDK. Vulkan draws the same frames, so a choice made in the menu or the ini runs there instead of failing.
+	if (boot.mode == Mode::NativeD3D12 && !Switches::IsSet("CS_ORG_D3D12_SDK")) {
+		if (std::string reason; !RenderGraph::Engine::SystemD3D12RuntimeSupported(reason)) {
+			logger::warn("[Graphics API] DirectX 12 (set by {}) cannot run here: {}. Running on Native Vulkan", SourceName(boot.source), reason);
+			g_d3d12Fallback = std::move(reason);
+			boot.mode = Mode::NativeVulkan;
+		}
+	}
 	if (boot.mode == Mode::D3D11) {
 		Switches::Set("CS_NATIVE_D3D11", "1");
 	} else if (boot.mode != Mode::DXVK) {
@@ -347,6 +359,14 @@ void GraphicsAPI::DrawSettings()
 		ImGui::Text("%s %s", T(TKEY("running_on"), "Running on:"), labels[static_cast<size_t>(boot)]);
 
 	const bool overridden = source == Source::Environment || source == Source::Ini || source == Source::TestRun;
+	if (!g_d3d12Fallback.empty()) {
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextColored(theme.StatusPalette.Warning, "%s",
+			I18n::GetSingleton()->Format(TKEY("d3d12_fallback"), { { "reason", g_d3d12Fallback } },
+				"DirectX 12 was chosen, but it cannot run on this system ({reason}), so the game runs on Vulkan. Update Windows to Windows 11 "
+				"to use DirectX 12.").c_str());
+		ImGui::PopTextWrapPos();
+	}
 	ImGui::Spacing();
 	ImGui::TextUnformatted(T(TKEY("next_start"), "At the next start:"));
 	for (const auto mode : kOrder) {

@@ -37,6 +37,14 @@ namespace RenderGraph::Engine
 	*/
 	bool CreateD3D12Device(const D3D12DeviceOptions& a_options, std::shared_ptr<rhi::DevicePtr>& a_device, std::string& a_reason);
 
+	/**
+	* @brief Whether the system's D3D12 runtime gives a device ID3D12Device10, which BasicRHI's D3D12 backend cannot run without.
+	* Windows 10's runtime has none; only an Agility SDK (CS_ORG_D3D12_SDK) or Windows 11 brings it. Makes and drops a device on the
+	* default adapter. True when that cannot be told (no hardware device there), so the real device creation decides.
+	* @return False with a_reason set when the runtime is too old.
+	*/
+	bool SystemD3D12RuntimeSupported(std::string& a_reason);
+
 	struct D3D12PresentOptions
 	{
 		// HDR10 output in the ST.2084 PQ colour space with Rec. 2020 primaries.
