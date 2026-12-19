@@ -1,0 +1,9 @@
+# The fingers report's settings: 60 updates a second, the frame rate limited to a third of the display's (48 on a 144 Hz screen,
+# about the user's), DLSS. Compose it after the scenario, native-vulkan+fingers-sprint+fingers-user.
+
+[saved_settings.Advanced]
+"Update Rate Cap" = 60
+
+[saved_settings.Upscaling]
+frameRateLimitDivisor = 3
+upscaleMethod = 3

@@ -1,6 +1,8 @@
 // The frame values' sampling job: the rows, palettes and shading values it reads from the engine on the preparation pool.
 
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
+#include "PoseWatch.h"
+#include "Utils/Hash.h"
 
 namespace SceneRenderer
 {
@@ -575,6 +577,59 @@ namespace SceneRenderer
 			have[k] = true;
 		}
 		StallProbe::OnDrawnRows(a_seq, at, heading, newestHeading, have);
+	}
+
+	void FrameValues::Impl::MeasureSkinSeams(const std::vector<PaletteRow>& a_palettes) const
+	{
+		// The player's skins share bones (the body's forearms with the hands, for one). A shared bone with the same bind has the same rows
+		// in every skin, so its rows match in the newest samples, and the drawn rows must match too unless the skins draw different poses.
+		const auto blocks = StallProbe::PlayerBlocks();
+		PoseWatch::SkinSeams seams;
+		struct Seen
+		{
+			std::size_t block;
+			std::uint32_t bone;
+		};
+		ankerl::unordered_dense::map<std::uint64_t, Seen> first;
+		std::vector<const float*> newest(blocks.size(), nullptr);
+		std::vector<bool> blending(blocks.size(), false);
+		for (std::size_t k = 0; k < blocks.size(); ++k) {
+			const auto [offset, rows] = blocks[k];
+			const auto current = PaletteRowsOf(offset, rows).current;
+			if (rows < 3 || std::size_t(current) + rows > a_palettes.size())
+				continue;
+			newest[k] = a_palettes[current].v;
+			if (const auto it = blockBlends.find(offset); it != blockBlends.end() && it->second.count && it->second.width == rows * 4) {
+				newest[k] = it->second.Sample(it->second.count - 1);
+				blending[k] = true;
+			}
+			++seams.blocks;
+			seams.blending += blending[k] ? 1 : 0;
+			for (std::uint32_t b = 0; b + 3 <= rows; b += 3) {
+				const float* value = newest[k] + std::size_t(b) * 4;
+				if (value[0] == 0.0f && value[1] == 0.0f && value[2] == 0.0f)
+					continue;
+				const auto hash = Util::Fnv1a{}.Bytes(value, 12 * sizeof(float)).Value();
+				const auto [it, added] = first.try_emplace(hash, Seen{ k, b });
+				if (added || it->second.block == k)
+					continue;
+				const auto& other = it->second;
+				const float* drawnA = a_palettes[PaletteRowsOf(blocks[other.block].first, blocks[other.block].second).current + other.bone].v;
+				const float* drawnB = a_palettes[current + b].v;
+				float gap = 0.0f;
+				for (int r = 0; r < 3; ++r)
+					gap = (std::max)(gap, std::abs(drawnA[r * 4 + 3] - drawnB[r * 4 + 3]));
+				++seams.shared;
+				if (gap > seams.maxGap) {
+					seams.maxGap = gap;
+					seams.rowsA = blocks[other.block].second;
+					seams.rowsB = rows;
+					seams.blendingA = blending[other.block];
+					seams.blendingB = blending[k];
+				}
+			}
+		}
+		PoseWatch::OnSkinSeams(seams);
 	}
 
 	void FrameValues::Impl::StoreLiveSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out)
