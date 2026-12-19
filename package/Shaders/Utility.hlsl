@@ -182,8 +182,12 @@ VS_OUTPUT main(VS_INPUT input)
 #		if defined(RENDER_NORMAL)
 	float3 normalVS = float3(1, 1, 1);
 #			if defined(SKINNED)
+#				if defined(DUAL_QUATERNION_SKINNING_VS)
+	normalMS = Skinned::TransformNormal((float3x3)worldMatrix, normalMS);
+#				else
 	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrix(Bones, boneIndices, input.BoneWeights);
 	normalMS = normalize(mul(normalMS, transpose(boneRSMatrix)));
+#				endif
 	normalVS = mul(FrameBuffer::CameraView, float4(normalMS, 0)).xyz;
 #			else
 	normalVS = mul(mul(FrameBuffer::CameraView, World), float4(normalMS, 0)).xyz;
