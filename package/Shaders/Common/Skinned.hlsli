@@ -11,6 +11,10 @@ cbuffer BonesBuffer : register(b10)
 	float4 Bones[240] : packoffset(c0);
 }
 
+#if defined(VSHADER) && defined(SKINNED) && (defined(DUAL_QUATERNION_SKINNING) || defined(DQS_ALPHA)) && !defined(SOFT_BODY)
+#	define DUAL_QUATERNION_SKINNING_VS
+#	include "DualQuaternionSkinning/DualQuaternionSkinning.hlsli"
+#else
 namespace Skinned
 {
 	float3x4 GetBoneTransformMatrix(float4 bonePositions[240], int4 boneIndices, float3 pivot, float4 boneWeights)
@@ -50,5 +54,6 @@ namespace Skinned
 		return result;
 	}
 }
+#endif
 
 #endif  // __SKINNED_DEPENDENCY_HLSL__

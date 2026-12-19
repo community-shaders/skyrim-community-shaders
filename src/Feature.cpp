@@ -6,6 +6,7 @@
 #include "Features/CSEditor.h"
 #include "Features/CloudShadows.h"
 #include "Features/DeveloperTools.h"
+#include "Features/DualQuaternionSkinning.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
@@ -289,6 +290,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::hdrDisplay,
 		&globals::features::physicalSky,
 		&globals::features::skin,
+		&globals::features::dualQuaternionSkinning,
 		&globals::features::postProcessing,
 		&globals::features::proceduralAurora
 	};
