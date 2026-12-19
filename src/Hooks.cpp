@@ -1122,6 +1122,25 @@ static bool HasMouseWheelEvent(const RE::InputEvent* a_event)
 	return false;
 }
 
+/**
+ * @brief The engine's buffered DirectInput read (SE 67376, AE 68678): Acquire, Poll, then GetDeviceData into the device's record
+ * buffer, with the record count in and out. When GetDeviceData fails, DirectInput leaves the count as it came in: a device that
+ * lost its acquisition after Acquire returned (the window losing the foreground between the two, DIERR_NOTACQUIRED or
+ * DIERR_INPUTLOST) hands back the full buffer size. The device polls (the keyboard's is AE 68782) then read that many records from
+ * a buffer holding old or never-written bytes, and index their key arrays with the garbage scan codes. A failed read reads nothing.
+ */
+struct DirectInput_ReadBuffered
+{
+	static std::int32_t thunk(void* a_input, void* a_device, std::uint32_t* a_count, void* a_records)
+	{
+		const std::int32_t result = func(a_input, a_device, a_count, a_records);
+		if (result < 0 && a_count)
+			*a_count = 0;
+		return result;
+	}
+	static inline REL::Relocation<decltype(thunk)> func;
+};
+
 struct BSInputDeviceManager_PollInputDevices
 {
 	static void thunk(RE::BSTEventSource<RE::InputEvent*>* a_dispatcher, RE::InputEvent* const* a_events)
@@ -1873,6 +1892,7 @@ namespace Hooks
 		logger::info("Hooking BSInputDeviceManager::PollInputDevices");
 		stl::write_thunk_call<BSInputDeviceManager_PollInputDevices>(REL::RelocationID(67315, 68617).address() + REL::Relocate(0x7B, 0x7B));
 		StallProbe::InstallLookHops();
+		stl::detour_thunk<DirectInput_ReadBuffered>(REL::RelocationID(67376, 68678));
 
 		logger::info("Hooking BSShader::LoadShaders");
 		stl::detour_thunk<BSShader_LoadShaders>(REL::RelocationID(101339, 108326));
@@ -2041,10 +2061,8 @@ namespace Hooks
 		// AMD's counter library must exist before the device (D3D11) or its queues (Vulkan), and DXVK's device must enable its
 		// driver extensions: both happen here or not at all (only when a capture is asked for at startup).
 		GpuCounters::BeforeDeviceCreation();
-		if (nativeMode) {
-			globals::features::upscaling.loaded = false;
-			logger::info("[Native] CS_NATIVE_D3D11=1: DXVK + upscaling disabled, using system d3d11/dxgi");
-		}
+		if (nativeMode)
+			logger::info("[Native] CS_NATIVE_D3D11=1: no DXVK, using system d3d11/dxgi; upscaling runs on D3D11 (DLSS through Streamline, FSR through FidelityFX)");
 
 		if (!globals::features::upscaling.loaded) {
 			logger::info("Hooking D3D11CreateDeviceAndSwapChain");

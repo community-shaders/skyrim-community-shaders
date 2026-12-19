@@ -1,0 +1,42 @@
+# Another plugin's compute work read back on the CPU, as a GPU physics plugin does it: the "foreigncompute" command dispatches from
+# code outside CS and the game each update, copies the result to staging and polls it without waiting (Testing/ForeignCompute.h).
+# Native runs the dispatch on the side device before the copy. "foreigncompute check" fails the run when the counter read back fell
+# behind the dispatches or skipped values.
+# Compose it with a mode: native-vulkan+compat-foreigncompute, native-d3d12-lockstep+compat-foreigncompute, guest+compat-foreigncompute.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "foreigncompute"
+arg = "100000"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "foreigncompute"
+arg = "check"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+no_log = ["foreigncompute: the read-back counter does not follow the dispatches"]

@@ -12,6 +12,7 @@
 #	include "SceneRenderer/Scene/Coordinator/Coordinator.h"
 #	include "Snapshot/EngineReads.h"
 #	include "Snapshot/FrameCamera.h"
+#	include "Testing/ForeignCompute.h"
 #	include "Testing/ForeignDepth.h"
 #	include "Testing/Internal.h"
 
@@ -1161,13 +1162,20 @@ namespace Testing
 			});
 			// "watch": <n>[,<speedmult>[,<item>]]. The n-th nearest living NPC becomes the stall probe's watched NPC (stall-renders.csv's npc_*
 			// columns). A speed multiplier sets its SpeedMult, applied by a carry weight change as the
-			// console does (0 leaves it). An item (a form id in hex, such as a torch, 1d4ec) is given to it and equipped.
+			// console does (0 leaves it). An item (a form id in hex, such as a torch, 1d4ec, or Plugin.esp|id) is given to it and equipped.
 			RegisterCommand("watch", [](const std::string& a_arg, std::string&) {
 				std::size_t index = 0;
 				float speed = 0.0f;
 				RE::FormID item = 0;
-				std::sscanf(a_arg.c_str(), "%zu,%f,%x", &index, &speed, &item);
-				AddTask([index, speed, item] {
+				char itemText[128]{};
+				std::sscanf(a_arg.c_str(), "%zu,%f,%127s", &index, &speed, itemText);
+				std::string plugin;
+				if (const char* bar = std::strchr(itemText, '|')) {
+					plugin.assign(itemText, static_cast<std::size_t>(bar - itemText));
+					item = static_cast<RE::FormID>(std::strtoul(bar + 1, nullptr, 16));
+				} else if (itemText[0])
+					item = static_cast<RE::FormID>(std::strtoul(itemText, nullptr, 16));
+				AddTask([index, speed, item, plugin] {
 					const auto [actor, away] = NearestActor(index, [](RE::Actor& a_actor) { return !a_actor.IsDead(); });
 					if (!actor) {
 						logger::info("[TEST] watch: no actor at {}", index);
@@ -1178,7 +1186,16 @@ namespace Testing
 						values->SetActorValue(RE::ActorValue::kSpeedMult, speed);
 						values->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kCarryWeight, 1.0f);
 					}
-					auto* object = item ? RE::TESForm::LookupByID<RE::TESBoundObject>(item) : nullptr;
+					// A plugin's item as "equip" finds it: a light plugin's forms are FE, its light index, then the local id's low 12 bits.
+					auto* handler = RE::TESDataHandler::GetSingleton();
+					const auto* file = !plugin.empty() && handler ? handler->LookupModByName(plugin) : nullptr;
+					const RE::FormID formId = plugin.empty()             ? item :
+					                          !file                      ? 0 :
+					                          file->compileIndex == 0xFE ? (0xFE000000u | (RE::FormID(file->smallFileCompileIndex) << 12) | (item & 0xFFFu)) :
+					                                                       ((RE::FormID(file->compileIndex) << 24) | (item & 0xFFFFFFu));
+					auto* object = formId ? RE::TESForm::LookupByID<RE::TESBoundObject>(formId) : nullptr;
+					if (item && !object)
+						logger::info("[TEST] watch: no item {}{:X}", plugin.empty() ? std::string{} : plugin + "|", item);
 					if (object) {
 						actor->AddObjectToContainer(object, nullptr, 1, nullptr);
 						RE::ActorEquipManager::GetSingleton()->EquipObject(actor, object);
@@ -1977,6 +1994,21 @@ namespace Testing
 					return false;
 				}
 				ForeignDepth::Start(updates);
+				return true;
+			});
+			// "foreigncompute": <updates>, a compute dispatch from outside CS and the game in each of that many game updates, its result
+			// copied to staging and read back without waiting, as a GPU physics plugin does (Testing/ForeignCompute.h); "foreigncompute":
+			// check, the run fails when the counter read back fell behind the dispatches or skipped values.
+			RegisterCommand("foreigncompute", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg == "check")
+					return ForeignCompute::Check(a_error);
+				std::uint32_t updates = 0;
+				const auto parsed = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), updates);
+				if (parsed.ec != std::errc{} || parsed.ptr != a_arg.data() + a_arg.size() || !updates || updates > 100000) {
+					a_error = fmt::format("'{}' is not check or a count from 1 to 100000", a_arg);
+					return false;
+				}
+				ForeignCompute::Start(updates);
 				return true;
 			});
 			// "cursor": <x>,<y>, the menu cursor moved to that fraction of its bounds (MenuCursor::SetPosition, SE 80430 / AE 82542, which

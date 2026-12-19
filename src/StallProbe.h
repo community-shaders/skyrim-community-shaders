@@ -183,6 +183,8 @@ namespace StallProbe
 	{
 		Player,
 		Npc,
+		PlayerPhysics,  // the player's skin whose bones HDT-SMP moved (OnPhysicsSkin)
+		NpcPhysics,     // the watched NPC's
 		kCount
 	};
 
@@ -223,6 +225,34 @@ namespace StallProbe
 	*/
 	void OnActorPalette(std::uint32_t a_formID, const void* a_geometry, std::uint32_t a_boneOffset, std::uint32_t a_boneRows) noexcept;
 
+	/**
+	* @brief Main thread, at the capture's HDT-SMP republish, with the stall probe on: a_geometry is a skin of actor a_formID whose bones
+	* HDT-SMP moved after the actor's own publish. For the player and the watched NPC, OnActorPalette then names its block for
+	* WatchedRow::PlayerPhysics or NpcPhysics.
+	*/
+	void OnPhysicsSkin(std::uint32_t a_formID, const void* a_geometry) noexcept;
+
+	/**
+	* @brief One render's draw of the watched texture transform (stall-texture.csv): the first animated entry DCLF's texture transforms
+	* lerped. Times are lane source seconds: the render's presentation time, its pair's and the newest read's.
+	*/
+	struct TextureWatch
+	{
+		std::int64_t ns = 0;  // steady ns at the upload
+		double present = 0.0, fromTime = 0.0, toTime = 0.0, newestTime = 0.0;
+		float alpha = 1.0f;
+		float u = 0.0f, v = 0.0f, newestU = 0.0f, newestV = 0.0f;  // the drawn offset and the newest read's
+		bool blend = false;                                       // the render lerped a pair
+		bool jump = false;                                        // the pair's step was too large to lerp
+		std::uintptr_t key = 0;                                   // the entry's material, a key
+		std::uint32_t jumps = 0, lerps = 0;                       // the render's entries whose pair jumped, and those lerped
+	};
+
+	/** @brief DCLF's texture transforms upload, with the stall probe on: one render's draw of the watched entry. Any thread. */
+	void OnTextureWatch(const TextureWatch& a_watch) noexcept;
+
+	/** @brief Every palette block (bone offset, rows) of the player's skins sampled in the last second. Any thread. */
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> PlayerBlocks() noexcept;
 	/** @brief The palette block (bone offset, rows) OnActorPalette named for a_row; rows 0 for none. Any thread. */
 	std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow a_row) noexcept;
 
@@ -378,7 +408,10 @@ namespace StallProbe
 	inline std::uint32_t WatchedNpc() noexcept { return 0; }
 	inline void OnDrawnPoint(WatchedPoint, const RE::NiPoint3&) noexcept {}
 	inline void OnActorPalette(std::uint32_t, const void*, std::uint32_t, std::uint32_t) noexcept {}
+	inline void OnPhysicsSkin(std::uint32_t, const void*) noexcept {}
+	inline void OnTextureWatch(const TextureWatch&) noexcept {}
 	inline std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow) noexcept { return {}; }
+	inline std::vector<std::pair<std::uint32_t, std::uint32_t>> PlayerBlocks() noexcept { return {}; }
 	inline void OnValuesKick(std::uint64_t) noexcept {}
 	inline void OnDrawnRows(std::uint64_t, const std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedRow::kCount)>&,
 		const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>&, const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>&,

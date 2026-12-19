@@ -21,6 +21,7 @@
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"
+#include "RenderGraph/Mode.h"
 #include "RenderGraph/Native/Native.h"
 #include "EnginePorts/Scaleform/Scaleform.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
@@ -256,7 +257,8 @@ void Upscaling::DrawSettings()
 		if (DrawStepper(T(TKEY("upscaling_technique"), "Upscaling Technique"), &techIdx, techLabels))
 			selectUpscaler(techMethods[std::clamp(techIdx, 0, static_cast<int>(techMethods.size()) - 1)]);
 
-		if (streamline->IsUnavailable())
+		// System D3D11 runs FSR without Streamline, so only DLSS is lost there.
+		if (streamline->IsUnavailable() && !streamline->IsD3D11())
 			ImGui::TextDisabled("%s", T(TKEY("sl_unavailable_note"), "Streamline could not be loaded - upscalers and frame generation are unavailable"));
 
 		const UpscaleMethod cur = (UpscaleMethod)settings.upscaleMethod.Get();
@@ -1025,6 +1027,10 @@ void Upscaling::SetupResources()
 			RenderGraph::Engine::Native::AdapterLuid());
 		// Frame generation's plugins load and unload between a replacement's destroy and create.
 		FrameGen::ActivePresenter().SetTornDown(&Streamline::CompleteSwapchainTeardown);
+		ApplyHardwareDefaults();
+	} else if (RenderGraph::Mode::Current() == RenderGraph::Mode::Kind::SystemD3D11) {
+		// System D3D11: DLSS on Streamline's D3D11 backend and FSR on FidelityFX's, both on the immediate context. No frame generation.
+		Streamline::GetSingleton()->InitializeForD3D11(globals::d3d::device);
 		ApplyHardwareDefaults();
 	}
 }

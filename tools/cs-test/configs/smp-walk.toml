@@ -1,0 +1,152 @@
+# HDT-SMP hair in the presentation measurement: the player (sex changed, with KS Hairdos SMP's physics hair, as in hdt-smp) runs
+# judder-walk's route west, AI off, with the stall probe on. stall-renders.csv's phys_* columns are the drawn mean translation of the
+# player's skin whose bones HDT-SMP moved (the fewest-bone one: the hair), beside player_* (the body). tools/cs-test/smooth.py <run>
+# scores both: a physics skin that steps at the update rate while the body blends reads a large "uneven" and a phys-player sawtooth.
+# Compose it with a mode: native-vulkan+smp-walk.
+extends = ["base"]
+
+[env]
+CS_STALL_PROBE = "1"
+
+[run]
+timing = true
+timeout_s = 420
+
+[game]
+mods_on = ["Compat - KS Hairdos SMP", "Compat - Hair Suppression Fix"]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = 'tgm'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'tai'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'tcai'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'set timescale to 0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'set gamehour to 13'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = 'SkyrimClear'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.restoreav health 1000'
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = 'Tutorial Menu=hide'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setpos x 22997'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setpos y -27309'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setpos z -1276'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setangle x 0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setangle z 296'
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "pov"
+arg = 'third'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = 'player.removeallitems'
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = 'player.sexchange'
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "head-part"
+arg = 'KSHairdosSMP.esp|813'
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "mark"
+arg = 'walk-start'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "route"
+arg = '1:18800,-25000'
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 180
+do = "mark"
+arg = "walk-end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+
+[expect.flicker]
+max_spike = 1000
+max_tiles = 10000

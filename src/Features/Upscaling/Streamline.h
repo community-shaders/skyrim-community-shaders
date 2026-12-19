@@ -7,7 +7,9 @@
 
 // Streamline and community upscalers. DXVK mode: on DXVK's Vulkan device through full interposition. Native mode: on the native
 // device (Vulkan or D3D12), which BasicRHI creates through Streamline's manual hooking (DeviceCreateInfo::streamlineHost), with the
-// evaluate as a pass of the post stage (Upscaling's evaluate pass, ORGUpscaling::QueueEvaluate).
+// evaluate as a pass of the post stage (Upscaling's evaluate pass, ORGUpscaling::QueueEvaluate). System D3D11 (CS_NATIVE_D3D11=1):
+// DLSS on Streamline's D3D11 backend, recorded on the immediate context, and FSR on the FidelityFX SDK's D3D11 backend
+// (FidelityFXD3D11.h); sl.fsr and sl.xess have no D3D11 backend, and frame generation and Reflex are not offered there.
 
 class Streamline
 {
@@ -31,6 +33,16 @@ public:
 	bool InitializeForNative(uint64_t a_adapterLuid);
 
 	/**
+	 * @brief System D3D11, once the game's device exists: initializes Streamline's D3D11 backend for DLSS (manual hooking), hands it
+	 * a_device and resolves support on its adapter, and offers FSR through FidelityFXD3D11. Feature support is final afterwards,
+	 * whether or not Streamline could start.
+	 */
+	void InitializeForD3D11(ID3D11Device* a_device);
+
+	/** @brief Whether the upscalers run on the system D3D11 runtime (InitializeForD3D11). */
+	[[nodiscard]] bool IsD3D11() const { return d3d11; }
+
+	/**
 	 * @brief Native mode, after the device and before the first swap chain: unloads DLSS-G, which would otherwise attach to a swap
 	 * chain made without a presentation layer. The frame generation controller loads it again through a presentation replacement.
 	 */
@@ -50,7 +62,7 @@ public:
 	void SetNativeDevice(void* a_vkInstance, void* a_vkGetInstanceProcAddr, void* a_vkPhysicalDevice, uint64_t a_luid);
 
 	/** @brief Returns whether feature support is final for this session. */
-	[[nodiscard]] bool IsFeatureSupportResolved() const { return vulkanDeviceSet || unavailable; }
+	[[nodiscard]] bool IsFeatureSupportResolved() const { return vulkanDeviceSet || unavailable || d3d11; }
 	/** @brief Whether a guarded Streamline call faulted and frame generation must be torn down. */
 
 	/** @brief Disables interposition when no Streamline feature is configured. */
@@ -210,6 +222,7 @@ private:
 	bool triedInit = false;
 	bool initialized = false;
 	bool native = false;  // initialized for the native device (InitializeForNative): manual hooking, evaluates as external work
+	bool d3d11 = false;   // the system D3D11 runtime (InitializeForD3D11): DLSS on the immediate context, FSR on FidelityFXD3D11
 	std::vector<uint32_t> loadedFeatures;
 	std::wstring pluginDirectory;
 	bool vulkanDeviceSet = false;

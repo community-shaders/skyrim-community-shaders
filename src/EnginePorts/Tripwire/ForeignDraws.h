@@ -7,10 +7,12 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <vector>
 
 #include "EnginePorts/Tripwire/Tripwire.h"
 
@@ -72,7 +74,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	 * @brief The deferred context a context call made from a_caller goes to, or null when the call is the engine's or CS's, outside
 	 * guest mode, or with the switch off. a_draws marks a draw or dispatch, which makes the thread's list worth running. Any thread.
 	 */
-	ID3D11DeviceContext* For(const void* a_caller, bool a_draws);
+	ID3D11DeviceContext* For(const void* a_caller, bool a_draws, bool a_dispatches = false);
+
+	/**
+	* @brief Native mode, the calling thread, before another plugin's call on the side device's immediate context (a copy, update, map
+	* or query): the thread's open list runs there first when it holds dispatches and no draws. A plugin's compute (GPU physics, a
+	* solver) and the copies that read its results back then run in the order it made them, each list once. Without this the
+	* dispatches waited for the present with the overlay's draws, where a newer list replaced an older one that had not run, and the
+	* copies read whichever step ran last. A list with draws stays the overlay's.
+	*/
+	void RunCompute();
 
 	/**
 	 * @brief A foreign OMSetRenderTargets on a_context: handle render targets become the overlay target. A handle depth view becomes
@@ -129,6 +140,56 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	/** @brief Native mode, a plugin's CreateDepthStencilView on the side device: on an engine texture, a view of its mirror. */
 	HRESULT CreateSideDepthStencilView(ID3D11Resource* a_resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* a_desc, ID3D11DepthStencilView** a_out);
 
+	/** @brief A side-device texture's description and the bytes of each mip level, as ReadSideTexture copies them. */
+	struct SideTextureContents
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		std::vector<std::vector<std::byte>> levels;
+		std::vector<UINT> rowPitches;
+	};
+
+	/**
+	 * @brief Native mode: when a_texture is another plugin's texture on the side device, copies its levels to the CPU (a staging
+	 * copy and a wait on the side device) and returns true. Native cannot read a side texture, so a CS object handed one (a GFx
+	 * texture a plugin inits from its own D3D11 texture) keeps a native copy made from these bytes. False for anything else: a
+	 * handle, guest mode, a texture array or a multisampled texture. Any thread.
+	 */
+	bool ReadSideTexture(ID3D11Texture2D* a_texture, SideTextureContents& a_out);
+
+	/** @brief Called with a watched side texture's new contents, on the render thread at native's present. */
+	using SideContentsCallback = std::function<void(const SideTextureContents&)>;
+
+	/**
+	 * @brief Native mode: watches a side texture another plugin may keep writing (rendering into it, UpdateSubresource, Map, copies,
+	 * clears), so a native copy of it can follow. A write on the side immediate context marks it at once; a write recorded in a
+	 * plugin's list marks it when native's present runs the list. At each present a marked texture is copied into a staging
+	 * texture on the side device, and the copy is read without waiting once the GPU finished it, at a later present, and handed
+	 * to a_onContents. A texture nothing writes costs nothing. Writes through the side device's own context, which a plugin can
+	 * only reach past the engine's handles, are not seen. Returns a token for UnwatchSideTexture, 0 off native mode. Any thread.
+	 */
+	std::uint64_t WatchSideTexture(ID3D11Texture2D* a_texture, SideContentsCallback a_onContents);
+
+	/** @brief Ends a watch. Its callback is not called after this returns. Any thread. */
+	void UnwatchSideTexture(std::uint64_t a_token);
+
+	/** @brief A plugin's write to a_resource on the side immediate context (a copy, update or unmap into it). Cheap when nothing is watched. */
+	void NoteSideWrite(ID3D11Resource* a_resource);
+
+	/** @brief Notes a plugin's write into a_resource on the side immediate context when it leaves scope, after the call made it. */
+	struct SideWrite
+	{
+		explicit SideWrite(ID3D11Resource* a_resource) noexcept :
+			resource(a_resource) {}
+		~SideWrite() { NoteSideWrite(resource); }
+		SideWrite(const SideWrite&) = delete;
+		SideWrite& operator=(const SideWrite&) = delete;
+
+		ID3D11Resource* resource;
+	};
+
+	/** @brief A plugin's write through a_view recorded in its thread's open list (a render target or UAV bind, a clear, mips). */
+	void NoteListWrite(ID3D11View* a_view);
+
 	/** @brief Native mode: the side device a device call from a_caller goes to, or null when the call is not another plugin's. */
 	ID3D11Device* NativeDevice(const void* a_caller);
 
@@ -175,10 +236,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 		return !getter && a_name.find("PrivateData") == std::string_view::npos && a_name != "FinishCommandList";
 	}
 
-	/** @brief Whether a context method draws (or dispatches): a list with one is run. */
+	/** @brief Whether a context method draws: a list with one is run at the present, into the overlay. */
 	constexpr bool Draws(std::string_view a_name)
 	{
-		return a_name.starts_with("Draw") || a_name.starts_with("Dispatch") || a_name == "ExecuteCommandList";
+		return a_name.starts_with("Draw") || a_name == "ExecuteCommandList";
+	}
+
+	/** @brief Whether a context method dispatches compute: a list with one and no draw runs in call order (RunCompute). */
+	constexpr bool Dispatches(std::string_view a_name)
+	{
+		return a_name.starts_with("Dispatch");
 	}
 
 	/**

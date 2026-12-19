@@ -1,6 +1,7 @@
 // The actor and object families of the simulation publication. See WriterPublish.h.
 
 #include "SceneRenderer/Gpu/WriterPublish.h"
+#include "PoseWatch.h"
 
 #include "SceneRenderer/EngineAccess/Lifetime.h"
 #include "SceneRenderer/EngineAccess/LiveReads.h"
@@ -21,6 +22,7 @@
 #include "Simulation/Publication.h"
 #include "Simulation/PublicationTimes.h"
 #include "Simulation/Step.h"
+#include "StallProbe.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
 
@@ -259,6 +261,53 @@ namespace SceneRenderer::WriterPublish
 				return true;
 			}
 
+			// The pose watch's mixed-record count (NoteMixed), per source.
+			struct MixedCounts
+			{
+				std::atomic<std::uint64_t> moving{ 0 }, mixed{ 0 }, staleBones{ 0 };
+			};
+			std::array<MixedCounts, kSources> g_mixed;
+			std::mutex g_mixedLock;
+			std::string g_mixedExample;
+
+			/**
+			* @brief The pose watch: a record of an actor that moved since its previous record should hold no bone at the previous
+			* record's value, since every bone's world moves with the actor. A record with some bones moved and some not mixes two poses.
+			*/
+			void NoteMixed(const ActorRecord& a_record, const ActorRecord& a_previous)
+			{
+				if (a_record.vitals.position.GetDistance(a_previous.vitals.position) < 1.0f)
+					return;
+				auto& counts = g_mixed[static_cast<std::size_t>(a_record.source)];
+				counts.moving.fetch_add(1, std::memory_order_relaxed);
+				std::uint32_t stale = 0, moved = 0;
+				const RE::BSGeometry* staleGeometry = nullptr;
+				std::uint32_t staleBone = 0;
+				for (const auto& geometry : a_record.geometries) {
+					const auto* before = a_previous.Find(geometry.geometry);
+					if (!geometry.paletteRows || !before || before->paletteRows != geometry.paletteRows || before->bonesStale || geometry.bonesStale)
+						continue;
+					for (std::uint32_t b = 0; b < geometry.paletteRows; b += kRowsPerBone) {
+						const bool same = std::memcmp(&a_record.palette[geometry.paletteAt + b], &a_previous.palette[before->paletteAt + b],
+											  kRowsPerBone * sizeof(std::array<float, 4>)) == 0;
+						if (same && !staleGeometry) {
+							staleGeometry = geometry.geometry;
+							staleBone = b / kRowsPerBone;
+						}
+						(same ? stale : moved) += 1;
+					}
+				}
+				if (!stale || !moved)
+					return;
+				counts.mixed.fetch_add(1, std::memory_order_relaxed);
+				counts.staleBones.fetch_add(stale, std::memory_order_relaxed);
+				std::scoped_lock guard(g_mixedLock);
+				const auto* skin = staleGeometry->GetGeometryRuntimeData().skinInstance.get();
+				const auto* bone = skin && skin->bones ? skin->bones[staleBone] : nullptr;
+				g_mixedExample = fmt::format("{:08X} {}: {} of {} bones unmoved, first '{}' of '{}'", a_record.formID, kSourceNames[static_cast<std::size_t>(a_record.source)],
+					stale, stale + moved, bone ? bone->name.c_str() : "?", staleGeometry->name.c_str());
+			}
+
 			// The mount the player's body runs (its per-actor job on the main thread): it steps with the player. Null when none.
 			std::atomic<const void*> g_mainMount{ nullptr };
 
@@ -436,6 +485,8 @@ namespace SceneRenderer::WriterPublish
 				c.records.fetch_add(1, std::memory_order_relaxed);
 				c.geometries.fetch_add(record->geometries.size(), std::memory_order_relaxed);
 				c.paletteRows.fetch_add(record->palette.size(), std::memory_order_relaxed);
+				if (PoseWatch::On() && previous)
+					NoteMixed(*record, *previous);
 				std::shared_ptr<const ActorRecord> published = std::move(record);
 				{
 					auto& shard = NewestOf(a_actor);
@@ -584,10 +635,11 @@ namespace SceneRenderer::WriterPublish
 			* which the index lock keeps alive. Each skin instance is compared once: RaceMenu's overlays share the body's.
 			*/
 			template <class Targets>
-			bool BonesMoved(const ActorRecord& a_record, const RE::Actor& a_actor, const Targets& a_targets)
+			bool BonesMoved(const ActorRecord& a_record, const RE::Actor& a_actor, const Targets& a_targets, const RE::BSGeometry** a_moved = nullptr)
 			{
 				thread_local std::vector<const RE::NiSkinInstance*> t_skins;
 				t_skins.clear();
+				std::uint32_t movedRows = 0;
 				for (const auto& geometry : a_record.geometries) {
 					if (!geometry.paletteRows || geometry.bonesStale || std::ranges::find(a_targets, geometry.geometry, &Target::geometry) == a_targets.end())
 						continue;
@@ -608,11 +660,19 @@ namespace SceneRenderer::WriterPublish
 							continue;
 						std::array<float, 4> rows[kRowsPerBone];
 						BoneRows(*world, data->GetBoneDataSkinToBone(i), rows);
-						if (std::memcmp(rows, published + std::size_t(i) * kRowsPerBone, sizeof(rows)) != 0)
-							return true;
+						if (std::memcmp(rows, published + std::size_t(i) * kRowsPerBone, sizeof(rows)) != 0) {
+							if (!a_moved)
+								return true;
+							// The measurement's watch: the moved skin with the fewest bones (hair or cloth rather than the body).
+							if (!movedRows || geometry.paletteRows < movedRows) {
+								*a_moved = geometry.geometry;
+								movedRows = geometry.paletteRows;
+							}
+							break;
+						}
 					}
 				}
-				return false;
+				return movedRows != 0;
 			}
 
 			/**
@@ -629,6 +689,9 @@ namespace SceneRenderer::WriterPublish
 					return;
 				thread_local std::vector<RE::Actor*> t_moved;
 				t_moved.clear();
+				// The presentation measurement's watched actors name a moved skin each.
+				const bool probe = StallProbe::On();
+				const std::uint32_t watchedNpc = probe ? StallProbe::WatchedNpc() : 0u;
 				{
 					std::shared_lock guard(indexLock);
 					for (const auto& [key, targets] : index) {
@@ -636,8 +699,12 @@ namespace SceneRenderer::WriterPublish
 						if (!record)
 							continue;
 						auto* actor = RE::TESForm::LookupByID<RE::Actor>(record->formID);
-						if (actor && static_cast<const RE::TESObjectREFR*>(actor) == key && actor->Is3DLoaded() && BonesMoved(*record, *actor, targets))
+						const RE::BSGeometry* moved = nullptr;
+						if (actor && static_cast<const RE::TESObjectREFR*>(actor) == key && actor->Is3DLoaded() && BonesMoved(*record, *actor, targets, probe && (record->formID == 0x14 || record->formID == watchedNpc) ? &moved : nullptr)) {
 							t_moved.push_back(actor);
+							if (moved)
+								StallProbe::OnPhysicsSkin(record->formID, moved);
+						}
 					}
 				}
 				for (auto* actor : t_moved)
@@ -1268,6 +1335,57 @@ namespace SceneRenderer::WriterPublish
 		for (std::uint32_t i = 0; i < bones; ++i)
 			Actors::BoneRows(*skin->boneWorldTransforms[i], data->GetBoneDataSkinToBone(i), a_out.data() + std::size_t(i) * Actors::kRowsPerBone);  // lifetime-ok: as above
 		return true;
+	}
+
+	RecordLag AuditRecordLag(const RE::TESObjectREFR& a_actor)
+	{
+		RecordLag out;
+		const auto record = Actors::Newest(&a_actor);
+		if (!record)
+			return out;
+		out.seq = record->seq;
+		thread_local std::vector<std::array<float, 4>> t_rows;
+		for (const auto& geometry : record->geometries) {
+			if (!geometry.paletteRows || geometry.bonesStale || !geometry.geometry)
+				continue;
+			if (!SamplePaletteRows(*geometry.geometry, t_rows) || t_rows.size() != geometry.paletteRows ||
+				std::size_t(geometry.paletteAt) + geometry.paletteRows > record->palette.size())
+				continue;
+			const auto* skin = geometry.geometry->GetGeometryRuntimeData().skinInstance.get();
+			++out.geometries;
+			const std::uint32_t bones = geometry.paletteRows / Actors::kRowsPerBone;
+			out.bones += bones;
+			for (std::uint32_t b = 0; b < bones; ++b) {
+				float delta = 0.0f;
+				for (std::uint32_t r = 0; r < Actors::kRowsPerBone; ++r) {
+					const auto& was = record->palette[geometry.paletteAt + b * Actors::kRowsPerBone + r];
+					const auto& now = t_rows[b * Actors::kRowsPerBone + r];
+					delta = (std::max)(delta, std::abs(was[3] - now[3]));
+				}
+				if (delta <= 1e-4f)
+					continue;
+				++out.differing;
+				if (delta > out.maxDelta) {
+					out.maxDelta = delta;
+					const auto* bone = skin && skin->bones ? skin->bones[b] : nullptr;
+					out.worstBone = bone ? bone->name.c_str() : "?";
+				}
+			}
+		}
+		return out;
+	}
+
+	std::string TakeMixedRecordLine()
+	{
+		std::string line = "mixed records (moved actors, some bones unmoved):";
+		for (std::size_t k = 0; k < Actors::kSources; ++k) {
+			auto& counts = Actors::g_mixed[k];
+			line += fmt::format(" {} {} of {} ({} bones)", Actors::kSourceNames[k], counts.mixed.exchange(0, std::memory_order_relaxed),
+				counts.moving.exchange(0, std::memory_order_relaxed), counts.staleBones.exchange(0, std::memory_order_relaxed));
+		}
+		std::scoped_lock guard(Actors::g_mixedLock);
+		line += "; last: " + std::exchange(Actors::g_mixedExample, std::string{});
+		return line;
 	}
 
 	void SetBodiesSampler(BodiesFn a_sample)

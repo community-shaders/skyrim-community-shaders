@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -195,6 +196,14 @@ namespace StallProbe
 			std::array<const void*, kWatched> watchedGeometry{};
 			std::array<std::uint32_t, kWatched> watchedRows{};
 			std::array<std::atomic<std::uint64_t>, kWatched> watchedBlock{};
+			std::array<std::int64_t, kWatched> watchedSeenNs{};  // the watched geometry's last sample, steady ns
+			// Every palette block of the player's skins, by offset: rows and the last sample, steady ns. Under watchMutex.
+			std::map<std::uint32_t, std::pair<std::uint32_t, std::int64_t>> playerBlocks;
+			// The player's and the watched NPC's skin HDT-SMP moved (OnPhysicsSkin), keys; under watchMutex.
+			std::array<const void*, 2> physicsSkin{};
+			// The watched texture transform's draws (OnTextureWatch), in upload order.
+			std::mutex textureMutex;
+			std::vector<TextureWatch> textures;
 			std::unique_ptr<DrawnRows[]> drawnRows = std::make_unique<DrawnRows[]>(kDrawnRows);
 		};
 
@@ -317,11 +326,11 @@ namespace StallProbe
 					out << ",m." << name;
 				out << ",newest_camera_ns,newest_present_ns,poll_ns,up_start_ns,up_end_ns,capture_ns,yaw,pitch,drawn_yaw,drawn_pitch";
 				// The presentation measurement: blank where a render has no value (no blend yet, no watched row, no upload).
-				out << ",values_seq,alpha_main,alpha_lane,cam_x,cam_y,cam_z,player_x,player_y,player_z,npc_x,npc_y,npc_z";
+				out << ",values_seq,alpha_main,alpha_lane,cam_x,cam_y,cam_z,player_x,player_y,player_z,npc_x,npc_y,npc_z,phys_x,phys_y,phys_z,nphys_x,nphys_y,nphys_z";
 				for (const auto* name : kPointNames)
 					out << ',' << name << "_x," << name << "_y," << name << "_z";
 				// The watched bodies' headings in radians, drawn and in their newest blend sample.
-				out << ",player_heading,player_heading_newest,npc_heading,npc_heading_newest";
+				out << ",player_heading,player_heading_newest,npc_heading,npc_heading_newest,phys_heading,phys_heading_newest,nphys_heading,nphys_heading_newest";
 				out << ",render_cpu_us,submit_cpu_us,reloc.seal,reloc.commit,reloc.poll,reloc.wait,reloc.queue,reloc.switch,reloc.submit,reloc.queued,reloc.switched,reloc.waits";
 				// The whole rotations, which have no singular heading at the vertical: the cameras' forward and right axes.
 				for (const auto* name : { "snap", "drawn" })
@@ -424,6 +433,14 @@ namespace StallProbe
 						<< r.thread << ',' << kGroupPartNames[static_cast<std::size_t>(r.part)] << ',' << r.id << ',' << r.value << ',' << r.value2 << ",\""
 						<< (r.name ? r.name : "") << "\"\n";
 				}
+			}
+			{
+				std::ofstream out(directory / "stall-texture.csv");
+				out << "ns,present,alpha,from_time,to_time,newest_time,u,v,newest_u,newest_v,blend,jump,key,jumps,lerps\n";
+				std::scoped_lock lock(s.textureMutex);
+				for (const auto& t : s.textures)
+					out << t.ns << ',' << t.present << ',' << t.alpha << ',' << t.fromTime << ',' << t.toTime << ',' << t.newestTime << ',' << t.u << ',' << t.v << ','
+						<< t.newestU << ',' << t.newestV << ',' << int(t.blend) << ',' << int(t.jump) << ',' << t.key << ',' << t.jumps << ',' << t.lerps << '\n';
 			}
 			{
 				std::ofstream out(directory / "stall-looks.csv");
@@ -774,6 +791,11 @@ namespace StallProbe
 		s.watchedGeometry[k] = nullptr;
 		s.watchedRows[k] = 0;
 		s.watchedBlock[k].store(0, std::memory_order_relaxed);
+		const auto physics = static_cast<std::size_t>(WatchedRow::NpcPhysics);
+		s.physicsSkin[1] = nullptr;
+		s.watchedGeometry[physics] = nullptr;
+		s.watchedRows[physics] = 0;
+		s.watchedBlock[physics].store(0, std::memory_order_relaxed);
 		s.watchedNpc.store(a_formID, std::memory_order_release);
 	}
 
@@ -796,14 +818,73 @@ namespace StallProbe
 		                                                                                                                                 WatchedRow::kCount;
 		if (row == WatchedRow::kCount)
 			return;
-		// The geometry with the most bones (the body) keeps the watch; a later sample of it updates its block.
+		{
+			std::scoped_lock lock(s.watchMutex);
+			if (row == WatchedRow::Player)
+				s.playerBlocks[a_boneOffset] = { a_boneRows, SteadyNs() };
+			const std::size_t who = row == WatchedRow::Player ? 0 : 1;
+			if (a_geometry && a_geometry == s.physicsSkin[who]) {
+				const auto physics = static_cast<std::size_t>(who ? WatchedRow::NpcPhysics : WatchedRow::PlayerPhysics);
+				s.watchedGeometry[physics] = a_geometry;
+				s.watchedRows[physics] = a_boneRows;
+				s.watchedBlock[physics].store((std::uint64_t(a_boneOffset) << 32) | a_boneRows, std::memory_order_release);
+				return;
+			}
+		}
+		// The geometry with the most bones (the body) keeps the watch while it is sampled; a later sample of it updates its block. One
+		// not sampled for a second (unequipped, or the 3D rebuilt) gives the watch up.
 		const auto k = static_cast<std::size_t>(row);
+		const auto now = SteadyNs();
 		std::scoped_lock lock(s.watchMutex);
-		if (s.watchedGeometry[k] != a_geometry && a_boneRows <= s.watchedRows[k])
+		if (s.watchedGeometry[k] != a_geometry && a_boneRows <= s.watchedRows[k] && now - s.watchedSeenNs[k] < 1'000'000'000)
 			return;
+		s.watchedSeenNs[k] = now;
 		s.watchedGeometry[k] = a_geometry;
 		s.watchedRows[k] = a_boneRows;
 		s.watchedBlock[k].store((std::uint64_t(a_boneOffset) << 32) | a_boneRows, std::memory_order_release);
+	}
+
+	void OnPhysicsSkin(std::uint32_t a_formID, const void* a_geometry) noexcept
+	{
+		if (!On() || !a_geometry)
+			return;
+		auto& s = *g_state;
+		const std::size_t who = a_formID == 0x14 ? 0 : a_formID && a_formID == s.watchedNpc.load(std::memory_order_acquire) ? 1 : 2;
+		if (who > 1)
+			return;
+		std::scoped_lock lock(s.watchMutex);
+		// The newest skin named takes the watch: one moved while its 3D attached may be gone since.
+		s.physicsSkin[who] = a_geometry;
+	}
+
+	void OnTextureWatch(const TextureWatch& a_watch) noexcept
+	{
+		if (!On())
+			return;
+		auto& s = *g_state;
+		std::scoped_lock lock(s.textureMutex);
+		// About half an hour at 144 renders a second.
+		if (s.textures.size() < (1u << 18))
+			s.textures.push_back(a_watch);
+	}
+
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> PlayerBlocks() noexcept
+	{
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+		if (!On())
+			return out;
+		auto& s = *g_state;
+		const auto now = SteadyNs();
+		std::scoped_lock lock(s.watchMutex);
+		for (auto it = s.playerBlocks.begin(); it != s.playerBlocks.end();) {
+			if (now - it->second.second > 1'000'000'000) {
+				it = s.playerBlocks.erase(it);
+				continue;
+			}
+			out.emplace_back(it->first, it->second.first);
+			++it;
+		}
+		return out;
 	}
 
 	std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow a_row) noexcept

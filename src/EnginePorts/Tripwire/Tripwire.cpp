@@ -1363,11 +1363,29 @@ namespace RenderGraph::Engine::Tripwire
 		return static_cast<InputLayoutHandle*>(static_cast<ID3D11InputLayout*>(object))->elements;
 	}
 
+	namespace
+	{
+		/**
+		 * @brief The handle at the end of a_core's chain of wrapped handles, with a_object set to it. A handle can wrap another one:
+		 * native's kFRAMEBUFFER field wraps the back buffer handle the native swap chain gave the engine. Either a D3D11 object or no
+		 * object at all lies below the last handle, never another handle, so its Wrapped() is what callers outside Tripwire may use.
+		 */
+		const HandleCore* Innermost(const HandleCore* a_core, IUnknown*& a_object)
+		{
+			for (auto* inner = Detail::CoreOf(a_core->Wrapped()); inner; inner = Detail::CoreOf(a_core->Wrapped())) {
+				a_object = a_core->Wrapped();
+				a_core = inner;
+			}
+			return a_core;
+		}
+	}
+
 	IUnknown* WrappedObject(IUnknown* a_object)
 	{
 		const auto* core = Detail::CoreOf(a_object);
 		if (!core)
 			return a_object;
+		core = Innermost(core, a_object);
 		if (!core->Wrapped()) {
 			static std::array<std::atomic<bool>, kKinds> warned{};
 			if (!warned[static_cast<std::size_t>(core->kind)].exchange(true))
@@ -1383,6 +1401,7 @@ namespace RenderGraph::Engine::Tripwire
 		const auto* core = Detail::CoreOf(a_object);
 		if (!core)
 			return a_object;
+		core = Innermost(core, a_object);
 		if (!core->Wrapped()) {
 			// Native mode has no D3D11 below the handles, so the handle is the object.
 			if (Native::Active())

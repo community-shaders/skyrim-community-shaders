@@ -1433,7 +1433,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "<version>, with native D3D12: load the Agility SDK of that D3D12SDKVersion (D3D12Core.dll from CS_ORG_D3D12_SDK_PATH, else Data/SKSE/Plugins/CommunityShaders/D3D12). Unset: the system runtime"
+			"description": "0|1|<version>, with native D3D12: force the system runtime (0), the shipped Agility SDK (1), or the Agility SDK of that D3D12SDKVersion from CS_ORG_D3D12_SDK_PATH (else Data/SKSE/Plugins/CommunityShaders/D3D12). Unset: the system runtime when it has ID3D12Device10, else the shipped SDK"
 		},
 		{
 			"name": "CS_ORG_D3D12_SDK_PATH",
@@ -1444,6 +1444,20 @@
 			"kind": "diagnostic",
 			"family": "org",
 			"description": "the folder CS_ORG_D3D12_SDK loads D3D12Core.dll from"
+		},
+		{
+			"name": "CS_ORG_D3D12_SIMULATE",
+			"key": "",
+			"type": "enum",
+			"default": "off",
+			"choices": [
+				"off",
+				"win10",
+				"win10-old"
+			],
+			"kind": "test",
+			"family": "org",
+			"description": "win10: the D3D12 runtime choice sees a system runtime without ID3D12Device10 and loads the shipped Agility SDK; win10-old: without ID3D12SDKConfiguration1 too, so DirectX 12 falls back to Vulkan"
 		},
 		{
 			"name": "CS_ORG_DEFRAG",
