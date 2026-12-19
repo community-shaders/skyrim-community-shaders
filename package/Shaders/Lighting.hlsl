@@ -2782,6 +2782,24 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		shadowColor = TexShadowMaskSampler.Sample(SampShadowMaskSampler, shadowUV);
 	}
 
+#	if !defined(DEFERRED) && defined(VOLUMETRIC_SHADOWS)
+	// The shadow mask holds the sun's shadow for the depth buffer's surface. A blended draw that takes it (Assume_Shadowmask,
+	// as hair has) draws over another surface, so where it lies well in front of that surface the mask is the other
+	// surface's: a hair fringe in shade over sunlit ground would take the ground's sunlight. There the sun's shadow is
+	// looked up at the fragment itself.
+	[branch] if (inWorld && !inReflection && ShadowSampling::HasDirectionalShadows() &&
+				 (PixelDescriptor() & Permutation::LightingFlags::DefShadow) && (PixelDescriptor() & Permutation::LightingFlags::ShadowDir))
+	{
+		// Hair lies a few units off the scalp the mask was made for; a surface further behind is another object.
+		static const float kMaskSurfaceTolerance = 16.0;
+		if (SharedData::GetScreenDepth(screenUV) - viewPosition.z > kMaskSurfaceTolerance) {
+			float fragmentShadow;
+			ShadowSampling::GetLightingShadow(input.WorldPosition.xyz, fragmentShadow);
+			shadowColor.x = fragmentShadow;
+		}
+	}
+#	endif
+
 	float projectedMaterialWeight = 0;
 
 	float projWeight = 0;
