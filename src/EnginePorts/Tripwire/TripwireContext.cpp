@@ -139,6 +139,7 @@ namespace RenderGraph::Engine::Tripwire
 		TW_CONTEXT_SITE(Unmap);
 		if (ForeignDraws::Unmap(a_resource, a_subresource))
 			return;
+		const ForeignDraws::SideWrite twWrite(twNative && ForeignDraws::NativeImmediate(twCaller) ? a_resource : nullptr);
 		TW_FOREIGN_IMMEDIATE(return, Unmap(a_resource, a_subresource), a_resource);
 		if (DropsUnbacked("Unmap", false, { a_resource }))
 			return;
@@ -204,6 +205,7 @@ namespace RenderGraph::Engine::Tripwire
 			TW_CONTEXT_FORWARD(UpdateSubresource, Detail::UnwrapAt(a_resource, twSite), a_subresource, a_box, a_data, a_rowPitch, a_depthPitch);
 			return;
 		}
+		const ForeignDraws::SideWrite twWrite(twNative && ForeignDraws::NativeImmediate(twCaller) ? a_resource : nullptr);
 		TW_FOREIGN_IMMEDIATE(return, UpdateSubresource(a_resource, a_subresource, a_box, a_data, a_rowPitch, a_depthPitch), a_resource);
 		TW_FOREIGN_GUEST_WRITE(return, a_resource);
 		if (DropsUnbacked("UpdateSubresource", false, { a_resource }))
@@ -216,6 +218,7 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::CopyResource(ID3D11Resource* a_destination, ID3D11Resource* a_source)
 	{
 		TW_CONTEXT_SITE(CopyResource);
+		const ForeignDraws::SideWrite twWrite(twNative && ForeignDraws::NativeImmediate(twCaller) ? a_destination : nullptr);
 		TW_FOREIGN_IMMEDIATE(return, CopyResource(a_destination, a_source), a_destination, a_source);
 		TW_FOREIGN_GUEST_WRITE(return, a_destination);
 		if (DropsUnbacked("CopyResource", false, { a_destination, a_source }))
@@ -231,6 +234,7 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11Resource* a_source, UINT a_sourceSubresource, const D3D11_BOX* a_box)
 	{
 		TW_CONTEXT_SITE(CopySubresourceRegion);
+		const ForeignDraws::SideWrite twWrite(twNative && ForeignDraws::NativeImmediate(twCaller) ? a_destination : nullptr);
 		TW_FOREIGN_IMMEDIATE(return, CopySubresourceRegion(a_destination, a_destinationSubresource, a_x, a_y, a_z, a_source, a_sourceSubresource, a_box),
 			a_destination, a_source);
 		TW_FOREIGN_GUEST_WRITE(return, a_destination);
@@ -245,6 +249,10 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::GenerateMips(ID3D11ShaderResourceView* a_view)
 	{
 		TW_CONTEXT_SITE(GenerateMips);
+		winrt::com_ptr<ID3D11Resource> twMipsResource;
+		if (twNative && a_view && !IsHandle(a_view) && ForeignDraws::NativeImmediate(twCaller))
+			a_view->GetResource(twMipsResource.put());
+		const ForeignDraws::SideWrite twWrite(twMipsResource.get());
 		TW_FOREIGN_IMMEDIATE(return, GenerateMips(a_view), a_view);
 		TW_FOREIGN_GUEST_WRITE(return, a_view);
 		if (DropsUnbacked("GenerateMips", false, { a_view }))
@@ -258,8 +266,10 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_CONTEXT_SITE(ClearRenderTargetView);
 		if (auto* const twForeign = ForeignDraws::For(twCaller, false)) {
-			if (!IsHandle(a_view))
+			if (!IsHandle(a_view)) {
 				twForeign->ClearRenderTargetView(a_view, a_color);
+				ForeignDraws::NoteListWrite(a_view);
+			}
 			return;
 		}
 		if (DropsUnbacked("ClearRenderTargetView", true, { a_view }))
@@ -273,8 +283,10 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_CONTEXT_SITE(ClearUnorderedAccessViewUint);
 		if (auto* const twForeign = ForeignDraws::For(twCaller, false)) {
-			if (!IsHandle(a_view))
+			if (!IsHandle(a_view)) {
 				twForeign->ClearUnorderedAccessViewUint(a_view, a_values);
+				ForeignDraws::NoteListWrite(a_view);
+			}
 			return;
 		}
 		if (DropsUnbacked("ClearUnorderedAccessViewUint", true, { a_view }))
@@ -288,8 +300,10 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_CONTEXT_SITE(ClearUnorderedAccessViewFloat);
 		if (auto* const twForeign = ForeignDraws::For(twCaller, false)) {
-			if (!IsHandle(a_view))
+			if (!IsHandle(a_view)) {
 				twForeign->ClearUnorderedAccessViewFloat(a_view, a_values);
+				ForeignDraws::NoteListWrite(a_view);
+			}
 			return;
 		}
 		if (DropsUnbacked("ClearUnorderedAccessViewFloat", true, { a_view }))
@@ -565,7 +579,14 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::CSSetUnorderedAccessViews(UINT a_start, UINT a_count, ID3D11UnorderedAccessView* const* a_views, const UINT* a_initialCounts)
 	{
-		TW_FOREIGN(CSSetUnorderedAccessViews, CSSetUnorderedAccessViews(a_start, a_count, twUnwrap.Array(a_views, a_count), a_initialCounts));
+		if (auto* const twForeign = ForeignDraws::For(Detail::ThroughPatches(_ReturnAddress()), false)) {
+			// A UAV of a watched side texture: the list writes it.
+			for (UINT i = 0; a_views && i < a_count; ++i)
+				if (a_views[i] && !IsHandle(a_views[i]))
+					ForeignDraws::NoteListWrite(a_views[i]);
+			[[maybe_unused]] ForeignDraws::Unwrapper twUnwrap;
+			return twForeign->CSSetUnorderedAccessViews(a_start, a_count, twUnwrap.Array(a_views, a_count), a_initialCounts);
+		}
 		Store(bindings.csUavs, a_start, a_count, a_views);
 	}
 

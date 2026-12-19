@@ -50,6 +50,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		// CS's own, past the D3D1x layout.
 		std::uint8_t* mapped;  // Map's CPU copy of every level, null when not mapped
 		std::uint32_t mappedSize;
+		std::uint64_t sideWatch;  // ForeignDraws' watch of the side texture a SideCopy texture follows, 0 for none
 		// Diagnostics (UiResources::CensusCsv, the capture's ui/ folder).
 		std::uint64_t serial;                           // creation order, one more per CS texture
 		std::uint8_t made;                              // TextureMade: how its data was last made
@@ -139,6 +140,7 @@ namespace RenderGraph::Engine::Scaleform::UiResources
 		Image,     // InitTexture from a GImage
 		Dynamic,   // InitDynamicTexture (the glyph cache, filter and render targets)
 		External,  // InitTexture from an engine texture
+		SideCopy,  // InitTexture from another plugin's side-device texture, kept as a native copy of its contents
 	};
 
 	/** @brief Why a CS texture's last Init made no data (Texture::failed). */

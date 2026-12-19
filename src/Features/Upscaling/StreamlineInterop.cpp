@@ -4,6 +4,7 @@
 
 #include "StreamlineInternal.h"
 
+#include "../../Globals.h"
 #include "../../RenderGraph/Native/Native.h"
 #include "ORGUpscaling.h"
 
@@ -263,6 +264,42 @@ sl::Result cs_EvaluateFeatureCore(sl::Feature a_feature, const sl::ViewportHandl
 		const sl::Result constantsRes = g_sl.slSetConstants(consts, *token, a_viewport);
 		if (constantsRes != sl::Result::eOk)
 			return constantsRes;
+	}
+
+	// System D3D11: Streamline's D3D11 backend takes the resources as they are and records on the immediate context.
+	if (Streamline::GetSingleton()->IsD3D11()) {
+		if (!a_colorIn || !a_colorOut || !a_depth || !a_motionVectors)
+			return sl::Result::eErrorMissingInputParameter;
+		sl::Resource colorInRes{ sl::ResourceType::eTex2d, a_colorIn, 0 };
+		sl::Resource colorOutRes{ sl::ResourceType::eTex2d, a_colorOut, 0 };
+		sl::Resource depthRes{ sl::ResourceType::eTex2d, a_depth, 0 };
+		sl::Resource mvecRes{ sl::ResourceType::eTex2d, a_motionVectors, 0 };
+		sl::Extent renderExtent{ 0, 0, a_renderWidth, a_renderHeight };
+		sl::Extent outputExtent{ 0, 0, a_outputWidth, a_outputHeight };
+		const sl::ResourceTag tags[] = {
+			{ &colorInRes, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExtent },
+			{ &colorOutRes, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outputExtent },
+			{ &depthRes, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExtent },
+			{ &mvecRes, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExtent },
+		};
+		auto* context = globals::d3d::context;
+		if (const sl::Result tagRes = g_sl.slSetTagForFrame(*token, a_viewport, tags, static_cast<uint32_t>(std::size(tags)), context);
+			tagRes != sl::Result::eOk) {
+			logger::error("[Streamline] slSetTagForFrame failed for feature {} viewport {} (result {})", static_cast<uint32_t>(a_feature), vpId,
+				static_cast<int>(tagRes));
+			return tagRes;
+		}
+		const sl::BaseStructure* inputs[] = { &a_viewport };
+		sl::Result evalRes = g_sl.slEvaluateFeature(a_feature, *token, inputs, static_cast<uint32_t>(std::size(inputs)), context);
+		if (evalRes == sl::Result::eWarnOutOfVRAM)
+			evalRes = sl::Result::eOk;
+		if (evalRes == sl::Result::eOk) {
+			if (a_outputReady)
+				*a_outputReady = true;
+			if (vpId < 2)
+				s_evalFrameByVp[vpId] = g_sl.renderFrameId.load(std::memory_order_acquire);
+		}
+		return evalRes;
 	}
 
 	VkDevice vkDevice = dxvk->GetDevice();

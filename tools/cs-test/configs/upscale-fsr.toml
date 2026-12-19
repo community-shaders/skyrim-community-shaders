@@ -1,0 +1,48 @@
+# FSR at Quality on the autoloaded save, one shot once it has settled. The log shows whether the evaluate ran ("FSR evaluate
+# result=0" through Streamline, "FSR (FidelityFX D3D11) evaluate ok" in System D3D11) and the shot whether its output reached
+# the frame. Compose it: d3d11+upscale-fsr, d3d11+upscale-fsr --set env.CS_NATIVE_D3D11=1, native-vulkan+upscale-fsr.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "fsr"
+wait = "elapsed"
+wait_s = 8
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["fsr"]

@@ -1,0 +1,30 @@
+# A GFx texture another plugin inits from its own D3D11 texture (PNG icon injectors do this for inventory icons, live maps keep
+# drawing into theirs). In native mode that texture is on the side device, which native cannot read. `call scaleform.side-texture`
+# makes one as a plugin would, fails when the CS texture gets no view (the replay would leave its draws out, "a draw of a texture
+# without a view"), then writes new contents into it. `call scaleform.side-texture=check` fails unless those contents reached the
+# CS texture.
+# Compose it: native-vulkan+ui-side-texture, native-d3d12+ui-side-texture.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "call"
+arg = "scaleform.side-texture"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "call"
+arg = "scaleform.side-texture=check"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"

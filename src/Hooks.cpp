@@ -2041,10 +2041,8 @@ namespace Hooks
 		// AMD's counter library must exist before the device (D3D11) or its queues (Vulkan), and DXVK's device must enable its
 		// driver extensions: both happen here or not at all (only when a capture is asked for at startup).
 		GpuCounters::BeforeDeviceCreation();
-		if (nativeMode) {
-			globals::features::upscaling.loaded = false;
-			logger::info("[Native] CS_NATIVE_D3D11=1: DXVK + upscaling disabled, using system d3d11/dxgi");
-		}
+		if (nativeMode)
+			logger::info("[Native] CS_NATIVE_D3D11=1: no DXVK, using system d3d11/dxgi; upscaling runs on D3D11 (DLSS through Streamline, FSR through FidelityFX)");
 
 		if (!globals::features::upscaling.loaded) {
 			logger::info("Hooking D3D11CreateDeviceAndSwapChain");
