@@ -226,7 +226,11 @@ VS_OUTPUT main(VS_INPUT input)
 #	endif
 
 #	if defined(SKINNED)
+#		if defined(DUAL_QUATERNION_SKINNING_VS)
+	float3x3 boneRSMatrix = (float3x3)worldMatrix;
+#		else
 	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrix(Bones, actualIndices, input.BoneWeights);
+#		endif
 #	endif
 
 #	if !defined(MODELSPACENORMALS)
@@ -237,12 +241,16 @@ VS_OUTPUT main(VS_INPUT input)
 	float3x3 tbnTr = transpose(tbn);
 
 #		if defined(SKINNED)
+#			if defined(DUAL_QUATERNION_SKINNING_VS)
+	float3x3 worldTbnTr = Skinned::TransformTBN(boneRSMatrix, tbn);
+#			else
 	float3x3 worldTbnTr = transpose(mul(transpose(tbnTr), transpose(boneRSMatrix)));
 	float3x3 worldTbnTrTr = transpose(worldTbnTr);
 	worldTbnTrTr[0] = normalize(worldTbnTrTr[0]);
 	worldTbnTrTr[1] = normalize(worldTbnTrTr[1]);
 	worldTbnTrTr[2] = normalize(worldTbnTrTr[2]);
 	worldTbnTr = transpose(worldTbnTrTr);
+#			endif
 	vsout.TBN0.xyz = worldTbnTr[0];
 	vsout.TBN1.xyz = worldTbnTr[1];
 	vsout.TBN2.xyz = worldTbnTr[2];
@@ -260,9 +268,13 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.TBN2.xyz = tempTbnTr[2];
 #		endif
 #	elif defined(SKINNED)
+#		if defined(DUAL_QUATERNION_SKINNING_VS)
+	float3x3 worldTbnTr = Skinned::GetNormalMatrix(boneRSMatrix);
+#		else
 	float3x3 boneRSMatrixTr = transpose(boneRSMatrix);
 	float3x3 worldTbnTr = transpose(float3x3(normalize(boneRSMatrixTr[0]),
 		normalize(boneRSMatrixTr[1]), normalize(boneRSMatrixTr[2])));
+#		endif
 
 	vsout.TBN0.xyz = worldTbnTr[0];
 	vsout.TBN1.xyz = worldTbnTr[1];

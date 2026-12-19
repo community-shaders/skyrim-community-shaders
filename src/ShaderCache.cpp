@@ -18,6 +18,7 @@
 #include "Utils/ShaderCompileFlags.h"
 #include "Utils/ShaderContentStore.h"
 
+#include "Features/DualQuaternionSkinning.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/RenderDoc.h"
 #include "Features/TreeWind.h"
@@ -779,9 +780,13 @@ namespace SIE
 			}
 
 			// Utility does not take the general feature defines (features that define for every shader type would
-			// change Utility permutations); Tree Wind needs its define here so depth and shadows sway with Lighting.
+			// change Utility permutations); Tree Wind and Dual Quaternion Skinning need their defines here so depth,
+			// shadow, and normal passes deform identically to Lighting and Effect.
 			if (globals::features::treeWind.loaded && globals::features::treeWind.HasShaderDefine(RE::BSShader::Type::Utility)) {
 				defines[lastIndex++] = { globals::features::treeWind.GetShaderDefineName().data(), nullptr };
+			}
+			if (globals::features::dualQuaternionSkinning.loaded && globals::features::dualQuaternionSkinning.HasShaderDefine(RE::BSShader::Type::Utility)) {
+				defines[lastIndex++] = { globals::features::dualQuaternionSkinning.GetShaderDefineName().data(), nullptr };
 			}
 
 			defines[lastIndex++] = { nullptr, nullptr };

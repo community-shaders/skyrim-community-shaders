@@ -4,6 +4,7 @@
 #include <d3d11.h>
 
 struct CloudShadows;
+struct DualQuaternionSkinning;
 struct DynamicCubemaps;
 struct VolumetricShadows;
 struct ExtendedHorizon;
@@ -150,6 +151,7 @@ namespace globals
 		extern ExponentialHeightFog exponentialHeightFog;
 		extern TruePBR truePBR;
 		extern Skin skin;
+		extern DualQuaternionSkinning dualQuaternionSkinning;
 		extern SceneManager sceneManager;
 		extern PostProcessing postProcessing;
 		extern ProceduralAurora proceduralAurora;
