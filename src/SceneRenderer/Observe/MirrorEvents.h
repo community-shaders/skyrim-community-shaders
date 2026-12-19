@@ -12,7 +12,7 @@ namespace DCLF::Diagnostics
 	/** @brief A capture's records were applied to the mirror. Coordinator thread. */
 	struct MirrorCaptureApplied
 	{
-		const SceneCapture::Records& records;
+		const SceneRenderer::SceneCapture::Records& records;
 	};
 
 	/** @brief A detached subtree's records were taken out of the mirror. Coordinator thread. */
