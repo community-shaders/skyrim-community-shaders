@@ -1,7 +1,7 @@
 """cs-test stage: a build into MO2 as the mod "CS AB <name>", mirrored (stale files deleted), with stage.json.
 
 From a worktree: build/<preset>/CommunityShaders.dll, .pdb and CommunityShadersCrashDump.exe into
-SKSE/Plugins, package/Shaders plus every features/*/Shaders into Shaders, and every features/*/SKSE (the
+SKSE/Plugins, build/<preset>/D3D12Agility into SKSE/Plugins/CommunityShaders/D3D12, package/Shaders plus every features/*/Shaders into Shaders, and every features/*/SKSE (the
 default presets) into SKSE. The rest of the mod (the AIO's meshes, interface files and so on) comes from a
 base AIO folder the first time.
 From an AIO folder: the whole folder, as cs-ab.ps1 stage did (PDBs left out unless --pdb).
@@ -215,6 +215,13 @@ def stage(paths, source, name, preset="Dev-Fast", base_aio=None, pad_count=0, pd
                 shutil.copy2(build / file, plugins / file)
             else:
                 log(f"warning: no {build / file}")
+        # The D3D12 Agility SDK's runtime that native DirectX 12 loads on Windows 10 (cmake/RenderGraph.cmake puts it there).
+        agility = build / "D3D12Agility"
+        if agility.is_dir():
+            manifest["d3d12_agility"] = {"copied": copy_map({f.name: f for f in agility.iterdir() if f.is_file()},
+                                                            plugins / "CommunityShaders" / "D3D12")}
+        else:
+            log(f"warning: no {agility}; native DirectX 12 cannot load the Agility SDK in this stage")
         copied, deleted = mirror_map(shader_files(source, log), mod / "Shaders")
         manifest["shaders"] = {"copied": copied, "deleted": deleted}
         # Without the default presets the game starts on other lighting features, and every reference shot differs.

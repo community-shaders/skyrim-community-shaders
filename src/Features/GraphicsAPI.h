@@ -59,6 +59,9 @@ struct GraphicsAPI : Feature
 	 */
 	static void ApplyAtBoot();
 
+	/** @brief Logs ApplyAtBoot's choice again once SKSE's log is up: SKSE::Init starts the log file over, losing what came before. */
+	static void LogBoot();
+
 	/** @brief The mode this session runs on. */
 	static Mode BootMode();
 

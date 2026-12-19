@@ -12,6 +12,8 @@
  * main depth holds geometry (the main depth stencil's view), clear over the sky. Native mode reads both through their mirrors
  * (ForeignDraws/EngineMirrors.h), so the overlay shows the frame's own depth and colour; a native handle that became null would
  * draw black or nothing. The calls go through a stub in an executable page of its own, so their return address is in no module.
+ * Before its first draw it also makes render target views of kFRAMEBUFFER's and kMAIN's textures through the engine's device, as a
+ * loading-screen plugin does; native's side device must refuse them rather than take the engine's handles.
  * Not in Release builds (CS_RELEASE_PROFILE).
  */
 namespace Testing::ForeignDepth

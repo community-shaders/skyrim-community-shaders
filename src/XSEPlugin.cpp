@@ -109,6 +109,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	// it logs (Utils/LogTee.h).
 	Util::LogTee::Install();
 	Testing::InstallLogWatcher();
+	GraphicsAPI::LogBoot();
 	logger::info("Community Shaders {} | branch: {} | describe: {} | hash: {}{}",
 		Util::GetFormattedVersion(Plugin::VERSION),
 		Plugin::BUILD_BRANCH.empty() ? "(detached)" : Plugin::BUILD_BRANCH,

@@ -1,6 +1,7 @@
 #include "RenderGraph/Native/D3D12Device.h"
 
 #include "RenderGraph/Backend.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/PipelineCache.h"
 #include "Utils/Switches.h"
 
@@ -10,6 +11,7 @@
 #include <rhi_dx12_agility.h>
 
 #if defined(CS_ORG_HAS_D3D12)
+#	include "D3D12AgilityVersion.h"
 #	include <d3d12.h>
 #	include <winrt/base.h>
 #endif
@@ -25,29 +27,173 @@ namespace RenderGraph::Engine
 		constexpr std::uint32_t kResourceDescriptors = 1'000'000;
 		constexpr std::uint32_t kSamplerDescriptors = 2048;
 
-		/** @brief Null means the system runtime. a_reason is set when the SDK was asked for and failed, which is an error, not a fallback. */
-		winrt::com_ptr<::IUnknown> AgilityFactory(std::string& a_reason)
+		// The D3D12SDKVersion of the D3D12Core.dll the package ships in SKSE/Plugins/CommunityShaders/D3D12 (cmake/RenderGraph.cmake).
+		constexpr UINT kShippedSdkVersion = CS_D3D12_AGILITY_VERSION;
+
+		/** @brief The runtime the D3D12 device is made on, chosen once per process (ResolveD3D12Runtime). */
+		struct RuntimeChoice
 		{
-			if (!Switches::IsSet("CS_ORG_D3D12_SDK"))
-				return nullptr;
-			const auto version = static_cast<UINT>(Switches::Number("CS_ORG_D3D12_SDK", 0));
-			if (!version) {
-				a_reason = fmt::format("CS_ORG_D3D12_SDK={} is not an Agility SDK version number (its D3D12SDKVersion, such as 618)",
-					Switches::Value("CS_ORG_D3D12_SDK"));
-				return nullptr;
-			}
-			const std::filesystem::path directory = Switches::IsSet("CS_ORG_D3D12_SDK_PATH") ? std::filesystem::path(Switches::Value("CS_ORG_D3D12_SDK_PATH")) :
-			                                                                                   std::filesystem::path("Data/SKSE/Plugins/CommunityShaders/D3D12");
-			std::string reason;
+			// The Agility SDK's device factory, or null for the system runtime.
 			winrt::com_ptr<::IUnknown> factory;
-			factory.attach(static_cast<::IUnknown*>(rhi::dx12::LoadAgilityFactory(version, directory, reason)));
-			if (!factory) {
-				a_reason = fmt::format("CS_ORG_D3D12_SDK={} asks for an Agility SDK, but {}", version, reason);
+			// Set when DirectX 12 cannot run here: why, in plain words.
+			std::string error;
+			// Which runtime and why, for the device's log line (the choice is made before SKSE's log starts).
+			std::string description = "the system runtime";
+		};
+
+		/** @brief CS_ORG_D3D12_SIMULATE=win10 plays a system runtime without ID3D12Device10, win10-old one without the device factory too. */
+		bool SimulatesOldSystemRuntime() { return Switches::EqualsNoCase("CS_ORG_D3D12_SIMULATE", "win10") || Switches::EqualsNoCase("CS_ORG_D3D12_SIMULATE", "win10-old"); }
+		bool SimulatesNoDeviceFactory() { return Switches::EqualsNoCase("CS_ORG_D3D12_SIMULATE", "win10-old"); }
+
+		std::filesystem::path ShippedSdkDirectory()
+		{
+			const auto runtime = Native::RuntimeDirectory();
+			return runtime.empty() ? std::filesystem::path("Data/SKSE/Plugins/CommunityShaders/D3D12") : runtime.parent_path() / "D3D12";
+		}
+
+		/** @brief Whether the system runtime gives the default adapter's device ID3D12Device10. True when no device can be made to tell. */
+		bool SystemHasDevice10(std::string& a_reason)
+		{
+			if (SimulatesOldSystemRuntime()) {
+				a_reason = "the system's D3D12 runtime has no ID3D12Device10 (simulated by CS_ORG_D3D12_SIMULATE)";
+				return false;
+			}
+			using CreateDevice = HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
+			const HMODULE d3d12 = ::LoadLibraryW(L"d3d12.dll");
+			if (!d3d12) {
+				a_reason = "the system has no d3d12.dll";
+				return false;
+			}
+			const auto create = reinterpret_cast<CreateDevice>(::GetProcAddress(d3d12, "D3D12CreateDevice"));
+			winrt::com_ptr<ID3D12Device> device;
+			if (!create || FAILED(create(nullptr, D3D_FEATURE_LEVEL_12_0, __uuidof(ID3D12Device), device.put_void())) || !device) {
+				logger::info("[ORG] D3D12: no feature level 12_0 device on the default adapter to check the system runtime with; the device creation decides");
+				return true;
+			}
+			if (!device.try_as<ID3D12Device10>()) {
+				a_reason = "the system's D3D12 runtime has no ID3D12Device10 (enhanced barriers)";
+				return false;
+			}
+			return true;
+		}
+
+		/** @brief The Agility SDK in a_directory as a device factory, or null with a_reason set. */
+		winrt::com_ptr<::IUnknown> LoadFactory(UINT a_version, const std::filesystem::path& a_directory, std::string& a_reason)
+		{
+			if (SimulatesNoDeviceFactory()) {
+				a_reason = fmt::format(
+					"the system's D3D12 runtime has no ID3D12SDKConfiguration1 (hr {:#010x}, simulated by CS_ORG_D3D12_SIMULATE), so it "
+					"is too old for an Agility SDK in a plugin",
+					static_cast<std::uint32_t>(E_NOINTERFACE));
 				return nullptr;
 			}
-			std::error_code error;
-			logger::info("[ORG] D3D12: Agility SDK {} from {}", version, std::filesystem::absolute(directory, error).string());
+			winrt::com_ptr<::IUnknown> factory;
+			factory.attach(static_cast<::IUnknown*>(rhi::dx12::LoadAgilityFactory(a_version, a_directory, a_reason)));
 			return factory;
+		}
+
+		/**
+		 * @brief Makes a device on the default adapter through a_factory and checks it has ID3D12Device10, so a factory that loads
+		 * but cannot make the device DirectX 12 needs is found before the game commits to DirectX 12.
+		 */
+		bool FactoryMakesDevice10(::IUnknown* a_factory, std::string& a_reason)
+		{
+			winrt::com_ptr<ID3D12DeviceFactory> factory;
+			if (const HRESULT hr = a_factory->QueryInterface(__uuidof(ID3D12DeviceFactory), factory.put_void()); FAILED(hr)) {
+				a_reason = fmt::format("the Agility SDK's factory is not an ID3D12DeviceFactory (hr {:#010x})", static_cast<std::uint32_t>(hr));
+				return false;
+			}
+			winrt::com_ptr<ID3D12Device> device;
+			if (const HRESULT hr = factory->CreateDevice(nullptr, D3D_FEATURE_LEVEL_12_0, __uuidof(ID3D12Device), device.put_void()); FAILED(hr) || !device) {
+				// DXGI_ERROR_ALREADY_EXISTS: another D3D12 device lives on the adapter and the driver cannot run a second, independent one.
+				a_reason = fmt::format("the Agility SDK could not make a device on the default adapter (CreateDevice hr {:#010x}{})", static_cast<std::uint32_t>(hr),
+					hr == DXGI_ERROR_ALREADY_EXISTS ? ": another D3D12 device exists and the driver has no independent devices" : "");
+				return false;
+			}
+			if (!device.try_as<ID3D12Device10>()) {
+				a_reason = "the Agility SDK's device has no ID3D12Device10";
+				return false;
+			}
+			return true;
+		}
+
+		/**
+		 * @brief Makes the SDK the process's D3D12 runtime, as Windows 10's runtime does by itself at the factory's first device. Other
+		 * D3D12 users in the process (Streamline's plugins, a capture tool's hook that makes its own device to find the queue's
+		 * functions) then get the same D3D12Core.dll as CS's device. Fails when another runtime's device is alive; CS's device uses the
+		 * SDK either way. Returns a note for the log when it failed.
+		 */
+		std::string ApplyToGlobalState(::IUnknown* a_factory)
+		{
+			winrt::com_ptr<ID3D12DeviceFactory> factory;
+			HRESULT hr = a_factory->QueryInterface(__uuidof(ID3D12DeviceFactory), factory.put_void());
+			if (SUCCEEDED(hr))
+				hr = factory->ApplyToGlobalState();
+			return FAILED(hr) ? fmt::format("; it is not the process's global D3D12 runtime (ApplyToGlobalState hr {:#010x})", static_cast<std::uint32_t>(hr)) : "";
+		}
+
+		/**
+		 * @brief The system runtime when it has ID3D12Device10, else the shipped Agility SDK. The system runtime goes first: CS needs
+		 * nothing the SDK adds beyond enhanced barriers, and the system's D3D12Core.dll is the one other D3D12 users in the process
+		 * and tools that hook D3D12 expect, also those that hooked before a plugin could load an SDK (OBS's game capture misses an SDK
+		 * made global after it hooked). CS_ORG_D3D12_SDK forces a runtime, for tests: 0 the system's, 1 the shipped SDK, or an
+		 * SDK version from CS_ORG_D3D12_SDK_PATH (else the shipped folder).
+		 */
+		RuntimeChoice Choose()
+		{
+			RuntimeChoice choice;
+			if (Switches::IsSet("CS_ORG_D3D12_SDK")) {
+				const auto value = Switches::Value("CS_ORG_D3D12_SDK");
+				if (Switches::Off("CS_ORG_D3D12_SDK")) {
+					choice.description = "the system runtime (CS_ORG_D3D12_SDK=0)";
+					return choice;
+				}
+				const UINT version = Switches::On("CS_ORG_D3D12_SDK") ? kShippedSdkVersion : static_cast<UINT>(Switches::Number("CS_ORG_D3D12_SDK", 0));
+				if (version < 2) {
+					choice.error = fmt::format("CS_ORG_D3D12_SDK={} is not 0, 1 or an Agility SDK version number (its D3D12SDKVersion, such as 621)", value);
+					return choice;
+				}
+				const auto directory = Switches::IsSet("CS_ORG_D3D12_SDK_PATH") ? std::filesystem::path(Switches::Value("CS_ORG_D3D12_SDK_PATH")) : ShippedSdkDirectory();
+				std::string reason;
+				choice.factory = LoadFactory(version, directory, reason);
+				if (!choice.factory) {
+					choice.error = fmt::format("CS_ORG_D3D12_SDK={} asks for an Agility SDK, but {}", value, reason);
+					return choice;
+				}
+				const auto global = ApplyToGlobalState(choice.factory.get());
+				std::error_code error;
+				choice.description = fmt::format("the Agility SDK {} from {} (CS_ORG_D3D12_SDK={}){}", version,
+					stl::utf16_to_utf8(std::filesystem::absolute(directory, error).wstring()).value_or("?"), value, global);
+				return choice;
+			}
+			std::string systemReason;
+			if (SystemHasDevice10(systemReason))
+				return choice;
+			if (!kShippedSdkVersion) {
+				choice.error = systemReason + ", and this build ships no Agility SDK";
+				return choice;
+			}
+			const auto directory = ShippedSdkDirectory();
+			std::string reason;
+			choice.factory = LoadFactory(kShippedSdkVersion, directory, reason);
+			if (choice.factory && !FactoryMakesDevice10(choice.factory.get(), reason))
+				choice.factory = nullptr;
+			if (!choice.factory) {
+				choice.error = fmt::format("{}, and the Agility SDK that Community Shaders ships cannot be used: {}", systemReason, reason);
+				return choice;
+			}
+			const auto global = ApplyToGlobalState(choice.factory.get());
+			std::error_code error;
+			choice.description = fmt::format("the Agility SDK {} from {}, because {}{}", kShippedSdkVersion,
+				stl::utf16_to_utf8(std::filesystem::absolute(directory, error).wstring()).value_or("?"), systemReason, global);
+			return choice;
+		}
+
+		const RuntimeChoice& Runtime()
+		{
+			// Never destroyed: releasing the factory at process exit would call into a D3D12Core.dll that may be gone by then.
+			static const RuntimeChoice* const choice = new RuntimeChoice(Choose());
+			return *choice;
 		}
 
 		const char* ShaderModelName(::ShaderModel a_model)
@@ -130,10 +276,10 @@ namespace RenderGraph::Engine
 			return false;
 		};
 
-		std::string agilityError;
-		const auto factory = AgilityFactory(agilityError);
-		if (!agilityError.empty())
-			return fail(std::move(agilityError));
+		const auto& runtime = Runtime();
+		if (!runtime.error.empty())
+			return fail(runtime.error);
+		const auto& factory = runtime.factory;
 
 		rhi::DeviceCreateInfo ci{};
 		ci.backend = rhi::Backend::D3D12;
@@ -158,16 +304,30 @@ namespace RenderGraph::Engine
 		a_device = std::make_shared<rhi::DevicePtr>();
 		if (rhi::CreateD3D12Device(ci, *a_device, false) != rhi::Result::Ok || !*a_device)
 			return fail(factory ? "rhi::CreateD3D12Device failed with the Agility SDK device factory (see BasicRHI's log lines above)" :
-			                      "rhi::CreateD3D12Device failed on the system's D3D12 runtime (see BasicRHI's log lines above; CS_ORG_D3D12_SDK loads an Agility SDK)");
+								  "rhi::CreateD3D12Device failed on the system's D3D12 runtime (see BasicRHI's log lines above; CS_ORG_D3D12_SDK=1 loads the shipped Agility SDK)");
 		if (!DescribeDevice(a_device->Get()))
 			return fail("BasicRHI could not read the device's features");
 		// CS_DCLF_CAPTURE dumps DCLF passes, which needs every view, sampler and pipeline recorded from the start.
 		if (Switches::IsSet("CS_DCLF_CAPTURE"))
 			rhi::dx12::EnableCaptureTables(a_device->Get());
-		logger::info("[ORG] D3D12 device created: debug layer {}, DRED {}, {} frames in flight, {} runtime", a_options.debug ? "on" : "off",
-			a_options.debug || a_options.crashMarkers ? "on" : "off", a_options.framesInFlight, factory ? "Agility SDK" : "system");
+		logger::info("[ORG] D3D12 device created: debug layer {}, DRED {}, {} frames in flight, on {}", a_options.debug ? "on" : "off",
+			a_options.debug || a_options.crashMarkers ? "on" : "off", a_options.framesInFlight, runtime.description);
 		a_reason.clear();
 		return true;
+#endif
+	}
+
+	bool ResolveD3D12Runtime(std::string& a_reason, bool& a_agility)
+	{
+		a_reason.clear();
+		a_agility = false;
+#if !defined(CS_ORG_HAS_D3D12)
+		return true;
+#else
+		const auto& runtime = Runtime();
+		a_reason = runtime.error;
+		a_agility = runtime.factory != nullptr;
+		return runtime.error.empty();
 #endif
 	}
 
