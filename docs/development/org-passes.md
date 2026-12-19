@@ -357,7 +357,8 @@ wants "every object in these view bits, from these cameras" registers a view set
 - Each frame the feature's view work fills one `Draws::ViewFace` per face: the camera, and a `cull` shape
   (`org::cpu::CullShape`, with planes, a sphere and a least projected size). It then submits the set's epoch.
 - The shape's `pipeline` (`Api::ViewPipeline`) says how the faces cull (none, frustum, or two-pass against each face's depth
-  pyramid) and draw (an own or main depth stage, and colour none, direct or EQUAL). Core derives the set's stages from it.
+  pyramid, rebuilt each frame and retested) and draw (an own or main depth stage, and colour or none). Core derives the set's
+  stages from it, and makes a two-pass set's pyramid in its pyramid store.
 - The schedule names the set in an epoch row with `.viewSet`, usually hosted by an existing epoch, whose pass list names the
   stages' keys (`Api::ViewPipelineStages`), such as `"<epoch>/view.build-draws"` and `"<epoch>/view.faces"`. The install checks
   that each stage is named once and in order.

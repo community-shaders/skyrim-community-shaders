@@ -75,13 +75,17 @@ that changes descriptors must keep them consistent with those.
 | Field | Values |
 | --- | --- |
 | `cull` | `None` draws every member untested (first person). `Frustum` tests each face's frustum and cull shape. `TwoPass` adds each face's depth pyramid (below). |
-| `depth` | `None`: colour writes depth. `Own`: a depth stage into the set's per-face depth. `Main`: a depth stage into the main depth (first person, `DepthTarget`). |
-| `colour` | `None`: a depth-only set (`OwnedDepth`). `Direct`: the colour pipelines with depth writes. `Equal`: colour after the depth stage, testing EQUAL without writes. |
+| `depth` | `None`: colour writes depth. `Own`: a depth stage into the set's per-face depth (depth-only sets). `Main`: a depth stage into the main depth (first person, `DepthTarget`). |
+| `colour` | `None`: a depth-only set (`OwnedDepth`). `Direct`: the colour pipelines with depth writes. |
 | `hzbSlots`, `hzbMaxBase` | `TwoPass` only: the pyramid's layers (0: one per face) and the cap on its mip 0's longer side (512). |
 
 Today's sets: reflection is `Frustum`/`None`/`Direct`, first person `None`/`Main`/`Direct`, a depth-only set
 `Frustum`/`Own`/`None`. The install refuses a config its target cannot take: `OwnedDepth` is exactly depth `Own` with no colour,
-`DepthTarget` exactly depth `Main`, `Equal` needs a depth stage, and a colour set's `Own` depth is there for `Equal`.
+`DepthTarget` exactly depth `Main`, only a depth-only set has depth `Own`, and `TwoPass` cannot draw into the main depth.
+
+`CS_DCLF_VIEW_OCCLUSION` overrides `cull` per set for measurement: `reflection:twopass`, `reflection:frustum`, or `0` for every
+set's frustum only. Reflection is `Frustum` because its faces are small and open: two passes cost about 0.03 ms more on the
+5080 and saved no colour time.
 
 `Api::ViewPipelineStages(pipeline)` gives the stages' pass keys in order:
 
@@ -90,7 +94,28 @@ Today's sets: reflection is `Frustum`/`None`/`Direct`, first person `None`/`Main
 | Cull | `view.build-draws` | always |
 | Depth | `view.depth` | depth `Own` or `Main` |
 | Faces | `view.faces` | no depth stage, with colour |
+| Pyramid | `view.hzb` | `TwoPass` |
+| Retest | `view.retest` | `TwoPass` |
+| Depth, second range | `view.depth-phase2` | `TwoPass` with a depth stage |
+| Faces, second range | `view.faces-phase2` | `TwoPass` without a depth stage, with colour |
 | Colour | `view.colour` | a depth stage and colour |
+
+### Two-pass culling
+
+With `cull` `TwoPass`, Core makes the set a depth pyramid in its `DepthPyramidStore` (main is entry 0), an array with a layer per
+`hzbSlots` (a face draws into the layer `ViewFace::slot` names), its mip 0 capped at `hzbMaxBase`. The set's depth is then an array
+with a layer per face. Each frame:
+
+1. `view.build-draws` tests each face against its frustum and then against last frame's pyramid layer, with the camera that
+   built it. What the pyramid rejects goes on a retest list (OMS `RetestList.hlsli`, 65536 entries) as an (input, face) pair.
+2. `view.faces` (or `view.depth`) draws what passed.
+3. `view.hzb` builds this frame's pyramid from the faces' depth.
+4. `view.retest` runs over the list through an indirect dispatch and tests each pair against the new pyramid. The rescued fill a
+   second count range, which `view.faces-phase2` (or `view.depth-phase2`) draws over the first, loading its targets.
+
+A face tests the pyramid only when it was drawn last frame and the pyramid layer holds its depth; otherwise phase one keeps
+what the frustum keeps. Where there is no pyramid (no gpu-occlusion feature, `CS_DCLF_CULL` below `occlusion`, or a CPU-pipeline
+frame) `TwoPass` culls by the frustum and the extra stages make nothing. Tree LOD faces draw in the first range only.
 
 ### Faces and their cull
 
