@@ -1,16 +1,189 @@
+diff --git a/cli/src/gfxwaves.inc b/cli/src/gfxwaves.inc
+new file mode 100644
+index 0000000..6a8bb3d
+--- /dev/null
++++ b/cli/src/gfxwaves.inc
+@@ -0,0 +1,165 @@
++// gfxwaves: graphics waves on GFX11 carry no start address of their own (the trace's wave start PC is the last
++// compute program). Each traced wave is matched instead against the pixel and NGG programs bound (SPI_SHADER_PGM_LO_PS
++// 0x2C08, SPI_SHADER_PGM_LO_ES 0x2CC8) just before it started: every candidate is walked along the wave's traced
++// instruction categories, as wave32 and as wave64 (vector tokens doubled), and the longest consistent walk wins.
++// Writes <prefix>.gfxwaves.csv (one row per traced wave) and <prefix>.gfxinsts.csv (cycles per ISA instruction).
++
++struct CoSpan { uint64_t base, end; int co; };
++
++// Walks like walk_trace, recording for each trace entry the ISA instruction it stands for (-1: not an instruction).
++static size_t walk_map(const CodeObjectIsa& isa, const std::vector<InstCat>& tr, size_t start, std::vector<int>& map){
++    map.assign(tr.size(), -1);
++    size_t i = start, k = 0; const auto& ins = isa.ins;
++    while(k < tr.size() && i < ins.size()){
++        const IsaInst& in = ins[i];
++        if(in.cls == ClsSkip){ i++; continue; }
++        if(in.cls == ClsEnd) return k;
++        InstCat tk = tr[k];
++        if(tk == InstCat::Next && in.cls != ClsCondBranch){ k++; continue; }
++        if(k == 0 && tk == InstCat::Immed && in.cls != (int)InstCat::Immed){ k++; continue; }
++        if(in.cls == (int)InstCat::Jump || in.cls == ClsCondBranch){
++            if(tk == InstCat::Jump && in.target >= 0){ map[k] = (int)i; i = (size_t)in.target; k++; continue; }
++            if(tk == InstCat::Next && in.cls == ClsCondBranch){ map[k] = (int)i; i++; k++; continue; }
++            return k;
++        }
++        if(k > 0 && tk == tr[k-1] && (tk == InstCat::Vmem || tk == InstCat::Flat) && in.cls != (int)tk){ k++; continue; }
++        if(in.cls == (int)tk || (in.cls == ClsEither && (tk == InstCat::Valu || tk == InstCat::Immed))){ map[k] = (int)i; i++; k++; continue; }
++        return k;
++    }
++    return k;
++}
++
++static int cmd_gfxwaves(const std::string& path, const std::string& bases_file, const std::string& prefix, const std::string& mcpu, int depth){
++    Profile p; if(!load(path,p)) return 1;
++    std::string err;
++    std::vector<CodeObjectIsa> isa;
++    if(!load_isa(p, mcpu, isa, &err)){ std::cerr << "disassembly: " << err << "\n"; return 1; }
++    std::vector<CoSpan> spans;
++    { std::ifstream f(bases_file); int co; std::string b; uint64_t size;
++      while(f >> co >> b >> size) spans.push_back({std::stoull(b, nullptr, 16), std::stoull(b, nullptr, 16) + std::max<uint64_t>(size, 1), co}); }
++    std::sort(spans.begin(), spans.end(), [](auto& a, auto& b){ return a.base < b.base; });
++    auto lookup = [&](uint64_t addr, uint64_t& off)->int{
++        auto it = std::upper_bound(spans.begin(), spans.end(), addr, [](uint64_t a, const CoSpan& s){ return a < s.base; });
++        while(it != spans.begin()){ --it; if(addr >= it->base && addr < it->end){ off = addr - it->base; return it->co; } if(addr >= it->end) break; }
++        return -1;
++    };
++    // The instruction index at a byte offset, the start of a stage's code.
++    auto index_at = [&](int co, uint64_t off)->int{
++        const auto& ins = isa[co].ins;
++        for(size_t i = 0; i < ins.size(); i++) if(ins[i].off >= off) return (int)i;
++        return -1;
++    };
++    // Decode every shader engine at once.
++    std::vector<SqttDecode> dec(p.sqtt_data_ptr.size());
++    {
++        std::vector<std::thread> ts;
++        for(size_t se = 0; se < p.sqtt_data_ptr.size(); se++){
++            if(!p.sqtt_data_ptr[se]) continue;
++            ts.emplace_back([&, se]{ std::string e; if(!decode_sqtt_gfx12(p.sqtt_data_ptr[se], p.sqtt_data[se].size, (int)se, dec[se], &e)) std::cerr << "SE " << se << ": " << e << "\n"; });
++        }
++        for(auto& t : ts) t.join();
++    }
++    struct Job { int se; const SqttWave* w; const std::vector<std::pair<int64_t,uint64_t>>* ps; const std::vector<std::pair<int64_t,uint64_t>>* gs; };
++    struct Result { int co = -1, start = -1; bool b64 = false; size_t cons = 0; std::vector<int> map; std::vector<std::pair<size_t,size_t>> colsrc; };
++    // Bound program timelines per SE: (time, address).
++    std::vector<std::vector<std::pair<int64_t,uint64_t>>> pss(dec.size()), gss(dec.size());
++    std::vector<Job> jobs;
++    for(size_t se = 0; se < dec.size(); se++){
++        for(auto& r : dec[se].regs){
++            if(r.cs) continue;
++            if(r.addr == 0x2C08) pss[se].push_back({r.time, (uint64_t)r.data << 8});
++            else if(r.addr == 0x2CC8) gss[se].push_back({r.time, (uint64_t)r.data << 8});
++        }
++        for(auto& w : dec[se].waves) if(w.traced && !w.insts.empty() && w.me == 0) jobs.push_back({(int)se, &w, &pss[se], &gss[se]});
++    }
++    std::vector<Result> res(jobs.size());
++    auto match = [&](const Job& j, Result& out){
++        const SqttWave& w = *j.w;
++        std::vector<InstCat> tr; tr.reserve(w.insts.size());
++        for(auto& i : w.insts) tr.push_back(i.cat);
++        // wave64: halve runs of vector tokens; remember which original tokens each collapsed entry covers.
++        std::vector<InstCat> col; std::vector<std::pair<size_t,size_t>> colsrc; bool colok = true;
++        for(size_t i = 0; i < tr.size();){
++            InstCat c = tr[i]; size_t k = i; while(k < tr.size() && tr[k] == c) k++;
++            bool vec = c == InstCat::Valu || c == InstCat::Vmem || c == InstCat::Flat || c == InstCat::Lds;
++            if(vec){ if((k - i) % 2){ colok = false; break; } for(size_t q = i; q < k; q += 2){ col.push_back(c); colsrc.push_back({q, 2}); } }
++            else for(size_t q = i; q < k; q++){ col.push_back(c); colsrc.push_back({q, 1}); }
++            i = k;
++        }
++        // Candidates: the last `depth` distinct programs of each kind bound before the wave began.
++        std::vector<uint64_t> cand;
++        for(auto* tl : {j.ps, j.gs}){
++            auto it = std::upper_bound(tl->begin(), tl->end(), std::make_pair(w.begin, UINT64_MAX));
++            int n = 0;
++            while(it != tl->begin() && n < depth){ --it; if(std::find(cand.begin(), cand.end(), it->second) == cand.end()){ cand.push_back(it->second); n++; } }
++        }
++        double bfrac = 0; std::vector<int> m;
++        for(uint64_t a : cand){
++            uint64_t off = 0; int co = lookup(a, off); if(co < 0 || co >= (int)isa.size()) continue;
++            int st = index_at(co, off); if(st < 0) continue;
++            size_t k = walk_map(isa[co], tr, (size_t)st, m);
++            double fr = (double)k / tr.size();
++            if(fr > bfrac){ bfrac = fr; out.co = co; out.start = st; out.b64 = false; out.cons = k; out.map = m; }
++            if(colok && col.size() != tr.size()){
++                size_t k2 = walk_map(isa[co], col, (size_t)st, m);
++                double f2 = (double)k2 / col.size();
++                if(f2 > bfrac){ bfrac = f2; out.co = co; out.start = st; out.b64 = true; out.cons = k2; out.map = m; }
++            }
++        }
++        if((out.co < 0 || bfrac < 0.8) && getenv("GFXWAVES_DEBUG")){
++            static std::atomic<int> shown{0};
++            bool any = false; for(uint64_t a : cand){ uint64_t o2 = 0; if(lookup(a, o2) >= 0) any = true; }
++            if(any && shown++ < atoi(getenv("GFXWAVES_DEBUG"))){
++                std::string o = "wave se " + std::to_string(j.se) + " begin " + std::to_string(w.begin) + " tokens:";
++                for(size_t q = 0; q < tr.size() && q < 24; q++) o += std::string(" ") + inst_cat_name(tr[q]);
++                o += "\n";
++                for(uint64_t a : cand){
++                    uint64_t off = 0; int co = lookup(a, off);
++                    o += "  cand " + std::to_string(co) + " off " + std::to_string(off);
++                    if(co >= 0){ int st = index_at(co, off); o += " idx " + std::to_string(st) + ":";
++                        for(int q = st; q >= 0 && q < st + 10 && q < (int)isa[co].ins.size(); q++) o += " [" + std::to_string(isa[co].ins[q].cls) + "]" + isa[co].ins[q].text.substr(0, 28); }
++                    o += "\n";
++                }
++                std::cerr << o;
++            }
++        }
++        if(out.co < 0 || bfrac < 0.8){ out.co = -1; out.map.clear(); }
++        else if(out.b64) out.colsrc = std::move(colsrc);
++    };
++    {
++        std::atomic<size_t> next{0};
++        auto work = [&]{ for(size_t i; (i = next++) < jobs.size();) match(jobs[i], res[i]); };
++        std::vector<std::thread> pool;
++        for(unsigned t = 0, n = std::max(1u, std::thread::hardware_concurrency()); t < n; t++) pool.emplace_back(work);
++        for(auto& t : pool) t.join();
++    }
++    std::ofstream wv(prefix + ".gfxwaves.csv");
++    wv << "se,begin,end,me,pipe,co,start,wave64,tokens,consumed,exec,wait,stall\n";
++    // co -> isa index -> {count, cycles, stall}
++    std::map<int, std::map<int, std::array<uint64_t,3>>> per;
++    uint64_t matched = 0;
++    for(size_t j = 0; j < jobs.size(); j++){
++        const SqttWave& w = *jobs[j].w; const Result& r = res[j];
++        wv << jobs[j].se << ',' << w.begin << ',' << w.end << ',' << (int)w.me << ',' << (int)w.pipe << ',' << r.co << ',' << r.start << ',' << (int)r.b64 << ','
++           << w.insts.size() << ',' << r.cons << ',' << w.exec << ',' << w.wait << ',' << w.stall << '\n';
++        if(r.co < 0) continue;
++        matched++;
++        auto& tab = per[r.co];
++        for(size_t k = 0; k < r.map.size(); k++){
++            if(r.map[k] < 0) continue;
++            auto& a = tab[r.map[k]];
++            a[0]++;
++            if(r.b64){ auto [q, n] = r.colsrc[k]; for(size_t z = 0; z < n; z++){ a[1] += (uint64_t)w.insts[q+z].duration; a[2] += (uint64_t)w.insts[q+z].stall; } }
++            else { a[1] += (uint64_t)w.insts[k].duration; a[2] += (uint64_t)w.insts[k].stall; }
++        }
++    }
++    const uint64_t total = jobs.size();
++    std::ofstream ins(prefix + ".gfxinsts.csv");
++    ins << "co,index,offset,count,cycles,stall,text\n";
++    for(auto& [co, tab] : per) for(auto& [i, a] : tab){
++        std::string t = isa[co].ins[i].text; for(auto& ch : t) if(ch == ',' ) ch = ';';
++        ins << co << ',' << i << ",0x" << std::hex << isa[co].ins[i].off << std::dec << ',' << a[0] << ',' << a[1] << ',' << a[2] << ',' << t << '\n';
++    }
++    std::cerr << matched << " of " << total << " traced graphics-queue waves matched\n";
++    return 0;
++}
 diff --git a/cli/src/main.cpp b/cli/src/main.cpp
-index ec778d0..b6554f6 100644
+index ec778d0..a6a0136 100644
 --- a/cli/src/main.cpp
 +++ b/cli/src/main.cpp
-@@ -19,6 +19,7 @@
+@@ -19,6 +19,9 @@
  #include <string>
  #include <map>
  #include <cstdio>
 +#include <fstream>
++#include <atomic>
++#include <thread>
  
  using namespace openrgp;
  
-@@ -37,7 +38,10 @@ static void usage(){
+@@ -37,7 +40,11 @@ static void usage(){
        "  openrgp cycles  <file.rgp>... [--sig S]             per-instruction cycle breakdown of one kernel\n"
        "  openrgp occupancy <file.rgp> [--bin N] [--se N]     resident waves over time\n"
        "  openrgp gaps   <file.rgp> [--min N] [--se N]        periods with no resident wave\n"
@@ -18,11 +191,21 @@ index ec778d0..b6554f6 100644
 +      "  openrgp export <file.rgp> waves|insts|dispatches|occupancy|spm|json [--se N] [--bin N] [--mcpu X]\n"
 +      "  openrgp regs   <file.rgp> [--se N]                  register writes (driver user-data markers among them)\n"
 +      "  openrgp trace  <file.rgp> <prefix> [--se N]         <prefix>.regs and <prefix>.waves.csv from one decode\n"
++      "  openrgp gfxwaves <file.rgp> <bases.txt> <prefix> [--mcpu X] [--depth N]  GFX11 graphics waves by bound program\n"
 +      "  openrgp codeobjects <file.rgp> <dir>                code object ELFs, loader events, PSO correlation\n";
  }
  
  static bool load(const std::string& path, Profile& p){
-@@ -198,6 +202,65 @@ static int cmd_dispatches(const std::string& file, int se, const std::string& mc
+@@ -189,6 +196,8 @@ static int cmd_kernels(const std::vector<std::string>& files, bool cycles, const
+     return 0;
+ }
+ 
++#include "gfxwaves.inc"
++
+ static int cmd_dispatches(const std::string& file, int se, const std::string& mcpu){
+     std::vector<DispatchRow> rows; std::string err;
+     if(!analyze_dispatches(file, mcpu, se, rows, &err)){ std::cerr << err << "\n"; return 1; }
+@@ -198,6 +207,65 @@ static int cmd_dispatches(const std::string& file, int se, const std::string& mc
      return 0;
  }
  
@@ -88,12 +271,13 @@ index ec778d0..b6554f6 100644
  // events: counts per kind and the event list for one shader engine.
  static int cmd_events(const std::string& path, int se, int limit){
      Profile p; if(!load(path,p)) return 1;
-@@ -281,6 +344,9 @@ int main(int argc, char** argv){
+@@ -281,6 +349,10 @@ int main(int argc, char** argv){
      if(cmd=="occupancy") return cmd_occupancy(path, atoll(arg_value(argc, argv, "--bin", "2000").c_str()), false, atoi(arg_value(argc, argv, "--se", "0").c_str()));
      if(cmd=="gaps") return cmd_gaps(path, atoll(arg_value(argc, argv, "--min", "1000").c_str()), atoi(arg_value(argc, argv, "--se", "0").c_str()));
      if(cmd=="export"){ if(argc < 4){ usage(); return 2; } return cmd_export(argv[3], path, argc, argv); }
 +    if(cmd=="trace"){ if(argc < 4){ usage(); return 2; } return cmd_trace(path, atoi(arg_value(argc, argv, "--se", "0").c_str()), argv[3]); }
 +    if(cmd=="codeobjects"){ if(argc < 4){ usage(); return 2; } return cmd_codeobjects(path, argv[3]); }
++    if(cmd=="gfxwaves"){ if(argc < 5){ usage(); return 2; } return cmd_gfxwaves(path, argv[3], argv[4], arg_value(argc, argv, "--mcpu", "gfx1101"), atoi(arg_value(argc, argv, "--depth", "4").c_str())); }
 +    if(cmd=="regs"){ int se = 0; for(int i=3;i<argc;i++) if(std::string(argv[i])=="--se" && i+1<argc) se = std::atoi(argv[++i]); return cmd_regs(argv[2], se); }
      if(cmd=="dispatches" || cmd=="events"){
          std::string mcpu; int se = 0, lim = 40;
@@ -125,10 +309,20 @@ index 2e65b57..649d2c4 100644
      std::vector<SqttUtilCounter> util_counters;
      std::vector<SqttOtherSimd> other_simd;
 diff --git a/core/src/kernels.cpp b/core/src/kernels.cpp
-index 0d68eb3..f9af9d1 100644
+index 0d68eb3..d295793 100644
 --- a/core/src/kernels.cpp
 +++ b/core/src/kernels.cpp
-@@ -9,6 +9,12 @@
+@@ -1,4 +1,9 @@
+ #include "openrgp/kernels.h"
++#include <atomic>
++#include <filesystem>
++#include <sstream>
++#include <mutex>
++#include <thread>
+ 
+ #include <algorithm>
+ #include <array>
+@@ -9,6 +14,12 @@
  #include <sstream>
  #include <unordered_map>
  #include <unistd.h>
@@ -141,7 +335,16 @@ index 0d68eb3..f9af9d1 100644
  
  namespace openrgp {
  namespace {
-@@ -45,13 +51,36 @@ std::string fnv_hex(const std::string& s) {
+@@ -31,7 +42,7 @@ int classify(const std::string& t, bool pre_gfx12) {
+     if (starts("s_load") || starts("s_buffer_load") || starts("s_prefetch")) return (int)InstCat::Smem;
+     if (starts("s_sendmsg") || starts("s_ttrace") || starts("s_message")) return (int)InstCat::Msg;
+     if (starts("s_")) return (int)InstCat::Salu;
+-    if (starts("ds_")) return (int)InstCat::Lds;
++    if (starts("ds_") || starts("lds_param_load") || starts("lds_direct_load")) return (int)InstCat::Lds;   // RDNA3 traces attribute loads as LDS
+     if (starts("flat_")) return (int)InstCat::Flat;
+     if (starts("scratch_")) return (int)(pre_gfx12 ? InstCat::Vmem : InstCat::Flat);
+     if (starts("global_") || starts("buffer_") || starts("image_") || starts("tbuffer_")) return (int)InstCat::Vmem;
+@@ -45,18 +56,65 @@ std::string fnv_hex(const std::string& s) {
      return b;
  }
  
@@ -162,6 +365,22 @@ index 0d68eb3..f9af9d1 100644
 +    std::string templ = "/tmp/openrgp-co-XXXXXX";
 +    const char* null_redirect = " 2>/dev/null";
 +#endif
++    // Disassembly cache: llvm-objdump's text per ELF and target, beside the temp files (OPENRGP_ISA_CACHE overrides).
++    uint64_t key = 1469598103934665603ull;
++    for (size_t i = 0; i < size; i++) key = (key ^ elf[i]) * 1099511628211ull;
++    for (char ch : mcpu) key = (key ^ (uint8_t)ch) * 1099511628211ull;
++    const char* cache_env = getenv("OPENRGP_ISA_CACHE");
++#ifdef _WIN32
++    std::string cache_dir = cache_env && *cache_env ? cache_env : std::string(tmp && *tmp ? tmp : ".") + "\\openrgp-isa-cache";
++#else
++    std::string cache_dir = cache_env && *cache_env ? cache_env : std::string("/tmp/openrgp-isa-cache");
++#endif
++    char keyname[32]; snprintf(keyname, sizeof keyname, "%016llx.txt", (unsigned long long)key);
++    const std::string cache_path = cache_dir + "/" + keyname;
++    std::string all;
++    bool cached = false;
++    { std::ifstream c(cache_path, std::ios::binary); if (c) { std::ostringstream ss; ss << c.rdbuf(); all = ss.str(); cached = !all.empty(); } }
++    if (!cached) {
 +    std::vector<char> pathbuf(templ.begin(), templ.end());
 +    pathbuf.push_back('\0');
 +    char* path = pathbuf.data();
@@ -179,7 +398,99 @@ index 0d68eb3..f9af9d1 100644
 +#endif
      FILE* f = popen(cmd.c_str(), "r");
      if (!f) { unlink(path); if (err) *err = "cannot run llvm-objdump"; return false; }
-     std::string all; char buf[4096]; size_t n;
+-    std::string all; char buf[4096]; size_t n;
++    char buf[4096]; size_t n;
+     while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
+     pclose(f); unlink(path);
++    if (!all.empty()) {
++        std::error_code ec; std::filesystem::create_directories(cache_dir, ec);
++        const std::string part = cache_path + ".part" + std::to_string((unsigned long long)(uintptr_t)&all);
++        { std::ofstream o(part, std::ios::binary); o << all; }
++        std::filesystem::rename(part, cache_path, ec);
++        if (ec) std::filesystem::remove(part, ec);
++    }
++    }
+     std::istringstream in(all); std::string line;
+     std::unordered_map<uint32_t, int> idx;
+     std::vector<uint32_t> label_off; std::vector<std::string> label_name;
+@@ -138,17 +196,28 @@ bool disassemble(const uint8_t* elf, size_t size, const std::string& mcpu, CodeO
+ 
+ }  // namespace
+ 
++// One llvm-objdump process per code object, run on every hardware thread: each call has its own temp file.
+ bool load_isa(const Profile& p, const std::string& mcpu, std::vector<CodeObjectIsa>& out, std::string* err) {
+     out.clear();
+-    for (auto& r : p.code_objects) {
+-        CodeObjectIsa co;
+-        if (!disassemble(p.buffer.data() + r.elf_offset, r.size, mcpu, co, err)) {
+-            if (err && err->empty()) *err = "disassembly failed";
+-            return false;
++    out.resize(p.code_objects.size());
++    std::atomic<size_t> next{0};
++    std::atomic<bool> failed{false};
++    std::mutex err_mutex;
++    auto work = [&] {
++        for (size_t i; !failed && (i = next++) < p.code_objects.size();) {
++            const auto& r = p.code_objects[i];
++            std::string e;
++            if (!disassemble(p.buffer.data() + r.elf_offset, r.size, mcpu, out[i], &e)) {
++                std::lock_guard lock(err_mutex);
++                if (err && err->empty()) *err = e.empty() ? "disassembly failed" : e;
++                failed = true;
++            }
+         }
+-        out.push_back(std::move(co));
+-    }
+-    return true;
++    };
++    std::vector<std::thread> pool;
++    for (unsigned t = 0, n = std::max(1u, std::thread::hardware_concurrency()); t < n; t++) pool.emplace_back(work);
++    for (auto& t : pool) t.join();
++    return !failed;
+ }
+ 
+ size_t walk_trace(const CodeObjectIsa& isa, const std::vector<InstCat>& tr, std::vector<int>* path, size_t start) {
+@@ -246,9 +315,15 @@ bool analyze_captures(const std::vector<std::string>& files, const std::string&
+         struct Group { std::vector<InstCat> tr; std::vector<const SqttWave*> ws; };
+         std::map<std::vector<uint8_t>, Group> groups;
+         std::vector<SqttDecode> dec(p.sqtt_data_ptr.size());
+-        for (size_t se = 0; se < p.sqtt_data_ptr.size(); se++) {
+-            if (!p.sqtt_data_ptr[se]) continue;
+-            if (!decode_sqtt(p.sqtt_data_ptr[se], p.sqtt_data[se].size, (int)se, dec[se], &e)) { if (err) *err = f + ": " + e; return false; }
++        {   // one shader engine per thread
++            std::vector<std::string> errs(p.sqtt_data_ptr.size());
++            std::vector<std::thread> ts;
++            for (size_t se = 0; se < p.sqtt_data_ptr.size(); se++) {
++                if (!p.sqtt_data_ptr[se]) continue;
++                ts.emplace_back([&, se] { if (!decode_sqtt(p.sqtt_data_ptr[se], p.sqtt_data[se].size, (int)se, dec[se], &errs[se]) && errs[se].empty()) errs[se] = "decode failed"; });
++            }
++            for (auto& t : ts) t.join();
++            for (auto& x : errs) if (!x.empty()) { if (err) *err = f + ": " + x; return false; }
+         }
+         for (auto& d : dec) for (auto& w : d.waves) {
+             if (!w.traced || w.insts.empty()) continue;
+@@ -258,8 +333,20 @@ bool analyze_captures(const std::vector<std::string>& files, const std::string&
+             if (g.ws.empty()) for (auto c : key) g.tr.push_back((InstCat)c);
+             g.ws.push_back(&w);
+         }
++        // Matching every group against every code object is the slow part: run it on every hardware thread first.
++        std::vector<Group*> order;
++        for (auto& [key, g] : groups) order.push_back(&g);
++        std::vector<Match> matches(order.size());
++        {
++            std::atomic<size_t> next{0};
++            auto work = [&] { for (size_t i; (i = next++) < order.size();) matches[i] = best_match(isa, order[i]->tr); };
++            std::vector<std::thread> pool;
++            for (unsigned t = 0, n = std::max(1u, std::thread::hardware_concurrency()); t < n; t++) pool.emplace_back(work);
++            for (auto& t : pool) t.join();
++        }
++        size_t gi = 0;
+         for (auto& [key, g] : groups) {
+-            Match mt = best_match(isa, g.tr);
++            Match mt = std::move(matches[gi++]);
+             size_t best = mt.consumed; int bi = mt.co; size_t bstart = mt.start;
+             bool ok = mt.ok();
+             std::string sig = ok ? kernel_sig(isa[bi], bstart) : "unmatched-" + std::to_string(g.tr.size());
 diff --git a/core/src/rdf_file.cpp b/core/src/rdf_file.cpp
 index 32f54d6..52eb930 100644
 --- a/core/src/rdf_file.cpp

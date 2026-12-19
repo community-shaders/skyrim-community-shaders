@@ -5,7 +5,8 @@ taken with `RadeonDeveloperPanelCLI.exe -m profiling`. They answer "which labell
 the shader's register, scratch and depth-test setup from the driver's own pipeline metadata.
 
 They sit on top of [OpenRGP](https://github.com/FireBurn/OpenRGP), an open-source SQTT decoder, with `openrgp-cs.patch`
-applied: it adds the `regs`, `trace` and `codeobjects` commands, keeps each code object's RDF header (its hash), and lets
+applied: it adds the `regs`, `trace`, `codeobjects` and `gfxwaves` commands, runs disassembly, decoding and matching on every
+hardware thread (caching llvm-objdump's output in `%TEMP%/openrgp-isa-cache`), keeps each code object's RDF header (its hash), and lets
 the kernel matcher run `llvm-objdump` on Windows.
 
 ## Setup
@@ -15,7 +16,7 @@ the kernel matcher run `llvm-objdump` on Windows.
   ```sh
   git clone https://github.com/FireBurn/OpenRGP && cd OpenRGP
   git checkout 655a855 && git apply <this repo>/tools/rgp/openrgp-cs.patch
-  PATH=/c/msys64/ucrt64/bin:$PATH g++ -O2 -std=c++17 -Icore/include -DOPENRGP_HAVE_ZSTD core/src/*.cpp cli/src/main.cpp \
+  PATH=/c/msys64/ucrt64/bin:$PATH g++ -O2 -std=c++17 -pthread -Icore/include -DOPENRGP_HAVE_ZSTD core/src/*.cpp cli/src/main.cpp \
       -o build-ucrt/openrgp.exe -static -lzstd
   ```
 
@@ -47,6 +48,22 @@ python tools/rgp/rgp_report.py <out-dir> occupancy --label cs.dclf.main-opaque
 - `occupancy`: resident waves and launches over time, all waves.
 
 `rgp_markers.py <seN.regs>` prints the raw marker timeline (draws, barriers, pipeline binds, labels) with label paths.
+
+### Graphics shaders on RDNA3 (GFX11)
+
+A GFX11 trace gives a graphics wave the last compute program's start address, so `shaders` above lists compute shaders inside
+graphics passes, and their instruction counts are walks of the wrong code. `rgp_gfx.py` uses OpenRGP's `gfxwaves` instead,
+which matches each traced wave against the pixel and NGG programs bound just before it began:
+
+```sh
+python tools/rgp/rgp_extract.py <capture.rgp> <out-dir> --se 0,1,2      # the RX 7800 XT has three shader engines
+python tools/rgp/rgp_gfx.py match <capture.rgp> <out-dir>               # OPENRGP set; OPENRGP_MCPU defaults to gfx1101
+python tools/rgp/rgp_gfx.py label <out-dir> cs.dclf.z.depth             # waves by code object and entry point
+python tools/rgp/rgp_gfx.py insts <out-dir> 941 --entry 1360            # that entry's hottest ISA lines
+```
+
+`binds` names the pixel shader of each draw on GFX11 too (register 0x2C08); its geometry column reads GFX12's register and
+shows nothing there.
 
 ### The capture's pipeline tables
 
