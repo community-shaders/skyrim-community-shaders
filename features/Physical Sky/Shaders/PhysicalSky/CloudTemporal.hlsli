@@ -182,13 +182,23 @@ CloudTemporalSample ReconstructCloud(Texture2D<float> transmittance, Texture2D<f
 	return ReconstructCloudSamples(transmittances, colors, metadata, masks, saturate(position - floor(position)), reweightEmpty);
 }
 
-bool CloudFootprintHasCloud(Texture2D<float4> color, float2 position, int2 maximum)
+/**
+ * @brief Whether a cloudy history survives a trace footprint with no depth-matched sample.
+ * @return True if a footprint trace saw cloud, or if every footprint trace stopped at
+ *         geometry nearer than sceneDepth and so could not see the clouds behind it.
+ */
+bool CloudFootprintKeepsHistory(float2 position, float sceneDepth, int2 maximum)
 {
 	const int2 base = int2(floor(position));
 	float opacity = 0.0;
+	bool allNearer = true;
 	[unroll] for (uint i = 0u; i < 4u; ++i)
-		opacity = max(opacity, color[clamp(base + int2(i & 1u, i >> 1u), 0, maximum)].a);
-	return opacity > 0.0;
+	{
+		const int2 pixel = clamp(base + int2(i & 1u, i >> 1u), 0, maximum);
+		opacity = max(opacity, TexVolLowLum[pixel].a);
+		allNearer = allNearer && TexVolLowAux[pixel].y < sceneDepth - 0.064;
+	}
+	return opacity > 0.0 || allNearer;
 }
 
 /** @brief Trace texels searched beyond the bilinear 2x2 when none of it matches the pixel's scene depth. */
@@ -517,9 +527,10 @@ void RenderUpperViewPixel(uint2 tid)
 		const float3 historyPosition = RebaseCloudHistoryDepth(result, ray, previousPosition, cameraDelta);
 		const bool tracedPhase = all(((pixel >> (CloudTraceScale - 1u)) & 3u) == CloudPhaseOffset());
 		const bool traced = tracedPhase && (CloudTraceScale == 1u || abs(TexVolLowAux[tracePixel].y - sceneDepth) <= 0.064);
-		// The traced phase supplies its own current surface sample. The
-		// background-depth rejection only governs the other checkerboard phases.
-		useHistory = traced || abs(sceneDepth - result.metadata.y) <= 0.064;
+		const bool historyMatches = abs(sceneDepth - result.metadata.y) <= 0.064;
+		// The traced phase supplies its own current surface sample, so it keeps a
+		// history from another surface only to replace it with that sample below.
+		useHistory = traced || historyMatches;
 #ifndef CLOUD_FAST_RECONSTRUCTION
 		// Sparse phase neighbours are not a visibility change in a static medium.
 		// Keep their changing bounds from overwriting the other 15 history phases.
@@ -540,7 +551,10 @@ void RenderUpperViewPixel(uint2 tid)
 			ResolveCloudHistoryVisibility(result, current, currentDepthRange, currentMinimum, currentMaximum, historyPosition, uv, max(evolutionBlend * 2.0, localRotationConfidence));
 #endif
 		if (useHistory && traced) {
-			const float weight = max(CloudHistoryBlend(previousUv - uv), evolutionBlend * 2.0);
+			// History from a nearer surface (a leaf that has since moved) ended its
+			// rays before the clouds. Blending it in would leave a cloud-free hole
+			// that only fades as the other checkerboard phases come round.
+			const float weight = historyMatches ? max(CloudHistoryBlend(previousUv - uv), evolutionBlend * 2.0) : 1.0;
 			result.transmittance = BlendCloudTransmittance(result.transmittance, TexVolLowTr[tracePixel], weight);
 			result.color = lerp(result.color, TexVolLowLum[tracePixel], weight);
 			result.metadata = lerp(result.metadata, TexVolLowAux[tracePixel], weight);
@@ -552,11 +566,15 @@ void RenderUpperViewPixel(uint2 tid)
 			result.metadata = lerp(result.metadata, current.metadata, evolutionBlend);
 			result.lightning = lerp(result.lightning, current.lightning, evolutionBlend);
 		}
+		// Without a depth-matched sample, an empty footprint clears the history's
+		// cloud only if its rays reached at least this pixel's depth. Rays stopped
+		// by nearer geometry, such as the leaves around a sky gap, say nothing
+		// about the clouds behind it.
 		if (useHistory && result.color.a > 0.0 && !currentValid)
 #ifdef CLOUD_FAST_RECONSTRUCTION
-			useHistory = spatial.color.a > 0.0;
+			useHistory = spatial.color.a > 0.0 || all(background < sceneDepth - 0.064);
 #else
-			useHistory = CloudFootprintHasCloud(TexVolLowLum, currentPosition, traceMaximum);
+			useHistory = CloudFootprintKeepsHistory(currentPosition, sceneDepth, traceMaximum);
 #endif
 	}
 	if (!useHistory) {
