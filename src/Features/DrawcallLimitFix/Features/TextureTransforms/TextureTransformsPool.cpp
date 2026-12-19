@@ -17,6 +17,7 @@
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
+#include "StallProbe.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ankerl/unordered_dense.h>
@@ -110,6 +111,34 @@ namespace DCLF::Features::TextureTransforms
 		// The upload jobs run one at a time in frame order.
 		KeptWholeArray<TextureTransformRow> transforms;
 
+		// The blend pair's key lookups, by pair place (0 from, 1 to), each over one read of another list than the newest's. Upload jobs.
+		struct PairIndex
+		{
+			std::uint64_t read = 0;
+			ValueIndex index;
+		};
+		std::array<PairIndex, 2> pairIndexes;
+
+		/**
+		* @brief Entry a_newestAt of a_newest (key a_key) in a_read, a blend pair's read: the same place when both are of one list, else
+		* found by key. Null when a_read has no such entry (it came into the list since). Upload jobs.
+		*/
+		const std::array<float, 4>* PairValue(const Values& a_read, std::size_t a_place, const Values& a_newest, std::size_t a_newestAt, const ValueKey& a_key)
+		{
+			if (a_read.list == a_newest.list)
+				return a_newestAt < a_read.values.size() ? &a_read.values[a_newestAt] : nullptr;
+			auto& [read, index] = pairIndexes[a_place];
+			if (read != a_read.read) {
+				index.clear();
+				index.reserve(a_read.values.size());
+				for (std::size_t i = 0; i < a_read.values.size() && i < a_read.list->entries.size(); ++i)
+					index.try_emplace(KeyOf(a_read.list->entries[i]), static_cast<std::uint32_t>(i));
+				read = a_read.read;
+			}
+			const auto it = index.find(a_key);
+			return it != index.end() ? &a_read.values[it->second] : nullptr;
+		}
+
 		/** @brief What the last frame start read with: kept values hold while all of it holds. Game half. */
 		struct LastRead
 		{
@@ -174,8 +203,10 @@ namespace DCLF::Features::TextureTransforms
 			std::shared_ptr<const Values> made(std::move(values));
 			if (const auto& building = Snapshot::Building(); building && building->motionInterp) {
 				auto ring = std::make_shared<Reads>();
+				// A read in the same lane step as the newest (a new list or working space, no new values) replaces it: a pair needs two
+				// steps' values.
 				if (const auto last = publishedReads.Load())
-					ring->reads = { last->reads[1], last->reads[2], nullptr };
+					ring->reads = last->reads[2] && last->reads[2]->time >= made->time ? last->reads : Reads{ { last->reads[1], last->reads[2], nullptr } }.reads;
 				ring->reads[2] = made;
 				publishedReads.Publish(std::shared_ptr<const Reads>(std::move(ring)));
 			} else if (publishedReads.Load())
@@ -247,19 +278,20 @@ namespace DCLF::Features::TextureTransforms
 					transforms.Mark(count + 1 + k);
 				}
 			}
-			const auto values = published.Load();
+			// Natively the newest read is the reads' ring's, so the pair and the newest are of one publish.
+			const auto ring = input && input->blend ? publishedReads.Load() : nullptr;
+			const auto values = ring && ring->reads[2] ? ring->reads[2] : published.Load();
 			// Natively, the pair of reads around the lane clock's presentation time (the rows' rule: the pair whose start is at or before
-			// it). All three of the newest's list, so entry i of each is the same entry.
+			// it). A read of another list than the newest's finds its entries by key (PairValue).
 			const Values* from = nullptr;
 			const Values* to = nullptr;
 			float alpha = 1.0f;
-			if (input && input->blend && values && values->time > 0.0)
-				if (const auto ring = publishedReads.Load(); ring && ring->reads[2] == values) {
+			if (ring && values && values->time > 0.0)
+				if (ring->reads[2] == values) {
 					using Clock = Snapshot::PresentationClock::Clock;
 					const auto& r = ring->reads;
 					const auto usable = [&](const std::shared_ptr<const Values>& a_read, const Values& a_next) {
-						return a_read && a_read->list == values->list && a_read->time > 0.0 && a_read->time < a_next.time &&
-						       a_read->values.size() == values->values.size();
+						return a_read && a_read->list && a_read->time > 0.0 && a_read->time < a_next.time;
 					};
 					const double present = input->present.present[static_cast<std::size_t>(Clock::Lane)];
 					if (usable(r[1], *values)) {
@@ -291,6 +323,11 @@ namespace DCLF::Features::TextureTransforms
 				indexed = values->read;
 			}
 			std::uint64_t changed = 0, unread = 0, variablesChanged = 0, lerped = 0;
+			// The stall probe's watched entry: the first texcoord entry seen scrolling, by material.
+			static std::uintptr_t watched = 0;
+			const bool probe = StallProbe::On();
+			StallProbe::TextureWatch watch;
+			std::uint32_t jumps = 0;
 			for (std::size_t i = 0; i < count; ++i) {
 				const auto& entry = list->entries[i];
 				auto& row = out[i + 1];
@@ -303,19 +340,45 @@ namespace DCLF::Features::TextureTransforms
 				else if (values)
 					if (const auto it = index.find(KeyOf(entry)); it != index.end())
 						found = &values->values[it->second];
+				const std::array<float, 4>* pairFrom = nullptr;
+				const std::array<float, 4>* pairTo = nullptr;
 				if (found && from) {
-					// The newest's index: entry k of the pair is the same entry.
 					const std::size_t k = static_cast<std::size_t>(found - values->values.data());
-					const auto& a = from->values[k];
-					const auto& b = to->values[k];
+					const auto key = KeyOf(values->list->entries[k]);
+					pairFrom = PairValue(*from, 0, *values, k, key);
+					pairTo = PairValue(*to, 1, *values, k, key);
+				}
+				if (pairFrom && pairTo) {
+					const auto& a = *pairFrom;
+					const auto& b = *pairTo;
+					// A texcoord offset (components 0 and 1) repeats every whole unit, so a scroll's loop back by whole units is no jump:
+					// it lerps by the step left over. A frame variable's components have no such period.
+					float step[4];
 					bool jump = false;
+					for (std::size_t c = 0; c < 4; ++c) {
+						step[c] = b[c] - a[c];
+						if (!entry.components && c < 2)
+							step[c] -= std::round(step[c]);
+						jump = jump || std::abs(step[c]) > kTransformJump;
+					}
 					for (std::size_t c = 0; c < 4; ++c)
-						jump = jump || std::abs(b[c] - a[c]) > kTransformJump;
-					for (std::size_t c = 0; c < 4; ++c)
-						next.values[c] = jump ? b[c] : a[c] + (b[c] - a[c]) * alpha;
+						next.values[c] = jump ? b[c] : a[c] + step[c] * alpha;
 					lerped += jump ? 0u : 1u;
+					jumps += jump ? 1u : 0u;
+					if (probe && !entry.components) {
+						const auto key = reinterpret_cast<std::uintptr_t>(entry.material);
+						if (!watched && !jump && (a[0] != b[0] || a[1] != b[1]))
+							watched = key;
+						if (key == watched)
+							watch = StallProbe::TextureWatch{ .ns = StallProbe::ClockNs(), .present = input->present.present[static_cast<std::size_t>(Snapshot::PresentationClock::Clock::Lane)],
+								.fromTime = from->time, .toTime = to->time, .newestTime = values->time, .alpha = alpha, .u = next.values[0], .v = next.values[1],
+								.newestU = (*found)[0], .newestV = (*found)[1], .blend = true, .jump = jump, .key = key };
+					}
 				} else if (found) {
 					std::memcpy(next.values, found->data(), sizeof(next.values));
+					if (probe && watched && reinterpret_cast<std::uintptr_t>(entry.material) == watched && !entry.components)
+						watch = StallProbe::TextureWatch{ .ns = StallProbe::ClockNs(), .present = input ? input->present.present[static_cast<std::size_t>(Snapshot::PresentationClock::Clock::Lane)] : 0.0,
+							.newestTime = values->time, .u = next.values[0], .v = next.values[1], .newestU = (*found)[0], .newestV = (*found)[1], .key = watched };
 				} else {
 					// Not read yet (a list newer than the game half's last frame start): the row keeps the installed values.
 					++unread;
@@ -327,6 +390,14 @@ namespace DCLF::Features::TextureTransforms
 					++changed;
 					variablesChanged += entry.components ? 1u : 0u;
 				}
+			}
+			// A watched entry the list no longer names gives the watch up.
+			if (probe && !watch.key)
+				watched = 0;
+			if (probe && watch.key) {
+				watch.jumps = jumps;
+				watch.lerps = static_cast<std::uint32_t>(lerped);
+				StallProbe::OnTextureWatch(watch);
 			}
 			CountPoolLine(count, changed, unread, list ? list->variables : 0u, variablesChanged);
 			Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::TextureTransforms, lerped);
