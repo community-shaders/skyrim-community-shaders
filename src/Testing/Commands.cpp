@@ -1002,6 +1002,7 @@ namespace Testing
 			RegisterCommand("cast", Cast::Start);
 			RegisterCommand("attack", Cast::StartAttack);
 			RegisterPlayerInputCommands();
+			RegisterIedProbeCommands();
 			RegisterCommand("signal", [](const std::string& a_arg, std::string&) {
 				auto& registry = Commands();
 				std::scoped_lock lock(registry.mutex);
@@ -2304,6 +2305,7 @@ namespace Testing
 		LoadScreenCycle::OnFrame();
 		TickDrag();
 		TickPlayerInput();
+		TickIedProbe();
 	}
 }
 

@@ -1,0 +1,67 @@
+# A ragdoll's rigid attachments: the save's guard killed (killall) with his shield equipped, no IED. The watch logs the shield's
+# engine world position as the body falls ("[TEST] ied watch") and its rigid body's Havok world and motion type ("[TEST] ied body").
+# A dynamic body (motion 3) with no world means the shield stayed where the guard stood. The guard's death graph adds the ragdoll
+# itself only about half the time, so a check needs several runs. Compose it with a mode: native-vulkan+ragdoll-attach.
+extends = ["base"]
+
+[run]
+timeout_s = 200
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "ied"
+arg = "watch,900,npc,Shield:0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "ied"
+arg = "chain,Shield:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "shot"
+arg = "dead"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "ied"
+arg = "chain,Shield:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["dead"]

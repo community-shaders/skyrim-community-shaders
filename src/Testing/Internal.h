@@ -189,6 +189,12 @@ namespace Testing
 	/** @brief Player input: the frame's share of a mouse sweep, a move, a turn and a route. Once per step clock frame. */
 	void TickPlayerInput();
 
+	/** @brief The "ied" command (IedProbe.cpp): Immersive Equipment Displays driven through its Papyrus API, and a node watch. */
+	void RegisterIedProbeCommands();
+
+	/** @brief The "ied" node watch's sample, queued to the main thread. Once per step clock frame. */
+	void TickIedProbe();
+
 	/** @brief "feature" (SettingCommands.cpp): "<ShortName>=0|1" switches a feature off or on. */
 	bool SetFeature(const std::string& a_arg, std::string& a_error);
 
