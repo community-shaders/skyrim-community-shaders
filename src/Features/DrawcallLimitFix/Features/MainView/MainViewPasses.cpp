@@ -43,8 +43,13 @@ namespace SceneRenderer::Draws
 			rhi::CommandList& a_commands, Api::DrawFamilyPass a_pass)
 		{
 			const auto& drawn = a_prepared.families[a_family];
-			Extensions::DrawFamilies()[a_family].contribution.main.record(
-				{ a_commands, a_pass, drawn.drawn, drawn.row, a_recording.Resolve(a_bindings.familyArguments[a_family]).GetHandle(), {}, {} });
+			const auto& indices = a_bindings.familyIndices[a_family];
+			Extensions::DrawFamilies()[a_family].contribution.main.record({ a_commands, a_pass, drawn.drawn, drawn.row,
+				a_recording.Resolve(a_bindings.familyArguments[a_family]).GetHandle(), {}, {},
+				indices.globalResourceID ? a_recording.Resolve(indices).GetHandle() : rhi::ResourceHandle{} });
+			// The pass's later draws read the index pool.
+			if (indices.globalResourceID && a_bindings.pool.globalResourceID)
+				a_commands.SetIndexBuffer(rhi::IndexBufferView{ a_recording.Resolve(a_bindings.pool).GetHandle(), 0, 0, rhi::Format::R16_UInt });
 		}
 
 		/** @brief What MainOpaquePass::Record's stages share. */
@@ -537,7 +542,7 @@ namespace SceneRenderer::Draws
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
 				if (const auto& family = Extensions::DrawFamilies()[f]; family.taken) {
 					Api::DrawFamilyDeclare declare{ .builder = a_builder, .scene = *resources->scene, .view = nullptr,
-						.arguments = std::span(&bindings.familyArguments[f], 1), .depth = depth };
+						.arguments = std::span(&bindings.familyArguments[f], 1), .indices = &bindings.familyIndices[f], .depth = depth };
 					family.contribution.main.declare(declare);
 					bindings.familyRows[f] = declare.row;
 				}

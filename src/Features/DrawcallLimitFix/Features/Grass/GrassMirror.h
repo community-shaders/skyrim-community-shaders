@@ -201,6 +201,9 @@ namespace DCLF::Features::Grass
 		std::uint32_t ShapeSlots() const { return static_cast<std::uint32_t>(slotShapes.size()); }
 		std::uint32_t BucketSlots() const { return static_cast<std::uint32_t>(buckets.size()); }
 		std::uint32_t MeshSlots() const { return static_cast<std::uint32_t>(meshSlots.size()); }
+		/** @brief The index arena's used length in indices, and the meshes that found no room in it (drawn by no tier). */
+		std::uint32_t IndexArenaEnd() const { return indexEnd; }
+		std::uint32_t IndexArenaMisses() const { return indexMisses; }
 		/** @brief Resend everything, for a new table backing. */
 		void MarkAllChanged();
 
@@ -246,6 +249,7 @@ namespace DCLF::Features::Grass
 		void RemoveMeshUser(const void* a_key);
 		void LayOutVisible();
 		void PruneTombstones();
+		std::uint32_t PlaceIndices(std::uint32_t a_slot, std::uint32_t a_count);
 
 		Shapes shapes;
 		Buckets buckets;
@@ -260,6 +264,14 @@ namespace DCLF::Features::Grass
 		ankerl::unordered_dense::map<const void*, Mesh> meshes;
 		std::vector<const void*> meshSlots;
 		std::vector<std::uint32_t> freeMeshSlots, changedMeshes;
+		// Each mesh slot's range of the index arena. A slot keeps its range for any later mesh that fits in it, so the ranges are
+		// given out once and never move; a larger mesh takes a new range at the end.
+		struct IndexRange
+		{
+			std::uint32_t first = GrassInstances::kNoIndices, capacity = 0;
+		};
+		std::vector<IndexRange> indexRanges;
+		std::uint32_t indexEnd = 0, indexMisses = 0;
 		std::uint32_t instanceSlots = 0;
 		std::uint64_t instanceCount = 0;
 		std::map<std::uint32_t, std::uint32_t> freeRanges;  // first to count, coalesced

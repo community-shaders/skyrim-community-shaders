@@ -68,10 +68,12 @@ namespace DCLF::Features::Grass
 		{
 			const auto s = a_mirror.TakeStats();
 			const auto ready = a_mirror.ReadinessOf();
-			return fmt::format("[DCLF] grass mirror: {} shapes, {} instances, {} buckets ({} drawable), {} meshes ({} leased, {} failed, {} pending){}; {} adds, {} shape removes, {} group removes, {} stale-seq drops\n",
+			const auto misses = a_mirror.IndexArenaMisses();
+			return fmt::format("[DCLF] grass mirror: {} shapes, {} instances, {} buckets ({} drawable), {} meshes ({} leased, {} failed, {} pending){}; {} adds, {} shape removes, {} group removes, {} stale-seq drops; "
+							   "index arena {} of {} indices, {} meshes without room{}\n",
 				a_mirror.Size(), a_mirror.InstanceCount(), a_mirror.BucketCount(), ready.bucketsDrawable, a_mirror.MeshCount(), ready.meshesResolved, ready.meshesFailed,
 				ready.meshesPending, installed ? "" : ", sink not installed", s.adds, s.removes, s.groupRemoves,
-				s.stale);
+				s.stale, a_mirror.IndexArenaEnd(), GrassInstances::kIndexArenaIndices, misses, misses ? " <- GRASS HOLES" : "");
 		}
 
 		void MirrorText(std::string& a_text)

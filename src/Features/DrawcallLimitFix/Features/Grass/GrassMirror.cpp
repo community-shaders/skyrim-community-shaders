@@ -482,7 +482,8 @@ namespace DCLF::Features::Grass
 				auto index = vertex ? gpu.Acquire(mesh.source.indexBuffer.get()) : std::nullopt;
 				if (vertex && index) {
 					mesh.row = { .vertexRef = vertex->buffer.ref, .indexRef = index->buffer.ref, .vertexDesc = mesh.source.vertexDesc,
-						.indexCount = mesh.source.indexCount, .vertexStride = static_cast<std::uint32_t>(mesh.source.vertexDesc & 0xF) * 4 };
+						.indexCount = mesh.source.indexCount, .vertexStride = static_cast<std::uint32_t>(mesh.source.vertexDesc & 0xF) * 4,
+						.firstIndex = PlaceIndices(slot, mesh.source.indexCount) };
 					mesh.vertexOwner = std::move(vertex->owner);
 					mesh.indexOwner = std::move(index->owner);
 					mesh.resolved = true;
@@ -520,6 +521,24 @@ namespace DCLF::Features::Grass
 	const std::vector<GrassInstances::Instance>* Mirror::SlotInstances(std::uint32_t a_slot) const
 	{
 		return a_slot < slotShapes.size() && slotShapes[a_slot] ? &groups[a_slot].instances : nullptr;
+	}
+
+	std::uint32_t Mirror::PlaceIndices(std::uint32_t a_slot, std::uint32_t a_count)
+	{
+		// Even, so each range starts on a word GrassIndicesCS writes whole.
+		const std::uint32_t even = (a_count + 1) & ~1u;
+		if (a_slot >= indexRanges.size())
+			indexRanges.resize(a_slot + 1);
+		auto& range = indexRanges[a_slot];
+		if (range.first != GrassInstances::kNoIndices && range.capacity >= even)
+			return range.first;
+		if (even > GrassInstances::kIndexArenaIndices - indexEnd) {
+			++indexMisses;
+			return GrassInstances::kNoIndices;
+		}
+		range = { indexEnd, even };
+		indexEnd += even;
+		return range.first;
 	}
 
 	const GrassInstances::MeshRow& Mirror::MeshSlotRow(std::uint32_t a_slot) const

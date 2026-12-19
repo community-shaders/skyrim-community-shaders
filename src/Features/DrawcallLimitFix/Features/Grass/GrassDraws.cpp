@@ -1,5 +1,5 @@
 // The grass draw family. Decides each frame whether DCLF draws grass, and records the
-// indirect draws, one per bucket and LOD tier, in the two depth phases and the colour pass.
+// indexed indirect draws, one per bucket and LOD tier, in the two depth phases and the colour pass.
 
 // volk must precede every Vulkan header in the translation unit.
 #include <rhi_interop_vulkan.h>
@@ -97,7 +97,7 @@ namespace DCLF::Features::Grass
 			.colours = 2,
 			.writeMode = kWriteMode,
 			.build = Api::DrawFamilyBuild::DepthThenEqualColour,
-			.signature = Api::DrawFamilySignature::InstanceWordDrawInstanced };
+			.signature = Api::DrawFamilySignature::InstanceWordDrawIndexedInstanced };
 		static_assert(kProgram.descriptors.depth == 0x8 && kProgram.descriptors.colour2 == 0x9 &&
 						  (kProgram.descriptors.colour & static_cast<std::uint32_t>(SIE::ShaderCache::GrassShaderFlags::AlphaTest)) == 0,
 			"grass's descriptors are not the engine's (RenderDepth, TruePbr; the colour program without AlphaTest)");
@@ -117,6 +117,8 @@ namespace DCLF::Features::Grass
 			const std::span<const org::SrvView> noViews{};  // Device-address reads need ordering, not a descriptor.
 			auto& builder = a_declare.builder;
 			a_declare.arguments[0] = builder.IndirectArguments(tables->draws);
+			if (a_declare.indices)
+				*a_declare.indices = builder.IndexBuffer(tables->indexArena);
 			a_declare.row = tables->drawRef;
 			for (const auto& table : { tables->instances, tables->owners, tables->frame, tables->visible, tables->shapes, tables->buckets, tables->meshes })
 				builder.ShaderResource(*table, noViews);
@@ -132,10 +134,11 @@ namespace DCLF::Features::Grass
 		bool MainDirect(Api::DrawFamilyDirect& a_draw)
 		{
 			const auto* tables = TablesOf(a_draw.scene);
-			if (!tables || !tables->draws || !tables->drawRef)
+			if (!tables || !tables->draws || !tables->drawRef || !tables->indexArena)
 				return false;
 			a_draw.row = tables->drawRef;
 			a_draw.arguments = tables->draws;
+			a_draw.indices = tables->indexArena;
 			return true;
 		}
 
@@ -150,6 +153,9 @@ namespace DCLF::Features::Grass
 			using namespace GrassInstances;
 			const auto& pipelines = a_record.Drawn<FamilyPipelines>();
 			auto& commands = a_record.commands;
+			if (!a_record.indices.valid())
+				return;
+			commands.SetIndexBuffer(rhi::IndexBufferView{ a_record.indices, 0, 0, rhi::Format::R16_UInt });
 			if (a_record.pass != Api::DrawFamilyPass::Colour) {
 				const bool phaseTwo = a_record.pass == Api::DrawFamilyPass::DepthPhaseTwo;
 				commands.BindPipeline(pipelines.depth);

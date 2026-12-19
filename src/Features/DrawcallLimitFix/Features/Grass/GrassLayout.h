@@ -40,7 +40,14 @@ namespace DCLF::GrassInstances
 	};
 	static_assert(sizeof(ShapeRow) == 32);
 
-	/** @brief Indices are R16, read as words. */
+	inline constexpr std::uint32_t kNoIndices = ~0u;
+	// The index arena's size in R16 indices. A mesh that finds no room in it is not drawn, and the grass report says so.
+	inline constexpr std::uint32_t kIndexArenaIndices = 1u << 18;
+
+	/**
+	 * @brief Indices are R16. The draws read them from the index arena, where GrassIndicesCS copies indexCount of them from indexRef
+	 * to firstIndex every frame.
+	 */
 	struct MeshRow
 	{
 		RenderGraph::BufferRef vertexRef;
@@ -48,8 +55,10 @@ namespace DCLF::GrassInstances
 		std::uint64_t vertexDesc = 0;  // the engine's vertex descriptor
 		std::uint32_t indexCount = 0;
 		std::uint32_t vertexStride = 0;
+		std::uint32_t firstIndex = kNoIndices;  // in the index arena, even
+		std::uint32_t pad[3]{};
 	};
-	static_assert(sizeof(MeshRow) == 32);
+	static_assert(sizeof(MeshRow) == 48 && offsetof(MeshRow, indexCount) == 24 && offsetof(MeshRow, firstIndex) == 32);
 
 	// Tier 0 is the full mesh. Tiers 1 and 2 are Grass Optimizations' _LOD0 and _LOD1 meshes.
 	inline constexpr std::uint32_t kTiers = 3;
@@ -201,15 +210,21 @@ namespace DCLF::GrassInstances
 	inline constexpr std::uint32_t kStatLive = 0, kStatOutside = 1, kStatThinned = 2, kStatFaded = 3, kStatFar = 4;
 
 	/**
-	 * @brief The instance word, then non-indexed DrawInstanced arguments. D3D12 below Shader Model 6.8 writes the word into a push constant.
-	 * Vulkan skips it and starts at vertexCount (FamilyPipelines::argumentsOffset).
+	 * @brief The instance word, then DrawIndexedInstanced arguments. D3D12 below Shader Model 6.8 writes the word into a push constant.
+	 * Vulkan skips it and starts at indexCount (FamilyPipelines::argumentsOffset).
+	 * vertexOffset is the draw slot shifted left by 16. Indices are R16, so on Vulkan, whose SV_VertexID adds the vertex offset, the
+	 * vertex stage splits SV_VertexID into the slot and the mesh's vertex. D3D12's leaves it out: RunGrass.hlsl reads it from
+	 * SV_StartVertexLocation (Shader Model 6.8), or below that takes the instance's own bucket and tier.
 	 */
 	struct DrawArgs
 	{
 		std::uint32_t instanceWord = 0;
-		std::uint32_t vertexCount = 0, instanceCount = 0, firstVertex = 0, firstInstance = 0;
+		std::uint32_t indexCount = 0, instanceCount = 0, firstIndex = 0;
+		std::int32_t vertexOffset = 0;
+		std::uint32_t firstInstance = 0;
 	};
-	static_assert(sizeof(DrawArgs) == 20 && offsetof(DrawArgs, vertexCount) == 4);
+	static_assert(sizeof(DrawArgs) == 24 && offsetof(DrawArgs, indexCount) == 4 && offsetof(DrawArgs, vertexOffset) == 16);
+	static_assert((std::uint64_t(kMaxDrawSlots) << 16) <= 0x7FFFFFFFu, "the draw slot rides in a signed vertex offset");
 
 	inline constexpr std::uint64_t kCountsOffset = sizeof(DrawsHeader);
 	inline constexpr std::uint64_t kPhaseOneCountsOffset = kCountsOffset + kMaxDrawSlots * sizeof(std::uint32_t);
@@ -217,8 +232,8 @@ namespace DCLF::GrassInstances
 	inline constexpr std::uint64_t kPhaseTwoArgs = kPhaseOneArgs + kMaxDrawSlots * sizeof(DrawArgs);
 	inline constexpr std::uint64_t kColourArgs[2] = { kPhaseTwoArgs + kMaxDrawSlots * sizeof(DrawArgs), kPhaseTwoArgs + 2ull * kMaxDrawSlots * sizeof(DrawArgs) };
 	inline constexpr std::uint64_t kDrawsBytes = kColourArgs[1] + kMaxDrawSlots * sizeof(DrawArgs);
-	static_assert(kCountsOffset == 64 && kPhaseOneCountsOffset == 12352 && kPhaseOneArgs == 24640 && kPhaseTwoArgs == 86080 && kColourArgs[0] == 147520 &&
-				  kColourArgs[1] == 208960 && kDrawsBytes == 270400);
+	static_assert(kCountsOffset == 64 && kPhaseOneCountsOffset == 12352 && kPhaseOneArgs == 24640 && kPhaseTwoArgs == 98368 && kColourArgs[0] == 172096 &&
+				  kColourArgs[1] == 245824 && kDrawsBytes == 319552);
 
 	// The visible list holds 12 bytes per instance slot. Visible entries fill the first 2 words per slot.
 	// The retest list of phase 1's occluded instances starts at kRetestOffsetPerUnit * units bytes.

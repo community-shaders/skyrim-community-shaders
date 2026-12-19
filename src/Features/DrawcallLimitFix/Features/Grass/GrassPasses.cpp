@@ -1,5 +1,6 @@
-// Grass's compute passes. The cull and draw-argument passes run before each depth phase's draw. The colour arguments pass runs after
-// both phases. The depth commit zeroes the counts. A readback pass copies the draws header for diagnostics.
+// Grass's compute passes. The index pass copies every mesh's indices into the index arena first. The cull and draw-argument passes
+// run before each depth phase's draw. The colour arguments pass runs after both phases. The depth commit zeroes the counts. A readback
+// pass copies the draws header for diagnostics.
 
 // Main/Resources.h first. volk must precede every Vulkan header in the translation unit.
 #include "SceneRenderer/Render/Main/Resources.h"
@@ -198,6 +199,67 @@ namespace SceneRenderer::Draws
 		std::uint32_t mode = 1;
 	};
 
+	struct GrassIndicesBindings
+	{
+		org::DeclaredViewToken meshes, arena;
+	};
+
+	struct GrassIndicesPrepared
+	{
+		std::shared_ptr<const ComputeProgram> program;
+		DCLF::Features::Grass::GrassIndicesConstants constants{};
+	};
+
+	/**
+	 * @brief Copies each mesh's indices from its leased index buffer to its range of the index arena. The copy is the same every frame
+	 * unless a mesh slot changed, so the pass needs no record of what changed.
+	 */
+	class GrassIndicesPass final : public org::TypedRenderGraphPass<GrassIndicesPass, GrassIndicesPrepared, GrassIndicesBindings>
+	{
+	public:
+		explicit GrassIndicesPass(std::shared_ptr<const DCLF::Features::Grass::GrassTables> a_tables) :
+			tables(std::move(a_tables)) {}
+
+		GrassIndicesBindings Declare(org::PassBuilder& a_builder)
+		{
+			a_builder.PreferQueue(org::QueueKind::Graphics);
+			GrassIndicesBindings bindings{};
+			bindings.meshes = a_builder.ShaderResource(*tables->meshes).View();
+			bindings.arena = a_builder.UnorderedAccess(tables->indexArena).View();
+			return bindings;
+		}
+
+		void Revision(std::vector<std::uint64_t>&) const {}
+
+		GrassIndicesPrepared Prepare(const GrassIndicesBindings&, const org::PassPrepareContext& a_preparation) const
+		{
+			GrassIndicesPrepared prepared{};
+			const auto meshes = NamedUnitsOf(a_preparation, tables->meshes);
+			if (!tables->copyIndices || !meshes)
+				return prepared;
+			prepared.program = tables->copyIndices;
+			prepared.constants.meshSlots = static_cast<std::uint32_t>(meshes);
+			return prepared;
+		}
+
+		static void Record(const GrassIndicesBindings& a_bindings, const GrassIndicesPrepared& a_frame, org::PassRecordContext& a_recording)
+		{
+			if (!a_frame.program || !a_frame.constants.meshSlots)
+				return;
+			auto constants = a_frame.constants;
+			constants.meshesIndex = a_recording.Index(a_bindings.meshes);
+			constants.arenaIndex = a_recording.Index(a_bindings.arena);
+			auto& commands = a_recording.Commands();
+			commands.BindLayout(a_frame.program->layout->GetHandle());
+			commands.BindPipeline(a_frame.program->Pipeline(a_recording));
+			commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, DCLF::Features::Grass::kGrassIndicesConstantWords, reinterpret_cast<const std::uint32_t*>(&constants));
+			commands.Dispatch(constants.meshSlots, 1, 1);
+		}
+
+	private:
+		std::shared_ptr<const DCLF::Features::Grass::GrassTables> tables;
+	};
+
 	namespace
 	{
 		void SumGrassCounts(DCLF::Features::Grass::GrassCounts& a_counts, const DCLF::GrassInstances::DrawsHeader& a_header)
@@ -262,6 +324,13 @@ namespace DCLF::Features::Grass
 			return tables;
 		}
 
+		std::shared_ptr<org::RenderPass> MakeIndices(const Api::PassContext& a_context)
+		{
+			if (a_context.Interior())
+				return nullptr;
+			return std::make_shared<Draws::GrassIndicesPass>(a_context.State<GrassTables>());
+		}
+
 		std::shared_ptr<org::RenderPass> MakeCullPhaseOne(const Api::PassContext& a_context)
 		{
 			if (a_context.Interior())  // interiors have no grass
@@ -312,6 +381,7 @@ namespace DCLF::Features::Grass
 
 	void RegisterPasses(Api::InstallContext& a_context)
 	{
+		a_context.RegisterPass({ .key = "grass.indices", .passName = "cs.dclf.z.grass-indices", .make = &MakeIndices, .setup = &TablesSetup, .cpuPipeline = true });
 		a_context.RegisterPass({ .key = "grass.cull", .passName = "cs.dclf.z.grass-cull", .make = &MakeCullPhaseOne, .setup = &TablesSetup, .cpuPipeline = true });
 		a_context.RegisterPass({ .key = "grass.args", .passName = "cs.dclf.z.grass-args", .make = &MakeArgsPhaseOne, .setup = &TablesSetup, .cpuPipeline = true });
 		a_context.RegisterPass({ .key = "grass.cull-phase2", .passName = "cs.dclf.grass-cull-phase2", .make = &MakeCullPhaseTwo, .setup = &TablesSetup });

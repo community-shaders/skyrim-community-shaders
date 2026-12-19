@@ -287,6 +287,16 @@ namespace SceneRenderer
 			instanceFamilyDesc.args = { instanceFamilyDraw, 2 };
 		if (device.CreateCommandSignature(instanceFamilyDesc, zLayout->GetHandle(), familyInstanceWordSignature) != rhi::Result::Ok)
 			logger::warn("[DCLF] Could not create the draw families' first instance word signature; the families that draw with it {}", LeftOutPhrase(true));
+		rhi::IndirectArg indexedFamilyDraw{};
+		indexedFamilyDraw.kind = rhi::IndirectArgKind::DrawIndexed;
+		rhi::IndirectArg instanceIndexedFamilyDraw[2]{ instanceFamilyDraw[0], indexedFamilyDraw };
+		rhi::CommandSignatureDesc instanceIndexedFamilyDesc{};
+		instanceIndexedFamilyDesc.args = { &indexedFamilyDraw, 1 };
+		instanceIndexedFamilyDesc.byteStride = 6 * sizeof(std::uint32_t);
+		if (instanceWord)
+			instanceIndexedFamilyDesc.args = { instanceIndexedFamilyDraw, 2 };
+		if (device.CreateCommandSignature(instanceIndexedFamilyDesc, zLayout->GetHandle(), familyInstanceWordIndexedSignature) != rhi::Result::Ok)
+			logger::warn("[DCLF] Could not create the draw families' indexed first instance word signature; the families that draw with it {}", LeftOutPhrase(true));
 		return true;
 	}
 

@@ -97,6 +97,7 @@ namespace SceneRenderer::Direct
 		std::shared_ptr<const void> pipelines;
 		RenderGraph::BufferRef row;
 		rhi::ResourceHandle arguments{};
+		rhi::ResourceHandle indices{};  // the family's own index buffer, or null
 	};
 
 	/** @brief What a site's recordings bind. Immutable while read. Handles stay valid while `main` and `shadow` hold their set versions. */

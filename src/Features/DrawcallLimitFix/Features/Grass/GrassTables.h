@@ -54,6 +54,16 @@ namespace DCLF::Features::Grass
 	inline constexpr std::uint32_t kGrassArgsConstantWords = sizeof(GrassArgsConstants) / 4;
 	static_assert(kGrassArgsConstantWords == 8);
 
+	// One group per mesh slot copies the mesh's indices into the index arena, every frame before the draws.
+	inline constexpr const char* kGrassIndicesShader = "DrawcallLimitFix/Features/Grass/GrassIndicesCS.hlsl";
+	inline constexpr std::uint32_t kGrassIndicesGroup = 64;
+	struct GrassIndicesConstants
+	{
+		std::uint32_t meshesIndex = 0, arenaIndex = 0, meshSlots = 0, padding = 0;
+	};
+	inline constexpr std::uint32_t kGrassIndicesConstantWords = sizeof(GrassIndicesConstants) / 4;
+	static_assert(kGrassIndicesConstantWords == 4);
+
 	/** @brief Cull counts read back per run region, on the graph host's thread. */
 	struct GrassCounts
 	{
@@ -72,8 +82,10 @@ namespace DCLF::Features::Grass
 		Draws::Versioned instances, owners, frame, visible, shapes, buckets, meshes;
 		std::array<org::services::FilledVersion, 5> filled;  // instances, owners, shapes, buckets, meshes
 		std::shared_ptr<org::Buffer> draw, draws;
+		// Every mesh's R16 indices at its MeshRow::firstIndex, the index buffer the draws bind. Fixed size, GrassInstances::kIndexArenaIndices.
+		std::shared_ptr<org::Buffer> indexArena;
 		RenderGraph::BufferRef drawRef;
-		std::shared_ptr<const ComputeProgram> cull, args;
+		std::shared_ptr<const ComputeProgram> cull, args, copyIndices;
 		std::atomic<bool> ready{ false };
 		std::shared_ptr<GrassCounts> counts;
 		// The wind time the last render drew and the one before it, stepped once per render (timeFrame), so a second depth commit in

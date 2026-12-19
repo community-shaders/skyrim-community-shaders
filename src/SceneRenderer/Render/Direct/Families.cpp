@@ -49,6 +49,10 @@ namespace SceneRenderer::Direct::detail
 				draw.row = direct.row;
 				draw.arguments = direct.arguments->GetAPIResource().GetHandle();
 				a_slot.holds.push_back(std::move(direct.arguments));
+				if (direct.indices) {
+					draw.indices = direct.indices->GetAPIResource().GetHandle();
+					a_slot.holds.push_back(std::move(direct.indices));
+				}
 			}
 			return frame;
 		}

@@ -189,6 +189,7 @@ namespace SceneRenderer::Draws
 		org::ResourceBindingToken classCounts;
 		org::ResourceBindingToken pool, bucketCounts;
 		std::array<org::ResourceBindingToken, Extensions::kDrawFamilies> familyArguments;
+		std::array<org::ResourceBindingToken, Extensions::kDrawFamilies> familyIndices;  // a family's own index buffer, if it declares one
 		std::array<RenderGraph::BufferRef, Extensions::kDrawFamilies> familyRows{};
 	};
 

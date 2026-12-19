@@ -331,12 +331,19 @@ namespace DCLF::Features::Grass
 			return desc;
 		} };
 		const SetupPrograms::Compute kArgsProgram{ "DCLF grass arguments", [] { return ComputeProgram::Desc{ .source = kGrassArgsShader, .constantWords = kGrassArgsConstantWords }; } };
+		const SetupPrograms::Compute kIndicesProgram{ "DCLF grass indices",
+			[] { return ComputeProgram::Desc{ .source = kGrassIndicesShader, .constantWords = kGrassIndicesConstantWords }; } };
 
 		std::shared_ptr<void> Setup(const Api::SceneResourcesSetup& a_setup)
 		{
 			auto tables = std::make_shared<GrassTables>();
 			tables->cull = kCullProgram.Get();
 			tables->args = kArgsProgram.Get();
+			tables->copyIndices = kIndicesProgram.Get();
+			if (!tables->copyIndices) {
+				logger::warn("[DCLF] Grass's index copy program is missing; grass stays native");
+				return nullptr;
+			}
 			const bool smallStart = a_setup.smallStart;
 			tables->smallStart = smallStart;
 			const std::uint32_t instances = smallStart ? 4u : kInitialInstances;
@@ -354,6 +361,7 @@ namespace DCLF::Features::Grass
 			tables->meshes = make(smallStart ? 4u : kInitialMeshes, sizeof(MeshRow), false, "cs.dclf.grass-meshes");
 			tables->draw = Draws::CreateWords(sizeof(DrawRow) / 4, false, "cs.dclf.grass-draw");
 			tables->draws = Draws::CreateWords(kDrawsBytes / 4, true, "cs.dclf.grass-draws");
+			tables->indexArena = Draws::CreateWords(kIndexArenaIndices / 2, true, "cs.dclf.grass-indices");
 			auto device = a_setup.device;
 			// The versioned tables' refs are made here only to check that refs can be made. Each frame's draw row carries the real ones.
 			auto refOf = [&](org::Buffer& a_buffer) { return RenderGraph::DeclaredRefOf(device, a_buffer); };
@@ -387,6 +395,7 @@ namespace DCLF::Features::Grass
 			Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.grass-meshes"), tables.meshes);
 			Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.grass-draw"), tables.draw);
 			Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.grass-draws"), tables.draws);
+			Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.grass-indices"), tables.indexArena);
 		}
 
 		// Never below the first capacity. Shrinking in an interior left the first exterior commits unable to fit grass, so none drew.

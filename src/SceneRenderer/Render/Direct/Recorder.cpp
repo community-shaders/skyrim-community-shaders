@@ -766,7 +766,11 @@ namespace SceneRenderer::Direct
 				list.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, bindings.framePush.data());
 			}
 			// No HZB in the CPU pipeline, so the depth draw is phase 1's.
-			family.contribution.main.record({ list, colour ? Api::DrawFamilyPass::Colour : Api::DrawFamilyPass::Depth, draw.pipelines, draw.row, draw.arguments, {}, {} });
+			family.contribution.main.record(
+				{ list, colour ? Api::DrawFamilyPass::Colour : Api::DrawFamilyPass::Depth, draw.pipelines, draw.row, draw.arguments, {}, {}, draw.indices });
+			// The site's later draws read the index pool.
+			if (draw.indices.valid())
+				list.SetIndexBuffer(rhi::IndexBufferView{ bindings.indexPool, 0, 0, rhi::Format::R16_UInt });
 			++drawn;
 		}
 		// Counts each family's draw so a site that drew only families still counts as drawing.

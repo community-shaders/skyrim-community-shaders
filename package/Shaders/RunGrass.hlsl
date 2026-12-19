@@ -3,10 +3,12 @@
 
 #if defined(DCLF_PULLED)
 // Drawcall Limit Fix's grass draws (Features/Grass/GrassLayout.h): per pass, a multi-draw
-// whose count and arguments the cull wrote, one non-indexed instanced draw a bucket's tier, whose instances (firstInstance on) are the
-// visible list's entries. The vertex stage fetches its instance, its shape's row, its bucket's, its mesh's index and vertex and the
-// cull's InstanceFrame (wind, fade, tier) through the buffer view refs in the draw row; the pixel stages take the bucket's textures,
-// samplers and alpha reference, and the frame's shadow mask, from the rows and the descriptor heap. It binds nothing a draw would
+// whose count and arguments the cull wrote, one indexed instanced draw a bucket's tier, whose instances (firstInstance on) are the
+// visible list's entries. The indices come from grass's index arena, and the draw's base vertex carries its draw slot. The vertex
+// stage fetches its instance, its shape's origin, its bucket's row, its mesh's vertex and the cull's InstanceFrame (wind, fade, flags)
+// through the buffer view refs in the draw row, and hands the pixel stages the bucket's diffuse, sampler, alpha reference and complex
+// test (BucketPixel). The colour stages take the rest of the bucket's textures and the frame's shadow mask from the rows and the
+// descriptor heap. It binds nothing a draw would
 // vary: the engine's per-pass PerGeometry, PerMaterial, alpha reference and permutation blocks become statics set from the rows
 // (DCLFGrassStatics), Grass Collision's texture and block come from the draw row (GRASS_COLLISION_EXTERNAL), and Grass
 // Optimizations' instance buffer is replaced by the cull's (its path is not taken: the instances are DCLF's).
@@ -62,6 +64,8 @@ static const uint kDCLFGrassBucketTruePbr = 1u << 0, kDCLFGrassBucketSphereNorma
 // tier, 2 in collision range, 3 simple shading). The vertex stage takes it unpacked (DCLFGrassFrame: windCur, windPrev, fade as floats, flags).
 static const uint kDCLFGrassFrameStride = 8, kDCLFGrassTierMask = 3u, kDCLFGrassInCollisionRange = 1u << 2, kDCLFGrassSimpleShading = 1u << 3;
 static const uint kDCLFGrassNone = 0xFFFFFFFFu;
+// GrassInstances::MeshRow (48 bytes): vertex ref, index ref, vertex layout, index count, vertex stride, first index.
+static const uint kDCLFGrassMeshStride = 48, kDCLFGrassTiers = 3;
 #endif
 
 #include "Common/ColorManagement.hlsli"
@@ -140,8 +144,11 @@ struct VS_OUTPUT
 	nointerpolation float LodTier: TEXCOORD10;
 #endif
 #if defined(DCLF_PULLED)
-	// The instance's bucket, whose row the pixel stages read their textures and samplers from.
+	// The instance's bucket, whose row the colour stages read their textures and samplers from.
 	nointerpolation uint Bucket: TEXCOORD11;
+	// The bucket's diffuse and the pass's sampler (descriptor heap indices), its alpha reference and 1 for a complex diffuse
+	// (DCLFGrassPixelValues).
+	nointerpolation uint4 BucketPixel: TEXCOORD12;
 #endif
 };
 
@@ -473,10 +480,49 @@ VS_OUTPUT DCLFGrassVertex(VS_INPUT input, float3 a_origin, uint4 a_frame, uint a
 	return vsout;
 }
 
+// The pixel stages' values from the bucket's row, made per vertex so the pixel stages need not read the row: the diffuse, the
+// pass's sampler, the alpha reference and the complex grass test (a normal map in the diffuse's lower half). The test reads the
+// texel the row packs (GrassInstances::PackLayoutTexel), or the diffuse's own last-row texel when the row has none.
+uint4 DCLFGrassPixelValues()
+{
+	const uint4 textures = DeviceLoad(uint4, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketTextures), 4);  // diffuse, samplers, alpha ref
+#		if defined(RENDER_DEPTH)
+	const uint samplerIndex = textures.y;
+#		else
+	const uint samplerIndex = textures.z;
+#		endif
+	uint complex = 0;
+#		if defined(GRASS_LIGHTING)
+	const uint packedTexel = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketLayoutTexel), 4);
+	float3 layoutTexel;
+	[branch] if (packedTexel >> 31)
+		layoutTexel = float3(packedTexel & 1023u, (packedTexel >> 10) & 1023u, (packedTexel >> 20) & 1023u) / 1023.0;
+	else
+	{
+		Texture2D<float4> diffuse = ResourceDescriptorHeap[NonUniformResourceIndex(textures.x)];
+		float x, y;
+		diffuse.GetDimensions(x, y);
+		layoutTexel = diffuse.Load(int3(0, (int)y - 1, 0)).xyz;
+	}
+	const float3 complexTest = layoutTexel * 2.0 - 1.0;
+	// Reject diffuse texels that resemble unit normals but point below the surface.
+	complex = (complexTest.z > 0.0 && abs(length(complexTest) - 1.0) < SharedData::grassLightingSettings.ComplexGrassThreshold) ? 1u : 0u;
+#		endif
+	return uint4(textures.x, samplerIndex, textures.w, complex);
+}
+
+// The draw's vertex offset holds its draw slot, bucket * 3 + tier, above 16 bits (GrassArgsCS), and its R16 indices come from the
+// index arena. Vulkan's SV_VertexID adds the vertex offset to the index; D3D12's does not, and Shader Model 6.8 gives the offset as
+// SV_StartVertexLocation. Below 6.8 the draw slot is the instance's own bucket and tier, a longer chain of loads.
 // The draw's instance a_instance (SV_InstanceID counts from the draw's firstInstance: its range of the visible list) is the visible
-// list's entry, an instance slot; its owner is its shape. The vertex comes from the bucket's mesh for the instance's tier: R16
-// indices, attributes as the engine's input layout for the mesh's vertex layout has them (one stream).
-VS_OUTPUT main(uint a_vertex : SV_VertexID, uint a_instance : SV_InstanceID DCLF_START_INSTANCE_INPUT)
+// list's entry, an instance slot; its owner is its shape. The vertex's attributes are as the engine's input layout for the mesh's
+// vertex layout has them (one stream).
+#		if defined(DCLF_START_INSTANCE)
+#			define DCLF_GRASS_START_VERTEX_INPUT , uint a_startVertex : SV_StartVertexLocation
+#		else
+#			define DCLF_GRASS_START_VERTEX_INPUT
+#		endif
+VS_OUTPUT main(uint a_vertex : SV_VertexID, uint a_instance : SV_InstanceID DCLF_START_INSTANCE_INPUT DCLF_GRASS_START_VERTEX_INPUT)
 {
 #		if !defined(__spirv__) && !defined(DCLF_START_INSTANCE)
 	a_instance += DCLFGrassInstanceWord;  // D3D12: the draw's first instance, from its push word
@@ -486,25 +532,35 @@ VS_OUTPUT main(uint a_vertex : SV_VertexID, uint a_instance : SV_InstanceID DCLF
 	const uint shapeSlot = DeviceLoad(uint, DeviceRefAdd(DCLFGrassTable(kDCLFGrassOwners), 4 * index), 4);
 	const DeviceRef shape = DeviceRefAdd(DCLFGrassTable(kDCLFGrassShapes), 32 * shapeSlot);
 	const float3 origin = asfloat(DeviceLoad(uint3, shape, 4));
-	const uint bucket = DeviceLoad(uint, DeviceRefAdd(shape, 12), 4);
-	DCLFGrassStatics(bucket);
 	const uint2 packedFrame = DeviceLoad(uint2, DeviceRefAdd(DCLFGrassTable(kDCLFGrassFrame), kDCLFGrassFrameStride * index), 8);
 	const uint4 frame = uint4(asuint(f16tof32(packedFrame.x)), asuint(f16tof32(packedFrame.x >> 16)), asuint(float(packedFrame.y & 0xFFFFu) / 65535.0), packedFrame.y >> 16);
-	const uint meshSlot = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, 4 * (frame.w & kDCLFGrassTierMask)), 4);
+#		if defined(__spirv__)
+	uint drawSlot = a_vertex >> 16;
+#		elif defined(DCLF_START_INSTANCE)
+	uint drawSlot = a_startVertex >> 16;
+#		else
+	uint drawSlot = DeviceLoad(uint, DeviceRefAdd(shape, 12), 4) * kDCLFGrassTiers + (frame.w & kDCLFGrassTierMask);
+#		endif
+#		if defined(DCLF_VERTEX_WAVE_ONE_DRAW)
+	// The wave's lanes are one draw's (ShaderPrograms.cpp), so the bucket's and the mesh's rows are read once a wave.
+	drawSlot = WaveReadLaneFirst(drawSlot);
+#		endif
+	const uint bucket = drawSlot / kDCLFGrassTiers;
+	const uint tier = drawSlot - bucket * kDCLFGrassTiers;
+	DCLFGrassStatics(bucket);
+	const uint meshSlot = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, 4 * tier), 4);
 	if (meshSlot == kDCLFGrassNone)
 		return (VS_OUTPUT)0;
-	// GrassInstances::MeshRow: vertex ref, index ref, vertex layout, index count, vertex stride.
-	const DeviceRef mesh = DeviceRefAdd(DCLFGrassTable(kDCLFGrassMeshes), 32 * meshSlot);
-	const uint4 meshAddresses = DeviceLoad(uint4, mesh, 8);
-	DCLFDrawVertexLayout = DeviceLoad(uint2, DeviceRefAdd(mesh, 16), 8);
-	const uint indexWord = DeviceLoad(uint, DeviceRefAdd(meshAddresses.zw, 4 * (a_vertex / 2)), 4);
-	const uint vertexIndex = (a_vertex & 1) ? (indexWord >> 16) : (indexWord & 0xFFFF);
+	// GrassInstances::MeshRow: the vertex ref, then the vertex layout, index count and vertex stride at 16.
+	const DeviceRef mesh = DeviceRefAdd(DCLFGrassTable(kDCLFGrassMeshes), kDCLFGrassMeshStride * meshSlot);
+	const uint4 meshLayout = DeviceLoad(uint4, DeviceRefAdd(mesh, 16), 8);
+	DCLFDrawVertexLayout = meshLayout.xy;
 	DCLFStream first, second;
-	first.address = meshAddresses.xy;
-	first.stride = DeviceLoad(uint, DeviceRefAdd(mesh, 28), 4);
+	first.address = DeviceLoad(uint2, mesh, 8);
+	first.stride = meshLayout.w;
 	second.address = DeviceRef(0, 0);
 	second.stride = 0;
-	DCLFStreamsAt(vertexIndex, first, second);
+	DCLFStreamsAt(a_vertex & 0xFFFFu, first, second);
 
 	VS_INPUT input;
 	input.Position = DCLFPullPosition(first, second);
@@ -519,7 +575,9 @@ VS_OUTPUT main(uint a_vertex : SV_VertexID, uint a_instance : SV_InstanceID DCLF
 	input.InstanceData2 = float4(DCLFHalf2(low.z), DCLFHalf2(low.w));
 	input.InstanceData3 = float4(DCLFHalf2(high.x), DCLFHalf2(high.y));
 	input.InstanceData4 = float4(DCLFHalf2(high.z), DCLFHalf2(high.w));
-	return DCLFGrassVertex(input, origin, frame, bucket);
+	VS_OUTPUT vsout = DCLFGrassVertex(input, origin, frame, bucket);
+	vsout.BucketPixel = DCLFGrassPixelValues();
+	return vsout;
 }
 #	elif defined(GRASS_OPTIMIZATIONS)
 // Captured instances retain upstream's vertex input layout.
@@ -644,7 +702,7 @@ struct PS_OUTPUT
 
 #ifdef PSHADER
 #	if defined(DCLF_PULLED)
-// The pass's textures and samplers by descriptor heap index: the bucket's (its row's, read by DCLFGrassPixelStatics), the frame's
+// The pass's textures and samplers by descriptor heap index: the bucket's (set by DCLFGrassPixelStatics), the frame's
 // shadow mask (the draw row's). A multi-draw's waves may mix buckets, so the indices are non-uniform. PerFrame (b0) is not read.
 static uint DCLFGrassDiffuse, DCLFGrassSampler, DCLFGrassShadowMask;
 static float AlphaTestRefRS;
@@ -688,21 +746,18 @@ static uint DCLFGrassNormal, DCLFGrassRmaos, DCLFGrassFeatures, DCLFGrassFuzz, D
 #			define TexDisplacementSampler DCLFGrassTextureAt(DCLFGrassNormal)
 #		endif
 
-// The pixel stage's statics (DCLFGrassStatics, then the bucket's textures, samplers and alpha reference), first in its main.
-void DCLFGrassPixelStatics(uint a_bucket)
+// The pixel stage's statics, first in its main: the bucket's diffuse, sampler and alpha reference as the vertex stage passed them.
+// The colour stages then read DCLFGrassStatics and the rest of the bucket's row. The depth stage reads no row.
+void DCLFGrassPixelStatics(PS_INPUT a_input)
 {
-	DCLFGrassStatics(a_bucket);
-	const uint4 textures = DeviceLoad(uint4, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketTextures), 4);  // diffuse, samplers, alpha ref
-	DCLFGrassDiffuse = textures.x;
-#		if defined(RENDER_DEPTH)
-	DCLFGrassSampler = textures.y;
-#		else
-	DCLFGrassSampler = textures.z;
-#		endif
+	DCLFGrassDiffuse = a_input.BucketPixel.x;
+	DCLFGrassSampler = a_input.BucketPixel.y;
 	// The bucket's alpha reference, in place of the engine's (b11).
-	AlphaTestRefRS = asfloat(textures.w);
+	AlphaTestRefRS = asfloat(a_input.BucketPixel.z);
+#		if !defined(RENDER_DEPTH)
+	DCLFGrassStatics(a_input.Bucket);
 	DCLFGrassShadowMask = DCLFGrassDrawUint(kDCLFGrassShadowMaskIndex);
-#		if defined(GRASS_LIGHTING) && defined(TRUE_PBR)
+#			if defined(GRASS_LIGHTING) && defined(TRUE_PBR)
 	PBRFlags = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketPbrFlags), 4);
 	const uint4 pbrTextures = DeviceLoad(uint4, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketPbrTextures), 4);
 	DCLFGrassNormal = pbrTextures.x;
@@ -717,6 +772,7 @@ void DCLFGrassPixelStatics(uint a_bucket)
 	const uint2 fuzzEmissive = DeviceLoad(uint2, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketFuzzEmissive), 4);
 	DCLFGrassFuzz = fuzzEmissive.x;
 	DCLFGrassEmissive = fuzzEmissive.y;
+#			endif
 #		endif
 }
 
@@ -862,7 +918,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
 #			if defined(DCLF_PULLED)
-	DCLFGrassPixelStatics(input.Bucket);
+	DCLFGrassPixelStatics(input);
 #			endif
 #			if defined(DCLF_TEX_FEEDBACK)
 	DCLFGrassFeedback(input.Bucket, input.TexCoord.xy, uint2(input.HPosition.xy));
@@ -1256,7 +1312,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
 #			if defined(DCLF_PULLED)
-	DCLFGrassPixelStatics(input.Bucket);
+	DCLFGrassPixelStatics(input);
 #			endif
 
 #			if defined(SKYLIGHTING_SHADOW_VIS)
@@ -1265,27 +1321,27 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	// Exclude TruePBR textures from the atlas test to avoid false positives.
 	const bool pbr = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::GrassPBR) != 0;
-#			ifdef GRASS_OPTIMIZATIONS
+#			if defined(DCLF_PULLED)
+	// The vertex stage made the test, from the texel the bucket's row packs where a streamed texture has only coarser mips
+	// (DCLFGrassPixelValues).
+	bool complex = !pbr && input.BucketPixel.w != 0;
+#			else
+#				ifdef GRASS_OPTIMIZATIONS
 	bool complex = !pbr && input.IsComplex > 0.5;
 	[branch] if (!pbr && input.IsComplex < 0.0)
-#			else
+#				else
 	bool complex = false;
 	[branch] if (!pbr)
-#			endif
+#				endif
 	{
 		float x, y;
 		TexBaseSampler.GetDimensions(x, y);
 		float3 layoutTexel = TexBaseSampler.Load(int3(0, (int)y - 1, 0)).xyz;
-#			if defined(DCLF_PULLED)
-		// A streamed texture may hold only coarser mips, where this texel is an average (GrassInstances::PackLayoutTexel).
-		const uint packedTexel = DeviceLoad(uint, DeviceRefAdd(DCLFGrassBucketRow, kDCLFGrassBucketLayoutTexel), 4);
-		if (packedTexel >> 31)
-			layoutTexel = float3(packedTexel & 1023u, (packedTexel >> 10) & 1023u, (packedTexel >> 20) & 1023u) / 1023.0;
-#			endif
 		const float3 complexTest = layoutTexel * 2.0 - 1.0;
 		// Reject diffuse texels that resemble unit normals but point below the surface.
 		complex = complexTest.z > 0.0 && abs(length(complexTest) - 1.0) < SharedData::grassLightingSettings.ComplexGrassThreshold;
 	}
+#			endif
 
 	const float2 diffuseUV = float2(input.TexCoord.x, input.TexCoord.y * (complex ? 0.5 : 1.0));
 #			if defined(DCLF_TEX_FEEDBACK)
@@ -1675,7 +1731,7 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 #		if defined(DCLF_PULLED)
-	DCLFGrassPixelStatics(input.Bucket);
+	DCLFGrassPixelStatics(input);
 #		endif
 #		if defined(DCLF_TEX_FEEDBACK)
 	DCLFGrassFeedback(input.Bucket, input.TexCoord.xy, uint2(input.HPosition.xy));

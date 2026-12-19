@@ -50,6 +50,8 @@ namespace SceneRenderer::Api
 		// D3D12's SV_InstanceID ignores the first instance. Below Shader Model 6.8 the word goes to kDrawPushInstance for the stage to
 		// add. With 6.8 the stage adds SV_StartInstanceLocation (DCLF_START_INSTANCE_INPUT), and the draw starts past the word, as on Vulkan.
 		InstanceWordDrawInstanced,
+		// The instance word, then indexed arguments, 24 bytes per draw. The family binds its own R16 index buffer in main.record.
+		InstanceWordDrawIndexedInstanced,
 	};
 
 	/**

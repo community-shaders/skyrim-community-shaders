@@ -56,6 +56,7 @@ namespace DCLF::Schedule
 			"core.z.build-draws",
 			"core.z.index-pool",
 			"tree-lod.cull",
+			"grass.indices",
 			"grass.cull",
 			"grass.args",
 			"tree-wind.next-frame",

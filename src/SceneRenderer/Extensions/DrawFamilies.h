@@ -70,6 +70,8 @@ namespace SceneRenderer::Api
 		const Draws::ViewResources* view;
 		std::span<org::ResourceBindingToken> arguments;
 		RenderGraph::BufferRef row;  // out, main pass only. Fixed with the family's tables.
+		// Out, main pass only: the family's own index buffer, declared IndexBuffer. Record gets its handle as indices.
+		org::ResourceBindingToken* indices = nullptr;
 		// The main pass's depth shape, which draws only the depth programs. Without it, also declare what only the colour programs read.
 		bool depth = false;
 	};
@@ -85,6 +87,7 @@ namespace SceneRenderer::Api
 		const org::services::NamedVersions& adopted;
 		RenderGraph::BufferRef row;
 		std::shared_ptr<org::Buffer> arguments;
+		std::shared_ptr<org::Buffer> indices;  // the family's own index buffer, or null
 	};
 
 	/** @brief A main pass's revision. pipelines is null when the shape's own pipelines apply. */
@@ -114,6 +117,9 @@ namespace SceneRenderer::Api
 		rhi::ResourceHandle arguments;
 		rhi::PipelineHandle pipeline;
 		rhi::CommandSignatureHandle signature;
+		// The index buffer the family declared or gave its direct draw, or null. A family that binds it leaves it bound: the caller
+		// binds its own again.
+		rhi::ResourceHandle indices;
 
 		/** @brief The slot's pipelines as FamilyPipelines. The feature binds the colour pipeline for each draw in the colour pass. */
 		template <class T>

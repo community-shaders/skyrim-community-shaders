@@ -587,11 +587,19 @@ namespace SceneRenderer
 		std::array<rhi::CommandSignaturePtr, kDrawFamilyLanes> familySignatures;
 		// A 20-byte record, an instance word then DrawInstanced's arguments. D3D12 below Shader Model 6.8 reads both, else only the draw.
 		rhi::CommandSignaturePtr familyInstanceWordSignature;
+		// A 24-byte record, an instance word then DrawIndexedInstanced's arguments, read as familyInstanceWordSignature is.
+		rhi::CommandSignaturePtr familyInstanceWordIndexedSignature;
 		/** @brief a_family's draw signature, or null if it could not be made. Valid after InstallFeatures. */
 		const rhi::CommandSignaturePtr& FamilySignature(Api::DrawFamily a_family) const
 		{
-			const bool wordSignature = Extensions::DrawFamilyOf(a_family).contribution.program.signature == Api::DrawFamilySignature::InstanceWordDrawInstanced;
-			return wordSignature ? familyInstanceWordSignature : familySignatures[static_cast<std::size_t>(a_family)];
+			switch (Extensions::DrawFamilyOf(a_family).contribution.program.signature) {
+			case Api::DrawFamilySignature::InstanceWordDrawInstanced:
+				return familyInstanceWordSignature;
+			case Api::DrawFamilySignature::InstanceWordDrawIndexedInstanced:
+				return familyInstanceWordIndexedSignature;
+			default:
+				return familySignatures[static_cast<std::size_t>(a_family)];
+			}
 		}
 		struct FamilyBuilt
 		{
