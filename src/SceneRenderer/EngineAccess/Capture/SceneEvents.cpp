@@ -17,7 +17,9 @@
 #include "SceneRenderer/Observe/SceneEvents.h"
 #include "RenderGraph/Fatal.h"
 
+#include <algorithm>
 #include <bit>
+#include <utility>
 #include <vector>
 
 namespace SceneRenderer::Scene
@@ -27,6 +29,10 @@ namespace SceneRenderer::Scene
 	{
 		using SceneWriter::Arg;
 		using SceneWriter::IsPre;
+
+		// Extensions::SwitchEventHold's state. The held switches are referenced so they outlive the hold whatever the engine does meanwhile.
+		thread_local std::uint32_t switchHoldDepth = 0;
+		thread_local std::vector<RE::NiPointer<RE::NiAVObject>> heldSwitches;
 
 		std::uintptr_t Bits(float a_value) { return std::bit_cast<std::uint32_t>(a_value); }
 		float FloatOf(std::uintptr_t a_word) { return std::bit_cast<float>(static_cast<std::uint32_t>(a_word)); }
@@ -675,6 +681,25 @@ namespace SceneRenderer::Extensions
 	{
 		Scene::PushNodeUpdate(a_node, a_fields);
 	}
+
+	SwitchEventHold::SwitchEventHold()
+	{
+		++Scene::switchHoldDepth;
+	}
+
+	SwitchEventHold::~SwitchEventHold()
+	{
+		if (--Scene::switchHoldDepth)
+			return;
+		auto held = std::exchange(Scene::heldSwitches, {});
+		std::ranges::sort(held, {}, [](const auto& a_node) { return a_node.get(); });
+		const auto [first, last] = std::ranges::unique(held, {}, [](const auto& a_node) { return a_node.get(); });
+		held.erase(first, last);
+		// Each push captures the index as the hold leaves it, and the wakes fold into one.
+		ScenePassWakeBatch wakes;
+		for (const auto& node : held)
+			Scene::PushSwitch(node.get());
+	}
 }
 
 namespace SceneRenderer::Scene
@@ -696,10 +721,16 @@ namespace SceneRenderer::Scene
 		ScenePublish::NoteFade(event.node);
 	}
 
-	/** @brief An engine store changed an NiSwitchNode's index. */
+	/** @brief An engine store changed an NiSwitchNode's index. Under a hold, the node is pushed once when the hold ends. */
 	void OnSwitchIndex(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 	{
-		PushSwitch(static_cast<const RE::NiAVObject*>(reinterpret_cast<const SWF_SwitchIndexEvent*>(a_event)->node));
+		auto* node = static_cast<RE::NiAVObject*>(const_cast<void*>(reinterpret_cast<const SWF_SwitchIndexEvent*>(a_event)->node));
+		if (switchHoldDepth) {
+			if (node)
+				heldSwitches.emplace_back(node);
+			return;
+		}
+		PushSwitch(node);
 	}
 
 	void PushHiddenUpdate(const void* a_object, std::uint32_t a_site)

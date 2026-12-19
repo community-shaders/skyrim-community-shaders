@@ -700,6 +700,11 @@ owns whole roots and so follows every switch below them. Selections follow event
     ("without these hooks DCLF cannot run"). Measured at Riverwood: the per-frame set fell from 1,707 entries to 1,057.
 -   **Only the render thread's writes make events** (`switchEventThread`). A loader thread's subtree is not in the scene yet, and
     its attach brings the switches up to date; holding a node a loader is still assembling is not safe.
+-   **The tree manager's loop is held** (`Extensions::SwitchEventHold`, around `FUN_140437e50` in `TreeList`). The loop stores a
+    tree's LOD switch twice in one pass: the full model, then the LOD child for every tree past the near cap. Each store's event
+    captures the index, so a scene pass that woke on the first store would publish the full model, and trees past the cap would
+    swap levels for a frame (visible with NotWL's animated trees, hundreds of `BSTreeNode`s). The hold keeps the loop's events and
+    pushes one per switch, with the index the loop left, when the loop returns.
 -   **Catch-up.** `FrameView::CatchUpSwitches` runs `NiSwitchNode::OnVisible`'s catch-up outside the cull: when the selected child
     is out of date it calls `childRevID.SetAt(index, revID)` (`FUN_140d29990`) and the child's `UpdateDownwardPass` (vtable `0x2C`)
     with `{ savedTime +0x130, flags bit 1 }`, for every switch an event names and every switch under an attached root.

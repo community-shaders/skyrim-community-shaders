@@ -3,6 +3,7 @@
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/EngineAccess/HookSites.h"
+#include "SceneRenderer/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeAnimation.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -22,7 +23,12 @@ namespace DCLF::Features::TreeWind::TreeList
 			{
 				// The owned trees' multibound results DCLF's for the loop, the engine's put back after it.
 				TreeAnimation::BeforeListLoop(a_manager);
-				func(a_manager, a_process);
+				{
+					// The loop stores each visited tree's LOD switch twice: the full model, then the LOD child for trees past the near cap.
+					// The scene sees only the index the loop leaves.
+					Extensions::SwitchEventHold hold;
+					func(a_manager, a_process);
+				}
 				TreeAnimation::AfterListLoop();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

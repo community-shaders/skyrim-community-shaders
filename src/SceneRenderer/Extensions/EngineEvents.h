@@ -104,4 +104,18 @@ namespace SceneRenderer::Extensions
 	bool OwnedRootVerdict(const void* a_root);
 	/** @brief Writes the verdict of any root DCLF lists into a_visible. Returns false when it has none. */
 	bool ListedVerdictOf(const void* a_root, bool& a_visible);
+
+	/**
+	 * @brief Holds this thread's switch index events until the outermost hold ends, then pushes one per switch with its final index.
+	 * An engine pass that stores a switch twice (BSTreeManager's list loop: the full model, then the LOD child past the near cap)
+	 * would otherwise let a scene pass publish the first store, and the tree would draw its other level for a frame.
+	 */
+	class SwitchEventHold
+	{
+	public:
+		SwitchEventHold();
+		~SwitchEventHold();
+		SwitchEventHold(const SwitchEventHold&) = delete;
+		SwitchEventHold& operator=(const SwitchEventHold&) = delete;
+	};
 }
