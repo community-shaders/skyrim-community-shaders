@@ -167,23 +167,26 @@ namespace
 		}
 	};
 
-	// Half positions are exact for integers up to 2048; the shape scales them back.
-	float PositionDivisor(std::span<const Tile> tiles, bool full)
+	/** @brief Largest integer up to which every half-precision integer is exact. */
+	constexpr float kHalfExactRange = 2048.0f;
+
+	/** @brief Smallest power of two that maps the tiles around origin into the exact half range; the shape scales positions back. */
+	float PositionDivisor(std::span<const Tile> tiles, const RE::NiPoint3& origin, bool full)
 	{
 		if (full)
 			return 1.0f;
 		float extent = 0.0f;
 		for (const auto& tile : tiles)
-			extent = std::max({ extent, std::abs(tile.x) + tile.size, std::abs(tile.y) + tile.size });
+			extent = std::max({ extent, std::abs(tile.x - origin.x) + tile.size, std::abs(tile.y - origin.y) + tile.size });
 		float divisor = 1.0f;
-		while (extent / divisor > 2048.0f)
+		while (extent / divisor > kHalfExactRange)
 			divisor *= 2.0f;
 		return divisor;
 	}
 
 	// Far tiles are never hidden by coverage, so they share one engine-owned renderer data.
 	RE::NiPointer<RE::BSGeometry> CreateMergedTiles(RE::BSTriShape* donor, std::span<const Tile> tiles,
-		const RE::NiPoint3& modelCenter, float side, float divisor)
+		const RE::NiPoint3& modelCenter, float side, const RE::NiPoint3& origin, float divisor)
 	{
 		const auto* source = donor->GetGeometryRuntimeData().rendererData;
 		if (donor->GetType() != RE::BSGeometry::Type::kTriShape || !source || !source->rawVertexData || !source->rawIndexData)
@@ -217,7 +220,7 @@ namespace
 		for (size_t t = 0; t < tiles.size(); ++t) {
 			const auto& tile = tiles[t];
 			const float scale = tile.size / side;
-			const RE::NiPoint3 offset = RE::NiPoint3{ tile.x, tile.y, 0.0f } - modelCenter * scale;
+			const RE::NiPoint3 offset = RE::NiPoint3{ tile.x, tile.y, 0.0f } - origin - modelCenter * scale;
 			std::memcpy(vertex, source->rawVertexData, mesh.vertexCount * stride);
 			for (uint16_t v = 0; v < mesh.vertexCount; ++v, vertex += stride)
 				WritePosition(vertex, ((rotate * ReadPosition(vertex, full)) * scale + offset) / divisor, full);
@@ -267,7 +270,7 @@ namespace
 		shape->GetModelData().modelBound.radius = 1.0e9f;
 		shape->local.rotate = RE::NiMatrix3{};
 		shape->local.scale = divisor;
-		shape->local.translate = {};
+		shape->local.translate = origin;
 		return shape;
 	}
 
@@ -407,13 +410,29 @@ namespace
 			const size_t perShape = std::min(UINT16_MAX / mesh.vertexCount, UINT16_MAX / mesh.triangleCount);
 			if (!perShape)
 				return shapes;
-			const float divisor = PositionDivisor(farTiles, IsFullPrecision(donor->GetGeometryRuntimeData().rendererData));
-			const std::span<const Tile> all{ farTiles };
-			for (size_t first = 0; first < all.size(); first += perShape) {
-				auto shape = CreateMergedTiles(donor.get(), all.subspan(first, std::min(perShape, all.size() - first)), modelCenter, side, divisor);
-				if (!shape)
-					return {};
-				shapes.push_back(std::move(shape));
+			// Tile corners are multiples of the smallest tile size. Bins centred on multiples of it keep
+			// every divisor at or below that size, so distinct rim corners stay distinct half integers.
+			const bool full = IsFullPrecision(donor->GetGeometryRuntimeData().rendererData);
+			const float minSize = std::ranges::min(farTiles, {}, &Tile::size).size;
+			const float binSize = kHalfExactRange * minSize;
+			const auto bin = [&](float value) { return full ? 0.0f : std::round(value / binSize) * binSize; };
+			auto sorted = farTiles;
+			std::ranges::sort(sorted, {}, [&](const Tile& tile) { return std::pair{ bin(tile.y), bin(tile.x) }; });
+			for (auto groupBegin = sorted.begin(); groupBegin != sorted.end();) {
+				const RE::NiPoint3 origin{ bin(groupBegin->x), bin(groupBegin->y), 0.0f };
+				const auto groupEnd = std::find_if(groupBegin, sorted.end(), [&](const Tile& tile) {
+					return bin(tile.x) != origin.x || bin(tile.y) != origin.y;
+				});
+				const std::span<const Tile> group{ groupBegin, groupEnd };
+				const float divisor = PositionDivisor(group, origin, full);
+				assert(full || divisor <= minSize);
+				for (size_t first = 0; first < group.size(); first += perShape) {
+					auto shape = CreateMergedTiles(donor.get(), group.subspan(first, std::min(perShape, group.size() - first)), modelCenter, side, origin, divisor);
+					if (!shape)
+						return {};
+					shapes.push_back(std::move(shape));
+				}
+				groupBegin = groupEnd;
 			}
 			return shapes;
 		}
