@@ -1,0 +1,108 @@
+# VRAM across a play session's loads: Whiterun, a coc away and back, then two save loads from the world, each followed by
+# `coc Whiterun`, with a mark at each Whiterun stop. The same stop reading higher each time is memory the loads keep. Two
+# vram-json dumps at the end (read the second). CS_AB_PROBE's CS-AB-memory.csv holds the kernel's per-process figures
+# (compare.py <run>). Compose it with a mode: native-vulkan+vram-cycle; a smaller card with --set org.local_budget_mib=6144
+# --set cs.vram_budget_mib=6144.
+extends = ["base"]
+
+[run]
+timeout_s = 480
+
+[env]
+CS_AB_PROBE = "1"
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "mark"
+arg = "whiterun-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "mark"
+arg = "whiterun-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 100
+do = "mark"
+arg = "loaded-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "mark"
+arg = "whiterun-3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 100
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "mark"
+arg = "whiterun-4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "exit"
+
+[expect]
+reach = "world-ready"

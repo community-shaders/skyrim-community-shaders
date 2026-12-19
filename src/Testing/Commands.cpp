@@ -6,6 +6,8 @@
 #if !defined(CS_RELEASE_PROFILE)
 
 #	include "Features/CameraLatencyFix/LateLook.h"
+#	include "RenderGraph/RenderGraphRuntime.h"
+#	include <Resources/RangePool.h>
 #	include "Snapshot/EngineReads.h"
 #	include "Snapshot/FrameCamera.h"
 #	include "Testing/ForeignDepth.h"
@@ -1019,6 +1021,12 @@ namespace Testing
 				const auto path = Vram::WriteJson(logger::log_directory().value_or(std::filesystem::path{}));
 				logger::info("[TEST] VRAM attribution written to {}", path.string());
 				Vram::BlockTrim::LogCensus("vram-json");
+				// The engine's geometry pages: their memory against the bytes the objects in them hold.
+				if (auto* geometry = RenderGraphRuntime::Get().GeometryPool()) {
+					const auto lines = geometry->MakeReport().Lines();
+					for (std::size_t i = 0; i < std::min<std::size_t>(lines.size(), 3); ++i)
+						logger::info("[TEST] geometry pool: {}", lines[i]);
+				}
 				return true;
 			});
 			// "vram-budget-limit": <MiB>, caps the video memory budget (0 removes the cap) for everything that keeps to the shared target and for

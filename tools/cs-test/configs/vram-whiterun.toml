@@ -1,0 +1,71 @@
+# VRAM at the user's reference spot: the autoloaded save, then `coc Whiterun` at 13:00 with time stopped, settled, a mark and two
+# vram-json dumps (dclf:vram-json writes the previous snapshot, so read the second). CS_AB_PROBE's CS-AB-memory.csv holds the
+# kernel's per-process figures (localMiB is the number to compare; compare.py <run>). Emulate a smaller card's budget with
+# --set cs.vram_budget_mib=6144. Compose it with a mode: native-vulkan+vram-whiterun, guest+vram-whiterun.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_AB_PROBE = "1"
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "mark"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 600
+do = "mark"
+arg = "whiterun"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "whiterun"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "exit"
+
+[expect]
+reach = "world-ready"
