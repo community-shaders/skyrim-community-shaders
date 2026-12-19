@@ -43,7 +43,8 @@ void readHistory(
 {
 	const float2 uv = (pixCoord + .5) * RCP_OUT_FRAME_DIM;
 	const float2 screen_pos = uv;
-	if (any(screen_pos < 0) || any(screen_pos > 1))
+	// The texel past the last written one holds no history of this frame size (OutFrameLastTexel).
+	if (any(pixCoord < 0) || any(pixCoord > int2(OutFrameLastTexel())))
 		return;
 
 	const half3 prev_geo = srcPrevGeo[pixCoord];

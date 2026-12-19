@@ -131,6 +131,17 @@ float4 filterInf(float4 v) { return float4(filterInf(v.x), filterInf(v.y), filte
 #	define OUT_FRAME_SCALE frameScale
 #endif
 
+/**
+* The last texel every internal-size pass writes. OUT_FRAME_DIM ends mid-texel when the render size is odd, and the blur
+* writes only the texels below it. Past this texel a texture holds an earlier frame's values, or on the render graph
+* another pass's data where the memory is shared, so reads clamp to it. A UV of 1.0, or one that rounds to it, lands
+* on the texel past the frame.
+*/
+uint2 OutFrameLastTexel()
+{
+	return max(uint2(OUT_FRAME_DIM), 1) - 1;
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 
 // Inputs are screen XY and viewspace depth, output is viewspace position

@@ -199,6 +199,8 @@ void CalculateGI(
 
 				float2 sampleScreenPos = sampleUV;
 				[branch] if (any(sampleScreenPos > 1.0) || any(sampleScreenPos < 0.0)) continue;
+				// The lookups stay on texels the prefilters wrote: at the frame's edge the UV rounds to the texel past it.
+				const float2 lookupUV = min(sampleUV, (OutFrameLastTexel() + 0.5) * RCP_OUT_FRAME_DIM);
 
 				// Mip level grows with pixel-space distance from the centre.
 				// logLenOmega is the per-slice log2 of |omega|. s > 0 since s += minS > 0.
@@ -214,7 +216,7 @@ void CalculateGI(
 				mipLevelRadiance = max(mipLevelRadiance, 1);
 #endif
 
-				float SZ = srcWorkingDepth.SampleLevel(samplerPointClamp, sampleUV * frameScale, mipLevel);
+				float SZ = srcWorkingDepth.SampleLevel(samplerPointClamp, lookupUV * frameScale, mipLevel);
 
 				// Reconstruct sample viewspace position for correct horizon angles.
 				float3 samplePos = ScreenToViewPosition(sampleScreenPos, SZ);
@@ -263,7 +265,7 @@ void CalculateGI(
 					float giBoost = 1 + SsgiFrame.GIDistanceCompensation * smoothstep(0, SsgiFrame.GICompensationMaxDist, s * SsgiFrame.EffectRadius);
 
 					// IL
-					float3 normalSample = GBuffer::DecodeNormal(srcNormal.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance));
+					float3 normalSample = GBuffer::DecodeNormal(srcNormal.SampleLevel(samplerPointClamp, lookupUV * OUT_FRAME_SCALE, mipLevelRadiance));
 					if (dot(samplePos, normalSample) > 0)
 						normalSample = -normalSample;
 					float3 sampleHorizonVec = sampleDelta * rcpDist;
@@ -271,7 +273,7 @@ void CalculateGI(
 					frontBackMult = frontBackMult < 0 ? 0.0 : frontBackMult;  // backface
 
 					if (frontBackMult > 0.f) {
-						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * frontBackMult * giBoost;
+						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, lookupUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * frontBackMult * giBoost;
 						float3 diffuseRadiance = max(sampleRadiance * countbits(validBits), 0);
 
 						radianceSum += diffuseRadiance;
@@ -379,7 +381,7 @@ void CalculateGI(
 			// The neighbours stay inside the area the disocclusion pass wrote this frame. A texel past it holds whatever
 			// was there before (an earlier frame's history, or another pass's data if the memory is shared), and past the
 			// texture's edge a load is undefined on Vulkan.
-			const int2 areaMax = int2(OUT_FRAME_DIM) - 1;
+			const int2 areaMax = int2(OutFrameLastTexel());
 			const int2 pxL = int2(max(int(pxCoord.x) - 1, 0), pxCoord.y);
 			const int2 pxR = int2(min(int(pxCoord.x) + 1, areaMax.x), pxCoord.y);
 			const int2 pxU = int2(pxCoord.x, max(int(pxCoord.y) - 1, 0));

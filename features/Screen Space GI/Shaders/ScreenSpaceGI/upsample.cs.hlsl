@@ -34,13 +34,17 @@ UPSAMPLE_RESOURCES(ORG_RESOURCE)
 	if (any(dtid >= uint2(SsgiFrame.FrameDim)))
 		return;
 #ifdef HALF_RES
-	int2 px00 = (dtid >> 1) + (dtid & 1) - 1;
+	const int2 pxBase = (dtid >> 1) + (dtid & 1) - 1;
 #else  // QUARTER_RES
-	int2 px00 = (dtid >> 2) + (dtid & 2) / 2 - 1;
+	const int2 pxBase = (dtid >> 2) + (dtid & 2) / 2 - 1;
 #endif
-	int2 px10 = px00 + int2(1, 0);
-	int2 px01 = px00 + int2(0, 1);
-	int2 px11 = px00 + int2(1, 1);
+	// The footprint stays inside the frame the chain wrote: at the left and top edges it starts at -1, a load past the
+	// texture that Vulkan leaves undefined, and at the right and bottom edges it ends past the last written texel.
+	const int2 last = int2(OutFrameLastTexel());
+	int2 px00 = clamp(pxBase, 0, last);
+	int2 px10 = clamp(pxBase + int2(1, 0), 0, last);
+	int2 px01 = clamp(pxBase + int2(0, 1), 0, last);
+	int2 px11 = clamp(pxBase + int2(1, 1), 0, last);
 
 	float4 d = float4(
 		srcDepth.Load(int3(px00, RES_MIP)),
@@ -80,7 +84,8 @@ UPSAMPLE_RESOURCES(ORG_RESOURCE)
 	}
 	else
 	{
-		float2 uv = (dtid + .5) * SsgiFrame.RcpFrameDim * OUT_FRAME_DIM * SsgiFrame.RcpTexDim;
+		// The bilinear footprint stops at the last written texel's centre.
+		float2 uv = min((dtid + .5) * SsgiFrame.RcpFrameDim * OUT_FRAME_DIM, OutFrameLastTexel() + 0.5) * SsgiFrame.RcpTexDim;
 		ao = srcAo.SampleLevel(samplerLinearClamp, uv, 0);
 		y = srcIlY.SampleLevel(samplerLinearClamp, uv, 0);
 		coCg = srcIlCoCg.SampleLevel(samplerLinearClamp, uv, 0);

@@ -146,7 +146,8 @@ float2x2 getRotationMatrix(float noise)
 		}
 
 		float2 uvSample = screenPosSample;
-		uvSample = (floor(uvSample * OUT_FRAME_DIM) + 0.5) * RCP_OUT_FRAME_DIM;  // Snap to the pixel centre
+		// Snap to the texel centre, inside the frame GI wrote.
+		uvSample = (min(floor(uvSample * OUT_FRAME_DIM), OutFrameLastTexel()) + 0.5) * RCP_OUT_FRAME_DIM;
 
 		float depthSample = srcDepth.SampleLevel(samplerPointClamp, uvSample * frameScale, RES_MIP);
 		float3 posSample = ScreenToViewPosition(screenPosSample, depthSample);
