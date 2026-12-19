@@ -26,6 +26,7 @@
 #include <rhi_helpers.h>
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <magic_enum/magic_enum.hpp>
@@ -58,6 +59,8 @@ namespace RenderGraph::ScreenTaps
 		{
 			ShaderBindings::Handle source, texels;
 			std::uint32_t firstWord = 0, width = kWidth, height = kHeight;
+			// Floats, as the shader reads them.
+			std::uint32_t left = 0, top = 0, regionWidth = std::bit_cast<std::uint32_t>(1.0f), regionHeight = std::bit_cast<std::uint32_t>(1.0f);
 		};
 
 		struct Item
@@ -74,6 +77,7 @@ namespace RenderGraph::ScreenTaps
 		struct Tap
 		{
 			std::size_t want = 0;
+			Region region;
 			std::vector<Item> items;
 			std::shared_ptr<org::Buffer> texels, host;
 			std::shared_ptr<const ComputeProgram> program;
@@ -175,6 +179,10 @@ namespace RenderGraph::ScreenTaps
 					block.source = a_recording.Index(a_bindings.sources[i]);
 					block.texels = a_recording.Index(a_bindings.texels);
 					block.firstWord = static_cast<std::uint32_t>(i) * kWordsEach;
+					block.left = std::bit_cast<std::uint32_t>(tap.region.left);
+					block.top = std::bit_cast<std::uint32_t>(tap.region.top);
+					block.regionWidth = std::bit_cast<std::uint32_t>(tap.region.width);
+					block.regionHeight = std::bit_cast<std::uint32_t>(tap.region.height);
 					tap.program->Dispatch(a_recording, ShaderBindings::Data(block), (kWidth + 7) / 8, (kHeight + 7) / 8, 1);
 				}
 				a_frame.tap->dispatched.store(FrameNow() + 1, std::memory_order_release);
@@ -452,7 +460,7 @@ namespace RenderGraph::ScreenTaps
 					if (!have.emplace(tap->want, tap->items[i].name).second)
 						continue;
 					const auto* words = static_cast<const std::uint32_t*>(mapped) + i * kWordsEach;
-					Picture picture{ tap->items[i].name, want.pass, want.epoch, want.before, tap->items[i].shape, recorded - 1, {} };
+					Picture picture{ tap->items[i].name, want.pass, want.epoch, want.before, tap->items[i].shape, recorded - 1, {}, want.region };
 					picture.texels.resize(std::size_t{ kWordsEach } * 2);
 					std::memcpy(picture.texels.data(), words, std::size_t{ kWordsEach } * 4);
 					pictures.push_back(std::move(picture));
@@ -497,6 +505,7 @@ namespace RenderGraph::ScreenTaps
 			return {};
 		auto tap = std::make_shared<Tap>();
 		tap->want = static_cast<std::size_t>(want - plan->wants.begin());
+		tap->region = want->region;
 		for (const auto& name : want->textures) {
 			const auto found = plan->textures.find(name);
 			if (found == plan->textures.end())

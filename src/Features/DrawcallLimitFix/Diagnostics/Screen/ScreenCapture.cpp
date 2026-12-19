@@ -35,6 +35,7 @@ namespace DCLF::Screen
 			Sizes,
 			Before,
 			Used,
+			Detail,
 			Done,
 		};
 
@@ -110,9 +111,13 @@ namespace DCLF::Screen
 			return { std::move(want) };
 		}
 
-		/** @brief Every texture after its last write in the frame, and what the deferred composite reads and lights right before it and lit right after. */
-		std::vector<Taps::Want> UsedWants(const Recording& a_r)
+		/**
+		* @brief Every texture after its last write in the frame, and what the deferred composite reads and lights right before it and lit
+		* right after. a_only: just these textures. a_region: the part of each texture taken.
+		*/
+		std::vector<Taps::Want> UsedWants(const Recording& a_r, const std::set<std::string>* a_only = nullptr, Taps::Region a_region = {})
 		{
+			const auto wanted = [&](const std::string& a_name) { return Readable(a_r, a_name) && (!a_only || a_only->contains(a_name)); };
 			std::map<std::tuple<std::uint32_t, std::string, bool>, std::set<std::string>> wants;
 			std::map<std::string, std::size_t> lastWrite;
 			const auto working = PassesWithWork(a_r);
@@ -125,15 +130,15 @@ namespace DCLF::Screen
 				if (pass.cs && pass.name == kComposite) {
 					for (const auto* list : { &pass.reads, &pass.writes })
 						for (const auto& name : *list)
-							if (Readable(a_r, name))
+							if (wanted(name))
 								wants[{ pass.epoch, pass.name, true }].insert(name);
 					for (const auto& name : pass.writes)
-						if (Readable(a_r, name))
+						if (wanted(name))
 							wants[{ pass.epoch, pass.name, false }].insert(name);
 				}
 			}
 			for (const auto& [name, index] : lastWrite) {
-				if (!Readable(a_r, name))
+				if (!wanted(name))
 					continue;
 				const auto& writer = a_r.passes[index];
 				if (writer.cs) {
@@ -151,8 +156,48 @@ namespace DCLF::Screen
 			}
 			std::vector<Taps::Want> out;
 			for (auto& [key, names] : wants)
-				out.push_back({ .epoch = std::get<0>(key), .pass = std::get<1>(key), .before = std::get<2>(key), .textures = { names.begin(), names.end() } });
+				out.push_back({ .epoch = std::get<0>(key), .pass = std::get<1>(key), .before = std::get<2>(key), .textures = { names.begin(), names.end() }, .region = a_region });
 			return out;
+		}
+
+		/**
+		* @brief What the deferred composite reads and writes, and what the passes that wrote those read, two writers back. A shading
+		* pattern starts in one of them: the shadow mask, its screen-space shadows and depth, the ambient occlusion, the normals.
+		*/
+		std::set<std::string> CompositeFeeds(const Recording& a_r)
+		{
+			const auto working = PassesWithWork(a_r);
+			const auto ran = [&](const FramePass& a_pass) { return a_pass.epoch != a_r.uiEpoch && a_pass.stageRan && working.contains(a_pass.name); };
+			const auto composite = std::ranges::find_if(a_r.passes, [&](const FramePass& a_pass) { return a_pass.cs && a_pass.name == kComposite && ran(a_pass); });
+			if (composite == a_r.passes.end())
+				return {};
+			std::set<std::string> feeds(composite->reads.begin(), composite->reads.end());
+			feeds.insert(composite->writes.begin(), composite->writes.end());
+			std::set<std::string> frontier(composite->reads.begin(), composite->reads.end());
+			for (int level = 0; level < 2; ++level) {
+				std::set<std::string> next;
+				for (const auto& name : frontier)
+					// The texture's last writer ahead of the composite.
+					for (auto pass = std::make_reverse_iterator(composite); pass != a_r.passes.rend(); ++pass)
+						if (ran(*pass) && std::ranges::find(pass->writes, name) != pass->writes.end()) {
+							for (const auto& read : pass->reads)
+								if (feeds.insert(read).second)
+									next.insert(read);
+							break;
+						}
+				frontier = std::move(next);
+			}
+			return feeds;
+		}
+
+		/** @brief A grid's worth of display pixels at the middle of the screen, as shares of a screen-sized texture. */
+		Taps::Region MiddleCrop(const Recording& a_r)
+		{
+			const auto display = a_r.history.display;
+			if (!display)
+				return {};
+			const float width = std::min(1.0f, float(Taps::kWidth) / float(display.width)), height = std::min(1.0f, float(Taps::kHeight) / float(display.height));
+			return { .left = 0.5f - width * 0.5f, .top = 0.5f - height * 0.5f, .width = width, .height = height };
 		}
 
 		/** @brief Starts a set of pictures. False, with the reason kept, when it cannot. */
@@ -174,8 +219,8 @@ namespace DCLF::Screen
 		{
 			a_r.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 			step = Step::Done;
-			logger::info("[DCLF] capture: the screen buffers took {:.0f} ms over {} presents: {} passes, {} textures, {} + {} pictures", a_r.milliseconds, a_r.presents,
-				a_r.passes.size(), a_r.textures.size(), a_r.before.size(), a_r.used.size());
+			logger::info("[DCLF] capture: the screen buffers took {:.0f} ms over {} presents: {} passes, {} textures, {} + {} + {} pictures", a_r.milliseconds, a_r.presents,
+				a_r.passes.size(), a_r.textures.size(), a_r.before.size(), a_r.used.size(), a_r.detail.size());
 		}
 	}
 
@@ -233,6 +278,20 @@ namespace DCLF::Screen
 			if (!Taps::Poll())
 				return false;
 			r.used = Taps::Take(r.left);
+			step = Step::Detail;
+			{
+				const auto feeds = CompositeFeeds(r);
+				if (feeds.empty())
+					r.left.push_back("detail: the deferred composite did not run");
+				else if (StartPictures(r, UsedWants(r, &feeds, MiddleCrop(r)), "detail"))
+					return false;
+			}
+			Finish(r);
+			break;
+		case Step::Detail:
+			if (!Taps::Poll())
+				return false;
+			r.detail = Taps::Take(r.left);
 			Finish(r);
 			break;
 		case Step::Done:

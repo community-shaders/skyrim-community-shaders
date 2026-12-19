@@ -25,8 +25,8 @@ namespace DCLF::Screen
 		using Kind = Sizes::Command::Kind;
 
 		const char* const kReadme =
-			"The capture's screen folder: which screen buffer has the wrong size, and which pass made it.\n"
-			"Start with summary.txt. Its findings come first.\n"
+			"The capture's screen folder: which screen buffer has the wrong size, and which pass made it, and what the lighting was made\n"
+			"from at the middle of the screen. Start with summary.txt. Its findings come first.\n"
 			"\n"
 			"summary.txt       The findings, the sizes of the session and what the section could not take.\n"
 			"passes.csv        Every pass of the frame in order.\n"
@@ -47,6 +47,11 @@ namespace DCLF::Screen
 			"used/             Pictures of every buffer after its last write, and of the deferred composite's inputs and targets right\n"
 			"                  before it (@cs.deferred.composite) and after it (@after-...). Taken where the buffer is used, since short-lived buffers share memory.\n"
 			"                  The stages were built again for them, which cures a value kept in a recording.\n"
+			"detail/           What the deferred composite lights with, every texel of a crop at the middle of the screen, as PNG: its inputs\n"
+			"                  and targets as in used/, and what the passes that wrote its inputs read, two passes back (the shadow mask and\n"
+			"                  its screen-space shadows and depth, the ambient occlusion, the normals). The crop is 480x270 display pixels;\n"
+			"                  a buffer at a fraction of the display shows each of its texels as a block. A pattern on a surface (stripes,\n"
+			"                  banding, dots) starts in the first of them that has it. detail.csv has each picture's buffer, format and white.\n"
 			"\n"
 			"The edge check looks at the right and the bottom edge of every earlier render size inside the present one, for a step that\n"
 			"runs the whole edge, stops at its corner and stands out from the picture around it. Both edges are a finding. One is only\n"
@@ -347,12 +352,15 @@ namespace DCLF::Screen
 			return out;
 		}
 
-		/** @brief Where in the frame a picture is from, empty after the texture's last write: passes also write what a later one finishes. */
-		std::string At(const Recording& a_r, const Taps::Picture& a_picture)
+		/**
+		* @brief Where in the frame a picture is from, empty after the texture's last write: passes also write what a later one finishes.
+		* a_set: the pictures it was taken with.
+		*/
+		std::string At(const std::vector<Taps::Picture>& a_set, const Taps::Picture& a_picture)
 		{
 			if (a_picture.before)
 				return "@" + a_picture.pass;
-			const bool again = std::ranges::any_of(a_r.used, [&](const Taps::Picture& a_other) { return &a_other != &a_picture && !a_other.before && a_other.texture == a_picture.texture; });
+			const bool again = std::ranges::any_of(a_set, [&](const Taps::Picture& a_other) { return &a_other != &a_picture && !a_other.before && a_other.texture == a_picture.texture; });
 			return again && a_picture.pass == kComposite ? fmt::format("@after-{}", a_picture.pass) : std::string{};
 		}
 
@@ -393,6 +401,7 @@ namespace DCLF::Screen
 			std::set<std::string> used;                     // what a pass with work reads
 			std::vector<std::string> findings;
 			std::string constantsCsv = "block,region,byte,form,value,size,earlier\n";
+			std::string detailCsv = "picture,buffer,pass,before_or_after,width,height,white_is,left,top,crop_width,crop_height\n";
 
 			explicit Report(const Recording& a_r) :
 				r(a_r), sizes(a_r), rows(ReadRows(a_r, sizes))
@@ -429,12 +438,22 @@ namespace DCLF::Screen
 				for (const bool before : { true, false })
 					for (const auto& picture : before ? r.before : r.used) {
 						Shown entry{ .picture = &picture, .before = before };
-						entry.file = fmt::format("{}/{}.jpg", before ? "before" : "used", FileName(picture.texture + At(r, picture)));
+						entry.file = fmt::format("{}/{}.jpg", before ? "before" : "used", FileName(picture.texture + At(before ? r.before : r.used, picture)));
 						entry.edges = FindEdges(picture, sizes.render, sizes.display, sizes.earlier);
-						if (auto bytes = Jpeg(picture, entry.white); !bytes.empty())
+						if (auto bytes = Encode(picture, entry.white, false); !bytes.empty())
 							a_files.emplace_back(entry.file, std::move(bytes));
 						shown.push_back(std::move(entry));
 					}
+				// The crops cover part of a texture, so the edge check, which looks across the whole of it, leaves them out.
+				for (const auto& picture : r.detail) {
+					float white = 0.0f;
+					const auto file = fmt::format("detail/{}.png", FileName(picture.texture + At(r.detail, picture)));
+					if (auto bytes = Encode(picture, white, true); !bytes.empty())
+						a_files.emplace_back(file, std::move(bytes));
+					detailCsv += fmt::format("{},{},{},{},{},{},{:.4g},{:.4f},{:.4f},{:.4f},{:.4f}\n", Quoted(file), Quoted(picture.texture), Quoted(picture.pass),
+						picture.before ? "before" : "after", picture.shape.width, picture.shape.height, white, picture.region.left, picture.region.top, picture.region.width,
+						picture.region.height);
+				}
 				if (SUCCEEDED(com))
 					CoUninitialize();
 			}
@@ -531,8 +550,8 @@ namespace DCLF::Screen
 				text += fmt::format("Passes: {} in the frame, {} ran, {} with kept recordings for an earlier size beside the present one's (passes.csv, mixed).\n",
 					rows.size(), std::ranges::count_if(rows, [](const PassRow& a_row) { return a_row.note != nullptr; }),
 					std::ranges::count(rows, std::string("mixed"), &PassRow::verdict));
-				text += fmt::format("Pictures: {} in before/, {} in used/. Taken from frame {} on (the sizes at frame {}), in {:.0f} ms over {} presents, {} mode.\n", r.before.size(),
-					r.used.size(), r.firstFrame, r.sizesFrame, r.milliseconds, r.presents, r.mode);
+				text += fmt::format("Pictures: {} in before/, {} in used/, {} in detail/. Taken from frame {} on (the sizes at frame {}), in {:.0f} ms over {} presents, {} mode.\n",
+					r.before.size(), r.used.size(), r.detail.size(), r.firstFrame, r.sizesFrame, r.milliseconds, r.presents, r.mode);
 				if (!r.left.empty()) {
 					text += "\nNot taken:\n";
 					for (const auto& line : r.left)
@@ -639,6 +658,7 @@ namespace DCLF::Screen
 		files.emplace_back("passes.csv", report.PassesCsv());
 		files.emplace_back("buffers.csv", report.BuffersCsv());
 		files.emplace_back("constants.csv", report.constantsCsv);
+		files.emplace_back("detail.csv", report.detailCsv);
 		files.emplace_back("size-history.csv", report.HistoryCsv());
 		return files;
 	}

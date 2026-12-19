@@ -693,7 +693,7 @@ namespace DCLF::Capture
 		// The screen buffers' sizes and pictures, the findings in screen/summary.txt.
 		if (s.screen) {
 			std::error_code error;
-			for (const auto* sub : { "before", "used" })
+			for (const auto* sub : { "before", "used", "detail" })
 				std::filesystem::create_directories(s.dir / "screen" / sub, error);
 			try {
 				for (const auto& [name, bytes] : Screen::Files(*s.screen))

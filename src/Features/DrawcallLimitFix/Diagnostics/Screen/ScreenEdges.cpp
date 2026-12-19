@@ -8,7 +8,7 @@
 #include <cmath>
 #include <iterator>
 
-// The pictures: the check for a straight edge at an earlier render size, and the JPEGs.
+// The pictures: the check for a straight edge at an earlier render size, and the image files.
 
 namespace DCLF::Screen
 {
@@ -130,7 +130,7 @@ namespace DCLF::Screen
 		return edges;
 	}
 
-	std::string Jpeg(const Taps::Picture& a_picture, float& a_white)
+	std::string Encode(const Taps::Picture& a_picture, float& a_white, bool a_lossless)
 	{
 		std::vector<float> sample;
 		bool grey = true;
@@ -156,7 +156,7 @@ namespace DCLF::Screen
 				texel[3] = 255;
 			}
 		DirectX::Blob blob;
-		if (FAILED(DirectX::SaveToWICMemory(*target, DirectX::WIC_FLAGS_NONE, DirectX::GetWICCodec(DirectX::WIC_CODEC_JPEG), blob)))
+		if (FAILED(DirectX::SaveToWICMemory(*target, DirectX::WIC_FLAGS_NONE, DirectX::GetWICCodec(a_lossless ? DirectX::WIC_CODEC_PNG : DirectX::WIC_CODEC_JPEG), blob)))
 			return {};
 		return { reinterpret_cast<const char*>(blob.GetBufferPointer()), blob.GetBufferSize() };
 	}

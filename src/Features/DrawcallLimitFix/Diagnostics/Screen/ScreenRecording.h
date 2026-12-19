@@ -54,6 +54,9 @@ namespace DCLF::Screen
 		std::map<std::string, Texture> textures;  // every texture a pass uses
 
 		std::vector<::RenderGraph::ScreenTaps::Picture> before, used;
+		// What the deferred composite lights with, read one to one in a crop at the middle of the screen: a pattern finer than the
+		// reduced pictures' grid (stripes, banding, dots) shows in the buffer it starts in.
+		std::vector<::RenderGraph::ScreenTaps::Picture> detail;
 		std::vector<std::string> left;  // what was not taken, and why
 	};
 
@@ -74,6 +77,9 @@ namespace DCLF::Screen
 	/** @brief The earlier sizes inside the present render size that a picture shows an edge of. Taps cover the whole texture, a_display its full size. */
 	std::vector<Edge> FindEdges(const ::RenderGraph::ScreenTaps::Picture& a_picture, Size a_render, Size a_display, const std::vector<Size>& a_earlier);
 
-	/** @brief The picture as a JPEG, empty when it cannot be made. a_white: the value shown as white. Needs COM. */
-	std::string Jpeg(const ::RenderGraph::ScreenTaps::Picture& a_picture, float& a_white);
+	/**
+	* @brief The picture as a JPEG, or as a PNG when a_lossless (a JPEG's blocks hide a fine pattern), empty when it cannot be made.
+	* a_white: the value shown as white. Needs COM.
+	*/
+	std::string Encode(const ::RenderGraph::ScreenTaps::Picture& a_picture, float& a_white, bool a_lossless);
 }

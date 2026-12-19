@@ -104,6 +104,10 @@ When one part of the screen looks different from the rest along a straight line,
 changing the upscaling quality or the resolution first: that can make the problem go away. The zip's `screen` folder has small
 pictures of the game's internal screen buffers and the size each rendering step worked at.
 
+For a pattern on a surface (stripes or bands across a face or a wall, dots, a grid), put it in the middle of the screen and keep
+it there until the capture ends. The zip's `screen\detail` folder has every pixel of the middle of the screen in each buffer the
+lighting is made from, so the pattern shows in the buffer it starts in.
+
 For a shadow problem, take the capture outdoors while the wrong shadow is on screen and keep looking at it until the capture
 ends. Shortly after it starts the sunlight looks wrong for under a second: that is the capture photographing the sun's shadow
 maps, not a new problem.

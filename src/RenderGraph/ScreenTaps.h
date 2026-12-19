@@ -22,11 +22,19 @@ namespace org
 */
 namespace RenderGraph::ScreenTaps
 {
-	/** @brief Every picture's grid: enough for an edge at a few pixels of a 1440p frame. */
+	/** @brief Every picture's grid: enough for an edge at a few pixels of a 1440p frame, and a crop of this many texels read one to one. */
 	inline constexpr std::uint32_t kWidth = 480, kHeight = 270;
 
 	/** @brief The epoch's end, as Want::after. */
 	inline constexpr std::string_view kEnd = "(the stage's end)";
+
+	/** @brief The part of a texture a picture covers, as shares of its width and height. */
+	struct Region
+	{
+		float left = 0.0f, top = 0.0f, width = 1.0f, height = 1.0f;
+
+		bool Whole() const { return left == 0.0f && top == 0.0f && width == 1.0f && height == 1.0f; }
+	};
 
 	/** @brief A tap: these textures right after this pass, or right before it. */
 	struct Want
@@ -35,6 +43,7 @@ namespace RenderGraph::ScreenTaps
 		std::string pass;
 		bool before = false;
 		std::vector<std::string> textures;  // graph names
+		Region region;
 	};
 
 	/** @brief A graph texture's current shape. */
@@ -53,6 +62,7 @@ namespace RenderGraph::ScreenTaps
 		Shape shape;
 		std::uint64_t frame = 0;            // State::frameCount of its recording
 		std::vector<std::uint16_t> texels;  // kWidth x kHeight, four half floats each
+		Region region;
 	};
 
 	/** @brief The textures of the stages' graphs by graph name, as the graphs hold them now. Render thread. */
