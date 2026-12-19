@@ -19,16 +19,19 @@ bool GetFlowmapUV(float2 absoluteWorldXY, out float2 uv)
 	return !(any(uv < 0.0) || any(uv >= 1.0));
 }
 
-// xy = flow in [-1, 1], z = water mask / current strength.
-float3 SampleFlowmap(float2 absoluteWorldXY)
+// Flowmap layout matches Water.hlsl: RG = flow direction (0.5 = still), B = flow scale,
+// A = flow speed. Cell rows are bottom-up, so V subtracts the fractional row.
+bool SampleFlowmap(float2 absoluteWorldXY, out float4 flow)
 {
+	flow = 0.0.xxxx;
+
 	float2 uv = 0.0;
 	if (!GetFlowmapUV(absoluteWorldXY, uv))
-		return float3(0.0, 0.0, 0.0);
+		return false;
 
-	// Mip 2 for a smooth direction. Blue is zero on land.
-	float4 flow = ShoreFlowMap.SampleLevel(ShoreFlowMapSampler, uv, 2.0);
-	return float3(flow.xy * 2.0 - 1.0, saturate(flow.z));
+	// Mip 2 smooths direction and speed across cell seams; the mask uses mip 0.
+	flow = ShoreFlowMap.SampleLevel(ShoreFlowMapSampler, uv, 2.0);
+	return true;
 }
 
 // Presence at mip 0: mip 2 bleeds water onto the shore.
@@ -253,6 +256,9 @@ namespace WaterEffects
 	static const float MAX_SCREEN_MIP = 4.0;
 	static const float CAUSTICS_TEXELS = 256.0;
 	static const float CAUSTICS_UV_SCALE = 0.005;
+	// Convert Water.hlsl's flow-normal scroll to caustic UV/world units:
+	// average normal multiplier 9.26 * 0.001 * 64 units/texture * caustic UV scale.
+	static const float SHORE_FLOW_PAN = 0.0029632;
 	static const float MIN_RECEIVER_HEIGHT = 12.0;  // ~17 cm, stops the surface lighting itself
 	static const float TWO_PI = 6.283185307179586;
 	static const float INV_TWO_PI = 0.15915494309189535;
@@ -304,11 +310,20 @@ namespace WaterEffects
 		FlowSample result = { fallbackDir, fallbackSpeed, false };
 		if (ShoreCausticsFlowMap.x <= 0.0 || ShoreCausticsFlowMap.y <= 0.0)
 			return result;
-		const float3 flow = SampleFlowmap(absoluteWorldXY);
-		result.speed = fallbackSpeed * (0.2 + 0.8 * flow.z);
-		const float mapLen = length(flow.xy);
+
+		float4 flow;
+		if (!SampleFlowmap(absoluteWorldXY, flow))
+			return result;
+
+		// Blue is the flow normal scale, not speed; alpha drives the scroll rate.
+		const float flowScale = sqrt(max(1.01 - flow.z, 0.01));
+		result.speed = fallbackSpeed * saturate(flow.w) / max(flowScale, 0.1);
+
+		const float2 decoded = flow.xy * 2.0 - 1.0;
+		const float mapLen = length(decoded);
 		if (mapLen > 0.05) {
-			result.dir = flow.xy / mapLen;
+			// Flowmap V decreases along world +Y, so the green axis flips when mapped to world XY.
+			result.dir = float2(decoded.x, -decoded.y) / mapLen;
 			result.exact = true;
 		}
 		return result;
@@ -362,10 +377,10 @@ namespace WaterEffects
 		return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 	}
 
-	float CausticsNoise(float2 patternUV, float time, float flowSpeed)
+	float CausticsNoise(float2 patternUV, float2 panOffset)
 	{
-		float2 drift = float2(time * 0.31, -time * 0.19) * max(flowSpeed, 0.25);
-		float2 p = patternUV * 12.0 + drift;
+		// Keep the noise modulation in the same advected frame as the caustic texture.
+		float2 p = (patternUV - panOffset) * 12.0;
 		// One value-noise octave is enough modulation over the caustics texture; the second
 		// octave cost four more hashes per accepted light pair without a visible gain.
 		return CausticsValueNoise(p);
@@ -378,7 +393,7 @@ namespace WaterEffects
 		float phaseB = dot(waterPos, flowPerp) * 4.7123890 + time * 2.6;
 
 		float2 slope = flowDir * (SinReduced(phaseA) * 0.12) + flowPerp * (CosReduced(phaseB) * 0.12);
-		slope *= max(flowSpeed, 0.25) * SHORE_WOBBLE;
+		slope *= max(saturate(flowSpeed), 0.25) * SHORE_WOBBLE;
 
 		return float3(slope, 1.0) * rsqrt(dot(slope, slope) + 1.0);
 	}
@@ -564,9 +579,10 @@ namespace WaterEffects
 	}
 
 	// Compute shaders have no implicit derivatives, so estimate the caustic texture footprint from
-	// the receiver distance, projection scale, and surface facing. The floor mip prevents a far or
-	// grazing receiver from aliasing the pattern into subpixel glitter.
-	float CausticsScreenMip(float3 worldPosition, float3 worldNormal, float footprintScale)
+	// the receiver distance, projection scale, and surface facing. horizontalScale and traceShear
+	// describe the receiver-to-water mapping (dWaterXY = horizontalScale * dP.xy + traceShear * dP.z),
+	// so grazing projections onto vertical walls raise the mip instead of aliasing into stripes.
+	float CausticsScreenMip(float3 worldPosition, float3 worldNormal, float horizontalScale, float2 traceShear)
 	{
 		const float distanceToCamera = length(worldPosition);
 		if (distanceToCamera <= 1e-3)
@@ -575,8 +591,18 @@ namespace WaterEffects
 		const float2 renderSize = max(SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy, 1.0);
 		const float pixelAngle = max(2.0 / (projScale.x * renderSize.x), 2.0 / (projScale.y * renderSize.y));
 		const float facing = max(abs(dot(worldNormal, worldPosition / distanceToCamera)), 0.25);
-		const float footprintUnits = distanceToCamera * pixelAngle * footprintScale / facing;
-		const float footprintTexels = footprintUnits * CAUSTICS_UV_SCALE * CAUSTICS_TEXELS;
+		const float footprintUnits = distanceToCamera * pixelAngle / facing;
+
+		// Maximum water-plane UV displacement per unit receiver displacement in the surface plane.
+		const float3 n = normalize(worldNormal);
+		const float3 refAxis = abs(n.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+		const float3 tangent = normalize(cross(n, refAxis));
+		const float3 bitangent = cross(n, tangent);
+		const float2 waterT = horizontalScale * tangent.xy + traceShear * tangent.z;
+		const float2 waterB = horizontalScale * bitangent.xy + traceShear * bitangent.z;
+		const float waterStretch = max(length(waterT), length(waterB));
+
+		const float footprintTexels = footprintUnits * waterStretch * CAUSTICS_UV_SCALE * CAUSTICS_TEXELS;
 		return log2(max(footprintTexels, 1.0));
 	}
 
@@ -607,7 +633,7 @@ namespace WaterEffects
 		// scale and cost two extra texture samples per accepted pair.
 		const float sample = WaterCaustics.SampleLevel(SampColorSampler, uvHigh, mip).x;
 		float3 causticsRaw = max(0.0.xxx, float3(sample, sample, sample) * 4.0 - 1.0.xxx);  // neutral level is 0.25
-		float3 caustics = causticsRaw * (0.35 + 1.3 * CausticsNoise(waterUV, time, flowSpeed));
+		float3 caustics = causticsRaw * (0.35 + 1.3 * CausticsNoise(waterUV, panOffset));
 		return caustics;
 	}
 
@@ -744,7 +770,7 @@ namespace WaterEffects
 			return 0.0.xxx;
 
 		// Same local flow direction and speed that drive the water normal drive the pattern drift.
-		const float2 panOffset = src.flowDir * (SharedData::Timer * src.flowSpeed * 0.45);
+		const float2 panOffset = src.flowDir * (SharedData::Timer * src.flowSpeed * SHORE_FLOW_PAN);
 
 		// Acceptance first, on the tilted normal at the primary water point. Pattern loads run only for receivers some light can light.
 		float2 primaryWpos = worldPosition.xy - primaryReflected.xy * (heightAbove / primaryReflected.z);
@@ -780,7 +806,7 @@ namespace WaterEffects
 			heightAbove / primaryReflected.z,
 			src.flowSpeed, panOffset,
 			primaryLight.blurMultiplier,
-			CausticsScreenMip(worldPosition, worldNormal, 1.0));
+			CausticsScreenMip(worldPosition, worldNormal, 1.0, primaryReflected.xy / max(primaryReflected.z, 0.05)));
 
 		float3 total = 0.0.xxx;
 		if (hasSun)
@@ -918,11 +944,13 @@ namespace WaterEffects
 				return 0.0.xxx;
 
 			const FlowSample flow = SampleWaterFlow(bestW.xy, fallbackFlowDir, fallbackFlowSpeed);
-			const float2 panOffset = flow.dir * (SharedData::Timer * flow.speed * 0.45);
+			const float2 panOffset = flow.dir * (SharedData::Timer * flow.speed * SHORE_FLOW_PAN);
+			const float mirrorZ = 2.0 * bestSurfaceZ - bestL.z;
+			const float2 traceShear = -(bestW.xy - bestL.xy) / max(P.z - mirrorZ, 1.0);
 
 			const float3 patternColor = SampleCausticsPattern(
 				bestWaterUV, flatRayLength, flow.speed, panOffset, 1.0,
-				CausticsScreenMip(worldPosition, worldNormal, bestProjectionScale));
+				CausticsScreenMip(worldPosition, worldNormal, bestProjectionScale, traceShear));
 			return patternColor * bestLightColor * (bestAcceptance * bestFade) * SHORE_STRENGTH;
 		}
 }
