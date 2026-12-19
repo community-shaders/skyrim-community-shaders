@@ -21,6 +21,7 @@
 #include "Simulation/Publication.h"
 #include "Simulation/PublicationTimes.h"
 #include "Simulation/Step.h"
+#include "StallProbe.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
 
@@ -584,10 +585,11 @@ namespace SceneRenderer::WriterPublish
 			* which the index lock keeps alive. Each skin instance is compared once: RaceMenu's overlays share the body's.
 			*/
 			template <class Targets>
-			bool BonesMoved(const ActorRecord& a_record, const RE::Actor& a_actor, const Targets& a_targets)
+			bool BonesMoved(const ActorRecord& a_record, const RE::Actor& a_actor, const Targets& a_targets, const RE::BSGeometry** a_moved = nullptr)
 			{
 				thread_local std::vector<const RE::NiSkinInstance*> t_skins;
 				t_skins.clear();
+				std::uint32_t movedRows = 0;
 				for (const auto& geometry : a_record.geometries) {
 					if (!geometry.paletteRows || geometry.bonesStale || std::ranges::find(a_targets, geometry.geometry, &Target::geometry) == a_targets.end())
 						continue;
@@ -608,11 +610,19 @@ namespace SceneRenderer::WriterPublish
 							continue;
 						std::array<float, 4> rows[kRowsPerBone];
 						BoneRows(*world, data->GetBoneDataSkinToBone(i), rows);
-						if (std::memcmp(rows, published + std::size_t(i) * kRowsPerBone, sizeof(rows)) != 0)
-							return true;
+						if (std::memcmp(rows, published + std::size_t(i) * kRowsPerBone, sizeof(rows)) != 0) {
+							if (!a_moved)
+								return true;
+							// The measurement's watch: the moved skin with the fewest bones (hair or cloth rather than the body).
+							if (!movedRows || geometry.paletteRows < movedRows) {
+								*a_moved = geometry.geometry;
+								movedRows = geometry.paletteRows;
+							}
+							break;
+						}
 					}
 				}
-				return false;
+				return movedRows != 0;
 			}
 
 			/**
@@ -629,6 +639,9 @@ namespace SceneRenderer::WriterPublish
 					return;
 				thread_local std::vector<RE::Actor*> t_moved;
 				t_moved.clear();
+				// The presentation measurement's watched actors name a moved skin each.
+				const bool probe = StallProbe::On();
+				const std::uint32_t watchedNpc = probe ? StallProbe::WatchedNpc() : 0u;
 				{
 					std::shared_lock guard(indexLock);
 					for (const auto& [key, targets] : index) {
@@ -636,8 +649,12 @@ namespace SceneRenderer::WriterPublish
 						if (!record)
 							continue;
 						auto* actor = RE::TESForm::LookupByID<RE::Actor>(record->formID);
-						if (actor && static_cast<const RE::TESObjectREFR*>(actor) == key && actor->Is3DLoaded() && BonesMoved(*record, *actor, targets))
+						const RE::BSGeometry* moved = nullptr;
+						if (actor && static_cast<const RE::TESObjectREFR*>(actor) == key && actor->Is3DLoaded() && BonesMoved(*record, *actor, targets, probe && (record->formID == 0x14 || record->formID == watchedNpc) ? &moved : nullptr)) {
 							t_moved.push_back(actor);
+							if (moved)
+								StallProbe::OnPhysicsSkin(record->formID, moved);
+						}
 					}
 				}
 				for (auto* actor : t_moved)

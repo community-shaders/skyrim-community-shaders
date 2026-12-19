@@ -3,7 +3,8 @@
 Usage: smooth.py <run folder> [<run folder> ...] [--segment walk-start] [--skip 2] [--json out.json]
 
 Reads stall-renders.csv (CS_STALL_PROBE=1): each Present's drawn camera eye (cam_*), the drawn translation of the player's row
-(player_*) and of the watched NPC's row (npc_*, the "watch" test command), as the render drew them. Rows are keyed on Presents, never
+(player_*) and of the watched NPC's row (npc_*, the "watch" test command), as the render drew them, and the mean translation of the
+player's and the watched NPC's skins whose bones HDT-SMP moved (phys_*, nphys_*; scored as a series and against the body). Rows are keyed on Presents, never
 on snapshot ids: a render may repeat or skip snapshots. The segment runs from the update marked --segment to the next marked update
 (the whole run without the mark), less its first --skip seconds.
 
@@ -218,7 +219,7 @@ def analyse(run, segment, skip):
         out["alpha"][name] = {"count": len(values), "mean": statistics.fmean(values) if values else None}
         if values:
             print(f"  {name}: {len(values)} presents, mean {statistics.fmean(values):.3f}")
-    series = {name: [point(r, name) for r in rows] for name in ("cam", "player", "npc")}
+    series = {name: [point(r, name) for r in rows] for name in ("cam", "player", "npc", "phys", "nphys")}
     for name, ps in series.items():
         pairs = [(t, p) for t, p in zip(ts, ps) if p is not None]
         if len(pairs) < 20:
@@ -241,8 +242,9 @@ def analyse(run, segment, skip):
     return out
 
 
-# The watched points and the body each rides on.
+# The watched points and the body each rides on. phys is the player's skin HDT-SMP moves (hair or cloth), on the player's body.
 POINTS = [(f"{who}{what}{newest}", "player" if who == "p" else "npc") for what in ("light", "grass") for who in ("p", "n") for newest in ("", "0")]
+POINTS += [("phys", "player"), ("nphys", "npc")]
 
 
 def main():
