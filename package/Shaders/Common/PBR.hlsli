@@ -198,8 +198,9 @@ namespace PBR
 		float3 irradiance = context.lightColor * BRDF::Diffuse_Lambert() * scatteringThroughput;
 		float3 shineThroughAlbedo = (PBRFlags & Flags::Subsurface) != 0 ? material.BaseColor : 0.0f;
 
+		float2 transmissionShadows = context.softShadow * float2(context.frontTransmissionVisibility, context.backTransmissionVisibility);
 		GetThinSurfaceDirectScattering(surface.reflectionAlbedo, surface.frontTransmissionAlbedo, surface.backTransmissionAlbedo, shineThroughAlbedo,
-			material.Thickness, irradiance, NdotL, wrap, context.detailedShadow, float2(context.softShadow, context.softShadow * context.backTransmissionVisibility),
+			material.Thickness, irradiance, NdotL, wrap, context.detailedShadow, transmissionShadows,
 			lightingOutput.diffuse, lightingOutput.transmission, context.lightDisk);
 
 		[branch] if (doSpecular)
@@ -485,8 +486,7 @@ namespace PBR
 #if defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
 			[branch] if ((PBRFlags & Flags::TwoLayer) != 0)
 			{
-				float2 coatSpecularBRDF = BRDF::EnvBRDF(material.CoatRoughness, NdotV);
-				float3 coatSpecularLobeSpecular = material.CoatF0 * coatSpecularBRDF.x + coatSpecularBRDF.y;
+				float3 coatSpecularLobeSpecular = SpecularDirectionalAlbedo(material.CoatF0, material.CoatRoughness, NdotV);
 
 				float3 layerAttenuation = 1 - coatSpecularLobeSpecular * material.CoatStrength;
 				lobeWeights.diffuse *= layerAttenuation;

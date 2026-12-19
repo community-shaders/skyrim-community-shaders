@@ -390,8 +390,12 @@ namespace Overlays
 				continue;
 			EffectIndex index{ effect, {} };
 			for (uint32_t i = 0; i < effect->uiVariables.size(); ++i) {
-				if (IsTargetable(effect->uiVariables[i]))
-					index.keys.emplace(MatchKey(Effect::GetVariableIniKey(effect->uiVariables[i])), i);
+				const auto& var = effect->uiVariables[i];
+				if (!IsTargetable(var))
+					continue;
+				index.keys.emplace(MatchKey(Effect::GetVariableIniKey(var)), i);
+				if (var.hasRootAlias)
+					index.keys.emplace(MatchKey(var.displayName), i);
 			}
 			effects.push_back(std::move(index));
 		}

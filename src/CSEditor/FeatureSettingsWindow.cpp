@@ -58,16 +58,6 @@ namespace
 		ImGui::SetNextWindowPos({ displaySize.x / 2.0f, displaySize.y / 2.0f }, layoutCond, { 0.5f, 0.5f });
 	}
 
-	/// Unlike Feature::FindFeatureByShortName, also finds features that are not loaded.
-	Feature* FindAnyFeatureByShortName(const std::string& shortName)
-	{
-		for (auto* feature : Feature::GetFeatureList()) {
-			if (feature && feature->GetShortName() == shortName)
-				return feature;
-		}
-		return nullptr;
-	}
-
 	/** @brief Boot enable pill only (label lives in the tooltip). Returns false when not drawn. */
 	bool DrawBootToggle(Feature* feature)
 	{
@@ -243,7 +233,7 @@ namespace
 
 				// Resolved by name rather than from the list, so constraint navigation to an unlisted feature still shows it.
 				ImGui::TableSetColumnIndex(1);
-				if (auto* feature = FindAnyFeatureByShortName(selectedFeature))
+				if (auto* feature = Feature::FindAnyFeatureByShortName(selectedFeature))
 					DrawSettingsPanel(feature);
 				else
 					Util::Text::WrappedDisabled("%s", T(TKEY("features_window_select"), "Select a feature on the left."));
@@ -261,7 +251,7 @@ void FeatureSettingsWindow::Select(const std::string& featureShortName)
 	focusRequested = true;
 	// A search or a collapsed category would hide the row just chosen.
 	featureSearch.clear();
-	if (auto* feature = FindAnyFeatureByShortName(featureShortName))
+	if (auto* feature = Feature::FindAnyFeatureByShortName(featureShortName))
 		categoryExpansion[std::string(feature->GetCategory())] = true;
 }
 

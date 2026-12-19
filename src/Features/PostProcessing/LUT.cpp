@@ -99,8 +99,10 @@ void LUT::RestoreDefaultSettings()
 
 void LUT::LoadSettings(json& o_json)
 {
+	const auto previousPath = settings.LutPath;
 	settings = o_json;
-	tempPath = settings.LutPath;
+	if (settings.LutPath != previousPath)
+		tempPath = settings.LutPath;
 }
 
 void LUT::UpdateTexture()
@@ -193,6 +195,8 @@ void LUT::ReadTexture(std::string requestedPath)
 			texLUT3D->srv.attach(pSrv);
 			LutType = 3;
 		} else {
+			pSrv->Release();
+			pRsrc->Release();
 			errMsg = I18n::GetSingleton()->Format(
 				"feature.post_processing.lut.invalid_texture_dimension",
 				{ { "dimension", std::string(magic_enum::enum_name(texType)) } },
