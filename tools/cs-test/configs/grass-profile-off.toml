@@ -1,0 +1,41 @@
+# grass-profile's frame with the grass hidden (the tg console command) before the capture: compare its gpu-summary.txt
+# with grass-profile's for what grass costs there. Compose it with a mode: native-vulkan+grass-profile-off.
+extends = ["base"]
+
+[run]
+timeout_s = 480
+
+[game]
+save = "Save122_00000000_0_507269736F6E6572_Tamriel_000017_20261219073959_1_1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "tg"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "grass-off"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "capture"
+arg = "5"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "exit"
+
+[expect]
+reach = "world-ready"
