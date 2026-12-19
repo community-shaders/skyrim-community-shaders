@@ -12,6 +12,7 @@
 #include "../../RenderGraph/Native/Native.h"
 #include "../../State.h"
 #include "../../Utils/Game.h"
+#include "FidelityFXD3D11.h"
 #include "ORGUpscaling.h"
 
 #include <array>
@@ -293,7 +294,7 @@ Streamline::EvaluationResult Streamline::EvaluateDLSS(ID3D11Resource* a_colorIn,
 		return EvaluationResult::kSkipped;
 
 	auto* dxvk = DXVKInterop::GetSingleton();
-	if (!native && !dxvk->CommandResourcesReady())
+	if (!native && !d3d11 && !dxvk->CommandResourcesReady())
 		return result;
 
 	sl::DLSSMode dlssMode = sl::DLSSMode::eMaxQuality;
@@ -390,7 +391,7 @@ Streamline::EvaluationResult Streamline::EvaluateXeSS(ID3D11Resource* a_colorIn,
 		return result;
 
 	auto* dxvk = DXVKInterop::GetSingleton();
-	if (!native && !dxvk->CommandResourcesReady())
+	if (!native && !d3d11 && !dxvk->CommandResourcesReady())
 		return result;
 
 	sl::XeSSMode xessMode = sl::XeSSMode::eQuality;
@@ -452,13 +453,42 @@ Streamline::EvaluationResult Streamline::EvaluateFSR(ID3D11Resource* a_colorIn, 
 	bool outputReady = false;
 	bool evaluationSkipped = false;
 	EvaluationResult result = EvaluationResult::kFailed;
-	if (!initialized || !featureFSR)
-		return result;
 	if (!a_colorIn || !a_colorOut || !a_depth || !a_motionVectors)
+		return result;
+	if (d3d11) {
+		if (!featureFSR)
+			return result;
+		FidelityFXD3D11::Dispatch dispatch;
+		dispatch.colorIn = a_colorIn;
+		dispatch.colorOut = a_colorOut;
+		dispatch.depth = a_depth;
+		dispatch.motionVectors = a_motionVectors;
+		dispatch.renderWidth = a_renderWidth;
+		dispatch.renderHeight = a_renderHeight;
+		dispatch.outputWidth = a_outputWidth;
+		dispatch.outputHeight = a_outputHeight;
+		dispatch.sharpness = a_sharpness;
+		dispatch.jitterX = a_jitterX;
+		dispatch.jitterY = a_jitterY;
+		dispatch.preExposure = globals::state->preExposure;
+		dispatch.cameraNear = Snapshot::Core().cameraNear;
+		dispatch.cameraFar = Snapshot::Core().cameraFar;
+		dispatch.verticalFov = Util::GetVerticalFOVRad();
+		dispatch.reset = globals::state->ShouldResetHistory();
+		const bool ready = FidelityFXD3D11::Upscale(dispatch);
+		static bool s_loggedReady = false;
+		if (ready && !s_loggedReady) {
+			s_loggedReady = true;
+			logger::info("[Streamline] FSR (FidelityFX D3D11) evaluate ok render={}x{} output={}x{}", a_renderWidth, a_renderHeight, a_outputWidth,
+				a_outputHeight);
+		}
+		return ready ? EvaluationResult::kReady : EvaluationResult::kFailed;
+	}
+	if (!initialized || !featureFSR)
 		return result;
 
 	auto* dxvk = DXVKInterop::GetSingleton();
-	if (!native && !dxvk->CommandResourcesReady())
+	if (!native && !d3d11 && !dxvk->CommandResourcesReady())
 		return result;
 
 	sl::FSRMode fsrMode = sl::FSRMode::eMaxQuality;

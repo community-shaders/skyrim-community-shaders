@@ -8,6 +8,7 @@
 
 #include "DXVKInterop.h"
 #include "DxvkPresenter.h"
+#include "FidelityFXD3D11.h"
 
 #include "../../DxvkLoader.h"
 #include "Utils/Switches.h"
@@ -323,32 +324,41 @@ bool Streamline::Initialize()
 	const bool dlssRequested = ::Switches::Value("CS_STREAMLINE_DLSS") != "0";
 	// Native mode loads both frame generation plugins as guest does. Native unloads DLSS-G again before its first swap chain
 	// (UnloadDLSSGBeforeFirstSwapchain), but slInit must load it so the device takes its extensions and queues.
-	std::vector<sl::Feature> featuresToLoad = { sl::kFeatureFSR, sl::kFeatureXeSS, sl::kFeatureFSR_G };
+	// System D3D11 loads DLSS alone: sl.fsr, sl.xess and the frame generation plugins have no D3D11 backend, and Reflex is not
+	// offered there.
+	std::vector<sl::Feature> featuresToLoad;
+	if (!d3d11)
+		featuresToLoad = { sl::kFeatureFSR, sl::kFeatureXeSS, sl::kFeatureFSR_G };
 	if (dlssRequested)
 		featuresToLoad.push_back(sl::kFeatureDLSS);
 	else
 		logger::info("[Streamline] CS_STREAMLINE_DLSS=0: DLSS and DLSS-G are not loaded");
-	if (reflexRequested) {
+	if (featuresToLoad.empty()) {
+		MarkUnavailable();
+		return false;
+	}
+	if (reflexRequested && !d3d11) {
 		featuresToLoad.push_back(sl::kFeatureReflex);
 		featuresToLoad.push_back(sl::kFeaturePCL);
 	}
-	if (dlssgHardware && reflexRequested && dlssRequested)
+	if (dlssgHardware && reflexRequested && dlssRequested && !d3d11)
 		featuresToLoad.push_back(sl::kFeatureDLSS_G);
 	else if (native)
 		logger::info("[Streamline] DLSS-G is not loaded for the native device: {}", !dlssgHardware ? "its adapter has no optical flow hardware" :
 																					 !dlssRequested ? "CS_STREAMLINE_DLSS=0" :
 																									  "CS_STREAMLINE_REFLEX=0");
-	if (reflexRequested)
+	if (reflexRequested && !d3d11)
 		logger::info("[Streamline] Reflex and PCL loaded{} (CS_STREAMLINE_REFLEX=0 leaves them out)",
 			std::ranges::find(featuresToLoad, sl::kFeatureDLSS_G) != featuresToLoad.end() ? ", and DLSS-G" : "");
-	else
+	else if (!d3d11)
 		logger::warn("[Streamline] CS_STREAMLINE_REFLEX=0: no Reflex, PCL or DLSS-G; FSR-FG would hold 32 frames of input copies in VRAM");
 
 	sl::Preferences pref{};
-	pref.renderAPI = d3d12 ? sl::RenderAPI::eD3D12 : sl::RenderAPI::eVulkan;
+	pref.renderAPI = d3d11 ? sl::RenderAPI::eD3D11 : d3d12 ? sl::RenderAPI::eD3D12 : sl::RenderAPI::eVulkan;
 	pref.flags |= sl::PreferenceFlags::eUseFrameBasedResourceTagging;
-	// Native mode: BasicRHI creates the device and calls Streamline's swap chain and command hooks itself (manual hooking).
-	if (native)
+	// Native mode: BasicRHI creates the device and calls Streamline's swap chain and command hooks itself (manual hooking). System
+	// D3D11 hands Streamline the game's device after it exists and needs none of its hooks, since only DLSS's evaluate runs.
+	if (native || d3d11)
 		pref.flags |= sl::PreferenceFlags::eUseManualHooking;
 	loadedFeatures.assign(featuresToLoad.begin(), featuresToLoad.end());
 	pluginDirectory = slDirWide;
@@ -375,7 +385,7 @@ bool Streamline::Initialize()
 	}
 
 	initialized = true;
-	logger::info("[Streamline] initialized on {}{} (SDK {}.{}.{})", d3d12 ? "D3D12" : "Vulkan", native ? " for the native device (manual hooking)" : "",
+	logger::info("[Streamline] initialized on {}{} (SDK {}.{}.{})", d3d11 ? "D3D11" : d3d12 ? "D3D12" : "Vulkan", native ? " for the native device (manual hooking)" : "",
 		SL_VERSION_MAJOR, SL_VERSION_MINOR, SL_VERSION_PATCH);
 	return true;
 }
@@ -499,6 +509,44 @@ void Streamline::SetNativeDevice(void* a_vkInstance, void* a_vkGetInstanceProcAd
 	}
 	logger::info("[Streamline] native device feature support: DLSS={} Reflex={} FSR={} XeSS={} FSR-G={} DLSS-G={}; NVIDIA {}",
 		featureDLSS, featureReflex, featureFSR, featureXeSS, featureFSRFG, featureDLSSG, isNvidiaGPU);
+}
+
+void Streamline::InitializeForD3D11(ID3D11Device* a_device)
+{
+	if (d3d11 || triedInit || !a_device)
+		return;
+	d3d11 = true;
+	featureFSR = FidelityFXD3D11::Available();
+
+	winrt::com_ptr<IDXGIDevice> dxgiDevice;
+	winrt::com_ptr<IDXGIAdapter> dxgiAdapter;
+	DXGI_ADAPTER_DESC desc{};
+	if (SUCCEEDED(a_device->QueryInterface(IID_PPV_ARGS(dxgiDevice.put()))) && SUCCEEDED(dxgiDevice->GetAdapter(dxgiAdapter.put())) &&
+		SUCCEEDED(dxgiAdapter->GetDesc(&desc))) {
+		isNvidiaGPU = desc.VendorId == 0x10DE;
+		isIntelGPU = desc.VendorId == 0x8086;
+		constexpr uint32_t kFirstAdaDeviceID = 0x2600;
+		isRTXBelow40Series = isNvidiaGPU && desc.DeviceId < kFirstAdaDeviceID;
+	}
+
+	if (Initialize()) {
+		if (const sl::Result result = slSetD3DDevice(a_device); result != sl::Result::eOk)
+			logger::warn("[Streamline] slSetD3DDevice failed (result {}); DLSS is off", static_cast<int>(result));
+		else if (std::ranges::find(loadedFeatures, static_cast<uint32_t>(sl::kFeatureDLSS)) != loadedFeatures.end()) {
+			sl::AdapterInfo adapter{};
+			adapter.deviceLUID = reinterpret_cast<uint8_t*>(&desc.AdapterLuid);
+			adapter.deviceLUIDSizeInBytes = sizeof(desc.AdapterLuid);
+			const sl::Result supported = g_sl.slIsFeatureSupported(sl::kFeatureDLSS, adapter);
+			if (supported == sl::Result::eOk) {
+				g_sl.slGetFeatureFunction(sl::kFeatureDLSS, "slDLSSGetOptimalSettings", reinterpret_cast<void*&>(g_sl.slDLSSGetOptimalSettings));
+				g_sl.slGetFeatureFunction(sl::kFeatureDLSS, "slDLSSSetOptions", reinterpret_cast<void*&>(g_sl.slDLSSSetOptions));
+				featureDLSS = g_sl.slDLSSSetOptions != nullptr;
+			} else
+				logger::info("[Streamline] DLSS unsupported on the D3D11 device's adapter (result {})", static_cast<int>(supported));
+		}
+	}
+	logger::info("[Streamline] system D3D11 upscalers: DLSS={} (Streamline's D3D11 backend) FSR={} (FidelityFX D3D11); NVIDIA {}", featureDLSS,
+		featureFSR, isNvidiaGPU);
 }
 
 void Streamline::SetVulkanDevice()
