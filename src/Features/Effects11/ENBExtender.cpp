@@ -1520,7 +1520,7 @@ namespace ENBExtender
 			}
 		}
 
-		// Break ties only when each repeated label has a distinct matching group.
+		// A leftover root key does not break a tie between equally good group matches.
 		std::vector<size_t> preferred(varCount, uniqueCount);
 		std::unordered_map<std::string, std::vector<size_t>> occurrences;
 		for (size_t var = 0; var < varCount; ++var)
@@ -1529,7 +1529,7 @@ namespace ENBExtender
 			if (rows.size() < 2)
 				continue;
 			const auto first = cost.begin() + rows.front() * uniqueCount;
-			if (*first != missCost || !std::ranges::all_of(rows, [&](size_t row) {
+			if (!std::ranges::all_of(rows, [&](size_t row) {
 					return std::equal(first, first + uniqueCount, cost.begin() + row * uniqueCount);
 				}))
 				continue;
