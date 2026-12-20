@@ -1,0 +1,16 @@
+{
+  "run_id": "present-stall",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "passed",
+  "reason": "",
+  "outcome_by": "game",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": null,
+  "first_error": "",
+  "fault": {},
+  "errors": 0,
+  "warnings": 0,
+  "summary": "passed after a stall"
+}

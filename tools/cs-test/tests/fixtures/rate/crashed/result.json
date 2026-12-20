@@ -1,0 +1,16 @@
+{
+  "run_id": "crashed",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "crashed",
+  "reason": "unhandled exception 0xC0000005 at 0x7FF600001234",
+  "outcome_by": "game",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": null,
+  "first_error": "",
+  "fault": {},
+  "errors": 0,
+  "warnings": 0,
+  "summary": ""
+}

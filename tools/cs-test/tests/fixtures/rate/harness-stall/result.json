@@ -1,0 +1,16 @@
+{
+  "run_id": "harness-stall",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "hang",
+  "reason": "the status file was not updated for 90 s at phase world, last milestone world-ready (harness)",
+  "outcome_by": "harness",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": null,
+  "first_error": "",
+  "fault": {},
+  "errors": 0,
+  "warnings": 0,
+  "summary": ""
+}

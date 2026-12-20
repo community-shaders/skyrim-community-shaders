@@ -21,6 +21,7 @@ python tools/cs-test/cs_test.py <command> ...
 stage <worktree|aio folder> --name p35 [--preset Dev-Fast] [--base-aio DIR] [--pad N] [--pdb] [--wait S] [--no-address-audit]
 run <config>[+<config>...] [--stage p35] [--set key=value]... [--label x] [--dry-run] [--wait S] [--slots N] [--hold-owner NAME] [--no-hold]
 sweep <config> --base "features.*=false" --vary features.Skylighting,features.ScreenSpaceGI [--mode on-one|off-one] [run options]
+rate <config> --condition "ORG_FRAME_PLACEMENT_PAD=64" [--control ""] [-n 10] [--first condition|control] [--outcome hang|fail|line:<regex>] [--stop-at-p P] [run options]
 compare <run A> <run B> [--no-shots] [--no-memory]
 ref accept <run> [--shot NAME]... | ref check <run|png> [--against <png|run|key>] | ref list
 status
@@ -43,6 +44,21 @@ check-schema [<CommunityShaders-Switches.json>]
   - `--dry-run` prints the resolved JSON and touches nothing.
   - The exit code is 0 only for `passed`.
 - **sweep** runs the base, then one run per varied key: on (`on-one`) or off (`off-one`). It prints an outcome table.
+- **rate** measures how often an outcome happens with a condition and without it. It makes `-n` runs per side, alternating
+  condition and control so drift hits both alike.
+  - `--condition` and `--control` are assignments, comma- or space-separated. An UPPER_CASE name is a switch: its typed key
+    when it has one (`ORG_FRAME_PLACEMENT=0` becomes `org.frame_placement=false`), else `env.NAME`. Other keys are `--set` values.
+    A piece without `=` continues the value before it, so `NAMES=LensFlare,Bloom` is one assignment.
+  - `--outcome hang` (the default) counts `hang` and `device-lost` outcomes, a crash or failure whose reason or log names a lost
+    device (`887A0006`, `DXGI_ERROR_DEVICE_HUNG`, `VK_ERROR_DEVICE_LOST`), and a run with a hang watchdog report or `[HANG]`
+    lines, also one that recovered and passed. `fail` counts every outcome but `passed`. `line:<regex>` counts runs whose
+    `CommunityShaders.log` has a matching line.
+  - Runs that say nothing about the build are void and left out: `never-launched`, `not-run`, `config-error`, `interrupted`,
+    and `inconclusive` for `fail`. A `config-error`, `not-run` or `interrupted` run, or three void runs in a row, stops the rate.
+  - After each run it prints the counts and Fisher's exact p (two-sided). At the end it prints the rates, p, and about how many
+    runs per side would bring p under 0.01 if the rates held. `--stop-at-p` stops early, after two counted runs per side.
+  - It writes `<root>\runs\rate-<label or time>.json`: each run's side, folder, outcome and score, and the totals.
+  - `--dry-run` resolves both sides, prints how they differ and the planned runs, and launches nothing.
 - **compare** shows two runs' outcomes, config differences, milestone times and error kinds. It diffs their common shots (`shotdiff.py`) and memory (`compare.py`, when both runs have `CS-AB-memory.csv`). Both also run alone: `python tools/cs-test/shotdiff.py a.png b.png [diff.png]`, `python tools/cs-test/compare.py <run>...`.
 - **Memory.** `CS_AB_PROBE=1` (the `flight-mem*` configs) writes `CS-AB-memory.csv` beside the log: a row a second and one at
   each `mark` step, with local and non-local GPU use, the local budget, private bytes, working set and peak working set

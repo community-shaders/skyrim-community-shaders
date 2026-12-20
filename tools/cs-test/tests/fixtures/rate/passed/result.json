@@ -1,0 +1,16 @@
+{
+  "run_id": "passed",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "passed",
+  "reason": "",
+  "outcome_by": "game",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": 420,
+  "first_error": "",
+  "fault": {},
+  "errors": 0,
+  "warnings": 0,
+  "summary": "native-vulkan+quick [rate-01-cond]: passed; shots: start"
+}
