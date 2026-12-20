@@ -22,6 +22,8 @@ struct Skin : Feature
 	}
 	/** @brief Start-up: Skin's rows in the holder table (Snapshot/Holders.h). */
 	static bool RegisterHolders();
+	/** @brief Main thread, at the world's end: drops the geometry entries no editor surface names, as a prune does once they aged. */
+	static void LeaveWorld();
 	std::string GetName() override { return "Advanced Skin"; }
 	std::string GetDisplayName() override { return T("feature.skin.name", "Advanced Skin"); }
 	std::string GetShortName() override { return "Skin"; }

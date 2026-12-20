@@ -5,6 +5,7 @@
 #include "SceneRenderer/EngineAccess/SkinPalettes.h"
 #include "SceneRenderer/Extensions/LatePoses.h"
 #include "Snapshot/Holders.h"
+#include "Snapshot/Retire.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 #include "SceneRenderer/EngineAccess/Walkers.h"
@@ -428,6 +429,13 @@ namespace SceneRenderer::LatePoses
 				const auto refs = [](const Search& a_search) { return a_search.nodes.size() + a_search.skins.size() + a_search.rigid.size(); };
 				return Snapshot::Holders::Count{ .items = refs(s.last) + refs(s.inUse) };
 			},
-			.holds = "a hidden bone's node, a skin or a rigid geometry the late-pose search found" });
+			.holds = "a hidden bone's node, a skin or a rigid geometry the late-pose search found",
+			// The last plan's producer may still read its search, and its references go on the main thread: the engine lane after the frame.
+			.end = [] {
+				auto& s = S();
+				for (auto* search : { &s.last, &s.inUse })
+					Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::make_shared<Search>(std::exchange(*search, {})));
+			},
+			.order = Snapshot::Holders::EndOrder::LatePoses });
 	}
 }

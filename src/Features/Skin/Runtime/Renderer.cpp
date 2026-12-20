@@ -117,8 +117,18 @@ bool Skin::RegisterHolders()
 			const std::scoped_lock lock(skin->mutex);
 			return Snapshot::Holders::Count{ .items = skin->geometries.size() };
 		},
-		.holds = "a skin surface Skin resolved a material for: its geometry and property references" });
+		.holds = "a skin surface Skin resolved a material for: its geometry and property references",
+		.end = &Skin::LeaveWorld, .order = Snapshot::Holders::EndOrder::Skin });
 	return true;
+}
+
+void Skin::LeaveWorld()
+{
+	auto* skin = GetSingleton();
+	const std::scoped_lock lock(skin->mutex);
+	std::erase_if(skin->geometries, [skin](const auto& item) {
+		return std::none_of(skin->editor.surfaces.begin(), skin->editor.surfaces.end(), [&](const auto& surface) { return surface.geometry.get() == item.first; });
+	});
 }
 
 namespace

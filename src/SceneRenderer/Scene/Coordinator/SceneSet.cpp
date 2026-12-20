@@ -1115,9 +1115,12 @@ namespace SceneRenderer::Scene
 			DCLF::Diagnostics::Notify<DCLF::Diagnostics::ScenePoint::MirrorCheckPoint>();
 			EndSceneFrame();
 		}
-		// What the pass retired after its start stays in the open batch, which out of the world would keep it through the menu.
-		if (LeftWorld())
+		// What the pass retired or planned after its start stays in the open batch or the plans, which out of the world would keep it
+		// through the menu.
+		if (LeftWorld()) {
+			DropLeftWorldPlans();
 			CloseLeftWorldRetirement();
+		}
 		[[maybe_unused]] const double workMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - workStart).count();
 		TracyPlot("CS.DCLF.SceneWorkMs", workMs);
 		inSceneTask = false;
