@@ -172,9 +172,9 @@ namespace RenderGraph::Frame::Vars
 					return set.Derive<Extent2D>(std::string(RenderSize().name), { display, options }, [rows](const VariableSnapshot& a_values) {
 						return NoteDerived(RenderSize(), rows(a_values).render);
 					}).index;
-				if (a_index == DynamicRatios().index)
-					return set.Derive<Ratios>(std::string(DynamicRatios().name), { display, options }, [rows](const VariableSnapshot& a_values) {
-						return NoteDerived(DynamicRatios(), rows(a_values).ratios);
+				if (a_index == RenderScale().index)
+					return set.Derive<Ratios>(std::string(RenderScale().name), { display, options }, [rows](const VariableSnapshot& a_values) {
+						return NoteDerived(RenderScale(), rows(a_values).ratios);
 					}, { .sizes = false }).index;
 				if (a_index == EngineTargetShapes().index) {
 					const auto recorded = EngineTargetRecordedShapes().index;
@@ -562,12 +562,6 @@ namespace RenderGraph::Frame::Vars
 namespace RenderGraph::Frame::Vars
 {
 	bool WorldAtRender() { return Engine::Native::Active(); }
-
-	float2 DynamicArea(bool a_ignoreLock)
-	{
-		const auto display = Adopted(DisplaySize());
-		return Util::ConvertToDynamic(float2{ static_cast<float>(display.width), static_cast<float>(display.height) }, a_ignoreLock);
-	}
 }
 
 #undef CS_FRAME_VARIABLE_TYPES

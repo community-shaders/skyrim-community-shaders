@@ -61,9 +61,7 @@ namespace Snapshot::FrameCamera
 			globals::FrameBufferCache main{};  // jittered: the world passes
 			globals::FrameBufferCache post{};  // unjittered: the post chain and what draws after it
 			std::array<float, 2> jitter{};
-			Ratios ratios{};              // BeginRender's: the world passes' dynamic resolution
-			bool fullResolution = false;  // OnFullResolution ran this render frame
-			bool locked = true;           // the frame draws at full size now (Resolution::locked)
+			bool pastUpscale = false;  // OnPastUpscale ran this render frame
 			std::uint64_t builtFrame = 0;
 			bool built = false;
 			bool wrote = false;  // the blocks hold a camera this render frame
@@ -534,10 +532,7 @@ namespace Snapshot::FrameCamera
 			render.builtFrame = frame;
 			render.built = true;
 			render.jitter = a_jitter;
-			render.ratios = a_ratios;
-			render.fullResolution = false;
-			// Upscaling::ConfigureUpscaling locks the frame's start: the world's dynamic resolution begins at the precipitation point.
-			render.locked = true;
+			render.pastUpscale = false;
 			render.wrote = WriteMain(render.drawn, a_jitter, a_ratios, render.last, render.haveLast, render.main);
 			if (render.wrote)
 				WriteMain(render.drawn, {}, a_ratios, render.last, render.haveLast, render.post);
@@ -574,75 +569,21 @@ namespace Snapshot::FrameCamera
 		StallProbe::MarkRender(StallProbe::RenderMark::Camera);
 	}
 
-	void OnFullResolution(bool a_display)
+	void OnPastUpscale()
 	{
-		if (!Owned())
-			return;
-		// The upscaler or Upscaling::PostDisplay set the engine back to full resolution: what draws after it reads ratios of 1.
-		if (!FrameAnchors::IsRenderOwner())
+		// What draws after the upscaler or Upscaling::PostDisplay reads ratios of 1.
+		if (!Owned() || !FrameAnchors::IsRenderOwner())
 			return;
 		auto& render = Built();
-		render.fullResolution = true;
-		render.locked = true;
-		if (a_display)
-			render.ratios = {};
+		render.pastUpscale = true;
 		WriteRatios({}, Core().drClampOffset, reinterpret_cast<float*>(&render.post.data));
 	}
 
-	Resolution DynamicResolution()
-	{
-		if (Owned()) {
-			// Off the render owner (the UI's sizes on the game thread): the record as it stands, without building it.
-			const auto& render = FrameAnchors::IsRenderOwner() ? Built() : Render();
-			return { render.ratios, render.locked };
-		}
-		const auto* state = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
-		if (!state)
-			return {};
-		const auto& data = state->GetRuntimeData();
-		return { { data.dynamicResolutionWidthRatio, data.dynamicResolutionHeightRatio, data.dynamicResolutionPreviousWidthRatio,
-					 data.dynamicResolutionPreviousHeightRatio },
-			data.dynamicResolutionLock != 0 };
-	}
-
-	Resolution Addressing()
-	{
-		auto resolution = DynamicResolution();
-		if (RenderGraph::Frame::Vars::WorldAtRender())
-			resolution.ratios = {};
-		return resolution;
-	}
-
-	bool FullResolution()
+	bool PastUpscale()
 	{
 		if (!Owned())
 			return true;
-		return (FrameAnchors::IsRenderOwner() ? Built() : Render()).fullResolution;
-	}
-
-	void SetLocked(bool a_locked)
-	{
-		if (Owned() && FrameAnchors::IsRenderOwner())
-			Built().locked = a_locked;
-	}
-
-	LockScope::LockScope() :
-		previous(DynamicResolution().locked)
-	{
-		SetLocked(true);
-	}
-
-	LockScope::~LockScope()
-	{
-		SetLocked(previous);
-	}
-
-	std::array<float, 2> ViewportRatios()
-	{
-		const auto& render = Built();
-		if (render.fullResolution || RenderGraph::Frame::Vars::WorldAtRender())
-			return { 1.0f, 1.0f };
-		return { render.ratios.width, render.ratios.height };
+		return (FrameAnchors::IsRenderOwner() ? Built() : Render()).pastUpscale;
 	}
 
 	const globals::FrameBufferCache& Main()

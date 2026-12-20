@@ -288,7 +288,7 @@ void LightLimitFix::SetupResources()
 
 	// Culling runs on the render graph in graph mode. The D3D11 set is for the D3D11 mode, so it is
 	// made only when that needs it.
-	// The buffers hold the display size's grid. A dynamic resolution culls a smaller grid in them.
+	// The buffers hold the display size's grid. Under an upscaler the render size culls a smaller grid in them.
 	if (!ORGLightCulling::Get().Setup({ clusterSize[0], clusterSize[1], clusterSize[2] }, MAX_LIGHTS, sizeof(LightData), CLUSTER_MAX_LIGHTS))
 		EnsureLegacyCulling();
 
@@ -1170,7 +1170,7 @@ void LightLimitFix::UpdateClusterParameters()
 		return;
 	}
 
-	auto renderSize = Util::ConvertToDynamic(Util::DisplaySize());
+	auto renderSize = Util::RenderSize();
 	clusterSize[0] = ((uint)renderSize.x + 63) / 64;
 	clusterSize[1] = ((uint)renderSize.y + 63) / 64;
 	clusterSize[2] = 32;

@@ -135,10 +135,9 @@ public:
 	static bool SkyFull();
 
 	/**
-	 * @brief This frame's raymarch dispatches, from the sun's direction and the render size of a_screenSize (the full size before
-	 * dynamic resolution). The D3D11 path passes the engine's screen size, the graph path the adopted display size.
+	 * @brief This frame's raymarch dispatches, from the sun's direction and the render size (Util::RenderSize).
 	 */
-	Dispatches BuildDispatches(float2 a_screenSize) const;
+	Dispatches BuildDispatches() const;
 
 	/** @brief Clears the shadow texture and dispatches shadow ray marching if conditions are met. Runs after every feature's Prepass. */
 	virtual void PostPrepass() override;

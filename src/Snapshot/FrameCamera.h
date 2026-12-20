@@ -44,7 +44,7 @@ namespace Snapshot::FrameCamera
 	/** @brief Fills a_view from a camera: placement, frustum, port and SetCameraData's unjittered matrices. Game thread, in the capture. */
 	void Capture(const RE::NiCamera& a_camera, CameraView& a_view);
 
-	/** @brief The render frame's dynamic resolution ratios: this frame's and the previous frame's (Upscaling owns them). */
+	/** @brief VS_PerFrame's dynamic resolution ratios: this frame's and the previous frame's (LegacyRenderScale owns them). */
 	struct Ratios
 	{
 		float width = 1.0f, height = 1.0f;
@@ -77,61 +77,11 @@ namespace Snapshot::FrameCamera
 	*/
 	const globals::FrameBufferCache& Post();
 
-	/**
-	* @brief The upscaler ran (a_display false) or Upscaling::PostDisplay did (a_display true, which also sets the ratios to 1): the
-	* frame is at full resolution for the rest of it. Render owner.
-	*/
-	void OnFullResolution(bool a_display = false);
+	/** @brief The upscaler ran, or Upscaling::PostDisplay did: what draws after it reads ratios of 1. Render owner. */
+	void OnPastUpscale();
 
-	/**
-	* @brief The render frame's dynamic resolution ratios for viewports (Renderer::UpdateViewPort's): BeginRender's, or 1 once the
-	* frame is at full resolution, or on a frame without BeginRender. Native only. Render owner.
-	*/
-	std::array<float, 2> ViewportRatios();
-
-	/** @brief The render frame's dynamic resolution as its passes read it: the ratios, and whether the frame draws at full size now. */
-	struct Resolution
-	{
-		Ratios ratios{};
-		bool locked = true;  // full size now: before the world, after the upscale, and inside a LockScope
-		float Width() const { return locked ? 1.0f : ratios.width; }
-		float Height() const { return locked ? 1.0f : ratios.height; }
-	};
-
-	/**
-	* @brief The render frame's dynamic resolution. Graph modes: the frame's record. BeginRender fixes its ratios, and only CS's render-side
-	* hooks move its phase (SetLocked, OnFullResolution, LockScope), so no engine global is read back mid-frame. Plain
-	* D3D11: the engine's BSGraphics::State, which the engine owns there. Render owner in native; another thread reads the record as
-	* it stands.
-	*/
-	Resolution DynamicResolution();
-
-	/**
-	* @brief The ratios that say how much of a screen target the frame's passes address: DynamicResolution, but ratios of 1 when native
-	* mode's world draws at the render size (Frame::Vars::WorldAtRender), where every world target is the render size and every
-	* target after the upscale the display size. Shader DR rows, viewports and half-texel offsets read this; render-area maths
-	* (Util::ConvertToDynamic) reads DynamicResolution.
-	*/
-	Resolution Addressing();
-
-	/** @brief Graph modes: whether the upscaler or PostDisplay has set the render frame back to full resolution. Plain D3D11: true. */
-	bool FullResolution();
-
-	/** @brief Graph modes: the world from here on draws at the frame's ratios (false) or at full size (true). Render owner. Else nothing. */
-	void SetLocked(bool a_locked);
-
-	/** @brief Graph modes: the frame draws at full size for the scope's life, then as it drew before. Render owner. Else nothing. */
-	class LockScope
-	{
-	public:
-		LockScope();
-		~LockScope();
-		LockScope(const LockScope&) = delete;
-		LockScope& operator=(const LockScope&) = delete;
-
-	private:
-		bool previous = true;
-	};
+	/** @brief Graph modes: whether the upscaler or PostDisplay has run this render frame. Plain D3D11: true. */
+	bool PastUpscale();
 
 	/**
 	* @brief The render frame's main camera as a view: the adopted snapshot's, turned by late look in native (Camera Latency Fix). What

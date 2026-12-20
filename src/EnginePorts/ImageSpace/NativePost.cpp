@@ -8,6 +8,7 @@
 // The globals are SE/AE pairs. SE's were matched statically and are untested at runtime.
 
 #include "EnginePorts/ImageSpace/NativePost.h"
+#include "Features/Upscaling/LegacyRenderScale.h"
 #include "Features/PostProcessing.h"
 #include "Features/Upscaling.h"
 #include "Features/VolumetricLighting/ORGVolumetricLighting.h"
@@ -1209,7 +1210,7 @@ namespace RenderGraph::Engine::ImageSpace
 			auto& f = R().frame;
 			// The dynamic-resolution ratios, their lock and the upsample's activity change with Upscaling's call-site hook too (the
 			// upscalers render through the engine's dynamic resolution).
-			const auto resolution = Snapshot::FrameCamera::Addressing();
+			const auto resolution = LegacyRenderScale::Addressing();
 			f.ratioX = resolution.ratios.width;
 			f.ratioY = resolution.ratios.height;
 			f.locked = resolution.locked;

@@ -44,10 +44,10 @@ namespace FrameGen
 			uint32_t displayHeight;
 		};
 
-		Dims CurrentDims(bool a_ignoreDynamicResolutionLock)
+		Dims CurrentDims()
 		{
 			const auto display = Util::DisplaySize();
-			const auto render = Util::ConvertToDynamic(display, a_ignoreDynamicResolutionLock);
+			const auto render = Util::RenderSize();
 			return { (uint32_t)render.x, (uint32_t)render.y, (uint32_t)display.x, (uint32_t)display.y };
 		}
 
@@ -149,7 +149,7 @@ namespace FrameGen
 			return;
 
 		if (sl->IsDLSSGLoaded()) {
-			const auto dims = CurrentDims(false);
+			const auto dims = CurrentDims();
 			if (!sl->SetDLSSGMode(false, dims.displayWidth, dims.displayHeight)) {
 				if (++phaseCompletionRetries <= 120)
 					return;
@@ -189,7 +189,7 @@ namespace FrameGen
 
 		// Streamline requires DLSS-G to be disabled and drained before teardown.
 		if (dlssgModeOn && a_target != Method::kDLSSG) {
-			const auto dims = CurrentDims(false);
+			const auto dims = CurrentDims();
 			if (!sl->SetDLSSGMode(false, dims.displayWidth, dims.displayHeight))
 				return false;
 			// A lost device has nothing left in flight to drain, and waiting on it can never
@@ -239,7 +239,7 @@ namespace FrameGen
 
 		if (sl->IsDLSSGLoaded() == wantDLSSG && sl->IsFSRFGLoaded() == wantFSRFG) {
 			if (wantDLSSG && owner != Method::kDLSSG) {
-				const auto dims = CurrentDims(false);
+				const auto dims = CurrentDims();
 				if (!sl->SetDLSSGMode(false, dims.displayWidth, dims.displayHeight))
 					return;
 				owner = Method::kDLSSG;
@@ -334,7 +334,7 @@ namespace FrameGen
 		auto& upscaling = globals::features::upscaling;
 		const auto& s = upscaling.settings;
 
-		const auto dims = CurrentDims(true);
+		const auto dims = CurrentDims();
 
 		const bool dynamic = s.dlssgDynamic;
 		const bool useDynamic = dynamic && sl->IsDLSSGDynamicSupported();

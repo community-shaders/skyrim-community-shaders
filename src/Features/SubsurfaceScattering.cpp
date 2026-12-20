@@ -271,8 +271,7 @@ float SubsurfaceScattering::GetDispatchPadding() const
 
 Util::ScreenRect SubsurfaceScattering::GetDispatchRect() const
 {
-	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
-	const auto size = Util::ConvertToDynamic({ (float)graphicsState->screenWidth, (float)graphicsState->screenHeight }, true);
+	const auto size = Util::RenderSize();
 	// Skin marked drawn without bounds (Drawcall Limit Fix's indirect draws) takes the whole render area too.
 	if (skinBounds.fullScreen || skinBounds.spheres.empty() || REL::Module::IsVR())
 		return { 0, 0, (uint)std::ceil(size.x), (uint)std::ceil(size.y) };

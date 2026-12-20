@@ -371,8 +371,10 @@ namespace DCLF::Features::Grass
 		for (auto* owner : { &it->second.vertexOwner, &it->second.indexOwner })
 			if (*owner)
 				retired.push_back(std::move(*owner));
+		// GrassIndicesCS copies from every row it covers, so the freed slot's row is cleared rather than left naming the retired lease.
 		meshSlots[it->second.slot] = nullptr;
 		freeMeshSlots.push_back(it->second.slot);
+		changedMeshes.push_back(it->second.slot);
 		meshes.erase(it);
 	}
 
@@ -471,8 +473,11 @@ namespace DCLF::Features::Grass
 		for (const std::uint32_t slot : changedMeshes) {
 			const auto* key = slot < meshSlots.size() ? meshSlots[slot] : nullptr;
 			const auto it = key ? meshes.find(key) : meshes.end();
-			if (it == meshes.end())
+			if (it == meshes.end()) {
+				// A free slot is sent too: its row becomes the empty one.
+				a_changes.meshes.push_back(slot);
 				continue;
+			}
 			auto& mesh = it->second;
 			if (!mesh.resolved && !mesh.failed) {
 				if (!gpu.Enabled()) {

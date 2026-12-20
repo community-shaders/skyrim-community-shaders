@@ -1,4 +1,5 @@
 #include "ENBAdaptation.h"
+#include "Features/Upscaling/LegacyRenderScale.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
@@ -122,7 +123,9 @@ bool ENBAdaptation::SunMaskConstants(SunMaskCB& a_out) const
 	const auto& frame = Snapshot::FrameCamera::Post();
 	a_out.CameraViewProj = frame.GetCameraViewProj();
 	a_out.CameraViewProjInverse = frame.GetCameraViewProjInverse();
-	a_out.DynamicResolution = float4{ frame.GetDynamicResolutionParams1().x, frame.GetDynamicResolutionParams1().y, frame.GetDynamicResolutionParams2().x, frame.GetDynamicResolutionParams2().y };
+	// The part of the screen the image covers: all of it after the upscale, and always in native.
+	const auto area = LegacyRenderScale::Addressing();
+	a_out.DynamicResolution = float4{ area.Width(), area.Height(), 1.0f / area.Width(), 1.0f / area.Height() };
 	// No pixel is nearer the sun than a cosine above 1: the shader returns every pixel as it is.
 	a_out.SunDirection = float4{ 0.0f, 0.0f, 1.0f, 0.0f };
 	a_out.MaskParams = float4{ 2.0f, 0.0f, 0.0f, 0.0f };

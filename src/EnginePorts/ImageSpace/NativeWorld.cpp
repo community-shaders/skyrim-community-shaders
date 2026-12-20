@@ -8,6 +8,7 @@
 // SE is untested at runtime.
 
 #include "Globals.h"
+#include "Features/Upscaling/LegacyRenderScale.h"
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/ImageSpace/ChainSteps.h"
 #include "EnginePorts/ImageSpace/Core.h"
@@ -89,7 +90,7 @@ namespace RenderGraph::Engine::ImageSpace
 			/** @brief The dynamic-resolution ratios the engine's compute blur reads (1 when locked). */
 			std::pair<float, float> BlurRatios()
 			{
-				const auto resolution = Snapshot::FrameCamera::Addressing();
+				const auto resolution = LegacyRenderScale::Addressing();
 				return { resolution.Width(), resolution.Height() };
 			}
 

@@ -335,7 +335,7 @@ struct ORGPhysicalSky::Impl
 		// A composite whose schedule does not hold it yet writes nothing this frame.
 		if (!FrameAnchors::Place(kDeferredClientId, FrameAnchors::Anchor::DeferredComposite).draws)
 			return;
-		const auto groups = Util::GetScreenDispatchCount(true);
+		const auto groups = Util::RenderDispatchCount();
 		compositeGate->OpenDispatch(ORGVolumetricClouds::WrittenSlot(), groups.x, groups.y, 1);
 	}
 

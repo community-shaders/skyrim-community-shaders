@@ -55,7 +55,7 @@ namespace DCLF::Features::Precipitation
 		float vsTechnique[kVSTechniqueRows][4];
 		float vsGeometry[kVSGeometryRows][4];
 		float psGeometry[kPSGeometryRows][4];
-		float projection[4];         // FrameBuffer: CameraProj[0][0], CameraProj[1][1], DynamicResolutionParams1.xy
+		float projection[4];         // FrameBuffer: CameraProj[0][0], CameraProj[1][1]; LegacyRenderScale::Addressing ratios
 		float bufferDim[4];          // SharedData::BufferDim
 		float rainRefraction[3][4];  // FeatureData: RainRefractionSettings
 		std::uint32_t descriptors[4];  // CS's permutation block: vertex, pixel, extra, extra feature

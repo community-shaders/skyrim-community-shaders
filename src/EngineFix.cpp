@@ -1,5 +1,6 @@
 ﻿#include "EngineFix.h"
 
+#include "EngineFixes/AutoDynamicResolutionFix.h"
 #include "EngineFixes/BipedRootLifetimeFix.h"
 #include "EngineFixes/CellFreeDeferFix.h"
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
@@ -27,6 +28,7 @@
 
 const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 {
+	static AutoDynamicResolutionFix autoDynamicResolutionFix;
 	static BipedRootLifetimeFix bipedRootLifetimeFix;
 	static CellFreeDeferFix cellFreeDeferFix;
 	static EffectShaderNoDecalsFix effectShaderNoDecalsFix;
@@ -51,6 +53,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 	static WaterReflectionCubemapFix waterReflectionCubemapFix;
 
 	static std::vector<EngineFix*> fixes = {
+		&autoDynamicResolutionFix,
 		&bipedRootLifetimeFix,
 		&cellFreeDeferFix,
 		&effectShaderNoDecalsFix,
@@ -82,7 +85,11 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 
 const std::vector<EngineFix*>& EngineFix::GetOnDataLoadedFixesList()
 {
-	static std::vector<EngineFix*> fixes = {};
+	static AutoDynamicResolutionIniFix autoDynamicResolutionIniFix;
+
+	static std::vector<EngineFix*> fixes = {
+		&autoDynamicResolutionIniFix
+	};
 
 	return fixes;
 }

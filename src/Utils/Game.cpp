@@ -1,4 +1,5 @@
 #include "Game.h"
+#include "Features/Upscaling/LegacyRenderScale.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
@@ -10,6 +11,8 @@
 #include "Globals.h"
 #include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "EnginePorts/Engine.h"
+#include "RenderGraph/Mode.h"
 #include "State.h"
 #include "Utils/GameThread.h"
 
@@ -297,13 +300,15 @@ namespace Util
 		return 2.0f * atan(unitHalfHeight);
 	}
 
-	float2 ConvertToDynamic(float2 a_size, bool a_ignoreLock)
+	float2 RenderSize()
 	{
-		// The render frame's record in native (Snapshot::FrameCamera::DynamicResolution), the engine's state otherwise.
-		const auto resolution = Snapshot::FrameCamera::DynamicResolution();
-		if (resolution.locked && !a_ignoreLock)
-			return a_size;
-		return float2(a_size.x * resolution.ratios.width, a_size.y * resolution.ratios.height);
+		// D3D11 takes upscaler settings changes on the frame ConfigureUpscaling reads them, not with a revision.
+		if (!RenderGraph::Engine::GraphMode()) {
+			if (const auto configured = LegacyRenderScale::ConfiguredRenderSize(); configured.x > 0.0f && configured.y > 0.0f)
+				return configured;
+		}
+		const auto render = RenderGraph::Frame::Vars::Adopted(RenderGraph::Frame::Vars::RenderSize());
+		return { static_cast<float>(render.width), static_cast<float>(render.height) };
 	}
 
 	float2 DisplaySize()
@@ -312,18 +317,22 @@ namespace Util
 		return { static_cast<float>(display.width), static_cast<float>(display.height) };
 	}
 
-	DispatchCount GetScreenDispatchCount(bool a_dynamic)
+	namespace
 	{
-		float2 resolution = DisplaySize();
+		DispatchCount DispatchCountFor(float2 a_size)
+		{
+			return { static_cast<uint>(std::ceil(a_size.x / 8.0f)), static_cast<uint>(std::ceil(a_size.y / 8.0f)) };
+		}
+	}
 
-		// Feature passes use the scaled render area even when the vanilla dynamic-resolution lock is set.
-		if (a_dynamic)
-			resolution = ConvertToDynamic(resolution, true);
+	DispatchCount RenderDispatchCount()
+	{
+		return DispatchCountFor(RenderSize());
+	}
 
-		uint dispatchX = (uint)std::ceil(resolution.x / 8.0f);
-		uint dispatchY = (uint)std::ceil(resolution.y / 8.0f);
-
-		return { dispatchX, dispatchY };
+	DispatchCount DisplayDispatchCount()
+	{
+		return DispatchCountFor(DisplaySize());
 	}
 
 	void ScreenRect::Include(const ScreenRect& a_other)
@@ -382,13 +391,6 @@ namespace Util
 			(uint)std::min(width, std::ceil(upper.x * a_size.x) + 1.f),
 			(uint)std::min(height, std::ceil(upper.y * a_size.y) + 1.f)
 		};
-	}
-
-	bool IsDynamicResolution()
-	{
-		const static auto address = REL::RelocationID{ 508794, 380760 }.address();
-		bool* bDynamicResolution = reinterpret_cast<bool*>(address);
-		return *bDynamicResolution;
 	}
 
 	std::string FormatTESForm(const RE::TESForm* form)
