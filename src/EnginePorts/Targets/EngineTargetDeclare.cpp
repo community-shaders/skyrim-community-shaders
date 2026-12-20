@@ -156,6 +156,8 @@ namespace RenderGraph::Engine::Targets
 		* screen position scale the position by the screen over the texture's size (Common/ScreenTarget.hlsli).
 		* - kRAW_WATER: the water surface the water blend composites.
 		* - kWATER_1 and kWATER_2: the water blend's history.
+		* - kSNOW_SWAP: the copy of kMAIN that the SAO composite reads. The copy's region is the screen, and texels past the
+		*   texture are skipped.
 		*/
 		bool RenderSizedColour(std::uint32_t a_index, bool a_copy)
 		{
@@ -165,6 +167,7 @@ namespace RenderGraph::Engine::Targets
 			case RT::kRAW_WATER:
 			case RT::kWATER_1:
 			case RT::kWATER_2:
+			case RT::kSNOW_SWAP:
 				return true;
 			default:
 				return false;

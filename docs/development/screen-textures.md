@@ -69,25 +69,30 @@ Declarations sized by `RenderSized` follow it:
   into the target's own with `PhysSky::ScreenTargetUv`, and loads past the render rectangle return neutral.
 
 - In native mode, engine screen targets the world alone writes and reads (`RenderSizedColour` in `EngineTargetDeclare.cpp`):
-  the water surface `kRAW_WATER` and the water blend's history `kWATER_1` and `kWATER_2`. Their shapes in
+  the water surface `kRAW_WATER`, the water blend's history `kWATER_1` and `kWATER_2` and the SAO composite's copy of the
+  scene `kSNOW_SWAP`. Their shapes in
   `EngineTargetShapes` stay the display's, so viewports and the engine's properties still scale the display by the dynamic
   resolution ratio, and only the textures shrink to the render rectangle. Shaders sample them through `ScreenTargetUv`
   (`Common/ScreenTarget.hlsli`), and a fullscreen draw that writes one beside a display-sized target ends its render area
   at the smaller one. Guest mode keeps them display-sized: DXVK owns the engine's images, and the guest world's viewports
   come from the engine's screen size.
 
-At 1920x1080 these hold 253 MiB at display size and 118, 92, 78 and 39 MiB at qualities 1 to 4.
+At 1920x1080 these hold 255 MiB at display size and 120, 93, 78 and 40 MiB at qualities 1 to 4.
 
 Still display-sized, with what moving them would take:
 
-- The engine's other screen targets (about 137 MiB at 1920x1080): `kMAIN`, main depth and their copies, the G-buffer, motion
+- The engine's other screen targets (about 134 MiB at 1920x1080): `kMAIN`, main depth and their copies, the G-buffer, motion
   vectors, refraction normals, the shadow mask and volumetric lighting. The vanilla shaders and their ports write and
   read them through `DynamicResolutionParams` as the top-left rectangle of a display-sized texture. Menu scenes and the post
   chain draw into the same `kMAIN` and depth at display size after the upscale. Moving them needs the world drawn at ratio 1
   into render-sized targets (`DynamicResolutionParams` of 1, `BufferDim` and viewports from the target), `kMAIN` and depth
   split into a render-sized world pair and a display-sized pair for the upscaler's output, menu scenes and post, and every
   reader after the upscale checked. `kMAIN` and main depth alone are 19 MiB at 1920x1080, so the split would save 10 to
-  17 MiB there; the whole set 76 to 122 MiB.
+  17 MiB there; the whole set 74 to 119 MiB.
+- The reflections' `kSSR`, `kSSR_RAW` and `kSSR_BLURRED0` (14 MiB at 1920x1080), at the display size over the reflection
+  divider. The vanilla blur takes its texel size and clamp from the targets' sizes, and the composite samples them at a
+  dynamic-resolution UV, so a render-sized texture would need the divider in the composite to map that UV. A world drawn at
+  ratio 1 reads them unchanged, so they move with `kMAIN`.
 - Terrain Blending's depth targets (32 MiB): they stand in for engine depth and are read with its UVs, so they move with it.
 - Froxel grids (Exponential Height Fog, View Atmosphere): their resolution is a quality setting, not a screen size.
 - Everything after the upscale: the upscaler's output, post-processing, local exposure, motion blur, HDR, Scaleform and the
