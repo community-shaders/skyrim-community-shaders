@@ -9,12 +9,6 @@
 // to compile. Every use is gated on IsActive(), so other draws take the same arithmetic as without seams.
 namespace LandscapeSeams
 {
-	/** @brief True when this draw's pass carries the seams descriptor bit (LandscapeSeamsFix sets it on blended quads). */
-	bool IsActive()
-	{
-		return (Permutation::PixelShaderDescriptor & Permutation::LightingFlags::LandscapeSeams) != 0;
-	}
-
 	struct QuadData
 	{
 		float2 Origin;
@@ -52,7 +46,30 @@ namespace LandscapeSeams
 	{
 		return ResourceDescriptorHeap[HeapIndex(2 + layer * 3 + texture)];
 	}
+
+	/**
+	 * @brief True when this draw's quad has seam data: its shading row names the weights and the quad's row. One DCLF pipeline draws
+	 * seamed and plain quads alike, so its descriptors cannot say which a draw is.
+	 */
+	bool IsActive()
+	{
+		return min(Descriptor(0), Descriptor(1)) != 0u;
+	}
+#elif defined(LIGHTING_ORG)
+	/** @brief Never: the ORG menu scenes' Lighting build (the local map's land) binds none of the seam resources. */
+	bool IsActive()
+	{
+		return false;
+	}
 #else
+	/** @brief True when this draw's pass carries the seams descriptor bit (LandscapeSeamsFix sets it on blended quads). */
+	bool IsActive()
+	{
+		return (Permutation::PixelShaderDescriptor & Permutation::LightingFlags::LandscapeSeams) != 0;
+	}
+#endif
+
+#if !defined(DCLF_BINDLESS_DRAW)
 	Texture2DArray<float4> Weights : register(t117);
 	StructuredBuffer<QuadData> Quad : register(t118);
 

@@ -38,7 +38,6 @@
 #	undef CS_SKIN_SHADING
 #	undef CS_HAIR_SHADING
 #	undef CS_HAIR
-#	undef LANDSCAPE_SEAMS
 #	undef GLINT
 #	undef LLFDEBUG
 #	if !defined(LIGHTING_ORG_LINEAR)
@@ -105,11 +104,6 @@ uint LightingOrgTexture(uint a_register)
 #	define DCLF_PULLED_VERTICES
 #	include "Common/DCLFVertexPull.hlsli"
 #	undef DCLF_PULLED_VERTICES
-#endif
-
-#if defined(LANDSCAPE) && defined(DCLF_BINDLESS_DRAW) && !defined(LANDSCAPE_SEAMS)
-// Seam resources vary per quad; a zero descriptor row preserves ordinary terrain without splitting batches.
-#	define LANDSCAPE_SEAMS
 #endif
 
 #include "Common/ColorManagement.hlsli"
