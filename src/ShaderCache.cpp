@@ -3122,8 +3122,10 @@ namespace SIE
 
 		// Otherwise, update with the actual file time
 		std::filesystem::path filePath{ SIE::SShaderCache::GetShaderPath(a_type) };
-		if (std::filesystem::exists(filePath)) {
-			auto fileTime = std::chrono::clock_cast<std::chrono::system_clock>(std::filesystem::last_write_time(filePath));
+		std::error_code ec;
+		const auto writeTime = std::filesystem::last_write_time(filePath, ec);
+		if (!ec) {
+			auto fileTime = std::chrono::clock_cast<std::chrono::system_clock>(writeTime);
 
 			// Update only if timestamp has changed
 			if (!modifiedShaderMap.contains(a_type) || modifiedShaderMap.at(a_type) != fileTime) {
@@ -4250,7 +4252,8 @@ namespace SIE
 	{
 		fileDone = true;
 		// Skip directories
-		if (std::filesystem::is_directory(filePath)) {
+		std::error_code fsError;
+		if (std::filesystem::is_directory(filePath, fsError) || fsError) {
 			return;
 		}
 		// Extract file components
@@ -4259,11 +4262,10 @@ namespace SIE
 		std::chrono::time_point<std::chrono::system_clock> modifiedTime{};
 		auto shaderType = magic_enum::enum_cast<RE::BSShader::Type>(shaderTypeString, magic_enum::case_insensitive);
 		// Check if the file exists and get its modified time
-		if (std::filesystem::exists(filePath)) {
-			modifiedTime = std::chrono::clock_cast<std::chrono::system_clock>(std::filesystem::last_write_time(filePath));
-		} else {
+		const auto writeTime = std::filesystem::last_write_time(filePath, fsError);
+		if (fsError)
 			return;
-		}
+		modifiedTime = std::chrono::clock_cast<std::chrono::system_clock>(writeTime);
 
 		// Ensure the file is not a directory and is a valid shader file (.hlsl)
 		std::string lowerExtension = extension;
@@ -4274,7 +4276,7 @@ namespace SIE
 				if (feature->loaded)
 					feature->OnShaderSourceChanged(filePath);
 		}
-		if (!std::filesystem::is_directory(filePath) && lowerExtension == ".hlsl") {
+		if (lowerExtension == ".hlsl") {
 			// Update cache with the modified shader
 			cache->InsertModifiedShaderMap(shaderTypeString, modifiedTime);
 
@@ -4297,7 +4299,7 @@ namespace SIE
 			}
 		}
 		// Handle include file changes (.hlsli) by invalidating dependents
-		else if (!std::filesystem::is_directory(filePath) && lowerExtension == ".hlsli") {
+		else if (lowerExtension == ".hlsli") {
 			// Normalize to absolute canonical path to match how dependencies are tracked
 			std::error_code ec;
 			auto canonicalPath = std::filesystem::weakly_canonical(filePath, ec);

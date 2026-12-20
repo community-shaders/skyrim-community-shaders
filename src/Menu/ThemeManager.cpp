@@ -792,7 +792,7 @@ size_t ThemeManager::DiscoverThemes()
 					logger::info("Discovered theme: {} ({})", themes.back().name, themes.back().displayName);
 				}
 			}
-		} catch (const std::filesystem::filesystem_error& e) {
+		} catch (const std::exception& e) {
 			logger::warn("Error discovering themes in {}: {}", searchPath.string(), e.what());
 		}
 	}
