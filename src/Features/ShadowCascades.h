@@ -12,6 +12,7 @@
  * sun has turned less than about a texel. A reused cascade is neither culled nor drawn and keeps
  * the light transform it was drawn with, so the shadow mask and every `t98` consumer stay
  * consistent with its depth.
+ * Casters smaller than a few texels of the cascade they would be drawn into are dropped.
  */
 struct ShadowCascades final : Feature
 {
@@ -32,6 +33,8 @@ struct ShadowCascades final : Feature
 		std::array<uint32_t, kMaxCascades> MaxReuseFrames = { 0, 8, 16 };
 		/** Extra half extent drawn around a reused cascade, as a fraction of its sphere radius. */
 		float ReuseMargin = 0.15f;
+		/** Smallest caster diameter, in texels of each cascade, that is still drawn into it. */
+		std::array<float, kMaxCascades> MinCasterTexels = { 0.0f, 2.0f, 3.0f };
 	} settings;
 
 	void RestoreDefaultSettings() override;
@@ -59,6 +62,13 @@ struct ShadowCascades final : Feature
 	 */
 	void CascadeDrawn(const RE::BSShadowDirectionalLight* light, const RE::BSShadowLight::ShadowmapDescriptor& desc);
 
+	/**
+	 * @brief Reports whether a caster is too small to draw into the sun cascade an accumulator fills.
+	 * @param geometry The caster.
+	 * @param accumulator The shadow map accumulator collecting it.
+	 */
+	bool CullsCaster(const RE::BSGeometry* geometry, const RE::BSShaderAccumulator* accumulator) const;
+
 private:
 	/** @brief The bounding sphere of one cascade's view slice in the light camera's basis. */
 	struct Fit
@@ -79,6 +89,7 @@ private:
 		uint32_t framesReused = 0;
 		float texelSize = 0;  // world units per shadow map texel of the cascade's current contents
 		float sign = 1.0f;    // sign of the engine's culling plane distances on the inside
+		const RE::BSShaderAccumulator* accumulator = nullptr;
 		REX::W32::XMFLOAT4X4 lightTransform{};
 	};
 

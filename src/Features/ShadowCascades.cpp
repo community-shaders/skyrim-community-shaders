@@ -10,7 +10,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShadowCascades::Settings,
 	StableNearCascade,
 	MaxReuseFrames,
-	ReuseMargin)
+	ReuseMargin,
+	MinCasterTexels)
 
 namespace
 {
@@ -49,7 +50,8 @@ std::pair<std::string, std::vector<std::string>> ShadowCascades::GetFeatureSumma
 {
 	return { T(TKEY("description"), "Makes the sun's shadow cascades cheaper and steadier while keeping the game's own shadow maps."),
 		{ T(TKEY("key_feature_1"), "Reuses distant cascades across frames instead of culling and drawing them every frame"),
-			T(TKEY("key_feature_2"), "Texel-snapped, rotation-stable cascades that do not shimmer when the camera moves") } };
+			T(TKEY("key_feature_2"), "Texel-snapped, rotation-stable cascades that do not shimmer when the camera moves"),
+			T(TKEY("key_feature_3"), "Skips casters too small to show in the cascade they would be drawn into") } };
 }
 
 void ShadowCascades::RestoreDefaultSettings()
@@ -65,6 +67,8 @@ void ShadowCascades::LoadSettings(json& o_json)
 	settings.ReuseMargin = std::clamp(settings.ReuseMargin, 0.0f, 1.0f);
 	for (auto& frames : settings.MaxReuseFrames)
 		frames = std::min(frames, 120u);
+	for (auto& texels : settings.MinCasterTexels)
+		texels = std::clamp(texels, 0.0f, 32.0f);
 	for (auto& state : cascades)
 		state.valid = false;
 }
@@ -95,6 +99,11 @@ void ShadowCascades::DrawSettings()
 	changed |= ImGui::Checkbox(T(TKEY("stable_near_cascade"), "Stable Near Cascade"), &settings.StableNearCascade);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("stable_near_cascade_tooltip"), "Fits the nearest cascade to a rotation-stable square so its shadows stop shimmering when the camera turns, at the cost of some near shadow resolution."));
+
+	ImGui::SeparatorText(T(TKEY("casters"), "Casters"));
+	changed |= ImGui::SliderFloat3(T(TKEY("min_caster_texels"), "Min Caster Size (texels)"), settings.MinCasterTexels.data(), 0.0f, 8.0f, "%.1f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("min_caster_texels_tooltip"), "Objects narrower than this many shadow map texels are not drawn into a cascade, nearest first. 0 keeps every caster."));
 
 	if (changed)
 		for (auto& state : cascades)
@@ -255,6 +264,7 @@ void ShadowCascades::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const
 	for (uint32_t i = 0; i < kMaxCascades; ++i) {
 		auto& state = cascades[i];
 		state.reused = false;
+		state.accumulator = nullptr;
 		if (i >= count)
 			state.valid = false;
 	}
@@ -263,6 +273,7 @@ void ShadowCascades::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const
 		auto& desc = descriptors[i];
 		auto& state = cascades[i];
 		auto* camera = desc.camera.get();
+		state.accumulator = desc.shaderAccumulator.get();
 		if (!camera || !desc.cullingProcess || camera->parent) {
 			state.valid = false;
 			continue;
@@ -271,6 +282,10 @@ void ShadowCascades::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const
 		const uint32_t maxReuse = settings.MaxReuseFrames[i];
 		const bool stable = maxReuse > 0 || (i == 0 && settings.StableNearCascade);
 		if (!stable) {
+			// The engine's own fit: record its texel size for the caster cull.
+			const auto& frustum = camera->GetRuntimeData2().viewFrustum;
+			const int32_t width = desc.port.GetWidth();
+			state.texelSize = width ? std::abs(frustum.fRight - frustum.fLeft) / float(width) : 0.0f;
 			state.valid = false;
 			continue;
 		}
@@ -317,6 +332,20 @@ void ShadowCascades::CascadeDrawn(const RE::BSShadowDirectionalLight* light, con
 {
 	if (light == sunLight && desc.shadowmapIndex < kMaxCascades)
 		cascades[desc.shadowmapIndex].lightTransform = desc.lightTransform;
+}
+
+bool ShadowCascades::CullsCaster(const RE::BSGeometry* geometry, const RE::BSShaderAccumulator* accumulator) const
+{
+	if (!geometry || !accumulator)
+		return false;
+	for (uint32_t i = 0; i < kMaxCascades; ++i) {
+		const auto& state = cascades[i];
+		if (state.accumulator != accumulator)
+			continue;
+		const float minTexels = settings.MinCasterTexels[i];
+		return minTexels > 0.0f && state.texelSize > 0.0f && 2.0f * geometry->worldBound.radius < minTexels * state.texelSize;
+	}
+	return false;
 }
 
 bool ShadowCascades::Hooks::BSShadowDirectionalLight_UpdateCamera::thunk(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)

@@ -1,5 +1,7 @@
 #include "ShadowCasterFlagFix.h"
 
+#include "Features/ShadowCascades.h"
+
 void ShadowCasterFlagFix::Install()
 {
 	stl::write_vfunc<0x2B, BSLightingShaderProperty_GetRenderPasses_ShadowMapOrMask>(RE::VTABLE_BSLightingShaderProperty[0]);
@@ -30,7 +32,12 @@ RE::BSShaderProperty::RenderPassArray* ShadowCasterFlagFix::BSLightingShaderProp
 {
 	// The original still runs for its per-frame pass list bookkeeping, matching the engine's own early out for non-casters.
 	auto* passes = func(property, geometry, renderMode, accumulator);
-	if (IsShadowMapPass(renderMode) && !CastsShadows(property))
-		return nullptr;
+	if (IsShadowMapPass(renderMode)) {
+		if (!CastsShadows(property))
+			return nullptr;
+		// Casters only a texel or two wide in a sun cascade are dropped from it.
+		if (auto& shadowCascades = globals::features::shadowCascades; shadowCascades.loaded && shadowCascades.CullsCaster(geometry, accumulator))
+			return nullptr;
+	}
 	return passes;
 }
