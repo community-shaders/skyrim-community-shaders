@@ -359,9 +359,6 @@ void PerformanceOverlay::RestoreDefaultSettings()
 
 void PerformanceOverlay::DataLoaded()
 {
-	// Initialize performance overlay state
-	REX::W32::QueryPerformanceFrequency(&this->state.frequency);
-	REX::W32::QueryPerformanceCounter(&this->state.lastFrameCounter);
 	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
 	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
 }
@@ -2086,6 +2083,12 @@ void PerformanceOverlay::UpdateGraphValues()
 		settings.kMaxFrameHistorySize);
 	state.frameTimeHistory.Resize(settings.FrameHistorySize);
 	state.postFGFrameTimeHistory.Resize(settings.FrameHistorySize);
+
+	// The overlay draws during startup shader compilation, before DataLoaded runs
+	if (state.frequency == 0) {
+		REX::W32::QueryPerformanceFrequency(&state.frequency);
+		REX::W32::QueryPerformanceCounter(&state.lastFrameCounter);
+	}
 
 	// Calculate counter deltas
 	REX::W32::QueryPerformanceCounter(&state.currentFrameCounter);
