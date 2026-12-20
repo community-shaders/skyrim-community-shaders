@@ -529,6 +529,10 @@ public:
 		// slices per element (ExtendedMaterials::PrepareHeightPyramids).
 		uint HeightPyramidSlices[4];
 
+		// Interior Sun window glow scale for the current lighting draw; 1 leaves emittance unchanged.
+		float MaterialEmissiveMultiplier = 1.0f;
+		float PerShaderPadding[3]{};
+
 		bool operator==(const PermutationCB& other) const
 		{
 			return VertexShaderDescriptor == other.VertexShaderDescriptor &&
@@ -537,7 +541,8 @@ public:
 			       ExtraFeatureDescriptor == other.ExtraFeatureDescriptor &&
 			       EffectRadius == other.EffectRadius && BaseTextureIsWorking == other.BaseTextureIsWorking && RenderToUI == other.RenderToUI &&
 			       GrassCanopyHeight == other.GrassCanopyHeight &&
-			       std::equal(std::begin(HeightPyramidSlices), std::end(HeightPyramidSlices), std::begin(other.HeightPyramidSlices));
+			       std::equal(std::begin(HeightPyramidSlices), std::end(HeightPyramidSlices), std::begin(other.HeightPyramidSlices)) &&
+			       MaterialEmissiveMultiplier == other.MaterialEmissiveMultiplier;
 		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);

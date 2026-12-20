@@ -119,6 +119,9 @@ namespace Permutation
 		// Extended Materials height pyramid slices of the draw's height sources, two 16-bit
 		// slices per component (ExtendedMaterials::HeightPyramidSlice).
 		uint4 HeightPyramidSlices;
+
+		float MaterialEmissiveMultiplier;  // Interior Sun window glow scale for this lighting draw, 1 otherwise
+		float3 PerShaderPadding;
 	};
 
 }
