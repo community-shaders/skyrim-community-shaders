@@ -33,7 +33,7 @@ public:
 	 */
 	void LoadForCurrentWorldspace();
 
-	/** @brief Cache version, incremented after each successful load. */
+	/** @brief Cache version, incremented after each successful load and when the map is freed indoors. */
 	uint32_t GetLoadGeneration() const { return loadGeneration; }
 
 	/** @brief True when the cached map matches the current land worldspace. */
@@ -61,7 +61,9 @@ private:
 
 	bool discovered = false;
 	uint32_t loadGeneration = 0;
-	std::string lastWorldspace;  // Land worldspace at the previous load call; empty in interiors.
+	uint32_t framesWithoutWorld = 0;
+	static constexpr uint32_t kReleaseFrames = 3600;  // Frames indoors before the map is freed.
+	std::string lastWorldspace;                       // Land worldspace at the previous load call; empty in interiors.
 	std::unordered_map<std::string, Metadata> heightmaps;
 	Metadata* cachedHeightmap = nullptr;
 	std::unique_ptr<Texture2D> texHeightMap = nullptr;
