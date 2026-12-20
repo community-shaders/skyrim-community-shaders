@@ -1823,6 +1823,16 @@
 			"description": "org: ORG's allocator counts beside DXVK's memory, for the VRAM heaps and texture streaming's budget"
 		},
 		{
+			"name": "CS_ORG_WORLD_AT_RENDER",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: native mode's world draws into display-sized screen targets and addresses their render-sized top-left part, with the upscaler's ratios, instead of drawing into render-sized targets at ratio 1"
+		},
+		{
 			"name": "CS_PAGE_HEAP_READS",
 			"key": "cs.page_heap_reads",
 			"type": "string",
