@@ -434,6 +434,7 @@ public:
 		ProjectedTextureIsSRGB = 1 << 12,
 		GrassPBR = 1 << 13,
 		IsSecunda = 1 << 14,
+		WaterFlowmapAtlas = 1 << 15,  ///< Water draw whose ObjectUV and CellTexCoordOffset hold Unified Water flowmap atlas values
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */
