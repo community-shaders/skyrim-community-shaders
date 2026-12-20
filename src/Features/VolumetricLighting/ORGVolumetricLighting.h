@@ -51,10 +51,13 @@ public:
 		// weather's render data, copied while the copy switch is on, else the values last copied.
 		std::array<float, 12> descriptor{};
 		std::array<float, 3> sunDirection{};  // the sun shadow light's direction, normalised (zero when too short)
-		std::array<float, 3> sunDiffuse{};    // the sun shadow light's diffuse, which the VL colour blends from
+		std::array<float, 3> sunDiffuse{};    // the sun light's colour the VL colour blends from: the engine's, or Physical Sky's in the working space over its full sun
+		bool sunWorking = false;              // sunDiffuse is Physical Sky's working-space light, divided by its full sun's luminance
 		std::array<float, 3> noiseOffset{};   // the noise scroll, stepped once per game update
 		bool cascadeFlag = false;             // the generate's row 18 x (an INI value equal to 1)
 		float temporal = 0.0f;                // the weather's temporal factor (SE 100298, AE 107015)
+		bool linearLighting = false;          // Linear Lighting is active: the VL colour goes to its working space
+		bool acescg = false;                  // that working space is ACEScg
 		std::uint32_t noTemporal = 0;         // apply requests with no temporal blend so far (the apply effect's +0x9, taken here)
 		bool operator==(const Block&) const = default;
 	};
@@ -65,7 +68,7 @@ public:
 	/** @brief Native: whether this frame's snapshot has VL on and active (RenderPostProcess's test). Render thread. */
 	static bool NativeActive();
 
-	/** @brief Native: the VL colour (SE 100300, AE 107017) from the snapshot's block. Render thread. */
+	/** @brief Native: the VL colour (SE 100300, AE 107017) from the snapshot's block, in Linear Lighting's working space while it is on. Render thread. */
 	static std::array<float, 3> NativeColour();
 
 	/** @brief Native: which VL target the apply writes this frame (0 or 1), from CS's own VL counter. Render thread. */
