@@ -1,0 +1,105 @@
+# Atmospheric Optics' halos on the vanilla sky (they stay off under Physical Sky), a full display forced. Its sky values come from
+# its snapshot block (moons, weather, realm), and native sky programs get ATMOSPHERIC_OPTICS and the feature buffer like D3D11's.
+# Shots looking up toward the noon sun, then the moons at night. Compare with d3d11.
+# Compose it: d3d11+atmospheric-optics, guest+atmospheric-optics, native-vulkan+atmospheric-optics, native-d3d12+atmospheric-optics.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[features]
+AtmosphericOptics = true
+PhysicalSky = false
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = 'tai'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'tcai'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'set timescale to 0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'set gamehour to 12'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = 'SkyrimClear'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.restoreav health 1000'
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = 'Tutorial Menu=hide'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'AtmosphericOptics.ForcedDisplay=4'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'AtmosphericOptics.FollowWeather=false'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setangle z 180'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setangle x -35'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'sun-halo'
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'set gamehour to 23'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'night'
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "exit"

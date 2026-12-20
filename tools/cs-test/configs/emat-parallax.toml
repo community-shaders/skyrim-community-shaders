@@ -1,0 +1,88 @@
+# Extended Materials' height-pyramid parallax on terrain and meshes, in the save's exterior. The graph modes' Lighting traces with
+# slice 0's full-range bounds as constants (it carries no draw's slices), so their parallax matches D3D11's, only without the
+# empty-space skipping. Shots: the land ahead with terrain parallax on and the ground at the player's feet. The terrain virtual
+# texture is on whenever its resources are (D3D11); Drawcall Limit Fix's land blends its layers without it. Compare each mode
+# against d3d11. Terrain parallax is read at data load (it turns bLandSpecular on), so it is a saved setting.
+# Compose it: d3d11+emat-parallax, guest+emat-parallax, native-vulkan+emat-parallax, native-d3d12+emat-parallax.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[features]
+ExtendedMaterials = true
+
+[saved_settings."Extended Materials"]
+EnableParallax = 1
+EnableTerrain = 1
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+# A low sun, so the relief's self-shadowing and the parallax offset are easy to see.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 17"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "land"
+wait = "elapsed"
+wait_s = 6
+
+# Looking down at the ground at the player's feet, where the trace's steps are longest.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "ground"
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "exit"
