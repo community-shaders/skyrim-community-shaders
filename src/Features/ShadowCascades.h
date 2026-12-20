@@ -27,7 +27,7 @@ struct ShadowCascades final : Feature
 	struct Settings
 	{
 		/** Fit the nearest cascade to a stable sphere too: removes its shimmer, costs near resolution. */
-		bool StableNearCascade = false;
+		bool StableNearCascade = true;
 		/** Frames each cascade may be reused before it is redrawn; 0 draws it every frame. */
 		std::array<uint32_t, kMaxCascades> MaxReuseFrames = { 0, 8, 16 };
 		/** Extra half extent drawn around a reused cascade, as a fraction of its sphere radius. */
