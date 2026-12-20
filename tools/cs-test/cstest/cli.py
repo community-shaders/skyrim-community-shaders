@@ -57,6 +57,9 @@ def build_parser():
     p.add_argument("--outcome", default="hang", help="what a run is scored for: hang (default), fail (any outcome but passed) "
                                                      "or line:<regex> (a line of the run's CommunityShaders.log)")
     p.add_argument("--stop-at-p", type=float, metavar="P", help="stop once p < P, with at least 2 counted runs per side")
+    p.add_argument("--busy-s", type=float, default=0.5, metavar="S",
+                   help="hang outcome: a run whose CPUs other processes saturated for S seconds or more is left out and run again "
+                        "(default 0.5; a negative value counts every run)")
     _common(p)
 
     p = sub.add_parser("compare", help="two runs: outcome, config, milestones, error kinds, shots, memory")
@@ -143,7 +146,8 @@ def main(argv=None):
         if args.command == "rate":
             summary = commands.rate(paths, args.config, args.condition, args.control, args.n, args.outcome, args.first, args.stop_at_p,
                                     args.sets, args.label, args.stage, args.dry_run, args.wait, args.slots,
-                                    hold_owner=args.hold_owner, use_hold=not args.no_hold)
+                                    hold_owner=args.hold_owner, use_hold=not args.no_hold,
+                                    busy_s=None if args.busy_s < 0 else args.busy_s)
             return 0 if summary.get("dry_run") or not summary.get("stopped", "").startswith("run ") else 1
         if args.command == "compare":
             commands.compare(paths, args.a, args.b, shots=not args.no_shots, memory=not args.no_memory)

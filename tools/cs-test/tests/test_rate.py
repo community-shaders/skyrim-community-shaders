@@ -236,3 +236,34 @@ def test_rate_dry_run_plans_without_running(fake):
     assert [p["side"] for p in summary["plan"]] == ["control", "condition", "control", "condition"]
     assert any("env.DXVK_HUD" in line for line in lines)
     assert not fake.runs.exists() or not list(fake.runs.glob("rate-*.json"))
+
+
+# Busy runs: other processes saturated the CPUs, so a hang run says nothing either way
+
+def test_score_busy_hang_runs():
+    busy = {"outcome": "passed", "cpu_load": {"saturated_s": 0.5}}
+    quiet = {"outcome": "passed", "cpu_load": {"saturated_s": 0.4}}
+    assert rate.score("hang", busy)[0] == rate.BUSY
+    assert rate.score("hang", {**busy, "outcome": "hang"})[0] == rate.BUSY
+    assert rate.score("hang", quiet)[0] == rate.NO_EVENT
+    assert rate.score("hang", busy, busy_s=1.0)[0] == rate.NO_EVENT
+    assert rate.score("hang", busy, busy_s=None)[0] == rate.NO_EVENT
+    assert rate.score("fail", {**busy, "outcome": "crashed"})[0] == rate.EVENT  # only hang outcomes are judged busy
+    assert rate.score("hang", {"outcome": "never-launched", "cpu_load": {"saturated_s": 9}})[0] == rate.VOID
+
+
+def test_rate_command_runs_a_busy_side_again(fake):
+    order = []
+    loads = iter([3.0, 0.0, 0.0, 0.0, 0.0])
+
+    def fake_run(paths, spec, sets, label, **kwargs):
+        side = label.rsplit("-", 1)[1]
+        order.append(side)
+        return {"outcome": "passed", "reason": "", "cpu_load": {"saturated_s": next(loads)}}
+
+    lines = []
+    summary = commands.rate(fake, "base", "A_B=1", "", n=2, label="b", log=lines.append, run_fn=fake_run)
+    assert order == ["cond", "cond", "ctrl", "cond", "ctrl"]
+    assert summary["condition"]["runs"] == 2 and summary["control"]["runs"] == 2
+    assert summary["busy"] == {"condition": 1, "control": 0}
+    assert any(line.startswith("busy (left out") for line in lines)

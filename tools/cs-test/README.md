@@ -52,7 +52,9 @@ check-schema [<CommunityShaders-Switches.json>]
   - `--outcome hang` (the default) counts `hang` and `device-lost` outcomes, a crash or failure whose reason or log names a lost
     device (`887A0006`, `DXGI_ERROR_DEVICE_HUNG`, `VK_ERROR_DEVICE_LOST`), and a run with a hang watchdog report
     (`CommunityShaders-Hang-*.txt`), also one that recovered and passed. `[HANG]` log lines are not counted: the watchdog
-    logs one at startup. `fail` counts every outcome but `passed`. `line:<regex>` counts runs whose
+    logs one at startup. A hang run whose CPUs other processes saturated for `--busy-s` seconds or more (default 0.5,
+    from result.json `cpu_load.saturated_s`) is busy: the D3D12 hang reproduces only on a quiet machine, so it is left out of
+    both sides, shown separately, and its side runs again (at most `-n` extra runs). A negative `--busy-s` counts every run. `fail` counts every outcome but `passed`. `line:<regex>` counts runs whose
     `CommunityShaders.log` has a matching line.
   - Runs that say nothing about the build are void and left out: `never-launched`, `not-run`, `config-error`, `interrupted`,
     and `inconclusive` for `fail`. A `config-error`, `not-run` or `interrupted` run, or three void runs in a row, stops the rate.

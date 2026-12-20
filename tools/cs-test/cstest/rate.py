@@ -15,6 +15,10 @@ CONDITION, CONTROL = "condition", "control"
 
 # What a run counts as, for every --outcome.
 EVENT, NO_EVENT, VOID = "event", "no-event", "void"
+# A hang run while other processes saturated the CPUs (result.json cpu_load.saturated_s at or past --busy-s): the D3D12 hang
+# reproduces only on a quiet machine, so such a run says nothing either way. Left out of the counts and run again.
+BUSY = "busy"
+BUSY_S = 0.5
 
 # Runs that say nothing about the build: the game never started, the lab refused it, the config did not resolve, or the person
 # stopped cs-test. They are left out of the counts whatever the outcome asked for.
@@ -131,14 +135,26 @@ def _log_lines(run_dir):
         return []
 
 
-def score(outcome, result, run_dir=None):
-    """(EVENT | NO_EVENT | VOID, why) for one run. result: the run's result dict (result.json or what runner.run returned);
-    run_dir: its folder, for the log and the hang watchdog's reports (None when the run made no folder)."""
+def busy_seconds(result):
+    """How long other processes saturated the CPUs during the run (cpu_load.saturated_s), 0 when not measured."""
+    load = (result or {}).get("cpu_load") or {}
+    try:
+        return float(load.get("saturated_s") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def score(outcome, result, run_dir=None, busy_s=BUSY_S):
+    """(EVENT | NO_EVENT | VOID | BUSY, why) for one run. result: the run's result dict (result.json or what runner.run
+    returned); run_dir: its folder, for the log and the hang watchdog's reports (None when the run made no folder). busy_s: for
+    hang outcomes, the CPU saturation from which a run is BUSY (None: never)."""
     kind, pattern = outcome if isinstance(outcome, tuple) else parse_outcome(outcome)
     result = result or {}
     name = result.get("outcome") or "?"
     if name in VOID_OUTCOMES or name == "?":
         return VOID, name
+    if kind == "hang" and busy_s is not None and busy_seconds(result) >= busy_s:
+        return BUSY, f"{name}, CPUs saturated by other processes {busy_seconds(result):.1f} s"
     if kind == "fail":
         if name == INCONCLUSIVE:
             return VOID, name

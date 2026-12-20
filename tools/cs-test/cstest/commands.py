@@ -75,9 +75,11 @@ RATE_MAX_VOIDS_IN_A_ROW = 3
 
 
 def rate(paths, spec, condition, control="", n=10, outcome="hang", first=rate_mod.CONDITION, stop_at_p=None, sets=(), label=None,
-         stage=None, dry_run=False, wait_lock=0, slots=None, log=print, hold_owner=None, use_hold=True, run_fn=run):
+         stage=None, dry_run=False, wait_lock=0, slots=None, log=print, hold_owner=None, use_hold=True, run_fn=run,
+         busy_s=rate_mod.BUSY_S):
     """2n runs of one config, alternating a condition and a control, each scored for one outcome; prints Fisher's exact p as
-    it goes and writes rate-<label>.json beside the run folders. Returns the summary dict."""
+    it goes and writes rate-<label>.json beside the run folders. A busy run (rate.BUSY) is left out and its side runs again,
+    at most n extra times. Returns the summary dict."""
     schema = load_schema()
     try:
         kind = rate_mod.parse_outcome(outcome)
@@ -115,21 +117,29 @@ def rate(paths, spec, condition, control="", n=10, outcome="hang", first=rate_mo
     p = 1.0
     stopped = ""
     voids_in_a_row = 0
+    busy_left = n
     log(f"Rate of {spec}, outcome {outcome}: up to {len(plan)} runs, {plan[0]} first")
-    for i, side in enumerate(plan):
-        run_label = f"{base}-{i + 1:02d}-{'cond' if side == rate_mod.CONDITION else 'ctrl'}"
+    i = -1
+    while i + 1 < len(plan):
+        i += 1
+        side = plan[i]
+        run_label = f"{base}-{len(runs) + 1:02d}-{'cond' if side == rate_mod.CONDITION else 'ctrl'}"
         result = run_fn(paths, spec, list(sets) + side_sets[side], label=run_label, stage=stage, dry_run=False, wait_lock=wait_lock,
                         slots=slots, log=log, hold_owner=hold_owner, use_hold=use_hold)
         run_dir = paths.runs / result["run_id"] if result.get("run_id") else None
-        scored, why = rate_mod.score(kind, result, run_dir)
-        if scored != rate_mod.VOID:
+        scored, why = rate_mod.score(kind, result, run_dir, busy_s)
+        if scored == rate_mod.BUSY:
+            if busy_left > 0:
+                busy_left -= 1
+                plan.insert(i + 1, side)
+        elif scored != rate_mod.VOID:
             counts[side][1] += 1
             counts[side][0] += scored == rate_mod.EVENT
             voids_in_a_row = 0
         else:
             voids_in_a_row += 1
         p = rate_mod.side_p({s: tuple(c) for s, c in counts.items()})
-        runs.append({"index": i + 1, "side": side, "sets": side_sets[side], "run_dir": str(run_dir) if run_dir else None,
+        runs.append({"index": len(runs) + 1, "side": side, "sets": side_sets[side], "run_dir": str(run_dir) if run_dir else None,
                      "outcome": result.get("outcome"), "reason": result.get("reason", ""), "scored": scored, "why": why})
         (k1, n1), (k2, n2) = counts[rate_mod.CONDITION], counts[rate_mod.CONTROL]
         log(f"[rate] {i + 1}/{len(plan)} {side:<9} {scored:<8} ({why})  condition {k1}/{n1}  control {k2}/{n2}  p {p:.4g}")
@@ -151,6 +161,9 @@ def rate(paths, spec, condition, control="", n=10, outcome="hang", first=rate_mo
     log(f"condition {', '.join(written[rate_mod.CONDITION]) or '(none)'}: {rate_mod.rate_text(k1, n1)}")
     log(f"control   {', '.join(written[rate_mod.CONTROL]) or '(none)'}: {rate_mod.rate_text(k2, n2)}")
     voids = sum(1 for r in runs if r["scored"] == rate_mod.VOID)
+    busy = {s: sum(1 for r in runs if r["scored"] == rate_mod.BUSY and r["side"] == s) for s in (rate_mod.CONDITION, rate_mod.CONTROL)}
+    if any(busy.values()):
+        log(f"busy (left out, CPUs saturated >= {busy_s} s): condition {busy[rate_mod.CONDITION]}, control {busy[rate_mod.CONTROL]}")
     if voids:
         log(f"void (left out): {voids} ({', '.join(sorted({r['outcome'] or '?' for r in runs if r['scored'] == rate_mod.VOID}))})")
     log(f"Fisher exact p (two-sided): {p:.4g}")
@@ -165,7 +178,7 @@ def rate(paths, spec, condition, control="", n=10, outcome="hang", first=rate_mo
         "config": spec, "outcome": outcome, "first": first, "n": n, "stage": stage, "sets": list(sets),
         "condition": {"assignments": written[rate_mod.CONDITION], "sets": side_sets[rate_mod.CONDITION], "events": k1, "runs": n1},
         "control": {"assignments": written[rate_mod.CONTROL], "sets": side_sets[rate_mod.CONTROL], "events": k2, "runs": n2},
-        "void": voids, "p": p, "runs_per_side_for_p_0_01": target, "stopped": stopped, "runs": runs,
+        "void": voids, "busy": busy, "busy_s": busy_s, "p": p, "runs_per_side_for_p_0_01": target, "stopped": stopped, "runs": runs,
     }
     paths.runs.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
