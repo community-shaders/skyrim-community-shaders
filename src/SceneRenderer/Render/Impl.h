@@ -268,9 +268,6 @@ namespace SceneRenderer
 		void WriteShadowLatch(const MainCommit& a_commit, const org::RunRef& a_latchRun, BuildDrawsLatch& a_latch);
 		void WriteClassRegion(const MainCommit& a_commit, const org::RunRef& a_latchRun, BuildDrawsLatch& a_latch);
 
-		// The Z-prepass uses the main pass's viewport depth range so the main pass's EQUAL test matches.
-		float mainMinDepth = 0.0f, mainMaxDepth = 0.0f;
-
 		// Colour commits whose sun test ran without the sun's cascades.
 		DCLF::Reports::Window sunTestWindow;
 		std::uint32_t sunTestEmpty = 0;

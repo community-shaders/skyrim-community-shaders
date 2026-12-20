@@ -105,10 +105,12 @@ namespace Testing
 			return true;
 		}
 
-		// The "mouse sweep": a yaw sweep back and forth about the heading it starts from, a fixed count each game frame (TickCommands).
+		// The "mouse sweep": a yaw (or pitch) sweep back and forth about the heading it starts from, a fixed count each game frame
+		// (TickCommands).
 		struct MouseSweep
 		{
 			std::int32_t counts = 0;          // a frame, signed: the first half pass's direction
+			bool pitch = false;               // y counts (down) rather than x
 			std::uint32_t framesPerPass = 0;  // a full pass, end to end
 			std::uint32_t passesLeft = 0;     // full passes still to go
 			std::uint32_t framesLeft = 0;     // in the current leg
@@ -119,12 +121,12 @@ namespace Testing
 		/**
 		 * @brief "mouse sweep:<counts>:<frames>:<passes>": from the current heading, a half pass of <frames>/2 game frames, then <passes>
 		 * full passes of <frames> frames alternating direction, then a half pass back, each frame adding <counts> mouse counts (the sign
-		 * is the first direction; x only). It runs on the game frames by itself, so a step that waits (a burst's files, a shot) never
-		 * stretches a pass, and it ends where it began. 35 counts a frame is about 1.6 degrees at the default sensitivity. sweep:0
-		 * stops it. Without the input thread (guest and D3D11 modes) the counts go through "look"'s one-poll step instead, so they join
-		 * the look vector the poll leaves rather than the mouse read.
+		 * is the first direction). "mouse sweep-pitch:..." is the same in y counts, positive down. It runs on the game frames by itself,
+		 * so a step that waits (a burst's files, a shot) never stretches a pass, and it ends where it began. 35 counts a frame is about
+		 * 1.6 degrees at the default sensitivity. sweep:0 stops either. Without the input thread (guest and D3D11 modes) the counts go
+		 * through "look"'s one-poll step instead, so they join the look vector the poll leaves rather than the mouse read.
 		 */
-		bool StartMouseSweep(std::string_view a_arg, std::string& a_error)
+		bool StartMouseSweep(std::string_view a_arg, bool a_pitch, std::string& a_error)
 		{
 			std::int32_t counts = 0;
 			std::uint32_t frames = 0, passes = 0;
@@ -143,8 +145,8 @@ namespace Testing
 				a_error = fmt::format("'sweep:{}' is not sweep:<counts>:<frames, even>:<passes>, or sweep:0", a_arg);
 				return false;
 			}
-			sweep = { .counts = counts, .framesPerPass = frames, .passesLeft = passes, .framesLeft = frames / 2, .look = !Input::Thread::Running() };
-			logger::info("[TEST] mouse sweep: {} counts a frame, {} frames a pass, {} passes, from game snapshot {}{}", counts, frames, passes,
+			sweep = { .counts = counts, .pitch = a_pitch, .framesPerPass = frames, .passesLeft = passes, .framesLeft = frames / 2, .look = !Input::Thread::Running() };
+			logger::info("[TEST] mouse sweep ({}): {} counts a frame, {} frames a pass, {} passes, from game snapshot {}{}", a_pitch ? "pitch" : "yaw", counts, frames, passes,
 				Snapshot::LastGameId(), sweep.look ? ", through look steps (no input thread)" : "");
 			return true;
 		}
@@ -155,9 +157,9 @@ namespace Testing
 			if (!sweep.framesLeft)
 				return;
 			if (sweep.look)
-				g_lookStep.fetch_add(sweep.counts, std::memory_order_acq_rel);
+				(sweep.pitch ? g_lookStepY : g_lookStep).fetch_add(sweep.counts, std::memory_order_acq_rel);
 			else
-				Input::Thread::Inject(sweep.counts, 0);
+				Input::Thread::Inject(sweep.pitch ? 0 : sweep.counts, sweep.pitch ? sweep.counts : 0);
 			if (--sweep.framesLeft)
 				return;
 			if (sweep.returning) {
@@ -187,7 +189,9 @@ namespace Testing
 		bool StartMouse(const std::string& a_arg, std::string& a_error)
 		{
 			if (a_arg.starts_with("sweep:"))
-				return StartMouseSweep(std::string_view(a_arg).substr(6), a_error);
+				return StartMouseSweep(std::string_view(a_arg).substr(6), false, a_error);
+			if (a_arg.starts_with("sweep-pitch:"))
+				return StartMouseSweep(std::string_view(a_arg).substr(12), true, a_error);
 			if (!Input::Thread::Running()) {
 				a_error = "the input thread is not running (native mode only)";
 				return false;
