@@ -161,7 +161,10 @@ namespace SceneRenderer
 		 * builder and the scene coordinator each let go on their own thread: the render side at its next frame end that draws no world.
 		 */
 		void LeaveWorld();
-		/** @brief Main thread (the scene post's game-side taker), out of the world. Lets go of the scene posted and not taken. */
+		/**
+		 * @brief Out of the world, lets go of the scene posted and not taken. The main thread at the world's end, and the snapshot
+		 * builder after each post, so a scene posted after the end goes too. Does nothing in the world.
+		 */
 		void TakeLeftFragment();
 		// The newest tickets with an installed frame, which the render side drops once the world ended.
 		std::mutex recentTicketsMutex;

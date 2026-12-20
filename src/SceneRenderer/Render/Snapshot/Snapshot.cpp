@@ -741,6 +741,10 @@ namespace SceneRenderer
 		}
 		posting.value = std::move(snapshot);
 		RenderGraph::Frame::Revision::PublishFragment(SceneSource(), std::move(posting));
+		// Out of the world no frame takes a scene. The world's end takes the one posted before it, but a make that finished after
+		// it posts here, and that scene would keep its publication, and the world's retired batch with it, through the menu until
+		// the next world's first frame took it as its own.
+		FrameDriver::Get().TakeLeftFragment();
 		snapshotsBuilt.fetch_add(1, std::memory_order_relaxed);
 		snapshotTimings.Push(b.timing);
 	}
