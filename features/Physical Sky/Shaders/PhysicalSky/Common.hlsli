@@ -78,15 +78,6 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 		return (slice + weight + 0.5) / sliceCount;
 	}
 
-	/**
-	* A screen target's own UV for a dynamic-resolution screen UV. The targets hold the render rectangle's pixels: a display-sized
-	* target in its top-left corner, where the dynamic-resolution UV already points, or a render-sized one, which it fills.
-	*/
-	float2 ScreenTargetUv(float2 screenUvDr, uint2 dimensions)
-	{
-		return screenUvDr * SharedData::BufferDim.xy / float2(dimensions);
-	}
-
 #ifndef ISNAN
 #	define ISNAN(x) (!(x < 0.f || x > 0.f || x == 0.f))
 #endif
@@ -552,9 +543,7 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 	{
 		if (!SharedData::physSkyData.enableVolumetricClouds)
 			return color;
-		uint2 dimensions;
-		TexVolLum.GetDimensions(dimensions.x, dimensions.y);
-		const float2 uv = ScreenTargetUv(screenUvDr, dimensions);
+		const float2 uv = screenUvDr;
 		const float4 cloud = TexVolLum.SampleLevel(samp, uv, 0);
 		const float3 channel = !ViewAtmosphere::Enabled() && SharedData::physSkyData.lightningColorIntensity.w > 0.0 ? TexLightningChannels.SampleLevel(samp, uv, 0).rgb : 0.0;
 		return ColorManagement::SceneColor::ScaleAndAddLinear(color, TexVolTr.SampleLevel(samp, uv, 0), cloud.rgb + channel);
@@ -569,9 +558,7 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 	{
 		if (!SharedData::physSkyData.enableVolumetricClouds)
 			return color;
-		uint2 dimensions;
-		TexVolTr.GetDimensions(dimensions.x, dimensions.y);
-		const float3 volTr = TexVolTr.SampleLevel(samp, ScreenTargetUv(FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(screenUv), dimensions), 0);
+		const float3 volTr = TexVolTr.SampleLevel(samp, FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(screenUv), 0);
 		return ColorManagement::SceneColor::ScaleByLinear(color, volTr);
 	}
 
