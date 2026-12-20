@@ -300,6 +300,11 @@ namespace SceneRenderer::Scene
 			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(plan));
 		frameTablesGeneration = 0;
 		PublishFrameClaims(nullptr);
+		// The coordinator's clear of the class members would reach the extensions only at the next world's first handover, and until
+		// then their members keep the world's geometries. The members the log still holds for the old world join and clear again there.
+		static constexpr Api::ClassMemberChange kClear{ .clear = true };
+		for (std::size_t c = 0; c < Extensions::kPublishedEntryClasses; ++c)
+			Extensions::ForwardClassMembers(static_cast<Api::EntryClass>(c), { &kClear, 1 });
 	}
 
 	void FrameView::LeaveWorldRenderSide()
