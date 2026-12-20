@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "RenderGraph/Native/Native.h"
 #include "State.h"
 #include "Util.h"
 
@@ -247,7 +248,8 @@ void HeightPyramidCache::ClearShaderCache()
 
 bool HeightPyramidCache::CanBuild() const
 {
-	return registry && pyramids && pyramids->uav && scratch && buildCB && !shadersFailed;
+	// Native mode's context drops CS's dispatches, so a build there would hand out a slice that was never written.
+	return registry && pyramids && pyramids->uav && scratch && buildCB && !shadersFailed && !RenderGraph::Engine::Native::Requested();
 }
 
 bool HeightPyramidCache::EnsureShaders()
@@ -360,6 +362,11 @@ void HeightPyramidCache::Build(ID3D11DeviceContext* context, ID3D11ShaderResourc
 	buildCB->Update(BuildCB{ channel, 0, slice, 0 });
 	context->CSSetShader(passCS[2].get(), nullptr, 0);
 	context->Dispatch(groups(kPyramidWidth), groups(kPyramidHeight), 1);
+}
+
+ID3D11ShaderResourceView* HeightPyramidCache::SRV() const
+{
+	return pyramids ? pyramids->srv.get() : nullptr;
 }
 
 void HeightPyramidCache::Bind(ID3D11DeviceContext* context) const

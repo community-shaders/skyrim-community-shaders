@@ -489,7 +489,10 @@ namespace SceneRenderer::Draws
 		const bool projected = (tables.pipelines[p].passDescriptor & Extensions::FamilyRules(tables.pipelines[p].rasterFlags).projectedPassBit) != 0;
 		const std::uint32_t extra = permutation.extraShaderDescriptor |
 		                            (projected && lookups.projectedDiffuseSRGB ? static_cast<std::uint32_t>(State::ExtraShaderDescriptors::ProjectedTextureIsSRGB) : 0u);
-		const std::uint32_t data[8] = { permutation.vertexShaderDescriptor, permutation.pixelShaderDescriptor, extra, permutation.extraFeatureDescriptor, 0, 0, 0, 0 };
+		// Permutation.hlsli's block: the descriptors, the height pyramid slices (all slice 0, the full-range pyramid) and the window glow
+		// scale, which is 1 outside Interior Sun's D3D11 window passes.
+		const std::uint32_t data[16] = { permutation.vertexShaderDescriptor, permutation.pixelShaderDescriptor, extra, permutation.extraFeatureDescriptor, 0, 0, 0, 0,
+			0, 0, 0, 0, std::bit_cast<std::uint32_t>(1.0f), 0, 0, 0 };
 		std::memcpy(row.bytes.data() + kPipelineRowPermutation, data, sizeof(data));
 		// The header holds no addresses. The draws' sequences carry them.
 		auto& header = HeaderOf(row);

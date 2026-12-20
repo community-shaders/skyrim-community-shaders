@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Integrations/CloudShadows/CloudShadows.h"
 #include "Features/DrawcallLimitFix/Integrations/DynamicCubemaps/DynamicCubemaps.h"
 #include "Features/DrawcallLimitFix/Integrations/ExponentialHeightFog/ExponentialHeightFog.h"
+#include "Features/DrawcallLimitFix/Integrations/ExtendedMaterials/ExtendedMaterials.h"
 #include "Features/DrawcallLimitFix/Integrations/ExtendedTranslucency/ExtendedTranslucency.h"
 #include "Features/DrawcallLimitFix/Integrations/IBL/IBL.h"
 #include "Features/DrawcallLimitFix/Integrations/ImprovedCamera/ImprovedCamera.h"
@@ -49,6 +50,7 @@ namespace DCLF::Integrations
 			PhysicalSky::Integration(),
 			ScreenSpaceShadows::Integration(),
 			ImprovedCamera::Integration(),
+			ExtendedMaterials::Integration(),
 		};
 		return kIntegrations;
 	}

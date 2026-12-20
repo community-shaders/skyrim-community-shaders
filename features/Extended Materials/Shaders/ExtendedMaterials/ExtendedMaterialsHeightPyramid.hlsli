@@ -11,7 +11,10 @@
 
 #include "ExtendedMaterials/ExtendedMaterialsHeightPyramidLayout.hlsli"
 
+#if !defined(DCLF_DEPTH_ONLY)
+// Drawcall Limit Fix's colour draws read the array here too, as a frame texture (its Integrations/ExtendedMaterials).
 Texture2DArray<float2> TexHeightPyramids : register(t24);
+#endif
 
 namespace ExtendedMaterials
 {
@@ -28,9 +31,15 @@ namespace ExtendedMaterials
 	/// Raw-channel (min, max) over the dilated level-`level` cell containing uv (wrapping).
 	inline float2 PyramidBounds(uint slice, uint level, float2 uv)
 	{
+#if defined(DCLF_DEPTH_ONLY)
+		// Drawcall Limit Fix's Z-prepass build: a depth commit binds no frame textures, and every DCLF draw reads slice 0
+		// (Permutation.hlsli), so this is slice 0's content. The alpha test then sees the UV the colour pass traces.
+		return float2(0.0, 1.0);
+#else
 		const uint n = PyramidBaseCells >> level;
 		const uint2 cell = min((uint2)(frac(uv) * n), n - 1);
 		return TexHeightPyramids.Load(int4(PyramidLevelOrigin(level) + cell, slice, 0));
+#endif
 	}
 
 	/// PyramidBounds for a Terrain Variation fetch, which blends the texture at uv + offset1
@@ -48,7 +57,13 @@ namespace ExtendedMaterials
 	/// floor(log2) of the slice's source width and height.
 	inline float2 PyramidSourceLog2Dims(uint slice)
 	{
+#if defined(DCLF_DEPTH_ONLY)
+		// Slice 0's info texel: a source of one texel per base cell, as PyramidBounds above.
+		const float log2Cells = (float)firstbithigh(PyramidBaseCells);
+		return float2(log2Cells, log2Cells);
+#else
 		return round(TexHeightPyramids.Load(int4(PyramidInfoTexel, slice, 0)) * 255.0);
+#endif
 	}
 
 	/// Finest level whose bounds hold every sample a fetch at `mip` can return inside a cell.

@@ -125,7 +125,7 @@ namespace
 		// The diffuse alpha is the layer's height for the bake's height blend. A PBR set's height is its displacement
 		// map (slot 3) scaled about 0.5 by displacementScale, and 0.5 (no relief) without one, as loaded terrain reads it.
 		// shortcut: Terrain Helper displacement maps of legacy sets are not read; the diffuse alpha stands in.
-		pbr = {};
+		pbr = float4{};
 		if (const auto* pbrData = globals::features::truePBR.GetPBRTextureSetData(textureSet)) {
 			const char* heightPath = textureSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(3));
 			const auto height = heightPath && *heightPath ? DecodeTexture(heightPath) : std::vector<uint8_t>{};
