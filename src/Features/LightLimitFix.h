@@ -715,7 +715,7 @@ public:
 
 	uint clusterSize[3] = { 16 };
 
-	/** @brief Updates near/far and the dynamic-resolution cluster grid for this frame. */
+	/** @brief Updates near/far and the render size's cluster grid for this frame. */
 	void UpdateClusterParameters();
 
 	/**
