@@ -55,6 +55,8 @@ namespace
 	constexpr const char* kFrameGenInputsClientId = "cs.upscaling.fg-inputs";
 	// On only while an SDK upscaler is the method, so the post stage's build leaves the pass out with TAA or no upscaler.
 	constexpr const char* kEvaluateClientId = "cs.upscaling.evaluate";
+	// Native mode's fill of the display pair from kMAIN and main depth, after the upscale wrote them.
+	constexpr const char* kDisplayClientId = "cs.upscaling.display";
 	constexpr const char* kUpscaledName = "Upscaling::UpscaledTexture";
 	// One texture per format, in ORGUpscaling::kHudlessFormats' order.
 	constexpr std::array<const char*, ORGUpscaling::kHudlessFormats.size()> kHudlessNames{ "Upscaling::HudlessTexture.RGBA8", "Upscaling::HudlessTexture.BGRA8",
@@ -245,6 +247,7 @@ struct ORGUpscaling::Impl
 	RenderGraph::Frame::DeclaredClient upscaleClient, hudlessClient;
 	// The evaluate's own client, with a constant key while it has one (HasEvaluateClient).
 	RenderGraph::Frame::DeclaredClient evaluateClient;
+	RenderGraph::Frame::DeclaredClient displayClient;
 	// Frame generation's inputs, on the depth QueueFrameGenInputs reads (kMAIN's or its copy), observed.
 	// Each registration keeps the key it was made for.
 	RenderGraph::Frame::DeclaredClientOf<const InputsKey> inputsClient;
@@ -751,6 +754,30 @@ namespace
 		return true;
 	}
 
+	/**
+	* @brief The display pair's fill: kMAIN and main depth, as the upscale (or its absence) leaves them, copied whole into
+	* DisplayColour and DisplayDepth, which everything after the upscale reads. Every frame, so the pair is always written here first.
+	*/
+	bool MakeDisplayClient(FrameAnchors::ClientDesc& a_client)
+	{
+		namespace Targets = RenderGraph::Engine::Targets;
+		constexpr auto kMainDepth = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
+		const auto main = Targets::Slot(Targets::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGET::kMAIN)));
+		const auto depth = Targets::Slot(Targets::Depth(kMainDepth));
+		const auto colour = Targets::DisplayColour();
+		const auto displayDepth = Targets::DisplayDepth();
+		if (!main || !depth || !colour || !displayDepth) {
+			logger::error("[ORG] Upscaling: the display pair or kMAIN cannot be imported; nothing after the upscale has the scene");
+			return false;
+		}
+		RenderGraph::AnchorPasses::Builder builder(FrameAnchors::Anchor::Upscale, kDisplayClientId, kOrderBase + 10);
+		builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "colour", .source = main, .target = colour });
+		builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "depth", .source = depth, .target = displayDepth });
+		for (auto& pass : builder.TakeOrFatal("Upscaling"))
+			a_client.passes.push_back(std::move(pass));
+		return true;
+	}
+
 	/** @brief The hudless client for a_key: the copy into the key's format's texture. False, logged, on failure. */
 	bool MakeHudlessClient(const std::shared_ptr<Impl>& a_impl, const HudlessKey& a_key, FrameAnchors::ClientDesc& a_client)
 	{
@@ -894,6 +921,9 @@ namespace
 				const auto impl = weak.lock();
 				return impl && MakeEvaluateClient(impl, a_client);
 			});
+		a_impl->displayClient = DeclareClient<bool>(
+			kDisplayClientId, {}, [](const Inputs&) -> std::optional<bool> { return RenderGraph::Engine::Native::Active() ? std::optional<bool>(true) : std::nullopt; },
+			[](const bool&, FrameAnchors::ClientDesc& a_client) { return MakeDisplayClient(a_client); });
 		a_impl->hudlessClient = DeclareClient<HudlessKey>(
 			kHudlessClientId, DependsOn(Vars::DisplaySize(), Vars::HdrEnabled(), Vars::PresenterFormat(), settings.frameGeneration, a_impl->hudlessSource.Var()),
 			[weak](const Inputs& a_in) -> std::optional<HudlessKey> {

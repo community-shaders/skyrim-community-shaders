@@ -327,7 +327,7 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::VolumetricLighting, .clients = { "cs.volumetric-lighting" }, .whole = true },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.post.composites" } },
 				{ .anchor = Anchor::PostProcessing, .whole = true },
-				{ .anchor = Anchor::Upscale, .clients = { "cs.upscaling", "cs.upscaling.evaluate" }, .whole = true },
+				{ .anchor = Anchor::Upscale, .clients = { "cs.upscaling", "cs.upscaling.evaluate", "cs.upscaling.display" }, .whole = true },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.post.hdr" } },
 				{ .anchor = Anchor::Tonemap, .clients = { "cs.effects11", "cs.pp" } },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.post.final", "cs.engine.skeleton.frame@post-chain" } },
