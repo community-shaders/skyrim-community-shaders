@@ -36,7 +36,7 @@ public:
 	/** @brief Textures the graph holds instead of D3D11 while its path runs. */
 	enum class Target : std::uint8_t
 	{
-		Upscaled,  // kMAIN's description, SRV and UAV
+		Upscaled,  // kMAIN's description, SRV and UAV. Native mode: DisplayColour, which the evaluate writes
 		Hudless,   // SRV and RTV
 	};
 
@@ -69,8 +69,8 @@ public:
 	bool EvaluatesInStage() const;
 
 	/**
-	* @brief Whether the frame can run the SDK upscaler: its schedule holds the evaluate pass and the Upscale client (whose commit
-	* hands the evaluate its run and copies the output into kMAIN), or the evaluate is not a graph pass. After a size or move ends,
+	* @brief Whether the frame can run the SDK upscaler: its schedule holds the evaluate pass, and in guest mode the Upscale client that
+	* copies the output into kMAIN, or the evaluate is not a graph pass. After a size or move ends,
 	* the upscaler resumes before builds with them switch in. Render thread, from the frame's Begin.
 	*/
 	bool EvaluateScheduled() const;
@@ -106,7 +106,10 @@ public:
 	*/
 	bool QueueFrameGenInputs(std::string a_label, EvaluateRecord a_record, bool a_depthCopy);
 
-	/** @brief After an evaluate that wrote the upscaled texture. False means copy with D3D11. */
+	/**
+	* @brief After an evaluate that wrote the upscaled colour: guest mode copies it into kMAIN, and native mode's evaluate wrote the
+	* display pair's colour, which the display client then leaves alone. False means copy with D3D11.
+	*/
 	bool QueueCopyToMain();
 
 	/** @brief @return False when the engine's targets cannot be imported. Then draw with D3D11. */
@@ -116,8 +119,9 @@ public:
 	void RunUpscale();
 
 	/**
-	* @brief Render thread, in a world frame after the upscale's place. With the world smaller than the display, runs the Upscale anchor
-	* if RunUpscale did not this frame, so the display pair is filled from the render-sized kMAIN and depth. True when it ran.
+	* @brief Render thread, in a world frame after the upscale's place. Native mode with the world smaller than the display or an SDK
+	* upscaler: runs the Upscale anchor if RunUpscale did not this frame, so the display pair is filled from kMAIN and depth where
+	* nothing upscaled. True when it ran.
 	*/
 	bool RunDisplay();
 

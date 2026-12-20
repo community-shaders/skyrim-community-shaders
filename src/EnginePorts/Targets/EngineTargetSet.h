@@ -54,6 +54,12 @@ namespace RenderGraph::Engine::Targets
 	FrameAnchors::Texture DisplayDepth();
 
 	/**
+	* @brief Native mode: DisplayColour's D3D11 handle, which follows its versions. The SDK upscalers' calls name it as their output
+	* while the evaluate pass writes the graph texture. Null in guest mode and before the set is declared.
+	*/
+	ID3D11Texture2D* DisplayColourTexture();
+
+	/**
 	* @brief For a pass after the upscale that names kMAIN or the main depth: DisplayColour or DisplayDepth in native mode. Empty for any
 	* other target, and in guest mode, where the engine's own targets are already the display's.
 	*/
