@@ -4778,6 +4778,8 @@
     "feature.wetness_effects.wetness_effects": "Wetness Effects",
     "feature.wetness_effects.wetness_in_exterior": "Wetness In/Exterior",
     "feature.wind.description": "Shared wind for grass, trees, snow and rain, and gusts for grass, snow and rain.",
+    "feature.wind.enabled": "Enabled",
+    "feature.wind.enabled_tooltip": "Turns on the gust frequency, storm wind shifts and snow and rain gusts below. Off, gusts come at the default rate, the wind does not shift, and snow and rain follow the game's own wind.",
     "feature.wind.gust_frequency": "Gust Frequency",
     "feature.wind.gust_frequency_tooltip": "How often gusts come, for everything that uses the shared wind. 1 = a chance of a gust about every 14 seconds; 2 = twice as often.",
     "feature.wind.lulls": "Lulls",
