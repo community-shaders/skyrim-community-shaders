@@ -3700,6 +3700,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// rasterized into the window entry map of its cascade.
 	float windowVisibility = 1.0;
 	const bool hasWindowShadows = SharedData::InInterior && SharedData::HasDirectionalShadows && WindowShadow::AnyActive();
+	// Bindless builds have no window entry maps (WindowShadow.hlsli stubs them). They also leave the block out, because DXC's
+	// DXIL lowering crashes copying the whole sun record out of the latched DirectionalShadowLights array.
+#	if !defined(CS_ORG_BINDLESS) && !defined(DCLF_BINDLESS)
 	if (hasWindowShadows) {
 		DirectionalShadowLightData sun = DirectionalShadowLights[0];
 		float depth = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(input.WorldPosition.xyz));
@@ -3724,6 +3727,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		else if (depth <= sun.DistantEndSplit)
 			windowVisibility = WindowShadow::ActiveVisibility(2, mul(sun.DistantShadowProj, positionAbsWS).xyz);
 	}
+#	endif  // !CS_ORG_BINDLESS && !DCLF_BINDLESS
 
 	// The window weights track which shadow terms still lack windowVisibility: the
 	// engine shadowmask already includes it, the VSM and probe terms do not.
