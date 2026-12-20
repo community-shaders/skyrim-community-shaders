@@ -202,7 +202,8 @@ namespace RenderGraph::Engine::ImageSpace
 			{
 				float nearZ = 0, farZ = 0, frustumX = 1, frustumY = 1;  // frustumX = 2 / (right - left), frustumY = 2 / (top - bottom)
 				std::uint32_t width = 0, height = 0;  // kMAIN
-				std::uint32_t levels = 0;
+				std::uint32_t levels = 0, engineLevels = 0;  // the levels the world draws (WorldSaoLevels), and the engine's count
+				std::uint32_t cameraWidth = 0, cameraHeight = 0;  // kSAO_CAMERAZ's, which native mode may scale up (NativeCameraZExtent)
 				bool contrastOn = false, half = false, temporal = false;
 				float power = 0, bias = 0, radius = 0, row3x = 0, row3z = 0, contrast = 0, cameraZw = 0;
 				float angle = 0;
@@ -242,10 +243,16 @@ namespace RenderGraph::Engine::ImageSpace
 				in.frustumX += in.frustumX;
 				in.frustumY = 1.0f / (camera.frustum.fTop - camera.frustum.fBottom);
 				in.frustumY += in.frustumY;
-				const auto& main = G().targets->GetRenderTargetProperties(RE::RENDER_TARGET::kMAIN);
+				// The adopted shapes: in native mode the world's targets and the camera depth follow the render size.
+				const auto shapes = Frame::Vars::Adopted(Frame::Vars::EngineTargetShapes());
+				const auto& main = shapes.colours[RE::RENDER_TARGET::kMAIN];
+				const auto& cameraDepth = shapes.colours[RE::RENDER_TARGET::kSAO_CAMERAZ];
 				in.width = main.width;
 				in.height = main.height;
-				in.levels = s.saoLevels;
+				in.cameraWidth = cameraDepth.width;
+				in.cameraHeight = cameraDepth.height;
+				in.levels = WorldSaoLevels(s.saoLevels);
+				in.engineLevels = s.saoLevels;
 				in.contrastOn = s.saoContrastOn;
 				in.half = s.saoHalf;
 				in.temporal = s.saoTemporal;
@@ -259,7 +266,7 @@ namespace RenderGraph::Engine::ImageSpace
 				in.angle = SsaoAngle();
 				in.draws = SaoDraws(s);
 				const auto* inputs = SnapshotInputs();
-				in.focus = !in.draws && inputs && inputs->FocusFromDepth();
+				in.focus = inputs && inputs->FocusFromDepth();
 				in.normals = EngineNormalsParity();
 				in.history = static_cast<std::uint16_t>(Frame::Driver::Current().parity);
 				return in;
@@ -292,19 +299,19 @@ namespace RenderGraph::Engine::ImageSpace
 				using E = Effects;
 				std::vector<NativeStep> steps;
 				if (!a_in.draws) {
-					if (a_in.focus && a_in.levels > kFocusLevel)
+					if (a_in.focus && a_in.engineLevels > kFocusLevel)
 						steps.push_back(FocusStep(a_in));
 					return steps;
 				}
-				const float w = static_cast<float>(a_in.width), h = static_cast<float>(a_in.height);
+				const float w = static_cast<float>(a_in.cameraWidth), h = static_cast<float>(a_in.cameraHeight);
 				auto cameraZ = WorldStep(WorldScope::Ssao, E::ISSAOCameraZ, 0, 2);
 				SetId(cameraZ.rows, 0, a_in.farZ * a_in.nearZ, a_in.nearZ - a_in.farZ, a_in.farZ, a_in.cameraZw);
 				SetId(cameraZ.rows, 1, w, h);
 				steps.push_back(std::move(cameraZ));
 				bool contrast = a_in.contrastOn;
 				for (std::uint32_t level = 1; level < a_in.levels; ++level) {
-					const auto lw = static_cast<float>(a_in.width >> (level - 1));
-					const auto lhBits = a_in.height >> (level - 1);
+					const auto lw = static_cast<float>(a_in.cameraWidth >> (level - 1));
+					const auto lhBits = a_in.cameraHeight >> (level - 1);
 					const auto lh = static_cast<float>(lhBits);
 					const bool form = contrast && lhBits <= 16;
 					auto step = WorldStep(WorldScope::Ssao, form ? E::ISMinifyContrast : E::ISMinify, static_cast<std::uint16_t>(level), 3);
@@ -332,6 +339,8 @@ namespace RenderGraph::Engine::ImageSpace
 				auto blurV = WorldStep(WorldScope::Ssao, E::ISSAOBlurV, 0, 1);
 				SetId(blurV.rows, 0, sw, sh, 1.0f / sw, 1.0f / sh);
 				steps.push_back(std::move(blurV));
+				if (a_in.focus && a_in.engineLevels > kFocusLevel)
+					steps.push_back(FocusStep(a_in));
 				return steps;
 			}
 

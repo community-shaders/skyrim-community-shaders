@@ -118,6 +118,19 @@ namespace RenderGraph::Engine::Targets
 	ShapeTable WorldShapes(const ShapeTable& a_recorded, std::array<std::uint32_t, 2> a_display, std::array<std::uint32_t, 2> a_render);
 
 	/**
+	* @brief kSAO_CAMERAZ's mip count in native mode, where it is a declared target. A slot keeps one mip count for all its versions, and
+	* the camera depth follows the render size, so the count is fixed: 9 levels, which every size at least 256 on its longer side
+	* has. The SAO samples levels 1 to 4, and its contrast level is at most 8 at a render height of 2160.
+	*/
+	inline constexpr std::uint32_t kNativeCameraZLevels = 9;
+
+	/**
+	* @brief kSAO_CAMERAZ's extent in native mode for a screen of a_width x a_height: the screen's, scaled up so the longer side is at least
+	* 256 and kNativeCameraZLevels levels fit. Its passes read and write it by texture coordinate, so a scaled one still holds the whole screen.
+	*/
+	std::array<std::uint32_t, 2> NativeCameraZExtent(std::uint32_t a_width, std::uint32_t a_height);
+
+	/**
 	* @brief Which engine target a field handle is. Any thread: the map is filled once when the handles are installed and never
 	* changes after. Empty for anything that is not a field handle of a target the set made: an engine-owned target, a loaded
 	* texture, a DXVK object (pass the handle, never an unwrapped one), or before the handles exist.

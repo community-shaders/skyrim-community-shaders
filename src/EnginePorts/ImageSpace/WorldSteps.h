@@ -25,6 +25,7 @@ namespace RenderGraph::Engine::ImageSpace
 		std::uint32_t saoLevels = 0, effects = 0, states = 0;
 		std::uint32_t ssr = 0;  // Dynamic Cubemaps' EnabledSSR: the SSR raymarch's ENABLESSR permutation
 		bool sao = false;       // the SAO's textures, its steps and the composites that read it (ImageSpaceShape::sao)
+		bool focus = false;     // the engine's chain has kFocusLevel: the screen is at least 1024 wide
 		friend bool operator==(const WorldKey&, const WorldKey&) = default;
 	};
 
@@ -38,6 +39,12 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		StepGroup<WorldBuild> group;
 		OwnedTarget ssrMask, saoTemp, sao;
+		/**
+		* One texel: the depth of field's focus distance, which FocusDepthCS writes as the first texel of level kFocusLevel of the camera
+		* depth's chain at the render size. Up to 2047 pixels wide that level is one texel over the whole screen, as at 1080p; on a wider
+		* render it is the first of a few, as the engine reads it. It has its own target because the declared camera depth has fewer mips.
+		*/
+		OwnedTarget focus;
 		std::array<OwnedTarget, 2> saoHistory;
 		// The scopes' state at this frame's Begin, which its description read (WorldScopeRows). Render owner.
 		Frame::WorldFields described{};
@@ -96,6 +103,12 @@ namespace RenderGraph::Engine::ImageSpace
 
 	/** @brief The SAO level count (528105 / 415050). The minify loop draws levels 1 to count - 1. */
 	std::uint32_t EngineSaoLevels();
+
+	/**
+	* @brief The levels the world's SAO draws for the engine's count a_engine: at most kSAO_CAMERAZ's mips. Native mode declares it with
+	* Targets::kNativeCameraZLevels, since its size follows the render size.
+	*/
+	std::uint32_t WorldSaoLevels(std::uint32_t a_engine);
 
 	/** @brief Setup. The kept SAO textures, and the scopes and water blend clients declared on their variables. */
 	void DeclareWorldSteps();

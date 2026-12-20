@@ -15,6 +15,7 @@
 #include "EnginePorts/Targets/EngineTargetSet.h"
 #include "EnginePorts/TonemapAnchor.h"
 #include "Globals.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/FrameStaging.h"
 #include "RenderGraph/GraphResources.h"
@@ -769,14 +770,17 @@ struct ORGPostProcessing::Impl
 		const auto mainCopyIndex = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN_COPY);
 		auto& pp = globals::features::postProcessing;
 		ChainKey key{ .observed = *seen, .generation = GenerationOf(a_values) };
-		// Both main targets follow the display size. Their formats are fixed for the session.
+		// The chain draws at the display size. The main targets' formats are fixed for the session.
 		const auto extent = a_values.Get(RenderGraph::Frame::Vars::DisplaySize());
 		key.shape.width = extent.width;
 		key.shape.height = extent.height;
 		key.shape.mainFormat = Targets::Desc(Targets::Colour(mainIndex)).Format;
 		key.shape.mainCopyFormat = seen->single ? key.shape.mainFormat : Targets::Desc(Targets::Colour(mainCopyIndex)).Format;
 		key.main = ORGPostChain::SceneMain();
-		if (!seen->single)
+		// kMAIN_COPY gets the output too, as PreProcess copies it, except in native mode: there it is a world target at the render size,
+		// and the chain's image is the display's. It keeps what the world wrote into it, and the input reads kMAIN, where native scenes after
+		// the upscale draw.
+		if (!seen->single && !RenderGraph::Frame::Vars::WorldAtRender())
 			key.mainCopy = FrameAnchors::EngineTexture(FrameAnchors::Colour(mainCopyIndex));
 		for (const auto index : seen->order) {
 			const auto slot = static_cast<std::size_t>(index);

@@ -122,7 +122,8 @@ namespace RenderGraph::Engine::Targets
 				const auto& from = state.colours[source];
 				const auto format = from.texture.desc.Format;
 				const auto mip = static_cast<UINT>(record.props.mipLevel);
-				auto* texture = from.texture.object.get();
+				// A level past the source's mips (the native camera depth's, kNativeCameraZLevels) gets no views.
+				auto* texture = mip < from.texture.desc.MipLevels ? from.texture.object.get() : nullptr;
 				MakeView(record.rtv, texture, RtvDesc(format, mip), fmt::format("{} RTV (mip {} of {})", name, mip, ColourName(source)));
 				MakeView(record.srv, texture, SrvDesc(format, mip), fmt::format("{} SRV (mip {} of {})", name, mip, ColourName(source)));
 				if (record.props.supportUnorderedAccess && (from.texture.desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS))

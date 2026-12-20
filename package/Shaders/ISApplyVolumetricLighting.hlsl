@@ -23,7 +23,6 @@ static float4 g_IntensityX_TemporalY = PerGeometry.IntensityTemporal;
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Random.hlsli"
-#include "Common/ScreenTarget.hlsli"
 #include "Common/SharedData.hlsli"
 
 typedef VS_OUTPUT PS_INPUT;
@@ -65,9 +64,9 @@ PS_OUTPUT main(PS_INPUT input)
 	static const float kVLThresholdBias = 1.0 / 128.0;
 
 #	if defined(CS_ORG_BINDLESS)
-	// The pass draws the whole target: the screen, or in native mode only the render rectangle when the target is sized by
-	// it. The engine's draw covers only the dynamic-resolution part, over which TexCoord runs from 0 to 1, so TexCoord is
-	// the pixel over the render size: the same pixels and coordinates for either size.
+	// The engine's draw covers only the dynamic-resolution part of the target, over which TexCoord runs from 0 to 1. The pass
+	// draws the whole target, so TexCoord is the pixel over that part's size. In native mode the target is the render size and
+	// the ratios are 1, so that is the whole target.
 	input.TexCoord = input.Position.xy / (SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy);
 	if (any(input.TexCoord >= 1.0))
 		discard;
@@ -89,7 +88,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float2 previousTexCoord = input.TexCoord + motionVector;
 		bool isValid = previousTexCoord.x >= 0 && previousTexCoord.x < 1 && previousTexCoord.y >= 0 && previousTexCoord.y < 1;
 		float2 previousScreenPosition = FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(previousTexCoord);
-		float previousVl = PreviousFrameTex.Sample(PreviousFrameSampler, ScreenTargetUv(previousScreenPosition, PreviousFrameTex)).x;
+		float previousVl = PreviousFrameTex.Sample(PreviousFrameSampler, previousScreenPosition).x;
 		float previousDepth = PreviousDepthTex.Sample(PreviousDepthSampler, previousScreenPosition).x;
 
 		float temporalContribution = g_IntensityX_TemporalY.y * (1 - smoothstep(0, 1, min(1, 100 * abs(depth - previousDepth))));

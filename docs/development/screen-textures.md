@@ -54,48 +54,33 @@ gather frames only from the adoption on. Clouds without a source for a strike co
 With FSR, DLSS or XeSS the world renders at `Vars::RenderSize()`, the display size divided by the quality's ratio (1.5, 1.7, 2
 or 3; DLAA and TAA render at display size). `RenderSize`, `DynamicRatios` and `UpscaleMethod` are derived from `DisplaySize`
 and `UpscalerOptions` in the revision that takes them, so a quality or display change rebuilds once and never per frame.
-Declarations sized by `RenderSized` follow it:
 
-- SSGI: its outputs, partners, histories and internal transients (`render >> resolution mode`). `WorkingDepth` stays display
-  sized: its mip 0 is the full depth, read through `frameScale`.
-- Light Limit Fix's cluster grid and its buffers.
-- Screen-Space Shadows' output. Bend's dispatches cover the display, and waves outside the render rectangle read far depth
-  and write nothing.
-- Subsurface Scattering's working textures. The shaders build with `SSS_RENDER_SIZED`: the colour is sampled at UVs over the
-  render size and writes past its extent are skipped.
-- Physical Sky's cloud screen targets (luminance, transmittance, aux, their filtered and history forms, the lightning
-  targets) and the aerial-perspective shadow. The cloud passes still address pixels against the display size scaled by the
-  dynamic resolution (`textureDim` is the display), so only normalized samples change: readers turn a dynamic-resolution UV
-  into the target's own with `PhysSky::ScreenTargetUv`, and loads past the render rectangle return neutral.
+In native mode every screen target before the upscale is the render size, and the world addresses all of it
+(`Vars::WorldAtRender`):
 
-- In native mode, engine screen targets the world alone writes and reads (`RenderSizedColour` in `EngineTargetDeclare.cpp`):
-  the water surface `kRAW_WATER`, the water blend's history `kWATER_1` and `kWATER_2`, the SAO composite's copy of the scene
-  `kSNOW_SWAP`, and the volumetric lighting's `kIMAGESPACE_VOLUMETRIC_LIGHTING` with its `_PREVIOUS` and `_COPY`. Their
-  shapes in `EngineTargetShapes` stay the display's, so viewports and the engine's properties still scale the display by the
-  dynamic resolution ratio, and only the textures shrink to the render rectangle. Shaders sample them through
-  `ScreenTargetUv` (`Common/ScreenTarget.hlsli`), and a fullscreen draw that writes one beside a display-sized target ends
-  its render area at the smaller one. Guest mode keeps them display-sized: DXVK owns the engine's images, and the guest
-  world's viewports come from the engine's screen size.
+- The engine's world targets take their sizes from `EngineTargetShapes`, a row derived from the shapes the engine recorded
+  (`EngineTargetRecordedShapes`), the display size and the upscaler (`Targets::WorldShapes`): `kMAIN`, main depth and their
+  copies, the G-buffer, motion vectors, refraction normals, the shadow mask, the SAO and volumetric lighting families, the
+  water and snow targets and the reflections. A target at the engine's own size for the display takes its size for the render
+  size, so half, quarter and reflection targets keep their proportions; one CS or another plugin sized otherwise scales with the
+  screen.
+- The world's addressing ratios are 1 (`Snapshot::FrameCamera::Addressing`): `DynamicResolutionParams` of 1, viewports from
+  the target, and `SharedData::BufferDim` the render size until the frame reaches full resolution, where it becomes the
+  display size.
+- Feature targets sized by `Vars::WorldSize`: SSGI, Light Limit Fix's cluster grid, Screen-Space Shadows, Subsurface
+  Scattering, Physical Sky's cloud and aerial-perspective targets, sun rays and Terrain Blending's depth targets.
+- The upscaler writes the display pair, `Engine::DisplayColour` and `Engine::DisplayDepth` (`Targets::DisplayTwinOf`). They
+  are display-sized and persist, and everything after the upscale reads and draws into them in place of `kMAIN` and main
+  depth: the post chain, menu scenes, Scaleform's masks. In world frames the upscaler skips, a sampled copy and a depth-only
+  pass fill them. With the render size equal to the display, the pair is copied from the world's targets.
 
-At 1920x1080 these hold 268 MiB at display size and 125, 97, 81 and 41 MiB at qualities 1 to 4.
+Guest mode keeps the engine's targets display-sized, since DXVK owns their images: its world addresses their top-left part with
+the upscaler's ratios, and `Vars::WorldSize` is the display size there.
 
-Still display-sized, with what moving them would take:
+Still display-sized:
 
-- The engine's other screen targets (about 121 MiB at 1920x1080): `kMAIN`, main depth and their copies, the G-buffer, motion
-  vectors, refraction normals and the shadow mask. The vanilla shaders and their ports write and
-  read them through `DynamicResolutionParams` as the top-left rectangle of a display-sized texture. Menu scenes and the post
-  chain draw into the same `kMAIN` and depth at display size after the upscale. Moving them needs the world drawn at ratio 1
-  into render-sized targets (`DynamicResolutionParams` of 1, `BufferDim` and viewports from the target), `kMAIN` and depth
-  split into a render-sized world pair and a display-sized pair for the upscaler's output, menu scenes and post, and every
-  reader after the upscale checked. `kMAIN` and main depth alone are 19 MiB at 1920x1080, so the split would save 10 to
-  17 MiB there; the whole set 67 to 108 MiB.
-- The reflections' `kSSR`, `kSSR_RAW` and `kSSR_BLURRED0` (14 MiB at 1920x1080), at the display size over the reflection
-  divider. The vanilla blur takes its texel size and clamp from the targets' sizes, and the composite samples them at a
-  dynamic-resolution UV, so a render-sized texture would need the divider in the composite to map that UV. A world drawn at
-  ratio 1 reads them unchanged, so they move with `kMAIN`.
-- Terrain Blending's depth targets (32 MiB): they stand in for engine depth and are read with its UVs, so they move with it.
 - Froxel grids (Exponential Height Fog, View Atmosphere): their resolution is a quality setting, not a screen size.
-- Everything after the upscale: the upscaler's output, post-processing, local exposure, motion blur, HDR, Scaleform and the
+- Everything after the upscale: the display pair, post-processing, local exposure, motion blur, HDR, Scaleform and the
   screenshot copy.
 
 ## Candidates

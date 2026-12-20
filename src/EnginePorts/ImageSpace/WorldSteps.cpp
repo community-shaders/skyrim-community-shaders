@@ -19,6 +19,7 @@
 #include "EnginePorts/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Native/WorldPass.h"
 #include "EnginePorts/Targets/TargetRef.h"
+#include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -64,7 +65,8 @@ namespace RenderGraph::Engine::ImageSpace
 			// ENABLESSR is in the engine's SSR defines only while Dynamic Cubemaps is loaded.
 			const auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 			const std::uint32_t ssr = dynamicCubemaps.loaded && a_values.Get(dynamicCubemaps.settings.EnabledSSR) ? 1u : 0u;
-			return WorldKey{ Frame::Vars::WorldSize(a_values), shape->saoLevels, shape->effects, shape->states, ssr, shape->sao };
+			return WorldKey{ Frame::Vars::WorldSize(a_values), WorldSaoLevels(shape->saoLevels), shape->effects, shape->states, ssr, shape->sao,
+				shape->saoLevels > kFocusLevel };
 		}
 
 		void BuildWorldSteps(WorldBuild& a_build);
@@ -104,9 +106,9 @@ namespace RenderGraph::Engine::ImageSpace
 					return true;
 				}
 			case WorldScope::Ssao:
-				// A build without SAO keeps the focus, so it is there in the first frame whose depth of field follows the depth.
+				// A build keeps the focus, so it is there in the first frame whose depth of field follows the depth.
 				if (a_key.effect == kFocusDepthEffect)
-					return a_fields.saoFocus || (a_buildKey && !a_fields.saoDraws);
+					return a_fields.saoFocus || a_buildKey;
 				if (!a_fields.saoDraws)
 					return false;
 				if ((a_key.effect == Effects::ISSAORawAO && !a_fields.saoTemporal) || (a_key.effect == Effects::ISSAORawAONoTemporal && a_fields.saoTemporal))
@@ -226,9 +228,9 @@ namespace RenderGraph::Engine::ImageSpace
 						Add(WorldScope::Ssao, contrast ? E::ISMinifyContrast : E::ISMinify, static_cast<std::uint16_t>(level), std::move(d));
 					}
 				}
-				// In frames without SAO the depth of field's focus distance is all that is read of the camera depth: one texel of this level.
-				if (build.saoLevels > kFocusLevel) {
-					StepDesc d{ .name = "sao.focus", .output = Engine(T::kSAO_CAMERAZ, kFocusLevel) };
+				// The depth of field's focus distance, with or without SAO: one texel, computed from the depth (WorldSteps::focus).
+				if (key.focus) {
+					StepDesc d{ .name = "sao.focus", .output = Owned(world.focus) };
 					d.inputs[0] = depthCopy;
 					Add(WorldScope::Ssao, kFocusDepthEffect, 0, std::move(d));
 				}
@@ -359,7 +361,8 @@ namespace RenderGraph::Engine::ImageSpace
 			a_build.width = main.width;
 			a_build.height = main.height;
 			a_build.saoLevels = a_key.saoLevels;
-			a_build.contrastLevel = ContrastLevel(a_build.saoLevels, main);
+			// The contrast level is by the camera depth's height, which native mode sizes by NativeCameraZExtent.
+			a_build.contrastLevel = ContrastLevel(a_build.saoLevels, RevisionShapeOf(*ProgramInputs(), RE::RENDER_TARGET::kSAO_CAMERAZ));
 			MakeTransient(world.ssrMask, RE::RENDER_TARGET::kNORMAL_TAAMASK_SSRMASK_DOWNSAMPLED, "ImageSpace::SSRMaskDownsampled");
 			if (a_key.sao)
 				MakeTransient(world.saoTemp, RE::RENDER_TARGET::kSAO_TEMP_BLUR, "ImageSpace::SAOBlurTemp");
@@ -564,6 +567,11 @@ namespace RenderGraph::Engine::ImageSpace
 		return *levels.get();
 	}
 
+	std::uint32_t WorldSaoLevels(std::uint32_t a_engine)
+	{
+		return Native::Active() ? (std::min)(a_engine, Targets::kNativeCameraZLevels) : a_engine;
+	}
+
 	void DeclareWorldSteps()
 	{
 		auto& world = World();
@@ -578,6 +586,16 @@ namespace RenderGraph::Engine::ImageSpace
 		declareSao(world.sao, RE::RENDER_TARGET::kSAO, "ImageSpace::SAO");
 		declareSao(world.saoHistory[0], RE::RENDER_TARGET::kSAO_RAWAO, "ImageSpace::SAORawAO0");
 		declareSao(world.saoHistory[1], RE::RENDER_TARGET::kSAO_RAWAO, "ImageSpace::SAORawAO1");
+		// Kept, so a frame whose focus step does not run reads the last distance.
+		const auto camera = static_cast<std::int32_t>(RE::RENDER_TARGET::kSAO_CAMERAZ);
+		DeclareKept(world.focus, "ImageSpace::Focus", Frame::DependsOn(Frame::Vars::DisplaySize()), [camera](const Frame::Inputs&, D3D11_TEXTURE2D_DESC& a_desc) {
+			if (!OwnedDescLike(camera, a_desc, nullptr))
+				return false;
+			a_desc.Width = a_desc.Height = a_desc.MipLevels = 1;
+			a_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+			a_desc.MiscFlags = 0;
+			return true;
+		});
 		// EnabledSSR picks the SSR raymarch's program, so its change registers the clients again with a revision. The steps' outputs
 		// take the world's shapes, so they follow the render size too. The ratios are no
 		// dependency: the render-size viewports are latched at each draw.

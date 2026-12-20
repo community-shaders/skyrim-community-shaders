@@ -60,7 +60,6 @@ ISSAOCOMPOSITE_ORG_RESOURCES(ORG_RESOURCE)
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/PreExposure.hlsli"
-#include "Common/ScreenTarget.hlsli"
 #include "Common/SharedData.hlsli"
 
 typedef VS_OUTPUT PS_INPUT;
@@ -132,7 +131,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float2 screenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
 	float ao = SAOTex.Sample(SAOSampler, screenPosition).x;
-	float4 sourceColor = sourceTex.SampleLevel(sourceSampler, ScreenTargetUv(screenPosition, sourceTex), 0);
+	float4 sourceColor = sourceTex.SampleLevel(sourceSampler, screenPosition, 0);
 
 	float4 composedColor = sourceColor;
 

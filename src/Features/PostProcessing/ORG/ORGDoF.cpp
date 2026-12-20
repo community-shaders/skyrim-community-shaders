@@ -1,4 +1,5 @@
 // volk must precede every Vulkan header in this translation unit.
+#include "RenderGraph/Frame/Variables.h"
 #include <rhi_interop_vulkan.h>
 
 #include "Features/PostProcessing/ORGPostEffect.h"
@@ -125,13 +126,13 @@ namespace ORGPostChain
 				depth = SceneDepth();
 				if (!depth)
 					return "the main depth cannot be imported";
-				// As DoF::Draw, sized for kMAIN_COPY, since the graph path does not make the D3D11 output. Its adopted size.
-				namespace Targets = RenderGraph::Engine::Targets;
-				const auto mainCopyDesc = Targets::Desc(Targets::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN_COPY)));
-				if (!mainCopyDesc.Width || !mainCopyDesc.Height)
-					return "kMAIN_COPY is missing";
+				// As DoF::Draw, sized for the image the chain draws: the display's adopted size. kMAIN_COPY, which DoF::Draw sizes by, is
+				// a world target, at the render size in native mode.
+				const auto display = RenderGraph::Frame::Vars::Adopted(RenderGraph::Frame::Vars::DisplaySize());
+				if (!display.width || !display.height)
+					return "the display size is not known yet";
 				// Target Focus without a target still gives whole constants: a 1 mm lens and no near blur, so the image barely changes.
-				frame = dof.PrepareFrame(static_cast<float>(mainCopyDesc.Width), static_cast<float>(mainCopyDesc.Height));
+				frame = dof.PrepareFrame(static_cast<float>(display.width), static_cast<float>(display.height));
 
 				shape = {};
 				if (frame.constants.BokehMode == 1) {
