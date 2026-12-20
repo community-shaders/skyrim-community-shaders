@@ -21,6 +21,7 @@
 #include "Utils/Switches.h"
 
 #include <DirectXTex.h>
+#include <d3d11_4.h>
 #include <d3dcompiler.h>
 
 #include <chrono>
@@ -1112,8 +1113,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			winrt::com_ptr<ID3D11RenderTargetView> rtv;
 			org::OwnedDescriptorBinding binding;
 			winrt::com_ptr<ID3D11ShaderResourceView> srv;  // a UI layer's: the view the Scaleform displays hold (UiLayerView)
-			winrt::com_ptr<ID3D11Query> done;  // ends the side device's work on the texture
-			std::uint64_t shownFrame = 0;      // the last frame whose ImGui pass or displays read it
+			std::uint64_t shownFrame = 0;                  // the last frame whose ImGui pass or displays read it
 			UINT width = 0, height = 0;
 		};
 
@@ -1128,10 +1128,20 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			std::array<NativeSlot, 3> slots;
 			int newest = -1;   // the texture shown, or none
 			int pending = -1;  // the texture the side device is writing
+			// Signalled after the side device's work on the pending texture. A fence, not an event query: D3D11On12 points a query
+			// ended before a later ExecuteCommandList at whatever batch is being recorded when it is asked, so while lists keep running
+			// (each ring's compose, plugins' updates and compute) a DONOTFLUSH query never reads done.
+			winrt::com_ptr<ID3D11Fence> fence;
+			std::uint64_t fenceValue = 0;
+			std::uint64_t pendingSince = 0;  // the frame the pending texture's work was sent in
+			bool warnedStuck = false;
 			std::vector<winrt::com_ptr<ID3D11CommandList>> composed;  // the lists newest or pending shows; held, as a freed list's address is reused
-			bool failed = false;                       // a ring texture could not be made: nothing is shown from then on
+			bool failed = false;                                      // a ring texture or its fence could not be made: nothing is shown from then on
 			int layer = -1;                            // the UI layer it shows, or -1 for the top overlay
 		};
+
+		/** @brief Frames a ring texture may stay pending before PrepareRing warns that the side device never finishes it. */
+		constexpr std::uint64_t kStuckFrames = 300;
 
 		NativeRing& Ring()
 		{
@@ -1171,9 +1181,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			auto* side = Side();
 			const auto name = a_ring.layer < 0 ? fmt::format("ForeignDraws::NativeOverlay{}", a_index) : fmt::format("ForeignDraws::UiLayer{}.{}", a_ring.layer, a_index);
 			auto backing = side->MakeRingTexture(name.c_str(), a_width, a_height);
-			D3D11_QUERY_DESC query{ D3D11_QUERY_EVENT, 0 };
 			if (!backing || FAILED(side->device->CreateRenderTargetView(backing->texture.get(), nullptr, a_slot.rtv.put())) ||
-				FAILED(side->device->CreateQuery(&query, a_slot.done.put())) ||
 				(a_ring.layer >= 0 && FAILED(side->device->CreateShaderResourceView(backing->texture.get(), nullptr, a_slot.srv.put())))) {
 				logger::warn("[ORG] foreign draws: native texture {} ({}x{}) could not be made", name, a_width, a_height);
 				a_slot = {};
@@ -1367,13 +1375,18 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		 * newer lists) or every other slot is still read. A UI layer's ring with nothing to show gives its textures back once the
 		 * GPU finished the frames that read them.
 		 */
-		int PrepareRing(NativeRing& a_ring, const std::vector<winrt::com_ptr<ID3D11CommandList>>& a_lists, ID3D11DeviceContext* a_immediate)
+		int PrepareRing(NativeRing& a_ring, const std::vector<winrt::com_ptr<ID3D11CommandList>>& a_lists)
 		{
 			if (a_ring.failed)
 				return -1;
 			if (a_ring.pending >= 0) {
-				BOOL done = FALSE;
-				if (a_immediate->GetData(a_ring.slots[a_ring.pending].done.get(), &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && done) {
+				// Native frames finish in a few frames; a texture the side device never finishes freezes what the ring shows.
+				if (const std::uint64_t frame = ::RenderGraph::FrameClock::BeginFrame(); !a_ring.warnedStuck && frame > a_ring.pendingSince + kStuckFrames) {
+					a_ring.warnedStuck = true;
+					logger::warn("[ORG] foreign draws: the side device has not finished {} after {} frames; other plugins' draws shown there stop changing",
+						a_ring.layer < 0 ? std::string("the overlay texture") : fmt::format("UI layer {}'s texture", a_ring.layer), kStuckFrames);
+				}
+				if (a_ring.fence->GetCompletedValue() >= a_ring.fenceValue) {
 					const int finished = std::exchange(a_ring.pending, -1);
 					// The lists went away while it was written: nothing is shown.
 					if (!a_ring.composed.empty())
@@ -1410,7 +1423,17 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			auto* side = Side();
 			auto* immediate = side->immediate.get();
 			auto& composer = GetState().composer;
-			if (!EnsureSlot(a_ring, a_ring.slots[a_target], a_target, a_width, a_height)) {
+			winrt::com_ptr<ID3D11DeviceContext4> signaller;
+			if (!a_ring.fence) {
+				winrt::com_ptr<ID3D11Device5> device;
+				if (FAILED(side->device->QueryInterface(IID_PPV_ARGS(device.put()))) ||
+					FAILED(device->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(a_ring.fence.put())))) {
+					a_ring.fence = nullptr;
+					logger::warn("[ORG] foreign draws: the side device cannot make a fence to tell when a native texture is written");
+				}
+			}
+			if (!a_ring.fence || FAILED(immediate->QueryInterface(IID_PPV_ARGS(signaller.put()))) ||
+				!EnsureSlot(a_ring, a_ring.slots[a_target], a_target, a_width, a_height)) {
 				a_ring.failed = true;
 				if (a_ring.layer < 0)
 					logger::warn("[ORG] foreign draws: other plugins' overlays are not shown in native mode from now on");
@@ -1459,8 +1482,9 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 			if (SUCCEEDED(context->FinishCommandList(FALSE, copy.put())))
 				immediate->ExecuteCommandList(copy.get(), FALSE);
 			side->EndUse(*slot.backing);
-			immediate->End(slot.done.get());
+			signaller->Signal(a_ring.fence.get(), ++a_ring.fenceValue);
 			a_ring.pending = a_target;
+			a_ring.pendingSince = ::RenderGraph::FrameClock::BeginFrame();
 			a_ring.composed = std::move(a_input.lists);
 			if (a_ring.layer < 0) {
 				static std::once_flag s_firstCompose;
@@ -1522,7 +1546,7 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		std::vector<std::unique_lock<std::mutex>> locks;
 		const auto prepare = [&](NativeRing& a_ring, RingInput&& a_input) {
 			locks.emplace_back(a_ring.lock);
-			if (const int target = PrepareRing(a_ring, a_input.lists, immediate); target >= 0)
+			if (const int target = PrepareRing(a_ring, a_input.lists); target >= 0)
 				jobs.push_back({ &a_ring, target, std::move(a_input) });
 		};
 		prepare(Ring(), std::move(top));
@@ -1647,6 +1671,85 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 	{
 		std::mutex g_shotLock;
 		std::filesystem::path g_shotPath;
+
+		/**
+		 * @brief Native mode has no D3D11 back buffer to save, so a presented shot is the plugins' draws alone: the newest texture of
+		 * each UI layer, in order, then the top overlay's over them, blended as the frame draws them and saved with straight alpha.
+		 * Layers hold premultiplied colour, the top overlay straight alpha. With nothing shown it is a clear image at the overlay
+		 * target's size and a_drawn is false. Render thread.
+		 */
+		HRESULT CaptureNativeOverlays(DirectX::ScratchImage& a_out, bool& a_drawn)
+		{
+			auto* side = Side();
+			if (!side)
+				return E_POINTER;
+			std::vector<float> sum;  // premultiplied RGBA
+			UINT width = 0, height = 0;
+			const auto add = [&](NativeRing& a_ring) -> HRESULT {
+				std::lock_guard guard(a_ring.lock);
+				if (a_ring.newest < 0 || !a_ring.slots[a_ring.newest].backing)
+					return S_OK;
+				auto& texture = *a_ring.slots[a_ring.newest].backing;
+				DirectX::ScratchImage captured;
+				side->BeginUse(texture);
+				const HRESULT result = DirectX::CaptureTexture(side->device.get(), side->immediate.get(), texture.texture.get(), captured);
+				side->EndUse(texture);
+				side->immediate->Flush();
+				if (FAILED(result))
+					return result;
+				const DirectX::Image& source = *captured.GetImage(0, 0, 0);
+				if (source.format != DXGI_FORMAT_R8G8B8A8_UNORM)
+					return E_UNEXPECTED;
+				if (sum.empty()) {
+					width = static_cast<UINT>(source.width);
+					height = static_cast<UINT>(source.height);
+					sum.assign(std::size_t(width) * height * 4, 0.0f);
+				} else if (source.width != width || source.height != height)
+					return S_OK;  // a texture of a size the overlay target left: not part of this frame
+				const bool premultiplied = a_ring.layer >= 0;
+				for (UINT y = 0; y < height; ++y) {
+					const std::uint8_t* row = source.pixels + std::size_t(y) * source.rowPitch;
+					float* out = sum.data() + std::size_t(y) * width * 4;
+					for (UINT x = 0; x < width; ++x, row += 4, out += 4) {
+						const float alpha = row[3] / 255.0f;
+						const float scale = premultiplied ? 1.0f / 255.0f : alpha / 255.0f;
+						for (int c = 0; c < 3; ++c)
+							out[c] = row[c] * scale + out[c] * (1.0f - alpha);
+						out[3] = alpha + out[3] * (1.0f - alpha);
+					}
+				}
+				return S_OK;
+			};
+			for (auto& layer : LayerRings())
+				if (const HRESULT result = add(layer); FAILED(result))
+					return result;
+			if (const HRESULT result = add(Ring()); FAILED(result))
+				return result;
+			a_drawn = false;
+			if (sum.empty()) {
+				D3D11_VIEWPORT viewport{};
+				if (!OverlayTarget(viewport))
+					return E_FAIL;
+				width = static_cast<UINT>(viewport.Width);
+				height = static_cast<UINT>(viewport.Height);
+				sum.assign(std::size_t(width) * height * 4, 0.0f);
+			}
+			if (const HRESULT result = a_out.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1); FAILED(result))
+				return result;
+			const DirectX::Image& target = *a_out.GetImage(0, 0, 0);
+			for (UINT y = 0; y < height; ++y) {
+				std::uint8_t* row = target.pixels + std::size_t(y) * target.rowPitch;
+				const float* in = sum.data() + std::size_t(y) * width * 4;
+				for (UINT x = 0; x < width; ++x, row += 4, in += 4) {
+					const float alpha = std::clamp(in[3], 0.0f, 1.0f);
+					for (int c = 0; c < 3; ++c)
+						row[c] = static_cast<std::uint8_t>(std::clamp(alpha > 0.0f ? in[c] / alpha : 0.0f, 0.0f, 1.0f) * 255.0f + 0.5f);
+					row[3] = static_cast<std::uint8_t>(alpha * 255.0f + 0.5f);
+					a_drawn |= row[3] != 0;
+				}
+			}
+			return S_OK;
+		}
 	}
 
 	void RequestPresentedShot(std::filesystem::path a_path)
@@ -1667,17 +1770,9 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		winrt::com_ptr<ID3D11Texture2D> backBuffer;
 		DirectX::ScratchImage image;
 		HRESULT result = E_POINTER;
+		bool drawn = true;
 		if (NativeSide()) {
-			// Native mode has no D3D11 back buffer: the newest overlay texture instead, the plugins' overlays alone (straight alpha).
-			auto& ring = Ring();
-			std::lock_guard guard(ring.lock);
-			if (auto* side = Side(); side && ring.newest >= 0 && ring.slots[ring.newest].backing) {
-				auto& texture = *ring.slots[ring.newest].backing;
-				side->BeginUse(texture);
-				result = DirectX::CaptureTexture(side->device.get(), side->immediate.get(), texture.texture.get(), image);
-				side->EndUse(texture);
-				side->immediate->Flush();
-			}
+			result = CaptureNativeOverlays(image, drawn);
 		} else {
 			result = a_swapChain ? a_swapChain->GetBuffer(0, IID_PPV_ARGS(backBuffer.put())) : E_POINTER;
 			if (SUCCEEDED(result))
@@ -1685,7 +1780,10 @@ float4 PSMain(float4 pos : SV_Position) : SV_Target
 		}
 		if (SUCCEEDED(result))
 			result = DirectX::SaveToWICFile(*image.GetImage(0, 0, 0), DirectX::WIC_FLAGS_FORCE_SRGB, DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), path.c_str());
-		logger::info("[TEST] presented shot {}: {}", path.string(), SUCCEEDED(result) ? "saved" : fmt::format("failed ({:#x})", static_cast<std::uint32_t>(result)));
+		std::string outcome = drawn ? "saved" : "saved, without any plugin draw";
+		if (FAILED(result))
+			outcome = fmt::format("failed ({:#x})", static_cast<std::uint32_t>(result));
+		logger::info("[TEST] presented shot {}: {}", path.string(), outcome);
 	}
 
 	void Install()
