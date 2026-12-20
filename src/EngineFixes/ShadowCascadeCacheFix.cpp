@@ -99,6 +99,8 @@ void ShadowCascadeCacheFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor&
 	camera->Update(updateData);
 
 	// Cull to the drawn square, not the view slice, so the margin holds every caster it will show.
+	// The engine's own near plane is kept as it is: casters between it and the sun (tree canopies
+	// above a low camera) are still drawn, flattened onto the near plane, and must not be culled.
 	auto& planes = CullPlanes(desc);
 	const auto centre = right * fit.u + up * fit.v + view * fit.w;
 	uint32_t inside = 0;
@@ -106,17 +108,15 @@ void ShadowCascadeCacheFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor&
 		inside += SignedDistance(plane, centre) >= 0.0f;
 	const float sign = inside >= 3 ? 1.0f : -1.0f;
 
-	const float depthMin = depth + frustum.fNear, depthMax = depth + frustum.fFar;
+	using A = RE::NiFrustumPlanes::ActivePlane;
+	const float depthMax = depth + frustum.fFar;
 	using P = RE::NiFrustumPlanes::Planes;
-	planes.cullingPlanes[P::kNear] = InsidePlane(view, depthMin, sign);
 	planes.cullingPlanes[P::kFar] = InsidePlane(view * -1.0f, -depthMax, sign);
 	planes.cullingPlanes[P::kLeft] = InsidePlane(right, u - halfExtent, sign);
 	planes.cullingPlanes[P::kRight] = InsidePlane(right * -1.0f, -(u + halfExtent), sign);
 	planes.cullingPlanes[P::kTop] = InsidePlane(up * -1.0f, -(v + halfExtent), sign);
 	planes.cullingPlanes[P::kBottom] = InsidePlane(up, v - halfExtent, sign);
-	planes.activePlanes.set(RE::NiFrustumPlanes::ActivePlane::kNear, RE::NiFrustumPlanes::ActivePlane::kFar,
-		RE::NiFrustumPlanes::ActivePlane::kLeft, RE::NiFrustumPlanes::ActivePlane::kRight,
-		RE::NiFrustumPlanes::ActivePlane::kTop, RE::NiFrustumPlanes::ActivePlane::kBottom);
+	planes.activePlanes.set(A::kFar, A::kLeft, A::kRight, A::kTop, A::kBottom);
 	desc.cullingProcess->doCustomCullPlanes = true;
 
 	state.u = u;
