@@ -115,6 +115,8 @@ namespace StreamlineDetail
 		// Written from the render thread in EvaluateFSRFrameGen and read at present, so it is
 		// atomic rather than a plain bool like the DLSS-G flag above.
 		std::atomic<bool> fsrfgPreparedThisFrame{ false };
+		// Why the frame prepared nothing for FSR-FG, for the log line when the inputs stop. Static strings only.
+		std::atomic<const char*> fsrfgSkipReason{ nullptr };
 
 	};
 

@@ -176,8 +176,10 @@ void Upscaling::PrepareFrameGeneration(ID3D11Resource* a_hudlessColor)
 	const auto fgMethod = GetFrameGenMethod();
 	if (!FrameGen::ActivePresenter().Surface().ready ||
 		(fgMethod == FrameGenMethod::kFSR &&
-		 !FrameGen::Controller::GetSingleton()->IsFSRPresenterReady()))
+		 !FrameGen::Controller::GetSingleton()->IsFSRPresenterReady())) {
+		Streamline::NoteFrameGenSkip("the presenter is not ready");
 		return;
+	}
 
 	auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 	// Engine target fields can be tripwire handles: Streamline takes the wrapped objects.
@@ -222,7 +224,9 @@ void Upscaling::PrepareFrameGeneration(ID3D11Resource* a_hudlessColor)
 					(uint32_t)displaySize.x, (uint32_t)displaySize.y, jitter.x, jitter.y, depthIsCopy);
 			}
 		}
-	} else if (fgMethod == FrameGenMethod::kFSR && gameplay) {
+	} else if (fgMethod == FrameGenMethod::kFSR && !gameplay) {
+		Streamline::NoteFrameGenSkip("the game is paused, or the main menu or a loading screen is open");
+	} else if (fgMethod == FrameGenMethod::kFSR) {
 		const auto displaySize = Util::DisplaySize();
 		const auto renderSize = Util::ConvertToDynamic(displaySize, true);
 		auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
