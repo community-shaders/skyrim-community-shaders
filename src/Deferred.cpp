@@ -182,10 +182,15 @@ void Deferred::SetupResources()
 
 		// Comparison sampler for the captured sun shadow map. The engine stores
 		// shadows with LESS_EQUAL, matching ExponentialHeightFog's shadow sampler.
+		// Optional for reflected caustics: a rejected sampler must not abort Deferred setup.
 		samplerDesc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
 		samplerDesc.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
-		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, &shadowSampler));
-		Util::SetResourceName(shadowSampler, "Deferred::ShadowSampler");
+		if (SUCCEEDED(device->CreateSamplerState(&samplerDesc, &shadowSampler)) && shadowSampler) {
+			Util::SetResourceName(shadowSampler, "Deferred::ShadowSampler");
+		} else {
+			shadowSampler = nullptr;
+			logger::error("[Deferred] Failed to create shadow comparison sampler; reflected caustics shadowing disabled");
+		}
 	}
 
 	// Directional shadow structured buffer (t98): CPU-written each frame, read-only on GPU.

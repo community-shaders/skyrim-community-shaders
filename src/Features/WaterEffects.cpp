@@ -668,6 +668,7 @@ const WaterEffects::WaterMeshCacheEntry* WaterEffects::GetWaterMeshEntry(const R
 	const auto counts = a_shape->GetTrishapeRuntimeData();
 	const void* rawVertex = renderer ? renderer->rawVertexData : nullptr;
 	const void* rawIndex = renderer ? renderer->rawIndexData : nullptr;
+	const auto& shapeWorld = a_shape->world;
 
 	WaterMeshCacheEntry* entry = nullptr;
 	for (auto& candidate : waterMeshCache) {
@@ -676,6 +677,7 @@ const WaterEffects::WaterMeshCacheEntry* WaterEffects::GetWaterMeshEntry(const R
 		if (candidate.rendererData == renderer &&
 			candidate.rawVertexData == rawVertex &&
 			candidate.rawIndexData == rawIndex &&
+			candidate.world == shapeWorld &&
 			candidate.vertexCount == counts.vertexCount &&
 			candidate.triangleCount == counts.triangleCount)
 			return &candidate;
@@ -697,6 +699,7 @@ const WaterEffects::WaterMeshCacheEntry* WaterEffects::GetWaterMeshEntry(const R
 	entry->rendererData = renderer;
 	entry->rawVertexData = rawVertex;
 	entry->rawIndexData = rawIndex;
+	entry->world = shapeWorld;
 	entry->vertexCount = counts.vertexCount;
 	entry->triangleCount = counts.triangleCount;
 	entry->triangles.clear();
@@ -895,41 +898,39 @@ void WaterEffects::SnapshotWaterSurfaces()
 
 	// An activator surface and a waterObjects surface can describe the same water. The activator
 	// bounds centre can differ from the engine water mesh plane by up to half the bounds thickness,
-	// so match with a height tolerance and overlapping footprints; prefer the engine water object.
+	// so match with a height tolerance and equivalent footprint bounds; prefer the engine water
+	// object. Partial overlaps are kept so their uncovered areas still reach the mask and pairs.
 	constexpr float kActivatorDuplicateZTolerance = 64.0f;
-	auto forEachFootprintProbe = [](const WaterSurfaceSnapshot& a_surface, auto&& a_fn) {
-		if (!a_surface.rects.empty()) {
-			for (const auto& rect : a_surface.rects) {
-				const float halfX = 0.5f * rect.WorldHalfX();
-				const float halfY = 0.5f * rect.WorldHalfY();
-				a_fn(rect.centerX, rect.centerY);
-				a_fn(rect.centerX - halfX, rect.centerY);
-				a_fn(rect.centerX + halfX, rect.centerY);
-				a_fn(rect.centerX, rect.centerY - halfY);
-				a_fn(rect.centerX, rect.centerY + halfY);
-			}
-		} else if (a_surface.hasSphere) {
-			const float radius = 0.5f * a_surface.sphereRadius;
-			a_fn(a_surface.sphereX, a_surface.sphereY);
-			a_fn(a_surface.sphereX - radius, a_surface.sphereY);
-			a_fn(a_surface.sphereX + radius, a_surface.sphereY);
-			a_fn(a_surface.sphereX, a_surface.sphereY - radius);
-			a_fn(a_surface.sphereX, a_surface.sphereY + radius);
+	auto surfaceBounds = [](const WaterSurfaceSnapshot& a_surface, float& a_minX, float& a_maxX, float& a_minY, float& a_maxY) {
+		a_minX = a_minY = std::numeric_limits<float>::max();
+		a_maxX = a_maxY = -std::numeric_limits<float>::max();
+		for (const auto& rect : a_surface.rects) {
+			const float ex = std::abs(rect.rot[0]) * rect.halfX + std::abs(rect.rot[2]) * rect.halfY;
+			const float ey = std::abs(rect.rot[1]) * rect.halfX + std::abs(rect.rot[3]) * rect.halfY;
+			a_minX = std::min(a_minX, rect.centerX - ex);
+			a_maxX = std::max(a_maxX, rect.centerX + ex);
+			a_minY = std::min(a_minY, rect.centerY - ey);
+			a_maxY = std::max(a_maxY, rect.centerY + ey);
 		}
+		if (a_surface.hasSphere) {
+			a_minX = std::min(a_minX, a_surface.sphereX - a_surface.sphereRadius);
+			a_maxX = std::max(a_maxX, a_surface.sphereX + a_surface.sphereRadius);
+			a_minY = std::min(a_minY, a_surface.sphereY - a_surface.sphereRadius);
+			a_maxY = std::max(a_maxY, a_surface.sphereY + a_surface.sphereRadius);
+		}
+		return a_minX <= a_maxX && a_minY <= a_maxY;
 	};
-	auto surfacesOverlap = [&](const WaterSurfaceSnapshot& a_lhs, const WaterSurfaceSnapshot& a_rhs) {
-		bool overlap = false;
-		forEachFootprintProbe(a_lhs, [&](float a_x, float a_y) {
-			if (!overlap && a_rhs.Contains(a_x, a_y))
-				overlap = true;
-		});
-		if (overlap)
-			return true;
-		forEachFootprintProbe(a_rhs, [&](float a_x, float a_y) {
-			if (!overlap && a_lhs.Contains(a_x, a_y))
-				overlap = true;
-		});
-		return overlap;
+	auto surfacesCoverEquivalent = [&](const WaterSurfaceSnapshot& a_lhs, const WaterSurfaceSnapshot& a_rhs) {
+		float lhsMinX, lhsMaxX, lhsMinY, lhsMaxY;
+		float rhsMinX, rhsMaxX, rhsMinY, rhsMaxY;
+		if (!surfaceBounds(a_lhs, lhsMinX, lhsMaxX, lhsMinY, lhsMaxY) ||
+			!surfaceBounds(a_rhs, rhsMinX, rhsMaxX, rhsMinY, rhsMaxY))
+			return false;
+		constexpr float kBoundsTolerance = 64.0f;
+		return std::abs(lhsMinX - rhsMinX) <= kBoundsTolerance &&
+		       std::abs(lhsMaxX - rhsMaxX) <= kBoundsTolerance &&
+		       std::abs(lhsMinY - rhsMinY) <= kBoundsTolerance &&
+		       std::abs(lhsMaxY - rhsMaxY) <= kBoundsTolerance;
 	};
 
 	for (const auto& surface : waterActivatorSurfaces) {
@@ -939,7 +940,7 @@ void WaterEffects::SnapshotWaterSurfaces()
 		for (const auto& existing : waterSurfaceSnapshot) {
 			if (std::abs(existing.surfaceZ - surface.surfaceZ) > kActivatorDuplicateZTolerance)
 				continue;
-			if (surfacesOverlap(existing, surface)) {
+			if (surfacesCoverEquivalent(existing, surface)) {
 				duplicate = true;
 				break;
 			}
@@ -1779,16 +1780,29 @@ void WaterEffects::BvhWorkerLoop()
 		std::vector<BvhNodeGpu> outNodes;
 		float outOrigin[3] = {};
 		float outStep[3] = { 1.0f, 1.0f, 1.0f };
-		BuildBvhCpu(std::move(input), outTris, outNodes, outOrigin, outStep);
+		bool buildFailed = false;
+		try {
+			BuildBvhCpu(std::move(input), outTris, outNodes, outOrigin, outStep);
+		} catch (...) {
+			buildFailed = true;
+		}
 
 		std::lock_guard<std::mutex> lock(bvhMutex);
-		bvhResultTris = std::move(outTris);
-		bvhResultNodes = std::move(outNodes);
-		for (int k = 0; k < 3; ++k) {
-			bvhResultOrigin[k] = outOrigin[k];
-			bvhResultStep[k] = outStep[k];
+		if (buildFailed) {
+			bvhResultTris.clear();
+			bvhResultNodes.clear();
+			std::fill_n(bvhResultOrigin, 3, 0.0f);
+			std::fill_n(bvhResultStep, 3, 1.0f);
+		} else {
+			bvhResultTris = std::move(outTris);
+			bvhResultNodes = std::move(outNodes);
+			for (int k = 0; k < 3; ++k) {
+				bvhResultOrigin[k] = outOrigin[k];
+				bvhResultStep[k] = outStep[k];
+			}
 		}
 		bvhResultSceneStamp = jobSceneStamp;
+		bvhResultFailed = buildFailed;
 		bvhResultReady = true;
 	}
 }
@@ -1800,6 +1814,7 @@ void WaterEffects::PumpBvhResult()
 	float origin[3] = {};
 	float step[3] = { 1.0f, 1.0f, 1.0f };
 	std::uint32_t resultSceneStamp = 0;
+	bool resultFailed = false;
 	{
 		std::lock_guard<std::mutex> lock(bvhMutex);
 		if (!bvhResultReady)
@@ -1811,11 +1826,21 @@ void WaterEffects::PumpBvhResult()
 			step[k] = bvhResultStep[k];
 		}
 		resultSceneStamp = bvhResultSceneStamp;
+		resultFailed = bvhResultFailed;
+		bvhResultFailed = false;
 		bvhResultReady = false;
 	}
 	bvhJobInFlight = false;
 	if (resultSceneStamp != bvhSceneStamp)
 		return;
+	if (resultFailed) {
+		logger::error("[WaterEffects] Caustics BVH build failed");
+		bvhReady = false;
+		bvhTriCount = 0;
+		bvhNodeCount = 0;
+		bvhHasCameraCoverage = false;
+		return;
+	}
 
 	const auto triCapacity = NextPow2(static_cast<std::uint32_t>(gpuTris.size()));
 	const auto nodeCapacity = NextPow2(static_cast<std::uint32_t>(nodes.size()));
@@ -2378,7 +2403,6 @@ void WaterEffects::UpdatePointLightCB()
 	std::sort(ranked.begin(), ranked.end(), [](const RankedRect& a, const RankedRect& b) { return a.dist2 < b.dist2; });
 
 	int surfaceCount = 0;
-	std::array<int, PointLightSlots> pairCounts{};
 	for (size_t k = 0; k < ranked.size() && surfaceCount < PointLightSurfaceSlots; ++k) {
 		const auto& entry = ranked[k];
 		const auto& rect = entry.rect;
@@ -2390,6 +2414,12 @@ void WaterEffects::UpdatePointLightCB()
 		data.SurfaceKinds[surfaceCount][0] = rect.kind;
 		for (int i = 0; i < 4; ++i)
 			data.SurfaceRot[surfaceCount][i] = rect.rot[i];
+		++surfaceCount;
+	}
+
+	std::array<int, PointLightSlots> pairCounts{};
+	for (const auto& entry : ranked) {
+		const auto& rect = entry.rect;
 		for (int li = 0; li < lightCount; ++li) {
 			if ((entry.lightMask & (1u << li)) == 0u)
 				continue;
@@ -2399,10 +2429,12 @@ void WaterEffects::UpdatePointLightCB()
 			if (lightAbove <= 0.0f || lightAbove > light.reach || pairCount >= PointLightSurfaceSlots)
 				continue;
 			auto& pair = data.Pairs[static_cast<size_t>(li * PointLightSurfaceSlots + pairCount)];
-			for (int i = 0; i < 4; ++i) {
-				pair.Surface[i] = data.Surfaces[surfaceCount][i];
+			pair.Surface[0] = rect.centerX;
+			pair.Surface[1] = rect.centerY;
+			pair.Surface[2] = rect.halfX;
+			pair.Surface[3] = rect.halfY;
+			for (int i = 0; i < 4; ++i)
 				pair.Rotation[i] = rect.rot[i];
-			}
 			pair.Params[0] = entry.surfaceZ;
 			pair.Params[1] = lightAbove;
 			pair.Params[2] = rect.kind;
@@ -2413,7 +2445,6 @@ void WaterEffects::UpdatePointLightCB()
 			pair.Velocity[3] = 0.0f;
 			++pairCount;
 		}
-		++surfaceCount;
 	}
 	int totalPairCount = 0;
 	for (int li = 0; li < PointLightSlots; ++li) {
@@ -2431,7 +2462,7 @@ void WaterEffects::UpdatePointLightCB()
 
 void WaterEffects::ClearShaderCache()
 {
-	ReleaseCausticsPipeline();
+	causticsPipelineResetPending.store(true, std::memory_order_release);
 }
 
 void WaterEffects::ReleaseCausticsPipeline()
@@ -2584,6 +2615,8 @@ bool WaterEffects::EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a
 
 void WaterEffects::RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dispatchY)
 {
+	if (causticsPipelineResetPending.exchange(false, std::memory_order_acq_rel))
+		ReleaseCausticsPipeline();
 	auto* context = globals::d3d::context;
 	ID3D11ShaderResourceView* nullSrv = nullptr;
 	auto clearResult = [&]() {
@@ -2602,7 +2635,21 @@ void WaterEffects::RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dis
 
 	const std::uint32_t width = a_dispatchX * 8u;
 	const std::uint32_t height = a_dispatchY * 8u;
-	if (!EnsureCausticsPipeline(width, height, width * height)) {
+	bool pipelineReady = false;
+	try {
+		pipelineReady = EnsureCausticsPipeline(width, height, width * height);
+	} catch (const std::exception& e) {
+		logger::error("[WaterEffects] Failed to create caustics pipeline: {}", e.what());
+		causticsPipelineFailed = true;
+		clearResult();
+		return;
+	} catch (...) {
+		logger::error("[WaterEffects] Failed to create caustics pipeline");
+		causticsPipelineFailed = true;
+		clearResult();
+		return;
+	}
+	if (!pipelineReady) {
 		clearResult();
 		return;
 	}
@@ -2716,7 +2763,8 @@ void WaterEffects::BindCompute()
 		data.FlowMap[3] = flowParams.w;
 		const bool hasSunShadow = globals::deferred != nullptr &&
 		                          globals::deferred->GetDirectionalShadowMap() != nullptr &&
-		                          globals::deferred->directionalShadowLights != nullptr;
+		                          globals::deferred->directionalShadowLights != nullptr &&
+		                          globals::deferred->shadowSampler != nullptr;
 		data.Frame[0] = hasSunShadow ? 1.0f : 0.0f;
 		data.Frame[1] = (waterMaskReady && waterMaskView && waterCellHeightView) ? 1.0f : 0.0f;
 		data.Bvh[0] = (bvhReady && bvhTriBuffer && bvhNodeBuffer) ? 1.0f : 0.0f;

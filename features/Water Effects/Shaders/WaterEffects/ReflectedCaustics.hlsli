@@ -194,15 +194,19 @@ bool TryGetWaterSurfaceZ(float2 absoluteWorldXY, out float waterZAbsolute)
 // Per-cell water plane velocity (world XY units per second) stored beside the heightfield mask.
 Texture2D<float2> ShoreWaterVelocity : register(t104);
 
-float2 GetWaterVelocity(float2 absoluteWorldXY)
-{
-	int2 slot, texel;
-	GetWaterMaskTexel(absoluteWorldXY, slot, texel);
-	return ShoreWaterVelocity.Load(int3(texel, 0));
-}
-
 // Per-cell record: .x = water height, .y = tile state: 0 not built, 1 built unknown, 2 built dry, 3 built with water.
 Texture2D<float2> ShoreWaterHeight : register(t76);
+
+float2 GetWaterVelocity(float2 absoluteWorldXY)
+{
+	if (ShoreCausticsFrame.y < 0.5)
+		return float2(0.0, 0.0);
+	int2 slot, texel;
+	GetWaterMaskTexel(absoluteWorldXY, slot, texel);
+	if (ShoreWaterHeight.Load(int3(slot, 0)).y <= 0.5)
+		return float2(0.0, 0.0);
+	return ShoreWaterVelocity.Load(int3(texel, 0));
+}
 
 struct ShoreBvhTri
 {
@@ -707,11 +711,9 @@ namespace WaterEffects
 				bool tileValid = false;
 				const bool found = TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, surfaceZAbsolute, cellDataValid, tileValid);
 				if (!found) {
-					// A built mask tile is authoritative: a dry texel means no exposed water at the first
-					// projected point, so skip the surface rectangle scan that otherwise runs per pixel on land.
-					if (cellDataValid && tileValid)
-						return false;
-					// Placed basins in dry cells miss the heightfield; the rectangle intersection is already exact.
+					// A dry texel at the estimated plane only rules out water at that provisional height.
+					// Placed surfaces can sit at another height, so still try exact rectangles; the
+					// rectangle test applies the built-tile veto at the actual intersection.
 					if (!TryRectWaterPoint(worldPosition, reflectedDir, waterPos, waterZ))
 						return false;
 				} else {
@@ -1043,7 +1045,7 @@ namespace WaterEffects
 			primaryRayLength,
 			panOffset,
 			primaryLight.blurMultiplier,
-			CausticsScreenMip(worldPosition, worldNormal, 1.0, primaryReflected.xy / max(primaryReflected.z, 0.05)));
+			CausticsScreenMip(worldPosition, worldNormal, 1.0, -primaryReflected.xy / max(primaryReflected.z, 0.05)));
 		if (patternColor.x <= 0.0)
 			return 0.0.xxx;
 

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Buffer.h"
+#include "RE/N/NiTransform.h"
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -127,6 +129,7 @@ public:
 		const void* rendererData = nullptr;
 		const void* rawVertexData = nullptr;
 		const void* rawIndexData = nullptr;
+		RE::NiTransform world;
 		std::uint32_t vertexCount = 0;
 		std::uint32_t triangleCount = 0;
 		float minX = 0.0f;
@@ -251,6 +254,7 @@ public:
 	std::vector<BvhTriGpu> bvhResultTris;
 	std::vector<BvhNodeGpu> bvhResultNodes;
 	bool bvhResultReady = false;
+	bool bvhResultFailed = false;
 	std::uint32_t bvhSceneStamp = 1;
 	std::uint32_t bvhJobSceneStamp = 1;
 	std::uint32_t bvhResultSceneStamp = 0;
@@ -335,6 +339,7 @@ public:
 	std::uint32_t causticsResultHeight = 0;
 	std::uint32_t causticsQueueCapacity = 0;
 	bool causticsPipelineFailed = false;
+	std::atomic<bool> causticsPipelineResetPending{ false };
 	void ReleaseCausticsPipeline();
 	bool EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a_height, std::uint32_t a_maxItems);
 	void RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dispatchY);
