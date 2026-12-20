@@ -507,7 +507,7 @@ namespace SceneRenderer::Scene
 		WakeScenePass(SceneWake::Capture);
 		// The held captures name the world's cell nodes. The engine lane lets go of them on the main thread.
 		for (auto& held : categoryCapturesHeld)
-			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(held));
+			SceneRenderer::EngineReleases::PushOwner(std::move(held));
 		categoryCapturesHeld.clear();
 		categoryCapturesHeld.push_back(capture);
 		categoryCapture = std::move(capture);

@@ -1,6 +1,7 @@
 // The late poses' search, plans and rows.
 
 #include "SceneRenderer/LatePoses/LatePoseOverrides.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
 
 #include "SceneRenderer/EngineAccess/SkinPalettes.h"
 #include "SceneRenderer/Extensions/LatePoses.h"
@@ -275,10 +276,17 @@ namespace SceneRenderer::LatePoses
 		const std::uint64_t previous = s.frame++;
 		s.planned = false;
 		s.searchedEmpty = false;
-		// Release the last plan's objects. Its producer is done, because the frame before presented after it.
-		s.inUse = {};
+		// Release the last plan's objects. Its producer is done, because the frame before presented after it. Their last references run
+		// the engine's destructors, so they go through the engine lane.
+		const auto release = [](Search& a_search) {
+			if (!a_search.nodes.empty() || !a_search.skins.empty() || !a_search.rigid.empty())
+				SceneRenderer::EngineReleases::PushOwner(std::make_shared<Search>(std::exchange(a_search, {})));
+			else
+				a_search = {};
+		};
+		release(s.inUse);
 		if (s.last.Empty() || s.lastFrame != previous) {
-			s.last = {};
+			release(s.last);
 			return nullptr;
 		}
 		s.inUse = std::move(s.last);
@@ -434,7 +442,7 @@ namespace SceneRenderer::LatePoses
 			.end = [] {
 				auto& s = S();
 				for (auto* search : { &s.last, &s.inUse })
-					Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::make_shared<Search>(std::exchange(*search, {})));
+					SceneRenderer::EngineReleases::PushOwner(std::make_shared<Search>(std::exchange(*search, {})));
 			},
 			.order = Snapshot::Holders::EndOrder::LatePoses });
 	}

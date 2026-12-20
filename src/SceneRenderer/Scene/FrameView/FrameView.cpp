@@ -2,6 +2,7 @@
 // claims installed, and load screens noted. Render thread.
 
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/EngineAccess/SceneClock.h"
 #include "SceneRenderer/EngineAccess/ShellState.h"
@@ -178,7 +179,7 @@ namespace SceneRenderer::Scene
 			if (!::Snapshot::Holders::Current(deltas.stamp)) {
 				// An ended world's entry, published after its end: unread, and let go on the engine lane, since its plans hold engine
 				// references.
-				Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::make_shared<PublicationDeltas>(std::move(deltas)));
+				SceneRenderer::EngineReleases::PushOwner(std::make_shared<PublicationDeltas>(std::move(deltas)));
 				continue;
 			}
 			append(framePlans, deltas.plans);
@@ -304,7 +305,7 @@ namespace SceneRenderer::Scene
 		frameEntryCandidates.reset();
 		// The plans no frame took name the world's geometries and roots. The engine lane lets go of them on the main thread.
 		for (auto& plan : std::exchange(framePlans, {}))
-			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(plan));
+			SceneRenderer::EngineReleases::PushOwner(std::move(plan));
 		frameTablesGeneration = 0;
 		PublishFrameClaims(nullptr);
 		// The coordinator's clear of the class members would reach the extensions only at the next world's first handover, and until
@@ -325,7 +326,7 @@ namespace SceneRenderer::Scene
 		for (Log::Node* next = Log::Next(at); next; next = Log::Next(at)) {
 			at = next;
 			// The plans' last references run the engine's destructors, so the engine lane lets go of the whole entry.
-			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::make_shared<PublicationDeltas>(std::move(at->value)));
+			SceneRenderer::EngineReleases::PushOwner(std::make_shared<PublicationDeltas>(std::move(at->value)));
 			dropped = true;
 		}
 		if (!dropped)

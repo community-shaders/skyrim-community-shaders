@@ -2,6 +2,7 @@
 // from the mirror by prepare then merge in event order, and the per-entry verdicts.
 
 #include "Internal.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneTracker.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
@@ -106,7 +107,7 @@ namespace SceneRenderer::Scene
 			// Out of the world the render thread no longer holds the captures it made, so the replaced one may hold the last references
 			// to the world's cell nodes. The engine lane lets go of them on the main thread.
 			if (LeftWorld() && categoryTaken)
-				Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(categoryTaken));
+				SceneRenderer::EngineReleases::PushOwner(std::move(categoryTaken));
 			categoryTaken = std::move(*taken);
 		}
 	}
