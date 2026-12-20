@@ -1,6 +1,8 @@
 # FLICK NG (F7), with Feet of Skyrim, an IK mod built on it. FLICK draws in HUDMenu's and CursorMenu's PostDisplay or in its
 # Present hook. Keys go through the device poll's input dispatch ("dikey"), as in compat-imgui.
-# Compose it with a mode: d3d11+compat-flick, guest+compat-flick, native-vulkan+compat-flick.
+# Native mode's presented shot is FLICK's own draws alone (its window is a UI layer under the HUD's movies), so an empty one
+# means the window never reached a texture the frame draws.
+# Compose it with a mode: d3d11+compat-flick, guest+compat-flick, native-vulkan+compat-flick, native-d3d12+compat-flick.
 extends = ["base"]
 
 [run]
@@ -71,3 +73,4 @@ do = "exit"
 [expect]
 reach = "world-ready"
 shots = ["start", "flick", "closed"]
+no_log = ["the side device has not finished", "saved, without any plugin draw"]

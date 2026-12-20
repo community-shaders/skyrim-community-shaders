@@ -161,3 +161,5 @@ do = "exit"
 [expect]
 reach = "world-ready"
 shots = ["start", "smf", "dmenu", "obody", "wheeler"]
+# Native mode: the plugins' draws stop changing when the side device never finishes a texture they are shown through.
+no_log = ["the side device has not finished"]
