@@ -296,6 +296,8 @@ namespace SceneRenderer
 		std::uint64_t writtenJobs = 0;
 		static constexpr std::uint64_t kWrittenKeepJobs = 120;  // an item not listed for this many jobs leaves
 		void ClearWrittenItems();
+		/** @brief Lets go of the written slots' and settling items. Their rows' owners are released only by a new world's plan, so the world's end does it. */
+		void ClearWrittenSlots();
 		// Written items that are not movers, by slot, with their move keys: a key that names one makes it due again, so a static moved
 		// in place (setpos, MoveTo, a Havok settle, 3D placed after its first sample) is sampled where it went. The newest plan's item
 		// for the slot is held until a plan releases the slot's owner.

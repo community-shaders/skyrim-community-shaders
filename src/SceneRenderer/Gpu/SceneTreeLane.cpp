@@ -235,8 +235,12 @@ namespace SceneRenderer::ScenePublish::TreeLane
 		const auto start = NowNs();
 		// A share at a time: a cut waits for one.
 		constexpr std::size_t kShare = 256;
-		if (waiting.empty() && a_tidy)
+		if (waiting.empty() && a_tidy) {
 			while (!tree.Collect(a_floor, kShare, start / 1'000'000) && a_more()) {}
+			// The rest of the kept objects' round. A share a pass would take minutes over a few thousand objects, and the subtrees that
+			// left go a level a round.
+			while (!tree.TidyKept(kShare, start / 1'000'000) && a_more()) {}
+		}
 		const auto collected = NowNs();
 		std::vector<RE::NiPointer<RE::NiRefObject>> gone;
 		tree.Publish([&](Types::Ref&& a_ref) { gone.emplace_back(std::move(a_ref)); });

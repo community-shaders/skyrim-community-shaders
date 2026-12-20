@@ -529,6 +529,42 @@ namespace SceneRenderer
 		return seq;
 	}
 
+	void FrameValues::LeaveWorld()
+	{
+		auto& s = *impl;
+		// A plan's job reads it until the job is done, so only the plans of jobs that are done go now. The rest go at the next kick.
+		const auto sampled = s.sampledSeq.load(std::memory_order_acquire);
+		while (!s.plans.empty() && s.plans.front().first <= sampled)
+			s.plans.pop_front();
+		// The newest plan, which a new world's first plan replaces. Without one a job samples as at the start.
+		if (s.unsampled.empty())
+			s.plan.reset();
+		for (auto& [geometry, item] : s.rootViewMovers) {
+			ReleaseLater(item.geometry);
+			ReleaseLater(item.listedRoot);
+		}
+		s.rootViewMovers.clear();
+		// Without the upload queue no sampling job ran, so nothing was kept.
+		if (!Available())
+			return;
+		const std::uint64_t seq = ++s.sampleSeq;
+		s.sampleKicked.store(seq, std::memory_order_release);
+		s.chain.PushSampling(seq, [&s, seq](std::uint64_t a_chain) {
+			if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values world end", [&s, seq, a_chain](const auto&) {
+					s.WaitTurn(a_chain);
+					s.ClearKept();
+					s.ClearWrittenSlots();
+					s.HandKeptSet();
+					s.MarkSampled(seq);
+					s.EndTurn(a_chain);
+				}))
+				::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' world end was refused by DCLF's executor");
+		});
+		// It reads no scene table and no engine memory.
+		if (!s.chain.Meet(seq, ValuesChain::Condition::Group) || !s.chain.Meet(seq, ValuesChain::Condition::Table))
+			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the frame values' world end {} is not on the chain", seq));
+	}
+
 	bool FrameValues::Kick(std::shared_ptr<const FrameGlobals> a_globals, std::uint64_t a_ticketSample)
 	{
 		auto& s = *impl;

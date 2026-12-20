@@ -128,6 +128,13 @@ namespace SceneRenderer
 		std::uint64_t KickSample(std::vector<std::shared_ptr<const PlacementPlan>> a_plans, std::vector<ShadingItem> a_shading,
 			std::vector<ShadingFieldValue> a_fieldValues, std::shared_ptr<const FrameGlobals> a_globals, std::shared_ptr<RootViews> a_rootViews);
 		/**
+		 * @brief Game half, when the world ends. Lets go of what holds the world's objects: the kept movers and roots, the written
+		 * items, the plans whose jobs are done and the first-person members. In the main menu no ticket kicks a sampling job, so no
+		 * plan would come to replace them, and their references would keep the world's geometry and textures. The kept set is the
+		 * chain's, so a turn of its own clears it after the jobs kicked before.
+		 */
+		void LeaveWorld();
+		/**
 		 * @brief Render thread, at the scene's start, each render. Takes the adopted versions, kicks its upload job after every sampling
 		 * job kicked before it, and sets the host's frame wait to its sequence number. The upload sends the rows of the tickets sampled up
 		 * to a_ticketSample (the render's ticket's KickSample result), never a later ticket's. Returns false when there is no graph or

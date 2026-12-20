@@ -504,6 +504,24 @@ namespace SceneRenderer::Scene
 		return std::exchange(frameSwitchResync, false);
 	}
 
+	void FrameView::LeaveWorldCategories()
+	{
+		// Out of the world no cell is attached, but no world frame captures that. The last capture would keep the world's cells
+		// tracked, since their detaches look like moves under category nodes still in the set, and its nodes would stay held.
+		auto capture = std::make_shared<CategoryCapture>();
+		capture->generation = ++categoryCaptures;
+		SceneCoverage::SetCategories({});
+		channels.categoryPosted.Post(std::make_unique<std::shared_ptr<const CategoryCapture>>(capture));
+		WakeScenePass(SceneWake::Capture);
+		// The held captures name the world's cell nodes. The engine lane lets go of them on the main thread.
+		for (auto& held : categoryCapturesHeld)
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(held));
+		categoryCapturesHeld.clear();
+		categoryCapturesHeld.push_back(capture);
+		categoryCapture = std::move(capture);
+		loadSinceCapture = true;
+	}
+
 	void FrameView::CaptureCategories(bool a_force)
 	{
 		// The set changes only when a cell attaches or detaches. The signature is read again only after a watched edit or an input move.

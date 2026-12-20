@@ -224,6 +224,18 @@ namespace SceneRenderer
 		writtenItems.clear();
 	}
 
+	void FrameValues::Impl::ClearWrittenSlots()
+	{
+		for (auto& [slot, written] : writtenSlots)
+			ReleaseItem(written.item);
+		writtenSlots.clear();
+		writtenKeys.clear();
+		dueWritten.clear();
+		for (auto& item : settling)
+			ReleaseItem(item);
+		settling.clear();
+	}
+
 	void FrameValues::Impl::ClearKept()
 	{
 		WriterPublish::Clear();
@@ -248,6 +260,8 @@ namespace SceneRenderer
 		keyIndex.clear();
 		slotRoots.clear();
 		everyFrameMovers.clear();
+		// The scene publisher's copy of the set names the same geometries and roots, so it is replaced too.
+		keptChanged = true;
 		newMovers.clear();
 		newRoots.clear();
 	}

@@ -635,7 +635,8 @@ namespace SceneRenderer::ScenePublish
 				if (references[at].dirty)
 					ListMembers(at);
 			dirty.clear();
-			if (entries.Changed() || references.Changed() || !last) {
+			// References let go of with nothing else changed still need a version: only a retired version's end hands them back.
+			if (entries.Changed() || references.Changed() || !last || !goneRefs.empty()) {
 				auto next = std::make_unique<Version>(Version{ entries.Seal(), references.Seal(), ++counts.versions, gates });
 				const auto epoch = current.Publish(next.get());
 				retired.Add(epoch, Gone{ std::move(last), std::move(goneMembers), std::move(goneRefs) });
@@ -651,6 +652,12 @@ namespace SceneRenderer::ScenePublish
 			});
 		}
 
+		/** @brief Up to a_most more of the kept objects in the round under way (LookAtKept). False while the round has more. */
+		bool TidyKept(std::size_t a_most, std::uint64_t a_now)
+		{
+			LookAtKept(a_most, a_now);
+			return !keptLeft;
+		}
 		/** @brief Any thread. Null before the first Publish. */
 		Reader Read() const { return current.Read(); }
 		/** @brief The owner's: the last version, after the first Publish. */

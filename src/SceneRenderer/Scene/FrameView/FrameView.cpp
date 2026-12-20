@@ -295,6 +295,9 @@ namespace SceneRenderer::Scene
 		frameLookups.reset();
 		frameCatalog.reset();
 		frameEntryCandidates.reset();
+		// The plans no frame took name the world's geometries and roots. The engine lane lets go of them on the main thread.
+		for (auto& plan : std::exchange(framePlans, {}))
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(plan));
 		frameTablesGeneration = 0;
 		PublishFrameClaims(nullptr);
 	}
@@ -302,6 +305,7 @@ namespace SceneRenderer::Scene
 	void FrameView::LeaveWorldRenderSide()
 	{
 		std::atomic_store(&renderClaims, std::shared_ptr<const SetSnapshot>{});
+		LeaveWorldCategories();
 		if (renderFrame)
 			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(renderFrame));
 	}
