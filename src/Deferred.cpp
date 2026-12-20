@@ -432,6 +432,8 @@ void Deferred::DeferredPasses()
 		ID3D11Buffer* sharedBuffers[2]{ globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };
 		context->CSSetConstantBuffers(5, 2, sharedBuffers);
 
+		globals::features::waterEffects.RenderCaustics(dispatchCount.x, dispatchCount.y);
+
 		ID3D11UnorderedAccessView* uavs[3]{ REX::W32::AsReal(main.UAV), REX::W32::AsReal(normals.UAV), REX::W32::AsReal(motionVectors.UAV) };
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
 
@@ -457,6 +459,9 @@ void Deferred::DeferredPasses()
 
 		ID3D11UnorderedAccessView* uavs[3]{ nullptr, nullptr, nullptr };
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
+
+		ID3D11ShaderResourceView* nullCausticsView = nullptr;
+		context->CSSetShaderResources(105, 1, &nullCausticsView);
 
 		ID3D11Buffer* buffers[1] = { nullptr };
 		context->CSSetConstantBuffers(12, 1, buffers);

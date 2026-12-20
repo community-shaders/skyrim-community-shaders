@@ -11,51 +11,7 @@
 #include "Common/Game.hlsli"
 
 #if defined(WATER_EFFECTS)
-SamplerState SampColorSampler : register(s2);
-// Per-frame caustics data. Every tunable value is baked in ShoreCaustics.hlsli.
-cbuffer ShoreCausticsParams : register(b1)
-{
-	// x = flowmap width, y = height, z = offsetX, w = offsetY
-	float4 ShoreCausticsFlowMap;
-	// x = sun shadow bound, y = world-locked data bound (both 0/1); z,w are layout padding
-	float4 ShoreCausticsFrame;
-	// x = occluder BVH ready (0/1), y = triangle count, z = node count, w = padding
-	float4 ShoreBvhParams;
-};
-struct ShorePointLightSurfacePair
-{
-	// x = surface centre X, y = centre Y, z = half extent X, w = half extent Y
-	float4 Surface;
-	// Local X axis (xy) and local Y axis (zw) in world XY for oriented rectangles.
-	float4 Rotation;
-	// x = absolute surface Z, y = light height above surface, z = kind, w = 1 / light height
-	float4 Params;
-};
-// b7. Absolute world space; the shader adds CameraPosAdjust.
-cbuffer ShorePointLightParams : register(b7)
-{
-	// x = active light count, y = active surface count
-	float4 ShorePointCounts;
-	// xyz = light position, w = reach
-	float4 ShorePointLight[4];
-	// xyz = linear colour times fade, w = luminance of xyz
-	float4 ShorePointLightColor[4];
-	// x = surface centre X, y = centre Y, z = half extent X, w = half extent Y
-	float4 ShorePointSurface[8];
-	// One absolute water surface Z per component.
-	float ShorePointSurfaceHeights[8];
-	// Per-surface kind: 0 = rectangle (bounds are half extents), 1 = disc (bounds.z == bounds.w == radius),
-	// 2 = oriented rectangle (bounds are LOCAL half extents).
-	float ShorePointSurfaceKinds[8];
-	// Per oriented surface: local X axis (xy) and local Y axis (zw) in world XY.
-	float4 ShorePointSurfaceRot[8];
-	// Per light: number of reachable surface pairs written to ShorePointPairs.
-	float4 ShorePointPairCounts;
-	// Pairs for light i start at i * 8.
-	ShorePointLightSurfacePair ShorePointPairs[32];
-};
-
-#	include "WaterEffects/ShoreCaustics.hlsli"
+Texture2D<float4> ShoreCausticsResultTexture : register(t105);
 #endif
 
 Texture2D<float3> SpecularTexture : register(t0);
@@ -145,58 +101,6 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #	define PS_DEFERRED_SAMPLERS
 // t16 TexApLut, t17 TexApShadow, t18 TexVolTr, t19 TexVolLum, t20 TexShadowVolume, s1 SampSv
 #	include "PhysicalSky/Common.hlsli"
-#endif
-
-// Direct sunlight at the water point: 1 lit, 0 shadowed.
-#if defined(WATER_EFFECTS)
-Texture2DArray<float4> ShoreShadowMap : register(t23);
-SamplerComparisonState ShoreShadowSampler : register(s3);
-
-struct ShoreDirShadowLightData
-{
-	column_major float4x4 ShadowProj[2];
-	column_major float4x4 InvShadowProj[2];
-	float2 EndSplitDistances;
-	float2 StartSplitDistances;
-};
-StructuredBuffer<ShoreDirShadowLightData> ShoreShadowLights : register(t98);
-
-float ShoreDirectionalShadow(float3 positionWS)
-{
-	// No shadow data: assume lit.
-	if (ShoreCausticsFrame.x < 0.5)
-		return 1.0;
-	if (SharedData::InInterior || SharedData::HideSky || SharedData::InMapMenu)
-		return 1.0;
-
-	ShoreDirShadowLightData data = ShoreShadowLights[0];
-	float3 absolutePositionWS = positionWS + FrameBuffer::CameraPosAdjust.xyz;
-
-	// Cascade by linear view depth, like Skylighting probes (UpdateProbesCS.hlsl).
-	// A containment-first pick can sample a neighbouring cascade slice for a point
-	// outside that slice. positionWS is camera-relative, as GetShadowDepth expects.
-	const float shadowMapDepth = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(positionWS));
-	if (shadowMapDepth >= data.EndSplitDistances.y)
-		return 1.0;
-
-	uint cascade = shadowMapDepth >= data.EndSplitDistances.x ? 1u : 0u;
-	float3 positionLS = mul(data.ShadowProj[cascade], float4(absolutePositionWS, 1.0)).xyz;
-	bool inside = all(positionLS.xy > 0.0) && all(positionLS.xy < 1.0) && positionLS.z > 0.0 && positionLS.z < 1.0;
-	if (!inside && cascade == 0u) {
-		cascade = 1u;
-		positionLS = mul(data.ShadowProj[cascade], float4(absolutePositionWS, 1.0)).xyz;
-		inside = all(positionLS.xy > 0.0) && all(positionLS.xy < 1.0) && positionLS.z > 0.0 && positionLS.z < 1.0;
-	}
-	if (!inside)
-		return 1.0;
-
-	const float compareDepth = positionLS.z - 0.0015;
-	const float shadow = ShoreShadowMap.SampleCmpLevelZero(ShoreShadowSampler, float3(positionLS.xy, cascade), compareDepth);
-
-	const float fade = saturate(shadowMapDepth / max(data.EndSplitDistances.y, 1.0));
-	const float fadeFactor = 1.0 - pow(fade * fade, 8.0);
-	return lerp(1.0, shadow, fadeFactor);
-}
 #endif
 
 [numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
@@ -419,26 +323,10 @@ float ShoreDirectionalShadow(float3 positionWS)
 #if defined(WATER_EFFECTS)
 	// Reflected light travels upward, so both reflected-caustics paths skip up-facing receivers.
 	if (depth < 1.0 && !(normalWS.z > 0.35)) {
-		// Exterior only: interiors have no world water data, and the flowmap fallback would read exterior water at interior coordinates.
-		float3 shoreCaustics = 0.0.xxx;
-		bool hasShoreCaustics = false;
-		if (!SharedData::InInterior) {
-			float3 shadowWaterPos;
-			const float3 shore = WaterEffects::ComputeCausticsAboveWater(positionWS.xyz, normalWS, shadowWaterPos);
-			if (any(shore > 0.0)) {
-				shoreCaustics = shore * ShoreDirectionalShadow(shadowWaterPos);
-				hasShoreCaustics = true;
-			}
-		}
-
-		const float3 pointCaustics = WaterEffects::ComputePointLightCaustics(positionWS.xyz, normalWS);
-		const bool hasPointCaustics = any(pointCaustics > 0.0);
-		if (hasShoreCaustics || hasPointCaustics) {
+		const float3 caustics = ShoreCausticsResultTexture.Load(int3(dispatchID.xy, 0)).rgb;
+		if (any(caustics > 0.0)) {
 			const float3 linearAlbedo = ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
-			if (hasShoreCaustics)
-				color += shoreCaustics * linearAlbedo;
-			if (hasPointCaustics)
-				color += pointCaustics * linearAlbedo;
+			color += caustics * linearAlbedo;
 		}
 	}
 #endif

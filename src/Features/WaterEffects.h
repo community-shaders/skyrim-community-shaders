@@ -151,7 +151,8 @@ public:
 	std::uint32_t frameCounter = 0;
 	std::uint32_t snapshotFrame = 0xFFFFFFFFu;
 
-	// .x = exterior water height, .y = tile terrain-resolved (1) or flowmap fallback (0).
+	// .x = exterior water height, .y = tile build state: 0 = not built/unknown, 1 = built unknown
+	// (legacy/fill placeholder), 2 = built dry (no exposed water texel), 3 = built with exposed water.
 	winrt::com_ptr<ID3D11Texture2D> waterCellHeightTex;
 	winrt::com_ptr<ID3D11ShaderResourceView> waterCellHeightView;
 	std::array<float, static_cast<size_t>(MaskSlots) * MaskSlots * 2> waterCellHeightData{};
@@ -172,6 +173,10 @@ public:
 		float Frame[4];
 		// x = BVH ready (0/1), y = triangle count, z = node count, w = padding
 		float Bvh[4];
+		// xyz = BVH quantization origin, w = padding
+		float BvhOrigin[4];
+		// xyz = per-axis BVH quantization step, w = padding
+		float BvhStep[4];
 	};
 	STATIC_ASSERT_ALIGNAS_16(FrameCB);
 
@@ -192,16 +197,15 @@ public:
 		float e2[4];  // xyz = c - a, w = padding
 	};
 	STATIC_ASSERT_ALIGNAS_16(BvhTriGpu);
-	// Stackless preorder node: order gives left = index + 1, escape gives the next sibling or
-	// the end of the subtree, and info packs the leaf flag, triangle start and triangle count.
+	// Compact stackless preorder node (16 bytes): data[0..2] pack quantized per-axis min/max
+	// as qmn | (qmx << 16). Internal data[3] is the escape index (bit 31 clear); leaf data[3] is
+	// 0x80000000 | (triStart << 3) | triCount. Leaf escape is implicit nodeIndex + 1.
 	struct alignas(16) BvhNodeGpu
 	{
-		float mn[3];
-		std::uint32_t info;
-		float mx[3];
-		std::uint32_t escape;
+		std::uint32_t data[4];
 	};
 	STATIC_ASSERT_ALIGNAS_16(BvhNodeGpu);
+	static_assert(sizeof(BvhNodeGpu) == 16, "BvhNodeGpu must be 16 bytes");
 	std::unique_ptr<StructuredBuffer> bvhTriBuffer;
 	std::unique_ptr<StructuredBuffer> bvhNodeBuffer;
 	std::uint32_t bvhTriCapacity = 0;
@@ -248,13 +252,18 @@ public:
 	bool bvhHasCameraCoverage = false;
 	float bvhCameraPos[3] = {};
 	float bvhPendingCameraPos[3] = {};
+	float bvhOrigin[3] = { 0.0f, 0.0f, 0.0f };
+	float bvhStep[3] = { 1.0f, 1.0f, 1.0f };
+	float bvhResultOrigin[3] = { 0.0f, 0.0f, 0.0f };
+	float bvhResultStep[3] = { 1.0f, 1.0f, 1.0f };
 
 	void RebuildBvhIfNeeded();
 	void PumpBvhResult();
 	void EnsureBvhWorker();
 	void StopBvhWorker();
 	void BvhWorkerLoop();
-	static void BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes);
+	static void BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes,
+		float a_outOrigin[3], float a_outStep[3]);
 
 	~WaterEffects();
 
@@ -275,7 +284,7 @@ public:
 	// b7. Positions are ABSOLUTE world space; the shader adds CameraPosAdjust.
 	struct alignas(16) PointLightCB
 	{
-		// x = active light count, y = active surface count
+		// x = active light count, y = active surface count, z = total light-surface pair count, w = unused
 		float Counts[4];
 		// Per light: xyz = absolute position, w = reach (radius, capped)
 		float Lights[PointLightSlots][4];
@@ -299,6 +308,26 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(PointLightCB);
 
 	ConstantBuffer* pointLightCB = nullptr;
+
+	// Compact two-pass reflected caustics: classify/queue then persistent trace.
+	ID3D11ComputeShader* causticsClassifyCS = nullptr;
+	ID3D11ComputeShader* causticsTraceCS = nullptr;
+	winrt::com_ptr<ID3D11Texture2D> causticsResultTex;
+	winrt::com_ptr<ID3D11ShaderResourceView> causticsResultSRV;
+	winrt::com_ptr<ID3D11UnorderedAccessView> causticsResultUAV;
+	winrt::com_ptr<ID3D11Buffer> causticsQueueBuf;
+	winrt::com_ptr<ID3D11ShaderResourceView> causticsQueueSRV;
+	winrt::com_ptr<ID3D11UnorderedAccessView> causticsQueueUAV;
+	winrt::com_ptr<ID3D11Buffer> causticsCountBuf;
+	winrt::com_ptr<ID3D11ShaderResourceView> causticsCountSRV;
+	winrt::com_ptr<ID3D11UnorderedAccessView> causticsCountUAV;
+	std::uint32_t causticsResultWidth = 0;
+	std::uint32_t causticsResultHeight = 0;
+	std::uint32_t causticsQueueCapacity = 0;
+	bool causticsPipelineFailed = false;
+	void ReleaseCausticsPipeline();
+	bool EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a_height, std::uint32_t a_maxItems);
+	void RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dispatchY);
 
 	void SetupWaterMask();
 	void UpdateWaterMask();

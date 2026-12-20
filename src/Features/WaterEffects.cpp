@@ -7,6 +7,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "LinearLighting.h"
+#include "Features/TerrainBlending.h"
 #include "RE/B/BSMultiBoundOBB.h"
 #include "RE/B/BSShaderProperty.h"
 #include "RE/N/NiAlphaProperty.h"
@@ -18,6 +19,7 @@
 #include <functional>
 #include <limits>
 #include <span>
+#include <tuple>
 
 #include "Utils/D3D.h"
 
@@ -26,6 +28,7 @@
 
 void WaterEffects::SetupResources()
 {
+	ReleaseCausticsPipeline();
 	auto device = globals::d3d::device;
 	auto context = globals::d3d::context;
 
@@ -1229,7 +1232,17 @@ void WaterEffects::UpdateWaterMask()
 
 		waterMaskSlotCell[static_cast<size_t>(index)] = key;
 		if (hasHeight) {
-			waterCellHeightData[static_cast<size_t>(index) * 2 + 1] = 1.0f;
+			bool tileHasWater = false;
+			for (int y = 0; y < MaskTexelsPerCell && !tileHasWater; ++y) {
+				const auto* row = waterMaskData.data() + static_cast<size_t>(slotY * MaskTexelsPerCell + y) * MaskResolution + slotX * MaskTexelsPerCell;
+				for (int x = 0; x < MaskTexelsPerCell; ++x) {
+					if (row[x] > kHeightNone) {
+						tileHasWater = true;
+						break;
+					}
+				}
+			}
+			waterCellHeightData[static_cast<size_t>(index) * 2 + 1] = tileHasWater ? 3.0f : 2.0f;
 			heightDirty = true;
 		}
 
@@ -1277,6 +1290,11 @@ namespace
 	constexpr std::uint32_t kBvhRetryFrames = 60;
 	constexpr int kBvhBins = 12;
 	constexpr std::uint32_t kBvhMaxDepth = 64;
+	// Subdivide oversized occluder triangles (longest-edge bisection) so building panels do not
+	// inflate ancestor AABBs. Split the largest triangles first while the existing triangle
+	// budget lasts, so every original occluder stays represented.
+	constexpr float kBvhSplitEdgeSq = 256.0f * 256.0f;
+	constexpr int kBvhSplitMaxDepth = 6;
 
 	std::uint32_t NextPow2(std::uint32_t a_value)
 	{
@@ -1290,6 +1308,7 @@ namespace
 WaterEffects::~WaterEffects()
 {
 	StopBvhWorker();
+	ReleaseCausticsPipeline();
 }
 
 void WaterEffects::EnsureBvhWorker()
@@ -1311,18 +1330,140 @@ void WaterEffects::StopBvhWorker()
 		bvhWorker.join();
 }
 
-void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes)
+void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes,
+	float a_outOrigin[3], float a_outStep[3])
 {
-	const auto count = static_cast<std::uint32_t>(a_tris.size());
-	if (count == 0) {
+	for (int k = 0; k < 3; ++k) {
+		a_outOrigin[k] = 0.0f;
+		a_outStep[k] = 1.0f;
+	}
+	const auto originalCount = static_cast<std::uint32_t>(a_tris.size());
+	if (originalCount == 0) {
 		a_outTris.clear();
 		a_outNodes.clear();
 		BvhNodeGpu leaf{};
-		leaf.info = 0x80000000u;
-		leaf.escape = 1;
+		leaf.data[3] = 0x80000000u;
 		a_outNodes.push_back(leaf);
 		return;
 	}
+
+	// Split large occluder triangles before the SAH build; see kBvhSplitEdgeSq.
+	auto triEdgeSq = [](const BvhTriInput& t) {
+		float d01 = 0.0f, d02 = 0.0f, d12 = 0.0f;
+		for (int k = 0; k < 3; ++k) {
+			const float ab = t.a[k] - t.b[k];
+			const float ac = t.a[k] - t.c[k];
+			const float bc = t.b[k] - t.c[k];
+			d01 += ab * ab;
+			d02 += ac * ac;
+			d12 += bc * bc;
+		}
+		return std::max({ d01, d02, d12 });
+	};
+	auto largestEdge = [](const BvhTriInput& t) {
+		float d01 = 0.0f, d02 = 0.0f, d12 = 0.0f;
+		for (int k = 0; k < 3; ++k) {
+			const float ab = t.a[k] - t.b[k];
+			const float ac = t.a[k] - t.c[k];
+			const float bc = t.b[k] - t.c[k];
+			d01 += ab * ab;
+			d02 += ac * ac;
+			d12 += bc * bc;
+		}
+		if (d01 >= d02 && d01 >= d12)
+			return std::tuple<float, int>{ d01, 0 };
+		if (d02 >= d12)
+			return std::tuple<float, int>{ d02, 1 };
+		return std::tuple<float, int>{ d12, 2 };
+	};
+	auto makeTri = [](const float* p0, const float* p1, const float* p2) {
+		BvhTriInput out{};
+		for (int k = 0; k < 3; ++k) {
+			out.a[k] = p0[k];
+			out.b[k] = p1[k];
+			out.c[k] = p2[k];
+		}
+		return out;
+	};
+	// Bisect the longest edge. The directed edge follows the original winding so each piece keeps
+	// the source orientation.
+	auto splitRec = [&](auto&& self, const BvhTriInput& t, int depth, std::vector<BvhTriInput>& out) -> void {
+		const auto [edgeSq, edgeIndex] = largestEdge(t);
+		if (edgeSq <= kBvhSplitEdgeSq || depth >= kBvhSplitMaxDepth) {
+			out.push_back(t);
+			return;
+		}
+		const float* pa = nullptr;
+		const float* pb = nullptr;
+		const float* pc = nullptr;
+		if (edgeIndex == 0) {
+			pa = t.a;
+			pb = t.b;
+			pc = t.c;
+		} else if (edgeIndex == 1) {
+			pa = t.c;
+			pb = t.a;
+			pc = t.b;
+		} else {
+			pa = t.b;
+			pb = t.c;
+			pc = t.a;
+		}
+		float mid[3];
+		for (int k = 0; k < 3; ++k)
+			mid[k] = (pa[k] + pb[k]) * 0.5f;
+		self(self, makeTri(pa, mid, pc), depth + 1, out);
+		self(self, makeTri(mid, pb, pc), depth + 1, out);
+	};
+
+	std::vector<std::uint32_t> largeIndices;
+	for (std::uint32_t i = 0; i < originalCount; ++i) {
+		if (triEdgeSq(a_tris[i]) > kBvhSplitEdgeSq)
+			largeIndices.push_back(i);
+	}
+	if (!largeIndices.empty()) {
+		std::sort(largeIndices.begin(), largeIndices.end(), [&](std::uint32_t l, std::uint32_t r) {
+			const float ls = triEdgeSq(a_tris[l]);
+			const float rs = triEdgeSq(a_tris[r]);
+			if (ls != rs)
+				return ls > rs;
+			return l < r;
+		});
+		std::vector<std::uint8_t> splitFlag(originalCount, 0);
+		std::size_t expandedCount = originalCount;
+		std::vector<BvhTriInput> pieces;
+		pieces.reserve(64);
+		for (const auto index : largeIndices) {
+			if (expandedCount >= kBvhMaxTris)
+				break;
+			pieces.clear();
+			splitRec(splitRec, a_tris[index], 0, pieces);
+			const std::size_t extra = pieces.size() - 1;
+			if (expandedCount + extra > kBvhMaxTris)
+				continue;
+			splitFlag[index] = 1;
+			expandedCount += extra;
+		}
+		bool anySplit = false;
+		for (const auto flag : splitFlag)
+			anySplit = anySplit || flag != 0;
+		if (anySplit) {
+			std::vector<BvhTriInput> expanded;
+			expanded.reserve(expandedCount);
+			for (std::uint32_t i = 0; i < originalCount; ++i) {
+				if (splitFlag[i]) {
+					pieces.clear();
+					splitRec(splitRec, a_tris[i], 0, pieces);
+					expanded.insert(expanded.end(), pieces.begin(), pieces.end());
+				} else {
+					expanded.push_back(a_tris[i]);
+				}
+			}
+			a_tris = std::move(expanded);
+		}
+	}
+
+	const auto count = static_cast<std::uint32_t>(a_tris.size());
 
 	struct TriBounds
 	{
@@ -1331,6 +1472,8 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<Bv
 		float mx[3];
 	};
 	std::vector<TriBounds> info(count);
+	float globalMn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+	float globalMx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
 	for (std::uint32_t i = 0; i < count; ++i) {
 		const auto& t = a_tris[i];
 		for (int k = 0; k < 3; ++k) {
@@ -1340,7 +1483,24 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<Bv
 			info[i].mn[k] = std::min({ a, b, c });
 			info[i].mx[k] = std::max({ a, b, c });
 			info[i].centroid[k] = (a + b + c) / 3.0f;
+			globalMn[k] = std::min(globalMn[k], info[i].mn[k]);
+			globalMx[k] = std::max(globalMx[k], info[i].mx[k]);
 		}
+	}
+	float axisGuard[3] = { 0.0f, 0.0f, 0.0f };
+	for (int k = 0; k < 3; ++k) {
+		const float coordMax = std::max(std::abs(globalMn[k]), std::abs(globalMx[k]));
+		const float coordUlp = coordMax > 0.0f ? std::nextafterf(coordMax, std::numeric_limits<float>::infinity()) - coordMax : 1.0e-6f;
+		// Expand quantized bounds by several ULPs so float decode rounding (including fused
+		// mad) can never move a decoded bound inside the exact float bound.
+		axisGuard[k] = std::max(coordUlp * 8.0f, 1.0e-4f);
+		a_outOrigin[k] = globalMn[k] - axisGuard[k];
+		const double extent = (static_cast<double>(globalMx[k]) + axisGuard[k]) - static_cast<double>(a_outOrigin[k]);
+		float step = extent > 0.0 ? static_cast<float>(extent / 65535.0) : 1.0f / 65535.0f;
+		while (static_cast<double>(a_outOrigin[k]) + 65535.0 * static_cast<double>(step) <
+		       static_cast<double>(globalMx[k]) + 2.0 * static_cast<double>(axisGuard[k]))
+			step = std::nextafterf(step, std::numeric_limits<float>::infinity());
+		a_outStep[k] = step;
 	}
 	std::vector<std::uint32_t> order(count);
 	for (std::uint32_t i = 0; i < count; ++i)
@@ -1355,10 +1515,22 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<Bv
 		const float dz = a_mx[2] - a_mn[2];
 		return dx * dy + dy * dz + dz * dx;
 	};
+	auto packBounds = [&](BvhNodeGpu& a_node, const float* a_mn, const float* a_mx) {
+		for (int k = 0; k < 3; ++k) {
+			const double origin = static_cast<double>(a_outOrigin[k]);
+			const double step = static_cast<double>(a_outStep[k]);
+			const double guard = static_cast<double>(axisGuard[k]);
+			const double lo = std::floor((static_cast<double>(a_mn[k]) - guard - origin) / step);
+			const double hi = std::ceil((static_cast<double>(a_mx[k]) + guard - origin) / step);
+			const std::uint32_t qmn = static_cast<std::uint32_t>(std::clamp(lo, 0.0, 65535.0));
+			const std::uint32_t qmx = static_cast<std::uint32_t>(std::clamp(hi, 0.0, 65535.0));
+			a_node.data[k] = qmn | (qmx << 16);
+		}
+	};
 
 	auto build = [&](auto&& self, std::uint32_t a_start, std::uint32_t a_count, std::uint32_t a_depth) -> std::uint32_t {
 		const auto nodeIndex = static_cast<std::uint32_t>(a_outNodes.size());
-		a_outNodes.emplace_back();
+		a_outNodes.emplace_back(BvhNodeGpu{});
 
 		float mn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
 		float mx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
@@ -1373,15 +1545,12 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<Bv
 				cmx[k] = std::max(cmx[k], tb.centroid[k]);
 			}
 		}
-		for (int k = 0; k < 3; ++k) {
-			a_outNodes[nodeIndex].mn[k] = mn[k];
-			a_outNodes[nodeIndex].mx[k] = mx[k];
-		}
 
 		if (a_count <= kBvhLeafSize) {
+			auto& node = a_outNodes[nodeIndex];
+			packBounds(node, mn, mx);
 			// High bit marks a leaf; low 3 bits hold the triangle count and the rest the first triangle.
-			a_outNodes[nodeIndex].info = 0x80000000u | (a_start << 3) | a_count;
-			a_outNodes[nodeIndex].escape = static_cast<std::uint32_t>(a_outNodes.size());
+			node.data[3] = 0x80000000u | (a_start << 3) | a_count;
 			return nodeIndex;
 		}
 
@@ -1389,6 +1558,8 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<Bv
 		int bestAxis = -1;
 		int bestSplit = -1;
 		float bestCost = std::numeric_limits<float>::max();
+		float bestLeftArea = 0.0f;
+		float bestRightArea = 0.0f;
 		if (a_depth < kBvhMaxDepth) {
 			for (int axis = 0; axis < 3; ++axis) {
 				const float extent = cmx[axis] - cmn[axis];
@@ -1448,19 +1619,24 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<Bv
 					const int rc = static_cast<int>(a_count) - lc;
 					if (lc == 0 || rc <= 0)
 						continue;
-					const float cost = static_cast<float>(lc) * areaOf(lmn, lmx) +
-					                   static_cast<float>(rc) * areaOf(rightMn[b + 1], rightMx[b + 1]);
+					const float areaL = areaOf(lmn, lmx);
+					const float areaR = areaOf(rightMn[b + 1], rightMx[b + 1]);
+					const float cost = static_cast<float>(lc) * areaL +
+					                   static_cast<float>(rc) * areaR;
 					if (cost < bestCost) {
 						bestCost = cost;
 						bestAxis = axis;
 						bestSplit = b;
+						bestLeftArea = areaL;
+						bestRightArea = areaR;
 					}
 				}
 			}
 		}
 
+		bool sahSplit = bestAxis >= 0;
 		std::uint32_t leftCount = 0;
-		if (bestAxis >= 0) {
+		if (sahSplit) {
 			const float extent = cmx[bestAxis] - cmn[bestAxis];
 			const float scale = static_cast<float>(kBvhBins) / extent;
 			std::uint32_t lo = a_start;
@@ -1489,12 +1665,47 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<Bv
 			std::nth_element(order.begin() + a_start, order.begin() + mid, order.begin() + a_start + a_count,
 				[&](std::uint32_t l, std::uint32_t r) { return info[l].centroid[axis] < info[r].centroid[axis]; });
 			leftCount = mid - a_start;
+			sahSplit = false;
 		}
 
-		self(self, a_start, leftCount, a_depth + 1);
-		self(self, a_start + leftCount, a_count - leftCount, a_depth + 1);
-		a_outNodes[nodeIndex].info = 0;
-		a_outNodes[nodeIndex].escape = static_cast<std::uint32_t>(a_outNodes.size());
+		float leftArea = bestLeftArea;
+		float rightArea = bestRightArea;
+		if (!sahSplit) {
+			float lmn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+			float lmx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+			float rmn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+			float rmx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+			for (std::uint32_t i = a_start; i < a_start + leftCount; ++i) {
+				const auto& tb = info[order[i]];
+				for (int k = 0; k < 3; ++k) {
+					lmn[k] = std::min(lmn[k], tb.mn[k]);
+					lmx[k] = std::max(lmx[k], tb.mx[k]);
+				}
+			}
+			for (std::uint32_t i = a_start + leftCount; i < a_start + a_count; ++i) {
+				const auto& tb = info[order[i]];
+				for (int k = 0; k < 3; ++k) {
+					rmn[k] = std::min(rmn[k], tb.mn[k]);
+					rmx[k] = std::max(rmx[k], tb.mx[k]);
+				}
+			}
+			leftArea = areaOf(lmn, lmx);
+			rightArea = areaOf(rmn, rmx);
+		}
+
+		// Emit the higher-surface-area child first so stackless preorder finds blockers earlier on
+		// blocked rays. The any-hit result is unchanged because both subtrees still run.
+		const bool leftFirst = leftArea >= rightArea;
+		if (leftFirst) {
+			self(self, a_start, leftCount, a_depth + 1);
+			self(self, a_start + leftCount, a_count - leftCount, a_depth + 1);
+		} else {
+			self(self, a_start + leftCount, a_count - leftCount, a_depth + 1);
+			self(self, a_start, leftCount, a_depth + 1);
+		}
+		auto& node = a_outNodes[nodeIndex];
+		packBounds(node, mn, mx);
+		node.data[3] = static_cast<std::uint32_t>(a_outNodes.size());
 		return nodeIndex;
 	};
 	build(build, 0, count, 0);
@@ -1527,11 +1738,17 @@ void WaterEffects::BvhWorkerLoop()
 
 		std::vector<BvhTriGpu> outTris;
 		std::vector<BvhNodeGpu> outNodes;
-		BuildBvhCpu(std::move(input), outTris, outNodes);
+		float outOrigin[3] = {};
+		float outStep[3] = { 1.0f, 1.0f, 1.0f };
+		BuildBvhCpu(std::move(input), outTris, outNodes, outOrigin, outStep);
 
 		std::lock_guard<std::mutex> lock(bvhMutex);
 		bvhResultTris = std::move(outTris);
 		bvhResultNodes = std::move(outNodes);
+		for (int k = 0; k < 3; ++k) {
+			bvhResultOrigin[k] = outOrigin[k];
+			bvhResultStep[k] = outStep[k];
+		}
 		bvhResultReady = true;
 	}
 }
@@ -1540,12 +1757,18 @@ void WaterEffects::PumpBvhResult()
 {
 	std::vector<BvhTriGpu> gpuTris;
 	std::vector<BvhNodeGpu> nodes;
+	float origin[3] = {};
+	float step[3] = { 1.0f, 1.0f, 1.0f };
 	{
 		std::lock_guard<std::mutex> lock(bvhMutex);
 		if (!bvhResultReady)
 			return;
 		gpuTris = std::move(bvhResultTris);
 		nodes = std::move(bvhResultNodes);
+		for (int k = 0; k < 3; ++k) {
+			origin[k] = bvhResultOrigin[k];
+			step[k] = bvhResultStep[k];
+		}
 		bvhResultReady = false;
 	}
 	bvhJobInFlight = false;
@@ -1571,6 +1794,10 @@ void WaterEffects::PumpBvhResult()
 	bvhCameraPos[0] = bvhPendingCameraPos[0];
 	bvhCameraPos[1] = bvhPendingCameraPos[1];
 	bvhCameraPos[2] = bvhPendingCameraPos[2];
+	for (int k = 0; k < 3; ++k) {
+		bvhOrigin[k] = origin[k];
+		bvhStep[k] = step[k];
+	}
 	bvhHasCameraCoverage = true;
 	bvhBuiltFrame = frameCounter;
 	bvhReady = true;
@@ -1589,6 +1816,8 @@ void WaterEffects::RebuildBvhIfNeeded()
 		bvhReady = false;
 		bvhTriCount = 0;
 		bvhNodeCount = 0;
+		bvhOrigin[0] = bvhOrigin[1] = bvhOrigin[2] = 0.0f;
+		bvhStep[0] = bvhStep[1] = bvhStep[2] = 1.0f;
 		bvhLastAttemptFrame = 0;
 		return;
 	}
@@ -1835,6 +2064,8 @@ void WaterEffects::RebuildBvhIfNeeded()
 		bvhReady = false;
 		bvhTriCount = 0;
 		bvhNodeCount = 0;
+		bvhOrigin[0] = bvhOrigin[1] = bvhOrigin[2] = 0.0f;
+		bvhStep[0] = bvhStep[1] = bvhStep[2] = 1.0f;
 		bvhLights = activePointLights;
 		bvhLightCount = lightCount;
 		bvhCameraPos[0] = cameraPos.x;
@@ -2053,14 +2284,219 @@ void WaterEffects::UpdatePointLightCB()
 		}
 		++surfaceCount;
 	}
-	for (int li = 0; li < PointLightSlots; ++li)
+	int totalPairCount = 0;
+	for (int li = 0; li < PointLightSlots; ++li) {
 		data.PairCounts[li] = static_cast<float>(pairCounts[static_cast<size_t>(li)]);
+		totalPairCount += pairCounts[static_cast<size_t>(li)];
+	}
 
 	activePointLightCount = lightCount;
 	activePointSurfaceCount = surfaceCount;
 	data.Counts[0] = static_cast<float>(lightCount);
 	data.Counts[1] = static_cast<float>(surfaceCount);
+	data.Counts[2] = static_cast<float>(totalPairCount);
 	pointLightCB->Update(data);
+}
+
+void WaterEffects::ReleaseCausticsPipeline()
+{
+	if (causticsClassifyCS) {
+		causticsClassifyCS->Release();
+		causticsClassifyCS = nullptr;
+	}
+	if (causticsTraceCS) {
+		causticsTraceCS->Release();
+		causticsTraceCS = nullptr;
+	}
+	causticsResultTex = nullptr;
+	causticsResultSRV = nullptr;
+	causticsResultUAV = nullptr;
+	causticsQueueBuf = nullptr;
+	causticsQueueSRV = nullptr;
+	causticsQueueUAV = nullptr;
+	causticsCountBuf = nullptr;
+	causticsCountSRV = nullptr;
+	causticsCountUAV = nullptr;
+	causticsResultWidth = 0;
+	causticsResultHeight = 0;
+	causticsQueueCapacity = 0;
+	causticsPipelineFailed = false;
+}
+
+bool WaterEffects::EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a_height, std::uint32_t a_maxItems)
+{
+	auto* device = globals::d3d::device;
+	if (!device || a_width == 0 || a_height == 0 || a_maxItems == 0)
+		return false;
+	if (causticsPipelineFailed)
+		return false;
+
+	if (!causticsClassifyCS || !causticsTraceCS) {
+		std::vector<std::pair<const char*, const char*>> defines;
+		defines.push_back({ "WATER_EFFECTS", nullptr });
+		if (globals::features::terrainBlending.loaded)
+			defines.push_back({ "TERRAIN_BLENDING", nullptr });
+		causticsClassifyCS = static_cast<ID3D11ComputeShader*>(
+			Util::CompileShader(L"Data\\Shaders\\WaterEffects\\ShoreCausticsClassifyCS.hlsl", defines, "cs_5_0", "ClassifyMain"));
+		if (!causticsClassifyCS) {
+			logger::error("[WaterEffects] Failed to compile caustics classifier shader");
+			causticsPipelineFailed = true;
+			return false;
+		}
+		causticsTraceCS = static_cast<ID3D11ComputeShader*>(
+			Util::CompileShader(L"Data\\Shaders\\WaterEffects\\ShoreCausticsTraceCS.hlsl", defines, "cs_5_0", "TraceMain"));
+		if (!causticsTraceCS) {
+			logger::error("[WaterEffects] Failed to compile caustics trace shader");
+			causticsPipelineFailed = true;
+			return false;
+		}
+	}
+
+	if (!causticsResultTex || causticsResultWidth != a_width || causticsResultHeight != a_height) {
+		causticsResultTex = nullptr;
+		causticsResultSRV = nullptr;
+		causticsResultUAV = nullptr;
+		D3D11_TEXTURE2D_DESC texDesc{};
+		texDesc.Width = a_width;
+		texDesc.Height = a_height;
+		texDesc.MipLevels = 1;
+		texDesc.ArraySize = 1;
+		texDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+		texDesc.SampleDesc.Count = 1;
+		texDesc.Usage = D3D11_USAGE_DEFAULT;
+		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		if (FAILED(device->CreateTexture2D(&texDesc, nullptr, causticsResultTex.put()))) {
+			logger::error("[WaterEffects] Failed to create caustics result texture");
+			return false;
+		}
+		Util::SetResourceName(causticsResultTex.get(), "WaterEffects::CausticsResult");
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = texDesc.Format;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MipLevels = 1;
+		if (FAILED(device->CreateShaderResourceView(causticsResultTex.get(), &srvDesc, causticsResultSRV.put()))) {
+			logger::error("[WaterEffects] Failed to create caustics result SRV");
+			return false;
+		}
+		Util::SetResourceName(causticsResultSRV.get(), "WaterEffects::CausticsResult SRV");
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+		uavDesc.Format = texDesc.Format;
+		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+		if (FAILED(device->CreateUnorderedAccessView(causticsResultTex.get(), &uavDesc, causticsResultUAV.put()))) {
+			logger::error("[WaterEffects] Failed to create caustics result UAV");
+			return false;
+		}
+		Util::SetResourceName(causticsResultUAV.get(), "WaterEffects::CausticsResult UAV");
+		causticsResultWidth = a_width;
+		causticsResultHeight = a_height;
+	}
+
+	auto makeStructured = [&](std::uint32_t a_elemSize, std::uint32_t a_elemCount,
+		winrt::com_ptr<ID3D11Buffer>& a_buf,
+		winrt::com_ptr<ID3D11ShaderResourceView>& a_srv,
+		winrt::com_ptr<ID3D11UnorderedAccessView>& a_uav) {
+		D3D11_BUFFER_DESC desc{};
+		desc.ByteWidth = a_elemSize * a_elemCount;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+		desc.StructureByteStride = a_elemSize;
+		if (FAILED(device->CreateBuffer(&desc, nullptr, a_buf.put())))
+			return false;
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		srvDesc.Buffer.FirstElement = 0;
+		srvDesc.Buffer.NumElements = a_elemCount;
+		if (FAILED(device->CreateShaderResourceView(a_buf.get(), &srvDesc, a_srv.put())))
+			return false;
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+		uavDesc.Format = DXGI_FORMAT_UNKNOWN;
+		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+		uavDesc.Buffer.FirstElement = 0;
+		uavDesc.Buffer.NumElements = a_elemCount;
+		return SUCCEEDED(device->CreateUnorderedAccessView(a_buf.get(), &uavDesc, a_uav.put()));
+	};
+
+	if (!causticsQueueBuf || causticsQueueCapacity < a_maxItems) {
+		causticsQueueBuf = nullptr;
+		causticsQueueSRV = nullptr;
+		causticsQueueUAV = nullptr;
+		if (!makeStructured(sizeof(std::uint32_t), a_maxItems, causticsQueueBuf, causticsQueueSRV, causticsQueueUAV)) {
+			logger::error("[WaterEffects] Failed to create caustics queue buffer");
+			return false;
+		}
+		Util::SetResourceName(causticsQueueBuf.get(), "WaterEffects::CausticsQueue");
+		Util::SetResourceName(causticsQueueSRV.get(), "WaterEffects::CausticsQueue SRV");
+		Util::SetResourceName(causticsQueueUAV.get(), "WaterEffects::CausticsQueue UAV");
+		causticsQueueCapacity = a_maxItems;
+	}
+	if (!causticsCountBuf) {
+		if (!makeStructured(sizeof(std::uint32_t), 4, causticsCountBuf, causticsCountSRV, causticsCountUAV)) {
+			logger::error("[WaterEffects] Failed to create caustics count buffer");
+			return false;
+		}
+		Util::SetResourceName(causticsCountBuf.get(), "WaterEffects::CausticsCount");
+		Util::SetResourceName(causticsCountSRV.get(), "WaterEffects::CausticsCount SRV");
+		Util::SetResourceName(causticsCountUAV.get(), "WaterEffects::CausticsCount UAV");
+	}
+	return true;
+}
+
+void WaterEffects::RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dispatchY)
+{
+	auto* context = globals::d3d::context;
+	ID3D11ShaderResourceView* nullSrv = nullptr;
+	auto clearResult = [&]() {
+		if (context)
+			context->CSSetShaderResources(105, 1, &nullSrv);
+	};
+	if (!context || !loaded || causticsView == nullptr || causticsSampler == nullptr || a_dispatchX == 0 || a_dispatchY == 0) {
+		clearResult();
+		return;
+	}
+	auto* device = globals::d3d::device;
+	if (!device) {
+		clearResult();
+		return;
+	}
+
+	const std::uint32_t width = a_dispatchX * 8u;
+	const std::uint32_t height = a_dispatchY * 8u;
+	if (!EnsureCausticsPipeline(width, height, width * height)) {
+		clearResult();
+		return;
+	}
+
+	for (UINT slot : { 105u, 106u, 109u })
+		context->CSSetShaderResources(slot, 1, &nullSrv);
+
+	std::uint32_t zeros[4]{};
+	context->UpdateSubresource(causticsCountBuf.get(), 0, nullptr, zeros, 0, 0);
+
+	ID3D11UnorderedAccessView* classifyUavs[3]{ causticsResultUAV.get(), causticsQueueUAV.get(), causticsCountUAV.get() };
+	context->CSSetUnorderedAccessViews(4, 3, classifyUavs, nullptr);
+	context->CSSetShader(causticsClassifyCS, nullptr, 0);
+	context->Dispatch(a_dispatchX, a_dispatchY, 1);
+
+	ID3D11UnorderedAccessView* traceUav = causticsResultUAV.get();
+	context->CSSetUnorderedAccessViews(4, 1, &traceUav, nullptr);
+	ID3D11UnorderedAccessView* nullUavs[2]{ nullptr, nullptr };
+	context->CSSetUnorderedAccessViews(5, 2, nullUavs, nullptr);
+	ID3D11ShaderResourceView* queueSrv = causticsQueueSRV.get();
+	context->CSSetShaderResources(106, 1, &queueSrv);
+	ID3D11ShaderResourceView* countSrv = causticsCountSRV.get();
+	context->CSSetShaderResources(109, 1, &countSrv);
+	context->CSSetShader(causticsTraceCS, nullptr, 0);
+	context->Dispatch(512, 1, 1);
+
+	ID3D11UnorderedAccessView* null3[3]{ nullptr, nullptr, nullptr };
+	context->CSSetUnorderedAccessViews(4, 3, null3, nullptr);
+	context->CSSetShaderResources(106, 1, &nullSrv);
+	context->CSSetShaderResources(109, 1, &nullSrv);
+	ID3D11ShaderResourceView* resultSrv = causticsResultSRV.get();
+	context->CSSetShaderResources(105, 1, &resultSrv);
+	context->CSSetShader(nullptr, nullptr, 0);
 }
 
 void WaterEffects::BindCompute()
@@ -2081,7 +2517,7 @@ void WaterEffects::BindCompute()
 			context->CSSetConstantBuffers(7, 1, &buffer);
 		}
 		ID3D11ShaderResourceView* nullSrv = nullptr;
-		for (UINT slot : { 65u, 66u, 75u, 76u, 104u, 107u, 108u })
+		for (UINT slot : { 65u, 66u, 75u, 76u, 104u, 105u, 106u, 107u, 108u, 109u })
 			context->CSSetShaderResources(slot, 1, &nullSrv);
 		return;
 	}
@@ -2130,6 +2566,12 @@ void WaterEffects::BindCompute()
 	data.Bvh[0] = (bvhReady && bvhTriBuffer && bvhNodeBuffer) ? 1.0f : 0.0f;
 	data.Bvh[1] = static_cast<float>(bvhTriCount);
 	data.Bvh[2] = static_cast<float>(bvhReady ? bvhNodeCount : 0);
+	data.BvhOrigin[0] = bvhOrigin[0];
+	data.BvhOrigin[1] = bvhOrigin[1];
+	data.BvhOrigin[2] = bvhOrigin[2];
+	data.BvhStep[0] = bvhStep[0];
+	data.BvhStep[1] = bvhStep[1];
+	data.BvhStep[2] = bvhStep[2];
 	frameCB->Update(data);
 	auto buffer = frameCB->CB();
 	context->CSSetConstantBuffers(1, 1, &buffer);
