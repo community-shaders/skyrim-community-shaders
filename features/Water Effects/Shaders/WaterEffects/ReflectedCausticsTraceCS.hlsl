@@ -1,7 +1,7 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
-#include "Common/SharedData.hlsli"
 #include "Common/Game.hlsli"
+#include "Common/SharedData.hlsli"
 
 #include "WaterEffects/ReflectedCaustics.hlsli"
 
@@ -21,8 +21,7 @@ RWTexture2D<float4> ShoreCausticsResultRW : register(u4);
 // Must match kCausticsTraceGroups in WaterEffects.cpp.
 static const uint SHORE_TRACE_GROUPS = 512u;
 
-[numthreads(64, 1, 1)] void TraceMain(uint3 groupID : SV_GroupID, uint3 groupThreadID : SV_GroupThreadID)
-{
+[numthreads(64, 1, 1)] void TraceMain(uint3 groupID : SV_GroupID, uint3 groupThreadID : SV_GroupThreadID) {
 	const uint count = ShoreCausticCount[0];
 	if (count == 0u)
 		return;

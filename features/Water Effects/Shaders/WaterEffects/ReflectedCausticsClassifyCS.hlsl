@@ -1,7 +1,7 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
-#include "Common/SharedData.hlsli"
 #include "Common/Game.hlsli"
+#include "Common/SharedData.hlsli"
 
 #include "WaterEffects/ReflectedCaustics.hlsli"
 
@@ -20,8 +20,7 @@ RWStructuredBuffer<uint> ShoreCausticCountRW : register(u6);
 groupshared uint gShoreItemCount;
 groupshared uint gShoreItemBase;
 
-[numthreads(8, 8, 1)] void ClassifyMain(uint3 dispatchID : SV_DispatchThreadID)
-{
+[numthreads(8, 8, 1)] void ClassifyMain(uint3 dispatchID : SV_DispatchThreadID) {
 	const uint2 dim = uint2(SharedData::BufferDim.xy);
 	const bool inBounds = all(dispatchID.xy < dim);
 	const uint2 pix = min(dispatchID.xy, dim - 1);

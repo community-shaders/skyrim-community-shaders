@@ -4,10 +4,10 @@
 #include <DirectXPackedVector.h>
 
 #include "Deferred.h"
+#include "Features/TerrainBlending.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "LinearLighting.h"
-#include "Features/TerrainBlending.h"
 #include "RE/B/BSMultiBoundOBB.h"
 #include "RE/B/BSShaderProperty.h"
 #include "RE/N/NiAlphaProperty.h"
@@ -1500,7 +1500,7 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<Bv
 		const double extent = (static_cast<double>(globalMx[k]) + axisGuard[k]) - static_cast<double>(a_outOrigin[k]);
 		float step = extent > 0.0 ? static_cast<float>(extent / 65535.0) : 1.0f / 65535.0f;
 		while (static_cast<double>(a_outOrigin[k]) + 65535.0 * static_cast<double>(step) <
-		       static_cast<double>(globalMx[k]) + 2.0 * static_cast<double>(axisGuard[k]))
+			   static_cast<double>(globalMx[k]) + 2.0 * static_cast<double>(axisGuard[k]))
 			step = std::nextafterf(step, std::numeric_limits<float>::infinity());
 		a_outStep[k] = step;
 	}
@@ -2400,9 +2400,9 @@ bool WaterEffects::EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a
 	}
 
 	auto makeStructured = [&](std::uint32_t a_elemSize, std::uint32_t a_elemCount,
-		winrt::com_ptr<ID3D11Buffer>& a_buf,
-		winrt::com_ptr<ID3D11ShaderResourceView>& a_srv,
-		winrt::com_ptr<ID3D11UnorderedAccessView>& a_uav) {
+							  winrt::com_ptr<ID3D11Buffer>& a_buf,
+							  winrt::com_ptr<ID3D11ShaderResourceView>& a_srv,
+							  winrt::com_ptr<ID3D11UnorderedAccessView>& a_uav) {
 		D3D11_BUFFER_DESC desc{};
 		desc.ByteWidth = a_elemSize * a_elemCount;
 		desc.Usage = D3D11_USAGE_DEFAULT;
