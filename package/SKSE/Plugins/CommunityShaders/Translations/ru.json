@@ -4268,8 +4268,6 @@
     "feature.terrain_shadows.name": "Тени рельефа",
     "feature.terrain_shadows.view_resize": "Изменение размера вида",
     "feature.terrain_variation.always_enabled_note": "Вариативность местности всегда включена после установки. Чтобы её отключить, используйте Отключить при запуске.",
-    "feature.terrain_variation.apply_to_lod_terrain": "Применить к LOD рельефа",
-    "feature.terrain_variation.apply_to_lod_terrain_tooltip": "Применяет исправление тайлинга к LOD-объектам рельефа.\nПомогает уменьшить видимый эффект тайлинга на дальнем рельефе.",
     "feature.terrain_variation.description": "Terrain Variation уменьшает эффект повторяющегося паттерна на текстурах рельефа.\nЭта техника создаёт более естественный вид рельефа, добавляя вариативность при дискретизации текстур.",
     "feature.terrain_variation.enable_mesh_support": "Включить поддержку мешей",
     "feature.terrain_variation.enable_mesh_support_tooltip": "Применяет исправление кафелирования к мешам, которые используют одну текстуру с поверхностью ландшафта, например земляные обрывы, скалы и горные плиты.\nВетви деревьев, корни, листва и декали никогда не затрагиваются.",

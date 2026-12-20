@@ -275,6 +275,10 @@ namespace SceneSettingsInternal
 		const std::string& featureShortName, const std::vector<std::string>& settingPath,
 		const std::string& settingKey);
 
+	/** @brief Whether only the interior whitelist admits the setting, so a location value for it applies only indoors. */
+	bool IsInteriorScopedSetting(const std::string& featureShortName, const std::vector<std::string>& settingPath,
+		const std::string& settingKey);
+
 	/** @brief Uncached policy check: scene-controllable and not blacklisted. */
 	bool ComputeCatalogSettingAllowedByPolicy(const SceneSettingsCatalog::SettingMetadata& setting);
 

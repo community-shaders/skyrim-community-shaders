@@ -159,6 +159,10 @@ bool WaterCache::LoadOrGenerateCaches()
 
 bool WaterCache::RegenerateCaches()
 {
+	// A second build would delete the files the running one is writing and race it on the shared progress.
+	if (IsBuildRunning())
+		return false;
+
 	LoadWatchdog::SetStep("clearing old worldspace caches", "file access to the water cache folder is blocked (mod manager virtual file system or antivirus)");
 
 	namespace fs = std::filesystem;
@@ -331,7 +335,9 @@ bool WaterCache::GenerateCaches()
 		buildProgress.Stop();
 
 		logger::info("[Unified Water] [Cache] Disk caches generated in {} ms  ({} / {} complete - {} failed)", buildProgress.ElapsedMs(), buildProgress.completed.load(), buildProgress.total.load(), buildProgress.failed.load());
-		LoadCaches();
+		// A failed build leaves incomplete files; loading them would publish partial caches.
+		if (!HasBuildFailed() && !LoadCaches())
+			async.failed.store(true);
 		async.running.store(false);
 	});
 

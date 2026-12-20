@@ -727,6 +727,21 @@ bool PhysicalSky::EnsureVolumetricScreenResources()
 	return true;
 }
 
+void PhysicalSky::ReleaseVolumetricScreenResources()
+{
+	// Cloud transmittance and luminance sit on t110-t111, the lightning channels on t113 (see Reset and
+	// RenderVolumetricClouds) and the filtered aux target on t116 (ViewAtmosphere::CompositeAfterWater):
+	// unbind them so the freed targets are not held by the pixel shader stage.
+	ID3D11ShaderResourceView* nullViews[2] = {};
+	globals::d3d::context->PSSetShaderResources(110, 2, nullViews);
+	globals::d3d::context->PSSetShaderResources(113, 1, nullViews);
+	globals::d3d::context->PSSetShaderResources(116, 1, nullViews);
+	for (const auto& target : kScreenTargets)
+		(this->*target.texture).reset();
+	volMainHistoryValid = false;
+	volHistoryFrameDim = {};
+}
+
 bool PhysicalSky::EnsureCloudAmbientTransportResources()
 {
 	if (texCloudAmbientSweep)

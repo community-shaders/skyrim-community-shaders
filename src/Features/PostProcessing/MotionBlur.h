@@ -89,6 +89,7 @@ struct MotionBlur : public PostProcessFeature
 	eastl::unique_ptr<Texture2D> verticalPassTexture;    // [grid x grid]
 	eastl::unique_ptr<Texture2D> neighborMaxTexture;     // [grid x grid]
 	eastl::unique_ptr<Texture2D> blurOutputTexture;      // Full resolution
+	uint32_t idleFrames = 0;
 
 	// Dimensions tracking
 	uint32_t lastWidth = 0;
@@ -121,6 +122,7 @@ struct MotionBlur : public PostProcessFeature
 	// Interface methods
 	void SetupResources() override;
 	void ClearShaderCache() override;
+	void ReleaseIdleResources() override;
 	void RestoreDefaultSettings() override;
 	void LoadSettings(json&) override;
 	void SaveSettings(json&) override;

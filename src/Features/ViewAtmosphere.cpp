@@ -151,8 +151,15 @@ bool ViewAtmosphere::Prepare()
 		!CompositeEnabled()) {
 		lastFrame = UINT32_MAX;
 		heldAcrossMap = false;
+		if (source && ++idleFrames > kReleaseIdleFrames) {
+			source.reset();
+			history.reset();
+			integratedLum.reset();
+			integratedTr.reset();
+		}
 		return false;
 	}
+	idleFrames = 0;
 	// The map leaves the history volume untouched: count its frames as consecutive so the medium stays
 	// converged. Skip this if lastFrame is stale (Prepare() is not run while shaders are disabled).
 	if (globals::state->isMapMenuOpen) {

@@ -12,7 +12,6 @@
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	TerrainVariation::Settings,
-	enableLODTerrainTilingFix,
 	enableMeshSupport)
 
 void TerrainVariation::DrawSettings()
@@ -24,16 +23,6 @@ void TerrainVariation::DrawSettings()
 	}
 
 	ImGui::Spacing();
-
-	bool lodTilingFix = settings.enableLODTerrainTilingFix != 0;
-	if (ImGui::Checkbox(T(TKEY("apply_to_lod_terrain"), "Apply to LOD Terrain"), &lodTilingFix)) {
-		settings.enableLODTerrainTilingFix = lodTilingFix ? 1u : 0u;
-		logger::info("TerrainVariation LOD setting changed to: {}", settings.enableLODTerrainTilingFix != 0);
-	}
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("apply_to_lod_terrain_tooltip"),
-							  "Applies the tiling fix to LOD terrain objects.\nThis helps reduce the visible tiling effect on distant terrain."));
-	}
 
 	bool meshSupport = settings.enableMeshSupport != 0;
 	if (ImGui::Checkbox(T(TKEY("enable_mesh_support"), "Enable Mesh Support"), &meshSupport)) {

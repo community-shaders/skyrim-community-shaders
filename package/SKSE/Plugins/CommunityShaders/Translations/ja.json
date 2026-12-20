@@ -4266,8 +4266,6 @@
     "feature.terrain_shadows.name": "地形の影",
     "feature.terrain_shadows.view_resize": "ビューのサイズ変更",
     "feature.terrain_variation.always_enabled_note": "地形のバリエーションは、インストールされていれば常に有効です。オフにするには、起動時に無効化を使ってください。",
-    "feature.terrain_variation.apply_to_lod_terrain": "LOD 地形に適用",
-    "feature.terrain_variation.apply_to_lod_terrain_tooltip": "LOD の地形オブジェクトにタイリングの修正を適用します。\n遠くの地形で目に見えるタイリングの効果を抑えるのに役立ちます。",
     "feature.terrain_variation.description": "地形のバリエーションは、地形のテクスチャに見られる繰り返しのパターンを減らします。\nこの技法は、テクスチャのサンプリングにばらつきを加えることで、より自然に見える地形を作ります。",
     "feature.terrain_variation.enable_mesh_support": "メッシュへの対応を有効化",
     "feature.terrain_variation.enable_mesh_support_tooltip": "地面と同じテクスチャを共有するメッシュに、タイリングの修正を適用します。たとえば、土の崖、岩、山の板状の面などです。\n木の枝、根、植生、デカールには一切影響しません。",
