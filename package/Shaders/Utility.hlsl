@@ -115,6 +115,11 @@ float2 SmoothSaturate(float2 value)
 #		include "TreeWind/TreeWind.hlsli"
 #	endif
 
+#	if defined(EM_TERRAIN_VT) && defined(LOD_LANDSCAPE) && !defined(RENDER_SHADOWMAP)
+#		define EM_LOD_TERRAIN_VS
+#		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
+#	endif
+
 #	if defined(TREE_WIND_VS)
 VS_OUTPUT main(VS_INPUT input, uint vertexID : SV_VertexID)
 #	else
@@ -158,6 +163,11 @@ VS_OUTPUT main(VS_INPUT input)
 	}
 #		endif
 
+#		if defined(EM_LOD_TERRAIN_VS)
+	// Mirrors Lighting.hlsl's LOD land snap, so the depth prepass matches the colour pass: a colour pass below the
+	// prepass depth fails its depth test and leaves holes.
+	positionMS.z += LodTerrainSnap(mul(World, positionMS).xyz, HighDetailRange) * rcp(World[2][2]);
+#		endif
 #		if defined(LOD_LANDSCAPE)
 	positionMS = LodLandscape::AdjustLodLandscapeVertexPositionMS(positionMS, World, HighDetailRange);
 #		endif

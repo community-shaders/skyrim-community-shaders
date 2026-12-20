@@ -659,7 +659,9 @@ void UnifiedPresetCatalog::DiscoverSceneActivation()
 			for (const auto& spec : SceneSettingsManager::kTransitionControlSpecs)
 				if (manifest.contains(spec.key))
 					footprint[std::string("transition/") + spec.key] = manifest.at(spec.key);
-			if (manifest.contains(kSceneControlKey))
+			// Only the active CS or Effects 11 pack sets handoffs (LoadSceneControl), so a pipeline-neutral pack's
+			// sceneControl is never applied and must not make it conflict.
+			if (!pack.IsPipelineNeutral() && manifest.contains(kSceneControlKey))
 				PresetActivation::CollectValues(manifest.at(kSceneControlKey), "handoff", footprint);
 		}
 		sceneFootprints[pack.id] = std::move(footprint);

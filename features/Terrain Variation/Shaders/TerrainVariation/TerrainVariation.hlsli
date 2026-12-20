@@ -20,8 +20,6 @@ static const float2 HASH_MULTIPLIER = float2(1271.5151, 3337.8237);
 static const float TAP_SWAP_FADE_WIDTH = 0.1;
 // Disables the rank-swap fade near c0/c1 ties so the primary swap stays symmetric.
 static const float DOMINANCE_GUARD_WIDTH = 0.02;
-static const float STOCHASTIC_LOD_PHI = 1.618;
-static const float STOCHASTIC_LOD_BLEND = 0.65;
 
 // Structure to hold stochastic sampling offsets and tap weights
 struct StochasticOffsets
@@ -46,12 +44,6 @@ inline float2 hash2D2D(float2 s)
 	s = frac(s * HASH_MULTIPLIER);
 	s += dot(s, s.yx + 19.19);
 	return frac((s.xx + s.yy) * s.yx);
-}
-
-inline float2 hashLOD(float2 p)
-{
-	p = frac(p * 0.318);
-	return frac(float2(dot(p, float2(1.0, 17.0)), dot(p, float2(1.0, 23.0))));
 }
 
 // Barycentric weight of a lattice corner (hat function of the skewed triangular grid).
@@ -194,28 +186,6 @@ inline float4 StochasticBlendTwoSamples(float4 s1, float4 s2, float tap1Weight, 
 	float w1 = tap1Weight * (1.0 + HEIGHT_INFLUENCE * blendFactor1);
 	float w2 = (1.0 - tap1Weight) * (1.0 + HEIGHT_INFLUENCE * blendFactor2);
 	return lerp(s2, s1, w1 * rcp(max(w1 + w2, 1e-8)));
-}
-
-// Stochastic sampling function for Terrain LOD & LOD Mask.
-inline float4 StochasticSampleLOD(float rnd, Texture2D tex, SamplerState samp, float2 uv, out float4 sampledColor)
-{
-	float2 cellID = floor(uv * 255437.0);
-	float2 offset1 = hashLOD(cellID) * 0.08;
-	float2 offset2 = hashLOD(cellID + 127.0) * 0.08;
-
-	// Cheap pseudo-rotation using simple transforms
-	float2 jitter = float2(rnd - 0.5, frac(rnd * STOCHASTIC_LOD_PHI) - 0.5);
-	float2 j1 = (offset1 + jitter) * 0.01;
-	float2 j2 = (offset2 + float2(jitter.y, -jitter.x)) * 0.01;
-	float4 s1 = tex.SampleBias(samp, uv + j1, SharedData::MipBias);
-	float4 s2 = tex.SampleBias(samp, uv + j2, SharedData::MipBias);
-
-	sampledColor = lerp(s2, s1, STOCHASTIC_LOD_BLEND);
-	s1 = ColorManagement::DiffuseToWorking(s1);
-	s2 = ColorManagement::DiffuseToWorking(s2);
-
-	// Simple 2-sample blend weighted toward first sample
-	return lerp(s2, s1, STOCHASTIC_LOD_BLEND);
 }
 
 // Height-aware blend of two color taps: luminance for RGB data, alpha when available.

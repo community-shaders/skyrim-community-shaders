@@ -530,7 +530,12 @@ namespace SIE
 		*/
 		bool Clear(const std::string& a_path);
 
-		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false);
+		/**
+		 * @brief Publishes a compile result and wakes threads waiting on its key.
+		 * @param a_key The key ClaimCompilation was given; empty recomputes it from the current defines, which a
+		 *        runtime define change since the claim would make differ and leave the claimed key Pending.
+		 */
+		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false, const std::string& a_key = {});
 
 		enum class ClaimResult
 		{
@@ -754,7 +759,7 @@ namespace SIE
 			// Community Shaders start
 			TruePbr = 1 << 3,
 			Deferred = 1 << 4,
-			LandscapeSeams = 1 << 5,
+			LandscapeSeams = 1 << 5,  // Runtime pixel bit: stripped from lookups, read by Lighting.hlsl
 			// Community Shaders end
 			Specular = 1 << 9,
 			SoftLighting = 1 << 10,
@@ -979,6 +984,11 @@ namespace SIE
 		ShaderMapArray<RE::BSGraphics::VertexShader, SShaderCache::VertexShaderDeleter> vertexShaders;
 		ShaderMapArray<RE::BSGraphics::PixelShader> pixelShaders;
 		ShaderMapArray<RE::BSGraphics::ComputeShader> computeShaders;
+		/// Bumped per type by Clear: a compile that started before a clear and whose defines changed since drops its
+		/// result instead of inserting a shader built with the old defines.
+		std::array<std::atomic<uint32_t>, RE::BSShader::Type::Total> clearGenerations{};
+		/** @brief True when a compile that recorded `generation` and claimed `compiledKey` must not be inserted. */
+		bool IsStaleCompile(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, uint32_t generation, const std::string& compiledKey) const;
 
 		bool isEnabled = true;
 		bool isDiskCache = true;
