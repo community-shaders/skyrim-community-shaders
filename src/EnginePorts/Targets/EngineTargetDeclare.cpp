@@ -148,6 +148,43 @@ namespace RenderGraph::Engine::Targets
 			return a_index == static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kBOOK_TEXT) ? std::optional(Frame::MemoryDemand::Use::Book) : std::nullopt;
 		}
 
+		/**
+		* @brief Whether a colour target's texture is sized by the render resolution. Native mode only: these are written and read
+		* only before the upscale, inside the render rectangle at the top left of the screen. Their shapes in EngineTargetShapes
+		* stay the screen's, so viewports and the engine's properties keep the screen as the frame they scale by the dynamic
+		* resolution ratio; the texture holds that rectangle and nothing past it. Shaders that sample one at a dynamic-resolution
+		* screen position scale the position by the screen over the texture's size (Common/ScreenTarget.hlsli).
+		* - kRAW_WATER: the water surface the water blend composites.
+		* - kWATER_1 and kWATER_2: the water blend's history.
+		*/
+		bool RenderSizedColour(std::uint32_t a_index, bool a_copy)
+		{
+			if (a_copy || !Native::Active())
+				return false;
+			switch (a_index) {
+			case RT::kRAW_WATER:
+			case RT::kWATER_1:
+			case RT::kWATER_2:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		/** @brief a_shape with its extent scaled from a_display to a_render, rounded up so it covers the render rectangle. */
+		Shape ScaledToRender(Shape a_shape, Frame::Vars::Extent2D a_display, Frame::Vars::Extent2D a_render)
+		{
+			const auto scale = [](std::uint32_t a_size, std::uint32_t a_from, std::uint32_t a_to) {
+				if (!a_size || !a_from || !a_to)
+					return a_size;
+				const auto scaled = (static_cast<std::uint64_t>(a_size) * a_to + a_from - 1) / a_from;
+				return static_cast<std::uint32_t>((std::max<std::uint64_t>)(scaled, 1));
+			};
+			a_shape.width = scale(a_shape.width, a_display.width, a_render.width);
+			a_shape.height = scale(a_shape.height, a_display.height, a_render.height);
+			return a_shape;
+		}
+
 		/** @brief The existence rule for a_demand. Without one the target always exists. */
 		Frame::Existence ExistenceFor(const std::optional<Frame::MemoryDemand::Use>& a_demand)
 		{
@@ -180,13 +217,21 @@ namespace RenderGraph::Engine::Targets
 			// The map's displays can read the target some frames before its memory is there: they show nothing then.
 			if (demand)
 				options.birth = Birth::Zero();
-			auto twin = DeclareTexture2D(
-				name, DependsOn(Vars::EngineTargetShapes()),
-				[a_index, a_copy, a_copyFormat](const Inputs& a_in) {
-					const auto shape = a_in.Get(Vars::EngineTargetShapes()).colours[a_index];
-					return Desc2D(a_copy ? CopyShape(shape, a_copyFormat) : shape);
-				},
-				options, ExistenceFor(demand));
+			auto twin = RenderSizedColour(a_index, a_copy) ?
+			                DeclareTexture2D(
+								name, DependsOn(Vars::EngineTargetShapes(), Vars::DisplaySize(), Vars::RenderSize()),
+								[a_index](const Inputs& a_in) {
+									const auto shape = a_in.Get(Vars::EngineTargetShapes()).colours[a_index];
+									return Desc2D(ScaledToRender(shape, a_in.Get(Vars::DisplaySize()), a_in.Get(Vars::RenderSize())));
+								},
+								options, ExistenceFor(demand)) :
+			                DeclareTexture2D(
+								name, DependsOn(Vars::EngineTargetShapes()),
+								[a_index, a_copy, a_copyFormat](const Inputs& a_in) {
+									const auto shape = a_in.Get(Vars::EngineTargetShapes()).colours[a_index];
+									return Desc2D(a_copy ? CopyShape(shape, a_copyFormat) : shape);
+								},
+								options, ExistenceFor(demand));
 			Publish(twin, name);
 			return twin;
 		}

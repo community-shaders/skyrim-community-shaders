@@ -223,24 +223,47 @@ namespace RenderGraph::AnchorPasses
 			std::optional<org::DeclaredViewToken> depth;
 		};
 
-		/** @brief A draw's frame: its spec and its render area this frame. */
+		/**
+		* @brief A draw's frame: its spec, its render area this frame, and the viewport when the area is smaller than the draw's
+		* viewport.
+		*/
 		struct DrawFrame
 		{
 			std::shared_ptr<const Spec<Draw>> spec;
 			RasterProgram::Viewport viewport;
+			std::optional<rhi::Viewport> clippedViewport;
 		};
 
-		/** @brief The draw's render area: as given, or with no size the whole target (or mip) of the version the preparation binds. */
-		RasterProgram::Viewport DrawViewport(const Draw& a_draw, const org::PassPrepareContext& a_context)
+		/**
+		* @brief The draw's frame: the render area as given, or with no size the whole target (or mip) of the version the
+		* preparation binds. The area ends where the smallest extra target ends: a render-sized target can be written beside a
+		* screen-sized one, and the draw's geometry covers only the render rectangle, which both hold. The viewport stays the
+		* unclipped area then, so the geometry lands where it would on the larger target.
+		*/
+		DrawFrame DrawFrameOf(const std::shared_ptr<const Spec<Draw>>& a_spec, const org::PassPrepareContext& a_context)
 		{
-			if (a_draw.viewport.width || a_draw.viewport.height)
-				return a_draw.viewport;
-			const auto size = a_draw.target.PreparedSize(a_context);
-			const std::uint32_t mip = a_draw.mip == kAllMips ? 0u : a_draw.mip;
-			auto viewport = a_draw.viewport;
-			viewport.width = (std::max)(size.width >> mip, 1u);
-			viewport.height = (std::max)(size.height >> mip, 1u);
-			return viewport;
+			const auto& draw = a_spec->step;
+			auto area = draw.viewport;
+			if (!area.width && !area.height) {
+				const auto size = draw.target.PreparedSize(a_context);
+				const std::uint32_t mip = draw.mip == kAllMips ? 0u : draw.mip;
+				area.width = (std::max)(size.width >> mip, 1u);
+				area.height = (std::max)(size.height >> mip, 1u);
+			}
+			DrawFrame frame{ .spec = a_spec, .viewport = area };
+			for (const auto& extra : draw.extraTargets) {
+				const auto size = extra.PreparedSize(a_context);
+				frame.viewport.width = (std::min)(frame.viewport.width, size.width > area.x ? size.width - area.x : 0u);
+				frame.viewport.height = (std::min)(frame.viewport.height, size.height > area.y ? size.height - area.y : 0u);
+			}
+			if (!draw.dynamicViewport && (frame.viewport.width != area.width || frame.viewport.height != area.height))
+				frame.clippedViewport = rhi::Viewport{ .x = static_cast<float>(area.x),
+					.y = static_cast<float>(area.y),
+					.width = static_cast<float>(area.width),
+					.height = static_cast<float>(area.height),
+					.minDepth = area.minDepth,
+					.maxDepth = area.maxDepth };
+			return frame;
 		}
 
 		class FullscreenPass final : public org::TypedRenderGraphPass<FullscreenPass, DrawFrame, DrawBindings>
@@ -272,7 +295,7 @@ namespace RenderGraph::AnchorPasses
 			void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(spec.get())); }
 
 			// A draw with no viewport size follows its target's bound version, which a kept recording checks itself.
-			DrawFrame Prepare(const DrawBindings&, const org::PassPrepareContext& a_context) const { return { spec, DrawViewport(spec->step, a_context) }; }
+			DrawFrame Prepare(const DrawBindings&, const org::PassPrepareContext& a_context) const { return DrawFrameOf(spec, a_context); }
 
 			// Its commands depend on the run only through SkipsAtExecution and its latch regions, which a kept recording's stable run
 			// pins (LatchBlock). Its pipeline is the recording's pinned version. So a kept late batch keeps its list.
@@ -305,7 +328,7 @@ namespace RenderGraph::AnchorPasses
 				RasterProgram::DrawDesc desc{ .colours = { colours.data(), colourCount },
 					.depth = a_bindings.depth ? &depth : nullptr,
 					.viewport = a_frame.viewport,
-					.dynamicViewport = draw.dynamicViewport,
+					.dynamicViewport = a_frame.clippedViewport ? a_frame.clippedViewport : draw.dynamicViewport,
 					.scissor = draw.scissor,
 					.constants = words.Span(),
 					.vertexCount = draw.vertexCount,
