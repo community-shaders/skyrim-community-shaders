@@ -455,12 +455,14 @@ namespace SceneRenderer::Scene
 				return H::Count{ .items = open.slots.size() + open.imports.size() + open.references.size() + open.owners.size() + open.plain.size() };
 			},
 			.holds = "what the current pass retired: slots, imports, references, owners", .end = endTables, .endSide = H::Side::SceneLane, .order = H::EndOrder::SceneTables });
-		H::Register({ .name = "DCLF.Coordinator.RetirementChain", .bound = H::Bound::World, .side = H::Side::Any,
+		// Bound to the publications that name its nodes, like a frame's holders: the main menu's scene publishes too, so a node can live
+		// at the menu after the world's own went.
+		H::Register({ .name = "DCLF.Coordinator.RetirementChain", .bound = H::Bound::Frame, .side = H::Side::Any,
 			.count = [] {
 				const auto stats = Get().retirement.GetStats();
 				return H::Count{ .items = stats.liveNodes + stats.returned };
 			},
-			.holds = "a published retirement batch still named by a publication, or returned and not recycled", .end = endTables, .endSide = H::Side::SceneLane, .order = H::EndOrder::SceneTables });
+			.holds = "a published retirement batch still named by a publication, or returned and not recycled" });
 		H::Register({ .name = "DCLF.Coordinator.PlacementPlans", .bound = H::Bound::World, .side = H::Side::SceneLane,
 			.count = [] {
 				// Only movers and roots hold references. Out of the world a plan of the slots the table reset released (numbers only) waits
