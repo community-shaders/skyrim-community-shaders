@@ -561,7 +561,7 @@ namespace SceneRenderer::Scene
 			keys.push_back(root);
 		SceneCoverage::SetCategories(std::move(keys));
 		// Posted latest-wins after the roots' pushes, so the pass that takes it, or one before it, drains them. A new category node's content comes from
-		// the mirror and its references from the attaches' pins the coordinator keeps (Coordinator::KeepUncategorizedPins).
+		// the mirror and its references from the record pins the coordinator keeps (Coordinator::PinRecords).
 		channels.categoryPosted.Post(std::make_unique<std::shared_ptr<const CategoryCapture>>(capture));
 		WakeScenePass(SceneWake::Capture);
 		categoryCapturesHeld.push_back(capture);

@@ -214,23 +214,11 @@ namespace SceneRenderer::Scene
 		}
 		a.categoryMembersDropped += stale.size();
 		for (auto* geometry : stale) {
-			// A member the mirror still records stays attached, under a node that is no category now. Its references go to the
-			// uncategorized pins, which the mirror's let-go hands back, so a walk of its category appearing again can take it: the world
-			// end drops every category, and a load keeps what stays loaded, such as the worldspace's LOD.
-			if (const auto it = tracked.find(geometry); it != tracked.end()) {
-				auto keep = [&](auto& a_reference) {
-					if (a_reference && mirror.Recorded(a_reference.get()))
-						uncategorizedPins.try_emplace(a_reference.get(), RE::NiPointer<RE::NiRefObject>(a_reference.get()));
-				};
-				keep(it->second.geometry);
-				keep(it->second.property);
-				keep(it->second.layerProperty);
-				keep(it->second.sourceRef);
-				keep(it->second.fadeNodeRef);
-			}
+			// A member the mirror still records stays attached, under a node that is no category now. Its record pins hold it, so a walk
+			// of its category appearing again can take it: the world end drops every category, and a load keeps what stays loaded, such
+			// as the worldspace's LOD.
 			EraseTracked(geometry, "category root left");
 		}
-		referenceStats.uncategorizedKept = uncategorizedPins.size();
 	}
 
 	void Coordinator::TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
@@ -240,8 +228,7 @@ namespace SceneRenderer::Scene
 		addSource = TrackSource::CategoryAppeared;
 		std::vector<std::pair<RE::NiAVObject*, SubtreeSource>> walked;
 		for (auto* node : a_added) {
-			// Its children from its mirror record, written by the attaches that made them. Their references come from those attaches'
-			// pins, kept while they were under no category node (KeepUncategorizedPins).
+			// Its children from its mirror record, written by the attaches that made them. Their references come from the record pins.
 			const auto* record = mirror.Node(node);
 			if (!record) {
 				++categoryChildrenMissing;
@@ -258,13 +245,9 @@ namespace SceneRenderer::Scene
 		}
 		for (auto* root : a_addedRoots)
 			walked.emplace_back(root, SubtreeSource::CategoryWalk);
-		for (const auto& [key, pin] : uncategorizedPins)
-			categoryWalkPins.insert_or_assign(key, pin.get());
 		categoryWalkOpen = true;
 		AddSubtrees(walked);
 		categoryWalkOpen = false;
-		categoryWalkPins.clear();
-		LetGoCategorizedPins();
 		addSource = previousSource;
 	}
 

@@ -420,32 +420,29 @@ namespace SceneRenderer::Scene
 		namespace H = ::Snapshot::Holders;
 		// The scene lane's end empties every World row here, at its first pass after the end, or starts their release.
 		void (*const endTables)() = [] { Get().EndWorldTables(); };
-		// Out of the world nothing is tracked, so the uncategorized pins hold every geometry the mirror still records: a category that
-		// appears again walks those records and takes their references from the pins.
+		// Every geometry the mirror records has a record pin, and every pin a record: a category that appears again walks those records
+		// and takes their references from the pins.
 		H::SetRecordCheck(H::Side::SceneLane, [] {
 			const auto& c = Get();
 			H::RecordCheck check;
-			for (const auto& [key, pin] : c.uncategorizedPins)
+			for (const auto& [key, pin] : c.recordPins)
 				if (!c.mirror.Recorded(key))
 					++check.pinsWithoutRecord;
 			c.mirror.ForEachGeometryKey([&](const void* a_key) {
-				if (!c.uncategorizedPins.contains(a_key))
+				if (!c.recordPins.contains(a_key))
 					++check.recordsWithoutPin;
 			});
-			for (const auto& [geometry, entry] : c.tracked)
-				if (c.mirror.Geometry(geometry) && !c.uncategorizedPins.contains(geometry))
-					--check.recordsWithoutPin;
 			return check;
 		});
 		H::Register({ .name = "DCLF.Coordinator.Tracked", .bound = H::Bound::World, .side = H::Side::SceneLane,
 			.count = [] { return H::Count{ .items = Get().tracked.size() }; },
 			.holds = "a tracked geometry: its geometry, property, layer property, source and fade node references", .end = endTables, .endSide = H::Side::SceneLane, .order = H::EndOrder::SceneTables });
-		H::Register({ .name = "DCLF.Coordinator.UncategorizedPins", .bound = H::Bound::Record, .side = H::Side::SceneLane,
-			.count = [] { return H::Count{ .items = Get().uncategorizedPins.size() }; }, .holds = "a mirrored object's pin, under no category" });
+		H::Register({ .name = "DCLF.Coordinator.RecordPins", .bound = H::Bound::Record, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().recordPins.size() }; }, .holds = "a mirrored object's pin, until the mirror lets go of its record" });
 		H::Register({ .name = "DCLF.Coordinator.WorldSwitches", .bound = H::Bound::Record, .side = H::Side::SceneLane,
 			.count = [] { return H::Count{ .items = Get().worldSwitches.size() }; }, .holds = "a switch node's reference" });
 		H::Register({ .name = "DCLF.Coordinator.PassPins", .bound = H::Bound::Frame, .side = H::Side::SceneLane,
-			.count = [] { return H::Count{ .items = Get().batchPins.size() + Get().categoryWalkPins.size() }; },
+			.count = [] { return H::Count{ .items = Get().batchPins.size() }; },
 			.holds = "a raw pointer valid while a batch is applied; zero between passes" });
 		// The mirror's: an attach waits for its parent's record across a world's end, as the records themselves do.
 		H::Register({ .name = "DCLF.Coordinator.Unparented", .bound = H::Bound::Record, .side = H::Side::SceneLane,

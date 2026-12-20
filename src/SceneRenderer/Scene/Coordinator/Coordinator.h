@@ -511,8 +511,8 @@ namespace SceneRenderer
 				return it->second;
 			if (!categoryWalkOpen)
 				return nullptr;
-			const auto kept = categoryWalkPins.find(a_key);
-			return kept != categoryWalkPins.end() ? kept->second : nullptr;
+			const auto kept = recordPins.find(a_key);
+			return kept != recordPins.end() ? kept->second.get() : nullptr;
 		}
 		template <class T>
 		RE::NiPointer<T> FromPin(RE::NiRefObject* a_pin)
@@ -525,14 +525,14 @@ namespace SceneRenderer
 		/** @brief The nearest ancestor of the contribution's classes, such as Light Limit Fix's room node. Null without one. */
 		const void* AncestorKeyOf(const void* a_object) const;
 		void ApplyMirrorEvents(const EventBatch& a_batch, BatchIndex& a_index);
-		void KeepUncategorizedPins(const EventBatch& a_batch, std::span<const void* const> a_letGo);
+		/** @brief Hands back the pins of the records the mirror let go of, then keeps the batch's pins of the records it holds. */
+		void PinRecords(const EventBatch& a_batch, std::span<const void* const> a_letGo);
 		void ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo, std::span<const void* const> a_selected);
 		/**
 		 * @brief Settles the attaches whose parent the mirror holds no record of. A parent still missing once every older capture is in came
 		 * by no hook: a miss, and the render thread captures from there.
 		 */
 		void ResolveUnparented(const EventBatch& a_batch);
-		void LetGoCategorizedPins();
 		void PinMirrorBatch(const EventBatch& a_batch, std::vector<const SceneCapture::Records*>& a_captures, std::size_t& a_records);
 		void CountMirrorWork();
 
