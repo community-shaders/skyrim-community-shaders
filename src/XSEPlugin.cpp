@@ -8,6 +8,7 @@
 #include "D3DX9MathUpgrade.h"
 #include "Hooks.h"
 #include "I18n/I18n.h"
+#include "Integrity.h"
 #include "Menu.h"
 #include "Menu/AdvancedSettingsRenderer.h"
 #include "Menu/ThemeManager.h"
@@ -244,6 +245,8 @@ bool Load()
 
 	auto log = spdlog::default_logger();
 	log->set_level(state->GetLogLevel());
+
+	Integrity::Start();
 
 	const std::array incompatibleDLLs = {
 		L"Data/SKSE/Plugins/ShaderTools.dll",

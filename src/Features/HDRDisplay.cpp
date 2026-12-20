@@ -917,6 +917,7 @@ namespace
 	// Vtable slot 35 — patches alpha blend to [One, InvSrcAlpha, Add] when UI is composited from a
 	// separate buffer. Mods using [InvSrcAlpha, Zero] (e.g. IED) write alpha*(1-alpha) instead
 	// of alpha, causing ~94% scene bleed through opaque windows in the HDROutputCS composite.
+	// Only states set while the UI target is bound are patched, so other passes keep the alpha they write.
 	struct ID3D11DeviceContext_OMSetBlendState
 	{
 		static void WINAPI thunk(ID3D11DeviceContext* This, ID3D11BlendState* pBlendState, const FLOAT BlendFactor[4], UINT SampleMask)
@@ -924,8 +925,11 @@ namespace
 			if (pBlendState) {
 				auto& hdr = globals::features::hdrDisplay;
 				const bool separateUICapture = hdr.loaded && hdr.uiTexture && hdr.IsHDREnabledForFrame();
-				if (separateUICapture)
-					pBlendState = hdr.GetPatchedAlphaBlendState(pBlendState);
+				if (separateUICapture) {
+					auto* patched = hdr.GetPatchedAlphaBlendState(pBlendState);
+					if (patched != pBlendState && hdr.IsUICoverageTargetBound())
+						pBlendState = patched;
+				}
 			}
 			func(This, pBlendState, BlendFactor, SampleMask);
 		}
@@ -937,6 +941,13 @@ void HDRDisplay::InstallSwapChainPresentHooks(IDXGISwapChain* swapChain, std::ui
 {
 	stl::detour_vfunc<8, SwapChainPresentBottom>(swapChain, originalPresent);
 	stl::detour_vfunc<35, ID3D11DeviceContext_OMSetBlendState>(globals::d3d::context);
+}
+
+bool HDRDisplay::IsUICoverageTargetBound() const
+{
+	winrt::com_ptr<ID3D11RenderTargetView> bound;
+	globals::d3d::context->OMGetRenderTargets(1, bound.put(), nullptr);
+	return bound && uiTexture && bound.get() == uiTexture->rtv.get();
 }
 
 ID3D11BlendState* HDRDisplay::GetPatchedAlphaBlendState(ID3D11BlendState* original)

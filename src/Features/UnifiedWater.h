@@ -4,6 +4,7 @@
 #include "UnifiedWater/WaterCache.h"
 
 #include <atomic>
+#include <mutex>
 
 /** @brief Replaces distant water tiles with LOD0 water to eliminate water LOD mismatch. */
 struct UnifiedWater : OverlayFeature
@@ -126,6 +127,15 @@ struct UnifiedWater : OverlayFeature
 	virtual void PostPostLoad() override;
 
 private:
+	std::atomic_bool waterDataReady{ false };
+	struct CacheBuildState
+	{
+		WaterCache::BuildProgressSnapshot progress{};
+		bool running = false;
+		bool failed = false;
+	};
+	std::mutex stagedCacheBuildMutex;
+	CacheBuildState stagedCacheBuild;
 	RE::NiPointer<RE::BSTriShape> waterMesh;
 	Flowmap* flowmap = nullptr;
 	WaterCache* waterCache = nullptr;
@@ -141,9 +151,10 @@ private:
 	std::atomic_bool mapMenuOpen{ false };
 
 	void SetFlowmapTex() const;
-	/** @brief Returns whether the water mesh and cache built in DataLoaded are available; hooks installed in PostPostLoad run before it and survive its failure paths. */
+	/** @brief Returns whether DataLoaded published validated water resources for hooks and shaders. */
 	bool IsWaterDataReady() const;
 	bool IsExteriorWorldspaceActive() const;
 	void UpdateWaterLODCull() const;
-	static bool LoadOrderChanged();
+	static bool LoadOrderChanged(uint64_t& hash);
+	static void PersistLoadOrderHash(uint64_t hash);
 };
