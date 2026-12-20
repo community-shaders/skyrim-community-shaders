@@ -14,14 +14,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 
 namespace
 {
-	// The cascade culling process keeps the custom culling planes the engine builds for each cascade at
-	// +0xAC and enables them with the byte at +0x11F (BSShadowDirectionalLight::UpdateCamera writes both).
-	constexpr std::uintptr_t kCullPlanesOffset = 0xAC;
-	constexpr std::uintptr_t kUseCullPlanesOffset = 0x11F;
-
+	// BSShadowDirectionalLight::UpdateCamera writes each cascade's custom culling planes and enables them.
 	RE::NiFrustumPlanes& CullPlanes(RE::BSShadowLight::ShadowmapDescriptor& desc)
 	{
-		return *reinterpret_cast<RE::NiFrustumPlanes*>(reinterpret_cast<std::uintptr_t>(desc.cullingProcess) + kCullPlanesOffset);
+		return desc.cullingProcess->customCullPlanes;
 	}
 
 	RE::NiPoint3 Column(const RE::NiMatrix3& m, int c)
@@ -219,7 +215,7 @@ void ShadowCascades::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor& desc, 
 	planes.activePlanes.set(RE::NiFrustumPlanes::ActivePlane::kNear, RE::NiFrustumPlanes::ActivePlane::kFar,
 		RE::NiFrustumPlanes::ActivePlane::kLeft, RE::NiFrustumPlanes::ActivePlane::kRight,
 		RE::NiFrustumPlanes::ActivePlane::kTop, RE::NiFrustumPlanes::ActivePlane::kBottom);
-	*reinterpret_cast<bool*>(reinterpret_cast<std::uintptr_t>(desc.cullingProcess) + kUseCullPlanesOffset) = true;
+	desc.cullingProcess->doCustomCullPlanes = true;
 
 	state.u = u;
 	state.v = v;
@@ -238,7 +234,7 @@ void ShadowCascades::RejectAllCasters(RE::BSShadowLight::ShadowmapDescriptor& de
 	planes.cullingPlanes[P::kNear] = InsidePlane(axis, 1e30f, sign);
 	planes.cullingPlanes[P::kFar] = InsidePlane(axis * -1.0f, 1e30f, sign);
 	planes.activePlanes.set(RE::NiFrustumPlanes::ActivePlane::kNear, RE::NiFrustumPlanes::ActivePlane::kFar);
-	*reinterpret_cast<bool*>(reinterpret_cast<std::uintptr_t>(desc.cullingProcess) + kUseCullPlanesOffset) = true;
+	desc.cullingProcess->doCustomCullPlanes = true;
 }
 
 void ShadowCascades::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
