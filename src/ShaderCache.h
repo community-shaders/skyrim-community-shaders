@@ -516,11 +516,14 @@ namespace SIE
 		bool Clear(const std::string& a_path);
 
 		/**
-		 * @brief Records a compile's outcome: compiled with a_blob, or failed without one. The map keeps the bytes only when the shader
-		 * store does not save them (no disk cache). Otherwise the entry stays compiled without them, and a later request for the same
-		 * key reads them back from the store (ClaimCompilation). The shader objects made from a_blob are the caller's.
+		 * @brief Records a compile's outcome: compiled with a_blob, or failed without one, and wakes threads waiting on its key. The
+		 * map keeps the bytes only when the shader store does not save them (no disk cache). Otherwise the entry stays compiled without
+		 * them, and a later request for the same key reads them back from the store (ClaimCompilation). The shader objects made from
+		 * a_blob are the caller's.
+		 * @param a_key The key ClaimCompilation was given; empty recomputes it from the current defines, which a
+		 *        runtime define change since the claim would make differ and leave the claimed key Pending.
 		 */
-		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false);
+		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false, const std::string& a_key = {});
 
 		enum class ClaimResult
 		{
@@ -611,6 +614,8 @@ namespace SIE
 			uint32_t descriptor);
 
 		static std::string GetDefinesString(const RE::BSShader& shader, uint32_t descriptor);
+		/** @brief Returns the engine and feature defines for compiling a matching shader technique. */
+		static std::vector<std::pair<const char*, const char*>> GetTechniqueDefines(const RE::BSShader& shader, uint32_t descriptor);
 
 		/**
 		 * @brief The preprocessor defines a permutation is compiled with (without the developer-mode
@@ -741,7 +746,7 @@ namespace SIE
 			// Community Shaders start
 			TruePbr = 1 << 3,
 			Deferred = 1 << 4,
-			LandscapeSeams = 1 << 5,
+			LandscapeSeams = 1 << 5,  // Runtime pixel bit: stripped from lookups, read by Lighting.hlsl
 			// Community Shaders end
 			Specular = 1 << 9,
 			SoftLighting = 1 << 10,
@@ -961,6 +966,11 @@ namespace SIE
 		ShaderMapArray<RE::BSGraphics::VertexShader, SShaderCache::VertexShaderDeleter> vertexShaders;
 		ShaderMapArray<RE::BSGraphics::PixelShader> pixelShaders;
 		ShaderMapArray<RE::BSGraphics::ComputeShader> computeShaders;
+		/// Bumped per type by Clear: a compile that started before a clear and whose defines changed since drops its
+		/// result instead of inserting a shader built with the old defines.
+		std::array<std::atomic<uint32_t>, RE::BSShader::Type::Total> clearGenerations{};
+		/** @brief True when a compile that recorded `generation` and claimed `compiledKey` must not be inserted. */
+		bool IsStaleCompile(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, uint32_t generation, const std::string& compiledKey) const;
 
 		bool isEnabled = true;
 		bool isDiskCache = true;

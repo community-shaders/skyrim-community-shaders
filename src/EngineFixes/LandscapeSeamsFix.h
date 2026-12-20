@@ -17,8 +17,6 @@ struct LandscapeSeamsFix : EngineFix
 
 	void Install() override;
 
-	void GenerateShaderPermutations(RE::BSShader* a_shader) override;
-
 	static LandscapeSeamsFix& GetInstance();
 	/** @brief Start-up: the fix's rows in the holder table (Snapshot/Holders.h). */
 	static bool RegisterHolders();
@@ -105,7 +103,7 @@ struct LandscapeSeamsFix : EngineFix
 	 * modes after the capture, plain D3D11 at each frame's end), also outside the world or with the shader cache off.
 	 */
 	void Reset();
-	/** @brief True when this land quad geometry has blend resources and should draw with the seams permutation. */
+	/** @brief True when this land quad geometry has blend resources and its passes should carry the seams bit. */
 	bool IsBlended(RE::BSGeometry* a_geometry);
 	/** @brief Holds a quad's immutable seam resources for a batched renderer's frame capture. */
 	std::shared_ptr<const Resources> CaptureResources(RE::BSGeometry* a_geometry);

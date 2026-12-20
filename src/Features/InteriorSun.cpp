@@ -2,7 +2,10 @@
 #include "I18n/I18n.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
+#include "InteriorSunOpenings.h"
+#include "RE/B/BSVolumetricLightingRenderData.h"
 #include "State.h"
+#include "Utils/Serialize.h"
 #include "Utils/ThreadSide.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -10,10 +13,29 @@
 
 #include <numbers>
 
+namespace
+{
+	constexpr float kWindowGlowMin = 0.0f;
+	constexpr float kWindowGlowMax = 5.0f;
+	constexpr float kMaxIntensity = 5.0f;
+}
+
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	InteriorSun::Settings,
 	ForceDoubleSidedRendering,
-	InteriorShadowDistance)
+	InteriorShadowDistance,
+	WindowGlowMultiplier,
+	DetectOpenings,
+	TraceOpeningRims,
+	StabilizeShadows,
+	MinimumOpeningWidth,
+	MaximumOpeningWidth,
+	MinimumDepthDrop,
+	MinimumRimCoverage,
+	GlobalDirectionalIntensity,
+	InteriorDirectionalIntensity,
+	GlobalVolumetricIntensity,
+	InteriorVolumetricIntensity)
 
 void InteriorSun::DrawSettings()
 {
@@ -24,20 +46,56 @@ void InteriorSun::DrawSettings()
 							  "Will prevent most light leaking through unmasked/unprepared interiors at a small performance cost. "));
 	}
 	if (ImGui::SliderFloat(T(TKEY("interior_shadow_distance"), "Interior Shadow Distance"), &settings.InteriorShadowDistance, 1000.0f, 8000.0f)) {
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
-		auto tes = CS_ENGINE_READ(TES, Other, RE::TES::GetSingleton());
-		SetShadowDistance(tes && tes->interiorCell);
+		ApplyInteriorShadowDistance();
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("interior_shadow_distance_tooltip"),
 							  "Sets the distance shadows are rendered at in interiors. "
 							  "Lower values provide higher quality shadows and improved performance but may cause distant interior spaces to light up incorrectly. "));
 	}
+	ImGui::SliderFloat(T(TKEY("window_glow_multiplier"), "Window Glow Multiplier"), &settings.WindowGlowMultiplier, kWindowGlowMin, kWindowGlowMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("window_glow_tooltip"), "Scales Emissive Multiple on interior shapes with External Emittance, Own Emit, and a matching window texture. A value of 1 preserves the mesh's glow."));
+	ImGui::Checkbox(T(TKEY("detect_openings"), "Detect Physical Openings"), &settings.DetectOpenings);
+	{
+		Util::DisableGuard disabled(!settings.DetectOpenings);
+		ImGui::Checkbox(T(TKEY("trace_opening_rims"), "Trace Opening Rims"), &settings.TraceOpeningRims);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("trace_opening_rims_tooltip"), "Follow irregular rock edges in the shadow map. Min Depth Drop sets the clearance required behind the rim."));
+		ImGui::SliderFloat(T(TKEY("minimum_opening_width"), "Min Opening Width"), &settings.MinimumOpeningWidth, InteriorSunOpenings::kSmallestOpeningWidth, InteriorSunOpenings::kLargestOpeningWidth, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderFloat(T(TKEY("maximum_opening_width"), "Max Opening Width"), &settings.MaximumOpeningWidth, 0.0f, InteriorSunOpenings::kLargestOpeningWidth, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("maximum_opening_width_tooltip"), "Set a width in game units to admit gaps between opposing edges, such as roof boards. Zero uses the entire enclosed opening."));
+		ImGui::SliderFloat(T(TKEY("minimum_depth_drop"), "Min Depth Drop"), &settings.MinimumDepthDrop, 8.0f, 512.0f, "%.0f");
+		ImGui::SliderInt(T(TKEY("minimum_rim_coverage"), "Min Rim Coverage"), &settings.MinimumRimCoverage, 1, 100, "%d%%");
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted(T(TKEY("minimum_rim_coverage_tooltip"), "Complete an enclosed opening when this percentage of its rim meets Min Depth Drop. Lower values admit more of a shallow, angled rim."));
+	}
+	ImGui::Checkbox(T(TKEY("stabilize_shadows"), "Stabilize Shadows"), &settings.StabilizeShadows);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("stabilize_shadows_tooltip"), "Locks the interior sun shadow maps to a fixed world grid so window light and shadow edges stay still while the camera moves. Costs a little shadow resolution."));
+
+	ImGui::SeparatorText(T(TKEY("light_intensity"), "Light Intensity"));
+	ImGui::SliderFloat(T(TKEY("global_directional_intensity"), "Global Directional Light"), &settings.GlobalDirectionalIntensity, 0.0f, kMaxIntensity, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T(TKEY("interior_directional_intensity"), "Directional Light"), &settings.InteriorDirectionalIntensity, 0.0f, kMaxIntensity, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("interior_directional_intensity_tooltip"), "Multiplies Global Directional Light. Set this in a scene preset to tune sunlight on surfaces and in height fog in one interior. Volumetric Light further scales the fog's sunbeams."));
+	ImGui::SliderFloat(T(TKEY("global_volumetric_intensity"), "Global Volumetric Light"), &settings.GlobalVolumetricIntensity, 0.0f, kMaxIntensity, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T(TKEY("interior_volumetric_intensity"), "Volumetric Light"), &settings.InteriorVolumetricIntensity, 0.0f, kMaxIntensity, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("interior_volumetric_intensity_tooltip"), "Multiplies Global Volumetric Light. Set this in a scene preset to tune the brightness of sunbeams in one interior."));
 }
 
 void InteriorSun::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	settings.MinimumOpeningWidth = Util::ClampFinite(settings.MinimumOpeningWidth, Settings{}.MinimumOpeningWidth, InteriorSunOpenings::kSmallestOpeningWidth, InteriorSunOpenings::kLargestOpeningWidth);
+	settings.MaximumOpeningWidth = Util::ClampFinite(settings.MaximumOpeningWidth, Settings{}.MaximumOpeningWidth, 0.0f, InteriorSunOpenings::kLargestOpeningWidth);
+	settings.MinimumDepthDrop = Util::ClampFinite(settings.MinimumDepthDrop, Settings{}.MinimumDepthDrop, 8.0f, 512.0f);
+	settings.MinimumRimCoverage = std::clamp(settings.MinimumRimCoverage, 1, 100);
+	settings.WindowGlowMultiplier = Util::ClampFinite(settings.WindowGlowMultiplier, Settings{}.WindowGlowMultiplier, kWindowGlowMin, kWindowGlowMax);
+	for (auto* intensity : { &settings.GlobalDirectionalIntensity, &settings.InteriorDirectionalIntensity, &settings.GlobalVolumetricIntensity, &settings.InteriorVolumetricIntensity })
+		*intensity = Util::ClampFinite(*intensity, 1.0f, 0.0f, kMaxIntensity);
 	if (gInteriorShadowDistance)
 		*gInteriorShadowDistance = settings.InteriorShadowDistance;
 }
@@ -45,6 +103,17 @@ void InteriorSun::LoadSettings(json& o_json)
 void InteriorSun::SaveSettings(json& o_json)
 {
 	o_json = settings;
+}
+
+void InteriorSun::OnSkyUpdateColors()
+{
+	const float intensity = GetVolumetricIntensity();
+	if (intensity == 1.0f)
+		return;
+	// Sky::UpdateColors rewrites the game's volumetric lighting each frame, so scaling it here does not accumulate
+	static auto* volumetricLighting = reinterpret_cast<RE::BSVolumetricLightingRenderData*>(
+		REL::RelocationID(527719, 414629).address() - offsetof(RE::BSVolumetricLightingRenderData, color));
+	volumetricLighting->intensity *= intensity;
 }
 
 void InteriorSun::RestoreDefaultSettings()
@@ -57,6 +126,8 @@ void InteriorSun::RestoreDefaultSettings()
 void InteriorSun::PostPostLoad()
 {
 	Snapshot::RegisterCapture(&InteriorSun::Capture);
+	InstallWindowGlowHooks();
+	stl::write_vfunc<0x25, StartShadowCamera>(RE::VTABLE_BSShaderAccumulator[0]);
 	stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
 
 	// Hooks and patch to enable directional lighting for interiors
@@ -154,6 +225,10 @@ void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dir
 
 	// The cull's own cell decides, not isInteriorWithSun: in native the render side sets that from the snapshot it draws.
 	if (cell && IsInteriorWithSun(cell) && !jobArrays.empty()) {
+		if (singleton.settings.DetectOpenings)
+			singleton.ExtendOpeningDepth(cell, *dirLight);
+		if (singleton.settings.StabilizeShadows)
+			singleton.StabilizeCascades(*dirLight);
 		const auto* loadedData = cell->GetRuntimeData().loadedData;
 		const auto portalGraph = loadedData ? loadedData->portalGraph : nullptr;
 		if (portalGraph) {
@@ -267,10 +342,102 @@ bool InteriorSun::IsInSunDirectionAndWithinShadowDistance(const RE::NiPointer<RE
 	return projection >= -radius && (distance - radius) <= *gShadowDistance;
 }
 
-void InteriorSun::SetShadowDistance(bool inInterior)
+void InteriorSun::StabilizeCascades(RE::BSShadowDirectionalLight& light)
 {
-	using func_t = decltype(SetShadowDistance);
-	static REL::Relocation<func_t> func{ REL::RelocationID(98978, 105631).address() };
-	func(inInterior);
+	// The basis angle snaps to 96 steps (3.75 degrees), so small turns of the engine's view-fitted basis leave it unchanged.
+	constexpr float kAngleStep = DirectX::XM_2PI / 96.0f;
+	// Grow the held extent with headroom and shrink it only once it is this much larger than needed, so it rarely changes.
+	constexpr float kExtentPadding = 1.1f;
+	constexpr float kExtentSlack = 1.25f;
+	auto& maps = light.GetRuntimeData().shadowmapDescriptors;
+	const auto& targets = globals::game::renderer->GetDepthStencilData().depthStencils;
+	const auto count = std::min({ light.shadowMapCount, maps.size(), static_cast<uint32_t>(stableCascades.size()) });
+	for (uint32_t i = 0; i < count; ++i) {
+		auto& map = maps[i];
+		auto& held = stableCascades[i];
+		const auto target = static_cast<uint32_t>(map.renderTarget);
+		if (!map.camera || target >= RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL || !targets[target].texture) {
+			held.valid = false;
+			continue;
+		}
+		auto& camera = *map.camera;
+		auto& matrix = camera.GetRuntimeData().worldToCam;
+		const float3 rowX{ matrix[0][0], matrix[0][1], matrix[0][2] };
+		const float3 rowY{ matrix[1][0], matrix[1][1], matrix[1][2] };
+		const float scaleX = rowX.Length();
+		const float scaleY = rowY.Length();
+		if (!camera.GetRuntimeData2().viewFrustum.bOrtho || !std::isfinite(scaleX) || !std::isfinite(scaleY) || !(scaleX > 0.0f) || !(scaleY > 0.0f)) {
+			held.valid = false;
+			continue;
+		}
+		const float3 axisX = rowX / scaleX;
+		const float3 axisY = rowY / scaleY;
+		const float halfX = 1.0f / scaleX;
+		const float halfY = 1.0f / scaleY;
+		float3 normal = axisX.Cross(axisY);
+		if (std::abs(axisX.Dot(axisY)) > 1e-3f || !(normal.LengthSquared() > 0.5f)) {
+			held.valid = false;
+			continue;
+		}
+		normal.Normalize();
+
+		// A basis that depends on the sun alone, turned to the nearest step of the engine's view-fitted one.
+		float3 baseX = (std::abs(normal.z) < 0.99f ? float3::UnitZ : float3::UnitX).Cross(normal);
+		baseX.Normalize();
+		const float3 baseY = normal.Cross(baseX);
+		const float angle = std::atan2(axisX.Dot(baseY), axisX.Dot(baseX));
+		if (!held.valid || std::abs(std::remainder(angle - held.angle, DirectX::XM_2PI)) > 0.75f * kAngleStep)
+			held.angle = std::round(angle / kAngleStep) * kAngleStep;
+		const float3 stableX = baseX * std::cos(held.angle) + baseY * std::sin(held.angle);
+		const float3 stableY = normal.Cross(stableX);
+
+		D3D11_TEXTURE2D_DESC desc;
+		REX::W32::AsReal(targets[target].texture)->GetDesc(&desc);
+		const auto& port = camera.GetRuntimeData2().port;
+		float texelsX = port.GetWidth() * static_cast<float>(desc.Width);
+		float texelsY = port.GetHeight() * static_cast<float>(desc.Height);
+		if (!(texelsX >= 1.0f) || !(texelsY >= 1.0f)) {
+			texelsX = static_cast<float>(desc.Width);
+			texelsY = static_cast<float>(desc.Height);
+		}
+
+		// The stable rectangle has to contain the engine's, plus a texel for the snap.
+		const float needX = (std::abs(axisX.Dot(stableX)) * halfX + std::abs(axisY.Dot(stableX)) * halfY) * (1.0f + 2.0f / texelsX);
+		const float needY = (std::abs(axisX.Dot(stableY)) * halfX + std::abs(axisY.Dot(stableY)) * halfY) * (1.0f + 2.0f / texelsY);
+		if (!held.valid || !(held.halfX >= needX) || held.halfX > needX * kExtentSlack)
+			held.halfX = needX * kExtentPadding;
+		if (!held.valid || !(held.halfY >= needY) || held.halfY > needY * kExtentSlack)
+			held.halfY = needY * kExtentPadding;
+		held.valid = true;
+
+		// Snap the centre to whole texels of the held extent, so a moving camera slides the map by whole texels only.
+		const float3 center = axisX * (-matrix[0][3] * halfX) + axisY * (-matrix[1][3] * halfY);
+		const float texelX = 2.0f * held.halfX / texelsX;
+		const float texelY = 2.0f * held.halfY / texelsY;
+		const float centerX = std::round(center.Dot(stableX) / texelX) * texelX;
+		const float centerY = std::round(center.Dot(stableY) / texelY) * texelY;
+		const float3 newX = stableX / held.halfX;
+		const float3 newY = stableY / held.halfY;
+		matrix[0][0] = newX.x;
+		matrix[0][1] = newX.y;
+		matrix[0][2] = newX.z;
+		matrix[0][3] = -centerX / held.halfX;
+		matrix[1][0] = newY.x;
+		matrix[1][1] = newY.y;
+		matrix[1][2] = newY.z;
+		matrix[1][3] = -centerY / held.halfY;
+	}
+}
+
+void InteriorSun::ApplyInteriorShadowDistance()
+{
+	if (!gInteriorShadowDistance || !gShadowDistance)
+		return;
+	const auto tes = CS_ENGINE_READ(TES, Other, RE::TES::GetSingleton());
+	const bool interior = tes && tes->interiorCell;
+	if (*gInteriorShadowDistance != settings.InteriorShadowDistance || (interior && *gShadowDistance != settings.InteriorShadowDistance)) {
+		*gInteriorShadowDistance = settings.InteriorShadowDistance;
+		RE::BSShaderManager::UpdateShadowDistanceAndInteriorFlag(interior);
+	}
 }
 #undef I18N_KEY_PREFIX

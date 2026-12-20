@@ -380,7 +380,6 @@ void DoF::UpdateProceduralBokehSamples(int bladeCount, float bladeRoundness, boo
 void DoF::SetupResources()
 {
 	focusFrame = ~0u;
-	auto renderer = CS_ENGINE_READ(Renderer, Other, globals::game::renderer);
 	auto device = globals::d3d::device;
 
 	logger::debug("Creating buffers...");
@@ -394,8 +393,36 @@ void DoF::SetupResources()
 		UpdateProceduralBokehSamples(settings.BokehBladeCount, settings.BokehBladeRoundness, true);
 	}
 
-	logger::debug("Creating 2D textures...");
+	// Bokeh shapes are loaded by PostProcessing::bokehResources (shared with LensFlare)
+
+	logger::debug("Creating samplers...");
 	{
+		D3D11_SAMPLER_DESC samplerDesc = {
+			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+			.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR,
+			.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR,
+			.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR,
+			.MaxAnisotropy = 1,
+			.MinLOD = 0,
+			.MaxLOD = D3D11_FLOAT32_MAX
+		};
+		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, linearSampler.put()));
+		Util::SetResourceName(linearSampler.get(), "DoF::LinearSampler");
+	}
+
+	CompileComputeShaders();
+}
+
+bool DoF::EnsureTextures()
+{
+	if (texCoC)
+		return true;
+	const uint32_t frame = globals::state->frameCount;
+	if (frame - textureFailFrame < kTextureRetryFrames)
+		return false;
+
+	auto renderer = CS_ENGINE_READ(Renderer, Other, globals::game::renderer);
+	try {
 		auto gameTexMainCopy = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY];
 
 		D3D11_TEXTURE2D_DESC texDesc;
@@ -513,26 +540,32 @@ void DoF::SetupResources()
 		texPreFocus = eastl::make_unique<Texture2D>(texDesc, "DoF::PreviousFocus");
 		texPreFocus->CreateSRV(srvDesc);
 		texPreFocus->CreateUAV(uavDesc);
+	} catch (const std::exception& e) {
+		logger::error("[PostProcessing] Could not create DoF textures: {}", e.what());
+		ReleaseTextures();
+		textureFailFrame = frame;
+		return false;
 	}
+	focusFrame = ~0u;
+	return true;
+}
 
-	// Bokeh shapes are loaded by PostProcessing::bokehResources (shared with LensFlare)
+void DoF::ReleaseTextures()
+{
+	for (auto* texture : { &texPreBlurred, &texFarBlurred, &texNearBlurred, &texBlurredFiltered, &texPostSmooth, &texPostSmooth2, &texFocus, &texPreFocus,
+			 &texCoC, &texCoCHalf, &texCoCTile, &texCoCTileTmp, &texCoCTileDilated })
+		texture->reset();
+	for (auto& texture : texGatherColor)
+		texture.reset();
+	for (auto& texture : texGatherCoC)
+		texture.reset();
+	focusFrame = ~0u;
+}
 
-	logger::debug("Creating samplers...");
-	{
-		D3D11_SAMPLER_DESC samplerDesc = {
-			.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-			.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR,
-			.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR,
-			.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR,
-			.MaxAnisotropy = 1,
-			.MinLOD = 0,
-			.MaxLOD = D3D11_FLOAT32_MAX
-		};
-		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, linearSampler.put()));
-		Util::SetResourceName(linearSampler.get(), "DoF::LinearSampler");
-	}
-
-	CompileComputeShaders();
+void DoF::ReleaseIdleResources()
+{
+	if (texCoC && ++idleFrames > kIdleReleaseFrames)
+		ReleaseTextures();
 }
 
 void DoF::ClearShaderCache()
@@ -855,6 +888,10 @@ void DoF::Draw(TextureInfo& inout_tex)
 	if (!depthSRV) {
 		return;
 	}
+
+	idleFrames = 0;
+	if (!EnsureTextures())
+		return;
 
 	float2 res = { (float)texCoC->desc.Width, (float)texCoC->desc.Height };
 	Frame frame = PrepareFrame(res.x, res.y);

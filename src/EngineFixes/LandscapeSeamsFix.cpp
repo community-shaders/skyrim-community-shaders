@@ -789,27 +789,6 @@ void LandscapeSeamsFix::Install()
 	Hooks::Install();
 }
 
-void LandscapeSeamsFix::GenerateShaderPermutations(RE::BSShader* a_shader)
-{
-	if (!globals::features::truePBR.loaded || a_shader->shaderType.get() != RE::BSShader::Type::Lighting)
-		return;
-
-	auto state = globals::state;
-	auto shaderCache = globals::shaderCache;
-	for (const auto& entry : a_shader->pixelShaders) {
-		const auto type = SIE::ShaderCache::GetLightingTechnique(entry->id);
-		if (type != SIE::ShaderCache::LightingShaderTechniques::MTLand && type != SIE::ShaderCache::LightingShaderTechniques::MTLandLODBlend)
-			continue;
-
-		auto vertexShaderDescriptor = entry->id;
-		auto pixelShaderDescriptor = entry->id | SeamsFlag;
-		state->ModifyShaderLookup(*a_shader, vertexShaderDescriptor, pixelShaderDescriptor);
-		std::ignore = shaderCache->GetPixelShader(*a_shader, pixelShaderDescriptor, true);
-		state->ModifyShaderLookup(*a_shader, vertexShaderDescriptor, pixelShaderDescriptor, true);
-		std::ignore = shaderCache->GetPixelShader(*a_shader, pixelShaderDescriptor, true);
-	}
-}
-
 bool LandscapeSeamsFix::RegisterHolders()
 {
 	Snapshot::Holders::Register({ .name = "LandscapeSeams.Quads", .bound = Snapshot::Holders::Bound::Process, .side = Snapshot::Holders::Side::Any,

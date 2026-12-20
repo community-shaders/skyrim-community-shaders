@@ -140,6 +140,11 @@ public:
 	ID3D11BlendState* GetPatchedAlphaBlendState(ID3D11BlendState* original);
 
 	/**
+	 * @brief Whether render target 0 is the separate UI texture, where the UI coverage alpha is accumulated.
+	 */
+	bool IsUICoverageTargetBound() const;
+
+	/**
 	 * @brief Installs swap chain Present vtable hooks and OMSetBlendState detour for HDR pipeline.
 	 * @param swapChain The DXGI swap chain to hook.
 	 * @param originalPresent Present before other plugins patched its vtable slot.

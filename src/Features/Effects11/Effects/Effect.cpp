@@ -46,9 +46,11 @@ bool Effect::Load()
 	// Build a normalized lookup from INI keys to handle whitespace differences
 	// around dots (D3DPreprocess vs ENB's #x produce different spacing).
 	std::unordered_multimap<std::string, std::string> normalizedIniKeys;
+	bool keyListComplete = false;
 	{
 		std::vector<char> keysBuf(65536);
 		DWORD keysLen = GetPrivateProfileStringA(section.c_str(), nullptr, "", keysBuf.data(), static_cast<DWORD>(keysBuf.size()), iniPath.string().c_str());
+		keyListComplete = keysLen > 0 && keysLen < keysBuf.size() - 2;
 		const char* p = keysBuf.data();
 		while (p < keysBuf.data() + keysLen && *p) {
 			std::string iniKey(p);
@@ -79,8 +81,12 @@ bool Effect::Load()
 		if (isPerComponent) {
 			int numComponents = (uiVar.type == UIVariableType::Float2) ? 2 : (uiVar.type == UIVariableType::Float3) ? 3 :
 			                                                                                                          4;
+			const auto& alias = uiVar.hasRootAlias ? uiVar.displayName : uiVar.componentAlias;
 			for (int i = 0; i < numComponents; ++i) {
-				std::string compKey = iniKey + kComponentSuffixes[i];
+				std::string compKey = (uiVar.useLegacyKey[i] ? uiVar.legacyKey : iniKey) + kComponentSuffixes[i];
+				// Older saves can leave one component at the root. An empty grouped key still takes precedence.
+				if (!alias.empty() && keyListComplete && !normalizedIniKeys.contains(NormalizeIniKey(compKey)))
+					compKey = alias + kComponentSuffixes[i];
 				const auto& realKey = findIniKey(compKey);
 				std::vector<char> valueBuffer(1024);
 				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
@@ -92,7 +98,7 @@ bool Effect::Load()
 			}
 			uiVar.value.SetFloatVector(uiVar.vectorValue);
 		} else {
-			const auto& realKey = findIniKey(iniKey);
+			const auto& realKey = findIniKey(uiVar.useLegacyKey[0] ? uiVar.legacyKey : iniKey);
 			std::vector<char> valueBuffer(1024);
 			DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 			if (result > 0) {
@@ -196,6 +202,8 @@ std::vector<std::pair<std::string, std::string>> Effect::SerializeValues() const
 		if (iniKey.empty())
 			continue;
 
+		if (!IsPerComponentVector(uiVar) && uiVar.useLegacyKey[0])
+			iniKey = uiVar.legacyKey;
 		const bool useBase = IsWeatherSeparated(uiVar);
 		const float* vectorValue = useBase ? uiVar.baseVectorValue : uiVar.vectorValue;
 
@@ -216,7 +224,7 @@ std::vector<std::pair<std::string, std::string>> Effect::SerializeValues() const
 				const int numComponents = GetComponentCount(uiVar.type);
 				if (IsPerComponentVector(uiVar)) {
 					for (int i = 0; i < numComponents; ++i)
-						add(iniKey + kComponentSuffixes[i], Effects11Util::Ini::FormatFloat(vectorValue[i]));
+						add((uiVar.useLegacyKey[i] ? uiVar.legacyKey : iniKey) + kComponentSuffixes[i], Effects11Util::Ini::FormatFloat(vectorValue[i]));
 				} else {
 					add(std::move(iniKey), Effects11Util::Ini::FormatFloatList({ vectorValue, static_cast<size_t>(numComponents) }));
 				}

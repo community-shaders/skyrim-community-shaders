@@ -47,6 +47,7 @@ namespace Util
 		/** @brief Preset library folders, relative to the CommunityShaders plugin directory. */
 		constexpr const char* kUnifiedPresetsSubdir = "Presets";
 		constexpr const char* kEffects11PresetsSubdir = "Effects11/Presets";
+		constexpr const char* kLutsSubdir = "LUTs";
 
 		/**
 		 * Gets the base Data directory path
@@ -108,6 +109,12 @@ namespace Util
 		 * @return CommunityShaderPath / "Themes"
 		 */
 		std::filesystem::path GetThemesPath();
+
+		/**
+		 * Gets the LUTs directory path
+		 * @return CommunityShaderPath / "LUTs"
+		 */
+		std::filesystem::path GetLutsPath();
 
 		/**
 		 * Gets the Translations directory path for i18n locale files
@@ -196,6 +203,13 @@ namespace Util
 		 *          the mod root is unknown
 		 */
 		std::filesystem::path GetUnifiedPresetsRealPath();
+
+		/**
+		 * Returns the real path to the LUTs directory (for Explorer / file dialog initial directory).
+		 * @return  <mod_root> / "SKSE" / "Plugins" / "CommunityShaders" / "LUTs", or the in-game path when
+		 *          the mod root is unknown
+		 */
+		std::filesystem::path GetLutsRealPath();
 
 		/**
 		 * @brief Directories to scan for a CommunityShaders subfolder: the Data (VFS) path, then the mod's

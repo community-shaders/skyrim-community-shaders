@@ -200,3 +200,14 @@ target_link_libraries(
 	CommonLibSSE::CommonLibSSE
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE fmt::fmt)
+target_link_libraries(${PROJECT_NAME} PRIVATE wintrust.lib)
+
+# Registered before CMakeLists.txt's packaging POST_BUILD copies, so they pick up the signed DLL.
+add_custom_command(
+    TARGET "${PROJECT_NAME}"
+    POST_BUILD
+    COMMAND
+        ${CMAKE_COMMAND} -DFILE=$<TARGET_FILE:${PROJECT_NAME}> -P
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignPlugin.cmake"
+    VERBATIM
+)

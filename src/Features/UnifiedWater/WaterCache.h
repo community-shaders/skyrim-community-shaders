@@ -194,7 +194,6 @@ private:
 	};
 
 	BuildProgress buildProgress;
-	AsyncBuild async;
 
 	using CacheMap = std::unordered_map<std::string, std::shared_ptr<RuntimeCache>>;
 
@@ -204,6 +203,8 @@ private:
 	std::mutex currentCacheMutex;
 	std::shared_ptr<RuntimeCache> currentCache;
 	std::string currentWorldSpace;
+
+	AsyncBuild async;
 
 	/** @brief Same as SetCurrentWorldSpace, but assumes currentCacheMutex is already held. */
 	bool SetCurrentWorldSpaceLocked(const RE::TESWorldSpace* worldSpace);

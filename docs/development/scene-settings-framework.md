@@ -406,6 +406,8 @@ are **blocked** rather than clobbering it, and unknown fields on an entry are pr
       shader on the render thread and a location transition would hitch.
 - `kLocationFeatureWhitelist` (10) and `kTimeOfDayFeatureWhitelist` (13): which features those scene types
   may target. Weather pages use the time-of-day list.
+- `kInteriorFeatureWhitelist`: settings interior and location scenes may set, but a location value applies
+  only while the player is indoors (Sky Sync's sun path, which outdoors would jump the sun at a boundary).
 
 `PostProcessing` defers its load: `LoadSettings` stores the JSON and `ProcessSettings` applies it in
 `Prepass`. Its per-load path must stay cheap because a blend reloads every frame, so sub-features reconcile

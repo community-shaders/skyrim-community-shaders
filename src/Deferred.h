@@ -32,8 +32,15 @@ public:
 		float4x4 InvShadowProj[2];
 		float2 EndSplitDistances;
 		float2 StartSplitDistances;
+		// Third sun cascade, which reaches past the two cascades above; Interior Sun samples its window entries.
+		float DistantEndSplit;
+		uint pad0[3];
+		float4x4 DistantShadowProj;
 	};
 	STATIC_ASSERT_ALIGNAS_16(DirectionalShadowLightData);
+	// Mirrored in ShadowSampling.hlsli, UpdateProbesCS.hlsl, VolumetricFogLightScatteringCS.hlsl,
+	// LightScattering.cs.hlsl and ApShadow.hlsli; a size change here must change all of them.
+	static_assert(sizeof(DirectionalShadowLightData) == 5 * sizeof(float4x4) + 2 * sizeof(float4));
 
 	/** @brief The targets the deferred pass draws into, in slot order: kMAIN, motion vectors, then CS's G-buffer from slot 2. */
 	static constexpr std::array<RE::RENDER_TARGET, 8> kTargets{ RE::RENDER_TARGET::kMAIN, RE::RENDER_TARGET::kMOTION_VECTOR, NORMALROUGHNESS, ALBEDO, SPECULAR,
@@ -177,7 +184,7 @@ private:
 	uint32_t directionalShadowDataFrame = UINT32_MAX;
 
 	template <typename T>
-	void SetShadowCascadeParameters(T& lightData, DirectionalShadowLightData& dd);
+	void SetShadowCascadeParameters(T& lightData, DirectionalShadowLightData& dd, const RE::BSShadowDirectionalLight& sun);
 
 public:
 	struct Hooks

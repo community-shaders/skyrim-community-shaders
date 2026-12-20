@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/ExponentialHeightFog/ORGExponentialHeightFog.h"
 #include "Features/IBL.h"
+#include "Features/InteriorSun.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
 #include "Features/PhysicalSky.h"
@@ -154,6 +155,7 @@ namespace
 ExponentialHeightFog::GpuSettings ExponentialHeightFog::GetCommonBufferData() const
 {
 	GpuSettings data = FogGpuBlock::Fill(settings, [](float* a_colour) { globals::features::linearLighting.SRGBToWorking(a_colour); });
+	data.volumetricDirectionalScatteringIntensity *= globals::features::interiorSun.GetVolumetricIntensity();
 
 	// Shaders gate every fog draw on `enabled`; the volumetric prepass is not gated by it
 	if (IsSuppressed() || IsHiddenInWorldMap())

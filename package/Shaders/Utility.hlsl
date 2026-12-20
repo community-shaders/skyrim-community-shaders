@@ -115,6 +115,9 @@ static const uint kDCLFRefractionNoNormals = 1u << 5;
 static const uint kDCLFRefractionVertexColors = 1u << 6;
 static const uint kDCLFRefractionTwoSided = 1u << 7;
 #endif
+#if defined(PSHADER) && (defined(INTERIOR_WINDOW_PANE) || defined(INTERIOR_WINDOW_CASTER) || defined(RENDER_SHADOWMASK))
+#	include "Common/WindowShadow.hlsli"
+#endif
 
 #if defined(VSHADER)
 struct VS_INPUT
@@ -194,6 +197,15 @@ struct VS_OUTPUT
 #if defined(DCLF_REFRACTION)
 	// The draw's diffuse's sampler, from its material row (DCLFMaterialSamplerIndex).
 	nointerpolation uint DCLFRefractionSampler: TEXCOORD6;
+#endif
+#if defined(INTERIOR_WINDOW_PANE)
+	float ClipDistance: SV_ClipDistance0;
+#endif
+// DCLF_PULLED holds TEXCOORD7 for DCLFDraw; its views draw no window casters.
+#if (defined(RENDER_SHADOWMAP) || defined(INTERIOR_WINDOW_CASTER)) && !defined(RENDER_SHADOWMAP_PB) && !defined(INTERIOR_WINDOW_PANE) && !defined(DCLF_PULLED)
+	float2 CasterClipZW: TEXCOORD7;
+#elif defined(INTERIOR_WINDOW_PANE)
+	nointerpolation uint TransmitOnly: TEXCOORD7;
 #endif
 };
 
@@ -280,6 +292,12 @@ float2 SmoothSaturate(float2 value)
 #		include "TreeWind/TreeWind.hlsli"
 #	endif
 
+// ORG and Drawcall Limit Fix builds bind no terrain virtual texture, and their LOD land shades without it (Lighting.hlsl).
+#	if defined(EM_TERRAIN_VT) && defined(LOD_LANDSCAPE) && !defined(RENDER_SHADOWMAP) && !defined(DCLF_BINDLESS) && !defined(CS_ORG_BINDLESS)
+#		define EM_LOD_TERRAIN_VS
+#		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
+#	endif
+
 #	if defined(DCLF_PULLED)
 VS_OUTPUT DCLFShade(VS_INPUT input)
 #	elif defined(UTILITY_ORG_SCENE)
@@ -327,6 +345,11 @@ VS_OUTPUT main(VS_INPUT input)
 	}
 #		endif
 
+#		if defined(EM_LOD_TERRAIN_VS)
+	// Mirrors Lighting.hlsl's LOD land snap, so the depth prepass matches the colour pass: a colour pass below the
+	// prepass depth fails its depth test and leaves holes.
+	positionMS.z += LodTerrainSnap(mul(World, positionMS).xyz, HighDetailRange) * rcp(World[2][2]);
+#		endif
 #		if defined(LOD_LANDSCAPE)
 	positionMS = LodLandscape::AdjustLodLandscapeVertexPositionMS(positionMS, World, HighDetailRange);
 #		endif
@@ -359,6 +382,9 @@ VS_OUTPUT main(VS_INPUT input)
 	positionCS = mul(modelViewProj, positionMS);
 #		endif
 
+#		if defined(RENDER_SHADOWMAP) && !defined(RENDER_SHADOWMAP_PB) && !defined(DCLF_PULLED)
+	vsout.CasterClipZW = positionCS.zw;
+#		endif
 #		if defined(RENDER_SHADOWMAP) && defined(RENDER_SHADOWMAP_CLAMPED)
 #			if defined(DCLF_BINDLESS) && defined(DCLF_PULLED)
 	// The sun trace's shot set (SunWatch.cpp; DCLFEyeDelta.w set to 1, 2 or 3): a vertex above the near plane leaves five bits of its
@@ -1045,6 +1071,14 @@ void main(PS_INPUT input)
 {
 }
 #	else
+#	if defined(INTERIOR_WINDOW_CASTER) && !defined(RENDER_SHADOWMAP_PB)
+void ClipWindowCaster(PS_INPUT input)
+{
+	// Clamping and raster bias flatten sunward meshes onto the cascade's near plane.
+	WindowShadow::ClipSunwardCaster(input.PositionCS.xy, input.CasterClipZW.x / input.CasterClipZW.y);
+}
+#	endif
+
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
@@ -1053,6 +1087,9 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 #	if defined(DCLF_SHADOW_ALPHA)
 	DCLFShadowAlphaRef = input.DCLFAlphaRef;
+#	endif
+#	if defined(INTERIOR_WINDOW_CASTER) && !defined(RENDER_SHADOWMAP_PB)
+	ClipWindowCaster(input);
 #	endif
 
 #	if defined(ADDITIONAL_ALPHA_MASK)
@@ -1216,6 +1253,8 @@ PS_OUTPUT main(PS_INPUT input)
 		shadowVisibility = SampleShadowPCF(TexShadowMapSamplerComp, SampShadowMapSamplerComp, positionLS.xy, cascadeIndex, shadowMapCompareValue, rotationMatrix, ShadowSampleParam.z);
 #			endif
 
+		if (SharedData::InInterior)
+			shadowVisibility *= WindowShadow::Visibility(uint(cascadeIndex), positionLS);
 		if (cascadeIndex < 1 && StartSplitDistances.y < shadowMapDepth) {
 			float cascade1ShadowVisibility = 0;
 
@@ -1235,6 +1274,8 @@ PS_OUTPUT main(PS_INPUT input)
 			cascade1ShadowVisibility = SampleShadowPCF(TexShadowMapSamplerComp, SampShadowMapSamplerComp, cascade1PositionLS.xy, 1, cascade1ShadowMapCompareValue, rotationMatrix, ShadowSampleParam.z);
 #			endif
 
+			if (SharedData::InInterior)
+				cascade1ShadowVisibility *= WindowShadow::Visibility(1, cascade1PositionLS);
 			float cascade1BlendFactor = smoothstep(0, 1, (shadowMapDepth - StartSplitDistances.y) / (EndSplitDistances.x - StartSplitDistances.y));
 			shadowVisibility = lerp(shadowVisibility, cascade1ShadowVisibility, cascade1BlendFactor);
 
@@ -1400,9 +1441,11 @@ PS_OUTPUT main(PS_INPUT input)
 #		elif defined(RENDER_NORMAL_CLEAR) && !defined(DEBUG_COLOR)
 	testAlpha = 0;
 #		endif
+#		if !defined(INTERIOR_WINDOW_PANE)
 	if (-AlphaTestRefRS + testAlpha < 0) {
 		discard;
 	}
+#		endif
 #	endif
 
 #	if defined(DCLF_SHADOW_ALPHA)
@@ -1410,7 +1453,9 @@ PS_OUTPUT main(PS_INPUT input)
 	return psout;
 #	endif
 
-#	if defined(RENDER_SHADOWMASK_ANY)
+#	if defined(INTERIOR_WINDOW_PANE)
+	psout.Color = WindowShadow::EncodePane(input.TexCoord1.x / input.TexCoord1.y, testAlpha, AlphaTestRefRS, input.TransmitOnly != 0).xxxx;
+#	elif defined(RENDER_SHADOWMASK_ANY)
 	psout.Color.xyzw = shadowColor;
 #	elif defined(DEBUG_SHADOWSPLIT)
 
