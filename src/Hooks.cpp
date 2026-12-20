@@ -179,19 +179,28 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 	auto state = globals::state;
 	auto shaderCache = globals::shaderCache;
 
-	// Fall back to the base technique while optional lighting variants compile or if they fail.
-	constexpr auto optionalLightingFlags = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::LandscapeSeams) |
-	                                       static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::PbrMato);
-	if (shader->shaderType.get() == RE::BSShader::Type::Lighting && (pixelDescriptor & optionalLightingFlags) != 0) {
-		if (pixelDescriptor & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::PbrMato))
+	const auto type = shader->shaderType.get();
+	if (type == RE::BSShader::Type::Lighting) {
+		constexpr auto pbrMato = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::PbrMato);
+		constexpr auto landscapeSeams = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::LandscapeSeams);
+		if (pixelDescriptor & pbrMato) {
 			vertexDescriptor &= ~static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Deferred);
-		auto probeVertexDescriptor = vertexDescriptor;
-		auto probePixelDescriptor = pixelDescriptor;
-		state->ModifyShaderLookup(*shader, probeVertexDescriptor, probePixelDescriptor);
-		if (shaderCache->GetVertexShader(*shader, probeVertexDescriptor) == nullptr ||
-			shaderCache->GetPixelShader(*shader, probePixelDescriptor) == nullptr) {
-			vertexDescriptor &= ~static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::LandscapeSeams);
-			pixelDescriptor &= ~optionalLightingFlags;
+			// Cached hybrid shaders can outlive the replacement toggle. Vanilla needs the base descriptor.
+			if (!shaderCache->IsEnabled() || !state->ShaderEnabled(type))
+				pixelDescriptor &= ~pbrMato;
+		}
+
+		// Fall back to the base technique while optional lighting variants compile or if they fail.
+		constexpr auto optionalLightingFlags = landscapeSeams | pbrMato;
+		if (pixelDescriptor & optionalLightingFlags) {
+			auto probeVertexDescriptor = vertexDescriptor;
+			auto probePixelDescriptor = pixelDescriptor;
+			state->ModifyShaderLookup(*shader, probeVertexDescriptor, probePixelDescriptor);
+			if (shaderCache->GetVertexShader(*shader, probeVertexDescriptor) == nullptr ||
+				shaderCache->GetPixelShader(*shader, probePixelDescriptor) == nullptr) {
+				vertexDescriptor &= ~landscapeSeams;
+				pixelDescriptor &= ~optionalLightingFlags;
+			}
 		}
 	}
 
@@ -217,7 +226,6 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 	state->customPixelShader = nullptr;
 	bool shaderFound = func(shader, vertexDescriptor, pixelDescriptor, skipPixelShader);
 
-	const auto type = shader->shaderType.get();
 	if (!shaderFound && shaderCache->IsEnabled() && type > 0 && type < RE::BSShader::Type::Total &&
 		state->enabledClasses[type - 1] && type != RE::BSShader::Type::Effect) {
 		RE::BSGraphics::VertexShader* vertexShader = shaderCache->GetVertexShader(*shader, state->modifiedVertexDescriptor);
