@@ -3,6 +3,7 @@
 #include <mutex>
 #include <vector>
 #include "SceneRenderer/Runtime/SceneGraph.h"
+#include "Snapshot/Holders.h"
 #include "RenderGraph/Async/Executor.h"
 
 #include <ORGModuleServices/Async/GraphDiagnostics.h>
@@ -43,6 +44,26 @@ namespace SceneRenderer::Runtime
 		constexpr auto kTextureGate = static_cast<std::uint16_t>(SceneArtifact::TextureGate);
 	}
 
+	namespace
+	{
+		// The live graph, for its census row. Its stats are published, so they read on any thread.
+		std::mutex g_liveLock;
+		SceneGraph* g_live = nullptr;
+
+		[[maybe_unused]] const bool g_tableHolders = ::Snapshot::Holders::Register({ .name = "DCLF.SceneGraph.VersionTables",
+			.bound = ::Snapshot::Holders::Bound::Process, .side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				std::scoped_lock held(g_liveLock);
+				if (!g_live)
+					return ::Snapshot::Holders::Count{};
+				const auto stats = g_live->Get().Stats();
+				return ::Snapshot::Holders::Count{ .items = stats.versionSignatures + stats.generationAliases + stats.versionGenerations };
+			},
+			.limit = "the revisions still asked for or held: a superseded revision's entries go with its last version",
+			.varies = "the revisions asked for or held now",
+			.holds = "the scene graph's signature, generation or generation alias of an artifact revision" });
+	}
+
 	SceneGraph::SceneGraph(std::shared_ptr<org::async::GraphScheduler> a_scheduler) :
 		graph(std::make_unique<Graph>(std::move(a_scheduler), "DCLF scene", Hooks())),
 		growths(std::make_unique<org::async::VersionGrowthPosts<org::async::DefaultStateGraphTypes>>(kBufferVersion, ::RenderGraph::Frame::Executor::Coordinator.lane,
@@ -55,6 +76,10 @@ namespace SceneRenderer::Runtime
 		// on a texture that reads zero instead of waiting forever. A window the render graph uploads is GPU ready once its copy pass was submitted.
 		textureGates->RegisterWindows(*graph, ::RenderGraph::Frame::Executor::Streaming.lane, ::RenderGraph::Frame::Executor::Streaming.domain, "DCLF texture window");
 		// A gate runs its request once the base window is ready. The graph does the wake.
+		{
+			std::scoped_lock held(g_liveLock);
+			g_live = this;
+		}
 		textureGates->RegisterGates(*graph, ::RenderGraph::Frame::Executor::Preparation.lane, ::RenderGraph::Frame::Executor::Preparation.domain, "DCLF texture gate");
 		// Growth runs on the preparation pool and is ready once its uploads complete.
 		org::async::RegisterVersionGrowthProducer(*graph, kBufferVersion, ::RenderGraph::Frame::Executor::Preparation.lane, ::RenderGraph::Frame::Executor::Preparation.domain, "DCLF buffer version");
@@ -107,6 +132,11 @@ namespace SceneRenderer::Runtime
 
 	SceneGraph::~SceneGraph()
 	{
+		{
+			std::scoped_lock held(g_liveLock);
+			if (g_live == this)
+				g_live = nullptr;
+		}
 		if (graph)
 			graph->Shutdown();
 	}

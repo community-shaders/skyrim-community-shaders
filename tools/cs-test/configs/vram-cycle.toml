@@ -32,6 +32,11 @@ arg = "whiterun-1"
 [[steps]]
 at = "previous"
 frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 1
 do = "console"
 arg = "coc Riverwood"
 
@@ -46,6 +51,11 @@ at = "world-ready"
 frames = 400
 do = "mark"
 arg = "whiterun-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "holders-json"
 
 [[steps]]
 at = "previous"
@@ -74,6 +84,11 @@ arg = "whiterun-3"
 [[steps]]
 at = "previous"
 frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 1
 do = "load"
 arg = "recent"
 
@@ -92,6 +107,11 @@ arg = "whiterun-4"
 [[steps]]
 at = "previous"
 frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 1
 do = "vram-json"
 
 [[steps]]
@@ -106,3 +126,7 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
+
+# A census at each Whiterun stop: the Process rows may not grow from the second to the last.
+[expect.holders]
+steady = true

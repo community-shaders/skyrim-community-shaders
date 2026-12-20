@@ -3,6 +3,7 @@
 // IndirectDraws::Impl's builds ahead and snapshot builder state. Included by Impl.h, before the struct.
 
 #include "RenderGraph/Frame/Starvation.h"
+#include "Snapshot/Holders.h"
 
 namespace SceneRenderer
 {
@@ -93,6 +94,7 @@ namespace SceneRenderer
 			std::uint64_t frameVersions = RenderGraph::Frame::Revision::kAnyFrameVersions;
 			// CPU pipeline view batches, made only while the graph is the CPU pipeline's. Null otherwise or on failure.
 			std::shared_ptr<const Direct::ViewBatchSet> viewBatches;
+			::Snapshot::Holders::Live<SceneSnapshot> live;  // the holder table's DCLF.SceneSnapshots row
 		};
 		/** @brief One snapshot build's times. Draws are 0 when kept. */
 		struct SnapshotTiming
@@ -205,6 +207,7 @@ namespace SceneRenderer
 			std::uint64_t drawsSerial = 0;  // serial of the sealed set the draws embed addresses from, 0 for none
 			std::uint64_t sealedSequence = 0;  // the assembler sequence of the revision sealed for work
 			std::uint64_t serial = 0, lastPublication = 0;
+			std::uint64_t stamp = 0;  // Holders::WorldStamp when the work was taken; the posted scene carries it
 			std::chrono::steady_clock::time_point sealedAt{};
 			SnapshotTiming timing;
 			// Report counters, reset by StoresReport.

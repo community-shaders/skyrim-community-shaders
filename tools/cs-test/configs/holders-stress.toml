@@ -1,0 +1,12 @@
+# vram-menuhold with the world's end in its late orders (CS_HOLDERS_STRESS): what the end lets go of on the frame lane, and the scene it
+# took from the post, wait 120 render frames, so the scene lane's first passes out of the world run before the last holders die and a
+# scene is posted after the end. The settle check must still find every World-bound holder released. Compose it with a mode:
+# native-vulkan+holders-stress.
+extends = ["vram-menuhold"]
+
+[cs]
+holders_stress = 120
+
+# The stress also holds back the frees of the geometry the end lets go of, so the menu census still finds the world's pages.
+[expect.holders]
+max_items = { "ORG.GeometryPool.Pages" = 64 }

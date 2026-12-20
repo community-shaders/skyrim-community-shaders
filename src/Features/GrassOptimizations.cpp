@@ -1,5 +1,6 @@
 #include "GrassOptimizations.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/Holders.h"
 #include "Snapshot/FrameCamera.h"
 
 #include "GrassShared/GrassCapture.h"
@@ -702,4 +703,20 @@ void GrassOptimizations::Hooks::Install()
 	}
 
 	logger::info("[GRASS OPTIMIZATIONS] Installed hooks");
+}
+
+bool GrassOptimizations::RegisterHolders()
+{
+	Snapshot::Holders::Register({ .name = "Grass.RetiredProxies", .bound = Snapshot::Holders::Bound::Frame, .side = Snapshot::Holders::Side::Render,
+		.count = [] { return Snapshot::Holders::Count{ .items = globals::features::grassOptimizations.bucketStore.RetiredProxyCount() }; },
+		.holds = "a grass bucket's proxy shape reference, retired this frame" });
+	Snapshot::Holders::Register({ .name = "Grass.Shapes", .bound = Snapshot::Holders::Bound::Record, .side = Snapshot::Holders::Side::Any,
+		.count = [] { return Snapshot::Holders::Count{ .items = globals::features::grassOptimizations.bucketStore.ShapeCount() }; },
+		.holds = "a registered grass shape (keyed by its engine pointer)" });
+	return true;
+}
+
+namespace
+{
+	[[maybe_unused]] const bool g_grassOptimizationsHolders = GrassOptimizations::RegisterHolders();
 }

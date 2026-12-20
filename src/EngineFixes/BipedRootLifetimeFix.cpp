@@ -1,4 +1,5 @@
 #include "BipedRootLifetimeFix.h"
+#include "Snapshot/Holders.h"
 
 #include "Testing/Testing.h"
 
@@ -27,6 +28,15 @@ namespace
 		static Pins pins;
 		return pins;
 	}
+
+	[[maybe_unused]] const bool g_bipedPinHolders = ::Snapshot::Holders::Register({ .name = "BipedRootLifetimeFix.Pins", .bound = ::Snapshot::Holders::Bound::Record,
+		.side = ::Snapshot::Holders::Side::Any,
+		.count = [] {
+			auto& pins = GetPins();
+			std::scoped_lock lock(pins.lock);
+			return ::Snapshot::Holders::Count{ .items = pins.bipeds.size() };
+		},
+		.holds = "a queued biped's 3D root and skeleton root, held until the biped's destructor" });
 
 	std::atomic<std::uint64_t> g_queued{ 0 };         // bipeds whose 3D was pinned on entering the queue
 	std::atomic<std::uint64_t> g_noFadeNode{ 0 };     // of those, ones with no fade node above the skeleton root: the skeleton root was pinned

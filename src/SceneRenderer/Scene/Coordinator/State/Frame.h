@@ -13,6 +13,7 @@ namespace SceneRenderer::Scene
 		// Lags the render thread's frame.
 		std::uint32_t sceneFrame = 0;
 		std::uint64_t passSerial = 0;
+		std::uint64_t passWorld = 0;  // Holders::WorldStamp at the pass's start: its publication's deltas carry it
 		std::shared_ptr<const Extensions::AncestorValueMap> ancestorMap;  // the ancestor value's map, the newest taken (Light Limit Fix's room map)
 		std::uint64_t ancestorMapGeneration = ~0ull;
 		Channels& channels = Channels::Get();

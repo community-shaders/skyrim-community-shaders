@@ -1,4 +1,6 @@
 #include "GrassCollision.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "Snapshot/Holders.h"
 #include "SceneRenderer/Gpu/WriterPublish.h"
 #include "GrassCollision/ORGGrassCollision.h"
 #include "Simulation/Publication.h"
@@ -97,7 +99,7 @@ namespace
 		};
 		auto held = std::make_shared<Held>();
 		held->nodes.swap(a_cache.released);
-		Snapshot::Retire::Push(Snapshot::Retire::Lane::Engine, std::move(held), 0);
+		SceneRenderer::EngineReleases::PushOwner(std::move(held));
 	}
 
 	/** @brief The rigid body and radius Util::GetShapeBound reads for a_object, without the centre. False where it returns false. */
@@ -207,6 +209,27 @@ namespace
 		static PublishedBodies published;
 		return published;
 	}
+
+	::Snapshot::Holders::Count PublishedCount(bool a_released)
+	{
+		::Snapshot::Holders::Count count;
+		for (auto& shard : Published().shards) {
+			std::scoped_lock guard(shard.lock);
+			if (a_released)
+				count.items += shard.cache.released.size();
+			else
+				for (const auto& [key, actor] : shard.cache.actors)
+					count.items += actor.bodies.size();
+		}
+		return count;
+	}
+
+	[[maybe_unused]] const bool g_grassCollisionHolders = ::Snapshot::Holders::Register({ .name = "GrassCollision.Bodies", .bound = ::Snapshot::Holders::Bound::Record,
+		.side = ::Snapshot::Holders::Side::Any, .count = [] { return PublishedCount(false); },
+		.holds = "an actor's collision body node reference, cached for the grass" });
+	[[maybe_unused]] const bool g_grassCollisionReleasedHolders = ::Snapshot::Holders::Register({ .name = "GrassCollision.Released", .bound = ::Snapshot::Holders::Bound::Frame,
+		.side = ::Snapshot::Holders::Side::Any, .count = [] { return PublishedCount(true); },
+		.holds = "a body node let go of, waiting for the next prune to push it to the engine lane" });
 
 	/** @brief WriterPublish's bodies sampler. The actor's writer thread, after its write. */
 	bool SampleBodies(RE::Actor& a_actor, std::vector<std::array<float, 4>>& a_out)

@@ -507,7 +507,7 @@ namespace SceneRenderer::Scene
 		WakeScenePass(SceneWake::Capture);
 		// The held captures name the world's cell nodes. The engine lane lets go of them on the main thread.
 		for (auto& held : categoryCapturesHeld)
-			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(held));
+			SceneRenderer::EngineReleases::PushOwner(std::move(held));
 		categoryCapturesHeld.clear();
 		categoryCapturesHeld.push_back(capture);
 		categoryCapture = std::move(capture);
@@ -561,7 +561,7 @@ namespace SceneRenderer::Scene
 			keys.push_back(root);
 		SceneCoverage::SetCategories(std::move(keys));
 		// Posted latest-wins after the roots' pushes, so the pass that takes it, or one before it, drains them. A new category node's content comes from
-		// the mirror and its references from the attaches' pins the coordinator keeps (Coordinator::KeepUncategorizedPins).
+		// the mirror and its references from the record pins the coordinator keeps (Coordinator::PinRecords).
 		channels.categoryPosted.Post(std::make_unique<std::shared_ptr<const CategoryCapture>>(capture));
 		WakeScenePass(SceneWake::Capture);
 		categoryCapturesHeld.push_back(capture);

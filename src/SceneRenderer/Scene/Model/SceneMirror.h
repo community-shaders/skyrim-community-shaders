@@ -50,6 +50,8 @@ namespace SceneRenderer
 		void Apply(const SceneCapture::Records& a_records, Prepared* a_prepared = nullptr);
 		/** @brief Parity only. None should be kept. */
 		std::size_t UnusedRecords() const;
+		/** @brief The node and geometry records it holds: the objects it mirrors. */
+		std::size_t RecordCount() const { return nodes.size() + geometries.size(); }
 		struct Subtree
 		{
 			std::vector<RE::BSGeometry*> geometries;  // identity only, never dereferenced
@@ -97,6 +99,13 @@ namespace SceneRenderer
 		std::vector<const void*> TakeSwitchesSelected() { return std::exchange(switchesSelected, {}); }
 		/** @brief Whether any record has a_key. */
 		bool Recorded(const void* a_key) const { return nodes.contains(a_key) || properties.contains(a_key) || alphas.contains(a_key); }
+		/** @brief Calls a_visit with every geometry record's key. */
+		template <class F>
+		void ForEachGeometryKey(F&& a_visit) const
+		{
+			for (const auto& [key, record] : geometries)
+				a_visit(key);
+		}
 		/** @brief Returns a copy, since an update may change the set. */
 		std::vector<const void*> GeometriesOfSkin(const void* a_skin) const;
 		struct Work
@@ -114,7 +123,6 @@ namespace SceneRenderer
 		 * numbered below a_floor is in the batch that begins or an earlier one.
 		 */
 		void BeginBatch(std::uint64_t a_floor);
-		void Clear();
 
 		const SceneCapture::NodeRecord* Node(const void* a_key) const;
 		const void* Parent(const void* a_key) const

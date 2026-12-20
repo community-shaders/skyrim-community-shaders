@@ -575,34 +575,6 @@ namespace SceneRenderer
 		return it != geometriesBySkin.end() ? it->second : std::vector<const void*>{};
 	}
 
-	void SceneMirror::Clear()
-	{
-		++writes;
-		nodes.clear();
-		dropped.clear();
-		switchesSelected.clear();
-		detachedGeometries.clear();
-		recent.clear();
-		recentLast.clear();
-		recentBase = 0;
-		recentNewest = 0;
-		geometries.clear();
-		geometriesBySkin.clear();
-		properties.clear();
-		for (const auto& [material, keys] : propertiesByMaterial)
-			materialsLetGo.push_back(material);
-		for (const auto* map : { &nodes })
-			for (const auto& [key, record] : *map)
-				recordsLetGo.push_back(key);
-		for (const auto& [key, record] : properties)
-			recordsLetGo.push_back(key);
-		for (const auto& [key, record] : alphas)
-			recordsLetGo.push_back(key);
-		propertiesByMaterial.clear();
-		alphas.clear();
-		DCLF::Diagnostics::Notify(DCLF::Diagnostics::MirrorCleared{});
-	}
-
 	const NodeRecord* SceneMirror::Node(const void* a_key) const
 	{
 		const auto it = nodes.find(a_key);

@@ -618,6 +618,9 @@ namespace SceneRenderer
 		std::vector<std::uint32_t> freeMovers, freeRoots;
 		ankerl::unordered_dense::map<const void*, std::uint32_t> moverAt, rootAt;
 		std::size_t liveMovers = 0, liveRoots = 0;
+		// What the chain's turns hold, as the last turn left it: kept movers and roots, written slots and items, settling items. Only the
+		// chain may read the sets themselves, so the holder table reads this.
+		std::atomic<std::size_t> chainHeld{ 0 };
 		struct Keyed
 		{
 			std::vector<std::uint32_t> movers, roots;

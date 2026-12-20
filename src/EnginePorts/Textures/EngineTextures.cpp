@@ -1,4 +1,5 @@
 #include "EnginePorts/Textures/EngineTextures.h"
+#include "Snapshot/Holders.h"
 #include "EnginePorts/Engine.h"
 #include "RenderGraph/Native/Native.h"
 
@@ -423,5 +424,11 @@ namespace RenderGraph::Engine::Textures
 		}
 		return out;
 	}
-}
 
+	namespace
+	{
+		[[maybe_unused]] const bool g_engineTextureHolders = ::Snapshot::Holders::Register({ .name = "EngineTextures.Records", .bound = ::Snapshot::Holders::Bound::Record,
+			.side = ::Snapshot::Holders::Side::Any, .count = [] { return ::Snapshot::Holders::Count{ .items = GetStats().live }; },
+			.holds = "the ORG twin of an engine texture, let go when DXVK destroys the D3D11 texture" });
+	}
+}

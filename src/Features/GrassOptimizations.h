@@ -10,6 +10,8 @@
 struct GrassOptimizations : Feature
 {
 public:
+	/** @brief Start-up: the bucket store's rows in the holder table (Snapshot/Holders.h). */
+	static bool RegisterHolders();
 	virtual inline std::string GetName() override { return "Grass Optimizations"; }
 	virtual std::string GetDisplayName() override { return T("feature.grass_optimizations.name", "Grass Optimizations"); }
 	virtual inline std::string GetShortName() override { return "GrassOptimizations"; }

@@ -5,6 +5,7 @@
 #include "PoseCapture.h"
 #include "RadeonPanel.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/Holders.h"
 #include "Snapshot/MotionTrace.h"
 
 #include "Features/DrawcallLimitFix.h"
@@ -285,6 +286,8 @@ namespace DCLF::Capture
 				a_session.Note(fmt::format("{}/memory.json", a_label), fmt::format("failed: {}", e.what()));
 			}
 			RequestVram(a_session, a_label);
+			// The holder table, counted on each side over the next frames; the file lands beside memory.json before the bundle is zipped.
+			Snapshot::Holders::RequestCensus(dir / "holders.json");
 		}
 
 		/** @brief Writes ui/ from the UI trace and notes each file. Render thread. */

@@ -60,6 +60,16 @@ repos:
             pass_filenames: false
             files: ^(src/.*\.(cpp|h|hpp|inl)|tools/layer-(check\.py|rules\.txt))$
 
+    # Every stored engine reference names the holder-table row that counts it (docs/development/lifetimes.md).
+    - repo: local
+      hooks:
+          - id: holder-check
+            name: holder table check
+            entry: python tools/check-holders.py
+            language: python
+            pass_filenames: false
+            files: ^(src/.*\.(cpp|h|hpp|inl)|tools/(check-holders\.py|holders-baseline\.json))$
+
     - repo: https://github.com/rbubley/mirrors-prettier
       rev: v3.10.2
       hooks:

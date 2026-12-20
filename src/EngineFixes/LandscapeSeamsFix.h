@@ -20,6 +20,8 @@ struct LandscapeSeamsFix : EngineFix
 	void GenerateShaderPermutations(RE::BSShader* a_shader) override;
 
 	static LandscapeSeamsFix& GetInstance();
+	/** @brief Start-up: the fix's rows in the holder table (Snapshot/Holders.h). */
+	static bool RegisterHolders();
 
 	static constexpr uint32_t GridSize = 17;
 	static constexpr uint32_t GridVertices = GridSize * GridSize;

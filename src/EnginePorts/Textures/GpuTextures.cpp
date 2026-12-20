@@ -3,6 +3,7 @@
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Backend.h"
@@ -450,8 +451,49 @@ namespace DCLF
 			return a_context.service && a_context.cleanup && a_context.deviceOwner;
 		}
 
-		// {8B1E3F52-6C0D-4E2A-9A61-3D5C2F7B4E10} tags a view DCLF rejected with its registry slot's serial.
+		// {8B1E3F52-6C0D-4E2A-9A61-3D5C2F7B4E10} tags a view DCLF rejected with a RejectedToken.
 		static constexpr GUID kRejectedTag = { 0x8b1e3f52, 0x6c0d, 0x4e2a, { 0x9a, 0x61, 0x3d, 0x5c, 0x2f, 0x7b, 0x4e, 0x10 } };
+		// Set while MarkRejected tags a view under the registry lock: a token the tag replaces must not take the lock again.
+		static inline thread_local bool t_tagging = false;
+		/**
+		 * @brief A rejected view's private data: its slot's serial, so a new view at a freed address is not mistaken for it. The view
+		 * releases it when it dies, which erases the slot, so a rejection lasts as long as its view.
+		 */
+		struct RejectedToken final : IUnknown
+		{
+			std::atomic<ULONG> references{ 1 };
+			std::weak_ptr<Registry> registry;
+			ID3D11ShaderResourceView* key = nullptr;  // an address only
+			std::uint64_t serial = 0;
+
+			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID a_iid, void** a_out) override
+			{
+				if (!a_out)
+					return E_POINTER;
+				if (a_iid != __uuidof(IUnknown)) {
+					*a_out = nullptr;
+					return E_NOINTERFACE;
+				}
+				AddRef();
+				*a_out = static_cast<IUnknown*>(this);
+				return S_OK;
+			}
+			ULONG STDMETHODCALLTYPE AddRef() override { return references.fetch_add(1, std::memory_order_relaxed) + 1; }
+			ULONG STDMETHODCALLTYPE Release() override
+			{
+				const ULONG left = references.fetch_sub(1, std::memory_order_acq_rel) - 1;
+				if (!left) {
+					if (!t_tagging)
+						if (const auto owner = registry.lock()) {
+							std::scoped_lock lock(owner->mutex);
+							if (const auto found = owner->entries.find(key); found != owner->entries.end() && found->second.rejected && found->second.serial == serial)
+								owner->entries.erase(found);
+						}
+					delete this;
+				}
+				return left;
+			}
+		};
 		/** @brief Record a rejection by tagging the view, without holding the entry. Call under the registry lock. */
 		static void MarkRejected(Registry::Slot& a_slot, const Entry& a_entry)
 		{
@@ -459,14 +501,26 @@ namespace DCLF
 				return;
 			a_slot.rejected = true;
 			a_slot.why = a_entry.why;
-			if (a_entry.view)
-				a_entry.view->SetPrivateData(kRejectedTag, sizeof(a_slot.serial), &a_slot.serial);
+			if (!a_entry.view)
+				return;
+			auto* token = new RejectedToken();
+			token->registry = a_entry.registry;
+			token->key = a_entry.key;
+			token->serial = a_slot.serial;
+			t_tagging = true;
+			a_entry.view->SetPrivateDataInterface(kRejectedTag, token);
+			t_tagging = false;
+			token->Release();
 		}
 		static bool Tagged(ID3D11ShaderResourceView* a_view, std::uint64_t a_serial)
 		{
-			std::uint64_t serial = 0;
-			UINT size = sizeof(serial);
-			return a_view && SUCCEEDED(a_view->GetPrivateData(kRejectedTag, &size, &serial)) && size == sizeof(serial) && serial == a_serial;
+			if (!a_view)
+				return false;
+			winrt::com_ptr<IUnknown> stored;
+			UINT size = sizeof(IUnknown*);
+			if (FAILED(a_view->GetPrivateData(kRejectedTag, &size, stored.put_void())) || size != sizeof(IUnknown*) || !stored)
+				return false;
+			return static_cast<RejectedToken*>(stored.get())->serial == a_serial;
 		}
 
 		static constexpr std::size_t kRelocationLogEntries = std::size_t(1) << 14;
@@ -1718,5 +1772,16 @@ namespace DCLF
 		impl->nullBufferBindings = {};
 		stats = {};
 	}
-}
 
+	namespace
+	{
+		[[maybe_unused]] const bool g_gpuTextureHolders = ::Snapshot::Holders::Register({ .name = "GpuTextures.Cached", .bound = ::Snapshot::Holders::Bound::Process,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] { return ::Snapshot::Holders::Count{ .items = GpuTextures::Get().GetStats().registrySlots }; },
+			.limit = "a live entry dies with its object, a rejected view's slot with its view", .varies = "the views of the textures loaded now",
+			.holds = "a texture view's import (weak), or a rejected view's slot keyed by its raw pointer" });
+		[[maybe_unused]] const bool g_gpuTextureCleanupHolders = ::Snapshot::Holders::Register({ .name = "GpuTextures.CleanupPending", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Any, .count = [] { return ::Snapshot::Holders::Count{ .items = GpuTextures::Get().GetStats().cleanupPending }; },
+			.holds = "an ORG resource in the cleanup queue, waiting for the GPU" });
+	}
+}

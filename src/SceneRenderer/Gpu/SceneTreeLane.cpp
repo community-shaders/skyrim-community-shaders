@@ -1,6 +1,7 @@
 // The scene tree's messages from the engine hooks, and its passes on the composer's lane. See SceneTreeLane.h.
 
 #include "SceneRenderer/Gpu/SceneTreeLane.h"
+#include "Snapshot/Holders.h"
 
 #include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "SceneRenderer/EngineAccess/Walkers.h"
@@ -52,7 +53,7 @@ namespace SceneRenderer::ScenePublish::TreeLane
 			std::atomic<std::uint64_t> longestObjects{ 0 }, longestReadNs{ 0 }, longestLinkNs{ 0 };
 			// The update that brought the most objects, and the one that took longest.
 			std::atomic<std::uint64_t> updateObjects{ 0 }, updateMessages{ 0 }, updateReadNs{ 0 }, updateLinkNs{ 0 }, updateVersionNs{ 0 }, updateMaxNs{ 0 };
-			std::atomic<std::uint64_t> behindMax{ 0 }, versionBytes{ 0 }, bytes{ 0 }, entries{ 0 }, ending{ 0 }, kept{ 0 }, strangersNow{ 0 }, versionsWaiting{ 0 };
+			std::atomic<std::uint64_t> behindMax{ 0 }, versionBytes{ 0 }, bytes{ 0 }, entries{ 0 }, ending{ 0 }, kept{ 0 }, keptHeld{ 0 }, strangersNow{ 0 }, versionsWaiting{ 0 };
 			// The tree's own counts, copied after each pass.
 			std::atomic<std::uint64_t> objects{ 0 }, behind{ 0 }, leftOut{ 0 }, foundLeaving{ 0 }, slotsMoved{ 0 }, removed{ 0 }, strangers{ 0 }, versions{ 0 }, memberBuilds{ 0 },
 				membersBuilt{ 0 }, longestMembers{ 0 };
@@ -260,6 +261,7 @@ namespace SceneRenderer::ScenePublish::TreeLane
 		keep(g_stats.slotsMoved, counts.slotsMoved), keep(g_stats.removed, counts.removed), keep(g_stats.strangers, counts.strangers), keep(g_stats.versions, counts.versions);
 		keep(g_stats.memberBuilds, counts.memberBuilds), keep(g_stats.membersBuilt, counts.membersBuilt), keep(g_stats.longestMembers, counts.longest);
 		keep(g_stats.versionBytes, tree.VersionBytes()), keep(g_stats.entries, tree.Size()), keep(g_stats.ending, tree.Ending()), keep(g_stats.kept, tree.Kept()), keep(g_stats.strangersNow, tree.Strangers());
+		keep(g_stats.keptHeld, tree.KeptHeld());
 		Max(g_stats.bytes, tree.Bytes());
 		Max(g_stats.versionsWaiting, tree.Waiting());
 		return waiting.empty();
@@ -313,5 +315,25 @@ namespace SceneRenderer::ScenePublish::TreeLane
 			load(g_stats.versions), each(load(g_stats.versionNs), load(g_stats.versions)), load(g_stats.versionMaxNs) / 1000.0, load(g_stats.collectNs) / 1e6, load(g_stats.behind), load(g_stats.leftOut),
 			load(g_stats.foundLeaving), load(g_stats.slotsMoved), load(g_stats.removed), load(g_stats.strangers), load(g_stats.strangersNow), load(g_stats.ending), load(g_stats.kept), load(g_stats.entries),
 			load(g_stats.versionBytes) / 1048576.0, load(g_stats.bytes) / 1048576.0, load(g_stats.versionsWaiting), load(g_stats.memberBuilds), load(g_stats.membersBuilt), load(g_stats.longestMembers));
+	}
+
+	namespace
+	{
+		// As the tree lane's last pass left them. The lane wakes itself while it keeps anything, so out of the world they still move.
+		// The tree keeps a reference only while another holder has one too, and lets go within a round of being the last: it ends with
+		// that other holder, as a record ends with its engine object.
+		[[maybe_unused]] const bool g_sceneTreeHolders = Snapshot::Holders::Register({ .name = "DCLF.SceneTree.KeptHeld", .bound = Snapshot::Holders::Bound::Record,
+			.side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = g_stats.keptHeld.load(std::memory_order_relaxed) }; },
+			.holds = "an object that left the world, its reference held by the scene tree until the tree is its only holder" });
+		[[maybe_unused]] const bool g_sceneTreeKeptHolders = Snapshot::Holders::Register({ .name = "DCLF.SceneTree.Kept", .bound = Snapshot::Holders::Bound::Process,
+			.side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = g_stats.kept.load(std::memory_order_relaxed) }; },
+			.limit = "what left the world in the last minute (kKeptFor): its key, so a return is recognised", .varies = "what left the world in the last minute",
+			.holds = "an object that left the world and is still known by its key" });
+		[[maybe_unused]] const bool g_sceneTreeEntryHolders = Snapshot::Holders::Register({ .name = "DCLF.SceneTree.Entries", .bound = Snapshot::Holders::Bound::Record,
+			.side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = g_stats.entries.load(std::memory_order_relaxed) }; },
+			.holds = "a scene tree entry: an object in the world, or one that left it in the last minute" });
 	}
 }

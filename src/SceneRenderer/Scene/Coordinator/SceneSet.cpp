@@ -3,6 +3,7 @@
 
 #include "Internal.h"
 #include "SceneRenderer/EngineAccess/SceneClock.h"
+#include "Snapshot/Holders.h"
 #include "Utils/Zones.h"
 
 
@@ -916,6 +917,7 @@ namespace SceneRenderer::Scene
 		deltas.commitFrame = publication->commitFrame;
 		deltas.eventNs = publication->eventNs;
 		deltas.eventFrame = publication->eventFrame;
+		deltas.stamp = passWorld;
 		channels.publicationLog.Append(std::move(deltas));
 		// A skipped publication loses nothing of the log.
 		IndirectDraws::Get().PostSnapshotWork(std::move(publication));
@@ -1024,6 +1026,7 @@ namespace SceneRenderer::Scene
 			IndirectDraws::Get().TakeAheadContext();
 		}
 		++passSerial;
+		passWorld = ::Snapshot::Holders::WorldStamp();
 		{
 			DCLF_ZONE("CS.DCLF.Scene.DropReturnedPublications");
 			DropReturnedPublications();
@@ -1057,34 +1060,17 @@ namespace SceneRenderer::Scene
 			if (applied)
 				ComponentsChannelKeys(Api::ChannelApply::AfterBatch);
 		}
-		// Out of the world no frame runs the walk that frees slots, and no publication takes the open batch. The tables are reset as at
-		// a load, and the batch is closed here. It goes once the publications made before are let go, which the frame side does when
+		// Out of the world no frame runs the walk that frees slots, and no publication takes the open batch. The first pass after the
+		// end resets the tables as at a load (EndWorldTables), and the batch is closed here. It goes once the publications made before are let go, which the frame side does when
 		// the world ends.
-		if (worldLeft.load(std::memory_order_acquire)) {
-			if (!tablesLeftWorld) {
-				tablesLeftWorld = true;
-				ResetSlotTables();
-				InvalidateObjectIndices();
-				accumulatedPasses.clear();
-				ReleaseWorldTables();
-				// No publication takes the placement plans out of the world, and their items hold the world's geometries and roots. The
-				// next world's first plan is a reset.
-				for (auto* plan : { &placementPlan, &placementPlanReady })
-					if (*plan)
-						retirement.Open().owners.push_back(std::move(*plan));
-				for (auto& held : placementPlansHeld)
-					retirement.Open().owners.push_back(std::move(held));
-				placementPlansHeld.clear();
-				placementDirty = true;
-			}
+		if (LeftWorld()) {
+			::Snapshot::Holders::RunEnds(::Snapshot::Holders::Scope::World, ::Snapshot::Holders::Side::SceneLane);
 			// The frame side returns the publications it held as it lets go, after this lane first saw the world end, and wakes a pass
 			// once it did. Each batch returns as the last publication that may name it goes. Its leases go now, since no epoch runs.
 			DropReturnedPublications();
 			CloseLeftWorldRetirement();
 			retiredImports.clear();
 			GpuResources::Scene().BeginFrame();
-		} else {
-			tablesLeftWorld = false;
 		}
 		if (!full) {
 			++pumpStats.eventsOnly;
@@ -1131,12 +1117,37 @@ namespace SceneRenderer::Scene
 			DCLF::Diagnostics::Notify<DCLF::Diagnostics::ScenePoint::MirrorCheckPoint>();
 			EndSceneFrame();
 		}
-		// What the pass retired after its start stays in the open batch, which out of the world would keep it through the menu.
-		if (worldLeft.load(std::memory_order_acquire))
+		// What the pass retired or planned after its start stays in the open batch or the plans, which out of the world would keep it
+		// through the menu.
+		if (LeftWorld()) {
+			DropLeftWorldPlans();
 			CloseLeftWorldRetirement();
+		}
 		[[maybe_unused]] const double workMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - workStart).count();
 		TracyPlot("CS.DCLF.SceneWorkMs", workMs);
 		inSceneTask = false;
+	}
+
+	void Coordinator::EndWorldTables()
+	{
+		ResetSlotTables();
+		InvalidateObjectIndices();
+		accumulatedPasses.clear();
+		ReleaseWorldTables();
+		DropLeftWorldPlans();
+	}
+
+	void Coordinator::DropLeftWorldPlans()
+	{
+		// No publication takes the placement plans out of the world, and their items hold the world's geometries and roots. The next
+		// world's first plan is a reset.
+		for (auto* plan : { &placementPlan, &placementPlanReady })
+			if (*plan)
+				retirement.Open().owners.push_back(std::move(*plan));
+		for (auto& held : placementPlansHeld)
+			retirement.Open().owners.push_back(std::move(held));
+		placementPlansHeld.clear();
+		placementDirty = true;
 	}
 
 	void Coordinator::CloseLeftWorldRetirement()

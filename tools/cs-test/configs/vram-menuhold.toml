@@ -1,5 +1,6 @@
 # The world's geometry in the main menu after a quit: a run that keeps the world shows about 50 geometry pages, one that freed it 6-7.
-# The dump after quit-to-menu: vram.json at the menu, and the geometry pool line in the log. Compose it with a mode: native-vulkan+vram-menuhold.
+# One holder census in Whiterun, then the quit to the menu. Once the settle check finished (holders-released: every World-bound holder let
+# go, or its deadline logged what held on), the census at the menu and vram.json. Compose it with a mode: native-vulkan+vram-menuhold.
 extends = ["base"]
 
 [run]
@@ -7,6 +8,10 @@ timeout_s = 300
 
 [cs]
 vram_debug = true
+
+# Counts the engine's last releases on DCLF's threads; any fails the run (no_log below).
+[env]
+CS_DCLF_RELEASE_GUARD = "1"
 
 [org]
 vram_source = "org"
@@ -19,15 +24,41 @@ arg = "coc Whiterun"
 
 [[steps]]
 at = "world-ready"
-frames = 400
+frames = 399
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 1
 do = "quit-to-menu"
 
 [[steps]]
 at = "previous"
-frames = 600
+frames = 1
+wait = "holders-released"
+do = "mark"
+arg = "released"
+
+# The geometry pool's pages go back after the GPU finished with them, a few frames after the last holder let go.
+[[steps]]
+at = "previous"
+frames = 120
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 1
 do = "vram-json"
 
 [[steps]]
 at = "previous"
 frames = 30
 do = "exit"
+
+[expect]
+no_log = ["LANE ENGINE RELEASE"]
+
+[expect.holders]
+world_zero = true
+# A run that frees the world keeps 6-7 pages of geometry the main menu itself draws; one that keeps the world about 50.
+max_items = { "ORG.GeometryPool.Pages" = 8 }

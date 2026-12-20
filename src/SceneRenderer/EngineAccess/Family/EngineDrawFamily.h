@@ -304,6 +304,8 @@ namespace SceneRenderer::Family
 		 * batches until the next world, and they hold the last world's scene. Each submission holds its own until the GPU is done.
 		 */
 		static void ReleaseAll();
+		/** @brief Render thread: every family's kept owner lists, for the holder table. */
+		static std::size_t HeldAll();
 
 	private:
 		std::uint32_t frame = 0;  // current's

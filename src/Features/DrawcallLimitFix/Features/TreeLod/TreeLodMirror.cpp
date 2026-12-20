@@ -1,6 +1,7 @@
 // Tree LOD: the hooks' push, the refill's packing rule, and the render thread's Mirror the depth commit uploads from.
 
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLodMirror.h"
+#include "Snapshot/Holders.h"
 
 #include "SceneRenderer/Runtime/KeptState.h"
 #include "SceneRenderer/Settings/Switches.h"
@@ -285,5 +286,15 @@ namespace DCLF::Features::TreeLod
 		for (const auto& [shape, group] : groups)
 			count += group.instances.size();
 		return count;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_treeLodMirrorHolders = Snapshot::Holders::Register({ .name = "DCLF.TreeLod.Mirror", .bound = Snapshot::Holders::Bound::Record,
+			.side = Snapshot::Holders::Side::Render, .count = [] { return Snapshot::Holders::Count{ .items = RenderMirror().Size() }; },
+			.holds = "a mirrored tree LOD group" });
+		[[maybe_unused]] const bool g_treeLodRetiredHolders = Snapshot::Holders::Register({ .name = "DCLF.TreeLod.Retired", .bound = Snapshot::Holders::Bound::Frame,
+			.side = Snapshot::Holders::Side::Render, .count = [] { return Snapshot::Holders::Count{ .items = RenderMirror().RetiredCount() }; },
+			.holds = "a mesh lease no table names, waiting for the next tree LOD commit" });
 	}
 }

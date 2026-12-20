@@ -97,6 +97,8 @@ public:
 	static constexpr Segment StageSegment(std::uint32_t a_segment) { return static_cast<Segment>(static_cast<std::uint32_t>(Segment::Declared) + a_segment); }
 
 	static RenderGraphRuntime& Get();
+	/** @brief Start-up: the runtime's rows in the holder table (Snapshot/Holders.h): CS's GPU release queues and ORG's and BasicRHI's holders. */
+	static bool RegisterHolders();
 
 	/** @brief Game frames the graph's work may run behind the render thread. Revision-driven epochs publish this many copies.
 	*  Fewer than DXVK's frame latency would stall the render thread every few frames on those copies. */

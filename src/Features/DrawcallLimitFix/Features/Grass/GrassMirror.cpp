@@ -1,6 +1,7 @@
 // The render-thread grass mirror. See GrassMirror.h.
 
 #include "Features/DrawcallLimitFix/Features/Grass/GrassMirror.h"
+#include "Snapshot/Holders.h"
 
 #include "SceneRenderer/Gpu/GpuResources.h"
 #include "Features/GrassLighting.h"
@@ -573,5 +574,16 @@ namespace DCLF::Features::Grass
 		for (const auto& bucket : buckets)
 			readiness.bucketsDrawable += bucket.live && bucket.row.Plain().instanceCount ? 1u : 0u;
 		return readiness;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_grassMirrorHolders = Snapshot::Holders::Register({ .name = "DCLF.Grass.Mirror", .bound = Snapshot::Holders::Bound::Record,
+			.side = Snapshot::Holders::Side::Render,
+			.count = [] { return Snapshot::Holders::Count{ .items = RenderMirror().Size() + RenderMirror().MeshCount() }; },
+			.holds = "a mirrored grass shape or a leased grass mesh" });
+		[[maybe_unused]] const bool g_grassRetiredHolders = Snapshot::Holders::Register({ .name = "DCLF.Grass.Retired", .bound = Snapshot::Holders::Bound::Frame,
+			.side = Snapshot::Holders::Side::Render, .count = [] { return Snapshot::Holders::Count{ .items = RenderMirror().RetiredCount() }; },
+			.holds = "a mesh lease no table names, waiting for the next grass commit" });
 	}
 }

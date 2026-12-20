@@ -148,6 +148,8 @@ namespace SceneRenderer
 		}
 
 		static IndirectDraws& Get();
+		/** @brief Start-up: the snapshot builder's rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 
 		/** @brief The shadow phases DCLF can draw. Changes only at setup, on a toggle or a failure. Readable from any thread. */
 		std::uint8_t ShadowCapability() const;

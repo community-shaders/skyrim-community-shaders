@@ -1,5 +1,5 @@
 # VRAM after the world is left for the main menu, as a player quits to the menu and loads again: Whiterun, a mark and a vram-json
-# dump, the pause menu's Quit to Main Menu (`quit-to-menu`), a mark and two dumps at the main menu (read the second), then the
+# dump, the pause menu's Quit to Main Menu (`quit-to-menu`), a mark, the holder census once the world's holders let go, and two dumps at the main menu (read the second), then the
 # save loaded again and `coc Whiterun`, a mark and a dump. The main menu should read near a fresh start's menu, and the second Whiterun near the
 # first. CS_AB_PROBE's CS-AB-memory.csv holds the kernel's per-process figures (compare.py <run>). Compose it with a mode:
 # native-vulkan+vram-menu-return; a smaller card with --set org.local_budget_mib=6144 --set cs.vram_budget_mib=6144.
@@ -10,6 +10,8 @@ timeout_s = 480
 
 [env]
 CS_AB_PROBE = "1"
+# Counts the engine's last releases on DCLF's threads; any fails the run (no_log below).
+CS_DCLF_RELEASE_GUARD = "1"
 
 [cs]
 vram_debug = true
@@ -41,7 +43,19 @@ do = "quit-to-menu"
 
 [[steps]]
 at = "previous"
-frames = 900
+frames = 1
+wait = "holders-released"
+do = "mark"
+arg = "released"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 780
 do = "mark"
 arg = "menu"
 
@@ -85,3 +99,11 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
+# The load after the menu must settle on its own, not at the load hold's limit.
+no_log = ["Still waiting: objects by reason", "LANE ENGINE RELEASE"]
+
+# The census at the menu (the run's first): every World-bound holder let go. The main menu draws a few pages of geometry itself.
+[expect.holders]
+at = 1
+world_zero = true
+max_items = { "ORG.GeometryPool.Pages" = 8 }

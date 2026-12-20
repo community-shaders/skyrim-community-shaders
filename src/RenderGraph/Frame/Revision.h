@@ -172,6 +172,7 @@ namespace RenderGraph::Frame::Revision
 		// The build each of its epochs' recordings is of: (epoch, build generation). Each must be the attached or the staged one at
 		// its adoption. Staged ones attach with it.
 		std::vector<std::pair<std::uint32_t, std::uint64_t>> builds;
+		std::uint64_t stamp = 0;  // the source's stamp, read before the fragment was made (FragmentSource::current)
 	};
 
 	/** @brief Why a posted fragment was not adopted. */
@@ -213,6 +214,10 @@ namespace RenderGraph::Frame::Revision
 		// source hands in a_given (empty for none), taken out of the post earlier by a game-side taker (TakePostedFragment). Skip: nothing,
 		// and the source's adoption steps are left to a later Begin (a loading screen's thread leaves them). Empty: always Newest.
 		std::function<FragmentTake(std::optional<Fragment>& a_given)> take;
+		// Optional, any thread: whether a fragment stamped a_stamp is still the source's to draw. One that is not is never adopted: a
+		// post takes it back and a take hands it on, to stale, which does what a take would have (the source's accounting) and lets it go.
+		std::function<bool(std::uint64_t a_stamp)> current;
+		std::function<void(Fragment&& a_fragment)> stale;
 		// Once per Begin, before adoption: whether the source draws (it started at an adoption and has not stopped) and its epochs ran
 		// in the last frame. Only then does a revision with its epochs in the closure wait for its fragment. Empty: always.
 		std::function<bool()> drawing;
@@ -255,7 +260,11 @@ namespace RenderGraph::Frame::Revision
 	*/
 	FragmentVersions FrameVersionsFor(FragmentSourceId a_source);
 
-	/** @brief Any thread (the source's builder). a_fragment replaces any fragment of a_source posted and not taken yet. Latest wins. */
+	/**
+	* @brief Any thread (the source's builder). a_fragment replaces any fragment of a_source posted and not taken yet. Latest wins. A
+	* post and every take check the fragment's stamp (FragmentSource::current): one no longer the source's goes to FragmentSource::stale,
+	* and the take returns nothing.
+	*/
 	void PublishFragment(FragmentSourceId a_source, Fragment a_fragment);
 
 	/**
@@ -263,6 +272,9 @@ namespace RenderGraph::Frame::Revision
 	* The source's one game-side taker. Empty when nothing new was posted.
 	*/
 	std::optional<Fragment> TakePostedFragment(FragmentSourceId a_source);
+
+	/** @brief Any thread: whether a_source has a posted fragment nobody took. For the holder table's count. */
+	bool FragmentPosted(FragmentSourceId a_source);
 
 	/**
 	* @brief Any thread. Puts back a fragment that TakePostedFragment took and no Begin was handed, so the next taker finds it. Only into

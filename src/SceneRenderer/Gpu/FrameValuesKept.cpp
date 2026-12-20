@@ -475,6 +475,7 @@ namespace SceneRenderer
 
 	void FrameValues::Impl::HandKeptSet()
 	{
+		chainHeld.store(liveMovers + liveRoots + writtenSlots.size() + writtenItems.size() + settling.size(), std::memory_order_relaxed);
 		if (!std::exchange(keptChanged, false))
 			return;
 		DCLF_ZONE("CS.DCLF.FrameValues.SceneKept");

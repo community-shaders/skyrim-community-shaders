@@ -47,6 +47,8 @@ namespace DCLF::Features::ParticleShader
 	{
 	public:
 		static Snapshots& Get();
+		/** @brief Start-up: the snapshots\' rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 
 		/** @brief Installs the writer's thunk after checking the slot. Main thread, at install. */
 		void Install(Api::InstallContext& a_context);
@@ -120,6 +122,7 @@ namespace DCLF::Features::ParticleShader
 
 		std::atomic<std::uint64_t> thunks{ 0 }, captures{ 0 }, contended{ 0 }, grown{ 0 }, unfit{ 0 }, withoutSnapshot{ 0 }, taken{ 0 }, recaptured{ 0 };
 		std::atomic<std::uint64_t> published{ 0 }, pruned{ 0 }, leafRecaptured{ 0 };
+		std::atomic<std::uint32_t> waiting{ 0 };  // retired records and replaced tables at the last run's end (the holder table's)
 		std::atomic<std::uint32_t> followed{ 0 }, peakQuads{ 0 };
 	};
 }

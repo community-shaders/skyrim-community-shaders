@@ -43,6 +43,8 @@ namespace DCLF::Features::Particles
 	public:
 		/** @brief The store of the particle systems drawn as quads. */
 		static ParticleSnapshots& Get();
+		/** @brief Start-up: the snapshots\' rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 		/** @brief The store of the strip particle systems. Their snapshots are the rows their vertex stage pulls (CopyStrips). */
 		static ParticleSnapshots& Strips();
 
@@ -173,6 +175,7 @@ namespace DCLF::Features::Particles
 		std::atomic<std::uint64_t> captures{ 0 }, contended{ 0 }, aligned{ 0 }, expansions{ 0 }, expandedParticles{ 0 }, withoutSnapshot{ 0 };
 		std::atomic<std::uint64_t> published{ 0 }, pruned{ 0 }, unchanged{ 0 }, frozen{ 0 };
 		std::atomic<std::uint64_t> holds{ 0 }, copies{ 0 };
+		std::atomic<std::uint32_t> waiting{ 0 };  // retired records and replaced tables at the last run's end (the holder table's)
 		std::atomic<std::uint32_t> followed{ 0 };  // records.size() at the last run's end (the report's)
 	};
 }
