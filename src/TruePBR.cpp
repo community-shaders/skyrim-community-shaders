@@ -677,7 +677,6 @@ namespace Permutations
 		AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::LODObjectHD, lodObjectsFlagValues, result);
 		AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::TreeAnim, treeFlagValues, result);
 		AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::MTLand, landFlagValues, result);
-		AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::MTLandLODBlend, landFlagValues, result);
 		return result;
 	}
 
@@ -2021,6 +2020,11 @@ void TruePBR::SetupDefaultPBRLandTextureSet()
 			defaultLandTextureSetReplaced = true;
 		}
 	}
+}
+
+ID3D11ShaderResourceView* TruePBR::GetLandscapeDisplacementSRV(uint32_t layer) const
+{
+	return layer < BSLightingShaderMaterialPBRLandscape::NumTiles ? extendedRendererState.PSTexture[layer] : nullptr;
 }
 
 void TruePBR::SetShaderResources(ID3D11DeviceContext* a_context)

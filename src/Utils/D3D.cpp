@@ -62,7 +62,7 @@ namespace Util
 			return REX::W32::AsReal(zPrepassCopy.depthSRV);
 
 		auto& tb = globals::features::terrainBlending;
-		if (tb.loaded && tb.settings.Enabled) {
+		if (tb.loaded && tb.BlendsDepth()) {
 			auto* srv = prefer16bit ? (tb.blendedDepthTexture16 ? tb.blendedDepthTexture16->srv.get() : nullptr) : (tb.blendedDepthTexture ? tb.blendedDepthTexture->srv.get() : nullptr);
 			if (srv)
 				return srv;
@@ -424,7 +424,12 @@ namespace Util
 			SIE::SShaderCache::WriteContentStore(*storeKey, shaderBlob.get());
 
 		ID3D11DeviceChild* shader = nullptr;
-		DX::ThrowIfFailed(CreateShaderObject(device, ProgramType, shaderBlob.get(), &shader));
+		// Returned as a failure, not thrown: async callers read the result through a future.
+		if (const HRESULT hr = CreateShaderObject(device, ProgramType, shaderBlob.get(), &shader); FAILED(hr)) {
+			logger::warn("Shader creation failed for {}:{} (0x{:08X})", str, Program, static_cast<uint32_t>(hr));
+			recordFailure();
+			return nullptr;
+		}
 		Util::SetResourceName(shader, "%s:%s", str.c_str(), Program);
 		if (OutBlob && shader)
 			shaderBlob.copy_to(OutBlob);

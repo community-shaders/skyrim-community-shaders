@@ -11,7 +11,6 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Deferred.h"
-#include "EngineFixes/LODBlendRingFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "EngineFixes/SunShadowMaskFix.h"
 #include "FeatureIssues.h"
@@ -19,6 +18,7 @@
 #include "Features/CloudShadows.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
+#include "Features/ExtendedMaterials.h"
 #include "Features/HDRDisplay.h"
 #include "Features/InteriorSun.h"
 #include "Features/LinearLighting.h"
@@ -226,9 +226,20 @@ void State::Draw(bool a_isCompute)
 			globals::features::treeWind.SetShaderResources(context);
 		}
 
+		if (globals::features::extendedMaterials.loaded) {
+			ZoneScopedN("ExtendedMaterials::PrepareHeightPyramids");
+			globals::features::extendedMaterials.PrepareHeightPyramids(context);
+		}
+
 		if (permutationData != permutationDataPrevious) {
 			permutationCB->Update(permutationData);
 			permutationDataPrevious = permutationData;
+		}
+
+		// Last, so the bake's target, viewport and shaders replace whatever the hooks above bound.
+		if (globals::features::extendedMaterials.loaded) {
+			if (globals::features::extendedMaterials.terrainVTBake.IsBaking())
+				globals::features::extendedMaterials.terrainVTBake.ShaderHacks();
 		}
 
 		if (currentShader && updateShader) {
@@ -410,7 +421,6 @@ void State::Reset()
 
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
 	LandscapeSeamsFix::GetInstance().Reset();
-	LODBlendRingFix::GetInstance().Update();
 	SunShadowMaskFix::Update();
 
 	worldRenderedThisFrame = false;
@@ -1465,6 +1475,11 @@ void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescr
 
 				// Improved snow is unsupported (forced off in Reset), and Lighting.hlsl has no SNOW permutation.
 				a_pixelDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::Snow);
+
+				// MTLandLODBlend draws as MTLand: LOD terrain carries the real landscape layers (Extended
+				// Materials LodTerrain), so loaded terrain no longer fades to the LOD diffuse.
+				if (SIE::ShaderCache::GetLightingTechnique(a_pixelDescriptor) == SIE::ShaderCache::LightingShaderTechniques::MTLandLODBlend)
+					a_pixelDescriptor = (a_pixelDescriptor & ~(0x3Fu << 24)) | ((uint32_t)SIE::ShaderCache::LightingShaderTechniques::MTLand << 24);
 
 				if (deferred->deferredPass || a_forceDeferred)
 					a_pixelDescriptor |= (uint32_t)SIE::ShaderCache::LightingShaderFlags::Deferred;

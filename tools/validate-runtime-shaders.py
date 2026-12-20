@@ -154,6 +154,7 @@ def build_jobs(shader_dir, config):
     # A direct call names every entry the file is compiled with. A queued file can also be compiled from
     # runtime-filled lists the parser cannot read, so it is still suffix-scanned for further entries.
     covered = {shader.lower() for shader, _, _ in direct}
+    scanned = set()
     for path in shader_dir.rglob("*.hlsl"):
         rel = path.relative_to(shader_dir).as_posix()
         if "/" not in rel or rel.lower() in covered:
@@ -163,6 +164,7 @@ def build_jobs(shader_dir, config):
             continue
         for entry in discover_entries(path.read_text(encoding="utf-8", errors="ignore"), profile):
             jobs.setdefault((rel, profile, entry), set()).add(())
+            scanned.add((rel, profile, entry))
 
     for shader, overrides in variants.items():
         # An override without "profile" takes the stage the shader was discovered with, else its suffix's stage.
@@ -170,6 +172,9 @@ def build_jobs(shader_dir, config):
         if not default_profile:
             default_profile = next((p for suffix, p in SUFFIX_PROFILES if shader.endswith(suffix)), "cs_5_0")
         keyed = [((o.get("profile", default_profile), o.get("entry", "main")), tuple(o["defines"])) for o in overrides]
+        listed = {k for k, _ in keyed}
+        for key in [k for k in scanned if k[0] == shader and k[2] == "main" and k[1:] not in listed]:
+            jobs.pop(key, None)  # the scan's fallback guess, for a file whose entries the variants name
         for key in {k for k, _ in keyed}:
             jobs[(shader, *key)] = {d for k, d in keyed if k == key}
 
