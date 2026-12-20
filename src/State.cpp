@@ -9,6 +9,7 @@
 #include "Snapshot/Publication.h"
 #include "Snapshot/SideEffects.h"
 #include "Snapshot/FrameCamera.h"
+#include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"
 
 #include <algorithm>
@@ -1848,8 +1849,7 @@ float4 State::SharedBufferDim()
 	auto size = Util::DisplaySize();
 	// Native mode's world draws into render-sized targets: its passes see the render size until the upscale.
 	if (RenderGraph::Frame::Vars::WorldAtRender() && !Snapshot::FrameCamera::PastUpscale()) {
-		size = Util::ConvertToDynamic(size, true);
-		size = float2(std::round(size.x), std::round(size.y));
+		size = Util::RenderSize();
 	}
 	return { size.x, size.y, 1.0f / size.x, 1.0f / size.y };
 }
@@ -1948,7 +1948,10 @@ void State::UpdateSharedData(bool a_inWorld)
 		if (upscaling.loaded) {
 			auto upscaleMethod = upscaling.FrameUpscaleMethod();
 			if (temporal && upscaleMethod != Upscaling::UpscaleMethod::kTAA) {
-				auto renderSize = Util::ConvertToDynamic(display, true);
+				// Only a frame that draws the world renders below the display size. D3D11 has no frame driver: its world frames are
+				// told apart by nothing, and every frame takes the upscaler's ratio.
+				const bool world = !RenderGraph::Frame::Driver::Installed() || Upscaling::FrameRendersWorld();
+				const auto renderSize = world ? Util::RenderSize() : display;
 				data.MipBias = std::log2f(renderSize.x / display.x) - 1.0f;
 			} else {
 				data.MipBias = 0;

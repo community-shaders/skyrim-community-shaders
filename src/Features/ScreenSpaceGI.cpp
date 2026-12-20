@@ -763,8 +763,7 @@ void ScreenSpaceGI::UpdateSB()
 
 ScreenSpaceGI::DispatchSizes ScreenSpaceGI::GetDispatchSizes() const
 {
-	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
-	float2 size = Util::ConvertToDynamic(float2{ (float)graphicsState->screenWidth, (float)graphicsState->screenHeight });
+	float2 size = Util::RenderSize();
 	auto resolution = std::array{ (uint)size.x, (uint)size.y };
 	auto resChoices = std::array{
 		resolution, std::array{ resolution[0] >> 1, resolution[1] >> 1 }, std::array{ resolution[0] >> 2, resolution[1] >> 2 }
@@ -775,7 +774,7 @@ ScreenSpaceGI::DispatchSizes ScreenSpaceGI::GetDispatchSizes() const
 ScreenSpaceGI::SSGICB ScreenSpaceGI::BuildConstants(float2 a_texDim, std::optional<float2> a_frameDim)
 {
 	float2 res = a_texDim;
-	float2 dynres = Util::ConvertToDynamic(res);
+	float2 dynres = Util::RenderSize();
 	dynres = a_frameDim ? *a_frameDim : float2{ floor(dynres.x), floor(dynres.y) };
 
 	SSGICB data;
@@ -974,7 +973,7 @@ void ScreenSpaceGI::DrawSSGI()
 		context->Dispatch((internalRes[0] + 7u) >> 3, (internalRes[1] + 7u) >> 3, 1);
 		globals::profiler->EndPass();
 
-		// Prefilter radiance texture instead of using GenerateMips for proper dynamic resolution handling.
+		// Prefilter radiance texture instead of using GenerateMips, so only the render area is filtered.
 		// radianceDisocc wrote mip 0 directly to texRadianceTemp above, so we can bind it
 		// as SRV input here without an intermediate CopySubresourceRegion.
 		// Only gi.cs's GI path reads it.

@@ -124,6 +124,12 @@ public:
 	static bool IsUpscalerSuspended();
 
 	/**
+	* @brief Whether the current frame draws the world, so its world renders at the render size and is upscaled. A frame that does
+	* not (a menu over the world, the main menu) draws at the display size.
+	*/
+	static bool FrameRendersWorld();
+
+	/**
 	* @brief Reads the window state for the frame that begins now (Renderer::Begin). The frame's description and its upscaler
 	* read the same answer, so a focus change mid-frame takes effect at the next Begin.
 	*/

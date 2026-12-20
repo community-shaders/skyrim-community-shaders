@@ -254,10 +254,10 @@ namespace
 		return ORGVolumetricLighting::On();
 	}
 
-	/** @brief The dynamic resolution part of the screen and its last pixel. A per-frame constant, never a declaration. */
+	/** @brief The render size and its last pixel. A per-frame constant, never a declaration. */
 	std::array<std::int32_t, 4> BlurArea()
 	{
-		const float2 size = RenderGraph::Frame::Vars::DynamicArea();
+		const float2 size = Util::RenderSize();
 		const auto x = (std::max)(1, static_cast<std::int32_t>(size.x));
 		const auto y = (std::max)(1, static_cast<std::int32_t>(size.y));
 		return { x, y, x - 1, y - 1 };

@@ -109,7 +109,7 @@ void Border::ClearMotionVectorsForFrameGen()
 
 	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState);
 	float2 screenSize{ (float)graphicsState->screenWidth, (float)graphicsState->screenHeight };
-	auto dynResDim = Util::ConvertToDynamic(screenSize, true);
+	auto dynResDim = Util::RenderSize();
 
 	borderCB->Update(Constants(dynResDim));
 
@@ -152,8 +152,7 @@ void Border::Draw(TextureInfo& inout_tex)
 	auto renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 	auto context = globals::d3d::context;
 
-	float2 res = { (float)texOutput->desc.Width, (float)texOutput->desc.Height };
-	res = Util::ConvertToDynamic(res);
+	const float2 res = { (float)texOutput->desc.Width, (float)texOutput->desc.Height };
 
 	borderCB->Update(Constants(res));
 

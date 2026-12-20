@@ -690,7 +690,7 @@ struct ORGPostProcessing::Impl
 	bool exposureResolved = true;
 	// The build this frame's schedule holds. Every registration's commit runs it, since the client taps by id.
 	std::shared_ptr<ChainBuild> readyBuild;
-	float2 dynamicSize{};
+	float2 displaySize{};
 	// A tonemap after the post stage was seen and logged.
 	bool passedLogged = false;
 
@@ -1062,7 +1062,7 @@ struct ORGPostProcessing::Impl
 			return;
 		auto& pp = globals::features::postProcessing;
 		const auto& gate = *a_build.state->gate;
-		const ORGPostChain::CommitContext commit(*a_build.state->latch, RenderGraph::RunGate::Current(), gate, dynamicSize);
+		const ORGPostChain::CommitContext commit(*a_build.state->latch, RenderGraph::RunGate::Current(), gate, displaySize);
 		gate.OpenDraw(ORGPostChain::kDrawEntry);
 		for (const auto& [groups, entry] : a_build.state->fixed)
 			gate.OpenDispatch(entry, groups[0], groups[1], groups[2]);
@@ -1227,8 +1227,7 @@ void ORGPostProcessing::BeforeTonemap(const RenderGraph::Engine::TonemapTargets&
 	seen.words.push_back(std::uint64_t(single));
 	seen.words.push_back(std::uint64_t(linear));
 	seen.words.push_back(static_cast<std::uint64_t>(fusion));
-	// The dynamic-resolution ratio is a per-frame value: it reaches the commit, never the key.
-	s.dynamicSize = RenderGraph::Frame::Vars::DynamicArea();
+	s.displaySize = Util::DisplaySize();
 
 	// A change is a new key, built when the next revision starts. This frame runs the build its schedule holds.
 	s.observed.Observe(seen);

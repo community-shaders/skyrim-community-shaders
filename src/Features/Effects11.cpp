@@ -1317,7 +1317,7 @@ void Effects11::DrawVolumetricRays()
 	D3D11_TEXTURE2D_DESC mainTexDesc{};
 	REX::W32::AsReal(main.texture)->GetDesc(&mainTexDesc);
 	float2 resolution = { static_cast<float>(mainTexDesc.Width), static_cast<float>(mainTexDesc.Height) };
-	resolution = Util::ConvertToDynamic(resolution);
+	resolution = Util::RenderSize();
 	uint32_t dynWidth = static_cast<uint32_t>(resolution.x);
 	uint32_t dynHeight = static_cast<uint32_t>(resolution.y);
 
@@ -1589,7 +1589,7 @@ void Effects11::DrawSunRays()
 
 	D3D11_TEXTURE2D_DESC mainTexDesc{};
 	REX::W32::AsReal(main.texture)->GetDesc(&mainTexDesc);
-	const float2 resolution = Util::ConvertToDynamic(float2{ static_cast<float>(mainTexDesc.Width), static_cast<float>(mainTexDesc.Height) });
+	const float2 resolution = Util::RenderSize();
 	const uint32_t halfTexWidth = (mainTexDesc.Width + 1) / 2;
 	const uint32_t halfTexHeight = (mainTexDesc.Height + 1) / 2;
 	const uint32_t halfDynWidth = (static_cast<uint32_t>(resolution.x) + 1) / 2;

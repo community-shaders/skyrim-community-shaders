@@ -1510,7 +1510,7 @@ void HDRDisplay::DispatchHDROutput(ID3D11ShaderResourceView* sceneSRV, ID3D11Sha
 
 	context->CSSetShader(computeShader, nullptr, 0);
 
-	auto dispatchCount = Util::GetScreenDispatchCount(false);
+	auto dispatchCount = Util::DisplayDispatchCount();
 	globals::profiler->BeginPass("HDRDisplay::HDROutput");
 	context->Dispatch(dispatchCount.x, dispatchCount.y, 1);
 	globals::profiler->EndPass();

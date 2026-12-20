@@ -38,15 +38,21 @@ namespace LegacyRenderScale
 
 	/**
 	* @brief Records the frame's render/display ratio, moving the last one into the previous. Guest and D3D11 also write it to the
-	* engine's state and lock it. Upscaling::ConfigureUpscaling, game side.
+	* engine's state and lock it. a_renderSize is the size the ratio was made from. Upscaling::ConfigureUpscaling, game side.
 	*/
-	void Configure(RE::BSGraphics::State* a_state, float2 a_scale);
+	void Configure(RE::BSGraphics::State* a_state, float2 a_scale, float2 a_renderSize);
 
 	/** @brief Guest and D3D11: sets the engine's ratios back to 1. Upscaling::PostDisplay. */
 	void ResetEngine(RE::BSGraphics::State* a_state);
 
 	/** @brief Guest and D3D11: locks the engine at full size after the upscale. Upscaling::PerformUpscaling. */
 	void LockEngine();
+
+	/**
+	* @brief D3D11: the render size the frame draws at, from the settings Upscaling::ConfigureUpscaling read this frame. Graph modes
+	* adopt it with the revision instead (Vars::RenderSize). Zero before the first frame and while Upscaling is not loaded.
+	*/
+	float2 ConfiguredRenderSize();
 
 	/** @brief The last configured ratio (1 while Upscaling is not loaded). */
 	float2 Configured();

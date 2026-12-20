@@ -28,7 +28,7 @@ namespace ORGPostChain
 
 			void Commit(const CommitContext& a_commit, PostProcessFeature& a_feature) override
 			{
-				a_commit.Write(constants, static_cast<Camera&>(a_feature).Constants(a_commit.DynamicSize()));
+				a_commit.Write(constants, static_cast<Camera&>(a_feature).Constants(a_commit.DisplaySize()));
 			}
 
 		private:

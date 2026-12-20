@@ -191,7 +191,7 @@ void Upscaling::PrepareFrameGeneration(ID3D11Resource* a_hudlessColor)
 
 		if (gameplay) {
 			const auto displaySize = Util::DisplaySize();
-			const auto renderSize = Util::ConvertToDynamic(displaySize, true);
+			const auto renderSize = Util::RenderSize();
 			auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 			auto& depthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY];
 			const bool depthIsCopy = IsUpscalingActive() && depthCopy.texture;
@@ -228,7 +228,7 @@ void Upscaling::PrepareFrameGeneration(ID3D11Resource* a_hudlessColor)
 		Streamline::NoteFrameGenSkip("the game is paused, or the main menu or a loading screen is open");
 	} else if (fgMethod == FrameGenMethod::kFSR) {
 		const auto displaySize = Util::DisplaySize();
-		const auto renderSize = Util::ConvertToDynamic(displaySize, true);
+		const auto renderSize = Util::RenderSize();
 		auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto& depthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY];
 		const bool depthIsCopy = IsUpscalingActive() && depthCopy.texture;

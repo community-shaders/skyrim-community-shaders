@@ -742,6 +742,12 @@ void GetJitterOffset(float* outX, float* outY, int32_t index, int32_t phaseCount
 	*outY = y;
 }
 
+bool Upscaling::FrameRendersWorld()
+{
+	const auto& frame = RenderGraph::Frame::Driver::Current();
+	return frame.kind == RenderGraph::Frame::Kind::World || (frame.kind == RenderGraph::Frame::Kind::FrozenWorld && frame.capture);
+}
+
 void Upscaling::ConfigureTAA()
 {
 	auto upscaleMethod = FrameUpscaleMethod();
@@ -832,7 +838,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 		}
 	}
 
-	LegacyRenderScale::Configure(a_viewport, resolutionScale);
+	LegacyRenderScale::Configure(a_viewport, resolutionScale, { static_cast<float>(renderSize.width), static_cast<float>(renderSize.height) });
 
 	// Written every frame. Only a changed value is an event. The options are the ones the settings choose now, which the next
 	// revision carries; that revision derives its method, render size and ratios from them (Vars::RenderSize).
@@ -1074,7 +1080,7 @@ void Upscaling::Upscale()
 		auto* depthTexture = Unwrap(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture);
 		auto* motionTexture = Unwrap(motionVector.texture);
 		const auto displaySize = Util::DisplaySize();
-		const auto renderSize = Util::ConvertToDynamic(displaySize);
+		const auto renderSize = Util::RenderSize();
 		auto result = Streamline::EvaluationResult::kFailed;
 
 		auto* upscaled = UpscaledResource();
@@ -1341,8 +1347,7 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 	upscaling.ConfigureUpscaling(a_state, jitter);
 	// A frame that does not draw the world is at full size from its start: the frozen background's composite runs before PostDisplay, and
 	// with the world's ratios it would sample only the top-left part of the image.
-	const auto& frame = RenderGraph::Frame::Driver::Current();
-	const bool world = frame.kind == RenderGraph::Frame::Kind::World || (frame.kind == RenderGraph::Frame::Kind::FrozenWorld && frame.capture);
+	const bool world = FrameRendersWorld();
 	if (static bool s_loggedWorld = false; world && !s_loggedWorld) {
 		s_loggedWorld = true;
 		AutoDynamicResolutionIniFix::LogEngineState("the first world frame");

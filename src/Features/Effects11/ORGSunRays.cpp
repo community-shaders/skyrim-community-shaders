@@ -576,20 +576,18 @@ namespace
 	}
 
 	/**
-	* @brief The areas a revision's values give, as Effects11's Draw* calls compute them from kMAIN. The dynamic area is kMAIN's size
-	* times the part a world pass addresses (Vars::WorldRatios): the render size either way, as Util::ConvertToDynamic gives it where
-	* Effects11 draws on D3D11. The engine's own ratio is not read here: Upscaling's lock makes it the display size at the revision's
-	* start.
+	* @brief The areas a revision's values give, as Effects11's Draw* calls compute them: the half-size textures from kMAIN, the rays
+	* over the render size, which is the part of kMAIN the world draws in every mode.
 	*/
 	ORGSunRays::Sizes SizesFor(const RF::Inputs& a_in)
 	{
 		const auto display = DisplayOf(a_in);
-		const auto ratios = RF::Vars::WorldRatios(a_in);
+		const auto render = a_in.Get(RF::Vars::RenderSize());
 		ORGSunRays::Sizes sizes;
 		sizes.halfTexWidth = (display.width + 1) / 2;
 		sizes.halfTexHeight = (display.height + 1) / 2;
-		sizes.width = static_cast<std::uint32_t>(static_cast<float>(display.width) * ratios.x);
-		sizes.height = static_cast<std::uint32_t>(static_cast<float>(display.height) * ratios.y);
+		sizes.width = render.width;
+		sizes.height = render.height;
 		sizes.halfWidth = (sizes.width + 1) / 2;
 		sizes.halfHeight = (sizes.height + 1) / 2;
 		return sizes;
@@ -893,10 +891,10 @@ void ORGSunRays::Setup()
 		Fatal("the programs could not be built");
 	state->fixed = fixed;
 
-	// The client follows the size, the ratios (its areas), the toggles and the programs' inputs. Its sources are observed.
+	// The client follows the sizes (its areas), the toggles and the programs' inputs. Its sources are observed.
 	auto* self = state.get();
 	state->client = RF::DeclareClient<Shape, const RaysState>(kClientId,
-		RF::DependsOn(RF::Vars::DisplaySize(), RF::Vars::RenderSize(), RF::Vars::DynamicRatios(), effects11.raysToggles, effects11.shaderCacheClears, state->observed.Var()),
+		RF::DependsOn(RF::Vars::DisplaySize(), RF::Vars::RenderSize(), effects11.raysToggles, effects11.shaderCacheClears, state->observed.Var()),
 		[self](const RF::Inputs& a_in) { return self->KeyFor(a_in); },
 		[self](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) -> std::shared_ptr<const RaysState> { return self->MakeClient(a_shape, a_client); });
 	impl = std::move(state);

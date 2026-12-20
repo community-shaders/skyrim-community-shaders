@@ -29,7 +29,7 @@ namespace ORGPostChain
 			void Commit(const CommitContext& a_commit, PostProcessFeature& a_feature) override
 			{
 				// The shader skips pixels past this frame's dynamic size.
-				a_commit.Write(constants, static_cast<Border&>(a_feature).Constants(a_commit.DynamicSize()));
+				a_commit.Write(constants, static_cast<Border&>(a_feature).Constants(a_commit.DisplaySize()));
 			}
 
 		private:

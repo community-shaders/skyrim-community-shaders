@@ -91,8 +91,7 @@ void ScreenSpaceShadows::ClearShaderCache()
 
 uint ScreenSpaceShadows::GetScaledSampleCount()
 {
-	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, CapturePoint, globals::game::graphicsState);
-	float2 renderSize = Util::ConvertToDynamic(float2{ (float)graphicsState->screenWidth, (float)graphicsState->screenHeight });
+	float2 renderSize = Util::RenderSize();
 	return ScaleSampleCount(bendSettings.SampleCount, renderSize);
 }
 
@@ -162,7 +161,7 @@ bool ScreenSpaceShadows::SkyFull()
 	return Snapshot::Core().fullSky;
 }
 
-ScreenSpaceShadows::Dispatches ScreenSpaceShadows::BuildDispatches(float2 a_screenSize) const
+ScreenSpaceShadows::Dispatches ScreenSpaceShadows::BuildDispatches() const
 {
 	// The world shadow scene's sun, the light the main view's accumulator renders with.
 	const auto& direction = Snapshot::Core().dirLightDirection;
@@ -174,7 +173,7 @@ ScreenSpaceShadows::Dispatches ScreenSpaceShadows::BuildDispatches(float2 a_scre
 	auto projectedLight = DirectX::SimpleMath::Vector4::Transform(lightProjection, viewProjMat);
 	float lightProjectionF[4] = { projectedLight.x, projectedLight.y, projectedLight.z, projectedLight.w };
 
-	float2 renderSize = Util::ConvertToDynamic(a_screenSize);
+	float2 renderSize = Util::RenderSize();
 	int viewportSize[2] = { (int)renderSize.x, (int)renderSize.y };
 
 	int minRenderBounds[2] = { 0, 0 };
@@ -250,7 +249,7 @@ void ScreenSpaceShadows::DrawShadows()
 
 	context->CSSetShader(raymarch, nullptr, 0);
 
-	const auto dispatches = BuildDispatches(Util::DisplaySize());
+	const auto dispatches = BuildDispatches();
 	for (uint32_t i = 0; i < dispatches.count; i++) {
 		{
 			CS_GPU_ZONE(globals::state->tracyCtx, "SSS - Dispatch CB");

@@ -18,6 +18,7 @@ namespace LegacyRenderScale
 		// Upscaling::ConfigureUpscaling's ratio, and the one before it. Game side.
 		float2 g_configured{ 1.0f, 1.0f };
 		float2 g_previous{ 1.0f, 1.0f };
+		float2 g_renderSize{};
 
 		/** @brief The render side's record of the frame. Render owner. */
 		struct Record
@@ -162,10 +163,11 @@ namespace LegacyRenderScale
 			effects[visibilityIndex]->unk88 = false;
 	}
 
-	void Configure(RE::BSGraphics::State* a_state, float2 a_scale)
+	void Configure(RE::BSGraphics::State* a_state, float2 a_scale, float2 a_renderSize)
 	{
 		g_previous = g_configured;
 		g_configured = a_scale;
+		g_renderSize = a_renderSize;
 		if (!WritesEngine())
 			return;
 		auto& runtimeData = a_state->GetRuntimeData();
@@ -197,6 +199,11 @@ namespace LegacyRenderScale
 	float2 Configured()
 	{
 		return globals::features::upscaling.loaded ? g_configured : float2{ 1.0f, 1.0f };
+	}
+
+	float2 ConfiguredRenderSize()
+	{
+		return globals::features::upscaling.loaded ? g_renderSize : float2{};
 	}
 
 	Ratios ConfiguredRatios()

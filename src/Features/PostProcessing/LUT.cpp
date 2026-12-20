@@ -313,8 +313,7 @@ void LUT::Draw(TextureInfo& inout_tex)
 	globals::profiler->BeginPass("PostProcessing::LUT");
 	auto context = globals::d3d::context;
 
-	float2 res = { (float)texOutput->desc.Width, (float)texOutput->desc.Height };
-	res = Util::ConvertToDynamic(res);
+	const float2 res = { (float)texOutput->desc.Width, (float)texOutput->desc.Height };
 
 	lutCB->Update(Constants());
 
