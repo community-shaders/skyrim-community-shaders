@@ -480,6 +480,29 @@ namespace RenderGraph::Engine::Targets
 			resize(table.colours[i], atDisplay.colours[i], atRender.colours[i]);
 		for (const auto i : kWorldDepths)
 			resize(table.depths[i], atDisplay.depths[i], atRender.depths[i]);
+		// The camera depth and its mip views take the render size, scaled up as NativeCameraZExtent does.
+		const auto camera = NativeCameraZExtent(a_render[0], a_render[1]);
+		for (std::uint32_t level = 0; level <= kSaoMipCount; ++level) {
+			auto& shape = table.colours[level == kSaoMipCount ? kSaoCameraZ : kSaoMipFirst + level];
+			const auto shift = level == kSaoMipCount ? 0u : level;
+			if (!shape.width)
+				continue;
+			shape.width = (std::max)(camera[0] >> shift, 1u);
+			shape.height = (std::max)(camera[1] >> shift, 1u);
+		}
 		return table;
+	}
+
+	std::array<std::uint32_t, 2> NativeCameraZExtent(std::uint32_t a_width, std::uint32_t a_height)
+	{
+		constexpr std::uint32_t kLongest = 1u << (kNativeCameraZLevels - 1);
+		const std::uint32_t w = (std::max)(a_width, 1u), h = (std::max)(a_height, 1u);
+		const std::uint32_t longest = (std::max)(w, h);
+		if (longest >= kLongest)
+			return { w, h };
+		const auto scale = [&](std::uint32_t a_side) {
+			return static_cast<std::uint32_t>((static_cast<std::uint64_t>(a_side) * kLongest + longest - 1) / longest);
+		};
+		return { scale(w), scale(h) };
 	}
 }

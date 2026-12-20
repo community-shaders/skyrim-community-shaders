@@ -9,9 +9,11 @@
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/ImageSpace/ImageSpace.h"
 #include "EnginePorts/ImageSpace/ImageSpaceBlock.h"
+#include "EnginePorts/ImageSpace/WorldSteps.h"
 #include "RenderGraph/Native/Native.h"
 #include "RenderGraph/Native/WorldPass.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
@@ -287,10 +289,13 @@ namespace RenderGraph::Frame::PostChain
 
 	namespace
 	{
-		/** @brief The first SAO level that draws with the contrast form: the first whose height is at most 16 (heights halve from kMAIN's). */
+		/**
+		* @brief The first SAO level that draws with the contrast form: the first whose source is at most 16 high. Heights halve from the
+		* camera depth's adopted one, which native mode sizes by the render size (Targets::NativeCameraZExtent).
+		*/
 		std::uint8_t SaoContrastLevel(std::uint32_t a_levels)
 		{
-			const auto height = RE::BSGraphics::RenderTargetManager::GetSingleton()->GetRenderTargetProperties(RE::RENDER_TARGET::kMAIN).height;
+			const auto height = Vars::Adopted(Vars::EngineTargetShapes()).colours[RE::RENDER_TARGET::kSAO_CAMERAZ].height;
 			for (std::uint32_t level = 1; level < a_levels; ++level)
 				if ((height >> (level - 1)) <= 16)
 					return static_cast<std::uint8_t>(level);
@@ -326,8 +331,8 @@ namespace RenderGraph::Frame::PostChain
 			case Scope::Ssao:
 				// The native scope stages the same steps (NativeWorld's SsaoSteps).
 				a_fields.saoDraws = Engine::ImageSpace::SaoDraws(a_world);
-				a_fields.saoFocus = !a_fields.saoDraws && a_inputs.FocusFromDepth();
-				a_fields.saoLevels = static_cast<std::uint8_t>(a_world.saoLevels);
+				a_fields.saoFocus = a_inputs.FocusFromDepth();
+				a_fields.saoLevels = static_cast<std::uint8_t>(Engine::ImageSpace::WorldSaoLevels(a_world.saoLevels));
 				a_fields.saoTemporal = a_world.saoTemporal;
 				a_fields.saoParity = SaoParity();
 				a_fields.saoContrast = a_world.saoContrastOn ? SaoContrastLevel(a_world.saoLevels) : std::uint8_t(0);
@@ -374,7 +379,7 @@ namespace RenderGraph::Frame::PostChain
 			break;
 		case Scope::Ssao:
 			{
-				fields.saoLevels = static_cast<std::uint8_t>(Global<std::uint32_t>(kSaoLevels));
+				fields.saoLevels = static_cast<std::uint8_t>(Engine::ImageSpace::WorldSaoLevels(Global<std::uint32_t>(kSaoLevels)));
 				fields.saoTemporal = Global<bool>(kSaoTemporal);
 				// The raw AO target is 62 + 2 * the parity.
 				fields.saoParity = SaoParity();

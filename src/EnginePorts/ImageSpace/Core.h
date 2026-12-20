@@ -85,7 +85,10 @@ namespace RenderGraph::Engine::ImageSpace
 	/** @brief CS's own dispatch for the depth of field's focus distance. The engine has no effect for it. */
 	inline constexpr auto kFocusDepthEffect = static_cast<Effects::ImageSpaceEffectEnum>(0x7FFF0000);
 
-	/** @brief The level of kSAO_CAMERAZ whose first texel is the depth of field's focus distance. A screen under 1024 wide has none. */
+	/**
+	* @brief The level of the camera depth's chain whose first texel is the depth of field's focus distance, as the engine reads it. A
+	* screen under 1024 wide has none. CS computes that texel on its own (FocusDepthCS.hlsl) into the world's focus target.
+	*/
 	inline constexpr std::uint32_t kFocusLevel = 10;
 
 	struct EffectInfo

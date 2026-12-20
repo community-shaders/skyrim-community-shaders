@@ -286,7 +286,8 @@ namespace RenderGraph::Engine::Targets
 				auto& record = state.colours[i];
 				if (!record.known)
 					continue;
-				if (i != kFramebuffer && record.props.allowMipGeneration)
+				// Native mode declares the camera depth (kNativeCameraZLevels), so it follows the render size with the world's targets.
+				if (i != kFramebuffer && record.props.allowMipGeneration && !(i == kSaoCameraZ && Native::Active()))
 					record.mode = Mode::EngineOwned;
 				else if (i != kFramebuffer && record.props.mipLevel != -1)
 					record.mode = Mode::MipView;  // settled below, once every source is sorted
@@ -312,7 +313,7 @@ namespace RenderGraph::Engine::Targets
 				}
 				if (sourceMode != Mode::Backed && sourceMode != Mode::Unbacked)
 					RenderGraph::Fatal("engine targets", fmt::format("{} views mip {} of {}, which is neither declared nor the engine's", ColourName(i), record.props.mipLevel, ColourName(source)));
-				if (record.props.mipLevel != 0)
+				if (record.props.mipLevel != 0 && source != kSaoCameraZ)
 					RenderGraph::Fatal("engine targets", fmt::format("{} views mip {} of {}, which the set declares with one mip", ColourName(i), record.props.mipLevel, ColourName(source)));
 				mipViews += fmt::format("{}{} (of {})", mipViews.empty() ? "" : ", ", ColourName(i), ColourName(source));
 			}

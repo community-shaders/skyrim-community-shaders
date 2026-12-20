@@ -684,16 +684,10 @@ namespace RenderGraph::Engine::ImageSpace
 					Add(a_part, group, scope, E::ISDepthOfFieldBlurVCS, 0, std::move(v));
 				}
 				constexpr std::array<E::ImageSpaceEffectEnum, 4> kComposites{ E::ISDepthOfField, E::ISDepthOfFieldFogged, E::ISDistantBlur, E::ISDistantBlurFogged };
-				// t3 is the view of kSAO_CAMERAZ_MIP_LEVEL_10: mip 10 of the camera depth, one texel, which the dynamic depth of field reads as
-				// its focus distance. The camera depth is the engine's own target (it makes its mips), so that view is no field handle that
-				// InputOfView knows, and it is named by target and mip. Below 1024 pixels wide the camera depth has no mip 10 and the engine
-				// makes no view. The slot is then empty and reads zero, and the engine's black texture stands in for it.
-				const auto farDepth = [] {
-					const auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
-					if (!targets[RE::RENDER_TARGET::kSAO_CAMERAZ_MIP_LEVEL_10].SRV)
-						return StepTexture::Engine(kDefaultTextureInput | 0);
-					return Engine(T::kSAO_CAMERAZ, kFocusLevel);
-				}();
+				// t3 is the engine's view of kSAO_CAMERAZ_MIP_LEVEL_10, whose first texel the dynamic depth of field reads as its focus
+				// distance. CS computes that texel into the world's focus target (WorldSteps::focus). Below 1024 pixels wide the engine's
+				// camera depth has no mip 10 and no view. The slot is then empty and reads zero, and the engine's black texture stands in.
+				const auto farDepth = EngineSaoLevels() > kFocusLevel ? Owned(World().focus) : StepTexture::Engine(kDefaultTextureInput | 0);
 				constexpr std::array<E::ImageSpaceEffectEnum, 2> kMaskedComposites{ E::ISDepthOfFieldMaskedFogged, E::ISDistantBlurMaskedFogged };
 				const auto composite = [&](E::ImageSpaceEffectEnum a_effect, bool a_masked) {
 					StepDesc d{ .name = fmt::format("dof.composite{}", static_cast<std::uint32_t>(a_effect)), .output = Scratch(a_ldr), .area = StepArea::Dynamic };
