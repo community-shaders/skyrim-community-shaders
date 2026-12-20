@@ -204,7 +204,7 @@ struct PerformanceOverlay : OverlayFeature
 	void DrawDrawCallsTable(const std::vector<DrawCallRow>& mainRows, const std::vector<DrawCallRow>& summaryRows);
 	DrawCallLegends BuildDrawCallLegends(const Menu::ThemeSettings& theme, bool anyTestData) const;
 	std::vector<ColumnConfig> BuildDrawCallTableColumns(const Menu::ThemeSettings& theme, const DrawCallLegends& legends, bool anyTestData);
-	std::pair<std::vector<DrawCallRow>, std::vector<DrawCallRow>> BuildDrawCallRows() const;
+	std::pair<std::vector<DrawCallRow>, std::vector<DrawCallRow>> BuildDrawCallRows(bool a_timePasses) const;
 	std::function<void(int, int, const DrawCallRow&)> CreateTableRowHandler(const std::vector<ColumnConfig>& columns);
 
 	// ============================================================================
@@ -366,6 +366,8 @@ struct PerformanceOverlay : OverlayFeature
 		bool ShowWeatherPicker = false;  // standalone weather picker window, independent of the overlay
 		bool ShowDrawCalls = true;
 		bool ShowCSPasses = true;
+		// The per-pass rows and graph. Off by default: timing every pass costs GPU time while the overlay shows them.
+		bool ShowPassBreakdown = false;
 		bool ShowVRAM = true;
 		bool ShowFPS = true;
 		bool ShowPreFGFrameTimeGraph = true;

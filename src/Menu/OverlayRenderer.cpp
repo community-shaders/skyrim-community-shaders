@@ -586,7 +586,8 @@ void OverlayRenderer::HandleABTesting()
 
 		// Add A/B test aggregator data collection here
 		auto& overlay = globals::features::performanceOverlay;
-		auto [mainRows, summaryRows] = overlay.BuildDrawCallRows();
+		// A test compares the CS passes' GPU time too, so it times passes while it runs.
+		auto [mainRows, summaryRows] = overlay.BuildDrawCallRows(true);
 		std::vector<DrawCallRow> allRows = mainRows;
 		allRows.insert(allRows.end(), summaryRows.begin(), summaryRows.end());
 

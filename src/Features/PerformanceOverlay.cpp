@@ -145,6 +145,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShowDrawCalls,
 	ShowVRAM,
 	ShowCSPasses,
+	ShowPassBreakdown,
 	ShowFPS,
 	ShowPreFGFrameTimeGraph,
 	ShowPostFGFrameTimeGraph,
@@ -199,7 +200,11 @@ void PerformanceOverlay::DrawSettings()
 		ImGui::Checkbox(T(TKEY("show_draw_calls"), "Show Draw Calls"), &this->settings.ShowDrawCalls);
 		columns.Next();
 		ImGui::Checkbox(T(TKEY("show_vram"), "Show VRAM Usage"), &this->settings.ShowVRAM);
-		ImGui::Checkbox(T(TKEY("show_cs_passes"), "Show CS Render Passes"), &this->settings.ShowCSPasses);
+		ImGui::Checkbox(T(TKEY("show_pass_breakdown"), "Show Pass Breakdown"), &this->settings.ShowPassBreakdown);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("show_pass_breakdown_tooltip"), "Times every render pass on the GPU and shows each one's cost in the overlay."));
+		if (this->settings.ShowPassBreakdown)
+			ImGui::Checkbox(T(TKEY("show_cs_passes"), "Show CS Render Passes"), &this->settings.ShowCSPasses);
 		columns.Next();
 		bool isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
 		if (this->settings.ShowFPS && isFrameGenerationActive) {
@@ -225,10 +230,16 @@ void PerformanceOverlay::DrawSettings()
 			}
 		}
 		weatherPicker();
+		if (this->settings.ShowPassBreakdown) {
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(Menu::GetSingleton()->GetTheme().StatusPalette.Warning, "%s",
+				T(TKEY("pass_breakdown_warning"), "While the pass breakdown is shown, the game runs slower: timing every pass costs about 1-2 ms of GPU time a frame on NVIDIA cards. Turn it off when you are not reading it."));
+			ImGui::PopTextWrapPos();
+		}
 	}
 
 	// Collapsed by default: a chip per feature takes several rows
-	if (this->settings.ShowCSPasses && ImGui::CollapsingHeader(T(TKEY("pass_filter"), "Pass Filter")))
+	if (this->settings.ShowPassBreakdown && this->settings.ShowCSPasses && ImGui::CollapsingHeader(T(TKEY("pass_filter"), "Pass Filter")))
 		DrawProfilerGroupFilter();
 
 	{
@@ -416,7 +427,8 @@ void PerformanceOverlay::DrawOverlay()
 	}
 
 	// Build draw call rows ONCE per frame and reuse
-	auto [mainRows, summaryRows] = this->BuildDrawCallRows();
+	// Only the pass breakdown times passes: the profiler records a timestamp per pass while something keeps it active.
+	auto [mainRows, summaryRows] = this->BuildDrawCallRows(this->settings.ShowPassBreakdown);
 	std::vector<DrawCallRow> allRows = mainRows;
 	allRows.insert(allRows.end(), summaryRows.begin(), summaryRows.end());
 
@@ -522,7 +534,7 @@ void PerformanceOverlay::DrawOverlay()
 		needsSeparator = true;
 	}
 
-	if (this->settings.ShowCSPasses) {
+	if (this->settings.ShowPassBreakdown && this->settings.ShowCSPasses) {
 		if (needsSeparator)
 			ImGui::Separator();
 		ProfilingRenderer::RenderOverlayGraph();
@@ -1756,7 +1768,7 @@ std::vector<ColumnConfig> PerformanceOverlay::BuildDrawCallTableColumns(const Me
 	return columns;
 }
 
-std::pair<std::vector<DrawCallRow>, std::vector<DrawCallRow>> PerformanceOverlay::BuildDrawCallRows() const
+std::pair<std::vector<DrawCallRow>, std::vector<DrawCallRow>> PerformanceOverlay::BuildDrawCallRows(bool a_timePasses) const
 {
 	std::vector<DrawCallRow> mainRows;
 	float smoothedFrameTime = static_cast<float>(this->state.smoothFrameTimeMs);
@@ -1784,8 +1796,9 @@ std::pair<std::vector<DrawCallRow>, std::vector<DrawCallRow>> PerformanceOverlay
 	if (std::abs(otherFrameTime) < 1e-4f)
 		otherFrameTime = 0.0f;
 
-	globals::profiler->KeepActive();
-	float csPassesTime = globals::profiler->GetTotalTimeMs();
+	if (a_timePasses)
+		globals::profiler->KeepActive();
+	float csPassesTime = a_timePasses ? globals::profiler->GetTotalTimeMs() : 0.0f;
 	float csPercent = smoothedFrameTime > 0.0f ? (csPassesTime / smoothedFrameTime) * 100.0f : 0.0f;
 	float presentTime = CalculatePresentTime(Util::CalculateOtherFrameTime(smoothedFrameTime, measuredSum));
 	float presentPercent = smoothedFrameTime > 0.0f ? (presentTime / smoothedFrameTime) * 100.0f : 0.0f;
@@ -1829,7 +1842,8 @@ std::pair<std::vector<DrawCallRow>, std::vector<DrawCallRow>> PerformanceOverlay
 		true, totalTestFrameTime, totalTestCostPerCall
 	};
 	std::vector<DrawCallRow> summaryRows;
-	summaryRows.push_back(csPassesRow);
+	if (a_timePasses)
+		summaryRows.push_back(csPassesRow);
 	summaryRows.push_back(presentRow);
 	summaryRows.push_back(otherRow);
 	summaryRows.push_back(totalRow);
