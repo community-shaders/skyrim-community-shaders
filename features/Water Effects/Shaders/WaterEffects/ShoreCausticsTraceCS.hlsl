@@ -18,6 +18,7 @@ StructuredBuffer<uint> ShoreCausticCount : register(t109);
 
 RWTexture2D<float4> ShoreCausticsResultRW : register(u4);
 
+// Must match kCausticsTraceGroups in WaterEffects.cpp.
 static const uint SHORE_TRACE_GROUPS = 512u;
 
 [numthreads(64, 1, 1)] void TraceMain(uint3 groupID : SV_GroupID, uint3 groupThreadID : SV_GroupThreadID)

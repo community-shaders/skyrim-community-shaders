@@ -311,7 +311,7 @@ public:
 
 	ConstantBuffer* pointLightCB = nullptr;
 
-	// Compact two-pass reflected caustics: classify/queue then persistent trace.
+	// Two-pass reflected caustics: classify and queue, then trace the compacted queue.
 	ID3D11ComputeShader* causticsClassifyCS = nullptr;
 	ID3D11ComputeShader* causticsTraceCS = nullptr;
 	winrt::com_ptr<ID3D11Texture2D> causticsResultTex;

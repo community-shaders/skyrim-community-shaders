@@ -1,4 +1,4 @@
-// Reflected shoreline caustics. Included by DeferredCompositeCS.hlsl and standalone compute shaders.
+// Reflected shoreline caustics. Included by the standalone caustics compute shaders.
 // Callers include Common/SharedData.hlsli and Common/FrameBuffer.hlsli before this file.
 
 SamplerState SampColorSampler : register(s2);
@@ -1007,7 +1007,7 @@ namespace WaterEffects
 			return 0.0.xxx;
 
 		const float primaryRayLength = heightAbove / primaryReflected.z;
-		float2 primaryWpos = worldPosition.xy - primaryReflected.xy * primaryRayLength;
+		const float2 primaryWpos = worldPosition.xy - primaryReflected.xy * primaryRayLength;
 		const float2 primaryAbsXY = primaryWpos + FrameBuffer::CameraPosAdjust.xy;
 		float2 waterUV = primaryAbsXY * 0.005;
 
@@ -1026,14 +1026,9 @@ namespace WaterEffects
 		if (patternColor.x <= 0.0)
 			return 0.0.xxx;
 
-		float3 shadowWaterPos;
-		if (primaryReflected.z > 0.05) {
-			const float3 shadowPos = worldPosition - primaryReflected * primaryRayLength;
-			shadowWaterPos = float3(shadowPos.xy, src.waterZ);
-		} else {
-			// Very low light: the trace is unstable. Shadow the primary water point instead of the receiver.
-			shadowWaterPos = float3(primaryWpos, src.waterZ);
-		}
+		const float3 shadowWaterPos = primaryReflected.z > 0.05
+			? float3((worldPosition - primaryReflected * primaryRayLength).xy, src.waterZ)
+			: float3(primaryWpos, src.waterZ);  // very low light: shadow the primary water point
 		const float shadowFactor = ShoreDirectionalShadow(shadowWaterPos);
 		if (shadowFactor <= 0.0)
 			return 0.0.xxx;
@@ -1268,9 +1263,8 @@ namespace WaterEffects
 
 			const float2 relativeBestXY = bestW.xy - FrameBuffer::CameraPosAdjust.xy;
 			const float2 bestWaterUV = (relativeBestXY + FrameBuffer::CameraPosAdjust.xy) * 0.005;
-			// Interior placed water has no built mask velocity texture. Use the selected surface's
-			// stored velocity when the texture cannot provide a nonzero velocity, while keeping
-			// the per-texel velocity for other water.
+			// Prefer per-texel exterior velocity; fall back to the surface velocity in interiors or
+			// before the mask tile exists.
 			float2 waterVelocity = bestVelocity;
 			if (ShoreCausticsFrame.y > 0.5) {
 				const float2 texVelocity = GetWaterVelocity(bestW.xy);

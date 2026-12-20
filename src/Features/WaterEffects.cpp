@@ -1295,6 +1295,8 @@ namespace
 	// budget lasts, so every original occluder stays represented.
 	constexpr float kBvhSplitEdgeSq = 256.0f * 256.0f;
 	constexpr int kBvhSplitMaxDepth = 6;
+	// Must match SHORE_TRACE_GROUPS in ShoreCausticsTraceCS.hlsl.
+	constexpr std::uint32_t kCausticsTraceGroups = 512u;
 
 	std::uint32_t NextPow2(std::uint32_t a_value)
 	{
@@ -2438,7 +2440,7 @@ bool WaterEffects::EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a
 		causticsQueueCapacity = a_maxItems;
 	}
 	if (!causticsCountBuf) {
-		if (!makeStructured(sizeof(std::uint32_t), 4, causticsCountBuf, causticsCountSRV, causticsCountUAV)) {
+		if (!makeStructured(sizeof(std::uint32_t), 1, causticsCountBuf, causticsCountSRV, causticsCountUAV)) {
 			logger::error("[WaterEffects] Failed to create caustics count buffer");
 			return false;
 		}
@@ -2477,8 +2479,8 @@ void WaterEffects::RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dis
 	for (UINT slot : { 105u, 106u, 109u })
 		context->CSSetShaderResources(slot, 1, &nullSrv);
 
-	std::uint32_t zeros[4]{};
-	context->UpdateSubresource(causticsCountBuf.get(), 0, nullptr, zeros, 0, 0);
+	std::uint32_t zero = 0;
+	context->UpdateSubresource(causticsCountBuf.get(), 0, nullptr, &zero, 0, 0);
 
 	ID3D11UnorderedAccessView* classifyUavs[3]{ causticsResultUAV.get(), causticsQueueUAV.get(), causticsCountUAV.get() };
 	context->CSSetUnorderedAccessViews(4, 3, classifyUavs, nullptr);
@@ -2494,7 +2496,7 @@ void WaterEffects::RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dis
 	ID3D11ShaderResourceView* countSrv = causticsCountSRV.get();
 	context->CSSetShaderResources(109, 1, &countSrv);
 	context->CSSetShader(causticsTraceCS, nullptr, 0);
-	context->Dispatch(512, 1, 1);
+	context->Dispatch(kCausticsTraceGroups, 1, 1);
 
 	ID3D11UnorderedAccessView* null3[3]{ nullptr, nullptr, nullptr };
 	context->CSSetUnorderedAccessViews(4, 3, null3, nullptr);
