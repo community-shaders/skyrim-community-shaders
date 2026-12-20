@@ -385,6 +385,12 @@ namespace DCLF::Features::Water::Port
 		return out;
 	}
 
+	std::uint32_t ExtraShaderDescriptor(std::uint32_t a_engine, const FrameInputs& a_frame)
+	{
+		constexpr auto atlas = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::WaterFlowmapAtlas);
+		return (a_engine & ~atlas) | (a_frame.unifiedWater.active ? atlas : 0u);
+	}
+
 	GeometryRows EvaluateGeometry(const ObjectInputs& a_object, std::uint32_t a_descriptor, const FrameInputs& a_frame)
 	{
 		GeometryRows out;

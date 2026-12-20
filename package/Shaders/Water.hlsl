@@ -373,11 +373,14 @@ void DCLFWaterObjectValues(uint a_object, uint a_descriptor, out float3 a_object
 
 #		if defined(DCLF_PULLED)
 // The permutation block (b4) as the draw's pipeline row holds it (Permutation.hlsli, DCLF_PULLED_ROWS; Effect.hlsl's).
+// WaterFlowmapAtlas is a frame value, not a pipeline's: it is set exactly when the frame row's flowmap w says Unified Water rewrites
+// ObjectUV and CellTexCoordOffset (DCLFWaterObjectValues), as Unified Water's SetupGeometry hook sets it per engine draw.
 void DCLFWaterPermutation()
 {
 	Permutation::VertexShaderDescriptor = DCLFPermutationVertexDescriptor();
 	Permutation::PixelShaderDescriptor = DCLFPermutationPixelDescriptor();
-	Permutation::ExtraShaderDescriptor = DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 8);
+	const uint atlas = DCLFWaterFrameRow(kDCLFWaterFrameFlowmap).w != 0 ? Permutation::ExtraFlags::WaterFlowmapAtlas : 0;
+	Permutation::ExtraShaderDescriptor = (DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 8) & ~Permutation::ExtraFlags::WaterFlowmapAtlas) | atlas;
 	Permutation::ExtraFeatureDescriptor = DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 12);
 	Permutation::EffectRadius = DCLFRowFloat(DCLFPipelineRowAddress, kDCLFPermutationBlock + 16);
 }
