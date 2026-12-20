@@ -429,6 +429,55 @@ def detectors(status):
     return result
 
 
+# ORG's GPU memory ledger (ORG_GPU_LEDGER): its checks in the order of GpuMemoryLedger::Check, its periodic stats line, and one
+# line per finding ("[GPULEDGER] <check name> #<n>: <text>", the first 200 of each check).
+GPU_LEDGER_CHECKS = ("created-in-flight", "same-call", "first-use-uninitialized", "stale-contents", "interleave", "freed-in-flight",
+                     "stale-bake")
+GPU_LEDGER_STATS = re.compile(r"\[GPULEDGER\] stats: .*? (\d+) findings \[([\d,]*)\]")
+GPU_LEDGER_FINDING = re.compile(r"\[GPULEDGER\] (?P<check>[a-z][a-z /-]+?) #(?P<n>\d+): (?P<text>.*)$")
+GPU_LEDGER_KEPT = 50
+
+
+def gpu_ledger(log_path):
+    """The ledger's findings in a run: counts per check from its last stats line (or from the finding lines when the run ended
+    before one) and the first finding lines. Empty when the log has no ledger lines."""
+    try:
+        lines = Path(log_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {}
+    counts, logged, findings, seen = None, {}, [], False
+    for line in lines:
+        if "[GPULEDGER]" not in line:
+            continue
+        seen = True
+        stats = GPU_LEDGER_STATS.search(line)
+        if stats:
+            values = [int(v) for v in stats.group(2).split(",") if v]
+            counts = dict(zip(GPU_LEDGER_CHECKS, values))
+            continue
+        found = GPU_LEDGER_FINDING.search(line)
+        if found and not found.group("check").startswith("finding"):
+            logged[found.group("check")] = max(logged.get(found.group("check"), 0), int(found.group("n")))
+            if len(findings) < GPU_LEDGER_KEPT:
+                findings.append(f"{found.group('check')}: {found.group('text')[:400]}")
+    if not seen:
+        return {}
+    by_name = {name: count for name, count in logged.items()}
+    return {"counts": counts, "logged": by_name, "findings": findings,
+            "total": sum(counts.values()) if counts else sum(by_name.values())}
+
+
+def gpu_ledger_text(summary):
+    """One clause for the run's summary line, or empty when the ledger found nothing."""
+    if not summary or not summary.get("total"):
+        return ""
+    if summary.get("counts"):
+        parts = [f"{count} {name}" for name, count in summary["counts"].items() if count]
+    else:
+        parts = [f"{count} {name}" for name, count in summary["logged"].items() if count]
+    return "GPU ledger: " + ", ".join(parts)
+
+
 def detectors_text(summary):
     """One clause for the run's summary line, or empty."""
     parts = []
