@@ -4,6 +4,8 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "SkySync.h"
+#include "Snapshot/EngineReads.h"
+#include "Snapshot/Publication.h"
 #include "State.h"
 #include "Utils/Hash.h"
 #include "Utils/Moon.h"
@@ -86,8 +88,8 @@ namespace
 		}
 	}
 
-	/** @brief Share of the local weather chances that bring snow; none until the weather lists are known. */
-	std::optional<float> GetColdness(RE::TESObjectCELL* a_cell)
+	/** @brief Share of the local weather chances that bring snow; none until the weather lists are known. Game thread. */
+	std::optional<float> GetColdness(RE::TESObjectCELL* a_cell, const RE::Sky& a_sky)
 	{
 		float snow = 0.0f;
 		float total = 0.0f;
@@ -101,9 +103,8 @@ namespace
 			}
 		}
 		// Places without their own weather list use the climate's
-		const auto sky = globals::game::sky;
-		if (total <= 0.0f && sky && sky->currentClimate)
-			CountSnow(sky->currentClimate->weatherList, snow, total);
+		if (total <= 0.0f && a_sky.currentClimate)
+			CountSnow(a_sky.currentClimate->weatherList, snow, total);
 		return total > 0.0f ? std::optional(snow / total) : std::nullopt;
 	}
 
@@ -114,31 +115,26 @@ namespace
 		return std::lerp(a_value(a_sky->lastWeather), a_value(a_sky->currentWeather), std::clamp(a_sky->currentWeatherPct, 0.0f, 1.0f));
 	}
 
-	/** @brief Cloudy weather share of the sky, blended through the transition. */
-	float GetCloudiness()
+	/** @brief Cloudy weather share of the sky, blended through the transition. Game thread. */
+	float GetCloudiness(const RE::Sky& a_sky)
 	{
-		const auto sky = globals::game::sky;
-		if (!sky)
-			return 0.0f;
-		return BlendWeathers(sky, [](const RE::TESWeather* w) {
+		return BlendWeathers(&a_sky, [](const RE::TESWeather* w) {
 			return w && w->data.flags.any(RE::TESWeather::WeatherDataFlag::kCloudy) ? 1.0f : 0.0f;
 		});
 	}
 
-	/** @brief Thin cirrostratus runs ahead of rain and snow, so a halo shows while the weather turns. */
-	bool IsFront()
+	/** @brief Thin cirrostratus runs ahead of rain and snow, so a halo shows while the weather turns. Game thread. */
+	bool IsFront(const RE::Sky& a_sky)
 	{
-		const auto sky = globals::game::sky;
 		using Flag = RE::TESWeather::WeatherDataFlag;
 		auto wet = [](const RE::TESWeather* w) { return w && w->data.flags.any(Flag::kRainy, Flag::kSnow); };
-		return sky && sky->currentWeatherPct < 1.0f && wet(sky->currentWeather) && !wet(sky->lastWeather);
+		return a_sky.currentWeatherPct < 1.0f && wet(a_sky.currentWeather) && !wet(a_sky.lastWeather);
 	}
 
-	/** @brief True once the sun is low enough for the moons to take over. */
-	bool IsNight()
+	/** @brief True once the sun is low enough for the moons to take over. Game thread. */
+	bool IsNight(const RE::Sky& a_sky)
 	{
-		const auto sky = globals::game::sky;
-		return sky && globals::features::skySync.GetCelestialDirection(sky, SkySync::Caster::Sun).z < kNightSunHeight;
+		return globals::features::skySync.GetCelestialDirection(&a_sky, SkySync::Caster::Sun).z < kNightSunHeight;
 	}
 
 	/** @brief Halos come and go as cirrus drifts over: one to three spells of a few hours in each half day. */
@@ -156,7 +152,7 @@ namespace
 		return spell;
 	}
 
-	/** @brief A moon's seen brightness from its phase and fade, 0 when hidden. */
+	/** @brief A moon's seen brightness from its phase and fade, 0 when hidden. Game thread. */
 	float GetMoonLight(const RE::Moon* a_moon)
 	{
 		if (!a_moon || !a_moon->root || a_moon->root->GetFlags().any(RE::NiAVObject::Flag::kHidden) || !a_moon->moonMesh)
@@ -185,21 +181,19 @@ float AtmosphericOptics::GetWeatherStrength(const RE::TESWeather* a_weather, flo
 	return strength * GetGlare(a_weather, 0.35f);
 }
 
-float AtmosphericOptics::GetSkyStrength()
+float AtmosphericOptics::GetSkyStrength(const RE::Sky& a_sky, const RE::PlayerCharacter* a_player)
 {
-	const auto sky = globals::game::sky;
-	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull)
+	if (a_sky.mode.get() != RE::Sky::Mode::kFull)
 		return 0.0f;
 	// Region weather lists only change with the cell, so the coldness is worked out once per cell
-	const auto player = RE::PlayerCharacter::GetSingleton();
-	const auto cell = player ? player->GetParentCell() : nullptr;
+	const auto cell = a_player ? a_player->GetParentCell() : nullptr;
 	if (cell != coldnessCell) {
-		if (const auto known = GetColdness(cell)) {
+		if (const auto known = GetColdness(cell, a_sky)) {
 			coldnessCell = cell;
 			coldness = *known;
 		}
 	}
-	return BlendWeathers(sky, [this](const RE::TESWeather* w) { return GetWeatherStrength(w, coldness); });
+	return BlendWeathers(&a_sky, [this](const RE::TESWeather* w) { return GetWeatherStrength(w, coldness); });
 }
 
 float AtmosphericOptics::GetCoronaWeather(const RE::TESWeather* a_weather)
@@ -210,18 +204,16 @@ float AtmosphericOptics::GetCoronaWeather(const RE::TESWeather* a_weather)
 	return GetGlare(a_weather, 0.3f);
 }
 
-uint32_t AtmosphericOptics::GetDayIndex(float a_offset)
+uint32_t AtmosphericOptics::GetDayIndex(float a_days, float a_offset)
 {
-	// The cached global is taken before the game creates its calendar, so ask for it directly
-	const auto calendar = RE::Calendar::GetSingleton();
-	return calendar ? static_cast<uint32_t>(std::max(std::floor(calendar->GetDaysPassed() + a_offset), 0.0f)) : 0;
+	return static_cast<uint32_t>(std::max(std::floor(a_days + a_offset), 0.0f));
 }
 
-AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& o_spell) const
+AtmosphericOptics::DayType AtmosphericOptics::GetDay(const Block& a_frame, float a_days, Display& o_display, float& o_spell) const
 {
 	// Days turn at midnight and nights at noon, so neither changes while it is showing
-	const bool night = IsNight();
-	const uint32_t period = GetDayIndex(night ? 0.5f : 0.0f);
+	const bool night = a_frame.night;
+	const uint32_t period = GetDayIndex(a_days, night ? 0.5f : 0.0f);
 	const uint32_t seed = period * 2u + (night ? 1u : 0u);
 	auto roll = [seed](uint32_t salt) { return Util::Random01(seed, salt); };
 
@@ -231,7 +223,7 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 	if (roll(2) < settings.RareDisplayChance)
 		type = DayType::Full;
 	const bool forced = settings.ForcedDisplay > 0;
-	const bool front = !forced && settings.FollowWeather && IsFront();
+	const bool front = !forced && settings.FollowWeather && a_frame.front;
 	const bool always = forced || front || !settings.FollowWeather;
 	if (forced)
 		type = static_cast<DayType>(settings.ForcedDisplay);
@@ -255,40 +247,71 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 		break;
 	}
 	// Thin cloud greys the display out, whatever the crystals
-	o_display = Lerp(o_display, kThin, GetCloudiness());
+	o_display = Lerp(o_display, kThin, a_frame.cloudiness);
 	// A chosen display or an incoming front shows throughout; otherwise only in passing spells
-	const auto calendar = RE::Calendar::GetSingleton();
-	const float hours = calendar ? calendar->GetDaysPassed() * 24.0f : 0.0f;
+	const float hours = a_days * 24.0f;
 	const float start = period * 24.0f + (night ? -kSpellStartHour : kSpellStartHour);
 	o_spell = always ? 1.0f : GetSpell(seed, hours, start);
 	return always || roll(1) < settings.HaloDayChance ? type : DayType::None;
 }
 
+void AtmosphericOptics::PostPostLoad()
+{
+	Snapshot::RegisterCapture(&AtmosphericOptics::Capture);
+}
+
+void AtmosphericOptics::Capture(Snapshot::Builder& a_builder)
+{
+	auto& optics = globals::features::atmosphericOptics;
+	if (!optics.loaded)
+		return;
+	Block block{};
+	const auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+	const auto worldspace = player ? player->GetWorldspace() : nullptr;
+	if (worldspace != optics.realmWorldspace) {
+		optics.realmWorldspace = worldspace;
+		optics.inOtherRealm = Util::IsWorldspaceListed(Util::kOtherRealms, worldspace);
+	}
+	block.inOtherRealm = optics.inOtherRealm;
+	if (const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky)) {
+		block.sky = true;
+		block.night = IsNight(*sky);
+		block.front = IsFront(*sky);
+		block.skyStrength = optics.GetSkyStrength(*sky, player);
+		block.cloudiness = GetCloudiness(*sky);
+		block.coronaWeather = BlendWeathers(sky, GetCoronaWeather);
+		block.masserLight = GetMoonLight(sky->masser);
+		block.secundaLight = GetMoonLight(sky->secunda);
+	}
+	a_builder.Set(std::move(block));
+}
+
 AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 {
+	// Before the first capture, the values of a game without a sky
+	static const Block kNoSky{};
+	const Block* captured = Snapshot::CurrentBlock<Block>();
+	const Block& frame = captured ? *captured : kNoSky;
+	const auto& snapshot = Snapshot::Current();
+	const float days = snapshot ? snapshot->gameDaysPassed : 0.0f;
+
+	Display display;
+	float spell = 1.0f;
+	const DayType day = GetDay(frame, days, display, spell);
+	today.store(day, std::memory_order_relaxed);
 	// Off under Physical Sky and in realms with their own sky
-	const auto player = RE::PlayerCharacter::GetSingleton();
-	const auto worldspace = player ? player->GetWorldspace() : nullptr;
-	if (worldspace != realmWorldspace) {
-		realmWorldspace = worldspace;
-		inOtherRealm = Util::IsWorldspaceListed(Util::kOtherRealms, worldspace);
-	}
-	if (!loaded || !settings.Enabled || inOtherRealm || globals::features::physicalSky.IsRendering()) {
+	if (!loaded || !settings.Enabled || frame.inOtherRealm || globals::features::physicalSky.IsRendering()) {
 		strength = 0.0f;
 		lastUpdate = {};
 		return {};
 	}
 
-	Display display;
-	float spell = 1.0f;
-	const bool haloDay = GetDay(display, spell) != DayType::None;
-	const float weather = settings.FollowWeather ? GetSkyStrength() : 1.0f;
+	const bool haloDay = day != DayType::None;
+	const float weather = settings.FollowWeather ? frame.skyStrength : 1.0f;
 	const float target = haloDay ? weather * spell : 0.0f;
 
 	// Ease the strength and the crystals so halos fade in and out, and a new day or the turn to night blends
 	const auto now = std::chrono::steady_clock::now();
-	const auto calendar = RE::Calendar::GetSingleton();
-	const float days = calendar ? calendar->GetDaysPassed() : 0.0f;
 	const bool snap = lastUpdate.time_since_epoch().count() == 0 || std::abs(days - lastDays) > kTimeSkipDays;
 	lastDays = days;
 	const float delta = snap ? 0.0f : std::clamp(std::chrono::duration<float>(now - lastUpdate).count(), 0.0f, 0.1f);
@@ -301,31 +324,30 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 		strength = 0.0f;
 
 	CommonBufferData data{};
-	data.Crystals = { shown.ring, shown.plates, shown.columns, shown.parhelic };
-	data.Look = { shown.washout, shown.wobble, strength, settings.SunBrightness };
-	data.Time = static_cast<float>(globals::state->timer);
-	SetMoons(data);
+	data.Crystals = float4{ shown.ring, shown.plates, shown.columns, shown.parhelic };
+	data.Look = float4{ shown.washout, shown.wobble, strength, settings.SunBrightness };
+	data.Time = static_cast<float>(globals::state->Timer());
+	SetMoons(frame, days, data);
 	// Coronas come from water cloud, so they still show on days without ice halos
 	const bool corona = data.Moons.y > 0.0f && (data.MoonLight.x > 0.0f || data.MoonLight.y > 0.0f);
 	data.Enabled = strength > 0.0f || corona ? 1u : 0u;
 	return data;
 }
 
-void AtmosphericOptics::SetMoons(CommonBufferData& o_data) const
+void AtmosphericOptics::SetMoons(const Block& a_frame, float a_days, CommonBufferData& o_data) const
 {
-	const auto sky = globals::game::sky;
-	if (!sky)
+	if (!a_frame.sky)
 		return;
-	o_data.MoonLight = { GetMoonLight(sky->masser), GetMoonLight(sky->secunda) };
+	o_data.MoonLight = float2{ a_frame.masserLight, a_frame.secundaLight };
 	// Droplet size is rolled per night, so it holds across midnight
-	const float droplet = std::lerp(kDropletMin, kDropletMax, Util::Random01(GetDayIndex(0.5f), 5));
-	const float corona = BlendWeathers(sky, GetCoronaWeather) * settings.CoronaBrightness;
-	o_data.Moons = { droplet, corona, settings.PillarBrightness, settings.MoonBrightness };
+	const float droplet = std::lerp(kDropletMin, kDropletMax, Util::Random01(GetDayIndex(a_days, 0.5f), 5));
+	const float corona = a_frame.coronaWeather * settings.CoronaBrightness;
+	o_data.Moons = float4{ droplet, corona, settings.PillarBrightness, settings.MoonBrightness };
 }
 
 void AtmosphericOptics::DrawSettings()
 {
-	const char* today[] = { T(TKEY("today_none"), "No halos"), T(TKEY("today_sun_dogs"), "Sun dogs"), T(TKEY("today_ring"), "Ring and sun dogs"),
+	const char* dayNames[] = { T(TKEY("today_none"), "No halos"), T(TKEY("today_sun_dogs"), "Sun dogs"), T(TKEY("today_ring"), "Ring and sun dogs"),
 		T(TKEY("today_hazy"), "Hazy halo"), T(TKEY("today_rare"), "Rare full display") };
 	// Brightness sliders read "Off" at zero, since that turns the effect off
 	const char* off = T(TKEY("off"), "Off");
@@ -335,10 +357,8 @@ void AtmosphericOptics::DrawSettings()
 	if (globals::features::physicalSky.IsRendering())
 		ImGui::TextDisabled("%s", T(TKEY("physical_sky_note"), "Halos are off while Physical Sky renders the sky."));
 	{
-		Display display;
-		float spell = 1.0f;
-		const auto day = GetDay(display, spell);
-		ImGui::TextDisabled(T(TKEY("today"), "Today: %s"), today[static_cast<int>(day)]);
+		const auto day = today.load(std::memory_order_relaxed);
+		ImGui::TextDisabled(T(TKEY("today"), "Today: %s"), dayNames[static_cast<int>(day)]);
 		ImGui::TextDisabled(T(TKEY("showing_now"), "Halos in the sky now: %.0f%%"), day == DayType::None ? 0.0f : strength * 100.0f);
 		Util::HoverTip(T(TKEY("showing_now_tooltip"), "Follows the weather: strongest on clear days in cold regions, faint in cloud, none in rain or heavy snow."));
 	}
