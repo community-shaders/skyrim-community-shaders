@@ -1,0 +1,150 @@
+# VRAM across three visits to Whiterun with the main menu between them: a vram-json dump early and late in each visit and one in each menu. Compose it with a mode: native-vulkan+vram-revisit.
+extends = ["base"]
+
+[run]
+timeout_s = 900
+
+[env]
+CS_AB_PROBE = "1"
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "mark"
+arg = "whiterun-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1500
+do = "mark"
+arg = "whiterun-1-late"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "quit-to-menu"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "mark"
+arg = "menu"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "mark"
+arg = "whiterun-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1500
+do = "mark"
+arg = "whiterun-2-late"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "quit-to-menu"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "mark"
+arg = "menu-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "mark"
+arg = "whiterun-3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1500
+do = "mark"
+arg = "whiterun-3-late"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "exit"
+
+[expect]
+reach = "world-ready"

@@ -1,0 +1,33 @@
+# The world's geometry in the main menu after a quit: a run that keeps the world shows about 50 geometry pages, one that freed it 6-7.
+# The dump after quit-to-menu: vram.json at the menu, and the geometry pool line in the log. Compose it with a mode: native-vulkan+vram-menuhold.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "quit-to-menu"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
