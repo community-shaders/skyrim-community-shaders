@@ -10,6 +10,7 @@
 #include <dxgi1_6.h>
 
 #include "Globals.h"
+#include "RenderGraph/Backend.h"
 #include "RenderGraph/Native/Native.h"
 #include "EnginePorts/Pipeline/StateConversion.h"
 #include "RenderGraph/Fatal.h"
@@ -669,6 +670,27 @@ namespace RenderGraph::Engine::Tripwire
 			return S_OK;
 		}
 		TW_FORWARD_OR_FAIL(CreateQuery, a_out, a_desc, a_out);
+	}
+
+	HRESULT STDMETHODCALLTYPE DeviceHandle::CheckMultisampleQualityLevels(DXGI_FORMAT a_format, UINT a_sampleCount, UINT* a_levels)
+	{
+		TW_DEVICE_SITE(CheckMultisampleQualityLevels);
+		// Native mode: another plugin's multisampled targets are made on its own device, so that device answers.
+		TW_FOREIGN_DEVICE(CheckMultisampleQualityLevels(a_format, a_sampleCount, a_levels));
+		TW_FORWARD_OR_FAIL(CheckMultisampleQualityLevels, a_levels, a_format, a_sampleCount, a_levels);
+	}
+
+	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateDeferredContext(UINT a_flags, ID3D11DeviceContext** a_out)
+	{
+		TW_DEVICE_SITE(CreateDeferredContext);
+		// Native Vulkan: another plugin's deferred context is one of its own device's, like its resources. It records there with its own
+		// objects, and the command list it ends with runs where it executes it: on the engine's context that is the thread's foreign
+		// list (ForeignDraws), on its own device. Magelight UI records its pages on a thread of its own this way. On D3D12 its frame
+		// faulted inside D3D11On12 with such lists, so there the call fails as before and Magelight runs its pages in its frame.
+		if (twNative && !::RenderGraph::Backend::IsD3D12())
+			if (auto* const side = ForeignDraws::NativeDevice(twCaller))
+				return side->CreateDeferredContext(a_flags, a_out);
+		TW_FORWARD_OR_FAIL(CreateDeferredContext, a_out, a_flags, a_out);
 	}
 
 #undef TW_FORWARD_OR_FAIL

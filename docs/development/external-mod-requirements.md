@@ -396,3 +396,14 @@ it unpredictably. CS's PostProcessing has a depth of field of its own.
 
 **What would let it work:** run the effect as a CS post-processing step, or through a declared hook where the scene texture is
 handed to the plugin in frame order ([cs-plugins-api.md](cs-plugins-api.md)), rather than writing into `kMAIN` directly.
+
+## Magelight UI
+
+Magelight ties its page frames to the thread of the first frame after the world is ready, and skips frames on any other thread.
+In native mode that first frame runs inline on the main thread, and later frames (Renderer::End and the swap chain's Present) run on
+the render thread, so its pages never update and no view is drawn ([mod-compatibility.md](mod-compatibility.md), compat2).
+
+**Needed:** follow the thread that presents: when Present comes from a new thread, move the frame to it (its page thread already
+owns Ultralight when `pageGpu` is `async`). Or run the frame from Present alone, without the End hook.
+
+**CS's workaround until then:** none; its views are missing in native mode and drawn in guest mode.

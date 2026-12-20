@@ -99,6 +99,11 @@ Load check: with CS off, the 2026-12-02 runs (`<root>\runs\1202-0528*-csoff*`, `
 | Spell Perk Item Distributor | 7.3.3 | Spell Perk Item Distributor 36869 7.3.3 | Compat - Spell Perk Item Distributor | - | loads | menus |
 | SkyPatcher | 8.0.1 | SkyPatcher 106659 8.0.1 | Compat - SkyPatcher | - | loads (no patch folder: idle) | menus |
 | MergeMapper | 1.6.2 | MergeMapper 74689 1.6.2 | Compat - MergeMapper | - | loads (no zMerge merges: idle) | menus |
+| CinematicClash | 1.0.2 | CinematicClash 1.0.2 | Compat - CinematicClash | - | loads (needs Open Animation Replacer) | compat2 |
+| FLICK | 1.11.1 | FLICK 181603 1.11.1 | Compat - FLICK 1.11.1 | - | loads | compat2 |
+| Magelight UI | 1.12.5 | MagelightUI 1.12.5 | Compat - MagelightUI | - | loads | compat2 |
+| Media Keys Fix | 1.0.2 | Media Keys Fix 92948 1.0.2 | Compat - Media Keys Fix | - | loads | compat2 |
+| Prisma UI | 1.5.1 | Prisma UI 148718 1.5.1 | Compat - Prisma UI | - | loads (idle: no mod uses it) | compat2 |
 
 PLANCK (VR only) is left out.
 
@@ -561,6 +566,66 @@ not run on the render thread beside the world's step.
 | Grass Optimizations | `NiNode::OnVisible`'s slot | runs where the engine still culls; DCLF's own slot comparison accepts it |
 | .NET Script Framework | the shadow culling events | not raised |
 
+
+### Present-hook and Ultralight UI mods (compat2, 2026-12-20)
+
+CinematicClash 1.0.2, FLICK 1.11.1, Magelight UI 1.12.5, Media Keys Fix 1.0.2 and Prisma UI 1.5.1, on together with Open Animation
+Replacer (CinematicClash's dependency), on AE 1.6.1170. Config `compat2`: Magelight's demo views toggled on PageUp, FLICK on F7,
+bandits placed at the player and an iron sword swung at them (CinematicClash's clash and its meter), a coc to Whiterun. For runs,
+the MO2 folders differ from the archives in two files: `Compat - CinematicClash`'s INI has `bForceClashOnHit = 1`, so each player
+hit on a humanoid starts a clash, and `Compat - MagelightUI` has `SKSE/Plugins/Magelight/Magelight.json` with `"demoViews": true`
+(its playground page and a click-through badge), since no installed mod registers a Magelight view. `compat2-menu` is `vram-menu`
+with these mods. The load check without CS is `1220-031613-compat2-compat2-csoff`: all five load.
+
+Guest and native draw a plugin's Present-time draws into an overlay that only `presentshot` captures in guest, so a guest `shot`
+misses them; native's `shot` includes the overlay. Runs are in `<root>\runs\1220-*-compat2-*`.
+
+| Mod | Category | d3d11 | Guest | Native Vulkan | Native D3D12 |
+|---|---|---|---|---|---|
+| CinematicClash | A on Vulkan; D3D12 see below | meter drawn | clash runs; meter not in `fight2-presented` taken 1.4 s into the clash (unconfirmed) | meter drawn (`e`, `final` `fight2`) | clash runs, meter not seen (UI-draw regression below) |
+| FLICK 1.11.1 | A on Vulkan and guest; D3D12 broken by a CS regression | drawn | drawn | drawn | window missing, 1.10.1 too |
+| Magelight UI | A in guest; B3 in native | views drawn | views drawn (`magelight-presented`) | no view drawn | no view drawn |
+| Media Keys Fix | A | loads | loads | loads | loads |
+| Prisma UI | A as far as checkable (idle) | loads | loads | loads | loads |
+
+Runs: d3d11 `1220-040201-compat2-d3d11-compat2-b`, guest `1220-034810-*-guest-compat2-a`, `1220-040344-*-guest-compat2-b`, `1220-052020-*-guest-compat2-final`,
+native Vulkan `1220-034026-*-b`, `-c`, `-d`, `-e`, `1220-052108-*-native-vulkan-compat2-final`, native D3D12 `1220-035054-*-a`, `1220-042723-*-b`, `-c`, FLICK alone on
+D3D12 `1220-043509-*-compat-flick-f111` and `*-f110`, PGLite and OAR on D3D12 `*-native-d3d12-compat-imgui-chk`.
+
+- **CinematicClash:** a Present vtable hook (installed at its first frame, chained before SmoothCam's) draws the clash meter with
+  imgui_impl_dx11 into the bound target; game work goes through its PlayerCharacter, ThirdPersonState and hit hooks. Native gets
+  the draws through ForeignDraws like FLICK's. No tripwire failures.
+- **FLICK 1.11.1:** behaves as 1.10.1 (only `FUCK.dll` ships; same hooks). On native D3D12 neither version's window shows any more,
+  and PGLite's menu and OAR's editor are missing there too, while their top-overlay draws (PGLite's welcome line) show. All
+  three draw inside the UI pass, which became UI layers on 2026-12-19 (15328d7c2c); they showed on D3D12 on 2026-12-07.
+  Handed to lead uid12, with cs-test's `presentshot` failing on D3D12 (0x80004003).
+- **Media Keys Fix:** sets DirectInput's keyboard cooperative level (`SetCooperativeLevel` flags 0x16) and hooks ToUnicode. Nothing
+  for CS to do.
+- **Prisma UI:** loads Ultralight at start and does nothing more until a mod calls its API; no view was made. Its D3D11 work
+  (a Present hook, DirectXTK, per-view textures with CPU-mapped pixels) was not exercised. The user's VRAM fill in the main menu
+  (CinematicClash, Prisma UI, MeridianUI and SkyLine) did not show with these five: the native Vulkan main menu held 1.86 GB
+  for five minutes (`1220-040642-*-compat2-menu-a`). MeridianUI, Prisma's consumer in that log, is not installed; it is the next
+  candidate.
+- **Magelight UI:** hosts Ultralight pages with its own D3D11 driver (MagelightGPU.dll). It hooks Present (here the vtable of CS's
+  swap-chain handle) and Renderer::End's timer call, opens a carrier menu (`MagelightOverlay`) whose PostDisplay draws the views
+  while a page has the cursor, and draws click-through views from End otherwise. With a deferred context it records pages on a
+  thread of its own (`pageGpu async`); without one it runs them in its frame on the game's stack.
+  - It binds its frames to the thread of the first frame after the world is ready and skips frames on every other thread
+    ("frame on foreign thread ... skipping Ultralight work"), expecting End and Present on one thread as in the engine. In native
+    the first world frames run inline on the main thread (the load hold), later ones on the render thread, and other plugins'
+    End hooks at the game thread's update end. Its pages never step on the render thread and no view is drawn, on either backend.
+    Running its End hook on the render thread does not help, since the main thread's inline frame comes first.
+  - Native refused `ID3D11Device::CreateDeferredContext` and `CheckMultisampleQualityLevels` from other plugins. Both now go to
+    the side device on native Vulkan, as other plugins' creates do (`TripwireDevice.cpp`), so Magelight records on its page thread
+    with MSAA, as in guest. On D3D12, Magelight's frame faulted inside D3D11On12 with such lists ("could not draw and is off for
+    this session"), so there `CreateDeferredContext` still fails.
+  - Its state backup calls `OMGetRenderTargetsAndUnorderedAccessViews`, `SOGetTargets` and `GetPredication`, which the context
+    handle does not answer (zeroed outputs, in guest too), and `ID3D11RenderTargetView::GetDevice`, which fails in native as for
+    SkyLine.
+  - Approach (B3): Magelight would move its frame owner to the thread that presents when that changes, or accept frames from End
+    and Present on two threads with its page thread; or draw through a CS overlay API ([cs-plugins-api.md](cs-plugins-api.md)).
+    In CS, a per-mod rule could hide its hooks from the inline frames so its first frame is the render thread's, but its Present
+    hook sits in the swap chain's vtable chain with no handle on its trampoline.
 
 ### .NET Script Framework (SE 1.5.97, 2026-12-07)
 

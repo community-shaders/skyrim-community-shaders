@@ -57,6 +57,10 @@ namespace Compat
 			{ "Splashes of Storms", L"po3_SplashesOfStorms.dll" },
 			{ "Moon and Stars", L"po3_MoonMod.dll" },
 			{ "Flat Map Markers", L"FlatMapMarkersSSE.dll" },
+			{ "Magelight UI", L"Magelight.dll" },
+			{ "Prisma UI", L"PrismaUI.dll" },
+			{ "CinematicClash", L"CinematicClash.dll" },
+			{ "Media Keys Fix", L"MediaKeysFix.dll" },
 		} };
 
 		std::array<std::atomic<bool>, static_cast<std::size_t>(Mod::Count)> g_loaded{};

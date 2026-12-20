@@ -52,6 +52,10 @@ namespace Compat
 		SplashesOfStorms,
 		MoonAndStars,
 		FlatMapMarkers,
+		Magelight,
+		PrismaUI,
+		CinematicClash,
+		MediaKeysFix,
 		Count
 	};
 

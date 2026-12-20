@@ -505,6 +505,8 @@ namespace RenderGraph::Engine::Tripwire
 		HRESULT STDMETHODCALLTYPE GetDeviceRemovedReason() override;
 		HRESULT STDMETHODCALLTYPE CheckFeatureSupport(D3D11_FEATURE a_feature, void* a_data, UINT a_size) override;
 		HRESULT STDMETHODCALLTYPE CheckFormatSupport(DXGI_FORMAT a_format, UINT* a_support) override;
+		HRESULT STDMETHODCALLTYPE CheckMultisampleQualityLevels(DXGI_FORMAT a_format, UINT a_sampleCount, UINT* a_levels) override;
+		HRESULT STDMETHODCALLTYPE CreateDeferredContext(UINT a_flags, ID3D11DeviceContext** a_out) override;
 		/** @} */
 
 		/** @brief The paired context, set once by PairDeviceAndContext. */

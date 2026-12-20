@@ -1,0 +1,14 @@
+# The compat2 batch's mods (compat2.toml) in the main menu with no save loaded, for VRAM: vram-menu's marks and dumps.
+# Compose it with a mode: native-vulkan+compat2-menu.
+extends = ["vram-menu"]
+
+[game]
+mods_on = [
+    "Compat - Open Animation Replacer",
+    "Compat - CinematicClash",
+    "Compat - FLICK 1.11.1",
+    "Compat - MagelightUI",
+    "Compat - Media Keys Fix",
+    "Compat - Prisma UI",
+]
+
