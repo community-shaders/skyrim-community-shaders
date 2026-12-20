@@ -39,9 +39,11 @@ bool Effect::Load()
 	// Build a normalized lookup from INI keys to handle whitespace differences
 	// around dots (D3DPreprocess vs ENB's #x produce different spacing).
 	std::unordered_multimap<std::string, std::string> normalizedIniKeys;
+	bool keyListComplete = false;
 	{
 		std::vector<char> keysBuf(65536);
 		DWORD keysLen = GetPrivateProfileStringA(section.c_str(), nullptr, "", keysBuf.data(), static_cast<DWORD>(keysBuf.size()), iniPath.string().c_str());
+		keyListComplete = keysLen > 0 && keysLen < keysBuf.size() - 2;
 		const char* p = keysBuf.data();
 		while (p < keysBuf.data() + keysLen && *p) {
 			std::string iniKey(p);
@@ -74,6 +76,9 @@ bool Effect::Load()
 			                                                                                                          4;
 			for (int i = 0; i < numComponents; ++i) {
 				std::string compKey = iniKey + kComponentSuffixes[i];
+				// Older saves can leave one component at the root. An empty grouped key still takes precedence.
+				if (uiVar.hasRootAlias && keyListComplete && !normalizedIniKeys.contains(NormalizeIniKey(compKey)))
+					compKey = uiVar.displayName + kComponentSuffixes[i];
 				const auto& realKey = findIniKey(compKey);
 				std::vector<char> valueBuffer(1024);
 				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
