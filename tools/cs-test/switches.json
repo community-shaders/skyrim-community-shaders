@@ -2216,6 +2216,16 @@
 			"description": "<module>,...: with CS_VK_DRIVER_TRACE, those modules' device memory in system memory from creation"
 		},
 		{
+			"name": "CS_VL_COLOUR_LIMIT",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "a number: native logs the volumetric lighting composite's colour at its first render and whenever a channel moves by a tenth, and an error when a channel passes the number"
+		},
+		{
 			"name": "CS_VRAM_BUDGET_MIB",
 			"key": "cs.vram_budget_mib",
 			"type": "int",

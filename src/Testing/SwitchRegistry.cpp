@@ -217,6 +217,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_VK_DRIVER_TRACE", .kind = Diagnostic, .description = "1: hooks the driver's memory calls and logs, every five seconds, the present rate and the device memory each module holds (walks the stack on every allocation)" },
 			{ .name = "CS_VK_PRIORITY", .kind = Diagnostic, .description = "<module>=<priority>,...: with CS_VK_DRIVER_TRACE, a module's residency priority (docs/development/vram-spill-lab.md)" },
 			{ .name = "CS_VK_SPILL", .kind = Diagnostic, .description = "<module>,...: with CS_VK_DRIVER_TRACE, those modules' device memory in system memory from creation" },
+			{ .name = "CS_VL_COLOUR_LIMIT", .kind = Test, .description = "a number: native logs the volumetric lighting composite's colour at its first render and whenever a channel moves by a tenth, and an error when a channel passes the number" },
 			{ .name = "CS_VRAM_BUDGET_MIB", .key = "cs.vram_budget_mib", .type = Int, .defaultValue = "0", .kind = Test, .description = "<MiB>: the video memory target is a share of this budget where it is under the driver's, so a 1080p run reaches it" },
 			{ .name = "CS_VRAM_DEBUG", .key = "cs.vram_debug", .type = Bool, .description = "1: the VRAM attribution's debug mode: creation call sites and ORG's allocation ledger" },
 			{ .name = "DXVK_CONFIG", .kind = Other, .description = "DXVK's own options; CS adds its compiler thread count (unless the value names one) and RenderDoc's options before DXVK reads it" },
