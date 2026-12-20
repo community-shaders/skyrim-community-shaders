@@ -949,6 +949,10 @@ void PostProcessing::Prepass()
 	}
 
 	ReleaseIdleColorTargets();
+	for (auto& pipe : pipeline) {
+		if (pipe && !pipe->IsActive())
+			pipe->ReleaseIdleResources();
+	}
 
 	{
 		auto graphicsState = globals::game::graphicsState;
