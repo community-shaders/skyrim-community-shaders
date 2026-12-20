@@ -101,6 +101,21 @@ namespace RenderGraph::Frame::Revision
 		}
 	}
 
+	namespace
+	{
+		/** @brief Hands a_fragment to its source's stale path when its stamp is no longer the source's. Returns whether it did. */
+		bool HandStale(const FragmentSource& a_source, std::optional<Fragment>& a_fragment)
+		{
+			if (!a_fragment || !a_source.current || a_source.current(a_fragment->stamp))
+				return false;
+			auto stale = std::move(*a_fragment);
+			a_fragment.reset();
+			if (a_source.stale)
+				a_source.stale(std::move(stale));
+			return true;
+		}
+	}
+
 	namespace detail
 	{
 		/**
@@ -111,7 +126,7 @@ namespace RenderGraph::Frame::Revision
 		{
 			auto& state = *a_coordinator.sources[a_source];
 			auto fragment = std::move(a_fragment);
-			if (!fragment)
+			if (!fragment || HandStale(state.source, fragment))
 				return std::nullopt;
 			if (state.source.taken)
 				state.source.taken(fragment->value);
@@ -436,7 +451,21 @@ namespace RenderGraph::Frame::Revision
 		if (a_source >= coordinator.sourceCount)
 			RenderGraph::Fatal("frame revision", fmt::format("a fragment was published for source {}, which is not registered", a_source));
 		// A replaced fragment is released here, on the poster's thread.
-		coordinator.sources[a_source]->posted.Post(std::make_unique<Fragment>(std::move(a_fragment)));
+		auto& state = *coordinator.sources[a_source];
+		auto posted = std::make_unique<Fragment>(std::move(a_fragment));
+		auto* const mine = posted.get();
+		const std::uint64_t stamp = mine->stamp;
+		state.posted.Post(std::move(posted));
+		// Published, then checked: a source's end that came first is seen here, and one that comes after takes it. Only this poster's own
+		// fragment is taken back; a source has one poster.
+		if (state.source.current && !state.source.current(stamp)) {
+			Fragment* expected = mine;
+			if (state.posted.slot.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) {
+				std::unique_ptr<Fragment> back(mine);
+				if (state.source.stale)
+					state.source.stale(std::move(*back));
+			}
+		}
 	}
 
 	std::optional<Fragment> TakePostedFragment(FragmentSourceId a_source)
@@ -444,8 +473,11 @@ namespace RenderGraph::Frame::Revision
 		auto& coordinator = GetCoordinator();
 		if (a_source >= coordinator.sourceCount)
 			RenderGraph::Fatal("frame revision", fmt::format("a fragment was taken for source {}, which is not registered", a_source));
-		auto posted = coordinator.sources[a_source]->posted.Take();
-		return posted ? std::optional<Fragment>(std::move(*posted)) : std::nullopt;
+		auto& state = *coordinator.sources[a_source];
+		auto posted = state.posted.Take();
+		std::optional<Fragment> taken = posted ? std::optional<Fragment>(std::move(*posted)) : std::nullopt;
+		HandStale(state.source, taken);
+		return taken;
 	}
 
 	bool FragmentPosted(FragmentSourceId a_source)

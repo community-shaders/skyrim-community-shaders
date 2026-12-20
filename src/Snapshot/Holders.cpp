@@ -463,6 +463,17 @@ namespace Snapshot::Holders
 		return epoch && !(epoch & 1);
 	}
 
+	std::uint64_t WorldStamp()
+	{
+		return Epoch(Scope::World);
+	}
+
+	bool Current(std::uint64_t a_stamp)
+	{
+		const auto epoch = Epoch(Scope::World);
+		return a_stamp == epoch && (epoch & 1 || epoch == 0);
+	}
+
 	bool End(Scope a_scope)
 	{
 		auto& epoch = g_epochs[Index(a_scope)];

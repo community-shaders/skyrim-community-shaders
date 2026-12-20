@@ -175,6 +175,12 @@ namespace SceneRenderer::Scene
 		for (Log::Node* next = Log::Next(at); next && next->value.publication <= upTo; next = Log::Next(at)) {
 			at = next;
 			auto& deltas = at->value;
+			if (!::Snapshot::Holders::Current(deltas.stamp)) {
+				// An ended world's entry, published after its end: unread, and let go on the engine lane, since its plans hold engine
+				// references.
+				Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::make_shared<PublicationDeltas>(std::move(deltas)));
+				continue;
+			}
 			append(framePlans, deltas.plans);
 			append(frameShading, deltas.shading);
 			if (frameComponentSeeds.size() < deltas.componentSeeds.size())

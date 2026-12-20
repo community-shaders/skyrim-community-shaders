@@ -9,6 +9,10 @@ timeout_s = 300
 [cs]
 vram_debug = true
 
+# Counts the engine's last releases on DCLF's threads; any fails the run (no_log below).
+[env]
+CS_DCLF_RELEASE_GUARD = "1"
+
 [org]
 vram_source = "org"
 
@@ -50,6 +54,9 @@ do = "vram-json"
 at = "previous"
 frames = 30
 do = "exit"
+
+[expect]
+no_log = ["LANE ENGINE RELEASE"]
 
 [expect.holders]
 world_zero = true

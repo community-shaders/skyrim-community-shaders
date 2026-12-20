@@ -172,6 +172,16 @@ namespace Snapshot::Holders
 	bool Left(Scope a_scope);
 
 	/**
+	* @brief Any thread: the stamp a value handed between threads carries, read before the value is built: the world's epoch.
+	* A value is current while the world it was stamped in is the open one (or no world was ever open). One that is not belongs to an
+	* ended world: whoever posts or takes it hands it to the slot's stale path instead of using it. The post publishes, then checks;
+	* the end raises the epoch, then takes: one of the two sees the other, so no ended world's value stays posted.
+	*/
+	std::uint64_t WorldStamp();
+	/** @brief Any thread: whether a value stamped a_stamp belongs to the open world (see WorldStamp). */
+	bool Current(std::uint64_t a_stamp);
+
+	/**
 	* @brief Main thread: closes the scope, runs the Game side's ends, wakes the sides that wait to be woken and starts the settle
 	* check. Returns false, doing nothing, when the scope is closed.
 	*/

@@ -10,6 +10,8 @@ timeout_s = 480
 
 [env]
 CS_AB_PROBE = "1"
+# Counts the engine's last releases on DCLF's threads; any fails the run (no_log below).
+CS_DCLF_RELEASE_GUARD = "1"
 
 [cs]
 vram_debug = true
@@ -98,7 +100,7 @@ do = "exit"
 [expect]
 reach = "world-ready"
 # The load after the menu must settle on its own, not at the load hold's limit.
-no_log = ["Still waiting: objects by reason"]
+no_log = ["Still waiting: objects by reason", "LANE ENGINE RELEASE"]
 
 # The census at the menu (the run's first): every World-bound holder let go. The main menu draws a few pages of geometry itself.
 [expect.holders]

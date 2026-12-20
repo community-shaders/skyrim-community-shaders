@@ -207,6 +207,7 @@ namespace SceneRenderer
 			std::uint64_t drawsSerial = 0;  // serial of the sealed set the draws embed addresses from, 0 for none
 			std::uint64_t sealedSequence = 0;  // the assembler sequence of the revision sealed for work
 			std::uint64_t serial = 0, lastPublication = 0;
+			std::uint64_t stamp = 0;  // Holders::WorldStamp when the work was taken; the posted scene carries it
 			std::chrono::steady_clock::time_point sealedAt{};
 			SnapshotTiming timing;
 			// Report counters, reset by StoresReport.

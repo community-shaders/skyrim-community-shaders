@@ -203,6 +203,7 @@ namespace SceneRenderer
 		std::uint32_t commitFrame = 0;  // that publication's commit (the install delay)
 		std::uint64_t eventNs = 0;
 		std::uint32_t eventFrame = 0;
+		std::uint64_t stamp = 0;  // Holders::WorldStamp at its pass's start: the frame side lets go of an ended world's unread
 		std::vector<const RE::BSGeometry*> joined;
 		std::vector<std::shared_ptr<const PlacementPlan>> plans;
 		std::vector<ShadingItem> shading;

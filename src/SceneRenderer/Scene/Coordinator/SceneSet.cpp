@@ -917,6 +917,7 @@ namespace SceneRenderer::Scene
 		deltas.commitFrame = publication->commitFrame;
 		deltas.eventNs = publication->eventNs;
 		deltas.eventFrame = publication->eventFrame;
+		deltas.stamp = passWorld;
 		channels.publicationLog.Append(std::move(deltas));
 		// A skipped publication loses nothing of the log.
 		IndirectDraws::Get().PostSnapshotWork(std::move(publication));
@@ -1025,6 +1026,7 @@ namespace SceneRenderer::Scene
 			IndirectDraws::Get().TakeAheadContext();
 		}
 		++passSerial;
+		passWorld = ::Snapshot::Holders::WorldStamp();
 		{
 			DCLF_ZONE("CS.DCLF.Scene.DropReturnedPublications");
 			DropReturnedPublications();

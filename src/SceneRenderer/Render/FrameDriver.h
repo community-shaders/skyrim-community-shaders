@@ -163,11 +163,6 @@ namespace SceneRenderer
 		 * render side runs its own at its next frame end that draws no world, the scene lane at its next pass.
 		 */
 		void LeaveWorld();
-		/**
-		 * @brief Out of the world, lets go of the scene posted and not taken. The main thread at the world's end, and the snapshot
-		 * builder after each post, so a scene posted after the end goes too. Does nothing in the world.
-		 */
-		void TakeLeftFragment();
 		// The newest tickets with an installed frame, which the render side drops once the world ended.
 		std::mutex recentTicketsMutex;
 		std::array<std::weak_ptr<const FrameTicket>, 8> recentTickets, leftTickets;  // leftTickets: the world's, taken when it ended

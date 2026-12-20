@@ -86,6 +86,38 @@ namespace SceneRenderer
 		// Main thread: IndirectDraws::SceneRecordedFrames at the last Begin.
 		std::uint64_t s_sceneRecordedSeen = 0;
 
+		// Set while a LatePost posts again, so its scene's second stale pass is let go rather than held back again.
+		thread_local bool t_reposting = false;
+
+		/**
+		* @brief CS_HOLDERS_STRESS: a stale scene held back by the stress frames and then posted again, as a make that finished after
+		* the end posts it. Its stamp is the ended world's, so the post takes it back.
+		*/
+		struct LatePost
+		{
+			std::optional<RenderGraph::Frame::Revision::Fragment> fragment;
+			~LatePost()
+			{
+				if (!fragment)
+					return;
+				t_reposting = true;
+				RenderGraph::Frame::Revision::PublishFragment(s_sceneSource, std::move(*fragment));
+				t_reposting = false;
+			}
+		};
+
+		/** @brief The scene source's stale path: a scene of an ended world counts as taken and goes through the frame lane. */
+		void StaleScene(RenderGraph::Frame::Revision::Fragment&& a_fragment)
+		{
+			if (const auto stress = ::Snapshot::Holders::StressFrames(); stress && !t_reposting) {
+				auto late = std::make_shared<LatePost>();
+				late->fragment = std::move(a_fragment);
+				Snapshot::Retire::Push(Snapshot::Retire::Lane::Frame, std::move(late), Snapshot::Retire::NewestFrame() + 2 * stress);
+				return;
+			}
+			FrameDriver::Get().PassOver(std::move(a_fragment));
+		}
+
 		/**
 		 * @brief The newest scene serial a Begin took, and the scenes retired tickets returned to the post or let go. Never destroyed: a
 		 * ticket can retire during process teardown.
@@ -235,6 +267,10 @@ namespace SceneRenderer
 		// first render; a repeat adopts nothing. A loading screen's or movie's frame leaves the scene to a later Begin. Any other frame
 		// (guest, native's frames that render on the producer) takes the newest posted one, and its game half installs what was adopted.
 		source.take = [](std::optional<Revision::Fragment>& a_given) { return FrameDriver::Get().TakeAtBegin(a_given); };
+		// A scene is the world's whose work was taken in it. One of an ended world is passed over: counted as taken, so the builder
+		// makes its next scene, and let go through the frame lane.
+		source.current = [](std::uint64_t a_stamp) { return ::Snapshot::Holders::Current(a_stamp); };
+		source.stale = &StaleScene;
 		// The graph conditions for the adopted variables, after the adoption point's revision work.
 		source.afterAdoption = [] {
 			TracyCZoneN(afterScene, "CS.DCLF.AfterSceneStep", true);
@@ -752,17 +788,6 @@ namespace SceneRenderer
 		LatePoses::CheckAtUpdateEnd();
 	}
 
-	void FrameDriver::TakeLeftFragment()
-	{
-		// The post keeps the newest scene posted and not taken, which no world frame takes now. Taking it counts as a take, since
-		// the builder makes its next scene only once the last one was taken.
-		if (!OutOfWorld())
-			return;
-		auto posted = RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource);
-		if (posted)
-			PassOver(std::move(*posted));
-	}
-
 	void FrameDriver::PassOver(RenderGraph::Frame::Revision::Fragment&& a_fragment)
 	{
 		const std::uint64_t serial = IndirectDraws::SerialOf(a_fragment.value);
@@ -771,30 +796,6 @@ namespace SceneRenderer
 		for (std::uint64_t seen = taken.load(std::memory_order_acquire); serial > seen && !taken.compare_exchange_weak(seen, serial, std::memory_order_acq_rel);) {
 		}
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<RenderGraph::Frame::Revision::Fragment>(std::move(a_fragment)));
-	}
-
-	namespace
-	{
-		/**
-		* @brief CS_HOLDERS_STRESS: the scene the world's end took from the post, posted again later, as a make that finished after the
-		* end posts it. Into a new world it is only passed over.
-		*/
-		struct LatePost
-		{
-			std::optional<RenderGraph::Frame::Revision::Fragment> fragment;
-			~LatePost()
-			{
-				if (!fragment)
-					return;
-				auto& driver = FrameDriver::Get();
-				if (!driver.OutOfWorld()) {
-					driver.PassOver(std::move(*fragment));
-					return;
-				}
-				RenderGraph::Frame::Revision::PublishFragment(s_sceneSource, std::move(*fragment));
-				driver.TakeLeftFragment();
-			}
-		};
 	}
 
 	void FrameDriver::LeaveWorld()
@@ -824,16 +825,8 @@ namespace SceneRenderer
 
 	void FrameDriver::EndSceneFragment()
 	{
-		if (const auto stress = ::Snapshot::Holders::StressFrames()) {
-			// Posted again after the render side's own take, which the stress holds back by the same frames.
-			if (auto posted = RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource)) {
-				auto late = std::make_shared<LatePost>();
-				late->fragment = std::move(*posted);
-				Snapshot::Retire::Push(Snapshot::Retire::Lane::Frame, std::move(late), Snapshot::Retire::NewestFrame() + 2 * stress);
-			}
-		} else {
-			Get().TakeLeftFragment();
-		}
+		// The world's stamp ended, so the take hands the posted scene to the stale path.
+		(void)RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource);
 	}
 
 	namespace
@@ -892,11 +885,7 @@ namespace SceneRenderer
 		// is after everything pushed before it, so the scene lane takes them in the pass this wakes.
 		struct WakeScene
 		{
-			~WakeScene()
-			{
-				FrameDriver::Get().TakeLeftFragment();
-				Scene::Coordinator::Get().WakeLeftWorld();
-			}
+			~WakeScene() { Scene::Coordinator::Get().WakeLeftWorld(); }
 		};
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<const WakeScene>());
 	}
