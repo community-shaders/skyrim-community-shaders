@@ -66,18 +66,17 @@ void CODBloom::SaveSettings(json& o_json)
 	o_json = settings;
 }
 
-void CODBloom::SetupResources()
+bool CODBloom::EnsureTextures()
 {
+	if (texBloom)
+		return true;
+	const uint32_t frame = globals::state->frameCount;
+	if (frame - textureFailFrame < kTextureRetryFrames)
+		return false;
+
 	auto renderer = globals::game::renderer;
 	auto device = globals::d3d::device;
-
-	logger::debug("Creating buffers...");
-	{
-		bloomCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<BloomCB>());
-	}
-
-	logger::debug("Creating 2D textures...");
-	{
+	try {
 		// texBloom for bloom mip chain
 		auto gameTexMainCopy = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY];
 
@@ -97,7 +96,7 @@ void CODBloom::SetupResources()
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 		texDesc.MiscFlags = 0;
 
-		texBloom = std::make_unique<Texture2D>(texDesc);
+		texBloom = std::make_unique<Texture2D>(texDesc, "PostProcessing::CODBloom");
 		texBloom->CreateSRV(srvDesc);
 
 		// SRV for each mip
@@ -119,6 +118,36 @@ void CODBloom::SetupResources()
 			};
 			DX::ThrowIfFailed(device->CreateRenderTargetView(texBloom->resource.get(), &mipRtvDesc, texBloomMipRTVs[i].put()));
 		}
+	} catch (const std::exception& e) {
+		logger::error("[PostProcessing] Could not create bloom textures: {}", e.what());
+		ReleaseTextures();
+		textureFailFrame = frame;
+		return false;
+	}
+	return true;
+}
+
+void CODBloom::ReleaseTextures()
+{
+	outputReady = false;
+	texBloomMipSRVs = {};
+	texBloomMipRTVs = {};
+	texBloom.reset();
+}
+
+void CODBloom::ReleaseIdleResources()
+{
+	if (texBloom && ++idleFrames > kIdleReleaseFrames)
+		ReleaseTextures();
+}
+
+void CODBloom::SetupResources()
+{
+	auto device = globals::d3d::device;
+
+	logger::debug("Creating buffers...");
+	{
+		bloomCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<BloomCB>());
 	}
 
 	logger::debug("Creating samplers...");
@@ -198,6 +227,9 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 	if (!AllShadersReady({ &thresholdPS, &downsampleFirstMipPS, &downsamplePS, &upsamplePS }))
 		return;
 	if (!owner || !owner->GetFullscreenVS())
+		return;
+	idleFrames = 0;
+	if (!EnsureTextures())
 		return;
 
 	state->BeginPerfEvent("COD Bloom");
