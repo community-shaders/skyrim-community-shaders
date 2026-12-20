@@ -4,25 +4,12 @@
 // which Apply.hlsli declares. Under ORG (ORG/ORGColorGrading.cpp) the same fields are the LATCH entry ColorGradingFrame
 // (struct ColorConstants), and each field is copied into a static of the same name, so the grading code reads them as
 // it does under D3D11 (ORG_GLOBAL_LATCH_BEGIN in Apply.hlsli).
-#define COLOR_GRADING_RESOURCES(X)         	X(SRV, Texture2D<float4>, TexColor, 0) 	X(SRV, Texture3D<float4>, TexLUT, 1)   	X(UAV, RWTexture3D<float4>, RWLUT, 0)  	X(SAMPLER, SamplerState, GradingSampler, 0)
+#define COLOR_GRADING_RESOURCES(X)         	X(SRV, Texture2D<float4>, TexColor, 0) 	X(SRV, Texture3D<float4>, TexLUT, 1)   	X(UAV, RWTexture3D<float4>, RWLUT, 0)  	X(SAMPLER, SamplerState, GradingSampler, 0)	X(SRV, Texture3D<float4>, TexDisplayLut0, 2)	X(SRV, Texture3D<float4>, TexDisplayLut1, 3)	X(SRV, Texture3D<float4>, TexDisplayLut2, 4)	X(SRV, Texture3D<float4>, TexDisplayLut3, 5)	X(SRV, Texture3D<float4>, TexFinishingLut0, 6)	X(SRV, Texture3D<float4>, TexFinishingLut1, 7)	X(SRV, Texture3D<float4>, TexFinishingLut2, 8)	X(SRV, Texture3D<float4>, TexFinishingLut3, 9)
 ORG_PUSH_BLOCK(COLOR_GRADING_RESOURCES(ORG_HANDLE) ORG_HANDLE(LATCH, ColorConstants, ColorGradingFrame, 1))
 COLOR_GRADING_RESOURCES(ORG_RESOURCE)
 
 #include "PostProcessing/ColorGrading/Apply.hlsli"
 #include "PostProcessing/fullscreen.hlsli"
-
-// The external LUTs feed only the D3D11 path: the graph's push block (ORG/ORGColorGrading.cpp) has no slots for them, so
-// graph mode grades with the built-in stages alone (ColorGrading below).
-#if !defined(CS_ORG_BINDLESS)
-Texture3D<float4> TexDisplayLut0 : register(t2);
-Texture3D<float4> TexDisplayLut1 : register(t3);
-Texture3D<float4> TexDisplayLut2 : register(t4);
-Texture3D<float4> TexDisplayLut3 : register(t5);
-Texture3D<float4> TexFinishingLut0 : register(t6);
-Texture3D<float4> TexFinishingLut1 : register(t7);
-Texture3D<float4> TexFinishingLut2 : register(t8);
-Texture3D<float4> TexFinishingLut3 : register(t9);
-#endif
 
 #include "PostProcessing/ColorGrading/Include/GT7ToneMapping.hlsli"
 #include "PostProcessing/ColorGrading/Include/OpenDRT.hlsli"
@@ -740,11 +727,6 @@ float3 LogToLinearSpace(float3 val, uint logType)
 ////////////////////////////////////////////////////////////////////////
 
 
-#if defined(CS_ORG_BINDLESS)
-// Unreached: graph mode runs no external LUT slots.
-float3 SampleDisplayLutSlot(uint index, float3 uvw, float3 dims) { return uvw; }
-float3 SampleFinishingLutSlot(uint index, float3 uvw, float3 dims) { return uvw; }
-#else
 float3 SampleExternalLut3D(Texture3D<float4> lutTex, float3 uvw, float3 dims)
 {
 	float3 coord = (saturate(uvw) * (dims - 1.0) + 0.5) / dims;
@@ -772,7 +754,6 @@ float3 SampleFinishingLutSlot(uint index, float3 uvw, float3 dims)
 		return SampleExternalLut3D(TexFinishingLut2, uvw, dims);
 	return SampleExternalLut3D(TexFinishingLut3, uvw, dims);
 }
-#endif
 
 float3 ApplyDisplayLutLogMode(float3 color, uint logMode)
 {
@@ -863,30 +844,21 @@ float3 BuiltinColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBal
 
 float3 ColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBalance, bool oklchControlsActive, uint neutralControls)
 {
-#if defined(CS_ORG_BINDLESS)
-	const float builtinWeight = 1.0;
-	const uint displayCount = 0;
-	const uint finishingCount = 0;
-#else
-	const float builtinWeight = builtinGradingWeight;
-	const uint displayCount = displayLutCount;
-	const uint finishingCount = finishingLutCount;
-#endif
 	float3 graded = 0.0;
 
-	[branch] if (builtinWeight > 0.0)
-		graded += BuiltinColorGrading(color, whiteBalance, useWhiteBalance, oklchControlsActive, neutralControls) * builtinWeight;
+	[branch] if (builtinGradingWeight > 0.0)
+		graded += BuiltinColorGrading(color, whiteBalance, useWhiteBalance, oklchControlsActive, neutralControls) * builtinGradingWeight;
 
-	[branch] if (displayCount > 0)
+	[branch] if (displayLutCount > 0)
 	{
-		[loop] for (uint i = 0; i < displayCount; ++i)
+		[loop] for (uint i = 0; i < displayLutCount; ++i)
 			graded += EvaluateDisplayTransformLut(i, color) * displayLuts[i].dimsAndWeight.w;
 	}
 
 	float3 luminanceVectorOutSpace = enableHDR ? float3(0.2627, 0.6780, 0.0593) : float3(0.2126, 0.7152, 0.0722);
 	graded = CorrectOutOfRangeColor(graded, luminanceVectorOutSpace);
 
-	[branch] if (finishingCount > 0)
+	[branch] if (finishingLutCount > 0)
 	{
 		float hdrScale = 1.0;
 		float3 finishingInput = graded;
@@ -898,7 +870,7 @@ float3 ColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBalance, b
 			}
 		}
 		float3 finished = graded * finishingIdentityWeight;
-		[loop] for (uint i = 0; i < finishingCount; ++i)
+		[loop] for (uint i = 0; i < finishingLutCount; ++i)
 			finished += (SampleFinishingLutSlot(i, finishingInput, finishingLuts[i].dimsAndWeight.xyz) * hdrScale) * finishingLuts[i].dimsAndWeight.w;
 		graded = CorrectOutOfRangeColor(finished, luminanceVectorOutSpace);
 	}

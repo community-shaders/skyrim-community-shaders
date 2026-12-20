@@ -5,6 +5,7 @@
 #include "Buffer.h"
 #include "Utils/SceneBlend.h"
 
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -52,9 +53,25 @@ struct ColorGrading : public PostProcessFeature
 		float strength = 1.0f;
 	};
 
+	/**
+	 * @brief A loaded LUT's mip 0 texels, kept on the CPU. Graph mode makes its own 3D texture from them
+	 *        (ORG/ORGColorGrading.cpp), since a D3D11 3D texture cannot be imported into the graph.
+	 */
+	struct LutVolume
+	{
+		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+		uint32_t width = 0;
+		uint32_t height = 0;
+		uint32_t depth = 0;
+		uint32_t rowPitch = 0;
+		uint32_t slicePitch = 0;
+		std::vector<uint8_t> bytes;  // depth slices of slicePitch bytes each
+	};
+
 	struct CachedLutTexture
 	{
 		eastl::unique_ptr<Texture3D> texture;
+		std::shared_ptr<const LutVolume> volume;
 		uint32_t width = 0;
 		uint32_t height = 0;
 		uint32_t depth = 0;
@@ -81,6 +98,7 @@ struct ColorGrading : public PostProcessFeature
 		int logMode = 0;
 		bool supportsHDR = false;
 		uint64_t resourceVersion = 0;
+		std::shared_ptr<const LutVolume> volume;
 	};
 
 	struct ResolvedFinishingLutSlot
@@ -91,6 +109,7 @@ struct ColorGrading : public PostProcessFeature
 		uint32_t depth = 0;
 		float effectiveWeight = 0.0f;
 		uint64_t resourceVersion = 0;
+		std::shared_ptr<const LutVolume> volume;
 	};
 
 	struct alignas(16) DisplayTransformLutSlotCB

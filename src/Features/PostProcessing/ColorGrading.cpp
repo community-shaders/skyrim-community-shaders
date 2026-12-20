@@ -237,6 +237,57 @@ namespace
 		return std::nullopt;
 	}
 
+	/** @brief Formats the CPU copy keeps as loaded. Each is a format the D3D11 texture was made in, so both paths sample the same texels. */
+	bool KeepsLutVolumeFormat(DXGI_FORMAT format)
+	{
+		switch (format) {
+		case DXGI_FORMAT_R16G16B16A16_FLOAT:
+		case DXGI_FORMAT_R32G32B32A32_FLOAT:
+		case DXGI_FORMAT_R16G16B16A16_UNORM:
+		case DXGI_FORMAT_R8G8B8A8_UNORM:
+		case DXGI_FORMAT_R10G10B10A2_UNORM:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	/**
+	 * @brief Mip 0 of a 3D LUT as ColorGrading::LutVolume. Other formats become RGBA16F, which holds 8- and 10-bit texels
+	 *        exactly. Null when the conversion fails.
+	 */
+	std::shared_ptr<const ColorGrading::LutVolume> CopyLutVolume(const DirectX::ScratchImage& a_source)
+	{
+		const auto& meta = a_source.GetMetadata();
+		DirectX::ScratchImage converted;
+		const DirectX::ScratchImage* from = &a_source;
+		if (!KeepsLutVolumeFormat(meta.format)) {
+			if (FAILED(DirectX::Convert(a_source.GetImages(), a_source.GetImageCount(), meta, DXGI_FORMAT_R16G16B16A16_FLOAT,
+					DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, converted)))
+				return nullptr;
+			from = &converted;
+		}
+		const auto& fromMeta = from->GetMetadata();
+		const DirectX::Image* first = from->GetImage(0, 0, 0);
+		if (!first)
+			return nullptr;
+		auto volume = std::make_shared<ColorGrading::LutVolume>();
+		volume->format = fromMeta.format;
+		volume->width = static_cast<uint32_t>(fromMeta.width);
+		volume->height = static_cast<uint32_t>(fromMeta.height);
+		volume->depth = static_cast<uint32_t>(fromMeta.depth);
+		volume->rowPitch = static_cast<uint32_t>(first->rowPitch);
+		volume->slicePitch = static_cast<uint32_t>(first->slicePitch);
+		volume->bytes.resize(static_cast<size_t>(volume->slicePitch) * volume->depth);
+		for (uint32_t z = 0; z < volume->depth; ++z) {
+			const DirectX::Image* slice = from->GetImage(0, 0, z);
+			if (!slice || slice->slicePitch != volume->slicePitch)
+				return nullptr;
+			std::memcpy(volume->bytes.data() + static_cast<size_t>(z) * volume->slicePitch, slice->pixels, volume->slicePitch);
+		}
+		return volume;
+	}
+
 	std::array<float4, 3> MatrixToFloat4Rows(const DirectX::SimpleMath::Matrix& mat)
 	{
 		return {
@@ -1626,6 +1677,7 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 		return &entry;
 
 	entry.texture.reset();
+	entry.volume.reset();
 	entry.width = entry.height = entry.depth = 0;
 	entry.from2D = false;
 	entry.attempted = false;
@@ -1707,6 +1759,10 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 		srvDesc.Texture3D.MipLevels = 1;
 		entry.texture->CreateSRV(srvDesc);
 		Util::SetResourceName(entry.texture->srv.get(), std::format("ColorGrading::LUT3D::{} SRV", normalized).c_str());
+
+		entry.volume = CopyLutVolume(*source);
+		if (!entry.volume)
+			logger::warn("ColorGrading LUT '{}': no CPU copy for graph mode (format {})", normalized, static_cast<int>(srcMeta.format));
 
 		entry.width = static_cast<uint32_t>(srcMeta.width);
 		entry.height = static_cast<uint32_t>(srcMeta.height);
@@ -1800,6 +1856,16 @@ const ColorGrading::CachedLutTexture* ColorGrading::EnsureLutLoaded(const std::s
 		entry.texture->CreateSRV(srvDesc);
 		Util::SetResourceName(entry.texture->srv.get(), std::format("ColorGrading::LUT2DAs3D::{} SRV", normalized).c_str());
 
+		auto volume = std::make_shared<LutVolume>();
+		volume->format = kVolumeFormat;
+		volume->width = dimX;
+		volume->height = dimY;
+		volume->depth = dimZ;
+		volume->rowPitch = static_cast<uint32_t>(rowPitch);
+		volume->slicePitch = static_cast<uint32_t>(slicePitch);
+		volume->bytes = std::move(volumeBytes);
+		entry.volume = std::move(volume);
+
 		entry.width = dimX;
 		entry.height = dimY;
 		entry.depth = dimZ;
@@ -1852,6 +1918,7 @@ void ColorGrading::ResolveActiveExternalLuts()
 				.logMode = state.logMode,
 				.supportsHDR = state.supportsHDR,
 				.resourceVersion = loaded->resourceVersion,
+				.volume = loaded->volume,
 			});
 			totalLutWeight += weight;
 		}
@@ -1911,6 +1978,7 @@ void ColorGrading::ResolveActiveExternalLuts()
 				.depth = loaded->depth,
 				.effectiveWeight = effectiveWeight,
 				.resourceVersion = loaded->resourceVersion,
+				.volume = loaded->volume,
 			});
 			totalEffectiveWeight += effectiveWeight;
 		}
