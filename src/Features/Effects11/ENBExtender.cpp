@@ -1479,12 +1479,87 @@ namespace ENBExtender
 		return scopes;
 	}
 
+	// Ki may include UIGroup in UIName, or return a qualified UIName alone.
+	static void ResolveQualifiedNames(Effect& effect, const std::unordered_set<std::string>& keys)
+	{
+		std::unordered_set<std::string> occupied;
+		std::unordered_map<std::string, size_t> owners, stored;
+		for (const auto& field : effect.uiVariables) {
+			if (field.isLabel || (!field.effectVariable && !field.isDefine))
+				continue;
+			const auto key = Effect::NormalizeIniKey(Effect::GetVariableIniKey(field));
+			const bool first = occupied.insert(key).second;
+			if (Effect::IsPerComponentVector(field))
+				for (int c = 0; c < Effect::GetComponentCount(field.type); ++c)
+					occupied.insert(key + Effect::kComponentSuffixes[c]);
+			const auto dot = key.rfind('.');
+			if (dot != std::string::npos) {
+				const auto leaf = key.substr(dot + 1);
+				++owners[leaf];
+				if (first && keys.contains(key) && field.uniqueName.empty() && !field.isDefine)
+					++stored[leaf];
+			}
+		}
+
+		for (auto& field : effect.uiVariables) {
+			if (field.isLabel || field.isDefine || !field.effectVariable || !field.uniqueName.empty())
+				continue;
+			auto& name = field.displayName;
+			const auto key = Effect::NormalizeIniKey(name);
+			const auto dot = key.rfind('.');
+			if (dot == std::string::npos || dot == 0 || dot + 1 == key.size())
+				continue;
+
+			const bool explicitGroup = !field.group.empty();
+			if (explicitGroup && (!name.starts_with(field.group + ".") || occupied.contains(key)))
+				continue;
+			if (!Effect::IsPerComponentVector(field)) {
+				if (explicitGroup && keys.contains(key))
+					name.erase(0, field.group.size() + 1);
+				continue;
+			}
+
+			const auto leaf = key.substr(dot + 1);
+			bool grouped = false, missing = false, conflict = false;
+			bool blocked = occupied.contains(leaf) || owners.at(leaf) != 1;
+			for (int c = 0; c < Effect::GetComponentCount(field.type); ++c) {
+				const auto suffix = Effect::kComponentSuffixes[c];
+				const bool present = keys.contains(key + suffix);
+				grouped |= present;
+				missing |= !present && keys.contains(leaf + suffix);
+				conflict |= explicitGroup && occupied.contains(key + suffix);
+				blocked |= occupied.contains(leaf + suffix);
+			}
+			if (!grouped || conflict)
+				continue;
+			if (explicitGroup)
+				name.erase(0, field.group.size() + 1);
+			if (!missing || blocked || field.isTopLevel)
+				continue;
+
+			// Dots can be literal. Without UIGroup require a sibling stored
+			// under two distinct prefixes, such as A.Level and B.Level.
+			const auto prefix = key.substr(0, dot + 1);
+			if (explicitGroup || std::ranges::any_of(occupied, [&](const auto& sibling) {
+					if (!sibling.starts_with(prefix) || !keys.contains(sibling))
+						return false;
+					const auto it = stored.find(sibling.substr(prefix.size()));
+					return it != stored.end() && it->second > 1;
+				}))
+				field.componentAlias = leaf;
+		}
+	}
+
 	void ResolveCompiledGroups(Effect& effect, const std::filesystem::path& iniPath)
 	{
 		auto keys = ReadIniSectionKeys(iniPath, effect.GetName());
 		auto scopes = CollectGroupScopes(effect);
-		if (keys.empty() || scopes.size() < 2)
+		if (keys.empty())
 			return;
+		if (scopes.size() < 2) {
+			ResolveQualifiedNames(effect, keys);
+			return;
+		}
 
 		std::vector<Effect::UIVariable*> vars;
 		for (auto& uiVar : effect.uiVariables)

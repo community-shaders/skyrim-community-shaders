@@ -74,11 +74,12 @@ bool Effect::Load()
 		if (isPerComponent) {
 			int numComponents = (uiVar.type == UIVariableType::Float2) ? 2 : (uiVar.type == UIVariableType::Float3) ? 3 :
 			                                                                                                          4;
+			const auto& alias = uiVar.hasRootAlias ? uiVar.displayName : uiVar.componentAlias;
 			for (int i = 0; i < numComponents; ++i) {
 				std::string compKey = iniKey + kComponentSuffixes[i];
 				// Older saves can leave one component at the root. An empty grouped key still takes precedence.
-				if (uiVar.hasRootAlias && keyListComplete && !normalizedIniKeys.contains(NormalizeIniKey(compKey)))
-					compKey = uiVar.displayName + kComponentSuffixes[i];
+				if (!alias.empty() && keyListComplete && !normalizedIniKeys.contains(NormalizeIniKey(compKey)))
+					compKey = alias + kComponentSuffixes[i];
 				const auto& realKey = findIniKey(compKey);
 				std::vector<char> valueBuffer(1024);
 				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
