@@ -439,7 +439,7 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
         stage_lock = lab.lock(f"stage-{stage}", command)
         stage_lock.acquire(900, log=log, poll_s=0.5)
         try:
-            lab_mod.build_slot(lab, slot, mods, stage_mod, log=log)
+            lab_mod.build_slot(lab, slot, mods, stage_mod, log=log, plugins_only=bool(harness.get("cs_off")))
         finally:
             stage_lock.release()
     finally:
@@ -565,8 +565,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         active = lab_mod.write_active(paths, run_id, harness["label"], slot, claim.numbers)
         log(f"{run_id}: lab slot {slot.number}{' (exclusive: every slot)' if exclusive else ''}")
         if harness.get("cs_off"):
-            log("CS off: the slot gets no staged build; the run ends build.cs_off_s after data-loaded")
-        prepare_slot(paths, lab, slot, stage, None if harness.get("cs_off") else stage_mod, contract, harness, command, log)
+            log("CS off: the slot gets only the staged build's plugins (TerrainHelper.esp); the run ends build.cs_off_s after data-loaded")
+        prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command, log)
 
         gate = lab_mod.LaunchGate(lab, slot, command, log=log)
         lab_mod.record_owner(slot, run_id, command)

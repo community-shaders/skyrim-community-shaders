@@ -246,13 +246,14 @@ class Lab:
         if total_copied or total_deleted:
             log(f"Lab mod copies refreshed in {time.monotonic() - started:.1f} s")
 
-    def data_entries(self, mods, stage_mod):
-        """The slot's Data: lower-case relative path -> Entry, from the layers in MO2's order."""
+    def data_entries(self, mods, stage_mod, plugins_only=False):
+        """The slot's Data: lower-case relative path -> Entry, from the layers in MO2's order.
+
+        plugins_only (build.cs_off) takes only the staged build's plugin files (TerrainHelper.esp), not its DLLs or shaders."""
         game_data = Path(self.paths.game) / "Data"
         layers = [(game_data, "game")]
         layers += [(self.mod_source(m), "mod") for m in mods]
-        # No stage_mod: a run without Community Shaders (build.cs_off).
-        if stage_mod:
+        if stage_mod and not plugins_only:
             layers.append((self.paths.mods / stage_mod, "stage"))
         layers.append((self.mod_source(OVERWRITE), "overwrite"))
         entries = {}
@@ -263,6 +264,13 @@ class Lab:
                     continue
                 mode = "copy" if copied(key, kind) or not linkable else "link"
                 entries[key] = Entry(rel, path, size, mtime, mode)
+        # A run without Community Shaders still loads the AIO's TerrainHelper.esp: the profile's plugins.txt enables it and the
+        # lab saves depend on it, so without it the save never loads. Its plugin is data only; no CS code comes with it.
+        if stage_mod and plugins_only:
+            for plugin in plugins_of(self.paths.mods / stage_mod):
+                path = self.paths.mods / stage_mod / plugin
+                stat = path.stat()
+                entries[plugin.lower()] = Entry(plugin, str(path), stat.st_size, stat.st_mtime_ns, "copy")
         helper = Path(self.paths.helper)
         if not helper.exists():
             raise LabError(f"no lab helper at {helper}: build it with tools/cs-test/lab/plugin/build.cmd")
@@ -334,11 +342,11 @@ def sync(target, entries, manifest_path, skip_top=(), top_only=False, log=print)
     return placed, deleted
 
 
-def build_slot(lab, slot, mods, stage_mod, log=print):
-    """Brings a slot's game folder to this run's mod list and staged build."""
+def build_slot(lab, slot, mods, stage_mod, log=print, plugins_only=False):
+    """Brings a slot's game folder to this run's mod list and staged build (with plugins_only, just the build's plugins)."""
     started = time.monotonic()
     root_placed, root_deleted = sync(slot.game, lab.root_entries(), slot.dir / "manifest-root.json", top_only=True)
-    entries = lab.data_entries(mods, stage_mod)
+    entries = lab.data_entries(mods, stage_mod, plugins_only)
     placed, deleted = sync(slot.data, entries, slot.manifest, skip_top=("shadercache",))
     copies = sum(1 for e in entries.values() if e.mode == "copy")
     log(f"Slot {slot.number}: {len(entries)} files in Data ({copies} copied, the rest hard links); {placed + root_placed} placed, "
