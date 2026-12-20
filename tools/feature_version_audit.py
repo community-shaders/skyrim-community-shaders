@@ -330,7 +330,9 @@ def get_changed_files(feature_path, base_ref, file_types=None):
         ).decode("utf-8")
         changes = []
         for line in output.splitlines():
-            status, file = line.split(maxsplit=1)
+            # Renames/copies list "old<TAB>new"; keep the destination path.
+            fields = line.split("\t")
+            status, file = fields[0], fields[-1]
             ext = os.path.splitext(file)[1].lower()
             if ext in file_types:
                 changes.append((status, file))
@@ -646,7 +648,7 @@ def propose_new_version(prior_version, commits, prior_stage=STAGE_RELEASE, curre
             return (0, minor + 1, 0)
         # Same stage (alpha->alpha / beta->beta): fall through to normal semver within 0.x.
 
-    if not commits:
+    if not commits and not shaders_changed:
         return None
 
     is_minor = any(RE_COMMIT_FEAT.match(c) or RE_COMMIT_BREAKING.search(c) for c in commits)
