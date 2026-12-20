@@ -1,0 +1,201 @@
+# Screen Space GI's textures in each resolution mode, and what they draw. A still scene (Riverwood, AI and time stopped at 13:00,
+# clear weather, the world frozen), half resolution first, then quarter, full and half again, a shot and VRAM dumps per mode
+# (dclf:vram-json writes the previous snapshot, so read the second of a pair). The last mode change checks that switching
+# back reallocates cleanly. Compare the shots of two builds with shotdiff.py; the SSGI rows of each vram.json give the sizes.
+# Compose it: native-vulkan+ssgi-size, native-d3d12+ssgi-size, guest+ssgi-size. ssgi-size-upscaled.toml adds an upscaler.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[features]
+ScreenSpaceGI = true
+
+[saved_settings."Screen Space GI"]
+Enabled = true
+EnableGI = true
+EnableBlur = true
+EnableTemporalDenoiser = true
+NumSlices = 4
+NumSteps = 8
+ResolutionMode = 1
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# Riverwood, flicker-scenes' river view turned east, with no actor in view, the HUD off and, once the camera settled, the world
+# frozen (free camera, "tfc 1"): two builds' shots differ by what they draw and the temporal noise.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 390
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "half"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=2"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+await = "adopted"
+arg = "quarter"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+await = "adopted"
+arg = "full"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+await = "adopted"
+arg = "half-again"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["half", "quarter", "full", "half-again"]
+no_log = ["frame tap error", "could not be built", "could not be made"]
+
+[expect.graph_frames]
+min = { "cs.ssgi" = 300 }
