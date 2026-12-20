@@ -265,7 +265,8 @@ void CalculateGI(
 					float giBoost = 1 + SsgiFrame.GIDistanceCompensation * smoothstep(0, SsgiFrame.GICompensationMaxDist, s * SsgiFrame.EffectRadius);
 
 					// IL
-					float3 normalSample = GBuffer::DecodeNormal(srcNormal.SampleLevel(samplerPointClamp, lookupUV * OUT_FRAME_SCALE, mipLevelRadiance));
+					const float2 mipUV = InternalMipUV(lookupUV, mipLevelRadiance, frameScale);
+					float3 normalSample = GBuffer::DecodeNormal(srcNormal.SampleLevel(samplerPointClamp, mipUV, mipLevelRadiance));
 					if (dot(samplePos, normalSample) > 0)
 						normalSample = -normalSample;
 					float3 sampleHorizonVec = sampleDelta * rcpDist;
@@ -273,7 +274,7 @@ void CalculateGI(
 					frontBackMult = frontBackMult < 0 ? 0.0 : frontBackMult;  // backface
 
 					if (frontBackMult > 0.f) {
-						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, lookupUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * frontBackMult * giBoost;
+						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, mipUV, mipLevelRadiance).rgb * frontBackMult * giBoost;
 						float3 diffuseRadiance = max(sampleRadiance * countbits(validBits), 0);
 
 						radianceSum += diffuseRadiance;
@@ -336,6 +337,9 @@ void CalculateGI(
 }
 
 [numthreads(8, 8, 1)] void main(const uint2 dtid : SV_DispatchThreadID) {
+	// The groups pass the frame's edge, and the outputs end at it below full resolution.
+	if (!InsideInternalMip(dtid, 0))
+		return;
 	const float2 frameScale = SsgiFrame.FrameDim * SsgiFrame.RcpTexDim;
 
 	uint2 pxCoord = dtid;
@@ -344,7 +348,7 @@ void CalculateGI(
 
 	float viewspaceZ = READ_DEPTH(srcWorkingDepth, pxCoord);
 
-	float2 normalSample = FULLRES_LOAD(srcNormal, pxCoord, uv * OUT_FRAME_SCALE, samplerLinearClamp);
+	float2 normalSample = FULLRES_LOAD(srcNormal, pxCoord, uv * INTERNAL_FRAME_SCALE, samplerLinearClamp);
 	float3 viewspaceNormal = GBuffer::DecodeNormal(normalSample);
 
 	half2 encodedWorldNormal = GBuffer::EncodeNormal(ViewToWorldVector(viewspaceNormal, FrameBuffer::CameraViewInverse));
