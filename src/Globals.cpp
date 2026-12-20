@@ -33,6 +33,7 @@
 #include "Features/ScreenSpaceGI.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
+#include "Features/ShadowCascades.h"
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
 #include "Features/Skylighting.h"
@@ -77,6 +78,7 @@ namespace globals
 		GrassCollision grassCollision{};
 		GrassLighting grassLighting{};
 		GrassOptimizations grassOptimizations{};
+		ShadowCascades shadowCascades{};
 		IBL ibl{};
 		LightLimitFix lightLimitFix{};
 		LinearLighting linearLighting{};
