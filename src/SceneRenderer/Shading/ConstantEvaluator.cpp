@@ -9,6 +9,7 @@
 #include "SceneRenderer/Shading/LightingConstants.h"
 #include "SceneRenderer/Shading/LightingDescriptors.h"
 #include "SceneRenderer/Shading/MaterialPort.h"
+#include "RenderGraph/Frame/Variables.h"
 
 #include <array>
 #include <cstring>
@@ -78,8 +79,15 @@ namespace SceneRenderer
 			if (target.texture) {
 				D3D11_TEXTURE2D_DESC desc{};
 				reinterpret_cast<ID3D11Texture2D*>(target.texture)->GetDesc(&desc);
-				in.shadowMaskSized = true;
-				in.shadowMaskInverseSize = { 1.0f / static_cast<float>(desc.Width), 1.0f / static_cast<float>(desc.Height) };
+				// With the world at the render size the graph's mask is the adopted revision's, which the engine's object does not follow.
+				if (::RenderGraph::Frame::Vars::WorldAtRender()) {
+					const auto shape = ::RenderGraph::Frame::Vars::Written(::RenderGraph::Frame::Vars::EngineTargetShapes()).colours[RE::RENDER_TARGETS::kSHADOW_MASK];
+					desc.Width = shape.width;
+					desc.Height = shape.height;
+				}
+				in.shadowMaskSized = desc.Width && desc.Height;
+				if (in.shadowMaskSized)
+					in.shadowMaskInverseSize = { 1.0f / static_cast<float>(desc.Width), 1.0f / static_cast<float>(desc.Height) };
 			}
 		}
 		static RE::Setting* quarter = CS_ENGINE_READ(Ini, CapturePoint, RE::GetINISetting("iShadowMaskQuarter:Display"));

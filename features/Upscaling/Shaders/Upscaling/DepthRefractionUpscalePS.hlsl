@@ -14,7 +14,21 @@ struct JitterConstants
 
 // Jitter: D3D11 updates the constant buffer every frame; ORG reads it from the execution's latch
 // region (Upscaling/ORGUpscaling.cpp).
-#	define DEPTH_REFRACTION_UPSCALE_RESOURCES(X)   		X(SHARED, ConstantBuffer, Shared, 0)            		X(SRV, Texture2D<float4>, RefractionNormals, 0) 		X(SRV, Texture2D<float>, DepthTex, 1)           		X(SAMPLER, SamplerState, LinearSampler, 0)      		X(LATCH, JitterConstants, Jitter, 0)
+// DEPTH_ONLY: depth alone, from the render-sized main depth into the display-sized one.
+#	if defined(DEPTH_ONLY)
+#		define DEPTH_REFRACTION_UPSCALE_RESOURCES(X) \
+			X(SHARED, ConstantBuffer, Shared, 0) \
+			X(SRV, Texture2D<float>, DepthTex, 0) \
+			X(SAMPLER, SamplerState, LinearSampler, 0) \
+			X(LATCH, JitterConstants, Jitter, 0)
+#	else
+#		define DEPTH_REFRACTION_UPSCALE_RESOURCES(X) \
+			X(SHARED, ConstantBuffer, Shared, 0) \
+			X(SRV, Texture2D<float4>, RefractionNormals, 0) \
+			X(SRV, Texture2D<float>, DepthTex, 1) \
+			X(SAMPLER, SamplerState, LinearSampler, 0) \
+			X(LATCH, JitterConstants, Jitter, 0)
+#	endif
 ORG_PUSH_BLOCK(DEPTH_REFRACTION_UPSCALE_RESOURCES(ORG_HANDLE))
 
 #	include "Common/FrameBuffer.hlsli"
@@ -26,8 +40,10 @@ typedef VS_OUTPUT PS_INPUT;
 
 struct PS_OUTPUT
 {
+#	if !defined(DEPTH_ONLY)
 	float4 RefractionNormals: SV_TARGET0;
 	float SAOCameraZ: SV_TARGET1;
+#	endif
 	float Depth: SV_Depth;
 };
 
@@ -65,10 +81,11 @@ PS_OUTPUT main(PS_INPUT input)
 	uv = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(uv, input.TexCoord);
 
 	// Upscale using linear sampling
-	psout.RefractionNormals = RefractionNormals.SampleLevel(LinearSampler, uv, 0);
 	psout.Depth = DepthTex.SampleLevel(LinearSampler, uv, 0);
-
+#	if !defined(DEPTH_ONLY)
+	psout.RefractionNormals = RefractionNormals.SampleLevel(LinearSampler, uv, 0);
 	psout.SAOCameraZ = psout.Depth;
+#	endif
 
 	return psout;
 }

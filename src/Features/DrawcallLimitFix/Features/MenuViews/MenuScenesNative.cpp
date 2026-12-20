@@ -49,6 +49,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/MemoryDemand.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/PublishedResources.h"
 #include "SceneRenderer/Settings/Switches.h"
@@ -304,6 +305,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		in.eye = a_camera.world.translate;
 		in.sceneNode = a_sceneNode;
 		in.technique = SampleTechniqueInputs();
+		// A menu scene draws at the display size after the upscale, and its shadow mask fills the render-sized kSHADOW_MASK: the mask's
+		// coordinates are the pixel's over the display.
+		if (::RenderGraph::Frame::Vars::WorldAtRender() && in.technique.shadowMaskSized) {
+			const auto display = ::RenderGraph::Frame::Vars::Written(::RenderGraph::Frame::Vars::DisplaySize());
+			if (display.width && display.height)
+				in.technique.shadowMaskInverseSize = { 1.0f / static_cast<float>(display.width), 1.0f / static_cast<float>(display.height) };
+		}
 		// The engine's render makes the menu's scene node the current scene graph for its draws; SetupTechnique's fog is that node's.
 		SampleFog(in.sceneNode, in.technique);
 		in.pipeline = GeometryPort::SamplePipelineFrame(in.sceneNode ? in.sceneNode->GetRuntimeData().sunLight : nullptr, true, a_hdrOverride, a_units);
@@ -1350,8 +1358,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		{
 			const auto imports = TargetsOf(a_view);
 			a_draw.colourCount = 0;
+			// After the upscale kMAIN stands for the display-sized DisplayColour, and with the world at the render size the motion vectors
+			// and normals are smaller: those outputs are left unbound. Nothing reads them there, as TAA is off around the UI.
+			const bool worldOutputsOff = a_view != View::WorldMembrane && ::RenderGraph::Frame::Vars::WorldAtRender();
 			for (std::uint32_t i = 0; i < (std::min)(a_outputs, kMaxColours); ++i) {
 				if (a_targets[i] < 0)
+					break;
+				if (worldOutputsOff && (a_targets[i] == kMotionVectorTarget || a_targets[i] == kNormalTaaMaskSwapTarget))
 					break;
 				const auto found = std::ranges::find(imports, a_targets[i]);
 				if (found == imports.end())

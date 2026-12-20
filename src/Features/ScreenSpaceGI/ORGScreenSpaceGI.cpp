@@ -254,10 +254,10 @@ namespace
 		return inputs;
 	}
 
-	/** @brief The display size: the engine targets' size. The engine target set writes it before the first declaration. */
+	/** @brief The world's engine targets' size (Vars::WorldSize). The engine target set writes it before the first declaration. */
 	Vars::Extent2D SizeFor(const Frame::Inputs& a_in)
 	{
-		return a_in.Get(Vars::DisplaySize());
+		return Vars::WorldSize(a_in);
 	}
 
 	/** @brief The render size: everything the chain makes except the working depth holds content of it or of a fraction of it. */
@@ -627,7 +627,7 @@ struct ORGScreenSpaceGI::Impl
 		if (!a_state.shape.config.enabled)
 			return;
 
-		// TexDim is the engine targets' size (the display size this registration was made for), which the inputs and the
+		// TexDim is the world's engine targets' size this registration was made for, which the inputs and the
 		// working depth have. FrameDim is the render size, which the Y output has: the shaders size the internal textures
 		// from it (INTERNAL_TEX_DIM), so it must be exactly the size they were made at.
 		const auto& shape = a_state.shape;

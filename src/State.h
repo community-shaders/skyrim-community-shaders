@@ -556,6 +556,12 @@ public:
 	 * @param a_inWorld Whether the main world view renders (fills the water tiles and the post-water composite flag).
 	 */
 	void UpdateSharedData(bool a_inWorld);
+
+	/** @brief SharedData::BufferDim as it stands now: the render size for native's world before the upscale, the display size otherwise. */
+	float4 SharedBufferDim();
+
+	/** @brief Writes SharedBufferDim into the uploaded shared data, for the passes after the upscale. Render thread. */
+	void RefreshBufferDim();
 	/**
 	 * @brief Updates sky shader permutation based on the current render pass.
 	 * @param a_pass The render pass to inspect.

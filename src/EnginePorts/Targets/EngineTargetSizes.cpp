@@ -434,4 +434,52 @@ namespace RenderGraph::Engine::Targets
 		logger::info("[ORG] engine target set: native resize to {}x{}: shapes raised for the next revision, {} of the engine's own targets made again", a_width, a_height, remade);
 		return true;
 	}
+
+	ShapeTable WorldShapes(const ShapeTable& a_recorded, std::array<std::uint32_t, 2> a_display, std::array<std::uint32_t, 2> a_render)
+	{
+		if (!Frame::Vars::WorldAtRender() || !a_render[0] || !a_render[1] || !a_display[0] || !a_display[1] ||
+			(a_render[0] == a_display[0] && a_render[1] == a_display[1]))
+			return a_recorded;
+		// The world's targets: those the world passes draw or sample before the upscale. The post chain, the menus and the UI keep
+		// theirs at the display size. The sizes are the engine's own for a screen of the render size, so the half, quarter and
+		// reflection targets keep their proportions.
+		static constexpr std::array kWorldColours{ RT::kMAIN, RT::kMAIN_COPY, RT::kMAIN_ONLY_ALPHA, RT::kNORMAL_TAAMASK_SSRMASK, RT::kNORMAL_TAAMASK_SSRMASK_SWAP,
+			RT::kNORMAL_TAAMASK_SSRMASK_DOWNSAMPLED, RT::kMOTION_VECTOR, RT::kREFRACTION_NORMALS, RT::kIMAGESPACE_VOLUMETRIC_LIGHTING,
+			RT::kIMAGESPACE_VOLUMETRIC_LIGHTING_PREVIOUS, RT::kIMAGESPACE_VOLUMETRIC_LIGHTING_COPY, RT::kVOLUMETRIC_LIGHTING_HALF_RES,
+			RT::kVOLUMETRIC_LIGHTING_BLUR_HALF_RES, RT::kVOLUMETRIC_LIGHTING_QUARTER_RES, RT::kVOLUMETRIC_LIGHTING_BLUR_QUARTER_RES, RT::kSAO, RT::kSAO_RAWAO,
+			RT::kSAO_RAWAO_PREVIOUS, RT::kSAO_TEMP_BLUR, RT::kSAO_DOWNSCALED, RT::kSAO_RAWAO_DOWNSCALED, RT::kSAO_RAWAO_PREVIOUS_DOWNSCALED,
+			RT::kSAO_TEMP_BLUR_DOWNSCALED, RT::kINDIRECT, RT::kRAWINDIRECT, RT::kRAWINDIRECT_PREVIOUS, RT::kRAWINDIRECT_SWAP, RT::kINDIRECT_DOWNSCALED,
+			RT::kRAWINDIRECT_DOWNSCALED, RT::kRAWINDIRECT_PREVIOUS_DOWNSCALED, RT::kTEMPORAL_AA_MASK, RT::kTEMPORAL_AA_WATER_1, RT::kTEMPORAL_AA_WATER_2,
+			RT::kRAW_WATER, RT::kWATER_1, RT::kWATER_2, RT::kSNOW_SPECALPHA, RT::kSNOW_SWAP, RT::kSHADOW_MASK, RT::kSSR, RT::kSSR_RAW, RT::kSSR_BLURRED0,
+			RT::kUNDERWATER_MASK };
+		static constexpr std::array kWorldDepths{ RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY,
+			RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY };
+		const auto& settings = detail::Set().sizeSettings;
+		const auto atDisplay = SizesFor({ a_display[0], a_display[1] }, settings);
+		const auto atRender = SizesFor({ a_render[0], a_render[1] }, settings);
+		auto table = a_recorded;
+		// A target the engine never made (width 0) stays unmade. One made at the engine's own size for the display takes its size for
+		// the render size; one CS or another plugin sized otherwise (the G-buffer's full-size _DOWNSCALED targets) scales with the
+		// screen, rounded up.
+		const auto scale = [](std::uint32_t a_size, std::uint32_t a_from, std::uint32_t a_to) {
+			const auto scaled = (static_cast<std::uint64_t>(a_size) * a_to + a_from - 1) / a_from;
+			return static_cast<std::uint32_t>((std::max<std::uint64_t>)(scaled, 1));
+		};
+		const auto resize = [&](Shape& a_shape, const Extent2D& a_stock, const Extent2D& a_size) {
+			if (!a_shape.width)
+				return;
+			if (a_stock.width == a_shape.width && a_stock.height == a_shape.height && a_size.width) {
+				a_shape.width = a_size.width;
+				a_shape.height = a_size.height;
+				return;
+			}
+			a_shape.width = scale(a_shape.width, a_display[0], a_render[0]);
+			a_shape.height = scale(a_shape.height, a_display[1], a_render[1]);
+		};
+		for (const auto i : kWorldColours)
+			resize(table.colours[i], atDisplay.colours[i], atRender.colours[i]);
+		for (const auto i : kWorldDepths)
+			resize(table.depths[i], atDisplay.depths[i], atRender.depths[i]);
+		return table;
+	}
 }

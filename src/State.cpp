@@ -8,6 +8,8 @@
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "Snapshot/SideEffects.h"
+#include "Snapshot/FrameCamera.h"
+#include "RenderGraph/Frame/Variables.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1841,6 +1843,27 @@ void State::SetAdapterDescription(const std::wstring& description)
 	adapterDescription = converter.to_bytes(description);
 }
 
+float4 State::SharedBufferDim()
+{
+	auto size = Util::DisplaySize();
+	// Native mode's world draws into render-sized targets: its passes see the render size until the upscale.
+	if (RenderGraph::Frame::Vars::WorldAtRender() && !Snapshot::FrameCamera::FullResolution()) {
+		size = Util::ConvertToDynamic(size, true);
+		size = float2(std::round(size.x), std::round(size.y));
+	}
+	return { size.x, size.y, 1.0f / size.x, 1.0f / size.y };
+}
+
+void State::RefreshBufferDim()
+{
+	const auto dim = SharedBufferDim();
+	if (dim == lastSharedData.BufferDim)
+		return;
+	sharedData.BufferDim = dim;
+	lastSharedData.BufferDim = dim;
+	sharedDataCB->Update(sharedData);
+}
+
 void State::UpdateSharedData(bool a_inWorld)
 {
 	ZoneScopedN("CS.State.UpdateSharedData");
@@ -1883,7 +1906,7 @@ void State::UpdateSharedData(bool a_inWorld)
 
 		data.CameraData = Util::GetCameraData();
 		const auto display = Util::DisplaySize();
-		data.BufferDim = float4{ display.x, display.y, 1.0f / display.x, 1.0f / display.y };
+		data.BufferDim = SharedBufferDim();
 		data.Timer = Timer();
 
 		auto temporal = Util::GetTemporal();

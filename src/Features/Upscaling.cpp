@@ -1062,6 +1062,7 @@ void Upscaling::PostDisplay()
 	CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->UpdateViewPort(0, 0, 1);
 	UpdateCameraData();
 	Snapshot::FrameCamera::OnFullResolution(true);
+	globals::state->RefreshBufferDim();
 }
 
 bool Upscaling::IsUpscalingActive() const
@@ -1228,6 +1229,7 @@ void Upscaling::PerformUpscaling()
 
 	UpdateCameraData();
 	Snapshot::FrameCamera::OnFullResolution();
+	globals::state->RefreshBufferDim();
 }
 
 Upscaling::JitterCB Upscaling::DepthUpscaleConstants()
@@ -1481,6 +1483,12 @@ void Upscaling::AroundEndOfFrame(const std::function<void()>& a_effects)
 			upscaling.PerformUpscaling();
 		} else
 			NoteEvaluateLag();
+	}
+	// A world smaller than the display that the upscaler did not draw this frame: the display pair is sampled from it, and what draws after
+	// reads the display size.
+	if (ORGUpscaling::Get().RunDisplay()) {
+		Snapshot::FrameCamera::OnFullResolution();
+		globals::state->RefreshBufferDim();
 	}
 
 	// As the post chain's description (PostChain::Read): a suspended upscaler suspends TAA too, so the end-of-frame effects and the

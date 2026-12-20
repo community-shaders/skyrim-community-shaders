@@ -1236,10 +1236,9 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			if (a_depth) {
 				surface->depth = DepthTextureOf(a_depth);
 				if (surface->depth) {
-					D3D11_TEXTURE2D_DESC depthDesc{};
-					a_depth->GetDesc(&depthDesc);
-					surface->width = std::min(surface->width, depthDesc.Width);
-					surface->height = std::min(surface->height, depthDesc.Height);
+					// The graph texture's size: after the upscale main depth stands for the display-sized DisplayDepth.
+					surface->width = std::min(surface->width, surface->depth.Width());
+					surface->height = std::min(surface->height, surface->depth.Height());
 					surface->depthFormat = surface->depth.Format();
 				}
 			}
@@ -1332,10 +1331,8 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			surface.width = desc.Width;
 			surface.height = desc.Height;
 			if (depthTexture && surface.depth) {
-				D3D11_TEXTURE2D_DESC depthDesc{};
-				depthTexture->GetDesc(&depthDesc);
-				surface.width = std::min(surface.width, depthDesc.Width);
-				surface.height = std::min(surface.height, depthDesc.Height);
+				surface.width = std::min(surface.width, surface.depth.Width());
+				surface.height = std::min(surface.height, surface.depth.Height());
 			}
 			logger::info("[ORG] Scaleform: the {} texture was made again ({}x{}); its surface draws it as the slot's next version, nothing is built",
 				RoleName(a_role), desc.Width, desc.Height);
@@ -1343,21 +1340,25 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		}
 
 		/**
-		 * @brief After an adoption: the book's surfaces take their targets' new versions once no book needs the old ones. A surface holds
-		 * its textures, and one nothing draws onto would keep the replaced versions until the next book. While a book has its memory
-		 * the display does this (SurfaceFor), since a repeated render can still name the version before.
+		 * @brief After an adoption: the role surfaces take their targets' new engine objects, so they stop holding the replaced versions.
+		 * A surface keeps its colour and depth objects to know them again, and one nothing draws onto would keep them until its next
+		 * display: the world's targets get new versions whenever the render size changes. The books wait until no book needs the old
+		 * ones; while a book has its memory the display does this (SurfaceFor), since a repeated render can still name the version before.
 		 */
-		void ReleaseBookTextures(PathState& a_state)
+		void ReleaseReplacedTextures(PathState& a_state)
 		{
-			if (::RenderGraph::Frame::MemoryDemand::Held(::RenderGraph::Frame::MemoryDemand::Use::Book))
-				return;
+			const bool booksHeld = ::RenderGraph::Frame::MemoryDemand::Held(::RenderGraph::Frame::MemoryDemand::Use::Book);
 			for (const auto role : kRoles) {
-				if (!IsBook(role))
+				if (booksHeld && IsBook(role))
 					continue;
 				DXGI_FORMAT format{};
 				const auto texture = RoleTexture(role, format);
-				if (texture && !Find(a_state, texture.get()))
-					(void)RefreshSurface(a_state, role, { texture.get(), format });
+				if (!texture)
+					continue;
+				const auto found = std::ranges::find_if(a_state.surfaces, [&](const auto& a_surface) { return a_surface->scratch < 0 && a_surface->role == role; });
+				if (found != a_state.surfaces.end() && (*found)->colourTexture.get() == texture.get() && (*found)->depthTexture.get() == RoleDepth(role))
+					continue;
+				(void)RefreshSurface(a_state, role, { texture.get(), format });
 			}
 		}
 
@@ -1382,6 +1383,11 @@ namespace RenderGraph::Engine::Scaleform::Passes
 					a_reason = "a render target view in another format than its surface's";
 					return nullptr;
 				}
+				// The engine's main depth object is made again for each new shape of the world's depth (the render size follows the
+				// upscaler), while its graph texture after the upscale stays the display pair's.
+				if (a_needsDepth && surface->Masks() && a_display.depth && a_display.depth != surface->depthTexture.get() &&
+					DepthTextureOf(a_display.depth) == surface->depth)
+					surface->depthTexture.copy_from(a_display.depth);
 				if (a_needsDepth && (!surface->Masks() || a_display.depth != surface->depthTexture.get())) {
 					a_reason = "a mask on a depth-stencil other than kMAIN's, or one the graph cannot import";
 					return nullptr;
@@ -1551,7 +1557,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			RenderGraph::Fatal("Scaleform", "none of the surfaces' targets can be imported");
 		DeclareInterfaceClient(state);
 		// After the engine target set's own listener, which points the engine's targets at the new versions.
-		::RenderGraph::Frame::Revision::OnVersionsAdopted([&state] { ReleaseBookTextures(state); });
+		::RenderGraph::Frame::Revision::OnVersionsAdopted([&state] { ReleaseReplacedTextures(state); });
 		state.setUp = true;
 		logger::info("[ORG] Scaleform: on; the client joins the Interface graph with the first revision");
 	}
