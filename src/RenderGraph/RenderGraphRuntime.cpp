@@ -726,6 +726,10 @@ void RenderGraphRuntime::InstallHostCallbacks(std::unique_ptr<Impl>& state)
 		state->startupTimestampMode = org::RecordingTimestampMode::Lists;
 	state->timestampModeForced = Switches::IsSet("CS_ORG_RECORDING_TIMESTAMPS");
 	state->host->SetRecordingTimestampMode(state->startupTimestampMode);
+	// ORG's shared pass-timing pools only while some timestamp mode is on (FollowProfilerTimestamps keeps them in step).
+	if (state->orgRuntime)
+		if (const auto& statistics = state->orgRuntime->Statistics())
+			statistics->SetSharedTimestamps(state->startupTimestampMode != org::RecordingTimestampMode::Off);
 	state->host->SetCompletedFrameCallback([self = state.get()](std::uint64_t a_frameNumber, const org::runtime::IStatisticsService& a_stats) {
 		self->OnCompletedFrame(a_frameNumber, a_stats);
 	});

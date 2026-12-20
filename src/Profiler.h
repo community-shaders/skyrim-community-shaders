@@ -173,8 +173,15 @@ public:
 		while (current < until && !activeUntilFrame.compare_exchange_weak(current, until, std::memory_order_relaxed)) {
 		}
 	}
-	/** @brief True while a consumer asked for timings within its KeepActive window. */
-	bool IsActive() const { return frameCounter.load(std::memory_order_relaxed) <= activeUntilFrame.load(std::memory_order_relaxed); }
+	/**
+	 * @brief True while a consumer asked for timings within its KeepActive window. Never before the first KeepActive: frame 0
+	 * would otherwise read as inside an empty window, and the render graph would time every kept recording while a session loads.
+	 */
+	bool IsActive() const
+	{
+		const uint64_t until = activeUntilFrame.load(std::memory_order_relaxed);
+		return until && frameCounter.load(std::memory_order_relaxed) <= until;
+	}
 
 	/**
 	 * @brief Adds GPU time measured outside the D3D11 queries: the render graph's pass timestamps, and the
