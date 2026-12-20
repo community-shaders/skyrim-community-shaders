@@ -417,20 +417,29 @@ float ShoreDirectionalShadow(float3 positionWS)
 #endif
 
 #if defined(WATER_EFFECTS)
-	// Exterior only: interiors have no world water data, and the flowmap fallback would read exterior water at interior coordinates.
-	if (depth < 1.0 && !SharedData::InInterior) {
-		float3 shadowWaterPos;
-		float3 shoreCaustics = WaterEffects::ComputeCausticsAboveWater(positionWS.xyz, normalWS, shadowWaterPos);
-		if (any(shoreCaustics > 0.0)) {
-			shoreCaustics *= ShoreDirectionalShadow(shadowWaterPos);
-			color += shoreCaustics * ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
+	// Reflected light travels upward, so both reflected-caustics paths skip up-facing receivers.
+	if (depth < 1.0 && !(normalWS.z > 0.35)) {
+		// Exterior only: interiors have no world water data, and the flowmap fallback would read exterior water at interior coordinates.
+		float3 shoreCaustics = 0.0.xxx;
+		bool hasShoreCaustics = false;
+		if (!SharedData::InInterior) {
+			float3 shadowWaterPos;
+			const float3 shore = WaterEffects::ComputeCausticsAboveWater(positionWS.xyz, normalWS, shadowWaterPos);
+			if (any(shore > 0.0)) {
+				shoreCaustics = shore * ShoreDirectionalShadow(shadowWaterPos);
+				hasShoreCaustics = true;
+			}
 		}
-	}
 
-	if (depth < 1.0) {
-		float3 pointCaustics = WaterEffects::ComputePointLightCaustics(positionWS.xyz, normalWS);
-		if (any(pointCaustics > 0.0))
-			color += pointCaustics * ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
+		const float3 pointCaustics = WaterEffects::ComputePointLightCaustics(positionWS.xyz, normalWS);
+		const bool hasPointCaustics = any(pointCaustics > 0.0);
+		if (hasShoreCaustics || hasPointCaustics) {
+			const float3 linearAlbedo = ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
+			if (hasShoreCaustics)
+				color += shoreCaustics * linearAlbedo;
+			if (hasPointCaustics)
+				color += pointCaustics * linearAlbedo;
+		}
 	}
 #endif
 

@@ -59,17 +59,25 @@ Texture2D<float> ShoreWaterHeightfield : register(t75);
 
 static const float SHORE_NO_WATER_HEIGHT = -1.0e38;  // at or below: no water
 
-bool TryGetWaterSurfaceZ(float2 absoluteWorldXY, out float waterZAbsolute)
+// Mask slot and texel for an absolute world point. Shared by the heightfield, velocity, and
+// per-cell record lookups so they compute the cell math once per point.
+void GetWaterMaskTexel(float2 absoluteWorldXY, out int2 slot, out int2 texel)
 {
-	waterZAbsolute = 0.0;
-
 	float2 cellUV = absoluteWorldXY / 4096.0;
 	float2 cell = floor(cellUV);
 	float2 fracUV = cellUV - cell;
 
 	// Must match MaskSlotOf on the CPU, negative cells included.
-	int2 slot = int2(cell) & 31;
-	int2 texel = slot * 64 + min(int2(fracUV * 64.0), 63);
+	slot = int2(cell) & 31;
+	texel = slot * 64 + min(int2(fracUV * 64.0), 63);
+}
+
+bool TryGetWaterSurfaceZ(float2 absoluteWorldXY, out float waterZAbsolute)
+{
+	waterZAbsolute = 0.0;
+
+	int2 slot, texel;
+	GetWaterMaskTexel(absoluteWorldXY, slot, texel);
 	float surfaceZ = ShoreWaterHeightfield.Load(int3(texel, 0));
 	if (surfaceZ <= SHORE_NO_WATER_HEIGHT)
 		return false;
@@ -83,11 +91,8 @@ Texture2D<float2> ShoreWaterVelocity : register(t104);
 
 float2 GetWaterVelocity(float2 absoluteWorldXY)
 {
-	float2 cellUV = absoluteWorldXY / 4096.0;
-	float2 cell = floor(cellUV);
-	float2 fracUV = cellUV - cell;
-	int2 slot = int2(cell) & 31;
-	int2 texel = slot * 64 + min(int2(fracUV * 64.0), 63);
+	int2 slot, texel;
+	GetWaterMaskTexel(absoluteWorldXY, slot, texel);
 	return ShoreWaterVelocity.Load(int3(texel, 0));
 }
 
@@ -204,38 +209,34 @@ bool ShoreBvhSegmentBlocked(float3 from, float3 to, float startPad = SHORE_BVH_E
 
 static const float SHORE_HEIGHT_UNQUERIED = -3.35e38;  // at or below: slot not queried
 
-bool GetCellWaterData(float2 absoluteWorldXY, out float waterZAbsolute, out bool tileValid)
+// A built tile is authoritative. Otherwise record height + flowmap presence.
+// cellDataValid and tileValid report what the per-cell record said, so the caller can tell a
+// dry built tile (authoritative) from missing cell data without re-reading the texture.
+bool TryGetWaterAt(float2 absoluteWorldXY, out float waterZAbsolute, out bool cellDataValid, out bool tileValid)
 {
 	waterZAbsolute = 0.0;
+	cellDataValid = false;
 	tileValid = false;
 
 	if (ShoreCausticsFrame.y < 0.5)
 		return false;
 
-	float2 cellUV = absoluteWorldXY / 4096.0;
-	float2 cell = floor(cellUV);
-	int2 slot = int2(cell) & 31;
+	int2 slot, texel;
+	GetWaterMaskTexel(absoluteWorldXY, slot, texel);
 	float2 heightValidity = ShoreWaterHeight.Load(int3(slot, 0));
 	if (heightValidity.x <= SHORE_HEIGHT_UNQUERIED)
 		return false;
+	cellDataValid = true;
 
-	waterZAbsolute = heightValidity.x;
+	const float cellZAbsolute = heightValidity.x;
 	tileValid = heightValidity.y > 0.5;
-	return true;
-}
-
-// A built tile is authoritative. Otherwise record height + flowmap presence.
-bool TryGetWaterAt(float2 absoluteWorldXY, out float waterZAbsolute)
-{
-	waterZAbsolute = 0.0;
-
-	float cellZAbsolute;
-	bool tileValid;
-	if (!GetCellWaterData(absoluteWorldXY, cellZAbsolute, tileValid))
-		return false;
-
-	if (tileValid)
-		return TryGetWaterSurfaceZ(absoluteWorldXY, waterZAbsolute);
+	if (tileValid) {
+		float surfaceZ = ShoreWaterHeightfield.Load(int3(texel, 0));
+		if (surfaceZ <= SHORE_NO_WATER_HEIGHT)
+			return false;
+		waterZAbsolute = surfaceZ;
+		return true;
+	}
 
 	// No tile: heightfield is untrusted, and placed volumes stay invisible.
 	if (cellZAbsolute <= SHORE_NO_WATER_HEIGHT)
@@ -260,12 +261,17 @@ bool HasExposedWater(float2 absoluteWorldXY)
 // A built tile is authoritative: reject when its texel is dry or far from the expected plane.
 bool BuiltTileRejectsPoint(float2 absoluteWorldXY, float surfaceZ)
 {
-	float cellZAbsolute;
-	bool tileValid;
-	if (!GetCellWaterData(absoluteWorldXY, cellZAbsolute, tileValid) || !tileValid)
+	if (ShoreCausticsFrame.y < 0.5)
 		return false;
-	float texelZAbsolute;
-	return !TryGetWaterSurfaceZ(absoluteWorldXY, texelZAbsolute) || abs(texelZAbsolute - surfaceZ) > 8.0;
+
+	int2 slot, texel;
+	GetWaterMaskTexel(absoluteWorldXY, slot, texel);
+	float2 heightValidity = ShoreWaterHeight.Load(int3(slot, 0));
+	if (heightValidity.x <= SHORE_HEIGHT_UNQUERIED || !(heightValidity.y > 0.5))
+		return false;
+
+	float texelZAbsolute = ShoreWaterHeightfield.Load(int3(texel, 0));
+	return texelZAbsolute <= SHORE_NO_WATER_HEIGHT || abs(texelZAbsolute - surfaceZ) > 8.0;
 }
 
 namespace WaterEffects
@@ -313,6 +319,7 @@ namespace WaterEffects
 	{
 		float3 direction;
 		float3 color;
+		float3 flatR;  // reflect(direction, up), shared by the facing precheck and flat trace
 		float weight;
 		float blurMultiplier;
 	};
@@ -514,13 +521,13 @@ namespace WaterEffects
 				// The loaded height is a real surface height, so on a flat surface the re-traced point lies on the same plane.
 				// The re-traced point is verified by a second lookup; a miss falls back to the exact b7 rectangle test.
 				float surfaceZAbsolute = 0.0;
-				const bool found = TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, surfaceZAbsolute);
+				bool cellDataValid = false;
+				bool tileValid = false;
+				const bool found = TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, surfaceZAbsolute, cellDataValid, tileValid);
 				if (!found) {
 					// A built mask tile is authoritative: a dry texel means no exposed water at the first
 					// projected point, so skip the surface rectangle scan that otherwise runs per pixel on land.
-					float cellZAbsolute;
-					bool tileValid;
-					if (GetCellWaterData(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, cellZAbsolute, tileValid) && tileValid)
+					if (cellDataValid && tileValid)
 						return false;
 					// Placed basins in dry cells miss the heightfield; the rectangle intersection is already exact.
 					if (!TryRectWaterPoint(worldPosition, reflectedDir, waterPos, waterZ))
@@ -534,7 +541,8 @@ namespace WaterEffects
 					waterPos = worldPosition - reflectedDir * (retraceHeightAbove / reflectedDir.z);
 
 					float verifyZAbsolute;
-					if (!TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, verifyZAbsolute)) {
+					bool verifyCellDataValid, verifyTileValid;
+					if (!TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, verifyZAbsolute, verifyCellDataValid, verifyTileValid)) {
 						// Dry at the re-traced point (e.g. inside the basin stairs). The rectangle fallback must not override this.
 						return false;
 					} else if (abs(verifyZAbsolute - surfaceZAbsolute) > 1.0) {
@@ -574,8 +582,21 @@ namespace WaterEffects
 		return true;
 	}
 
-	// Tilted water normal at one water point, with no texture loads. Callers run the acceptance test on it
-	// before paying for pattern samples.
+	// Tilted water normal at one absolute water point, with no texture loads. Callers run the
+	// acceptance test on it before paying for pattern samples.
+	float3 ComputeWaterNormalAtAbsolute(
+		float2 absoluteWaterXY,
+		float2 flowDir,
+		float flowSpeed,
+		bool flowIsExact,
+		out float2 waterUV)
+	{
+		const float time = SharedData::Timer;
+		waterUV = absoluteWaterXY * 0.005;
+		float2 localFlow = flowIsExact ? flowDir : LocalFlowDirection(absoluteWaterXY, flowDir, time);
+		return GetWaterNormal(waterUV, localFlow, flowSpeed, time);
+	}
+
 	float3 ComputeWaterNormalAt(
 		float2 waterPoint,
 		float2 flowDir,
@@ -583,11 +604,7 @@ namespace WaterEffects
 		bool flowIsExact,
 		out float2 waterUV)
 	{
-		const float time = SharedData::Timer;
-		float2 absoluteWaterXY = waterPoint + FrameBuffer::CameraPosAdjust.xy;
-		waterUV = absoluteWaterXY * 0.005;
-		float2 localFlow = flowIsExact ? flowDir : LocalFlowDirection(absoluteWaterXY, flowDir, time);
-		return GetWaterNormal(waterUV, localFlow, flowSpeed, time);
+		return ComputeWaterNormalAtAbsolute(waterPoint + FrameBuffer::CameraPosAdjust.xy, flowDir, flowSpeed, flowIsExact, waterUV);
 	}
 
 	// Facing acceptance and reach fade for one reflected ray. Zero when the receiver cannot be lit.
@@ -683,6 +700,7 @@ namespace WaterEffects
 	{
 		light.direction = 0.0.xxx;
 		light.color = 0.0.xxx;
+		light.flatR = 0.0.xxx;
 		light.weight = 0.0;
 		light.blurMultiplier = 1.0;
 		score = 0.0;
@@ -702,6 +720,7 @@ namespace WaterEffects
 
 		light.direction = dir;
 		light.color = color;
+		light.flatR = reflect(dir, float3(0.0, 0.0, 1.0));
 		light.weight = saturate(1.0 - saturate(noonFade) * elevation * elevation);
 		score = luminance * light.weight;
 		return true;
@@ -712,10 +731,9 @@ namespace WaterEffects
 	{
 		if (!hasLight || light.weight <= 0.0)
 			return false;
-		float3 flatR = reflect(light.direction, float3(0.0, 0.0, 1.0));
-		if (flatR.z <= 0.05)
+		if (light.flatR.z <= 0.05)
 			return false;
-		return dot(worldNormal, -flatR) > -0.5;
+		return dot(worldNormal, -light.flatR) > -0.5;
 	}
 
 	float3 ComputeCausticsAboveWater(
@@ -723,11 +741,9 @@ namespace WaterEffects
 		float3 worldNormal,
 		out float3 outShadowWaterPos)
 	{
+		// Caller gates worldNormal.z <= 0.35: reflected light travels upward, so up-facing receivers
+		// cannot receive it. OutShadowWaterPos receives the water point the sun shadow is tested at.
 		outShadowWaterPos = worldPosition;
-
-		// Reflected light travels upward, so up-facing receivers cannot receive it.
-		if (worldNormal.z > 0.35)
-			return 0.0.xxx;
 
 		const float2 fallbackFlowDir = SHORE_FALLBACK_FLOW_DIR;
 		const float fallbackFlowSpeed = 1.0;
@@ -789,7 +805,7 @@ namespace WaterEffects
 		if (!anyLightReachable)
 			return 0.0.xxx;
 
-		float3 primaryReflected = reflect(primaryLight.direction, float3(0.0, 0.0, 1.0));
+		float3 primaryReflected = primaryLight.flatR;
 
 		if (!LightPassesFacingPrecheck(sunLight, hasSun, worldNormal) &&
 			!LightPassesFacingPrecheck(masserLight, hasMasser, worldNormal) &&
@@ -811,18 +827,12 @@ namespace WaterEffects
 
 		// Local flow direction and speed drive the water normal and the pattern drift.
 		// Acceptance first, on the tilted normal at the primary water point. Pattern loads run only for receivers some light can light.
-		float2 primaryWpos = worldPosition.xy - primaryReflected.xy * (heightAbove / primaryReflected.z);
-
-		// Receiver-leg occlusion: water and receiver are absolute world positions for the BVH.
-		if (ShoreBvhParams.x > 0.5) {
-			const float3 waterAbs = float3(primaryWpos + FrameBuffer::CameraPosAdjust.xy, src.waterZ + FrameBuffer::CameraPosAdjust.z);
-			const float3 receiverAbs = worldPosition + FrameBuffer::CameraPosAdjust.xyz;
-			if (ShoreBvhSegmentBlocked(waterAbs, receiverAbs, SHORE_BVH_EPSILON, SHORE_BVH_RECEIVER_PAD, worldNormal))
-				return 0.0.xxx;
-		}
+		const float primaryRayLength = heightAbove / primaryReflected.z;
+		float2 primaryWpos = worldPosition.xy - primaryReflected.xy * primaryRayLength;
+		const float2 primaryAbsXY = primaryWpos + FrameBuffer::CameraPosAdjust.xy;
 
 		float2 waterUV;
-		float3 waterNormal = ComputeWaterNormalAt(primaryWpos, src.flowDir, src.flowSpeed, src.flowIsExact, waterUV);
+		float3 waterNormal = ComputeWaterNormalAtAbsolute(primaryAbsXY, src.flowDir, src.flowSpeed, src.flowIsExact, waterUV);
 
 		// One pattern sample at the primary light's water point, reused for every light.
 		// Secondary lights keep their own colour, weight, fade, and acceptance. Cache each
@@ -839,22 +849,28 @@ namespace WaterEffects
 		if (sunAccept <= 0.0 && masserAccept <= 0.0 && secundaAccept <= 0.0)
 			return 0.0.xxx;
 
-		// Incoming-leg occlusion: solid static ground can lack the cast-shadow flag, so it never enters
-		// the sun shadow map. Test the light-to-water leg against the same world-space occluder BVH.
+		// Occluder tests run only for accepted receivers, and both legs share the water point.
+		// Water and receiver are absolute world positions for the BVH.
 		if (ShoreBvhParams.x > 0.5) {
-			const float3 waterAbs = float3(primaryWpos + FrameBuffer::CameraPosAdjust.xy, src.waterZ + FrameBuffer::CameraPosAdjust.z);
+			const float3 waterAbs = float3(primaryAbsXY, src.waterZ + FrameBuffer::CameraPosAdjust.z);
+			const float3 receiverAbs = worldPosition + FrameBuffer::CameraPosAdjust.xyz;
+			if (ShoreBvhSegmentBlocked(waterAbs, receiverAbs, SHORE_BVH_EPSILON, SHORE_BVH_RECEIVER_PAD, worldNormal))
+				return 0.0.xxx;
+
+			// Incoming-leg occlusion: solid static ground can lack the cast-shadow flag, so it never enters
+			// the sun shadow map. Test the light-to-water leg against the same world-space occluder BVH.
 			const float3 toLight = -primaryLight.direction;
 			if (ShoreBvhSegmentBlocked(waterAbs, waterAbs + toLight * SHORE_BVH_SUN_LENGTH, SHORE_BVH_EPSILON, 0.0))
 				return 0.0.xxx;
 		}
 
 		// Factual water plane motion from the water form's normal-layer scroll, converted to caustic UV/world.
-		const float2 waterVelocity = GetWaterVelocity(primaryWpos + FrameBuffer::CameraPosAdjust.xy);
+		const float2 waterVelocity = GetWaterVelocity(primaryAbsXY);
 		const float2 panOffset = waterVelocity * (SharedData::Timer * CAUSTICS_UV_SCALE);
 
 		float3 patternColor = SampleCausticsPattern(
 			waterUV,
-			heightAbove / primaryReflected.z,
+			primaryRayLength,
 			panOffset,
 			primaryLight.blurMultiplier,
 			CausticsScreenMip(worldPosition, worldNormal, 1.0, primaryReflected.xy / max(primaryReflected.z, 0.05)));
@@ -867,9 +883,8 @@ namespace WaterEffects
 		if (hasSecunda)
 			total += patternColor * secundaLight.color * secundaLight.weight * secundaFade * secundaAccept;
 
-		float3 primaryFlatR = reflect(primaryLight.direction, float3(0.0, 0.0, 1.0));
-		if (primaryFlatR.z > 0.05) {
-			float3 shadowPos = worldPosition - primaryFlatR * (heightAbove / primaryFlatR.z);
+		if (primaryReflected.z > 0.05) {
+			float3 shadowPos = worldPosition - primaryReflected * primaryRayLength;
 			outShadowWaterPos = float3(shadowPos.xy, src.waterZ);
 		} else {
 			// Very low light: the trace is unstable. Shadow the primary water point instead of the receiver.
@@ -880,12 +895,9 @@ namespace WaterEffects
 	}
 
 		// World-space only. The composite applies the sun shadow.
+		// Caller gates worldNormal.z <= 0.35: reflected light travels upward.
 		float3 ComputePointLightCaustics(float3 worldPosition, float3 worldNormal)
 		{
-			// Reflected light travels upward, so up-facing receivers cannot receive it.
-			if (worldNormal.z > 0.35)
-				return 0.0.xxx;
-
 			const int lightCount = (int)ShorePointCounts.x;
 			if (lightCount <= 0)
 				return 0.0.xxx;
@@ -900,6 +912,9 @@ namespace WaterEffects
 			float bestScore = 0.0;
 			float3 bestL = 0.0.xxx;
 			float3 bestW = 0.0.xxx;
+			float3 bestToWater = 0.0.xxx;
+			float3 bestLightDir = 0.0.xxx;
+			float bestRayLength = 0.0;
 			float3 bestLightColor = 0.0.xxx;
 			float bestSurfaceZ = 0.0;
 			float bestReceiverAbove = 0.0;
@@ -933,13 +948,13 @@ namespace WaterEffects
 					const float surfaceZ = params.x;
 					const float lightAbove = params.y;
 					const float receiverAbove = P.z - surfaceZ;
-					if (receiverAbove < MIN_RECEIVER_HEIGHT)
+					if (receiverAbove < MIN_RECEIVER_HEIGHT || receiverAbove >= reach2)
 						continue;
 
 					// Mirror light is at (L.xy, 2 * surfaceZ - L.z); intersecting its ray to P
 					// with the plane gives W.xy = lerp(L.xy, P.xy, lightAbove / (receiverAbove + lightAbove)).
 					const float denom = receiverAbove + lightAbove;
-					const float2 q = (L.xy - surfaceSlot.xy) * denom + (P.xy - L.xy) * lightAbove;
+					const float2 q = (L.xy - surfaceSlot.xy) * denom + fromLight.xy * lightAbove;
 					if (!SurfaceContainsScaled(surfaceSlot, params.z, pair.Rotation, q, denom))
 						continue;
 					const float invDenom = 1.0 / denom;
@@ -963,7 +978,7 @@ namespace WaterEffects
 					const float3 lightDir = toWater / legLength;
 					const float3 flatR = float3(lightDir.x, lightDir.y, -lightDir.z);
 					const float flatFacing = dot(worldNormal, -flatR);
-					if (flatFacing < -0.72 || receiverAbove >= reach2)
+					if (flatFacing < -0.72)
 						continue;
 					const float proxyAcceptance = saturate(flatFacing + 0.75);
 					const float proxyRayLength = receiverAbove / max(flatR.z, 0.05);
@@ -985,6 +1000,9 @@ namespace WaterEffects
 					bestScore = score;
 					bestL = L;
 					bestW = W;
+					bestToWater = toWater;
+					bestLightDir = lightDir;
+					bestRayLength = proxyRayLength;
 					bestLightColor = lightBase * reachFade;
 					bestSurfaceZ = surfaceZ;
 					bestReceiverAbove = receiverAbove;
@@ -996,9 +1014,6 @@ namespace WaterEffects
 			if (!hasBest)
 				return 0.0.xxx;
 
-			const float3 bestToWater = bestW - bestL;
-			const float bestLegLength = length(bestToWater);
-			const float3 bestLightDir = bestToWater / bestLegLength;
 			float2 bestWaterUV;
 			const float3 waterNormal = ComputeWaterNormalAt(
 				bestW.xy - FrameBuffer::CameraPosAdjust.xy, fallbackFlowDir, fallbackFlowSpeed, true, bestWaterUV);
@@ -1008,7 +1023,7 @@ namespace WaterEffects
 			if (bestAcceptance <= 0.0)
 				return 0.0.xxx;
 
-			const float flatRayLength = (P.z - bestSurfaceZ) / max(-bestLightDir.z, 0.05);
+			const float flatRayLength = bestRayLength;
 
 			// One syntactic call site keeps the two point-light legs from duplicating the traversal in fxc.
 			[loop] for (uint leg = 0; leg < 2; ++leg) {
@@ -1024,7 +1039,7 @@ namespace WaterEffects
 			const float2 waterVelocity = GetWaterVelocity(bestW.xy);
 			const float2 panOffset = waterVelocity * (SharedData::Timer * CAUSTICS_UV_SCALE);
 			const float mirrorZ = 2.0 * bestSurfaceZ - bestL.z;
-			const float2 traceShear = -(bestW.xy - bestL.xy) / max(P.z - mirrorZ, 1.0);
+			const float2 traceShear = -bestToWater.xy / max(P.z - mirrorZ, 1.0);
 
 			const float3 patternColor = SampleCausticsPattern(
 				bestWaterUV, flatRayLength, panOffset, 1.0,
