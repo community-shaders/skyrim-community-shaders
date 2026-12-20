@@ -354,6 +354,6 @@ namespace SceneRenderer::LoadedCapture
 		[[maybe_unused]] const bool g_loadedCaptureHolders = Snapshot::Holders::Register({ .name = "DCLF.LoadedCapture", .bound = Snapshot::Holders::Bound::World,
 			.side = Snapshot::Holders::Side::Any,
 			.count = [] { return Snapshot::Holders::Count{ .items = Waiting().Size(), .bytes = Waiting().Bytes() }; },
-			.holds = "a loaded root's captured subtree waiting for a batch, and its pins" });
+			.holds = "a loaded root's captured subtree waiting for a batch, and its pins", .end = &Clear, .order = Snapshot::Holders::EndOrder::LoadedCapture });
 	}
 }

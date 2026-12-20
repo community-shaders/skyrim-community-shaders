@@ -2,6 +2,7 @@
 // TreeAnimation.h describes it.
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeAnimation.h"
 #include "Snapshot/Holders.h"
+#include "SceneRenderer/Handoff/EntryOwnership.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeList.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWalk.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
@@ -333,7 +334,7 @@ namespace DCLF::Features::TreeWind
 		[[maybe_unused]] const bool g_treeAnimationHolders = Snapshot::Holders::Register({ .name = "DCLF.TreeAnimation.OwnedTrees", .bound = Snapshot::Holders::Bound::World,
 			.side = Snapshot::Holders::Side::Game,
 			.count = [] { return Snapshot::Holders::Count{ .items = TreeAnimation::OwnedCount() }; },
-			.holds = "a tree node DCLF animates, held while owned" });
+			.holds = "a tree node DCLF animates, held while owned", .end = &SceneRenderer::EntryOwnership::EndWorld, .order = Snapshot::Holders::EndOrder::EntryOwnership });
 
 		void RootsChanged(const Api::OwnedRootsChange& a_change)
 		{

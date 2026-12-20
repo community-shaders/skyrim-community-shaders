@@ -1080,7 +1080,8 @@ namespace SceneRenderer
 	{
 		::Snapshot::Holders::Register({ .name = "DCLF.SceneSnapshots", .bound = ::Snapshot::Holders::Bound::World, .side = ::Snapshot::Holders::Side::Any,
 			.count = [] { return ::Snapshot::Holders::Count{ .items = ::Snapshot::Holders::Live<Impl::SceneSnapshot>::Alive() }; },
-			.holds = "a built scene snapshot: its publication, draws and view batches" });
+			.holds = "a built scene snapshot: its publication, draws and view batches", .end = [] { Get().LeaveWorldWrites(); },
+			.order = ::Snapshot::Holders::EndOrder::IndirectDrawsWrites });
 		::Snapshot::Holders::Register({ .name = "DCLF.IndirectDraws.Adopted", .bound = ::Snapshot::Holders::Bound::World, .side = ::Snapshot::Holders::Side::Render,
 			.count = [] {
 				const auto* s = Get().impl.get();
@@ -1088,7 +1089,13 @@ namespace SceneRenderer
 					return ::Snapshot::Holders::Count{};
 				return ::Snapshot::Holders::Count{ .items = (s->adoptedSnapshot ? 1u : 0u) + (s->installedPayload ? 1u : 0u) + (s->installedDraws ? 1u : 0u) };
 			},
-			.holds = "the render side's adopted scene snapshot, installed payload and draws" });
+			.holds = "the render side's adopted scene snapshot, installed payload and draws",
+			.end =
+				[] {
+					Get().LeaveWorld();
+					Get().LeaveWorldVisibility();
+				},
+			.endSide = ::Snapshot::Holders::Side::Render, .order = ::Snapshot::Holders::EndOrder::IndirectDraws });
 		::Snapshot::Holders::Register({ .name = "DCLF.CommitStagedPool", .bound = ::Snapshot::Holders::Bound::Process, .side = ::Snapshot::Holders::Side::Render,
 			.count = [] {
 				const auto* s = Get().impl.get();

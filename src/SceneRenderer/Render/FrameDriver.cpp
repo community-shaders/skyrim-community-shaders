@@ -433,8 +433,6 @@ namespace SceneRenderer
 	void FrameDriver::MakeTicket(std::uint64_t a_snapshot, bool a_takeScene)
 	{
 		::Snapshot::Holders::Begin(::Snapshot::Holders::Scope::World);
-		if (outOfWorld.exchange(false, std::memory_order_acq_rel))
-			Scene::Coordinator::Get().EnterWorld();
 		auto previous = std::move(gameTicket);
 		{
 			const StallProbe::SlowScope slow("dclf: ticket", nullptr, kPartUs);
@@ -801,20 +799,31 @@ namespace SceneRenderer
 
 	void FrameDriver::LeaveWorld()
 	{
-		if (outOfWorld.exchange(true, std::memory_order_acq_rel))
-			return;
-		::Snapshot::Holders::End(::Snapshot::Holders::Scope::World);
+		if (::Snapshot::Holders::End(::Snapshot::Holders::Scope::World))
+			logger::info("[DCLF] the world ended: DCLF lets go of its last world scene");
+	}
+
+	bool FrameDriver::OutOfWorld()
+	{
+		return ::Snapshot::Holders::Left(::Snapshot::Holders::Scope::World);
+	}
+
+	void FrameDriver::EndGameTickets()
+	{
+		auto& driver = Get();
 		// No world frame renders this ticket now, so its scene goes with it rather than back to the post.
 		{
-			std::scoped_lock lock(recentTicketsMutex);
-			leftTickets = std::exchange(recentTickets, {});
+			std::scoped_lock lock(driver.recentTicketsMutex);
+			driver.leftTickets = std::exchange(driver.recentTickets, {});
 		}
-		if (gameTicket) {
-			gameTicket->sceneHanded.store(true, std::memory_order_release);
-			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(gameTicket));
+		if (driver.gameTicket) {
+			driver.gameTicket->sceneHanded.store(true, std::memory_order_release);
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(driver.gameTicket));
 		}
-		Scene::FrameView::Get().LeaveWorldGameSide();
-		EntryOwnership::Get().LeaveWorld();
+	}
+
+	void FrameDriver::EndSceneFragment()
+	{
 		if (const auto stress = ::Snapshot::Holders::StressFrames()) {
 			// Posted again after the render side's own take, which the stress holds back by the same frames.
 			if (auto posted = RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource)) {
@@ -823,13 +832,8 @@ namespace SceneRenderer
 				Snapshot::Retire::Push(Snapshot::Retire::Lane::Frame, std::move(late), Snapshot::Retire::NewestFrame() + 2 * stress);
 			}
 		} else {
-			TakeLeftFragment();
+			Get().TakeLeftFragment();
 		}
-		IndirectDraws::Get().LeaveWorldWrites();
-		Scene::Coordinator::Get().LeaveWorld();
-		FrameValues::Get().LeaveWorld();
-		leavesAsked.fetch_add(1, std::memory_order_acq_rel);
-		logger::info("[DCLF] the world ended: DCLF lets go of its last world scene");
 	}
 
 	namespace
@@ -847,28 +851,29 @@ namespace SceneRenderer
 		}
 	}
 
-	void FrameDriver::LeaveWorldRenderSide()
+	void FrameDriver::EndRenderTickets()
 	{
-		leavesApplied = leavesAsked.load(std::memory_order_acquire);
+		auto& driver = Get();
 		// No render reads these tickets again before a new world's, so what they installed goes now, through the frame lane like the
 		// tickets themselves.
 		{
 			// Snapshots a parked render thread still holds keep the world's last few tickets.
-			std::scoped_lock lock(recentTicketsMutex);
-			for (auto& left : leftTickets)
+			std::scoped_lock lock(driver.recentTicketsMutex);
+			for (auto& left : driver.leftTickets)
 				if (const auto held = std::exchange(left, {}).lock())
 					DropWorldOf(*held);
 		}
-		for (auto* held : { &ticket, &expected })
+		for (auto* held : { &driver.ticket, &driver.expected })
 			if (*held) {
 				DropWorldOf(**held);
 				Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(*held));
 			}
-		renderAdopted.Publish(nullptr);
-		coveredLast.store(0, std::memory_order_release);
-		Scene::FrameView::Get().LeaveWorldRenderSide();
-		IndirectDraws::Get().LeaveWorld();
-		IndirectDraws::Get().LeaveWorldVisibility();
+		driver.renderAdopted.Publish(nullptr);
+		driver.coveredLast.store(0, std::memory_order_release);
+	}
+
+	void FrameDriver::EndCullFrame()
+	{
 		Family::RecentOwners::ReleaseAll();
 		// The newest cull frame keeps its view batches, and through them the scene's draws and tables.
 		if (auto cull = Direct::LatestCullFrame()) {
@@ -879,6 +884,10 @@ namespace SceneRenderer
 		// its own. Both would keep the draws and tables through the menu.
 		FrameValues::Get().SetViewBatches(nullptr);
 		Direct::KickCpuFrameState(nullptr);
+	}
+
+	void FrameDriver::EndWakeScene()
+	{
 		// The publications let go above return the coordinator's retired leases and engine references as the frame lane drops them, which
 		// is after everything pushed before it, so the scene lane takes them in the pass this wakes.
 		struct WakeScene
@@ -890,16 +899,15 @@ namespace SceneRenderer
 			}
 		};
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<const WakeScene>());
-		::Snapshot::Holders::RunEnds(::Snapshot::Holders::Scope::World, ::Snapshot::Holders::Side::Render);
 	}
 
 	void FrameDriver::EndFrame()
 	{
 		// The world ended. Let go once a frame that draws no world ends, since a world frame still running may read the scene.
-		if (leavesApplied != leavesAsked.load(std::memory_order_acquire)) {
+		if (::Snapshot::Holders::EndsDue(::Snapshot::Holders::Scope::World, ::Snapshot::Holders::Side::Render)) {
 			const auto kind = RenderGraph::Frame::Driver::Current().kind;
 			if (kind != RenderGraph::Frame::Kind::World && kind != RenderGraph::Frame::Kind::FrozenWorld)
-				LeaveWorldRenderSide();
+				::Snapshot::Holders::RunEnds(::Snapshot::Holders::Scope::World, ::Snapshot::Holders::Side::Render);
 		}
 		LoadHold::OnFrameEnd();
 		const auto start = std::chrono::steady_clock::now();
@@ -1037,18 +1045,22 @@ namespace SceneRenderer
 	{
 		namespace H = ::Snapshot::Holders;
 		H::Register({ .name = "DCLF.FrameTickets", .bound = H::Bound::World, .side = H::Side::Any,
-			.count = [] { return H::Count{ .items = H::Live<FrameTicket>::Alive() }; }, .holds = "a frame ticket: its installed frame, scene and late-pose plan" });
+			.count = [] { return H::Count{ .items = H::Live<FrameTicket>::Alive() }; }, .holds = "a frame ticket: its installed frame, scene and late-pose plan",
+			.end = &EndRenderTickets, .endSide = H::Side::Render, .order = H::EndOrder::RenderTickets });
 		H::Register({ .name = "DCLF.FrameDriver.GameTicket", .bound = H::Bound::World, .side = H::Side::Game,
-			.count = [] { return H::Count{ .items = Get().gameTicket ? 1u : 0u }; }, .holds = "the game side's newest ticket" });
+			.count = [] { return H::Count{ .items = Get().gameTicket ? 1u : 0u }; }, .holds = "the game side's newest ticket", .end = &EndGameTickets,
+			.order = H::EndOrder::GameTickets });
 		H::Register({ .name = "DCLF.FrameDriver.RenderTickets", .bound = H::Bound::World, .side = H::Side::Render,
 			.count = [] { return H::Count{ .items = (Get().ticket ? 1u : 0u) + (Get().expected ? 1u : 0u) }; },
-			.holds = "the render side's ticket and the routed render's expected one" });
+			.holds = "the render side's ticket and the routed render's expected one", .end = &EndRenderTickets, .endSide = H::Side::Render,
+			.order = H::EndOrder::RenderTickets });
 		H::Register({ .name = "DCLF.SceneFragment", .bound = H::Bound::World, .side = H::Side::Any,
 			.count = [] { return H::Count{ .items = RenderGraph::Frame::Revision::FragmentPosted(s_sceneSource) ? 1u : 0u }; },
-			.holds = "a posted scene snapshot and its publication, not taken" });
+			.holds = "a posted scene snapshot and its publication, not taken", .end = &EndSceneFragment, .order = H::EndOrder::SceneFragment });
 		H::Register({ .name = "DCLF.ScenePublication", .bound = H::Bound::World, .side = H::Side::Any,
 			.count = [] { return H::Count{ .items = H::Live<ScenePublication>::Alive() }; },
-			.holds = "a scene publication: tables, lookups, claims, catalog and its retirement hold" });
+			.holds = "a scene publication: tables, lookups, claims, catalog and its retirement hold", .end = &EndWakeScene, .endSide = H::Side::Render,
+			.order = H::EndOrder::WakeScene });
 		return true;
 	}
 

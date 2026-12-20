@@ -51,6 +51,10 @@ namespace SceneRenderer
 		* entries go with the world's candidates.
 		*/
 		void LeaveWorld();
+		/** @brief The World rows' end that calls LeaveWorld (Holders::EndOrder::EntryOwnership). Observers' rows name it too. */
+		static void EndWorld() { Get().LeaveWorld(); }
+		/** @brief Game side: how many roots DCLF owns. */
+		std::size_t OwnedRootCount() const { return ownedRoots.size(); }
 		/** @brief The game half, on install: the joined members' entries are checked for admission. */
 		void NoteJoined(const std::vector<const RE::BSGeometry*>& a_joined);
 		/**

@@ -573,7 +573,7 @@ namespace DCLF::Features::Faces
 	bool FaceSnapshots::RegisterHolders()
 	{
 		// Both lists are the scene walk's: the scene lane's.
-		Snapshot::Holders::Register({ .name = "DCLF.Faces.Records", .bound = Snapshot::Holders::Bound::World, .side = Snapshot::Holders::Side::SceneLane,
+		Snapshot::Holders::Register({ .name = "DCLF.Faces.Records", .bound = Snapshot::Holders::Bound::Record, .side = Snapshot::Holders::Side::SceneLane,
 			.count = [] { return Snapshot::Holders::Count{ .items = Get().impl->live.size() }; }, .holds = "a face record: its head node and shape references" });
 		Snapshot::Holders::Register({ .name = "DCLF.Faces.Retired", .bound = Snapshot::Holders::Bound::Frame, .side = Snapshot::Holders::Side::SceneLane,
 			.count = [] {

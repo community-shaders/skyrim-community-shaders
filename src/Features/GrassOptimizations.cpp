@@ -710,7 +710,7 @@ bool GrassOptimizations::RegisterHolders()
 	Snapshot::Holders::Register({ .name = "Grass.RetiredProxies", .bound = Snapshot::Holders::Bound::Frame, .side = Snapshot::Holders::Side::Render,
 		.count = [] { return Snapshot::Holders::Count{ .items = globals::features::grassOptimizations.bucketStore.RetiredProxyCount() }; },
 		.holds = "a grass bucket's proxy shape reference, retired this frame" });
-	Snapshot::Holders::Register({ .name = "Grass.Shapes", .bound = Snapshot::Holders::Bound::World, .side = Snapshot::Holders::Side::Any,
+	Snapshot::Holders::Register({ .name = "Grass.Shapes", .bound = Snapshot::Holders::Bound::Record, .side = Snapshot::Holders::Side::Any,
 		.count = [] { return Snapshot::Holders::Count{ .items = globals::features::grassOptimizations.bucketStore.ShapeCount() }; },
 		.holds = "a registered grass shape (keyed by its engine pointer)" });
 	return true;

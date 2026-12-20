@@ -3,6 +3,7 @@
 // The decisions must match the shader's. A change to one is a change to both.
 
 #include "SceneRenderer/Render/Direct/Cull.h"
+#include "SceneRenderer/Render/FrameDriver.h"
 #include "Snapshot/Holders.h"
 #include "Utils/Zones.h"
 
@@ -1006,6 +1007,7 @@ namespace SceneRenderer::Direct
 		[[maybe_unused]] const bool g_cullFrameHolders = Snapshot::Holders::Register({ .name = "DCLF.Direct.LatestCullFrame", .bound = Snapshot::Holders::Bound::World,
 			.side = Snapshot::Holders::Side::Render,
 			.count = [] { return Snapshot::Holders::Count{ .items = LatestCullFrame() ? 1u : 0u }; },
-			.holds = "the newest cull frame: its draws and tables" });
+			.holds = "the newest cull frame: its draws and tables", .end = &SceneRenderer::FrameDriver::EndCullFrame, .endSide = Snapshot::Holders::Side::Render,
+			.order = Snapshot::Holders::EndOrder::CullFrame });
 	}
 }

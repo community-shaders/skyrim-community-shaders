@@ -159,8 +159,8 @@ namespace SceneRenderer
 		/**
 		 * @brief Main thread, when the world ends (the main menu opens after a game was loaded). Lets go of DCLF's last world scene.
 		 * Until the next world frame nothing replaces it, so without this the publication, its tables' geometry leases and the engine
-		 * references handed back since would keep the whole world in memory. The game side lets go here. The render side, the snapshot
-		 * builder and the scene coordinator each let go on their own thread: the render side at its next frame end that draws no world.
+		 * references handed back since would keep the whole world in memory. Holders::End runs the World rows' game-side ends here; the
+		 * render side runs its own at its next frame end that draws no world, the scene lane at its next pass.
 		 */
 		void LeaveWorld();
 		/**
@@ -173,7 +173,12 @@ namespace SceneRenderer
 		std::array<std::weak_ptr<const FrameTicket>, 8> recentTickets, leftTickets;  // leftTickets: the world's, taken when it ended
 		std::size_t recentTicketNext = 0;
 		/** @brief Any thread. True from LeaveWorld until the next world update makes a ticket. */
-		bool OutOfWorld() const { return outOfWorld.load(std::memory_order_acquire); }
+		static bool OutOfWorld();
+		/**
+		 * @brief Render side, the cull frame's World end (Holders::EndOrder::CullFrame): the newest cull frame, the frame values' view
+		 * batches, the CPU frame state and the draw families' recent owners, which keep the world's draws and tables.
+		 */
+		static void EndCullFrame();
 		/** @brief Any thread: counts a_fragment as taken and lets it go through the frame lane, as a scene no world frame draws. */
 		void PassOver(RenderGraph::Frame::Revision::Fragment&& a_fragment);
 		/** @brief Before Present, in menus too. Queues the CPU pipeline's frame signal and the frame values' signal before DXVK presents. */
@@ -247,11 +252,10 @@ namespace SceneRenderer
 		std::atomic<std::uint64_t> coveredLast{ 0 };
 		std::atomic<std::uint64_t> ticketsMade{ 0 }, ticketsUnrendered{ 0 }, ticketsRemade{ 0 }, ticketsUnpaired{ 0 }, ticketScenesCarried{ 0 };
 		std::uint32_t latePosesStep = ~0u;  // native, render side: the ticket whose late poses a depth pass used
-		// LeaveWorld's asks, and those the render side applied.
-		std::atomic<std::uint64_t> leavesAsked{ 0 };
-		std::uint64_t leavesApplied = 0;  // render side
-		std::atomic<bool> outOfWorld{ false };
-		/** @brief Render side, at a frame end that draws no world: lets go of what it keeps of the last world scene. */
-		void LeaveWorldRenderSide();
+		// The World rows' ends (Holders::EndOrder), registered with the rows in RegisterHolders.
+		static void EndGameTickets();
+		static void EndSceneFragment();
+		static void EndRenderTickets();
+		static void EndWakeScene();
 	};
 }

@@ -10,6 +10,7 @@
 #include "SceneRenderer/Extensions/RootStates.h"
 #include "SceneRenderer/Render/IndirectDraws.h"
 #include "SceneRenderer/Scene/Coordinator/Coordinator.h"
+#include "Snapshot/Holders.h"
 #include "SceneRenderer/Scene/EntrySpace.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "Utils/Zones.h"
@@ -410,6 +411,15 @@ namespace SceneRenderer
 		// The coordinator takes the owned set whole, latest wins.
 		Scene::FrameView::Get().PostOwnedRoots(ownedFadeRoots);
 		Extensions::OwnedRootsChanged({ fadeLeft, fadeJoined });
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_entryOwnershipHolders = ::Snapshot::Holders::Register({ .name = "DCLF.EntryOwnership.OwnedRoots",
+			.bound = ::Snapshot::Holders::Bound::World, .side = ::Snapshot::Holders::Side::Game,
+			.count = [] { return ::Snapshot::Holders::Count{ .items = EntryOwnership::Get().OwnedRootCount() }; },
+			.holds = "a root DCLF owns, reported to the owned-roots observers (raw key: the observers hold what they keep for it)",
+			.end = &EntryOwnership::EndWorld, .order = ::Snapshot::Holders::EndOrder::EntryOwnership });
 	}
 
 	void EntryOwnership::LeaveWorld()

@@ -223,7 +223,7 @@ namespace
 		return count;
 	}
 
-	[[maybe_unused]] const bool g_grassCollisionHolders = ::Snapshot::Holders::Register({ .name = "GrassCollision.Bodies", .bound = ::Snapshot::Holders::Bound::World,
+	[[maybe_unused]] const bool g_grassCollisionHolders = ::Snapshot::Holders::Register({ .name = "GrassCollision.Bodies", .bound = ::Snapshot::Holders::Bound::Record,
 		.side = ::Snapshot::Holders::Side::Any, .count = [] { return PublishedCount(false); },
 		.holds = "an actor's collision body node reference, cached for the grass" });
 	[[maybe_unused]] const bool g_grassCollisionReleasedHolders = ::Snapshot::Holders::Register({ .name = "GrassCollision.Released", .bound = ::Snapshot::Holders::Bound::Frame,

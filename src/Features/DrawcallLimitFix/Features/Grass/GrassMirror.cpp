@@ -573,7 +573,7 @@ namespace DCLF::Features::Grass
 
 	namespace
 	{
-		[[maybe_unused]] const bool g_grassMirrorHolders = Snapshot::Holders::Register({ .name = "DCLF.Grass.Mirror", .bound = Snapshot::Holders::Bound::World,
+		[[maybe_unused]] const bool g_grassMirrorHolders = Snapshot::Holders::Register({ .name = "DCLF.Grass.Mirror", .bound = Snapshot::Holders::Bound::Record,
 			.side = Snapshot::Holders::Side::Render,
 			.count = [] { return Snapshot::Holders::Count{ .items = RenderMirror().Size() + RenderMirror().MeshCount() }; },
 			.holds = "a mirrored grass shape or a leased grass mesh" });

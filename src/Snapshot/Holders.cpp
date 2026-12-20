@@ -2,6 +2,7 @@
 
 #include "Utils/Switches.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <fstream>
@@ -238,6 +239,53 @@ namespace Snapshot::Holders
 			return a_scope == Scope::World ? "world" : "load";
 		}
 
+		/** @brief Runs a_side's ends for a_scope's rows in their order, each function once. */
+		void RunSideEnds(Scope a_scope, Side a_side)
+		{
+			const auto bound = BoundOf(a_scope);
+			const auto& table = Rows();
+			const std::size_t size = table.size.load(std::memory_order_acquire);
+			std::vector<std::pair<EndOrder, void (*)()>> ends;
+			for (std::size_t i = 0; i < size; ++i) {
+				const auto& row = table.rows[i];
+				if (row.bound != bound)
+					continue;
+				if (!row.end) {
+					// Logged at each end: the row's holds have nothing that lets go of them.
+					if (a_side == Side::Game)
+						logger::error("[HOLDERS] {} is bound to the {} with no end", row.name, ScopeName(a_scope));
+					continue;
+				}
+				if (row.endSide == a_side)
+					ends.emplace_back(row.order, row.end);
+			}
+			std::ranges::stable_sort(ends, {}, &std::pair<EndOrder, void (*)()>::first);
+			std::vector<void (*)()> ran;
+			for (const auto& [order, end] : ends)
+				if (std::ranges::find(ran, end) == ran.end()) {
+					ran.push_back(end);
+					end();
+				}
+		}
+
+		bool HasEnds(Scope a_scope, Side a_side)
+		{
+			const auto bound = BoundOf(a_scope);
+			const auto& table = Rows();
+			const std::size_t size = table.size.load(std::memory_order_acquire);
+			for (std::size_t i = 0; i < size; ++i)
+				if (table.rows[i].bound == bound && table.rows[i].end && table.rows[i].endSide == a_side)
+					return true;
+			return false;
+		}
+
+		/** @brief The newest epoch at which the scope ended, 0 before its first end. */
+		std::uint64_t NewestEnd(Scope a_scope)
+		{
+			const auto epoch = Epoch(a_scope);
+			return epoch & 1 ? epoch - 1 : epoch;
+		}
+
 		bool HasRows(Bound a_bound)
 		{
 			const auto& table = Rows();
@@ -409,30 +457,55 @@ namespace Snapshot::Holders
 		}
 	}
 
-	void End(Scope a_scope)
+	bool Left(Scope a_scope)
+	{
+		const auto epoch = Epoch(a_scope);
+		return epoch && !(epoch & 1);
+	}
+
+	bool End(Scope a_scope)
 	{
 		auto& epoch = g_epochs[Index(a_scope)];
 		std::uint64_t now = epoch.load(std::memory_order_acquire);
 		do {
 			if (!(now & 1))
-				return;
+				return false;
 		} while (!epoch.compare_exchange_weak(now, now + 1, std::memory_order_acq_rel));
 		const std::uint64_t ended = now + 1;
+		RunSideEnds(a_scope, Side::Game);
 		g_ended[Index(a_scope)][Index(Side::Game)].store(ended, std::memory_order_release);
+		// The scene lane runs only when woken; the render side runs every frame.
+		if (HasEnds(a_scope, Side::SceneLane))
+			if (auto* wake = g_wakers[Index(Side::SceneLane)].load(std::memory_order_acquire))
+				wake();
 		// A scope with no rows has nothing to settle.
 		if (!HasRows(BoundOf(a_scope))) {
 			g_settled[Index(a_scope)].store(ended, std::memory_order_release);
-			return;
+			return true;
 		}
 		g_settle = { .active = true, .scope = a_scope, .epoch = ended, .ticks = 0, .startFrame = g_renderFrames.load(std::memory_order_relaxed) };
 		Settle().pending.store(0, std::memory_order_release);
+		return true;
 	}
 
-	void RunEnds(Scope a_scope, Side a_side)
+	bool RunEnds(Scope a_scope, Side a_side)
 	{
-		const auto epoch = Epoch(a_scope);
-		if (!(epoch & 1))
-			g_ended[Index(a_scope)][Index(a_side)].store(epoch, std::memory_order_release);
+		const auto newest = NewestEnd(a_scope);
+		auto& ended = g_ended[Index(a_scope)][Index(a_side)];
+		if (!newest || ended.load(std::memory_order_acquire) >= newest)
+			return false;
+		// The other sides' ends follow the Game side's, which End runs after raising the epoch.
+		if (a_side != Side::Game && Ended(a_scope, Side::Game) < newest)
+			return false;
+		RunSideEnds(a_scope, a_side);
+		ended.store(newest, std::memory_order_release);
+		return true;
+	}
+
+	bool EndsDue(Scope a_scope, Side a_side)
+	{
+		const auto newest = NewestEnd(a_scope);
+		return newest && Ended(a_scope, a_side) < newest && (a_side == Side::Game || Ended(a_scope, Side::Game) >= newest);
 	}
 
 	std::uint64_t Ended(Scope a_scope, Side a_side)

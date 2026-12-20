@@ -14,7 +14,9 @@
 * Rows count on request only. No holder keeps a counter for the census: a count reads container sizes at the side's safe
 * point, so it never races the holder and costs nothing in between.
 *
-* Load and World are scopes with epochs. After a world's end every side records that it ran its ends, then the settle check counts
+* Load and World are scopes with epochs. A row bound to a scope names its end: the function that lets go of its holds, the side it runs
+* on and its place in EndOrder. End runs the Game side's ends; the render side and the scene lane run theirs at their next safe point
+* (RunEnds). After a world's end every side records that it ran its ends, then the settle check counts
 * the World rows every 30 main-thread ticks until all read zero ("[HOLDERS] world N released in F frames") or 600 render frames
 * passed ("[HOLDERS] held past world end: <row> ..."). The test runs fail on the second line.
 *
@@ -51,6 +53,33 @@ namespace Snapshot::Holders
 		std::uint64_t oldest = 0;  // the scope epoch or render frame of its oldest item
 	};
 
+	/**
+	* @brief When a row's end runs among its side's ends. Ends run in this order on each side, each function once however many rows
+	* name it. The list is the one place that orders a world's end.
+	*/
+	enum class EndOrder : std::uint8_t
+	{
+		// Game side, in End(World): the main thread, before the render side can see the end.
+		GameTickets,          // the game ticket and the recent tickets, which keep the world's scenes and frames
+		FrameViewGame,        // the frame view's game half: its installed publication, frame plans and class members
+		EntryOwnership,       // what the handoff owns, reported gone to its listeners
+		SceneFragment,        // the scene fragment on the post
+		IndirectDrawsWrites,  // the indirect draws' game-side writes
+		FrameValues,          // the frame values' plans and chain
+		LoadedCapture,        // the loaded-capture table
+		LatePoses,            // the late pose overrides
+		Skin,                 // the skin renderer's geometries
+		// Render side, at the first frame that draws no world after the end.
+		RenderTickets,    // the tickets a render keeps, and what was adopted from them
+		FrameViewRender,  // the frame view's render half
+		IndirectDraws,    // the adopted indirect draws and their visibility
+		CullFrame,        // the newest cull frame, the frame values' view batches, the CPU frame state, the families' recent owners
+		WakeScene,        // last: wakes the scene lane once the frame lane let go of the above
+		// Scene lane, at its first pass after the end.
+		SceneTables,  // the slot tables, placement plans and the open batch
+		Default,
+	};
+
 	/** @brief A holder's row. The strings are literals: the table keeps the pointers. */
 	struct Row
 	{
@@ -60,6 +89,11 @@ namespace Snapshot::Holders
 		Count (*count)() = nullptr;
 		const char* limit = nullptr;  // a Process row's limit in words: "fixed", "at most N", "trimmed to the recent peak"
 		const char* holds = nullptr;  // what one item holds, for the reader of holders.json
+		// A World or Load row's end: what lets go of its holds when the scope ends, run on endSide in order. Rows that one end empties
+		// name the same function. A row bound to a scope with no end is logged as an error at the scope's end.
+		void (*end)() = nullptr;
+		Side endSide = Side::Game;
+		EndOrder order = EndOrder::Default;
 	};
 
 	/**
@@ -134,11 +168,23 @@ namespace Snapshot::Holders
 	*/
 	void Begin(Scope a_scope);
 
-	/** @brief Closes the scope, records the Game side's end and starts the settle check. Nothing when it is closed. */
-	void End(Scope a_scope);
+	/** @brief Any thread: whether the scope was open once and is closed now. */
+	bool Left(Scope a_scope);
 
-	/** @brief a_side's safe point after the scope ended: records that the side has run its ends for the newest end. */
-	void RunEnds(Scope a_scope, Side a_side);
+	/**
+	* @brief Main thread: closes the scope, runs the Game side's ends, wakes the sides that wait to be woken and starts the settle
+	* check. Returns false, doing nothing, when the scope is closed.
+	*/
+	bool End(Scope a_scope);
+
+	/**
+	* @brief a_side's safe point: runs the side's ends once for the newest end, also when a new scope began since, and records that it
+	* did. Another side's ends wait for the Game side's. Returns whether it ran them.
+	*/
+	bool RunEnds(Scope a_scope, Side a_side);
+
+	/** @brief Any thread: whether a_side's ends for the scope's newest end are due: not run yet, and the Game side's ran. */
+	bool EndsDue(Scope a_scope, Side a_side);
 
 	/** @brief Any thread: the newest epoch a_side has run its ends for. */
 	std::uint64_t Ended(Scope a_scope, Side a_side);

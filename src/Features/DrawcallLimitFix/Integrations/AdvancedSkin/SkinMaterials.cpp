@@ -612,7 +612,7 @@ namespace DCLF::Integrations::AdvancedSkin
 	{
 		// Read where MaterialGrowthLines reads them, on the render side.
 		[[maybe_unused]] const bool g_skinMaterialHolders = Snapshot::Holders::Register({ .name = "DCLF.AdvancedSkin.KeyedSlots",
-			.bound = Snapshot::Holders::Bound::World, .side = Snapshot::Holders::Side::Render,
+			.bound = Snapshot::Holders::Bound::Record, .side = Snapshot::Holders::Side::Render,
 			.count = [] {
 				const auto& state = SkinMaterialState();
 				std::size_t keyed = 0;

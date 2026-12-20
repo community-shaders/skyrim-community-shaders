@@ -456,14 +456,16 @@ namespace SceneRenderer::Scene
 	bool FrameView::RegisterHolders()
 	{
 		namespace H = ::Snapshot::Holders;
+		void (*const endGame)() = [] { Get().LeaveWorldGameSide(); };
+		void (*const endRender)() = [] { Get().LeaveWorldRenderSide(); };
 		H::Register({ .name = "DCLF.FrameView.Installed", .bound = H::Bound::World, .side = H::Side::Game,
-			.count = [] { return H::Count{ .items = Get().installed ? 1u : 0u }; }, .holds = "the installed scene publication" });
+			.count = [] { return H::Count{ .items = Get().installed ? 1u : 0u }; }, .holds = "the installed scene publication", .end = endGame, .order = H::EndOrder::FrameViewGame });
 		H::Register({ .name = "DCLF.FrameView.Tables", .bound = H::Bound::World, .side = H::Side::Game,
 			.count = [] {
 				const auto& v = Get();
 				return H::Count{ .items = (v.acceptedTables ? 1u : 0u) + (v.frameLookups ? 1u : 0u) + (v.frameCatalog ? 1u : 0u) + (v.frameEntryCandidates ? 1u : 0u) };
 			},
-			.holds = "the frame's accepted tables, lookups, catalog and entry candidates" });
+			.holds = "the frame's accepted tables, lookups, catalog and entry candidates", .end = endGame, .order = H::EndOrder::FrameViewGame });
 		H::Register({ .name = "DCLF.FrameView.Deltas", .bound = H::Bound::World, .side = H::Side::Game,
 			.count = [] {
 				const auto& v = Get();
@@ -472,14 +474,14 @@ namespace SceneRenderer::Scene
 					seeds += component.size();
 				return H::Count{ .items = v.framePlans.size() + v.frameShading.size() + seeds };
 			},
-			.holds = "a taken delta: a placement plan, a shading item or a component seed" });
+			.holds = "a taken delta: a placement plan, a shading item or a component seed", .end = endGame, .order = H::EndOrder::FrameViewGame });
 		H::Register({ .name = "DCLF.FrameView.RetiredImports", .bound = H::Bound::World, .side = H::Side::Any,
 			.count = [] {
 				auto& v = Get();
 				std::scoped_lock lock(v.retiredImportsLock);
 				return H::Count{ .items = v.frameRetiredImports.size() };
 			},
-			.holds = "an import retired by a publication, waiting for a render commit" });
+			.holds = "an import retired by a publication, waiting for a render commit", .end = endGame, .order = H::EndOrder::FrameViewGame });
 		H::Register({ .name = "DCLF.FrameView.PublicationLog", .bound = H::Bound::World, .side = H::Side::Game,
 			.count = [] {
 				std::size_t entries = 0;
@@ -488,13 +490,13 @@ namespace SceneRenderer::Scene
 					++entries;
 				return H::Count{ .items = entries };
 			},
-			.holds = "a publication's deltas in the log: plans, shading items, seeds, retired imports" });
+			.holds = "a publication's deltas in the log: plans, shading items, seeds, retired imports", .end = endGame, .order = H::EndOrder::FrameViewGame });
 		H::Register({ .name = "DCLF.FrameView.RenderSide", .bound = H::Bound::World, .side = H::Side::Render,
 			.count = [] {
 				const auto& v = Get();
 				return H::Count{ .items = (v.renderFrame ? 1u : 0u) + (v.renderClaims ? 1u : 0u) };
 			},
-			.holds = "the render side's installed frame and claims" });
+			.holds = "the render side's installed frame and claims", .end = endRender, .endSide = H::Side::Render, .order = H::EndOrder::FrameViewRender });
 		H::Register({ .name = "DCLF.FrameView.CategoryCaptures", .bound = H::Bound::World, .side = H::Side::Render,
 			.count = [] {
 				// Out of the world one empty capture stays as the current one: it holds nothing.
@@ -507,7 +509,7 @@ namespace SceneRenderer::Scene
 					items += named(*v.categoryCapture);
 				return H::Count{ .items = items };
 			},
-			.holds = "a category node, root or pin a category capture names" });
+			.holds = "a category node, root or pin a category capture names", .end = endRender, .endSide = H::Side::Render, .order = H::EndOrder::FrameViewRender });
 		return true;
 	}
 

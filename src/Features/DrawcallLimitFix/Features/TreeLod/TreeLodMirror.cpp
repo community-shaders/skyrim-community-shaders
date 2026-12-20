@@ -290,7 +290,7 @@ namespace DCLF::Features::TreeLod
 
 	namespace
 	{
-		[[maybe_unused]] const bool g_treeLodMirrorHolders = Snapshot::Holders::Register({ .name = "DCLF.TreeLod.Mirror", .bound = Snapshot::Holders::Bound::World,
+		[[maybe_unused]] const bool g_treeLodMirrorHolders = Snapshot::Holders::Register({ .name = "DCLF.TreeLod.Mirror", .bound = Snapshot::Holders::Bound::Record,
 			.side = Snapshot::Holders::Side::Render, .count = [] { return Snapshot::Holders::Count{ .items = RenderMirror().Size() }; },
 			.holds = "a mirrored tree LOD group" });
 		[[maybe_unused]] const bool g_treeLodRetiredHolders = Snapshot::Holders::Register({ .name = "DCLF.TreeLod.Retired", .bound = Snapshot::Holders::Bound::Frame,

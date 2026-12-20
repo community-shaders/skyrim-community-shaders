@@ -105,7 +105,7 @@ namespace SceneRenderer::Scene
 		if (auto taken = channels.categoryPosted.Take()) {
 			// Out of the world the render thread no longer holds the captures it made, so the replaced one may hold the last references
 			// to the world's cell nodes. The engine lane lets go of them on the main thread.
-			if (worldLeft.load(std::memory_order_acquire) && categoryTaken)
+			if (LeftWorld() && categoryTaken)
 				Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(categoryTaken));
 			categoryTaken = std::move(*taken);
 		}
