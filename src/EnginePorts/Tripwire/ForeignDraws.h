@@ -133,8 +133,8 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	void RequestPresentedShot(std::filesystem::path a_path);
 
 	/**
-	 * @brief The present, after Composite: serves a requested presented shot (a GPU wait, test runs only). Native mode saves
-	 * the newest overlay texture instead, which holds the plugins' overlays alone.
+	 * @brief The present, after Composite: serves a requested presented shot (a GPU wait, test runs only). Native mode has no
+	 * back buffer and saves the plugins' draws alone: the newest UI layer textures with the top overlay's over them.
 	 */
 	void ServePresentedShot(IDXGISwapChain* a_swapChain);
 

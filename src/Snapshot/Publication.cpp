@@ -384,7 +384,11 @@ namespace Snapshot
 			if (!a_previous)
 				return;
 			const auto& before = GameCameraAccess::Main(*a_previous);
-			if (main.valid && before.valid) {
+			// The world map's camera flies and zooms far more than kCutDistance a frame while the map stays open. That is one moving
+			// view, not a cut each frame: counted as cuts, every temporal history was made again each frame for as long as it moved.
+			// Opening and closing the map still change the camera between two snapshots and count.
+			const bool mapStaysOpen = menus.map && a_previous->menus.map;
+			if (main.valid && before.valid && !mapStaysOpen) {
 				// The view direction is the rotation's first column (Skyrim cameras look down their local X).
 				const float turn = main.rotation.entry[0][0] * before.rotation.entry[0][0] + main.rotation.entry[1][0] * before.rotation.entry[1][0] +
 				                   main.rotation.entry[2][0] * before.rotation.entry[2][0];
