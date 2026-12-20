@@ -109,6 +109,9 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 }
 
 [numthreads(8, 8, 1)] void main(const uint2 pixCoord : SV_DispatchThreadID) {
+	// The groups pass the frame's edge, and the outputs end at it below full resolution.
+	if (!InsideInternalMip(pixCoord, 0))
+		return;
 	const float2 frameScale = SsgiFrame.FrameDim * SsgiFrame.RcpTexDim;
 
 	const float2 uv = (pixCoord + .5) * RCP_OUT_FRAME_DIM;

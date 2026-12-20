@@ -163,10 +163,10 @@ float2x2 getRotationMatrix(float noise)
 		w = max(w, 0.01);
 
 		if (w > 1e-8) {
-			ySum += srcIlY.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
-			coCgSum += srcIlCoCg.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
+			ySum += srcIlY.SampleLevel(samplerPointClamp, uvSample * INTERNAL_FRAME_SCALE, 0) * w;
+			coCgSum += srcIlCoCg.SampleLevel(samplerPointClamp, uvSample * INTERNAL_FRAME_SCALE, 0) * w;
 #if defined(TEMPORAL_DENOISER)
-			fSum += srcAccumFrames.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
+			fSum += srcAccumFrames.SampleLevel(samplerPointClamp, uvSample * INTERNAL_FRAME_SCALE, 0) * w;
 #endif
 			wSum += w;
 		}

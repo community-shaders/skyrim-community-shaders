@@ -60,14 +60,19 @@ groupshared float2 g_scratchNormal[8][8];
 	float2 normal3 = float2(nr0.y, nr1.y);
 #endif
 
-	outNormal0[pixCoord + uint2(0, 0)] = normal0;
-	outNormal0[pixCoord + uint2(1, 0)] = normal1;
-	outNormal0[pixCoord + uint2(0, 1)] = normal2;
-	outNormal0[pixCoord + uint2(1, 1)] = normal3;
+	if (InsideInternalMip(pixCoord + uint2(0, 0), 0))
+		outNormal0[pixCoord + uint2(0, 0)] = normal0;
+	if (InsideInternalMip(pixCoord + uint2(1, 0), 0))
+		outNormal0[pixCoord + uint2(1, 0)] = normal1;
+	if (InsideInternalMip(pixCoord + uint2(0, 1), 0))
+		outNormal0[pixCoord + uint2(0, 1)] = normal2;
+	if (InsideInternalMip(pixCoord + uint2(1, 1), 0))
+		outNormal0[pixCoord + uint2(1, 1)] = normal3;
 
 	// MIP 1
 	float2 nm1 = NormalMIPFilter(normal0, normal1, normal2, normal3);
-	outNormal1[baseCoord] = nm1;
+	if (InsideInternalMip(baseCoord, 1))
+		outNormal1[baseCoord] = nm1;
 	g_scratchNormal[groupThreadID.x][groupThreadID.y] = nm1;
 
 	GroupMemoryBarrierWithGroupSync();
@@ -81,7 +86,8 @@ groupshared float2 g_scratchNormal[8][8];
 		float2 inBR = g_scratchNormal[groupThreadID.x + 1][groupThreadID.y + 1];
 
 		float2 nm2 = NormalMIPFilter(inTL, inTR, inBL, inBR);
-		outNormal2[baseCoord / 2] = nm2;
+		if (InsideInternalMip(baseCoord / 2, 2))
+			outNormal2[baseCoord / 2] = nm2;
 		g_scratchNormal[groupThreadID.x][groupThreadID.y] = nm2;
 	}
 
@@ -96,7 +102,8 @@ groupshared float2 g_scratchNormal[8][8];
 		float2 inBR = g_scratchNormal[groupThreadID.x + 2][groupThreadID.y + 2];
 
 		float2 nm3 = NormalMIPFilter(inTL, inTR, inBL, inBR);
-		outNormal3[baseCoord / 4] = nm3;
+		if (InsideInternalMip(baseCoord / 4, 3))
+			outNormal3[baseCoord / 4] = nm3;
 		g_scratchNormal[groupThreadID.x][groupThreadID.y] = nm3;
 	}
 
@@ -111,6 +118,7 @@ groupshared float2 g_scratchNormal[8][8];
 		float2 inBR = g_scratchNormal[groupThreadID.x + 4][groupThreadID.y + 4];
 
 		float2 nm4 = NormalMIPFilter(inTL, inTR, inBL, inBR);
-		outNormal4[baseCoord / 8] = nm4;
+		if (InsideInternalMip(baseCoord / 8, 4))
+			outNormal4[baseCoord / 8] = nm4;
 	}
 }

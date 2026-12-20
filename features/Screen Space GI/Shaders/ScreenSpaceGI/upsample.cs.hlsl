@@ -85,7 +85,7 @@ UPSAMPLE_RESOURCES(ORG_RESOURCE)
 	else
 	{
 		// The bilinear footprint stops at the last written texel's centre.
-		float2 uv = min((dtid + .5) * SsgiFrame.RcpFrameDim * OUT_FRAME_DIM, OutFrameLastTexel() + 0.5) * SsgiFrame.RcpTexDim;
+		float2 uv = min((dtid + .5) * SsgiFrame.RcpFrameDim * OUT_FRAME_DIM, OutFrameLastTexel() + 0.5) * RCP_INTERNAL_TEX_DIM;
 		ao = srcAo.SampleLevel(samplerLinearClamp, uv, 0);
 		y = srcIlY.SampleLevel(samplerLinearClamp, uv, 0);
 		coCg = srcIlCoCg.SampleLevel(samplerLinearClamp, uv, 0);

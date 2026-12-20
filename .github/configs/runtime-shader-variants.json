@@ -5,6 +5,148 @@
             { "defines": ["LINEAR_FILTER", "HALF_RES"] },
             { "defines": ["LINEAR_FILTER", "QUARTER_RES"] }
         ],
+        "ScreenSpaceGI/radianceDisocc.cs.hlsl": [
+            { "defines": ["TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["SSGI_INTERNAL_SIZE", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["HALF_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "HALF_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            },
+            { "defines": ["QUARTER_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "QUARTER_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            }
+        ],
+        "ScreenSpaceGI/prefilterRadiance.cs.hlsl": [
+            { "defines": ["TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["SSGI_INTERNAL_SIZE", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["HALF_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "HALF_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            },
+            { "defines": ["QUARTER_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "QUARTER_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            }
+        ],
+        "ScreenSpaceGI/prefilterNormal.cs.hlsl": [
+            { "defines": ["TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["SSGI_INTERNAL_SIZE", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["HALF_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "HALF_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            },
+            { "defines": ["QUARTER_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "QUARTER_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            }
+        ],
+        "ScreenSpaceGI/gi.cs.hlsl": [
+            { "defines": ["TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["SSGI_INTERNAL_SIZE", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["HALF_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "HALF_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            },
+            { "defines": ["QUARTER_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "QUARTER_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            }
+        ],
+        "ScreenSpaceGI/blur.cs.hlsl": [
+            { "defines": ["TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["SSGI_INTERNAL_SIZE", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            { "defines": ["HALF_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "HALF_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            },
+            { "defines": ["QUARTER_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "QUARTER_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            }
+        ],
+        "ScreenSpaceGI/upsample.cs.hlsl": [
+            { "defines": ["HALF_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "HALF_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            },
+            { "defines": ["QUARTER_RES", "TEMPORAL_DENOISER", "GI", "GI_SPECULAR"] },
+            {
+                "defines": [
+                    "SSGI_INTERNAL_SIZE",
+                    "QUARTER_RES",
+                    "TEMPORAL_DENOISER",
+                    "GI",
+                    "GI_SPECULAR"
+                ]
+            }
+        ],
         "ScreenSpaceShadows/RaymarchCS.hlsl": [
             { "defines": ["SAMPLE_COUNT=64"] },
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },

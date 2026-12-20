@@ -142,6 +142,54 @@ uint2 OutFrameLastTexel()
 	return max(uint2(OUT_FRAME_DIM), 1) - 1;
 }
 
+/*
+* The size of the textures that hold the chain's internal-size content: the radiance and normal mip chains, the radiance and
+* accumulation scratch, the history and the blur's inputs. With SSGI_INTERNAL_SIZE below full resolution it is the display
+* size shifted down by RES_MIP, as ORGScreenSpaceGI's InternalSize makes them. Otherwise it is the display size (the D3D11
+* path, whose texture pairs also hold the upsampled output). INTERNAL_FRAME_SCALE maps a UV over the internal frame to a
+* UV of these textures, as OUT_FRAME_SCALE does for display-size ones.
+*/
+#if defined(SSGI_INTERNAL_SIZE) && RES_MIP > 0
+#	define INTERNAL_SIZED 1
+#	define INTERNAL_TEX_DIM float2(max(uint2(SsgiFrame.TexDim) >> RES_MIP, 1))
+#	define RCP_INTERNAL_TEX_DIM (1.0 / INTERNAL_TEX_DIM)
+#	define INTERNAL_FRAME_SCALE (OUT_FRAME_DIM * RCP_INTERNAL_TEX_DIM)
+#else
+#	define INTERNAL_SIZED 0
+#	define INTERNAL_TEX_DIM SsgiFrame.TexDim
+#	define RCP_INTERNAL_TEX_DIM SsgiFrame.RcpTexDim
+#	define INTERNAL_FRAME_SCALE OUT_FRAME_SCALE
+#endif
+
+/**
+* Whether a texel lies inside a mip of an internal-size texture. The passes' groups pass the frame's edge, and an image
+* write past a texture is undefined on Vulkan without image robustness.
+*/
+bool InsideInternalMip(uint2 texel, uint mip)
+{
+	return all(texel < max(uint2(INTERNAL_TEX_DIM) >> mip, 1));
+}
+
+/**
+* The UV of a point sample of an internal-size mip chain, with mip rounded to the level the sampler picks. It reads the texel a
+* display-size chain read at the same UV. A mip of either size rounds down where the size is not a multiple of the mip's
+* scale, and not by the same amount (1080 lines: 135 at display mip 3, 67 at half-size mip 3, not 67.5), so the UV is
+* scaled by that mip's display size over its internal size. The level is capped at the chains' last mip (kMips - 1).
+*/
+float2 InternalMipUV(float2 uv, inout float mip, float2 frameScale)
+{
+#if INTERNAL_SIZED
+	const float level = min(floor(mip + 0.5), 4);
+	mip = level;
+	const float2 mipScale = exp2(-level);
+	const float2 displayMip = max(floor(SsgiFrame.TexDim * mipScale), 1);
+	const float2 internalMip = max(floor(INTERNAL_TEX_DIM * mipScale), 1);
+	return uv * OUT_FRAME_SCALE * (displayMip / internalMip);
+#else
+	return uv * OUT_FRAME_SCALE;
+#endif
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 
 // Inputs are screen XY and viewspace depth, output is viewspace position
