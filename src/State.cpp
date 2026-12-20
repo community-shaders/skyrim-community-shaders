@@ -466,7 +466,7 @@ void State::Reset()
 	// The graph modes make CS's per-update engine writes on the game side, after the capture (Snapshot/SideEffects).
 	const bool gameSideWrites = Snapshot::SideEffects::Installed();
 	if (!gameSideWrites)
-		WriteCsEngineState(Snapshot::GameStep());
+		WriteCsEngineState();
 
 	lastModifiedPixelDescriptor = 0;
 	lastModifiedVertexDescriptor = 0;
@@ -482,7 +482,7 @@ void State::Reset()
 	activeReflections = false;
 }
 
-void State::WriteCsEngineState(float a_gameStep)
+void State::WriteCsEngineState()
 {
 	// Landscape Seams Fix releases land geometry the engine dropped (DecRefCount runs engine destructors).
 	LandscapeSeamsFix::GetInstance().Reset();
@@ -491,7 +491,9 @@ void State::WriteCsEngineState(float a_gameStep)
 	// Reflections are applied to water only: the console's ToggleAR is the engine's only writer of ApplyReflections' flag.
 	if (auto* manager = CS_ENGINE_READ(ImageSpace, Other, RE::ImageSpaceManager::GetSingleton())) {
 		// CommonLib types the field as the effect itself, but the engine keeps a 16-byte struct there: the effect and its flag.
-		// Writing the effect's own `active` through it would land in the next heap block.
+		// The ToggleAR console handler (SE 0x14031EE20, AE 0x140376F40; GOG runs the AE code) flips the byte at +8 of the object
+		// ImageSpaceManager +0x168 points to, so that byte is the flag. Writing the effect's own `active` (+0x98) through the
+		// pointer would land in the next heap block.
 		struct ApplyReflectionsParams
 		{
 			RE::ImageSpaceEffect* effect;  // 00
