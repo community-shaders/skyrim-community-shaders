@@ -31,6 +31,15 @@ on:
                 description: "CMake configure/build preset for the C++ build (ALL = full LTCG shipping flags; PR = mild optimization without LTCG or full debug info)"
                 type: string
                 default: "ALL"
+            sign:
+                description: "Authenticode-sign the plugin DLL with the release certificate (release builds only)"
+                type: boolean
+                default: false
+        secrets:
+            CS_SIGNING_PFX_BASE64:
+                required: false
+            CS_SIGNING_PFX_PASSWORD:
+                required: false
         outputs:
             version:
                 description: "CMake project version extracted from the build"
@@ -73,11 +82,47 @@ jobs:
                   cmake-preset: ${{ matrix.compiler.cmake-preset }}
                   build-dir: ${{ matrix.compiler.build-dir }}
 
+            - name: Decode signing certificate
+              if: inputs.sign
+              shell: pwsh
+              env:
+                  PFX_BASE64: ${{ secrets.CS_SIGNING_PFX_BASE64 }}
+              run: |
+                  if (-not $env:PFX_BASE64) {
+                    Write-Error "sign is true but the CS_SIGNING_PFX_BASE64 secret is not set" -ErrorAction Stop
+                  }
+                  $pfx = Join-Path $env:RUNNER_TEMP "cs-signing.pfx"
+                  [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+                  "CS_SIGN_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append
+
             - name: Build using run-cmake
               uses: lukka/run-cmake@v10
               with:
                   configurePreset: ${{ matrix.compiler.cmake-preset }}
                   buildPreset: ${{ matrix.compiler.cmake-preset }}
+              env:
+                  CS_SIGN_PASSWORD: ${{ inputs.sign && secrets.CS_SIGNING_PFX_PASSWORD || '' }}
+
+            - name: Verify release signature
+              if: inputs.sign
+              shell: pwsh
+              run: |
+                  $pin = (Select-String -Path src/Integrity.cpp -Pattern 'kReleaseCertSha256 = "([0-9a-f]{64})"').Matches[0].Groups[1].Value
+                  if (-not $pin) { Write-Error "Pinned fingerprint not found in src/Integrity.cpp" -ErrorAction Stop }
+                  $dll = "${{ matrix.compiler.build-dir }}/aio/SKSE/Plugins/CommunityShaders.dll"
+                  $signer = (Get-AuthenticodeSignature $dll).SignerCertificate
+                  if (-not $signer) { Write-Error "$dll is not signed" -ErrorAction Stop }
+                  $actual = $signer.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256).ToLowerInvariant()
+                  if ($actual -ne $pin) { Write-Error "$dll signer $actual does not match pinned $pin" -ErrorAction Stop }
+                  Write-Host "Signed by pinned certificate $pin"
+                  # Release notes section, so support can match the DLL hash a user's log reports
+                  $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+                  @(
+                    "# Build Verification", "",
+                    "- ``CommunityShaders.dll`` SHA-256: ``$hash``",
+                    "- Signing certificate SHA-256: ``$pin``", "",
+                    "An unmodified install logs this DLL hash and ``signature Official`` in ``CommunityShaders.log``."
+                  ) | Set-Content dist/build-verification.md
 
             - name: Warn when CommonLib was built from source
               shell: pwsh
@@ -122,6 +167,11 @@ jobs:
                   } else {
                     Write-Host "CMakeLists.txt version matches tag."
                   }
+
+            - name: Remove signing certificate
+              if: always() && inputs.sign
+              shell: pwsh
+              run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "cs-signing.pfx")
 
             - name: Upload dist artifacts
               if: success() && matrix.compiler.name == 'vs2026'
