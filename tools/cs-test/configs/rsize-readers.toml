@@ -1,12 +1,20 @@
-# Readers of render-sized screen targets at a frozen first-person view down at Riverwood's river (river.toml's view) under
-# clouds: the water blend's surface and history, refraction, reflections and the shadow mask. A shot each under DLSS at
-# qualities 1 and 4 (render below display) and under TAA (render equals display), so shots compare against another build's.
+# Readers of render-sized screen targets at a held first-person view down at Riverwood's river (river.toml's view) at 16:00
+# in clear weather: the water blend's surface and history and the SAO composite's copy of the scene. A shot each under DLSS
+# at qualities 1 and 4 (render below display) and under TAA (render equals display), then one up at the sun under DLSS at
+# quality 1 for the volumetric lighting with two VRAM dumps (the second holds that moment), so shots compare against
+# another build's.
 # Compose it: native-vulkan+rsize-readers (or native-d3d12, guest). If DLSS does not run on the device, change the upscale
 # steps' method.
 extends = ["base"]
 
 [run]
 timeout_s = 420
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
 
 [[steps]]
 at = "world-ready"
@@ -30,13 +38,13 @@ arg = "set timescale to 0"
 at = "previous"
 frames = 1
 do = "console"
-arg = "set gamehour to 13"
+arg = "set gamehour to 16"
 
 [[steps]]
 at = "previous"
 frames = 1
 do = "weather"
-arg = "SkyrimCloudy_A"
+arg = "SkyrimClear"
 
 [[steps]]
 at = "previous"
@@ -139,5 +147,44 @@ arg = "water-taa"
 [[steps]]
 at = "previous"
 frames = 30
-do = "exit"
+do = "upscale"
+arg = "dlss"
 
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.setangle x -25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 285"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "vl-dlss-q1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
