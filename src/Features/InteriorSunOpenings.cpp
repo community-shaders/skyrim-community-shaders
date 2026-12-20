@@ -1,6 +1,7 @@
 #include "InteriorSunOpenings.h"
 
 #include "Profiler.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "Utils/D3D.h"
 #include "Utils/Game.h"
 
@@ -213,6 +214,11 @@ namespace InteriorSunOpenings
 	{
 		std::ranges::sort(shapes, {}, [](const ShellShape& s) { return s.geometry.get(); });
 		if (shapes != shell) {
+			std::vector<RE::NiPointer<RE::NiRefObject>> replaced;
+			replaced.reserve(shell.size());
+			for (auto& shape : shell)
+				replaced.emplace_back(std::move(shape.geometry));
+			SceneRenderer::EngineReleases::PushReferences(std::move(replaced));
 			shell = std::move(shapes);
 			faces = {};
 		}

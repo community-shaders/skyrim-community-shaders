@@ -18,7 +18,7 @@ namespace InteriorSunOpenings
 
 	struct ShellShape
 	{
-		RE::NiPointer<RE::BSGeometry> geometry;
+		RE::NiPointer<RE::BSGeometry> geometry;  // holder: InteriorSun.Windows
 		RE::NiTransform transform;
 		bool operator==(const ShellShape&) const = default;
 	};
@@ -45,7 +45,7 @@ namespace InteriorSunOpenings
 
 	struct Detector
 	{
-		/** Updates the structural geometry used to find openings in the loaded interior. */
+		/** Updates the structural geometry used to find openings in the loaded interior. The shapes it replaces go to the engine release lane. */
 		void SetShell(std::vector<ShellShape> shapes);
 		/** Prepares the native cascade projection for the cell's physical openings. */
 		bool Prepare(Projection& projection, UINT target, UINT slice, const RE::BSGraphics::ViewData& eye, const RE::NiPoint3& adjust, float minimumWidth, float maximumWidth, float depthDrop, int rimCoverage, bool doubleSided, bool traceRims);

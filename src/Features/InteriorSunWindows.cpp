@@ -3,7 +3,10 @@
 
 #include "Buffer.h"
 #include "I18n/I18n.h"
+#include "EnginePorts/Engine.h"
 #include "Profiler.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
+#include "Snapshot/Holders.h"
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/DebugSection.h"
@@ -26,7 +29,7 @@ namespace
 
 	struct Pane
 	{
-		RE::NiPointer<RE::BSGeometry> geometry;
+		RE::NiPointer<RE::BSGeometry> geometry;  // holder: InteriorSun.Windows
 		RE::NiSourceTexturePtr mask;
 		std::string sourcePath;
 		bool transmitOnly{};
@@ -34,9 +37,9 @@ namespace
 
 	struct LoadedReference
 	{
-		RE::NiPointer<RE::NiAVObject> root;
+		RE::NiPointer<RE::NiAVObject> root;                 // holder: InteriorSun.Windows
 		std::vector<Pane> panes;
-		std::vector<RE::NiPointer<RE::BSGeometry>> shell;
+		std::vector<RE::NiPointer<RE::BSGeometry>> shell;  // holder: InteriorSun.Windows
 		std::string meshPath;
 		bool seen{};
 	};
@@ -238,13 +241,44 @@ namespace
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	/** @brief Moves a reference's engine objects (its root, panes and shell) onto a_out for the engine release lane. */
+	void TakeReferences(LoadedReference& a_reference, std::vector<RE::NiPointer<RE::NiRefObject>>& a_out)
+	{
+		a_out.emplace_back(std::move(a_reference.root));
+		for (auto& pane : a_reference.panes)
+			a_out.emplace_back(std::move(pane.geometry));
+		for (auto& geometry : a_reference.shell)
+			a_out.emplace_back(std::move(geometry));
+		a_reference.panes.clear();
+		a_reference.shell.clear();
+	}
+
+	/** @brief Lets go of every engine object the window state holds, through the engine release lane. Render thread. */
+	void ReleaseWindowObjects()
+	{
+		std::vector<RE::NiPointer<RE::NiRefObject>> released;
+		for (auto& [id, reference] : windows.references)
+			TakeReferences(reference, released);
+		for (auto& pane : windows.panes)
+			released.emplace_back(std::move(pane.geometry));
+		SceneRenderer::EngineReleases::PushReferences(std::move(released));
+		windows.references.clear();
+		windows.panes.clear();
+		windows.geometries.clear();
+		windows.detector.SetShell({});
+		windows.cell = nullptr;
+	}
+
 	void CollectPanes(RE::TESObjectCELL* cell)
 	{
+		std::vector<RE::NiPointer<RE::NiRefObject>> released;
 		std::vector<Pane> panes;
 		std::vector<InteriorSunOpenings::ShellShape> shell;
 		float3 shellMin{ FLT_MAX }, shellMax{ -FLT_MAX };
 		std::unordered_set<const RE::BSGeometry*> geometries;
 		if (windows.cell != cell) {
+			for (auto& [id, reference] : windows.references)
+				TakeReferences(reference, released);
 			windows.references.clear();
 			// A merge failure belongs to the cell whose shell caused it; give the next cell a fresh attempt.
 			windows.detectionFailed = false;
@@ -256,9 +290,8 @@ namespace
 			auto& reference = windows.references[ref->GetFormID()];
 			reference.seen = true;
 			if (reference.root.get() != root) {
+				TakeReferences(reference, released);
 				reference.root.reset(root);
-				reference.panes.clear();
-				reference.shell.clear();
 				auto base = ref->GetBaseObject();
 				reference.meshPath = MeshPath(ref);
 				RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* geometry) {
@@ -296,7 +329,12 @@ namespace
 					panes.push_back(pane);
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
-		std::erase_if(windows.references, [](const auto& pair) { return !pair.second.seen; });
+		std::erase_if(windows.references, [&](auto& pair) {
+			if (pair.second.seen)
+				return false;
+			TakeReferences(pair.second, released);
+			return true;
+		});
 		for (auto& [id, reference] : windows.references)
 			reference.seen = false;
 		if (windows.cell != cell || geometries != windows.geometries)
@@ -305,6 +343,9 @@ namespace
 		windows.shellMax = shellMax;
 		windows.detector.SetShell(std::move(shell));
 		windows.cell = cell;
+		for (auto& pane : windows.panes)
+			released.emplace_back(std::move(pane.geometry));
+		SceneRenderer::EngineReleases::PushReferences(std::move(released));
 		windows.panes = std::move(panes);
 		windows.geometries = std::move(geometries);
 		windows.nextScan = std::chrono::steady_clock::now() + kRescanInterval;
@@ -727,7 +768,10 @@ void InteriorSun::PreShadowMaps()
 	auto cell = globals::game::tes ? globals::game::tes->interiorCell : nullptr;
 	if (IsInteriorWithSun(cell))
 		ApplyInteriorShadowDistance();
-	if ((windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() || !globals::state->ShaderEnabled(RE::BSShader::Type::Utility)) {
+	// The graph modes' Lighting and shadow passes are Drawcall Limit Fix's, which read no window maps (WindowShadow.hlsli is a stub
+	// in their builds), so the scan and the window rasterization run on D3D11 only.
+	if ((windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() ||
+		!globals::state->ShaderEnabled(RE::BSShader::Type::Utility) || RenderGraph::Engine::GraphMode()) {
 		if (windows.cell)
 			OnSceneTransitionReset(true);
 		return;
@@ -860,11 +904,18 @@ void InteriorSun::PostShadowMaps()
 void InteriorSun::OnSceneTransitionReset(bool)
 {
 	windows.preview.reset();
-	windows.cell = nullptr;
-	windows.references.clear();
-	windows.detector.SetShell({});
-	windows.panes.clear();
-	windows.geometries.clear();
+	ReleaseWindowObjects();
+}
+
+namespace
+{
+	namespace H = ::Snapshot::Holders;
+	// The mapped windows' scan keeps the interior's references, pane geometry and shell. It runs on the render thread before the
+	// engine's shadow maps (D3D11 only), and a world's end lets go of all of it.
+	[[maybe_unused]] const bool g_windowHolders = H::Register({ .name = "InteriorSun.Windows", .bound = H::Bound::World, .side = H::Side::Render,
+		.count = [] { return H::Count{ .items = static_cast<std::uint32_t>(windows.references.size() + windows.panes.size()) }; },
+		.holds = "the mapped windows' cell references, pane geometry and opening shell", .end = [] { ReleaseWindowObjects(); },
+		.endSide = H::Side::Render });
 }
 
 void InteriorSun::ClearShaderCache()
