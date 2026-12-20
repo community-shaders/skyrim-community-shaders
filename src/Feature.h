@@ -204,25 +204,19 @@ public:
 	/** @brief Per-frame work after every feature's Prepass, so it sees the depth they wrote. */
 	virtual void PostPrepass() {}
 
-	/** @brief Per-frame work executed before Prepass, earliest per-frame hook. */
+	/** @brief Per-frame work after shadow rendering and before Prepass. */
 	virtual void EarlyPrepass() {}
 
-	/**
-	 * @brief Opt-in flag checked once, when the hook's feature list is built: return true to have
-	 * PreShadowMaps() called once per frame, before the engine renders its shadow maps.
-	 */
+	/** @brief Opt into preparation before the engine renders shadow maps. */
 	virtual bool WantsPreShadowMapsHook() const { return false; }
 
-	/** @brief Called on the render thread once per frame before the shadow maps render, for every loaded feature that opted in via WantsPreShadowMapsHook(). */
+	/** @brief Prepare shadow rendering while custom shaders are enabled. */
 	virtual void PreShadowMaps() {}
 
-	/**
-	 * @brief Opt-in flag checked once, when the hook's feature list is built: return true to have
-	 * PostShadowMaps() called once per frame, after the engine renders its shadow maps.
-	 */
+	/** @brief Opt into shadow completion before EarlyPrepass. */
 	virtual bool WantsPostShadowMapsHook() const { return false; }
 
-	/** @brief Called on the render thread after the shadow maps render and before EarlyPrepass, so a feature can finish them before any lighting pass samples or copies them. */
+	/** @brief Finish shadow rendering before lighting samples the maps. */
 	virtual void PostShadowMaps() {}
 
 	/**
@@ -243,27 +237,18 @@ public:
 	 * @brief Opt-in flag checked once, when the skip hook's feature list is built: return true to
 	 * have ShouldSkipRenderPass() consulted before every batched render pass draws. Default false
 	 * keeps the per-pass hot path free of the call for features that never drop passes.
-	 * @note Light Limit Fix's RenderPassImmediately detours carry this dispatch, so it runs only
-	 * while Light Limit Fix is loaded; with Light Limit Fix disabled at boot, no pass is dropped.
-	 * On AE, passes from BSShaderAccumulator::RenderPersistentPassList are covered only when Light
-	 * Limit Fix found and hooked that function's draw call; it logs a warning when it could not.
+	 * @note AE alpha groups require the optional persistent pass list hook.
 	 */
 	virtual bool WantsRenderPassSkipHook() const { return false; }
 
 	/**
-	 * @brief Called on the render thread before a batched render pass draws, for every loaded
-	 * feature that opted in via WantsRenderPassSkipHook(), while Light Limit Fix is loaded.
+	 * @brief Visited in feature order until one skips the pass, only with CS enabled.
 	 * @param a_pass The render pass about to draw.
 	 * @return True to drop the pass.
 	 */
 	virtual bool ShouldSkipRenderPass(const RE::BSRenderPass* /*a_pass*/) { return false; }
 
-	/**
-	 * @brief Called on the render thread at the first frame the Loading Menu is open (opening) and
-	 * the first frame it is closed again (closing), so a feature can clear per-cell caches its
-	 * render-thread work iterates without racing the main thread.
-	 * @param opening True when the Loading Menu has opened (old cell teardown), false when it has closed.
-	 */
+	/** @brief Receives loading menu edges in order on the render thread. */
 	virtual void OnSceneTransitionReset(bool /*opening*/) {}
 
 	/**
@@ -305,6 +290,8 @@ public:
 	void Save(json& o_json);
 	virtual void SaveSettings(json&) {}
 	virtual void LoadSettings(json&) {}
+	/** @brief Entry schema of each map setting whose keys are data, by setting path. */
+	virtual json GetSettingMapEntrySchemas() const { return nullptr; }
 	virtual void RestoreDefaultSettings() {}
 
 	/** @brief Rewrites defaults that depend on the current settings, so a middle-click reset restores the right value.
@@ -377,12 +364,6 @@ public:
 
 	static const std::vector<Feature*>& GetFeatureList();
 
-	/** @brief Visits PreShadowMaps() on every loaded feature that opted in via WantsPreShadowMapsHook(); the list is cached once. */
-	static void ApplyPreShadowMapsHooks();
-
-	/** @brief Visits PostShadowMaps() on every loaded feature that opted in via WantsPostShadowMapsHook(); the list is cached once. */
-	static void ApplyPostShadowMapsHooks();
-
 	/** @brief Visits OnDraw() on every loaded feature that opted in via WantsDrawHook(); the list is cached once. */
 	static void ApplyDrawHooks();
 
@@ -400,6 +381,9 @@ public:
 	 * @return Pointer to the feature if found and loaded, nullptr otherwise.
 	 */
 	static Feature* FindFeatureByShortName(const std::string& shortName);
+
+	/** @brief Unlike FindFeatureByShortName, also finds features that are not loaded. */
+	static Feature* FindAnyFeatureByShortName(const std::string& shortName);
 
 	/**
 	 * @brief Gets sorted short names of all loaded features that appear in the menu.
@@ -456,12 +440,14 @@ public:
 	 * @param methodName Label for the Tracy zone (e.g. "Reset", "Prepass").
 	 * @param callback Callable receiving a Feature* for each loaded feature.
 	 * @param emitGpuZone When true and Tracy is enabled, also emits a GPU timer zone.
+	 * @param filter Optional opt-in check before opening profiling zones.
 	 */
 	template <typename Func>
-	static inline void ForEachLoadedFeature(std::string_view methodName, Func&& callback, bool emitGpuZone = false)
+	static inline void ForEachLoadedFeature(std::string_view methodName, Func&& callback, bool emitGpuZone = false,
+		bool (Feature::*filter)() const = nullptr)
 	{
 		for (auto* feature : GetFeatureList()) {
-			if (feature->loaded) {
+			if (feature->loaded && (!filter || (feature->*filter)())) {
 #ifdef TRACY_ENABLE
 				// Zones are only worth their name lookup while a Tracy client is recording.
 				if (!TracyIsConnected) {

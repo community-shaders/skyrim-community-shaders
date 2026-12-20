@@ -21,6 +21,7 @@ struct DirectContext
 	float softShadow;
 	float2 lightDisk;
 #if defined(TRUE_PBR)
+	float frontTransmissionVisibility;
 	float backTransmissionVisibility;
 	float3 coatWorldNormal;
 	float3 coatViewDir;

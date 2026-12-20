@@ -19,6 +19,23 @@ SamplerState GradingSampler : register(s0);
 
 #include "PostProcessing/ColorGrading/Include/OpenDRTConfig.hlsli"
 
+#define MAX_EXTERNAL_LUTS 4
+
+struct DisplayTransformLutSlotCB
+{
+	float4 inputMatrix[3];   // scene linear RGB -> LUT input space
+	float4 outputMatrix[3];  // LUT output space -> display output space
+	float4 dimsAndWeight;    // .xyz = LUT 3D dimensions, .w = blend weight
+	uint logMode;            // 0 = Linear, 1 = ACEScct, 2 = ARRILogC4, 3 = SonySLog3
+	uint supportsHDR;
+	uint2 pad;
+};
+
+struct FinishingLutSlotCB
+{
+	float4 dimsAndWeight;  // .xyz = LUT 3D dimensions, .w = effective weight (sceneWeight * strength)
+};
+
 cbuffer ColorCB : register(COLOR_GRADING_CB)
 {
 	float4 asccdl[3];
@@ -63,6 +80,13 @@ cbuffer ColorCB : register(COLOR_GRADING_CB)
 	float hdrPaperWhiteNits;  // Reference white brightness in nits for HDR
 
 	OpenDRTConfig odrtConfig;
+
+	float builtinGradingWeight;
+	uint displayLutCount;
+	float finishingIdentityWeight;
+	uint finishingLutCount;
+	DisplayTransformLutSlotCB displayLuts[MAX_EXTERNAL_LUTS];
+	FinishingLutSlotCB finishingLuts[MAX_EXTERNAL_LUTS];
 };
 #undef COLOR_GRADING_CB
 

@@ -208,12 +208,20 @@ namespace Util
 	{
 		std::mutex shaderCompileFailuresMutex;
 		std::unordered_set<std::string> shaderCompileFailures;
+		std::uint64_t shaderCompileGeneration = 0;
 	}
 
 	void ClearShaderCompileFailures()
 	{
 		std::lock_guard lock(shaderCompileFailuresMutex);
+		++shaderCompileGeneration;
 		shaderCompileFailures.clear();
+	}
+
+	std::uint64_t GetShaderCompileFailureGeneration()
+	{
+		std::lock_guard lock(shaderCompileFailuresMutex);
+		return shaderCompileGeneration;
 	}
 
 	// CompileShader's shaders share the main cache's persistent store, which survives cache invalidation.
@@ -368,14 +376,18 @@ namespace Util
 		winrt::com_ptr<ID3DBlob> shaderErrors;
 
 		const auto failureKey = std::format("{}|{}|{}|{}|{}", str, ProgramType, Program, flags, DefinesToString(macros));
+		std::uint64_t generation;
 		{
 			std::lock_guard lock(shaderCompileFailuresMutex);
 			if (shaderCompileFailures.contains(failureKey))
 				return nullptr;
+			generation = shaderCompileGeneration;
 		}
 		const auto recordFailure = [&]() {
 			std::lock_guard lock(shaderCompileFailuresMutex);
-			shaderCompileFailures.insert(failureKey);
+			// A compile started before an edit must not poison the retry.
+			if (generation == shaderCompileGeneration)
+				shaderCompileFailures.insert(failureKey);
 		};
 
 		if (!std::filesystem::exists(FilePath)) {

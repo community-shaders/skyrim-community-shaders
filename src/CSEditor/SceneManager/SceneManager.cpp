@@ -318,11 +318,11 @@ namespace
 					ImGui::TextUnformatted(column->empty() ? kMissingValue : column->c_str());
 				}
 				ImGui::TableNextColumn();
-				ImGui::Text("%.4f", transition.startValue);
+				ImGui::TextUnformatted(transition.startValue.c_str());
 				ImGui::TableNextColumn();
-				ImGui::Text("%.4f", transition.currentValue);
+				ImGui::TextUnformatted(transition.currentValue.c_str());
 				ImGui::TableNextColumn();
-				ImGui::Text("%.4f", transition.targetValue);
+				ImGui::TextUnformatted(transition.targetValue.c_str());
 				ImGui::TableNextColumn();
 				ImGui::Text("%.0f%% of %.2fs", transition.progress * 100.0f, transition.duration);
 				ImGui::TableNextColumn();

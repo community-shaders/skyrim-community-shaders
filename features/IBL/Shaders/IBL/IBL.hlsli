@@ -132,9 +132,6 @@ namespace ImageBasedLighting
 	{
 		float3 env;
 		float3 sky;
-#if defined(EFFECTS11)
-		float skyFalloff;
-#endif
 	};
 
 	DiffuseIBLTerms GetDiffuseIBLTerms(float3 vanillaDALC, float3 rayDir)
@@ -145,9 +142,8 @@ namespace ImageBasedLighting
 		else
 			terms.env = GetEnvIBLColor(rayDir);
 		terms.sky = GetSkyIBLColor(rayDir);
-#if defined(EFFECTS11)
-		terms.skyFalloff = SharedData::iblSettings.ENBSkyFalloff ? saturate(-rayDir.z * 0.65 + 0.35) : 1.0;
-#endif
+		if (SharedData::iblSettings.ENBSkyFalloff)
+			terms.sky *= saturate(-rayDir.z * 0.65 + 0.35);
 		return terms;
 	}
 
@@ -155,11 +151,7 @@ namespace ImageBasedLighting
 	/// Falls back toward ReflectionCubemap-only IBL at the configured distance.
 	float3 GetDiffuseIBL(DiffuseIBLTerms terms, float3 positionMS = float3(0, 0, 0))
 	{
-		float3 linSky = terms.sky;
-#if defined(EFFECTS11)
-		linSky *= terms.skyFalloff;
-#endif
-		return ApplyAmbientReflectionFallback(terms.env, linSky, positionMS);
+		return ApplyAmbientReflectionFallback(terms.env, terms.sky, positionMS);
 	}
 
 	float3 GetDiffuseIBL(float3 vanillaDALC, float3 rayDir, float3 positionMS = float3(0, 0, 0))

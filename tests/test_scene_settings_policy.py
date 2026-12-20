@@ -178,6 +178,20 @@ class SceneSettingsPolicyTests(unittest.TestCase):
                 self.assertTrue(any(is_prefix(prefix, address)
                                     for prefix in blacklist))
 
+    def test_extended_horizon_worldspace_controls(self):
+        entries = {entry["key"]: entry for entry in self.entries if entry["feature"] == "ExtendedHorizon"}
+        blacklist = [normalize_path(path) for path in self.blacklist]
+        location = [normalize_path(path) for path in self.location_paths]
+        for key in ("Enabled", "OverrideWaterHeight", "WaterHeight", "WaterSkirtRadius", "WaterSkirtRimQuality"):
+            with self.subTest(setting=key):
+                entry = entries[key]
+                address = normalize_path(catalog_address(entry))
+                self.assertIn("SceneControllable", entry["flags"])
+                self.assertTrue(any(is_prefix(prefix, address) for prefix in location))
+                self.assertFalse(any(is_prefix(prefix, address) for prefix in blacklist))
+                # Height can move the existing root; blending layout edits would rebuild it every frame.
+                self.assertEqual("Transitionable" in entry["flags"], key == "WaterHeight")
+
     def test_physical_sky_appearance_supports_scene_blending(self):
         entries = {
             (entry["path"], entry["key"]): entry

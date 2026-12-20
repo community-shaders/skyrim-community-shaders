@@ -1,5 +1,8 @@
 #include "Common/GrassInstance.hlsli"
 #include "Common/Random.hlsli"
+#ifdef GRASS_WIND
+#	include "GrassCollision/GrassWind.hlsli"
+#endif
 
 cbuffer CullParams : register(b0)
 {
@@ -76,7 +79,9 @@ struct CullBucket
 	float3 CanopyHeights;
 	// Lowest alpha threshold among depth-writing draws.
 	float AlphaTestRef;
-	uint2 _entryPad0;
+	// Storm wave time now and last frame, wrapped on the CPU (kStormTimerWrap in GrassCollision.h).
+	float StormTimer;
+	float StormPrevTimer;
 	// Buckets are sorted by DispatchStart for lookup.
 	uint DispatchStart;
 	uint _entryPad1;
@@ -321,6 +326,9 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		flags |= GrassInstance::FlagSimpleShading;
 
 	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
+#ifdef GRASS_WIND
+	wind = ApplyGrassWind(wind, data1.xy, world.xy, dv.xy, float2(Bucket.StormTimer, Bucket.StormPrevTimer));
+#endif
 
 	return tier;
 }

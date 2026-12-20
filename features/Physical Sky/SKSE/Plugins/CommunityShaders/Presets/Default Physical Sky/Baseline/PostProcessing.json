@@ -204,14 +204,6 @@
             "PurkinjeStrength": 0.0
         }
     },
-    "LUT": {
-        "enabled": false,
-        "settings": {
-            "InputMax": [1.0, 1.0, 1.0],
-            "InputMin": [0.0, 0.0, 0.0],
-            "LutPath": ""
-        }
-    },
     "Lens Flare": {
         "enabled": true,
         "settings": {

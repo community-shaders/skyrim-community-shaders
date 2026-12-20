@@ -28,7 +28,7 @@ namespace AtmosphereShadow
 
 	float3 GetVolumetricCloudTransmittance(float3 posWorldRel)
 	{
-		return GetDirlightTransmittance(posWorldRel + FrameBuffer::CameraPosAdjust.xyz, SampTr);
+		return SampleCloudTransmittance(posWorldRel + FrameBuffer::CameraPosAdjust.xyz, SampTr);
 	}
 
 	struct ShadowRayData
