@@ -44,3 +44,14 @@ def test_check_run(tmp_path):
     assert result["failures"] == [] and result["censuses"] == 2
     assert holders.check_run({"holders": {"world_zero": True}}, tmp_path / "none")["failures"]
     assert holders.check_run({}, tmp_path) == {"checked": False, "failures": []}
+
+
+def test_menu_growth():
+    assert "census numbers" in holders.check_expect({"menus": [2]})
+    world, menu = rows(E=("Record", 20000)), rows(E=("Record", 7000))
+    dumps = [world, menu, world, rows(E=("Record", 7500)), world, rows(E=("Record", 13000))]
+    expect = {"menus": [2, 4, 6], "menu_growth": {"E": 10}}
+    assert holders.evaluate(expect, dumps) == [
+        "holders: E grew from 7000 items at menu census 2 to 13000 at census 6, more than 10%"]
+    assert holders.evaluate(expect, dumps[:5] + [menu]) == []
+    assert holders.evaluate({"menus": [2, 4]}, dumps) == ["holders: menus and menu_growth go together"]

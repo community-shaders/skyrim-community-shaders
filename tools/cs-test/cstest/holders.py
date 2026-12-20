@@ -11,6 +11,9 @@ The game writes one census per holders-json step: a row per holder of object lif
   its menu census.
 - steady: a Process-bound row's items and bytes may not grow between the second census and the last one: a cycle of loads
   or resizes ends where it started. A row whose census names why it `varies` (an allocator's layout, a time window) is skipped.
+- menus, menu_growth: menus lists the censuses taken at the main menu after the same world, counting from 1; menu_growth is
+  { "<row>" = percent }. Each named row's items at a later menu census may exceed the first one's by at most that percent: what a
+  world left behind is let go before the next trip, instead of piling up a world a trip.
 
 A run that wrote no census fails when the config expects one.
 """
@@ -19,7 +22,8 @@ import json
 import re
 from pathlib import Path
 
-EXPECT_FIELDS = {"world_zero": bool, "steady": bool, "max_items": dict, "max_bytes": dict, "at": int}
+EXPECT_FIELDS = {"world_zero": bool, "steady": bool, "max_items": dict, "max_bytes": dict, "at": int, "menus": list,
+                 "menu_growth": dict}
 CENSUS = re.compile(r"^CommunityShaders-Holders-(\d+)\.json$")
 
 
@@ -35,6 +39,9 @@ def check_expect(expect):
             return f"expect.holders.{key} takes a census number of at least 1, not {value!r}"
         if want is bool and not isinstance(value, bool):
             return f"expect.holders.{key} takes true or false, not {value!r}"
+        if want is list and (not isinstance(value, list) or len(value) < 2
+                             or any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in value)):
+            return f"expect.holders.{key} takes a list of at least two census numbers, not {value!r}"
         if want is dict:
             if not isinstance(value, dict):
                 return f"expect.holders.{key} takes a table of row names to numbers, not {value!r}"
@@ -84,6 +91,25 @@ def evaluate(expect, dumps):
     for name, limit in max_bytes.items():
         if name in last and last[name].get("bytes", 0) > limit:
             failures.append(f"holders: {name} holds {last[name]['bytes']} bytes, more than {limit}")
+    menus = expect.get("menus", [])
+    growth = expect.get("menu_growth", {})
+    if bool(menus) != bool(growth):
+        failures.append("holders: menus and menu_growth go together")
+    elif menus:
+        if max(menus) > len(dumps):
+            failures.append(f"holders: menus names a census the run did not write (it wrote {len(dumps)})")
+        else:
+            first = dumps[menus[0] - 1]
+            for name, percent in growth.items():
+                if name not in first:
+                    failures.append(f"holders: no row named {name}")
+                    continue
+                base = first[name].get("items", 0)
+                for number in menus[1:]:
+                    items = dumps[number - 1].get(name, {}).get("items", 0)
+                    if items > base * (100 + percent) / 100:
+                        failures.append(f"holders: {name} grew from {base} items at menu census {menus[0]} to {items} at census {number}, "
+                                        f"more than {percent}%")
     if expect.get("steady"):
         if len(dumps) < 3:
             failures.append(f"holders: steady needs at least three censuses, the run wrote {len(dumps)}")

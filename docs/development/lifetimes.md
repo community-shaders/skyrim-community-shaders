@@ -51,6 +51,12 @@ holds, the end queues the release behind that job, and the row keeps counting th
 6. A queue its owner drains either wakes the owner on every push, or is drained in every game state. A drain that
    must run while no world is open registers with `Holders::AddOutOfWorldDrain(side, fn)`.
 7. A `Process` row states its limit: `limit` in words, and `maxItems` when the limit is a count.
+8. A holder never waits to be an object's last holder (a reference count of 1) before it lets go. Others wait for that
+   too, and two such holders keep each other alive for good. Seen with the engine's model database, whose release
+   queue frees a model only when its count is 1 (the check is AE 75775, run from AE 13261 under `Main::Update`'s
+   housekeeping and `TES::PurgeBufferedCells`), with HDT-SMP, which drops a skeleton's physics when it holds the last
+   reference, and with Landscape Seams Fix, which lets go of a land quad at a count of 1. Let go at an event instead:
+   the scene tree lets go of an object when it leaves the world and keeps only its key and the owner it had.
 
 ## The release lanes
 

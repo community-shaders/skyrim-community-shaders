@@ -1230,9 +1230,11 @@ touch (ORGModuleServices' `PinnedVersions.h` and `PagedArray.h`).
     the parent in between.
 
 **An ended object goes** once no older message that gives a parent can still come. Such messages are therefore sent under a
-`SequenceHold`, and the lane reads `SequenceFloor` before it takes the messages. A geometry stays for longer, because plans and kept sets can still
-name it: until the tree's reference is the only one left, and then for 60 seconds. It answers with the owner it had, which walking up no
-longer finds. Its engine reference is let go when no version that has it is read any more.
+`SequenceHold`, and the lane reads `SequenceFloor` before it takes the messages. A geometry stays known for 60 seconds longer, because plans and
+kept sets can still name it. It answers with the owner it had, which walking up no longer finds, from what its entry stored: the tree lets go of
+its engine reference when it leaves, once no version that has it is read any more, and doesn't wait to be the last holder (see
+[lifetimes.md](lifetimes.md), rule 8). A message that names a kept object's address starts a new entry, since the engine may have made another
+object there.
 
 **A root without a parent** that an always-render list holds is under a named root, and its own reference counts as its subtree's owner and as
 a move key, like any reference's. Its writers publish under that reference, so nothing under it would move otherwise.

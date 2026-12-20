@@ -27,7 +27,6 @@ namespace SceneRenderer::ScenePublish::TreeLane
 		static constexpr std::size_t kObjectBuckets = 1u << 17, kReferenceBuckets = 1u << 12;
 		static constexpr std::uint64_t kKeptFor = 60'000, kRound = 250;                                             // milliseconds
 		static Ref Hold(const void* a_key) { return Ref(static_cast<RE::NiAVObject*>(const_cast<void*>(a_key))); }  // lifetime-ok: the message's records hold it
-		static bool OnlyHolder(const Ref& a_ref) { return a_ref->GetRefCount() == 1; }
 	};
 	using Tree = SceneTree<Types>;
 

@@ -255,12 +255,14 @@ namespace SceneRenderer::ScenePublish
 	*   newer detach's Leaving is above every capture that still found the object there.
 	* So there is never a cycle either, at any moment: what puts a subtree under an object brings the subtree's lists.
 	*
-	* An object that left the world stays known, without a parent and with the owner it had, while anybody but the tree holds it and for
-	* Types::kKeptFor after: whoever may still name it gets an answer.
+	* An object that left the world stays known for Types::kKeptFor, without a parent and with the owner it had: whoever may still name it
+	* gets an answer. The tree lets go of its reference when the object leaves, so nothing it answers with is read from the object, only
+	* what the entry stored: the engine may have freed it. It doesn't wait to be the last holder. Others wait for that too (the engine's
+	* model database, HDT-SMP, Landscape Seams Fix), and the two would hold each other forever. A message that names a kept object's
+	* address starts a new entry: the engine may have made another object there.
 	*
-	* Types names what the tree holds of an engine object: Ref, and Hold(key), called while the message keeps the object alive. OnlyHolder(ref) is
-	* whether nobody else holds it: then nobody can again. Its kObjectBuckets and kReferenceBuckets, powers of two, are about as many as the
-	* objects and the references there will be.
+	* Types names what the tree holds of an engine object: Ref, and Hold(key), called while the message keeps the object alive. Its
+	* kObjectBuckets and kReferenceBuckets, powers of two, are about as many as the objects and the references there will be.
 	*
 	* One owner at a time calls everything but Read.
 	*/
@@ -530,8 +532,9 @@ namespace SceneRenderer::ScenePublish
 			std::uint64_t strangers = 0;  // removed without a capture, though something was attached to it: a parent that no message brought
 			std::uint64_t versions = 0;
 			std::uint64_t memberBuilds = 0, membersBuilt = 0;
-			std::size_t longest = 0;  // the most members of one reference
-			std::uint64_t kept = 0;   // left the world and stayed known
+			std::size_t longest = 0;     // the most members of one reference
+			std::uint64_t kept = 0;      // left the world and stayed known
+			std::uint64_t replaced = 0;  // kept entries a newer message named, which started again
 		};
 		Counts counts;
 
@@ -678,15 +681,9 @@ namespace SceneRenderer::ScenePublish
 		/** @brief The ends that wait for an older message, or for their turn. */
 		std::size_t Ending() const { return ended.size(); }
 		/** @brief The objects that left the world and are still known. */
-		std::size_t Kept() const { return kept.size(); }
-		/** @brief The kept objects whose reference the tree still holds: someone else held them at their last look (LookAtKept). */
-		std::size_t KeptHeld() const
-		{
-			std::size_t held = 0;
-			for (const auto at : kept)
-				held += sides[at].held ? 1 : 0;
-			return held;
-		}
+		std::size_t Kept() const { return keptNow; }
+		/** @brief The objects whose reference the tree holds: those in the world that a capture described. */
+		std::size_t Held() const { return heldNow; }
 		/** @brief The objects that only a link named so far. */
 		std::size_t Strangers() const { return strangers; }
 		std::size_t Bytes() const { return entries.Bytes() + references.Bytes(); }
@@ -719,6 +716,13 @@ namespace SceneRenderer::ScenePublish
 		std::uint32_t Known(const void* a_key)
 		{
 			auto at = entries.Find(a_key);
+			// What a message names now is a new object or the old one back; either way the entry starts again. The old one's numbers no
+			// longer order anything: no older message could still come when it was kept.
+			if (at != kNoEntry && sides[at].kept) {
+				Remove(at);
+				++counts.replaced;
+				at = kNoEntry;
+			}
 			if (at == kNoEntry) {
 				at = entries.Add(a_key);
 				sides.resize(entries.Slots());
@@ -847,8 +851,10 @@ namespace SceneRenderer::ScenePublish
 			auto& side = sides[a_at];
 			if (!std::exchange(side.described, true))
 				--strangers;
-			if (!std::exchange(side.held, true))
+			if (!std::exchange(side.held, true)) {
 				side.ref = Types::Hold(a_object.key);
+				++heldNow;
+			}
 			const void* const held = entries[a_at].reference;
 			const auto was = entries[a_at].kind;
 			auto& entry = entries.Edit(a_at);
@@ -874,8 +880,11 @@ namespace SceneRenderer::ScenePublish
 		{
 			auto& side = sides[a_at];
 			LetGoOf(a_at, entries[a_at].reference);
-			if (side.held)
+			if (side.held) {
 				goneRefs.push_back(std::move(side.ref));
+				--heldNow;
+			}
+			keptNow -= side.kept;
 			if (!side.described) {
 				--strangers;
 				counts.strangers += side.named != 0;
@@ -901,12 +910,18 @@ namespace SceneRenderer::ScenePublish
 				entry.former = owner;
 				entry.reference = nullptr;
 			}
+			// The engine may free it from now: the version readers that may still read it keep it alive until they're done (Publish).
+			if (std::exchange(side.held, false)) {
+				goneRefs.push_back(std::move(side.ref));
+				--heldNow;
+			}
 			if (!std::exchange(side.kept, true)) {
 				kept.push_back(a_at);
 				++counts.kept;
+				++keptNow;
 			}
 		}
-		/** @brief At most a_most of the kept objects, all of them once in kRound: what nobody else holds is let go of, and what was let go of long ago goes. */
+		/** @brief At most a_most of the kept objects, all of them once in kRound: what left kKeptFor ago goes. */
 		void LookAtKept(std::size_t a_most, std::uint64_t a_now)
 		{
 			if (!keptLeft && a_now >= nextRound) {
@@ -919,19 +934,13 @@ namespace SceneRenderer::ScenePublish
 			};
 			for (; keptLeft && a_most; --a_most) {
 				const auto at = kept[--keptLeft];
-				auto& side = sides[at];
-				// It is in the world again, or it was and will be kept again.
-				if (entries[at].parent != kNoEntry || entries[at].world || side.ended) {
-					side.kept = false;
+				// A message named its address and a new entry took its place (Known), or this slot is another entry's now, listed again
+				// if it is kept.
+				if (!sides[at].kept) {
 					drop();
 					continue;
 				}
-				if (side.held && Types::OnlyHolder(side.ref)) {
-					goneRefs.push_back(std::move(side.ref));
-					side.ref = {};
-					side.held = false;
-				}
-				if (!side.held && a_now - side.out >= Types::kKeptFor) {
+				if (a_now - sides[at].out >= Types::kKeptFor) {
 					Remove(at);
 					drop();
 				}
@@ -1039,6 +1048,8 @@ namespace SceneRenderer::ScenePublish
 		std::vector<std::uint32_t> ended;  // the objects that had no parent when they were listed
 		std::vector<std::uint32_t> kept;   // and those that were taken apart since
 		std::size_t keptLeft = 0;          // how many of kept this round has still to look at
+		std::size_t keptNow = 0;           // how many are kept: kept may list a slot twice, or one no longer kept
+		std::size_t heldNow = 0;
 		std::uint64_t nextRound = 0;
 		std::uint64_t gates = 0;
 		std::vector<std::uint32_t> dirty;  // references, some of them gone since
