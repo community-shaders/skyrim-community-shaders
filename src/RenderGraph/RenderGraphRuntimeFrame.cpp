@@ -12,6 +12,7 @@
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Render/FrameArena.h>
 #include <Render/RenderGraph/RenderGraphTypes.h>
+#include <Render/Runtime/IStatisticsService.h>
 #include <Render/Runtime/IUploadService.h>
 #include <OpenRenderGraph/Runtime.h>
 
@@ -75,6 +76,19 @@ namespace
 	 * once both have been idle a while. Each switch rebuilds the graphs. A capture overrides CS_ORG_RECORDING_TIMESTAMPS; the
 	 * profiler does not.
 	 */
+	/**
+	 * @brief Sets the kept recordings' timestamp mode, and keeps ORG's shared pass-timing pools only while some mode is on.
+	 * Those pools hold two queries per pass per run lease (about 800k), and while the mode is Off nothing reads them.
+	 */
+	template <class State>
+	void SetTimestampMode(State& a_state, org::RecordingTimestampMode a_mode)
+	{
+		if (a_state.orgRuntime)
+			if (const auto& statistics = a_state.orgRuntime->Statistics())
+				statistics->SetSharedTimestamps(a_mode != org::RecordingTimestampMode::Off);
+		a_state.host->SetRecordingTimestampMode(a_mode);
+	}
+
 	template <class State>
 	void FollowProfilerTimestamps(State& a_state)
 	{
@@ -89,7 +103,7 @@ namespace
 			a_state.profilerIdleFrames = 0;
 			if (!a_state.profilerTimestamps) {
 				a_state.profilerTimestamps = true;
-				a_state.host->SetRecordingTimestampMode(org::RecordingTimestampMode::Passes);
+				SetTimestampMode(a_state, org::RecordingTimestampMode::Passes);
 				logger::info("[ORG] {}: the kept recordings record a timestamp per pass", capture ? "a diagnostic capture times epochs" : "the profiler is in use");
 				// Only epochs submitted from here count toward the capture's readiness.
 				if (capture && globals::state)
@@ -99,7 +113,7 @@ namespace
 		}
 		if (a_state.profilerTimestamps && ++a_state.profilerIdleFrames > kIdleFrames) {
 			a_state.profilerTimestamps = false;
-			a_state.host->SetRecordingTimestampMode(a_state.startupTimestampMode);
+			SetTimestampMode(a_state, a_state.startupTimestampMode);
 			logger::info("[ORG] the profiler and the diagnostic capture are idle: the kept recordings' timestamps go back to the startup mode");
 		}
 	}
