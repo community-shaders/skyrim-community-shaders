@@ -77,6 +77,11 @@ namespace
 	constexpr std::uint32_t kDepthEntry = 1;
 	constexpr std::uint32_t kUpscaleEntries = 2;
 
+	// The display pair's fill: colour and depth, each opened on runs where nothing else wrote it.
+	constexpr std::uint32_t kDisplayColourEntry = 0;
+	constexpr std::uint32_t kDisplayDepthEntry = 1;
+	constexpr std::uint32_t kDisplayEntries = 2;
+
 	// Push blocks in list order.
 	struct DepthBlock
 	{
@@ -95,6 +100,18 @@ namespace
 	struct CopyBlock
 	{
 		ShaderBindings::Handle colorInput;
+	};
+
+	struct SampledCopyBlock
+	{
+		ShaderBindings::Handle colorInput, linearSampler;
+	};
+
+	struct DepthOnlyBlock
+	{
+		SharedConstants::Handles shared;
+		ShaderBindings::Handle depth, linearSampler;
+		ShaderBindings::Latch jitter;
 	};
 
 	static_assert(sizeof(Upscaling::JitterCB) == 16, "the latch struct is one 16-byte row, as the shaders' JitterConstants");
@@ -211,6 +228,25 @@ namespace
 		return { .pixelSource = kUnderwaterShader, .constantWords = ShaderBindings::Words<UnderwaterBlock>(), .targets = { { .format = a_formats.underwater } } };
 	}
 
+	/** @brief The depth upscale's depth alone: the render-sized main depth sampled into the display-sized one. */
+	RasterProgram::Desc DepthOnlyDesc(const DepthFormats& a_formats)
+	{
+		return { .pixelSource = kDepthShader,
+			.constantWords = ShaderBindings::Words<DepthOnlyBlock>(),
+			.defines = { { L"DEPTH_ONLY", L"" } },
+			.depthFormat = a_formats.depth,
+			.depth = { .depthEnable = true, .depthWrite = true, .depthFunc = rhi::CompareOp::Always } };
+	}
+
+	/** @brief A filtered copy into a target of another size. */
+	RasterProgram::Desc SampledCopyDesc(rhi::Format a_format)
+	{
+		return { .pixelSource = kCopyShader,
+			.constantWords = ShaderBindings::Words<SampledCopyBlock>(),
+			.defines = { { L"SAMPLED_COPY", L"" } },
+			.targets = { { .format = a_format } } };
+	}
+
 	RasterProgram::Desc CopyDesc(rhi::Format a_format)
 	{
 		return { .pixelSource = kCopyShader, .constantWords = ShaderBindings::Words<CopyBlock>(), .targets = { { .format = a_format } } };
@@ -236,10 +272,14 @@ struct ORGUpscaling::Impl
 	RenderGraph::Programs::Fixed<RasterProgram> depthProgram;
 	RenderGraph::Programs::Fixed<RasterProgram> underwaterProgram;
 	std::map<rhi::Format, RenderGraph::Programs::Fixed<RasterProgram>> copyPrograms;  // by target format
+	// The display pair's fill when the world is smaller than the display and nothing upscaled the frame. Native with the world at the
+	// render size only.
+	RenderGraph::Programs::Fixed<RasterProgram> sampledCopyProgram;
+	RenderGraph::Programs::Fixed<RasterProgram> depthOnlyProgram;
 	DepthFormats formats;  // the depth upscale targets' formats, fixed at setup
 	org::OwnedDescriptorBinding linearSampler;
 	std::shared_ptr<org::LatchBlock> latch;
-	std::shared_ptr<RenderGraph::RunGate> upscaleGate, hudlessGate;
+	std::shared_ptr<RenderGraph::RunGate> upscaleGate, hudlessGate, displayGate;
 
 	// Declared on variables. Their extents change only at adoption.
 	RenderGraph::Frame::DeclaredTexture2D upscaled;
@@ -261,6 +301,7 @@ struct ORGUpscaling::Impl
 
 	// Render thread.
 	std::uint32_t queued = 0;
+	std::uint64_t ranFrame = ~0ull;  // the render frame whose Upscale anchor ran
 	Upscaling::JitterCB jitter{};
 	// Native mode: each run's evaluate, stored by the commit.
 	std::shared_ptr<const EvaluateShared> evaluateShared;
@@ -344,6 +385,70 @@ namespace
 		std::shared_ptr<const DepthSpec> spec;
 	};
 
+
+	/** @brief The display pair's depth from the render-sized main depth. Immutable once built. */
+	struct DepthOnlySpec
+	{
+		std::shared_ptr<const RasterProgram> program;
+		std::shared_ptr<const org::LatchBlock> latch;
+		std::shared_ptr<const RenderGraph::RunGate> gate;
+		std::uint32_t sampler = 0;
+		FrameAnchors::Texture source, target;
+	};
+
+	struct DepthOnlyBindings
+	{
+		SharedConstants::Bindings shared;
+		org::DeclaredViewToken source, target;
+	};
+
+	struct DepthOnlyFrame
+	{
+		std::shared_ptr<const DepthOnlySpec> spec;
+		std::uint32_t width = 0, height = 0;  // the target version's
+	};
+
+	/** @brief Writes depth alone, which AnchorPasses::Draw does not cover. Gated by the display client's depth entry. */
+	class DepthOnlyPass final : public org::TypedRenderGraphPass<DepthOnlyPass, DepthOnlyFrame, DepthOnlyBindings>
+	{
+	public:
+		explicit DepthOnlyPass(std::shared_ptr<const DepthOnlySpec> a_spec) :
+			spec(std::move(a_spec)) {}
+
+		DepthOnlyBindings Declare(org::PassBuilder& a_builder)
+		{
+			DepthOnlyBindings bindings{};
+			bindings.shared = SharedConstants::Declare(a_builder);
+			bindings.source = a_builder.ShaderResource(spec->source).View();
+			bindings.target = a_builder.DepthReadWrite(spec->target).View();
+			return bindings;
+		}
+
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, spec.get()); }
+
+		DepthOnlyFrame Prepare(const DepthOnlyBindings&, const org::PassPrepareContext& a_context) const
+		{
+			const auto size = spec->target.PreparedSize(a_context);
+			return { spec, size.width, size.height };
+		}
+
+		static void Record(const DepthOnlyBindings& a_bindings, const DepthOnlyFrame& a_frame, org::PassRecordContext& a_recording)
+		{
+			const auto& spec = *a_frame.spec;
+			const DepthOnlyBlock block{ SharedConstants::Index(a_recording, a_bindings.shared), a_recording.Index(a_bindings.source), spec.sampler,
+				ShaderBindings::LatchOf(*spec.latch, a_recording.Run()) };
+			const RasterProgram::Depth depth{ .view = &a_bindings.target, .readOnly = false };
+			spec.program->Draw(a_recording, { .depth = &depth,
+												.viewport = { .width = a_frame.width, .height = a_frame.height },
+												.constants = ShaderBindings::Data(block),
+												.debugName = "Upscaling::DisplayDepth",
+												.indirect = &spec.gate->Latch(),
+												.indirectOffset = spec.gate->Offset(kDisplayDepthEntry) });
+		}
+
+	private:
+		std::shared_ptr<const DepthOnlySpec> spec;
+	};
 
 	struct EvaluateWork
 	{
@@ -585,6 +690,8 @@ namespace
 	{
 		Vars::Extent2D display{};  // kMAIN's, the copy's render area
 		bool depth = false;        // the depth upscale is in the registration: an SDK upscaler. The frame opens it below native.
+		// The world is smaller than the display (Vars::WorldAtRender only): the upscaled colour goes into the display pair, not kMAIN.
+		bool toDisplay = false;
 		// The depth upscale's kSAO_CAMERAZ, imported by the key. It is one of the engine's own targets, whose import is a new slot when
 		// a display size changes its mip count, so a registration made with an earlier import would write an image the engine let go.
 		FrameAnchors::Texture saoCameraZ;
@@ -657,6 +764,24 @@ namespace
 		return true;
 	}
 
+	/** @brief Whether the world's targets are the display's size under a_values: always without Vars::WorldAtRender. */
+	template <class Values>
+	bool SameSize(const Values& a_values)
+	{
+		return !Vars::WorldAtRender() || a_values.Get(Vars::RenderSize()) == a_values.Get(Vars::DisplaySize());
+	}
+
+	/**
+	* @brief Render thread, at the Upscale anchor's commit: whether the run copies the upscaled colour (copy-to-main). The evaluate is in
+	* the post stage's build only while its keyed build for an SDK upscaler has switched in; until then its output was not written, so
+	* it is not copied.
+	*/
+	bool CopyOpens(const Impl& a_impl)
+	{
+		const bool evaluated = !(a_impl.queued & kEvaluate) || FrameAnchors::Place(kEvaluateClientId, FrameAnchors::Anchor::Upscale).draws;
+		return (a_impl.queued & kCopyToMain) && evaluated;
+	}
+
 	/**
 	* @brief The Upscale client for a_key: the copy into kMAIN, plus the depth upscale when the key has it. Registers the evaluate
 	* client beside it. False, logged, on failure.
@@ -666,11 +791,13 @@ namespace
 		auto& impl = *a_impl;
 		RenderGraph::AnchorPasses::Builder builder(FrameAnchors::Anchor::Upscale, kClientId, kOrderBase, impl.latch, impl.upscaleGate);
 		const auto sized = impl.inputs.SizedFor(a_key.display.width, a_key.display.height, a_key.saoCameraZ);
-		if (impl.upscaled && impl.inputs.main) {
+		// A world smaller than the display: the upscaled colour goes straight into the display pair, and kMAIN stays the render size.
+		const auto copyTarget = a_key.toDisplay ? Targets::DisplayColour() : impl.inputs.main;
+		if (impl.upscaled && copyTarget) {
 			builder.Add(RenderGraph::AnchorPasses::Draw{ .name = "copy-to-main",
 				.program = CopyProgram(impl, impl.inputs.mainFormat),
 				.bindings = { Bind::Srv(*impl.upscaled) },
-				.target = impl.inputs.main,
+				.target = copyTarget,
 				// The whole of the kMAIN version each preparation binds: the upscaled texture follows the display size in the same
 				// revision, so the two always have one size.
 				.gate = kCopyEntry });
@@ -729,11 +856,8 @@ namespace
 			const auto run = RenderGraph::RunGate::Current();
 			impl->latch->WriteValue(run, 0, impl->jitter);
 			impl->evaluateShared->runs.Store(run, (impl->queued & kEvaluate) ? impl->evaluate : nullptr);
-			// The evaluate is in the post stage's build only while its keyed build for an SDK upscaler has switched in.
-			// Until then its output was not written, so do not copy it.
-			const bool evaluated = !(impl->queued & kEvaluate) || FrameAnchors::Place(kEvaluateClientId, FrameAnchors::Anchor::Upscale).draws;
 			ORGUpscaling::Trace(ORGUpscaling::kTraceCommit);
-			if ((impl->queued & kCopyToMain) && evaluated) {
+			if (CopyOpens(*impl)) {
 				impl->upscaleGate->OpenDraw(kCopyEntry);
 				ORGUpscaling::Trace(ORGUpscaling::kTraceCopyOpened);
 			} else if (impl->queued & kCopyToMain) {
@@ -755,12 +879,15 @@ namespace
 	}
 
 	/**
-	* @brief The display pair's fill: kMAIN and main depth, as the upscale (or its absence) leaves them, copied whole into
-	* DisplayColour and DisplayDepth, which everything after the upscale reads. Every frame, so the pair is always written here first.
+	* @brief The display pair's fill, which everything after the upscale reads. a_sameSize: kMAIN and main depth copied whole into
+	* DisplayColour and DisplayDepth every frame the stage draws. Otherwise the world is smaller than the display (Vars::WorldAtRender):
+	* the upscale's copy (copy-to-main) gives the colour of an upscaled frame, this client samples kMAIN into DisplayColour on a frame
+	* nothing upscaled, and it always samples main depth into DisplayDepth. Its draws are gated, so such a frame runs the anchor
+	* (ORGUpscaling::RunDisplay) when the upscale did not.
 	*/
-	bool MakeDisplayClient(FrameAnchors::ClientDesc& a_client)
+	bool MakeDisplayClient(const std::shared_ptr<Impl>& a_impl, bool a_sameSize, FrameAnchors::ClientDesc& a_client)
 	{
-		namespace Targets = RenderGraph::Engine::Targets;
+		auto& impl = *a_impl;
 		constexpr auto kMainDepth = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 		const auto main = Targets::Slot(Targets::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGET::kMAIN)));
 		const auto depth = Targets::Slot(Targets::Depth(kMainDepth));
@@ -770,11 +897,42 @@ namespace
 			logger::error("[ORG] Upscaling: the display pair or kMAIN cannot be imported; nothing after the upscale has the scene");
 			return false;
 		}
-		RenderGraph::AnchorPasses::Builder builder(FrameAnchors::Anchor::Upscale, kDisplayClientId, kOrderBase + 10);
-		builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "colour", .source = main, .target = colour });
-		builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "depth", .source = depth, .target = displayDepth });
+		RenderGraph::AnchorPasses::Builder builder(FrameAnchors::Anchor::Upscale, kDisplayClientId, kOrderBase + 10, impl.latch, impl.displayGate);
+		if (a_sameSize) {
+			// Every frame the stage draws, after the upscale wrote kMAIN or without one.
+			builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "colour", .source = main, .target = colour });
+			builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "depth", .source = depth, .target = displayDepth });
+			for (auto& pass : builder.TakeOrFatal("Upscaling"))
+				a_client.passes.push_back(std::move(pass));
+			return true;
+		}
+		{
+			builder.Add(RenderGraph::AnchorPasses::Draw{ .name = "colour",
+				.program = impl.sampledCopyProgram.Get(),
+				.bindings = { Bind::Srv(main), Bind::Handle(impl.linearSampler.Index()) },
+				.target = colour,
+				.gate = kDisplayColourEntry });
+			const auto program = impl.depthOnlyProgram.Get();
+			if (!program)
+				builder.Fail("the display depth's program is missing");
+			auto spec = std::make_shared<const DepthOnlySpec>(DepthOnlySpec{ program, impl.latch, impl.displayGate, impl.linearSampler.Index(), depth, displayDepth });
+			builder.Add("depth", FrameAnchors::PassKind::Render, [spec]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<DepthOnlyPass>(spec); });
+		}
 		for (auto& pass : builder.TakeOrFatal("Upscaling"))
 			a_client.passes.push_back(std::move(pass));
+		a_client.sharedConstants = true;
+		a_client.gates = { impl.displayGate };
+		const std::weak_ptr<Impl> weak = a_impl;
+		a_client.commit = [weak](const FrameAnchors::Point&) {
+			const auto impl = weak.lock();
+			if (!impl)
+				return;
+			impl->latch->WriteValue(RenderGraph::RunGate::Current(), 0, impl->jitter);
+			// The upscaled colour went straight into DisplayColour.
+			if (!CopyOpens(*impl))
+				impl->displayGate->OpenDraw(kDisplayColourEntry);
+			impl->displayGate->OpenDraw(kDisplayDepthEntry);
+		};
 		return true;
 	}
 
@@ -891,15 +1049,18 @@ namespace
 		const auto& settings = globals::features::upscaling.settings;
 		const std::weak_ptr<Impl> weak = a_impl;
 		a_impl->upscaleClient = DeclareClient<UpscaleKey>(
-			kClientId, DependsOn(Vars::DisplaySize(), Vars::UpscaleMethod()),
+			kClientId, DependsOn(Vars::DisplaySize(), Vars::RenderSize(), Vars::UpscaleMethod()),
 			[weak](const Inputs& a_in) -> std::optional<UpscaleKey> {
 				const auto impl = weak.lock();
 				if (!impl)
 					return std::nullopt;
 				// The quality mode is no dependency: the depth upscale is gated, and the frame opens it below native
 				// only, as Upscaling::IsUpscalingActive says. So a quality change builds nothing.
-				const bool depth = SdkMethod(a_in.Get(Vars::UpscaleMethod()));
+				// With the world at the render size the display client samples depth into the display pair, and the world's targets stay
+				// the render size, so there is no depth upscale.
+				const bool depth = SdkMethod(a_in.Get(Vars::UpscaleMethod())) && !RenderGraph::Frame::Vars::WorldAtRender();
 				UpscaleKey key{ a_in.Get(Vars::DisplaySize()), depth };
+				key.toDisplay = !SameSize(a_in);
 				if (depth) {
 					key.saoCameraZ = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGET::kSAO_CAMERAZ)));
 					if (!key.saoCameraZ)
@@ -921,9 +1082,18 @@ namespace
 				const auto impl = weak.lock();
 				return impl && MakeEvaluateClient(impl, a_client);
 			});
+		// Keyed on whether the world is the display's size.
 		a_impl->displayClient = DeclareClient<bool>(
-			kDisplayClientId, {}, [](const Inputs&) -> std::optional<bool> { return RenderGraph::Engine::Native::Active() ? std::optional<bool>(true) : std::nullopt; },
-			[](const bool&, FrameAnchors::ClientDesc& a_client) { return MakeDisplayClient(a_client); });
+			kDisplayClientId, DependsOn(Vars::DisplaySize(), Vars::RenderSize()),
+			[](const Inputs& a_in) -> std::optional<bool> {
+				if (!RenderGraph::Engine::Native::Active())
+					return std::nullopt;
+				return SameSize(a_in);
+			},
+			[weak](const bool& a_sameSize, FrameAnchors::ClientDesc& a_client) {
+				const auto impl = weak.lock();
+				return impl && MakeDisplayClient(impl, a_sameSize, a_client);
+			});
 		a_impl->hudlessClient = DeclareClient<HudlessKey>(
 			kHudlessClientId, DependsOn(Vars::DisplaySize(), Vars::HdrEnabled(), Vars::PresenterFormat(), settings.frameGeneration, a_impl->hudlessSource.Var()),
 			[weak](const Inputs& a_in) -> std::optional<HudlessKey> {
@@ -996,6 +1166,7 @@ void ORGUpscaling::Setup()
 		next->latch = RenderGraph::MakeLatch("cs.upscaling.jitter", static_cast<std::uint32_t>(sizeof(Upscaling::JitterCB)));
 		next->upscaleGate = RenderGraph::RunGate::Create("cs.upscaling.gate", kUpscaleEntries);
 		next->hudlessGate = RenderGraph::RunGate::Create("cs.upscaling.hudless.gate");
+		next->displayGate = RenderGraph::RunGate::Create("cs.upscaling.display.gate", kDisplayEntries);
 		// The post stage holds the upscaler's evaluate, and the UI stage frame generation's inputs.
 		next->evaluateShared = std::make_shared<const EvaluateShared>();
 		next->inputsShared = std::make_shared<const EvaluateShared>();
@@ -1007,6 +1178,10 @@ void ORGUpscaling::Setup()
 		next->depthProgram = RenderGraph::Programs::Queue("Upscaling depth", DepthDesc(next->formats));
 		next->underwaterProgram = RenderGraph::Programs::Queue("Upscaling underwater", UnderwaterDesc(next->formats));
 		QueueCopyProgram(*next, next->inputs.mainFormat);
+		if (RenderGraph::Frame::Vars::WorldAtRender()) {
+			next->sampledCopyProgram = RenderGraph::Programs::Queue("Upscaling display colour", SampledCopyDesc(next->inputs.mainFormat));
+			next->depthOnlyProgram = RenderGraph::Programs::Queue("Upscaling display depth", DepthOnlyDesc(next->formats));
+		}
 		for (const auto format : kHudlessFormats)
 			QueueCopyProgram(*next, rhi::helpers::ToRHI(format));
 		if (!next->linearSampler || !next->latch)
@@ -1193,6 +1368,19 @@ void ORGUpscaling::RunUpscale()
 	TraceRun(queued, static_cast<std::int32_t>(result.status));
 	impl->queued = 0;
 	impl->evaluate.reset();
+	impl->ranFrame = RenderGraph::Frame::Driver::Current().frame;
+}
+
+bool ORGUpscaling::RunDisplay()
+{
+	if (!impl || SameSize(RenderGraph::Frame::Revision::Adopted()))
+		return false;
+	const auto frame = RenderGraph::Frame::Driver::Current().frame;
+	if (impl->ranFrame == frame)
+		return false;
+	impl->ranFrame = frame;
+	FrameAnchors::Run(FrameAnchors::Anchor::Upscale);
+	return true;
 }
 
 bool ORGUpscaling::CopyHudless(ID3D11ShaderResourceView* a_source)

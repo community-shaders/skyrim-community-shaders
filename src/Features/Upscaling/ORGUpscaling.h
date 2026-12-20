@@ -115,6 +115,12 @@ public:
 	/** @brief In PerformUpscaling. Runs the anchor when something was queued. */
 	void RunUpscale();
 
+	/**
+	* @brief Render thread, in a world frame after the upscale's place. With the world smaller than the display, runs the Upscale anchor
+	* if RunUpscale did not this frame, so the display pair is filled from the render-sized kMAIN and depth. True when it ran.
+	*/
+	bool RunDisplay();
+
 	/** @brief The steps of one render frame's upscale, kept for the last 256 render frames (Trace, DescribeFrame). */
 	enum TraceBit : std::uint32_t
 	{
