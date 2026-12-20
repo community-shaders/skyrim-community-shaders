@@ -48,9 +48,9 @@ groupshared uint gShoreItemBase;
 			bool needsBvh;
 			float3 waterAbs;
 			float3 receiverAbs;
-			float3 toLight;
+			float3 sunColor, masserColor, secundaColor;
 			const float3 shore = WaterEffects::ComputeCausticsAboveWater(
-				positionWS.xyz, normalWS, needsBvh, waterAbs, receiverAbs, toLight);
+				positionWS.xyz, normalWS, needsBvh, waterAbs, receiverAbs, sunColor, masserColor, secundaColor);
 			if (any(shore > 0.0)) {
 				dirColor = shore;
 				needsDir = needsBvh;

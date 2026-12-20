@@ -700,7 +700,8 @@ namespace WaterEffects
 			if (worldLocked) {
 				// One lookup at the first projected point, then one re-trace on the loaded height.
 				// The loaded height is a real surface height, so on a flat surface the re-traced point lies on the same plane.
-				// The re-traced point is verified by a second lookup; a miss falls back to the exact b7 rectangle test.
+				// The re-traced point is verified by a second lookup; a corrected plane is re-traced and
+				// verified by a final lookup. A miss falls back to the exact b7 rectangle test.
 				float surfaceZAbsolute = 0.0;
 				bool cellDataValid = false;
 				bool tileValid = false;
@@ -733,6 +734,13 @@ namespace WaterEffects
 						if (correctedHeightAbove < 0.0)
 							return false;
 						waterPos = worldPosition - reflectedDir * (correctedHeightAbove / reflectedDir.z);
+
+						float finalZAbsolute;
+						bool finalCellDataValid, finalTileValid;
+						if (!TryGetWaterAt(waterPos.xy + FrameBuffer::CameraPosAdjust.xy, finalZAbsolute, finalCellDataValid, finalTileValid))
+							return false;
+						if (abs(finalZAbsolute - verifyZAbsolute) > 1.0)
+							return false;
 					}
 				}
 			} else if (hasFlowmap) {
@@ -922,14 +930,18 @@ namespace WaterEffects
 		out bool outNeedsBvh,
 		out float3 outWaterAbs,
 		out float3 outReceiverAbs,
-		out float3 outToLight)
+		out float3 outSunColor,
+		out float3 outMasserColor,
+		out float3 outSecundaColor)
 	{
 		// Caller gates worldNormal.z <= 0.35: reflected light travels upward, so up-facing receivers
 		// cannot receive it. BVH outputs are filled only when an occluder traversal is needed.
 		outNeedsBvh = false;
 		outWaterAbs = 0.0.xxx;
 		outReceiverAbs = 0.0.xxx;
-		outToLight = 0.0.xxx;
+		outSunColor = 0.0.xxx;
+		outMasserColor = 0.0.xxx;
+		outSecundaColor = 0.0.xxx;
 
 		const float2 fallbackFlowDir = SHORE_FALLBACK_FLOW_DIR;
 		const float fallbackFlowSpeed = 1.0;
@@ -1075,23 +1087,22 @@ namespace WaterEffects
 		if (sunAccept <= 0.0 && masserAccept <= 0.0 && secundaAccept <= 0.0)
 			return 0.0.xxx;
 
-		float3 total = 0.0.xxx;
-		if (hasSun)
-			total += patternColor * sunLight.color * sunLight.weight * sunFade * sunAccept * sunShadow;
-		if (hasMasser)
-			total += patternColor * masserLight.color * masserLight.weight * masserFade * masserAccept;
-		if (hasSecunda)
-			total += patternColor * secundaLight.color * secundaLight.weight * secundaFade * secundaAccept;
+		const float3 sunColor = hasSun ? patternColor * sunLight.color * sunLight.weight * sunFade * sunAccept * sunShadow : 0.0.xxx;
+		const float3 masserColor = hasMasser ? patternColor * masserLight.color * masserLight.weight * masserFade * masserAccept : 0.0.xxx;
+		const float3 secundaColor = hasSecunda ? patternColor * secundaLight.color * secundaLight.weight * secundaFade * secundaAccept : 0.0.xxx;
+		const float3 total = sunColor + masserColor + secundaColor;
 
 		if (!any(total > 0.0))
 			return 0.0.xxx;
 
+		outSunColor = sunColor * SHORE_STRENGTH;
+		outMasserColor = masserColor * SHORE_STRENGTH;
+		outSecundaColor = secundaColor * SHORE_STRENGTH;
 		const float3 result = total * SHORE_STRENGTH;
 		if (ShoreBvhParams.x > 0.5) {
 			outNeedsBvh = true;
 			outWaterAbs = float3(primaryAbsXY, src.waterZ + FrameBuffer::CameraPosAdjust.z);
 			outReceiverAbs = worldPosition + FrameBuffer::CameraPosAdjust.xyz;
-			outToLight = -primaryLight.direction;
 		}
 		return result;
 	}
@@ -1101,23 +1112,59 @@ namespace WaterEffects
 		bool needsBvh;
 		float3 waterAbs;
 		float3 receiverAbs;
-		float3 toLight;
-		const float3 result = ComputeCausticsAboveWater(worldPosition, worldNormal, needsBvh, waterAbs, receiverAbs, toLight);
+		float3 sunColor, masserColor, secundaColor;
+		const float3 result = ComputeCausticsAboveWater(
+			worldPosition, worldNormal, needsBvh, waterAbs, receiverAbs, sunColor, masserColor, secundaColor);
 		if (!any(result > 0.0) || !needsBvh)
 			return result;
 
-		// One syntactic call site keeps the two sun legs from duplicating the traversal in fxc.
-		[loop] for (uint leg = 0; leg < 2; ++leg)
+		float3 total = 0.0.xxx;
+		// One syntactic traversal call site covers the three incoming legs and the shared receiver leg.
+		[loop] for (uint leg = 0; leg < 4; ++leg)
 		{
-			const float3 from = waterAbs;
-			const float3 to = leg == 0 ? waterAbs + toLight * SHORE_BVH_SUN_LENGTH : receiverAbs;
-			const float startPad = SHORE_BVH_EPSILON;
-			const float endPad = leg == 0 ? 0.0 : SHORE_BVH_RECEIVER_PAD;
-			const float3 endNormal = leg == 0 ? float3(0.0, 0.0, 0.0) : worldNormal;
-			if (ShoreBvhSegmentBlocked(from, to, startPad, endPad, endNormal))
-				return 0.0.xxx;
+			float3 contribution = 0.0.xxx;
+			if (leg == 0)
+				contribution = sunColor;
+			else if (leg == 1)
+				contribution = masserColor;
+			else if (leg == 2)
+				contribution = secundaColor;
+			const bool receiverLeg = leg == 3;
+			if (receiverLeg) {
+				if (!any(total > 0.0))
+					continue;
+			} else if (!any(contribution > 0.0)) {
+				continue;
+			}
+
+			float3 to;
+			float endPad;
+			float3 endNormal;
+			if (receiverLeg) {
+				to = receiverAbs;
+				endPad = SHORE_BVH_RECEIVER_PAD;
+				endNormal = worldNormal;
+			} else {
+				float3 toLight;
+				if (leg == 0)
+					toLight = normalize(SharedData::DirLightDirection.xyz);
+				else if (leg == 1)
+					toLight = normalize(SharedData::MasserDirection.xyz);
+				else
+					toLight = normalize(SharedData::SecundaDirection.xyz);
+				to = waterAbs + toLight * SHORE_BVH_SUN_LENGTH;
+				endPad = 0.0;
+				endNormal = 0.0.xxx;
+			}
+
+			if (ShoreBvhSegmentBlocked(waterAbs, to, SHORE_BVH_EPSILON, endPad, endNormal)) {
+				if (receiverLeg)
+					return 0.0.xxx;
+			} else if (!receiverLeg) {
+				total += contribution;
+			}
 		}
-		return result;
+		return total;
 	}
 
 	// World-space only. Pattern samples first; the traced wrapper applies occluder BVH tests.
@@ -1291,9 +1338,13 @@ namespace WaterEffects
 		// before the mask tile exists.
 		float2 waterVelocity = bestVelocity;
 		if (ShoreCausticsFrame.y > 0.5) {
-			const float2 texVelocity = GetWaterVelocity(bestW.xy);
-			if (dot(texVelocity, texVelocity) > 0.0)
-				waterVelocity = texVelocity;
+			int2 velocitySlot, velocityTexel;
+			GetWaterMaskTexel(bestW.xy, velocitySlot, velocityTexel);
+			if (ShoreWaterHeight.Load(int3(velocitySlot, 0)).y > 0.5) {
+				const float2 texVelocity = ShoreWaterVelocity.Load(int3(velocityTexel, 0));
+				if (dot(texVelocity, texVelocity) > 0.0)
+					waterVelocity = texVelocity;
+			}
 		}
 		const float2 panOffset = waterVelocity * (SharedData::Timer * CAUSTICS_UV_SCALE);
 		const float mirrorZ = 2.0 * bestSurfaceZ - bestL.z;

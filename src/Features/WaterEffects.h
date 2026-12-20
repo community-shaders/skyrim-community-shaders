@@ -89,7 +89,8 @@ public:
 		float sphereY = 0.0f;
 		float sphereRadius = 0.0f;
 		bool hasSphere = false;
-		const RE::BSTriShape* shape = nullptr;
+		// Keeps the mesh alive while activator snapshots cache it across frames.
+		RE::NiPointer<RE::BSTriShape> shape;
 		// World-space velocity of the water plane's normal-layer scroll, units per second.
 		float2 velocity{ 0.0f, 0.0f };
 		// Vertex-UV water meshes animate in mesh UV space. The pattern velocity is converted to
@@ -150,6 +151,7 @@ public:
 	const RE::NiAVObject* waterRootSnapshot = nullptr;
 	std::uint32_t frameCounter = 0;
 	std::uint32_t snapshotFrame = 0xFFFFFFFFu;
+	bool bindFailed = false;
 
 	// .x = exterior water height, .y = tile build state: 0 = not built/unknown, 1 = built unknown
 	// (legacy/fill placeholder), 2 = built dry (no exposed water texel), 3 = built with exposed water.
@@ -249,6 +251,11 @@ public:
 	std::vector<BvhTriGpu> bvhResultTris;
 	std::vector<BvhNodeGpu> bvhResultNodes;
 	bool bvhResultReady = false;
+	std::uint32_t bvhSceneStamp = 1;
+	std::uint32_t bvhJobSceneStamp = 1;
+	std::uint32_t bvhResultSceneStamp = 0;
+	const void* bvhSceneKey = nullptr;
+	bool bvhSceneInterior = false;
 	bool bvhHasCameraCoverage = false;
 	float bvhCameraPos[3] = {};
 	float bvhPendingCameraPos[3] = {};
@@ -258,6 +265,7 @@ public:
 	float bvhResultStep[3] = { 1.0f, 1.0f, 1.0f };
 
 	void RebuildBvhIfNeeded();
+	void UpdateBvhSceneIdentity();
 	void PumpBvhResult();
 	void EnsureBvhWorker();
 	void StopBvhWorker();
@@ -330,6 +338,7 @@ public:
 	void ReleaseCausticsPipeline();
 	bool EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a_height, std::uint32_t a_maxItems);
 	void RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dispatchY);
+	void ClearShaderCache() override;
 
 	void SetupWaterMask();
 	void UpdateWaterMask();

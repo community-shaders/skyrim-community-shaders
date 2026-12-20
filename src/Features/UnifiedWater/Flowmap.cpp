@@ -159,21 +159,6 @@ bool Flowmap::LoadFlowmap()
 		return false;
 	}
 
-	D3D11_TEXTURE2D_DESC desc{};
-	winrt::com_ptr<ID3D11Texture2D> texture2D;
-	if (FAILED(REX::W32::AsReal(sourceTex->rendererTexture->texture)->QueryInterface(IID_PPV_ARGS(texture2D.put()))) || !texture2D) {
-		logger::error("[Unified Water] [Flowmap] Flowmap texture is not a 2D texture {}", path);
-		flowmapTex = nullptr;
-		return false;
-	}
-	texture2D->GetDesc(&desc);
-
-	if (width <= 0 || height <= 0 || static_cast<int64_t>(desc.Width) != static_cast<int64_t>(width) * 64 || static_cast<int64_t>(desc.Height) != static_cast<int64_t>(height) * 64) {
-		logger::error("[Unified Water] [Flowmap] Invalid flowmap layout {}x{} cells for texture {}x{}", width, height, desc.Width, desc.Height);
-		flowmapTex = nullptr;
-		return false;
-	}
-
 	invWidth = 1.0f / static_cast<float>(width);
 	invHeight = 1.0f / static_cast<float>(height);
 
