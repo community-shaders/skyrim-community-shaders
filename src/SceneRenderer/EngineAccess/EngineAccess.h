@@ -176,7 +176,6 @@ namespace SceneRenderer::Engine
 		inline constexpr Offset kProjectedTiling{ { 391644 }, { 513700 } };  // float: ProjectedUV's first tiling (FUN_1414e00c0)
 		inline constexpr Offset kProjectedTiling2{ { 391647 }, { 513702 } };  // float: its second tiling
 		inline constexpr Offset kProjectedNormals{ { 391635 }, { 513694 } };  // byte: the projected-normals switch
-		inline constexpr Offset kSwitchSetRevision{ { 70598 }, { 69234 } };  // FUN_140d29990(revisions, index, revID): a switch child's revision marked current
 		inline constexpr Offset kMaterialRelease{ { 107720 }, { 100935 } };  // FUN_1414f7a40(manager, material): a material reference dropped (AE ID 107720)
 		inline constexpr Offset kMaterialManager{ { 403555 }, { 517047 } };  // the material database (AE ID 403555)
 		inline constexpr Offset kMaterialDatabaseLock{ { 415284 }, { 528338 } };  // BSSpinLock, 0x1435ef070: held by the database's take and release

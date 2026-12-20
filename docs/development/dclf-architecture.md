@@ -705,9 +705,11 @@ owns whole roots and so follows every switch below them. Selections follow event
     captures the index, so a scene pass that woke on the first store would publish the full model, and trees past the cap would
     swap levels for a frame (visible with NotWL's animated trees, hundreds of `BSTreeNode`s). The hold keeps the loop's events and
     pushes one per switch, with the index the loop left, when the loop returns.
--   **Catch-up.** `FrameView::CatchUpSwitches` runs `NiSwitchNode::OnVisible`'s catch-up outside the cull: when the selected child
-    is out of date it calls `childRevID.SetAt(index, revID)` (`FUN_140d29990`) and the child's `UpdateDownwardPass` (vtable `0x2C`)
-    with `{ savedTime +0x130, flags bit 1 }`, for every switch an event names and every switch under an attached root.
+-   **Catch-up.** `FrameView::CatchUpSwitches` makes `NiSwitchNode::OnVisible`'s write outside the cull, for every switch an event
+    names and every switch under an attached root: when the selected child is out of date, SWF makes it
+    (`SWF_WRITE_SWITCH_CHILD_CURRENT`: `childRevID.SetAt(index, revID)`, `FUN_140d29990`, and the child's `UpdateDownwardPass`,
+    vtable `0x2C`, with `{ savedTime +0x130, flags bit 1 }`) and raises `SWF_HOOK_SWITCH_CHILD_UPDATE`, as it does for the engine's
+    own cull. Its handler publishes the child's placements and pushes the switch.
     `Coordinator::ApplySwitchEvents` then reclassifies every tracked entry under a changed switch, so a selected child is never out
     of date when the scene work classifies it.
 -   The per-member bit `EntryOwnership::Cut::memberLive` (every switch on the member's path selects it) is read in full for a new

@@ -11,7 +11,7 @@ namespace SceneRenderer::SceneWriter
 	{
 		std::atomic<const SWF_Api*> api{ nullptr };
 		// The oldest provider DCLF runs on: SWF_EVENT_CHILDREN_COMPACTED and SWF_EVENT_MULTIBOUND_MOVED.
-		constexpr std::uint32_t kMinAbiMinor = 15;
+		constexpr std::uint32_t kMinAbiMinor = 16;
 
 		void LogSink(std::int32_t a_level, const char* a_message)
 		{
@@ -43,7 +43,7 @@ namespace SceneRenderer::SceneWriter
 				{ SWF_CAP_PROPERTY_CALLS, "property-calls" }, { SWF_CAP_GEOMETRY_CALLS, "geometry-calls" }, { SWF_CAP_MATERIAL_CALLS, "material-calls" },
 				{ SWF_CAP_ACTOR_CALLS, "actor-calls" }, { SWF_CAP_DECAL_CALLS, "decal-calls" }, { SWF_CAP_LOD_SEGMENT_CALLS, "lod-segment-calls" },
 				{ SWF_CAP_TREE_LOD_CALLS, "tree-lod-calls" }, { SWF_CAP_TREE_ANIM_CALLS, "tree-anim-calls" }, { SWF_CAP_EFFECT_CALLS, "effect-calls" },
-				{ SWF_CAP_CELL_PLACEMENT_CALLS, "cell-placement-calls" }, { SWF_CAP_ALWAYS_RENDER, "always-render" }, { SWF_CAP_LOADED_3D, "loaded-3d" } };
+				{ SWF_CAP_CELL_PLACEMENT_CALLS, "cell-placement-calls" }, { SWF_CAP_ALWAYS_RENDER, "always-render" }, { SWF_CAP_LOADED_3D, "loaded-3d" }, { SWF_CAP_SWITCH_CHILD_CALLS, "switch-child-calls" } };
 			std::string names;
 			for (const auto& [cap, name] : kNames)
 				if (a_caps & cap)
@@ -142,7 +142,7 @@ namespace SceneRenderer::SceneWriter
 			"water normals update", "reference enable", "set refraction", "alpha test ref controller update", "effect set material alpha", "effect data set",
 			"animated cell objects", "particles job", "update cell node", "add light", "add bslight", "remove light", "object update",
 			"process queued lights", "cell light colors", "effect get render passes", "cell place 3d", "portal graph commit", "portal graph add",
-			"portal graph remove", "portal graph destroy", "water add", "water flowmap", "dismember show all"
+			"portal graph remove", "portal graph destroy", "water add", "water flowmap", "dismember show all", "switch child update"
 		};
 		if (a_event < kEvents.size())
 			return kEvents[a_event];

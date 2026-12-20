@@ -623,6 +623,17 @@ namespace SceneRenderer::Scene
 			PushSwitch(static_cast<const RE::NiAVObject*>(reinterpret_cast<const SWF_NodeEvent*>(a_event)->node));
 		}
 
+		/**
+		 * NiSwitchNode::OnVisible's update of a newly selected child, after it: the engine's cull (guest), or native's catch-up through
+		 * SWF_WRITE_SWITCH_CHILD_CURRENT (FrameView::CatchUpSwitch). The child's geometries were placed while it was unselected, before
+		 * any world update reached them, and their rows draw from the published placements. No other event says the child is current.
+		 */
+		void OnSwitchChildUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			ScenePublish::PublishPlacementsUnder(SceneWriter::Arg<RE::NiAVObject*>(a_event, 1));
+			PushSwitch(SceneWriter::Arg<RE::NiAVObject*>(a_event, 0));
+		}
+
 		struct CallSubscription
 		{
 			std::uint32_t hook;
@@ -670,6 +681,7 @@ namespace SceneRenderer::Scene
 			{ SWF_HOOK_LAND_SETUP_PROPERTIES, &OnLandSetupProperties, kPost },
 			{ SWF_HOOK_LAND_BLEND_PARAMS, &OnLandBlendParams, kPost },
 			{ SWF_HOOK_DISMEMBER_SHOW_ALL, &OnDismemberShowAll, kPost },
+			{ SWF_HOOK_SWITCH_CHILD_UPDATE, &OnSwitchChildUpdate, kPost },
 		};
 	}
 }
