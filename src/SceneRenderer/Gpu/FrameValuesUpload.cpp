@@ -696,6 +696,8 @@ namespace SceneRenderer
 			bool blending = false;
 			if (blends(block.clock))
 				blending = PushBlend(blockBlends, block.offset, block.clock, block.rows * 4, block.rows / 3, out[at.current].v, out[at.previous].v, a_staged.times);
+			if (blending)
+				blockBlends[block.offset].pivots = block.pivots;
 			else if (!blockBlends.empty())
 				blockBlends.erase(block.offset);
 			if (!blending && std::memcmp(&out[at.current], &out[at.previous], std::size_t(block.rows) * sizeof(PaletteRow)) != 0)
@@ -885,9 +887,32 @@ namespace SceneRenderer
 		 * @brief Lerps two 3x4 matrices (row-major, translation in w) element-wise, then gives each rotation row the lerp of the two rows'
 		 * lengths, so a turn between the samples does not shrink the part (a 60-degree step would shrink it by an eighth at the middle).
 		 * A turn past kSlerpTurn slerps the rotation instead.
+		 *
+		 * With a_pivot (a point in the matrices' own space) the turn and the scale are about it: its image moves on the line between
+		 * its two images. A palette row's pivot is its bone's origin in skin space, so the bone's world translation lerps and only
+		 * vertices near the bone feel the row's turn. About the skin's origin instead, a finger a metre from it swings off its path
+		 * and stretches, and two skins sharing a bone put it in different places.
 		 */
-		void LerpMatrix(const float* a_a, const float* a_b, float a_alpha, float* a_out)
+		void LerpMatrix(const float* a_a, const float* a_b, float a_alpha, float* a_out, const float* a_pivot = nullptr)
 		{
+			// The pivot's images, lerped; the translation is set from them once the 3x3 part is known.
+			float at[3];
+			for (int row = 0; row < 3; ++row) {
+				const float* ra = a_a + row * 4;
+				const float* rb = a_b + row * 4;
+				if (a_pivot) {
+					const float pa = ra[0] * a_pivot[0] + ra[1] * a_pivot[1] + ra[2] * a_pivot[2] + ra[3];
+					const float pb = rb[0] * a_pivot[0] + rb[1] * a_pivot[1] + rb[2] * a_pivot[2] + rb[3];
+					at[row] = pa + (pb - pa) * a_alpha;
+				} else
+					at[row] = ra[3] + (rb[3] - ra[3]) * a_alpha;
+			}
+			const auto place = [&] {
+				for (int row = 0; row < 3; ++row) {
+					float* r = a_out + row * 4;
+					r[3] = a_pivot ? at[row] - (r[0] * a_pivot[0] + r[1] * a_pivot[1] + r[2] * a_pivot[2]) : at[row];
+				}
+			};
 			float la[3], lb[3], ua[9], ub[9];
 			float turn = 0.0f;
 			bool unit = true;
@@ -940,8 +965,8 @@ namespace SceneRenderer
 					const float l = la[row] + (lb[row] - la[row]) * a_alpha;
 					for (int k = 0; k < 3; ++k)
 						a_out[row * 4 + k] = rotation[row * 3 + k] * l;
-					a_out[row * 4 + 3] = a_a[row * 4 + 3] + (a_b[row * 4 + 3] - a_a[row * 4 + 3]) * a_alpha;
 				}
+				place();
 				return;
 			}
 			for (int k = 0; k < 12; ++k)
@@ -956,6 +981,7 @@ namespace SceneRenderer
 					r[2] *= scale;
 				}
 			}
+			place();
 		}
 
 		/** @brief a_m (3x4, row-major, translation in w) into the camera's space: R^T (m - e). */
@@ -1233,8 +1259,11 @@ namespace SceneRenderer
 					const std::size_t clock = (entry.clock & kClockMask) - 1;
 					out.alpha = frame.Alpha(static_cast<Snapshot::PresentationClock::Clock>(clock), entry.time[0], entry.time[1]);
 					expected.resize(floats);
+					const auto* pivots = entry.pivots && entry.pivots->size() * 12 == floats ? entry.pivots->data() : nullptr;
+					if (pivots)
+						out.flags |= PoseCapture::RenderBlock::kPivots;
 					for (std::size_t m = 0; m < floats / 12; ++m)
-						LerpMatrix(entry.Sample(0) + m * 12, entry.Sample(1) + m * 12, out.alpha, expected.data() + m * 12);
+						LerpMatrix(entry.Sample(0) + m * 12, entry.Sample(1) + m * 12, out.alpha, expected.data() + m * 12, pivots ? pivots[m].data() : nullptr);
 					if (std::memcmp(uploaded, expected.data(), floats * sizeof(float)) == 0)
 						out.flags |= PoseCapture::RenderBlock::kMatchesLerp;
 				}
@@ -1326,6 +1355,9 @@ namespace SceneRenderer
 				return takeNewest();
 			const float* a = a_entry.Sample(0);
 			const float* b = a_entry.Sample(1);
+			// A palette block's matrices turn about their bones (LerpMatrix); the pivots are in skin space, which the camera moves leave alone.
+			const auto* pivots = a_entry.pivots && a_entry.pivots->size() == matrices ? a_entry.pivots->data() : nullptr;
+			const auto pivot = [&](std::size_t a_m) { return pivots ? pivots[a_m].data() : nullptr; };
 			if (firstPerson) {
 				// place x lerp(eyeA^-1 MA, eyeB^-1 MB), each anchor a first-person eye with its camera's rotation and place the render's:
 				// the members stay locked to the first-person view however the camera moved between the samples, and how far the eye
@@ -1334,11 +1366,11 @@ namespace SceneRenderer
 				const auto& cb = a_entry.camera[1];
 				float la[12], lb[12], mixed[12];
 				for (std::size_t m = a_entry.worlds; m < matrices; ++m)
-					LerpMatrix(a + m * 12, b + m * 12, alpha, current.data() + m * 12);
+					LerpMatrix(a + m * 12, b + m * 12, alpha, current.data() + m * 12, pivot(m));
 				for (std::size_t m = 0; m < a_entry.worlds; ++m) {
 					ToCamera(ca.r, ca.e, a + m * 12, la);
 					ToCamera(cb.r, cb.e, b + m * 12, lb);
-					LerpMatrix(la, lb, alpha, mixed);
+					LerpMatrix(la, lb, alpha, mixed, pivot(m));
 					FromCamera(place.r, place.e, mixed, current.data() + m * 12);
 				}
 				// The bound and the sun entry: centres in the camera's space, the larger radius.
@@ -1355,7 +1387,7 @@ namespace SceneRenderer
 				// Element-wise per matrix: records are final matrices with no hierarchy, and a step's rotation is moderate (larger ones
 				// broke above).
 				for (std::size_t m = 0; m < matrices; ++m)
-					LerpMatrix(a + m * 12, b + m * 12, alpha, current.data() + m * 12);
+					LerpMatrix(a + m * 12, b + m * 12, alpha, current.data() + m * 12, pivot(m));
 				// The bound and the sun entry (the cascades' caster test): lerped centres, the larger radius.
 				for (std::size_t sphere = 12; row && sphere < kRowBlendWidth; sphere += 4) {
 					for (std::size_t k = sphere; k < sphere + 3; ++k)

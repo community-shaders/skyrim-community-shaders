@@ -238,7 +238,7 @@ namespace SceneRenderer::WriterPublish
 			* @brief a_geometry's palette from its bones' world transforms now, into a_record. False without a skin. A skin with an unbound
 			* bone publishes no palette: zero rows would draw its vertices at the origin. It is marked bonesStale and the null bone counted.
 			*/
-			bool Palette(const RE::BSGeometry& a_geometry, ActorRecord& a_record, ActorGeometry& a_out, SourceCounts& a_counts)
+			bool Palette(const RE::BSGeometry& a_geometry, ActorRecord& a_record, ActorGeometry& a_out, const ActorGeometry* a_before, SourceCounts& a_counts)
 			{
 				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 				const auto* data = skin ? skin->skinData.get() : nullptr;
@@ -259,6 +259,7 @@ namespace SceneRenderer::WriterPublish
 				auto* rows = a_record.palette.data() + a_out.paletteAt;
 				for (std::uint32_t i = 0; i < bones; ++i)
 					BoneRows(*skin->boneWorldTransforms[i], data->GetBoneDataSkinToBone(i), rows + std::size_t(i) * kRowsPerBone);  // lifetime-ok: as above
+				a_out.pivots = PivotsOf(*data, a_before ? a_before->pivots : nullptr);
 				return true;
 			}
 
@@ -467,7 +468,7 @@ namespace SceneRenderer::WriterPublish
 							geometry.bonesStale = target->GetGeometryRuntimeData().skinInstance && !Engine::Lifetime::SkinBonesReadable(*target, *a_actor);
 							if (!geometry.bonesStale) {
 								// An unbound bone marks it stale too: its skin is read again by the next publish.
-								Palette(*target, *record, geometry, c);
+								Palette(*target, *record, geometry, before, c);
 								if (!geometry.bonesStale)
 									SkinReplaced(*target, geometry, before, plannedPartition, plannedRows, otherPartition, otherRows);
 							}
@@ -1322,6 +1323,24 @@ namespace SceneRenderer::WriterPublish
 	const ActorTable* ReadActors(const Simulation::Publication::Step* a_step)
 	{
 		return a_step ? a_step->Table<ActorTable>() : nullptr;
+	}
+
+	std::shared_ptr<const BonePivots> PivotsOf(const RE::NiSkinData& a_data, const std::shared_ptr<const BonePivots>& a_reuse)
+	{
+		thread_local BonePivots t_pivots;
+		const std::uint32_t bones = a_data.GetBoneCount();
+		t_pivots.resize(bones);
+		for (std::uint32_t i = 0; i < bones; ++i) {
+			// Skin-to-bone is scale * rotate * x + translate, so zero comes from -rotate^T * translate / scale.
+			const auto& s = a_data.GetBoneDataSkinToBone(i);
+			const auto& r = s.rotate.entry;
+			const float inverse = s.scale != 0.0f ? -1.0f / s.scale : 0.0f;
+			for (int c = 0; c < 3; ++c)
+				t_pivots[i][c] = (r[0][c] * s.translate.x + r[1][c] * s.translate.y + r[2][c] * s.translate.z) * inverse;
+		}
+		if (a_reuse && *a_reuse == t_pivots)
+			return a_reuse;
+		return std::make_shared<const BonePivots>(t_pivots);
 	}
 
 	bool SamplePaletteRows(const RE::BSGeometry& a_geometry, std::vector<std::array<float, 4>>& a_out)

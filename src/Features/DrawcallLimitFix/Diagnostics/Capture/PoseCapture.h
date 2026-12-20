@@ -82,6 +82,7 @@ namespace PoseCapture
 			kMatchesNewest = 1 << 4,  // the uploaded rows are the entry's newest sample
 			kRowsStored = 1 << 5,     // set by PoseCapture: the rows follow
 			kFault = 1 << 6,          // set by PoseCapture: the palette fault test changed these rows
+			kPivots = 1 << 7,         // the blend turned each bone's rows about the bone (WriterPublish::BonePivots)
 		};
 		std::uint32_t offset = 0;
 		std::uint32_t skin = 0;

@@ -31,7 +31,7 @@ import numpy as np
 
 STAGES = ("actor-job", "player-3d", "republish", "foreign", "capture")
 FLAGS = {
-    "blending": 1, "first-person": 2, "turned": 4, "matches-lerp": 8, "matches-newest": 16, "rows-stored": 32, "fault": 64,
+    "blending": 1, "first-person": 2, "turned": 4, "matches-lerp": 8, "matches-newest": 16, "rows-stored": 32, "fault": 64, "pivots": 128,
 }
 FAULTS = {1: "bone", 2: "palette"}
 
@@ -282,9 +282,16 @@ def rotation_of(q):
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
-def lerp_palette(a, b, alpha):
+def bone_pivots(skin_to_bone):
+    """Each bone's origin in skin space, WriterPublish::PivotsOf: skin-to-bone's inverse applied to zero."""
+    rb, tb, sb = transforms(skin_to_bone)
+    return -np.einsum("nji,nj->ni", rb, tb) / np.where(sb != 0, sb, np.inf)[:, None]
+
+
+def lerp_palette(a, b, alpha, pivots=None):
     """FrameValues' LerpMatrix per bone: element-wise with each rotation row's length lerped, or past SLERP_TURN a slerp of the
-    rotation. Returns the blend and how many bones slerped."""
+    rotation. With pivots (bones, 3) the turn is about each bone's pivot: its images lerp, and the translation follows from them.
+    Returns the blend and how many bones slerped."""
     la = np.linalg.norm(a[:, :, :3], axis=2)
     lb = np.linalg.norm(b[:, :, :3], axis=2)
     out = a + (b - a) * alpha
@@ -309,6 +316,12 @@ def lerp_palette(a, b, alpha):
         q = wa * qa + wb * qb
         q /= np.linalg.norm(q)
         out[i, :, :3] = rotation_of(q) * want[i][:, None]
+    if pivots is None:
+        out[:, :, 3] = a[:, :, 3] + (b[:, :, 3] - a[:, :, 3]) * alpha
+    else:
+        pa = np.einsum("nij,nj->ni", a[:, :, :3], pivots) + a[:, :, 3]
+        pb = np.einsum("nij,nj->ni", b[:, :, :3], pivots) + b[:, :, 3]
+        out[:, :, 3] = pa + (pb - pa) * alpha - np.einsum("nij,nj->ni", out[:, :, :3], pivots)
     return out, int(slerp.sum())
 
 
@@ -331,6 +344,9 @@ class Replay:
         self.cap = cap
         self.args = args
         self.findings = []
+        self.blended = 0
+        self.worst_growth = (0.0, 1.0, None)  # units, ratio, render
+        self.worst_seam = (0.0, None)
         self._usual = {}
         # A sample's bone id -> row.
         for s in cap.samples:
@@ -404,6 +420,12 @@ class Replay:
                     tally[int(skin["bones"][v])] += float(w)
         return {"ratio": float(length[worst] / max(base[worst], 1e-6)), "excess": float(length[worst] - base[worst]), "edges": int(bad.sum()),
                 "lasting": not sudden.any(), "bones": [b for b, _ in tally.most_common(4)]}
+
+    def pivots_of(self, sid, flags):
+        """The pivots the blend turned a block's bones about: when the capture says it did, or --pivots asks what it would have drawn."""
+        if not (flags & FLAGS["pivots"] or self.args.pivots):
+            return None
+        return bone_pivots(self.cap.meshes[self.cap.skins[sid]["mesh"]]["skinToBone"])
 
     def note(self, kind, text, aid=None, bones=(), update=None):
         self.findings.append({"kind": kind, "text": text, "actor": aid, "bones": list(bones), "update": update})
@@ -538,7 +560,7 @@ class Replay:
                         if a and src:
                             pa, pb = self.skin_palette(a, sid), self.skin_palette(src, sid)
                             if pa is not None and pb is not None:
-                                pal, slerped = lerp_palette(pa, pb, b["alpha"])
+                                pal, slerped = lerp_palette(pa, pb, b["alpha"], self.pivots_of(sid, flags))
                                 ends = (a, src, pa, pb, slerped)
                 per_actor[aid].append((b, pal, src, ends))
                 if flags & FLAGS["rows-stored"] and not flags & (FLAGS["turned"] | FLAGS["first-person"]):
@@ -557,6 +579,12 @@ class Replay:
                         # A blend is judged against the two poses it drew between: an edge longer than in both is the blend's.
                         a, z, pa, pb, slerped = ends
                         la, lb = self.lengths(sid, pa), self.lengths(sid, pb)
+                        if la is not None and lb is not None and length is not None and len(la) == len(length):
+                            grown = length - np.maximum(la, lb)
+                            k = int(np.argmax(grown))
+                            self.blended += 1
+                            if grown[k] > self.worst_growth[0]:
+                                self.worst_growth = (float(grown[k]), float(length[k] / max(la[k], lb[k], 1e-6)), r["seq"])
                         found = self.stretched(sid, length, np.maximum(la, lb) if la is not None and lb is not None else None)
                         if found and not found["lasting"]:
                             names = ", ".join(self.cap.bone_name(aid, x) for x in found["bones"])
@@ -613,6 +641,10 @@ class Replay:
             return out
 
         drawn = gaps(None)
+        if any(ends for _, _, _, ends in blocks):
+            widest = max((gap for gap, _ in drawn.values()), default=0.0)
+            if widest > self.worst_seam[0]:
+                self.worst_seam = (widest, render["seq"])
         worst = max(((gap, bone, skins) for bone, (gap, skins) in drawn.items() if gap > self.args.seam), default=None)
         if worst:
             gap, bone, skins = worst
@@ -650,6 +682,10 @@ class Replay:
                           render["update"])
 
     def report(self):
+        if self.blended:
+            growth, ratio, at = self.worst_growth
+            print(f"blended skins: {self.blended}; the most an edge grew past both its poses: {growth:.2f} units ({ratio:.2f}x, render {at}); "
+                  f"the widest gap between skins' copies of a bone in a blended render: {self.worst_seam[0]:.2f} units (render {self.worst_seam[1]})")
         if not self.findings:
             print("no stretch, seam, mismatched upload or mixed pose found")
             return
@@ -688,7 +724,7 @@ def write_obj(cap, replay, args):
                 if pal is not None and a and b["count"] >= 2 and not b["flags"] & FLAGS["matches-newest"]:
                     pa = replay.skin_palette(a, b["skin"])
                     if pa is not None:
-                        pal, _ = lerp_palette(pa, pal, b["alpha"])
+                        pal, _ = lerp_palette(pa, pal, b["alpha"], replay.pivots_of(b["skin"], b["flags"]))
             if pal is not None:
                 parts.append((b["skin"], pal))
         title = f"render {args.render}"
@@ -740,6 +776,7 @@ def main():
     ap.add_argument("--persist", type=float, default=3.0, help="stretch: or this many times its usual length, and 4 --units longer (default 3)")
     ap.add_argument("--seam", type=float, default=2.0, help="seam: units between two skins' copies of a bone (default 2)")
     ap.add_argument("--no-renders", dest="renders", action="store_false", help="skip rebuilding each render (faster)")
+    ap.add_argument("--pivots", action="store_true", help="replay every blend about the bones, as builds with bone pivots draw, even for a capture whose build blended about the skin")
     ap.add_argument("--limit", type=int, default=40, help="findings to print")
     ap.add_argument("--obj", help="write an OBJ of one actor's skins")
     ap.add_argument("--update", type=int, help="--obj: the update")
