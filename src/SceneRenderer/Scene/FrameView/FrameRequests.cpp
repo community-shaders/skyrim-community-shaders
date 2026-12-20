@@ -18,6 +18,7 @@
 #include "SceneRenderer/Observe/Hooks.h"
 #include "SceneRenderer/Observe/SceneEvents.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Gpu/ScenePublish.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneTracker.h"
 #include "SceneRenderer/Shading/EngineShaders.h"
@@ -494,6 +495,9 @@ namespace SceneRenderer::Scene
 		auto* child = selection.child;
 		using UpdateDownwardPass = void (*)(RE::NiAVObject*, UpdateData*, std::uint32_t);
 		(*reinterpret_cast<UpdateDownwardPass* const*>(child))[0x2C](child, &data, 0);
+		// No write hook sees this update, and the child's geometries were placed while unselected, before any world update reached them.
+		// Their rows draw from the published placements, so publish the ones this update wrote.
+		ScenePublish::PublishPlacementsUnder(child);
 		return true;
 	}
 
