@@ -105,11 +105,15 @@ namespace
 #endif
 	}
 
-	/** @brief Any thread. a_own, then the common defines it does not name. */
+	/**
+	* @brief Any thread. a_own and SSS_RENDER_SIZED (the working textures are render size), then the common defines it does not
+	* name.
+	*/
 	template <class Block>
 	Program LoadProgram(rhi::Device a_device, const char* a_source, Defines a_own, const Defines& a_common)
 	{
 		Defines defines = std::move(a_own);
+		defines.emplace_back(L"SSS_RENDER_SIZED", L"");
 		for (const auto& define : a_common)
 			if (std::ranges::none_of(defines, [&](const auto& a_define) { return a_define.first == define.first; }))
 				defines.push_back(define);
@@ -270,20 +274,21 @@ bool ORGSubsurfaceScattering::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 		auto fixed = std::make_shared<Fixed>();
 		// Deferred::pointSampler's description.
 		fixed->pointSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::PointClamp);
-		// kMAIN's description on the display size. A new size registers the client again with transients of
-		// that size, and the revision switches in with its builds. The engine target set writes the display size first.
-		const auto onDisplay = [a_desc](const Inputs& a_in) {
-			const auto display = a_in.Get(Vars::DisplaySize());
+		// kMAIN's description on the render size: the albedo-free copy and the blur's temporary hold what the world drew,
+		// and the shaders read them by pixel or at UVs over the render size (SSS_RENDER_SIZED). A new size registers the
+		// client again with transients of that size, and the revision switches in with its builds.
+		const auto onRender = [a_desc](const Inputs& a_in) {
+			const auto render = a_in.Get(Vars::RenderSize());
 			D3D11_TEXTURE2D_DESC desc = a_desc;
-			desc.Width = display.width;
-			desc.Height = display.height;
+			desc.Width = (std::max)(render.width, 1u);
+			desc.Height = (std::max)(render.height, 1u);
 			return desc;
 		};
 		// Transients, aliased in the deferred stage's pool. CS_ORG_SSS_KEEP_APART=1 keeps the albedo-free copy out of it.
 		const bool keepApart = Switches::On("CS_ORG_SSS_KEEP_APART");
-		fixed->diffuseNoAlbedo = DeclareTransient2D("SSS::DiffuseNoAlbedo", SizedDesc2D{ DependsOn(Vars::DisplaySize()), onDisplay },
+		fixed->diffuseNoAlbedo = DeclareTransient2D("SSS::DiffuseNoAlbedo", SizedDesc2D{ DependsOn(Vars::RenderSize()), onRender },
 			GraphResources::Options{ .lifetime = keepApart ? GraphResources::Lifetime::History : GraphResources::Lifetime::Transient });
-		fixed->blurTemp = DeclareTransient2D("SSS::BlurHorizontalTemp", SizedDesc2D{ DependsOn(Vars::DisplaySize()), onDisplay },
+		fixed->blurTemp = DeclareTransient2D("SSS::BlurHorizontalTemp", SizedDesc2D{ DependsOn(Vars::RenderSize()), onRender },
 			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 		fixed->latch = RenderGraph::MakeLatch("cs.subsurface.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
 		fixed->gate = RenderGraph::RunGate::Create("cs.subsurface.dispatch");

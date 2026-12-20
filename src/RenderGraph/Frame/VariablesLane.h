@@ -37,7 +37,7 @@ namespace RenderGraph::Frame::Vars::Lane
 	std::uint32_t IndexOf(std::string_view a_name);
 
 	/**
-	* @brief Whether the variable at a_index holds constants only (VariableTraits::sizes false: RenderSize, DynamicRatios,
+	* @brief Whether the variable at a_index holds constants only (VariableTraits::sizes false: DynamicRatios,
 	* ShaderGeneration). Such a variable may not size a texture or a buffer. Any thread.
 	*/
 	bool ConstantsOnly(std::uint32_t a_index);

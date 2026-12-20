@@ -49,6 +49,41 @@ the user holds its work until `Held`, when a revision with the full-size texture
 without use, or at a loading screen. The lightning uses it: a strike asks once its source is found in the clouds, and its masks
 gather frames only from the adoption on. Clouds without a source for a strike cost nothing.
 
+## Render size under an upscaler
+
+With FSR, DLSS or XeSS the world renders at `Vars::RenderSize()`, the display size divided by the quality's ratio (1.5, 1.7, 2
+or 3; DLAA and TAA render at display size). `RenderSize`, `DynamicRatios` and `UpscaleMethod` are derived from `DisplaySize`
+and `UpscalerOptions` in the revision that takes them, so a quality or display change rebuilds once and never per frame.
+Declarations sized by `RenderSized` follow it:
+
+- SSGI: its outputs, partners, histories and internal transients (`render >> resolution mode`). `WorkingDepth` stays display
+  sized: its mip 0 is the full depth, read through `frameScale`.
+- Light Limit Fix's cluster grid and its buffers.
+- Screen-Space Shadows' output. Bend's dispatches cover the display, and waves outside the render rectangle read far depth
+  and write nothing.
+- Subsurface Scattering's working textures. The shaders build with `SSS_RENDER_SIZED`: the colour is sampled at UVs over the
+  render size and writes past its extent are skipped.
+
+At 1920x1080 these hold 86 MiB at display size and 42, 35, 31 and 18 MiB at qualities 1 to 4.
+
+Still display-sized, with what moving them would take:
+
+- The engine's screen targets (about 184 MiB at 1920x1080): `kMAIN`, main depth and their copies, the G-buffer, motion
+  vectors, water, refraction normals, the shadow mask and volumetric lighting. The vanilla shaders and their ports write and
+  read them through `DynamicResolutionParams` as the top-left rectangle of a display-sized texture. Menu scenes and the post
+  chain draw into the same `kMAIN` and depth at display size after the upscale. Moving them needs the world drawn at ratio 1
+  into render-sized targets (`DynamicResolutionParams` of 1, `BufferDim` and viewports from the target), `kMAIN` and depth
+  split into a render-sized world pair and a display-sized pair for the upscaler's output, menu scenes and post, and every
+  reader after the upscale checked. `kMAIN` and main depth alone are 19 MiB at 1920x1080, so the split would save 10 to
+  17 MiB there; the whole set 102 to 163 MiB.
+- Physical Sky's cloud and aerial-perspective screen targets (118 MiB at 1920x1080). Deferred composite, `ViewMedium`,
+  ImageSpace and the View Atmosphere passes sample them at screen UVs; each reader needs its UVs scaled by
+  `DynamicResolutionParams2`, and the clouds' temporal reprojection its clamp to the render rectangle.
+- Terrain Blending's depth targets (32 MiB): they stand in for engine depth and are read with its UVs, so they move with it.
+- Froxel grids (Exponential Height Fog, View Atmosphere): their resolution is a quality setting, not a screen size.
+- Everything after the upscale: the upscaler's output, post-processing, local exposure, motion blur, HDR, Scaleform and the
+  screenshot copy.
+
 ## Candidates
 
 Largest first, sizes at 3440x1440. Scaleform's scratch is also among the transient textures.

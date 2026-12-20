@@ -251,6 +251,12 @@ namespace RenderGraph::Frame
 	SizedDesc2D DisplaySized(D3D11_TEXTURE2D_DESC a_desc, std::uint32_t a_divisor = 1);
 
 	/**
+	* @brief a_desc at the render size divided by a_divisor (at least one texel), following RenderSize: for content the world draws
+	* before the upscale. Without an upscaler it is the display size. A zero render size is fatal, as for DisplaySized.
+	*/
+	SizedDesc2D RenderSized(D3D11_TEXTURE2D_DESC a_desc, std::uint32_t a_divisor = 1);
+
+	/**
 	* @brief DeclareTexture2D of a sized description that exists only while a_exists says so: one texel (or the smallest extent of
 	* its mip count) otherwise, so its slot and published id never go away. A mip count of 0 (the whole chain) is fatal with an
 	* existence rule, since the chain would change with the extent.

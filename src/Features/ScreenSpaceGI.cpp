@@ -772,11 +772,11 @@ ScreenSpaceGI::DispatchSizes ScreenSpaceGI::GetDispatchSizes() const
 	return { resolution, resChoices[settings.ResolutionMode] };
 }
 
-ScreenSpaceGI::SSGICB ScreenSpaceGI::BuildConstants(float2 a_texDim)
+ScreenSpaceGI::SSGICB ScreenSpaceGI::BuildConstants(float2 a_texDim, std::optional<float2> a_frameDim)
 {
 	float2 res = a_texDim;
 	float2 dynres = Util::ConvertToDynamic(res);
-	dynres = float2{ floor(dynres.x), floor(dynres.y) };
+	dynres = a_frameDim ? *a_frameDim : float2{ floor(dynres.x), floor(dynres.y) };
 
 	SSGICB data;
 	{

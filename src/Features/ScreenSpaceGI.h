@@ -197,9 +197,9 @@ public:
 
 	/**
 	 * @brief This frame's constants for textures of a_texDim, once per frame on either path: it also keeps the camera for the
-	 * next frame's reprojection.
+	 * next frame's reprojection. a_frameDim is the render size; without it, a_texDim at the dynamic resolution, rounded down.
 	 */
-	SSGICB BuildConstants(float2 a_texDim);
+	SSGICB BuildConstants(float2 a_texDim, std::optional<float2> a_frameDim = std::nullopt);
 	float4x4 prevInvView = {};
 
 	eastl::unique_ptr<Texture2D> texNoise = nullptr;

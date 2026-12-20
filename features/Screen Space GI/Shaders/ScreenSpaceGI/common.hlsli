@@ -144,14 +144,16 @@ uint2 OutFrameLastTexel()
 
 /*
 * The size of the textures that hold the chain's internal-size content: the radiance and normal mip chains, the radiance and
-* accumulation scratch, the history and the blur's inputs. With SSGI_INTERNAL_SIZE below full resolution it is the display
-* size shifted down by RES_MIP, as ORGScreenSpaceGI's InternalSize makes them. Otherwise it is the display size (the D3D11
-* path, whose texture pairs also hold the upsampled output). INTERNAL_FRAME_SCALE maps a UV over the internal frame to a
-* UV of these textures, as OUT_FRAME_SCALE does for display-size ones.
+* accumulation scratch, the history and the blur's inputs, and at full resolution the outputs and the scratch too. With
+* SSGI_INTERNAL_SIZE it is the render size (FrameDim, which C++ sets to the exact render size) shifted down by RES_MIP, as
+* ORGScreenSpaceGI's InternalSize makes them. Otherwise it is the display size (the D3D11 path, whose texture pairs also hold
+* the upsampled output). INTERNAL_FRAME_SCALE maps a UV over the internal frame to a UV of these textures, as
+* OUT_FRAME_SCALE does for display-size ones. The inputs and the working depth stay display size and are read through
+* frameScale.
 */
-#if defined(SSGI_INTERNAL_SIZE) && RES_MIP > 0
+#if defined(SSGI_INTERNAL_SIZE)
 #	define INTERNAL_SIZED 1
-#	define INTERNAL_TEX_DIM float2(max(uint2(SsgiFrame.TexDim) >> RES_MIP, 1))
+#	define INTERNAL_TEX_DIM float2(max(uint2(SsgiFrame.FrameDim) >> RES_MIP, 1))
 #	define RCP_INTERNAL_TEX_DIM (1.0 / INTERNAL_TEX_DIM)
 #	define INTERNAL_FRAME_SCALE (OUT_FRAME_DIM * RCP_INTERNAL_TEX_DIM)
 #else

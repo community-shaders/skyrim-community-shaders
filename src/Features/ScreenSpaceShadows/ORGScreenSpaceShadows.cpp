@@ -100,14 +100,14 @@ namespace
 	}
 
 	/**
-	* @brief The sample count a revision's values give: the multiplier at the render size of the display size, as
+	* @brief The sample count a revision's values give: the multiplier at the revision's render size, as
 	* ScreenSpaceShadows::GetScaledSampleCount gives it on D3D11.
 	*/
 	std::uint32_t SampleCountFor(const RenderGraph::Frame::Inputs& a_in)
 	{
-		const auto display = a_in.Get(RenderGraph::Frame::Vars::DisplaySize());
-		const float2 screen{ static_cast<float>(display.width), static_cast<float>(display.height) };
-		return ScreenSpaceShadows::ScaleSampleCount(a_in.Get(globals::features::screenSpaceShadows.bendSettings.SampleCount), Util::ConvertToDynamic(screen));
+		const auto render = a_in.Get(RenderGraph::Frame::Vars::RenderSize());
+		return ScreenSpaceShadows::ScaleSampleCount(a_in.Get(globals::features::screenSpaceShadows.bendSettings.SampleCount),
+			float2{ static_cast<float>(render.width), static_cast<float>(render.height) });
 	}
 
 	/** @brief The z-prepass copy, or Terrain Blending's published blended depth. */
@@ -258,9 +258,9 @@ namespace
 			// A frame without the full sky dispatches nothing.
 			if (!raymarch || !ScreenSpaceShadows::SkyFull())
 				return;
-			// The bound output's extent is the adopted display size.
-			const auto extent = RenderGraph::Frame::Revision::Adopted().Extent(a_fixed->output);
-			const auto dispatches = globals::features::screenSpaceShadows.BuildDispatches(float2{ static_cast<float>(extent[0]), static_cast<float>(extent[1]) });
+			// The output is render size. The dispatches take the display size and cover its dynamic area, which is the render size.
+			const auto display = RenderGraph::Frame::Revision::Adopted().Get(RenderGraph::Frame::Vars::DisplaySize());
+			const auto dispatches = globals::features::screenSpaceShadows.BuildDispatches(float2{ static_cast<float>(display.width), static_cast<float>(display.height) });
 			RaymarchLatchData data{};
 			for (std::uint32_t i = 0; i < dispatches.count; ++i)
 				data.constants[i] = dispatches.constants[i];
@@ -298,9 +298,10 @@ void ORGScreenSpaceShadows::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 		auto fixed = std::make_shared<Fixed>();
 		// Point, border white, since beyond the screen is far depth with no shadow.
 		fixed->sampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::PointBorderWhite);
-		// The engine reads it through D3D11, so exported and never aliased. Declared on the display size: a new size
-		// is a new version, adopted with a frame revision, with no graph build.
-		fixed->output = DeclareTexture2D(std::string(kTextureName), DisplaySized(a_desc),
+		// The engine reads it through D3D11, so exported and never aliased. Declared on the render size: readers Load it by
+		// pixel, and Bend's dispatches write only inside the render size. A new size is a new version, adopted with a frame
+		// revision, with no graph build.
+		fixed->output = DeclareTexture2D(std::string(kTextureName), RenderSized(a_desc),
 			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV });
 		fixed->latch = RenderGraph::MakeLatch("cs.screen-space-shadows.latch", static_cast<std::uint32_t>(sizeof(RaymarchLatchData)));
 		// One entry per dispatch of Bend's list, plus the clear.
@@ -312,13 +313,13 @@ void ORGScreenSpaceShadows::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 			Fatal("the z-prepass copy has no slot");
 		// The sample count follows the multiplier and the render size. Its programs are built on the programs lane, before the
 		// revision that needs them starts.
-		made->program = DeclareProgram("ScreenSpaceShadows::Raymarch", DependsOn(Vars::DisplaySize(), Vars::DynamicRatios(), bend.SampleCount), [](const Inputs& a_in) { return SampleCountFor(a_in); }, [device = org::host::Device(*host), defines = ResolveDefines()](const std::uint32_t& a_sampleCount) { return LoadProgram(device, a_sampleCount, defines); });
+		made->program = DeclareProgram("ScreenSpaceShadows::Raymarch", DependsOn(Vars::RenderSize(), bend.SampleCount), [](const Inputs& a_in) { return SampleCountFor(a_in); }, [device = org::host::Device(*host), defines = ResolveDefines()](const std::uint32_t& a_sampleCount) { return LoadProgram(device, a_sampleCount, defines); });
 		if (!made->program)
 			Fatal("its program could not be made");
 		const std::shared_ptr<const Fixed> shared = fixed;
 		auto* self = made.get();
 		made->client = DeclareClient<Shape>(
-			kClientId, DependsOn(bend.Enable, bend.SampleCount, Vars::DisplaySize(), Vars::DynamicRatios(), terrainEnabled),
+			kClientId, DependsOn(bend.Enable, bend.SampleCount, Vars::RenderSize(), terrainEnabled),
 			[self](const Inputs& a_in) -> std::optional<Shape> {
 				Shape shape;
 				if (a_in.Get(globals::features::screenSpaceShadows.bendSettings.Enable))

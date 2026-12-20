@@ -83,6 +83,53 @@ namespace RenderGraph::Frame::Vars
 		}
 		constexpr auto kRowSizes = RowSizes(std::make_index_sequence<kTableSize>{});
 
+		/** @brief The derived rows (kTable's derived flag) for a display size and the upscaler options. */
+		struct DerivedRows
+		{
+			Upscaler method = Upscaler::None;
+			Extent2D render{};
+			Ratios ratios{};
+		};
+
+		DerivedRows DeriveRows(const Extent2D& a_display, const UpscalerOptions& a_options)
+		{
+			DerivedRows rows;
+			rows.method = a_options.method;
+			rows.render = RenderSizeFor(a_display, a_options);
+			if (a_display.width && a_display.height)
+				rows.ratios = { static_cast<float>(rows.render.width) / static_cast<float>(a_display.width),
+					static_cast<float>(rows.render.height) / static_cast<float>(a_display.height) };
+			return rows;
+		}
+
+		template <std::size_t... I>
+		constexpr std::array<bool, kTableSize> RowDerived(std::index_sequence<I...>)
+		{
+			return { std::get<I>(kTable).derived... };
+		}
+		constexpr auto kRowDerived = RowDerived(std::make_index_sequence<kTableSize>{});
+
+		template <class T>
+		T DerivedValue(const VariableSnapshot& a_values, Var<T> a_variable)
+		{
+			return a_values.Get(Variable<T>{ a_variable.index });
+		}
+
+		/** @brief Records a derived size row's change as Set does for a written one. Runs where the lane takes its values. */
+		template <class T>
+		T NoteDerived(Var<T> a_variable, const T& a_value)
+		{
+			static T s_last{};
+			if (a_value == s_last)
+				return a_value;
+			const T old = std::exchange(s_last, a_value);
+			if constexpr (std::is_same_v<T, Extent2D>)
+				SizeHistory::NoteSize(false, { a_value.width, a_value.height });
+			SizeHistory::Note(a_variable.name, std::format("{} -> {}", old, a_value), "derived from UpscalerOptions");
+			logger::info("[ORG] variable {}: {} -> {} (derived)", a_variable.name, old, a_value);
+			return a_value;
+		}
+
 		struct FrameVariables
 		{
 			org::services::VariableSet set;
@@ -105,6 +152,32 @@ namespace RenderGraph::Frame::Vars
 			FrameVariables() { DeclareRows(std::make_index_sequence<kTableSize>{}); }
 
 		private:
+			/**
+			* @brief Declares the derived row at a_index from the rows before it. The method, the render size and the ratios follow
+			* the upscaler options and the display size of the snapshot being taken, so one revision always carries all of them
+			* from the same settings.
+			*/
+			std::uint32_t DeclareDerived(std::uint32_t a_index)
+			{
+				const auto display = DisplaySize().index, options = UpscalerOptionsVar().index;
+				const auto rows = [](const VariableSnapshot& a_values) {
+					return DeriveRows(DerivedValue(a_values, DisplaySize()), DerivedValue(a_values, UpscalerOptionsVar()));
+				};
+				if (a_index == UpscaleMethod().index)
+					return set.Derive<Upscaler>(std::string(UpscaleMethod().name), { options }, [rows](const VariableSnapshot& a_values) {
+						return rows(a_values).method;
+					}).index;
+				if (a_index == RenderSize().index)
+					return set.Derive<Extent2D>(std::string(RenderSize().name), { display, options }, [rows](const VariableSnapshot& a_values) {
+						return NoteDerived(RenderSize(), rows(a_values).render);
+					}).index;
+				if (a_index == DynamicRatios().index)
+					return set.Derive<Ratios>(std::string(DynamicRatios().name), { display, options }, [rows](const VariableSnapshot& a_values) {
+						return NoteDerived(DynamicRatios(), rows(a_values).ratios);
+					}, { .sizes = false }).index;
+				RenderGraph::Fatal("frame variables", fmt::format("row {} is marked derived but has no derivation", a_index));
+			}
+
 			template <std::size_t... I>
 			void DeclareRows(std::index_sequence<I...>)
 			{
@@ -117,7 +190,7 @@ namespace RenderGraph::Frame::Vars
 			{
 				using T = Detail::RowType<I>;
 				const auto& row = std::get<I>(kTable);
-				const auto variable = set.Declare(std::string(row.name), T{}, { .sizes = row.sizes });
+				const auto variable = row.derived ? Variable<T>{ DeclareDerived(static_cast<std::uint32_t>(I)) } : set.Declare(std::string(row.name), T{}, { .sizes = row.sizes });
 				if (variable.index != I)
 					RenderGraph::Fatal("frame variables", fmt::format("{} was declared at index {}, not its row {}", row.name, variable.index, I));
 			}
@@ -204,7 +277,20 @@ namespace RenderGraph::Frame::Vars
 	template <class T>
 	T Written(Var<T> a_variable)
 	{
-		return FrameVariableSet().set.Get(RowOf(a_variable));
+		auto& set = FrameVariableSet().set;
+		// A derived row's set value is the one the last revision took. From the newest writes it is derived here.
+		if constexpr (std::is_same_v<T, Upscaler> || std::is_same_v<T, Extent2D> || std::is_same_v<T, Ratios>) {
+			if (a_variable.index < kTableSize && kRowDerived[a_variable.index]) {
+				const auto rows = DeriveRows(set.Get(RowOf(DisplaySize())), set.Get(RowOf(UpscalerOptionsVar())));
+				if constexpr (std::is_same_v<T, Upscaler>)
+					return rows.method;
+				else if constexpr (std::is_same_v<T, Extent2D>)
+					return rows.render;
+				else
+					return rows.ratios;
+			}
+		}
+		return set.Get(RowOf(a_variable));
 	}
 
 	template <class T>

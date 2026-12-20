@@ -637,7 +637,8 @@ uint Upscaling::FrameQualityMode() const
 {
 	if (!FollowsRevisions())
 		return settings.qualityMode.Get();
-	return settings.qualityMode.Adopted();
+	// The quality the adopted render size was derived from (Vars::RenderSize).
+	return RenderGraph::Frame::Vars::Adopted(RenderGraph::Frame::Vars::UpscalerOptionsVar()).qualityMode;
 }
 
 bool Upscaling::IsFrameGenerationActive() const
@@ -846,26 +847,14 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 	RenderGraph::Frame::Vars::Extent2D renderSize{ static_cast<std::uint32_t>(screenWidth), static_cast<std::uint32_t>(screenHeight) };
 
 	if (upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS) {
-		auto getUpscaleRatio = [](uint a_quality) -> float {
-			switch (a_quality) {
-			case 0:
-				return 1.0f;  // Native (Quality)
-			case 1:
-				return 1.5f;  // Quality
-			case 2:
-				return 1.7f;  // Balanced
-			case 3:
-				return 2.0f;  // Performance
-			case 4:
-				return 3.0f;  // Ultra Performance
-			default:
-				return 1.5f;
-			}
-		};
-		float resolutionScaleBase = 1.0f / getUpscaleRatio(qualityMode);
-
-		auto renderWidth = static_cast<int>(screenWidth * resolutionScaleBase);
-		auto renderHeight = static_cast<int>(screenHeight * resolutionScaleBase);
+		namespace Vars = RenderGraph::Frame::Vars;
+		// With the render graph the adopted render size, which sized the textures this frame binds. Its method and quality are
+		// the ones FrameUpscaleMethod and FrameQualityMode return. Plain D3D11 derives it the same way from the settings.
+		const auto derived = FollowsRevisions() ? Vars::Adopted(Vars::RenderSize()) :
+		                                          Vars::RenderSizeFor({ static_cast<std::uint32_t>(screenWidth), static_cast<std::uint32_t>(screenHeight) },
+														  { static_cast<Vars::Upscaler>(upscaleMethod), qualityMode });
+		auto renderWidth = static_cast<int>((std::max)(derived.width, 1u));
+		auto renderHeight = static_cast<int>((std::max)(derived.height, 1u));
 
 		// Report the internal resolution whenever the quality preset actually changes it, so a
 		// preset that silently fails to apply is visible without guessing from frame rate.
@@ -876,7 +865,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 				s_lastW = renderWidth; s_lastH = renderHeight; s_lastQuality = qualityMode;
 				logger::info("[Upscaling] internal resolution {}x{} from {}x{} (quality {}, ratio {:.2f}x, method {})",
 					renderWidth, renderHeight, screenWidth, screenHeight, qualityMode,
-					getUpscaleRatio(qualityMode), static_cast<uint>(upscaleMethod));
+					Vars::UpscaleRatio(qualityMode), static_cast<uint>(upscaleMethod));
 			}
 		}
 		resolutionScale.x = static_cast<float>(renderWidth) / static_cast<float>(screenWidth);
@@ -918,16 +907,13 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 
 	runtimeData.dynamicResolutionLock = 1;
 
-	// Written every frame. Only a changed value is an event. The render size and ratios are this frame's. The
-	// method is the one the settings choose now, which the next revision carries.
+	// Written every frame. Only a changed value is an event. The options are the ones the settings choose now, which the next
+	// revision carries; that revision derives its method, render size and ratios from them (Vars::RenderSize).
 	{
 		namespace Vars = RenderGraph::Frame::Vars;
 		constexpr std::string_view writer = "Upscaling::ConfigureUpscaling";
 		const auto method = static_cast<Vars::Upscaler>(GetUpscaleMethod());
 		const bool hdr = globals::features::hdrDisplay.loaded && globals::features::hdrDisplay.IsHDREnabledForFrame();
-		Vars::Set(Vars::RenderSize(), renderSize, writer);
-		Vars::Set(Vars::DynamicRatios(), { resolutionScale.x, resolutionScale.y }, writer);
-		Vars::Set(Vars::UpscaleMethod(), method, writer);
 		Vars::Set(Vars::UpscalerOptionsVar(), { method, settings.qualityMode.Get(), { static_cast<std::uint32_t>(screenWidth), static_cast<std::uint32_t>(screenHeight) }, hdr }, writer);
 	}
 
