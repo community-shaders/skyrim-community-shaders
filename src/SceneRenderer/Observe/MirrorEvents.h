@@ -34,9 +34,4 @@ namespace DCLF::Diagnostics
 		std::string_view what;
 	};
 
-	/** @brief Every mirror record was dropped. Coordinator thread. */
-	struct MirrorCleared
-	{
-	};
-
 }

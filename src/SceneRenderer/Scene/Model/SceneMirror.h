@@ -123,7 +123,6 @@ namespace SceneRenderer
 		 * numbered below a_floor is in the batch that begins or an earlier one.
 		 */
 		void BeginBatch(std::uint64_t a_floor);
-		void Clear();
 
 		const SceneCapture::NodeRecord* Node(const void* a_key) const;
 		const void* Parent(const void* a_key) const

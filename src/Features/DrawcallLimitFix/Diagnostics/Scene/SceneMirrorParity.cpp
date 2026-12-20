@@ -196,13 +196,6 @@ namespace DCLF::Diagnostics
 				named.erase(node);
 		}
 
-		void OnCleared(const MirrorCleared&)
-		{
-			auto& m = SceneDiagnostics().mirror;
-			m.pending.clear();
-			m.named.clear();
-		}
-
 		void OnUpdateApplied(const MirrorUpdateApplied& a_event)
 		{
 			if (a_event.key)
@@ -390,7 +383,6 @@ namespace DCLF::Diagnostics
 		};
 		subscribe(OnCaptureApplied);
 		subscribe(OnDetached);
-		subscribe(OnCleared);
 		subscribe(OnUpdateApplied);
 		subscribe(OnEventsCollecting);
 		subscribe(OnEventsApplied);

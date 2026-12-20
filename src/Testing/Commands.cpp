@@ -8,8 +8,6 @@
 #	include "Features/CameraLatencyFix/LateLook.h"
 #	include "RenderGraph/RenderGraphRuntime.h"
 #	include <Resources/RangePool.h>
-#	include "SceneRenderer/Gpu/GpuResources.h"
-#	include "SceneRenderer/Scene/Coordinator/Coordinator.h"
 #	include "Snapshot/Holders.h"
 #	include "Snapshot/EngineReads.h"
 #	include "Snapshot/FrameCamera.h"
@@ -1032,14 +1030,6 @@ namespace Testing
 						logger::info("[TEST] geometry pool: {}", lines[i]);
 					for (const auto& kind : geometry->MakeReport().kinds)
 						logger::info("[TEST] geometry pool kind: {} {} ranges, {:.1f} MB", kind.kind, kind.ranges, kind.bytes / 1048576.0);
-				}
-				{
-					auto& coordinator = SceneRenderer::Scene::Coordinator::Get();
-					logger::info("[TEST] DCLF: tracked {}, objects {}; {}", coordinator.GetStats().tracked, coordinator.GetStats().objects,
-						coordinator.DescribeScenePump().text);
-					const auto scene = SceneRenderer::GpuResources::Scene().GetStats();
-					const auto frame = SceneRenderer::GpuResources::Frame().GetStats();
-					logger::info("[TEST] DCLF leases: scene cached {}, frame cached {}", scene.cached, frame.cached);
 				}
 				return true;
 			});
