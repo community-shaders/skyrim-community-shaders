@@ -388,6 +388,15 @@ def test_no_stage_layer_for_a_cs_off_run(fake):
     assert "skse/plugins/communityshaders.dll" not in entries and "skse/plugins/!cstestlab.dll" in entries
 
 
+def test_cs_off_run_keeps_the_stage_plugin_only(fake):
+    # The profile's plugins.txt enables TerrainHelper.esp and the saves need it, so a cs_off slot keeps the AIO's plugin.
+    lab = lab_mod.Lab(fake)
+    entries = lab.data_entries(lab.enabled_mods(), "CS AB p35", plugins_only=True)
+    assert entries["terrainhelper.esp"].src.endswith(os.path.join("CS AB p35", "TerrainHelper.esp"))
+    assert "skse/plugins/communityshaders.dll" not in entries and not any(k.startswith("shaders/") for k in entries)
+    assert "skse/plugins/!cstestlab.dll" in entries
+
+
 def _write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)

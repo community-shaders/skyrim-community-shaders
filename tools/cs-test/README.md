@@ -687,8 +687,8 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   `<run>\skse\`, the new logs in the slot's `Data\SKSE\Plugins` (some plugins log beside their DLL) into `<run>\skse\Data\`,
   and SKSE's own `skse64.log` from the user's Documents. The helper loads after SKSE opens that file, so two runs that start
   together share it: run load checks one at a time.
-- **`build.cs_off = true`**: the load check for other mods without Community Shaders. The slot gets no staged build (no CS, no
-  DXVK: the game's own D3D11), so there is no status file and no steps or shots. The run passes once the game has run
+- **`build.cs_off = true`**: the load check for other mods without Community Shaders. The slot gets only the staged build's plugins (TerrainHelper.esp, which the profile enables and the saves need), no CS and no
+  DXVK (the game's own D3D11), so there is no status file and no steps or shots. The run passes once the game has run
   `build.cs_off_s` seconds (default 60) after the lab helper's data-loaded (Start On Save loads the save meanwhile), then the
   harness stops it. It ends `crashed` when the game exits first and `never-loaded` without data-loaded. `--stage` still names a
   stage (for the run's name and lock); its files are not used: `run compat-menus --stage nfg --set build.cs_off=true`.
