@@ -29,6 +29,7 @@
 #include "State.h"
 #include "Utils/DebugSection.h"
 #include "Utils/Logging.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <bit>
 #include <numbers>
@@ -876,7 +877,11 @@ void LightLimitFix::ReadCasterInputs(RE::ShadowSceneNode* a_node, std::vector<Ca
 		if (!niLight)
 			continue;
 		RE::NiPoint3 origin = niLight->world.translate;
-		const bool pinned = GetShadowRestPosition(*niLight, origin);
+		// The engine enables a caster at its pinned origin only through the EnableLight hook; Drawcall Limit Fix's shadow
+		// views always draw from the rest position.
+		const auto& lightLimitFix = globals::features::lightLimitFix;
+		const bool canPin = lightLimitFix.localShadowPinInstalled || lightLimitFix.localShadowFollowsDCLF;
+		const bool pinned = canPin && GetShadowRestPosition(*niLight, origin);
 		a_lights.push_back({ niLight->world.rotate, origin, niLight->GetLightRuntimeData().radius.x, light, niLight,
 			niLight->GetFlags().any(RE::NiAVObject::Flag::kHidden), pinned });
 	}
@@ -888,10 +893,11 @@ float LightLimitFix::GetFlickerAmplitude(RE::NiLight* a_niLight)
 	if (runtimeData->flags.none(LightFlags::Initialised) || !runtimeData->lighFormId)
 		return 0.0f;
 	const auto* ligh = RE::TESForm::LookupByID<RE::TESObjectLIGH>(runtimeData->lighFormId);
-	if (!ligh || !ligh->data.flags.any(RE::TES_LIGHT_FLAGS::kFlicker, RE::TES_LIGHT_FLAGS::kFlickerSlow, RE::TES_LIGHT_FLAGS::kPulse, RE::TES_LIGHT_FLAGS::kPulseSlow))
+	// The game never moves a kFlickerSlow light.
+	if (!ligh || !ligh->data.flags.any(RE::TES_LIGHT_FLAGS::kFlicker, RE::TES_LIGHT_FLAGS::kPulse, RE::TES_LIGHT_FLAGS::kPulseSlow))
 		return 0.0f;
-	const float amplitude = ligh->data.flickerMovementAmplitude;
-	return std::isfinite(amplitude) && amplitude > 0.0f ? amplitude : 0.0f;
+	const float amplitude = std::abs(ligh->data.flickerMovementAmplitude);
+	return std::isfinite(amplitude) ? amplitude : 0.0f;
 }
 
 bool LightLimitFix::GetShadowRestPosition(RE::NiLight& a_niLight, RE::NiPoint3& a_position)
@@ -1321,6 +1327,14 @@ void LightLimitFix::Hooks::InstallLocalShadows(bool a_rotation)
 		stl::write_vfunc<0x10, BSShadowFrustumLight_UpdateCamera>(RE::VTABLE_BSShadowFrustumLight[0]);
 	}
 	stl::detour_thunk<Main_RenderFirstPersonView>(REL::RelocationID(100411, 107129));
+
+	const auto enableLightCall = REL::RelocationID(100419, 107137).address() + Util::VersionedRelocation::Select(0x259, 0x259, 0x239);
+	if (Util::VersionedRelocation::IsCallHookedByPlugin(enableLightCall) || Util::VersionedRelocation::IsCallTo(enableLightCall, REL::RelocationID(99708, 106342).address())) {
+		stl::write_thunk_call<ShadowSceneNode_EnableLight>(enableLightCall);
+		globals::features::lightLimitFix.localShadowPinInstalled = true;
+	} else {
+		logger::warn("[LLF] Unexpected code at the shadow light enable call, flickering shadows are not pinned");
+	}
 
 	logger::info("[LLF] Installed local shadow hooks ({})", a_rotation ? "with the caster rotation" : "following Drawcall Limit Fix's shadow views, which the rotation orders");
 }

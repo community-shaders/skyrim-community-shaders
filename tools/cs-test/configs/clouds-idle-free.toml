@@ -1,0 +1,134 @@
+# Physical Sky's volumetric cloud screen targets freed while unused. In the graph modes they exist on the Clouds memory demand:
+# with the clouds off, the cloud client leaves at once and a load screen drops the targets to one texel; with the clouds back on,
+# new full-size versions and a new client come in. D3D11 frees them after 600 idle frames (upstream). The coc's load turns
+# enableVolumetricClouds back on, so the clouds are switched off again after it. The camera looks up at the sky.
+# Shots: clouds on, off, off after a coc, on again.
+# Compose it: native-vulkan+clouds-idle-free, native-d3d12+clouds-idle-free, guest+clouds-idle-free, d3d11+clouds-idle-free.
+extends = ["base"]
+
+[run]
+timeout_s = 480
+
+[features]
+PhysicalSky = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = 'tai'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'tcai'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'set timescale to 0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'set gamehour to 13'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = 'SkyrimCloudy_A'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.restoreav health 1000'
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = 'Tutorial Menu=hide'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setangle x -25'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'clouds'
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PhysicalSky.enableVolumetricClouds=false'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'clouds-off'
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 700
+do = "console"
+arg = 'coc Riverwood'
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "console"
+arg = 'set timescale to 0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PhysicalSky.enableVolumetricClouds=false'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'player.setangle x -25'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'riverwood-off'
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PhysicalSky.enableVolumetricClouds=true'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'riverwood-clouds'
+wait = "elapsed"
+wait_s = 8
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "exit"

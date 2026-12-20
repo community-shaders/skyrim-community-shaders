@@ -23,7 +23,6 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Deferred.h"
-#include "EngineFixes/LODBlendRingFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "EngineFixes/SunShadowMaskFix.h"
 #include "FeatureIssues.h"
@@ -32,6 +31,7 @@
 #include "Features/DrawcallLimitFix.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
+#include "Features/ExtendedMaterials.h"
 #include "Features/HDRDisplay.h"
 #include "Features/InteriorSun.h"
 #include "Features/LinearLighting.h"
@@ -272,9 +272,20 @@ void State::Draw(bool a_isCompute)
 			globals::features::treeWind.SetShaderResources(context);
 		}
 
+		if (globals::features::extendedMaterials.loaded) {
+			ZoneScopedN("ExtendedMaterials::PrepareHeightPyramids");
+			globals::features::extendedMaterials.PrepareHeightPyramids(context);
+		}
+
 		if (permutationData != permutationDataPrevious) {
 			permutationCB->Update(permutationData);
 			permutationDataPrevious = permutationData;
+		}
+
+		// Last, so the bake's target, viewport and shaders replace whatever the hooks above bound.
+		if (globals::features::extendedMaterials.loaded) {
+			if (globals::features::extendedMaterials.terrainVTBake.IsBaking())
+				globals::features::extendedMaterials.terrainVTBake.ShaderHacks();
 		}
 
 		if (currentShader && updateShader) {
@@ -455,7 +466,7 @@ void State::Reset()
 	// The graph modes make CS's per-update engine writes on the game side, after the capture (Snapshot/SideEffects).
 	const bool gameSideWrites = Snapshot::SideEffects::Installed();
 	if (!gameSideWrites)
-		WriteCsEngineState(Snapshot::GameStep());
+		WriteCsEngineState();
 
 	lastModifiedPixelDescriptor = 0;
 	lastModifiedVertexDescriptor = 0;
@@ -471,17 +482,18 @@ void State::Reset()
 	activeReflections = false;
 }
 
-void State::WriteCsEngineState(float a_gameStep)
+void State::WriteCsEngineState()
 {
 	// Landscape Seams Fix releases land geometry the engine dropped (DecRefCount runs engine destructors).
 	LandscapeSeamsFix::GetInstance().Reset();
-	// The ring center and the sun's mask bits for this update's draws.
-	LODBlendRingFix::GetInstance().Update(a_gameStep);
+	// The sun's mask bits for this update's draws.
 	SunShadowMaskFix::Update();
 	// Reflections are applied to water only: the console's ToggleAR is the engine's only writer of ApplyReflections' flag.
 	if (auto* manager = CS_ENGINE_READ(ImageSpace, Other, RE::ImageSpaceManager::GetSingleton())) {
 		// CommonLib types the field as the effect itself, but the engine keeps a 16-byte struct there: the effect and its flag.
-		// Writing the effect's own `active` through it would land in the next heap block.
+		// The ToggleAR console handler (SE 0x14031EE20, AE 0x140376F40; GOG runs the AE code) flips the byte at +8 of the object
+		// ImageSpaceManager +0x168 points to, so that byte is the flag. Writing the effect's own `active` (+0x98) through the
+		// pointer would land in the next heap block.
 		struct ApplyReflectionsParams
 		{
 			RE::ImageSpaceEffect* effect;  // 00
@@ -1658,11 +1670,13 @@ void State::ModifyShaderLookup(RE::BSShader::Type a_shaderType, uint& a_vertexDe
 										(uint32_t)SIE::ShaderCache::LightingShaderFlags::TruePbr |
 										(uint32_t)SIE::ShaderCache::LightingShaderFlags::LandscapeSeams);
 
+				// LandscapeSeams is a runtime branch in Lighting.hlsl: stripping it here leaves it in the uploaded descriptor.
 				a_pixelDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::AmbientSpecular |
 									   (uint32_t)SIE::ShaderCache::LightingShaderFlags::ShadowDir |
 									   (uint32_t)SIE::ShaderCache::LightingShaderFlags::DefShadow |
 									   (uint32_t)SIE::ShaderCache::LightingShaderFlags::CharacterLight |
-									   (uint32_t)SIE::ShaderCache::LightingShaderFlags::BaseObjectIsSnow);
+									   (uint32_t)SIE::ShaderCache::LightingShaderFlags::BaseObjectIsSnow |
+									   (uint32_t)SIE::ShaderCache::LightingShaderFlags::LandscapeSeams);
 
 				{
 					const auto technique = SIE::ShaderCache::GetLightingTechnique(a_pixelDescriptor);
@@ -1683,6 +1697,11 @@ void State::ModifyShaderLookup(RE::BSShader::Type a_shaderType, uint& a_vertexDe
 
 				// Improved snow is unsupported (forced off in Reset), and Lighting.hlsl has no SNOW permutation.
 				a_pixelDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::Snow);
+
+				// MTLandLODBlend draws as MTLand: LOD terrain carries the real landscape layers (Extended
+				// Materials LodTerrain), so loaded terrain no longer fades to the LOD diffuse.
+				if (SIE::ShaderCache::GetLightingTechnique(a_pixelDescriptor) == SIE::ShaderCache::LightingShaderTechniques::MTLandLODBlend)
+					a_pixelDescriptor = (a_pixelDescriptor & ~(0x3Fu << 24)) | ((uint32_t)SIE::ShaderCache::LightingShaderTechniques::MTLand << 24);
 
 				if (deferred->deferredPass || a_forceDeferred)
 					a_pixelDescriptor |= (uint32_t)SIE::ShaderCache::LightingShaderFlags::Deferred;

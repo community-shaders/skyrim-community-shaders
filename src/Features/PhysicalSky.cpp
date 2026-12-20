@@ -414,6 +414,11 @@ void PhysicalSky::SaveSettings(json& o_json)
 	o_json = settings;
 }
 
+json PhysicalSky::GetSettingMapEntrySchemas() const
+{
+	return { { "worldspaceWhitelist", WorldspaceInfo{} } };
+}
+
 Aerosol::Optics PhysicalSky::Settings::GetAerosolOptics() const
 {
 	if (aerosolType > Aerosol::Type::Custom && aerosolType < Aerosol::Type::Count)
@@ -784,7 +789,15 @@ void PhysicalSky::Reset()
 	}
 	UpdateCloudWind();
 	UpdateCloudStorm(worldspaceID);
-	const bool volumetricCloudsActive = IsActive() && VolumetricCloudsEnabled() && EnsureVolumetricScreenResources();
+	const bool volumetricCloudsWanted = IsActive() && VolumetricCloudsEnabled();
+	// The graph modes keep the screen targets' wrappers for the session and let the graph drop their memory instead
+	// (WantScreenTargets): the wrappers are re-pointed at every adoption, so they must outlive their registrations.
+	if (volumetricCloudsWanted) {
+		volumetricIdleFrames = 0;
+		ORGVolumetricClouds::WantScreenTargets();
+	} else if (!ORGVolumetricClouds::On() && texVolTr && ++volumetricIdleFrames > kVolumetricIdleReleaseFrames)
+		ReleaseVolumetricScreenResources();
+	const bool volumetricCloudsActive = volumetricCloudsWanted && EnsureVolumetricScreenResources();
 	voxelCloudManager.Update(settings.voxelClouds, worldspaceID, volumetricCloudsActive);
 	if (volumetricCloudsActive)
 		localNdfManager.Update(settings.cloudMap, ndfTexManager, worldspaceID);

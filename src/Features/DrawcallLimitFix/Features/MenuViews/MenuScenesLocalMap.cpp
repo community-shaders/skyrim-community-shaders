@@ -355,11 +355,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		for (std::uint32_t r = 0; r < 4; ++r)
 			for (std::uint32_t i = 0; i < 4; ++i)
 				c.psGeometry[r][i] = 0.0f;
-		// CS's permutation block, as its BeginTechnique hook sets it.
+		// CS's permutation block, as its BeginTechnique hook and Unified Water's SetupGeometry hook set it.
 		const auto& permutation = globals::state->permutationData;
 		c.descriptors[0] = descriptor;
 		c.descriptors[1] = Util::ShaderDescriptor::UploadedPixelDescriptor(descriptor, a_out.pixel, State::GetRuntimePixelBits(*shader));
-		c.descriptors[2] = permutation.ExtraShaderDescriptor;
+		c.descriptors[2] = Port::ExtraShaderDescriptor(permutation.ExtraShaderDescriptor, a_frame);
 		c.descriptors[3] = permutation.ExtraFeatureDescriptor;
 		c.effectRadius = permutation.EffectRadius;
 		// The states: SetupGeometry's water stencil test (mode 30, reference 1) and depth test without write; the batch leaves no blend,

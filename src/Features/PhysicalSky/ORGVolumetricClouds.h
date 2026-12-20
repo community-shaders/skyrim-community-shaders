@@ -28,8 +28,9 @@ namespace ORGCloudInputs
 * refreshes, so every reader reads one resource under one id. The lightning query reads its candidates back through a
 * RunReadback. The cloud textures are graph twins exported to D3D11, so the feature's binds for engine draws name them.
 * The client is declared on the sky's and the clouds' toggles and the display size (Frame/Declare.h); its key adds the inputs
-* the last Stage found. The full-resolution targets are declared at setup on the same variables, one texel while the clouds
-* are off, so their ids are published from the start (the existence rule).
+* the last Stage found. The full-resolution targets are declared at setup on the same variables and the clouds' memory demand,
+* one texel while the clouds are off or idle, so their ids are published from the start (the existence rule). The client is
+* registered only while they hold their memory.
 * In the graph modes the D3D11 cloud dispatches never run, and a setup failure is fatal. Render thread throughout.
 */
 class ORGVolumetricClouds : public RenderGraph::Port<ORGVolumetricClouds>
@@ -80,13 +81,20 @@ public:
 
 	/**
 	* @brief In place of a full-resolution target's creation (EnsureVolumetricScreenResources), at setup. A twin declared on the
-	* display size and the sky's and the clouds' toggles: the display size while both are on, one texel otherwise. Every version
+	* display size, the sky's and the clouds' toggles and the clouds' memory demand: the display size while both are on and the
+	* clouds hold their memory (WantScreenTargets), one texel otherwise. Every version
 	* is born a_neutral. With a_lightning it also needs the lightning's memory demand, and its versions neither restart the
 	* clouds' history nor count in OutputsWritten. Null outside graph mode: make a D3D11 texture. In graph mode a failure is fatal.
 	*/
 	static Texture2D* MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_desc, const char* a_name, std::string_view a_publishedId,
 		const std::array<float, 4>& a_neutral, bool a_lightning);
 
+	/**
+	* @brief Render thread, in every frame the clouds are wanted. Keeps the screen targets' memory (MemoryDemand::Use::Clouds). In
+	* place of the D3D11 path's idle release: once the clouds go unwanted for MemoryDemand's idle time the targets drop to one
+	* texel and the client is not registered, and the next want brings both back. No-op outside graph mode.
+	*/
+	static void WantScreenTargets();
 	/**
 	* @brief ORGPhysicalSky::BeginFrame's. Points the screen targets' D3D11 wrappers at their bound versions. A new version is born
 	* neutral; the history restarts, as with new D3D11 targets.

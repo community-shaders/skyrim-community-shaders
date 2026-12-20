@@ -10,6 +10,10 @@ struct DirectionalShadowLightData
 	column_major float4x4 InvShadowProj[2];
 	float2 EndSplitDistances;
 	float2 StartSplitDistances;
+	// Third sun cascade, which reaches past the two cascades above; Interior Sun samples its window entries.
+	float DistantEndSplit;
+	uint3 _pad0;
+	column_major float4x4 DistantShadowProj;
 };
 
 #endif  // __DIRECTIONAL_SHADOW_LIGHT_DATA_HLSLI__

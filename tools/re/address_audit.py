@@ -78,6 +78,7 @@ BARE_IDS = {
     ("src/EngineFixes/ScaleformTargetReleaseFix.cpp", 84469): ("ae17", "gog"),  # Install returns unless IsAtLeastAE1799 or IsGog
     ("src/EngineFixes/TextureDoubleReleaseFix.cpp", 77322): ("ae17", "gog"),  # Install returns unless IsAtLeastAE1799 or IsGog
     ("src/Features/UnifiedWater.cpp", 564236): ("ae17",),  # inside IsAE() && IsAtLeast(1.7.99)
+    ("src/Features/ExtendedMaterials/TerrainVTBake.cpp", 564236): ("ae17",),  # inside IsAE() && IsAtLeast(1.7.99)
     ("src/RenderGraph/Native/WaterEffects.cpp", 415082): AE_BOTH,  # IsAE() ? REL::ID : REL::Offset
     ("src/Scheduling/EngineJobs.cpp", 68058): ("se",),  # se ? REL::ID(68058) : 0
     ("src/Simulation/Lane/LaneListWatch.cpp", 41453): AE_BOTH,  # Install returns unless IsAE

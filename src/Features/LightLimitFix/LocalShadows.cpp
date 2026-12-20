@@ -1222,3 +1222,12 @@ bool LightLimitFix::Hooks::BSShadowFrustumLight_UpdateCamera::thunk(RE::BSShadow
 		pinned->world.translate = saved;
 	return lightLimitFix.FilterLocalShadowCaster(This, a_camera, result);
 }
+
+void LightLimitFix::Hooks::ShadowSceneNode_EnableLight::thunk(RE::ShadowSceneNode* This, RE::BSShadowLight* a_light)
+{
+	RE::NiPoint3 saved;
+	auto* pinned = globals::features::lightLimitFix.PinLocalShadowOrigin(a_light, saved);
+	func(This, a_light);
+	if (pinned)
+		pinned->world.translate = saved;
+}

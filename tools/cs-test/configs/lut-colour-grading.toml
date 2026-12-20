@@ -1,0 +1,118 @@
+# Post Processing's colour grading with an external finishing LUT (data/lut-swap: a 32^3 strip PNG that swaps red and blue,
+# written by data/make_lut_swap.py). Shots: without the LUT, with it through the baked LUT, half strength, and with Skip LUT
+# (the direct draw samples the LUT per pixel). The graph modes' ColorGrading imports the loaded LUT as a 3D texture, so each
+# shot should match d3d11's: the sky turns orange with the LUT on.
+# Compose it: d3d11+lut-colour-grading, guest+lut-colour-grading, native-vulkan+lut-colour-grading, native-d3d12+lut-colour-grading.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+data_files = ["lut-swap"]
+
+[features]
+PostProcessing = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PostProcessing.Color Grading and Tone Mapping={"enabled":true,"settings":{"skipLUT":false}}'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'plain'
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PostProcessing.Color Grading and Tone Mapping={"enabled":true,"settings":{"skipLUT":false,"finishingLut":{"states":[{"value":{"enabled":true,"path":"cs-test-swap-rb.png","strength":1.0},"weight":1.0}]}}}'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'lut'
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PostProcessing.Color Grading and Tone Mapping={"enabled":true,"settings":{"skipLUT":false,"finishingLut":{"states":[{"value":{"enabled":true,"path":"cs-test-swap-rb.png","strength":0.5},"weight":1.0}]}}}'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'lut-half'
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PostProcessing.Color Grading and Tone Mapping={"enabled":true,"settings":{"skipLUT":true,"finishingLut":{"states":[{"value":{"enabled":true,"path":"cs-test-swap-rb.png","strength":1.0},"weight":1.0}]}}}'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = 'lut-direct'
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "exit"

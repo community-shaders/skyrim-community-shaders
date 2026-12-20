@@ -6,7 +6,6 @@
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
 #include "EngineFixes/EmptyOverlayCullFix.h"
 #include "EngineFixes/GrassCacheReadFix.h"
-#include "EngineFixes/LODBlendRingFix.h"
 #include "EngineFixes/LandAttachLockFix.h"
 #include "EngineFixes/LandQuadBuildFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
@@ -60,7 +59,6 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&emptyOverlayCullFix,
 		&grassCacheReadFix,
 		&LandscapeSeamsFix::GetInstance(),
-		&LODBlendRingFix::GetInstance(),
 		&landAttachLockFix,
 		&landQuadBuildFix,
 		&lightListSearchFix,

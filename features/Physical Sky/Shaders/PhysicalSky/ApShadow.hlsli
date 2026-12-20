@@ -18,7 +18,7 @@ namespace AtmosphereShadow
 	// then the light count (0 or 1) and a uint the pass may use.
 	static Texture2DArray<float4> TexDirectShadows = ResourceDescriptorHeap[OrgHandle_TexDirectShadows];
 	static ByteAddressBuffer ShadowLightLatch = ResourceDescriptorHeap[OrgHandle_ApShadowLight];
-	static const uint kShadowLightBytes = 272;
+	static const uint kShadowLightBytes = 352;
 
 	uint ShadowLightCount() { return ShadowLightLatch.Load(OrgOffset_ApShadowLight + kShadowLightBytes); }
 
@@ -41,6 +41,9 @@ namespace AtmosphereShadow
 		const float4 splits = asfloat(ShadowLightLatch.Load4(base + 256));
 		light.EndSplitDistances = splits.xy;
 		light.StartSplitDistances = splits.zw;
+		light.DistantEndSplit = asfloat(ShadowLightLatch.Load(base + 272));
+		light._pad0 = 0;
+		light.DistantShadowProj = LoadColumnMajor(base + 288);
 		return light;
 	}
 #else

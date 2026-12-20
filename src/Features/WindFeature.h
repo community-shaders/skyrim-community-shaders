@@ -24,6 +24,7 @@ struct WindFeature : Feature
 
 	struct Settings
 	{
+		bool Enabled = true;
 		// How often gusts come: 1 = a chance of a gust about every 14 seconds, 2 = twice as often.
 		float GustFrequency = 1.0f;
 		// Snow and rain are pushed along the wind by the gust: 1 = about 1500 world units per second at a full gust. 0 = off.
@@ -45,11 +46,11 @@ struct WindFeature : Feature
 	virtual void LoadSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
 
-	/** @brief Snow and rain gust strength, clamped, or 0 when the page is off. */
+	/** @brief Snow and rain gust strength, clamped, or 0 when the page is off or disabled. */
 	[[nodiscard]] float GetPrecipitationGust() const;
 
-	/** @brief True when storm wind shifts are on (the page is loaded and Shifts is on). */
-	[[nodiscard]] bool ShiftsActive() const { return loaded && settings.Shifts; }
+	/** @brief True when storm wind shifts are on (the page is loaded and enabled, and Shifts is on). */
+	[[nodiscard]] bool ShiftsActive() const { return loaded && settings.Enabled && settings.Shifts; }
 
 	/** @brief Whether snow and rain take an added drift: a setting asks for one, or one has built up. */
 	[[nodiscard]] bool DriftsPrecipitation() const { return PrecipitationActive() || hasDrift; }

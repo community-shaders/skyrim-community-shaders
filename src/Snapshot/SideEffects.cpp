@@ -876,9 +876,9 @@ namespace Snapshot::SideEffects
 		* @brief CS's engine writes, once per game update before the render half (plain D3D11: State::Reset at each frame's end). They
 		* read and write game state, so they belong to the game thread's publish, not the render side's frame end.
 		*/
-		void WriteCsEngineState(float a_gameDelta)
+		void WriteCsEngineState()
 		{
-			State::WriteCsEngineState(a_gameDelta);
+			State::WriteCsEngineState();
 			// The subsurface character light is the graph modes' only.
 			auto& sss = globals::features::subsurfaceScattering;
 			if (sss.loaded)
@@ -950,7 +950,7 @@ namespace Snapshot::SideEffects
 			ReadMainBit();
 			AcceptQueuedDecals();
 			CountFadeEnable(a_iteration.world);
-			WriteCsEngineState(a_iteration.gameDelta);
+			WriteCsEngineState();
 		}
 
 		/**
