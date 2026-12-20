@@ -2,6 +2,7 @@
 // and Bundle.cpp's worker writes the rest and zips it.
 
 #include "CaptureInternal.h"
+#include "PoseCapture.h"
 #include "RadeonPanel.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/MotionTrace.h"
@@ -530,6 +531,9 @@ namespace DCLF::Capture
 			Reports::Flush();
 			Diagnostics::TelemetryPhase("capture", s.dir / "telemetry");
 			Snapshot::MotionTrace::Begin();
+			// poses/: every nearby character's skeleton, skins and poses over the window (PoseCapture.h).
+			if (auto refused = PoseCapture::Begin(s.dir / "poses"); !refused.empty())
+				s.Note("poses/poses.bin", std::move(refused));
 			Features::Water::Trace::Begin();
 			Features::Water::Shapes::Begin();
 			WriteRenderSnapshot(s, "start");
@@ -591,7 +595,7 @@ namespace DCLF::Capture
 			}
 			s->dir = *logDir / ("DCLF-Capture-" + Stamp(s->startWall));
 			std::error_code error;
-			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion", "water", "mesh" })
+			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look", "motion", "poses", "water", "mesh" })
 				std::filesystem::create_directories(s->dir / sub, error);
 			if (error) {
 				std::lock_guard lock(statusMutex);
@@ -764,6 +768,8 @@ namespace DCLF::Capture
 			WriteRenderSnapshot(s, "end");
 			WriteLateLook(s, "end", true);
 			WriteMotion(s);
+			if (PoseCapture::Recording())
+				s.Note("poses/poses.bin", PoseCapture::End());
 			WriteWater(s);
 			WalkAddressSpace(a_session, "end");
 			AskStreaming(a_session, "end");
@@ -939,6 +945,7 @@ namespace DCLF::Capture
 		Features::Portals::History::Cancel();
 		(void)CameraLatency::LateLook::EndTrace();
 		(void)Snapshot::MotionTrace::End();
+		PoseCapture::Cancel();
 		(void)Features::Water::Trace::End();
 		Features::Water::Shapes::Cancel();
 		Diagnostics::MeshCapture::Cancel();

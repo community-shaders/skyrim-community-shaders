@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -230,6 +231,12 @@ namespace SceneRenderer::WriterPublish
 	RecordLag AuditRecordLag(const RE::TESObjectREFR& a_actor);
 	/** @brief Diagnostic (the pose watch): the last second's actor records that mix two poses, as a log line. Any thread. */
 	std::string TakeMixedRecordLine();
+
+	/**
+	* @brief Calls a_visit once, under the index lock, with a_actor's skinned geometries whose bones are readable now
+	* (Lifetime::SkinBonesReadable). For the capture's poses (PoseCapture), at the snapshot's capture on the main thread.
+	*/
+	void VisitReadableSkins(const RE::TESObjectREFR& a_actor, const std::function<void(std::span<const RE::BSGeometry* const>)>& a_visit);
 	/** @brief The sampling job: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
 	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord);
 

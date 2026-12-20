@@ -1,5 +1,6 @@
 // The frame values' upload job: gathers the sampled rows, scatters them to the row sets and blends the drawn rows to presentation time.
 
+#include "Features/DrawcallLimitFix/Diagnostics/Capture/PoseCapture.h"
 #include "PoseWatch.h"
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
 
@@ -65,6 +66,8 @@ namespace SceneRenderer
 			BlendDrawn(a_job);
 			TurnDrawn(a_job);
 			ExpandHeld(a_job, drawn.applied == appliedSeq);
+			if (PoseCapture::Recording())
+				CapturePoses(a_job);
 			const auto& out = drawn.rows.Get();
 			if (StallProbe::On()) {
 				MeasureDrawnBodies(a_job.seq, drawn.palettes.Get());
@@ -1189,6 +1192,58 @@ namespace SceneRenderer
 
 	// Native, once per upload, after DrawStill: every blend entry draws its pair around the render's presentation time. The
 	// previous value is what the last upload drew. A render draws its ticket's row set, with values blended to presentation time.
+	void FrameValues::Impl::CapturePoses(const Job& a_job)
+	{
+		const auto blocks = PoseCapture::Blocks();
+		PoseCapture::BeginRender(a_job.seq);
+		const auto& frame = a_job.present;
+		const bool bodyTurns = a_job.bodyTurn.valid && a_job.bodyTurn.yaw != 0.0f;
+		std::vector<float> expected;
+		for (const auto& block : blocks) {
+			const auto at = PaletteRowsOf(block.offset, block.rows);
+			if (std::size_t(at.previous) + block.rows > drawn.palettes.Size() || std::size_t(at.current) + block.rows > drawn.palettes.Size())
+				continue;
+			const std::size_t floats = std::size_t(block.rows) * 4;
+			PoseCapture::RenderBlock out;
+			out.offset = block.offset;
+			out.skin = block.skin;
+			if (PoseCapture::FaultPalette(block.skin, floats, expected)) {
+				std::memcpy(drawn.palettes.Mutable()[at.current].v, expected.data(), floats * sizeof(float));
+				drawn.palettes.MarkRange(at.current, block.rows);
+				out.flags |= PoseCapture::RenderBlock::kFault;
+			}
+			const float* uploaded = drawn.palettes.Get()[at.current].v;
+			// The blend entry after BlendDrawn holds the pair this render drew between, oldest first (Snapshot::PairStart).
+			if (const auto it = blockBlends.find(block.offset); it != blockBlends.end() && it->second.count && it->second.width == floats) {
+				const auto& entry = it->second;
+				out.flags |= PoseCapture::RenderBlock::kBlending;
+				if (entry.clock & kFirstPersonRow)
+					out.flags |= PoseCapture::RenderBlock::kFirstPerson;
+				if (bodyTurns && (entry.clock & kPlayerBody))
+					out.flags |= PoseCapture::RenderBlock::kTurned;
+				out.count = entry.count;
+				const std::size_t pair = std::min<std::size_t>(entry.count, 2);
+				for (std::size_t i = 0; i < pair; ++i) {
+					out.time[i] = entry.time[i];
+					out.sample[i] = PoseCapture::Hash(entry.Sample(i), floats * sizeof(float));
+				}
+				if (std::memcmp(uploaded, entry.Sample(entry.count - 1), floats * sizeof(float)) == 0)
+					out.flags |= PoseCapture::RenderBlock::kMatchesNewest;
+				if (entry.count >= 2 && frame.active) {
+					const std::size_t clock = (entry.clock & kClockMask) - 1;
+					out.alpha = frame.Alpha(static_cast<Snapshot::PresentationClock::Clock>(clock), entry.time[0], entry.time[1]);
+					expected.resize(floats);
+					for (std::size_t m = 0; m < floats / 12; ++m)
+						LerpMatrix(entry.Sample(0) + m * 12, entry.Sample(1) + m * 12, out.alpha, expected.data() + m * 12);
+					if (std::memcmp(uploaded, expected.data(), floats * sizeof(float)) == 0)
+						out.flags |= PoseCapture::RenderBlock::kMatchesLerp;
+				}
+			}
+			PoseCapture::OnRenderBlock(out, std::span<const float>(uploaded, floats));
+		}
+		PoseCapture::EndRender();
+	}
+
 	void FrameValues::Impl::BlendDrawn(const Job& a_job)
 	{
 		const bool wantNewest = newestWanted.load(std::memory_order_relaxed);
