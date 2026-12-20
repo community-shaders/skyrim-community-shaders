@@ -7,6 +7,7 @@
 #include "Snapshot/Holders.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
+#include <OpenRenderGraph/GpuMemoryLedger.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Resources/MemoryGroup.h>
 #include <Resources/RangePool.h>
@@ -129,6 +130,25 @@ bool RenderGraphRuntime::RegisterHolders()
 			return H::Count{ .items = frees.count, .bytes = frees.bytes[0] + frees.bytes[1], .oldest = frees.oldestEpoch };
 		},
 		.watch = true, .holds = "a driver free queued until the GPU is past its memory" });
+
+	// ORG's GPU memory ledger mirrors every live placed or committed resource, and keeps freed ones for its checks.
+	H::Register({ .name = "ORG.GpuLedger.Occupants", .bound = H::Bound::Process, .side = H::Side::Any,
+		.count = [] {
+			const auto* ledger = org::GpuMemoryLedger::Get();
+			if (!ledger)
+				return H::Count{};
+			const auto census = ledger->GetCensus();
+			return H::Count{ .items = census.occupants, .bytes = census.occupantBytes };
+		},
+		.limit = "one row per live GPU resource: goes when the resource is freed", .varies = "what the device holds",
+		.holds = "the ledger's record of a live GPU resource (bytes: the resource's, not the ledger's)" });
+	H::Register({ .name = "ORG.GpuLedger.Freed", .bound = H::Bound::Process, .side = H::Side::Any,
+		.count = [] {
+			const auto* ledger = org::GpuMemoryLedger::Get();
+			return ledger ? H::Count{ .items = ledger->GetCensus().freedTracked } : H::Count{};
+		},
+		.limit = "the newest 8192 freed resources", .varies = "how many resources were freed recently",
+		.holds = "the ledger's record of a freed GPU resource, kept so later uses of its bytes can be checked" });
 
 	// The engine's static geometry: its pages hold the world's meshes, so at the main menu only the menu's own remain.
 	H::Register({ .name = "ORG.GeometryPool.Pages", .bound = H::Bound::Process, .side = H::Side::Any,

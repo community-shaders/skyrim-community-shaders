@@ -13,6 +13,7 @@
 
 #include "RenderGraphRuntimeInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
+#include "RenderGraph/GpuLedger.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -268,6 +269,8 @@ std::shared_ptr<org::Runtime> RenderGraphRuntime::CreateOrgRuntime(const rhi::De
 {
 	// ORG reads its own ORG_* switches through CS's, so values from the switches file and a test configuration reach it too.
 	org::runtime::SetSwitchSource([](std::string_view a_name) { return Switches::Find(a_name); });
+	// Guest mode adopts DXVK's device, so the ledger starts here and does not know what DXVK made before.
+	RenderGraph::InstallGpuLedger();
 	// Diagnostic: CS_ORG_ALIAS_LOG=1 logs every alias plan's placements, ranks and exclusions.
 	if (Switches::Equals("CS_ORG_ALIAS_LOG", "1")) {
 		auto settings = org::runtime::GetOpenRenderGraphSettings();

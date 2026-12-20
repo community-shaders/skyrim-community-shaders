@@ -177,6 +177,8 @@ SKSE_FILES = [
     # The holder table's census (holders-json), read by expect.holders (holders.py).
     (re.compile(r"^CommunityShaders-Holders-\d+\.json$"), "move"),
     (re.compile(r"^CommunityShaders-Hang-[\d-]+\.(txt|dmp)$"), "move"),
+    # ORG's GPU memory ledger reports (device loss, GPU stall, a fatal finding).
+    (re.compile(r"^GpuLedger-\d+\.json$"), "move"),
     (re.compile(r"^CommunityShaders-GpuCounters\.csv$"), "copy"),
     (re.compile(r"^CommunityShaders-DCLF-Compat-.*\.txt$"), "copy"),
     (re.compile(r"^CommunityShaders-Switches\.json$"), "copy"),

@@ -3,6 +3,7 @@
 
 #include "RenderGraph/Native/NativeDeviceInternal.h"
 #include "RenderGraph/DeviceFeatures.h"
+#include "RenderGraph/GpuLedger.h"
 #include "RenderGraph/Validation/Memcheck.h"
 #include "Utils/VulkanLayers.h"
 
@@ -366,6 +367,7 @@ namespace RenderGraph::Engine::Native
 				ci.adapterLuid = (static_cast<uint64_t>(static_cast<uint32_t>(adapter.AdapterLuid.HighPart)) << 32) | adapter.AdapterLuid.LowPart;
 				ci.requireAdapterLuid = true;
 			}
+			InstallGpuLedger();
 			a_out = std::make_shared<rhi::DevicePtr>();
 			ci.streamlineHost = streamline ? &streamlineHost : nullptr;
 			if (rhi::CreateVulkanDevice(ci, *a_out, false) != rhi::Result::Ok || !*a_out) {

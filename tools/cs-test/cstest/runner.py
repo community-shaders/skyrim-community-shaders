@@ -564,6 +564,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         if background:
             contract["env"].setdefault("CS_UPSCALE_UNFOCUSED", "1")
             contract["env"].setdefault("CS_INPUT_NO_CLIP", "1")
+        # Lab runs check GPU memory use: ORG's ledger checks every use (level 2), and a resource made over memory the GPU may still
+        # use ends the run. Timing runs keep the shipping level (1), so their numbers are the shipping cost. A config sets either.
+        if not harness["timing"]:
+            contract["env"].setdefault("ORG_GPU_LEDGER", "2")
+            contract["env"].setdefault("ORG_GPU_LEDGER_STRICT_CREATE", "1")
         manifest = load_manifest(paths, stage)
         (run_dir / "resolved.json").write_text(json.dumps({**contract, "harness": harness, "stage": manifest, "lab": lab_info}, indent=2), encoding="utf-8")
         active = lab_mod.write_active(paths, run_id, harness["label"], slot, claim.numbers)

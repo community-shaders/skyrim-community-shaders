@@ -2446,6 +2446,46 @@
 			"description": "<KiB>, rounded up to 64: every frame placement block is this much larger and its resources start this far in, so the layout changes while the set of resources stays the same"
 		},
 		{
+			"name": "ORG_GPU_LEDGER",
+			"key": "",
+			"type": "int",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "0: no GPU memory ledger. 1 (default): the ledger records every resource's memory range and each submission's bakes, and writes GpuLedger-<n>.json beside the log on a device loss or a GPU stall. 2 (cs-test lab default): adds every barrier, target and descriptor use and checks them for memory reused while the GPU may still read it; findings are logged as [GPULEDGER]"
+		},
+		{
+			"name": "ORG_GPU_LEDGER_FATAL",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "true: the first ledger finding writes a report and ends the process"
+		},
+		{
+			"name": "ORG_GPU_LEDGER_HISTORY",
+			"key": "",
+			"type": "int",
+			"default": "64",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "<n>: how many submissions per queue the ledger keeps for its report (4 to 4096)"
+		},
+		{
+			"name": "ORG_GPU_LEDGER_STRICT_CREATE",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "true: a resource made over memory the GPU may still be using writes a report and ends the process"
+		},
+		{
 			"name": "ORG_GRAPH_REPLAY_OUTPUT",
 			"key": "",
 			"type": "string",
