@@ -29,10 +29,9 @@ HANG_OUTCOMES = frozenset({"hang", "device-lost"})
 # reports, and a TDR shows as DXGI_ERROR_DEVICE_HUNG.
 DEVICE_LOSS = re.compile(r"887A000[5-7]|DXGI_ERROR_DEVICE_(HUNG|REMOVED|RESET)|VK_ERROR_DEVICE_LOST|device (was )?lost|device removed",
                          re.IGNORECASE)
-# The hang watchdog (src/HangWatchdog.cpp) writes a report pair and [HANG] lines when nothing presents for its threshold, also
-# when the game recovers and the run goes on: a present stall.
+# The hang watchdog (src/HangWatchdog.cpp) writes a report pair when nothing presents for its threshold, also when the game
+# recovers and the run goes on: a present stall. Its log lines are not read: it logs [HANG] at startup too, to say it is armed.
 HANG_REPORT = "CommunityShaders-Hang-*.txt"
-HANG_LINE = re.compile(r"\[HANG\]")
 OUTCOME_KINDS = ("hang", "fail", "line:<regex>")
 
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -152,10 +151,7 @@ def score(outcome, result, run_dir=None):
             return EVENT, f"{name} (device loss in its reason)"
         if run_dir is not None and any(Path(run_dir).glob(HANG_REPORT)):
             return EVENT, f"{name} (hang watchdog report)"
-        lines = _log_lines(run_dir)
-        if any(HANG_LINE.search(line) for line in lines):
-            return EVENT, f"{name} ([HANG] in the log)"
-        if name in ("crashed", "failed") and any(DEVICE_LOSS.search(line) for line in lines):
+        if name in ("crashed", "failed") and any(DEVICE_LOSS.search(line) for line in _log_lines(run_dir)):
             return EVENT, f"{name} (device loss in the log)"
         return NO_EVENT, name
     lines = _log_lines(run_dir)

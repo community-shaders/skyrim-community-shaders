@@ -129,6 +129,7 @@ def scored(outcome, name):
 
 @pytest.mark.parametrize("name,expected", [
     ("passed", rate.NO_EVENT),
+    ("watchdog-armed", rate.NO_EVENT),  # the watchdog's startup [HANG] line is not a hang
     ("game-hang", rate.EVENT),
     ("harness-stall", rate.EVENT),
     ("present-stall", rate.EVENT),  # passed, but the hang watchdog wrote a report

@@ -50,8 +50,9 @@ check-schema [<CommunityShaders-Switches.json>]
     when it has one (`ORG_FRAME_PLACEMENT=0` becomes `org.frame_placement=false`), else `env.NAME`. Other keys are `--set` values.
     A piece without `=` continues the value before it, so `NAMES=LensFlare,Bloom` is one assignment.
   - `--outcome hang` (the default) counts `hang` and `device-lost` outcomes, a crash or failure whose reason or log names a lost
-    device (`887A0006`, `DXGI_ERROR_DEVICE_HUNG`, `VK_ERROR_DEVICE_LOST`), and a run with a hang watchdog report or `[HANG]`
-    lines, also one that recovered and passed. `fail` counts every outcome but `passed`. `line:<regex>` counts runs whose
+    device (`887A0006`, `DXGI_ERROR_DEVICE_HUNG`, `VK_ERROR_DEVICE_LOST`), and a run with a hang watchdog report
+    (`CommunityShaders-Hang-*.txt`), also one that recovered and passed. `[HANG]` log lines are not counted: the watchdog
+    logs one at startup. `fail` counts every outcome but `passed`. `line:<regex>` counts runs whose
     `CommunityShaders.log` has a matching line.
   - Runs that say nothing about the build are void and left out: `never-launched`, `not-run`, `config-error`, `interrupted`,
     and `inconclusive` for `fail`. A `config-error`, `not-run` or `interrupted` run, or three void runs in a row, stops the rate.
