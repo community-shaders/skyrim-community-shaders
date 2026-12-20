@@ -21,7 +21,7 @@ namespace RenderGraph::Engine::ImageSpace
 	*/
 	struct WorldKey
 	{
-		Frame::Vars::Extent2D display{};
+		Frame::Vars::Extent2D size{};  // the world's screen targets' size (Frame::Vars::WorldSize)
 		std::uint32_t saoLevels = 0, effects = 0, states = 0;
 		std::uint32_t ssr = 0;  // Dynamic Cubemaps' EnabledSSR: the SSR raymarch's ENABLESSR permutation
 		bool sao = false;       // the SAO's textures, its steps and the composites that read it (ImageSpaceShape::sao)
