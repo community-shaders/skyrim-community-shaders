@@ -149,7 +149,7 @@ public:
 		bool isDefine = false;
 		bool isHidden = false;
 		bool isTopLevel = false;
-		bool hasRootAlias = false;  ///< Unambiguous ungrouped address for weather files and overlays after group recovery.
+		bool hasRootAlias = false;   ///< Unambiguous ungrouped address for weather files and overlays after group recovery.
 		std::string componentAlias;  ///< Legacy component prefix for base INI reads only.
 		std::string uniqueName;
 		std::vector<UIBindingInfo> uiBindings;
