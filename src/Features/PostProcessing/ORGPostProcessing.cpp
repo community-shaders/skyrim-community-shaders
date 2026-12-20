@@ -421,6 +421,21 @@ namespace ORGPostChain
 
 	std::vector<std::byte> RunReadback::Take(std::uint32_t a_part, std::uint32_t* a_stamp) { return readback->Take(a_part, a_stamp); }
 
+	FrameAnchors::Texture SceneMain()
+	{
+		const auto main = RenderGraph::Engine::Targets::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN));
+		if (auto display = RenderGraph::Engine::Targets::DisplayTwinOf(main))
+			return display;
+		return FrameAnchors::EngineTexture(main);
+	}
+
+	FrameAnchors::Texture SceneDepth()
+	{
+		const auto depth = RenderGraph::Engine::Targets::Depth(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN));
+		if (auto display = RenderGraph::Engine::Targets::DisplayTwinOf(depth))
+			return display;
+		return FrameAnchors::EngineTexture(depth);
+	}
 }
 
 namespace
@@ -760,7 +775,7 @@ struct ORGPostProcessing::Impl
 		key.shape.height = extent.height;
 		key.shape.mainFormat = Targets::Desc(Targets::Colour(mainIndex)).Format;
 		key.shape.mainCopyFormat = seen->single ? key.shape.mainFormat : Targets::Desc(Targets::Colour(mainCopyIndex)).Format;
-		key.main = FrameAnchors::EngineTexture(FrameAnchors::Colour(mainIndex));
+		key.main = ORGPostChain::SceneMain();
 		if (!seen->single)
 			key.mainCopy = FrameAnchors::EngineTexture(FrameAnchors::Colour(mainCopyIndex));
 		for (const auto index : seen->order) {
@@ -1199,9 +1214,8 @@ void ORGPostProcessing::BeforeTonemap(const RenderGraph::Engine::TonemapTargets&
 	// The engine's slots are stable for the session, so the key reads them itself.
 	const bool sceneInMain = RenderGraph::Engine::ImageSpace::SceneInMain();
 	const bool single = a_targets.chain || (linear && sceneInMain);
-	const auto mainIndex = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);
 	const auto mainCopyTarget = single ? FrameAnchors::Texture{} : FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGETS::kMAIN_COPY));
-	if (!FrameAnchors::EngineTexture(FrameAnchors::Colour(mainIndex)) || (!single && !mainCopyTarget))
+	if (!ORGPostChain::SceneMain() || (!single && !mainCopyTarget))
 		Fatal("kMAIN or kMAIN_COPY has no slot");
 	seen.single = single;
 	seen.linear = linear;

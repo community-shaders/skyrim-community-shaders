@@ -43,6 +43,22 @@ namespace RenderGraph::Engine::Targets
 	*/
 	FrameAnchors::Texture Slot(TargetRef a_target);
 
+	/**
+	* @brief The scene's colour after the upscale, at the display size: what the upscaler or its stand-in writes and everything after
+	* it (the post chain's HDR part and later, menus, menu scenes, Scaleform) reads and draws. Native mode's own texture; guest
+	* mode's kMAIN. Empty before the set is declared.
+	*/
+	FrameAnchors::Texture DisplayColour();
+
+	/** @brief DisplayColour's depth: native mode's own texture, guest mode's main depth. */
+	FrameAnchors::Texture DisplayDepth();
+
+	/**
+	* @brief For a pass after the upscale that names kMAIN or the main depth: DisplayColour or DisplayDepth in native mode. Empty for any
+	* other target, and in guest mode, where the engine's own targets are already the display's.
+	*/
+	FrameAnchors::Texture DisplayTwinOf(TargetRef a_target);
+
 	/** @brief Slot(Colour(kFRAMEBUFFER)): the scene back buffer, which present copies into the swap chain. For Engine::UiTargets. */
 	FrameAnchors::Texture FramebufferSlot();
 

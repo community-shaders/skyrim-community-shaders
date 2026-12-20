@@ -6,6 +6,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
 
 #include "SceneRenderer/EngineAccess/Family/FamilyClient.h"
 
@@ -58,16 +59,22 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		};
 		static_assert(sizeof(ShadowMaskBlock) == 24, "Utility.hlsl's ORG push block is 24 bytes");
 
-		/** @brief The main depth's published id, whose stencil the focus masks read. */
-		const std::string& MainDepthId()
+		/**
+		 * @brief The main depth's published id for a_view, whose stencil the focus masks read. The menu view draws after the upscale,
+		 * where native mode's main depth is the display pair's.
+		 */
+		std::string MainDepthIdOf(View a_view)
 		{
-			static const std::string id = Family::EngineTargetId(RE::RENDER_TARGET_DEPTHSTENCIL::kMAIN);
-			return id;
+			if (a_view == View::Menu)
+				if (const auto display = ::RenderGraph::Engine::Targets::DisplayTwinOf(FrameAnchors::Depth(static_cast<std::uint32_t>(RE::RENDER_TARGET_DEPTHSTENCIL::kMAIN))))
+					return display.Id();
+			return Family::EngineTargetId(RE::RENDER_TARGET_DEPTHSTENCIL::kMAIN);
 		}
 
 		struct Client : Family::ClientState<Run>
 		{
 			Shape shape;
+			std::string mainDepthId;  // MainDepthIdOf(shape.view)
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
 			// Whether a build declared the main depth's stencil view, which the focus masks read at t5. Set by a build, read by the render thread.
@@ -116,7 +123,7 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 				// Every registered input is declared, read this frame or not, so a new Publish needs no new client.
 				bindings.inputs = client->inputs.Declare(a_builder);
 				// The main depth's stencil plane too: the focus masks read it at t5, and on D3D12 it is a subresource of its own.
-				if (const auto id = MainDepthId(); PublishedResources::IsRegistered(id)) {
+				if (const auto& id = client->mainDepthId; PublishedResources::IsRegistered(id)) {
 					const org::SrvView stencil{ .variant = static_cast<std::uint32_t>(org::SRVViewType::Texture2DStencil) };
 					(void)a_builder.ShaderResource(org::ResourceIdentifier(id), stencil);
 					client->stencilDeclared.store(true, std::memory_order_release);
@@ -204,10 +211,14 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		 * @brief Every published id a view's draws can read, listed at setup. Terrain Blending binds its R32 blended depth at t2.
 		 * Exporting an id not listed here is refused and logged once. Add the id here.
 		 */
-		void ListInputs(Family::PublishedInputs& a_inputs)
+		void ListInputs(View a_view, Family::PublishedInputs& a_inputs)
 		{
 			using Depth = RE::RENDER_TARGET_DEPTHSTENCIL;
-			for (const auto depth : { Depth::kMAIN, Depth::kMAIN_COPY, Depth::kPOST_ZPREPASS_COPY, Depth::kSHADOWMAPS, Depth::kSHADOWMAPS_ESRAM,
+			if (a_view == View::Menu)
+				a_inputs.AddEngineAfterUpscale(Depth::kMAIN);
+			else
+				a_inputs.AddEngine(Depth::kMAIN);
+			for (const auto depth : { Depth::kMAIN_COPY, Depth::kPOST_ZPREPASS_COPY, Depth::kSHADOWMAPS, Depth::kSHADOWMAPS_ESRAM,
 					 Depth::kVOLUMETRIC_LIGHTING_SHADOWMAPS_ESRAM, Depth::kFOCUS_NEO })
 				a_inputs.AddEngine(depth);
 			a_inputs.Add(ORGTerrainBlending::kBlendedDepthId);
@@ -220,8 +231,9 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		{
 			auto client = std::make_shared<Client>();
 			client->shape = a_shape;
+			client->mainDepthId = MainDepthIdOf(a_shape.view);
 			client->id = std::string("cs.shadow-mask.") + NameOf(a_shape.view);
-			ListInputs(client->inputs);
+			ListInputs(a_shape.view, client->inputs);
 			return client;
 		}
 
@@ -303,13 +315,13 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		}
 		// The same declared check as a read of the depth itself, then the stencil view's index.
 		std::uint32_t depth = 0;
-		if (const auto result = client->inputs.Resolve(MainDepthId(), depth); result != Family::InputResult::Graph) {
+		if (const auto result = client->inputs.Resolve(client->mainDepthId, depth); result != Family::InputResult::Graph) {
 			a_why = std::format("the main depth: {}", Family::ReasonOf(result));
 			return false;
 		}
 		// stencilDeclared says that the family declared this view. The check only knows the extension that looks it up.
 		RenderGraph::UndeclaredAccess::DeclaredIndexScope declaredIndex;
-		if (!PublishedResources::StencilResourceIndex(MainDepthId(), a_index)) {
+		if (!PublishedResources::StencilResourceIndex(client->mainDepthId, a_index)) {
 			a_why = "the main depth has no stencil view";
 			return false;
 		}

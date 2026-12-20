@@ -208,6 +208,41 @@ namespace RenderGraph::Engine::Targets
 			PublishedResources::Publish(a_name, *a_twin);
 		}
 
+		/** @brief The display pair (DisplayColour, DisplayDepth), native mode only. */
+		Frame::DeclaredTexture2D g_displayColour;
+		Frame::DeclaredTexture2D g_displayDepth;
+
+		/** @brief a_shape at the display size. */
+		Shape AtDisplay(Shape a_shape, Frame::Vars::Extent2D a_display)
+		{
+			if (a_shape.width && a_display.width && a_display.height) {
+				a_shape.width = a_display.width;
+				a_shape.height = a_display.height;
+			}
+			return a_shape;
+		}
+
+		/**
+		* @brief The display pair: kMAIN's and main depth's formats at the display size. Everything after the upscale reads and draws
+		* the scene in them, so the world's targets can follow the render size alone.
+		*/
+		void DeclareDisplayPair(const ShapeTable& a_table)
+		{
+			const auto colourName = std::string("Engine::DisplayColour");
+			g_displayColour = Frame::DeclareTexture2D(
+				colourName, Frame::DependsOn(Frame::Vars::EngineTargetShapes(), Frame::Vars::DisplaySize()),
+				[](const Frame::Inputs& a_in) { return Desc2D(AtDisplay(a_in.Get(Frame::Vars::EngineTargetShapes()).colours[kMain], a_in.Get(Frame::Vars::DisplaySize()))); },
+				TwinOptions(a_table.colours[kMain].bindFlags));
+			Publish(g_displayColour, colourName);
+			const auto depthName = std::string("Engine::DisplayDepth");
+			constexpr auto kMainDepth = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
+			g_displayDepth = Frame::DeclareTexture2D(
+				depthName, Frame::DependsOn(Frame::Vars::EngineTargetShapes(), Frame::Vars::DisplaySize()),
+				[](const Frame::Inputs& a_in) { return Desc2D(AtDisplay(a_in.Get(Frame::Vars::EngineTargetShapes()).depths[kMainDepth], a_in.Get(Frame::Vars::DisplaySize()))); },
+				TwinOptions(a_table.depths[kMainDepth].bindFlags));
+			Publish(g_displayDepth, depthName);
+		}
+
 		/**
 		* @brief A colour target's twin. a_join is a slot its versions join (native's kFRAMEBUFFER), or null for its own. A joined twin
 		* keeps native's images, so it is neither native-owned nor placed.
@@ -475,6 +510,8 @@ namespace RenderGraph::Engine::Targets
 			Publish(record.main, name);
 			++declared;
 		}
+		if (Native::Active())
+			DeclareDisplayPair(table);
 		for (std::uint32_t i = 0; i < kCubeSlots; ++i) {
 			auto& record = state.cubes[i];
 			if (!record.known)
@@ -625,6 +662,35 @@ namespace RenderGraph::Engine::Targets
 		AliasWindowViews();
 		g_handles.store(true, std::memory_order_release);
 		logger::info("[ORG] engine target set: tripwire handles in the fields ({} handles known to Identify)", state.identify.size());
+	}
+
+	FrameAnchors::Texture DisplayColour()
+	{
+		if (!SetDeclared())
+			return {};
+		if (!g_displayColour)
+			return Slot(Colour(kMain));
+		return FrameAnchors::Texture(g_displayColour->Name(), g_displayColour->Versioned());
+	}
+
+	FrameAnchors::Texture DisplayDepth()
+	{
+		if (!SetDeclared())
+			return {};
+		if (!g_displayDepth)
+			return Slot(Depth(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN)));
+		return FrameAnchors::Texture(g_displayDepth->Name(), g_displayDepth->Versioned());
+	}
+
+	FrameAnchors::Texture DisplayTwinOf(TargetRef a_target)
+	{
+		if (!g_displayColour || a_target.mip != 0)
+			return {};
+		if (a_target.kind == Kind::Colour && a_target.index == kMain)
+			return DisplayColour();
+		if (a_target.kind == Kind::Depth && a_target.index == static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN))
+			return DisplayDepth();
+		return {};
 	}
 
 	void CheckFields(std::string_view a_where)

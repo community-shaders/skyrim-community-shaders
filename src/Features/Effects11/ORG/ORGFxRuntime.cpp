@@ -1729,7 +1729,11 @@ struct ORGFxRuntime::Impl
 		// kMAIN and its depth: slots stable for the session, formats fixed.
 		namespace Targets = RenderGraph::Engine::Targets;
 		const auto mainIndex = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);
-		const auto depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN));
+		// The tonemap is after the upscale, so in native mode kMAIN and its depth are the display pair's.
+		const auto depthRef = FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
+		auto depth = Targets::DisplayTwinOf(depthRef);
+		if (!depth)
+			depth = FrameAnchors::EngineTexture(depthRef);
 		if (!depth)
 			Fatal("kMAIN's depth has no slot");
 		if (seen->outputFormat == rhi::Format::Unknown)
@@ -1768,7 +1772,9 @@ struct ORGFxRuntime::Impl
 		inputs.depth = depth;
 		inputs.output = seen->output;
 		// kMAIN also gets FX11's corrected image when it can be drawn to.
-		const auto mainTarget = FrameAnchors::EngineTexture(FrameAnchors::Colour(mainIndex));
+		auto mainTarget = Targets::DisplayTwinOf(FrameAnchors::Colour(mainIndex));
+		if (!mainTarget)
+			mainTarget = FrameAnchors::EngineTexture(FrameAnchors::Colour(mainIndex));
 		const auto mainFormat = rhi::helpers::ToRHI(Targets::ViewFormat(Targets::Colour(mainIndex, Targets::View::Rtv)));
 		if (mainTarget && mainFormat != rhi::Format::Unknown) {
 			inputs.main = mainTarget;

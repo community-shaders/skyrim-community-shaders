@@ -122,7 +122,7 @@ namespace ORGPostChain
 			const char* Update(PostProcessFeature& a_feature, std::vector<std::uint64_t>& a_key) override
 			{
 				auto& dof = static_cast<DoF&>(a_feature);
-				depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN));
+				depth = SceneDepth();
 				if (!depth)
 					return "the main depth cannot be imported";
 				// As DoF::Draw, sized for kMAIN_COPY, since the graph path does not make the D3D11 output. Its adopted size.

@@ -665,6 +665,16 @@ namespace RenderGraph::Engine::Skeleton
 			return found == a_list.end() ? nullptr : &*found;
 		}
 
+		/** @brief The display pair's texture for kMAIN or the main depth in native mode, else empty. */
+		FrameAnchors::Texture DisplayTwin(const Target& a_target)
+		{
+			if (a_target.kind == Kind::Colour)
+				return Targets::DisplayTwinOf(Targets::Colour(a_target.index));
+			if (a_target.kind == Kind::Depth && a_target.slice == 0)
+				return Targets::DisplayTwinOf(Targets::Depth(a_target.index));
+			return {};
+		}
+
 		/** @brief The published texture when ORG owns the target, else the anchors' import. */
 		FrameAnchors::Texture ResourceOf(const Target& a_target)
 		{
@@ -1291,6 +1301,12 @@ namespace RenderGraph::Engine::Skeleton
 						continue;
 					auto placed = std::make_shared<ClearSpec>(*spec);
 					placed->name = fmt::format("{}@{}", spec->name, kPlaceNames[place]);
+					// Every place is after the upscale, where native mode's menu scenes draw into the display pair.
+					if (auto display = DisplayTwin(target)) {
+						placed->width = display.Width();
+						placed->height = display.Height();
+						placed->resource = std::move(display);
+					}
 					placed->gate = a_build.placeGate;
 					placed->colours = a_build.placeColours;
 					for (auto& draw : placed->draws)
@@ -1687,6 +1703,11 @@ namespace RenderGraph::Engine::Skeleton
 			const auto index = static_cast<std::size_t>(a_kind);
 			auto& copy = CopyOf(a_kind);
 			auto [source, target] = GraphTexturesOf(a_kind);
+			// In the UI stage a menu scene has drawn into the display pair, in native mode.
+			if (a_at == CopyAt::Ui)
+				if (auto display = DisplayTwin({ .kind = a_kind == CopyKind::Depth ? Kind::Depth : Kind::Colour,
+						.index = a_kind == CopyKind::Depth ? static_cast<std::uint32_t>(DepthTarget::kMAIN) : static_cast<std::uint32_t>(ColourTarget::kMAIN) }))
+					source = std::move(display);
 			// The key holds both engine textures, so both must be on the graph.
 			if (!source || !target)
 				RenderGraph::Fatal("engine skeleton", fmt::format("{}: a texture has no graph texture", kCopyNames[index]));
