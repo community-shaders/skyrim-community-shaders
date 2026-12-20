@@ -63,8 +63,12 @@ Declarations sized by `RenderSized` follow it:
   and write nothing.
 - Subsurface Scattering's working textures. The shaders build with `SSS_RENDER_SIZED`: the colour is sampled at UVs over the
   render size and writes past its extent are skipped.
+- Physical Sky's cloud screen targets (luminance, transmittance, aux, their filtered and history forms, the lightning
+  targets) and the aerial-perspective shadow. The cloud passes still address pixels against the display size scaled by the
+  dynamic resolution (`textureDim` is the display), so only normalized samples change: readers turn a dynamic-resolution UV
+  into the target's own with `PhysSky::ScreenTargetUv`, and loads past the render rectangle return neutral.
 
-At 1920x1080 these hold 86 MiB at display size and 42, 35, 31 and 18 MiB at qualities 1 to 4.
+At 1920x1080 these hold 205 MiB at display size and 97, 76, 66 and 34 MiB at qualities 1 to 4.
 
 Still display-sized, with what moving them would take:
 
@@ -76,9 +80,6 @@ Still display-sized, with what moving them would take:
   split into a render-sized world pair and a display-sized pair for the upscaler's output, menu scenes and post, and every
   reader after the upscale checked. `kMAIN` and main depth alone are 19 MiB at 1920x1080, so the split would save 10 to
   17 MiB there; the whole set 102 to 163 MiB.
-- Physical Sky's cloud and aerial-perspective screen targets (118 MiB at 1920x1080). Deferred composite, `ViewMedium`,
-  ImageSpace and the View Atmosphere passes sample them at screen UVs; each reader needs its UVs scaled by
-  `DynamicResolutionParams2`, and the clouds' temporal reprojection its clamp to the render rectangle.
 - Terrain Blending's depth targets (32 MiB): they stand in for engine depth and are read with its UVs, so they move with it.
 - Froxel grids (Exponential Height Fog, View Atmosphere): their resolution is a quality setting, not a screen size.
 - Everything after the upscale: the upscaler's output, post-processing, local exposure, motion blur, HDR, Scaleform and the

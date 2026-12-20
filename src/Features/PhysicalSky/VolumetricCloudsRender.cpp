@@ -145,7 +145,10 @@ void PhysicalSky::ResolveVolumetricCloudFrame(VolumetricCloudRenderState& f)
 		cloudLightDir = cbData.sunDir;
 	const auto& frameBuffer = Snapshot::FrameCamera::Main();
 	const auto& resolutionScale = frameBuffer.GetDynamicResolutionParams1();
-	const float2 textureDim = { static_cast<float>(texVolTr->desc.Width), static_cast<float>(texVolTr->desc.Height) };
+	// The screen the dynamic resolution scales, which the passes address their pixels against: the display. On the graph the
+	// screen targets are render-sized and hold only the render rectangle; on D3D11 they are the display's size.
+	const float2 textureDim = ORGVolumetricClouds::On() ? Util::DisplaySize() :
+	                                                       float2{ static_cast<float>(texVolTr->desc.Width), static_cast<float>(texVolTr->desc.Height) };
 	const float2 frameDim = {
 		std::clamp(textureDim.x * resolutionScale.x, 1.0f, textureDim.x),
 		std::clamp(textureDim.y * resolutionScale.y, 1.0f, textureDim.y)

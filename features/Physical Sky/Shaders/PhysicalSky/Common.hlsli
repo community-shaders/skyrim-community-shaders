@@ -78,6 +78,15 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 		return (slice + weight + 0.5) / sliceCount;
 	}
 
+	/**
+	* A screen target's own UV for a dynamic-resolution screen UV. The targets hold the render rectangle's pixels: a display-sized
+	* target in its top-left corner, where the dynamic-resolution UV already points, or a render-sized one, which it fills.
+	*/
+	float2 ScreenTargetUv(float2 screenUvDr, uint2 dimensions)
+	{
+		return screenUvDr * SharedData::BufferDim.xy / float2(dimensions);
+	}
+
 #ifndef ISNAN
 #	define ISNAN(x) (!(x < 0.f || x > 0.f || x == 0.f))
 #endif
@@ -306,7 +315,10 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 	{
 		if (ViewAtmosphere::Enabled())
 			return 0.0;
-		return TexApShadow[pxCoord];
+		// Render-sized under an upscaler: a pixel past the render rectangle has no shadow.
+		uint2 dimensions;
+		TexApShadow.GetDimensions(dimensions.x, dimensions.y);
+		return all(pxCoord < dimensions) ? TexApShadow[pxCoord] : 0.0;
 	}
 
 #	ifndef PS_DEFERRED_RSRCS
@@ -526,6 +538,11 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 	{
 		if (!SharedData::physSkyData.enableVolumetricClouds)
 			return color;
+		// Render-sized under an upscaler: a pixel past the render rectangle is outside the frame's image.
+		uint2 dimensions;
+		TexVolLum.GetDimensions(dimensions.x, dimensions.y);
+		if (any(pxCoord >= dimensions))
+			return color;
 		const float4 cloud = TexVolLum[pxCoord];
 		const float3 channel = !ViewAtmosphere::Enabled() && SharedData::physSkyData.lightningColorIntensity.w > 0.0 ? TexLightningChannels[pxCoord].rgb : 0.0;
 		return ColorManagement::SceneColor::ScaleAndAddLinear(color, TexVolTr[pxCoord], cloud.rgb + channel);
@@ -535,9 +552,12 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 	{
 		if (!SharedData::physSkyData.enableVolumetricClouds)
 			return color;
-		const float4 cloud = TexVolLum.SampleLevel(samp, screenUvDr, 0);
-		const float3 channel = !ViewAtmosphere::Enabled() && SharedData::physSkyData.lightningColorIntensity.w > 0.0 ? TexLightningChannels.SampleLevel(samp, screenUvDr, 0).rgb : 0.0;
-		return ColorManagement::SceneColor::ScaleAndAddLinear(color, TexVolTr.SampleLevel(samp, screenUvDr, 0), cloud.rgb + channel);
+		uint2 dimensions;
+		TexVolLum.GetDimensions(dimensions.x, dimensions.y);
+		const float2 uv = ScreenTargetUv(screenUvDr, dimensions);
+		const float4 cloud = TexVolLum.SampleLevel(samp, uv, 0);
+		const float3 channel = !ViewAtmosphere::Enabled() && SharedData::physSkyData.lightningColorIntensity.w > 0.0 ? TexLightningChannels.SampleLevel(samp, uv, 0).rgb : 0.0;
+		return ColorManagement::SceneColor::ScaleAndAddLinear(color, TexVolTr.SampleLevel(samp, uv, 0), cloud.rgb + channel);
 	}
 
 	float3 CompositeVolumetricCloudsUv(float3 color, float2 screenUv, SamplerState samp)
@@ -549,7 +569,9 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 	{
 		if (!SharedData::physSkyData.enableVolumetricClouds)
 			return color;
-		const float3 volTr = TexVolTr.SampleLevel(samp, FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(screenUv), 0);
+		uint2 dimensions;
+		TexVolTr.GetDimensions(dimensions.x, dimensions.y);
+		const float3 volTr = TexVolTr.SampleLevel(samp, ScreenTargetUv(FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(screenUv), dimensions), 0);
 		return ColorManagement::SceneColor::ScaleByLinear(color, volTr);
 	}
 

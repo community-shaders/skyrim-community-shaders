@@ -1,8 +1,9 @@
 # Render-size textures across upscaler presets: TAA, then DLSS at qualities 0 to 4, then quality 1 again and TAA again, a shot
-# and two VRAM dumps each (dclf:vram-json writes the previous snapshot, so the second of a pair is the one to read), in
-# ssgi-size's frozen Riverwood view with Screen Space GI at half resolution. The repeated quality 1 and TAA shots must match
-# the first ones: a preset switch leaves no stale or wrong-sized content. Compose it: native-vulkan+rsize-presets (or
-# native-d3d12, guest). If DLSS does not run on the device, change the upscale steps' method.
+# and two VRAM dumps each (dclf:vram-json writes the previous snapshot, so the second of a pair is the one to read), in a
+# frozen first-person Riverwood view under clouds with Screen Space GI at half resolution. The view is the same in every run,
+# so shots compare against another build's. The repeated quality 1 and TAA shots must match the first ones: a preset switch
+# leaves no stale or wrong-sized content. Compose it: native-vulkan+rsize-presets (or native-d3d12, guest). If DLSS does not
+# run on the device, change the upscale steps' method.
 extends = ["base"]
 
 [run]
@@ -54,7 +55,7 @@ arg = "set gamehour to 13"
 at = "previous"
 frames = 1
 do = "weather"
-arg = "SkyrimClear"
+arg = "SkyrimCloudy_A"
 
 [[steps]]
 at = "previous"
@@ -92,7 +93,7 @@ arg = "player.setpos z -80"
 at = "previous"
 frames = 8
 do = "console"
-arg = "player.setangle x 12"
+arg = "player.setangle x -18"
 
 [[steps]]
 at = "previous"
@@ -109,8 +110,8 @@ arg = "tm"
 [[steps]]
 at = "previous"
 frames = 1
-do = "console"
-arg = "tfc 1"
+do = "pov"
+arg = "first"
 
 [[steps]]
 at = "previous"

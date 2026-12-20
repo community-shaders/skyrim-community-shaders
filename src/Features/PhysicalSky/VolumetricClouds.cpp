@@ -721,7 +721,7 @@ bool PhysicalSky::EnsureVolumetricScreenResources()
 	try {
 		for (const auto& target : kScreenTargets) {
 			if (ORGVolumetricClouds::On()) {
-				// Declared on the display size and the toggles, born neutral (ORGVolumetricClouds::MakeScreenTarget).
+				// Declared on the render size and the toggles, born neutral (ORGVolumetricClouds::MakeScreenTarget).
 				const D3D11_TEXTURE2D_DESC desc{ .Width = mainDesc.Width,
 					.Height = mainDesc.Height,
 					.MipLevels = 1,
