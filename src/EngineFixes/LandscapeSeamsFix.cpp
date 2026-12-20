@@ -812,13 +812,21 @@ void LandscapeSeamsFix::GenerateShaderPermutations(RE::BSShader* a_shader)
 
 bool LandscapeSeamsFix::RegisterHolders()
 {
-	Snapshot::Holders::Register({ .name = "LandscapeSeams.Quads", .bound = Snapshot::Holders::Bound::World, .side = Snapshot::Holders::Side::Any,
+	Snapshot::Holders::Register({ .name = "LandscapeSeams.Quads", .bound = Snapshot::Holders::Bound::Process, .side = Snapshot::Holders::Side::Any,
 		.count = [] {
 			auto& fix = GetInstance();
 			std::shared_lock lock(fix.mutex);
-			return Snapshot::Holders::Count{ .items = fix.quads.size() + fix.loadedQuads.size() };
+			return Snapshot::Holders::Count{ .items = fix.quads.size() };
 		},
-		.holds = "a healed landscape quad and a loaded quad's geometry" });
+		.limit = "one worldspace's quads: a worldspace change drops the unloaded quads of the others",
+		.holds = "a land quad's texture slots, border and weights, kept after it unloads so a new neighbour blends against it" });
+	Snapshot::Holders::Register({ .name = "LandscapeSeams.LoadedQuads", .bound = Snapshot::Holders::Bound::Record, .side = Snapshot::Holders::Side::Any,
+		.count = [] {
+			auto& fix = GetInstance();
+			std::shared_lock lock(fix.mutex);
+			return Snapshot::Holders::Count{ .items = fix.loadedQuads.size() };
+		},
+		.holds = "a loaded land quad's geometry, held until the engine is its only other holder" });
 	Snapshot::Holders::Register({ .name = "LandscapeSeams.Retired", .bound = Snapshot::Holders::Bound::Frame, .side = Snapshot::Holders::Side::Any,
 		.count = [] {
 			auto& fix = GetInstance();

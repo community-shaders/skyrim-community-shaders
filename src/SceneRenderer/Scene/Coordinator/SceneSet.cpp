@@ -3,6 +3,7 @@
 
 #include "Internal.h"
 #include "SceneRenderer/EngineAccess/SceneClock.h"
+#include "Snapshot/Holders.h"
 #include "Utils/Zones.h"
 
 
@@ -1076,6 +1077,7 @@ namespace SceneRenderer::Scene
 					retirement.Open().owners.push_back(std::move(held));
 				placementPlansHeld.clear();
 				placementDirty = true;
+				::Snapshot::Holders::RunEnds(::Snapshot::Holders::Scope::World, ::Snapshot::Holders::Side::SceneLane);
 			}
 			// The frame side returns the publications it held as it lets go, after this lane first saw the world end, and wakes a pass
 			// once it did. Each batch returns as the last publication that may name it goes. Its leases go now, since no epoch runs.

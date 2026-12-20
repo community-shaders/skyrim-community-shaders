@@ -579,10 +579,11 @@ namespace SceneRenderer::Family
 
 	namespace
 	{
-		[[maybe_unused]] const bool g_recentOwnerHolders = Snapshot::Holders::Register({ .name = "DCLF.Family.RecentOwners", .bound = Snapshot::Holders::Bound::World,
+		// The owners of the last two render frames' batches, menu frames' too. The world's end lets go of the world's at once.
+		[[maybe_unused]] const bool g_recentOwnerHolders = Snapshot::Holders::Register({ .name = "DCLF.Family.RecentOwners", .bound = Snapshot::Holders::Bound::Frame,
 			.side = Snapshot::Holders::Side::Render,
 			.count = [] { return Snapshot::Holders::Count{ .items = RecentOwners::HeldAll() }; },
-			.holds = "a family's kept owner list (the last world's scene objects its batches drew)" });
+			.holds = "a family's kept owner list (the scene objects its batches drew in the last two render frames)" });
 	}
 
 	void RecentOwners::Add(std::shared_ptr<const Owners> a_owners)

@@ -209,6 +209,11 @@ namespace Snapshot
 				return;
 			auto& lane = LaneOf(a_lane);
 			lane.pushed.fetch_add(1, std::memory_order_relaxed);
+			// CS_HOLDERS_STRESS: what the world's end lets go of on the frame lane goes after the scene lane's first passes out of the
+			// world, as it does when a parked render thread lets go late.
+			if (a_lane == Lane::Frame && Holders::WorldEnding())
+				if (const auto stress = Holders::StressFrames())
+					a_afterFrame = (std::max)(a_afterFrame, NewestFrame() + stress);
 			lane.queue.Push(Entry{ std::move(a_object), a_afterFrame, &a_kind });
 		}
 

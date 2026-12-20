@@ -2242,6 +2242,8 @@ namespace Testing
 				since = {};
 				return true;
 			});
+			// The settle check after the newest world end finished: every World-bound holder let go, or its deadline logged what held on.
+			RegisterWait("holders-released", [] { return Snapshot::Holders::Settled(Snapshot::Holders::Scope::World); });
 			RegisterWait("capture-done", [] { return DCLF::Capture::GetStatus().phase == DCLF::Capture::Phase::Idle; });
 		}
 	}

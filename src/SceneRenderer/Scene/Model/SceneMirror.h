@@ -99,6 +99,13 @@ namespace SceneRenderer
 		std::vector<const void*> TakeSwitchesSelected() { return std::exchange(switchesSelected, {}); }
 		/** @brief Whether any record has a_key. */
 		bool Recorded(const void* a_key) const { return nodes.contains(a_key) || properties.contains(a_key) || alphas.contains(a_key); }
+		/** @brief Calls a_visit with every geometry record's key. */
+		template <class F>
+		void ForEachGeometryKey(F&& a_visit) const
+		{
+			for (const auto& [key, record] : geometries)
+				a_visit(key);
+		}
 		/** @brief Returns a copy, since an update may change the set. */
 		std::vector<const void*> GeometriesOfSkin(const void* a_skin) const;
 		struct Work

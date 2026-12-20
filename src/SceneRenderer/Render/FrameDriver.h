@@ -174,6 +174,8 @@ namespace SceneRenderer
 		std::size_t recentTicketNext = 0;
 		/** @brief Any thread. True from LeaveWorld until the next world update makes a ticket. */
 		bool OutOfWorld() const { return outOfWorld.load(std::memory_order_acquire); }
+		/** @brief Any thread: counts a_fragment as taken and lets it go through the frame lane, as a scene no world frame draws. */
+		void PassOver(RenderGraph::Frame::Revision::Fragment&& a_fragment);
 		/** @brief Before Present, in menus too. Queues the CPU pipeline's frame signal and the frame values' signal before DXVK presents. */
 		void BeforePresent();
 		/** @brief After Present, in menus too. Ends the frame and writes its report. */

@@ -28,7 +28,7 @@ CRASH_DUMP_EXE = "CommunityShadersCrashDump.exe"
 POLL_S = 1.0
 # Log lines that fail every run, whatever its config: BasicRHI refusing a resource created without a content lifetime
 # (ResourceDesc::contentLifetime). The game goes on without the resource, so the run can otherwise look healthy.
-ALWAYS_NO_LOG = ["was created without a content lifetime"]
+ALWAYS_NO_LOG = ["was created without a content lifetime", "[HOLDERS] held past world end", "[HOLDERS] record mismatch"]
 EXIT_WAIT_S = 15  # how long a game that reported its outcome gets to exit by itself
 
 # CS_TEST_BACKGROUND=1: an exclusive run, the only kind that may take the focus, never focuses the game or moves the mouse

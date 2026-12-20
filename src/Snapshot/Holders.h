@@ -14,6 +14,10 @@
 * Rows count on request only. No holder keeps a counter for the census: a count reads container sizes at the side's safe
 * point, so it never races the holder and costs nothing in between.
 *
+* Load and World are scopes with epochs. After a world's end every side records that it ran its ends, then the settle check counts
+* the World rows every 30 main-thread ticks until all read zero ("[HOLDERS] world N released in F frames") or 600 render frames
+* passed ("[HOLDERS] held past world end: <row> ..."). The test runs fail on the second line.
+*
 * docs/development/lifetimes.md describes the rules a holder follows and how to add one.
 */
 namespace Snapshot::Holders
@@ -70,6 +74,13 @@ namespace Snapshot::Holders
 	*/
 	void Service(Side a_side);
 
+	/**
+	* @brief Start-up: a_drain runs at each of a_side's safe points while no world is open. For holders whose let-go arrives as events
+	* that the in-world frames apply: out of the world those frames stop, and the events the world's unload sends would wait for the next
+	* world. Returns false when a_side has no room left.
+	*/
+	bool AddOutOfWorldDrain(Side a_side, void (*a_drain)());
+
 	/** @brief Start-up: how to wake a side that runs only when woken (the scene lane out of the world), so it answers a request. */
 	void SetWaker(Side a_side, void (*a_wake)());
 
@@ -103,4 +114,58 @@ namespace Snapshot::Holders
 	/** @brief The name of a_bound or a_side, as holders.json writes it. */
 	const char* Name(Bound a_bound);
 	const char* Name(Side a_side);
+
+	/** @brief A scope whose end lets go of its rows' holds. */
+	enum class Scope : std::uint8_t
+	{
+		Load,   // a loading screen
+		World,  // DCLF's world: its first ticket to its LeaveWorld
+	};
+
+	/** @brief Any thread: the scope's epoch. Odd while the scope is open; each Begin and each End raises it. */
+	std::uint64_t Epoch(Scope a_scope);
+
+	/** @brief Any thread: whether the scope is open. */
+	bool Open(Scope a_scope);
+
+	/**
+	* @brief Opens the scope. A World that is open stays as it is. A Load that is open starts a new load: a loading screen that begins
+	* inside another counts as one more load.
+	*/
+	void Begin(Scope a_scope);
+
+	/** @brief Closes the scope, records the Game side's end and starts the settle check. Nothing when it is closed. */
+	void End(Scope a_scope);
+
+	/** @brief a_side's safe point after the scope ended: records that the side has run its ends for the newest end. */
+	void RunEnds(Scope a_scope, Side a_side);
+
+	/** @brief Any thread: the newest epoch a_side has run its ends for. */
+	std::uint64_t Ended(Scope a_scope, Side a_side);
+
+	/**
+	* @brief Any thread: whether the settle check after the scope's newest end has finished, either with every row bound to the scope
+	* at zero or at its deadline. False while the scope is open or before its first end. The test runner's "holders-released" wait.
+	*/
+	bool Settled(Scope a_scope);
+
+	/**
+	* @brief CS_HOLDERS_STRESS: the frames a world's end holds back what it lets go of on the frame lane, and the scene it took from the
+	* post, so the late orders (the last holder dying after the scene lane's last pass, a scene posted after the end) happen every run.
+	* 0 when unset.
+	*/
+	std::uint64_t StressFrames();
+
+	/** @brief Any thread: whether the world ended and the render side has not run its ends yet. */
+	bool WorldEnding();
+
+	/** @brief What the record check found: pins that name no mirror record, and records a category walk could ask for with no pin. */
+	struct RecordCheck
+	{
+		std::uint64_t pinsWithoutRecord = 0;
+		std::uint64_t recordsWithoutPin = 0;
+	};
+
+	/** @brief Start-up: the record check, run on a_side's safe point when the settle check counts. */
+	void SetRecordCheck(Side a_side, RecordCheck (*a_check)());
 }

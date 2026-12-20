@@ -439,7 +439,9 @@ namespace SceneRenderer
 
 	namespace
 	{
-		[[maybe_unused]] const bool g_sceneLeaseHolders = Snapshot::Holders::Register({ .name = "DCLF.GpuResources.SceneLeases", .bound = Snapshot::Holders::Bound::World,
+		// An entry goes once its lease's holders let go and the buffer's release is seen, so it lasts as long as what holds the lease: a
+		// geometry the mirror still records keeps its buffers' leases across a world's end.
+		[[maybe_unused]] const bool g_sceneLeaseHolders = Snapshot::Holders::Register({ .name = "DCLF.GpuResources.SceneLeases", .bound = Snapshot::Holders::Bound::Record,
 			.side = Snapshot::Holders::Side::Any,
 			.count = [] { return Snapshot::Holders::Count{ .items = GpuResources::Scene().GetStats().cached }; },
 			.holds = "a cached lease on an engine D3D11 buffer (its com_ptr), the scene pass's" });

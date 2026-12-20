@@ -423,6 +423,23 @@ namespace SceneRenderer::Scene
 	bool Coordinator::RegisterHolders()
 	{
 		namespace H = ::Snapshot::Holders;
+		// Out of the world nothing is tracked, so the uncategorized pins hold every geometry the mirror still records: a category that
+		// appears again walks those records and takes their references from the pins.
+		H::SetRecordCheck(H::Side::SceneLane, [] {
+			const auto& c = Get();
+			H::RecordCheck check;
+			for (const auto& [key, pin] : c.uncategorizedPins)
+				if (!c.mirror.Recorded(key))
+					++check.pinsWithoutRecord;
+			c.mirror.ForEachGeometryKey([&](const void* a_key) {
+				if (!c.uncategorizedPins.contains(a_key))
+					++check.recordsWithoutPin;
+			});
+			for (const auto& [geometry, entry] : c.tracked)
+				if (c.mirror.Geometry(geometry) && !c.uncategorizedPins.contains(geometry))
+					--check.recordsWithoutPin;
+			return check;
+		});
 		H::Register({ .name = "DCLF.Coordinator.Tracked", .bound = H::Bound::World, .side = H::Side::SceneLane,
 			.count = [] { return H::Count{ .items = Get().tracked.size() }; },
 			.holds = "a tracked geometry: its geometry, property, layer property, source and fade node references" });
@@ -433,7 +450,8 @@ namespace SceneRenderer::Scene
 		H::Register({ .name = "DCLF.Coordinator.PassPins", .bound = H::Bound::Frame, .side = H::Side::SceneLane,
 			.count = [] { return H::Count{ .items = Get().batchPins.size() + Get().categoryWalkPins.size() }; },
 			.holds = "a raw pointer valid while a batch is applied; zero between passes" });
-		H::Register({ .name = "DCLF.Coordinator.Unparented", .bound = H::Bound::World, .side = H::Side::SceneLane,
+		// The mirror's: an attach waits for its parent's record across a world's end, as the records themselves do.
+		H::Register({ .name = "DCLF.Coordinator.Unparented", .bound = H::Bound::Record, .side = H::Side::SceneLane,
 			.count = [] { return H::Count{ .items = Get().unparented.size() }; }, .holds = "an attach root waiting for its parent's record" });
 		H::Register({ .name = "DCLF.SceneMirror.Records", .bound = H::Bound::Record, .side = H::Side::SceneLane,
 			.count = [] { return H::Count{ .items = Get().mirror.RecordCount() }; }, .holds = "a node or geometry record (raw keys, no references)" });
@@ -451,10 +469,16 @@ namespace SceneRenderer::Scene
 			.holds = "a published retirement batch still named by a publication, or returned and not recycled" });
 		H::Register({ .name = "DCLF.Coordinator.PlacementPlans", .bound = H::Bound::World, .side = H::Side::SceneLane,
 			.count = [] {
+				// Only movers and roots hold references. Out of the world a plan of the slots the table reset released (numbers only) waits
+				// for the next world's first publication.
 				const auto& c = Get();
-				return H::Count{ .items = (c.placementPlan ? 1u : 0u) + (c.placementPlanReady ? 1u : 0u) + c.placementPlansHeld.size() };
+				const auto named = [](const std::shared_ptr<PlacementPlan>& a_plan) -> std::size_t { return a_plan ? a_plan->movers.size() + a_plan->roots.size() : 0; };
+				std::size_t items = named(c.placementPlan) + named(c.placementPlanReady);
+				for (const auto& held : c.placementPlansHeld)
+					items += named(held);
+				return H::Count{ .items = items };
 			},
-			.holds = "a whole-world placement plan" });
+			.holds = "a placement plan's mover or root (its geometry and root references)" });
 		H::Register({ .name = "DCLF.Coordinator.RetiredImports", .bound = H::Bound::World, .side = H::Side::SceneLane,
 			.count = [] { return H::Count{ .items = Get().retiredImports.size() }; }, .holds = "an import for the next publication's deltas" });
 		H::Register({ .name = "DCLF.Coordinator.TablesHeld", .bound = H::Bound::World, .side = H::Side::SceneLane,
@@ -463,13 +487,25 @@ namespace SceneRenderer::Scene
 				std::size_t held = 0;
 				for (const auto& pooled : c.tablesPool)
 					held += pooled.use_count() > 1 && pooled != c.publishedTables ? 1 : 0;
-				return H::Count{ .items = held + (c.publishedTables ? 1u : 0u) };
+				// The published tables are the coordinator's own current ones. Out of the world a pass publishes empty ones.
+				return H::Count{ .items = held };
 			},
-			.holds = "scene tables a publication still names, the published ones included" });
+			.holds = "scene tables an older publication still names" });
 		H::Register({ .name = "DCLF.Coordinator.CategoryTaken", .bound = H::Bound::World, .side = H::Side::SceneLane,
-			.count = [] { return H::Count{ .items = Get().categoryTaken ? 1u : 0u }; }, .holds = "the category capture last taken (its pins)" });
+			.count = [] {
+				// Out of the world the capture taken is an empty one, which holds nothing.
+				const auto& taken = Get().categoryTaken;
+				return H::Count{ .items = taken ? taken->nodes.size() + taken->roots.size() + taken->pins.size() : 0u };
+			},
+			.holds = "a category node, root or pin of the capture last taken" });
 		H::Register({ .name = "DCLF.Coordinator.MaterialOwners", .bound = H::Bound::World, .side = H::Side::SceneLane,
-			.count = [] { return H::Count{ .items = Get().materialOwners.size() }; }, .holds = "a material slot's material reference" });
+			.count = [] {
+				std::size_t held = 0;
+				for (const auto& owner : Get().materialOwners)
+					held += owner ? 1 : 0;
+				return H::Count{ .items = held };
+			},
+			.holds = "a material slot's material reference" });
 		H::Register({ .name = "DCLF.Coordinator.MaterialViewPins", .bound = H::Bound::World, .side = H::Side::SceneLane,
 			.count = [] {
 				std::size_t live = 0;

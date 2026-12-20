@@ -1,5 +1,6 @@
 # The world's geometry in the main menu after a quit: a run that keeps the world shows about 50 geometry pages, one that freed it 6-7.
-# The dumps after quit-to-menu: vram.json and the holder census at the menu (one census in Whiterun before it), and the geometry pool line in the log. Compose it with a mode: native-vulkan+vram-menuhold.
+# One holder census in Whiterun, then the quit to the menu. Once the settle check finished (holders-released: every World-bound holder let
+# go, or its deadline logged what held on), the census at the menu and vram.json. Compose it with a mode: native-vulkan+vram-menuhold.
 extends = ["base"]
 
 [run]
@@ -29,15 +30,28 @@ do = "quit-to-menu"
 
 [[steps]]
 at = "previous"
-frames = 600
-do = "vram-json"
+frames = 1
+wait = "holders-released"
+do = "mark"
+arg = "released"
+
+# The geometry pool's pages go back after the GPU finished with them, a few frames after the last holder let go.
+[[steps]]
+at = "previous"
+frames = 120
+do = "holders-json"
 
 [[steps]]
 at = "previous"
 frames = 1
-do = "holders-json"
+do = "vram-json"
 
 [[steps]]
 at = "previous"
 frames = 30
 do = "exit"
+
+[expect.holders]
+world_zero = true
+# A run that frees the world keeps 6-7 pages of geometry the main menu itself draws; one that keeps the world about 50.
+max_items = { "ORG.GeometryPool.Pages" = 8 }

@@ -1,4 +1,5 @@
 #include "Snapshot/Publication.h"
+#include "Snapshot/Holders.h"
 
 #include "Features/DrawcallLimitFix/Diagnostics/Capture/PoseCapture.h"
 #include "Snapshot/CopyGroup.h"
@@ -181,7 +182,6 @@ namespace Snapshot
 		// Guest: the renders this update's copy group is sealed with at the next present (the last render's), 0 for none. Main thread.
 		std::uint32_t g_sealAtPresent = 0;
 		bool g_sealedAtPresent = false;
-		std::atomic<std::uint64_t> g_loadEpoch{ 0 };
 		std::atomic<bool> g_loadStartedPending{ false };
 		std::atomic<bool> g_loadEndedPending{ false };
 
@@ -362,7 +362,7 @@ namespace Snapshot
 			const auto* thirdPersonRoot = player ? player->Get3D1(false) : nullptr;
 			a_snapshot.thirdPersonShown = thirdPersonRoot && !thirdPersonRoot->GetFlags().any(RE::NiAVObject::Flag::kHidden);
 			a_snapshot.kind = MainThreadKind(menus, has3D);
-			a_snapshot.loadEpoch = g_loadEpoch.load(std::memory_order_acquire);
+			a_snapshot.loadEpoch = LoadEpoch();
 			a_snapshot.engine = CaptureEngineValues();
 
 			// Native: Main::SetupSunAndSky's game half sets the camera's FOV and moves the sky with it, so it runs before the camera is taken.
@@ -537,11 +537,11 @@ namespace Snapshot
 				LogFirst(*fresh);
 				// A load that starts inside a render (a console coc) ends the update's repeats: the engine's kept scene lists still name
 				// the cells it unloaded, and only the next update builds them again.
-				const auto epoch = g_loadEpoch.load(std::memory_order_acquire);
+				const auto epoch = LoadEpoch();
 				std::uint32_t rendered = 0;
 				{
 					const SideEffects::RenderHalfScope scope;
-					for (; rendered < renders && g_loadEpoch.load(std::memory_order_acquire) == epoch; ++rendered) {
+					for (; rendered < renders && LoadEpoch() == epoch; ++rendered) {
 						StallProbe::OnLookHop(StallProbe::LookHop::DrawIn, 0.0f, 0.0f, fresh->id);
 						g_sealAtPresent = rendered + 1 == renders ? renders : 0;
 						func(a_main);
@@ -759,7 +759,7 @@ namespace Snapshot
 		fresh->gameDelta = 0.0f;
 		fresh->events = {};
 		fresh->events.gameUpdates = 0;
-		fresh->loadEpoch = g_loadEpoch.load(std::memory_order_acquire);
+		fresh->loadEpoch = LoadEpoch();
 		fresh->menus = CaptureMenus(a_source == FrameSource::MainThread);
 		fresh->motionInterp = PresentationClock::LatchCapture();
 		switch (a_source) {
@@ -1039,14 +1039,17 @@ namespace Snapshot
 	void OnLoadingScreen(bool a_active)
 	{
 		if (a_active) {
-			g_loadEpoch.fetch_add(1, std::memory_order_acq_rel);
+			Holders::Begin(Holders::Scope::Load);
 			g_loadStartedPending.store(true, std::memory_order_release);
-		} else
+		} else {
+			Holders::End(Holders::Scope::Load);
 			g_loadEndedPending.store(true, std::memory_order_release);
+		}
 	}
 
 	std::uint64_t LoadEpoch()
 	{
-		return g_loadEpoch.load(std::memory_order_acquire);
+		// The holder table's load epoch is odd while a load is open; this counts the loads begun.
+		return (Holders::Epoch(Holders::Scope::Load) + 1) / 2;
 	}
 }

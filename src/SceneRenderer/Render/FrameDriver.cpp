@@ -432,6 +432,7 @@ namespace SceneRenderer
 
 	void FrameDriver::MakeTicket(std::uint64_t a_snapshot, bool a_takeScene)
 	{
+		::Snapshot::Holders::Begin(::Snapshot::Holders::Scope::World);
 		if (outOfWorld.exchange(false, std::memory_order_acq_rel))
 			Scene::Coordinator::Get().EnterWorld();
 		auto previous = std::move(gameTicket);
@@ -760,20 +761,49 @@ namespace SceneRenderer
 		if (!OutOfWorld())
 			return;
 		auto posted = RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource);
-		if (!posted)
-			return;
-		const std::uint64_t serial = IndirectDraws::SerialOf(posted->value);
-		IndirectDraws::Get().ScenePassedOver(posted->value);
+		if (posted)
+			PassOver(std::move(*posted));
+	}
+
+	void FrameDriver::PassOver(RenderGraph::Frame::Revision::Fragment&& a_fragment)
+	{
+		const std::uint64_t serial = IndirectDraws::SerialOf(a_fragment.value);
+		IndirectDraws::Get().ScenePassedOver(a_fragment.value);
 		auto& taken = Returns().taken;
 		for (std::uint64_t seen = taken.load(std::memory_order_acquire); serial > seen && !taken.compare_exchange_weak(seen, serial, std::memory_order_acq_rel);) {
 		}
-		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<RenderGraph::Frame::Revision::Fragment>(std::move(*posted)));
+		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<RenderGraph::Frame::Revision::Fragment>(std::move(a_fragment)));
+	}
+
+	namespace
+	{
+		/**
+		* @brief CS_HOLDERS_STRESS: the scene the world's end took from the post, posted again later, as a make that finished after the
+		* end posts it. Into a new world it is only passed over.
+		*/
+		struct LatePost
+		{
+			std::optional<RenderGraph::Frame::Revision::Fragment> fragment;
+			~LatePost()
+			{
+				if (!fragment)
+					return;
+				auto& driver = FrameDriver::Get();
+				if (!driver.OutOfWorld()) {
+					driver.PassOver(std::move(*fragment));
+					return;
+				}
+				RenderGraph::Frame::Revision::PublishFragment(s_sceneSource, std::move(*fragment));
+				driver.TakeLeftFragment();
+			}
+		};
 	}
 
 	void FrameDriver::LeaveWorld()
 	{
 		if (outOfWorld.exchange(true, std::memory_order_acq_rel))
 			return;
+		::Snapshot::Holders::End(::Snapshot::Holders::Scope::World);
 		// No world frame renders this ticket now, so its scene goes with it rather than back to the post.
 		{
 			std::scoped_lock lock(recentTicketsMutex);
@@ -784,7 +814,16 @@ namespace SceneRenderer
 			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(gameTicket));
 		}
 		Scene::FrameView::Get().LeaveWorldGameSide();
-		TakeLeftFragment();
+		if (const auto stress = ::Snapshot::Holders::StressFrames()) {
+			// Posted again after the render side's own take, which the stress holds back by the same frames.
+			if (auto posted = RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource)) {
+				auto late = std::make_shared<LatePost>();
+				late->fragment = std::move(*posted);
+				Snapshot::Retire::Push(Snapshot::Retire::Lane::Frame, std::move(late), Snapshot::Retire::NewestFrame() + 2 * stress);
+			}
+		} else {
+			TakeLeftFragment();
+		}
 		IndirectDraws::Get().LeaveWorldWrites();
 		Scene::Coordinator::Get().LeaveWorld();
 		FrameValues::Get().LeaveWorld();
@@ -850,6 +889,7 @@ namespace SceneRenderer
 			}
 		};
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<const WakeScene>());
+		::Snapshot::Holders::RunEnds(::Snapshot::Holders::Scope::World, ::Snapshot::Holders::Side::Render);
 	}
 
 	void FrameDriver::EndFrame()
