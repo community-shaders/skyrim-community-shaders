@@ -180,21 +180,37 @@ namespace RenderGraph::Engine::Targets
 		/**
 		* @brief The display pair: kMAIN's and main depth's formats at the display size. Everything after the upscale reads and draws
 		* the scene in them, so the world's targets can follow the render size alone.
+		*
+		* Both are Transient: every frame writes them before it reads them. A world frame fills them at the Upscale anchor, where an SDK
+		* upscaler evaluates straight into DisplayColour (so it takes UAV) and the display client fills the rest. A frame without the
+		* world draws a menu scene into them after the engine's clears, and the frozen background a menu shows is kMENUBG, which the
+		* capture frame copied from the final target. Nothing reads them in a later frame.
+		*
+		* An SDK's evaluate is a legacy interop use, which keeps the version it writes out of the frame placement for good. So
+		* DisplayColour takes a new version whenever an SDK upscaler starts or stops, and TAA's version can be placed again.
 		*/
 		void DeclareDisplayPair(const ShapeTable& a_table)
 		{
+			using GraphResources::Lifetime;
+			namespace Vars = Frame::Vars;
 			const auto colourName = std::string("Engine::DisplayColour");
+			const auto colourFlags = a_table.colours[kMain].bindFlags | D3D11_BIND_UNORDERED_ACCESS;
 			g_displayColour = Frame::DeclareTexture2D(
-				colourName, Frame::DependsOn(Frame::Vars::EngineTargetShapes(), Frame::Vars::DisplaySize()),
-				[](const Frame::Inputs& a_in) { return Desc2D(AtDisplay(a_in.Get(Frame::Vars::EngineTargetShapes()).colours[kMain], a_in.Get(Frame::Vars::DisplaySize()))); },
-				TwinOptions(a_table.colours[kMain].bindFlags));
+				colourName, Frame::DependsOn(Vars::EngineTargetShapes(), Vars::DisplaySize(), Vars::UpscaleMethod()),
+				[colourFlags](const Frame::Inputs& a_in) {
+					auto shape = AtDisplay(a_in.Get(Vars::EngineTargetShapes()).colours[kMain], a_in.Get(Vars::DisplaySize()));
+					shape.bindFlags = colourFlags;
+					return Desc2D(shape);
+				},
+				TwinOptions(colourFlags, Lifetime::Transient),
+				[](const Frame::Inputs& a_in) -> std::uint64_t { return Vars::UpscalesFromRenderSize(a_in.Get(Vars::UpscaleMethod())) ? 1 : 0; });
 			Publish(g_displayColour, colourName);
 			const auto depthName = std::string("Engine::DisplayDepth");
 			constexpr auto kMainDepth = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 			g_displayDepth = Frame::DeclareTexture2D(
-				depthName, Frame::DependsOn(Frame::Vars::EngineTargetShapes(), Frame::Vars::DisplaySize()),
-				[](const Frame::Inputs& a_in) { return Desc2D(AtDisplay(a_in.Get(Frame::Vars::EngineTargetShapes()).depths[kMainDepth], a_in.Get(Frame::Vars::DisplaySize()))); },
-				TwinOptions(a_table.depths[kMainDepth].bindFlags));
+				depthName, Frame::DependsOn(Vars::EngineTargetShapes(), Vars::DisplaySize()),
+				[](const Frame::Inputs& a_in) { return Desc2D(AtDisplay(a_in.Get(Vars::EngineTargetShapes()).depths[kMainDepth], a_in.Get(Vars::DisplaySize()))); },
+				TwinOptions(a_table.depths[kMainDepth].bindFlags, Lifetime::Transient));
 			Publish(g_displayDepth, depthName);
 		}
 
@@ -628,6 +644,11 @@ namespace RenderGraph::Engine::Targets
 		if (!g_displayDepth)
 			return Slot(Depth(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN)));
 		return FrameAnchors::Texture(g_displayDepth->Name(), g_displayDepth->Versioned());
+	}
+
+	ID3D11Texture2D* DisplayColourTexture()
+	{
+		return g_displayColour ? g_displayColour->D3D11() : nullptr;
 	}
 
 	FrameAnchors::Texture DisplayTwinOf(TargetRef a_target)

@@ -150,9 +150,9 @@ namespace StreamlineDetail
  * @brief The evaluate as the post stage's pass (native mode, and guest mode since the post stage runs there): the frame's constants
  * now, then the tags and the evaluate as the evaluate pass at the Upscale anchor (ORGUpscaling::QueueEvaluate), which records them on
  * its own command list in the post stage, on the thread that records it (in guest, DXVK's command buffer inside the stage's block). The
- * images are the pass's: kMAIN in, the upscaled texture out, kMAIN's depth and the motion vectors, each in the common state. The
- * upscaled output's copy into kMAIN is the same anchor's next pass. The result is known only when the pass records: an evaluate the
- * SDK refuses is logged there, and this frame's output is the previous one.
+ * images are the pass's: kMAIN in, kMAIN's depth and the motion vectors, each in the common state, and out native mode's display colour
+ * or guest mode's upscaled texture, which the same anchor's next pass copies into kMAIN. The result is known only when the pass
+ * records: an evaluate the SDK refuses is logged there, and this frame's output is the previous one.
  */
 sl::Result cs_EvaluateFeatureAsPass(sl::Feature a_feature, const sl::ViewportHandle& a_viewport,
 	ID3D11Resource* a_colorIn, ID3D11Resource* a_colorOut, ID3D11Resource* a_depth, ID3D11Resource* a_motionVectors,
@@ -178,7 +178,7 @@ sl::Result cs_EvaluateFeatureAsPass(sl::Feature a_feature, const sl::ViewportHan
 	const uint32_t frame = g_sl.renderFrameId.load(std::memory_order_acquire);
 	if (vpId < 2 && s_evalFrameByVp[vpId] == frame)
 		return skip("the viewport already evaluated this frame id");
-	// The pass's images are kMAIN, the upscaled texture, kMAIN's depth and the motion vectors: the only evaluate the post stage makes.
+	// The pass's images are kMAIN, the output, kMAIN's depth and the motion vectors: the only evaluate the post stage makes.
 	if (!a_colorIn || !a_colorOut || !a_depth || !a_motionVectors || a_hudlessColor) {
 		static std::once_flag logged;
 		std::call_once(logged, [] { logger::error("[Streamline] the evaluate pass takes only colour, depth and motion vectors without a hudless colour; skipped (logged once)"); });
