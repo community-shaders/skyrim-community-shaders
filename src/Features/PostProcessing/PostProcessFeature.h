@@ -119,6 +119,8 @@ struct PostProcessFeature : public std::enable_shared_from_this<PostProcessFeatu
 
 	virtual inline void SetupResources() = 0;
 	virtual void ClearShaderCache() = 0;
+	/// Called once a frame while the pass is inactive, to free textures its next Draw can rebuild.
+	virtual void ReleaseIdleResources() {}
 	virtual void RestoreDefaultSettings() = 0;
 
 	virtual void LoadSettings(json& o_json) = 0;
