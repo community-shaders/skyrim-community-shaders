@@ -814,6 +814,7 @@ namespace SceneRenderer
 			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(gameTicket));
 		}
 		Scene::FrameView::Get().LeaveWorldGameSide();
+		EntryOwnership::Get().LeaveWorld();
 		if (const auto stress = ::Snapshot::Holders::StressFrames()) {
 			// Posted again after the render side's own take, which the stress holds back by the same frames.
 			if (auto posted = RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource)) {

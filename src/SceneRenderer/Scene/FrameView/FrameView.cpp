@@ -302,10 +302,30 @@ namespace SceneRenderer::Scene
 		frameTablesGeneration = 0;
 		PublishFrameClaims(nullptr);
 		// The coordinator's clear of the class members would reach the extensions only at the next world's first handover, and until
-		// then their members keep the world's geometries. The members the log still holds for the old world join and clear again there.
+		// then their members keep the world's geometries. The log's entries for the old world go below, unread.
 		static constexpr Api::ClassMemberChange kClear{ .clear = true };
 		for (std::size_t c = 0; c < Extensions::kPublishedEntryClasses; ++c)
 			Extensions::ForwardClassMembers(static_cast<Api::EntryClass>(c), { &kClear, 1 });
+		DropLeftWorldDeltas();
+	}
+
+	void FrameView::DropLeftWorldDeltas()
+	{
+		if (const auto world = ::Snapshot::Holders::Epoch(::Snapshot::Holders::Scope::World); !world || (world & 1))
+			return;
+		using Log = org::async::PublicationLog<PublicationDeltas>;
+		Log::Node* at = deltasCursor ? deltasCursor : channels.publicationLog.First();
+		bool dropped = false;
+		for (Log::Node* next = Log::Next(at); next; next = Log::Next(at)) {
+			at = next;
+			// The plans' last references run the engine's destructors, so the engine lane lets go of the whole entry.
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::make_shared<PublicationDeltas>(std::move(at->value)));
+			dropped = true;
+		}
+		if (!dropped)
+			return;
+		deltasCursor = notesCursor = at;
+		channels.publicationLog.Release(at);
 	}
 
 	void FrameView::LeaveWorldRenderSide()
@@ -477,10 +497,17 @@ namespace SceneRenderer::Scene
 			.holds = "the render side's installed frame and claims" });
 		H::Register({ .name = "DCLF.FrameView.CategoryCaptures", .bound = H::Bound::World, .side = H::Side::Render,
 			.count = [] {
+				// Out of the world one empty capture stays as the current one: it holds nothing.
 				const auto& v = Get();
-				return H::Count{ .items = v.categoryCapturesHeld.size() + (v.categoryCapture ? 1u : 0u) };
+				const auto named = [](const CategoryCapture& a_capture) { return a_capture.nodes.size() + a_capture.roots.size() + a_capture.pins.size(); };
+				std::size_t items = 0;
+				for (const auto& held : v.categoryCapturesHeld)
+					items += held ? named(*held) : 0;
+				if (v.categoryCapture && (v.categoryCapturesHeld.empty() || v.categoryCapturesHeld.back() != v.categoryCapture))
+					items += named(*v.categoryCapture);
+				return H::Count{ .items = items };
 			},
-			.holds = "a category capture and its pins" });
+			.holds = "a category node, root or pin a category capture names" });
 		return true;
 	}
 

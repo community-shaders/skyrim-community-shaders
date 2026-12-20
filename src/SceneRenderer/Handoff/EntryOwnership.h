@@ -46,6 +46,11 @@ namespace SceneRenderer
 		 * DCLF's visibility, then calls the observers.
 		 */
 		void AtUpdateEntry();
+		/**
+		* @brief Main thread, at the world's end: every owned root leaves, so the observers let go of what they hold for them, and the
+		* entries go with the world's candidates.
+		*/
+		void LeaveWorld();
 		/** @brief The game half, on install: the joined members' entries are checked for admission. */
 		void NoteJoined(const std::vector<const RE::BSGeometry*>& a_joined);
 		/**

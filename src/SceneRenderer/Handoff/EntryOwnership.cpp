@@ -412,6 +412,27 @@ namespace SceneRenderer
 		Extensions::OwnedRootsChanged({ fadeLeft, fadeJoined });
 	}
 
+	void EntryOwnership::LeaveWorld()
+	{
+		if (!installed)
+			return;
+		std::vector<const RE::NiAVObject*> fadeLeft;
+		fadeLeft.reserve(ownedFadeRoots.size());
+		for (const void* root : ownedFadeRoots)
+			fadeLeft.push_back(static_cast<const RE::NiAVObject*>(root));  // lifetime-ok: a key the observers match, never read
+		cut = {};
+		ownState.clear();
+		ownRoot.clear();
+		ownDirty.clear();
+		ownedRoots.clear();
+		ownedFadeRoots.clear();
+		ownedFadeRootPosition.clear();
+		liveStale = true;
+		Scene::FrameView::Get().PostOwnedRoots(ownedFadeRoots);
+		if (!fadeLeft.empty())
+			Extensions::OwnedRootsChanged({ fadeLeft, {} });
+	}
+
 	void EntryOwnership::AtUpdateEntry()
 	{
 		if (!installed)
