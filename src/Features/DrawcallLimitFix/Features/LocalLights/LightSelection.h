@@ -33,6 +33,10 @@ namespace DCLF
 	 * presentation blend), so the selection keeps candidates instead: every light that passes its own tests and the room test, up to
 	 * kMaxCandidates. The lights the game camera sees come first, then the rest by how near they are to its view. Each render then
 	 * keeps the candidates its drawn camera sees, at most four lights with the sun, in the engine's order (LightSet.cpp, PickLights).
+	 *
+	 * While Light Limit Fix's local shadow cache is on, its caster rotation orders both halves instead, so that over a few frames
+	 * every light's map reaches the cache: the candidates are taken in the rotation's last published order, ahead of the lights it
+	 * left out, and each render keeps the ones the rotation picks.
 	 */
 	class LightSelection
 	{
@@ -87,6 +91,8 @@ namespace DCLF
 				RE::NiFrustum frustum;
 			};
 			std::vector<MissedSpot> missedSpots;
+			// The lights that failed their own tests or shared no room with the camera. Light Limit Fix's rotation leaves them out.
+			std::vector<const RE::BSShadowLight*> refused;
 			bool valid = false;
 		};
 

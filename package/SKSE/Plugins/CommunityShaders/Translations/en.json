@@ -1956,7 +1956,7 @@
     "feature.light_limit_fix.local_shadow_slots_format": "%d ({} MB)",
     "feature.light_limit_fix.local_shadow_slots_tooltip": "Maximum number of lights that can hold a cached shadow map at the same time. Each slot costs video memory at the cache resolution.",
     "feature.light_limit_fix.local_shadows": "Local Light Shadows",
-    "feature.light_limit_fix.local_shadows_follow_dclf": "Drawcall Limit Fix chooses which lights draw shadow maps each frame. The cache keeps the maps of the lights it drew, without rotating the lights.",
+    "feature.light_limit_fix.local_shadows_follow_dclf": "Drawcall Limit Fix draws the shadow maps. The cache rotates which lights it draws each frame and keeps the maps of the lights it drew.",
     "feature.light_limit_fix.local_shadows_restart_to_enable": "Requires restart to enable Local Light Shadows.",
     "feature.light_limit_fix.name": "Light Limit Fix",
     "feature.light_limit_fix.particle_light_count": "Particle Lights : {}",

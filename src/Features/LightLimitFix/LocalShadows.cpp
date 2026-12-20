@@ -7,6 +7,7 @@
 #include "LightLimitFixInternal.h"
 #include "ORGLocalShadows.h"
 
+#include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
@@ -290,6 +291,24 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 	if (!TrackLocalShadowCasters())
 		return;
 
+	static eastl::vector<uint32_t> order;
+	const auto scored = ScoreLocalShadowCasters(order);
+	NoteStarvedLocalShadowCasters(scored.admissionOpen);
+
+	localShadowEngineBudget = GetEngineLocalShadowBudget();
+	size_t engineCapacity = localShadowEngineBudget;
+	// The engine stops evaluating lights once its budget fills, so a sweep leaves one channel free to reach every light.
+	if (scored.needsSweep && order.size() >= engineCapacity && engineCapacity > 1)
+		engineCapacity--;
+	const size_t allowedCount = PickLocalShadowCasters(order, engineCapacity);
+	for (size_t i = 0; i < allowedCount; i++)
+		localShadowAllowed.push_back(localShadowCasters[order[i]].light);
+
+	localShadowSelecting = true;
+}
+
+LightLimitFix::LocalShadowScores LightLimitFix::ScoreLocalShadowCasters(eastl::vector<uint32_t>& a_order)
+{
 	const uint32_t frame = localShadowFrame;
 
 	const bool limitAdmission = !localShadowSliceOwner.empty();
@@ -306,7 +325,7 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 		return localShadowCasters[a_lhs].score > localShadowCasters[a_rhs].score;
 	};
 
-	static eastl::vector<uint32_t> order;
+	auto& order = a_order;
 	static eastl::vector<uint32_t> newcomers;
 	order.clear();
 	newcomers.clear();
@@ -374,12 +393,17 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 	}
 	order.insert(order.end(), newcomers.begin(), newcomers.end());
 
-	localShadowEngineBudget = GetEngineLocalShadowBudget();
-	size_t engineCapacity = localShadowEngineBudget;
-	// The engine stops evaluating lights once its budget fills, so a sweep leaves one channel free to reach every light.
-	if (needsSweep && order.size() >= engineCapacity && engineCapacity > 1)
-		engineCapacity--;
-	const size_t allowedCount = std::min<size_t>(order.size(), engineCapacity);
+	return { needsSweep, !limitAdmission || admissionBudget > 0 };
+}
+
+size_t LightLimitFix::PickLocalShadowCasters(eastl::vector<uint32_t>& a_order, size_t a_capacity)
+{
+	auto byScore = [&](uint32_t a_lhs, uint32_t a_rhs) {
+		return localShadowCasters[a_lhs].score > localShadowCasters[a_rhs].score;
+	};
+	const uint32_t frame = localShadowFrame;
+	auto& order = a_order;
+	const size_t allowedCount = std::min<size_t>(order.size(), a_capacity);
 	std::partial_sort(order.begin(), order.begin() + allowedCount, order.end(), byScore);
 
 	if (allowedCount > 1 && order.size() > allowedCount) {
@@ -405,11 +429,104 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 				std::swap(order[allowedCount - 1], order[best]);
 		}
 	}
+	return allowedCount;
+}
 
-	for (size_t i = 0; i < allowedCount; i++)
+void LightLimitFix::NoteStarvedLocalShadowCasters(bool a_admissionOpen)
+{
+	const uint32_t frame = localShadowFrame;
+	for (auto& caster : localShadowCasters) {
+		// A light the engine would draw, on screen, with no cached map while the cache could take it.
+		const bool starved = a_admissionOpen && caster.lastOnScreenFrame == frame && IsLocalShadowCasterInView(caster, frame) && !caster.hidden &&
+		                     caster.radius > 0.0f && caster.lastRenderedFrame == 0;
+		if (!starved) {
+			caster.starvedSince = 0;
+			continue;
+		}
+		if (caster.starvedSince == 0)
+			caster.starvedSince = frame;
+		if (frame - caster.starvedSince < LOCAL_SHADOW_STARVED_FRAMES || caster.starvedLogged)
+			continue;
+		caster.starvedLogged = true;
+		logger::warn("[LLF] Local shadow light {} at ({:.0f}, {:.0f}, {:.0f}), radius {:.0f}, on screen for {} frames without a cached map",
+			static_cast<const void*>(caster.light), caster.position.x, caster.position.y, caster.position.z, caster.radius, frame - caster.starvedSince);
+	}
+}
+
+bool LightLimitFix::PickDCLFLocalShadowLights(std::span<const RE::BSShadowLight* const> a_candidates, std::span<const RE::BSShadowLight* const> a_required,
+	std::span<const RE::BSShadowLight* const> a_refused, uint32_t a_room, std::vector<const RE::BSShadowLight*>& a_out)
+{
+	a_out.clear();
+	localShadowAllowed.clear();
+	if (!localShadowFollowsDCLF || !TrackLocalShadowCasters())
+		return false;
+	localShadowTrackedForPick = true;
+	const uint32_t frame = localShadowFrame;
+
+	// No hook sees the engine's range or room test, so a light whose sphere is on screen counts as in range unless the game half
+	// refused it.
+	for (auto* light : a_refused)
+		if (auto* caster = FindLocalShadowCaster(const_cast<RE::BSShadowLight*>(light)))
+			caster->refusedFrame = frame;
+	for (auto& caster : localShadowCasters) {
+		if (caster.lastOnScreenFrame != frame || caster.refusedFrame == frame)
+			continue;
+		caster.lastEvaluatedFrame = frame;
+		caster.lastEligibleFrame = frame;
+	}
+
+	static eastl::vector<uint32_t> order;
+	const auto scored = ScoreLocalShadowCasters(order);
+	NoteStarvedLocalShadowCasters(scored.admissionOpen);
+
+	// The required lights draw first. Of the rest, only the game half's candidates that the drawn camera sees can draw; the game
+	// half chose them from the rotation's last order.
+	const size_t required = std::min<size_t>(a_required.size(), a_room);
+	for (size_t i = 0; i < required; i++) {
+		localShadowAllowed.push_back(const_cast<RE::BSShadowLight*>(a_required[i]));
+		a_out.push_back(a_required[i]);
+	}
+	order.erase(std::remove_if(order.begin(), order.end(), [&](uint32_t a_index) {
+		const auto* light = localShadowCasters[a_index].light;
+		return std::find(a_candidates.begin(), a_candidates.end(), light) == a_candidates.end() ||
+		       std::find(a_required.begin(), a_required.end(), light) != a_required.end();
+	}),
+		order.end());
+	localShadowEngineBudget = a_room;
+	const size_t allowedCount = PickLocalShadowCasters(order, a_room - required);
+	for (size_t i = 0; i < allowedCount; i++) {
 		localShadowAllowed.push_back(localShadowCasters[order[i]].light);
+		a_out.push_back(localShadowCasters[order[i]].light);
+	}
+	return true;
+}
 
-	localShadowSelecting = true;
+void LightLimitFix::PublishLocalShadowRotation()
+{
+	std::shared_ptr<std::vector<const RE::BSShadowLight*>> rotation;
+	if (localShadowFollowsDCLF && IsLocalShadowCacheActive()) {
+		// The order the next pick would take, now that this frame's copies are counted: the game half keeps its candidates in it.
+		// The candidates are picked as the render picks its lights, so a static light starved of renders is among them when only
+		// actor-lit lights would lead, and the render's pick can swap it in.
+		static eastl::vector<uint32_t> order;
+		ScoreLocalShadowCasters(order);
+		const size_t lead = PickLocalShadowCasters(order, DCLF::LightSelection::kMaxCandidates - 1);
+		std::stable_sort(order.begin() + lead, order.end(), [&](uint32_t a_lhs, uint32_t a_rhs) {
+			return localShadowCasters[a_lhs].score > localShadowCasters[a_rhs].score;
+		});
+		rotation = std::make_shared<std::vector<const RE::BSShadowLight*>>();
+		rotation->reserve(order.size());
+		for (auto index : order)
+			rotation->push_back(localShadowCasters[index].light);
+	}
+	std::scoped_lock lock(localShadowRotationLock);
+	localShadowRotation = std::move(rotation);
+}
+
+std::shared_ptr<const std::vector<const RE::BSShadowLight*>> LightLimitFix::LocalShadowRotation() const
+{
+	std::scoped_lock lock(localShadowRotationLock);
+	return localShadowRotation;
 }
 
 RE::NiLight* LightLimitFix::PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved)
@@ -1027,13 +1144,21 @@ void LightLimitFix::EarlyPrepass()
 		FollowDCLFShadowViews();
 	CopyLocalShadowMaps();
 	BindLocalShadowResources();
+	if (localShadowFollowsDCLF)
+		PublishLocalShadowRotation();
 	globals::state->EndPerfEvent();
 }
 
 void LightLimitFix::FollowDCLFShadowViews()
 {
 	localShadowDrawnViews.clear();
-	if (!TrackLocalShadowCasters())
+	// The render pick started the cache's frame (PickDCLFLocalShadowLights) unless this render picked no lights.
+	const bool picked = std::exchange(localShadowTrackedForPick, false);
+	if (!picked)
+		localShadowAllowed.clear();
+	if (!picked && !TrackLocalShadowCasters())
+		return;
+	if (!IsLocalShadowCacheActive())
 		return;
 	namespace Integration = DCLF::Integrations::LightLimitFix;
 	static std::vector<Integration::LocalShadowView> views;
@@ -1049,6 +1174,8 @@ void LightLimitFix::FollowDCLFShadowViews()
 		caster->lastEligibleFrame = frame;
 		localShadowDrawnViews.push_back({ light, view.target, view.slice });
 	}
+	if (picked)
+		return;
 	// No hook sees the engine's range test, so a light whose sphere is on screen counts as in range.
 	for (auto& caster : localShadowCasters) {
 		if (caster.lastOnScreenFrame != frame)

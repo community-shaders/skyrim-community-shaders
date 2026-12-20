@@ -110,7 +110,7 @@ void LightLimitFix::DrawLocalShadowSettings()
 	}
 
 	if (LocalShadowsFollowDCLF())
-		ImGui::TextDisabled("%s", T(TKEY("local_shadows_follow_dclf"), "Drawcall Limit Fix chooses which lights draw shadow maps each frame. The cache keeps the maps of the lights it drew, without rotating the lights."));
+		ImGui::TextDisabled("%s", T(TKEY("local_shadows_follow_dclf"), "Drawcall Limit Fix draws the shadow maps. The cache rotates which lights it draws each frame and keeps the maps of the lights it drew."));
 
 	if (settings.EnableLocalShadows && !localShadowHooksInstalled)
 		ImGui::TextColored(globals::menu->GetTheme().StatusPalette.RestartNeeded, "%s", T(TKEY("local_shadows_restart_to_enable"), "Requires restart to enable Local Light Shadows."));
@@ -615,7 +615,8 @@ void LightLimitFix::PostPostLoad()
 	Hooks::Install();
 	LightAttach::Install();
 	if (settings.EnableLocalShadows) {
-		// With Drawcall Limit Fix the cache follows the views it draws, so the caster rotation stays out of its light selection.
+		// With Drawcall Limit Fix the cache follows the views it draws, and the caster rotation orders DCLF's light selection instead
+		// of filtering the engine's.
 		localShadowFollowsDCLF = LocalShadowsFollowDCLF();
 		Hooks::InstallLocalShadows(!localShadowFollowsDCLF);
 		localShadowHooksInstalled = true;
@@ -1321,7 +1322,7 @@ void LightLimitFix::Hooks::InstallLocalShadows(bool a_rotation)
 	}
 	stl::detour_thunk<Main_RenderFirstPersonView>(REL::RelocationID(100411, 107129));
 
-	logger::info("[LLF] Installed local shadow hooks ({})", a_rotation ? "with the caster rotation" : "following Drawcall Limit Fix's shadow views");
+	logger::info("[LLF] Installed local shadow hooks ({})", a_rotation ? "with the caster rotation" : "following Drawcall Limit Fix's shadow views, which the rotation orders");
 }
 
 #undef I18N_KEY_PREFIX

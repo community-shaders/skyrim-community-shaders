@@ -5,6 +5,8 @@
 #include "Utils/Setting.h"
 
 #include <memory>
+#include <mutex>
+#include <span>
 #include <vector>
 
 struct LightLimitFixLights;
@@ -200,6 +202,8 @@ public:
 	static constexpr uint32_t LOCAL_SHADOW_SCREEN_HOLD_FRAMES = 30;
 	static constexpr float LOCAL_SHADOW_FADE_IN_FRAMES = 10.0f;
 	static constexpr uint32_t LOCAL_SHADOW_STATIC_STARVE_FRAMES = 60;
+	/** @brief Frames an on-screen light may go without a cached map, while the cache could take it, before the log warns. */
+	static constexpr uint32_t LOCAL_SHADOW_STARVED_FRAMES = 300;
 	static constexpr float LOCAL_SHADOW_AGE_URGENCY = 64.0f;
 	static constexpr float LOCAL_SHADOW_ACTOR_SCORE = 1000.0f;
 	static constexpr uint32_t LOCAL_SHADOW_TYPE_SPOT = 0;
@@ -284,6 +288,11 @@ public:
 		uint32_t slotDeniedFrame = 0;
 		uint32_t rejectUntilFrame = 0;
 		uint32_t rejectStreak = 0;
+		/** @brief Frame Drawcall Limit Fix's game half refused the light (its own tests or no room shared with the camera). */
+		uint32_t refusedFrame = 0;
+		/** @brief First frame of the light's current run on screen without a cached map, 0 outside one. */
+		uint32_t starvedSince = 0;
+		bool starvedLogged = false;
 		RE::NiPoint3 position{};
 		RE::NiPoint3 renderedPosition{};
 		RE::NiMatrix3 rotation{};
@@ -469,7 +478,10 @@ public:
 	ankerl::unordered_dense::map<RE::FormID, RE::NiPoint3> localShadowActorHistoryNext;
 	bool localShadowSelecting = false;
 	bool localShadowHooksInstalled = false;
-	/** @brief The cache follows Drawcall Limit Fix's shadow views (LocalShadowsFollowDCLF at startup), with no caster rotation. */
+	/**
+	 * @brief The cache follows Drawcall Limit Fix's shadow views (LocalShadowsFollowDCLF at startup). The caster rotation then
+	 * orders DCLF's selection (PickDCLFLocalShadowLights, LocalShadowRotation) instead of the engine's UpdateCamera filter.
+	 */
 	bool localShadowFollowsDCLF = false;
 	/** @brief A local light's first view that Drawcall Limit Fix drew this frame, with the depth target and slice it drew into. */
 	struct LocalShadowDrawnView
@@ -480,6 +492,10 @@ public:
 	};
 	/** @brief This frame's, taken at EarlyPrepass while the cache follows Drawcall Limit Fix. */
 	eastl::vector<LocalShadowDrawnView> localShadowDrawnViews;
+	/** @brief The render pick started this frame's tracking, so EarlyPrepass does not track again. */
+	bool localShadowTrackedForPick = false;
+	mutable std::mutex localShadowRotationLock;
+	std::shared_ptr<const std::vector<const RE::BSShadowLight*>> localShadowRotation;
 	/** @brief True inside the first-person pass, which rebases posAdjust, so shaders take the world eye from WorldEyePosition. */
 	bool localShadowFirstPersonPass = false;
 	uint32_t localShadowFrame = 0;
@@ -517,8 +533,8 @@ public:
 	bool IsLocalShadowsEnabled() const { return settings.EnableLocalShadows && localShadowHooksInstalled; }
 	/**
 	 * @brief Whether Drawcall Limit Fix draws the shadow maps (graph mode), for its own port of the engine's light selection. The cache then
-	 * follows the local lights' views DCLF's shadow epoch draws, and the caster rotation (FilterLocalShadowCaster, through
-	 * UpdateCamera) is not installed, since DCLF's selection would not see it. Decided once, at PostPostLoad.
+	 * follows the local lights' views DCLF's shadow epoch draws, and the caster rotation orders DCLF's selection instead of going
+	 * through the engine's UpdateCamera (FilterLocalShadowCaster), which DCLF's selection does not call. Decided once, at PostPostLoad.
 	 */
 	static bool LocalShadowsFollowDCLF();
 	/**
@@ -568,14 +584,50 @@ public:
 	 * Runs before the engine selects its point/spot shadow-casting lights.
 	 */
 	void ScheduleLocalShadowCasters();
+	/** @brief What ScoreLocalShadowCasters found beside the scores. */
+	struct LocalShadowScores
+	{
+		bool needsSweep = false;     // a caster the engine has not evaluated for LOCAL_SHADOW_SWEEP_INTERVAL frames
+		bool admissionOpen = false;  // the cache has a slice a newcomer may take
+	};
+	/**
+	 * @brief The rotation's scores: every tracked caster's score for this frame, and in a_order, unsorted, the casters that may
+	 * draw (newcomers past the slices they may reclaim left out). The one scheduler of the D3D11 engine's selection and of
+	 * Drawcall Limit Fix's.
+	 */
+	LocalShadowScores ScoreLocalShadowCasters(eastl::vector<uint32_t>& a_order);
+	/**
+	 * @brief Orders the best a_capacity casters of a_order first, by score, with a static caster starved of renders swapped in
+	 * when only actor-lit ones would draw. Returns how many lead a_order.
+	 */
+	size_t PickLocalShadowCasters(eastl::vector<uint32_t>& a_order, size_t a_capacity);
+	/** @brief Warns once per light that stays on screen for LOCAL_SHADOW_STARVED_FRAMES with no cached map while a_admissionOpen. */
+	void NoteStarvedLocalShadowCasters(bool a_admissionOpen);
+	/**
+	 * @brief Render thread, Drawcall Limit Fix's render pick, while the cache follows it: starts the cache's frame, then scores
+	 * the casters and gives in a_out the lights to draw, best first, at most a_room of a_candidates (the game half's candidates
+	 * the drawn camera sees), after a_required (the focus host, which always draws). a_refused: the lights the game half
+	 * refused. False when the cache does not follow Drawcall Limit
+	 * Fix or has no slots: the pick keeps the engine's order.
+	 */
+	bool PickDCLFLocalShadowLights(std::span<const RE::BSShadowLight* const> a_candidates, std::span<const RE::BSShadowLight* const> a_required,
+		std::span<const RE::BSShadowLight* const> a_refused, uint32_t a_room, std::vector<const RE::BSShadowLight*>& a_out);
+	/** @brief Render thread, after the frame's copies: publishes the rotation's order for Drawcall Limit Fix's game half, or none without a cache. */
+	void PublishLocalShadowRotation();
+	/**
+	 * @brief Any thread: the shadow lights in the rotation's last published order, best first, or null while the cache does not
+	 * follow Drawcall Limit Fix. Lights are keys only.
+	 */
+	std::shared_ptr<const std::vector<const RE::BSShadowLight*>> LocalShadowRotation() const;
 	/**
 	 * @brief Starts the cache's frame: follows the graph's adopted cache, then tracks the scene's shadow lights, their actors and
 	 * their place on screen, and drops lights that left. False when there is no cache this frame.
 	 */
 	bool TrackLocalShadowCasters();
 	/**
-	 * @brief EarlyPrepass, while the cache follows Drawcall Limit Fix: starts the cache's frame and takes the local lights' views
-	 * DCLF drew this frame. A light DCLF drew or one on screen counts as in range, in place of the engine's UpdateCamera result.
+	 * @brief EarlyPrepass, while the cache follows Drawcall Limit Fix: takes the local lights' views DCLF drew this frame, which
+	 * count as in range. Starts the cache's frame when the render pick did not (PickDCLFLocalShadowLights); a light on screen then
+	 * counts as in range too, in place of the engine's UpdateCamera result.
 	 */
 	void FollowDCLFShadowViews();
 	/** @brief Point/spot shadow maps the engine can render this frame: every mask channel, minus one when the sun takes a shadow map. */

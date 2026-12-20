@@ -3,9 +3,9 @@
 # version), its slot count twice in a row (a new slice count is a version too, switched in with graphs built for it in a graph mode;
 # the second change supersedes or follows the first), the cache goes off and on again (one texel per slot while off), and every
 # setting goes back. A shot after each. llf-slots-live checks the slot changes on their own.
-# In a graph mode the cache follows Drawcall Limit Fix's shadow views: DCLF draws the shadow maps of the lights it selects, and
+# In a graph mode the cache follows Drawcall Limit Fix's shadow views: DCLF draws the shadow maps of the lights the rotation picks, and
 # the cache copies the slices of the local lights it drew ("[LLF] Local light shadows follow Drawcall Limit Fix's shadow views").
-# In plain D3D11 mode the cache rotates the lights the engine draws.
+# In plain D3D11 mode the rotation filters the lights the engine draws instead.
 # Compose it: guest+llf-local-shadows, native-vulkan+llf-local-shadows, d3d11+llf-local-shadows.
 extends = ["base"]
 

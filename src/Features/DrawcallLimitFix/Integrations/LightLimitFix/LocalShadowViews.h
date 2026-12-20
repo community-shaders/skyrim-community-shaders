@@ -1,9 +1,11 @@
 #pragma once
 
-// Light Limit Fix's local shadow cache follows the shadow views DCLF's shadow epoch draws. This is what it reads of them.
-// Light Limit Fix includes it without the rest of DCLF's API.
+// Light Limit Fix's local shadow cache follows the shadow views DCLF's shadow epoch draws. This is what it reads of them, and
+// what DCLF's light selection asks of its caster rotation. Light Limit Fix includes it without the rest of DCLF's API.
 
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <vector>
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -29,4 +31,21 @@ namespace DCLF::Integrations::LightLimitFix
 	 * views this frame or its selection has not run this frame.
 	 */
 	void DrawnLocalShadowViews(std::vector<LocalShadowView>& a_out);
+
+	/**
+	 * @brief Render thread, at the render pick: the lights of a_candidates (the game half's candidates the drawn camera sees) that
+	 * draw shadow maps this frame, best first, at most a_room: a_required first (of a_candidates: the focus host, which always
+	 * draws), then the rest in the order of Light Limit Fix's caster rotation. a_refused: the
+	 * lights the game half refused (their own tests or no room shared), which the rotation leaves out. False without the rotation
+	 * (Light Limit Fix's local shadows off, or its cache without slots): the pick keeps the engine's order.
+	 */
+	bool PickRotatedShadowLights(std::span<const RE::BSShadowLight* const> a_candidates, std::span<const RE::BSShadowLight* const> a_required,
+		std::span<const RE::BSShadowLight* const> a_refused, std::uint32_t a_room, std::vector<const RE::BSShadowLight*>& a_out);
+
+	/**
+	 * @brief Any thread, for the game half's candidates: the shadow lights in the caster rotation's order as the render thread
+	 * last published it (after a frame's copies), best first; lights it would not draw are left out. Null without the rotation.
+	 * Lights are keys only.
+	 */
+	std::shared_ptr<const std::vector<const RE::BSShadowLight*>> ShadowLightRotation();
 }
