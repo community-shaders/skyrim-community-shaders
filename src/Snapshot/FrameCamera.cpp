@@ -15,6 +15,7 @@
 #include "Globals.h"
 #include "RenderGraph/Native/Native.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "Utils/CameraAngles.h"
 
 #include <algorithm>
@@ -511,7 +512,7 @@ namespace Snapshot::FrameCamera
 			// The first render has no previous camera: its own, so it starts without motion.
 			const Previous self{ viewProj, eye };
 			WriteCamera(view, a_drawn.proj, viewProj, eye, a_jitter, a_haveLast ? &a_last : &self, out);
-			WriteRatios(a_ratios, Core().drClampOffset, out);
+			WriteRatios(RenderGraph::Frame::Vars::WorldAtRender() ? Ratios{} : a_ratios, Core().drClampOffset, out);
 			// FrameParams (c42): the inverse of fGamma in x, 1 in y for the world view (0 in first person), z and w zero.
 			a_out.data.FrameParams = float4{ Core().inverseGamma, 1.0f, 0.0f, 0.0f };
 			return true;
@@ -604,6 +605,21 @@ namespace Snapshot::FrameCamera
 			data.dynamicResolutionLock != 0 };
 	}
 
+	Resolution Addressing()
+	{
+		auto resolution = DynamicResolution();
+		if (RenderGraph::Frame::Vars::WorldAtRender())
+			resolution.ratios = {};
+		return resolution;
+	}
+
+	bool FullResolution()
+	{
+		if (!Owned())
+			return true;
+		return (FrameAnchors::IsRenderOwner() ? Built() : Render()).fullResolution;
+	}
+
 	void SetLocked(bool a_locked)
 	{
 		if (Owned() && FrameAnchors::IsRenderOwner())
@@ -624,7 +640,7 @@ namespace Snapshot::FrameCamera
 	std::array<float, 2> ViewportRatios()
 	{
 		const auto& render = Built();
-		if (render.fullResolution)
+		if (render.fullResolution || RenderGraph::Frame::Vars::WorldAtRender())
 			return { 1.0f, 1.0f };
 		return { render.ratios.width, render.ratios.height };
 	}

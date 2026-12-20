@@ -1209,7 +1209,7 @@ namespace RenderGraph::Engine::ImageSpace
 			auto& f = R().frame;
 			// The dynamic-resolution ratios, their lock and the upsample's activity change with Upscaling's call-site hook too (the
 			// upscalers render through the engine's dynamic resolution).
-			const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+			const auto resolution = Snapshot::FrameCamera::Addressing();
 			f.ratioX = resolution.ratios.width;
 			f.ratioY = resolution.ratios.height;
 			f.locked = resolution.locked;
