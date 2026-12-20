@@ -15,6 +15,7 @@ ISWATERBLEND_ORG_RESOURCES(ORG_RESOURCE)
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/PreExposure.hlsli"
+#include "Common/ScreenTarget.hlsli"
 
 typedef VS_OUTPUT PS_INPUT;
 
@@ -66,13 +67,13 @@ PS_OUTPUT main(PS_INPUT input)
 		discard;
 	}
 
-	float3 sourceColor = sourceTex.Sample(sourceSampler, adjustedScreenPosition).xyz;
+	float3 sourceColor = sourceTex.Sample(sourceSampler, ScreenTargetUv(adjustedScreenPosition, sourceTex)).xyz;
 	float2 motion = motionBufferTex.Sample(motionBufferSampler, adjustedScreenPosition).xy;
 	float2 motionScreenPosition = input.TexCoord + motion;
 	float2 motionAdjustedScreenPosition =
 		FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(motionScreenPosition);
 	float4 waterHistory =
-		waterHistoryTex.Sample(waterHistorySampler, motionAdjustedScreenPosition).xyzw;
+		waterHistoryTex.Sample(waterHistorySampler, ScreenTargetUv(motionAdjustedScreenPosition, waterHistoryTex)).xyzw;
 
 	float3 finalColor = sourceColor;
 	if (motionScreenPosition.x >= 0 && motionScreenPosition.y >= 0 && motionScreenPosition.x <= 1 &&

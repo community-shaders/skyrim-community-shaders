@@ -64,7 +64,7 @@ do = "menu"
 arg = "Tutorial Menu=hide"
 
 # Riverwood, flicker-scenes' river view turned east, with no actor in view, the HUD off and, once the camera settled, the world
-# frozen (free camera, "tfc 1"): two builds' shots differ by what they draw and the temporal noise.
+# held in first person ("tm", then "pov first"): two builds' shots differ by what they draw and the temporal noise.
 [[steps]]
 at = "previous"
 frames = 1
