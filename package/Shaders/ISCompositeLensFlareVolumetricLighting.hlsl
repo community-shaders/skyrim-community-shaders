@@ -43,6 +43,7 @@ ISCOMPOSITE_ORG_RESOURCES(ORG_RESOURCE)
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/PreExposure.hlsli"
+#include "Common/ScreenTarget.hlsli"
 #include "Common/SharedData.hlsli"
 
 #if defined(PSHADER) && defined(VOLUMETRIC_LIGHTING) && defined(PHYSICAL_SKY)
@@ -80,7 +81,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #	if defined(VOLUMETRIC_LIGHTING)
 	float2 screenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
-	float volumetricLightingPower = VLSourceTex.Sample(VLSourceSampler, screenPosition).x;
+	float volumetricLightingPower = VLSourceTex.Sample(VLSourceSampler, ScreenTargetUv(screenPosition, VLSourceTex)).x;
 	float3 volumetricLightingColor = VolumetricLightingColor.xyz;
 #		if defined(EFFECTS11)
 	if (SharedData::enbSettings.Enable) {
