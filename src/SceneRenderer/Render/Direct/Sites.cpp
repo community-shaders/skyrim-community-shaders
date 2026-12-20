@@ -445,8 +445,8 @@ namespace SceneRenderer::Direct::detail
 	}
 
 
-	/** @brief Moves the view's queued batches into its arrival slots. Returns how many arrived. */
-	std::size_t DrainView(SiteView& a_view)
+	/** @brief Moves the view's queued batches into its arrival slots. The caller holds the view's lock. Returns how many arrived. */
+	std::size_t DrainLocked(SiteView& a_view)
 	{
 		return a_view.queue->Drain([&](const CulledBatch*&& a_batch) {
 			a_view.arrived[a_batch->batch->index] = a_batch;
@@ -454,21 +454,39 @@ namespace SceneRenderer::Direct::detail
 		});
 	}
 
+	/**
+	 * @brief Any recording thread. Drains the view, under its lock, until batch a_index arrives or nothing more does. Returns the
+	 * batch, null while it has not arrived.
+	 */
+	const CulledBatch* DrainView(SiteView& a_view, std::size_t a_index)
+	{
+		std::scoped_lock lock(a_view.consume);
+		while (!a_view.arrived[a_index] && DrainLocked(a_view)) {
+		}
+		return a_view.arrived[a_index];
+	}
+
+	/** @brief Any recording thread. Drains the view, under its lock, and returns whether every batch has arrived. */
+	bool DrainedAll(SiteView& a_view)
+	{
+		std::scoped_lock lock(a_view.consume);
+		DrainLocked(a_view);
+		return a_view.received == a_view.list->size();
+	}
+
 	/** @brief Waits for batch a_index. Later batches are kept as they arrive. */
 	const CulledBatch& Await(SiteRun& a_run, SiteView& a_view, std::size_t a_index)
 	{
-		bool waited = false;
-		while (!a_view.arrived[a_index])
-			if (!DrainView(a_view)) {
-				if (!std::exchange(waited, true))
-					Add(a_run.slot->waits, 1u);
-				// One zone per stretch the CS thread waits on the workers.
-				DCLF_ZONE("CS.DCLF.Cpu.AwaitBatch");
-				do
-					std::this_thread::yield();
-				while (!DrainView(a_view));
-			}
-		return *a_view.arrived[a_index];
+		if (const auto* batch = DrainView(a_view, a_index))
+			return *batch;
+		Add(a_run.slot->waits, 1u);
+		// One zone per stretch the CS thread waits on the workers.
+		DCLF_ZONE("CS.DCLF.Cpu.AwaitBatch");
+		for (;;) {
+			std::this_thread::yield();
+			if (const auto* batch = DrainView(a_view, a_index))
+				return *batch;
+		}
 	}
 
 	std::vector<const CulledBatch*> AwaitAll(SiteRun& a_run, SiteView& a_view)
@@ -969,9 +987,8 @@ namespace SceneRenderer::Direct::detail
 		// Empty every view's queue for the slot's next frame, whatever was recorded.
 		for (auto* view : run.views)
 			if (!view->view.stampOnly)
-				while (view->received < view->list->size())
-					if (!DrainView(*view))
-						std::this_thread::yield();
+				while (!DrainedAll(*view))
+					std::this_thread::yield();
 		std::uint32_t drawnAfter = 0;
 		for (const auto* view : run.views)
 			drawnAfter += std::atomic_ref<std::uint32_t>(slot.counters.drawn[static_cast<std::size_t>(view->type)]).load(std::memory_order_relaxed);

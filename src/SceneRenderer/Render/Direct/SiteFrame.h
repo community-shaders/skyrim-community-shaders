@@ -144,6 +144,9 @@ namespace SceneRenderer::Direct::detail
 		CullView mainView;
 		const std::vector<ViewBatch>* list = nullptr;
 		CulledQueue* queue = nullptr;
+		// More than one run may record a view: first person's site draws the depth run's hosted view, and the two late recordings
+		// can run on different threads. The queue has one consumer, so whoever drains it, and reads what arrived, holds this lock.
+		std::mutex consume;
 		std::vector<const CulledBatch*> arrived;  // by batch index
 		std::uint32_t received = 0;
 		// Null uses the run's bindings.
