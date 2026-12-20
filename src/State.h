@@ -434,6 +434,7 @@ public:
 		ProjectedTextureIsSRGB = 1 << 12,
 		GrassPBR = 1 << 13,
 		IsSecunda = 1 << 14,
+		HairNormalFlow = 1 << 15,  ///< Hair normal map holds the normal xy in RG and the flow xy in BA (HairSpecular)
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */

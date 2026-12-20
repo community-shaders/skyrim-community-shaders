@@ -1419,6 +1419,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float4 baseColor = 0;
 	float4 normal = 0;
 	float glossiness = 0;
+#	if defined(CS_HAIR_SHADING)
+	// A marked hair normal map (HairSpecular::NormalFlowMarker) holds the normal xy in RG and the flow xy in BA.
+	const bool hairNormalFlow = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::HairNormalFlow) != 0;
+	float2 packedHairFlow = 0;
+#	endif
 #	if defined(CS_SKIN)
 	SharedData::SkinData skinData = Skin::GetSkinData();
 #		if defined(CS_SKIN_SHADING)
@@ -1488,6 +1493,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	MESH_TV_SAMPLE_BIAS(normalColor, TexNormalSampler, SampNormalSampler, uv);
 #		if (defined(TRUE_PBR) || defined(CS_SKIN_SHADING)) && !defined(MODELSPACENORMALS)
 	normalColor.xyz = Math::ReconstructTwoChannelNormal(normalColor.xyz);
+#		endif
+#		if defined(CS_HAIR_SHADING)
+	if (hairNormalFlow) {
+		packedHairFlow = normalColor.zw;
+		normalColor.xyz = Math::ReconstructTwoChannelNormal(float3(normalColor.xy, 0.0f));
+		normalColor.w = 0.0f;  // A holds flow y, not a specular or reflection mask
+	}
 #		endif
 	normal = normalColor;
 #		if defined(TRUE_PBR)
@@ -1609,7 +1621,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float3 sampledHairFlow = 0;
 	bool useHairFlowMap = false;
-	if (HasBackLighting() && SharedData::hairSpecularSettings.Enabled) {
+	if (hairNormalFlow) {
+		sampledHairFlow = float3(packedHairFlow * 2.0f - 1.0f, 0.0f);
+		useHairFlowMap = true;
+	} else if (HasBackLighting() && SharedData::hairSpecularSettings.Enabled) {
+		// Without the marker, a back light texture larger than 32 px with nonzero RG is read as the flow map.
 		uint2 hairFlowDimensions = uint2(0, 0);
 		sampledHairFlow = float3(TexBackLightSampler.Sample(SampBackLightSampler, uv).xy, 0.5f);
 		TexBackLightSampler.GetDimensions(hairFlowDimensions.x, hairFlowDimensions.y);
@@ -1728,7 +1744,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	{
 		backLightColor = TexBackLightSampler.Sample(SampBackLightSampler, uv);
 #		if defined(CS_HAIR_SHADING)
-		if (useHairFlowMap) {
+		// The back light texture was the flow map; a marked mesh takes flow from its normal map instead.
+		if (useHairFlowMap && !hairNormalFlow) {
 			backLightColor = 0.0f;
 		}
 #		endif
