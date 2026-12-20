@@ -28,30 +28,49 @@
 
 void WaterEffects::SetupResources()
 {
-	ReleaseCausticsPipeline();
+	ReleaseReflectedCausticsResources();
 	auto device = globals::d3d::device;
 	auto context = globals::d3d::context;
 
+	// Existing underwater caustics texture: keep this independent of the reflected pass.
 	winrt::com_ptr<ID3D11Resource> causticsTexture;
 	DirectX::CreateDDSTextureFromFile(device, context, L"Data\\Shaders\\WaterEffects\\watercaustics.dds", causticsTexture.put(), causticsView.put());
 	Util::SetResourceName(causticsTexture.get(), "WaterEffects::Caustics");
 	Util::SetResourceName(causticsView.get(), "WaterEffects::Caustics SRV");
+	if (!device || !context || !causticsView)
+		return;
 
-	D3D11_SAMPLER_DESC samplerDesc = {};
-	samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-	samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-	samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
-	samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-	samplerDesc.MaxAnisotropy = 1;
-	samplerDesc.MinLOD = 0;
-	samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
-	DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, causticsSampler.put()));
-	Util::SetResourceName(causticsSampler.get(), "WaterEffects::Caustics Sampler");
+	// Reflected caustics are optional: any allocation/resource failure disables only this pass.
+	try {
+		D3D11_SAMPLER_DESC samplerDesc = {};
+		samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+		samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+		samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+		samplerDesc.MaxAnisotropy = 1;
+		samplerDesc.MinLOD = 0;
+		samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+		if (FAILED(device->CreateSamplerState(&samplerDesc, causticsSampler.put())) || !causticsSampler) {
+			logger::error("[WaterEffects] Failed to create reflected caustics sampler; reflected caustics disabled");
+			ReleaseReflectedCausticsResources();
+			return;
+		}
+		Util::SetResourceName(causticsSampler.get(), "WaterEffects::Caustics Sampler");
 
-	frameCB = new ConstantBuffer(ConstantBufferDesc<FrameCB>(), "WaterEffects::FrameCB");
-	pointLightCB = new ConstantBuffer(ConstantBufferDesc<PointLightCB>(), "WaterEffects::PointLightCB");
+		frameCB = new ConstantBuffer(ConstantBufferDesc<FrameCB>(), "WaterEffects::FrameCB");
+		pointLightCB = new ConstantBuffer(ConstantBufferDesc<PointLightCB>(), "WaterEffects::PointLightCB");
 
-	SetupWaterMask();
+		if (!SetupWaterMask()) {
+			logger::error("[WaterEffects] Failed to initialize reflected caustics mask; reflected caustics disabled");
+			ReleaseReflectedCausticsResources();
+		}
+	} catch (const std::exception& e) {
+		logger::error("[WaterEffects] Failed to initialize reflected caustics: {}", e.what());
+		ReleaseReflectedCausticsResources();
+	} catch (...) {
+		logger::error("[WaterEffects] Failed to initialize reflected caustics");
+		ReleaseReflectedCausticsResources();
+	}
 }
 
 namespace
@@ -330,20 +349,22 @@ namespace
 	}
 }
 
-void WaterEffects::SetupWaterMask()
+bool WaterEffects::SetupWaterMask()
 {
 	auto device = globals::d3d::device;
 	if (!device)
-		return;
+		return false;
 
 	if (!CreateMaskTexture(device, MaskResolution, DXGI_FORMAT_R32_FLOAT, "WaterEffects::WaterMask", "WaterEffects::WaterMask SRV",
 			true, waterMaskTex, waterMaskView))
-		return;
+		return false;
 
-	CreateMaskTexture(device, MaskSlots, DXGI_FORMAT_R32G32_FLOAT, "WaterEffects::WaterCellHeight", "WaterEffects::WaterCellHeight SRV",
-		false, waterCellHeightTex, waterCellHeightView);
-	CreateMaskTexture(device, MaskResolution, DXGI_FORMAT_R16G16_FLOAT, "WaterEffects::WaterVelocity", "WaterEffects::WaterVelocity SRV",
-		false, waterVelocityTex, waterVelocityView);
+	if (!CreateMaskTexture(device, MaskSlots, DXGI_FORMAT_R32G32_FLOAT, "WaterEffects::WaterCellHeight", "WaterEffects::WaterCellHeight SRV",
+			false, waterCellHeightTex, waterCellHeightView))
+		return false;
+	if (!CreateMaskTexture(device, MaskResolution, DXGI_FORMAT_R16G16_FLOAT, "WaterEffects::WaterVelocity", "WaterEffects::WaterVelocity SRV",
+			false, waterVelocityTex, waterVelocityView))
+		return false;
 	waterVelocityData.assign(static_cast<size_t>(MaskResolution) * MaskResolution, 0u);
 
 	// Sentinel, not zero (zero reads as water at Z = 0).
@@ -355,6 +376,7 @@ void WaterEffects::SetupWaterMask()
 	}
 	waterCellHeightSlotCell.fill(kMaskSlotEmpty);
 	waterMaskReady = false;
+	return true;
 }
 
 bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int a_cellY)
@@ -926,7 +948,7 @@ void WaterEffects::SnapshotWaterSurfaces()
 		if (!surfaceBounds(a_lhs, lhsMinX, lhsMaxX, lhsMinY, lhsMaxY) ||
 			!surfaceBounds(a_rhs, rhsMinX, rhsMaxX, rhsMinY, rhsMaxY))
 			return false;
-		constexpr float kBoundsTolerance = 64.0f;
+		constexpr float kBoundsTolerance = 1.0f;
 		return std::abs(lhsMinX - rhsMinX) <= kBoundsTolerance &&
 		       std::abs(lhsMaxX - rhsMaxX) <= kBoundsTolerance &&
 		       std::abs(lhsMinY - rhsMinY) <= kBoundsTolerance &&
@@ -1346,7 +1368,7 @@ namespace
 WaterEffects::~WaterEffects()
 {
 	StopBvhWorker();
-	ReleaseCausticsPipeline();
+	ReleaseReflectedCausticsResources();
 }
 
 void WaterEffects::EnsureBvhWorker()
@@ -2488,6 +2510,24 @@ void WaterEffects::ReleaseCausticsPipeline()
 	causticsResultHeight = 0;
 	causticsQueueCapacity = 0;
 	causticsPipelineFailed = false;
+}
+
+void WaterEffects::ReleaseReflectedCausticsResources()
+{
+	ReleaseCausticsPipeline();
+	causticsSampler = nullptr;
+	delete frameCB;
+	frameCB = nullptr;
+	delete pointLightCB;
+	pointLightCB = nullptr;
+	waterMaskTex = nullptr;
+	waterMaskView = nullptr;
+	waterCellHeightTex = nullptr;
+	waterCellHeightView = nullptr;
+	waterVelocityTex = nullptr;
+	waterVelocityView = nullptr;
+	std::vector<std::uint32_t>().swap(waterVelocityData);
+	waterMaskReady = false;
 }
 
 bool WaterEffects::EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a_height, std::uint32_t a_maxItems)

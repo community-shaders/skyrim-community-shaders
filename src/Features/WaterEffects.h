@@ -341,11 +341,12 @@ public:
 	bool causticsPipelineFailed = false;
 	std::atomic<bool> causticsPipelineResetPending{ false };
 	void ReleaseCausticsPipeline();
+	void ReleaseReflectedCausticsResources();
 	bool EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a_height, std::uint32_t a_maxItems);
 	void RenderCaustics(std::uint32_t a_dispatchX, std::uint32_t a_dispatchY);
 	void ClearShaderCache() override;
 
-	void SetupWaterMask();
+	bool SetupWaterMask();
 	void UpdateWaterMask();
 	// False = cell not usable yet (not loaded).
 	bool BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int a_cellY);
