@@ -2,6 +2,7 @@
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Features/Upscaling/LegacyRenderScale.h"
 
 #include "Utils/Zones.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
@@ -195,7 +196,7 @@ namespace SceneRenderer::Family
 	Viewport FrameViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias, bool a_shifted)
 	{
 		const auto shape = AdoptedShape(a_colour, a_depth);
-		const auto ratios = Snapshot::FrameCamera::ViewportRatios();
+		const auto ratios = LegacyRenderScale::ViewportRatios();
 		Viewport viewport;
 		viewport.rect = { 0, 0, static_cast<std::uint32_t>(static_cast<float>(shape.width) * ratios[0]),
 			static_cast<std::uint32_t>(static_cast<float>(shape.height) * ratios[1]) };

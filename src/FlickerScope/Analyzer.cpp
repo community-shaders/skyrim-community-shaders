@@ -1,5 +1,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Features/Upscaling/LegacyRenderScale.h"
+#include "RenderGraph/Frame/Variables.h"
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
 
@@ -214,7 +216,7 @@ namespace FlickerScope::Graph
 		Artifact artifact;
 		std::uint64_t nextArtifact = 0;
 		std::uint64_t injected = 0;
-		bool loggedRatios = false;
+		bool loggedSizes = false;
 		// Readback outcomes: commits the readback gave no stamp, reads of a stamp no frame has.
 		std::uint64_t unstamped = 0, unknownStamps = 0;
 		// Crops: what the newest readback asks for, frame-level windows waiting for their after frames, and the requests each crop
@@ -606,10 +608,15 @@ namespace FlickerScope::Graph
 		while (inst.stamps.size() > 64)
 			inst.stamps.erase(inst.stamps.begin());
 
-		const auto resolution = Snapshot::FrameCamera::DynamicResolution();
-		if (!std::exchange(inst.loggedRatios, true))
-			logger::info("[FlickerScope] {}: dynamic resolution {:.3f}x{:.3f} (locked {}), the first frame's eye {:.0f},{:.0f},{:.0f}", inst.desc.name,
-				resolution.ratios.width, resolution.ratios.height, resolution.locked, ids.eye[0], ids.eye[1], ids.eye[2]);
+		// Guest and D3D11 draw the world into the top-left part of display-sized targets.
+		const auto resolution = LegacyRenderScale::Current();
+		if (!std::exchange(inst.loggedSizes, true)) {
+			namespace Vars = RenderGraph::Frame::Vars;
+			const auto render = Vars::Adopted(Vars::RenderSize());
+			const auto display = Vars::Adopted(Vars::DisplaySize());
+			logger::info("[FlickerScope] {}: render {}x{}, display {}x{}, the first frame's eye {:.0f},{:.0f},{:.0f}", inst.desc.name, render.width,
+				render.height, display.width, display.height, ids.eye[0], ids.eye[1], ids.eye[2]);
+		}
 
 		const bool test = inst.contiguous >= gpu.slots && std::ranges::all_of(inst.cameras.begin(), inst.cameras.begin() + gpu.slots, [](const CameraSample& a_c) { return a_c.valid; });
 		const bool flag = test && inst.tested >= inst.desc.warmFrames;

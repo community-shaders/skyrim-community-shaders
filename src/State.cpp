@@ -1847,7 +1847,7 @@ float4 State::SharedBufferDim()
 {
 	auto size = Util::DisplaySize();
 	// Native mode's world draws into render-sized targets: its passes see the render size until the upscale.
-	if (RenderGraph::Frame::Vars::WorldAtRender() && !Snapshot::FrameCamera::FullResolution()) {
+	if (RenderGraph::Frame::Vars::WorldAtRender() && !Snapshot::FrameCamera::PastUpscale()) {
 		size = Util::ConvertToDynamic(size, true);
 		size = float2(std::round(size.x), std::round(size.y));
 	}

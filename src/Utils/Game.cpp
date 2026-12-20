@@ -1,4 +1,5 @@
 #include "Game.h"
+#include "Features/Upscaling/LegacyRenderScale.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
@@ -299,8 +300,8 @@ namespace Util
 
 	float2 ConvertToDynamic(float2 a_size, bool a_ignoreLock)
 	{
-		// The render frame's record in native (Snapshot::FrameCamera::DynamicResolution), the engine's state otherwise.
-		const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+		// The render frame's record in graph modes, the engine's state in D3D11.
+		const auto resolution = LegacyRenderScale::Current();
 		if (resolution.locked && !a_ignoreLock)
 			return a_size;
 		return float2(a_size.x * resolution.ratios.width, a_size.y * resolution.ratios.height);

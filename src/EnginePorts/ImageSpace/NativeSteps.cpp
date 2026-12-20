@@ -2,6 +2,7 @@
 // Render returns at once. Steps NativeStepNow declines stay the capture's.
 
 #include "EnginePorts/ImageSpace/NativeSteps.h"
+#include "Features/Upscaling/LegacyRenderScale.h"
 #include "EnginePorts/ImageSpace/ChainSteps.h"
 #include "EnginePorts/ImageSpace/Core.h"
 #include "EnginePorts/ImageSpace/Draws.h"
@@ -167,7 +168,7 @@ namespace RenderGraph::Engine::ImageSpace
 					return "more vertex constants than a table holds";
 				if (count > 1 && (!a_constants || a_rows < count - 1))
 					return "a param with too few vertex constants";
-				const auto resolution = Snapshot::FrameCamera::Addressing();
+				const auto resolution = LegacyRenderScale::Addressing();
 				const auto& target = manager->GetRenderTargetProperties(a_output);
 				const auto scaled = [](std::uint32_t a_size, float a_ratio) {
 					return static_cast<float>(static_cast<std::uint32_t>(static_cast<std::int64_t>(static_cast<float>(a_size) * a_ratio)));

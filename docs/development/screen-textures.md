@@ -64,7 +64,7 @@ In native mode every screen target before the upscale is the render size, and th
   water and snow targets and the reflections. A target at the engine's own size for the display takes its size for the render
   size, so half, quarter and reflection targets keep their proportions; one CS or another plugin sized otherwise scales with the
   screen.
-- The world's addressing ratios are 1 (`Snapshot::FrameCamera::Addressing`): `DynamicResolutionParams` of 1, viewports from
+- The world's addressing ratios are 1 (`LegacyRenderScale::Addressing`): `DynamicResolutionParams` of 1, viewports from
   the target, and `SharedData::BufferDim` the render size until the frame reaches full resolution, where it becomes the
   display size.
 - Feature targets sized by `Vars::WorldSize`: SSGI, Light Limit Fix's cluster grid, Screen-Space Shadows, Subsurface
