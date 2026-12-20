@@ -488,9 +488,11 @@ float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6
 /// Point-light landscape shadow: runs once per light, so it gets the point-light cell budget.
 float GetParallaxSoftShadowMultiplierTerrain(PS_INPUT input, float2 coords, float mipLevels[6], float3 L, float sh0, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
 {
+	// One return: fxc reports an early return here as an uninitialized variable (X4000).
+	float shadow = 1.0;
 	if (quality > 0.0)
-		return TerrainParallaxSoftShadow(input, coords, mipLevels, L, sh0, ParallaxShadowIterations(quality * ParallaxPointShadowQualityScale), noise, params, sharedOffset);
-	return 1.0;
+		shadow = TerrainParallaxSoftShadow(input, coords, mipLevels, L, sh0, ParallaxShadowIterations(quality * ParallaxPointShadowQualityScale), noise, params, sharedOffset);
+	return shadow;
 }
 
 /// Most taps the directional landscape shadow takes: the screen noise jitters them and TAA blends the rest.
@@ -499,9 +501,11 @@ static const uint TerrainShadowTaps = 6;
 /// Directional landscape shadow: evaluated once per pixel, at most TerrainShadowTaps taps.
 float EvaluateTerrainDirectionalParallaxShadowMultiplier(PS_INPUT input, float2 coords, float mipLevels[6], float3 lightDirection, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, float sh0)
 {
+	// One return: fxc reports an early return here as an uninitialized variable (X4000).
+	float shadow = 1.0;
 	if (quality > 0.0)
-		return TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, sh0, min(ParallaxShadowIterations(quality), TerrainShadowTaps), noise, params, sharedOffset);
-	return 1.0;
+		shadow = TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, sh0, min(ParallaxShadowIterations(quality), TerrainShadowTaps), noise, params, sharedOffset);
+	return shadow;
 }
 
 #endif  // EXTENDED_MATERIALS_TERRAIN_HLSLI
