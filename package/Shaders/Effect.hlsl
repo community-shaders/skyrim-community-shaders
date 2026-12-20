@@ -984,7 +984,11 @@ PS_OUTPUT main(PS_INPUT input)
 	} else
 #	endif
 	{
-#	if !defined(MOTIONVECTORS_NORMALS)
+#	if defined(DEFERRED) && defined(MEMBRANE) && !defined(ADDBLEND)
+		// Deferred output is fogged by the scene composite (ISSAOComposite), as Lighting leaves it to;
+		// fogging each overlapping membrane as well compounds the fog into bright streaks.
+		fogMul.xyz = 1.0;
+#	elif !defined(MOTIONVECTORS_NORMALS)
 		float fogFactor = input.FogParam.w;
 		float3 fogColor = input.FogParam.xyz;
 #		if defined(IBL)
