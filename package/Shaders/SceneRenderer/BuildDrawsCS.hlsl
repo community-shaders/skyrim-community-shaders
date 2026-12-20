@@ -906,19 +906,22 @@ void StageForwardKey(RWByteAddressBuffer sequences, uint a_slot, uint a_object)
 }
 
 // Appends a deferred range object's draw to its set index's bucket in each deferred range. Pooled, the slot as instance, as the plain
-// main buckets' draws. One draw of the input's geometry: deferred families draw unskinned shapes.
-void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry, uint a_streamIndex)
+// main buckets' draws. Deferred families draw unskinned shapes: one draw of the input's geometry, or for a ranged shape (sub-index LOD
+// water) one draw per drawn range along its chain, and none while the engine has every segment off, as the engine draws it.
+void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry, uint a_partitions, uint a_streamIndex)
 {
+	if (a_partitions == kNoPartitions)
+		return;
 	ByteAddressBuffer geometries = ResourceDescriptorHeap[GeometriesBuffer];
 	RWByteAddressBuffer sequences = ResourceDescriptorHeap[SequencesIndex];
 	RWByteAddressBuffer count = ResourceDescriptorHeap[CountIndex];
 	RWByteAddressBuffer classCounts = ResourceDescriptorHeap[ClassCountsIndex];
 	ByteAddressBuffer poolFirsts = ResourceDescriptorHeap[PoolFirstsIndex];
-	const uint geometryOffset = a_geometry * kGeometryStride;
-	const uint4 vertexBuffer = geometries.Load4(geometryOffset);
-	const uint4 indexBuffer = geometries.Load4(geometryOffset + 16);
-	const uint firstIndex = geometries.Load(geometryOffset + 32);
-	const uint4 stream = a_streamIndex != kNoStream ? geometries.Load4(a_streamIndex * kGeometryStride) : vertexBuffer;
+	const bool chain = (a_partitions & kPartitionChain) != 0;
+	// As the main draws' walk: the cap keeps a stale or cyclic chain from walking 32767 links.
+	const uint links = chain ? min(a_partitions & kPartitionChainCount, 1024u) : 1u;
+	const bool streamed = a_streamIndex != kNoStream;
+	const uint4 streamBuffer = streamed ? geometries.Load4(a_streamIndex * kGeometryStride) : uint4(0, 0, 0, 0);
 	uint scratch;
 	bool any = false;
 	[loop] for (uint r = 0; r < kDeferredRanges; ++r) {
@@ -929,14 +932,22 @@ void AppendDeferred(uint a_set, uint4 a_rows, uint a_objectWord, uint a_geometry
 		if (!PlainBucketOf(kDeferredSection + r, a_set, bucket, range, countWord))
 			continue;  // the set index does not draw in this range
 		any = true;
-		uint taken;
-		classCounts.InterlockedAdd(countWord * 4, 1, taken);
-		if (taken >= range.y) {
-			count.InterlockedAdd(kCountDeferredDropped, 1, scratch);
-			continue;
+		uint geometry = a_geometry;
+		[loop] for (uint link = 0; link < links && geometry != kNoPartition; ++link) {
+			const uint geometryOffset = geometry * kGeometryStride;
+			uint taken;
+			classCounts.InterlockedAdd(countWord * 4, 1, taken);
+			if (taken >= range.y) {
+				count.InterlockedAdd(kCountDeferredDropped, 1, scratch);
+			} else {
+				const uint4 vertexBuffer = geometries.Load4(geometryOffset);
+				const uint4 indexBuffer = geometries.Load4(geometryOffset + 16);
+				const uint firstIndex = geometries.Load(geometryOffset + 32);
+				StoreShadowSequence(sequences, range.x + taken, taken, a_rows, a_objectWord, vertexBuffer, streamed ? streamBuffer : vertexBuffer, indexBuffer,
+					indexBuffer.w, firstIndex, poolFirsts.Load(geometry * 4));
+			}
+			geometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextPartition
 		}
-		StoreShadowSequence(sequences, range.x + taken, taken, a_rows, a_objectWord, vertexBuffer, stream, indexBuffer, indexBuffer.w, firstIndex,
-			poolFirsts.Load(a_geometry * 4));
 	}
 	// A deferred input whose set index has no bucket anywhere is drawn by nobody.
 	if (!any)
@@ -1474,7 +1485,7 @@ void BuildInput(uint draw, DrawInputWords a_words)
 		const bool deferredCulled = deferredVerdict != kVisibilityVisible;
 		visibility.Store(objectIndex * 4, (VisibilityStamp << kVisibilityStampShift) | deferredVerdict | (deferredCulled ? 0u : kVisibilityColourDrawn));
 		if (!deferredCulled)
-			AppendDeferred(input.x, RowsOf(rowsWord), objectWord, input.z, a_words.words[2].w);
+			AppendDeferred(input.x, RowsOf(rowsWord), objectWord, input.z, a_words.words[2].z, a_words.words[2].w);
 		return;
 	}
 

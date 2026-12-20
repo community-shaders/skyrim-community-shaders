@@ -176,18 +176,24 @@ static sl::Result cs_RecordFrameGenInputs(uint32_t a_renderWidth, uint32_t a_ren
 	using RenderGraph::Engine::Native::ExternalImageInfo;
 	*a_queued = false;
 	sl::FrameToken* token = RenderFrameToken();
-	if (!token)
+	if (!token) {
+		Streamline::NoteFrameGenSkip("Streamline gave no frame token");
 		return sl::Result::eOk;
+	}
 	// One prepare a frame.
 	static uint32_t s_queuedFrame = UINT32_MAX;
 	const uint32_t frame = g_sl.renderFrameId.load(std::memory_order_acquire);
-	if (s_queuedFrame == frame)
+	if (s_queuedFrame == frame) {
+		Streamline::NoteFrameGenSkip("the render frame's id was already prepared");
 		return sl::Result::eOk;
+	}
 	// Frame generation's own viewport, apart from the upscalers' tags and constants.
 	const sl::ViewportHandle viewport{ 1 };
 	sl::Constants consts;
-	if (!cs_BuildConstants(consts, a_outputWidth, a_outputHeight, a_jitterX, a_jitterY))
+	if (!cs_BuildConstants(consts, a_outputWidth, a_outputHeight, a_jitterX, a_jitterY)) {
+		Streamline::NoteFrameGenSkip("the camera constants are not finite");
 		return sl::Result::eOk;
+	}
 	if (const sl::Result constantsRes = g_sl.slSetConstants(consts, *token, viewport); constantsRes != sl::Result::eOk) {
 		logger::error("[Streamline] slSetConstants failed for viewport 1 (result {})", static_cast<int>(constantsRes));
 		return constantsRes;
@@ -239,8 +245,10 @@ static sl::Result cs_RecordFrameGenInputs(uint32_t a_renderWidth, uint32_t a_ren
 		}
 		return true;
 	};
-	if (!ORGUpscaling::Get().QueueFrameGenInputs("Streamline FSR-FG inputs", std::move(record), a_depthCopy))
+	if (!ORGUpscaling::Get().QueueFrameGenInputs("Streamline FSR-FG inputs", std::move(record), a_depthCopy)) {
+		Streamline::NoteFrameGenSkip("the UI stage's schedule holds no inputs pass for this frame's textures yet");
 		return sl::Result::eOk;
+	}
 	static std::once_flag logged;
 	std::call_once(logged, [] { logger::info("[Streamline] FSR-FG's inputs are the UI stage's pass"); });
 	*a_queued = true;
@@ -350,8 +358,10 @@ bool Streamline::EvaluateFSRFrameGen(ID3D11Resource* a_depth, ID3D11Resource* a_
 	// "Hazard: external Vulkan work directly after a graph epoch"). The interop ring below runs only without the graph.
 	if (!initialized || !featureFSRFG)
 		return false;
-	if (!a_depth || !a_motionVectors || !a_hudlessColor)
+	if (!a_depth || !a_motionVectors || !a_hudlessColor) {
+		NoteFrameGenSkip("no depth, motion vectors or hudless colour");
 		return false;
+	}
 
 	// Graph modes: the UI stage's pass after the hudless copy. Plain D3D11 mode keeps the interop ring below.
 	if (ORGUpscaling::Get().RecordsFrameGenInputs()) {
@@ -414,8 +424,10 @@ bool Streamline::EnsureFSRFGPresentState()
 			s_lastPrepared = prepared;
 			if (prepared)
 				logger::info("[Streamline] FSR-FG interpolation inputs restored");
-			else
-				logger::warn("[Streamline] FSR-FG has no interpolation inputs - discarding prepared frames");
+			else {
+				const char* reason = g_sl.fsrfgSkipReason.load(std::memory_order_acquire);
+				logger::warn("[Streamline] FSR-FG has no interpolation inputs - discarding prepared frames: {}", reason ? reason : "unknown");
+			}
 		}
 	}
 

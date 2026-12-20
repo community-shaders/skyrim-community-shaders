@@ -1,0 +1,29 @@
+# A plugin that draws under a menu's movie, as Main Menu Video does, without the mod: CS_TEST_MENU_UNDERLAY hooks the main menu's
+# PostDisplay through a stub in no module and draws full-screen opaque magenta on the engine's context before the menu's movie.
+# The shot must show the main menu's buttons and text over the magenta, with no magenta over them, as on plain D3D11.
+# Compose it: native-vulkan+compat-menu-underlay, guest+compat-menu-underlay.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "Start On Save"]
+
+[env]
+CS_TEST_MENU_UNDERLAY = "1"
+
+[[steps]]
+at = "main-menu"
+frames = 240
+do = "shot"
+arg = "main-menu"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "main-menu"
+shots = ["main-menu"]

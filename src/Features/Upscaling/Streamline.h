@@ -211,6 +211,12 @@ public:
 	bool EnsureFSRFGPresentState();
 
 	/**
+	 * @brief Notes why the current render frame prepares no FSR-FG inputs, for the warning when the inputs stop. a_reason must be a
+	 * string literal. Render thread.
+	 */
+	static void NoteFrameGenSkip(const char* a_reason);
+
+	/**
 	 * @brief The presenter's torn-down step, between the swap chain's destruction and creation: FFX's swap chain teardown and
 	 * the frame generation features' load changes, which Streamline allows only while no swap chain exists.
 	 */

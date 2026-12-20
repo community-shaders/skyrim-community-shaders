@@ -732,10 +732,77 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		FinishDisplay();
 	}
 
+	namespace
+	{
+		/** @brief The UI layer QueueForeignLayer set for the next BeginDisplay. Render owner. */
+		winrt::com_ptr<ID3D11ShaderResourceView> g_foreignLayer;
+
+		/**
+		 * @brief Draws a UI layer over the display's whole viewport: the colour matrix filter at the identity, which passes the texture
+		 * through, with the filters' normal blend, which takes premultiplied colour. The viewport's part of the buffer GFx lays the
+		 * display out for reads the same part of the layer, which covers the screen. A render texture's display has no such buffer and
+		 * draws none.
+		 */
+		void EmitForeignLayer(ID3D11ShaderResourceView* a_view)
+		{
+			auto& capture = Current();
+			const float layoutWidth = capture.display.layout[0], layoutHeight = capture.display.layout[1];
+			if (!a_view || layoutWidth <= 0.0f || layoutHeight <= 0.0f)
+				return;
+			const float* viewport = capture.display.viewport;
+			const float u0 = viewport[0] / layoutWidth, v0 = viewport[1] / layoutHeight;
+			const float u1 = (viewport[0] + viewport[2]) / layoutWidth, v1 = (viewport[1] + viewport[3]) / layoutHeight;
+			// Clip space directly: the identity matrix, corners at the viewport's edges.
+			FilterRecord record{};
+			const float corners[4][6] = {
+				{ -1.0f, 1.0f, 0.0f, 1.0f, u0, v0 },
+				{ 1.0f, 1.0f, 0.0f, 1.0f, u1, v0 },
+				{ -1.0f, -1.0f, 0.0f, 1.0f, u0, v1 },
+				{ 1.0f, -1.0f, 0.0f, 1.0f, u1, v1 },
+			};
+			constexpr int kOrder[6] = { 0, 1, 2, 2, 1, 3 };
+			for (int i = 0; i < 6; ++i)
+				std::memcpy(record.vertices[i], corners[kOrder[i]], sizeof(record.vertices[i]));
+			for (int i = 0; i < 4; ++i) {
+				record.mvp[i][i] = 1.0f;
+				record.cxmul[i][i] = 1.0f;
+			}
+
+			std::int32_t index = 0;
+			if (const auto found = capture.textureIndex.find(a_view); found != capture.textureIndex.end()) {
+				index = found->second;
+			} else {
+				a_view->AddRef();
+				index = static_cast<std::int32_t>(capture.display.textures.size());
+				capture.display.textures.push_back(a_view);
+				capture.textureIndex.emplace(a_view, index);
+			}
+			Command command{};
+			command.kind = Command::Kind::Draw;
+			command.state.vertexKind = 0;
+			command.state.pixelKind = 0;
+			command.state.filter = 23;
+			command.state.blend = 9;  // normal, source factor One
+			command.state.stencil = Stencil::Off;
+			command.textures[0] = index;
+			command.samplers[0] = command.samplers[1] = 3;  // clamp, linear
+			command.record = capture.display.Append(&record, sizeof(record), 16);
+			command.vertexCount = 6;
+			capture.display.commands.push_back(command);
+		}
+	}
+
+	void QueueForeignLayer(winrt::com_ptr<ID3D11ShaderResourceView> a_view)
+	{
+		g_foreignLayer = std::move(a_view);
+	}
+
 	Begun TranslateBeginDisplay(RendererState& a_state, std::uint32_t a_background, const Viewport& a_viewport, float a_x0, float a_x1, float a_y0, float a_y1,
 		const DisplayTargets* a_targets)
 	{
 		auto& capture = Current();
+		// A queued UI layer belongs to this display alone.
+		const auto foreignLayer = std::exchange(g_foreignLayer, nullptr);
 		if (capture.active) {
 			// A display without EndDisplay: its last segment is drawn now.
 			FinishCapture(a_state);
@@ -787,6 +854,9 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		ComputeView(a_state, a_viewport, a_x0, a_x1, a_y0, a_y1);
 		if (UiTrace::On())
 			UiTrace::BeginDisplay(capture.display, a_state.videoModeSet);
+		// Other plugins' draws made before this display: under its background and movie.
+		if (foreignLayer)
+			EmitForeignLayer(foreignLayer.get());
 
 		// The background is the frame rectangle in its colour, with the identity matrix left set.
 		if (reinterpret_cast<const std::uint8_t*>(&a_background)[3] != 0) {

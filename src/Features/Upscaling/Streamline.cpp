@@ -734,4 +734,10 @@ void Streamline::BeginRenderFrame()
 	g_sl.renderFrameId.store(id, std::memory_order_release);
 	g_sl.dlssgTaggedThisFrame = false;
 	g_sl.fsrfgPreparedThisFrame.store(false, std::memory_order_release);
+	g_sl.fsrfgSkipReason.store("the frame ran no world post-processing (no scene rendered)", std::memory_order_release);
+}
+
+void Streamline::NoteFrameGenSkip(const char* a_reason)
+{
+	g_sl.fsrfgSkipReason.store(a_reason, std::memory_order_release);
 }

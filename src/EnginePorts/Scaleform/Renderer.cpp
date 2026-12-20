@@ -222,6 +222,10 @@ namespace RenderGraph::Engine::Scaleform
 					TranslateSetDisplayTarget(c.a >= 0 ? &a_stream.targets[c.a] : nullptr);
 				}
 				break;
+			case UiOp::ForeignLayer:
+				// Other plugins' draws made before the next display, which draws them under its movie.
+				QueueForeignLayer(Tripwire::ForeignDraws::UiLayerView(c.a));
+				break;
 			}
 		}
 
@@ -309,6 +313,7 @@ namespace RenderGraph::Engine::Scaleform
 
 		thread_local UiMode t_uiMode = UiMode::None;
 
+		/** @brief The UI mode for a DrawInterface, which is also the scope of other plugins' UI layers (ForeignDraws::BeginUiLayers). */
 		struct UiModeScope
 		{
 			explicit UiModeScope(UiMode a_mode) :
@@ -317,6 +322,7 @@ namespace RenderGraph::Engine::Scaleform
 			UiModeScope(const UiModeScope&) = delete;
 			UiModeScope& operator=(const UiModeScope&) = delete;
 			UiMode previous;
+			Tripwire::ForeignDraws::UiLayerScope layers;
 		};
 
 		std::atomic<std::uint64_t> g_strayCalls{ 0 };  // GFx calls on the render owner outside DrawInterface
@@ -462,12 +468,17 @@ namespace RenderGraph::Engine::Scaleform
 			if (NativeUi()) {
 				if (!Mirroring())
 					return;
+				// Other plugins' draws made since the last display go under this one. A repeated render cuts them too, and its stream
+				// already places the layers.
+				const int foreignLayer = renderTexture ? -1 : Tripwire::ForeignDraws::CutUiLayer();
 				const bool videoMode = UiResources::VideoModeSet();
 				if (videoMode)
 					Rec().world = nullptr;  // BeginDisplay resets the world matrix
 				if (!Recording())
 					return;
 				auto& stream = Stream();
+				if (foreignLayer >= 0)
+					stream.Add(UiOp::ForeignLayer).a = foreignLayer;
 				DisplayTargets targets;
 				std::int32_t targetIndex = -1;
 				// A record-only producer reads no engine state: the replay reads the engine's targets, and the stream keeps GFx's
@@ -491,6 +502,10 @@ namespace RenderGraph::Engine::Scaleform
 				original(a_renderer, a_background, a_viewport, a_x0, a_x1, a_y0, a_y1);
 				return;
 			}
+			// Other plugins' draws made since the last display go under this one.
+			if (!renderTexture)
+				if (const int layer = Tripwire::ForeignDraws::CutUiLayer(); layer >= 0)
+					QueueForeignLayer(Tripwire::ForeignDraws::UiLayerView(layer));
 			auto& state = FieldState(a_renderer);
 			DisplayTargets targets;
 			const bool haveTargets = ReadTargets(a_renderer, targets, renderTexture);
@@ -1176,10 +1191,12 @@ namespace RenderGraph::Engine::Scaleform
 				if (Native::RenderThread::InInterfaceRedirect())
 					return;
 				if (!NativeUi()) {
-					if (FrameAnchors::IsRenderOwner()) {
-						BookPreDisplay::RunDue();
-						MapPreDisplay::RunDue();
-					}
+					if (!FrameAnchors::IsRenderOwner())
+						return func(a_manager);
+					BookPreDisplay::RunDue();
+					MapPreDisplay::RunDue();
+					// Other plugins' draws in menus' PostDisplay hooks go under the movies displayed after them.
+					const Tripwire::ForeignDraws::UiLayerScope layers;
 					return func(a_manager);
 				}
 				if (!FrameAnchors::IsRenderOwner())

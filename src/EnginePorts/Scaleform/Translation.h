@@ -297,6 +297,14 @@ namespace RenderGraph::Engine::Scaleform::Translation
 	Begun TranslateBeginDisplay(RendererState& a_state, std::uint32_t a_background, const Viewport& a_viewport, float a_x0, float a_x1, float a_y0, float a_y1,
 		const DisplayTargets* a_targets);
 
+	/**
+	 * @brief Render owner: a texture of other plugins' draws (a UI layer, ForeignDraws::UiLayerView) that the next BeginDisplay draws
+	 * first, under its background and movie, as the engine would have shown draws made before that display. It covers the screen:
+	 * the display's viewport reads the matching part of it. The texture holds premultiplied colour at the swap chain's size. A null
+	 * view, a display that is refused, empty or a render texture's, drops it.
+	 */
+	void QueueForeignLayer(winrt::com_ptr<ID3D11ShaderResourceView> a_view);
+
 	/** @brief EndDisplay on the render owner: the last segment is drawn. */
 	void TranslateEndDisplay(RendererState& a_state);
 

@@ -47,6 +47,13 @@
  * draws the newest finished texture full-screen on its background draw list, so plugins' overlays show a frame or two late. A
  * ring texture is reused only after the GPU finished the frames that read it.
  *
+ * A plugin may draw during a menu's display, in a PostDisplay hook (Main Menu Video plays its video there). The engine draws the
+ * menus' movies in that order, so those draws belong under the movies displayed after them, not over everything. Inside a UI
+ * scope (BeginUiLayers: DrawInterface, native's UI producer) the thread's list is cut where a display starts, and the draws before
+ * it become a UI layer. Each layer runs alone into the overlay target at the present and is copied into a texture of its own (a
+ * ring like the top overlay's in native mode, one texture in guest mode), which the display draws under its movie
+ * (Scaleform's ForeignLayer op). Draws outside a scope and after its last display stay in the top overlay.
+ *
  * CS_FOREIGN_DRAWS=0 turns it off (the draws are dropped, as before).
  */
 namespace RenderGraph::Engine::Tripwire::ForeignDraws
@@ -110,7 +117,10 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 	/** @brief An Unmap: true when it closed a map this thread made on its deferred context. */
 	bool Unmap(ID3D11Resource* a_resource, UINT a_subresource);
 
-	/** @brief The calling thread's frame boundary: its list ends and becomes the one presents run. */
+	/**
+	 * @brief The calling thread's frame boundary: its list ends and, after the pieces cut before UI scopes since the last boundary,
+	 * becomes what presents run into the top overlay.
+	 */
 	void EndThreadFrame();
 
 	/**
@@ -225,6 +235,50 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws
 
 	/** @brief CS's ImGui resolver: the descriptor of a ring texture DrawNativeOverlay drew. False for any other texture. */
 	bool ResolveNativeOverlay(std::uint64_t a_texture, std::uint32_t& a_index, std::shared_ptr<const void>& a_owner);
+
+	/** @brief The most UI layers one UI stream places (CutUiLayer). */
+	inline constexpr int kMaxUiLayers = 4;
+
+	/**
+	 * @brief The calling thread starts recording a UI stream (DrawInterface or native's UI producer). A plugin that draws in a
+	 * menu's PostDisplay hook draws under the movies the engine displays after it, so its draws in the scope become UI layers placed
+	 * in the stream (CutUiLayer). Draws the thread recorded before the scope stay in the top overlay. Scopes nest; the outer one counts.
+	 */
+	void BeginUiLayers();
+
+	/**
+	 * @brief At the start of a display on the screen, inside BeginUiLayers' scope: the calling thread's draws since the last cut
+	 * become the next UI layer, which the display draws under its movie. Returns the layer's index, or -1 when the thread drew
+	 * nothing since, a map is open on its list, or the scope has kMaxUiLayers layers already. Later draws then stay in the top
+	 * overlay.
+	 */
+	int CutUiLayer();
+
+	/**
+	 * @brief Ends BeginUiLayers' scope: the layers cut in it replace the ones shown, and a layer the scope did not cut goes. Draws
+	 * after the last cut stay in the open list, which the thread's boundary ends into the top overlay, over every movie.
+	 */
+	void EndUiLayers();
+
+	/** @brief BeginUiLayers and EndUiLayers for a scope. */
+	struct UiLayerScope
+	{
+		UiLayerScope() { BeginUiLayers(); }
+		~UiLayerScope() { EndUiLayers(); }
+		UiLayerScope(const UiLayerScope&) = delete;
+		UiLayerScope& operator=(const UiLayerScope&) = delete;
+	};
+
+	/**
+	 * @brief Render owner, where a display starts: a view of UI layer a_index's newest finished texture, or null when it has none.
+	 * The texture holds premultiplied colour at the swap chain's size. Like the top overlay it shows a frame or two late. Native mode:
+	 * a view on the side device that ResolveNativeUiLayer turns into native's descriptor; the texture stays until the GPU finished
+	 * the frame that reads it. Guest mode: a DXVK view, written at the present (Composite).
+	 */
+	winrt::com_ptr<ID3D11ShaderResourceView> UiLayerView(int a_index);
+
+	/** @brief Native mode: the descriptor of a view UiLayerView returned. False for any other view. Render thread. */
+	bool ResolveNativeUiLayer(const ID3D11ShaderResourceView* a_view, std::uint32_t& a_index, std::shared_ptr<const void>& a_owner);
 
 	/** @brief Registers the main thread's boundary at the game update's end. At load (PostPostLoad). */
 	void Install();

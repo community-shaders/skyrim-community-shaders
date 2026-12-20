@@ -1520,7 +1520,10 @@ void Upscaling::AroundEndOfFrame(const std::function<void()>& a_effects)
 		                      FrameGen::Controller::GetSingleton()->IsFSRPresenterReady();
 		if (presenterReady && fsrReady)
 			upscaling.PrepareFrameGeneration(upscaling.CaptureHudlessColor());
-	}
+		else
+			Streamline::NoteFrameGenSkip("the presenter is not ready");
+	} else if (!windowUsable)
+		Streamline::NoteFrameGenSkip("the game window is not the foreground window, or is minimized or being resized");
 
 	Util::SetTemporal(false);
 }
