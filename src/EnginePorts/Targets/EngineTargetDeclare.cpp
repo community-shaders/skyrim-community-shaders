@@ -163,7 +163,8 @@ namespace RenderGraph::Engine::Targets
 		*/
 		bool RenderSizedColour(std::uint32_t a_index, bool a_copy)
 		{
-			if (a_copy || !Native::Active())
+			// With the world at the render size every world target's shape is already the render size (Targets::WorldShapes).
+			if (a_copy || !Native::Active() || Frame::Vars::WorldAtRender())
 				return false;
 			switch (a_index) {
 			case RT::kRAW_WATER:

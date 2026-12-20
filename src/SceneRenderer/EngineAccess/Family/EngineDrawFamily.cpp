@@ -175,7 +175,16 @@ namespace SceneRenderer::Family
 
 	Viewport MenuViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias)
 	{
-		const auto shape = AdoptedShape(a_colour, a_depth);
+		namespace Vars = ::RenderGraph::Frame::Vars;
+		auto shape = AdoptedShape(a_colour, a_depth);
+		// kMAIN and main depth stand for the display pair after the upscale (Targets::DisplayTwinOf), which is display-sized.
+		const bool main = a_colour >= 0 ? a_colour == static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN) :
+		                                  a_depth == static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
+		if (main && Vars::WorldAtRender()) {
+			const auto display = Vars::Adopted(Vars::DisplaySize());
+			shape.width = display.width;
+			shape.height = display.height;
+		}
 		Viewport viewport;
 		viewport.rect = { 0, 0, static_cast<std::uint32_t>(shape.width), static_cast<std::uint32_t>(shape.height) };
 		viewport.depthRange[0] = 0.0f;

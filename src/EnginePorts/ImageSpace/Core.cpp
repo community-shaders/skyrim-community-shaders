@@ -983,7 +983,7 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto shift = mip == AnchorPasses::kAllMips ? 0u : mip;
 		const float width = static_cast<float>((std::max)(a_spec.width >> shift, 1u));
 		const float height = static_cast<float>((std::max)(a_spec.height >> shift, 1u));
-		const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+		const auto resolution = Snapshot::FrameCamera::Addressing();
 		// A StepArea::Dynamic step draws the whole output while dynamic resolution is locked, as UpdateViewPort(0, 0, false) gives it,
 		// and when its native step reads the image unscaled (NativePost's dynamicViewport).
 		if (a_spec.followsLock && (resolution.locked || StepSource::WholeOutput()))

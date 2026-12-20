@@ -106,6 +106,17 @@ namespace Snapshot::FrameCamera
 	*/
 	Resolution DynamicResolution();
 
+	/**
+	* @brief The ratios that say how much of a screen target the frame's passes address: DynamicResolution, but ratios of 1 when native
+	* mode's world draws at the render size (Frame::Vars::WorldAtRender), where every world target is the render size and every
+	* target after the upscale the display size. Shader DR rows, viewports and half-texel offsets read this; render-area maths
+	* (Util::ConvertToDynamic) reads DynamicResolution.
+	*/
+	Resolution Addressing();
+
+	/** @brief Graph modes: whether the upscaler or PostDisplay has set the render frame back to full resolution. Plain D3D11: true. */
+	bool FullResolution();
+
 	/** @brief Graph modes: the world from here on draws at the frame's ratios (false) or at full size (true). Render owner. Else nothing. */
 	void SetLocked(bool a_locked);
 

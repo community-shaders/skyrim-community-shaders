@@ -295,7 +295,8 @@ namespace DCLF::Features::ShadowMask::Native
 				static REL::Relocation<RE::BSGraphics::RenderTargetManager*> targets{ REL::Offset(Address::kRenderTargets) };
 				const auto& live = targets->GetRenderTargetProperties(kShadowMaskTarget);
 				const auto adopted = ::RenderGraph::Frame::Vars::Adopted(::RenderGraph::Frame::Vars::EngineTargetShapes()).colours[kShadowMaskTarget];
-				const bool world = a_view == View::World;
+				// With the world at the render size the menu's mask fills the render-sized target too.
+				const bool world = a_view == View::World || ::RenderGraph::Frame::Vars::WorldAtRender();
 				const struct
 				{
 					std::uint32_t width, height;

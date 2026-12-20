@@ -1348,7 +1348,7 @@ namespace RenderGraph::Engine::ImageSpace
 		auto& chain = Chain();
 		// Kept across frames so a frame whose bloom lags reads the last bloom, not an unwritten transient.
 		DeclareKept(chain.bloom, T::kHDR_BLOOM, "ImageSpace::Bloom");
-		const auto temporalDependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineImageSpace(), Frame::Vars::UpscaleMethod());
+		const auto temporalDependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineTargetShapes(), Frame::Vars::EngineImageSpace(), Frame::Vars::UpscaleMethod());
 		for (std::uint32_t i = 0; i < chain.taaHistory.size(); ++i)
 			DeclareKept(chain.taaHistory[i], fmt::format("ImageSpace::TAAHistory{}", i), temporalDependencies,
 				[](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) {
@@ -1385,7 +1385,7 @@ namespace RenderGraph::Engine::ImageSpace
 		for (const auto& target : chain.adapt)
 			PublishedResources::Publish(*target.texture);
 		// The ratios are no dependency: the VL composite's render-size viewport is latched at each draw.
-		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::HdrOutputTarget(), Frame::Vars::EngineImageSpace(), Frame::Vars::UpscaleMethod());
+		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineTargetShapes(), Frame::Vars::HdrOutputTarget(), Frame::Vars::EngineImageSpace(), Frame::Vars::UpscaleMethod());
 		chain.group.Declare(kChainParts, dependencies, [](const Frame::Inputs& a_in) { return ChainKeyOf(a_in); },
 			[](ChainBuild& a_build) { BuildChainSteps(a_build); });
 	}

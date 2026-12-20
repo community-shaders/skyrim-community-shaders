@@ -587,7 +587,8 @@ namespace SceneRenderer
 		if (!host || !resources || Scene::FrameView::Get().NotDrawingYet())
 			return;
 		namespace Vars = RenderGraph::Frame::Vars;
-		const auto display = Vars::Adopted(Vars::DisplaySize());
+		// The colour pass's size: kMAIN's (Vars::WorldSize).
+		const auto display = Vars::WorldAtRender() ? Vars::Adopted(Vars::RenderSize()) : Vars::Adopted(Vars::DisplaySize());
 		if (!display.width || !display.height)
 			return;
 		const auto at = [&](const Resources& a_resources) { return a_resources.width == display.width && a_resources.height == display.height; };

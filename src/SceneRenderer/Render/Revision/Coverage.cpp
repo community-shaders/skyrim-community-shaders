@@ -115,7 +115,8 @@ namespace SceneRenderer
 			if (!a_versions.variables)
 				return;
 			const auto shapes = Vars::Lane::ValueIn(*a_versions.variables, Vars::EngineTargetShapes());
-			const auto ratios = Vars::Lane::ValueIn(*a_versions.variables, Vars::DynamicRatios());
+			// With the world at the render size kMAIN is the render size and the world addresses all of it.
+			const auto ratios = Vars::WorldAtRender() ? Vars::Ratios{} : Vars::Lane::ValueIn(*a_versions.variables, Vars::DynamicRatios());
 			const auto& target = a_depth ? shapes.depths[static_cast<std::size_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN)] :
 			                               shapes.colours[static_cast<std::size_t>(RE::RENDER_TARGETS::kMAIN)];
 			a_out.width = static_cast<std::uint32_t>(static_cast<float>(target.width) * ratios.x);

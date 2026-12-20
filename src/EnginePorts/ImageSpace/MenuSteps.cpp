@@ -272,7 +272,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	void DeclareMenuSteps()
 	{
-		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineImageSpace());
+		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineTargetShapes(), Frame::Vars::EngineImageSpace());
 		Menu().group.Declare(kMenuParts, dependencies, [](const Frame::Inputs& a_in) { return MenuKeyOf(a_in); },
 			[](MenuBuild& a_build) { BuildMenuSteps(a_build); });
 	}
