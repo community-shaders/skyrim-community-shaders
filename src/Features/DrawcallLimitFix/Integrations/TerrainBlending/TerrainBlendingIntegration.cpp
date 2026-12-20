@@ -22,11 +22,10 @@ namespace DCLF::Integrations::TerrainBlending
 		// Classification takes it once per pass and a change drops the verdicts.
 		bool DefersTerrain()
 		{
-			// On the graph path, the adopted Enabled the frame follows, so DCLF defers terrain in the frames Terrain Blending draws it.
-			const auto& terrainBlending = globals::features::terrainBlending;
-			if (!terrainBlending.loaded)
-				return false;
-			return terrainBlending.FrameEnabled();
+			// The test Terrain Blending's own depth pass and replay make: the adopted Enabled the frame follows, without the terrain
+			// virtual texture. While DCLF draws the world its depth pass leaves the virtual texture off (DCLF's land and objects never
+			// read it), so this follows the adopted Enabled.
+			return globals::features::terrainBlending.BlendsDepth();
 		}
 
 		// The mask (t55) is bound by its replay after this epoch, so it is named here instead of captured.
@@ -71,6 +70,9 @@ namespace DCLF::Integrations::TerrainBlending
 			// terrain the same way in its terrain group, as Terrain Blending does: its near blocks' depth into its terrain depth and, offset,
 			// into the main depth, and its colour blended after the opaque and decal draws, then the meshes it redraws after the terrain.
 			// The terrain blocks use blend mode 1 with LESS_EQUAL and depth writes, and the no-blend meshes after them EQUAL, replayed before the blended decals.
+			// Each draw keeps its own alpha test and cull mode (its object row and key), as Terrain Blending's replay restores each pass's.
+			// Terrain Blending draws blocks past its blend distance without blending. DCLF blends them in the same group: no terrain depth
+			// lies under them, so the mask holds their own depth, their alpha is 1, and blending writes what the unblended draw writes.
 			a_context.RegisterHeldGroup({ .heldWhile = defers, .slot = kTerrainRange, .name = "terrain", .order = 2,
 				.propertyFlags = static_cast<std::uint64_t>(Flag::kMultiTextureLandscape) });
 			a_context.RegisterHeldGroup({ .heldWhile = defers, .slot = kNoBlendRange, .name = "terrain-no-blend", .order = 3,
