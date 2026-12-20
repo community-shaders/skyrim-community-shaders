@@ -1479,69 +1479,121 @@ namespace ENBExtender
 		return scopes;
 	}
 
+	static bool HasStoredValue(const Effect::UIVariable& field, const std::string& key, const std::unordered_set<std::string>& keys)
+	{
+		if (!Effect::IsPerComponentVector(field))
+			return keys.contains(key);
+		for (int c = 0; c < Effect::GetComponentCount(field.type); ++c)
+			if (keys.contains(key + Effect::kComponentSuffixes[c]))
+				return true;
+		return false;
+	}
+
 	// Ki may include UIGroup in UIName, or return a qualified UIName alone.
 	static void ResolveQualifiedNames(Effect& effect, const std::unordered_set<std::string>& keys)
 	{
-		std::unordered_set<std::string> occupied;
+		auto visitKeys = [](const Effect::UIVariable& field, const std::string& key, auto visit) {
+			visit(key);
+			if (Effect::IsPerComponentVector(field))
+				for (int c = 0; c < Effect::GetComponentCount(field.type); ++c)
+					visit(key + Effect::kComponentSuffixes[c]);
+		};
+		std::unordered_map<std::string, size_t> occupied;
+		auto reserve = [&](const std::string& key) { ++occupied[key]; };
+		auto unique = [&](const Effect::UIVariable& field, const std::string& key) {
+			bool result = true;
+			visitKeys(field, key, [&](const std::string& address) {
+				if (occupied.at(address) != 1)
+					result = false;
+			});
+			return result;
+		};
+		auto candidate = [&](const Effect::UIVariable& field) {
+			if (field.group.empty() || field.hasRootAlias || field.isDefine || !field.uniqueName.empty() ||
+				!field.displayName.starts_with(field.group + ".") || field.displayName.size() == field.group.size() + 1)
+				return false;
+			return HasStoredValue(field, Effect::NormalizeIniKey(field.displayName), keys) ||
+			       HasStoredValue(field, Effect::NormalizeIniKey(Effect::GetVariableIniKey(field)), keys);
+		};
+		// Count original and proposed addresses before changing any names.
+		std::vector<Effect::UIVariable*> candidates, aliases;
+		for (auto& field : effect.uiVariables) {
+			if (field.isLabel || (!field.effectVariable && !field.isDefine))
+				continue;
+			const auto key = Effect::NormalizeIniKey(Effect::GetVariableIniKey(field));
+			visitKeys(field, key, reserve);
+			if (field.hasRootAlias)
+				aliases.push_back(&field);
+			else if (candidate(field))
+				candidates.push_back(&field);
+		}
+
+		for (const auto* field : candidates)
+			visitKeys(*field, Effect::NormalizeIniKey(field->displayName), reserve);
+		for (auto* field : candidates) {
+			const auto previous = Effect::GetVariableIniKey(*field);
+			const auto key = Effect::NormalizeIniKey(previous);
+			if (!unique(*field, Effect::NormalizeIniKey(field->displayName)) || !unique(*field, key))
+				continue;
+			field->legacyKey = previous;
+			field->displayName.erase(0, field->group.size() + 1);
+			// Existing edits stay at the address older builds wrote. New edits use the single prefix.
+			if (Effect::IsPerComponentVector(*field)) {
+				for (int c = 0; c < Effect::GetComponentCount(field->type); ++c)
+					field->useLegacyKey[c] = keys.contains(key + Effect::kComponentSuffixes[c]);
+			} else {
+				field->useLegacyKey[0] = keys.contains(key);
+			}
+		}
+
+		for (const auto* field : aliases)
+			visitKeys(*field, Effect::NormalizeIniKey(field->displayName), reserve);
+		for (auto* field : aliases)
+			field->hasRootAlias = unique(*field, Effect::NormalizeIniKey(field->displayName));
+
+		// Only resolved, distinct sibling addresses provide evidence for a flat vector.
 		std::unordered_map<std::string, size_t> owners, stored;
+		std::unordered_set<std::string> siblings;
 		for (const auto& field : effect.uiVariables) {
 			if (field.isLabel || (!field.effectVariable && !field.isDefine))
 				continue;
 			const auto key = Effect::NormalizeIniKey(Effect::GetVariableIniKey(field));
-			const bool first = occupied.insert(key).second;
-			if (Effect::IsPerComponentVector(field))
-				for (int c = 0; c < Effect::GetComponentCount(field.type); ++c)
-					occupied.insert(key + Effect::kComponentSuffixes[c]);
 			const auto dot = key.rfind('.');
-			if (dot != std::string::npos) {
-				const auto leaf = key.substr(dot + 1);
-				++owners[leaf];
-				if (first && keys.contains(key) && field.uniqueName.empty() && !field.isDefine)
-					++stored[leaf];
-			}
+			if (dot == std::string::npos)
+				continue;
+			const auto leaf = key.substr(dot + 1);
+			++owners[leaf];
+			if (!field.isDefine && field.uniqueName.empty() && keys.contains(key) && siblings.insert(key).second)
+				++stored[leaf];
 		}
 
 		for (auto& field : effect.uiVariables) {
 			if (field.isLabel || field.isDefine || !field.effectVariable || !field.uniqueName.empty())
 				continue;
-			auto& name = field.displayName;
-			const auto key = Effect::NormalizeIniKey(name);
+			if (!Effect::IsPerComponentVector(field) || field.isTopLevel || (!field.group.empty() && field.legacyKey.empty()))
+				continue;
+			const auto key = Effect::NormalizeIniKey(Effect::GetVariableIniKey(field));
 			const auto dot = key.rfind('.');
 			if (dot == std::string::npos || dot == 0 || dot + 1 == key.size())
 				continue;
-
-			const bool explicitGroup = !field.group.empty();
-			if (explicitGroup && (!name.starts_with(field.group + ".") || occupied.contains(key)))
-				continue;
-			if (!Effect::IsPerComponentVector(field)) {
-				if (explicitGroup && keys.contains(key))
-					name.erase(0, field.group.size() + 1);
-				continue;
-			}
-
 			const auto leaf = key.substr(dot + 1);
-			bool grouped = false, missing = false, conflict = false;
+			bool grouped = false, missing = false;
 			bool blocked = occupied.contains(leaf) || owners.at(leaf) != 1;
 			for (int c = 0; c < Effect::GetComponentCount(field.type); ++c) {
 				const auto suffix = Effect::kComponentSuffixes[c];
 				const bool present = keys.contains(key + suffix);
 				grouped |= present;
 				missing |= !present && keys.contains(leaf + suffix);
-				conflict |= explicitGroup && occupied.contains(key + suffix);
 				blocked |= occupied.contains(leaf + suffix);
 			}
-			if (!grouped || conflict)
-				continue;
-			if (explicitGroup)
-				name.erase(0, field.group.size() + 1);
-			if (!missing || blocked || field.isTopLevel)
+			if (!grouped || !missing || blocked)
 				continue;
 
 			// Dots can be literal. Without UIGroup require a sibling stored
 			// under two distinct prefixes, such as A.Level and B.Level.
 			const auto prefix = key.substr(0, dot + 1);
-			if (explicitGroup || std::ranges::any_of(occupied, [&](const auto& sibling) {
-					if (!sibling.starts_with(prefix) || !keys.contains(sibling))
+			if (!field.legacyKey.empty() || std::ranges::any_of(siblings, [&](const auto& sibling) {
+					if (!sibling.starts_with(prefix))
 						return false;
 					const auto it = stored.find(sibling.substr(prefix.size()));
 					return it != stored.end() && it->second > 1;
@@ -1550,17 +1602,8 @@ namespace ENBExtender
 		}
 	}
 
-	void ResolveCompiledGroups(Effect& effect, const std::filesystem::path& iniPath)
+	static void RecoverScopes(Effect& effect, const std::vector<std::string>& scopes, const std::unordered_set<std::string>& keys, const std::filesystem::path& iniPath)
 	{
-		auto keys = ReadIniSectionKeys(iniPath, effect.GetName());
-		auto scopes = CollectGroupScopes(effect);
-		if (keys.empty())
-			return;
-		if (scopes.size() < 2) {
-			ResolveQualifiedNames(effect, keys);
-			return;
-		}
-
 		std::vector<Effect::UIVariable*> vars;
 		for (auto& uiVar : effect.uiVariables)
 			if (!uiVar.isLabel && !uiVar.isDefine && !uiVar.isTopLevel && uiVar.group.empty() && uiVar.uniqueName.empty() && uiVar.effectVariable)
@@ -1584,13 +1627,10 @@ namespace ENBExtender
 		std::vector<uint8_t> cost(varCount * uniqueCount);
 		for (size_t var = 0; var < varCount; ++var) {
 			const auto& field = *vars[var];
-			const int components = Effect::IsPerComponentVector(field) ? Effect::GetComponentCount(field.type) : 0;
 			for (size_t unique = 0; unique < uniqueCount; ++unique) {
 				const auto& scope = *uniqueScopes[unique];
 				auto key = Effect::NormalizeIniKey(scope.empty() ? field.displayName : scope + "." + field.displayName);
-				bool found = components == 0 && keys.contains(key);
-				for (int c = 0; c < components && !found; ++c)
-					found = keys.contains(key + Effect::kComponentSuffixes[c]);
+				const bool found = HasStoredValue(field, key, keys);
 				cost[var * uniqueCount + unique] = found ? (scope.empty() ? rootHitCost : scopedHitCost) : missCost;
 			}
 		}
@@ -1646,38 +1686,30 @@ namespace ENBExtender
 		size_t scope = std::min_element(total.begin(), total.end()) - total.begin();
 		size_t matched = 0;
 		for (size_t var = varCount; var-- > 0;) {
-			vars[var]->group = scopes[scope];
-			if (cost[var * uniqueCount + scopeIdOf[scope]] < missCost)
+			auto& field = *vars[var];
+			const bool hit = cost[var * uniqueCount + scopeIdOf[scope]] < missCost;
+			// Neighbouring markers can force a qualified label into an unrelated scope.
+			const bool qualified = cost[var * uniqueCount] == rootHitCost && field.displayName.find('.') != std::string::npos;
+			if (hit || !qualified)
+				field.group = scopes[scope];
+			// A repeated prefix needs the same per-component handling as an explicit UIGroup.
+			field.hasRootAlias = !field.group.empty() && !(qualified && field.displayName.starts_with(field.group + "."));
+			if (hit || qualified)
 				++matched;
 			scope = from[var * scopeCount + scope];
 		}
 
-		// Weather files and overlays can still use a compiled variable's ungrouped name.
-		// Reserve every current address, including component keys, before accepting any aliases.
-		std::unordered_map<std::string, size_t> owners;
-		auto visitKeys = [](const Effect::UIVariable& field, const std::string& key, auto visit) {
-			visit(key);
-			if (Effect::IsPerComponentVector(field))
-				for (int c = 0; c < Effect::GetComponentCount(field.type); ++c)
-					visit(key + Effect::kComponentSuffixes[c]);
-		};
-		auto reserveKey = [&](const std::string& key) { ++owners[key]; };
-		for (const auto& field : effect.uiVariables)
-			if (!field.isLabel && (field.effectVariable || field.isDefine))
-				visitKeys(field, Effect::NormalizeIniKey(Effect::GetVariableIniKey(field)), reserveKey);
-		for (const auto* field : vars)
-			if (!field->group.empty())
-				visitKeys(*field, Effect::NormalizeIniKey(field->displayName), reserveKey);
-		for (auto* field : vars) {
-			if (field->group.empty())
-				continue;
-			field->hasRootAlias = true;
-			visitKeys(*field, Effect::NormalizeIniKey(field->displayName), [&](const std::string& key) {
-				if (owners.at(key) != 1)
-					field->hasRootAlias = false;
-			});
-		}
-
 		logger::info("[ENBEXTENDER] Recovered groups for encrypted '{}': {}/{} parameters matched '{}'", effect.GetName(), matched, varCount, iniPath.filename().string());
+	}
+
+	void ResolveCompiledGroups(Effect& effect, const std::filesystem::path& iniPath)
+	{
+		auto keys = ReadIniSectionKeys(iniPath, effect.GetName());
+		auto scopes = CollectGroupScopes(effect);
+		if (keys.empty())
+			return;
+		if (scopes.size() >= 2)
+			RecoverScopes(effect, scopes, keys, iniPath);
+		ResolveQualifiedNames(effect, keys);
 	}
 }

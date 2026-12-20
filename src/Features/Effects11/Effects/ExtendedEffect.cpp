@@ -207,11 +207,12 @@ void ExtendedEffect::LoadWeatherData()
 			if (iniKey.empty())
 				continue;
 
+			const auto& alias = uiVar.hasRootAlias ? uiVar.displayName : uiVar.legacyKey;
 			auto readValue = [&](const std::string& suffix) {
 				const auto key = iniKey + suffix;
 				char buffer[1024];
 				if (GetPrivateProfileStringA(section.c_str(), key.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str()) ||
-					(uiVar.hasRootAlias && GetPrivateProfileStringA(section.c_str(), (uiVar.displayName + suffix).c_str(), "", buffer, sizeof(buffer), filePathStr.c_str())))
+					(!alias.empty() && GetPrivateProfileStringA(section.c_str(), (alias + suffix).c_str(), "", buffer, sizeof(buffer), filePathStr.c_str())))
 					values[key] = buffer;
 			};
 			if (IsPerComponentVector(uiVar)) {
