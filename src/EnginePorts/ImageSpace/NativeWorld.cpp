@@ -89,7 +89,7 @@ namespace RenderGraph::Engine::ImageSpace
 			/** @brief The dynamic-resolution ratios the engine's compute blur reads (1 when locked). */
 			std::pair<float, float> BlurRatios()
 			{
-				const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+				const auto resolution = Snapshot::FrameCamera::Addressing();
 				return { resolution.Width(), resolution.Height() };
 			}
 

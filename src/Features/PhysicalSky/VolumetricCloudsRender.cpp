@@ -12,6 +12,7 @@
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
 #include "Features/PhysicalSky/ORGVolumetricClouds.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "Features/TerrainShadows.h"
 #include "Features/ViewAtmosphere.h"
 #include "State.h"
@@ -145,14 +146,19 @@ void PhysicalSky::ResolveVolumetricCloudFrame(VolumetricCloudRenderState& f)
 		cloudLightDir = cbData.sunDir;
 	const auto& frameBuffer = Snapshot::FrameCamera::Main();
 	const auto& resolutionScale = frameBuffer.GetDynamicResolutionParams1();
-	// The screen the dynamic resolution scales, which the passes address their pixels against: the display. On the graph the
-	// screen targets are render-sized and hold only the render rectangle; on D3D11 they are the display's size.
-	const float2 textureDim = ORGVolumetricClouds::On() ? Util::DisplaySize() :
-	                                                       float2{ static_cast<float>(texVolTr->desc.Width), static_cast<float>(texVolTr->desc.Height) };
-	const float2 frameDim = {
-		std::clamp(textureDim.x * resolutionScale.x, 1.0f, textureDim.x),
-		std::clamp(textureDim.y * resolutionScale.y, 1.0f, textureDim.y)
-	};
+	// textureDim: the screen targets' size, which the passes address their pixels against; frameDim: the render area in it. On the graph
+	// the render area is the display times the upscaler's ratios, and the targets are the render size when the world draws at it, else
+	// the display's. On D3D11 the targets are the display's size and the frame's ratio rows give the area.
+	float2 textureDim, scaled;
+	if (ORGVolumetricClouds::On()) {
+		const auto render = Util::ConvertToDynamic(Util::DisplaySize(), true);
+		scaled = float2(std::round(render.x), std::round(render.y));
+		textureDim = RenderGraph::Frame::Vars::WorldAtRender() ? scaled : Util::DisplaySize();
+	} else {
+		textureDim = float2(static_cast<float>(texVolTr->desc.Width), static_cast<float>(texVolTr->desc.Height));
+		scaled = float2(textureDim.x * resolutionScale.x, textureDim.y * resolutionScale.y);
+	}
+	const float2 frameDim = { std::clamp(scaled.x, 1.0f, textureDim.x), std::clamp(scaled.y, 1.0f, textureDim.y) };
 	const uint32_t renderW = static_cast<uint32_t>(frameDim.x);
 	const uint32_t renderH = static_cast<uint32_t>(frameDim.y);
 

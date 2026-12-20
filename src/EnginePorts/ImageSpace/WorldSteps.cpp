@@ -64,7 +64,7 @@ namespace RenderGraph::Engine::ImageSpace
 			// ENABLESSR is in the engine's SSR defines only while Dynamic Cubemaps is loaded.
 			const auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 			const std::uint32_t ssr = dynamicCubemaps.loaded && a_values.Get(dynamicCubemaps.settings.EnabledSSR) ? 1u : 0u;
-			return WorldKey{ a_values.Get(Frame::Vars::DisplaySize()), shape->saoLevels, shape->effects, shape->states, ssr, shape->sao };
+			return WorldKey{ Frame::Vars::WorldSize(a_values), shape->saoLevels, shape->effects, shape->states, ssr, shape->sao };
 		}
 
 		void BuildWorldSteps(WorldBuild& a_build);
@@ -546,7 +546,7 @@ namespace RenderGraph::Engine::ImageSpace
 	void DeclareKept(OwnedTarget& a_out, RE::RENDER_TARGET a_like, std::string_view a_name)
 	{
 		const auto like = static_cast<std::int32_t>(a_like);
-		DeclareKept(a_out, a_name, Frame::DependsOn(Frame::Vars::DisplaySize()),
+		DeclareKept(a_out, a_name, Frame::DependsOn(Frame::Vars::EngineTargetShapes()),
 			[like](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) { return OwnedDescLike(like, a_desc, &a_in); });
 	}
 
@@ -570,7 +570,7 @@ namespace RenderGraph::Engine::ImageSpace
 		// One texel until the SAO is on. Its steps and the composites that read it switch in with the same revision.
 		const auto declareSao = [](OwnedTarget& a_out, RE::RENDER_TARGET a_like, std::string_view a_name) {
 			const auto like = static_cast<std::int32_t>(a_like);
-			DeclareKept(a_out, a_name, Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineImageSpace()),
+			DeclareKept(a_out, a_name, Frame::DependsOn(Frame::Vars::EngineTargetShapes(), Frame::Vars::EngineImageSpace()),
 				[like](const Frame::Inputs& a_in, D3D11_TEXTURE2D_DESC& a_desc) {
 					return HistoryDescLike(like, a_in.Get(Frame::Vars::EngineImageSpace()).sao, a_desc, a_in);
 				});
@@ -578,9 +578,11 @@ namespace RenderGraph::Engine::ImageSpace
 		declareSao(world.sao, RE::RENDER_TARGET::kSAO, "ImageSpace::SAO");
 		declareSao(world.saoHistory[0], RE::RENDER_TARGET::kSAO_RAWAO, "ImageSpace::SAORawAO0");
 		declareSao(world.saoHistory[1], RE::RENDER_TARGET::kSAO_RAWAO, "ImageSpace::SAORawAO1");
-		// EnabledSSR picks the SSR raymarch's program, so its change registers the clients again with a revision. The ratios are no
+		// EnabledSSR picks the SSR raymarch's program, so its change registers the clients again with a revision. The steps' outputs
+		// take the world's shapes, so they follow the render size too. The ratios are no
 		// dependency: the render-size viewports are latched at each draw.
-		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::EngineImageSpace(), globals::features::dynamicCubemaps.settings.EnabledSSR);
+		const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::RenderSize(), Frame::Vars::EngineTargetShapes(),
+			Frame::Vars::EngineImageSpace(), globals::features::dynamicCubemaps.settings.EnabledSSR);
 		world.group.Declare({ PostPart::WorldScopes, PostPart::WorldWater }, dependencies, [](const Frame::Inputs& a_in) { return WorldKeyOf(a_in); },
 			[](WorldBuild& a_build) { BuildWorldSteps(a_build); });
 	}

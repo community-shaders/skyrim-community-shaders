@@ -569,22 +569,22 @@ namespace
 		return programs;
 	}
 
-	/** @brief The display size of a revision's values. The engine target set writes it before the first declaration. */
+	/** @brief kMAIN's size under a revision's values (Vars::WorldSize). The engine target set writes it before the first declaration. */
 	RF::Vars::Extent2D DisplayOf(const RF::Inputs& a_in)
 	{
-		return a_in.Get(RF::Vars::DisplaySize());
+		return RF::Vars::WorldSize(a_in);
 	}
 
 	/**
-	* @brief The areas a revision's values give, as Effects11's Draw* calls compute them from kMAIN. The dynamic area is the display
-	* size times the revision's dynamic ratios (Upscaling writes them), as Util::ConvertToDynamic gives it where Effects11 draws on
-	* D3D11. The engine's own ratio is not read here: Upscaling's lock makes it the display size at the revision's start, and the
-	* passes then draw the whole target while the scene covers only the render area.
+	* @brief The areas a revision's values give, as Effects11's Draw* calls compute them from kMAIN. The dynamic area is kMAIN's size
+	* times the part a world pass addresses (Vars::WorldRatios): the render size either way, as Util::ConvertToDynamic gives it where
+	* Effects11 draws on D3D11. The engine's own ratio is not read here: Upscaling's lock makes it the display size at the revision's
+	* start.
 	*/
 	ORGSunRays::Sizes SizesFor(const RF::Inputs& a_in)
 	{
 		const auto display = DisplayOf(a_in);
-		const auto ratios = a_in.Get(RF::Vars::DynamicRatios());
+		const auto ratios = RF::Vars::WorldRatios(a_in);
 		ORGSunRays::Sizes sizes;
 		sizes.halfTexWidth = (display.width + 1) / 2;
 		sizes.halfTexHeight = (display.height + 1) / 2;
@@ -595,7 +595,7 @@ namespace
 		return sizes;
 	}
 
-	/** @brief A half-size texture's description: half the display, rounded up as the D3D11 path sizes it. */
+	/** @brief A half-size texture's description: half of kMAIN, rounded up as the D3D11 path sizes it. */
 	D3D11_TEXTURE2D_DESC HalfDesc(const RF::Inputs& a_in, DXGI_FORMAT a_format, UINT a_bindFlags)
 	{
 		const auto display = DisplayOf(a_in);
@@ -869,7 +869,7 @@ void ORGSunRays::Setup()
 		// Each is one texel while its effect is off (the existence rule).
 		const auto declare = [&](const char* a_name, std::uint32_t a_bits, DXGI_FORMAT a_format, UINT a_bind) {
 			return RF::DeclareTexture2D(
-				a_name, RF::DependsOn(RF::Vars::DisplaySize()), [a_format, a_bind](const RF::Inputs& a_in) { return HalfDesc(a_in, a_format, a_bind); }, own,
+				a_name, RF::DependsOn(RF::Vars::DisplaySize(), RF::Vars::RenderSize()), [a_format, a_bind](const RF::Inputs& a_in) { return HalfDesc(a_in, a_format, a_bind); }, own,
 				RF::ExistsWhen(RF::DependsOn(effects11.raysToggles),
 					[a_bits](const RF::Inputs& a_in) { return (a_in.Get(globals::features::effects11.raysToggles) & a_bits) != 0; }));
 		};
@@ -896,7 +896,7 @@ void ORGSunRays::Setup()
 	// The client follows the size, the ratios (its areas), the toggles and the programs' inputs. Its sources are observed.
 	auto* self = state.get();
 	state->client = RF::DeclareClient<Shape, const RaysState>(kClientId,
-		RF::DependsOn(RF::Vars::DisplaySize(), RF::Vars::DynamicRatios(), effects11.raysToggles, effects11.shaderCacheClears, state->observed.Var()),
+		RF::DependsOn(RF::Vars::DisplaySize(), RF::Vars::RenderSize(), RF::Vars::DynamicRatios(), effects11.raysToggles, effects11.shaderCacheClears, state->observed.Var()),
 		[self](const RF::Inputs& a_in) { return self->KeyFor(a_in); },
 		[self](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) -> std::shared_ptr<const RaysState> { return self->MakeClient(a_shape, a_client); });
 	impl = std::move(state);

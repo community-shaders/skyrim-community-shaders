@@ -314,7 +314,7 @@ namespace SceneRenderer
 			Snapshot::FrameCamera::WriteCamera(a_camera.view, a_camera.proj, a_camera.viewProj, eye, jitter, a_previous ? &previous : nullptr, out);
 			if (a_previous)
 				return;
-			Snapshot::FrameCamera::WriteRatios(Snapshot::FrameCamera::DynamicResolution().ratios, Snapshot::Core().drClampOffset, out);
+			Snapshot::FrameCamera::WriteRatios(Snapshot::FrameCamera::Addressing().ratios, Snapshot::Core().drClampOffset, out);
 		}
 	}
 

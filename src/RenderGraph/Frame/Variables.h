@@ -195,8 +195,11 @@ namespace RenderGraph::Frame::Vars
 		Detail::Row<bool>{ "Interior" },
 		// Sizes nothing: a reload changes pipelines only.
 		Detail::Row<std::uint64_t>{ "ShaderGeneration", false },
-		// Every engine target's recorded shape. The engine target set writes it at each set; the targets' declarations depend on it.
-		Detail::Row<::RenderGraph::Engine::Targets::ShapeTable>{ "EngineTargetShapes" },
+		// Every engine target's recorded shape, at the display size. The engine target set writes it at each set.
+		Detail::Row<::RenderGraph::Engine::Targets::ShapeTable>{ "EngineTargetRecordedShapes" },
+		// The recorded shapes with the world's targets at the render size in native mode (Targets::WorldShapes), so a quality
+		// change resizes them in the revision that changes the render size. The targets' declarations depend on it.
+		Detail::Row<::RenderGraph::Engine::Targets::ShapeTable>{ "EngineTargetShapes", true, true },
 		Detail::Row<Extent3D>{ "VolumetricLightingSize" },
 		Detail::Row<std::uint32_t>{ "MemoryDemands" },
 	};
@@ -243,6 +246,26 @@ namespace RenderGraph::Frame::Vars
 	constexpr Var<Extent2D> RenderSize() { return Detail::TableVar<Extent2D>("RenderSize"); }
 	/** @brief The render size over the display size per axis. Derived. Constants only. */
 	constexpr Var<Ratios> DynamicRatios() { return Detail::TableVar<Ratios>("DynamicRatios"); }
+
+	/**
+	* @brief Any thread, once native mode is known. Whether native mode's world draws into render-sized screen targets and addresses all
+	* of them (ratios of 1), so only the targets after the upscale are display-sized. CS_ORG_WORLD_AT_RENDER=0 turns it off.
+	*/
+	bool WorldAtRender();
+
+	/** @brief The size of the world's screen targets under a_values: the render size when WorldAtRender, else the display size. */
+	template <class Values>
+	Extent2D WorldSize(const Values& a_values)
+	{
+		return WorldAtRender() ? a_values.Get(RenderSize()) : a_values.Get(DisplaySize());
+	}
+
+	/** @brief The part of its screen targets a world pass addresses under a_values: all of them when WorldAtRender, else DynamicRatios. */
+	template <class Values>
+	Ratios WorldRatios(const Values& a_values)
+	{
+		return WorldAtRender() ? Ratios{} : a_values.Get(DynamicRatios());
+	}
 	/** @brief The upscaling method in use: UpscalerOptions' method. Derived. */
 	constexpr Var<Upscaler> UpscaleMethod() { return Detail::TableVar<Upscaler>("UpscaleMethod"); }
 	/** @brief Whether the frame is rendered for an HDR display. */
@@ -280,9 +303,12 @@ namespace RenderGraph::Frame::Vars
 	*/
 	constexpr Var<std::uint64_t> ShaderGeneration() { return Detail::TableVar<std::uint64_t>("ShaderGeneration"); }
 	/**
-	* @brief Every engine target's shape as its create function got it (Engine/Targets/EngineTargetSet.h). Written at each target
-	* set. A change makes the changed targets' next versions, and the set points the engine's field handles at them at adoption.
+	* @brief Every engine target's shape as its create function got it (Engine/Targets/EngineTargetSet.h), at the display size. Written
+	* at each target set. A change makes the changed targets' next versions, and the set points the engine's field handles at them at
+	* adoption.
 	*/
+	constexpr Var<::RenderGraph::Engine::Targets::ShapeTable> EngineTargetRecordedShapes() { return Detail::TableVar<::RenderGraph::Engine::Targets::ShapeTable>("EngineTargetRecordedShapes"); }
+	/** @brief The shapes the engine targets are made at: EngineTargetRecordedShapes with the world's at the render size in native mode. Derived. */
 	constexpr Var<::RenderGraph::Engine::Targets::ShapeTable> EngineTargetShapes() { return Detail::TableVar<::RenderGraph::Engine::Targets::ShapeTable>("EngineTargetShapes"); }
 	/**
 	* @brief The engine's volumetric lighting volume size, from the VL descriptor's +0x30 to +0x38. The frame driver's engine

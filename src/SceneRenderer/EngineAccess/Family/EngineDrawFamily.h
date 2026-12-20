@@ -117,8 +117,9 @@ namespace SceneRenderer::Family
 	Viewport FrameViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias, bool a_shifted = false);
 
 	/**
-	 * @brief A menu scene's viewport: the whole of engine target a_colour (or, with none, depth target a_depth) in the adopted revision.
-	 * Menus draw after the upscaler, so the world's render size does not apply. The depth range is 0..1, less the depth bias mode's offset.
+	 * @brief A menu scene's viewport: the whole of engine target a_colour (or, with none, depth target a_depth) in the adopted revision,
+	 * kMAIN and main depth at the display size of the pair they stand for. Menus draw after the upscaler, so the world's render size
+	 * does not apply. The depth range is 0..1, less the depth bias mode's offset.
 	 */
 	Viewport MenuViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias);
 

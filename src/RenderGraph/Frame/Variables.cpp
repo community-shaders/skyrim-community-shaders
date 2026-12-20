@@ -4,6 +4,8 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/SizeHistory.h"
 #include "Utils/Game.h"
+#include "Utils/Switches.h"
+#include "RenderGraph/Native/Native.h"
 
 // The value types of kTable's rows. The generic functions are instantiated for each.
 #define CS_FRAME_VARIABLE_TYPES(X)  \
@@ -175,6 +177,16 @@ namespace RenderGraph::Frame::Vars
 					return set.Derive<Ratios>(std::string(DynamicRatios().name), { display, options }, [rows](const VariableSnapshot& a_values) {
 						return NoteDerived(DynamicRatios(), rows(a_values).ratios);
 					}, { .sizes = false }).index;
+				if (a_index == EngineTargetShapes().index) {
+					const auto recorded = EngineTargetRecordedShapes().index;
+					return set.Derive<::RenderGraph::Engine::Targets::ShapeTable>(std::string(EngineTargetShapes().name), { recorded, display, options },
+						[rows](const VariableSnapshot& a_values) {
+							const auto screen = DerivedValue(a_values, DisplaySize());
+							const auto render = rows(a_values).render;
+							return ::RenderGraph::Engine::Targets::WorldShapes(DerivedValue(a_values, EngineTargetRecordedShapes()), { screen.width, screen.height },
+								{ render.width, render.height });
+						}).index;
+				}
 				RenderGraph::Fatal("frame variables", fmt::format("row {} is marked derived but has no derivation", a_index));
 			}
 
@@ -288,6 +300,14 @@ namespace RenderGraph::Frame::Vars
 					return rows.render;
 				else
 					return rows.ratios;
+			}
+		}
+		if constexpr (std::is_same_v<T, ::RenderGraph::Engine::Targets::ShapeTable>) {
+			if (a_variable.index == EngineTargetShapes().index) {
+				const auto display = set.Get(RowOf(DisplaySize()));
+				const auto render = DeriveRows(display, set.Get(RowOf(UpscalerOptionsVar()))).render;
+				return ::RenderGraph::Engine::Targets::WorldShapes(set.Get(RowOf(EngineTargetRecordedShapes())), { display.width, display.height },
+					{ render.width, render.height });
 			}
 		}
 		return set.Get(RowOf(a_variable));
@@ -542,6 +562,8 @@ namespace RenderGraph::Frame::Vars
 
 namespace RenderGraph::Frame::Vars
 {
+	bool WorldAtRender() { return Engine::Native::Active() && !Switches::Off("CS_ORG_WORLD_AT_RENDER"); }
+
 	float2 DynamicArea(bool a_ignoreLock)
 	{
 		const auto display = Adopted(DisplaySize());

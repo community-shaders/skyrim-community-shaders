@@ -360,14 +360,14 @@ bool ORGTerrainBlending::Setup()
 	next->program = RenderGraph::Programs::Queue("TerrainBlending",
 		ComputeProgram::Desc{ .source = kShader, .constantWords = ShaderBindings::Words<DepthBlendBlock>(), .defines = { { L"MASK_OUTPUT", L"" } } });
 	using namespace RenderGraph::Frame;
-	// The engine and D3D11 features read them through exports, so never aliased. Declared on the display size:
+	// The engine and D3D11 features read them through exports, so never aliased. Declared on the world's size (Vars::WorldSize):
 	// a new size is a new version that readers follow without a graph build. The engine target set writes it before this.
 	const GraphResources::Options exported{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV };
 	const auto declare = [&](std::string_view a_id, DXGI_FORMAT a_format) {
-		return DeclareTexture2D(std::string(a_id), DependsOn(Vars::DisplaySize()),
+		return DeclareTexture2D(std::string(a_id), DependsOn(Vars::DisplaySize(), Vars::RenderSize()),
 			[a_format](const Inputs& a_in) {
-				const auto display = a_in.Get(Vars::DisplaySize());
-				return OutputDesc(display.width, display.height, a_format);
+				const auto size = Vars::WorldSize(a_in);
+				return OutputDesc(size.width, size.height, a_format);
 			},
 			exported);
 	};

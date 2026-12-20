@@ -64,7 +64,7 @@ namespace LegacyGraphicsCompatibility
 				std::int32_t a_right,
 				std::int32_t a_bottom)
 			{
-				const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+				const auto resolution = Snapshot::FrameCamera::Addressing();
 				const float widthRatio = resolution.Width();
 				const float heightRatio = resolution.Height();
 

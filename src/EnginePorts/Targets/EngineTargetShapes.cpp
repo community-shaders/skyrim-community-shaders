@@ -228,7 +228,7 @@ namespace RenderGraph::Engine::Targets
 		void RaiseShapeVariables(const ShapeTable& a_table, const Extent2D& a_display)
 		{
 			namespace Vars = Frame::Vars;
-			Vars::Set(Vars::EngineTargetShapes(), a_table, kWriter);
+			Vars::Set(Vars::EngineTargetRecordedShapes(), a_table, kWriter);
 			Vars::Set(Vars::DisplaySize(), a_display, kWriter);
 			const auto shadow = [](const Shape& a_shape) {
 				return Vars::ShadowMapShape{ { a_shape.width, a_shape.height }, static_cast<std::uint32_t>(a_shape.format), a_shape.depthOrSlices };
