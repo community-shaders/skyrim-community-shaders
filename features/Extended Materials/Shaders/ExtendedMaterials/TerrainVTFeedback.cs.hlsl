@@ -6,7 +6,7 @@
 //   byte 16      per mip m (512 bytes each): one bit per wrapped page (p & 63), bit = y * 64 + x
 //   byte 6160    per mip m: the absolute window origin int2 the bits assume, floor(camera / side_m) - 32.
 // Each request also sets the same page at mip + 2 (clamped), so a coarse fallback streams in first, and the coarser
-// page TerrainVT::Sample shows until those are baked (t75, the page table), so the LRU never evicts a page on screen.
+// page TerrainVT::Sample shows until those are baked (t23, the page table), so the LRU never evicts a page on screen.
 // Constant buffer: FrameBuffer::PerFrame (b12).
 
 #include "Common/FrameBuffer.hlsli"
