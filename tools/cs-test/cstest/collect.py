@@ -174,6 +174,8 @@ GAME_DIR = re.compile(r"Applied user settings from: (?P<dir>.+?)\\Data\\SKSE\\")
 SKSE_FILES = [
     (re.compile(r"^CS-AB-memory\.csv$"), "copy"),
     (re.compile(r"^CommunityShaders-VRAM-\d+\.json$"), "move"),
+    # The holder table's census (holders-json), read by expect.holders (holders.py).
+    (re.compile(r"^CommunityShaders-Holders-\d+\.json$"), "move"),
     (re.compile(r"^CommunityShaders-Hang-[\d-]+\.(txt|dmp)$"), "move"),
     (re.compile(r"^CommunityShaders-GpuCounters\.csv$"), "copy"),
     (re.compile(r"^CommunityShaders-DCLF-Compat-.*\.txt$"), "copy"),

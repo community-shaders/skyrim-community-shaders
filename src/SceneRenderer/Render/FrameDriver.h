@@ -78,6 +78,8 @@ namespace SceneRenderer
 	{
 	public:
 		static FrameDriver& Get();
+		/** @brief Start-up: the frame driver's rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 
 		/** @brief Render-thread time in DCLF's frame points since the last report. */
 		struct Counters

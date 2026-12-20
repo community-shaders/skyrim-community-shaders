@@ -11,6 +11,7 @@
 #include "RenderGraph/Native/WorldPass.h"
 #include "EnginePorts/Targets/EngineTargetSet.h"
 #include "StallProbe.h"
+#include "Snapshot/Holders.h"
 
 #include "Deferred.h"
 #include "SceneRenderer/EngineAccess/Capture/AlwaysRender.h"
@@ -986,5 +987,32 @@ namespace SceneRenderer
 	{
 		if (const auto* view = Extensions::PrimaryView())
 			view->afterOpaque();
+	}
+}
+
+namespace SceneRenderer
+{
+	bool FrameDriver::RegisterHolders()
+	{
+		namespace H = ::Snapshot::Holders;
+		H::Register({ .name = "DCLF.FrameTickets", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] { return H::Count{ .items = H::Live<FrameTicket>::Alive() }; }, .holds = "a frame ticket: its installed frame, scene and late-pose plan" });
+		H::Register({ .name = "DCLF.FrameDriver.GameTicket", .bound = H::Bound::World, .side = H::Side::Game,
+			.count = [] { return H::Count{ .items = Get().gameTicket ? 1u : 0u }; }, .holds = "the game side's newest ticket" });
+		H::Register({ .name = "DCLF.FrameDriver.RenderTickets", .bound = H::Bound::World, .side = H::Side::Render,
+			.count = [] { return H::Count{ .items = (Get().ticket ? 1u : 0u) + (Get().expected ? 1u : 0u) }; },
+			.holds = "the render side's ticket and the routed render's expected one" });
+		H::Register({ .name = "DCLF.SceneFragment", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] { return H::Count{ .items = RenderGraph::Frame::Revision::FragmentPosted(s_sceneSource) ? 1u : 0u }; },
+			.holds = "a posted scene snapshot and its publication, not taken" });
+		H::Register({ .name = "DCLF.ScenePublication", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] { return H::Count{ .items = H::Live<ScenePublication>::Alive() }; },
+			.holds = "a scene publication: tables, lookups, claims, catalog and its retirement hold" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_frameDriverHolders = FrameDriver::RegisterHolders();
 	}
 }

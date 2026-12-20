@@ -1,5 +1,6 @@
 // volk must precede every Vulkan header in this translation unit (ExternalWork.h).
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "EnginePorts/Tripwire/ForeignDraws/EngineMirrors.h"
 
@@ -53,6 +54,16 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			static auto* cache = new Cache;  // never destroyed: plugins' lists may still hold views at exit
 			return *cache;
 		}
+
+		[[maybe_unused]] const bool g_engineMirrorHolders = ::Snapshot::Holders::Register({ .name = "ForeignDraws.EngineMirrors", .bound = ::Snapshot::Holders::Bound::Process,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				auto& cache = GetCache();
+				std::scoped_lock lock(cache.lock);
+				return ::Snapshot::Holders::Count{ .items = cache.byTexture.size() + cache.byHandle.size() + cache.made.size() + cache.refused.size() };
+			},
+			.limit = "unbounded: every engine texture and view a foreign plugin's draw touched",
+			.holds = "an engine texture or view reference and its side-device mirror, or a refused texture's address" });
 
 		std::atomic<std::uint64_t> g_copies{ 0 };
 		std::atomic<bool> g_anyMade{ false };

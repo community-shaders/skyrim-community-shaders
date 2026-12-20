@@ -1,4 +1,5 @@
 #include "Features/LightLimitFix/LightAttach.h"
+#include "Snapshot/Holders.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/LightLimitFix.h"
@@ -25,6 +26,13 @@ namespace LightAttach
 
 		std::mutex trackerLock;
 		LightAttachGate::Tracker tracker;
+		[[maybe_unused]] const bool g_lightAttachHolders = ::Snapshot::Holders::Register({ .name = "LightLimitFix.LightAttachGate", .bound = ::Snapshot::Holders::Bound::Process,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				std::lock_guard lock(trackerLock);
+				return ::Snapshot::Holders::Count{ .items = tracker.Size() };
+			},
+			.limit = "at most 8192 entries", .holds = "a light's attach state, keyed by its pointer (no reference)" });
 		std::atomic<bool> tracking{ false };
 		std::atomic<bool> installed{ false };
 		std::uintptr_t plainLightVtable = 0;

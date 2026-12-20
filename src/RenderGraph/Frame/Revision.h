@@ -264,6 +264,9 @@ namespace RenderGraph::Frame::Revision
 	*/
 	std::optional<Fragment> TakePostedFragment(FragmentSourceId a_source);
 
+	/** @brief Any thread: whether a_source has a posted fragment nobody took. For the holder table's count. */
+	bool FragmentPosted(FragmentSourceId a_source);
+
 	/**
 	* @brief Any thread. Puts back a fragment that TakePostedFragment took and no Begin was handed, so the next taker finds it. Only into
 	* an empty post: a newer fragment posted meanwhile replaces it, and a_fragment is released. True when it went back.

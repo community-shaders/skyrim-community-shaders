@@ -50,6 +50,8 @@ namespace SceneRenderer
 		void Apply(const SceneCapture::Records& a_records, Prepared* a_prepared = nullptr);
 		/** @brief Parity only. None should be kept. */
 		std::size_t UnusedRecords() const;
+		/** @brief The node and geometry records it holds: the objects it mirrors. */
+		std::size_t RecordCount() const { return nodes.size() + geometries.size(); }
 		struct Subtree
 		{
 			std::vector<RE::BSGeometry*> geometries;  // identity only, never dereferenced

@@ -1,5 +1,5 @@
 # The world's geometry in the main menu after a quit: a run that keeps the world shows about 50 geometry pages, one that freed it 6-7.
-# The dump after quit-to-menu: vram.json at the menu, and the geometry pool line in the log. Compose it with a mode: native-vulkan+vram-menuhold.
+# The dumps after quit-to-menu: vram.json and the holder census at the menu (one census in Whiterun before it), and the geometry pool line in the log. Compose it with a mode: native-vulkan+vram-menuhold.
 extends = ["base"]
 
 [run]
@@ -19,13 +19,23 @@ arg = "coc Whiterun"
 
 [[steps]]
 at = "world-ready"
-frames = 400
+frames = 399
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 1
 do = "quit-to-menu"
 
 [[steps]]
 at = "previous"
 frames = 600
 do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "holders-json"
 
 [[steps]]
 at = "previous"

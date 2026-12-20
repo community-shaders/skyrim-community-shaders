@@ -1,4 +1,5 @@
 #include "Streamer.h"
+#include "Snapshot/Holders.h"
 #include "Snapshot/EngineReads.h"
 
 #include "DxvkExports.h"
@@ -207,6 +208,20 @@ namespace TextureStreaming
 
 		std::mutex g_retiredMutex;
 		std::vector<TextureId> g_retired;
+		[[maybe_unused]] const bool g_streamerHolders = ::Snapshot::Holders::Register({ .name = "TextureStreaming.Textures", .bound = ::Snapshot::Holders::Bound::Record,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				std::shared_lock lock(g_mutex);
+				return ::Snapshot::Holders::Count{ .items = g_textures.size() + g_shells.size() };
+			},
+			.holds = "a streamed texture or its engine shell, let go by the shell's release callback" });
+		[[maybe_unused]] const bool g_streamerRetiredHolders = ::Snapshot::Holders::Register({ .name = "TextureStreaming.Retired", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				std::scoped_lock lock(g_retiredMutex);
+				return ::Snapshot::Holders::Count{ .items = g_retired.size() };
+			},
+			.holds = "a released texture id waiting for the streaming worker's tick" });
 		std::mutex g_directMutex;
 		std::vector<std::pair<TextureId, std::uint32_t>> g_direct;  // builds with no scheduler: the tick runs them
 

@@ -2,6 +2,7 @@
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "Utils/Zones.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
@@ -555,6 +556,24 @@ namespace SceneRenderer::Family
 			recent->current.clear();
 			recent->previous.clear();
 		}
+	}
+
+	std::size_t RecentOwners::HeldAll()
+	{
+		auto& registry = Recent();
+		const std::scoped_lock guard(registry.lock);
+		std::size_t held = 0;
+		for (const auto* recent : registry.all)
+			held += recent->current.size() + recent->previous.size();
+		return held;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_recentOwnerHolders = Snapshot::Holders::Register({ .name = "DCLF.Family.RecentOwners", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Render,
+			.count = [] { return Snapshot::Holders::Count{ .items = RecentOwners::HeldAll() }; },
+			.holds = "a family's kept owner list (the last world's scene objects its batches drew)" });
 	}
 
 	void RecentOwners::Add(std::shared_ptr<const Owners> a_owners)

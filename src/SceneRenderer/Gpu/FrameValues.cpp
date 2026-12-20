@@ -1,6 +1,7 @@
 // The render thread's Kick and the frame value producers it dispatches onto the preparation pool, one at a time.
 
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
+#include "Snapshot/Holders.h"
 
 namespace SceneRenderer
 {
@@ -200,6 +201,26 @@ namespace SceneRenderer
 	{
 		static FrameValues values;
 		return values;
+	}
+
+	bool FrameValues::RegisterHolders()
+	{
+		namespace H = ::Snapshot::Holders;
+		H::Register({ .name = "DCLF.FrameValues.Plans", .bound = H::Bound::World, .side = H::Side::Game,
+			.count = [] {
+				const auto& s = *Get().impl;
+				return H::Count{ .items = s.plans.size() + s.unsampled.size() + (s.plan ? 1u : 0u) + s.rootViewMovers.size() };
+			},
+			.holds = "a placement plan a sampling job reads (its engine references), or a root view mover" });
+		H::Register({ .name = "DCLF.FrameValues.ChainHeld", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] { return H::Count{ .items = Get().impl->chainHeld.load(std::memory_order_relaxed) }; },
+			.holds = "a kept mover or root, a written slot or item, or a settling item, as the chain's last turn left them" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_frameValuesHolders = FrameValues::RegisterHolders();
 	}
 
 	void FrameValues::Impl::FrameStartRegistered(const std::shared_ptr<const FrameGlobals>& a_globals, bool a_perRender)

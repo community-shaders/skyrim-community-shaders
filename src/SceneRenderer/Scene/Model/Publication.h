@@ -3,6 +3,8 @@
 // What crosses from the coordinator to the render thread with a publication: the immutable ScenePublication, and the
 // publication log's per-publication deltas. Made on the scene lane, read on the render thread once installed.
 
+#include "Snapshot/Holders.h"
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -91,6 +93,7 @@ namespace SceneRenderer
 		// The oldest event this is the first publication of, for event-to-adoption latency. 0 for none.
 		std::uint64_t eventNs = 0;
 		std::uint32_t eventFrame = 0;
+		::Snapshot::Holders::Live<ScenePublication> live;  // the holder table's DCLF.ScenePublication row
 	};
 
 	/**

@@ -1,6 +1,7 @@
 #include "Features/Skin.h"
 #include "SceneRenderer/Gpu/WriterPublish.h"
 #include "Simulation/Publication.h"
+#include "Snapshot/Holders.h"
 
 #include "CSEditor/EditorWindow.h"
 #include "Globals.h"
@@ -106,6 +107,23 @@ void Skin::Capture(Snapshot::Builder& a_builder)
 		skin.RevalidateOwners(&a_builder.Built());
 		skin.PruneGeometries();
 	}
+}
+
+bool Skin::RegisterHolders()
+{
+	Snapshot::Holders::Register({ .name = "Skin.Geometries", .bound = Snapshot::Holders::Bound::World, .side = Snapshot::Holders::Side::Any,
+		.count = [] {
+			auto* skin = GetSingleton();
+			const std::scoped_lock lock(skin->mutex);
+			return Snapshot::Holders::Count{ .items = skin->geometries.size() };
+		},
+		.holds = "a skin surface Skin resolved a material for: its geometry and property references" });
+	return true;
+}
+
+namespace
+{
+	[[maybe_unused]] const bool g_skinHolders = Skin::RegisterHolders();
 }
 
 void Skin::PruneGeometries()

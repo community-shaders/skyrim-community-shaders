@@ -332,6 +332,8 @@ namespace SceneRenderer
 		}
 		TablesPublication TakeTablesPublication() { return std::exchange(tablesPublication, TablesPublication{ .pool = tablesPool.size() }); }
 		const Stats& GetStats() const { return stats; }
+		/** @brief Start-up: the coordinator's rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 		std::pair<std::uint32_t, std::uint32_t> TakeFadingDrawn()
 		{
 			const std::pair result{ stats.fadingDrawn, stats.fadingFrames };

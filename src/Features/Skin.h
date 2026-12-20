@@ -20,6 +20,8 @@ struct Skin : Feature
 		static Skin singleton;
 		return &singleton;
 	}
+	/** @brief Start-up: Skin's rows in the holder table (Snapshot/Holders.h). */
+	static bool RegisterHolders();
 	std::string GetName() override { return "Advanced Skin"; }
 	std::string GetDisplayName() override { return T("feature.skin.name", "Advanced Skin"); }
 	std::string GetShortName() override { return "Skin"; }

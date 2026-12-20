@@ -47,6 +47,8 @@ namespace SceneRenderer::Scene
 	public:
 		using Tables = SceneTables;
 		static FrameView& Get();
+		/** @brief Start-up: the frame view's rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 		/**
 		 * @brief DCLF's scene step: moves once per world render, only while DCLF runs (at the game half's BeginFrame, or at a render's
 		 * StepRender), and at an update the cadence renders nothing for. Not the CS frame (RenderGraph::FrameClock). Every step comes

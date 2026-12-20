@@ -1,6 +1,7 @@
 // The tree manager's animation list without DCLF's trees, and the tree list's multibound results around its loop.
 // TreeAnimation.h describes it.
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeAnimation.h"
+#include "Snapshot/Holders.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeList.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWalk.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
@@ -180,6 +181,11 @@ namespace DCLF::Features::TreeWind::TreeAnimation
 
 	bool Installed() { return installed; }
 
+	std::size_t OwnedCount()
+	{
+		return ownedTrees.size();
+	}
+
 	void UpdateOwned(const std::vector<const RE::NiAVObject*>& a_left, const std::vector<const RE::NiAVObject*>& a_joined)
 	{
 		if (!installed)
@@ -323,6 +329,12 @@ namespace DCLF::Features::TreeWind
 {
 	namespace
 	{
+		// The owned roots observer runs on the game side, at the update's entry.
+		[[maybe_unused]] const bool g_treeAnimationHolders = Snapshot::Holders::Register({ .name = "DCLF.TreeAnimation.OwnedTrees", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Game,
+			.count = [] { return Snapshot::Holders::Count{ .items = TreeAnimation::OwnedCount() }; },
+			.holds = "a tree node DCLF animates, held while owned" });
+
 		void RootsChanged(const Api::OwnedRootsChange& a_change)
 		{
 			TreeAnimation::UpdateOwned(a_change.left, a_change.joined);

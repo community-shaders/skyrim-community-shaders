@@ -9,6 +9,7 @@
 #include "SceneRenderer/Render/IndirectDraws.h"
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "SceneRenderer/Scene/SceneWake.h"
+#include "Snapshot/Holders.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
 #include "SceneRenderer/Observe/ReportEvents.h"
 #include "SceneRenderer/Observe/ReportSchedule.h"
@@ -128,6 +129,7 @@ namespace SceneRenderer::Scene
 			[this] { ScenePass(); });
 		// A returned retirement does not wake, since that could wake a pass whose drop returns the next one.
 		scenePump.store(pump, std::memory_order_release);
+		Snapshot::Holders::SetWaker(Snapshot::Holders::Side::SceneLane, [] { WakeScenePass(SceneWake::Holders); });
 		// Catches what was pushed before the pump existed.
 		WakeScenePass(SceneWake::Attach);
 	}
@@ -219,6 +221,7 @@ namespace SceneRenderer::Scene
 			RunSceneWork();
 			// This lane owns the census state.
 			DCLF::Diagnostics::Notify<DCLF::Diagnostics::ScenePoint::SceneLaneWork>();
+			Snapshot::Holders::Service(Snapshot::Holders::Side::SceneLane);
 		} catch (const std::exception& e) {
 			::RenderGraph::Fatal("DCLF scene pass", fmt::format("it threw: {}", e.what()));
 		}
@@ -413,4 +416,80 @@ namespace SceneRenderer::Scene
 		publishForced = false;
 	}
 
+}
+
+namespace SceneRenderer::Scene
+{
+	bool Coordinator::RegisterHolders()
+	{
+		namespace H = ::Snapshot::Holders;
+		H::Register({ .name = "DCLF.Coordinator.Tracked", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().tracked.size() }; },
+			.holds = "a tracked geometry: its geometry, property, layer property, source and fade node references" });
+		H::Register({ .name = "DCLF.Coordinator.UncategorizedPins", .bound = H::Bound::Record, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().uncategorizedPins.size() }; }, .holds = "a mirrored object's pin, under no category" });
+		H::Register({ .name = "DCLF.Coordinator.WorldSwitches", .bound = H::Bound::Record, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().worldSwitches.size() }; }, .holds = "a switch node's reference" });
+		H::Register({ .name = "DCLF.Coordinator.PassPins", .bound = H::Bound::Frame, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().batchPins.size() + Get().categoryWalkPins.size() }; },
+			.holds = "a raw pointer valid while a batch is applied; zero between passes" });
+		H::Register({ .name = "DCLF.Coordinator.Unparented", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().unparented.size() }; }, .holds = "an attach root waiting for its parent's record" });
+		H::Register({ .name = "DCLF.SceneMirror.Records", .bound = H::Bound::Record, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().mirror.RecordCount() }; }, .holds = "a node or geometry record (raw keys, no references)" });
+		H::Register({ .name = "DCLF.Coordinator.OpenRetirement", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] {
+				const auto& open = Get().retirement.Open();
+				return H::Count{ .items = open.slots.size() + open.imports.size() + open.references.size() + open.owners.size() + open.plain.size() };
+			},
+			.holds = "what the current pass retired: slots, imports, references, owners" });
+		H::Register({ .name = "DCLF.Coordinator.RetirementChain", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] {
+				const auto stats = Get().retirement.GetStats();
+				return H::Count{ .items = stats.liveNodes + stats.returned };
+			},
+			.holds = "a published retirement batch still named by a publication, or returned and not recycled" });
+		H::Register({ .name = "DCLF.Coordinator.PlacementPlans", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] {
+				const auto& c = Get();
+				return H::Count{ .items = (c.placementPlan ? 1u : 0u) + (c.placementPlanReady ? 1u : 0u) + c.placementPlansHeld.size() };
+			},
+			.holds = "a whole-world placement plan" });
+		H::Register({ .name = "DCLF.Coordinator.RetiredImports", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().retiredImports.size() }; }, .holds = "an import for the next publication's deltas" });
+		H::Register({ .name = "DCLF.Coordinator.TablesHeld", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] {
+				const auto& c = Get();
+				std::size_t held = 0;
+				for (const auto& pooled : c.tablesPool)
+					held += pooled.use_count() > 1 && pooled != c.publishedTables ? 1 : 0;
+				return H::Count{ .items = held + (c.publishedTables ? 1u : 0u) };
+			},
+			.holds = "scene tables a publication still names, the published ones included" });
+		H::Register({ .name = "DCLF.Coordinator.CategoryTaken", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().categoryTaken ? 1u : 0u }; }, .holds = "the category capture last taken (its pins)" });
+		H::Register({ .name = "DCLF.Coordinator.MaterialOwners", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] { return H::Count{ .items = Get().materialOwners.size() }; }, .holds = "a material slot's material reference" });
+		H::Register({ .name = "DCLF.Coordinator.MaterialViewPins", .bound = H::Bound::World, .side = H::Side::SceneLane,
+			.count = [] {
+				std::size_t live = 0;
+				for (const auto& pins : Get().materialViewPins)
+					live += pins ? 1 : 0;
+				return H::Count{ .items = live };
+			},
+			.holds = "a material slot's texture views" });
+		H::Register({ .name = "DCLF.EngineReleases.Publications", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] {
+				const auto pushed = EngineReleases::pushedThrough.load(std::memory_order_relaxed);
+				const auto released = EngineReleases::releasedThrough.load(std::memory_order_relaxed);
+				return H::Count{ .items = pushed > released ? pushed - released : 0 };
+			},
+			.holds = "a publication whose retired batch reached the engine lane and is not released yet (a stamp gap, not an object count)" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_coordinatorHolders = Coordinator::RegisterHolders();
+	}
 }

@@ -12,6 +12,7 @@ from pathlib import Path
 from .flicker import check_expect
 from .flickerscope import check_expect as check_scope_expect
 from .capturedrawn import check_expect as check_capture_expect
+from .holders import check_expect as check_holders_expect
 from .sched import check_limits
 from .paths import CONFIG_DIR
 from .schema import ConfigError
@@ -46,10 +47,11 @@ FIXED = {
     "timeouts": {"launch": int, "compile": int, "load": int, "step_wait": int},
     # expect.shot_refs: the shots compared with their kept references after a passed run (shotref.py); expect.flicker: the
     # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py); expect.flicker_scope: the flicker-scope instances'
-    # limits (flickerscope.py); expect.capture_drawn: objects the run's DCLF capture shows in view with no draw (capturedrawn.py).
+    # limits (flickerscope.py); expect.capture_drawn: objects the run's DCLF capture shows in view with no draw (capturedrawn.py);
+    # expect.holders: the holder census's limits (holders.py).
     # All the harness's, not the game's.
     "expect": {"reach": str, "shots": list, "no_log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,
-               "sched": dict, "flicker_scope": dict, "capture_drawn": dict},
+               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "holders": dict},
     # fg.presentmon: the game's presents per second from the PresentMon service, next to the [FGTEST] lines (presentmon.py).
     "fg": {"presentmon": bool},
     # profile: CPU profiles of a window after the step "mark <profile.mark>", profile.seconds long, reduced to the render thread
@@ -197,7 +199,8 @@ def check_fixed(merged):
         raise ConfigError(f"expect.reach takes a milestone ({', '.join(MILESTONES)}), not {reach!r}")
     check_graph_frames(merged.get("expect", {}).get("graph_frames", {}))
     flicker_error = (check_expect(merged.get("expect", {}).get("flicker", {})) or check_scope_expect(merged.get("expect", {}).get("flicker_scope", {}))
-                     or check_capture_expect(merged.get("expect", {}).get("capture_drawn", {})))
+                     or check_capture_expect(merged.get("expect", {}).get("capture_drawn", {}))
+                     or check_holders_expect(merged.get("expect", {}).get("holders", {})))
     if flicker_error:
         raise ConfigError(flicker_error)
     sched = merged.get("expect", {}).get("sched", {})
@@ -489,6 +492,7 @@ def flatten(merged, schema, name):
         "flicker": dict(expect.get("flicker", {})),
         "flicker_scope": dict(expect.get("flicker_scope", {})),
         "capture_drawn": dict(expect.get("capture_drawn", {})),
+        "holders": dict(expect.get("holders", {})),
         "sched": dict(expect.get("sched", {})),
         "origin": dict(sorted(origin.items())),
     }

@@ -20,6 +20,7 @@
 #include "RenderGraph/Native/RenderThread.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/Holders.h"
 #include "Snapshot/Publication.h"
 #include "Snapshot/Retire.h"
 #include "Utils/MenuState.h"
@@ -427,5 +428,64 @@ namespace SceneRenderer
 	bool InNativeGameHalf()
 	{
 		return Scene::FrameView::InGameHalf();
+	}
+}
+
+namespace SceneRenderer::Scene
+{
+	bool FrameView::RegisterHolders()
+	{
+		namespace H = ::Snapshot::Holders;
+		H::Register({ .name = "DCLF.FrameView.Installed", .bound = H::Bound::World, .side = H::Side::Game,
+			.count = [] { return H::Count{ .items = Get().installed ? 1u : 0u }; }, .holds = "the installed scene publication" });
+		H::Register({ .name = "DCLF.FrameView.Tables", .bound = H::Bound::World, .side = H::Side::Game,
+			.count = [] {
+				const auto& v = Get();
+				return H::Count{ .items = (v.acceptedTables ? 1u : 0u) + (v.frameLookups ? 1u : 0u) + (v.frameCatalog ? 1u : 0u) + (v.frameEntryCandidates ? 1u : 0u) };
+			},
+			.holds = "the frame's accepted tables, lookups, catalog and entry candidates" });
+		H::Register({ .name = "DCLF.FrameView.Deltas", .bound = H::Bound::World, .side = H::Side::Game,
+			.count = [] {
+				const auto& v = Get();
+				std::size_t seeds = 0;
+				for (const auto& component : v.frameComponentSeeds)
+					seeds += component.size();
+				return H::Count{ .items = v.framePlans.size() + v.frameShading.size() + seeds };
+			},
+			.holds = "a taken delta: a placement plan, a shading item or a component seed" });
+		H::Register({ .name = "DCLF.FrameView.RetiredImports", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] {
+				auto& v = Get();
+				std::scoped_lock lock(v.retiredImportsLock);
+				return H::Count{ .items = v.frameRetiredImports.size() };
+			},
+			.holds = "an import retired by a publication, waiting for a render commit" });
+		H::Register({ .name = "DCLF.FrameView.PublicationLog", .bound = H::Bound::World, .side = H::Side::Game,
+			.count = [] {
+				std::size_t entries = 0;
+				using Log = org::async::PublicationLog<PublicationDeltas>;
+				for (Log::Node* at = Log::Next(Channels::Get().publicationLog.First()); at; at = Log::Next(at))
+					++entries;
+				return H::Count{ .items = entries };
+			},
+			.holds = "a publication's deltas in the log: plans, shading items, seeds, retired imports" });
+		H::Register({ .name = "DCLF.FrameView.RenderSide", .bound = H::Bound::World, .side = H::Side::Render,
+			.count = [] {
+				const auto& v = Get();
+				return H::Count{ .items = (v.renderFrame ? 1u : 0u) + (v.renderClaims ? 1u : 0u) };
+			},
+			.holds = "the render side's installed frame and claims" });
+		H::Register({ .name = "DCLF.FrameView.CategoryCaptures", .bound = H::Bound::World, .side = H::Side::Render,
+			.count = [] {
+				const auto& v = Get();
+				return H::Count{ .items = v.categoryCapturesHeld.size() + (v.categoryCapture ? 1u : 0u) };
+			},
+			.holds = "a category capture and its pins" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_frameViewHolders = FrameView::RegisterHolders();
 	}
 }

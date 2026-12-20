@@ -1,6 +1,7 @@
 // Buffer resolution and leases. Each instance runs on its owner's thread.
 
 #include "SceneRenderer/Gpu/GpuResources.h"
+#include "Snapshot/Holders.h"
 #include "Utils/Zones.h"
 
 #include <chrono>
@@ -434,5 +435,17 @@ namespace SceneRenderer
 		counters.resolveMsTotal.store(0.0, std::memory_order_relaxed);
 		counters.prefetchWaitMs.store(0.0, std::memory_order_relaxed);
 		counters.resolveMsMax.store(0.0, std::memory_order_relaxed);
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_sceneLeaseHolders = Snapshot::Holders::Register({ .name = "DCLF.GpuResources.SceneLeases", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = GpuResources::Scene().GetStats().cached }; },
+			.holds = "a cached lease on an engine D3D11 buffer (its com_ptr), the scene pass's" });
+		[[maybe_unused]] const bool g_frameLeaseHolders = Snapshot::Holders::Register({ .name = "DCLF.GpuResources.FrameLeases", .bound = Snapshot::Holders::Bound::Frame,
+			.side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = GpuResources::Frame().GetStats().cached }; },
+			.holds = "a cached lease on an engine D3D11 buffer (its com_ptr), the render thread's" });
 	}
 }

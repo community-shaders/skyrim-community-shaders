@@ -3,6 +3,7 @@
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Backend.h"
@@ -1718,5 +1719,22 @@ namespace DCLF
 		impl->nullBufferBindings = {};
 		stats = {};
 	}
-}
 
+	namespace
+	{
+		[[maybe_unused]] const bool g_gpuTextureHolders = ::Snapshot::Holders::Register({ .name = "GpuTextures.Cached", .bound = ::Snapshot::Holders::Bound::Process,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				const auto stats = GpuTextures::Get().GetStats();
+				std::uint64_t rejected = 0;
+				for (const auto count : stats.rejected)
+					rejected += count;
+				return ::Snapshot::Holders::Count{ .items = stats.cached + rejected };
+			},
+			.limit = "live entries die with their object; rejected slots at a device generation change",
+			.holds = "a texture view's import (weak), or a rejected view's slot keyed by its raw pointer" });
+		[[maybe_unused]] const bool g_gpuTextureCleanupHolders = ::Snapshot::Holders::Register({ .name = "GpuTextures.CleanupPending", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Any, .count = [] { return ::Snapshot::Holders::Count{ .items = GpuTextures::Get().GetStats().cleanupPending }; },
+			.holds = "an ORG resource in the cleanup queue, waiting for the GPU" });
+	}
+}

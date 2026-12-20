@@ -1,4 +1,5 @@
 #include "Hooks.h"
+#include "Snapshot/Holders.h"
 #include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/Upscaling/ExternalLimits.h"
 #include "GpuFrameTimer.h"
@@ -103,6 +104,16 @@ namespace
 
 	std::unordered_map<void*, std::shared_ptr<const ShaderBytecode>> ShaderBytecodeMap;
 	std::mutex ShaderBytecodeMutex;
+	[[maybe_unused]] const bool g_shaderBytecodeHolders = Snapshot::Holders::Register({ .name = "Hooks.ShaderBytecode", .bound = Snapshot::Holders::Bound::Process,
+		.side = Snapshot::Holders::Side::Any,
+		.count = [] {
+			std::scoped_lock lock(ShaderBytecodeMutex);
+			Snapshot::Holders::Count count{ .items = ShaderBytecodeMap.size() };
+			for (const auto& [shader, bytecode] : ShaderBytecodeMap)
+				count.bytes += bytecode ? bytecode->size() : 0;
+			return count;
+		},
+		.limit = "unbounded: one per engine shader ever created, keyed by its raw pointer", .holds = "a copy of an engine shader's bytecode" });
 	std::mutex ShaderDumpMutex;
 
 	void NormalizeLegacyUtilityDescriptors(const RE::BSShader& a_shader, uint& a_vertexDescriptor, uint& a_pixelDescriptor)

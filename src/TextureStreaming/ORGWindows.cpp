@@ -1,5 +1,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "TextureStreaming/ORGWindows.h"
 
@@ -121,6 +122,26 @@ namespace TextureStreaming::ORG
 			static auto* state = new State;
 			return *state;
 		}
+
+		[[maybe_unused]] const bool g_orgWindowHolders = ::Snapshot::Holders::Register({ .name = "TextureStreaming.WindowsRetired", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				auto& state = S();
+				std::scoped_lock lock(state.mutex);
+				return ::Snapshot::Holders::Count{ .items = state.retired.size() + state.staged.size() };
+			},
+			.holds = "a retired window waiting for the frame tick, or a staged one waiting to install" });
+		[[maybe_unused]] const bool g_orgWindowLiveHolders = ::Snapshot::Holders::Register({ .name = "TextureStreaming.WindowsLive", .bound = ::Snapshot::Holders::Bound::Record,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				auto& state = S();
+				std::scoped_lock lock(state.mutex);
+				std::size_t live = 0;
+				for (const auto& window : state.live)
+					live += window.expired() ? 0 : 1;
+				return ::Snapshot::Holders::Count{ .items = live };
+			},
+			.holds = "a live residency window of a streamed texture" });
 	}
 
 	/**

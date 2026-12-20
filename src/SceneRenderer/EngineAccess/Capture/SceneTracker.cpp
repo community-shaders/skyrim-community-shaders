@@ -1,6 +1,7 @@
 // The NiNode child edits and the event stack they and the hooks push onto.
 
 #include "SceneRenderer/EngineAccess/Capture/SceneTracker.h"
+#include "Snapshot/Holders.h"
 #include "SceneRenderer/EngineAccess/Capture/AlwaysRender.h"
 #include "SceneRenderer/EngineAccess/Capture/LoadedCapture.h"
 #include "SceneRenderer/EngineAccess/Capture/LoadedCheck.h"
@@ -568,4 +569,12 @@ namespace SceneRenderer
 		return heldDetachesBeforeCapture.exchange(0, std::memory_order_relaxed);
 	}
 
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_heldDetachHolders = ::Snapshot::Holders::Register({ .name = "DCLF.SceneTracker.HeldDetaches", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] { return ::Snapshot::Holders::Count{ .items = heldDetachCount.load(std::memory_order_relaxed) }; },
+			.holds = "a detach event held until the render side's capture took the frame it happened in" });
+	}
 }

@@ -3,6 +3,7 @@
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameAnchorsInternal.h"
@@ -979,5 +980,24 @@ namespace FrameAnchors
 				d < kDeclared ? fmt::format("the {}, epoch {}", declaredInfo[d].names.label, EpochOfDeclared(d)) : std::string("shared by stages"));
 		}
 		logger::info("[ORG] frame anchors: {}", anchors);
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_anchorRetiredHolders = ::Snapshot::Holders::Register({ .name = "RenderGraph.FrameAnchors.RetiredGates", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				std::size_t gates = 0;
+				for (const auto& retired : detail::Anchors().retired)
+					gates += retired.gates.size();
+				return ::Snapshot::Holders::Count{ .items = gates };
+			},
+			.holds = "a run gate of a registration that left the graphs, kept while older graphs replay its passes" });
+		[[maybe_unused]] const bool g_anchorImportHolders = ::Snapshot::Holders::Register({ .name = "RenderGraph.FrameAnchors.Imports", .bound = ::Snapshot::Holders::Bound::Process,
+			.side = ::Snapshot::Holders::Side::Render, .count = [] { return ::Snapshot::Holders::Count{ .items = detail::Anchors().imports.size() }; },
+			.limit = "one per engine image a client imports", .holds = "an engine import shared by the stage graphs" });
+		[[maybe_unused]] const bool g_anchorClientHolders = ::Snapshot::Holders::Register({ .name = "RenderGraph.FrameAnchors.Clients", .bound = ::Snapshot::Holders::Bound::Process,
+			.side = ::Snapshot::Holders::Side::Render, .count = [] { return ::Snapshot::Holders::Count{ .items = detail::Anchors().clients.size() }; },
+			.limit = "one per registered client", .holds = "a registered graph client and its passes" });
 	}
 }

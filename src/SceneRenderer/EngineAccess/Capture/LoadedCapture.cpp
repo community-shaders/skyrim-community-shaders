@@ -1,6 +1,7 @@
 // The captures taken at the loads, and their use at the attaches (LoadedCapture.h).
 
 #include "SceneRenderer/EngineAccess/Capture/LoadedCapture.h"
+#include "Snapshot/Holders.h"
 
 #include "SceneRenderer/EngineAccess/Capture/LoadedKeys.h"
 #include "SceneRenderer/EngineAccess/Capture/LoadedTable.h"
@@ -346,5 +347,13 @@ namespace SceneRenderer::LoadedCapture
 	void Clear()
 	{
 		Release(Waiting().Expire(~0ull, 0, 0), g_totals.cleared);
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_loadedCaptureHolders = Snapshot::Holders::Register({ .name = "DCLF.LoadedCapture", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = Waiting().Size(), .bytes = Waiting().Bytes() }; },
+			.holds = "a loaded root's captured subtree waiting for a batch, and its pins" });
 	}
 }

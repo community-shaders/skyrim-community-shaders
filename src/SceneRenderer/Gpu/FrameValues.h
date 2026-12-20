@@ -101,6 +101,8 @@ namespace SceneRenderer
 		};
 
 		static FrameValues& Get();
+		/** @brief Start-up: the frame values' rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 
 		/** @brief The first-person members' rows and palettes, sampled by the game half. KickSample hands them to its job. */
 		struct RootViews;

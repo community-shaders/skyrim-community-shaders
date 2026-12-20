@@ -21,6 +21,14 @@ struct PendingCapture
 class GrassBucketStore
 {
 public:
+	/** @brief Render side: the proxy shapes retired this frame, which EndFrame lets go of. */
+	std::size_t RetiredProxyCount() const { return retiredProxies.size(); }
+	/** @brief Any thread: the registered shapes. */
+	std::size_t ShapeCount()
+	{
+		std::scoped_lock lock(pendingMutex);
+		return shapes.size();
+	}
 	/** @brief Settings used for this frame's uploads and LOD selection. */
 	struct FrameParams
 	{

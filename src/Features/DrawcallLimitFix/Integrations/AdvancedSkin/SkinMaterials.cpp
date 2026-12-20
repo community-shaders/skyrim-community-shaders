@@ -2,6 +2,7 @@
 // actor-owned slot's shading row names its row. Captured on the render thread at the frame's start, through Skin's own resolve.
 
 #include "SceneRenderer/EngineAccess/Lifetime.h"
+#include "Snapshot/Holders.h"
 #include "SceneRenderer/Extensions/FrameBindings.h"
 #include "SceneRenderer/Extensions/FrameRowSets.h"
 #include "SceneRenderer/Extensions/ShadingFields.h"
@@ -605,6 +606,21 @@ namespace DCLF::Integrations::AdvancedSkin
 		// SkinPerGeometry (b7), bound per draw. DCLF's draws take it from the shading row and the material table instead.
 		a_context.DeclarePerDrawBuffer({ .name = "SkinPerGeometry", .stage = Api::ShaderStage::Pixel, .constantRegister = kSkinPerGeometryRegister });
 		WriterPublish::SetSurfaceSampler(&SampleSurface);
+	}
+
+	namespace
+	{
+		// Read where MaterialGrowthLines reads them, on the render side.
+		[[maybe_unused]] const bool g_skinMaterialHolders = Snapshot::Holders::Register({ .name = "DCLF.AdvancedSkin.KeyedSlots",
+			.bound = Snapshot::Holders::Bound::World, .side = Snapshot::Holders::Side::Render,
+			.count = [] {
+				const auto& state = SkinMaterialState();
+				std::size_t keyed = 0;
+				for (const auto& slot : state.slots)
+					keyed += slot.keyed ? 1 : 0;
+				return Snapshot::Holders::Count{ .items = keyed };
+			},
+			.holds = "an actor-owned surface's material slot keyed under its actor: it holds the slot's geometry" });
 	}
 
 	std::vector<std::string> MaterialGrowthLines()

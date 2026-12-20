@@ -4,6 +4,7 @@
 
 #include "SceneRenderer/EngineAccess/SkinPalettes.h"
 #include "SceneRenderer/Extensions/LatePoses.h"
+#include "Snapshot/Holders.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 #include "SceneRenderer/EngineAccess/Walkers.h"
@@ -416,5 +417,17 @@ namespace SceneRenderer::LatePoses
 						   "{} used, {} refused (a node shown again), {} frames hidden without a plan (a hide's first frame); {} skins and {} rigid "
 						   "geometries shrunk, {} not among the producer's movers (so far the engine's own draws, which its hide covers)",
 			rooted, hidden, maxNodes, afterDepth, planned, confirmed, refused, unplanned, skins, rigid, missing);
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_latePosesHolders = Snapshot::Holders::Register({ .name = "DCLF.LatePoses", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Game,
+			.count = [] {
+				const auto& s = S();
+				const auto refs = [](const Search& a_search) { return a_search.nodes.size() + a_search.skins.size() + a_search.rigid.size(); };
+				return Snapshot::Holders::Count{ .items = refs(s.last) + refs(s.inUse) };
+			},
+			.holds = "a hidden bone's node, a skin or a rigid geometry the late-pose search found" });
 	}
 }

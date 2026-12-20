@@ -2,6 +2,7 @@
 // animation job threads, cull threads in the OnVisible detours, and the render side reading its ticket's batch.
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"  // WriteFadeStores
+#include "Snapshot/Holders.h"
 #include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
 #include "SceneRenderer/EngineAccess/HookSites.h"
@@ -476,5 +477,13 @@ namespace DCLF::Features::Fades
 			return;
 		InstallWriterHooks();
 		RegisterTicketPart(TicketPart::AnimatedFades, &TakeAnimatedPart, &FoldAnimatedParts);
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_fadeWriterHolders = Snapshot::Holders::Register({ .name = "DCLF.FadeWriters.Tables", .bound = Snapshot::Holders::Bound::Frame,
+			.side = Snapshot::Holders::Side::Game,
+			.count = [] { return Snapshot::Holders::Count{ .items = retiredTables.size() + (fadeWriterTablesHeld ? 1u : 0u) }; },
+			.holds = "the fade writers' published tables, and replaced ones a running tail may still read" });
 	}
 }

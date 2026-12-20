@@ -1,6 +1,7 @@
 #include "Snapshot/Retire.h"
 
 #include "Snapshot/FrameSnapshot.h"
+#include "Snapshot/Holders.h"
 #include "Snapshot/SharedCount.h"
 #include "Snapshot/UiCommandStream.h"
 
@@ -104,6 +105,31 @@ namespace Snapshot
 
 		std::atomic<std::int64_t> g_snapshots{ 0 };
 		std::atomic<std::int64_t> g_engineRefs{ 0 };
+
+		/** @brief A lane's census: what waits for the GPU after its last drain, and the render frame its oldest entry waits for. */
+		::Snapshot::Holders::Count LaneCount(Retire::Lane a_lane)
+		{
+			const auto& lane = LaneOf(a_lane);
+			return { .items = lane.waiting.size(), .oldest = lane.waiting.empty() ? 0 : lane.waiting.front().afterFrame };
+		}
+
+		// The engine and frame lanes are counted where the main thread drains them, the render lane where the render side does.
+		[[maybe_unused]] const bool g_laneHolders = [] {
+			namespace H = ::Snapshot::Holders;
+			H::Register({ .name = "Retire.EngineLane", .bound = H::Bound::Frame, .side = H::Side::Game, .count = [] { return LaneCount(Retire::Lane::Engine); },
+				.holds = "an engine reference or owner waiting for its frame's GPU work and the main thread" });
+			H::Register({ .name = "Retire.FrameLane", .bound = H::Bound::Frame, .side = H::Side::Game, .count = [] { return LaneCount(Retire::Lane::Frame); },
+				.holds = "a frame's holder (snapshot, ticket, publication) waiting for its frame's GPU work" });
+			H::Register({ .name = "Retire.RenderLane", .bound = H::Bound::Frame, .side = H::Side::Render, .count = [] { return LaneCount(Retire::Lane::Render); },
+				.holds = "render-side state (UI streams, upload textures) waiting for its frame's GPU work" });
+			H::Register({ .name = "Retire.Snapshots", .bound = H::Bound::Frame, .side = H::Side::Any,
+				.count = [] { return H::Count{ .items = static_cast<std::uint64_t>(std::max<std::int64_t>(0, g_snapshots.load(std::memory_order_relaxed))) }; },
+				.holds = "a live frame snapshot" });
+			H::Register({ .name = "Retire.EngineRefs", .bound = H::Bound::Frame, .side = H::Side::Any,
+				.count = [] { return H::Count{ .items = static_cast<std::uint64_t>(std::max<std::int64_t>(0, g_engineRefs.load(std::memory_order_relaxed))) }; },
+				.holds = "an engine reference a snapshot block holds (EngineRef)" });
+			return true;
+		}();
 
 		/** @brief Whether the GPU finished render frame a_frame. Outside graph mode D3D11 keeps what its own work reads, so nothing waits. */
 		bool GpuDone(std::uint64_t a_frame)
@@ -410,11 +436,13 @@ namespace Snapshot
 			Drain(LaneOf(Lane::Frame), 0, StallProbe::On());
 			Drain(LaneOf(Lane::Engine), loading ? 0 : budget, StallProbe::On());
 			SendHandover();
+			Holders::Service(Holders::Side::Game);
 		}
 
 		void DrainRender()
 		{
 			Drain(LaneOf(Lane::Render), 0, false);
+			Holders::Service(Holders::Side::Render);
 		}
 
 		std::string TakeStatsLine()

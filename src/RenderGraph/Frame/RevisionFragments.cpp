@@ -3,6 +3,7 @@
 * revision in preparation or adopted alone, and the checks of a fragment's builds against the revision's.
 */
 #include "RenderGraph/Frame/RevisionInternal.h"
+#include "Snapshot/Holders.h"
 
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 
@@ -447,6 +448,12 @@ namespace RenderGraph::Frame::Revision
 		return posted ? std::optional<Fragment>(std::move(*posted)) : std::nullopt;
 	}
 
+	bool FragmentPosted(FragmentSourceId a_source)
+	{
+		auto& coordinator = GetCoordinator();
+		return a_source < coordinator.sourceCount && coordinator.sources[a_source]->posted.slot.load(std::memory_order_acquire) != nullptr;
+	}
+
 	bool ReturnPostedFragment(FragmentSourceId a_source, Fragment a_fragment)
 	{
 		auto& coordinator = GetCoordinator();
@@ -458,5 +465,29 @@ namespace RenderGraph::Frame::Revision
 			return false;
 		returned.release();
 		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_revisionRetiringHolders = ::Snapshot::Holders::Register({ .name = "Revision.Retiring", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				const auto& retiring = GetCoordinator().retiring;
+				return ::Snapshot::Holders::Count{ .items = retiring.size(), .oldest = retiring.empty() ? 0 : retiring.front().first };
+			},
+			.holds = "a replaced revision kept until the frames that ran it are done" });
+		[[maybe_unused]] const bool g_revisionReplacedHolders = ::Snapshot::Holders::Register({ .name = "Revision.ReplacedVersions", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				::Snapshot::Holders::Count count;
+				for (const auto& version : GetCoordinator().replaced)
+					if (!version.resource.expired()) {
+						++count.items;
+						count.bytes += version.bytes;
+						count.oldest = count.oldest ? std::min(count.oldest, version.replaced) : version.replaced;
+					}
+				return count;
+			},
+			.holds = "a GPU version an adoption replaced that something still holds" });
 	}
 }

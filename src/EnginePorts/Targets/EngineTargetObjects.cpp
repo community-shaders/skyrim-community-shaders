@@ -4,6 +4,7 @@
 */
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "EnginePorts/Targets/EngineTargetSetInternal.h"
 
@@ -543,5 +544,12 @@ namespace RenderGraph::Engine::Targets
 			Tripwire::MarkEngineBindingsDirty();
 			logger::info("[ORG] engine target set: adopted {}x{} ({} targets pointed at new versions)", display.width, display.height, retargeted);
 		}
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_engineTargetHolders = ::Snapshot::Holders::Register({ .name = "EngineTargets.Identify", .bound = ::Snapshot::Holders::Bound::Process,
+			.side = ::Snapshot::Holders::Side::Render, .count = [] { return ::Snapshot::Holders::Count{ .items = detail::Set().identify.size() }; },
+			.limit = "fixed in practice: one per engine render target handle", .holds = "an engine target handle's target (keyed by its raw pointer)" });
 	}
 }

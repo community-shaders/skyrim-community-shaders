@@ -2,6 +2,7 @@
 // snapshots on DCLF's pool.
 
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShaderSnapshots.h"
+#include "Snapshot/Holders.h"
 
 #include "SceneRenderer/Api/Feature.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
@@ -336,6 +337,7 @@ namespace DCLF::Features::ParticleShader
 			retired.clear();
 		}
 		followed.store(static_cast<std::uint32_t>(records.size()), std::memory_order_relaxed);
+		waiting.store(static_cast<std::uint32_t>(retired.size() + (tables.empty() ? 0 : tables.size() - 1)), std::memory_order_relaxed);
 		runs = run;
 		runClock.store(run, std::memory_order_relaxed);
 		// A geometry the writer has not seen for as long as a record lasts unlisted was detached or is followed now.
@@ -354,5 +356,21 @@ namespace DCLF::Features::ParticleShader
 		c.followed = followed.load(std::memory_order_relaxed);
 		c.peakQuads = peakQuads.exchange(0);
 		return c;
+	}
+
+	bool Snapshots::RegisterHolders()
+	{
+		Snapshot::Holders::Register({ .name = "DCLF.ParticleShader.Records", .bound = Snapshot::Holders::Bound::World, .side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = Get().followed.load(std::memory_order_relaxed) }; },
+			.holds = "a followed particle system's record (keys and values, no references), as the last run left them" });
+		Snapshot::Holders::Register({ .name = "DCLF.ParticleShader.Retired", .bound = Snapshot::Holders::Bound::Frame, .side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = Get().waiting.load(std::memory_order_relaxed) }; },
+			.holds = "a retired record or replaced table waiting for no writer inside, as the last run left them" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_particleShaderHolders = Snapshots::RegisterHolders();
 	}
 }

@@ -5,6 +5,8 @@
 
 #include "SceneRenderer/Render/Shadow/ShadowEngine.h"
 #include "SceneRenderer/Render/Internal.h"
+#include "Snapshot/Holders.h"
+#include <Render/Runtime/StagedUploadBatch.h>
 #include "SceneRenderer/Render/FrameDriver.h"
 #include "SceneRenderer/Gpu/NamedRefs.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
@@ -1072,5 +1074,38 @@ namespace SceneRenderer
 			return;
 		impl->eventAdoptionMs.push_back(a_ms);
 		impl->eventAdoptionFrames.push_back(a_frames);
+	}
+
+	bool IndirectDraws::RegisterHolders()
+	{
+		::Snapshot::Holders::Register({ .name = "DCLF.SceneSnapshots", .bound = ::Snapshot::Holders::Bound::World, .side = ::Snapshot::Holders::Side::Any,
+			.count = [] { return ::Snapshot::Holders::Count{ .items = ::Snapshot::Holders::Live<Impl::SceneSnapshot>::Alive() }; },
+			.holds = "a built scene snapshot: its publication, draws and view batches" });
+		::Snapshot::Holders::Register({ .name = "DCLF.IndirectDraws.Adopted", .bound = ::Snapshot::Holders::Bound::World, .side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				const auto* s = Get().impl.get();
+				if (!s)
+					return ::Snapshot::Holders::Count{};
+				return ::Snapshot::Holders::Count{ .items = (s->adoptedSnapshot ? 1u : 0u) + (s->installedPayload ? 1u : 0u) + (s->installedDraws ? 1u : 0u) };
+			},
+			.holds = "the render side's adopted scene snapshot, installed payload and draws" });
+		::Snapshot::Holders::Register({ .name = "DCLF.CommitStagedPool", .bound = ::Snapshot::Holders::Bound::Process, .side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				const auto* s = Get().impl.get();
+				if (!s)
+					return ::Snapshot::Holders::Count{};
+				::Snapshot::Holders::Count count{ .items = s->commitStagedPool.size() };
+				for (const auto& batch : s->commitStagedPool)
+					count.bytes += batch ? batch->PageBytes() : 0;
+				return count;
+			},
+			.limit = "unbounded in count: a batch is never removed, its pages are trimmed to the recent peak",
+			.holds = "a staged upload batch for the commits, and its kept mapped pages" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_indirectDrawsHolders = IndirectDraws::RegisterHolders();
 	}
 }

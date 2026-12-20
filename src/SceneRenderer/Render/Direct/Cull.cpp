@@ -3,6 +3,7 @@
 // The decisions must match the shader's. A change to one is a change to both.
 
 #include "SceneRenderer/Render/Direct/Cull.h"
+#include "Snapshot/Holders.h"
 #include "Utils/Zones.h"
 
 #include "SceneRenderer/Render/Readback/Readbacks.h"
@@ -998,5 +999,13 @@ namespace SceneRenderer::Direct
 	CullView ViewSetCullView(ViewType a_type, std::uint32_t a_face, const Draws::BuildDrawsLatch& a_latch)
 	{
 		return CullViewOfLatch(a_type, a_face, a_latch);
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_cullFrameHolders = Snapshot::Holders::Register({ .name = "DCLF.Direct.LatestCullFrame", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Render,
+			.count = [] { return Snapshot::Holders::Count{ .items = LatestCullFrame() ? 1u : 0u }; },
+			.holds = "the newest cull frame: its draws and tables" });
 	}
 }

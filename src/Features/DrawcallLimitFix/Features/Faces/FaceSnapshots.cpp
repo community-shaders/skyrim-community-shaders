@@ -2,6 +2,7 @@
 // Writers and the walk share an open-addressed table keyed by head.
 
 #include "Features/DrawcallLimitFix/Features/Faces/FaceSnapshots.h"
+#include "Snapshot/Holders.h"
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/EngineAccess/Walkers.h"
@@ -567,5 +568,24 @@ namespace DCLF::Features::Faces
 		auto& d = *impl;
 		return { d.jobCaptures.exchange(0), d.stageCaptures.exchange(0), d.mismatches.exchange(0), d.stages.exchange(0), d.compared.exchange(0),
 			static_cast<double>(d.compareNs.exchange(0)) / 1000.0 };
+	}
+
+	bool FaceSnapshots::RegisterHolders()
+	{
+		// Both lists are the scene walk's: the scene lane's.
+		Snapshot::Holders::Register({ .name = "DCLF.Faces.Records", .bound = Snapshot::Holders::Bound::World, .side = Snapshot::Holders::Side::SceneLane,
+			.count = [] { return Snapshot::Holders::Count{ .items = Get().impl->live.size() }; }, .holds = "a face record: its head node and shape references" });
+		Snapshot::Holders::Register({ .name = "DCLF.Faces.Retired", .bound = Snapshot::Holders::Bound::Frame, .side = Snapshot::Holders::Side::SceneLane,
+			.count = [] {
+				const auto& impl = *Get().impl;
+				return Snapshot::Holders::Count{ .items = impl.retired.size() + impl.retiredTables.size() };
+			},
+			.holds = "a retired face record or table, freed once the engine's face-morph stage completes after it" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_faceHolders = FaceSnapshots::RegisterHolders();
 	}
 }
