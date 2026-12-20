@@ -1080,11 +1080,7 @@ namespace SceneRenderer::Scene
 			// The frame side returns the publications it held as it lets go, after this lane first saw the world end, and wakes a pass
 			// once it did. Each batch returns as the last publication that may name it goes. Its leases go now, since no epoch runs.
 			DropReturnedPublications();
-			if (!retirement.Open().Empty()) {
-				retirement.Open().lastPublication = publicationSequence;
-				publishedRetirement = retirement.Publish();
-			}
-			RecycleRetired();
+			CloseLeftWorldRetirement();
 			retiredImports.clear();
 			GpuResources::Scene().BeginFrame();
 		} else {
@@ -1135,9 +1131,21 @@ namespace SceneRenderer::Scene
 			DCLF::Diagnostics::Notify<DCLF::Diagnostics::ScenePoint::MirrorCheckPoint>();
 			EndSceneFrame();
 		}
+		// What the pass retired after its start stays in the open batch, which out of the world would keep it through the menu.
+		if (worldLeft.load(std::memory_order_acquire))
+			CloseLeftWorldRetirement();
 		[[maybe_unused]] const double workMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - workStart).count();
 		TracyPlot("CS.DCLF.SceneWorkMs", workMs);
 		inSceneTask = false;
+	}
+
+	void Coordinator::CloseLeftWorldRetirement()
+	{
+		if (!retirement.Open().Empty()) {
+			retirement.Open().lastPublication = publicationSequence;
+			publishedRetirement = retirement.Publish();
+		}
+		RecycleRetired();
 	}
 
 	void Coordinator::ResolveLookups()

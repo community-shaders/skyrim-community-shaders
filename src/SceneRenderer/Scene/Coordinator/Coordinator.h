@@ -1100,6 +1100,11 @@ namespace SceneRenderer
 		void ReleaseWorldTables();
 		void RetireIntoChain();
 		void RecycleRetired();
+		/**
+		 * @brief Scene lane, out of the world. Closes the open retirement batch, which no publication takes there, and recycles what
+		 * came back. Run where the world-left pass starts and again where it ends, since its later stages retire into the open batch too.
+		 */
+		void CloseLeftWorldRetirement();
 		void RefreshIdleTables();
 
 		void AddScenePartMs(ScenePart a_part, double a_ms)
