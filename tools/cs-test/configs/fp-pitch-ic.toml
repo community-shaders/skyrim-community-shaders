@@ -1,0 +1,100 @@
+# Improved Camera on, first person, the camera swept up and down (a pitch sweep of about 36 degrees end to end, from 32 degrees
+# down) while a burst records every frame. Improved Camera's near plane follows the pitch between 15 and 50 degrees down, which
+# moves the main depth range every frame; the world vanished in some of those frames. Ends with a DCLF capture, whose cull history
+# covers the sweep. Compose it with a mode: native-vulkan+fp-pitch-ic, guest+fp-pitch-ic.
+extends = ["base"]
+
+[game]
+mods_off = ["Skyrim Engine Telemetry"]
+
+[run]
+timeout_s = 180
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x 32"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "level"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "sweep-pitch:20:40:8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "pitch:240"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["level", "after"]
+# The Z-prepass and colour epochs must rasterise with one depth range, or the colour pass's EQUAL test drops the world.
+no_log = ["its EQUAL test draws nothing"]
