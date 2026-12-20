@@ -45,7 +45,6 @@ namespace
 		static constexpr std::size_t kObjectBuckets = 4, kReferenceBuckets = 2;
 		static constexpr std::uint64_t kKeptFor = 5, kRound = 1;
 		static Ref Hold(const void* a_key) { return a_key; }
-		static bool OnlyHolder(const Ref&) { return true; }
 	};
 	using Tree = SceneTree<TreeTypes>;
 

@@ -54,8 +54,6 @@ namespace
 		static constexpr std::size_t kObjectBuckets = 4, kReferenceBuckets = 2;
 		static constexpr std::uint64_t kKeptFor = 60, kRound = 1;
 		static Ref Hold(const void* a_key) { return Ref(a_key); }
-		static inline std::set<const void*> others;  // who else holds it
-		static bool OnlyHolder(const Ref& a_ref) { return Ref::held[a_ref.key] == 1 && !others.contains(a_ref.key); }
 	};
 	using Tree = SceneTree<Types>;
 
@@ -679,7 +677,7 @@ namespace
 		delivery.Finish(engine);
 	}
 
-	/** @brief What left the world answers with the owner it had, for as long as anybody else holds it and a time after. */
+	/** @brief What left the world answers with the owner it had for a time, and the tree lets go of it at once. */
 	void LeftStaysKnown()
 	{
 		g_case = "left";
@@ -708,8 +706,7 @@ namespace
 		engine.Attach(loose, engine.World());
 		deliver();
 		Require(owner(blade) == mine && owner(body) == mine && owner(loose) == Tree::Owner{}, "owners in the world");
-		// The whole body leaves, and a part alone: a plan still holds the blade.
-		Types::others.insert(&blade);
+		// The whole body leaves, and a part alone. Another holder may keep the blade alive: the tree doesn't wait for it.
 		engine.Detach(hand);
 		deliver();
 		engine.Detach(body);
@@ -734,31 +731,35 @@ namespace
 		Require(owner(blade) == mine && owner(hand) == mine && owner(body) == mine && owner(loose) == Tree::Owner{}, "an object that left has another owner than it had");
 		Require(!delivery.tree.Read()->MembersOf(mine.reference), "a reference that left still has objects");
 		delivery.Step(100);
-		Require(!Types::Ref::held[&hand] && !Types::Ref::held[&body], "a reference is kept that nobody else has");
-		Require(Types::Ref::held[&blade] == 1, "the reference went that says whether somebody has the object");
-		// Long after, the one that is held is there and the others aren't.
-		for (delivery.now += 2 * Types::kKeptFor; delivery.tree.Kept() > 1; ++delivery.now)
-			(void)delivery.tree.Collect(~0ull, 100, delivery.now);
-		deliver();
-		Require(owner(blade) == mine, "an object that somebody holds went");
-		Require(!delivery.tree.Read()->Find(&hand), "an object that nobody holds stays");
-		// It comes back under another owner, and leaves again while nobody holds it.
-		Types::others.clear();
+		Require(!Types::Ref::held[&hand] && !Types::Ref::held[&body] && !Types::Ref::held[&blade] && !Types::Ref::held[&loose], "the tree holds an object that left the world");
+		std::size_t holding = 0;
+		for (const auto& object : engine.objects)
+			holding += Types::Ref::held[&*object] > 0;
+		Require(delivery.tree.Held() == holding, "the tree's count of what it holds is off");
+		// It comes back under another owner before its time is over: a new entry, which owes nothing to the kept one.
+		const auto kept = delivery.tree.Kept();
 		blade.parent = nullptr, hand.slots.clear();
 		engine.Attach(blade, other);
 		deliver();
-		Require(owner(blade) == its && !out(blade), "an object that came back has its old owner");
+		Require(owner(blade) == its && !out(blade) && Types::Ref::held[&blade] == 1, "an object that came back has its old owner");
+		Require(delivery.tree.Kept() == kept - 1 && delivery.tree.counts.replaced == 1, "an object that came back revived its kept entry");
 		Require(named(blade) == 2, "an object that came back isn't read");
 		engine.Detach(blade);
 		deliver();
 		Require(owner(blade) == its && out(blade), "an object that left again has its old owner");
 		delivery.Step(100);
-		Require(!Types::Ref::held[&blade], "a reference is kept that nobody else has, the second time");
-		// The engine makes another object at the address before its time is over.
+		Require(!Types::Ref::held[&blade], "the tree holds an object that left the world, the second time");
+		// The engine frees it and makes another object at the address before its time is over.
 		blade.reference = mine.reference;
 		engine.Attach(blade, engine.World());
 		deliver();
 		Require(owner(blade) == mine && !out(blade) && Types::Ref::held[&blade] == 1, "an address that is used again");
+		Require(delivery.tree.counts.replaced == 2, "a new object at a kept address revived the old entry");
+		// Long after, nothing that left is known.
+		for (delivery.now += 2 * Types::kKeptFor; delivery.tree.Kept(); ++delivery.now)
+			(void)delivery.tree.Collect(~0ull, 100, delivery.now);
+		deliver();
+		Require(!delivery.tree.Read()->Find(&hand) && !delivery.tree.Read()->Find(&body) && !delivery.tree.Read()->Find(&loose), "an object that left stays");
 		delivery.Finish(engine);
 	}
 
