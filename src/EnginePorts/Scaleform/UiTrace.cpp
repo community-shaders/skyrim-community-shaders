@@ -35,7 +35,8 @@ namespace RenderGraph::Engine::Scaleform::UiTrace
 			static constexpr const char* kNames[] = { "BeginDisplay", "EndDisplay", "SetMatrix", "SetUserMatrix", "SetCxform", "PushBlendMode", "PopBlendMode",
 				"SetPerspective3D", "SetView3D", "SetWorld3D", "SetVertexData", "SetIndexData", "DrawIndexedTriList", "DrawLineStrip", "LineStyleDisable",
 				"LineStyleColor", "FillStyleDisable", "FillStyleColor", "FillStyleBitmap", "FillStyleGouraud", "DrawBitmaps", "BeginSubmitMask", "EndSubmitMask",
-				"DisableMask", "DrawBlurRect", "DrawColorMatrixRect", "PushRenderTarget", "PopRenderTarget", "SetDisplayRenderTarget", "Texture" };
+				"DisableMask", "DrawBlurRect", "DrawColorMatrixRect", "PushRenderTarget", "PopRenderTarget", "SetDisplayRenderTarget", "Texture",
+				"ForeignLayer" };
 			const auto index = static_cast<std::size_t>(a_op);
 			return index < std::size(kNames) ? kNames[index] : "?";
 		}

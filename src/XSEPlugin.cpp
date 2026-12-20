@@ -32,6 +32,7 @@
 #include "HangWatchdog.h"
 #include "Scheduling/EngineJobs.h"
 #include "Testing/ChainHookTest.h"
+#include "Testing/MenuUnderlay.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Lane/Physics.h"
 #include "Simulation/Publication.h"
@@ -372,6 +373,8 @@ bool Load()
 		Hooks::InstallEarlyHooks();
 		// Test builds: stand-ins for other plugins' hooks, written before CS's own (CS_TEST_CHAIN_HOOK).
 		Testing::ChainHookTest::Install();
+		// Test builds: a stand-in for a plugin that draws under the main menu's movie (CS_TEST_MENU_UNDERLAY).
+		Testing::MenuUnderlay::Install();
 		// Test runs: the test commands' engine hooks.
 		Testing::InstallCommandHooks();
 		// Before Main's init makes the JobThreads, so every job list is counted from its first Begin.

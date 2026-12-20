@@ -157,6 +157,7 @@ namespace RenderGraph::Engine::Scaleform
 		PopRenderTarget,
 		SetDisplayRenderTarget,  // a = the targets' index, or -1 when the new target has no view
 		Texture,                 // key = the texture, a = its info's index
+		ForeignLayer,            // a = a UI layer of other plugins' draws (ForeignDraws::CutUiLayer), drawn under the display that follows
 	};
 
 	struct UiCommand

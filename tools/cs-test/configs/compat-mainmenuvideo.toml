@@ -1,0 +1,27 @@
+# Main Menu Video (po3_MainMenuVideo.dll), on for the run: it plays a video from Data\MainMenuVideo and draws it with its
+# own D3D11 calls on the engine context while the main menu is open. The menu's buttons must still show over the video.
+# The mod isn't shipped with the lab: install it in MO2 as "Main Menu Video" with a clip in its MainMenuVideo folder.
+# Compose it: native-vulkan+compat-mainmenuvideo, guest+compat-mainmenuvideo.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "Start On Save"]
+mods_on = ["Main Menu Video"]
+
+[[steps]]
+at = "main-menu"
+frames = 240
+do = "shot"
+arg = "main-menu"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "main-menu"
+shots = ["main-menu"]

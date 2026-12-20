@@ -14,6 +14,7 @@
 #include "RenderGraph/Native/Native.h"
 #include "EnginePorts/Scaleform/Display.h"
 #include "EnginePorts/Scaleform/UiTrace.h"
+#include "EnginePorts/Tripwire/ForeignDraws.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "EnginePorts/UiTargets.h"
 #include "RenderGraph/Fatal.h"
@@ -757,6 +758,15 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			const bool tracing = UiTrace::On();
 			for (std::size_t i = 0; i < display.textures.size(); ++i) {
 				auto* view = display.textures[i];
+				// Native mode's UI layer of other plugins' draws: a ring texture both devices share, read as it rests, by its own descriptor.
+				std::uint32_t layerIndex = 0;
+				if (std::shared_ptr<const void> layerOwner; Tripwire::ForeignDraws::ResolveNativeUiLayer(view, layerIndex, layerOwner)) {
+					if (tracing)
+						UiTrace::Resolved(i, "a foreign UI layer", layerIndex, {});
+					textures[i] = layerIndex;
+					frame->owners.push_back(std::move(layerOwner));
+					continue;
+				}
 				bool added = false, engineTarget = false;
 				reads[i] = DeclaredRead(state, view, added, engineTarget);
 				// The trace's name for how the read is declared.
