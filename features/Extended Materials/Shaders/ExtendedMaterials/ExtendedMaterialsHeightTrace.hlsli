@@ -83,24 +83,28 @@ float EM_TRACE_CAT(TraceParallaxMarch, EM_TRACE_SUFFIX)(float2 start, float2 del
 		s = sExit + PyramidCellNudge(cellsPerParam);
 	}
 
-	[branch] if (!hit) return saturate(s);
-
-	[loop] for (uint j = 0; j < ParallaxTraceBisections; j++)
+	// One return: fxc reports an early return under [branch] here as an uninitialized variable (X4000).
+	float result = saturate(s);
+	[branch] if (hit)
 	{
-		const float sMid = 0.5 * (sLo + sHi);
-		const float fMid = EM_TRACE_HEIGHT(start + delta * sMid) - (1.0 - sMid);
-		[flatten] if (fMid >= 0.0)
+		[loop] for (uint j = 0; j < ParallaxTraceBisections; j++)
 		{
-			sHi = sMid;
-			fHi = fMid;
+			const float sMid = 0.5 * (sLo + sHi);
+			const float fMid = EM_TRACE_HEIGHT(start + delta * sMid) - (1.0 - sMid);
+			[flatten] if (fMid >= 0.0)
+			{
+				sHi = sMid;
+				fHi = fMid;
+			}
+			else
+			{
+				sLo = sMid;
+				fLo = fMid;
+			}
 		}
-		else
-		{
-			sLo = sMid;
-			fLo = fMid;
-		}
+		result = lerp(sLo, sHi, saturate(-fLo * rcp(max(fHi - fLo, 1e-6))));
 	}
-	return lerp(sLo, sHi, saturate(-fLo * rcp(max(fHi - fLo, 1e-6))));
+	return result;
 }
 
 /// Light-cone visibility (before ParallaxShadowFinish) of the shadow ray from (uv0, h0); see

@@ -72,21 +72,25 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 {
 	surfaceHeight = float2(0.5, 0.0);
 	const float maxHeight = 0.1 * params.HeightScale;
-	[branch] if (maxHeight <= 1e-5) return coords;
+	// One return: fxc reports an early return under [branch] here as an uninitialized variable (X4000).
+	float2 result = coords;
+	[branch] if (maxHeight > 1e-5)
+	{
+		float3 viewDirTS = normalize(mul(tbn, viewDir));
+		viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params.FlattenAmount;
+		const float2 start = coords + viewDirTS.xy * (0.5 * maxHeight);
+		const float2 delta = -viewDirTS.xy * maxHeight;
 
-	float3 viewDirTS = normalize(mul(tbn, viewDir));
-	viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params.FlattenAmount;
-	const float2 start = coords + viewDirTS.xy * (0.5 * maxHeight);
-	const float2 delta = -viewDirTS.xy * maxHeight;
+		const uint slice = HeightPyramidSlice(heightSource);
+		const bool stochastic = MeshParallaxIsStochastic(applyMeshTV);
+		bool hit;
+		const float s = TraceParallaxMarchMesh(start, delta, PyramidMinLevel(slice, mipLevel), PyramidTexelsPerUV(slice, mipLevel), hit,
+			slice, stochastic, mipLevel, tex, texSampler, channel, params, applyMeshTV, meshOffset);
 
-	const uint slice = HeightPyramidSlice(heightSource);
-	const bool stochastic = MeshParallaxIsStochastic(applyMeshTV);
-	bool hit;
-	const float s = TraceParallaxMarchMesh(start, delta, PyramidMinLevel(slice, mipLevel), PyramidTexelsPerUV(slice, mipLevel), hit,
-		slice, stochastic, mipLevel, tex, texSampler, channel, params, applyMeshTV, meshOffset);
-
-	surfaceHeight = float2(saturate(1.0 - s), hit ? smoothstep(0.0, 0.01, params.HeightScale) : 0.0);
-	return start + delta * s;
+		surfaceHeight = float2(saturate(1.0 - s), hit ? smoothstep(0.0, 0.01, params.HeightScale) : 0.0);
+		result = start + delta * s;
+	}
+	return result;
 }
 
 // https://advances.realtimerendering.com/s2006/Tatarchuk-POM.pdf
@@ -94,18 +98,23 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 /// (read from the same source as the march; with EM_PARALLAX_CUSTOM_HEIGHT, from the custom height).
 float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, float sh0, Texture2D<float4> tex, SamplerState texSampler, uint channel, uint heightSource, float quality, float noise, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset)
 {
-	[branch] if (quality <= 0.0 || params.HeightScale <= 1e-4) return 1.0;
-
-	const uint slice = HeightPyramidSlice(heightSource);
-	const bool stochastic = MeshParallaxIsStochastic(applyMeshTV);
-	const float h0 = AdjustDisplacementNormalized(sh0, params);
-	const float hMax = MeshParallaxHeightBounds(coords, PyramidLevels - 1, slice, stochastic, params, meshOffset).y;
-	const ParallaxShadowRay ray = MakeParallaxShadowRay(L, 0.1 * params.HeightScale, h0, hMax, rcp(PyramidTexelsPerUV(slice, mipLevel)));
-	[branch] if (ray.riseMax <= 1e-4) return 1.0;
-
-	const float visibility = TraceParallaxShadowMesh(coords, h0, ray, PyramidMinLevel(slice, mipLevel), ParallaxShadowIterations(quality), noise,
-		slice, stochastic, mipLevel, tex, texSampler, channel, params, applyMeshTV, meshOffset);
-	return ParallaxShadowFinish(visibility);
+	// One return: fxc reports an early return under [branch] here as an uninitialized variable (X4000).
+	float shadow = 1.0;
+	[branch] if (quality > 0.0 && params.HeightScale > 1e-4)
+	{
+		const uint slice = HeightPyramidSlice(heightSource);
+		const bool stochastic = MeshParallaxIsStochastic(applyMeshTV);
+		const float h0 = AdjustDisplacementNormalized(sh0, params);
+		const float hMax = MeshParallaxHeightBounds(coords, PyramidLevels - 1, slice, stochastic, params, meshOffset).y;
+		const ParallaxShadowRay ray = MakeParallaxShadowRay(L, 0.1 * params.HeightScale, h0, hMax, rcp(PyramidTexelsPerUV(slice, mipLevel)));
+		[branch] if (ray.riseMax > 1e-4)
+		{
+			const float visibility = TraceParallaxShadowMesh(coords, h0, ray, PyramidMinLevel(slice, mipLevel), ParallaxShadowIterations(quality), noise,
+				slice, stochastic, mipLevel, tex, texSampler, channel, params, applyMeshTV, meshOffset);
+			shadow = ParallaxShadowFinish(visibility);
+		}
+	}
+	return shadow;
 }
 
 #else  // LANDSCAPE
@@ -125,41 +134,44 @@ float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mi
 	weights[5] = input.LandBlendWeights2.y;
 
 	const float nearBlendToFar = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, distance * distance);
-	[branch] if (nearBlendToFar >= 1.0) return coords;
-
-	float3 viewDirTS = normalize(mul(tbn, viewDir));
-	viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params[0].FlattenAmount;
-
-	const float blendFactor = SharedData::extendedMaterialSettings.EnableHeightBlending ? sqrt(saturate(1 - nearBlendToFar)) : 0;
-	const float4 w1 = lerp(input.LandBlendWeights1, smoothstep(0, 1, input.LandBlendWeights1), blendFactor);
-	const float2 w2 = lerp(input.LandBlendWeights2.xy, smoothstep(0, 1, input.LandBlendWeights2.xy), blendFactor);
-	const TerrainHeightBlend blend = PrepareTerrainHeightBlend(blendFactor, w1, w2, params);
-	const TerrainHeightUnits units = GetTerrainHeightUnits(w1, w2, params);
-
-	const float2 start = coords + viewDirTS.xy * (0.5 * units.maxHeight);
-	const float2 delta = -viewDirTS.xy * units.maxHeight;
-	// The terrain virtual texture's height layer is the landscape height field. Without it the surface stays
-	// flat: s = 0.5 lands on coords.
-	bool hit = false;
-	float s = 0.5;
-	[branch] if (terrainParallax.valid)
+	// One return: fxc reports an early return under [branch] here as an uninitialized variable (X4000).
+	float2 result = coords;
+	[branch] if (nearBlendToFar < 1.0)
 	{
-		s = TraceTerrainParallax(TerrainParallaxWorld(start), mul(terrainParallax.uvToWorld, delta), units.heightNorm, noise);
-		hit = true;
-	}
+		float3 viewDirTS = normalize(mul(tbn, viewDir));
+		viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params[0].FlattenAmount;
 
-	const float fade = nearBlendToFar * nearBlendToFar;
-	// The crossing is the surface height at the returned UV, so the shadows start from it.
-	terrainParallax.viewHit = hit && fade <= 0.0;
-	terrainParallax.viewHitRaw = (0.5 - s) * rcp(units.heightNorm);
-	surfaceHeight = float2(saturate(1.0 - s), hit ? (1.0 - fade) * smoothstep(0.0, 0.01, units.scale) : 0.0);
-	const float2 resultCoords = lerp(start + delta * s, coords, fade);
-#	if !defined(EM_TERRAIN_VT_LAND)
-	// Height-blend weights at the displaced point. The terrain virtual texture bakes the blend per page,
-	// so its pixels keep the vertex weights.
-	GetTerrainHeightPrepared(noise, input, resultCoords, mipLevels, params, blend, w1, w2, sharedOffset, weights);
-#	endif
-	return resultCoords;
+		const float blendFactor = SharedData::extendedMaterialSettings.EnableHeightBlending ? sqrt(saturate(1 - nearBlendToFar)) : 0;
+		const float4 w1 = lerp(input.LandBlendWeights1, smoothstep(0, 1, input.LandBlendWeights1), blendFactor);
+		const float2 w2 = lerp(input.LandBlendWeights2.xy, smoothstep(0, 1, input.LandBlendWeights2.xy), blendFactor);
+		const TerrainHeightBlend blend = PrepareTerrainHeightBlend(blendFactor, w1, w2, params);
+		const TerrainHeightUnits units = GetTerrainHeightUnits(w1, w2, params);
+
+		const float2 start = coords + viewDirTS.xy * (0.5 * units.maxHeight);
+		const float2 delta = -viewDirTS.xy * units.maxHeight;
+		// The terrain virtual texture's height layer is the landscape height field. Without it the surface stays
+		// flat: s = 0.5 lands on coords.
+		bool hit = false;
+		float s = 0.5;
+		[branch] if (terrainParallax.valid)
+		{
+			s = TraceTerrainParallax(TerrainParallaxWorld(start), mul(terrainParallax.uvToWorld, delta), units.heightNorm, noise);
+			hit = true;
+		}
+
+		const float fade = nearBlendToFar * nearBlendToFar;
+		// The crossing is the surface height at the returned UV, so the shadows start from it.
+		terrainParallax.viewHit = hit && fade <= 0.0;
+		terrainParallax.viewHitRaw = (0.5 - s) * rcp(units.heightNorm);
+		surfaceHeight = float2(saturate(1.0 - s), hit ? (1.0 - fade) * smoothstep(0.0, 0.01, units.scale) : 0.0);
+		result = lerp(start + delta * s, coords, fade);
+#		if !defined(EM_TERRAIN_VT_LAND)
+		// Height-blend weights at the displaced point. The terrain virtual texture bakes the blend per page,
+		// so its pixels keep the vertex weights.
+		GetTerrainHeightPrepared(noise, input, result, mipLevels, params, blend, w1, w2, sharedOffset, weights);
+#		endif
+	}
+	return result;
 }
 
 #endif  // LANDSCAPE
