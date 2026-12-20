@@ -1268,11 +1268,15 @@ namespace
 	constexpr float kBvhDirectionalReachMetres = 20.0f;
 	constexpr float kBvhDirectionalRadius = kBvhDirectionalReachMetres * 70.0f + kBvhCameraTriggerDist + kBvhMargin;
 	constexpr std::uint32_t kBvhRefreshFrames = 120;
-	// Large city ground panels can span most of a cell in single triangles. Keep those occluders.
-	constexpr float kBvhMaxEdge = 32768.0f;
+	// Large city ground panels can span most of a cell in single triangles. Keep those occluders,
+	// but drop multi-cell giant meshes: their AABBs overlap huge regions and make traversal visit
+	// nodes far outside any caustic reach.
+	constexpr float kBvhMaxEdge = 8192.0f;
 	constexpr std::uint32_t kBvhMaxTris = 262144;
 	constexpr std::uint32_t kBvhLeafSize = 4;
 	constexpr std::uint32_t kBvhRetryFrames = 60;
+	constexpr int kBvhBins = 12;
+	constexpr std::uint32_t kBvhMaxDepth = 64;
 
 	std::uint32_t NextPow2(std::uint32_t a_value)
 	{
@@ -1307,37 +1311,66 @@ void WaterEffects::StopBvhWorker()
 		bvhWorker.join();
 }
 
-void WaterEffects::BuildBvhCpu(std::vector<BvhTriGpu>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes)
+void WaterEffects::BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes)
 {
 	const auto count = static_cast<std::uint32_t>(a_tris.size());
-	std::vector<std::array<float, 3>> centroids(count);
+	if (count == 0) {
+		a_outTris.clear();
+		a_outNodes.clear();
+		BvhNodeGpu leaf{};
+		leaf.info = 0x80000000u;
+		leaf.escape = 1;
+		a_outNodes.push_back(leaf);
+		return;
+	}
+
+	struct TriBounds
+	{
+		float centroid[3];
+		float mn[3];
+		float mx[3];
+	};
+	std::vector<TriBounds> info(count);
 	for (std::uint32_t i = 0; i < count; ++i) {
 		const auto& t = a_tris[i];
-		for (int k = 0; k < 3; ++k)
-			centroids[i][k] = (t.a[k] + t.b[k] + t.c[k]) / 3.0f;
+		for (int k = 0; k < 3; ++k) {
+			const float a = t.a[k];
+			const float b = t.b[k];
+			const float c = t.c[k];
+			info[i].mn[k] = std::min({ a, b, c });
+			info[i].mx[k] = std::max({ a, b, c });
+			info[i].centroid[k] = (a + b + c) / 3.0f;
+		}
 	}
 	std::vector<std::uint32_t> order(count);
 	for (std::uint32_t i = 0; i < count; ++i)
 		order[i] = i;
-	a_outNodes.clear();
-	a_outNodes.reserve(count / 2 + 2);
 
-	std::function<std::uint32_t(std::uint32_t, std::uint32_t)> build = [&](std::uint32_t a_start, std::uint32_t a_count) -> std::uint32_t {
+	a_outNodes.clear();
+	a_outNodes.reserve(static_cast<size_t>(count) * 2);
+
+	auto areaOf = [](const float* a_mn, const float* a_mx) {
+		const float dx = a_mx[0] - a_mn[0];
+		const float dy = a_mx[1] - a_mn[1];
+		const float dz = a_mx[2] - a_mn[2];
+		return dx * dy + dy * dz + dz * dx;
+	};
+
+	auto build = [&](auto&& self, std::uint32_t a_start, std::uint32_t a_count, std::uint32_t a_depth) -> std::uint32_t {
 		const auto nodeIndex = static_cast<std::uint32_t>(a_outNodes.size());
 		a_outNodes.emplace_back();
 
 		float mn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
 		float mx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
-		float cmn[3] = { mn[0], mn[1], mn[2] };
-		float cmx[3] = { mx[0], mx[1], mx[2] };
+		float cmn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+		float cmx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
 		for (std::uint32_t i = a_start; i < a_start + a_count; ++i) {
-			const auto& tri = a_tris[order[i]];
-			const auto& centroid = centroids[order[i]];
+			const auto& tb = info[order[i]];
 			for (int k = 0; k < 3; ++k) {
-				mn[k] = std::min({ mn[k], tri.a[k], tri.b[k], tri.c[k] });
-				mx[k] = std::max({ mx[k], tri.a[k], tri.b[k], tri.c[k] });
-				cmn[k] = std::min(cmn[k], centroid[k]);
-				cmx[k] = std::max(cmx[k], centroid[k]);
+				mn[k] = std::min(mn[k], tb.mn[k]);
+				mx[k] = std::max(mx[k], tb.mx[k]);
+				cmn[k] = std::min(cmn[k], tb.centroid[k]);
+				cmx[k] = std::max(cmx[k], tb.centroid[k]);
 			}
 		}
 		for (int k = 0; k < 3; ++k) {
@@ -1352,31 +1385,137 @@ void WaterEffects::BuildBvhCpu(std::vector<BvhTriGpu>&& a_tris, std::vector<BvhT
 			return nodeIndex;
 		}
 
-		int axis = 0;
-		for (int k = 1; k < 3; ++k) {
-			if (cmx[k] - cmn[k] > cmx[axis] - cmn[axis])
-				axis = k;
+		// Binned SAH picks the axis and split that minimize count * surface area.
+		int bestAxis = -1;
+		int bestSplit = -1;
+		float bestCost = std::numeric_limits<float>::max();
+		if (a_depth < kBvhMaxDepth) {
+			for (int axis = 0; axis < 3; ++axis) {
+				const float extent = cmx[axis] - cmn[axis];
+				if (!(extent > 1e-6f))
+					continue;
+				const float scale = static_cast<float>(kBvhBins) / extent;
+				int binCount[kBvhBins] = {};
+				float binMn[kBvhBins][3];
+				float binMx[kBvhBins][3];
+				for (int b = 0; b < kBvhBins; ++b) {
+					for (int k = 0; k < 3; ++k) {
+						binMn[b][k] = std::numeric_limits<float>::max();
+						binMx[b][k] = -std::numeric_limits<float>::max();
+					}
+				}
+				for (std::uint32_t i = a_start; i < a_start + a_count; ++i) {
+					const auto& tb = info[order[i]];
+					int bin = static_cast<int>((tb.centroid[axis] - cmn[axis]) * scale);
+					bin = std::clamp(bin, 0, kBvhBins - 1);
+					++binCount[bin];
+					for (int k = 0; k < 3; ++k) {
+						binMn[bin][k] = std::min(binMn[bin][k], tb.mn[k]);
+						binMx[bin][k] = std::max(binMx[bin][k], tb.mx[k]);
+					}
+				}
+
+				float rightMn[kBvhBins][3];
+				float rightMx[kBvhBins][3];
+				int rightCount[kBvhBins];
+				{
+					int rc = 0;
+					float rmn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+					float rmx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+					for (int b = kBvhBins - 1; b >= 0; --b) {
+						rc += binCount[b];
+						for (int k = 0; k < 3; ++k) {
+							rmn[k] = std::min(rmn[k], binMn[b][k]);
+							rmx[k] = std::max(rmx[k], binMx[b][k]);
+						}
+						rightCount[b] = rc;
+						for (int k = 0; k < 3; ++k) {
+							rightMn[b][k] = rmn[k];
+							rightMx[b][k] = rmx[k];
+						}
+					}
+				}
+
+				int lc = 0;
+				float lmn[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+				float lmx[3] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+				for (int b = 0; b < kBvhBins - 1; ++b) {
+					lc += binCount[b];
+					for (int k = 0; k < 3; ++k) {
+						lmn[k] = std::min(lmn[k], binMn[b][k]);
+						lmx[k] = std::max(lmx[k], binMx[b][k]);
+					}
+					const int rc = static_cast<int>(a_count) - lc;
+					if (lc == 0 || rc <= 0)
+						continue;
+					const float cost = static_cast<float>(lc) * areaOf(lmn, lmx) +
+					                   static_cast<float>(rc) * areaOf(rightMn[b + 1], rightMx[b + 1]);
+					if (cost < bestCost) {
+						bestCost = cost;
+						bestAxis = axis;
+						bestSplit = b;
+					}
+				}
+			}
 		}
-		const std::uint32_t mid = a_start + a_count / 2;
-		std::nth_element(order.begin() + a_start, order.begin() + mid, order.begin() + a_start + a_count,
-			[&](std::uint32_t l, std::uint32_t r) { return centroids[l][axis] < centroids[r][axis]; });
-		build(a_start, mid - a_start);
-		build(mid, a_start + a_count - mid);
+
+		std::uint32_t leftCount = 0;
+		if (bestAxis >= 0) {
+			const float extent = cmx[bestAxis] - cmn[bestAxis];
+			const float scale = static_cast<float>(kBvhBins) / extent;
+			std::uint32_t lo = a_start;
+			std::uint32_t hi = a_start + a_count;
+			while (lo < hi) {
+				const auto& tb = info[order[lo]];
+				int bin = static_cast<int>((tb.centroid[bestAxis] - cmn[bestAxis]) * scale);
+				bin = std::clamp(bin, 0, kBvhBins - 1);
+				if (bin <= bestSplit) {
+					++lo;
+				} else {
+					--hi;
+					std::swap(order[lo], order[hi]);
+				}
+			}
+			leftCount = lo - a_start;
+		}
+		if (leftCount == 0 || leftCount >= a_count) {
+			// Fallback: longest centroid axis median split.
+			int axis = 0;
+			for (int k = 1; k < 3; ++k) {
+				if (cmx[k] - cmn[k] > cmx[axis] - cmn[axis])
+					axis = k;
+			}
+			const std::uint32_t mid = a_start + a_count / 2;
+			std::nth_element(order.begin() + a_start, order.begin() + mid, order.begin() + a_start + a_count,
+				[&](std::uint32_t l, std::uint32_t r) { return info[l].centroid[axis] < info[r].centroid[axis]; });
+			leftCount = mid - a_start;
+		}
+
+		self(self, a_start, leftCount, a_depth + 1);
+		self(self, a_start + leftCount, a_count - leftCount, a_depth + 1);
 		a_outNodes[nodeIndex].info = 0;
 		a_outNodes[nodeIndex].escape = static_cast<std::uint32_t>(a_outNodes.size());
 		return nodeIndex;
 	};
-	build(0, count);
+	build(build, 0, count, 0);
 
 	a_outTris.resize(count);
-	for (std::uint32_t i = 0; i < count; ++i)
-		a_outTris[i] = a_tris[order[i]];
+	for (std::uint32_t i = 0; i < count; ++i) {
+		const auto& t = a_tris[order[i]];
+		BvhTriGpu out{};
+		for (int k = 0; k < 3; ++k) {
+			out.a[k] = t.a[k];
+			out.e1[k] = t.b[k] - t.a[k];
+			out.e2[k] = t.c[k] - t.a[k];
+		}
+		a_outTris[i] = out;
+	}
 }
 
 void WaterEffects::BvhWorkerLoop()
 {
 	while (true) {
-		std::vector<BvhTriGpu> input;
+		std::vector<BvhTriInput> input;
 		{
 			std::unique_lock<std::mutex> lock(bvhMutex);
 			bvhCv.wait(lock, [this] { return !bvhWorkerRunning || bvhJobPending; });
@@ -1502,7 +1641,7 @@ void WaterEffects::RebuildBvhIfNeeded()
 			return;
 	}
 
-	std::vector<BvhTriGpu> tris;
+	std::vector<BvhTriInput> tris;
 	tris.reserve(4096);
 	bool triLimitHit = false;
 
@@ -1665,23 +1804,24 @@ void WaterEffects::RebuildBvhIfNeeded()
 			const float cx = (a[0] + b[0] + c[0]) / 3.0f;
 			const float cy = (a[1] + b[1] + c[1]) / 3.0f;
 			const float cz = (a[2] + b[2] + c[2]) / 3.0f;
-			float triRadius = 0.0f;
-			for (const auto* v : { &a, &b, &c }) {
-				const float dx = (*v)[0] - cx;
-				const float dy = (*v)[1] - cy;
-				const float dz = (*v)[2] - cz;
-				triRadius = std::max(triRadius, std::sqrt(dx * dx + dy * dy + dz * dz));
-			}
-			if (!nearAnyOccluderTarget(cx, cy, cz, triRadius))
-				continue;
 			auto edgeSq = [](const std::array<float, 3>& p, const std::array<float, 3>& q) {
 				const float ex = p[0] - q[0], ey = p[1] - q[1], ez = p[2] - q[2];
 				return ex * ex + ey * ey + ez * ez;
 			};
 			if (edgeSq(a, b) > kBvhMaxEdge * kBvhMaxEdge || edgeSq(b, c) > kBvhMaxEdge * kBvhMaxEdge || edgeSq(a, c) > kBvhMaxEdge * kBvhMaxEdge)
 				continue;
+			float maxRadiusSq = 0.0f;
+			for (const auto* v : { &a, &b, &c }) {
+				const float dx = (*v)[0] - cx;
+				const float dy = (*v)[1] - cy;
+				const float dz = (*v)[2] - cz;
+				maxRadiusSq = std::max(maxRadiusSq, dx * dx + dy * dy + dz * dz);
+			}
+			const float triRadius = std::sqrt(maxRadiusSq);
+			if (!nearAnyOccluderTarget(cx, cy, cz, triRadius))
+				continue;
 
-			BvhTriGpu tri{};
+			BvhTriInput tri{};
 			for (int k = 0; k < 3; ++k) {
 				tri.a[k] = a[k];
 				tri.b[k] = b[k];

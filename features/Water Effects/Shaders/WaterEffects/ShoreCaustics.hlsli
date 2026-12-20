@@ -101,9 +101,9 @@ Texture2D<float2> ShoreWaterHeight : register(t76);
 
 struct ShoreBvhTri
 {
-	float3 a;
-	float3 b;
-	float3 c;
+	float4 a;   // xyz = vertex a
+	float4 e1;  // xyz = b - a
+	float4 e2;  // xyz = c - a
 };
 
 // Stackless preorder node. Order gives left = index + 1; escape gives the next sibling or the
@@ -150,6 +150,14 @@ bool ShoreBvhSegmentBlocked(float3 from, float3 to, float startPad = SHORE_BVH_E
 	safeDir.y = abs(dir.y) < 1e-6 ? 1e-6 : dir.y;
 	safeDir.z = abs(dir.z) < 1e-6 ? 1e-6 : dir.z;
 	const float3 invDir = 1.0 / safeDir;
+	// Conservative node range: extend past the requested segment by a scale-aware epsilon so
+	// slab rounding and near-parallel triangle tests do not lose intersections.
+	const float mag = max(max(max(abs(len), abs(from.x)), max(abs(from.y), abs(from.z))),
+	                      max(max(abs(to.x), abs(to.y)), abs(to.z)));
+	const float pruneEps = 0.25 + 32.0 * 1.1920929e-7 * mag;
+	const float lastAccepted = checkEndNormal ? max(len - endPad, len + 0.5) : (len - endPad);
+	const float tLo = min(0.0, startPad) - pruneEps;
+	const float tHi = max(len, lastAccepted) + pruneEps;
 
 	uint cur = 0;
 	const uint nodeCount = (uint)ShoreBvhParams.z;
@@ -162,7 +170,7 @@ bool ShoreBvhSegmentBlocked(float3 from, float3 to, float startPad = SHORE_BVH_E
 		const float3 tFar = max(t1, t2);
 		const float tMin = max(max(tNear.x, tNear.y), tNear.z);
 		const float tMax = min(min(tFar.x, tFar.y), tFar.z);
-		if (tMax < max(tMin, 0.0) || tMin > len) {
+		if (tMax < max(tMin, tLo) || tMin > tHi) {
 			cur = node.escape;
 			continue;
 		}
@@ -172,14 +180,14 @@ bool ShoreBvhSegmentBlocked(float3 from, float3 to, float startPad = SHORE_BVH_E
 			const uint triCount = node.info & 7u;
 			for (uint k = 0; k < triCount; ++k) {
 				const ShoreBvhTri tri = ShoreBvhTris[triStart + k];
-				const float3 e1 = tri.b - tri.a;
-				const float3 e2 = tri.c - tri.a;
+				const float3 e1 = tri.e1.xyz;
+				const float3 e2 = tri.e2.xyz;
 				const float3 p = cross(dir, e2);
 				const float det = dot(e1, p);
 				if (abs(det) < 1e-9)
 					continue;
 				const float inv = 1.0 / det;
-				const float3 s = from - tri.a;
+				const float3 s = from - tri.a.xyz;
 				const float u = dot(s, p) * inv;
 				if (u < 0.0 || u > 1.0)
 					continue;
@@ -383,15 +391,21 @@ namespace WaterEffects
 	// W - bounds.xy = q / D, q = (L - bounds.xy) * D + lightAbove * (P - L).
 	bool SurfaceContainsScaled(float4 bounds, float kind, float4 rot, float2 q, float denom)
 	{
-		if (kind > 1.5) {
+		bool inside = false;
+		// Most water surfaces are axis-aligned rects or discs; branch on kind so oriented-rect
+		// rotation loads and dot products are skipped for them.
+		[branch] if (kind > 1.5) {
 			const float2 local = float2(dot(q, rot.xy), dot(q, rot.zw));
-			return abs(local.x) <= bounds.z * denom && abs(local.y) <= bounds.w * denom;
+			inside = abs(local.x) <= bounds.z * denom && abs(local.y) <= bounds.w * denom;
+		} else {
+			[branch] if (kind > 0.5) {
+				const float r = bounds.z * denom;
+				inside = dot(q, q) <= r * r;
+			} else {
+				inside = abs(q.x) <= bounds.z * denom && abs(q.y) <= bounds.w * denom;
+			}
 		}
-		if (kind > 0.5) {
-			const float r = bounds.z * denom;
-			return dot(q, q) <= r * r;
-		}
-		return abs(q.x) <= bounds.z * denom && abs(q.y) <= bounds.w * denom;
+		return inside;
 	}
 
 	bool SurfaceContains(int surfaceIndex, float2 worldXY)
@@ -938,6 +952,10 @@ namespace WaterEffects
 				const float4 colorSlot = ShorePointLightColor[i];
 				const float3 lightBase = colorSlot.xyz;
 				const float lumaBase = colorSlot.w;
+				// Every pair's score is at most lumaBase. The strict score comparison keeps the
+				// earlier candidate on a tie, so a light that cannot beat the current best is skipped.
+				if (hasBest && lumaBase <= bestScore)
+					continue;
 				const float reach2 = reach * 2.0;
 				const int pairBase = i * 8;
 

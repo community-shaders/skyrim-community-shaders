@@ -176,12 +176,22 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(FrameCB);
 
 	// Occluder BVH over static triangles near the water. Layouts match ShoreCaustics.hlsli.
-	struct BvhTriGpu
+	// CPU input keeps the original vertices so node bounds use exact source positions.
+	struct BvhTriInput
 	{
 		float a[3];
 		float b[3];
 		float c[3];
 	};
+	// GPU triangle: precomputed edges keep each 16-byte load aligned and skip the two
+	// edge subtractions in the shader.
+	struct alignas(16) BvhTriGpu
+	{
+		float a[4];   // xyz = vertex a, w = padding
+		float e1[4];  // xyz = b - a, w = padding
+		float e2[4];  // xyz = c - a, w = padding
+	};
+	STATIC_ASSERT_ALIGNAS_16(BvhTriGpu);
 	// Stackless preorder node: order gives left = index + 1, escape gives the next sibling or
 	// the end of the subtree, and info packs the leaf flag, triangle start and triangle count.
 	struct alignas(16) BvhNodeGpu
@@ -231,7 +241,7 @@ public:
 	std::condition_variable bvhCv;
 	bool bvhWorkerRunning = false;
 	bool bvhJobPending = false;
-	std::vector<BvhTriGpu> bvhJobTris;
+	std::vector<BvhTriInput> bvhJobTris;
 	std::vector<BvhTriGpu> bvhResultTris;
 	std::vector<BvhNodeGpu> bvhResultNodes;
 	bool bvhResultReady = false;
@@ -244,7 +254,7 @@ public:
 	void EnsureBvhWorker();
 	void StopBvhWorker();
 	void BvhWorkerLoop();
-	static void BuildBvhCpu(std::vector<BvhTriGpu>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes);
+	static void BuildBvhCpu(std::vector<BvhTriInput>&& a_tris, std::vector<BvhTriGpu>& a_outTris, std::vector<BvhNodeGpu>& a_outNodes);
 
 	~WaterEffects();
 
