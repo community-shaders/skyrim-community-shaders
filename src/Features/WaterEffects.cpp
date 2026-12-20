@@ -1,6 +1,7 @@
 #include "WaterEffects.h"
 
 #include <DDSTextureLoader.h>
+#include <DirectXPackedVector.h>
 
 #include "Deferred.h"
 #include "Globals.h"
@@ -84,6 +85,193 @@ namespace
 		return static_cast<int>(static_cast<std::uint32_t>(a_cell) & static_cast<std::uint32_t>(WaterEffects::MaskSlots - 1));
 	}
 
+	std::uint32_t PackHalf2(float2 a_value)
+	{
+		const std::uint16_t x = DirectX::PackedVector::XMConvertFloatToHalf(a_value.x);
+		const std::uint16_t y = DirectX::PackedVector::XMConvertFloatToHalf(a_value.y);
+		return static_cast<std::uint32_t>(x) | (static_cast<std::uint32_t>(y) << 16);
+	}
+
+	// Visible water normal layers scroll their UVs by (sin dir, cos dir) * speed * time.
+	// World UV = worldXY / uvScale + scroll, so the pattern moves at -uvScale * speed * (sin, cos).
+	// Blend the active layers with their recorded amplitudes; the result is a uniform plane velocity
+	// that also covers placed water objects and activator volumes whose water form has no flowmap.
+	float2 WaterNormalScrollVelocity(const RE::TESWaterForm* a_form)
+	{
+		if (!a_form)
+			return { 0.0f, 0.0f };
+
+		const auto& data = a_form->data;
+		const bool flowmap = a_form->flags.any(RE::TESWaterForm::Flag::kEnableFlowmap);
+		const bool blendNormals = a_form->flags.any(RE::TESWaterForm::Flag::kBlendNormals);
+		const int layerCount = (flowmap && !blendNormals) ? 1 : 3;
+
+		float2 sum{ 0.0f, 0.0f };
+		float weightSum = 0.0f;
+		for (int i = 0; i < layerCount; ++i) {
+			const float weight = std::max(data.amplitudeA[i], 0.0f);
+			if (weight <= 1e-4f)
+				continue;
+			const float radians = data.noiseWindDirectionA[i] * (3.14159265358979323846f / 180.0f);
+			const float2 scrollDir{ std::sin(radians), std::cos(radians) };
+			const float2 patternVelocity = -scrollDir * (data.uvScaleA[i] * data.noiseWindSpeedA[i]);
+			sum += patternVelocity * weight;
+			weightSum += weight;
+		}
+		return weightSum > 0.0f ? sum / weightSum : float2{ 0.0f, 0.0f };
+	}
+
+	// Vertex-UV water meshes sample normals with mesh TexCoord0 / (0.001 * uvScale), so their
+	// texture scroll is in mesh UV space. Return the weighted pattern velocity in mesh UV units per second.
+	float2 WaterMeshUVVelocity(const RE::TESWaterForm* a_form)
+	{
+		if (!a_form)
+			return { 0.0f, 0.0f };
+
+		const auto& data = a_form->data;
+		const bool flowmap = a_form->flags.any(RE::TESWaterForm::Flag::kEnableFlowmap);
+		const bool blendNormals = a_form->flags.any(RE::TESWaterForm::Flag::kBlendNormals);
+		const int layerCount = (flowmap && !blendNormals) ? 1 : 3;
+
+		float2 sum{ 0.0f, 0.0f };
+		float weightSum = 0.0f;
+		for (int i = 0; i < layerCount; ++i) {
+			const float weight = std::max(data.amplitudeA[i], 0.0f);
+			if (weight <= 1e-4f)
+				continue;
+			const float radians = data.noiseWindDirectionA[i] * (3.14159265358979323846f / 180.0f);
+			const float2 scrollDir{ std::sin(radians), std::cos(radians) };
+			// Texture UV = mesh UV * (1000 / uvScale) + scroll.
+			const float2 patternVelocity = -scrollDir * (data.noiseWindSpeedA[i] * data.uvScaleA[i] * 0.001f);
+			sum += patternVelocity * weight;
+			weightSum += weight;
+		}
+		return weightSum > 0.0f ? sum / weightSum : float2{ 0.0f, 0.0f };
+	}
+
+	const RE::TESWaterForm* WorldspaceWaterForm(const RE::TESWorldSpace* a_worldSpace)
+	{
+		for (const auto* ws = a_worldSpace; ws; ws = ws->parentWorld) {
+			if (ws->worldWater)
+				return ws->worldWater;
+		}
+		return nullptr;
+	}
+
+	const RE::TESWaterForm* FallbackWaterForm(const RE::NiPoint3& a_position)
+	{
+		if (auto* tes = globals::game::tes) {
+			if (auto* cell = tes->GetCell(a_position)) {
+				if (auto* ws = cell->GetRuntimeData().worldSpace) {
+					if (const auto* form = WorldspaceWaterForm(ws))
+						return form;
+				}
+			}
+		}
+		if (auto* system = RE::TESWaterSystem::GetSingleton()) {
+			if (system->currentWaterType)
+				return system->currentWaterType;
+		}
+		return nullptr;
+	}
+
+	const RE::TESWaterForm* EffectiveWaterForm(const RE::TESWaterForm* a_form, const RE::NiPoint3& a_position, const char* a_kind)
+	{
+		if (a_form) {
+			const float2 velocity = WaterNormalScrollVelocity(a_form);
+			if (velocity.x != 0.0f || velocity.y != 0.0f)
+				return a_form;
+		}
+		const auto* fallback = FallbackWaterForm(a_position);
+		if (fallback) {
+			const float2 velocity = WaterNormalScrollVelocity(fallback);
+			if (velocity.x != 0.0f || velocity.y != 0.0f) {
+				static bool loggedFallback = false;
+				if (!loggedFallback) {
+					loggedFallback = true;
+					logger::warn("[WaterEffects] {} has no scroll velocity; using fallback water form {:08X}",
+						a_kind, fallback->GetFormID());
+				}
+				return fallback;
+			}
+		}
+		return a_form;
+	}
+
+	struct MeshWaterShape
+	{
+		RE::BSTriShape* shape = nullptr;
+		bool vertexUV = false;
+		int vertexCount = 0;
+	};
+
+	void CollectMeshWaterShapes(RE::NiAVObject* a_root, std::vector<MeshWaterShape>& a_shapes)
+	{
+		if (!a_root)
+			return;
+		std::vector<RE::NiAVObject*> stack{ a_root };
+		while (!stack.empty() && a_shapes.size() < 8) {
+			auto* node = stack.back();
+			stack.pop_back();
+			if (!node)
+				continue;
+			if (auto* childNode = node->AsNode()) {
+				for (auto& child : childNode->GetChildren()) {
+					if (child)
+						stack.push_back(child.get());
+				}
+			}
+			auto* shape = node->AsTriShape();
+			if (!shape)
+				continue;
+			const auto& geometry = shape->GetGeometryRuntimeData();
+			auto* prop = geometry.shaderProperty.get();
+			if (!prop || prop->GetRTTI() != globals::rtti::BSWaterShaderPropertyRTTI.get())
+				continue;
+			const auto* waterProp = static_cast<const RE::BSWaterShaderProperty*>(prop);
+			const auto counts = shape->GetTrishapeRuntimeData();
+			if (!geometry.rendererData || !geometry.rendererData->rawVertexData || counts.vertexCount == 0)
+				continue;
+			a_shapes.push_back({ shape, waterProp->waterFlags.any(RE::BSWaterShaderProperty::WaterFlag::kVertexUV), static_cast<int>(counts.vertexCount) });
+		}
+	}
+
+	bool ShapeUsesVertexUV(const RE::BSTriShape* a_shape)
+	{
+		if (!a_shape)
+			return false;
+		const auto& geometry = a_shape->GetGeometryRuntimeData();
+		const auto* prop = geometry.shaderProperty.get();
+		if (!prop || prop->GetRTTI() != globals::rtti::BSWaterShaderPropertyRTTI.get())
+			return false;
+		return static_cast<const RE::BSWaterShaderProperty*>(prop)->waterFlags.any(RE::BSWaterShaderProperty::WaterFlag::kVertexUV);
+	}
+
+	// Map the uniform mesh-UV pattern velocity to world XY on one triangle. Curved/ring meshes
+	// rotate and scale their UV axes across the surface, so the world drift is local per triangle.
+	bool MeshTriangleVelocity(const WaterEffects::WaterMeshTriangle& a_tri, float2 a_meshUVVelocity, float2& a_velocity)
+	{
+		const float du1 = a_tri.bUV.x - a_tri.aUV.x;
+		const float dv1 = a_tri.bUV.y - a_tri.aUV.y;
+		const float du2 = a_tri.cUV.x - a_tri.aUV.x;
+		const float dv2 = a_tri.cUV.y - a_tri.aUV.y;
+		const float det = du1 * dv2 - du2 * dv1;
+		if (std::abs(det) < 1e-12f)
+			return false;
+
+		const float alpha = (a_meshUVVelocity.x * dv2 - du2 * a_meshUVVelocity.y) / det;
+		const float beta = (du1 * a_meshUVVelocity.y - a_meshUVVelocity.x * dv1) / det;
+		const float dx1 = a_tri.b[0] - a_tri.a[0];
+		const float dy1 = a_tri.b[1] - a_tri.a[1];
+		const float dx2 = a_tri.c[0] - a_tri.a[0];
+		const float dy2 = a_tri.c[1] - a_tri.a[1];
+		a_velocity = {
+			alpha * dx1 + beta * dx2,
+			alpha * dy1 + beta * dy2
+		};
+		return std::isfinite(a_velocity.x) && std::isfinite(a_velocity.y);
+	}
+
 	void FillWaterCellHeight(std::span<float> a_data, int a_slotX, int a_slotY, int a_cellX, int a_cellY, bool a_tileValid)
 	{
 		float height = kHeightDry;
@@ -94,7 +282,7 @@ namespace
 			RE::TESObjectCELL* cell = tes->GetCell(RE::NiPoint3{ cellOriginX + 2048.0f, cellOriginY + 2048.0f, camPos.z });
 			if (cell && cell->IsExteriorCell() && cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater)) {
 				const float waterZ = cell->GetExteriorWaterHeight();
-				if (std::isfinite(waterZ) && waterZ > -1.0e6f)
+				if (std::isfinite(waterZ) && waterZ > -1.0e6f && waterZ < 1.0e6f)
 					height = waterZ;
 			}
 		}
@@ -151,6 +339,9 @@ void WaterEffects::SetupWaterMask()
 
 	CreateMaskTexture(device, MaskSlots, DXGI_FORMAT_R32G32_FLOAT, "WaterEffects::WaterCellHeight", "WaterEffects::WaterCellHeight SRV",
 		false, waterCellHeightTex, waterCellHeightView);
+	CreateMaskTexture(device, MaskResolution, DXGI_FORMAT_R16G16_FLOAT, "WaterEffects::WaterVelocity", "WaterEffects::WaterVelocity SRV",
+		false, waterVelocityTex, waterVelocityView);
+	waterVelocityData.assign(static_cast<size_t>(MaskResolution) * MaskResolution, 0u);
 
 	// Sentinel, not zero (zero reads as water at Z = 0).
 	waterMaskData.fill(kHeightNone);
@@ -176,6 +367,8 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 	for (int y = 0; y < MaskTexelsPerCell; ++y) {
 		auto* row = waterMaskData.data() + static_cast<size_t>(texelY0 + y) * MaskResolution + texelX0;
 		std::fill(row, row + MaskTexelsPerCell, kHeightNone);
+		auto* velocityRow = waterVelocityData.data() + static_cast<size_t>(texelY0 + y) * MaskResolution + texelX0;
+		std::fill(velocityRow, velocityRow + MaskTexelsPerCell, 0u);
 	}
 
 	const float cellOriginX = static_cast<float>(a_cellX) * 4096.0f;
@@ -192,7 +385,37 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 
 	if (cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater)) {
 		const float waterZ = cell->GetExteriorWaterHeight();
-		if (std::isfinite(waterZ) && waterZ > -1.0e6f) {
+		if (std::isfinite(waterZ) && waterZ > -1.0e6f && waterZ < 1.0e6f) {
+			// The engine's cell water object carries the water form whose normal layers animate the plane.
+			float2 cellWaterVelocity{ 0.0f, 0.0f };
+			for (const auto& surface : waterSurfaceSnapshot) {
+				if (std::abs(surface.surfaceZ - waterZ) > 1.0f)
+					continue;
+				bool cellScale = surface.hasSphere && surface.sphereRadius >= 1024.0f;
+				for (const auto& rect : surface.rects) {
+					if (rect.halfX >= 1024.0f || rect.halfY >= 1024.0f) {
+						cellScale = true;
+						break;
+					}
+				}
+				if (cellScale) {
+					cellWaterVelocity = surface.velocity;
+					break;
+				}
+			}
+			if (cellWaterVelocity.x == 0.0f && cellWaterVelocity.y == 0.0f) {
+				if (auto* ws = cell->GetRuntimeData().worldSpace) {
+					if (const auto* form = WorldspaceWaterForm(ws))
+						cellWaterVelocity = WaterNormalScrollVelocity(form);
+				}
+				if (cellWaterVelocity.x == 0.0f && cellWaterVelocity.y == 0.0f) {
+					if (const auto* form = EffectiveWaterForm(nullptr,
+							RE::NiPoint3{ cellOriginX + 2048.0f, cellOriginY + 2048.0f, camPos.z }, "cell water"))
+						cellWaterVelocity = WaterNormalScrollVelocity(form);
+				}
+			}
+			const std::uint32_t cellWaterVelocityPacked = PackHalf2(cellWaterVelocity);
+
 			// No record = open water. Do not gate on loadedData (retries forever).
 			const bool cellHasLandRecord = cell->GetRuntimeData().cellLand != nullptr;
 
@@ -200,6 +423,8 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 				for (int y = 0; y < a_stride; ++y) {
 					auto* row = waterMaskData.data() + static_cast<size_t>(texelY0 + a_baseTexelY + y) * MaskResolution + texelX0 + a_baseTexelX;
 					std::fill(row, row + a_stride, a_value);
+					auto* velocityRow = waterVelocityData.data() + static_cast<size_t>(texelY0 + a_baseTexelY + y) * MaskResolution + texelX0 + a_baseTexelX;
+					std::fill(velocityRow, velocityRow + a_stride, cellWaterVelocityPacked);
 				}
 			};
 
@@ -233,11 +458,14 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 					for (int y = 0; y < kMaskCoarseStride; ++y) {
 						const float wy = cellOriginY + (baseTexelY + y + 0.5f) * 64.0f;
 						auto* row = waterMaskData.data() + static_cast<size_t>(texelY0 + baseTexelY + y) * MaskResolution + texelX0 + baseTexelX;
+						auto* velocityRow = waterVelocityData.data() + static_cast<size_t>(texelY0 + baseTexelY + y) * MaskResolution + texelX0 + baseTexelX;
 						for (int x = 0; x < kMaskCoarseStride; ++x) {
 							const float wx = cellOriginX + (baseTexelX + x + 0.5f) * 64.0f;
 							float landZ = 0.0f;
-							if (!tes->GetLandHeight(RE::NiPoint3{ wx, wy, waterZ }, landZ) || landZ < waterZ - kMaskExposureBias)
+							if (!tes->GetLandHeight(RE::NiPoint3{ wx, wy, waterZ }, landZ) || landZ < waterZ - kMaskExposureBias) {
 								row[x] = waterZ;
+								velocityRow[x] = cellWaterVelocityPacked;
+							}
 						}
 					}
 				}
@@ -249,7 +477,7 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 	float tileCellWaterZ = kHeightNone;
 	if (cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater)) {
 		const float recordZ = cell->GetExteriorWaterHeight();
-		if (std::isfinite(recordZ) && recordZ > -1.0e6f)
+		if (std::isfinite(recordZ) && recordZ > -1.0e6f && recordZ < 1.0e6f)
 			tileCellWaterZ = recordZ;
 	}
 	for (const auto& surface : waterSurfaceSnapshot) {
@@ -267,7 +495,9 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 		if (cellScaleCoverage && tileCellWaterZ > kHeightNone && std::abs(surfaceZ - tileCellWaterZ) < 1.0f)
 			continue;  // the engine's own cell mesh; the record raster owns it
 
-		auto raiseTexel = [&](int a_localX, int a_localY, float a_z) {
+		const std::uint32_t surfaceVelocityPacked = PackHalf2(surface.velocity);
+
+		auto raiseTexel = [&](int a_localX, int a_localY, float a_z, std::uint32_t a_velocityPacked) {
 			auto& texel = waterMaskData[static_cast<size_t>(texelY0 + a_localY) * MaskResolution + texelX0 + a_localX];
 			if (a_z > texel) {
 				// Dry texels must pass the ground test too. The heightmap cannot see built basins, so probe the
@@ -315,6 +545,7 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 					}
 				}
 				texel = a_z;
+				waterVelocityData[static_cast<size_t>(texelY0 + a_localY) * MaskResolution + texelX0 + a_localX] = a_velocityPacked;
 			}
 		};
 
@@ -329,7 +560,7 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 				for (int x = x0; x <= x1; ++x) {
 					const float wx = cellOriginX + (x + 0.5f) * 64.0f;
 					if (a_inside(wx, wy))
-						raiseTexel(x, y, surfaceZ);
+						raiseTexel(x, y, surfaceZ, surfaceVelocityPacked);
 				}
 			}
 		};
@@ -366,6 +597,12 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 					const float den = (tri.b[1] - tri.c[1]) * (tri.a[0] - tri.c[0]) + (tri.c[0] - tri.b[0]) * (tri.a[1] - tri.c[1]);
 					if (std::abs(den) < 1e-6f)
 						continue;
+					std::uint32_t triangleVelocityPacked = surfaceVelocityPacked;
+					if (surface.usesMeshUV) {
+						float2 triangleVelocity{};
+						if (MeshTriangleVelocity(tri, surface.meshUVVelocity, triangleVelocity))
+							triangleVelocityPacked = PackHalf2(triangleVelocity);
+					}
 					const float invDen = 1.0f / den;
 					for (int y = y0; y <= y1; ++y) {
 						const float wy = cellOriginY + (y + 0.5f) * 64.0f;
@@ -374,7 +611,7 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 							const float u = ((tri.b[1] - tri.c[1]) * (wx - tri.c[0]) + (tri.c[0] - tri.b[0]) * (wy - tri.c[1])) * invDen;
 							const float v = ((tri.c[1] - tri.a[1]) * (wx - tri.c[0]) + (tri.a[0] - tri.c[0]) * (wy - tri.c[1])) * invDen;
 							if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0f + 1e-4f)
-								raiseTexel(x, y, surfaceZ);
+								raiseTexel(x, y, surfaceZ, triangleVelocityPacked);
 						}
 					}
 				}
@@ -394,6 +631,24 @@ bool WaterEffects::BuildWaterMaskTile(int a_slotX, int a_slotY, int a_cellX, int
 						const float dy = a_wy - surface.sphereY;
 						return dx * dx + dy * dy <= surface.sphereRadius * surface.sphereRadius;
 					});
+		}
+	}
+
+	int zeroVelocityWaterTexels = 0;
+	for (int y = 0; y < MaskTexelsPerCell; ++y) {
+		const auto* heightRow = waterMaskData.data() + static_cast<size_t>(texelY0 + y) * MaskResolution + texelX0;
+		const auto* velocityRow = waterVelocityData.data() + static_cast<size_t>(texelY0 + y) * MaskResolution + texelX0;
+		for (int x = 0; x < MaskTexelsPerCell; ++x) {
+			if (heightRow[x] > kHeightNone && velocityRow[x] == 0u)
+				++zeroVelocityWaterTexels;
+		}
+	}
+	if (zeroVelocityWaterTexels > 0) {
+		static bool loggedZeroVelocityTile = false;
+		if (!loggedZeroVelocityTile) {
+			loggedZeroVelocityTile = true;
+			logger::warn("[WaterEffects] {} water texels with zero caustic velocity in cell ({},{})",
+				zeroVelocityWaterTexels, a_cellX, a_cellY);
 		}
 	}
 
@@ -446,12 +701,24 @@ const WaterEffects::WaterMeshCacheEntry* WaterEffects::GetWaterMeshEntry(const R
 	entry->minX = entry->minY = std::numeric_limits<float>::max();
 	entry->maxX = entry->maxY = -std::numeric_limits<float>::max();
 
+	const std::uint32_t uvOffset = renderer->vertexDesc.GetAttributeOffset(RE::BSGraphics::Vertex::VA_TEXCOORD0);
+	const bool readUV = renderer->vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_UV) &&
+	                    stride >= uvOffset + sizeof(std::uint16_t) * 2;
 	std::vector<std::array<float, 3>> vertices(counts.vertexCount);
+	std::vector<float2> uvs(counts.vertexCount, float2{ 0.0f, 0.0f });
 	for (std::uint32_t i = 0; i < counts.vertexCount; ++i) {
 		RE::NiPoint3 local{};
 		std::memcpy(&local, renderer->rawVertexData + static_cast<size_t>(i) * stride, sizeof(local));
 		const auto world = a_shape->world * local;
 		vertices[i] = { world.x, world.y, world.z };
+		if (readUV) {
+			std::uint16_t uvRaw[2]{};
+			memcpy(uvRaw, renderer->rawVertexData + static_cast<size_t>(i) * stride + uvOffset, sizeof(uvRaw));
+			const float u = DirectX::PackedVector::XMConvertHalfToFloat(uvRaw[0]);
+			const float v = DirectX::PackedVector::XMConvertHalfToFloat(uvRaw[1]);
+			if (std::isfinite(u) && std::isfinite(v))
+				uvs[i] = { u, v };
+		}
 	}
 
 	const auto* indices = renderer->rawIndexData;
@@ -470,6 +737,9 @@ const WaterEffects::WaterMeshCacheEntry* WaterEffects::GetWaterMeshEntry(const R
 			tri.b[k] = b[k];
 			tri.c[k] = c[k];
 		}
+		tri.aUV = uvs[i0];
+		tri.bUV = uvs[i1];
+		tri.cUV = uvs[i2];
 		entry->triangles.push_back(tri);
 		for (const auto* v : { &a, &b, &c }) {
 			entry->minX = std::min(entry->minX, (*v)[0]);
@@ -532,6 +802,13 @@ void WaterEffects::SnapshotWaterSurfaces()
 
 		WaterSurfaceSnapshot snapshot{ surfaceZ, {}, 0.0f, 0.0f, 0.0f, false, nullptr };
 		snapshot.shape = object->shape.get();
+		const RE::NiPoint3 waterPos = object->shape ? object->shape->world.translate : RE::NiPoint3{ 0.0f, 0.0f, surfaceZ };
+		const auto* waterForm = EffectiveWaterForm(object->waterType, waterPos, "water object");
+		snapshot.velocity = WaterNormalScrollVelocity(waterForm);
+		if (ShapeUsesVertexUV(snapshot.shape)) {
+			snapshot.usesMeshUV = true;
+			snapshot.meshUVVelocity = WaterMeshUVVelocity(waterForm);
+		}
 
 		for (auto& boundPtr : object->multiBounds) {
 			auto* aabb = boundPtr.get();
@@ -617,34 +894,49 @@ void WaterEffects::SnapshotWaterSurfaces()
 	// bounds centre can differ from the engine water mesh plane by up to half the bounds thickness,
 	// so match with a height tolerance and overlapping footprints; prefer the engine water object.
 	constexpr float kActivatorDuplicateZTolerance = 64.0f;
-	auto representativePoint = [](const WaterSurfaceSnapshot& a_surface, float& a_x, float& a_y) {
+	auto forEachFootprintProbe = [](const WaterSurfaceSnapshot& a_surface, auto&& a_fn) {
 		if (!a_surface.rects.empty()) {
-			a_x = a_surface.rects.front().centerX;
-			a_y = a_surface.rects.front().centerY;
-			return true;
+			for (const auto& rect : a_surface.rects) {
+				const float halfX = 0.5f * rect.WorldHalfX();
+				const float halfY = 0.5f * rect.WorldHalfY();
+				a_fn(rect.centerX, rect.centerY);
+				a_fn(rect.centerX - halfX, rect.centerY);
+				a_fn(rect.centerX + halfX, rect.centerY);
+				a_fn(rect.centerX, rect.centerY - halfY);
+				a_fn(rect.centerX, rect.centerY + halfY);
+			}
+		} else if (a_surface.hasSphere) {
+			const float radius = 0.5f * a_surface.sphereRadius;
+			a_fn(a_surface.sphereX, a_surface.sphereY);
+			a_fn(a_surface.sphereX - radius, a_surface.sphereY);
+			a_fn(a_surface.sphereX + radius, a_surface.sphereY);
+			a_fn(a_surface.sphereX, a_surface.sphereY - radius);
+			a_fn(a_surface.sphereX, a_surface.sphereY + radius);
 		}
-		if (a_surface.hasSphere) {
-			a_x = a_surface.sphereX;
-			a_y = a_surface.sphereY;
+	};
+	auto surfacesOverlap = [&](const WaterSurfaceSnapshot& a_lhs, const WaterSurfaceSnapshot& a_rhs) {
+		bool overlap = false;
+		forEachFootprintProbe(a_lhs, [&](float a_x, float a_y) {
+			if (!overlap && a_rhs.Contains(a_x, a_y))
+				overlap = true;
+		});
+		if (overlap)
 			return true;
-		}
-		return false;
+		forEachFootprintProbe(a_rhs, [&](float a_x, float a_y) {
+			if (!overlap && a_lhs.Contains(a_x, a_y))
+				overlap = true;
+		});
+		return overlap;
 	};
 
 	for (const auto& surface : waterActivatorSurfaces) {
-		float x = 0.0f;
-		float y = 0.0f;
-		if (!representativePoint(surface, x, y))
+		if (surface.rects.empty() && !surface.hasSphere)
 			continue;
 		bool duplicate = false;
 		for (const auto& existing : waterSurfaceSnapshot) {
 			if (std::abs(existing.surfaceZ - surface.surfaceZ) > kActivatorDuplicateZTolerance)
 				continue;
-			float existingX = 0.0f;
-			float existingY = 0.0f;
-			if (!representativePoint(existing, existingX, existingY))
-				continue;
-			if (existing.Contains(x, y) || surface.Contains(existingX, existingY)) {
+			if (surfacesOverlap(existing, surface)) {
 				duplicate = true;
 				break;
 			}
@@ -755,6 +1047,20 @@ void WaterEffects::SnapshotWaterActivators()
 				rect.rot[3] = axisY[1];
 
 				WaterSurfaceSnapshot snapshot{ worldCentre.z, { rect }, 0.0f, 0.0f, 0.0f, false, nullptr };
+				const auto* waterForm = EffectiveWaterForm(activ->waterForm, worldCentre, "water activator");
+				snapshot.velocity = WaterNormalScrollVelocity(waterForm);
+				if (auto* root = a_ref->Get3D()) {
+					std::vector<MeshWaterShape> shapes;
+					CollectMeshWaterShapes(root, shapes);
+					for (const auto& mesh : shapes) {
+						if (!mesh.vertexUV)
+							continue;
+						snapshot.shape = mesh.shape;
+						snapshot.usesMeshUV = true;
+						snapshot.meshUVVelocity = WaterMeshUVVelocity(waterForm);
+						break;
+					}
+				}
 				found.push_back(std::move(snapshot));
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
@@ -829,6 +1135,7 @@ void WaterEffects::UpdateWaterMask()
 
 	if (!waterMaskReady) {
 		waterMaskData.fill(kHeightNone);
+		std::fill(waterVelocityData.begin(), waterVelocityData.end(), 0u);
 		waterMaskSlotCell.fill(kMaskSlotEmpty);
 		const bool hasHeight = waterCellHeightTex && waterCellHeightView;
 		if (hasHeight) {
@@ -928,13 +1235,19 @@ void WaterEffects::UpdateWaterMask()
 
 		D3D11_BOX tileBox{};
 		tileBox.left = static_cast<UINT>(slotX * MaskTexelsPerCell);
-		tileBox.right = tileBox.left + static_cast<UINT>(MaskTexelsPerCell);
+		const auto right = static_cast<UINT>(tileBox.left + MaskTexelsPerCell);
+		tileBox.right = right;
 		tileBox.top = static_cast<UINT>(slotY * MaskTexelsPerCell);
 		tileBox.bottom = tileBox.top + static_cast<UINT>(MaskTexelsPerCell);
 		tileBox.front = 0;
 		tileBox.back = 1;
 		globals::d3d::context->UpdateSubresource(waterMaskTex.get(), 0, &tileBox,
 			waterMaskData.data() + static_cast<size_t>(tileBox.top) * MaskResolution + tileBox.left, MaskResolution * sizeof(float), 0);
+		if (waterVelocityTex && waterVelocityView && !waterVelocityData.empty()) {
+			const size_t velocityStride = MaskResolution * sizeof(std::uint32_t);
+			globals::d3d::context->UpdateSubresource(waterVelocityTex.get(), 0, &tileBox,
+				waterVelocityData.data() + static_cast<size_t>(tileBox.top) * MaskResolution + tileBox.left, velocityStride, 0);
+		}
 	}
 	waterMaskSlotCursor = (waterMaskSlotCursor + attempts) % slotCount;
 
@@ -955,7 +1268,8 @@ namespace
 	constexpr float kBvhDirectionalReachMetres = 20.0f;
 	constexpr float kBvhDirectionalRadius = kBvhDirectionalReachMetres * 70.0f + kBvhCameraTriggerDist + kBvhMargin;
 	constexpr std::uint32_t kBvhRefreshFrames = 120;
-	constexpr float kBvhMaxEdge = 4096.0f;
+	// Large city ground panels can span most of a cell in single triangles. Keep those occluders.
+	constexpr float kBvhMaxEdge = 32768.0f;
 	constexpr std::uint32_t kBvhMaxTris = 262144;
 	constexpr std::uint32_t kBvhLeafSize = 4;
 	constexpr std::uint32_t kBvhRetryFrames = 60;
@@ -1111,7 +1425,6 @@ void WaterEffects::PumpBvhResult()
 	}
 	bvhTriBuffer->UpdatePartial(gpuTris.data(), gpuTris.size() * sizeof(BvhTriGpu));
 	bvhNodeBuffer->UpdatePartial(nodes.data(), nodes.size() * sizeof(BvhNodeGpu));
-
 	bvhTriCount = static_cast<std::uint32_t>(gpuTris.size());
 	bvhNodeCount = static_cast<std::uint32_t>(nodes.size());
 	bvhLights = bvhPendingLights;
@@ -1133,7 +1446,7 @@ void WaterEffects::RebuildBvhIfNeeded()
 
 	const int lightCount = activePointLightCount;
 	const bool directionalCoverage = !Util::IsInterior();
-	if (lightCount == 0 && (!directionalCoverage || activePointSurfaceCount == 0)) {
+	if (lightCount == 0 && !directionalCoverage) {
 		bvhReady = false;
 		bvhTriCount = 0;
 		bvhNodeCount = 0;
@@ -1165,8 +1478,29 @@ void WaterEffects::RebuildBvhIfNeeded()
 	bvhLastAttemptFrame = frameCounter;
 
 	SnapshotWaterSurfaces();
-	if (waterSurfaceSnapshot.empty())
-		return;
+	if (waterSurfaceSnapshot.empty()) {
+		if (!directionalCoverage)
+			return;
+		// Cell water can exist without an entry in waterObjects. Keep the BVH alive when a nearby
+		// loaded exterior cell has a water plane, because static cover must still occlude it.
+		bool nearbyCellWater = false;
+		if (auto* tes = globals::game::tes) {
+			const int camCellX = static_cast<int>(std::floor(cameraPos.x / 4096.0f));
+			const int camCellY = static_cast<int>(std::floor(cameraPos.y / 4096.0f));
+			for (int dy = -1; dy <= 1 && !nearbyCellWater; ++dy) {
+				for (int dx = -1; dx <= 1 && !nearbyCellWater; ++dx) {
+					auto* cell = tes->GetCell(RE::NiPoint3{
+						static_cast<float>(camCellX + dx) * 4096.0f + 2048.0f,
+						static_cast<float>(camCellY + dy) * 4096.0f + 2048.0f,
+						cameraPos.z });
+					if (cell && cell->IsAttached() && cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater))
+						nearbyCellWater = true;
+				}
+			}
+		}
+		if (!nearbyCellWater)
+			return;
+	}
 
 	std::vector<BvhTriGpu> tris;
 	tris.reserve(4096);
@@ -1248,9 +1582,6 @@ void WaterEffects::RebuildBvhIfNeeded()
 		if (const char* shapeName = shape->name.c_str();
 			shapeName && std::string_view(shapeName) == "obj-LargeRef" && static_cast<float>(shape->worldBound.radius) > 4096.0f)
 			continue;  // generated large-reference object LOD mesh
-		const auto* alphaProperty = geometryData.alphaProperty.get();
-		if (alphaProperty && alphaProperty->GetAlphaBlending())
-			continue;
 
 		const auto& bound = shape->worldBound;
 		if (!nearAnyOccluderTarget(bound.center.x, bound.center.y, bound.center.z, bound.radius))
@@ -1492,6 +1823,7 @@ void WaterEffects::UpdatePointLightCB()
 		data.LightColors[lightCount][0] = r;
 		data.LightColors[lightCount][1] = g;
 		data.LightColors[lightCount][2] = b;
+		data.LightColors[lightCount][3] = r * 0.2126f + g * 0.7152f + b * 0.0722f;
 		++lightCount;
 	}
 
@@ -1548,6 +1880,7 @@ void WaterEffects::UpdatePointLightCB()
 	std::sort(ranked.begin(), ranked.end(), [](const RankedRect& a, const RankedRect& b) { return a.dist2 < b.dist2; });
 
 	int surfaceCount = 0;
+	std::array<int, PointLightSlots> pairCounts{};
 	for (size_t k = 0; k < ranked.size() && surfaceCount < PointLightSurfaceSlots; ++k) {
 		const auto& entry = ranked[k];
 		const auto& rect = entry.rect;
@@ -1560,11 +1893,28 @@ void WaterEffects::UpdatePointLightCB()
 		for (int i = 0; i < 4; ++i)
 			data.SurfaceRot[surfaceCount][i] = rect.rot[i];
 		for (int li = 0; li < lightCount; ++li) {
-			if (entry.lightMask & (1u << li))
-				data.SurfaceMask[li] |= 1u << surfaceCount;
+			if ((entry.lightMask & (1u << li)) == 0u)
+				continue;
+			const auto& light = activePointLights[li];
+			const float lightAbove = light.z - entry.surfaceZ;
+			int& pairCount = pairCounts[static_cast<size_t>(li)];
+			if (lightAbove <= 0.0f || lightAbove > light.reach || pairCount >= PointLightSurfaceSlots)
+				continue;
+			auto& pair = data.Pairs[static_cast<size_t>(li * PointLightSurfaceSlots + pairCount)];
+			for (int i = 0; i < 4; ++i) {
+				pair.Surface[i] = data.Surfaces[surfaceCount][i];
+				pair.Rotation[i] = rect.rot[i];
+			}
+			pair.Params[0] = entry.surfaceZ;
+			pair.Params[1] = lightAbove;
+			pair.Params[2] = rect.kind;
+			pair.Params[3] = 0.0f;
+			++pairCount;
 		}
 		++surfaceCount;
 	}
+	for (int li = 0; li < PointLightSlots; ++li)
+		data.PairCounts[li] = static_cast<float>(pairCounts[static_cast<size_t>(li)]);
 
 	activePointLightCount = lightCount;
 	activePointSurfaceCount = surfaceCount;
@@ -1591,7 +1941,7 @@ void WaterEffects::BindCompute()
 			context->CSSetConstantBuffers(7, 1, &buffer);
 		}
 		ID3D11ShaderResourceView* nullSrv = nullptr;
-		for (UINT slot : { 65u, 66u, 75u, 76u, 107u, 108u })
+		for (UINT slot : { 65u, 66u, 75u, 76u, 104u, 107u, 108u })
 			context->CSSetShaderResources(slot, 1, &nullSrv);
 		return;
 	}
@@ -1610,6 +1960,8 @@ void WaterEffects::BindCompute()
 	context->CSSetShaderResources(75, 1, &maskSrv);
 	ID3D11ShaderResourceView* heightSrv = (waterMaskReady && waterCellHeightView) ? waterCellHeightView.get() : nullptr;
 	context->CSSetShaderResources(76, 1, &heightSrv);
+	ID3D11ShaderResourceView* velocitySrv = (waterMaskReady && waterVelocityView) ? waterVelocityView.get() : nullptr;
+	context->CSSetShaderResources(104, 1, &velocitySrv);
 	ID3D11ShaderResourceView* bvhTriSrv = (bvhReady && bvhTriBuffer) ? bvhTriBuffer->SRV() : nullptr;
 	context->CSSetShaderResources(107, 1, &bvhTriSrv);
 	ID3D11ShaderResourceView* bvhNodeSrv = (bvhReady && bvhNodeBuffer) ? bvhNodeBuffer->SRV() : nullptr;

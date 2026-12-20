@@ -22,6 +22,15 @@ cbuffer ShoreCausticsParams : register(b1)
 	// x = occluder BVH ready (0/1), y = triangle count, z = node count, w = padding
 	float4 ShoreBvhParams;
 };
+struct ShorePointLightSurfacePair
+{
+	// x = surface centre X, y = centre Y, z = half extent X, w = half extent Y
+	float4 Surface;
+	// Local X axis (xy) and local Y axis (zw) in world XY for oriented rectangles.
+	float4 Rotation;
+	// x = absolute surface Z, y = light height above surface, z = kind, w = padding
+	float4 Params;
+};
 // b7. Absolute world space; the shader adds CameraPosAdjust.
 cbuffer ShorePointLightParams : register(b7)
 {
@@ -29,7 +38,7 @@ cbuffer ShorePointLightParams : register(b7)
 	float4 ShorePointCounts;
 	// xyz = light position, w = reach
 	float4 ShorePointLight[4];
-	// xyz = linear colour times fade
+	// xyz = linear colour times fade, w = luminance of xyz
 	float4 ShorePointLightColor[4];
 	// x = surface centre X, y = centre Y, z = half extent X, w = half extent Y
 	float4 ShorePointSurface[8];
@@ -40,8 +49,10 @@ cbuffer ShorePointLightParams : register(b7)
 	float ShorePointSurfaceKinds[8];
 	// Per oriented surface: local X axis (xy) and local Y axis (zw) in world XY.
 	float4 ShorePointSurfaceRot[8];
-	// Per light: bit j is set when that light can reach surface j (above it, inside capped reach).
-	uint4 ShorePointSurfaceMask;
+	// Per light: number of reachable surface pairs written to ShorePointPairs.
+	float4 ShorePointPairCounts;
+	// Pairs for light i start at i * 8.
+	ShorePointLightSurfacePair ShorePointPairs[32];
 };
 
 #	include "WaterEffects/ShoreCaustics.hlsli"

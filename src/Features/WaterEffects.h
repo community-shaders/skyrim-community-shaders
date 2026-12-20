@@ -90,6 +90,12 @@ public:
 		float sphereRadius = 0.0f;
 		bool hasSphere = false;
 		const RE::BSTriShape* shape = nullptr;
+		// World-space velocity of the water plane's normal-layer scroll, units per second.
+		float2 velocity{ 0.0f, 0.0f };
+		// Vertex-UV water meshes animate in mesh UV space. The pattern velocity is converted to
+		// world XY per triangle, because curved/ring meshes have no single plane orientation.
+		bool usesMeshUV = false;
+		float2 meshUVVelocity{ 0.0f, 0.0f };
 
 		bool Contains(float a_x, float a_y) const
 		{
@@ -110,6 +116,9 @@ public:
 		float a[3];
 		float b[3];
 		float c[3];
+		float2 aUV;
+		float2 bUV;
+		float2 cUV;
 	};
 	struct WaterMeshCacheEntry
 	{
@@ -147,6 +156,11 @@ public:
 	winrt::com_ptr<ID3D11ShaderResourceView> waterCellHeightView;
 	std::array<float, static_cast<size_t>(MaskSlots) * MaskSlots * 2> waterCellHeightData{};
 	std::array<std::int64_t, MaskSlots * MaskSlots> waterCellHeightSlotCell{};
+
+	// Packed half2 world-space normal-scroll velocity per heightfield texel (same texel layout as the mask).
+	winrt::com_ptr<ID3D11Texture2D> waterVelocityTex;
+	winrt::com_ptr<ID3D11ShaderResourceView> waterVelocityView;
+	std::vector<std::uint32_t> waterVelocityData;
 
 	bool HasShaderDefine(RE::BSShader::Type shaderType) override;
 
@@ -236,6 +250,18 @@ public:
 
 	ConstantBuffer* frameCB = nullptr;
 
+	// Per light-surface pair, precomputed on the CPU (flat surface plane + reachable light).
+	struct PointLightSurfacePair
+	{
+		// x = centre X, y = centre Y, z = half extent X, w = half extent Y
+		float Surface[4];
+		// Local X axis (xy) and local Y axis (zw) in world XY for oriented rectangles.
+		float Rotation[4];
+		// x = surface Z, y = light height above surface, z = kind (0 rect, 1 disc, 2 oriented rect), w = padding
+		float Params[4];
+	};
+	STATIC_ASSERT_ALIGNAS_16(PointLightSurfacePair);
+
 	// b7. Positions are ABSOLUTE world space; the shader adds CameraPosAdjust.
 	struct alignas(16) PointLightCB
 	{
@@ -243,19 +269,22 @@ public:
 		float Counts[4];
 		// Per light: xyz = absolute position, w = reach (radius, capped)
 		float Lights[PointLightSlots][4];
-		// Per light: xyz = colour times fade (linear), w = padding
+		// Per light: xyz = colour times fade (linear), w = luminance of xyz
 		float LightColors[PointLightSlots][4];
 		// Per surface: x = centre X, y = centre Y, z = half extent X, w = half extent Y
 		float Surfaces[PointLightSurfaceSlots][4];
-		// One absolute water surface Z per component. Second axis is cbuffer stride padding: HLSL scalar arrays stride 16 bytes.
+		// One absolute water surface Z per component. Second axis is cbuffer stride
+		// padding: HLSL scalar arrays stride 16 bytes.
 		float SurfaceHeights[PointLightSurfaceSlots][4];
 		// Per surface kind: 0 = rectangle, 1 = disc (bounds half extents equal the radius),
-		// 2 = oriented rectangle (bounds are LOCAL half extents, rotation in SurfaceRot). Stride padding as above.
+		// 2 = oriented rectangle (bounds are LOCAL half extents, rotation in SurfaceRot).
 		float SurfaceKinds[PointLightSurfaceSlots][4];
 		// Per oriented surface: local X axis (xy) and local Y axis (zw) in world XY.
 		float SurfaceRot[PointLightSurfaceSlots][4];
-		// Per light: bit j set when that light can reach surface j.
-		std::uint32_t SurfaceMask[PointLightSlots];
+		// Per light: number of reachable surface pairs written to Pairs.
+		float PairCounts[4];
+		// Flat list per light: light i owns [i * PointLightSurfaceSlots, ... + PairCounts[i]).
+		PointLightSurfacePair Pairs[PointLightSlots * PointLightSurfaceSlots];
 	};
 	STATIC_ASSERT_ALIGNAS_16(PointLightCB);
 
