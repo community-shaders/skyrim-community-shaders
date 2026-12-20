@@ -1276,6 +1276,16 @@
 			"description": "1: with S0's probes, data breakpoints on the player's controller phantom, a player body, an NPC body and the Havok step time, re-armed every 5 s; hits counted by thread and world lock (not with CS_SIM_LANE_WATCH)"
 		},
 		{
+			"name": "CS_INPUT_NO_CLIP",
+			"key": "",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "1: the input thread never confines the cursor to the game's window (background test runs)"
+		},
+		{
 			"name": "CS_MIRROR_OBSERVE_LIVE",
 			"key": "cs.mirror_observe_live",
 			"type": "bool",
