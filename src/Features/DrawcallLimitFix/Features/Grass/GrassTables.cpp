@@ -464,9 +464,16 @@ namespace DCLF::Features::Grass
 			const auto& buckets = a_sealed.Of(*a_tables.buckets);
 			const auto& meshes = a_sealed.Of(*a_tables.meshes);
 			const std::uint32_t generation = GpuTextures::Get().Generation();
-			if (!filled[0].Holds(instances) || !filled[1].Holds(owners) || !filled[2].Holds(shapes) || !filled[3].Holds(buckets) || !filled[4].Holds(meshes) ||
+			const bool freshMeshes = !filled[4].Holds(meshes);
+			if (!filled[0].Holds(instances) || !filled[1].Holds(owners) || !filled[2].Holds(shapes) || !filled[3].Holds(buckets) || freshMeshes ||
 				generation != a_tables.bindingGeneration)
 				a_mirror.MarkAllChanged();
+			// A new backing's contents are undefined, and GrassIndicesCS copies from every row up to its capacity. Rows no slot has
+			// yet are made empty, so the copy never reads a count or index ref left in the memory.
+			if (freshMeshes && meshes.units > a_mirror.MeshSlots()) {
+				const std::vector<MeshRow> none(meshes.units - a_mirror.MeshSlots());
+				a_uploads(a_tables.meshes, none.data(), none.size() * sizeof(MeshRow), std::uint64_t(a_mirror.MeshSlots()) * sizeof(MeshRow));
+			}
 			a_tables.bindingGeneration = generation;
 			for (const std::uint32_t slot : std::exchange(a_tables.unbound, {}))
 				a_mirror.MarkBucket(slot);
