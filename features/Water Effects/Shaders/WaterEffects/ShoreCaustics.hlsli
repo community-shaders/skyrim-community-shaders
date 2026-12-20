@@ -26,6 +26,8 @@ struct ShorePointLightSurfacePair
 	float4 Rotation;
 	// x = absolute surface Z, y = light height above surface, z = kind, w = 1 / light height
 	float4 Params;
+	// xy = surface plane scroll velocity in world XY units per second; zw are padding
+	float4 Velocity;
 };
 
 // b7. Absolute world space; the shader adds CameraPosAdjust.
@@ -1140,6 +1142,7 @@ namespace WaterEffects
 			float bestReceiverAbove = 0.0;
 			float bestReach2 = 0.0;
 			float bestProjectionScale = 1.0;
+			float2 bestVelocity = float2(0.0, 0.0);
 
 			[loop] for (int phase = 0; phase < 2; ++phase) {
 				hasBest = false;
@@ -1247,6 +1250,7 @@ namespace WaterEffects
 						bestReceiverAbove = receiverAbove;
 						bestReach2 = reach2;
 						bestProjectionScale = t;
+						bestVelocity = pair.Velocity.xy;
 					}
 				}
 
@@ -1264,7 +1268,15 @@ namespace WaterEffects
 
 			const float2 relativeBestXY = bestW.xy - FrameBuffer::CameraPosAdjust.xy;
 			const float2 bestWaterUV = (relativeBestXY + FrameBuffer::CameraPosAdjust.xy) * 0.005;
-			const float2 waterVelocity = GetWaterVelocity(bestW.xy);
+			// Interior placed water has no built mask velocity texture. Use the selected surface's
+			// stored velocity when the texture cannot provide a nonzero velocity, while keeping
+			// the per-texel velocity for other water.
+			float2 waterVelocity = bestVelocity;
+			if (ShoreCausticsFrame.y > 0.5) {
+				const float2 texVelocity = GetWaterVelocity(bestW.xy);
+				if (dot(texVelocity, texVelocity) > 0.0)
+					waterVelocity = texVelocity;
+			}
 			const float2 panOffset = waterVelocity * (SharedData::Timer * CAUSTICS_UV_SCALE);
 			const float mirrorZ = 2.0 * bestSurfaceZ - bestL.z;
 			const float2 traceShear = -bestToWater.xy / max(P.z - mirrorZ, 1.0);

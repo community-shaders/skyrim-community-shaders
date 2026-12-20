@@ -2204,6 +2204,7 @@ void WaterEffects::UpdatePointLightCB()
 		float surfaceZ;
 		WaterSurfaceSnapshot::Rect rect;
 		std::uint32_t lightMask = 0;
+		float2 velocity{};
 	};
 	// Bit li is set when active light li can reach this surface rect (above it, inside capped reach).
 	auto surfaceLightMask = [&](float a_x, float a_y, float a_halfX, float a_halfY, float a_surfaceZ) {
@@ -2232,6 +2233,7 @@ void WaterEffects::UpdatePointLightCB()
 			const float dy = std::max(std::abs(a_rect.centerY - camPos.y) - worldHalfY, 0.0f);
 			RankedRect entry{ dx * dx + dy * dy, a_surfaceZ, a_rect };
 			entry.lightMask = surfaceLightMask(a_rect.centerX, a_rect.centerY, worldHalfX, worldHalfY, a_surfaceZ);
+			entry.velocity = surface.velocity;
 			ranked.push_back(entry);
 		};
 		if (!surface.rects.empty()) {
@@ -2280,6 +2282,10 @@ void WaterEffects::UpdatePointLightCB()
 			pair.Params[1] = lightAbove;
 			pair.Params[2] = rect.kind;
 			pair.Params[3] = 1.0f / lightAbove;
+			pair.Velocity[0] = entry.velocity.x;
+			pair.Velocity[1] = entry.velocity.y;
+			pair.Velocity[2] = 0.0f;
+			pair.Velocity[3] = 0.0f;
 			++pairCount;
 		}
 		++surfaceCount;

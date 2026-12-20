@@ -278,6 +278,8 @@ public:
 		float Rotation[4];
 		// x = surface Z, y = light height above surface, z = kind (0 rect, 1 disc, 2 oriented rect), w = 1 / lightAbove
 		float Params[4];
+		// xy = surface plane scroll velocity in world XY units per second; zw are padding
+		float Velocity[4];
 	};
 	STATIC_ASSERT_ALIGNAS_16(PointLightSurfacePair);
 
