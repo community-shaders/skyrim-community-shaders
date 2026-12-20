@@ -1,0 +1,126 @@
+# Riverwood's river with Unified Water off and DLSS, looking west over the cell edge at x 16384 where a user saw the near water
+# lose its shading frame to frame: a shot and a 60-frame burst. Compose it: native-vulkan+water-uwoff-riverwood.
+extends = ["base"]
+
+[features]
+UnifiedWater = false
+
+
+[run]
+timeout_s = 420
+
+# God mode and AI off (the save is a guard fight; NPCs wander), so the shots compare with references.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 16777"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45337"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -135"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 390
+do = "shot"
+arg = "river"
+
+# Flicker: consecutive rendered frames of the same view (cstest/flicker.py).
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "river:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["river"]
+
+shot_refs = []
+
+# Calibrated on d3d11 and guest at these scenes: their worst spike was 14.8 (Riverwood's turning water
+# wheel at 25 frames a second), with at most 3 tiles flickering twice; a flickering river reached 54 and 68-138 tiles.
+[expect.flicker]
+max_spike = 20
+max_tiles = 8
