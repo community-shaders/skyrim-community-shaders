@@ -1,6 +1,7 @@
 // The render-thread grass mirror. See GrassMirror.h.
 
 #include "Features/DrawcallLimitFix/Features/Grass/GrassMirror.h"
+#include "Snapshot/Holders.h"
 
 #include "SceneRenderer/Gpu/GpuResources.h"
 #include "Features/GrassLighting.h"
@@ -370,8 +371,10 @@ namespace DCLF::Features::Grass
 		for (auto* owner : { &it->second.vertexOwner, &it->second.indexOwner })
 			if (*owner)
 				retired.push_back(std::move(*owner));
+		// GrassIndicesCS copies from every row it covers, so the freed slot's row is cleared rather than left naming the retired lease.
 		meshSlots[it->second.slot] = nullptr;
 		freeMeshSlots.push_back(it->second.slot);
+		changedMeshes.push_back(it->second.slot);
 		meshes.erase(it);
 	}
 
@@ -470,8 +473,11 @@ namespace DCLF::Features::Grass
 		for (const std::uint32_t slot : changedMeshes) {
 			const auto* key = slot < meshSlots.size() ? meshSlots[slot] : nullptr;
 			const auto it = key ? meshes.find(key) : meshes.end();
-			if (it == meshes.end())
+			if (it == meshes.end()) {
+				// A free slot is sent too: its row becomes the empty one.
+				a_changes.meshes.push_back(slot);
 				continue;
+			}
 			auto& mesh = it->second;
 			if (!mesh.resolved && !mesh.failed) {
 				if (!gpu.Enabled()) {
@@ -568,5 +574,16 @@ namespace DCLF::Features::Grass
 		for (const auto& bucket : buckets)
 			readiness.bucketsDrawable += bucket.live && bucket.row.Plain().instanceCount ? 1u : 0u;
 		return readiness;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_grassMirrorHolders = Snapshot::Holders::Register({ .name = "DCLF.Grass.Mirror", .bound = Snapshot::Holders::Bound::Record,
+			.side = Snapshot::Holders::Side::Render,
+			.count = [] { return Snapshot::Holders::Count{ .items = RenderMirror().Size() + RenderMirror().MeshCount() }; },
+			.holds = "a mirrored grass shape or a leased grass mesh" });
+		[[maybe_unused]] const bool g_grassRetiredHolders = Snapshot::Holders::Register({ .name = "DCLF.Grass.Retired", .bound = Snapshot::Holders::Bound::Frame,
+			.side = Snapshot::Holders::Side::Render, .count = [] { return Snapshot::Holders::Count{ .items = RenderMirror().RetiredCount() }; },
+			.holds = "a mesh lease no table names, waiting for the next grass commit" });
 	}
 }

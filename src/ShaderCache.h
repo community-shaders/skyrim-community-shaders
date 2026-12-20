@@ -396,6 +396,8 @@ namespace SIE
 			static ShaderCache instance;
 			return instance;
 		}
+		/** @brief Start-up: the cache's rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 
 		/** @brief Returns true if the shader type is one Community Shaders can replace. */
 		inline static bool IsSupportedShader(const RE::BSShader::Type type)

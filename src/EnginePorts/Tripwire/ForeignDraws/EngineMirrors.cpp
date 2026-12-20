@@ -1,5 +1,6 @@
 // volk must precede every Vulkan header in this translation unit (ExternalWork.h).
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "EnginePorts/Tripwire/ForeignDraws/EngineMirrors.h"
 
@@ -53,6 +54,53 @@ namespace RenderGraph::Engine::Tripwire::ForeignDraws::EngineMirrors
 			static auto* cache = new Cache;  // never destroyed: plugins' lists may still hold views at exit
 			return *cache;
 		}
+
+		/**
+		 * @brief The world's end: lets go of every engine texture and view handle and their mirrors, which lists still using them hold,
+		 * and of the views plugins made that only the cache still holds. A plugin's next bind mirrors its texture again.
+		 */
+		void EndWorld()
+		{
+			std::unordered_map<const void*, MirrorPtr> textures;
+			std::unordered_map<const void*, View> handles;
+			std::vector<View> unheld;
+			{
+				auto& cache = GetCache();
+				std::scoped_lock lock(cache.lock);
+				textures.swap(cache.byTexture);
+				handles.swap(cache.byHandle);
+				cache.refused.clear();
+				for (auto it = cache.made.begin(); it != cache.made.end();) {
+					it->second.key->AddRef();
+					if (it->second.key->Release() == 1) {
+						unheld.push_back(std::move(it->second));
+						it = cache.made.erase(it);
+					} else {
+						++it;
+					}
+				}
+			}
+		}
+
+		[[maybe_unused]] const bool g_engineMirrorHolders = [] {
+			namespace H = ::Snapshot::Holders;
+			H::Register({ .name = "ForeignDraws.EngineMirrors", .bound = H::Bound::World, .side = H::Side::Any,
+				.count = [] {
+					auto& cache = GetCache();
+					std::scoped_lock lock(cache.lock);
+					return H::Count{ .items = cache.byTexture.size() + cache.byHandle.size() + cache.refused.size() };
+				},
+				.holds = "an engine texture or view reference and its side-device mirror, or a refused texture's address", .end = &EndWorld });
+			H::Register({ .name = "ForeignDraws.PluginViews", .bound = H::Bound::Process, .side = H::Side::Any,
+				.count = [] {
+					auto& cache = GetCache();
+					std::scoped_lock lock(cache.lock);
+					return H::Count{ .items = cache.made.size() };
+				},
+				.limit = "the views plugins still hold: one only the cache holds goes at the world's end",
+				.holds = "a view a plugin made on an engine texture's mirror, and the mirror" });
+			return true;
+		}();
 
 		std::atomic<std::uint64_t> g_copies{ 0 };
 		std::atomic<bool> g_anyMade{ false };

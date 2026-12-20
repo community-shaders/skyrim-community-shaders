@@ -1,4 +1,5 @@
 #include "ShaderCache.h"
+#include "Snapshot/Holders.h"
 #include "Globals.h"
 #include "ShaderFileWatcher.h"
 #include "ShaderTools/LegacyGraphicsCompatibility.h"
@@ -4026,5 +4027,30 @@ namespace SIE
 			// only add if not a duplicate; esfw is very spammy
 			queue.push_back({ watchid, dir, filename, action, oldFilename });
 		}
+	}
+
+	bool ShaderCache::RegisterHolders()
+	{
+		::Snapshot::Holders::Register({ .name = "ShaderCache.Shaders", .bound = ::Snapshot::Holders::Bound::Process, .side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				auto& cache = Instance();
+				std::size_t shaders = 0;
+				const auto add = [&](const auto& a_maps, std::mutex& a_lock) {
+					std::scoped_lock lock(a_lock);
+					for (const auto& map : a_maps)
+						shaders += map.size();
+				};
+				add(cache.vertexShaders, cache.vertexShadersMutex);
+				add(cache.pixelShaders, cache.pixelShadersMutex);
+				add(cache.computeShaders, cache.computeShadersMutex);
+				return ::Snapshot::Holders::Count{ .items = shaders };
+			},
+			.limit = "one per shader permutation used; cleared on a reload", .holds = "a compiled engine shader permutation" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_shaderCacheHolders = ShaderCache::RegisterHolders();
 	}
 }

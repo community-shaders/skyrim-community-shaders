@@ -1,4 +1,5 @@
 #include "GrassBucketStore.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
 
 #include "RenderGraph/Async/Lanes.h"
 
@@ -376,7 +377,15 @@ void GrassBucketStore::PreparePending()
 
 void GrassBucketStore::EndFrame()
 {
-	retiredProxies.clear();
+	// The render side: a proxy's last reference runs the engine's destructors, which belong on the main thread's engine lane.
+	if (!retiredProxies.empty()) {
+		std::vector<RE::NiPointer<RE::NiRefObject>> references;
+		references.reserve(retiredProxies.size());
+		for (auto& proxy : retiredProxies)
+			references.emplace_back(std::move(proxy));
+		retiredProxies.clear();
+		SceneRenderer::EngineReleases::PushReferences(std::move(references));
+	}
 	DrainPending();
 
 	// Release shared buffers once no buckets use them.

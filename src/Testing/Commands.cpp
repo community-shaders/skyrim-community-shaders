@@ -8,8 +8,7 @@
 #	include "Features/CameraLatencyFix/LateLook.h"
 #	include "RenderGraph/RenderGraphRuntime.h"
 #	include <Resources/RangePool.h>
-#	include "SceneRenderer/Gpu/GpuResources.h"
-#	include "SceneRenderer/Scene/Coordinator/Coordinator.h"
+#	include "Snapshot/Holders.h"
 #	include "Snapshot/EngineReads.h"
 #	include "Snapshot/FrameCamera.h"
 #	include "Testing/ForeignCompute.h"
@@ -1032,14 +1031,13 @@ namespace Testing
 					for (const auto& kind : geometry->MakeReport().kinds)
 						logger::info("[TEST] geometry pool kind: {} {} ranges, {:.1f} MB", kind.kind, kind.ranges, kind.bytes / 1048576.0);
 				}
-				{
-					auto& coordinator = SceneRenderer::Scene::Coordinator::Get();
-					logger::info("[TEST] DCLF: tracked {}, objects {}; {}", coordinator.GetStats().tracked, coordinator.GetStats().objects,
-						coordinator.DescribeScenePump().text);
-					const auto scene = SceneRenderer::GpuResources::Scene().GetStats();
-					const auto frame = SceneRenderer::GpuResources::Frame().GetStats();
-					logger::info("[TEST] DCLF leases: scene cached {}, frame cached {}", scene.cached, frame.cached);
-				}
+				return true;
+			});
+			// "holders-json": the holder table's census, every row counted on its own side, written a few frames later (the "[HOLDERS]
+			// census written" line) to CommunityShaders-Holders-<n>.json in the log folder, numbered from 1 per run as the VRAM dumps are.
+			RegisterCommand("holders-json", [](const std::string&, std::string&) {
+				static std::uint32_t dumps = 0;
+				Snapshot::Holders::RequestCensus(logger::log_directory().value_or(std::filesystem::path{}) / fmt::format("CommunityShaders-Holders-{}.json", ++dumps));
 				return true;
 			});
 			// "vram-budget-limit": <MiB>, caps the video memory budget (0 removes the cap) for everything that keeps to the shared target and for
@@ -2234,6 +2232,8 @@ namespace Testing
 				since = {};
 				return true;
 			});
+			// The settle check after the newest world end finished: every World-bound holder let go, or its deadline logged what held on.
+			RegisterWait("holders-released", [] { return Snapshot::Holders::Settled(Snapshot::Holders::Scope::World); });
 			RegisterWait("capture-done", [] { return DCLF::Capture::GetStatus().phase == DCLF::Capture::Phase::Idle; });
 		}
 	}

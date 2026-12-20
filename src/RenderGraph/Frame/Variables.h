@@ -51,7 +51,7 @@ namespace RenderGraph::Frame::Vars
 		friend bool operator==(const Extent3D&, const Extent3D&) = default;
 	};
 
-	/** @brief The dynamic resolution ratios, render size over display size per axis. */
+	/** @brief Render size over display size per axis. */
 	struct Ratios
 	{
 		float x = 1.0f;
@@ -182,7 +182,7 @@ namespace RenderGraph::Frame::Vars
 		// the method or the quality does: the render size may size textures, and a change rebuilds once.
 		Detail::Row<Upscaler>{ "UpscaleMethod", true, true },
 		Detail::Row<Extent2D>{ "RenderSize", true, true },
-		Detail::Row<Ratios>{ "DynamicRatios", false, true },
+		Detail::Row<Ratios>{ "RenderScale", false, true },
 		Detail::Row<bool>{ "HdrEnabled" },
 		Detail::Row<TargetIdentity>{ "HdrOutputTarget" },
 		Detail::Row<ShadowMapShape>{ "EngineShadowMap" },
@@ -244,8 +244,8 @@ namespace RenderGraph::Frame::Vars
 	* only with the display size or the upscaler's method or quality, so textures whose content is render-sized are sized by it.
 	*/
 	constexpr Var<Extent2D> RenderSize() { return Detail::TableVar<Extent2D>("RenderSize"); }
-	/** @brief The render size over the display size per axis. Derived. Constants only. */
-	constexpr Var<Ratios> DynamicRatios() { return Detail::TableVar<Ratios>("DynamicRatios"); }
+	/** @brief The render size over the display size per axis. Derived. Constants only. Guest and D3D11 address their world by it. */
+	constexpr Var<Ratios> RenderScale() { return Detail::TableVar<Ratios>("RenderScale"); }
 
 	/**
 	* @brief Any thread, once native mode is known. Whether the world draws into render-sized screen targets and addresses all of
@@ -261,11 +261,11 @@ namespace RenderGraph::Frame::Vars
 		return WorldAtRender() ? a_values.Get(RenderSize()) : a_values.Get(DisplaySize());
 	}
 
-	/** @brief The part of its screen targets a world pass addresses under a_values: all of them when WorldAtRender, else DynamicRatios. */
+	/** @brief The part of its screen targets a world pass addresses under a_values: all of them when WorldAtRender, else RenderScale. */
 	template <class Values>
 	Ratios WorldRatios(const Values& a_values)
 	{
-		return WorldAtRender() ? Ratios{} : a_values.Get(DynamicRatios());
+		return WorldAtRender() ? Ratios{} : a_values.Get(RenderScale());
 	}
 	/** @brief The upscaling method in use: UpscalerOptions' method. Derived. */
 	constexpr Var<Upscaler> UpscaleMethod() { return Detail::TableVar<Upscaler>("UpscaleMethod"); }
@@ -368,12 +368,6 @@ namespace RenderGraph::Frame::Vars
 	/** @brief Render thread. The value of the last adopted revision, or T{} before the first adoption. */
 	template <class T>
 	T Adopted(Var<T> a_variable);
-
-	/**
-	* @brief Render thread. The dynamic-resolution part of the adopted display size, in pixels, as Util::ConvertToDynamic gives it
-	* from the engine's live ratios. A per-frame value for a commit's constants, viewports and dispatch sizes. Never put it in a key.
-	*/
-	float2 DynamicArea(bool a_ignoreLock = false);
 
 	/**
 	* @brief Any thread. a_listener runs on the render thread inside the adoption point of every revision that changes the adopted

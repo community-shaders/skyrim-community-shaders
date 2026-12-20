@@ -679,6 +679,14 @@ namespace SceneRenderer::ScenePublish
 		std::size_t Ending() const { return ended.size(); }
 		/** @brief The objects that left the world and are still known. */
 		std::size_t Kept() const { return kept.size(); }
+		/** @brief The kept objects whose reference the tree still holds: someone else held them at their last look (LookAtKept). */
+		std::size_t KeptHeld() const
+		{
+			std::size_t held = 0;
+			for (const auto at : kept)
+				held += sides[at].held ? 1 : 0;
+			return held;
+		}
 		/** @brief The objects that only a link named so far. */
 		std::size_t Strangers() const { return strangers; }
 		std::size_t Bytes() const { return entries.Bytes() + references.Bytes(); }

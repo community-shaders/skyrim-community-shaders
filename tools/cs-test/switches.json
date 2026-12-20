@@ -1276,6 +1276,16 @@
 			"description": "1: with S0's probes, data breakpoints on the player's controller phantom, a player body, an NPC body and the Havok step time, re-armed every 5 s; hits counted by thread and world lock (not with CS_SIM_LANE_WATCH)"
 		},
 		{
+			"name": "CS_HOLDERS_STRESS",
+			"key": "cs.holders_stress",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "<frames>: a world's end holds back what it lets go of on the frame lane, and the scene it took from the post, for that many render frames, so the late orders the holder table's settle check guards happen every run (src/Snapshot/Holders.h)"
+		},
+		{
 			"name": "CS_INPUT_NO_CLIP",
 			"key": "",
 			"type": "bool",

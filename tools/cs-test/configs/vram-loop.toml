@@ -47,6 +47,11 @@ arg = "loaded-1"
 [[steps]]
 at = "previous"
 frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 1
 do = "load"
 arg = "recent"
 
@@ -55,6 +60,11 @@ at = "world-ready"
 frames = 200
 do = "mark"
 arg = "loaded-in-game"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "holders-json"
 
 [[steps]]
 at = "previous"
@@ -81,8 +91,17 @@ arg = "loaded-2"
 
 [[steps]]
 at = "previous"
+frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
 frames = 20
 do = "exit"
 
 [expect]
 reach = "world-ready"
+
+# A census after each load of the same save: the Process rows may not grow from the second to the last.
+[expect.holders]
+steady = true

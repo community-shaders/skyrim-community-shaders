@@ -234,7 +234,7 @@ namespace
 			a_fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, feature.BuildBlurConstants(mode));
 			// Only when the frame drew skin, as DrawSSS checks.
 			if (feature.validMaterials) {
-				const auto groups = Util::GetScreenDispatchCount();
+				const auto groups = Util::RenderDispatchCount();
 				a_fixed->gate->OpenDispatch(kGateEntry, groups.x, groups.y, 1);
 			}
 			ORGSubsurfaceScattering::Get().NoteRan();

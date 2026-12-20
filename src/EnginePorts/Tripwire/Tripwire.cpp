@@ -1,4 +1,5 @@
 #include "EnginePorts/Tripwire/GuestDevice.h"
+#include "Snapshot/Holders.h"
 #include "EnginePorts/Tripwire/TripwireHandles.h"
 #include "EnginePorts/Tripwire/TripwireInternal.h"
 #include "EnginePorts/Buffers/EngineBuffers.h"
@@ -414,6 +415,15 @@ namespace RenderGraph::Engine::Tripwire
 			static auto* retired = new Retired;
 			return *retired;
 		}
+
+		[[maybe_unused]] const bool g_tripwireHolders = ::Snapshot::Holders::Register({ .name = "Tripwire.Retired", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				auto& retired = GetRetired();
+				std::scoped_lock lock(retired.lock);
+				return ::Snapshot::Holders::Count{ .items = retired.owners.size() };
+			},
+			.holds = "a tripwire handle's ORG resource, released by its last D3D11 reference and waiting for ServiceRetired" });
 
 		void Retire(std::shared_ptr<org::Resource> a_graph, std::shared_ptr<const void> a_owner, std::shared_ptr<org::RangeItem> a_geometry)
 		{

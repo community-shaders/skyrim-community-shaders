@@ -11,6 +11,7 @@
 #include "RenderGraph/Native/WorldPass.h"
 #include "EnginePorts/Targets/EngineTargetSet.h"
 #include "StallProbe.h"
+#include "Snapshot/Holders.h"
 
 #include "Deferred.h"
 #include "SceneRenderer/EngineAccess/Capture/AlwaysRender.h"
@@ -84,6 +85,38 @@ namespace SceneRenderer
 		RenderGraph::Frame::Revision::FragmentSourceId s_sceneSource = RenderGraph::Frame::Revision::kMaxFragmentSources;
 		// Main thread: IndirectDraws::SceneRecordedFrames at the last Begin.
 		std::uint64_t s_sceneRecordedSeen = 0;
+
+		// Set while a LatePost posts again, so its scene's second stale pass is let go rather than held back again.
+		thread_local bool t_reposting = false;
+
+		/**
+		* @brief CS_HOLDERS_STRESS: a stale scene held back by the stress frames and then posted again, as a make that finished after
+		* the end posts it. Its stamp is the ended world's, so the post takes it back.
+		*/
+		struct LatePost
+		{
+			std::optional<RenderGraph::Frame::Revision::Fragment> fragment;
+			~LatePost()
+			{
+				if (!fragment)
+					return;
+				t_reposting = true;
+				RenderGraph::Frame::Revision::PublishFragment(s_sceneSource, std::move(*fragment));
+				t_reposting = false;
+			}
+		};
+
+		/** @brief The scene source's stale path: a scene of an ended world counts as taken and goes through the frame lane. */
+		void StaleScene(RenderGraph::Frame::Revision::Fragment&& a_fragment)
+		{
+			if (const auto stress = ::Snapshot::Holders::StressFrames(); stress && !t_reposting) {
+				auto late = std::make_shared<LatePost>();
+				late->fragment = std::move(a_fragment);
+				Snapshot::Retire::Push(Snapshot::Retire::Lane::Frame, std::move(late), Snapshot::Retire::NewestFrame() + 2 * stress);
+				return;
+			}
+			FrameDriver::Get().PassOver(std::move(a_fragment));
+		}
 
 		/**
 		 * @brief The newest scene serial a Begin took, and the scenes retired tickets returned to the post or let go. Never destroyed: a
@@ -234,6 +267,10 @@ namespace SceneRenderer
 		// first render; a repeat adopts nothing. A loading screen's or movie's frame leaves the scene to a later Begin. Any other frame
 		// (guest, native's frames that render on the producer) takes the newest posted one, and its game half installs what was adopted.
 		source.take = [](std::optional<Revision::Fragment>& a_given) { return FrameDriver::Get().TakeAtBegin(a_given); };
+		// A scene is the world's whose work was taken in it. One of an ended world is passed over: counted as taken, so the builder
+		// makes its next scene, and let go through the frame lane.
+		source.current = [](std::uint64_t a_stamp) { return ::Snapshot::Holders::Current(a_stamp); };
+		source.stale = &StaleScene;
 		// The graph conditions for the adopted variables, after the adoption point's revision work.
 		source.afterAdoption = [] {
 			TracyCZoneN(afterScene, "CS.DCLF.AfterSceneStep", true);
@@ -431,8 +468,7 @@ namespace SceneRenderer
 
 	void FrameDriver::MakeTicket(std::uint64_t a_snapshot, bool a_takeScene)
 	{
-		if (outOfWorld.exchange(false, std::memory_order_acq_rel))
-			Scene::Coordinator::Get().EnterWorld();
+		::Snapshot::Holders::Begin(::Snapshot::Holders::Scope::World);
 		auto previous = std::move(gameTicket);
 		{
 			const StallProbe::SlowScope slow("dclf: ticket", nullptr, kPartUs);
@@ -752,43 +788,45 @@ namespace SceneRenderer
 		LatePoses::CheckAtUpdateEnd();
 	}
 
-	void FrameDriver::TakeLeftFragment()
+	void FrameDriver::PassOver(RenderGraph::Frame::Revision::Fragment&& a_fragment)
 	{
-		// The post keeps the newest scene posted and not taken, which no world frame takes now. Taking it counts as a take, since
-		// the builder makes its next scene only once the last one was taken.
-		if (!OutOfWorld())
-			return;
-		auto posted = RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource);
-		if (!posted)
-			return;
-		const std::uint64_t serial = IndirectDraws::SerialOf(posted->value);
-		IndirectDraws::Get().ScenePassedOver(posted->value);
+		const std::uint64_t serial = IndirectDraws::SerialOf(a_fragment.value);
+		IndirectDraws::Get().ScenePassedOver(a_fragment.value);
 		auto& taken = Returns().taken;
 		for (std::uint64_t seen = taken.load(std::memory_order_acquire); serial > seen && !taken.compare_exchange_weak(seen, serial, std::memory_order_acq_rel);) {
 		}
-		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<RenderGraph::Frame::Revision::Fragment>(std::move(*posted)));
+		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<RenderGraph::Frame::Revision::Fragment>(std::move(a_fragment)));
 	}
 
 	void FrameDriver::LeaveWorld()
 	{
-		if (outOfWorld.exchange(true, std::memory_order_acq_rel))
-			return;
+		if (::Snapshot::Holders::End(::Snapshot::Holders::Scope::World))
+			logger::info("[DCLF] the world ended: DCLF lets go of its last world scene");
+	}
+
+	bool FrameDriver::OutOfWorld()
+	{
+		return ::Snapshot::Holders::Left(::Snapshot::Holders::Scope::World);
+	}
+
+	void FrameDriver::EndGameTickets()
+	{
+		auto& driver = Get();
 		// No world frame renders this ticket now, so its scene goes with it rather than back to the post.
 		{
-			std::scoped_lock lock(recentTicketsMutex);
-			leftTickets = std::exchange(recentTickets, {});
+			std::scoped_lock lock(driver.recentTicketsMutex);
+			driver.leftTickets = std::exchange(driver.recentTickets, {});
 		}
-		if (gameTicket) {
-			gameTicket->sceneHanded.store(true, std::memory_order_release);
-			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(gameTicket));
+		if (driver.gameTicket) {
+			driver.gameTicket->sceneHanded.store(true, std::memory_order_release);
+			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(driver.gameTicket));
 		}
-		Scene::FrameView::Get().LeaveWorldGameSide();
-		TakeLeftFragment();
-		IndirectDraws::Get().LeaveWorldWrites();
-		Scene::Coordinator::Get().LeaveWorld();
-		FrameValues::Get().LeaveWorld();
-		leavesAsked.fetch_add(1, std::memory_order_acq_rel);
-		logger::info("[DCLF] the world ended: DCLF lets go of its last world scene");
+	}
+
+	void FrameDriver::EndSceneFragment()
+	{
+		// The world's stamp ended, so the take hands the posted scene to the stale path.
+		(void)RenderGraph::Frame::Revision::TakePostedFragment(s_sceneSource);
 	}
 
 	namespace
@@ -806,28 +844,29 @@ namespace SceneRenderer
 		}
 	}
 
-	void FrameDriver::LeaveWorldRenderSide()
+	void FrameDriver::EndRenderTickets()
 	{
-		leavesApplied = leavesAsked.load(std::memory_order_acquire);
+		auto& driver = Get();
 		// No render reads these tickets again before a new world's, so what they installed goes now, through the frame lane like the
 		// tickets themselves.
 		{
 			// Snapshots a parked render thread still holds keep the world's last few tickets.
-			std::scoped_lock lock(recentTicketsMutex);
-			for (auto& left : leftTickets)
+			std::scoped_lock lock(driver.recentTicketsMutex);
+			for (auto& left : driver.leftTickets)
 				if (const auto held = std::exchange(left, {}).lock())
 					DropWorldOf(*held);
 		}
-		for (auto* held : { &ticket, &expected })
+		for (auto* held : { &driver.ticket, &driver.expected })
 			if (*held) {
 				DropWorldOf(**held);
 				Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::move(*held));
 			}
-		renderAdopted.Publish(nullptr);
-		coveredLast.store(0, std::memory_order_release);
-		Scene::FrameView::Get().LeaveWorldRenderSide();
-		IndirectDraws::Get().LeaveWorld();
-		IndirectDraws::Get().LeaveWorldVisibility();
+		driver.renderAdopted.Publish(nullptr);
+		driver.coveredLast.store(0, std::memory_order_release);
+	}
+
+	void FrameDriver::EndCullFrame()
+	{
 		Family::RecentOwners::ReleaseAll();
 		// The newest cull frame keeps its view batches, and through them the scene's draws and tables.
 		if (auto cull = Direct::LatestCullFrame()) {
@@ -838,15 +877,15 @@ namespace SceneRenderer
 		// its own. Both would keep the draws and tables through the menu.
 		FrameValues::Get().SetViewBatches(nullptr);
 		Direct::KickCpuFrameState(nullptr);
+	}
+
+	void FrameDriver::EndWakeScene()
+	{
 		// The publications let go above return the coordinator's retired leases and engine references as the frame lane drops them, which
 		// is after everything pushed before it, so the scene lane takes them in the pass this wakes.
 		struct WakeScene
 		{
-			~WakeScene()
-			{
-				FrameDriver::Get().TakeLeftFragment();
-				Scene::Coordinator::Get().WakeLeftWorld();
-			}
+			~WakeScene() { Scene::Coordinator::Get().WakeLeftWorld(); }
 		};
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Frame, std::make_shared<const WakeScene>());
 	}
@@ -854,10 +893,10 @@ namespace SceneRenderer
 	void FrameDriver::EndFrame()
 	{
 		// The world ended. Let go once a frame that draws no world ends, since a world frame still running may read the scene.
-		if (leavesApplied != leavesAsked.load(std::memory_order_acquire)) {
+		if (::Snapshot::Holders::EndsDue(::Snapshot::Holders::Scope::World, ::Snapshot::Holders::Side::Render)) {
 			const auto kind = RenderGraph::Frame::Driver::Current().kind;
 			if (kind != RenderGraph::Frame::Kind::World && kind != RenderGraph::Frame::Kind::FrozenWorld)
-				LeaveWorldRenderSide();
+				::Snapshot::Holders::RunEnds(::Snapshot::Holders::Scope::World, ::Snapshot::Holders::Side::Render);
 		}
 		LoadHold::OnFrameEnd();
 		const auto start = std::chrono::steady_clock::now();
@@ -986,5 +1025,36 @@ namespace SceneRenderer
 	{
 		if (const auto* view = Extensions::PrimaryView())
 			view->afterOpaque();
+	}
+}
+
+namespace SceneRenderer
+{
+	bool FrameDriver::RegisterHolders()
+	{
+		namespace H = ::Snapshot::Holders;
+		H::Register({ .name = "DCLF.FrameTickets", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] { return H::Count{ .items = H::Live<FrameTicket>::Alive() }; }, .holds = "a frame ticket: its installed frame, scene and late-pose plan",
+			.end = &EndRenderTickets, .endSide = H::Side::Render, .order = H::EndOrder::RenderTickets });
+		H::Register({ .name = "DCLF.FrameDriver.GameTicket", .bound = H::Bound::World, .side = H::Side::Game,
+			.count = [] { return H::Count{ .items = Get().gameTicket ? 1u : 0u }; }, .holds = "the game side's newest ticket", .end = &EndGameTickets,
+			.order = H::EndOrder::GameTickets });
+		H::Register({ .name = "DCLF.FrameDriver.RenderTickets", .bound = H::Bound::World, .side = H::Side::Render,
+			.count = [] { return H::Count{ .items = (Get().ticket ? 1u : 0u) + (Get().expected ? 1u : 0u) }; },
+			.holds = "the render side's ticket and the routed render's expected one", .end = &EndRenderTickets, .endSide = H::Side::Render,
+			.order = H::EndOrder::RenderTickets });
+		H::Register({ .name = "DCLF.SceneFragment", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] { return H::Count{ .items = RenderGraph::Frame::Revision::FragmentPosted(s_sceneSource) ? 1u : 0u }; },
+			.holds = "a posted scene snapshot and its publication, not taken", .end = &EndSceneFragment, .order = H::EndOrder::SceneFragment });
+		H::Register({ .name = "DCLF.ScenePublication", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] { return H::Count{ .items = H::Live<ScenePublication>::Alive() }; },
+			.holds = "a scene publication: tables, lookups, claims, catalog and its retirement hold", .end = &EndWakeScene, .endSide = H::Side::Render,
+			.order = H::EndOrder::WakeScene });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_frameDriverHolders = FrameDriver::RegisterHolders();
 	}
 }

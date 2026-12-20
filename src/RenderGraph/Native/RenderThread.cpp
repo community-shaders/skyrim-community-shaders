@@ -721,15 +721,6 @@ namespace RenderGraph::Engine::Native::RenderThread
 		g_stats.renderUs.fetch_add(Micros(ended - start), std::memory_order_relaxed);
 		if (fresh)
 			AddMax(g_stats.endUs, g_stats.endMaxUs, Micros(ended - snapshot->published));
-		// Dynamic resolution's scale for the next frame (SE 508794 / AE 380760, SE 75579 / AE 77385, SE 75708 / AE 77517).
-		if (Global<const bool>(508794, 380760)) {
-			using Scale = float (*)(RE::BSGraphics::Renderer*);
-			static REL::Relocation<Scale> scale{ REL::RelocationID(75579, 77385) };
-			using SetScale = void (*)(void*, float);
-			static REL::Relocation<SetScale> setScale{ REL::RelocationID(75708, 77517) };
-			if (const float value = scale(renderer); value != 0.0f)
-				setScale(RE::BSGraphics::State::GetSingleton(), value);
-		}
 		t_routedRender = outer;
 	}
 

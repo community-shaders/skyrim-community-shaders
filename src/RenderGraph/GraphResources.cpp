@@ -1,5 +1,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Snapshot/Holders.h"
 
 #include "RenderGraph/GraphResources.h"
 
@@ -613,6 +614,16 @@ namespace GraphResources
 			static auto* twins = new TwinsBySlot;
 			return *twins;
 		}
+
+		[[maybe_unused]] const bool g_twinHolders = ::Snapshot::Holders::Register({ .name = "GraphResources.Twins", .bound = ::Snapshot::Holders::Bound::Process,
+			.side = ::Snapshot::Holders::Side::Any,
+			.count = [] {
+				auto& twins = Twins();
+				std::scoped_lock lock(twins.mutex);
+				return ::Snapshot::Holders::Count{ .items = twins.twins.size() };
+			},
+			.limit = "one per feature texture slot; rebuilt on a resize or settings change",
+			.holds = "a feature's graph twin of its texture (Transient, History or Persistent)" });
 
 		void NoteSlot(Resource& a_twin, std::uint64_t a_slotID)
 		{

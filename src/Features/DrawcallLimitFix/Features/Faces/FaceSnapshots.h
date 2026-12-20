@@ -40,6 +40,9 @@ namespace DCLF::Features::Faces
 
 		static bool Enabled();
 
+		/** @brief Start-up: the face records' rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
+
 		/** @brief Main thread only. */
 		void Install();
 		/** @brief Both hooks or neither. The stage join hook is what frees retired snapshots' engine references. */

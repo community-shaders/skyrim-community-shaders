@@ -121,8 +121,8 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 		return false;
 
 	const float2 screenSize{ (float)CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState)->screenWidth, (float)CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState)->screenHeight };
-	// Depth uses the scaled viewport even while dynamic resolution is locked.
-	const auto renderSize = Util::ConvertToDynamic(screenSize, true);
+	// The world's depth covers the render size.
+	const auto renderSize = Util::RenderSize();
 
 	const uint32_t srcW = std::max(1u, (uint32_t)std::lround(renderSize.x));
 	const uint32_t srcH = std::max(1u, (uint32_t)std::lround(renderSize.y));

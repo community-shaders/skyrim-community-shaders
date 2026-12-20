@@ -5,6 +5,8 @@
 
 #include "SceneRenderer/Render/Shadow/ShadowEngine.h"
 #include "SceneRenderer/Render/Internal.h"
+#include "Snapshot/Holders.h"
+#include <Render/Runtime/StagedUploadBatch.h>
 #include "SceneRenderer/Render/FrameDriver.h"
 #include "SceneRenderer/Gpu/NamedRefs.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
@@ -499,6 +501,7 @@ namespace SceneRenderer
 			// Publication pacing. The coordinator publishes again once this one is taken.
 			snapshotWorkTaken.store(sequence, std::memory_order_release);
 			b.work = std::move(a_next);
+			b.stamp = ::Snapshot::Holders::WorldStamp();
 			b.buildsDiscarded += b.draws && !b.drawsPosted ? 1u : 0u;
 			b.draws.reset();
 			b.timing = {};
@@ -740,11 +743,10 @@ namespace SceneRenderer
 					posting.builds.emplace_back(RenderGraphRuntime::EpochOf(kind), snapshot->epochBuilds[segment]);
 		}
 		posting.value = std::move(snapshot);
+		// A scene of a world that ended since its work was taken is taken back by the post (FrameDriver's stale path), so it keeps
+		// neither its publication nor the world's retired batch through the menu.
+		posting.stamp = snapshotBuilder.stamp;
 		RenderGraph::Frame::Revision::PublishFragment(SceneSource(), std::move(posting));
-		// Out of the world no frame takes a scene. The world's end takes the one posted before it, but a make that finished after
-		// it posts here, and that scene would keep its publication, and the world's retired batch with it, through the menu until
-		// the next world's first frame took it as its own.
-		FrameDriver::Get().TakeLeftFragment();
 		snapshotsBuilt.fetch_add(1, std::memory_order_relaxed);
 		snapshotTimings.Push(b.timing);
 	}
@@ -1072,5 +1074,46 @@ namespace SceneRenderer
 			return;
 		impl->eventAdoptionMs.push_back(a_ms);
 		impl->eventAdoptionFrames.push_back(a_frames);
+	}
+
+	bool IndirectDraws::RegisterHolders()
+	{
+		::Snapshot::Holders::Register({ .name = "DCLF.SceneSnapshots", .bound = ::Snapshot::Holders::Bound::World, .side = ::Snapshot::Holders::Side::Any,
+			.count = [] { return ::Snapshot::Holders::Count{ .items = ::Snapshot::Holders::Live<Impl::SceneSnapshot>::Alive() }; },
+			.holds = "a built scene snapshot: its publication, draws and view batches", .end = [] { Get().LeaveWorldWrites(); },
+			.order = ::Snapshot::Holders::EndOrder::IndirectDrawsWrites });
+		::Snapshot::Holders::Register({ .name = "DCLF.IndirectDraws.Adopted", .bound = ::Snapshot::Holders::Bound::World, .side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				const auto* s = Get().impl.get();
+				if (!s)
+					return ::Snapshot::Holders::Count{};
+				return ::Snapshot::Holders::Count{ .items = (s->adoptedSnapshot ? 1u : 0u) + (s->installedPayload ? 1u : 0u) + (s->installedDraws ? 1u : 0u) };
+			},
+			.holds = "the render side's adopted scene snapshot, installed payload and draws",
+			.end =
+				[] {
+					Get().LeaveWorld();
+					Get().LeaveWorldVisibility();
+				},
+			.endSide = ::Snapshot::Holders::Side::Render, .order = ::Snapshot::Holders::EndOrder::IndirectDraws });
+		::Snapshot::Holders::Register({ .name = "DCLF.CommitStagedPool", .bound = ::Snapshot::Holders::Bound::Process, .side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				const auto* s = Get().impl.get();
+				if (!s)
+					return ::Snapshot::Holders::Count{};
+				::Snapshot::Holders::Count count{ .items = s->commitStagedPool.size() };
+				for (const auto& batch : s->commitStagedPool)
+					count.bytes += batch ? batch->PageBytes() : 0;
+				return count;
+			},
+			.limit = "the batches in flight, and at most three free after the next commit's acquire (AcquireStagedBatch); free pages are trimmed once idle",
+			.varies = "the batches in flight now",
+			.holds = "a staged upload batch for the commits, and its kept mapped pages" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_indirectDrawsHolders = IndirectDraws::RegisterHolders();
 	}
 }

@@ -233,15 +233,13 @@ namespace SceneRenderer
 		/** @brief Render thread. With a_full false a pass applies events only. */
 		void SetScenePassMode(bool a_full);
 		/**
-		 * @brief Main thread, when the world ends (FrameDriver::LeaveWorld). No world frame takes a publication until EnterWorld, so a
+		 * @brief Any thread: the world ended and its game-side ends ran. No world frame takes a publication until the next world, so a
 		 * pass closes the retirement batch the unloaded world's detaches filled instead, and the batch goes once the publications that
 		 * may name it are let go.
 		 */
-		void LeaveWorld();
+		static bool LeftWorld();
 		/** @brief Any thread, once the frame side let go of the world. A pass drops the publications it returned. */
 		void WakeLeftWorld();
-		/** @brief Main thread, at the next world update's ticket. */
-		void EnterWorld();
 		/** @brief The scene pump's state for a stall report: the running pass's thread (0 for none) and a line for the log. */
 		struct ScenePumpState
 		{
@@ -332,6 +330,8 @@ namespace SceneRenderer
 		}
 		TablesPublication TakeTablesPublication() { return std::exchange(tablesPublication, TablesPublication{ .pool = tablesPool.size() }); }
 		const Stats& GetStats() const { return stats; }
+		/** @brief Start-up: the coordinator's rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 		std::pair<std::uint32_t, std::uint32_t> TakeFadingDrawn()
 		{
 			const std::pair result{ stats.fadingDrawn, stats.fadingFrames };
@@ -456,8 +456,6 @@ namespace SceneRenderer
 		// to recycle it, or the menu would keep what it holds.
 		static void RetiredReturned();
 		org::services::RetirementChain<RetiredBatch> retirement{ &RetiredReturned };
-		std::atomic<bool> worldLeft{ false };  // LeaveWorld to EnterWorld
-		bool tablesLeftWorld = false;          // scene lane: the tables were reset since the world ended
 		std::size_t referencesReleased = 0;  // since the last report
 		void ReleaseMaterial(MaterialReference&& a_material)
 		{
@@ -513,8 +511,8 @@ namespace SceneRenderer
 				return it->second;
 			if (!categoryWalkOpen)
 				return nullptr;
-			const auto kept = categoryWalkPins.find(a_key);
-			return kept != categoryWalkPins.end() ? kept->second : nullptr;
+			const auto kept = recordPins.find(a_key);
+			return kept != recordPins.end() ? kept->second.get() : nullptr;
 		}
 		template <class T>
 		RE::NiPointer<T> FromPin(RE::NiRefObject* a_pin)
@@ -527,14 +525,14 @@ namespace SceneRenderer
 		/** @brief The nearest ancestor of the contribution's classes, such as Light Limit Fix's room node. Null without one. */
 		const void* AncestorKeyOf(const void* a_object) const;
 		void ApplyMirrorEvents(const EventBatch& a_batch, BatchIndex& a_index);
-		void KeepUncategorizedPins(const EventBatch& a_batch, std::span<const void* const> a_letGo);
+		/** @brief Hands back the pins of the records the mirror let go of, then keeps the batch's pins of the records it holds. */
+		void PinRecords(const EventBatch& a_batch, std::span<const void* const> a_letGo);
 		void ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo, std::span<const void* const> a_selected);
 		/**
 		 * @brief Settles the attaches whose parent the mirror holds no record of. A parent still missing once every older capture is in came
 		 * by no hook: a miss, and the render thread captures from there.
 		 */
 		void ResolveUnparented(const EventBatch& a_batch);
-		void LetGoCategorizedPins();
 		void PinMirrorBatch(const EventBatch& a_batch, std::vector<const SceneCapture::Records*>& a_captures, std::size_t& a_records);
 		void CountMirrorWork();
 
@@ -1108,6 +1106,10 @@ namespace SceneRenderer
 		 * came back. Run where the world-left pass starts and again where it ends, since its later stages retire into the open batch too.
 		 */
 		void CloseLeftWorldRetirement();
+		/** @brief Scene lane, the World rows' end (Holders::EndOrder::SceneTables): resets the tables and lets go of the placement plans. */
+		void EndWorldTables();
+		/** @brief Scene lane, out of the world: the placement plans go to the open batch, as no publication takes them. */
+		void DropLeftWorldPlans();
 		void RefreshIdleTables();
 
 		void AddScenePartMs(ScenePart a_part, double a_ms)

@@ -396,8 +396,10 @@ bool DrawcallLimitFix::ToggleAtBootSetting()
 void DrawcallLimitFix::Hooks::Main_Update_Entry::thunk(void* a_stages)
 {
 	func(a_stages);
-	if (globals::features::drawcallLimitFix.installed)
+	if (globals::features::drawcallLimitFix.installed) {
 		SceneRenderer::EntryOwnership::Get().AtUpdateEntry();
+		SceneRenderer::Scene::FrameView::Get().DropLeftWorldDeltas();
+	}
 }
 
 std::int64_t DrawcallLimitFix::Hooks::Main_Draw_Early::thunk(void*)

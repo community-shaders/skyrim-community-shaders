@@ -269,7 +269,7 @@ namespace SceneRenderer::Scene
 		LetGoUnnamedMaterials(batch->floor);
 		{
 			const auto letGo = mirror.TakeRecordsLetGo();
-			KeepUncategorizedPins(*batch, letGo);
+			PinRecords(*batch, letGo);
 			ListSwitchCatchUps(*batch, letGo, mirror.TakeSwitchesSelected());
 		}
 		// Its events hold detached subtrees a published table may still name, so it is retired through the chain.
@@ -727,54 +727,31 @@ namespace SceneRenderer::Scene
 			channels.switchCatchUps.Push(std::move(catchUp));
 	}
 
-	void Coordinator::KeepUncategorizedPins(const EventBatch& a_batch, std::span<const void* const> a_letGo)
+	void Coordinator::PinRecords(const EventBatch& a_batch, std::span<const void* const> a_letGo)
 	{
 		for (const void* key : a_letGo)
-			if (const auto it = uncategorizedPins.find(key); it != uncategorizedPins.end()) {
+			if (const auto it = recordPins.find(key); it != recordPins.end()) {
 				HandBack(std::move(it->second));
-				uncategorizedPins.erase(it);
+				recordPins.erase(it);
 			}
-		auto underCategory = [&](const void* a_key) {
-			Ineligible reason = Ineligible::None;
-			bool unmirrored = false;
-			return MirrorCategoryNode(a_key, reason, unmirrored) != nullptr;
-		};
 		// Only keys the mirror records now: one that left within the batch has no record to let go of later.
 		auto keep = [&](const std::vector<RE::NiPointer<RE::NiRefObject>>& a_pins) {
 			for (const auto& pin : a_pins)
 				if (pin && mirror.Recorded(pin.get()))
-					uncategorizedPins.try_emplace(pin.get(), pin);
+					recordPins.try_emplace(pin.get(), pin);
 		};
 		for (const auto* event = a_batch.head; event; event = event->next) {
 			if (event->type == SceneTracker::EventType::Attached) {
-				// One under a category node was served by its batch's pins.
-				if (event->captured && event->node && mirror.Node(event->node.get()) && !underCategory(event->node.get())) {
+				if (event->captured) {
 					keep(event->pins);
 					keep(event->captured->pins);
 				}
 			} else if (event->type == SceneTracker::EventType::Updated && !event->pins.empty()) {
 				// A leaf swap's new properties.
-				if (const auto* geometry = std::get_if<SceneCapture::GeometryRecord>(&event->update.record); geometry && mirror.Node(geometry->key) && !underCategory(geometry->key))
-					keep(event->pins);
+				keep(event->pins);
 			}
 		}
-		referenceStats.uncategorizedKept = uncategorizedPins.size();
-	}
-
-	void Coordinator::LetGoCategorizedPins()
-	{
-		// After an appearing category's walk, a node or geometry now under a category node was taken from, and a tracked geometry holds
-		// its own references. Properties stay until the mirror lets them go, since a category's geometries share them.
-		for (auto it = uncategorizedPins.begin(); it != uncategorizedPins.end();) {
-			Ineligible reason = Ineligible::None;
-			bool unmirrored = false;
-			if (mirror.Node(it->first) && MirrorCategoryNode(it->first, reason, unmirrored)) {
-				HandBack(std::move(it->second));
-				it = uncategorizedPins.erase(it);
-			} else {
-				++it;
-			}
-		}
+		referenceStats.recordPins = recordPins.size();
 	}
 
 	void Coordinator::PinMirrorBatch(const EventBatch& a_batch, std::vector<const SceneCapture::Records*>& a_captures, std::size_t& a_records)

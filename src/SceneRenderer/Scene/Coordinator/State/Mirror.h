@@ -31,20 +31,20 @@ namespace SceneRenderer::Scene
 		static constexpr std::size_t kMirrorFanoutRecords = 256;
 		/** @brief The applied batch's pins by key, valid while it is applied. */
 		ankerl::unordered_dense::map<const void*, RE::NiRefObject*> batchPins;
-		// By key, a pin of each mirrored object an attach or a leaf update brought under no known category node. A cell's content
-		// attaches before its category nodes join the category set, so their walk takes its references from these. A pin goes when the
-		// mirror lets go of its record (a detach), or, for a node or geometry, once a category node above it is applied and walked.
-		ankerl::unordered_dense::map<const void*, RE::NiPointer<RE::NiRefObject>> uncategorizedPins;
+		// By key, a pin of every object the mirror records that an attach or a leaf update brought. The mirror's let-go of the record is
+		// the only release, so a record never outlives its pin and its key cannot name a newer object at the same address. A cell's content
+		// attaches before its category nodes join the category set, and the world's end drops every category while the worldspace's LOD
+		// stays attached; a category's walk takes its references from here either way. The tracked geometries hold theirs too.
+		ankerl::unordered_dense::map<const void*, RE::NiPointer<RE::NiRefObject>> recordPins;
 		// Every switch node in the world, held from its attach's pin until the mirror lets go of its record (ListSwitchCatchUps).
 		ankerl::unordered_dense::map<const void*, RE::NiPointer<RE::NiAVObject>> worldSwitches;
-		// Only the appearing categories' walk reads them (TrackAppearedCategories). Elsewhere a key from an older batch can name an object
-		// that has since moved, which only its own batch's pins rule out.
-		ankerl::unordered_dense::map<const void*, RE::NiRefObject*> categoryWalkPins;
+		// Set while the appearing categories' walk runs (TrackAppearedCategories), the only reader of the record pins through PinOf.
+		// Elsewhere a key the batch did not name can be an object that has since moved, which only the batch's own pins rule out.
 		bool categoryWalkOpen = false;
 		struct ReferenceStats
 		{
 			std::uint64_t pins = 0, pinned = 0, live = 0, refused = 0;
-			std::uint64_t uncategorizedKept = 0;  // now: KeepUncategorizedPins' pins
+			std::uint64_t recordPins = 0;  // the record pins held
 			std::uint64_t properties = 0, propertiesRefused = 0;  // a tracked geometry's properties held anew, and with no pin
 			std::uint64_t fadeNodes = 0, fadeNodesRefused = 0;   // their fade nodes held anew, and with no pin
 			std::uint64_t fadeNodesFromRoots = 0;

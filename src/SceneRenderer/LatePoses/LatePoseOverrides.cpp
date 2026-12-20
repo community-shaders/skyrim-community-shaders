@@ -1,9 +1,12 @@
 // The late poses' search, plans and rows.
 
 #include "SceneRenderer/LatePoses/LatePoseOverrides.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
 
 #include "SceneRenderer/EngineAccess/SkinPalettes.h"
 #include "SceneRenderer/Extensions/LatePoses.h"
+#include "Snapshot/Holders.h"
+#include "Snapshot/Retire.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 
 #include "SceneRenderer/EngineAccess/Walkers.h"
@@ -273,10 +276,17 @@ namespace SceneRenderer::LatePoses
 		const std::uint64_t previous = s.frame++;
 		s.planned = false;
 		s.searchedEmpty = false;
-		// Release the last plan's objects. Its producer is done, because the frame before presented after it.
-		s.inUse = {};
+		// Release the last plan's objects. Its producer is done, because the frame before presented after it. Their last references run
+		// the engine's destructors, so they go through the engine lane.
+		const auto release = [](Search& a_search) {
+			if (!a_search.nodes.empty() || !a_search.skins.empty() || !a_search.rigid.empty())
+				SceneRenderer::EngineReleases::PushOwner(std::make_shared<Search>(std::exchange(a_search, {})));
+			else
+				a_search = {};
+		};
+		release(s.inUse);
 		if (s.last.Empty() || s.lastFrame != previous) {
-			s.last = {};
+			release(s.last);
 			return nullptr;
 		}
 		s.inUse = std::move(s.last);
@@ -416,5 +426,24 @@ namespace SceneRenderer::LatePoses
 						   "{} used, {} refused (a node shown again), {} frames hidden without a plan (a hide's first frame); {} skins and {} rigid "
 						   "geometries shrunk, {} not among the producer's movers (so far the engine's own draws, which its hide covers)",
 			rooted, hidden, maxNodes, afterDepth, planned, confirmed, refused, unplanned, skins, rigid, missing);
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_latePosesHolders = Snapshot::Holders::Register({ .name = "DCLF.LatePoses", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Game,
+			.count = [] {
+				const auto& s = S();
+				const auto refs = [](const Search& a_search) { return a_search.nodes.size() + a_search.skins.size() + a_search.rigid.size(); };
+				return Snapshot::Holders::Count{ .items = refs(s.last) + refs(s.inUse) };
+			},
+			.holds = "a hidden bone's node, a skin or a rigid geometry the late-pose search found",
+			// The last plan's producer may still read its search, and its references go on the main thread: the engine lane after the frame.
+			.end = [] {
+				auto& s = S();
+				for (auto* search : { &s.last, &s.inUse })
+					SceneRenderer::EngineReleases::PushOwner(std::make_shared<Search>(std::exchange(*search, {})));
+			},
+			.order = Snapshot::Holders::EndOrder::LatePoses });
 	}
 }

@@ -13,6 +13,7 @@
 #include "SceneRenderer/Render/DrawFamilies/FamilySlots.h"
 #include "SceneRenderer/Render/LoadHold.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/Holders.h"
 
 #include "GrassShared/GrassCapture.h"
 #include "GrassShared/GrassFrame.h"
@@ -39,6 +40,9 @@ namespace DCLF::Features::Grass
 			GrassShared::SetDclfOwned(false);
 			RenderMirror().Drain(a_frame.frame, TakenFadeClock());
 		}
+
+		// Out of the world no grass frame runs, so the render side drains the removals the world's unload sends.
+		[[maybe_unused]] const bool g_grassOutOfWorld = Snapshot::Holders::AddOutOfWorldDrain(Snapshot::Holders::Side::Render, [] { RenderMirror().Drain(0, TakenFadeClock()); });
 
 		// The tg console command hides BGSGrassManager's grass node (+0xF4 bit 0).
 		bool EngineGrassShown()

@@ -212,6 +212,8 @@ Report what your change adds or saves in its own passes, hooks or jobs. A whole 
 - `vram-riverwood` dumps who holds the video memory. A diagnostic capture's `memory.json` says whether it is video memory, shared
   memory or the process's own.
 - Video memory over budget makes passes slow without any error: [vram-spill-lab.md](./vram-spill-lab.md).
+- What CS still holds after a world's end, and which caches grow: the holder table's census and checks
+  ([lifetimes.md](./lifetimes.md)); `vram-menuhold`, `holders-stress` and `vram-loop` run them.
 
 ## Crashes, hangs and lost devices
 

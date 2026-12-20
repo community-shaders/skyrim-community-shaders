@@ -131,6 +131,8 @@ namespace DCLF::Features::TreeLod
 		std::uint32_t MaxIndices() const { return maxIndices; }
 		/** @brief Leases of meshes no shape draws any more. The next execution holds them until it retires. */
 		std::vector<std::shared_ptr<const void>> TakeRetired() { return std::exchange(retired, {}); }
+		/** @brief The leases waiting for TakeRetired, for the holder table. */
+		std::size_t RetiredCount() const { return retired.size(); }
 		/**
 		 * @brief Leases meshes whose buffers moved again and marks their rows changed. Once per commit, before TakeRetired and
 		 * TakeChanges, also when the tables do not fit, since the registry's log of moves does not wait.

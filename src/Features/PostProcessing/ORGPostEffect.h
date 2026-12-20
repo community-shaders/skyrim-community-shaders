@@ -90,8 +90,7 @@ namespace ORGPostChain
 	};
 
 	/**
-	* @brief kMAIN's size and the main targets' formats. The dynamic-resolution part is not in it: a ratio is a per-frame value
-	* (CommitContext::DynamicSize), so it never builds the chain.
+	* @brief kMAIN's size and the main targets' formats.
 	*/
 	struct Shape
 	{
@@ -344,8 +343,7 @@ namespace ORGPostChain
 		RasterProgram::Viewport FullViewport() const;
 		/**
 		* @brief For draws the D3D11 path limits to the dynamic-resolution part. The whole of kMAIN: the chain runs after the
-		* upscale, where Upscaling locks dynamic resolution, so the dynamic part is the whole image. The ratio is a per-frame
-		* value, so the effect's constants carry CommitContext::DynamicSize and nothing rebuilds on it.
+		* upscale, where Upscaling locks dynamic resolution, so the dynamic part is the whole image.
 		*/
 		RasterProgram::Viewport DynamicViewport() const;
 		/** @brief As a D3D11 viewport of width >> a_mip. */
@@ -385,8 +383,8 @@ namespace ORGPostChain
 	class CommitContext
 	{
 	public:
-		CommitContext(const org::LatchBlock& a_latch, const org::RunRef& a_run, const RenderGraph::RunGate& a_gate, float2 a_dynamicSize) :
-			latch(a_latch), run(a_run), gate(a_gate), dynamicSize(a_dynamicSize) {}
+		CommitContext(const org::LatchBlock& a_latch, const org::RunRef& a_run, const RenderGraph::RunGate& a_gate, float2 a_displaySize) :
+			latch(a_latch), run(a_run), gate(a_gate), displaySize(a_displaySize) {}
 
 		template <class T>
 		void Write(const LatchRegion<T>& a_region, const T& a_value) const
@@ -400,8 +398,8 @@ namespace ORGPostChain
 		/** @brief The run being committed, for an effect's own latch block. */
 		const org::RunRef& Run() const { return run; }
 
-		/** @brief This frame's dynamic-resolution part of kMAIN in pixels, as the D3D11 viewports cover it. A per-frame value. */
-		float2 DynamicSize() const { return dynamicSize; }
+		/** @brief The display size in pixels: the chain runs after the upscale. */
+		float2 DisplaySize() const { return displaySize; }
 
 	private:
 		void WriteBytes(std::uint32_t a_offset, const void* a_data, std::size_t a_size) const;
@@ -409,7 +407,7 @@ namespace ORGPostChain
 		const org::LatchBlock& latch;
 		org::RunRef run;
 		const RenderGraph::RunGate& gate;
-		float2 dynamicSize;
+		float2 displaySize;
 	};
 
 	/**

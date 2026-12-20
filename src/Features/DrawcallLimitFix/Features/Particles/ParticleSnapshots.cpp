@@ -2,6 +2,7 @@
 // palettes on DCLF's pool. The expansion ports FUN_140e51320.
 
 #include "Features/DrawcallLimitFix/Features/Particles/ParticleSnapshots.h"
+#include "Snapshot/Holders.h"
 
 #include "SceneRenderer/Api/Feature.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
@@ -845,6 +846,7 @@ namespace DCLF::Features::Particles
 			retired.clear();
 		}
 		followed.store(static_cast<std::uint32_t>(records.size()), std::memory_order_relaxed);
+		waiting.store(static_cast<std::uint32_t>(retired.size() + (tables.empty() ? 0 : tables.size() - 1)), std::memory_order_relaxed);
 		runs.store(run, std::memory_order_relaxed);
 	}
 
@@ -858,5 +860,29 @@ namespace DCLF::Features::Particles
 		c.holds = holds.exchange(0), c.copies = copies.exchange(0);
 		c.followed = followed.load(std::memory_order_relaxed);
 		return c;
+	}
+
+	bool ParticleSnapshots::RegisterHolders()
+	{
+		Snapshot::Holders::Register({ .name = "DCLF.Particles.Records", .bound = Snapshot::Holders::Bound::Process, .side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = Get().followed.load(std::memory_order_relaxed) }; },
+			.limit = "the systems listed in the last 8 runs: an unlisted one is pruned after them; out of the world, at the next world's first runs", .varies = "the systems the last runs listed",
+			.holds = "a followed particle system's record (keys and values, no references), as the last run left them" });
+		Snapshot::Holders::Register({ .name = "DCLF.Particles.Retired", .bound = Snapshot::Holders::Bound::Frame, .side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = Get().waiting.load(std::memory_order_relaxed) }; },
+			.holds = "a retired record or replaced table waiting for no writer inside, as the last run left them" });
+		Snapshot::Holders::Register({ .name = "DCLF.Strips.Records", .bound = Snapshot::Holders::Bound::Process, .side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = Strips().followed.load(std::memory_order_relaxed) }; },
+			.limit = "the systems listed in the last 8 runs: an unlisted one is pruned after them; out of the world, at the next world's first runs", .varies = "the systems the last runs listed",
+			.holds = "a followed particle system's record (keys and values, no references), as the last run left them" });
+		Snapshot::Holders::Register({ .name = "DCLF.Strips.Retired", .bound = Snapshot::Holders::Bound::Frame, .side = Snapshot::Holders::Side::Any,
+			.count = [] { return Snapshot::Holders::Count{ .items = Strips().waiting.load(std::memory_order_relaxed) }; },
+			.holds = "a retired record or replaced table waiting for no writer inside, as the last run left them" });
+		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_particlesHolders = ParticleSnapshots::RegisterHolders();
 	}
 }

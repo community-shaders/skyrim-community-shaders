@@ -545,19 +545,18 @@ bool ORGLightCulling::AdoptedClusterGrid(std::array<uint32_t, 3>& a_grid) const
 		return false;
 	const auto& adopted = Frame::Revision::Adopted();
 	const auto display = adopted.Get(Frame::Vars::DisplaySize());
-	const auto ratios = adopted.Get(Frame::Vars::DynamicRatios());
+	const auto render = adopted.Get(Frame::Vars::RenderSize());
 	const auto capacity = BoundGrid(*impl->resources);
 	// Before the display size's first event, the bound buffers' grid.
 	if (!display.width || !display.height) {
 		a_grid = capacity;
 		return true;
 	}
-	// As Util::ConvertToDynamic: the render size is the display size times the ratios. 64 pixels a cluster.
-	const auto axis = [](std::uint32_t a_size, float a_ratio, std::uint32_t a_capacity) {
-		const auto pixels = static_cast<std::uint32_t>(static_cast<float>(a_size) * a_ratio);
-		return std::clamp((pixels + 63) / 64, 1u, a_capacity);
+	// 64 pixels a cluster, over the render size.
+	const auto axis = [](std::uint32_t a_pixels, std::uint32_t a_capacity) {
+		return std::clamp((a_pixels + 63) / 64, 1u, a_capacity);
 	};
-	a_grid = { axis(display.width, ratios.x, capacity[0]), axis(display.height, ratios.y, capacity[1]), capacity[2] };
+	a_grid = { axis(render.width, capacity[0]), axis(render.height, capacity[1]), capacity[2] };
 	return true;
 }
 

@@ -3,6 +3,7 @@
 * revision in preparation or adopted alone, and the checks of a fragment's builds against the revision's.
 */
 #include "RenderGraph/Frame/RevisionInternal.h"
+#include "Snapshot/Holders.h"
 
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 
@@ -100,6 +101,21 @@ namespace RenderGraph::Frame::Revision
 		}
 	}
 
+	namespace
+	{
+		/** @brief Hands a_fragment to its source's stale path when its stamp is no longer the source's. Returns whether it did. */
+		bool HandStale(const FragmentSource& a_source, std::optional<Fragment>& a_fragment)
+		{
+			if (!a_fragment || !a_source.current || a_source.current(a_fragment->stamp))
+				return false;
+			auto stale = std::move(*a_fragment);
+			a_fragment.reset();
+			if (a_source.stale)
+				a_source.stale(std::move(stale));
+			return true;
+		}
+	}
+
 	namespace detail
 	{
 		/**
@@ -110,7 +126,7 @@ namespace RenderGraph::Frame::Revision
 		{
 			auto& state = *a_coordinator.sources[a_source];
 			auto fragment = std::move(a_fragment);
-			if (!fragment)
+			if (!fragment || HandStale(state.source, fragment))
 				return std::nullopt;
 			if (state.source.taken)
 				state.source.taken(fragment->value);
@@ -435,7 +451,21 @@ namespace RenderGraph::Frame::Revision
 		if (a_source >= coordinator.sourceCount)
 			RenderGraph::Fatal("frame revision", fmt::format("a fragment was published for source {}, which is not registered", a_source));
 		// A replaced fragment is released here, on the poster's thread.
-		coordinator.sources[a_source]->posted.Post(std::make_unique<Fragment>(std::move(a_fragment)));
+		auto& state = *coordinator.sources[a_source];
+		auto posted = std::make_unique<Fragment>(std::move(a_fragment));
+		auto* const mine = posted.get();
+		const std::uint64_t stamp = mine->stamp;
+		state.posted.Post(std::move(posted));
+		// Published, then checked: a source's end that came first is seen here, and one that comes after takes it. Only this poster's own
+		// fragment is taken back; a source has one poster.
+		if (state.source.current && !state.source.current(stamp)) {
+			Fragment* expected = mine;
+			if (state.posted.slot.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) {
+				std::unique_ptr<Fragment> back(mine);
+				if (state.source.stale)
+					state.source.stale(std::move(*back));
+			}
+		}
 	}
 
 	std::optional<Fragment> TakePostedFragment(FragmentSourceId a_source)
@@ -443,8 +473,17 @@ namespace RenderGraph::Frame::Revision
 		auto& coordinator = GetCoordinator();
 		if (a_source >= coordinator.sourceCount)
 			RenderGraph::Fatal("frame revision", fmt::format("a fragment was taken for source {}, which is not registered", a_source));
-		auto posted = coordinator.sources[a_source]->posted.Take();
-		return posted ? std::optional<Fragment>(std::move(*posted)) : std::nullopt;
+		auto& state = *coordinator.sources[a_source];
+		auto posted = state.posted.Take();
+		std::optional<Fragment> taken = posted ? std::optional<Fragment>(std::move(*posted)) : std::nullopt;
+		HandStale(state.source, taken);
+		return taken;
+	}
+
+	bool FragmentPosted(FragmentSourceId a_source)
+	{
+		auto& coordinator = GetCoordinator();
+		return a_source < coordinator.sourceCount && coordinator.sources[a_source]->posted.slot.load(std::memory_order_acquire) != nullptr;
 	}
 
 	bool ReturnPostedFragment(FragmentSourceId a_source, Fragment a_fragment)
@@ -458,5 +497,29 @@ namespace RenderGraph::Frame::Revision
 			return false;
 		returned.release();
 		return true;
+	}
+
+	namespace
+	{
+		[[maybe_unused]] const bool g_revisionRetiringHolders = ::Snapshot::Holders::Register({ .name = "Revision.Retiring", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				const auto& retiring = GetCoordinator().retiring;
+				return ::Snapshot::Holders::Count{ .items = retiring.size(), .oldest = retiring.empty() ? 0 : retiring.front().first };
+			},
+			.watch = true, .holds = "a replaced revision kept until the frames that ran it are done" });
+		[[maybe_unused]] const bool g_revisionReplacedHolders = ::Snapshot::Holders::Register({ .name = "Revision.ReplacedVersions", .bound = ::Snapshot::Holders::Bound::Frame,
+			.side = ::Snapshot::Holders::Side::Render,
+			.count = [] {
+				::Snapshot::Holders::Count count;
+				for (const auto& version : GetCoordinator().replaced)
+					if (!version.resource.expired()) {
+						++count.items;
+						count.bytes += version.bytes;
+						count.oldest = count.oldest ? std::min(count.oldest, version.replaced) : version.replaced;
+					}
+				return count;
+			},
+			.holds = "a GPU version an adoption replaced that something still holds" });
 	}
 }

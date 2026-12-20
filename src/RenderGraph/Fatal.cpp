@@ -7,6 +7,7 @@
 #include "Utils/FileSystem.h"
 
 #include <Render/LatchBlock.h>
+#include <rhi.h>
 
 namespace RenderGraph
 {
@@ -44,6 +45,10 @@ namespace RenderGraph
 		const auto details = fmt::format("{}: {}", a_area, a_why);
 		logger::critical("[ORG] fatal: {}", details);
 		spdlog::default_logger()->flush();
+		// An error on a lost device often surfaces here first, on another thread than the one that saw the loss. Ending the process
+		// now would cut BasicRHI's loss report short, before the fault (Vulkan's device fault, D3D12's DRED) is read. The wait ends
+		// with the report and is skipped when none is running.
+		rhi::WaitForDeviceLossReports();
 		// A test run ends here with the outcome failed. The message box would hold the game.
 		Testing::ReportFatal(details);
 		// The box stops this thread until the player closes it, which is not a hang.

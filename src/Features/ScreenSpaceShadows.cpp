@@ -1,4 +1,5 @@
 #include "ScreenSpaceShadows.h"
+#include "Features/Upscaling/LegacyRenderScale.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
@@ -90,8 +91,7 @@ void ScreenSpaceShadows::ClearShaderCache()
 
 uint ScreenSpaceShadows::GetScaledSampleCount()
 {
-	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, CapturePoint, globals::game::graphicsState);
-	float2 renderSize = Util::ConvertToDynamic(float2{ (float)graphicsState->screenWidth, (float)graphicsState->screenHeight });
+	float2 renderSize = Util::RenderSize();
 	return ScaleSampleCount(bendSettings.SampleCount, renderSize);
 }
 
@@ -161,7 +161,7 @@ bool ScreenSpaceShadows::SkyFull()
 	return Snapshot::Core().fullSky;
 }
 
-ScreenSpaceShadows::Dispatches ScreenSpaceShadows::BuildDispatches(float2 a_screenSize) const
+ScreenSpaceShadows::Dispatches ScreenSpaceShadows::BuildDispatches() const
 {
 	// The world shadow scene's sun, the light the main view's accumulator renders with.
 	const auto& direction = Snapshot::Core().dirLightDirection;
@@ -173,14 +173,14 @@ ScreenSpaceShadows::Dispatches ScreenSpaceShadows::BuildDispatches(float2 a_scre
 	auto projectedLight = DirectX::SimpleMath::Vector4::Transform(lightProjection, viewProjMat);
 	float lightProjectionF[4] = { projectedLight.x, projectedLight.y, projectedLight.z, projectedLight.w };
 
-	float2 renderSize = Util::ConvertToDynamic(a_screenSize);
+	float2 renderSize = Util::RenderSize();
 	int viewportSize[2] = { (int)renderSize.x, (int)renderSize.y };
 
 	int minRenderBounds[2] = { 0, 0 };
 	int maxRenderBounds[2] = { viewportSize[0], viewportSize[1] };
 
 	// The part of the depth texture the render covers. Native mode's world depth is the render size, all of it.
-	const float2 dynamicRes = RenderGraph::Frame::Vars::WorldAtRender() ? float2{ 1.0f, 1.0f } : Upscaling::FrameResolutionRatio();
+	const float2 dynamicRes = RenderGraph::Frame::Vars::WorldAtRender() ? float2{ 1.0f, 1.0f } : LegacyRenderScale::Configured();
 
 	auto dispatchList = Bend::BuildDispatchList(lightProjectionF, viewportSize, minRenderBounds, maxRenderBounds);
 
@@ -249,7 +249,7 @@ void ScreenSpaceShadows::DrawShadows()
 
 	context->CSSetShader(raymarch, nullptr, 0);
 
-	const auto dispatches = BuildDispatches(Util::DisplaySize());
+	const auto dispatches = BuildDispatches();
 	for (uint32_t i = 0; i < dispatches.count; i++) {
 		{
 			CS_GPU_ZONE(globals::state->tracyCtx, "SSS - Dispatch CB");

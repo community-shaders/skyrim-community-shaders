@@ -47,6 +47,8 @@ namespace SceneRenderer::Scene
 	public:
 		using Tables = SceneTables;
 		static FrameView& Get();
+		/** @brief Start-up: the frame view's rows in the holder table (Snapshot/Holders.h). */
+		static bool RegisterHolders();
 		/**
 		 * @brief DCLF's scene step: moves once per world render, only while DCLF runs (at the game half's BeginFrame, or at a render's
 		 * StepRender), and at an update the cadence renders nothing for. Not the CS frame (RenderGraph::FrameClock). Every step comes
@@ -236,6 +238,11 @@ namespace SceneRenderer::Scene
 		/** @brief Game half, when the world ends (FrameDriver::LeaveWorld): returns the installed publication and drops what came with
 		 * it. */
 		void LeaveWorldGameSide();
+		/**
+		* @brief Main thread, at each update out of the world: lets go of the publication log's entries, which only a world frame's
+		* handover reads. A pass after the world's end still appends them, and their plans name the world's geometries.
+		*/
+		void DropLeftWorldDeltas();
 		/** @brief Render side, when the world ended: the installed frame goes through the frame lane. */
 		void LeaveWorldRenderSide();
 		/** @brief Render thread, frame start before the culls. The deltas are by component, oldest first, cleared by ClearAdoptedDeltas. */

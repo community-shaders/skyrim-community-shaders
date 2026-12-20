@@ -2,6 +2,8 @@
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Features/Upscaling/LegacyRenderScale.h"
+#include "Snapshot/Holders.h"
 
 #include "Utils/Zones.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
@@ -195,7 +197,7 @@ namespace SceneRenderer::Family
 	Viewport FrameViewport(std::int32_t a_colour, std::int32_t a_depth, std::uint32_t a_depthBias, bool a_shifted)
 	{
 		const auto shape = AdoptedShape(a_colour, a_depth);
-		const auto ratios = Snapshot::FrameCamera::ViewportRatios();
+		const auto ratios = LegacyRenderScale::ViewportRatios();
 		Viewport viewport;
 		viewport.rect = { 0, 0, static_cast<std::uint32_t>(static_cast<float>(shape.width) * ratios[0]),
 			static_cast<std::uint32_t>(static_cast<float>(shape.height) * ratios[1]) };
@@ -564,6 +566,25 @@ namespace SceneRenderer::Family
 			recent->current.clear();
 			recent->previous.clear();
 		}
+	}
+
+	std::size_t RecentOwners::HeldAll()
+	{
+		auto& registry = Recent();
+		const std::scoped_lock guard(registry.lock);
+		std::size_t held = 0;
+		for (const auto* recent : registry.all)
+			held += recent->current.size() + recent->previous.size();
+		return held;
+	}
+
+	namespace
+	{
+		// The owners of the last two render frames' batches, menu frames' too. The world's end lets go of the world's at once.
+		[[maybe_unused]] const bool g_recentOwnerHolders = Snapshot::Holders::Register({ .name = "DCLF.Family.RecentOwners", .bound = Snapshot::Holders::Bound::Frame,
+			.side = Snapshot::Holders::Side::Render,
+			.count = [] { return Snapshot::Holders::Count{ .items = RecentOwners::HeldAll() }; },
+			.holds = "a family's kept owner list (the scene objects its batches drew in the last two render frames)" });
 	}
 
 	void RecentOwners::Add(std::shared_ptr<const Owners> a_owners)
