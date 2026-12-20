@@ -779,7 +779,7 @@ namespace ORGPostChain
 			{
 				auto& lens = static_cast<PhysicalLens&>(a_feature);
 				lens.SanitizeSettings();
-				depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN));
+				depth = SceneDepth();
 				if (!depth)
 					return "the main depth cannot be imported";
 				// As Draw, the aspect of the chain's input, which has kMAIN's adopted size. The depth's slot is stable, so it is not observed.

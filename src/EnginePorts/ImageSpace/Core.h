@@ -52,7 +52,14 @@ namespace RenderGraph::Engine::ImageSpace
 	inline constexpr std::int32_t kDefaultTextureInput = 0x1000000;  // above the mip bits (kMipShift)
 	/** @brief HDR Display's float scene texture, the post chain's final target while HDR is on. */
 	inline constexpr std::int32_t kHdrSceneOutput = 0x2000000;
-	inline constexpr std::int32_t kKindBits = kDepthInput | kCubeInput | kFlowMapOutput | kLatchSourceInput | kDefaultTextureInput | kHdrSceneOutput;
+	/**
+	* @brief The display pair (Engine::Targets::DisplayColour, DisplayDepth): the scene after the upscale. Named with kMAIN's index
+	* (DisplayMain) or, with kDepthInput, main depth's (DisplayMainDepth), so a lookup by index finds the target the pair copies.
+	*/
+	inline constexpr std::int32_t kDisplayTarget = 0x4000000;
+	inline constexpr std::int32_t kKindBits = kDepthInput | kCubeInput | kFlowMapOutput | kLatchSourceInput | kDefaultTextureInput | kHdrSceneOutput | kDisplayTarget;
+	inline constexpr std::int32_t kDisplayMain = kDisplayTarget | static_cast<std::int32_t>(RE::RENDER_TARGET::kMAIN);
+	inline constexpr std::int32_t kDisplayMainDepth = kDisplayTarget | kDepthInput | static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 	inline constexpr std::int32_t kInputIndexMask = 0xFFFF;
 	/** @brief A render target that views one mip of another target's texture is named by that target plus mip + 1 in these bits. */
 	inline constexpr std::int32_t kMipShift = 20;

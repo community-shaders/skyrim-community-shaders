@@ -89,7 +89,9 @@ namespace RenderGraph::Engine::ImageSpace
 			using T = RE::RENDER_TARGET;
 			const auto engine = [](std::int32_t a_target) { return StepTexture::Engine(a_target); };
 			constexpr StepSampler kLinear{ 0, 1 };
+			// kSource is the engine call's source, which keys the steps. The steps read the scene from the display pair.
 			constexpr std::int32_t kSource = T::kMAIN, kFinal = T::kFRAMEBUFFER;
+			const auto display = StepTexture::Engine(kDisplayMain);
 			const auto add = [&](WorldScope a_scope, E::ImageSpaceEffectEnum a_effect, std::uint16_t a_variant, StepDesc a_desc) {
 				a_desc.effect = a_effect;
 				steps.push_back({ { a_scope, a_effect, a_variant }, std::move(a_desc) });
@@ -100,7 +102,7 @@ namespace RenderGraph::Engine::ImageSpace
 				const HdrPlace kPlace{ .menu = true, .source = kSource, .final = kFinal };
 				{
 					StepDesc d{ .name = "hdr.downsample", .output = engine(T::kHDR_DOWNSAMPLE0) };
-					d.inputs[0] = engine(kSource);
+					d.inputs[0] = display;
 					d.samplers[0] = kLinear;
 					const auto step = *HdrStepOf(kPlace, E::ISHDRDownSample4, 0);
 					add(step.key.scope, step.key.effect, step.key.variant, std::move(d));
@@ -112,7 +114,7 @@ namespace RenderGraph::Engine::ImageSpace
 					for (std::uint16_t p = 0; p < 2; ++p) {
 						StepDesc d{ .name = fmt::format("tonemap{}.p{}", fade ? ".fade" : "", p), .output = engine(kFinal) };
 						d.inputs[0] = engine(T::kHDR_BLOOM);
-						d.inputs[1] = engine(kSource);
+						d.inputs[1] = display;
 						d.inputs[2] = engine(HdrLastTarget(levels, p));
 						d.samplers[0] = kLinear;
 						d.samplers[2] = kLinear;
@@ -123,7 +125,7 @@ namespace RenderGraph::Engine::ImageSpace
 			// kMAIN with every channel written, and kMENUBG with alpha write mode 1 (SE 0x1412e2550).
 			{
 				StepDesc d{ .name = "copy.main", .output = engine(kFinal) };
-				d.inputs[0] = engine(T::kMAIN);
+				d.inputs[0] = display;
 				add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kMAIN, kFinal), std::move(d));
 				StepDesc f{ .name = "copy.frozen", .output = engine(kFinal), .blend = PackBlend(0, 0, 1, 0) };
 				f.inputs[0] = engine(T::kMENUBG);
@@ -169,9 +171,9 @@ namespace RenderGraph::Engine::ImageSpace
 			if (!targets[RE::RENDER_TARGET::kMAIN].texture)
 				return;
 			// The sizes the revision this build is for makes: the engine's records and the imports keep the adopted ones until then.
-			const auto main = RevisionShapeOf(*ProgramInputs(), RE::RENDER_TARGET::kMAIN);
-			a_build.width = main.width;
-			a_build.height = main.height;
+			const auto display = ProgramInputs()->Get(Frame::Vars::DisplaySize());
+			a_build.width = display.width;
+			a_build.height = display.height;
 			const auto framebuffer = RevisionShapeOf(*ProgramInputs(), RE::RENDER_TARGET::kFRAMEBUFFER);
 			a_build.finalWidth = framebuffer.width;
 			a_build.finalHeight = framebuffer.height;

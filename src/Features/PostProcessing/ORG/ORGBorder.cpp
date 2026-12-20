@@ -42,7 +42,7 @@ namespace ORGPostChain
 		public:
 			const char* Update(PostProcessFeature&, std::vector<std::uint64_t>&) override
 			{
-				depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN));
+				depth = SceneDepth();
 				motion = FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGETS::kMOTION_VECTOR));
 				if (!depth || !motion)
 					return "the main depth or the motion vectors cannot be imported";

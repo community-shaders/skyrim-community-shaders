@@ -72,7 +72,7 @@ namespace RenderGraph::Engine::ImageSpace
 		if (a_output.owned)
 			return { a_output.owned->width, a_output.owned->height };
 		if (const auto* in = ProgramInputs(); in && a_output.engine >= 0) {
-			if (a_output.engine & kHdrSceneOutput) {
+			if (a_output.engine & (kHdrSceneOutput | kDisplayTarget)) {
 				const auto display = in->Get(Frame::Vars::DisplaySize());
 				return { display.width, display.height };
 			}

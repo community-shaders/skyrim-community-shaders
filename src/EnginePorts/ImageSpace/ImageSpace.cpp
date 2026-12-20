@@ -183,9 +183,9 @@ namespace RenderGraph::Engine::ImageSpace
 		if (!IS().on || !chain.group.Registered() || !chain.inEndOfFrame)
 			return false;
 		a_out = {};
-		a_out.input = ImportOf(ImportOfName(RE::RENDER_TARGET::kMAIN));
+		a_out.input = ImportOf(kDisplayMain);
 		a_out.output = ImportOf(ImportOfName(chain.final));
-		a_out.inputFormat = RtvFormatOf(RE::RENDER_TARGET::kMAIN, a_out.input);
+		a_out.inputFormat = RtvFormatOf(kDisplayMain, a_out.input);
 		a_out.outputFormat = RtvFormatOf(chain.final, a_out.output);
 		a_out.chain = true;
 		return a_out.input && a_out.output;

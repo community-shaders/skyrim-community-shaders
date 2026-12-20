@@ -303,7 +303,7 @@ namespace RenderGraph::Engine::ImageSpace
 			D3D11_RENDER_TARGET_VIEW_DESC view{};
 			if (index & kHdrSceneOutput)
 				view.Format = Chain().hdrFormat;
-			else if (auto* rtv = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[index].RTV))
+			else if (auto* rtv = REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[IndexOfName(index)].RTV))
 				rtv->GetDesc(&view);
 			else
 				RenderGraph::Fatal("ImageSpace", fmt::format("the texture {} is made like target {}, which has no RTV", a_name, index));
@@ -433,8 +433,8 @@ namespace RenderGraph::Engine::ImageSpace
 			void AddPreTonemapSlots()
 			{
 				// Slot 4 has no effect.
-				Single(1, 0, false, E::ISWorldMap, "worldmap", kLinear, mainDepth, kPoint, StepArea::Dynamic);
-				Single(1, 0, false, E::ISWorldMapNoSkyBlur, "worldmap.nosky", kLinear, mainDepth, kPoint, StepArea::Dynamic);
+				Single(1, 0, false, E::ISWorldMap, "worldmap", kLinear, displayDepth, kPoint, StepArea::Dynamic);
+				Single(1, 0, false, E::ISWorldMapNoSkyBlur, "worldmap.nosky", kLinear, displayDepth, kPoint, StepArea::Dynamic);
 				SlotCopy(1, 0, false, "worldmap");
 				Single(1, 1, false, E::ISRefraction, "refraction", kLinear, Engine(T::kREFRACTION_NORMALS), kPoint, StepArea::Dynamic);
 				SlotCopy(1, 1, false, "refraction");
@@ -452,7 +452,7 @@ namespace RenderGraph::Engine::ImageSpace
 				// Used when the HDR switch 513463 / 391301 is off.
 				{
 					StepDesc d{ .name = "hdr.copy", .output = Engine(kFinal), .area = StepArea::Dynamic };
-					d.inputs[0] = Engine(T::kMAIN);
+					d.inputs[0] = displayMain;
 					Add(1, ChainGroup::kHdrCopy, WorldScope::HdrCopy, E::ISCopy, 0, std::move(d));
 				}
 			}
@@ -464,7 +464,7 @@ namespace RenderGraph::Engine::ImageSpace
 				// The luminance targets stay the engine's because DCLF's character light reads them.
 				{
 					StepDesc d{ .name = "hdr.downsample", .output = Engine(T::kHDR_DOWNSAMPLE0) };
-					d.inputs[0] = Engine(T::kMAIN);
+					d.inputs[0] = displayMain;
 					d.samplers[0] = kLinear;
 					Add(1, ChainGroup::kHdr, WorldScope::Hdr, E::ISHDRDownSample4, 0, std::move(d));
 				}
@@ -483,7 +483,7 @@ namespace RenderGraph::Engine::ImageSpace
 							StepDesc d{ .name = fmt::format("tonemap{}.p{}{}", fade ? ".fade" : "", p, routed ? ".taa" : ""), .output = routed ? Scratch(true) : Engine(kFinal),
 								.area = StepArea::Dynamic };
 							d.inputs[0] = Owned(chain.bloom);
-							d.inputs[1] = Engine(T::kMAIN);
+							d.inputs[1] = displayMain;
 							d.inputs[2] = Owned(chain.adapt[p]);
 							d.samplers[0] = kLinear;
 							d.samplers[2] = kLinear;
@@ -518,7 +518,7 @@ namespace RenderGraph::Engine::ImageSpace
 								d.inputs[0] = routed ? Scratch(true) : Engine(kFinal);
 								d.inputs[1] = Owned(chain.taaHistory[1 - h]);
 								d.inputs[2] = Engine(T::kMOTION_VECTOR);
-								d.inputs[3] = mainDepth;
+								d.inputs[3] = displayDepth;
 								d.inputs[4] = Engine(T::kTEMPORAL_AA_MASK);
 								d.inputs[5] = Engine(n ? T::kNORMAL_TAAMASK_SSRMASK_SWAP : T::kNORMAL_TAAMASK_SSRMASK);
 								d.samplers[1] = kLinear;
@@ -611,7 +611,7 @@ namespace RenderGraph::Engine::ImageSpace
 			static StepTexture Owned(const OwnedTarget& a_target) { return StepTexture::Owned(a_target); }
 
 			/** @brief The image a slot works on: the final target after the tonemap, else kMAIN. */
-			StepTexture Image(bool a_ldr) const { return Engine(a_ldr ? kFinal : T::kMAIN); }
+			StepTexture Image(bool a_ldr) const { return a_ldr ? Engine(kFinal) : displayMain; }
 
 			/** @brief The scratch target an effect that cannot write its image draws into. */
 			StepTexture Scratch(bool a_ldr) const { return Owned(a_ldr ? chain.ldrScratch : chain.hdrScratch); }
@@ -676,11 +676,11 @@ namespace RenderGraph::Engine::ImageSpace
 				{
 					StepDesc h{ .name = "dof.blur.h", .output = Owned(chain.dofSwap) };
 					h.inputs[0] = Owned(chain.dofDown);
-					h.inputs[1] = mainDepth;
+					h.inputs[1] = displayDepth;
 					Add(a_part, group, scope, E::ISDepthOfFieldBlurHCS, 0, std::move(h));
 					StepDesc v{ .name = "dof.blur.v", .output = Owned(chain.dofDown) };
 					v.inputs[0] = Owned(chain.dofSwap);
-					v.inputs[1] = mainDepth;
+					v.inputs[1] = displayDepth;
 					Add(a_part, group, scope, E::ISDepthOfFieldBlurVCS, 0, std::move(v));
 				}
 				constexpr std::array<E::ImageSpaceEffectEnum, 4> kComposites{ E::ISDepthOfField, E::ISDepthOfFieldFogged, E::ISDistantBlur, E::ISDistantBlurFogged };
@@ -699,7 +699,7 @@ namespace RenderGraph::Engine::ImageSpace
 					StepDesc d{ .name = fmt::format("dof.composite{}", static_cast<std::uint32_t>(a_effect)), .output = Scratch(a_ldr), .area = StepArea::Dynamic };
 					d.inputs[0] = Image(a_ldr);
 					d.inputs[1] = Owned(chain.dofDown);
-					d.inputs[2] = mainDepth;
+					d.inputs[2] = displayDepth;
 					d.inputs[3] = farDepth;
 					d.samplers[1] = kLinear;
 					if (a_masked) {
@@ -787,6 +787,9 @@ namespace RenderGraph::Engine::ImageSpace
 			const ChainKey& key;
 			const std::int32_t kFinal;
 			const StepTexture mainDepth = StepTexture::Engine(kDepthInput | 0);
+			// The scene after the upscale, which parts 1 and 2 read: the display pair.
+			const StepTexture displayMain = StepTexture::Engine(kDisplayMain);
+			const StepTexture displayDepth = StepTexture::Engine(kDisplayMainDepth);
 		};
 
 		/**
@@ -800,10 +803,10 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
 			if (!targets[RE::RENDER_TARGET::kMAIN].texture)
 				return false;
-			// The sizes the revision this build is for makes: the engine's records and the imports keep the adopted ones until then.
-			const auto main = RevisionShapeOf(*ProgramInputs(), RE::RENDER_TARGET::kMAIN);
-			chain.width = main.width;
-			chain.height = main.height;
+			// The post chain's size is the display pair's, in the revision this build is for: the imports keep the adopted one until then.
+			const auto display = ProgramInputs()->Get(Frame::Vars::DisplaySize());
+			chain.width = display.width;
+			chain.height = display.height;
 			// The key's HDR target, not the live one, so the registration matches the revision that switches it in.
 			chain.hdrTarget = a_key.hdr.id ? reinterpret_cast<ID3D11Texture2D*>(a_key.hdr.id) : nullptr;
 			chain.hdrFormat = static_cast<DXGI_FORMAT>(a_key.hdr.format);
@@ -841,7 +844,7 @@ namespace RenderGraph::Engine::ImageSpace
 			MakeTransient(chain.getHitSwap, T::kGETHIT_BLURSWAP, "ImageSpace::GetHitSwap");
 			MakeTransient(chain.fullBlurDown, T::kHDR_BLURSWAP, "ImageSpace::FullBlurDown");
 			MakeTransient(chain.fullBlurSwap, T::kHDR_DOWNSAMPLE0, "ImageSpace::FullBlurSwap");
-			MakeTransientLike(chain.hdrScratch, T::kMAIN, "ImageSpace::HdrScratch");
+			MakeTransientLike(chain.hdrScratch, kDisplayMain, "ImageSpace::HdrScratch");
 			MakeTransientLike(chain.ldrScratch, chain.final, "ImageSpace::LdrScratch");
 
 			// effects[9] to [15] draw ISBlurN with the HDR flag at +0x95, else ISNonHDRBlurN. None is a bright pass.
@@ -926,7 +929,6 @@ namespace RenderGraph::Engine::ImageSpace
 		*/
 		void RegisterChainPart(ChainBuild& a_build, std::uint8_t a_p, const std::vector<ChainStep>& a_steps, std::uint32_t& a_rowBase)
 		{
-			using T = RE::RENDER_TARGET;
 			auto& chain = Chain();
 			const auto& table = a_build.table;
 			const auto partIndex = static_cast<std::size_t>(kChainParts[a_p]);
@@ -936,7 +938,7 @@ namespace RenderGraph::Engine::ImageSpace
 			client.batch.clear();
 			part.rowBase = a_rowBase;
 			const std::int32_t kFinal = chain.final;
-			const auto image = [&](bool a_ldr) { return ImportOf(ImportOfName(a_ldr ? kFinal : T::kMAIN)); };
+			const auto image = [&](bool a_ldr) { return ImportOf(ImportOfName(a_ldr ? kFinal : kDisplayMain)); };
 			std::vector<std::uint32_t> finals;
 			std::optional<std::pair<std::uint16_t, std::uint8_t>> pre;  // the open pre-copy's entry and group
 			for (const auto& step : a_steps) {
