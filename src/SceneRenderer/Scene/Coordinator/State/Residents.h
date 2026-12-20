@@ -58,6 +58,8 @@ namespace SceneRenderer::Scene
 		{
 			static constexpr std::uint32_t kNone = ~0u;
 			std::uint32_t pipeline = kNone, material = kNone;
+			const void* geometry = nullptr;
+			bool fading = false;  // bound from a fading pass (kFadingHint)
 		};
 		std::vector<ResidentCounted> residentCounted;
 		std::vector<std::uint32_t> residentsTouched;   // since the last KeepResidentsAlive
@@ -75,6 +77,36 @@ namespace SceneRenderer::Scene
 		std::vector<ResidentCounted> stagedCounted;
 		SlotMembers stagedPipelineMembers;
 		ankerl::unordered_dense::set<std::uint32_t> rebindingMembers;
+		// A fading object (an actor fading in, out or near the camera) is keyed to its blended forward pipeline while it fades and to
+		// its opaque one otherwise, and the engine switches it back and forth while it stays in the scene. Once it has switched, it
+		// holds the other pipeline too until it leaves, so a switch never waits for a pipeline it gave up a moment ago.
+		struct FadeCompanion
+		{
+			std::uint32_t pipeline = ResidentCounted::kNone, generation = 0;
+		};
+		std::vector<FadeCompanion> fadeCompanions;  // by object slot
+		SlotMembers fadeCompanionMembers;
+		// A resident the engine hides (app-culled, such as a shield's symbol or a water LOD tile) leaves the set but stays attached,
+		// and the engine shows it again without any scene change. Its pipeline stays used until it is shown again or detached.
+		struct HiddenHold
+		{
+			std::uint32_t pipeline = 0, generation = 0;
+		};
+		ankerl::unordered_dense::map<const RE::BSGeometry*, HiddenHold> hiddenHolds;
+		std::vector<std::uint32_t> hiddenHoldCount;    // by pipeline slot
+		std::vector<std::uint32_t> hiddenHoldTouched;  // pipelines to recount, since the last KeepResidentsAlive
+		// CS_DCLF_RESIDENCY_TRACE: who took each pipeline slot's last user away, and who brought it back.
+		struct ResidencyTraceLeave
+		{
+			std::string name, why;
+			const void* geometry = nullptr;
+			std::uint32_t object = ~0u, frame = 0;
+			bool valid = false;
+		};
+		std::vector<ResidencyTraceLeave> traceDrops;      // by object slot: its last departure
+		std::vector<std::uint32_t> traceLastUncounted;    // by pipeline slot
+		ankerl::unordered_dense::map<PipelineKey, ResidencyTraceLeave, PipelineKeyHash> traceLeft;
+		std::uint32_t traceLogged = 0;
 		// Catches a move split across passes.
 		ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint32_t> erasedByDetach;
 		std::uint64_t splitMoves = 0;

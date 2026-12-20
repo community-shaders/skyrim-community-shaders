@@ -54,6 +54,11 @@ namespace SceneRenderer::Scene
 		residentPos.clear();
 		stagedBindings.clear();
 		rebindingMembers.clear();
+		fadeCompanions.clear();
+		fadeCompanionMembers.Clear();
+		hiddenHolds.clear();
+		hiddenHoldCount.clear();
+		hiddenHoldTouched.clear();
 		residentMaintenanceDirty = true;
 		ComponentsReset();
 		tables.Clear();
@@ -125,7 +130,7 @@ namespace SceneRenderer::Scene
 			}
 			// Nothing downstream may draw from slots no member holds. The next delta walk writes it again.
 			pendingEvaluation.push_back(tables.objectGeometry[o]);
-			DropResidentSlot(static_cast<std::uint32_t>(o), false);
+			DropResidentSlot(static_cast<std::uint32_t>(o), false, "slot check");
 			object.flags = (object.flags & ~(kObjectMember | kObjectSunTest)) | kObjectNoBindings;
 			object.geometryIndex = object.pipelineIndex = object.materialIndex = 0;
 			tables.NoteChange(static_cast<std::uint32_t>(o), kChangeBindings | kChangeGeometry);
@@ -359,7 +364,7 @@ namespace SceneRenderer::Scene
 		shadowSetsDirty = true;
 		shadowDirtySlots.push_back(slot);
 		if (IsResidentSlot(slot)) {
-			DropResidentSlot(slot, false);
+			DropResidentSlot(slot, false, "layer slot released");
 			++residentStats.released;
 		}
 		ComponentsSlotReleased(slot);
@@ -369,7 +374,7 @@ namespace SceneRenderer::Scene
 			--tables.liveObjects;
 	}
 
-	void Coordinator::ReleaseObjectSlot(Tracked& a_entry)
+	void Coordinator::ReleaseObjectSlot(Tracked& a_entry, const char* a_why)
 	{
 		ReleaseLayerSlot(a_entry);
 		const auto slot = a_entry.slot;
@@ -381,7 +386,7 @@ namespace SceneRenderer::Scene
 		if (slot == kNoObjectSlot || slot >= tables.objects.size() || tables.objectGeometry[slot] != a_entry.geometry.get())
 			return;
 		if (IsResidentSlot(slot)) {
-			DropResidentSlot(slot, false);
+			DropResidentSlot(slot, false, a_why);
 			++residentStats.released;
 		}
 		ComponentsSlotReleased(slot);
@@ -391,10 +396,11 @@ namespace SceneRenderer::Scene
 			--tables.liveObjects;
 	}
 
-	void Coordinator::EraseTracked(RE::BSGeometry* a_geometry)
+	void Coordinator::EraseTracked(RE::BSGeometry* a_geometry, const char* a_why)
 	{
+		ReleaseHiddenHold(a_geometry);
 		if (const auto it = tracked.find(a_geometry); it != tracked.end()) {
-			ReleaseObjectSlot(it->second);
+			ReleaseObjectSlot(it->second, a_why);
 			MoveBucket(it->second, Ineligible::Count);
 			UnlistDependents(it->first, it->second, true);
 			UnlistCategoryMember(it->first, it->second);

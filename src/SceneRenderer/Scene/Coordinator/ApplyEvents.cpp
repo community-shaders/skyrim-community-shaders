@@ -389,7 +389,7 @@ namespace SceneRenderer::Scene
 				continue;
 			}
 			++a.detachedErased;
-			EraseTracked(geometry);
+			EraseTracked(geometry, "detached");
 			if (noteSplits)
 				erasedByDetach.insert_or_assign(geometry, sceneFrame);
 		}
@@ -965,7 +965,7 @@ namespace SceneRenderer::Scene
 		for (auto* geometry : stale) {
 			::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::SceneMismatch, ::RenderGraph::Frame::SegmentId::Count,
 				fmt::format("tracked-set check: geometry {} is tracked under a category node it no longer has (a missed detach)", describe(geometry)));
-			EraseTracked(geometry);
+			EraseTracked(geometry, "missed detach");
 			++stats.validationDrops;
 		}
 	}

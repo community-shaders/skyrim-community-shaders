@@ -208,7 +208,7 @@ namespace SceneRenderer::Scene
 		}
 		a.categoryMembersDropped += stale.size();
 		for (auto* geometry : stale)
-			EraseTracked(geometry);
+			EraseTracked(geometry, "category root left");
 	}
 
 	void Coordinator::TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
@@ -483,7 +483,7 @@ namespace SceneRenderer::Scene
 		const auto* ownerReference = a_prep.ownerReference;
 		const auto identity = sceneIdentity.Attach(a_geometry, ownerReference);
 		if (identity.replaced) {
-			ReleaseObjectSlot(entry);
+			ReleaseObjectSlot(entry, "identity replaced");
 			entry.ownerResolved = false;
 			entry.entryClassResolved = false;
 		}

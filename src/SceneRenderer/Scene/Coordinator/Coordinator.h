@@ -592,7 +592,7 @@ namespace SceneRenderer
 		void HoldProperties(Tracked& a_entry) { HoldProperties(a_entry, HeldKeysOf(a_entry.geometry.get())); }
 		void HoldProperties(Tracked& a_entry, const HeldKeys& a_keys);
 		void ValidateSlice(const EventBatch& a_batch);
-		void EraseTracked(RE::BSGeometry* a_geometry);
+		void EraseTracked(RE::BSGeometry* a_geometry, const char* a_why = "erased");
 
 		/**
 		 * @brief The cascade cull (FUN_140e305c0) walks only the objectArray entries the full-frustum cull (FUN_141511f30) passed.
@@ -706,7 +706,7 @@ namespace SceneRenderer
 		std::uint32_t AcquireObjectSlot(Tracked& a_tracked, RE::BSGeometry* a_geometry);
 		void SweepObjectSlots();
 		/** @brief Frees the slot outside the walk so entries tracked later reuse it instead of growing the arrays. */
-		void ReleaseObjectSlot(Tracked& a_entry);
+		void ReleaseObjectSlot(Tracked& a_entry, const char* a_why = "?");
 		std::uint32_t AcquireLayerSlot(Tracked& a_tracked, RE::BSGeometry* a_geometry, std::uint32_t a_base);
 		void ReleaseLayerSlot(Tracked& a_entry);
 		/** @brief A layer slot draws its layer's property. */
@@ -945,8 +945,13 @@ namespace SceneRenderer
 		bool MemberBindingStands(std::uint32_t a_slot, const Tracked& a_entry) const;
 		bool IsResidentSlot(std::uint32_t a_slot) const { return a_slot < residentPos.size() && residentPos[a_slot] != kNotResident; }
 		void MarkResidentSlot(std::uint32_t a_slot, const ResidentPatch& a_patch);
+		/** @brief Keeps a_slot's pipeline used while its geometry is hidden but attached (HiddenHold). Call before its slot is released. */
+		void HoldHiddenPipeline(const RE::BSGeometry* a_geometry, std::uint32_t a_slot);
+		void ReleaseHiddenHold(const RE::BSGeometry* a_geometry);
 		/** @brief a_restore resets its accumulated half now. */
-		void DropResidentSlot(std::uint32_t a_slot, bool a_restore);
+		void DropResidentSlot(std::uint32_t a_slot, bool a_restore, const char* a_why = "?");
+		void TraceResidentDrop(std::uint32_t a_slot, const char* a_why);
+		void TracePipelineUse(std::uint32_t a_pipeline, bool a_used);
 		void ResetAccumulatedHalf(std::uint32_t a_slot);
 		/** @brief Uses a template when no resident used a slot this frame. */
 		void KeepResidentsAlive();

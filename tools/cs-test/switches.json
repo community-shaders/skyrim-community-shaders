@@ -746,6 +746,16 @@
 			"description": "1: the engine objects' last releases on DCLF's threads (the scene lane, the pool) counted and named by class (NiRefObject::DeleteThis patched)"
 		},
 		{
+			"name": "CS_DCLF_RESIDENCY_TRACE",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: logs each main pipeline slot whose last user left and came back: which object took it away and why, and which brought it back"
+		},
+		{
 			"name": "CS_DCLF_SHADER_DEBUG",
 			"key": "",
 			"type": "string",

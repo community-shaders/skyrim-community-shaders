@@ -420,8 +420,10 @@ namespace SceneRenderer::Scene
 		// Otherwise per-frame entries would drop and retake their binding every frame.
 		const bool keepMember = wasMember && objectId == slotBefore && a_bucket == Ineligible::None && !shadowOnly &&
 		                        !(tables.objects[objectId].flags & kObjectFree);
+		if (wasMember && !keepMember && a_bucket == Ineligible::Hidden)
+			HoldHiddenPipeline(geometry, slotBefore);
 		if (wasMember && !keepMember)
-			DropResidentSlot(slotBefore, false);
+			DropResidentSlot(slotBefore, false, a_bucket != Ineligible::None && a_bucket < Ineligible::Count ? kIneligibleNames[static_cast<std::size_t>(a_bucket)].data() : shadowOnly ? "write shadow only" : "write rebind");
 		const bool keepHalf = keepMember;
 		tables.objectSeen[objectId] = walkSerial;
 		if (objectBoneRows)
@@ -679,7 +681,7 @@ namespace SceneRenderer::Scene
 		const Tables::Columns columnsBefore = same ? tables.ColumnsOf(slot) : Tables::Columns{};
 		const bool keepMember = same && a_keepMember && IsResidentSlot(slot) && !(tables.objects[slot].flags & kObjectFree);
 		if (!keepMember && IsResidentSlot(slot))
-			DropResidentSlot(slot, false);
+			DropResidentSlot(slot, false, "layer write");
 		ObjectRecord object{};
 		object.geometryIndex = geometrySlot;
 		// The layer's draws apply no alpha property and cast no shadow.
@@ -1463,8 +1465,10 @@ namespace SceneRenderer::Scene
 		Ineligible bucket = Ineligible::Count;
 		const bool written = MergeWrite(geometry, entry, r, a_timer, bucket);
 		MoveBucket(entry, bucket);
+		if (!written && entry.slot != kNoObjectSlot && bucket == Ineligible::Hidden)
+			HoldHiddenPipeline(geometry, entry.slot);
 		if (!written && entry.slot != kNoObjectSlot)
-			ReleaseObjectSlot(entry);
+			ReleaseObjectSlot(entry, bucket < Ineligible::Count ? kIneligibleNames[static_cast<std::size_t>(bucket)].data() : "not written");
 		// FrameValues samples the row next frame.
 		if (written && entry.slot != kNoObjectSlot) {
 			WalkPlan().written.push_back(PlanItemOf(geometry, entry));
