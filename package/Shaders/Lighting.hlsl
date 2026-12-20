@@ -1599,11 +1599,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif  // CS_SKIN
 
 #	if defined(CS_HAIR_SHADING)
-	float3 hairTint = 0;
+	// Vertex RGB is an ordinary colour over the NPC hair colour; black marks an accessory that takes neither.
+	const float hairTintWeight = Hair::GetTintWeight(input.Color.xyz);
+	const float3 hairTint = ColorManagement::SRGBToWorking(lerp(1, TintColor.xyz, hairTintWeight));
+	const float3 hairVertexColor = ColorManagement::SRGBToWorking(lerp(1, input.Color.xyz, hairTintWeight));
 
 	if (SharedData::hairSpecularSettings.Enabled) {
-		hairTint = ColorManagement::SRGBToWorking(lerp(1, TintColor.xyz, input.Color.y));
-		baseColor.xyz *= hairTint;
+		// Before the mode step, so the vertex colour gets the same Marschner compensation as the texture and tint.
+		baseColor.xyz *= hairTint * hairVertexColor;
 		baseColor.xyz = Hair::GetHairBaseColor(baseColor.xyz);
 	}
 
@@ -2815,12 +2818,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(HAIR)
-	float3 vertexColor = ColorManagement::SRGBToWorking(lerp(1, TintColor.xyz, input.Color.y));
-	float vertexAO = 1;
 #		if defined(CS_HAIR_SHADING)
-	if (SharedData::hairSpecularSettings.Enabled)
-		vertexColor = 1;
+	float3 vertexColor = SharedData::hairSpecularSettings.Enabled ? 1 : hairTint * hairVertexColor;
+#		else
+	float3 vertexColor = ColorManagement::SRGBToWorking(lerp(1, TintColor.xyz, input.Color.y));
 #		endif
+	float vertexAO = 1;
 #		if defined(SKYLIGHTING)
 	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, ambientNormal);
 #		endif

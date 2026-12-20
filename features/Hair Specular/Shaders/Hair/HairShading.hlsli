@@ -12,6 +12,15 @@
 // Needs no Lighting.hlsl types, so any lighting pass can use it.
 namespace Hair
 {
+	// How much NPC hair colour and vertex colour a vertex takes. Black marks an accessory and takes neither: up to
+	// 4 of 255, because some accessory masks are not exactly black. From 8 up a vertex takes both in full, so paint
+	// hair no darker than 8. The weight is taken per pixel, so split vertices where an accessory meets hair, or a
+	// triangle between black and white blends into a dark fringe.
+	float GetTintWeight(float3 vertexColor)
+	{
+		return saturate(max(vertexColor.r, max(vertexColor.g, vertexColor.b)) * (255.0 / 4.0) - 1.0);
+	}
+
 	float3 ReorientTangent(float3 T, float3 N)
 	{
 		// Reorient tangent to be orthogonal to normal
