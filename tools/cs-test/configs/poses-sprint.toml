@@ -1,0 +1,98 @@
+# Pose capture while sprinting among NPCs: a coc into Whiterun, third person, then a 10 s DCLF capture with W and Sprint held through
+# the control map and a turn halfway. The zip's poses/poses.bin holds every nearby character's skins and poses for each update and
+# render; tools/dclf-capture-poses.py <zip> rebuilds them and reports stretched skins. Fault tests: --set
+# env.CS_CAPTURE_POSE_FAULT=bone (one finger bone offset for one update) or =palette (one render draws a hand's rows of 30 renders
+# before); the bone watch: --set env.CS_CAPTURE_BONE_WATCH=1. Compose it: native-vulkan+poses-sprint.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc Whiterun"
+
+# The coc's world-ready.
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "capture"
+arg = "10"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "dikey"
+arg = "17,mapped"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "dikey"
+arg = "56,mapped"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mouse"
+arg = "rate:1500,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "dikey"
+arg = "56,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dikey"
+arg = "17,up,mapped"
+
+[[steps]]
+at = "previous"
+frames = 10
+wait = "capture-done"
+wait_s = 120
+do = "exit"
+
+[expect]
+reach = "world-ready"

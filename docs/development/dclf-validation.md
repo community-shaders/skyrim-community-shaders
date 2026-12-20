@@ -86,6 +86,9 @@ Each compares a live path with a reference built from scratch and flags every mi
 | `CS_DCLF_SHADOW_SKIN_AUDIT` | `1`: every shadow epoch checks each skinned caster input against the key slot table its latch holds, as the pulled vertex stage reads it. It logs `[DCLF] shadow skin audit` warnings for a slot whose technique lacks SKINNED (drawn unskinned), a slot past the table (decoded by the bucket's layout), a slot layout other than the geometry's, or an input geometry other than the object's, plus totals every 600 frames. |
 | `CS_DCLF_RELEASE_GUARD` | `1`: the engine objects' last releases on DCLF's threads (the scene lane, the pool), counted and named by class (`NiRefObject::DeleteThis` patched). |
 | `CS_DCLF_MESH_DAMAGE` | `index`\|`vertex` (`dclf.mesh_damage`): a capture first shuffles the index pool range or the vertices of the object LOD mesh with the most pixels, then takes its picture, to show that the [mesh check](#the-captures-mesh-folder) finds it. The damage stays until the mesh is loaded again. |
+| `CS_CAPTURE_POSES` | Default on. `0`: captures leave out the [poses folder](#the-captures-poses-folder). |
+| `CS_CAPTURE_BONE_WATCH` | `1`, or up to four bone names separated by commas: while a capture records, hardware watchpoints on the player's bones (`1`: `NPC R Finger21 [RF21]` and `NPC R Hand [RHnd]`; world translation, then local while debug registers last) log every write's thread and module offsets into the poses folder. Refused when `CS_SIM_LANE_WATCH` is on: both use the debug registers. |
+| `CS_CAPTURE_POSE_FAULT` | Test only. `bone`: 120 updates into a capture, the player's `NPC R Finger21 [RF21]` moves 10 units along x before the writer records it. `palette`: at the same point one render draws the player's hand skin with the rows it drew 30 renders before. `tools/dclf-capture-poses.py` must report both. |
 | `CS_DCLF_TREE_LOD_TINT` | `1`: DCLF's tree LOD colour draws write solid magenta, so screen captures find its pixels. |
 | `CS_DCLF_TREE_LOD_STAGES` | `1`: each stage of the main tree LOD draws stamps the frame; frames a stage missed are logged. |
 | `CS_DCLF_PORTAL_DUMP` | `1`: every 300 walks of a graph with rooms, the main camera's walk as `[DCLF] portal dump` lines: the rooms holding the near point, each walk, each portal crossed or refused and why, each occluder's state (DCLF's and the engine's), every program against the engine's visibility map (guest and d3d11), and the stream, records and plane sets of program 1 and the start rooms. `2`: the same, plus an `every root:` line per root with its room, and a `[DCLF] room placement:` line per reference placed in the rooms of an interior (its 3D's world bound as the engine's room test read it, its parent before and after, and the caller). A [diagnostic capture](#the-diagnostic-capture) takes one dump with every root's line into its `portals.txt` whatever this is set to. |
@@ -353,6 +356,7 @@ The bundle:
 | `late-look.txt` | In `start/` and `end/`, when late look is installed (native, Camera Latency Fix loaded). The settings as adopted, whether True Directional Movement is loaded and third-person yaw unlocked; late look's counters (game updates Community Shaders turned the camera in, and those it left to the game; renders corrected, and the ones left uncorrected and why: each lock, no look block, no view, nothing to turn; how far the game's camera stood behind CS's angles); the early poll's counters; the input thread's and tap's; the game's look settings and the gains they give; and the last snapshot's look state, with every lock reason the capture found and the camera state. `end/` adds `[hooks]`: whether each of Camera Latency Fix's hooks still holds its site and where it calls on to, every slot another DLL replaced in the camera states', look handler's, player controls', movement agent's, mouse device's and PlayerCharacter's vtables, and every entry detour or call into another DLL inside the functions they reach. Its counters also go to `capture.log` at the window's end. |
 | `late-look/` | With `late-look.txt`, a row per event of the window. `applies.csv`: each game update's look application (whether Community Shaders turned the camera or left look input to the game, and why), the counts, the turn asked for and made (a pitch limit can hold it), and the angles after. `renders.csv`: each render's outcome (corrected, or why not), lock and its reasons, camera state, the counts applied against the counts read, the gains, how far the snapshot camera stood from CS's angles, the turn made, and whether the pitch limit held it. `updates.csv`: each new snapshot's look block (lock reasons, counts applied, CS's and the snapshot camera's angles, gains, the game's own turn). |
 | `motion/` | Builds with `CS_DCLF_DIAGNOSTICS` only. How even motion is (native), in ms since the window's start. `updates.csv`, a row per game update: the time since the one before, how much of it was the update-rate cap's wait and how much work (`work_ms`), the game time stepped, the simulation step carried (its number, game seconds and seal), and where the player and the camera stood. `renders.csv`, a row per render: the snapshot drawn and, for the main and the lane presentation clock, `shown_rate` (how fast shown motion ran since the last render: 1 is even, 0 stands still, over 1 catches up), the blend's alpha, how far presentation time is past the newest sample (`ahead_ms`, over 0 is a late update), period, margin and delay; then the drawn eye. Uneven `interval_ms` in `updates.csv` is the game thread's: look up its long zones in `telemetry/capture.stalls.csv` by time. Even updates with an uneven `shown_rate` are the clock's. |
+| `poses/` | Native, when DCLF draws (`CS_CAPTURE_POSES`, default on). Every actor's skinned geometry once and its bones every update and render, to rebuild and replay the skinning offline: see [The capture's poses folder](#the-captures-poses-folder). |
 | `water/` | When DCLF is installed, in every build. What moves the water's surface, over the window (`Features/Water/Diagnostics/WaterTrace.h`). `summary.txt`: the findings (what stood still and why), then how far the water clock, the reflection timer and game time ran, the flow map, and what the water updates did. `materials.csv`, a row per drawn water material: its water form, objects, flowing objects and distant tiles, how often its normal scroll changed as the engine wrote it and as DCLF sent it, whether a normals entry of the water system points at it, the form's speeds, the amplitudes and the normal maps. `updates.csv` (native), a row per water update: whether the engine ran it, the state it decides by and the clock before and after. `kicks.csv`, a row per time DCLF read the materials. `renders.csv`, a row per render: the reflection timer drawn and the game time it stands for. CPU values only. Then where the water is (`Features/Water/Diagnostics/WaterShapes.h`): `shapes.txt`, the findings first: every water shape DCLF tracks and the first reason one was not drawn, in the order the frame meets them: app-culled (by a LOD gate holding its block, or by the engine), held out of DCLF's set, left to the engine (refused by the water port or ineligible), no slot, waiting, then DCLF's water cull on the GPU (frustum, HZB, not drawable); the distant water not drawn, nearest first; a table of outcomes by placement (LOD tile, LOD, procedural, cell or static). `shapes.csv`, a row per shape: placement, terrain LOD level when an ancestor's name has one, distance and bound from the frame's placement rows, the CPU's frustum test with the colour latch, the GPU's verdict, outcome, Core's verdict, slot, veto, wait, the app-culled ancestor, the LOD gate marking an ancestor, and the ancestors' names. `lod-gates.csv`, a row per LOD gate held in the window: when it opened, flipped and retired, how long it stayed open, its incoming and outgoing roots and geometries, and how many geometries it still waited for. The census samples the shapes at each walk's end. At the window's end the render thread waits for the GPU once and reads the main view's visibility words for the shapes' slots. |
 | `start/`, `end/` | `snapshot.txt` (the menu's "This frame" lines, the scene executor's queues and `ParallelFor` waits, the integrations, the render-thread growth census), `fades.json` (the fade census), `scene-growth.txt` (the scene lane's growth census), `vram.json` (the VRAM attribution: rows, heaps, the device-local reconciliation and `nonLocalReconciliation` for the other heaps, and the kernel's figures under `kernel`), `memory.json` and `address-space.csv` (below). |
 | `drawn-audit.txt` | In `start/` and `end/`. What the frame draws with, from CS's own copies only (no engine reads, so it is in every capture): placement rows and palette bones with values no engine transform has (not finite, all zero, far, collapsed, huge or non-uniform scale, sheared), how many of those are in a set (drawn), skins with a bone far from their bound (exploded), palette blocks that share rows or run past the palettes, and each drawn material's textures against their imports (bound to nothing or the null texture, index differs, import replaced, stale streaming window). The first few of each are named by slot, flags, set phases and owner form; streamed textures by file. It cannot say which texture the nif asks for: the engine's texture set is not copied. |
@@ -454,6 +458,46 @@ not. Meshes the engine rewrites (faces) have no checksum.
 
 The history is always recorded (`EnginePorts/Buffers/GeometryHistory.h`, `Diagnostics/MeshCapture/MeshHistory.h`): the checksum is
 taken on the thread that makes the buffer, and the events go into rings of a fixed size. `pools.txt` has the times and the memory.
+
+#### The capture's poses folder
+
+For skins drawn wrong: stretched fingers, a gap between body and armour. `poses/poses.bin` holds enough to skin every recorded actor
+again for every update and render of the window (`Diagnostics/Capture/PoseCapture.h`). The reader replays it and reports what stretched,
+where and from which pose:
+
+```
+python tools/dclf-capture-poses.py <capture.zip or folder>
+python tools/dclf-capture-poses.py <capture> --list
+python tools/dclf-capture-poses.py <capture> --obj out.obj --actor <id> --update <n> [--stage player-3d] [--render <seq>]
+```
+
+It needs numpy. Each finding names the actor, the skin, the bones that weigh most on the bad triangles, and the update or render:
+
+| Finding | What was found |
+|---|---|
+| `stretch` | A skin's edges are longer than in its pose before, by `--ratio` (2) and `--units` (3), or longer than their usual length by `--persist` (3). For a recorded pose it is followed by how far each named bone moved against its nearest recorded ancestor in each stage of that update and the one before, and the watch's writes. |
+| `blend` | A render the presentation blend drew between two poses stretched an edge longer than both poses have it. The line gives the alpha and the bones' turns between the poses. |
+| `seam` | Two skins of one actor put a bone they share more than `--seam` (2) units apart. When the blend's two poses place it together, the line says the blend made it. |
+| `upload` | A render drew palette rows that are neither its blend's samples nor a record, and which earlier render's rows they are. |
+| `mixed` | One skin drew an older update's pose than a sibling skin of the same actor in the same render. |
+
+What is recorded, for up to 16 actors (the player first, then actors as the writer records them):
+
+- Once per mesh: the vertex bytes as CS draws them (a face's dynamic positions copied under its lock), the partitions' triangles and
+  bones, and each bone's skin-to-bone transform. Skins share meshes.
+- Once per actor: the bones' names, parents and addresses, from the actor's nodes and flattened bone trees.
+- Every update: each actor's bone world transforms from every writer stage (`actor-job`, `player-3d`, `republish`, `foreign`) and again
+  at the snapshot's capture, with each skin's palette hash and whether its bones were stale. A pose stores only what changed since the
+  actor's last one.
+- Every render: each skinned block's offset, blend alpha, sample times and hashes, and the hash of the rows it uploaded. Rows that match
+  neither the newest sample nor the blend are stored whole.
+
+The reader rebuilds a palette from bone worlds and skin-to-bone exactly as the writer does, checks it against the recorded hash, and
+mirrors FrameValues' blend, slerp included. Skinning is done relative to a point near the actor, as the shader does: half-precision
+weights do not sum to 1, which at world coordinates would move every vertex.
+
+The summary line in the log and `manifest.json` gives the counts and what the hooks cost. With five actors a 10 s sprint stores about
+28 MB, 6 MB once zipped.
 
 #### The capture's shadows folder
 

@@ -1,6 +1,7 @@
 // The actor and object families of the simulation publication. See WriterPublish.h.
 
 #include "SceneRenderer/Gpu/WriterPublish.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Capture/PoseCapture.h"
 #include "PoseWatch.h"
 
 #include "SceneRenderer/EngineAccess/Lifetime.h"
@@ -388,6 +389,7 @@ namespace SceneRenderer::WriterPublish
 					return;
 				// A write hook: its reads are on the writer's thread.
 				const Engine::LiveReads::HookScope hook;
+				PoseCapture::BeforeRecord(*a_actor);
 				static_assert(static_cast<std::size_t>(Times::Hook::Foreign) == static_cast<std::size_t>(ActorSource::Foreign));
 				Times::HookTime time(static_cast<Times::Hook>(a_source));
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
@@ -475,6 +477,11 @@ namespace SceneRenderer::WriterPublish
 							static const std::shared_ptr<const void> none;
 							geometry.surface = surface(*const_cast<RE::BSGeometry*>(target), before ? before->surface : none);
 						}
+					}
+					// The capture's poses: the bones just sampled, while the index lock keeps the geometries alive.
+					if (PoseCapture::Recording()) {
+						record->vitals.position = a_actor->GetPosition();
+						PoseCapture::OnRecord(*a_actor, *record);
 					}
 				}
 				Vitals(*a_actor, record->vitals);
@@ -1373,6 +1380,25 @@ namespace SceneRenderer::WriterPublish
 			}
 		}
 		return out;
+	}
+
+	void VisitReadableSkins(const RE::TESObjectREFR& a_actor, const std::function<void(std::span<const RE::BSGeometry* const>)>& a_visit)
+	{
+		const Engine::LiveReads::HookScope hook;
+		thread_local std::vector<const RE::BSGeometry*> t_skins;
+		t_skins.clear();
+		std::shared_lock guard(indexLock);
+		const auto it = index.find(&a_actor);
+		if (it == index.end())
+			return;
+		for (const auto& target : it->second) {
+			const auto* geometry = target.geometry;
+			if (!geometry || !target.rows || !geometry->GetGeometryRuntimeData().skinInstance || std::ranges::contains(t_skins, geometry))
+				continue;
+			if (Engine::Lifetime::SkinBonesReadable(*geometry, a_actor))
+				t_skins.push_back(geometry);
+		}
+		a_visit(t_skins);
 	}
 
 	std::string TakeMixedRecordLine()

@@ -940,6 +940,8 @@ namespace SceneRenderer
 		void MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes) const;
 		/** @brief The pose watch: how far apart the player's skins draw the bones they share (PoseWatch::OnSkinSeams). */
 		void MeasureSkinSeams(const std::vector<PaletteRow>& a_palettes) const;
+		/** @brief The capture's poses (PoseCapture): each recorded skin's block as this upload draws it, with its blend's samples. */
+		void CapturePoses(const Job& a_job);
 		void StoreForwardRows(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		// The forward rows the last producer filled, read by the render thread once done reaches forwardRowsSeq.
 		const std::vector<Direct::ForwardSortRow>* forwardRowsTarget = nullptr;
