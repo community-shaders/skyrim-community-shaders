@@ -57,8 +57,9 @@ namespace RenderGraph::Engine::Targets
 		*   kWATER_1/2, and the _PREVIOUS targets kSAO_RAWAO_PREVIOUS (and DOWNSCALED) and kIMAGESPACE_VOLUMETRIC_LIGHTING_PREVIOUS.
 		*   They are born undefined, as the Persistent ones are: the engine writes each before it reads it in a new frame.
 		* - Persistent: everything else. Kept frames (kMENUBG, kSHADOWMAPS_ESRAM, kBOOK_TEXT depth), users outside the graphs
-		*   (kSAVE_GAME_SCREENSHOT, a D3D11 readback; kRAW_WATER, its clear on the native context; kMOTION_VECTOR and depth kMAIN,
-		*   which frame generation's SDK reads), and targets whose use the table does not single out.
+		*   (kSAVE_GAME_SCREENSHOT, a D3D11 readback; kRAW_WATER, its clear on the native context), kMOTION_VECTOR and depth kMAIN
+		*   (an SDK upscaler's evaluate uses them through legacy interop, which the frame placement never places, and each frame's
+		*   first write to them is the engine's clear, which may not write), and targets whose use the table does not single out.
 		* History and Persistent targets keep memory of their own, and both carry their contents across a move.
 		* The engine's own clears, copies and ImageSpace draws that write these are marked MayNotWrite, since each runs only when
 		* the engine makes it. The frame placement leaves out a target whose first use in the frame is such a write.
@@ -181,13 +182,10 @@ namespace RenderGraph::Engine::Targets
 		* @brief The display pair: kMAIN's and main depth's formats at the display size. Everything after the upscale reads and draws
 		* the scene in them, so the world's targets can follow the render size alone.
 		*
-		* Both are Transient: every frame writes them before it reads them. A world frame fills them at the Upscale anchor, where an SDK
-		* upscaler evaluates straight into DisplayColour (so it takes UAV) and the display client fills the rest. A frame without the
-		* world draws a menu scene into them after the engine's clears, and the frozen background a menu shows is kMENUBG, which the
-		* capture frame copied from the final target. Nothing reads them in a later frame.
-		*
-		* An SDK's evaluate is a legacy interop use, which keeps the version it writes out of the frame placement for good. So
-		* DisplayColour takes a new version whenever an SDK upscaler starts or stops, and TAA's version can be placed again.
+		* Both are Persistent, with memory of their own. A world frame fills them at the Upscale anchor, where an SDK upscaler
+		* evaluates straight into DisplayColour (so it takes UAV) and the display client fills the rest. The frame that opens or closes
+		* a menu can read them before it writes them, so they must keep what the frame before wrote. Placed, their memory holds other
+		* targets in between, and on D3D12 the first barrier that reads them after a menu opens or closes then never finishes.
 		*/
 		void DeclareDisplayPair(const ShapeTable& a_table)
 		{
@@ -196,21 +194,20 @@ namespace RenderGraph::Engine::Targets
 			const auto colourName = std::string("Engine::DisplayColour");
 			const auto colourFlags = a_table.colours[kMain].bindFlags | D3D11_BIND_UNORDERED_ACCESS;
 			g_displayColour = Frame::DeclareTexture2D(
-				colourName, Frame::DependsOn(Vars::EngineTargetShapes(), Vars::DisplaySize(), Vars::UpscaleMethod()),
+				colourName, Frame::DependsOn(Vars::EngineTargetShapes(), Vars::DisplaySize()),
 				[colourFlags](const Frame::Inputs& a_in) {
 					auto shape = AtDisplay(a_in.Get(Vars::EngineTargetShapes()).colours[kMain], a_in.Get(Vars::DisplaySize()));
 					shape.bindFlags = colourFlags;
 					return Desc2D(shape);
 				},
-				TwinOptions(colourFlags, Lifetime::Transient),
-				[](const Frame::Inputs& a_in) -> std::uint64_t { return Vars::UpscalesFromRenderSize(a_in.Get(Vars::UpscaleMethod())) ? 1 : 0; });
+				TwinOptions(colourFlags, Lifetime::Persistent));
 			Publish(g_displayColour, colourName);
 			const auto depthName = std::string("Engine::DisplayDepth");
 			constexpr auto kMainDepth = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 			g_displayDepth = Frame::DeclareTexture2D(
 				depthName, Frame::DependsOn(Vars::EngineTargetShapes(), Vars::DisplaySize()),
 				[](const Frame::Inputs& a_in) { return Desc2D(AtDisplay(a_in.Get(Vars::EngineTargetShapes()).depths[kMainDepth], a_in.Get(Vars::DisplaySize()))); },
-				TwinOptions(a_table.depths[kMainDepth].bindFlags, Lifetime::Transient));
+				TwinOptions(a_table.depths[kMainDepth].bindFlags, Lifetime::Persistent));
 			Publish(g_displayDepth, depthName);
 		}
 
