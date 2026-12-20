@@ -1067,6 +1067,15 @@ namespace SceneRenderer::Scene
 				InvalidateObjectIndices();
 				accumulatedPasses.clear();
 				ReleaseWorldTables();
+				// No publication takes the placement plans out of the world, and their items hold the world's geometries and roots. The
+				// next world's first plan is a reset.
+				for (auto* plan : { &placementPlan, &placementPlanReady })
+					if (*plan)
+						retirement.Open().owners.push_back(std::move(*plan));
+				for (auto& held : placementPlansHeld)
+					retirement.Open().owners.push_back(std::move(held));
+				placementPlansHeld.clear();
+				placementDirty = true;
 			}
 			// The frame side returns the publications it held as it lets go, after this lane first saw the world end, and wakes a pass
 			// once it did. Each batch returns as the last publication that may name it goes. Its leases go now, since no epoch runs.

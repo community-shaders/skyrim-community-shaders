@@ -142,8 +142,11 @@ namespace
 	public:
 		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 		{
-			if (a_event && a_event->opening && a_event->menuName == RE::MainMenu::MENU_NAME)
+			if (a_event && a_event->opening && a_event->menuName == RE::MainMenu::MENU_NAME) {
+				// Loads captured and not attached hold references on their 3D, and no world update attaches or expires them now.
+				SceneRenderer::LoadedCapture::Clear();
 				SceneRenderer::FrameDriver::Get().LeaveWorld();
+			}
 			return RE::BSEventNotifyControl::kContinue;
 		}
 	};

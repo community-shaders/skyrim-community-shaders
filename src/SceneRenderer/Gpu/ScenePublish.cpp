@@ -575,6 +575,8 @@ namespace SceneRenderer::ScenePublish
 
 		// A wake is posted for the gap's end: the last writes of a burst are composed then, not at the next cut.
 		std::atomic<bool> g_delayedWake{ false };
+		// A wake is posted while the scene tree keeps objects that left the world.
+		std::atomic<bool> g_tidyWake{ false };
 
 		/** @brief A hook sent a message or logged a value. Any thread. */
 		void Wake()
@@ -831,6 +833,13 @@ namespace SceneRenderer::ScenePublish
 				if (g_dirtyPending.load(std::memory_order_relaxed))
 					WakeWaiting();
 			}
+			// What left the world is let go of only by a pass, a level of each subtree at a time (SceneTree::LookAtKept), and only hooks wake
+			// passes. Out of the world nothing sends, so while the tree keeps anything the lane wakes itself, or the menu keeps the world's objects.
+			if (const auto& tree = TreeLane::LaneTree(); (tree.Kept() || tree.Ending() || tree.Waiting()) && !g_tidyWake.exchange(true, std::memory_order_acq_rel))
+				RenderGraph::Frame::DetachAfter(std::chrono::milliseconds(TreeLane::Types::kRound), RenderGraph::Frame::Executor::Preparation, "CS.SimPub.Scene tidy", [] {
+					g_tidyWake.store(false, std::memory_order_release);
+					Wake();
+				});
 			const auto ns = NowNs() - start;
 			g_laneTimes.Add(ns);
 			g_stats.passes.fetch_add(1, std::memory_order_relaxed);

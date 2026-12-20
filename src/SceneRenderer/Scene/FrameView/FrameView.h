@@ -331,6 +331,8 @@ namespace SceneRenderer::Scene
 	private:
 		Channels& channels = Channels::Get();
 		void CaptureCategories(bool a_force);
+		/** @brief Render thread, when the world ended. Posts an empty category set and lets go of the captures held. */
+		void LeaveWorldCategories();
 		void CaptureLightingShader();
 		/** @brief Posts only when the map's generation moves. */
 		void PostAncestorMap();

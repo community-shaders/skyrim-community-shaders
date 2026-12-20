@@ -786,6 +786,7 @@ namespace SceneRenderer
 		TakeLeftFragment();
 		IndirectDraws::Get().LeaveWorldWrites();
 		Scene::Coordinator::Get().LeaveWorld();
+		FrameValues::Get().LeaveWorld();
 		leavesAsked.fetch_add(1, std::memory_order_acq_rel);
 		logger::info("[DCLF] the world ended: DCLF lets go of its last world scene");
 	}

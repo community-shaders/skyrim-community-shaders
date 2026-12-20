@@ -11,6 +11,8 @@
 #include "Utils/Switches.h"
 #include "EnginePorts/CodeCheck.h"
 
+#include <thread>
+
 // Addresses and layouts are from Ghidra (AE 1.6.1170 and SE 1.5.97).
 
 namespace Scheduling::EngineJobs
@@ -76,6 +78,8 @@ namespace Scheduling::EngineJobs
 			std::uint32_t expected = 0;  // entries before the end marker
 			std::uint64_t ranAtOpen = 0;
 			std::uint64_t signOffsAtOpen = 0;
+			std::uint64_t lateAtOpen = 0;
+			std::uint64_t dispatchedAtOpen = 0;
 			std::atomic<std::int64_t> version{ kNoRound };
 			// The tasks: the round they may join (0: none), how many are inside the list, and whether a closer waits for them to leave.
 			std::atomic<std::uint64_t> taskRound{ 0 };
@@ -313,8 +317,22 @@ namespace Scheduling::EngineJobs
 			}
 			if (why.empty() && &a_list == g_sceneList.load(std::memory_order_relaxed) && g_barrierOpen.exchange(false, std::memory_order_acq_rel))
 				why = fmt::format("the render-safe barrier did not fire ({} of its {} entries ran)", g_barrierRan.load(), g_barrierEntries);
-			if (!why.empty())
+			if (!why.empty()) {
+				// What the round was doing: how far the claims went, what the unclaimed entries are, and where its tasks were.
+				std::string unclaimed;
+				for (auto i = static_cast<std::size_t>(std::max<std::int64_t>(claimed, 0)); i < std::min<std::size_t>(entries, a_slot.expected); ++i) {
+					const auto data = reinterpret_cast<std::uintptr_t>(a_list.jobArray[i].data);
+					unclaimed += data == g_signal ? "signal " : data == g_sync ? "sync " : "job ";
+				}
+				std::string signals;
+				for (std::uint32_t i = 0; i < a_list.signalJobCountArray.size(); ++i)
+					signals += fmt::format("{} ", Atomic(a_list.signalJobCountArray[i]).load());
+				why += fmt::format("; claimed {}, entries {} with the end marker, unclaimed [{}], signals left [{}], flags {:#x}; dispatched {} ({} tasks), {} late, {} "
+								   "re-enqueued, {} waits, {} signed up, on the main thread {}",
+					claimed, entries, unclaimed, signals, a_list.flags, a_slot.dispatched - a_slot.dispatchedAtOpen, a_slot.roundTasks, a_slot.late.load() - a_slot.lateAtOpen,
+					a_slot.roundRequeues.load(), a_slot.roundWaits.load(), Atomic(a_list.numThreadsSignedUp).load(), ::GetCurrentThreadId() == RE::Main::GetSingleton()->GetMainRuntimeData().threadID);
 				Fail(fmt::format("list '{}' (round {}, version {}) at {}: {}", a_slot.name, a_slot.rounds, a_slot.version.load(), CloserName(a_closer), why));
+			}
 			a_slot.maxRoundRequeues = std::max(a_slot.maxRoundRequeues, a_slot.roundRequeues.load());
 			a_slot.version.store(kNoRound);
 		}
@@ -337,6 +355,8 @@ namespace Scheduling::EngineJobs
 			slot.priority = a_list->overallPriority;
 			slot.ranAtOpen = slot.ran.load();
 			slot.signOffsAtOpen = slot.signOffs.load();
+			slot.lateAtOpen = slot.late.load();
+			slot.dispatchedAtOpen = slot.dispatched;
 			slot.roundTasks = 0;
 			slot.roundRequeues.store(0);
 			slot.roundWaits.store(0);
@@ -649,6 +669,11 @@ namespace Scheduling::EngineJobs
 			if (!list)
 				return;
 			if (auto* slot = Find(list)) {
+				// A Wait on another thread ends the round itself: it lets its entries finish, closes the round and clears the list.
+				// Closing it here as well would close a round whose last entries still run.
+				if (slot->waiters.load())
+					while (slot->version.load() != kNoRound)
+						std::this_thread::yield();
 				Retire(*slot);
 				Close(*slot, *list, Closer::Clear);
 			}
