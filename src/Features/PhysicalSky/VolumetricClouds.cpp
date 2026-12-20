@@ -11,6 +11,8 @@
 #include "Features/PostProcessing/RasterPass.h"
 #include "Features/TerrainShadows.h"
 #include "Features/ViewAtmosphere.h"
+#include "Globals.h"
+#include "Snapshot/Holders.h"
 #include "State.h"
 #include "Util.h"
 
@@ -709,6 +711,37 @@ static constexpr struct
 	{ &PhysicalSky::texVolHistoryAux, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::CloudHistoryAux" },
 };
 
+namespace
+{
+	/**
+	* @brief The full-resolution cloud targets that hold memory. A target of one texel (the render graph's while the clouds are off
+	* or idle) holds none.
+	*/
+	::Snapshot::Holders::Count CloudScreenTargetCount()
+	{
+		::Snapshot::Holders::Count count;
+		const auto& sky = globals::features::physicalSky;
+		for (const auto& target : kScreenTargets) {
+			const auto& texture = sky.*target.texture;
+			if (!texture || texture->desc.Width * texture->desc.Height <= 1)
+				continue;
+			const std::uint64_t texel = target.format == DXGI_FORMAT_R16_FLOAT ? 2 : target.format == DXGI_FORMAT_R16G16_FLOAT ? 4 : 8;
+			++count.items;
+			count.bytes += texel * texture->desc.Width * texture->desc.Height;
+		}
+		return count;
+	}
+
+	[[maybe_unused]] const bool g_cloudScreenTargetHolders = ::Snapshot::Holders::Register({ .name = "PhysicalSky.CloudScreenTargets",
+		.bound = ::Snapshot::Holders::Bound::Process,
+		.side = ::Snapshot::Holders::Side::Render,
+		.count = &CloudScreenTargetCount,
+		.limit = "one per full-resolution cloud target",
+		.maxItems = std::size(kScreenTargets),
+		.varies = "follows the clouds' use: none once they have been unwanted for a while, and the lightning targets only around strikes",
+		.holds = "a full-resolution cloud target's memory" });
+}
+
 bool PhysicalSky::EnsureVolumetricScreenResources()
 {
 	if (texVolTr) {
@@ -755,6 +788,9 @@ bool PhysicalSky::EnsureVolumetricScreenResources()
 
 void PhysicalSky::ReleaseVolumetricScreenResources()
 {
+	// D3D11 only: on the render graph the members are wrappers its adoptions re-point (ORGVolumetricClouds::WantScreenTargets).
+	if (ORGVolumetricClouds::On())
+		return;
 	// Cloud transmittance and luminance sit on t110-t111, the lightning channels on t113 (see Reset and
 	// RenderVolumetricClouds) and the filtered aux target on t116 (ViewAtmosphere::CompositeAfterWater):
 	// unbind them so the freed targets are not held by the pixel shader stage.
@@ -765,7 +801,7 @@ void PhysicalSky::ReleaseVolumetricScreenResources()
 	for (const auto& target : kScreenTargets)
 		(this->*target.texture).reset();
 	volMainHistoryValid = false;
-	volHistoryFrameDim = {};
+	volHistoryFrameDim = float2{};
 }
 
 bool PhysicalSky::EnsureCloudAmbientTransportResources()

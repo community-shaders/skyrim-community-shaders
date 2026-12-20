@@ -310,11 +310,12 @@ void ORGVolumetricClouds::Setup(const PhysicalSky& a_feature)
 	const auto& settings = a_feature.settings;
 	const std::weak_ptr<Impl> weak = next;
 	next->client = DeclareClient<CloudClientKey, const CloudClientKey>(
-		kCloudsClientId, DependsOn(Vars::RenderSize(), settings.enabled, settings.enableVolumetricClouds, next->observed.Var()),
+		kCloudsClientId, DependsOn(Vars::RenderSize(), settings.enabled, settings.enableVolumetricClouds, Vars::MemoryDemands(), next->observed.Var()),
 		[weak](const Inputs& a_in) -> std::optional<CloudClientKey> {
 			const auto state = weak.lock();
 			const auto& sky = globals::features::physicalSky.settings;
-			if (!state || !a_in.Get(sky.enabled) || !a_in.Get(sky.enableVolumetricClouds))
+			// Without their memory the screen targets are one texel: no client, so no pass imports them.
+			if (!state || !a_in.Get(sky.enabled) || !a_in.Get(sky.enableVolumetricClouds) || !MemoryDemand::Has(a_in, MemoryDemand::Use::Clouds))
 				return std::nullopt;
 			const auto* seen = state->observed.Get(a_in);
 			if (!seen)
@@ -363,12 +364,13 @@ Texture2D* ORGVolumetricClouds::MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_d
 	desc.CPUAccessFlags = 0;
 	desc.MiscFlags = 0;
 	const auto& settings = globals::features::physicalSky.settings;
-	// History: read in a later frame. D3D11 binds them for engine draws. One texel while the clouds are off (the existence rule).
-	// Every version is born neutral, as the D3D11 path clears new targets, so a new size or an on switch needs no clear.
+	// History: read in a later frame. D3D11 binds them for engine draws. One texel while the clouds are off or have not been wanted
+	// for a while (the existence rule, WantScreenTargets). Every version is born neutral, as the D3D11 path clears new targets, so
+	// a new size or an on switch needs no clear.
 	const GraphResources::Options options{ .lifetime = GraphResources::Lifetime::History,
 		.d3d11 = CloudExports(desc.BindFlags),
 		.birth = a_neutral == std::array<float, 4>{} ? Birth::Zero() : Birth::Value(a_neutral) };
-	auto exists = ExistsWhen(settings.enabled, settings.enableVolumetricClouds);
+	auto exists = MemoryDemand::ExistsFor(MemoryDemand::Use::Clouds, ExistsWhen(settings.enabled, settings.enableVolumetricClouds));
 	if (a_lightning)
 		exists = MemoryDemand::ExistsFor(MemoryDemand::Use::Lightning, std::move(exists));
 	auto declared = DeclareTexture2D(name, RenderSized(desc), options, std::move(exists));
@@ -384,6 +386,12 @@ Texture2D* ORGVolumetricClouds::MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_d
 	twins.screens.emplace(name, CloudScreenTarget{ std::move(declared), std::move(wrapper), a_lightning });
 	++twins.generation;
 	return object;
+}
+
+void ORGVolumetricClouds::WantScreenTargets()
+{
+	if (On())
+		RenderGraph::Frame::MemoryDemand::Want(RenderGraph::Frame::MemoryDemand::Use::Clouds);
 }
 
 void ORGVolumetricClouds::FollowVersions(PhysicalSky& a_feature)

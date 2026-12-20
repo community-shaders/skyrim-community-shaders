@@ -790,9 +790,12 @@ void PhysicalSky::Reset()
 	UpdateCloudWind();
 	UpdateCloudStorm(worldspaceID);
 	const bool volumetricCloudsWanted = IsActive() && VolumetricCloudsEnabled();
-	if (volumetricCloudsWanted)
+	// The graph modes keep the screen targets' wrappers for the session and let the graph drop their memory instead
+	// (WantScreenTargets): the wrappers are re-pointed at every adoption, so they must outlive their registrations.
+	if (volumetricCloudsWanted) {
 		volumetricIdleFrames = 0;
-	else if (texVolTr && ++volumetricIdleFrames > kVolumetricIdleReleaseFrames)
+		ORGVolumetricClouds::WantScreenTargets();
+	} else if (!ORGVolumetricClouds::On() && texVolTr && ++volumetricIdleFrames > kVolumetricIdleReleaseFrames)
 		ReleaseVolumetricScreenResources();
 	const bool volumetricCloudsActive = volumetricCloudsWanted && EnsureVolumetricScreenResources();
 	voxelCloudManager.Update(settings.voxelClouds, worldspaceID, volumetricCloudsActive);

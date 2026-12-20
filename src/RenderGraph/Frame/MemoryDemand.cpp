@@ -53,6 +53,11 @@ namespace RenderGraph::Frame::MemoryDemand
 		return (Vars::Adopted(Vars::MemoryDemands()) & BitOf(a_use)) != 0;
 	}
 
+	bool Has(const Inputs& a_inputs, Use a_use)
+	{
+		return (a_inputs.Get(Vars::MemoryDemands()) & BitOf(a_use)) != 0;
+	}
+
 	Existence ExistsFor(Use a_use, Existence a_existence)
 	{
 		a_existence.dependencies.push_back(DependsOn(Vars::MemoryDemands()).front());

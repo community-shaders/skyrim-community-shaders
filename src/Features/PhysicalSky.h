@@ -768,7 +768,10 @@ struct PhysicalSky final : public Feature
 	* On the render graph they are made at SetupVolumetricResources, declared one texel while the clouds are off (ORGVolumetricClouds).
 	*/
 	bool EnsureVolumetricScreenResources();
-	/** @brief Frees the full-resolution cloud targets; EnsureVolumetricScreenResources recreates them. */
+	/**
+	* @brief Frees the full-resolution cloud targets; EnsureVolumetricScreenResources recreates them. D3D11 only: on the render graph
+	* their memory follows the clouds' memory demand (ORGVolumetricClouds::WantScreenTargets).
+	*/
 	void ReleaseVolumetricScreenResources();
 	uint32_t volumetricIdleFrames = 0;
 	static constexpr uint32_t kVolumetricIdleReleaseFrames = 600;
