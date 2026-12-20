@@ -145,7 +145,7 @@ void TerrainBlending::MergeSceneDepthIntoBlend()
 
 	context->CSSetShader(shader, nullptr, 0);
 
-	auto dispatchCount = Util::GetScreenDispatchCount();
+	auto dispatchCount = Util::RenderDispatchCount();
 	context->Dispatch(dispatchCount.x, dispatchCount.y, 1);
 
 	ID3D11ShaderResourceView* nullViews[1] = { nullptr };
@@ -360,7 +360,7 @@ void TerrainBlending::BlendPrepassDepths()
 			"Terrain Blending's depth blend (cs.terrain-blending) ran on D3D11");
 	UseD3D11BlendedDepth();
 
-	auto dispatchCount = Util::GetScreenDispatchCount();
+	auto dispatchCount = Util::RenderDispatchCount();
 
 	{
 		CS_GPU_ZONE(globals::state->tracyCtx, "Terrain Blending - Depth Blend CS");

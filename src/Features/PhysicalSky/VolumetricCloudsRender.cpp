@@ -151,7 +151,7 @@ void PhysicalSky::ResolveVolumetricCloudFrame(VolumetricCloudRenderState& f)
 	// the display's. On D3D11 the targets are the display's size and the frame's ratio rows give the area.
 	float2 textureDim, scaled;
 	if (ORGVolumetricClouds::On()) {
-		const auto render = Util::ConvertToDynamic(Util::DisplaySize(), true);
+		const auto render = Util::RenderSize();
 		scaled = float2(std::round(render.x), std::round(render.y));
 		textureDim = RenderGraph::Frame::Vars::WorldAtRender() ? scaled : Util::DisplaySize();
 	} else {

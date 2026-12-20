@@ -58,7 +58,9 @@ namespace Util
 	/** @brief The eye the frame draws with (posAdjust): native's frame camera on the render owner, else the engine's renderer state. */
 	RE::NiPoint3 GetEyePosition();
 
-	float2 ConvertToDynamic(float2 a_size, bool a_ignoreLock = false);
+	/** @brief The size the world renders at before the upscale: the adopted RenderSize frame variable. Render owner. */
+	float2 RenderSize();
+
 
 	// Game unit conversions
 	namespace Units
@@ -144,7 +146,10 @@ namespace Util
 		uint x;
 		uint y;
 	};
-	DispatchCount GetScreenDispatchCount(bool a_dynamic = true);
+	/** @brief 8x8 thread groups that cover the render size. */
+	DispatchCount RenderDispatchCount();
+	/** @brief 8x8 thread groups that cover the display size. */
+	DispatchCount DisplayDispatchCount();
 
 	/** @brief Pixel rectangle with an inclusive minimum and an exclusive maximum. */
 	struct ScreenRect
@@ -169,13 +174,6 @@ namespace Util
 	 * @return The clamped rectangle, empty when the box is outside the view, or the whole target when it crosses the eye plane.
 	 */
 	ScreenRect ProjectBoxToScreenRect(const float3& a_center, const float3& a_halfExtent, float2 a_size);
-
-	/**
-	 * @brief Checks if dynamic resolution is currently enabled.
-	 *
-	 * @return true if dynamic resolution is enabled, false otherwise.
-	 */
-	bool IsDynamicResolution();
 
 	/**
 	 * Usage:

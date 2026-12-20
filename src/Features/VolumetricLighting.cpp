@@ -210,10 +210,10 @@ void VolumetricLighting::EarlyPrepass()
 	fullScreenX = width;
 	fullScreenY = height;
 
-	// The blur targets are allocated at the full screen size, but under dynamic resolution only
-	// the top-left render area holds valid data. Clamping and dispatching against the full size
+	// The blur targets are allocated at the full screen size, but under an upscaler only the
+	// top-left render area holds valid data. Clamping and dispatching against the full size
 	// makes the blur taps read stale pixels from outside that area along the right/bottom edges.
-	const float2 renderSize = Util::ConvertToDynamic(float2{ (float)width, (float)height });
+	const float2 renderSize = Util::RenderSize();
 
 	vlData.screenX = std::max(1, static_cast<int32_t>(renderSize.x));
 	vlData.screenY = std::max(1, static_cast<int32_t>(renderSize.y));

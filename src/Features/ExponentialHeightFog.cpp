@@ -375,9 +375,7 @@ void ExponentialHeightFog::ClearShaderCache()
 ExponentialHeightFog::GridSizes ExponentialHeightFog::ComputeGridSizes() const
 {
 	const auto& quality = globals::features::viewAtmosphere.settings;
-	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
-	float2 screenSz{ (float)graphicsState->screenWidth, (float)graphicsState->screenHeight };
-	return GridSizesFor(Util::ConvertToDynamic(screenSz), quality.nearPixelSize, quality.nearSlices, quality.middlePixelSize, quality.middleSlices);
+	return GridSizesFor(Util::RenderSize(), quality.nearPixelSize, quality.nearSlices, quality.middlePixelSize, quality.middleSlices);
 }
 
 bool ExponentialHeightFog::VolumesOn(uint32_t a_enabled, uint32_t a_volumetricFogEnabled, float a_extinctionScale, float a_fogDensity, float a_fogDensity2)

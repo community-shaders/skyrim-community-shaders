@@ -124,6 +124,12 @@ public:
 	static bool IsUpscalerSuspended();
 
 	/**
+	* @brief Whether the current frame draws the world, so its world renders at the render size and is upscaled. A frame that does
+	* not (a menu over the world, the main menu) draws at the display size.
+	*/
+	static bool FrameRendersWorld();
+
+	/**
 	* @brief Reads the window state for the frame that begins now (Renderer::Begin). The frame's description and its upscaler
 	* read the same answer, so a focus change mid-frame takes effect at the next Begin.
 	*/
@@ -242,15 +248,6 @@ public:
 	float projectionPosScaleX = 0.0f;
 	float projectionPosScaleY = 0.0f;
 
-	float dynamicResolutionWidthRatio = 1.0f;
-	float dynamicResolutionHeightRatio = 1.0f;
-
-	/**
-	* @brief The render size over the display size this frame, as ConfigureUpscaling wrote it into the engine's dynamic-resolution
-	* ratios: CS's own copy, read between ConfigureUpscaling and PostDisplay. 1 without the feature.
-	*/
-	static float2 FrameResolutionRatio();
-
 	bool depthUpscaleUseWideKernel = false;
 
 	void PostDisplay();
@@ -306,18 +303,6 @@ private:
 	struct Main_PostProcessing
 	{
 		static void thunk(RE::ImageSpaceManager* a_this, uint32_t a3, RE::RENDER_TARGET a_target, void* a_4, bool a_5);
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	struct Main_RenderPrecipitation
-	{
-		static void thunk();
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	struct BSFaceGenManager_UpdatePendingCustomizationTextures
-	{
-		static void thunk();
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 

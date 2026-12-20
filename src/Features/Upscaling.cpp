@@ -17,10 +17,12 @@
 #include "Testing/Testing.h"
 #include "Upscaling/DXVKInterop.h"
 #include "Upscaling/DxvkPresenter.h"
+#include "Upscaling/LegacyRenderScale.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"
+#include "EngineFixes/AutoDynamicResolutionFix.h"
 #include "RenderGraph/Mode.h"
 #include "RenderGraph/Native/Native.h"
 #include "EnginePorts/Scaleform/Scaleform.h"
@@ -417,14 +419,7 @@ void Upscaling::DataLoaded()
 {
 	Util::DisableVanillaTAA();
 
-	static auto fDRClampOffset = CS_ENGINE_READ(Ini, Other, RE::GetINISetting("fDRClampOffset:Display"));
-	fDRClampOffset->data.f = 0.0f;
-
-	// unk88 keeps the dynamic-resolution viewport, which rounds the 16x1 lens flare visibility target to nothing
-	const auto& effects = CS_ENGINE_READ(ImageSpace, Other, RE::ImageSpaceManager::GetSingleton())->effects;
-	const auto visibilityIndex = RE::ImageSpaceManager::GetCurrentIndex(RE::ImageSpaceManager::ISLensFlareVisibility);
-	if (visibilityIndex < effects.size() && effects[visibilityIndex])
-		effects[visibilityIndex]->unk88 = false;
+	LegacyRenderScale::DataLoaded();
 }
 
 void Upscaling::Load()
@@ -483,48 +478,6 @@ struct BSImageSpace_Init_FXAA
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
-struct FaceGen_CopyRenderTarget
-{
-	static RE::NiTexture::RendererData* thunk(RE::BSGraphics::Renderer* a_renderer, RE::RENDER_TARGET a_target, D3D11_USAGE a_usage)
-	{
-		auto source = REX::W32::AsReal(a_renderer->GetRuntimeData().renderTargets[a_target].texture);
-		if (!source) {
-			logger::error("[Upscaling] FaceGen texture copy skipped: missing source render target");
-			return nullptr;
-		}
-
-		// The render target manager is stored inline at this relocation.
-		static REL::Relocation<RE::BSGraphics::RenderTargetManager*> renderTargetManager{ REL::RelocationID(524970, 411451) };
-#if defined(SKYRIM_CROSS_VR) || defined(ENABLE_SKYRIM_AE)
-		const auto& properties = renderTargetManager->GetRenderTargetProperties(a_target);
-#else
-		const auto& properties = renderTargetManager->GetRenderTargetProperties(a_target);
-#endif
-		using CreateTexture = RE::NiTexture::RendererData*(RE::BSGraphics::Renderer*, uint32_t, uint32_t, const void*, D3D11_USAGE, DXGI_FORMAT, bool);
-		static REL::Relocation<CreateTexture> createTexture{ REL::RelocationID(75511, 77303) };
-		auto texture = createTexture(a_renderer, properties.width, properties.height, nullptr, a_usage, DXGI_FORMAT_R8G8B8A8_UNORM, false);
-		if (!texture) {
-			logger::error("[Upscaling] FaceGen texture allocation failed ({}x{}, usage {})", properties.width, properties.height, static_cast<uint32_t>(a_usage));
-			return nullptr;
-		}
-
-		if (!texture->texture || (a_usage != D3D11_USAGE_STAGING && !texture->resourceView)) {
-			logger::error("[Upscaling] FaceGen texture allocation returned incomplete resources ({}x{})", properties.width, properties.height);
-			if (texture->resourceView)
-				texture->resourceView->Release();
-			if (texture->texture)
-				texture->texture->Release();
-			delete texture;
-			return nullptr;
-		}
-
-		// The raw context takes D3D11 objects: the new texture may be an engine texture's tripwire handle (CS_ORG_ENGINE_TEXTURES).
-		globals::d3d::context->CopyResource(RenderGraph::Engine::Tripwire::Unwrap(texture->texture), RenderGraph::Engine::Tripwire::Unwrap(source));
-		return texture;
-	}
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
 void Upscaling::PostPostLoad()
 {
 	// The frame anchors run it after every late epoch: the upscaler, frame generation or the present may follow one directly.
@@ -535,25 +488,12 @@ void Upscaling::PostPostLoad()
 	// Calculates render resolution and temporal jitter.
 	stl::write_thunk_call<Main_UpdateJitter>(Util::VersionedRelocation::RendererBeginJitterCall());
 
-	// Disables the original dynamic-resolution system.
-	REL::safe_write(REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2D, 0x2D), REL::NOP5, sizeof(REL::NOP5));
-
 	// Performs upscaling between volumetric lighting and post-processing.
 	if (!RenderGraph::Engine::GraphMode())
 		stl::write_thunk_call<Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7));
 
-	// Patches facegen texture generation to not use dynamic resolution
-	const auto faceGenUpdate = REL::RelocationID(26455, 27041).address();
-	const auto faceGenCopy = faceGenUpdate + Util::VersionedRelocation::Select(0x119, 0x187, 0x19E);
-	if (Util::VersionedRelocation::IsCallTo(faceGenCopy, REL::RelocationID(75524, 77318).address())) {
-		stl::write_thunk_call<FaceGen_CopyRenderTarget>(faceGenCopy);
-	} else {
-		logger::warn("[Upscaling] FaceGen texture allocation guard not installed: unexpected copy call");
-	}
-	stl::detour_thunk<BSFaceGenManager_UpdatePendingCustomizationTextures>(faceGenUpdate);
-
-	// Prevents dynamic resolution from affecting the precipitation camera.
-	stl::write_thunk_call<Main_RenderPrecipitation>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x3A1, 0x3A1, 0x3BF));
+	// The world's start (precipitation) and full-size face textures, for the render area guest and D3D11 draw the world into.
+	LegacyRenderScale::Install();
 
 	// Forces FXAA off.
 	stl::detour_thunk<BSImageSpace_Init_FXAA>(REL::RelocationID(98974, 105626));
@@ -802,18 +742,18 @@ void GetJitterOffset(float* outX, float* outY, int32_t index, int32_t phaseCount
 	*outY = y;
 }
 
+bool Upscaling::FrameRendersWorld()
+{
+	const auto& frame = RenderGraph::Frame::Driver::Current();
+	return frame.kind == RenderGraph::Frame::Kind::World || (frame.kind == RenderGraph::Frame::Kind::FrozenWorld && frame.capture);
+}
+
 void Upscaling::ConfigureTAA()
 {
 	auto upscaleMethod = FrameUpscaleMethod();
 
 	// Force temporal AA on for every method except the explicit no-AA mode.
 	Util::SetTemporal(upscaleMethod != UpscaleMethod::kNONE);
-}
-
-float2 Upscaling::FrameResolutionRatio()
-{
-	const auto& upscaling = globals::features::upscaling;
-	return upscaling.loaded ? float2{ upscaling.dynamicResolutionWidthRatio, upscaling.dynamicResolutionHeightRatio } : float2{ 1.0f, 1.0f };
 }
 
 namespace
@@ -898,17 +838,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 		}
 	}
 
-	auto& runtimeData = a_viewport->GetRuntimeData();
-
-	runtimeData.dynamicResolutionPreviousWidthRatio = dynamicResolutionWidthRatio;
-	runtimeData.dynamicResolutionPreviousHeightRatio = dynamicResolutionHeightRatio;
-	runtimeData.dynamicResolutionWidthRatio = resolutionScale.x;
-	runtimeData.dynamicResolutionHeightRatio = resolutionScale.y;
-
-	dynamicResolutionWidthRatio = resolutionScale.x;
-	dynamicResolutionHeightRatio = resolutionScale.y;
-
-	runtimeData.dynamicResolutionLock = 1;
+	LegacyRenderScale::Configure(a_viewport, resolutionScale, { static_cast<float>(renderSize.width), static_cast<float>(renderSize.height) });
 
 	// Written every frame. Only a changed value is an event. The options are the ones the settings choose now, which the next
 	// revision carries; that revision derives its method, render size and ratios from them (Vars::RenderSize).
@@ -1051,17 +981,12 @@ void Upscaling::PostDisplay()
 		copy[1] = g_jitterCopy[1];
 	}
 
-	auto& runtimeData = viewport->GetRuntimeData();
-
-	runtimeData.dynamicResolutionPreviousWidthRatio = 1;
-	runtimeData.dynamicResolutionPreviousHeightRatio = 1;
-	runtimeData.dynamicResolutionWidthRatio = 1;
-	runtimeData.dynamicResolutionHeightRatio = 1;
-	runtimeData.dynamicResolutionLock = 1;
+	LegacyRenderScale::ResetEngine(viewport);
 
 	CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->UpdateViewPort(0, 0, 1);
 	UpdateCameraData();
-	Snapshot::FrameCamera::OnFullResolution(true);
+	Snapshot::FrameCamera::OnPastUpscale();
+	LegacyRenderScale::PastUpscale(true);
 	globals::state->RefreshBufferDim();
 }
 
@@ -1155,7 +1080,7 @@ void Upscaling::Upscale()
 		auto* depthTexture = Unwrap(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture);
 		auto* motionTexture = Unwrap(motionVector.texture);
 		const auto displaySize = Util::DisplaySize();
-		const auto renderSize = Util::ConvertToDynamic(displaySize);
+		const auto renderSize = Util::RenderSize();
 		auto result = Streamline::EvaluationResult::kFailed;
 
 		auto* upscaled = UpscaledResource();
@@ -1222,13 +1147,11 @@ void Upscaling::PerformUpscaling()
 	// Graph mode: the copy into kMAIN and the depth upscale queued above.
 	ORGUpscaling::Get().RunUpscale();
 
-	// Writes engine state: locks dynamic resolution after the upscale.
-	auto& runtimeData = CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData();
-
-	runtimeData.dynamicResolutionLock = 1;
+	LegacyRenderScale::LockEngine();
 
 	UpdateCameraData();
-	Snapshot::FrameCamera::OnFullResolution();
+	Snapshot::FrameCamera::OnPastUpscale();
+	LegacyRenderScale::PastUpscale(false);
 	globals::state->RefreshBufferDim();
 }
 
@@ -1421,17 +1344,17 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 		func(a_state);
 		jitter = { a_state->projectionPosScaleX, a_state->projectionPosScaleY };
 	}
-	// ConfigureUpscaling moves this frame's ratios into the previous ones.
-	const float previousWidth = upscaling.dynamicResolutionWidthRatio, previousHeight = upscaling.dynamicResolutionHeightRatio;
 	upscaling.ConfigureUpscaling(a_state, jitter);
 	// A frame that does not draw the world is at full size from its start: the frozen background's composite runs before PostDisplay, and
 	// with the world's ratios it would sample only the top-left part of the image.
-	const auto& frame = RenderGraph::Frame::Driver::Current();
-	const bool world = frame.kind == RenderGraph::Frame::Kind::World || (frame.kind == RenderGraph::Frame::Kind::FrozenWorld && frame.capture);
-	Snapshot::FrameCamera::Ratios ratios;
-	if (world)
-		ratios = { upscaling.dynamicResolutionWidthRatio, upscaling.dynamicResolutionHeightRatio, previousWidth, previousHeight };
+	const bool world = FrameRendersWorld();
+	if (static bool s_loggedWorld = false; world && !s_loggedWorld) {
+		s_loggedWorld = true;
+		AutoDynamicResolutionIniFix::LogEngineState("the first world frame");
+	}
+	const auto ratios = world ? LegacyRenderScale::ConfiguredRatios() : LegacyRenderScale::Ratios{};
 	Snapshot::FrameCamera::BeginRender(jitter, ratios);
+	LegacyRenderScale::BeginFrame(ratios);
 }
 
 void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
@@ -1487,7 +1410,8 @@ void Upscaling::AroundEndOfFrame(const std::function<void()>& a_effects)
 	// A world smaller than the display that the upscaler did not draw this frame: the display pair is sampled from it, and what draws after
 	// reads the display size.
 	if (ORGUpscaling::Get().RunDisplay()) {
-		Snapshot::FrameCamera::OnFullResolution();
+		Snapshot::FrameCamera::OnPastUpscale();
+		LegacyRenderScale::PastUpscale(false);
 		globals::state->RefreshBufferDim();
 	}
 
@@ -1523,31 +1447,4 @@ void Upscaling::AroundEndOfFrame(const std::function<void()>& a_effects)
 		Streamline::NoteFrameGenSkip("the game window is not the foreground window, or is minimized or being resized");
 
 	Util::SetTemporal(false);
-}
-
-void Upscaling::Main_RenderPrecipitation::thunk()
-{
-	// Graph mode's occlusion maps make no engine render call (Snapshot::PrecipitationOcclusion), so they need no lock. The unlock is still
-	// needed: ConfigureUpscaling locks dynamic resolution at the frame's start, and the world drawn after this point is scaled.
-	// Readers of the lock (ImageSpace, Util::ConvertToDynamic) would take the frame as full resolution otherwise.
-	if (RenderGraph::Engine::GraphMode()) {
-		func();
-		CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData().dynamicResolutionLock = 0;
-		Snapshot::FrameCamera::SetLocked(false);
-		return;
-	}
-	// D3D11: locks dynamic resolution in engine state around the engine's precipitation render.
-	auto& runtimeData = CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData();
-	runtimeData.dynamicResolutionLock = 1;
-	func();
-	runtimeData.dynamicResolutionLock = 0;
-}
-
-void Upscaling::BSFaceGenManager_UpdatePendingCustomizationTextures::thunk()
-{
-	// Writes engine state: locks dynamic resolution around the engine's face texture update.
-	auto& runtimeData = CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData();
-	runtimeData.dynamicResolutionLock = 1;
-	func();
-	runtimeData.dynamicResolutionLock = 0;
 }

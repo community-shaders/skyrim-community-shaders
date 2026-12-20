@@ -258,9 +258,8 @@ namespace
 			// A frame without the full sky dispatches nothing.
 			if (!raymarch || !ScreenSpaceShadows::SkyFull())
 				return;
-			// The output is render size. The dispatches take the display size and cover its dynamic area, which is the render size.
-			const auto display = RenderGraph::Frame::Revision::Adopted().Get(RenderGraph::Frame::Vars::DisplaySize());
-			const auto dispatches = globals::features::screenSpaceShadows.BuildDispatches(float2{ static_cast<float>(display.width), static_cast<float>(display.height) });
+			// The output and the dispatches cover the render size.
+			const auto dispatches = globals::features::screenSpaceShadows.BuildDispatches();
 			RaymarchLatchData data{};
 			for (std::uint32_t i = 0; i < dispatches.count; ++i)
 				data.constants[i] = dispatches.constants[i];

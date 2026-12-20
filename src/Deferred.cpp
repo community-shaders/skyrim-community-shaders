@@ -444,7 +444,7 @@ void Deferred::DeferredPasses()
 	}
 	auto [ssgi_ao, ssgi_y, ssgi_cocg, ssgi_gi_spec] = ssgi.GetOutputTextures();
 
-	auto dispatchCount = Util::GetScreenDispatchCount(true);
+	auto dispatchCount = Util::RenderDispatchCount();
 
 	auto& sss = globals::features::subsurfaceScattering;
 	if (sss.loaded) {

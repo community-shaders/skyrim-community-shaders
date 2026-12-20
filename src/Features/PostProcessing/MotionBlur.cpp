@@ -218,17 +218,6 @@ void MotionBlur::Draw(TextureInfo& inout_tex)
 		// Check for resize and update resources if needed
 		CheckAndResizeResources(inout_tex);
 
-		// Compute dynamic resolution dimensions for dispatch (without overwriting lastWidth/lastHeight
-		// which are used for resource size tracking)
-		dynamicWidth = lastWidth;
-		dynamicHeight = lastHeight;
-		if (dynamicWidth > 0 && dynamicHeight > 0) {
-			float2 res = { (float)dynamicWidth, (float)dynamicHeight };
-			res = Util::ConvertToDynamic(res);
-			dynamicWidth = (uint32_t)res.x;
-			dynamicHeight = (uint32_t)res.y;
-		}
-
 		// Update constant buffers
 		UpdateConstantBuffers();
 
@@ -516,7 +505,7 @@ void MotionBlur::ExecuteHorizontalPass()
 
 	// Dispatch horizontal pass: output is [GRID_SIZE × height], so dispatch covers grid width and full height
 	uint32_t dispatchX = (FixedGridSize + 7) / 8;
-	uint32_t dispatchY = (dynamicHeight + 7) / 8;
+	uint32_t dispatchY = (lastHeight + 7) / 8;
 	context->Dispatch(dispatchX, dispatchY, 1);
 
 	ClearComputeResources(1);
@@ -575,8 +564,8 @@ void MotionBlur::ExecuteBlurPass(TextureInfo& inout_tex)
 	SetupComputePass(blurPassShader.get(), srvs, 4, blurOutputTexture->uav.get(), blurCB);
 
 	// Dispatch blur pass at dynamic resolution (full-screen blur)
-	uint32_t dispatchX = (dynamicWidth + 7) / 8;
-	uint32_t dispatchY = (dynamicHeight + 7) / 8;
+	uint32_t dispatchX = (lastWidth + 7) / 8;
+	uint32_t dispatchY = (lastHeight + 7) / 8;
 	context->Dispatch(dispatchX, dispatchY, 1);
 
 	// Cleanup
