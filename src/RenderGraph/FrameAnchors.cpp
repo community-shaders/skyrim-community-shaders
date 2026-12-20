@@ -187,6 +187,29 @@ namespace FrameAnchors
 			return false;
 		}
 
+		/**
+		* @brief The part of a snapshot that one declared segment's graph is built from: its clients, their passes and the imports.
+		* A graph keeps what it was built from until it is replaced, and a stage that doesn't rebuild must not keep another stage's
+		* replaced clients, or the resources their descriptions own, alive.
+		*/
+		std::shared_ptr<const Snapshot> SegmentSnapshot(const Snapshot& a_full, std::uint32_t a_declared)
+		{
+			auto segment = std::make_shared<Snapshot>();
+			segment->serial = a_full.serial;
+			segment->clients = a_full.segmentClients[a_declared];
+			for (const auto& scheduled : a_full.passes)
+				if (a_full.segmentById[a_declared].contains(scheduled.client->id))
+					segment->passes.push_back(scheduled);
+			segment->imports = a_full.imports;
+			segment->segmentClients[a_declared] = a_full.segmentClients[a_declared];
+			segment->segmentClientSteps[a_declared] = a_full.segmentClientSteps[a_declared];
+			segment->sharedConstantSteps[a_declared] = a_full.sharedConstantSteps[a_declared];
+			for (std::uint32_t i = 0; i < segment->clients.size(); ++i)
+				segment->clientById.emplace(segment->clients[i]->id, i);
+			segment->segmentById[a_declared] = a_full.segmentById[a_declared];
+			return segment;
+		}
+
 		class AnchorExtension final : public org::IRenderGraphExtension
 		{
 		public:
@@ -199,8 +222,11 @@ namespace FrameAnchors
 					return;
 				const std::uint32_t epoch = a_graph.PassEpochFilter();
 				const std::uint32_t declared = DeclaredOfEpoch(epoch);
-				if (declared == kDeclared)
+				if (declared == kDeclared) {
+					snapshot.reset();
 					return;
+				}
+				snapshot = SegmentSnapshot(*snapshot, declared);
 				// Record what this graph was built from when it is installed. That is at attach for a managed build, which may be dropped,
 				// or at once for a build the host makes on the owner thread.
 				// The passes this build makes. Their revisions are part of the segment's description.
