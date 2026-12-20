@@ -90,7 +90,7 @@ namespace
 		std::uint32_t clear = 0;
 		std::uint32_t pad[2]{};
 	};
-	static_assert(sizeof(Deferred::DirectionalShadowLightData) == 272 && offsetof(ShadowLatch, lightCount) == 272 && sizeof(ShadowLatch) == 288,
+	static_assert(sizeof(Deferred::DirectionalShadowLightData) == 352 && offsetof(ShadowLatch, lightCount) == 352 && sizeof(ShadowLatch) == 368,
 		"PhysicalSky/ApShadow.hlsli's latch layout");
 
 	/** @brief What the AP shadow and the sky tail read besides their own textures: the Prepass client's key. */

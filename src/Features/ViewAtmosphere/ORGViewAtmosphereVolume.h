@@ -82,7 +82,7 @@ public:
 	std::shared_ptr<const org::LatchBlock> Latch() const;
 	const GraphResources::StructuredBuffer& LightBuffer() const;
 	static constexpr std::uint32_t kLightOffset = 0;
-	static constexpr std::uint32_t kLightBytes = 272;
+	static constexpr std::uint32_t kLightBytes = 352;
 
 	/** @brief The gate the commit opens. The client lists it. */
 	std::shared_ptr<RenderGraph::RunGate> Gate() const;

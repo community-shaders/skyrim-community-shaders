@@ -38,8 +38,8 @@ public:
 		float4x4 DistantShadowProj;
 	};
 	STATIC_ASSERT_ALIGNAS_16(DirectionalShadowLightData);
-	// Mirrored in ShadowSampling.hlsli, UpdateProbesCS.hlsl, VolumetricFogLightScatteringCS.hlsl,
-	// LightScattering.cs.hlsl and ApShadow.hlsli; a size change here must change all of them.
+	// Mirrored in Common/DirectionalShadowLightData.hlsli, and read field by field by ApShadow.hlsli's latch loader;
+	// a layout change here must change both, plus the byte counts ORG and DCLF keep for this record.
 	static_assert(sizeof(DirectionalShadowLightData) == 5 * sizeof(float4x4) + 2 * sizeof(float4));
 
 	/** @brief The targets the deferred pass draws into, in slot order: kMAIN, motion vectors, then CS's G-buffer from slot 2. */
