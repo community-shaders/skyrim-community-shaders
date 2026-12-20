@@ -357,16 +357,26 @@ void PostProcessing::ProcessSettings(json& o_json)
 
 	for (auto& feat : pipeline) {
 		if (feat && o_json.contains(feat->GetType())) {
-			if (!feat->IsAutoEnabled())
-				feat->enabled = o_json.value(feat->GetType(), json::object()).value("enabled", true);
-			json featSettings = o_json.value(feat->GetType(), json::object()).value("settings", json::object());
-			feat->LoadSettings(featSettings);
+			try {
+				if (!feat->IsAutoEnabled())
+					feat->enabled = o_json.value(feat->GetType(), json::object()).value("enabled", true);
+				json featSettings = o_json.value(feat->GetType(), json::object()).value("settings", json::object());
+				feat->LoadSettings(featSettings);
+			} catch (const json::exception& e) {
+				logger::warn("Failed to load Post Processing settings for {}: {}", feat->GetType(), e.what());
+				feat->RestoreDefaultSettings();
+			}
 		}
 	}
 
 	if (o_json.contains("cinematic_camera")) {
-		json camJson = o_json["cinematic_camera"];
-		cinematicCamera.LoadSettings(camJson);
+		try {
+			json camJson = o_json["cinematic_camera"];
+			cinematicCamera.LoadSettings(camJson);
+		} catch (const json::exception& e) {
+			logger::warn("Failed to load Post Processing cinematic camera settings: {}", e.what());
+			cinematicCamera.RestoreDefaultSettings();
+		}
 	} else {
 		cinematicCamera.RestoreDefaultSettings();
 	}
@@ -965,12 +975,14 @@ void PostProcessing::Prepass()
 
 	// Update gameISData
 	const auto ImageSpace = RE::ImageSpaceManager::GetSingleton();
+	if (!ImageSpace)
+		return;
 	const auto& iSRuntimeData = ImageSpace->GetRuntimeData();
 	imageSpaceManager->gameISData = iSRuntimeData.data;
 	if (const auto& overrideBaseData = iSRuntimeData.overrideBaseData) {
 		imageSpaceManager->gameISData.baseData = *overrideBaseData;
-	} else {
-		imageSpaceManager->gameISData.baseData = *iSRuntimeData.currentBaseData;
+	} else if (const auto& currentBaseData = iSRuntimeData.currentBaseData) {
+		imageSpaceManager->gameISData.baseData = *currentBaseData;
 	}
 }
 
