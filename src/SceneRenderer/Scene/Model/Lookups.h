@@ -204,6 +204,8 @@ namespace SceneRenderer
 		std::uint32_t pipelineCatalogGeneration = ~0u;
 		std::uint64_t pipelineInstance = 0;
 		std::vector<std::uint64_t> pipelineWitness;
+		// The used slots' keys last posted to the pipeline lane (DrawPipelines::PostUsedKeys).
+		std::vector<std::pair<PipelineKey, std::uint32_t>> postedUsedKeys;
 		// Kept so an unchanged pass allocates nothing.
 		std::vector<std::uint64_t> shadowResolvedScratch;
 		std::array<std::vector<std::uint32_t>, 5> shadowModeStates;

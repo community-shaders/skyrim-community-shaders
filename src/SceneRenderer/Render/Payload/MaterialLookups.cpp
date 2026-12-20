@@ -65,11 +65,8 @@ namespace SceneRenderer::Draws
 				entry.requested = false;
 				changed = true;
 			}
-			// Ask the lane once per key. It keeps every key.
-			if (!entry.requested) {
-				DrawPipelines::Get().RequestLighting(key, static_cast<std::uint32_t>(p));
-				entry.requested = true;
-			}
+			// The lane learns of the key from the used keys posted after the resolve.
+			entry.requested = true;
 			if (entry.setIndex != Lookups::kNone && entry.setIndex != resolved)
 				++a_lookups.generation;  // a build may hold the old index
 			changed |= entry.setIndex != resolved;
@@ -98,6 +95,22 @@ namespace SceneRenderer::Draws
 				entry.version = a_lookups.NextVersion();
 		}
 
+		/**
+		 * @brief Posts the keys of the used pipeline slots to the pipeline lane when they differ from the last posted. The lane holds
+		 * exactly these, so a key whose last slot left is released.
+		 */
+		void PostUsedKeys(const SceneTables& a_tables, LookupsResolveState& a_state)
+		{
+			auto used = std::make_unique<UsedPipelineKeys>();
+			for (std::size_t p = 0; p < a_tables.pipelines.size(); ++p)
+				if (a_tables.PipelineUsed(p))
+					used->keys.emplace_back(a_tables.pipelines[p], static_cast<std::uint32_t>(p));
+			if (used->keys == a_state.postedUsedKeys)
+				return;
+			a_state.postedUsedKeys = used->keys;
+			DrawPipelines::Get().PostUsedKeys(std::move(used));
+		}
+
 		/** @brief Resolves only the slots whose key binding or used bit moved. Every slot when the catalog or lookups instance changed. */
 		void ResolveChangedPipelineLookups(const SceneTables& a_tables, const PipelineCatalog* a_catalog, Lookups& a_lookups, LookupsResolveState& a_state)
 		{
@@ -116,6 +129,7 @@ namespace SceneRenderer::Draws
 			}
 			a_state.pipelineWitness.resize(a_tables.pipelines.size(), ~0ull);
 			a_state.pipelinesChecked += a_tables.pipelines.size();
+			const std::uint64_t resolvedBefore = a_state.pipelinesResolved;
 			for (std::size_t p = 0; p < a_tables.pipelines.size(); ++p) {
 				const std::uint32_t binding = p < a_tables.pipelineBindingVersion.size() ? a_tables.pipelineBindingVersion[p] : 0u;
 				const std::uint64_t witness = (std::uint64_t(binding) << 1) | (a_tables.PipelineUsed(p) ? 1u : 0u);
@@ -125,6 +139,9 @@ namespace SceneRenderer::Draws
 				a_state.pipelineWitness[p] = witness;
 				++a_state.pipelinesResolved;
 			}
+			// A slot's key and used bit move only through a resolve, so the used keys can change only when one ran.
+			if (a_state.pipelinesResolved != resolvedBefore)
+				PostUsedKeys(a_tables, a_state);
 		}
 	}
 

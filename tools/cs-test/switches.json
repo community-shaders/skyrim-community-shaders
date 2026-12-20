@@ -646,6 +646,16 @@
 			"description": "0: no startup pipeline step; each DCLF pipeline builds when first drawn (the pipeline manifest is still read and saved)"
 		},
 		{
+			"name": "CS_DCLF_PIPELINE_RESIDENCY",
+			"key": "dclf.pipeline_residency",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "0: every main pipeline DCLF builds stays for the session, the startup step's and those no object uses any more, instead of only the ones the scene uses"
+		},
+		{
 			"name": "CS_DCLF_PLAIN_SNOW_SPARKLE",
 			"key": "dclf.plain_snow_sparkle",
 			"type": "bool",

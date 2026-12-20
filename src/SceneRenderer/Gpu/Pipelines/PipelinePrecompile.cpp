@@ -859,6 +859,12 @@ namespace SceneRenderer
 		p.rebuild = std::move(waiting);
 	}
 
+	bool DrawPipelines::Impl::SceneResidency()
+	{
+		static const bool on = ::Switches::Value("CS_DCLF_PIPELINE_RESIDENCY") != "0";
+		return on;
+	}
+
 	void DrawPipelines::Impl::PromoteExpanded(const PipelineKey& a_key)
 	{
 		auto& expanded = precompile.expandedMain;

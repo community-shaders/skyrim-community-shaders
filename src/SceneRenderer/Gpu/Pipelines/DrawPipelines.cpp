@@ -403,6 +403,19 @@ namespace SceneRenderer
 		result.forwardRequested = forwardCounters.requested.load(std::memory_order_relaxed);
 		result.forwardReady = forwardCounters.ready.load(std::memory_order_relaxed);
 		result.forwardFailed = forwardCounters.failed.load(std::memory_order_relaxed);
+		const auto& residency = impl->lane.residency;
+		result.resident = residency.resident.load(std::memory_order_relaxed);
+		result.released = residency.released.load(std::memory_order_relaxed);
+		result.dropped = residency.dropped.load(std::memory_order_relaxed);
+		result.recreated = residency.recreated.load(std::memory_order_relaxed);
+		result.keysReleasedThrice = impl->lane.keysReleasedThrice.load(std::memory_order_relaxed);
+		result.mostReleases = impl->lane.mostReleases.load(std::memory_order_relaxed);
+		result.waits = residency.waits.load(std::memory_order_relaxed);
+		result.waitsOver1 = residency.waitsOver1.load(std::memory_order_relaxed);
+		result.waitsOver2 = residency.waitsOver2.load(std::memory_order_relaxed);
+		result.waitsOver4 = residency.waitsOver4.load(std::memory_order_relaxed);
+		result.waitMeanMs = result.waits ? static_cast<double>(residency.waitMicros.load(std::memory_order_relaxed)) / 1000.0 / result.waits : 0.0;
+		result.waitLongestMs = static_cast<double>(residency.longestWaitMicros.load(std::memory_order_relaxed)) / 1000.0;
 		return result;
 	}
 
@@ -431,16 +444,7 @@ namespace SceneRenderer
 			inputsChanged = true;
 			l.dirty = true;  // the catalog names the shadow format and the forward targets
 		}
-		// Each key once. The lane keeps them.
-		// A key the startup step asked for is in already. If the expander made it, play asking for it lists it in the manifest.
-		completions->requests.Drain([&](LightingRequest&& a_request) {
-			if (l.asked.try_emplace(a_request.key, a_request.slot).second) {
-				TryRequest(a_request.key);
-			} else {
-				PromoteExpanded(a_request.key);
-				PromoteBackground(a_request.key);
-			}
-		});
+		TakeUsedKeys();
 		completions->shadowRequests.Drain([&](ShadowRequest&& a_request) {
 			if (s.asked.try_emplace(a_request.viewKey, a_request).second) {
 				TryRequestShadow(a_request.viewKey);
@@ -612,7 +616,8 @@ namespace SceneRenderer
 		}
 		catalog->generation = l.generation;
 		catalog->revision = ++l.revision;
-		// Published only grows within a generation, so this covers every index handed out.
+		// An index is handed out only once a published version holds its pipeline, and a released key leaves the entries, so this
+		// covers every index the entries name.
 		catalog->setVersion = l.versions.published.Load();
 		const auto& s = l.shadow;
 		catalog->shadowEntries.reserve(s.entries.size());

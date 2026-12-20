@@ -178,9 +178,15 @@ namespace SceneRenderer
 		}
 	}
 
-	void DrawPipelines::RequestLighting(const PipelineKey& a_key, std::uint32_t a_slot)
+	void DrawPipelines::PostUsedKeys(std::unique_ptr<UsedPipelineKeys> a_keys)
 	{
-		impl->completions->requests.Push({ a_key, a_slot });
+		impl->usedSlot.Post(std::move(a_keys));
+		WakePipelineLane();
+	}
+
+	void DrawPipelines::WarmLighting(const PipelineKey& a_key)
+	{
+		impl->completions->warmRequests.Push(a_key);
 		WakePipelineLane();
 	}
 
@@ -214,6 +220,11 @@ namespace SceneRenderer
 		auto& l = lane;
 		if (l.entries.contains(a_key))
 			return;  // requested, or failed for good
+		// A key parked before its last scene user left is not built for nobody. The next scene use asks again.
+		if (!l.used.contains(a_key) && !precompile.main.contains(a_key) && !l.warming.contains(a_key) && SceneResidency()) {
+			l.asked.erase(a_key);
+			return;
+		}
 		const auto* input = l.input.get();
 		const auto family = KeyFamily(a_key.rasterFlags);
 		const bool member = family != Api::ProgramFamily::Count;
@@ -228,8 +239,10 @@ namespace SceneRenderer
 		if (member && Extensions::FamilyRules(a_key.rasterFlags).deferredRanges)
 			return TryRequestDeferred(a_key, slot);
 		// A build here is one the precompile missed. Each is logged with its key, slot and nearest relative to find the gap.
-		// The startup pipeline step's keys are not: they build before play.
+		// The startup pipeline step's keys are not: they build before play. Nor is a key built before and released: it comes back
+		// from warm caches.
 		const bool startup = precompile.main.contains(a_key);
+		const bool warmed = l.warmed.contains(a_key);
 		std::uint8_t onDemand = 0;
 		bool programFailed = false;
 		const auto* shader = member ? static_cast<const RE::BSShader*>(input->familySource[f]) : input->lighting;
@@ -332,7 +345,7 @@ namespace SceneRenderer
 		l.counters.requested.fetch_add(1, std::memory_order_relaxed);
 		if (member)
 			l.programFamilyCounters[f].requested.fetch_add(1, std::memory_order_relaxed);
-		if (!startup)
+		if (!startup && !warmed)
 			LogOnDemandBuild(a_key, family, slot);
 	}
 
@@ -356,10 +369,14 @@ namespace SceneRenderer
 			if (found == l.entries.end())
 				return;
 			auto& entry = found->second;
+			// A key released while building and asked for again builds twice. The first build in is the one admitted.
+			if (entry.slot != kNotReady)
+				return;
 			l.dirty = true;
 			if (!artifact) {
 				entry.failed = true;
 				++l.failedEntries;
+				l.usedSince.erase(key);
 				// An expanded key may well not build. The startup step lists it as unbuildable and counts it in its summary.
 				if (precompile.expandedMain.contains(key))
 					return;
@@ -375,29 +392,64 @@ namespace SceneRenderer
 						key.vertexLayout, artifact.error);
 				return;
 			}
+			l.warmed.insert(key);
+			l.warming.erase(key);
+			// No object in the scene uses it: its build warmed the driver's caches, and the pipeline goes. No GPU work ever saw it,
+			// so it is destroyed here. A scene that asks for it later builds it again from those caches.
+			if (!l.used.contains(key) && SceneResidency()) {
+				if (precompile.main.erase(key))
+					precompile.built.fetch_add(1, std::memory_order_relaxed);
+				l.entries.erase(found);
+				l.asked.erase(key);
+				l.residency.dropped.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
 			const auto* built = static_cast<const Built*>(artifact.payload.get());
-			entry.slot = static_cast<std::uint32_t>(l.setPipelines.size());
-			IndexMainBuilt(entry.slot, *built);
-			l.setPipelines.push_back(artifact.payload);
-			l.setSlots.push_back(RegisterLive(a_done.live, artifact.payload));
-			l.usage.push_back(built->usage);
-			l.constantTables.push_back(built->tables);
+			std::uint32_t index;
+			if (!l.freeIndices.empty()) {
+				index = l.freeIndices.back();
+				l.freeIndices.pop_back();
+				l.setPipelines[index] = artifact.payload;
+				l.setSlots[index] = RegisterLive(a_done.live, artifact.payload);
+				l.usage[index] = built->usage;
+				l.constantTables[index] = built->tables;
+			} else {
+				index = static_cast<std::uint32_t>(l.setPipelines.size());
+				l.setPipelines.push_back(artifact.payload);
+				l.setSlots.push_back(RegisterLive(a_done.live, artifact.payload));
+				l.usage.push_back(built->usage);
+				l.constantTables.push_back(built->tables);
+			}
+			entry.slot = index;
+			IndexMainBuilt(index, *built);
+			++l.setSerial;
 		});
-		const auto admitted = static_cast<std::uint32_t>(l.setPipelines.size());
-		if (!admitted)
+		l.residency.resident.store(ResidentMain(), std::memory_order_relaxed);
+		if (l.setSerial == 0)
 			return;
-		const auto published = PublishAdmitted(l, l.versions, admitted, "indirect pipeline sets", [&](SetVersion& a_version) {
-			if (!ApplyClasses(a_version, admitted))
+		const auto published = PublishAdmitted(l, l.versions, l.setSerial, "indirect pipeline sets", [&](SetVersion& a_version) {
+			if (!ApplyClasses(a_version))
 				return false;
-			a_version.pipelines.assign(l.setPipelines.begin(), l.setPipelines.begin() + admitted);
-			a_version.zGroupOf.assign(l.zGroupOf.begin(), l.zGroupOf.begin() + admitted);
-			// A group's first pipeline is admitted before any other of it, so the groups below admitted are a prefix.
-			const auto groups = static_cast<std::size_t>(std::ranges::lower_bound(l.zGroupFirst, admitted) - l.zGroupFirst.begin());
-			a_version.zGroupFirst.assign(l.zGroupFirst.begin(), l.zGroupFirst.begin() + static_cast<std::ptrdiff_t>(groups));
+			a_version.pipelines = l.setPipelines;
+			a_version.zGroupOf = l.zGroupOf;
+			a_version.zGroupOf.resize(l.setPipelines.size(), kNoZGroup);
+			a_version.zGroupFirst = l.zGroupFirst;
 			return true;
 		}, [&](const PipelineKey& a_key) {
 			if (const auto family = KeyFamily(a_key.rasterFlags); family != Api::ProgramFamily::Count)
 				l.programFamilyCounters[static_cast<std::size_t>(family)].ready.fetch_add(1, std::memory_order_relaxed);
+			if (const auto since = l.usedSince.find(a_key); since != l.usedSince.end()) {
+				const auto micros = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - since->second).count());
+				l.usedSince.erase(since);
+				auto& r = l.residency;
+				r.waits.fetch_add(1, std::memory_order_relaxed);
+				r.waitMicros.fetch_add(micros, std::memory_order_relaxed);
+				r.waitsOver1.fetch_add(micros > 16667 ? 1u : 0u, std::memory_order_relaxed);
+				r.waitsOver2.fetch_add(micros > 33333 ? 1u : 0u, std::memory_order_relaxed);
+				r.waitsOver4.fetch_add(micros > 66667 ? 1u : 0u, std::memory_order_relaxed);
+				if (micros > r.longestWaitMicros.load(std::memory_order_relaxed))
+					r.longestWaitMicros.store(micros, std::memory_order_relaxed);
+			}
 		});
 		if (published == Versions<SetVersion>::PublishResult::Published && DCLF::Diagnostics::Observe().parity)
 			if (const auto version = l.versions.published.Load())
@@ -405,20 +457,147 @@ namespace SceneRenderer
 					CheckClasses(*version);
 	}
 
+	std::uint32_t DrawPipelines::Impl::ResidentMain() const
+	{
+		return static_cast<std::uint32_t>(lane.setPipelines.size() - lane.freeIndices.size());
+	}
+
+	void DrawPipelines::Impl::TakeUsedKeys()
+	{
+		auto used = usedSlot.Take();
+		if (!used)
+			return;
+		auto& l = lane;
+		ankerl::unordered_dense::map<PipelineKey, std::uint32_t, PipelineKeyHash> next;
+		next.reserve(used->keys.size());
+		for (const auto& [key, slot] : used->keys)
+			next.try_emplace(key, slot);
+		std::vector<PipelineKey> left;
+		for (const auto& [key, slot] : l.used)
+			if (!next.contains(key))
+				left.push_back(key);
+		l.used = std::move(next);
+		for (const auto& key : left) {
+			l.usedSince.erase(key);
+			if (SceneResidency())
+				ReleaseMain(key);
+		}
+		const auto now = std::chrono::steady_clock::now();
+		// A warming key is built once and dropped unless the scene uses it by then.
+		completions->warmRequests.Drain([&](PipelineKey&& a_key) {
+			if (l.warmed.contains(a_key) || l.asked.contains(a_key))
+				return;
+			l.asked.try_emplace(a_key, ~0u);
+			l.warming.insert(a_key);
+			TryRequest(a_key);
+		});
+		// Each key once while the scene uses it. A key the startup step asked for is in already; if the expander made it, play asking
+		// for it lists it in the manifest.
+		for (const auto& [key, slot] : l.used) {
+			const auto entry = l.entries.find(key);
+			if (precompile.pending.load(std::memory_order_relaxed) == false && (entry == l.entries.end() || (entry->second.index == kNotReady && !entry->second.failed)))
+				l.usedSince.try_emplace(key, now);
+			if (l.asked.try_emplace(key, slot).second) {
+				PromoteExpanded(key);
+				if (l.warmed.contains(key))
+					l.residency.recreated.fetch_add(1, std::memory_order_relaxed);
+				TryRequest(key);
+			} else {
+				PromoteExpanded(key);
+				PromoteBackground(key);
+			}
+		}
+	}
+
+	void DrawPipelines::Impl::ReleaseMain(const PipelineKey& a_key)
+	{
+		auto& l = lane;
+		// Asking again requests it again.
+		const auto asked = l.asked.find(a_key);
+		const std::uint32_t slot = asked != l.asked.end() ? asked->second : ~0u;
+		if (asked != l.asked.end())
+			l.asked.erase(asked);
+		const auto found = l.entries.find(a_key);
+		// A failed key keeps its verdict. One still building is dropped when its build comes in. A parked one is dropped when retried.
+		if (found == l.entries.end() || found->second.failed)
+			return;
+		const std::uint32_t index = found->second.slot;
+		l.entries.erase(found);
+		if (index == kNotReady)
+			return;
+		const auto* built = static_cast<const Built*>(l.setPipelines[index].get());
+		if (index < l.classOf.size() && l.classOf[index] != kNoSetClass) {
+			const std::uint32_t c = l.classOf[index] >> kSetClassShift, position = l.classOf[index] & kSetClassIndexMask;
+			l.classMembers[c][position] = kFreeMember;
+			l.classFree[c].push_back(position);
+			l.classOf[index] = kNoSetClass;
+		}
+		if (index < l.zGroupOf.size() && l.zGroupOf[index] != kNoZGroup) {
+			const std::uint32_t group = std::exchange(l.zGroupOf[index], kNoZGroup);
+			if (--l.zGroupMembers[group] == 0) {
+				l.zGroups.erase(l.zGroupKeys[group]);
+				l.zGroupFirst[group] = kNoZGroup;
+				l.freeZGroups.push_back(group);
+				l.counters.zPipelines.fetch_sub(1, std::memory_order_relaxed);
+				if (built && built->zKey.pixel == 0)
+					l.counters.zDepthOnly.fetch_sub(1, std::memory_order_relaxed);
+			} else if (l.zGroupFirst[group] == index) {
+				// Every member builds the group's depth pipeline, so any other member's serves.
+				const auto other = std::ranges::find(l.zGroupOf, group);
+				l.zGroupFirst[group] = static_cast<std::uint32_t>(other - l.zGroupOf.begin());
+			}
+		}
+		l.setPipelines[index] = {};
+		l.setSlots[index] = {};
+		l.usage[index] = {};
+		l.constantTables[index] = {};
+		l.freeIndices.push_back(index);
+		++l.setSerial;
+		l.dirty = true;
+		l.residency.released.fetch_add(1, std::memory_order_relaxed);
+		auto& releases = l.releases[a_key];
+		const auto now = std::chrono::steady_clock::now();
+		const std::uint32_t times = ++releases.count;
+		if (times == 3) {
+			l.keysReleasedThrice.fetch_add(1, std::memory_order_relaxed);
+			static std::uint32_t logged = 0;
+			if (logged++ < 24)
+				logger::info("[DCLF] pipeline residency: {} released a third time, {:.0f} ms after the last; its slot {}", DescribeKey(a_key),
+					std::chrono::duration<double, std::milli>(now - releases.last).count(), slot);
+		}
+		releases.last = now;
+		if (times > l.mostReleases.load(std::memory_order_relaxed))
+			l.mostReleases.store(times, std::memory_order_relaxed);
+	}
+
 	void DrawPipelines::Impl::IndexMainBuilt(std::uint32_t a_index, const Built& a_built)
 	{
 		auto& l = lane;
-		const auto [group, added] = l.zGroups.try_emplace(a_built.zKey, static_cast<std::uint32_t>(l.zGroupFirst.size()));
+		const auto [group, added] = l.zGroups.try_emplace(a_built.zKey, kNoZGroup);
 		if (added) {
-			l.zGroupFirst.push_back(a_index);
+			if (!l.freeZGroups.empty()) {
+				group->second = l.freeZGroups.back();
+				l.freeZGroups.pop_back();
+			} else {
+				group->second = static_cast<std::uint32_t>(l.zGroupFirst.size());
+				l.zGroupFirst.push_back(kNoZGroup);
+				l.zGroupMembers.push_back(0);
+				l.zGroupKeys.emplace_back();
+			}
+			l.zGroupFirst[group->second] = a_index;
+			l.zGroupKeys[group->second] = a_built.zKey;
 			l.counters.zPipelines.fetch_add(1, std::memory_order_relaxed);
 			if (a_built.zKey.pixel == 0)
 				l.counters.zDepthOnly.fetch_add(1, std::memory_order_relaxed);
 		}
-		l.zGroupOf.push_back(group->second);
+		++l.zGroupMembers[group->second];
+		if (l.zGroupOf.size() <= a_index)
+			l.zGroupOf.resize(std::size_t(a_index) + 1, kNoZGroup);
+		l.zGroupOf[a_index] = group->second;
+		l.classOf.resize(std::max<std::size_t>(l.classOf.size(), std::size_t(a_index) + 1), kNoSetClass);
 		// A deferred key draws only its range pipelines, which plain draws bind by handle, so it joins no state class.
 		if (a_built.deferredOnly) {
-			l.classOf.resize(std::max<std::size_t>(l.classOf.size(), std::size_t(a_index) + 1), kNoSetClass);
+			l.classOf[a_index] = kNoSetClass;
 			return;
 		}
 		AdmitToClass(a_built, a_index);
@@ -427,18 +606,24 @@ namespace SceneRenderer
 	void DrawPipelines::Impl::ReindexMainSet()
 	{
 		auto& l = lane;
-		l.zGroupOf.clear();
+		l.zGroupOf.assign(l.setPipelines.size(), kNoZGroup);
 		l.zGroupFirst.clear();
+		l.zGroupMembers.clear();
+		l.zGroupKeys.clear();
+		l.freeZGroups.clear();
 		l.zGroups.clear();
-		l.classOf.clear();
+		l.classOf.assign(l.setPipelines.size(), kNoSetClass);
 		l.classMembers.clear();
+		l.classFree.clear();
 		l.classIndex.clear();
 		l.stateClasses.store(0, std::memory_order_relaxed);
 		l.largestClass.store(0, std::memory_order_relaxed);
 		l.counters.zPipelines.store(0, std::memory_order_relaxed);
 		l.counters.zDepthOnly.store(0, std::memory_order_relaxed);
 		for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(l.setPipelines.size()); ++i)
-			IndexMainBuilt(i, *static_cast<const Built*>(l.setPipelines[i].get()));
+			if (l.setPipelines[i])
+				IndexMainBuilt(i, *static_cast<const Built*>(l.setPipelines[i].get()));
+		++l.setSerial;
 	}
 
 	void DrawPipelines::Impl::AdmitToClass(const Built& a_built, std::uint32_t a_index)
@@ -446,29 +631,47 @@ namespace SceneRenderer
 		auto& l = lane;
 		const auto [found, added] = l.classIndex.try_emplace(a_built.stateClass, static_cast<std::uint32_t>(l.classMembers.size()));
 		const std::uint32_t c = found->second;
-		if (added)
+		if (added) {
 			l.classMembers.emplace_back();
+			l.classFree.emplace_back();
+		}
 		auto& members = l.classMembers[c];
-		l.classOf.resize(std::max<std::size_t>(l.classOf.size(), std::size_t(a_index) + 1), kNoSetClass);
-		l.classOf[a_index] = (c << kSetClassShift) | static_cast<std::uint32_t>(members.size());
-		members.push_back(a_index);
+		auto& free = l.classFree[c];
+		std::uint32_t position;
+		if (!free.empty()) {
+			position = free.back();
+			free.pop_back();
+			members[position] = a_index;
+		} else {
+			position = static_cast<std::uint32_t>(members.size());
+			members.push_back(a_index);
+		}
+		l.classOf[a_index] = (c << kSetClassShift) | position;
 		l.stateClasses.store(static_cast<std::uint32_t>(l.classMembers.size()), std::memory_order_relaxed);
 		l.largestClass.store(std::max(l.largestClass.load(std::memory_order_relaxed), static_cast<std::uint32_t>(members.size())), std::memory_order_relaxed);
 	}
 
-	bool DrawPipelines::Impl::ApplyClasses(SetVersion& a_version, std::uint32_t a_admitted)
+	bool DrawPipelines::Impl::ApplyClasses(SetVersion& a_version)
 	{
 		auto& l = lane;
 		// Each state class gets its own sets and signatures, since a set's pipelines may differ only in their shaders.
-		// Without device-generated commands the classes only count members.
+		// Without device-generated commands the classes only count positions.
 		a_version.classes.resize(l.classMembers.size());
 		for (std::size_t c = 0; c < l.classMembers.size(); ++c) {
 			const auto& members = l.classMembers[c];
 			auto& sets = a_version.classes[c];
-			const auto count = static_cast<std::uint32_t>(std::ranges::lower_bound(members, a_admitted) - members.begin());
+			const auto live = std::ranges::find_if(members, [](std::uint32_t a_member) { return a_member != kFreeMember; });
+			// Every member left. No draw names the class, so its sets go with this version.
+			if (live == members.end()) {
+				sets = {};
+				continue;
+			}
+			const auto count = static_cast<std::uint32_t>(members.size());
+			// A free position draws nothing. It holds a live member, so the set never names a destroyed pipeline.
+			const auto memberAt = [&](std::uint32_t a_position) { return members[a_position] != kFreeMember ? members[a_position] : *live; };
 			for (std::uint32_t variant = 0; deviceGenerated && variant < kVariantCount; ++variant) {
-				const auto handleOf = [&](std::uint32_t a_member) {
-					return static_cast<const Built*>(l.setPipelines[members[a_member]].get())->pipelines[variant]->GetHandle();
+				const auto handleOf = [&](std::uint32_t a_position) {
+					return static_cast<const Built*>(l.setPipelines[memberAt(a_position)].get())->pipelines[variant]->GetHandle();
 				};
 				const auto name = fmt::format("DCLF indirect pipelines class {}{}", c, variant == kDepthVariant ? " (depth)" : "");
 				// Most classes hold few pipelines, so sets are sized to fit. Nothing else references this version, so an outgrown set is just remade.
@@ -476,17 +679,17 @@ namespace SceneRenderer
 					sets.signatures[variant] = {};
 					sets.sets[variant] = {};
 				}
-				if (!sets.sets[variant])
+				if (!sets.sets[variant]) {
 					sets.capacity[variant] = std::min(std::bit_ceil(std::max(count, kFirstClassSetPipelines)), kMaxPipelines);
-				if (!ApplyToSet(sets.sets[variant], sets.applied, count, sets.capacity[variant], name.c_str(), handleOf, [&] { return CreateSignature(sets, variant); }))
+					sets.initial[variant] = l.setPipelines[memberAt(0)];
+				}
+				if (!ApplyToSet(sets.sets[variant], sets.written[variant], count, sets.capacity[variant], name.c_str(), handleOf, [&] { return CreateSignature(sets, variant); }))
 					return false;
-				auto& written = sets.written[variant];
-				for (auto m = static_cast<std::uint32_t>(written.size()); m < count; ++m)
-					written.push_back(handleOf(m));
 			}
 			sets.applied = count;
 		}
-		a_version.classOf.assign(l.classOf.begin(), l.classOf.begin() + a_admitted);
+		a_version.classOf = l.classOf;
+		a_version.classOf.resize(l.setPipelines.size(), kNoSetClass);
 		return true;
 	}
 
@@ -495,16 +698,19 @@ namespace SceneRenderer
 		std::vector<std::uint8_t>& a_seen, Check&& a_check)
 	{
 		const auto& sets = a_version.classes[a_class];
-		const std::uint32_t applied = a_version.applied;
+		const auto pipelines = static_cast<std::uint32_t>(a_version.pipelines.size());
 		auto builtOf = [&](std::uint32_t a_index) {
-			return a_index < a_version.pipelines.size() ? static_cast<const Built*>(a_version.pipelines[a_index].get()) : nullptr;
+			return a_index < pipelines ? static_cast<const Built*>(a_version.pipelines[a_index].get()) : nullptr;
 		};
-		const Built* initial = a_members.empty() ? nullptr : builtOf(a_members[0]);
+		// Every position is checked against the set's initial pipeline, which free positions also hold.
+		const Built* initial = static_cast<const Built*>(sets.initial[0].get());
 		for (std::uint32_t i = 0; i < sets.applied && i < a_members.size(); ++i) {
 			const std::uint32_t member = a_members[i];
+			if (member == kFreeMember)
+				continue;
 			const Built* built = builtOf(member);
-			a_check(member < applied && built, [&] { return fmt::format("class {} index {}: member {} past the version's {} pipelines", a_class, i, member, applied); });
-			if (member >= applied || !built)
+			a_check(built != nullptr, [&] { return fmt::format("class {} index {}: member {} is not among the version's {} pipelines", a_class, i, member, pipelines); });
+			if (!built)
 				continue;
 			++a_seen[member];
 			const std::uint32_t word = (a_class << kSetClassShift) | i;
@@ -513,10 +719,10 @@ namespace SceneRenderer
 				return fmt::format("pipeline {} at class {} index {}: class word {:#x}, expected {:#x}", member, a_class, i, stored, word);
 			});
 			// The bug this guards against: a pipeline in a set whose initial pipeline has different fixed-function state.
-			if (initial && i != 0) {
+			if (initial && initial != built) {
 				KeyDifference fields;
 				a_check(SameState(built->stateClass, initial->stateClass, &fields), [&] {
-					return fmt::format("pipeline {} (class {} index {}) differs from the class's initial pipeline {}: {}", member, a_class, i, a_members[0], fields.fields);
+					return fmt::format("pipeline {} (class {} index {}) differs from the class's initial pipeline: {}", member, a_class, i, fields.fields);
 				});
 			}
 			for (std::uint32_t v = 0; v < kVariantCount; ++v) {
@@ -536,7 +742,7 @@ namespace SceneRenderer
 	{
 		auto& l = lane;
 		auto& parity = l.classParity;
-		const std::uint32_t applied = a_version.applied;
+		const auto pipelines = static_cast<std::uint32_t>(a_version.pipelines.size());
 		std::uint32_t logged = 0;
 		auto check = [&](bool a_equal, auto&& a_describe) {
 			if (a_equal) {
@@ -546,45 +752,48 @@ namespace SceneRenderer
 			const std::string text = a_describe();
 			parity.Check(false, [&] { return text; });
 			if (logged++ < kMaxLoggedFailures)
-				logger::warn("[DCLF] set class parity (version of {} pipelines, {} classes): {} <- SET CLASS", applied, a_version.classes.size(), text);
+				logger::warn("[DCLF] set class parity (version of {} indices, {} classes): {} <- SET CLASS", pipelines, a_version.classes.size(), text);
 		};
-		check(a_version.pipelines.size() == applied && a_version.classOf.size() == applied && a_version.classes.size() <= l.classMembers.size(),
-			[&] { return fmt::format("the version holds {} pipelines and {} class words for {} applied, {} classes of the lane's {}", a_version.pipelines.size(),
-					  a_version.classOf.size(), applied, a_version.classes.size(), l.classMembers.size()); });
-		std::vector<std::uint8_t> seen(applied, 0);
-		// Deferred keys are in no class, and count as their own members.
+		check(a_version.classOf.size() == pipelines && a_version.classes.size() <= l.classMembers.size(),
+			[&] { return fmt::format("the version holds {} class words for {} indices, {} classes of the lane's {}", a_version.classOf.size(), pipelines,
+					  a_version.classes.size(), l.classMembers.size()); });
+		std::vector<std::uint8_t> seen(pipelines, 0);
+		// Deferred keys and free indices are in no class.
+		std::vector<std::uint8_t> classless(pipelines, 0);
+		std::uint64_t expected = 0;
+		for (std::uint32_t g = 0; g < pipelines; ++g) {
+			const auto* built = static_cast<const Built*>(a_version.pipelines[g].get());
+			classless[g] = !built || built->deferredOnly ? 1 : 0;
+			expected += classless[g] ? 0u : 1u;
+		}
 		std::uint64_t members = 0;
-		std::vector<std::uint8_t> deferred(applied, 0);
-		for (std::uint32_t g = 0; g < applied && g < a_version.pipelines.size(); ++g)
-			if (static_cast<const Built*>(a_version.pipelines[g].get())->deferredOnly) {
-				deferred[g] = 1;
-				++members;
-			}
 		ankerl::unordered_dense::map<StateClassKey, std::uint32_t, StateClassHash, StateClassEqual> initials;
 		for (std::uint32_t c = 0; c < a_version.classes.size() && c < l.classMembers.size(); ++c) {
 			const auto& sets = a_version.classes[c];
 			const auto& classMembers = l.classMembers[c];
-			members += sets.applied;
-			check(sets.applied <= classMembers.size() && sets.applied > 0, [&] {
-				return fmt::format("class {} applies {} pipelines of its {} members", c, sets.applied, classMembers.size());
+			const auto live = static_cast<std::uint32_t>(std::ranges::count_if(classMembers, [](std::uint32_t a_member) { return a_member != kFreeMember; }));
+			members += live;
+			if (!live) {
+				check(sets.applied == 0 && !sets.sets[0] && !sets.sets[1], [&] { return fmt::format("class {} has no members and still has sets", c); });
+				continue;
+			}
+			check(sets.applied == classMembers.size(), [&] {
+				return fmt::format("class {} applies {} positions of its {}", c, sets.applied, classMembers.size());
 			});
 			for (std::uint32_t v = 0; v < kVariantCount; ++v)
-				check(sets.written[v].size() == sets.applied && sets.sets[v] && sets.signatures[v], [&] {
-					return fmt::format("class {} variant {}: {} handles written for {} applied, set {}, signature {}", c, v, sets.written[v].size(), sets.applied,
-						sets.sets[v] ? "made" : "missing", sets.signatures[v] ? "made" : "missing");
+				check(sets.written[v].size() == sets.applied && sets.sets[v] && sets.signatures[v] && sets.initial[v], [&] {
+					return fmt::format("class {} variant {}: {} handles written for {} applied, set {}, signature {}, initial {}", c, v, sets.written[v].size(), sets.applied,
+						sets.sets[v] ? "made" : "missing", sets.signatures[v] ? "made" : "missing", sets.initial[v] ? "held" : "missing");
 				});
-			if (!classMembers.empty() && classMembers[0] < a_version.pipelines.size()) {
-				const auto inserted = initials.try_emplace(static_cast<const Built*>(a_version.pipelines[classMembers[0]].get())->stateClass, c);
-				check(inserted.second, [&] {
-					const std::uint32_t other = inserted.first->second;
-					return fmt::format("classes {} and {} have equal state (their initial pipelines {} and {})", other, c, l.classMembers[other][0], classMembers[0]);
-				});
+			if (const auto* initial = static_cast<const Built*>(sets.initial[0].get())) {
+				const auto inserted = initials.try_emplace(initial->stateClass, c);
+				check(inserted.second, [&] { return fmt::format("classes {} and {} have equal state", inserted.first->second, c); });
 			}
 			CheckClassMembers(a_version, c, classMembers, seen, check);
 		}
-		check(members == applied, [&] { return fmt::format("the classes apply {} pipelines in all, the version {}", members, applied); });
-		for (std::uint32_t g = 0; g < applied; ++g)
-			check(seen[g] == (deferred[g] ? 0 : 1), [&] {
+		check(members == expected, [&] { return fmt::format("the classes hold {} pipelines in all, the version {}", members, expected); });
+		for (std::uint32_t g = 0; g < pipelines; ++g)
+			check(seen[g] == (classless[g] ? 0 : 1), [&] {
 				return fmt::format("pipeline {} is in {} classes (class word {:#x})", g, seen[g], g < a_version.classOf.size() ? a_version.classOf[g] : kNoSetClass);
 			});
 		l.classParityChecks.store(parity.checks, std::memory_order_relaxed);
@@ -949,7 +1158,7 @@ namespace SceneRenderer
 		l.counters.requested.fetch_add(1, std::memory_order_relaxed);
 		l.programFamilyCounters[f].requested.fetch_add(1, std::memory_order_relaxed);
 		// A key the manifest listed was requested by the startup step and waited for a world frame's range states.
-		if (!precompile.listedDeferred.contains(a_key))
+		if (!precompile.listedDeferred.contains(a_key) && !l.warmed.contains(a_key))
 			LogOnDemandBuild(a_key, family, a_slot);
 	}
 
@@ -1051,8 +1260,15 @@ namespace SceneRenderer
 		state.zPipelines.reserve(version->zGroupFirst.size());
 		state.zAlphaTested.reserve(version->zGroupFirst.size());
 		for (const auto first : version->zGroupFirst) {
+			// A free group names no pipeline, and no index names it.
+			const auto* built = first < version->pipelines.size() ? static_cast<const DrawPipelines::Impl::Built*>(version->pipelines[first].get()) : nullptr;
+			if (!built) {
+				state.zPipelines.emplace_back();
+				state.zAlphaTested.push_back(0);
+				state.zMarkPipelines.emplace_back();
+				continue;
+			}
 			// Effect pipelines have no Z-prepass pipeline.
-			const auto* built = static_cast<const DrawPipelines::Impl::Built*>(version->pipelines[first].get());
 			const auto& pulledDepth = built->pulledDepth;
 			state.zPipelines.push_back(pulledDepth ? pulledDepth->GetHandle() : decltype(pulledDepth->GetHandle()){});
 			state.zAlphaTested.push_back(built->zKey.pixel != 0 ? 1 : 0);
@@ -1063,11 +1279,25 @@ namespace SceneRenderer
 		// Only a deferred family's keys have deferred pipelines, so without one these stay empty and cost nothing.
 		bool anyDeferred = false;
 		for (const auto& payload : version->pipelines)
-			for (const auto& pipeline : static_cast<const DrawPipelines::Impl::Built*>(payload.get())->pulledDeferred)
-				anyDeferred = anyDeferred || pipeline;
+			if (payload)
+				for (const auto& pipeline : static_cast<const DrawPipelines::Impl::Built*>(payload.get())->pulledDeferred)
+					anyDeferred = anyDeferred || pipeline;
 		state.colour.reserve(version->pipelines.size());
 		state.depth.reserve(version->pipelines.size());
 		for (const auto& payload : version->pipelines) {
+			// A free index draws nothing: null handles keep the arrays by index.
+			if (!payload) {
+				state.colour.emplace_back();
+				state.depth.emplace_back();
+				state.plainColour.emplace_back();
+				state.plainDepth.emplace_back();
+				if (anyDeferred)
+					for (std::size_t r = 0; r < Api::kDeferredRanges; ++r) {
+						state.deferred[r].emplace_back();
+						state.deferredStencil[r].push_back(0);
+					}
+				continue;
+			}
 			const auto* built = static_cast<const DrawPipelines::Impl::Built*>(payload.get());
 			const auto& colour = built->pipelines[kColorVariant];
 			state.colour.push_back(colour ? colour->GetHandle() : decltype(colour->GetHandle()){});
@@ -1111,9 +1341,12 @@ namespace SceneRenderer
 		if (a_setIndex >= version.zGroupOf.size())
 			return false;
 		const std::uint32_t group = version.zGroupOf[a_setIndex];
-		if (group >= version.zGroupFirst.size())
+		if (group >= version.zGroupFirst.size() || version.zGroupFirst[group] >= version.pipelines.size())
 			return false;
-		const auto& pulledDepth = static_cast<const DrawPipelines::Impl::Built*>(version.pipelines[version.zGroupFirst[group]].get())->pulledDepth;
+		const auto* built = static_cast<const DrawPipelines::Impl::Built*>(version.pipelines[version.zGroupFirst[group]].get());
+		if (!built)
+			return false;
+		const auto& pulledDepth = built->pulledDepth;
 		return pulledDepth && pulledDepth->GetHandle().valid();
 	}
 
@@ -1129,6 +1362,8 @@ namespace SceneRenderer
 			out.version = version;
 			ankerl::unordered_dense::set<const std::byte*> stages;
 			for (const auto first : version->zGroupFirst) {
+				if (first >= version->pipelines.size() || !version->pipelines[first])
+					continue;
 				const auto& built = *static_cast<const Impl::Built*>(version->pipelines[first].get());
 				if (!built.pulledDepth)
 					continue;
