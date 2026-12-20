@@ -30,7 +30,7 @@
         "SubsurfaceScattering": 29,
         "TerrainBlending": 1,
         "TerrainShadows": 1,
-        "TerrainVariation": 2,
+        "TerrainVariation": 1,
         "TreeWind": 22,
         "TruePBR": 3,
         "Upscaling": 15,

@@ -22,6 +22,8 @@ DEFAULT_FEATURES_DIR = PROJECT_ROOT / "features"
 DEFAULT_FEATURE_HEADERS_DIR = PROJECT_ROOT / "src/Features"
 DEFAULT_NEXUS_BASE_URL = "https://www.nexusmods.com/skyrimspecialedition/mods/"
 DEFAULT_SHADER_TYPES = (".ini", ".hlsl", ".hlsli")
+# Core shaders can call into these, so a stale feature archive breaks compilation.
+SHADER_SOURCE_TYPES = (".hlsl", ".hlsli")
 
 # Regex patterns for feature metadata extraction (all DRY, only here)
 RE_MOD_ID = re.compile(r'MOD_ID\s*=\s*"([^"]+)"')
@@ -328,7 +330,9 @@ def get_changed_files(feature_path, base_ref, file_types=None):
         ).decode("utf-8")
         changes = []
         for line in output.splitlines():
-            status, file = line.split(maxsplit=1)
+            # Renames/copies list "old<TAB>new"; keep the destination path.
+            fields = line.split("\t")
+            status, file = fields[0], fields[-1]
             ext = os.path.splitext(file)[1].lower()
             if ext in file_types:
                 changes.append((status, file))
@@ -619,7 +623,8 @@ def detect_pr_base():
     print(f"Falling back to {DEFAULT_PR_BASE_REF} for PR base.", file=sys.stderr)
     return DEFAULT_PR_BASE_REF
 
-def propose_new_version(prior_version, commits, prior_stage=STAGE_RELEASE, current_stage=STAGE_RELEASE):
+def propose_new_version(prior_version, commits, prior_stage=STAGE_RELEASE, current_stage=STAGE_RELEASE, shaders_changed=False):
+    """Propose the next version; shaders_changed (feature .hlsl/.hlsli touched) forces at least a patch."""
     if not prior_version:
         return None
     major, minor, patch = prior_version
@@ -643,7 +648,7 @@ def propose_new_version(prior_version, commits, prior_stage=STAGE_RELEASE, curre
             return (0, minor + 1, 0)
         # Same stage (alpha->alpha / beta->beta): fall through to normal semver within 0.x.
 
-    if not commits:
+    if not commits and not shaders_changed:
         return None
 
     is_minor = any(RE_COMMIT_FEAT.match(c) or RE_COMMIT_BREAKING.search(c) for c in commits)
@@ -654,7 +659,8 @@ def propose_new_version(prior_version, commits, prior_stage=STAGE_RELEASE, curre
         return (major, minor + 1, 0)
     elif is_patch:
         return (major, minor, patch + 1)
-    elif is_nonfunctional_only:
+    elif is_nonfunctional_only and not shaders_changed:
+        # Nexus republishes a feature only when its version changes.
         return None
     else:
         return (major, minor, patch + 1)
@@ -768,7 +774,8 @@ def analyze_features(FEATURES_DIR, feature_meta_map, base_ref, only_changed=Fals
         # A breaking commit on a still-pre-release feature must also strip the flag.
         needs_flag_removal = current_stage != STAGE_RELEASE and has_breaking
 
-        proposed_ver = propose_new_version(prior_ver, all_commits, prior_stage, current_stage) if ini_path else None
+        shaders_changed = any(os.path.splitext(f)[1].lower() in SHADER_SOURCE_TYPES for _, f in release_changes)
+        proposed_ver = propose_new_version(prior_ver, all_commits, prior_stage, current_stage, shaders_changed) if ini_path else None
         # Use max(new_ver, pr_prior_ver) as the effective current version so that a version
         # bump already on base_ref (e.g. from a parallel PR) satisfies the check even when
         # the PR branch has not been rebased.

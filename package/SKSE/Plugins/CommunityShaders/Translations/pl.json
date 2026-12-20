@@ -4268,8 +4268,6 @@
     "feature.terrain_shadows.name": "Terrain Shadows",
     "feature.terrain_shadows.view_resize": "Zmiana rozmiaru widoku",
     "feature.terrain_variation.always_enabled_note": "Zmienność terenu jest zawsze włączona po instalacji. Aby ją wyłączyć, użyj Wyłącz przy uruchomieniu.",
-    "feature.terrain_variation.apply_to_lod_terrain": "Zastosuj do terenu LOD",
-    "feature.terrain_variation.apply_to_lod_terrain_tooltip": "Rozciąga algorytm różnicowania tekstur również na daleki, uproszczony krajobraz (LOD).",
     "feature.terrain_variation.description": "Naprawia efekt powtarzalności (tilingu) tekstur podłoża na dużych przestrzeniach. Wprowadza inteligentne, matematyczne wariacje odcieni i rotacji, dzięki czemu rozległe polany nie wyglądają jak brzydka szachownica.",
     "feature.terrain_variation.enable_mesh_support": "Włącz obsługę siatek",
     "feature.terrain_variation.enable_mesh_support_tooltip": "Stosuje poprawkę kafelkowania do siatek, które dzielą teksturę z powierzchnią krajobrazu, na przykład zbocza z ziemi, skały i płyty górskie.\nGałęzie, korzenie, roślinność i naklejki nigdy nie są zmieniane.",

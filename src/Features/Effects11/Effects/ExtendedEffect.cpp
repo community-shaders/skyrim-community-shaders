@@ -207,12 +207,19 @@ void ExtendedEffect::LoadWeatherData()
 			if (iniKey.empty())
 				continue;
 
+			const auto& alias = uiVar.hasRootAlias ? uiVar.displayName : uiVar.legacyKey;
 			auto readValue = [&](const std::string& suffix) {
 				const auto key = iniKey + suffix;
 				char buffer[1024];
-				if (GetPrivateProfileStringA(section.c_str(), key.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str()) ||
-					(uiVar.hasRootAlias && GetPrivateProfileStringA(section.c_str(), (uiVar.displayName + suffix).c_str(), "", buffer, sizeof(buffer), filePathStr.c_str())))
-					values[key] = buffer;
+				auto read = [&](const std::string& address, const char* fallback) {
+					return GetPrivateProfileStringA(section.c_str(), address.c_str(), fallback, buffer, sizeof(buffer), filePathStr.c_str());
+				};
+				if (!read(key, "")) {
+					// Only a missing key returns the non-empty default. An empty override blocks the alias.
+					if (alias.empty() || !read(key, "1") || !read(alias + suffix, ""))
+						return;
+				}
+				values[key] = buffer;
 			};
 			if (IsPerComponentVector(uiVar)) {
 				for (int c = 0; c < GetComponentCount(uiVar.type); ++c)

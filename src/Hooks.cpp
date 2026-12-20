@@ -190,7 +190,7 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 				pixelDescriptor &= ~pbrMato;
 		}
 
-		// Fall back to the base technique while optional lighting variants compile or if they fail.
+		// Vanilla has no shader for either flag. Drop them if the terrain or hybrid shader is unavailable.
 		constexpr auto optionalLightingFlags = landscapeSeams | pbrMato;
 		if (pixelDescriptor & optionalLightingFlags) {
 			auto probeVertexDescriptor = vertexDescriptor;
@@ -420,6 +420,7 @@ namespace WeatherExtensions
 			if (globals::features::effects11.loaded)
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			globals::features::skySync.OnSkyUpdateColors(sky);
+			globals::features::interiorSun.OnSkyUpdateColors();
 			globals::features::proceduralAurora.OnSkyUpdate(sky);
 			if (globals::features::extendedHorizon.loaded)
 				globals::features::extendedHorizon.OnSkyUpdate();

@@ -104,6 +104,17 @@ void MotionBlur::ClearShaderCache()
 	CompileComputeShaders();
 }
 
+void MotionBlur::ReleaseIdleResources()
+{
+	constexpr uint32_t kIdleReleaseFrames = 600;
+	if (!verticalPassTexture || ++idleFrames <= kIdleReleaseFrames)
+		return;
+	verticalPassTexture = nullptr;
+	neighborMaxTexture = nullptr;
+	blurOutputTexture = nullptr;
+	horizontalPassTexture = nullptr;
+}
+
 void MotionBlur::RestoreDefaultSettings()
 {
 	// Reset to defaults
@@ -180,6 +191,7 @@ void MotionBlur::Draw(TextureInfo& inout_tex)
 	// Skip if disabled
 	if (!enabled)
 		return;
+	idleFrames = 0;
 
 	if (!AllShadersReady({ &horizontalPassShader, &verticalPassShader, &neighborMaxPassShader, &blurPassShader }))
 		return;
