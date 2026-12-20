@@ -60,7 +60,7 @@ struct IndirectLobeWeights
 #endif
 };
 
-#if defined(TRUE_PBR)
+#if defined(TRUE_PBR) || defined(PBR_MATO)
 #	include "Common/PBRMath.hlsli"
 #	if defined(GLINT)
 #		include "Common/Glints/Glints2023.hlsli"
@@ -75,7 +75,7 @@ namespace Glints
 struct MaterialProperties
 {
 	float3 BaseColor;
-#if defined(TRUE_PBR) || defined(CS_SKIN_SHADING)
+#if defined(TRUE_PBR) || defined(PBR_MATO) || defined(CS_SKIN_SHADING)
 	float3 DirectSpecularEnergyCompensation;
 #endif
 #if !defined(TRUE_PBR)
@@ -114,12 +114,16 @@ struct MaterialProperties
 	float3 FuzzColor;
 	float FuzzWeight;
 	float FuzzRoughness;
+#endif
+#if defined(TRUE_PBR) || defined(PBR_MATO)
 	float GlintScreenSpaceScale;
 	float GlintLogMicrofacetDensity;
 	float GlintMicrofacetRoughness;
 	float GlintDensityRandomization;
 	Glints::GlintCachedVars GlintCache;
 	float Noise;
+#endif
+#if defined(TRUE_PBR)
 	PBR::FuzzLayer Fuzz;
 #endif
 };

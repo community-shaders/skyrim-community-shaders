@@ -14515,6 +14515,11 @@ shaders:
                         - RIM_LIGHTING
                         - BACK_LIGHTING
                         - ANISO_LIGHTING
+                  - entry: Lighting:Pixel:8041
+                    defines:
+                        - PROJECTED_UV
+                        - PBR_MATO
+                        - GLINT
                   - entry: Lighting:Pixel:8009
                     defines:
                         - PROJECTED_UV
@@ -14742,6 +14747,21 @@ shaders:
                     defines:
                         - DEFERRED
                         - TRUE_PBR
+                  - entry: Lighting:Pixel:8051
+                    defines:
+                        - PROJECTED_UV
+                        - DEFERRED
+                        - PBR_MATO
+                        - GLINT
+                  - entry: Lighting:Pixel:1118051
+                    defines:
+                        - PROJECTED_UV
+                        - ANISO_LIGHTING
+                        - ENVMAP
+                        - DO_ALPHA_TEST
+                        - DEFERRED
+                        - PBR_MATO
+                        - GLINT
                   - entry: Lighting:Pixel:8019
                     defines:
                         - PROJECTED_UV

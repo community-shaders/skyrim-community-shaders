@@ -248,7 +248,13 @@ public:
 		float specularLevel = 1.f;
 
 		GlintParameters glintParameters;
+		int32_t bindingIndex = 0;  // Runtime-only index for vanilla meshes with a configured PBR projection.
 	};
+
+	std::vector<std::unique_ptr<ConstantBuffer>> hybridMaterialBuffers;
+
+	/** @brief Upload the projection constants used by the hybrid vanilla-mesh shader. */
+	void UpdateMaterialObjectBinding(const PBRMaterialObjectData& data);
 
 	/** @brief Loads all PBR material object configurations from JSON files in Data/PBRMaterialObjects. */
 	void SetupMaterialObjectData();

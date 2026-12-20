@@ -753,6 +753,7 @@ namespace SIE
 			TruePbr = 1 << 3,
 			Deferred = 1 << 4,
 			LandscapeSeams = 1 << 5,
+			PbrMato = 1 << 6,  // Pixel descriptor only; raw techniques carry a shadow light count here.
 			// Community Shaders end
 			Specular = 1 << 9,
 			SoftLighting = 1 << 10,
