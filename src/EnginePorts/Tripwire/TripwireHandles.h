@@ -599,6 +599,10 @@ namespace RenderGraph::Engine::Tripwire
 		/** @} */
 		/** @brief Succeeds silently in native mode, since every native operation is submitted when made. */
 		void STDMETHODCALLTYPE Flush() override;
+		/** @brief The engine's context is the immediate one, in either mode. Plugins ask before they draw on it. */
+		D3D11_DEVICE_CONTEXT_TYPE STDMETHODCALLTYPE GetType() override { return D3D11_DEVICE_CONTEXT_IMMEDIATE; }
+		/** @brief An immediate context has no creation flags. */
+		UINT STDMETHODCALLTYPE GetContextFlags() override { return 0; }
 		/** @} */
 
 		/** @brief The paired device without a reference, since the device holds this context. Cleared by the device's destructor. */
