@@ -619,14 +619,16 @@ void TruePBR::UpdateMaterialObjectBinding(const PBRMaterialObjectData& data)
 		float roughness;
 		float specularLevel;
 		uint32_t glintEnabled;
-		alignas(16) std::array<float, 4> glint;
+		uint32_t padding[2];
+		std::array<float, 4> glint;
 	};
+	static_assert(offsetof(Constants, glint) == 32);
 	static_assert(sizeof(Constants) == 48);
 	const auto& g = data.glintParameters;
 	auto& buffer = hybridMaterialBuffers[data.bindingIndex];
 	if (!buffer)
 		buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Constants>(), "TruePBR::HybridMaterialObject");
-	buffer->Update(Constants{ data.baseColorScale, data.roughness, data.specularLevel, g.enabled,
+	buffer->Update(Constants{ data.baseColorScale, data.roughness, data.specularLevel, g.enabled, {},
 		{ g.screenSpaceScale, 40.f - g.logMicrofacetDensity, g.microfacetRoughness, g.densityRandomization } });
 }
 
