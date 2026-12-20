@@ -541,29 +541,42 @@ namespace SceneRenderer
 	void FrameValues::LeaveWorld()
 	{
 		auto& s = *impl;
-		// A plan's job reads it until the job is done, so only the plans of jobs that are done go now. The rest go at the next kick.
+		// A plan's job reads it until the job is done, so only the plans of jobs that are done go now. The rest, and the newest plan and
+		// those no job took yet, which a new world's first plan replaces, go with the world-end job below: it runs after those jobs on
+		// the chain. No kick comes before the next world's to let go of them, and the newest plan names every geometry of the world.
 		const auto sampled = s.sampledSeq.load(std::memory_order_acquire);
 		while (!s.plans.empty() && s.plans.front().first <= sampled)
 			s.plans.pop_front();
-		// The newest plan, which a new world's first plan replaces. Without one a job samples as at the start.
-		if (s.unsampled.empty())
-			s.plan.reset();
+		auto unfinished = std::make_shared<std::vector<std::shared_ptr<const Plan>>>();
+		for (auto& [seq, plan] : s.plans)
+			unfinished->push_back(std::move(plan));
+		s.plans.clear();
+		for (auto& plan : s.unsampled)
+			unfinished->push_back(std::move(plan));
+		s.unsampled.clear();
+		if (s.plan)
+			unfinished->push_back(std::move(s.plan));
+		s.plan.reset();
 		for (auto& [geometry, item] : s.rootViewMovers) {
 			ReleaseLater(item.geometry);
 			ReleaseLater(item.listedRoot);
 		}
 		s.rootViewMovers.clear();
-		// Without the upload queue no sampling job ran, so nothing was kept.
-		if (!Available())
+		// Without the upload queue no sampling job ran, so nothing was kept and no job reads the plans. Plans hold engine references, so
+		// they go to the engine releases, let go on the main thread.
+		if (!Available()) {
+			EngineReleases::PushOwner(std::move(unfinished));
 			return;
+		}
 		const std::uint64_t seq = ++s.sampleSeq;
 		s.sampleKicked.store(seq, std::memory_order_release);
-		s.chain.PushSampling(seq, [&s, seq](std::uint64_t a_chain) {
-			if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values world end", [&s, seq, a_chain](const auto&) {
+		s.chain.PushSampling(seq, [&s, seq, unfinished = std::move(unfinished)](std::uint64_t a_chain) mutable {
+			if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values world end", [&s, seq, a_chain, unfinished = std::move(unfinished)](const auto&) mutable {
 					s.WaitTurn(a_chain);
 					s.ClearKept();
 					s.ClearWrittenSlots();
 					s.HandKeptSet();
+					EngineReleases::PushOwner(std::move(unfinished));
 					s.MarkSampled(seq);
 					s.EndTurn(a_chain);
 				}))
