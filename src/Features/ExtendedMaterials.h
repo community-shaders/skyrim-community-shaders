@@ -23,6 +23,12 @@ struct ExtendedMaterials : Feature
 	/** @brief Returns true for Lighting and Grass shader types. */
 	bool HasShaderDefine(RE::BSShader::Type shaderType) override;
 
+	/** @brief Precompiles single-pass material projections on multilayer parallax meshes. */
+	void GenerateShaderPermutations(RE::BSShader* shader) override;
+
+	/** @brief Installs the lighting technique fallback and inner-layer binding. */
+	void PostPostLoad() override;
+
 	struct alignas(16) Settings
 	{
 		uint EnableComplexMaterial = 1;
