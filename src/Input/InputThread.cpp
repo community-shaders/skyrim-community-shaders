@@ -1,6 +1,7 @@
 #include "Input/InputThread.h"
 
 #include "Input/Seqlock.h"
+#include "Utils/Switches.h"
 
 #include <Xinput.h>
 
@@ -346,16 +347,21 @@ namespace Input::Thread
 			}
 		}
 
-		/** @brief Confines the cursor, hidden or shown by CS's menu, to the game's window while it has the foreground and is not paused; releases it otherwise. */
+		/**
+		 * @brief Confines the cursor, hidden or shown by CS's menu, to the game's window while it has the foreground and is not paused; releases it otherwise.
+		 * CS_INPUT_NO_CLIP=1 never confines it: a background test run can take the foreground when its window opens, and the person at the
+		 * machine keeps the mouse.
+		 */
 		void UpdateClip(HWND a_foreground)
 		{
 			auto& state = Get();
+			static const bool s_noClip = Switches::On("CS_INPUT_NO_CLIP");
 			const auto game = static_cast<HWND>(state.gameWindow.load(std::memory_order_acquire));
 			CURSORINFO cursor{ sizeof(CURSORINFO) };
 			const bool hidden = GetCursorInfo(&cursor) && !(cursor.flags & CURSOR_SHOWING);
 			RECT rect{};
 			const bool confinable = hidden || state.menuCursor.load(std::memory_order_acquire);
-			bool want = game && a_foreground == game && confinable && state.clipAllowed.load(std::memory_order_acquire) && !IsIconic(game) && GetClientRect(game, &rect);
+			bool want = !s_noClip && game && a_foreground == game && confinable && state.clipAllowed.load(std::memory_order_acquire) && !IsIconic(game) && GetClientRect(game, &rect);
 			if (want) {
 				POINT topLeft{ rect.left, rect.top }, bottomRight{ rect.right, rect.bottom };
 				want = ClientToScreen(game, &topLeft) && ClientToScreen(game, &bottomRight);

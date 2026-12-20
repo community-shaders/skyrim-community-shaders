@@ -552,8 +552,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         contract["env"] = {k: v.replace("<root>", str(paths.root)) if isinstance(v, str) else v for k, v in contract["env"].items()}
         # Frame generation and HDR's composite stop while another process has the foreground (Upscaling::IsWindowUnusable). A
         # background run never takes the foreground, so this switch keeps them. Configs that test the unfocused window set it to 0.
+        # A background run leaves the mouse to the person at the machine: the input thread never confines the cursor to the game's
+        # window, even when the new window takes the foreground.
         if background:
             contract["env"].setdefault("CS_UPSCALE_UNFOCUSED", "1")
+            contract["env"].setdefault("CS_INPUT_NO_CLIP", "1")
         manifest = load_manifest(paths, stage)
         (run_dir / "resolved.json").write_text(json.dumps({**contract, "harness": harness, "stage": manifest, "lab": lab_info}, indent=2), encoding="utf-8")
         active = lab_mod.write_active(paths, run_id, harness["label"], slot, claim.numbers)

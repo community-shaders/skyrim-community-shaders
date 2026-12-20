@@ -789,7 +789,7 @@ the same ones: `hold.json` (the hold and the queue, written with a temporary fil
 4. Waits for the launch lock, then starts `skse64_loader.exe` in the slot with `CS_TEST_LAB_HOME` and `SteamAppId`. Steam must be
    running. It keeps the system awake (see Power). It sets `CS_UPSCALE_UNFOCUSED=1` unless the config sets it, except for a focused exclusive
    run: frame generation and HDR's composite stop while another process has the foreground. `tabout` sets it to 0 to test the
-   unfocused window.
+   unfocused window. On the same runs it sets `CS_INPUT_NO_CLIP=1`, so the game never confines the cursor to its window.
 5. Watches the slot's `CommunityShaders-Test.status.json` and the slot's game, found by its image path, until an outcome: the
    game's own, or `never-launched`, `crashed`, `never-loaded`, `hang` (a stalled status file) or `timeout`. The launch lock goes
    at the helper's kPostLoad. The game reports `no-progress` for a native run with a `mark` step whose render thread never ran
