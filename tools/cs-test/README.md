@@ -178,6 +178,7 @@ The shipped configs:
 | `stall-run` | stall-walk's route at speedmult 700 (a cell in about two seconds), so the player outruns the cell preloader, with the stall probe on; compose it, `native-vulkan+stall-run`, `guest+stall-run`, `d3d11+stall-run`; read it with `stall.py <run>` |
 | `sched-census` | the CPU scheduling census: standing still (from 20 s after the scene is set, past the driver's compile burst), a steady look turn and the stall-walk route, uncapped frame rate, with `run.census` and the stall probe on (see Census); compose it, `native-vulkan+sched-census`, `guest+sched-census`, `d3d11+sched-census`; uncapped updates with `--set 'saved_settings.Advanced={"Update Rate Cap"=0}'`, fewer CPUs with `--set run.affinity=4` |
 | `sched-invariant` | the invariant's limits for the census (`expect.sched`: I-1 and I-2); compose it after `sched-census` |
+| `tree-pan` | Nature of the Wild Lands' animated trees from the hills south of Riverwood, with `fTreesMidLODSwitchDist` at 8300 so far trees take their LOD child, while the first-person camera sweeps left and right; a recording flicker watch, then a capture whose trees in view must each have a depth draw (`expect.capture_drawn`); compose it, `native-vulkan+tree-pan`, `native-d3d12+tree-pan`, `guest+tree-pan` |
 | `latency-look` | look latency: the `look` command (mouse counts added at the input poll, background-safe) steps and turns in third and first person, pinned scene; with `--set env.CS_STALL_PROBE=1`, `stall.py` prints the chain from the input poll to the Present and each step to its first turned Present; compose it, `native-vulkan+latency-look`, add `cap30` |
 | `camfix` | Camera Latency Fix on (a Beta core feature, off by default) with early poll and late look; compose it after a scenario, `native-vulkan+latency-look+camfix`; `--set 'saved_settings.Camera Latency Fix.LateLook=false'` leaves the early poll alone. The `look` command's counts (`<x>[,<y>]`, `step:<x>[,<y>]`) go through its input tap, so late look sees them as the game does, and `stall.py` also times each step to the first Present whose drawn camera turned |
 | `camfix-turn` | late look while turning: a steady `look` turn with bursts mid-turn and at the stop, third then first person, then pitch steps; look at the bursts (arms locked to the screen, no jitter or snap-back at the stop); compose it, `native-vulkan+camfix-turn+camfix+cap30` |
@@ -378,6 +379,24 @@ fails when more than 23% of its tiles are wrong, or its mean lightness moved by 
 The failure says how many tiles of which kind and where, for example
 `shot start: 89 of 144 tiles wrong: 49 dark by 86 (x 0-1320, y 0-720), 39 flat (detail 1.3, reference 20.4; x 0-1920, y 0-1080)`.
 The thresholds come from 741 good pairs and 525 quarter-frame pairs.
+
+### Objects in a capture
+
+`expect.capture_drawn` fails a passed run whose newest DCLF capture shows objects in view that the GPU-driven depth pass never
+drew (`cstest/capturedrawn.py`). The run needs a `capture` step.
+
+```toml
+[expect.capture_drawn]
+under = "SkinnedTree"   # the slots with a node of this name in their parent chain
+max_missing = 5         # the most in view with no depth draw
+min_open = 50           # the fewest in view, so a camera looking elsewhere fails
+```
+
+- A slot is in view when its bound centre projects into the capture's depth picture with nothing nearer at that pixel but
+  its own node's leaves. It is missing when the depth pass has no draw for it (`mesh/draws.csv`).
+- Guest captures have no slot table (`shadows/slots.txt`), so the check is skipped there and the summary says so.
+- The summary adds `capture: <missing> of <in view> in view undrawn`, and `result.json`'s `capture_drawn` has the counts and
+  up to five missing slots.
 
 ### Bursts and flicker
 

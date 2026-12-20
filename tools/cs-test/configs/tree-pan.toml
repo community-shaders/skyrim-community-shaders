@@ -1,0 +1,134 @@
+# Trees seen from the hills south of Riverwood while the first-person camera turns left and right, with Nature of the Wild Lands'
+# animated trees, whose LOD child the tree manager selects past fTreesMidLODSwitchDist. A recording flicker watch keeps every
+# frame's grid and drawn camera, so cstest/revisit.py can compare each frame with the others drawn from the same view. Ends with a
+# DCLF capture, whose trees in view must each have a depth draw (expect.capture_drawn).
+# Compose it with a mode: native-vulkan+tree-pan, native-d3d12+tree-pan, guest+tree-pan.
+extends = ["base"]
+
+[game]
+# The addon's plugin keeps every tree on its full model. Without it the animated meshes switch to their LOD child.
+mods_off = ["Skyrim Engine Telemetry", "Nature of the Wild Lands - Animations Addon"]
+
+[run]
+timeout_s = 300
+
+# The tree manager reads its full-model range from this pref once, at start-up. The lab profile's 9999999 would keep every tree on
+# its full model.
+[prefs_ini.Display]
+"iSize W" = 1920
+"iSize H" = 1080
+fTreesMidLODSwitchDist = 8300
+
+[game_ini.Display]
+fTreesMidLODSwitchDist = 8300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 12315"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -41816"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 2925"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 150"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 15"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "level"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "flicker-watch"
+arg = "pan:20:record"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "mouse"
+arg = "sweep:30:60:6"
+
+[[steps]]
+at = "previous"
+frames = 450
+do = "capture"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["level"]
+
+# The capture's trees in view, past the full model's range on their LOD child, each drawn by the depth pass.
+[expect.capture_drawn]
+under = "SkinnedTree"
+max_missing = 5
+min_open = 50
