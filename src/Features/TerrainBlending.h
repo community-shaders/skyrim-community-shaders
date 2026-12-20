@@ -94,6 +94,7 @@ public:
 		uint32_t a_technique;
 		bool a_alphaTest;
 		uint32_t a_renderFlags;
+		uint32_t cullMode;
 	};
 
 	/** Distance from the eye within which terrain gets a separate depth pass and can blend over objects. */

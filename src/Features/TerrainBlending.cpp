@@ -382,7 +382,7 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 			if (auto shaderProperty = a_pass->shaderProperty) {
 				if (a_pass->shader->shaderType.get() == RE::BSShader::Type::Lighting) {
 					if (shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape)) {
-						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags };
+						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags, globals::game::shadowState->GetRuntimeData().rasterStateCullMode };
 						if (singleton.IsNearTerrain(a_pass))
 							singleton.terrainRenderPasses.push_back(call);
 						else
@@ -402,7 +402,7 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 						return;
 					}
 					if (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kNoTransparencyMultiSample)) {
-						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags };
+						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags, globals::game::shadowState->GetRuntimeData().rasterStateCullMode };
 						singleton.renderPasses.push_back(call);
 						return;
 					}
@@ -507,6 +507,29 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 		auto& alphaBlendWriteMode = shadowState->GetRuntimeData().alphaBlendWriteMode;
 		auto& depthStencilDepthMode = shadowState->GetRuntimeData().depthStencilDepthMode;
 
+		auto& alphaTestEnabled = shadowState->GetRuntimeData().alphaTestEnabled;
+		auto& cullMode = shadowState->GetRuntimeData().rasterStateCullMode;
+		const auto previousAlphaTestEnabled = alphaTestEnabled;
+		const auto previousCullMode = cullMode;
+
+		// The engine sets these per batch, outside RenderPassImmediately
+		const auto setBatchState = [&](bool a_alphaTest, uint32_t a_cullMode) {
+			if (alphaTestEnabled != a_alphaTest) {
+				alphaTestEnabled = a_alphaTest;
+				stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_TEST_REF);
+			}
+			if (cullMode != a_cullMode) {
+				cullMode = a_cullMode;
+				stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RASTER_CULL_MODE);
+			}
+		};
+		const auto replay = [&](const std::vector<RenderPass>& a_passes) {
+			for (const auto& renderPass : a_passes) {
+				setBatchState(renderPass.a_alphaTest, renderPass.cullMode);
+				Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
+			}
+		};
+
 		// Reset alpha write
 		alphaBlendWriteMode = 1;
 
@@ -517,10 +540,8 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 			depthStencilDepthMode = RE::BSGraphics::DepthStencilDepthMode::kTestEqual;
 			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
 			globals::profiler->BeginPass("TerrainBlending::TerrainPasses");
-			for (auto* passes : { &terrainRenderPasses, &farTerrainRenderPasses }) {
-				for (auto& renderPass : *passes)
-					Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
-			}
+			replay(terrainRenderPasses);
+			replay(farTerrainRenderPasses);
 			globals::profiler->EndPass();
 		} else {
 			// Enable rendering for depth below the surface
@@ -531,8 +552,7 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
 
 			globals::profiler->BeginPass("TerrainBlending::TerrainPasses");
-			for (auto& renderPass : terrainRenderPasses)
-				Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
+			replay(terrainRenderPasses);
 			globals::profiler->EndPass();
 
 			// Far terrain has no terrain depth pass, so the mask depth at each pixel it draws is its own depth
@@ -542,8 +562,7 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
 
 			globals::profiler->BeginPass("TerrainBlending::FarTerrainPasses");
-			for (auto& renderPass : farTerrainRenderPasses)
-				Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
+			replay(farTerrainRenderPasses);
 			globals::profiler->EndPass();
 
 			// Reset depth testing
@@ -551,10 +570,11 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
 
 			globals::profiler->BeginPass("TerrainBlending::NoBlendPasses");
-			for (auto& renderPass : renderPasses)
-				Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
+			replay(renderPasses);
 			globals::profiler->EndPass();
 		}
+
+		setBatchState(previousAlphaTestEnabled, previousCullMode);
 
 		terrainRenderPasses.clear();
 		farTerrainRenderPasses.clear();

@@ -97,6 +97,8 @@ private:
 	std::unique_ptr<ConstantBuffer> dispatchCB;
 	std::unique_ptr<ConstantBuffer> engineLocalShadowCB;
 	std::unique_ptr<Texture3D> source, history, integratedLum, integratedTr;
+	uint32_t idleFrames = 0;
+	static constexpr uint32_t kReleaseIdleFrames = 600;  // Frames without the shared volume before it is freed.
 	winrt::com_ptr<ID3D11ComputeShader> injectCS, integrateCS;
 	winrt::com_ptr<ID3D11SamplerState> linearSampler, shadowSampler;
 	winrt::com_ptr<ID3D11ComputeShader> mediumCompositeCS;

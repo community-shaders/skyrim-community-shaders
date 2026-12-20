@@ -329,8 +329,20 @@ namespace
 			if (first || center.x != target.x || center.y != target.y)
 				map.ReadMap(request.world, originX, originY);
 			if (relayout || center != target) {
+				const bool heightChanged = relayout || center.z != target.z;
 				center = target;
 				root->local.translate = center;
+				if (heightChanged) {
+					// BSWaterShaderProperty::CreateClone does not copy plane (+0xA0), leaving it zeroed.
+					// Non-LOD water donors (Unified Water) need ReflectPlane[0] set so refraction depth math is valid.
+					const RE::NiPlane waterPlane{ { 0.0f, 0.0f, 1.0f }, height };
+					for (const auto& child : root->GetChildren()) {
+						const auto geometry = child ? child->AsGeometry() : nullptr;
+						const auto prop = geometry ? geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
+						if (prop && prop->GetRTTI() == globals::rtti::BSWaterShaderPropertyRTTI.get())
+							static_cast<RE::BSWaterShaderProperty*>(prop)->plane = waterPlane;
+					}
+				}
 				RE::NiUpdateData update{};
 				root->Update(update);
 			}

@@ -45,8 +45,8 @@ namespace
 	constexpr float kLocationAddColumnWidth = 32.0f;
 	/// Search fields on the locations page, at the 1080p baseline.
 	constexpr float kLocationSearchWidth = 320.0f;
-	/// The user's list gets a filter once it holds more than this many places.
-	constexpr size_t kAuthoredFilterThreshold = 8;
+	/// A location list gets a filter once it holds more than this many places.
+	constexpr size_t kLocationFilterThreshold = 8;
 	/// Glyphs differ in advance, so each sits centred in a box this many font sizes wide to keep names aligned.
 	constexpr float kLocationIconBoxScale = 1.4f;
 	/// Rows the picker shows before it scrolls.
@@ -54,8 +54,8 @@ namespace
 	/// Outlined like the weather editor's lists, which frame their rows the same way.
 	constexpr ImGuiTableFlags kLocationTableFlags =
 		ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
-	/// Only the user's list sorts: the chain's order is its hierarchy, outermost first.
-	constexpr ImGuiTableFlags kAuthoredLocationTableFlags = kLocationTableFlags | ImGuiTableFlags_Sortable;
+	/// Only the location lists sort: the chain's order is its hierarchy, outermost first.
+	constexpr ImGuiTableFlags kLocationListTableFlags = kLocationTableFlags | ImGuiTableFlags_Sortable;
 
 	/// Identifies the clicked header in the sort specs, which go by user ID rather than position.
 	enum LocationColumnId
@@ -134,6 +134,7 @@ namespace
 	LocationPickerState locationPicker;
 
 	std::string authoredLocationSearch;
+	std::string presetLocationSearch;
 	Util::ConfirmationPopup locationRemoveConfirmation;
 	/// The place the open remove confirmation is about.
 	std::optional<SceneSettingsManager::LocationTarget> pendingLocationRemoval;
@@ -792,6 +793,76 @@ namespace
 		locationRemoveConfirmation.Request();
 	}
 
+	/// A filter only earns its row once the list is long enough to need one; it narrows targets in place.
+	void DrawLocationListFilter(const char* id, const char* hint, std::string& query,
+		std::vector<SceneSettingsManager::LocationTarget>& targets)
+	{
+		if (targets.size() <= kLocationFilterThreshold)
+			return;
+		Util::SearchField(id, query, hint, std::min(ImGui::GetContentRegionAvail().x, kLocationSearchWidth * Util::GetUIScale()), false);
+		if (!query.empty())
+			std::erase_if(targets, [&query](const auto& target) { return !LocationTargetMatchesSearch(target, query); });
+	}
+
+	/// Double-click a row or its pen to edit the place; a removable list adds the bin to drop it and its settings.
+	void DrawLocationListTable(const char* tableId, std::vector<SceneSettingsManager::LocationTarget>& targets, bool removable)
+	{
+		auto* manager = SceneSettingsManager::GetSingleton();
+		assert(manager);
+		const auto& here = manager->GetCurrentLocationTargets();
+		const int buttons = removable ? 2 : 1;
+		const float actionWidth = Util::IconButtonSize() * buttons + ImGui::GetStyle().ItemSpacing.x * (buttons - 1);
+		BrowserUI::RowShadeScope shade;
+		if (!ImGui::BeginTable(tableId, 5, kLocationListTableFlags))
+			return;
+		SetupLocationColumns(actionWidth, true);
+		// The list is rebuilt from the manager each frame, so it is re-sorted each frame too.
+		SortLocationTargets(targets);
+
+		for (const auto& target : targets) {
+			ImGui::TableNextRow();
+			ImGui::PushID(target.formKey.c_str());
+
+			ImGui::TableNextColumn();
+			const bool opened = std::ranges::any_of(locationWindows, [&](const auto& window) {
+				return window.open && IsSameLocationTarget(window.target, target);
+			});
+			const ImVec2 cellStart = ImGui::GetCursorScreenPos();
+			if (Util::TableRowSelectable("##row", opened,
+					ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap) &&
+				ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+				OpenLocationWindow(target);
+			ImGui::SetCursorScreenPos(cellStart);
+			ImGui::AlignTextToFramePadding();
+			DrawLocationTypeIcon(target);
+			ImGui::TextUnformatted(target.name.c_str());
+			DrawLocationDetailColumns(target);
+
+			ImGui::TableNextColumn();
+			if (std::ranges::any_of(here, [&](const auto& link) { return IsSameLocationTarget(link, target); })) {
+				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().FramePadding.y);
+				Util::DrawInlineIndicatorDot(ImGui::GetColorU32(Util::Colors::GetSuccess()), true);
+				Util::AddTooltip(T(TKEY("location_here_tooltip"), "You are here: its settings apply now."));
+			}
+
+			ImGui::TableNextColumn();
+			ImGui::SetNextItemAllowOverlap();
+			if (Util::IconButton("##edit", Icons::TI(ICON_TI_PENCIL), T(TKEY("location_edit_tooltip"), "Edit its settings"), opened))
+				OpenLocationWindow(target);
+			if (removable) {
+				ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x);
+				ImGui::SetNextItemAllowOverlap();
+				if (Util::IconButton("##remove", SceneActionIcons::kDelete,
+						T(TKEY("location_remove_tooltip"), "Drops the location from the list along with the settings authored for it."),
+						false, Util::DestructiveIconColor()))
+					RequestLocationRemoval(target);
+			}
+
+			ImGui::PopID();
+		}
+		ImGui::EndTable();
+	}
+
 	/// The user's list: double-click or the pen to edit a location, the bin to drop it and its settings.
 	void DrawAuthoredLocations()
 	{
@@ -805,67 +876,8 @@ namespace
 			return;
 		}
 
-		// A filter only earns its row once the list is long enough to need one.
-		if (targets.size() > kAuthoredFilterThreshold) {
-			Util::SearchField("##AuthoredSearch", authoredLocationSearch,
-				T(TKEY("location_filter_list"), "Filter your list..."),
-				std::min(ImGui::GetContentRegionAvail().x, kLocationSearchWidth * Util::GetUIScale()), false);
-			if (const std::string query = authoredLocationSearch; !query.empty())
-				std::erase_if(targets, [&query](const auto& target) { return !LocationTargetMatchesSearch(target, query); });
-		}
-
-		const auto& here = manager->GetCurrentLocationTargets();
-		const float button = Util::IconButtonSize();
-		const float actionWidth = button * 2.0f + ImGui::GetStyle().ItemSpacing.x;
-		{
-			BrowserUI::RowShadeScope shade;
-			if (ImGui::BeginTable("AuthoredLocations", 5, kAuthoredLocationTableFlags)) {
-				SetupLocationColumns(actionWidth, true);
-				// The list is rebuilt from the manager each frame, so it is re-sorted each frame too.
-				SortLocationTargets(targets);
-
-				for (const auto& target : targets) {
-					ImGui::TableNextRow();
-					ImGui::PushID(target.formKey.c_str());
-
-					ImGui::TableNextColumn();
-					const bool opened = std::ranges::any_of(locationWindows, [&](const auto& window) {
-						return window.open && IsSameLocationTarget(window.target, target);
-					});
-					const ImVec2 cellStart = ImGui::GetCursorScreenPos();
-					if (Util::TableRowSelectable("##row", opened,
-							ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap) &&
-						ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-						OpenLocationWindow(target);
-					ImGui::SetCursorScreenPos(cellStart);
-					ImGui::AlignTextToFramePadding();
-					DrawLocationTypeIcon(target);
-					ImGui::TextUnformatted(target.name.c_str());
-					DrawLocationDetailColumns(target);
-
-					ImGui::TableNextColumn();
-					if (std::ranges::any_of(here, [&](const auto& link) { return IsSameLocationTarget(link, target); })) {
-						ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().FramePadding.y);
-						Util::DrawInlineIndicatorDot(ImGui::GetColorU32(Util::Colors::GetSuccess()), true);
-						Util::AddTooltip(T(TKEY("location_here_tooltip"), "You are here: its settings apply now."));
-					}
-
-					ImGui::TableNextColumn();
-					ImGui::SetNextItemAllowOverlap();
-					if (Util::IconButton("##edit", Icons::TI(ICON_TI_PENCIL), T(TKEY("location_edit_tooltip"), "Edit its settings"), opened))
-						OpenLocationWindow(target);
-					ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x);
-					ImGui::SetNextItemAllowOverlap();
-					if (Util::IconButton("##remove", SceneActionIcons::kDelete,
-							T(TKEY("location_remove_tooltip"), "Drops the location from the list along with the settings authored for it."),
-							false, Util::DestructiveIconColor()))
-						RequestLocationRemoval(target);
-
-					ImGui::PopID();
-				}
-				ImGui::EndTable();
-			}
-		}
+		DrawLocationListFilter("##AuthoredSearch", T(TKEY("location_filter_list"), "Filter your list..."), authoredLocationSearch, targets);
+		DrawLocationListTable("AuthoredLocations", targets, true);
 
 		// Removal mutates the manager's map, so it runs after the rows are submitted.
 		if (locationRemoveConfirmation.Draw() && pendingLocationRemoval) {
@@ -876,6 +888,28 @@ namespace
 		} else if (!locationRemoveConfirmation.IsOpen()) {
 			pendingLocationRemoval.reset();
 		}
+	}
+
+	/// Places installed presets give settings; collapsed by default, as a pack can ship hundreds.
+	void DrawPresetLocations()
+	{
+		auto* manager = SceneSettingsManager::GetSingleton();
+		const size_t count = manager ? manager->GetPresetLocationCount() : 0;
+		if (count == 0)
+			return;
+
+		ImGui::Spacing();
+		const auto label = I18n::GetSingleton()->Format(TKEY("location_preset_list_title"),
+			{ { "count", std::to_string(count) } }, "From presets ({count})###PresetLocations");
+		const bool open = ImGui::TreeNodeEx(label.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
+		Util::AddTooltip(T(TKEY("location_preset_list_tooltip"),
+			"Places your installed presets give settings. Editing a setting for one adds it to your locations."));
+		if (!open)
+			return;
+		auto targets = manager->GetPresetLocationTargets();
+		DrawLocationListFilter("##PresetSearch", T(TKEY("location_filter_presets"), "Filter preset locations..."), presetLocationSearch, targets);
+		DrawLocationListTable("PresetLocations", targets, false);
+		ImGui::TreePop();
 	}
 
 	/** @brief Opens the CS Editor on one of its browser categories, by stable id. */
@@ -966,6 +1000,7 @@ void SceneSettingsUI::DrawLocationBrowser()
 	BrowserUI::SectionLabel(T(TKEY("location_list_title"), "Your locations"));
 	Util::AddTooltip(T(TKEY("location_list_tooltip"), "Double-click a location to edit its settings."));
 	DrawAuthoredLocations();
+	DrawPresetLocations();
 
 	ImGui::Spacing();
 	BrowserUI::SectionLabel(T(TKEY("location_add_from_here"), "Add from where you are"));
@@ -1130,7 +1165,7 @@ std::optional<SceneSettingsManager::SceneContextId> SceneSettingsUI::ResolveCurr
 			// Outermost first, so the last listed link is the narrowest: the one whose settings win here.
 			const auto& chain = manager->GetCurrentLocationTargets();
 			const auto narrowest = std::ranges::find_if(chain | std::views::reverse, [&](const auto& target) {
-				return manager->IsLocationTargetAuthored(target.type, target.formKey);
+				return manager->IsLocationTargetListed(target.type, target.formKey);
 			});
 			if (narrowest == (chain | std::views::reverse).end())
 				return std::nullopt;
