@@ -295,7 +295,7 @@ public:
 	virtual json GetSettingMapEntrySchemas() const { return nullptr; }
 	/**
 	 * @brief Adds the files an exported preset must ship for these settings to work.
-	 * @param a_settings Any part of the feature's settings, with each value under its own key.
+	 * @param a_settings Shaped like SaveSettings output, but may hold only some of the settings.
 	 * @param a_files Filled with path inside the preset -> file to copy there.
 	 */
 	virtual void CollectPresetFiles(const json& a_settings, std::map<std::string, std::filesystem::path>& a_files) const

@@ -368,9 +368,15 @@ try {
 		}
 
 		for (const auto& [fileKey, file] : files)
-			for (const auto* entry : file.entries)
-				if (!entry->deleted)
-					collectFeatureFiles(entry->featureShortName, json{ { entry->settingKey, entry->value } });
+			for (const auto* entry : file.entries) {
+				if (entry->deleted)
+					continue;
+				json settings = json::object();
+				if (auto* node = GetOrCreateObjectAtPath(settings, entry->settingPath)) {
+					(*node)[entry->settingKey] = entry->value;
+					collectFeatureFiles(entry->featureShortName, settings);
+				}
+			}
 
 		// In-pack files are claimed across every output before any other source is named.
 		for (const auto& [fileKey, file] : files)
