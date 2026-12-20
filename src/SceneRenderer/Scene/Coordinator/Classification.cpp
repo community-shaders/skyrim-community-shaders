@@ -212,8 +212,24 @@ namespace SceneRenderer::Scene
 			}
 		}
 		a.categoryMembersDropped += stale.size();
-		for (auto* geometry : stale)
+		for (auto* geometry : stale) {
+			// A member the mirror still records stays attached, under a node that is no category now. Its references go to the
+			// uncategorized pins, which the mirror's let-go hands back, so a walk of its category appearing again can take it: the world
+			// end drops every category, and a load keeps what stays loaded, such as the worldspace's LOD.
+			if (const auto it = tracked.find(geometry); it != tracked.end()) {
+				auto keep = [&](auto& a_reference) {
+					if (a_reference && mirror.Recorded(a_reference.get()))
+						uncategorizedPins.try_emplace(a_reference.get(), RE::NiPointer<RE::NiRefObject>(a_reference.get()));
+				};
+				keep(it->second.geometry);
+				keep(it->second.property);
+				keep(it->second.layerProperty);
+				keep(it->second.sourceRef);
+				keep(it->second.fadeNodeRef);
+			}
 			EraseTracked(geometry, "category root left");
+		}
+		referenceStats.uncategorizedKept = uncategorizedPins.size();
 	}
 
 	void Coordinator::TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
