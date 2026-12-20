@@ -31,7 +31,6 @@
 #include "Features/ScreenSpaceGI.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
-#include "Features/ShadowCascades.h"
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
 #include "Features/Skylighting.h"
@@ -251,7 +250,6 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::grassCollision,
 		&globals::features::grassOptimizations,
 		&globals::features::screenSpaceShadows,
-		&globals::features::shadowCascades,
 		&globals::features::extendedMaterials,
 		&globals::features::wetnessEffects,
 		&globals::features::lightLimitFix,

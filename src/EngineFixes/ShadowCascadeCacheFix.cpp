@@ -1,16 +1,7 @@
-#include "ShadowCascades.h"
+#include "ShadowCascadeCacheFix.h"
 
 #include "Globals.h"
-#include "Utils/DebugSection.h"
-#include "Utils/UI.h"
-
-#define I18N_KEY_PREFIX "feature.shadow_cascades."
-
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
-	ShadowCascades::Settings,
-	StableNearCascade,
-	MaxReuseFrames,
-	ReuseMargin)
+#include "State.h"
 
 namespace
 {
@@ -45,96 +36,7 @@ namespace
 	}
 }
 
-std::pair<std::string, std::vector<std::string>> ShadowCascades::GetFeatureSummary()
-{
-	return { T(TKEY("description"), "Makes the sun's shadow cascades cheaper and steadier while keeping the game's own shadow maps."),
-		{ T(TKEY("key_feature_1"), "Reuses distant cascades across frames instead of culling and drawing them every frame"),
-			T(TKEY("key_feature_2"), "Texel-snapped, rotation-stable cascades that do not shimmer when the camera moves") } };
-}
-
-void ShadowCascades::RestoreDefaultSettings()
-{
-	settings = {};
-	for (auto& state : cascades)
-		state.valid = false;
-}
-
-void ShadowCascades::LoadSettings(json& o_json)
-{
-	settings = o_json;
-	settings.ReuseMargin = std::clamp(settings.ReuseMargin, 0.0f, 1.0f);
-	for (auto& frames : settings.MaxReuseFrames)
-		frames = std::min(frames, 120u);
-	for (auto& state : cascades)
-		state.valid = false;
-}
-
-void ShadowCascades::SaveSettings(json& o_json)
-{
-	o_json = settings;
-}
-
-void ShadowCascades::DrawSettings()
-{
-	bool changed = false;
-	ImGui::SeparatorText(T(TKEY("reuse"), "Cascade Reuse"));
-	const uint32_t minFrames = 0, maxFrames = 60;
-	const char* reuseTooltip = T(TKEY("max_reuse_frames_tooltip"), "Frames the cascade may keep its previous shadows before it is drawn again. 0 draws it every frame. A cascade is also drawn again as soon as the sun moves or the view leaves its margin.");
-	changed |= ImGui::SliderScalar(T(TKEY("near_reuse_frames"), "Near Cascade Reuse Frames"), ImGuiDataType_U32, &settings.MaxReuseFrames[0], &minFrames, &maxFrames);
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", reuseTooltip);
-	changed |= ImGui::SliderScalar(T(TKEY("middle_reuse_frames"), "Middle Cascade Reuse Frames"), ImGuiDataType_U32, &settings.MaxReuseFrames[1], &minFrames, &maxFrames);
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", reuseTooltip);
-	changed |= ImGui::SliderScalar(T(TKEY("far_reuse_frames"), "Far Cascade Reuse Frames"), ImGuiDataType_U32, &settings.MaxReuseFrames[2], &minFrames, &maxFrames);
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", reuseTooltip);
-	changed |= ImGui::SliderFloat(T(TKEY("reuse_margin"), "Reuse Margin"), &settings.ReuseMargin, 0.0f, 0.5f, "%.2f");
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", T(TKEY("reuse_margin_tooltip"), "Extra area drawn around a reused cascade so the camera can move before it must be drawn again. Larger margins redraw less often but spread the shadow map over more area."));
-	changed |= ImGui::Checkbox(T(TKEY("stable_near_cascade"), "Stable Near Cascade"), &settings.StableNearCascade);
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", T(TKEY("stable_near_cascade_tooltip"), "Fits the nearest cascade to a rotation-stable square so its shadows stop shimmering when the camera turns, at the cost of some near shadow resolution."));
-
-	if (changed)
-		for (auto& state : cascades)
-			state.valid = false;
-}
-
-void ShadowCascades::DrawDebugSection()
-{
-	Util::DebugSection section;
-	if (!section)
-		return;
-
-	for (uint32_t i = 0; i < kMaxCascades; ++i) {
-		const auto& s = cascades[i];
-		const uint64_t total = drawCount[i] + reuseCount[i];
-		ImGui::Text(T(TKEY("debug_cascade"), "Cascade %u: %s, drawn %llu, reused %llu (%.0f%%), reused for %u frames"),
-			i, s.reused ? T(TKEY("debug_reused"), "reused") : T(TKEY("debug_drawn"), "drawn"),
-			drawCount[i], reuseCount[i], total ? 100.0 * double(reuseCount[i]) / double(total) : 0.0, s.framesReused);
-		ImGui::Text(T(TKEY("debug_extent"), "    Half extent %.0f, %.2f units per texel"), s.halfExtent, s.texelSize);
-	}
-	if (Util::Button(T(TKEY("debug_reset_counters"), "Reset Counters"))) {
-		drawCount = {};
-		reuseCount = {};
-	}
-}
-
-#undef I18N_KEY_PREFIX
-
-void ShadowCascades::PostPostLoad()
-{
-	Hooks::Install();
-}
-
-void ShadowCascades::OnSceneTransitionReset(bool)
-{
-	for (auto& state : cascades)
-		state.valid = false;
-}
-
-uint32_t ShadowCascades::GetShadowMapSize()
+uint32_t ShadowCascadeCacheFix::GetShadowMapSize()
 {
 	if (!shadowMapSize) {
 		auto& depth = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM];
@@ -147,7 +49,7 @@ uint32_t ShadowCascades::GetShadowMapSize()
 	return shadowMapSize;
 }
 
-ShadowCascades::Fit ShadowCascades::FitSlice(const RE::NiCamera* viewCamera, const RE::NiCamera* lightCamera, float a_near, float a_far)
+ShadowCascadeCacheFix::Fit ShadowCascadeCacheFix::FitSlice(const RE::NiCamera* viewCamera, const RE::NiCamera* lightCamera, float a_near, float a_far)
 {
 	// Perspective frustum sides are stored at unit distance. The sphere through the slice's near and far
 	// corners sits at z = (n + f)(1 + k) / 2 along the view axis, clamped to the far plane.
@@ -169,7 +71,7 @@ ShadowCascades::Fit ShadowCascades::FitSlice(const RE::NiCamera* viewCamera, con
 	return { centre.Dot(RightAxis(lightCamera)), centre.Dot(UpAxis(lightCamera)), centre.Dot(ViewAxis(lightCamera)), radius };
 }
 
-void ShadowCascades::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor& desc, const Fit& fit, float halfExtent, CascadeState& state) const
+void ShadowCascadeCacheFix::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor& desc, const Fit& fit, float halfExtent, CascadeState& state)
 {
 	auto* camera = desc.camera.get();
 	const auto right = RightAxis(camera), up = UpAxis(camera), view = ViewAxis(camera);
@@ -225,7 +127,7 @@ void ShadowCascades::PlaceCascade(RE::BSShadowLight::ShadowmapDescriptor& desc, 
 	state.sign = sign;
 }
 
-void ShadowCascades::RejectAllCasters(RE::BSShadowLight::ShadowmapDescriptor& desc, float sign)
+void ShadowCascadeCacheFix::RejectAllCasters(RE::BSShadowLight::ShadowmapDescriptor& desc, float sign)
 {
 	// Two opposed planes leave an empty volume, so the cull rejects the scene root and visits nothing.
 	auto& planes = CullPlanes(desc);
@@ -237,12 +139,13 @@ void ShadowCascades::RejectAllCasters(RE::BSShadowLight::ShadowmapDescriptor& de
 	desc.cullingProcess->doCustomCullPlanes = true;
 }
 
-void ShadowCascades::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
+void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
 {
 	const auto* shadowSceneNode = globals::game::smState->shadowSceneNode[0];
 	if (!viewCamera || !shadowSceneNode || shadowSceneNode->GetRuntimeData().sunShadowDirLight != light || !GetShadowMapSize())
 		return;
-	if (sunLight != light) {
+	// A load screen swaps the loaded cells under the cached slices, so draw everything fresh after one.
+	if (sunLight != light || globals::state->IsMainOrLoadingMenuOpen()) {
 		sunLight = light;
 		for (auto& state : cascades)
 			state.valid = false;
@@ -268,15 +171,10 @@ void ShadowCascades::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const
 			continue;
 		}
 
-		const uint32_t maxReuse = settings.MaxReuseFrames[i];
-		const bool stable = maxReuse > 0 || (i == 0 && settings.StableNearCascade);
-		if (!stable) {
-			state.valid = false;
-			continue;
-		}
+		const uint32_t maxReuse = kMaxReuseFrames[i];
 
 		const Fit fit = FitSlice(viewCamera, camera, sun.startSplitDistances[i], sun.endSplitDistances[i]);
-		const float halfExtent = fit.radius * (1.0f + (maxReuse ? settings.ReuseMargin : 0.0f));
+		const float halfExtent = fit.radius * (1.0f + (maxReuse ? kReuseMargin : 0.0f));
 
 		// The margin is the slack: the slice may drift that far, along the sun too, before it must be redrawn.
 		const float slack = state.halfExtent - fit.radius;
@@ -288,7 +186,6 @@ void ShadowCascades::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const
 			state.reused = true;
 			++state.framesReused;
 			RejectAllCasters(desc, state.sign);
-			++reuseCount[i];
 			continue;
 		}
 
@@ -296,11 +193,10 @@ void ShadowCascades::OnCamerasUpdated(RE::BSShadowDirectionalLight* light, const
 		state.sunVector = sun.sunVector;
 		state.framesReused = 0;
 		state.valid = true;
-		++drawCount[i];
 	}
 }
 
-bool ShadowCascades::TrySkipCascade(const RE::BSShadowDirectionalLight* light, RE::BSShadowLight::ShadowmapDescriptor& desc, uint32_t& renderedCount)
+bool ShadowCascadeCacheFix::TrySkipCascade(const RE::BSShadowDirectionalLight* light, RE::BSShadowLight::ShadowmapDescriptor& desc, uint32_t& renderedCount)
 {
 	if (light != sunLight || desc.shadowmapIndex >= kMaxCascades)
 		return false;
@@ -313,22 +209,20 @@ bool ShadowCascades::TrySkipCascade(const RE::BSShadowDirectionalLight* light, R
 	return true;
 }
 
-void ShadowCascades::CascadeDrawn(const RE::BSShadowDirectionalLight* light, const RE::BSShadowLight::ShadowmapDescriptor& desc)
+void ShadowCascadeCacheFix::CascadeDrawn(const RE::BSShadowDirectionalLight* light, const RE::BSShadowLight::ShadowmapDescriptor& desc)
 {
 	if (light == sunLight && desc.shadowmapIndex < kMaxCascades)
 		cascades[desc.shadowmapIndex].lightTransform = desc.lightTransform;
 }
 
-bool ShadowCascades::Hooks::BSShadowDirectionalLight_UpdateCamera::thunk(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
+bool ShadowCascadeCacheFix::BSShadowDirectionalLight_UpdateCamera::thunk(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
 {
 	const bool result = func(light, viewCamera);
-	if (auto& feature = globals::features::shadowCascades; feature.loaded)
-		feature.OnCamerasUpdated(light, viewCamera);
+	OnCamerasUpdated(light, viewCamera);
 	return result;
 }
 
-void ShadowCascades::Hooks::Install()
+void ShadowCascadeCacheFix::Install()
 {
 	stl::write_vfunc<0x10, BSShadowDirectionalLight_UpdateCamera>(RE::VTABLE_BSShadowDirectionalLight[0]);
-	logger::info("[Shadow Cascades] Installed hooks");
 }
