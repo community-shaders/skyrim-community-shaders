@@ -846,7 +846,10 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 	auto screenHeight = static_cast<int>(screenSize.y);
 	RenderGraph::Frame::Vars::Extent2D renderSize{ static_cast<std::uint32_t>(screenWidth), static_cast<std::uint32_t>(screenHeight) };
 
-	if (upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS) {
+	// Plain D3D11 adopts no DisplaySize before its first frames: with no display size there is no render size or jitter to derive,
+	// so such a frame takes the unscaled branch.
+	const bool displayKnown = screenWidth > 0 && screenHeight > 0;
+	if (displayKnown && (upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS)) {
 		namespace Vars = RenderGraph::Frame::Vars;
 		// With the render graph the adopted render size, which sized the textures this frame binds. Its method and quality are
 		// the ones FrameUpscaleMethod and FrameQualityMode return. Plain D3D11 derives it the same way from the settings.
