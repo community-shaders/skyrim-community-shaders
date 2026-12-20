@@ -479,11 +479,12 @@ namespace DCLF::Features::Water::Native
 			PutRows(rows.psGeometry, c.psGeometry);
 			a_frame.StrictLights(a_object.roomIndex, a_draw.latch.strictLights);
 			std::memcpy(a_draw.latch.directionalShadow, a_frame.inputs.directionalShadow, kDirectionalShadowBytes);
-			// CS's permutation block, as its BeginTechnique hook sets it. The water shaders read the extra descriptor's InWorld bit.
+			// CS's permutation block, as its BeginTechnique hook and Unified Water's SetupGeometry hook set it. The water shaders read the
+			// extra descriptor's InWorld and WaterFlowmapAtlas bits.
 			const auto& permutation = state->permutationData;
 			c.descriptors[0] = descriptor;
 			c.descriptors[1] = Util::ShaderDescriptor::UploadedPixelDescriptor(descriptor, pixelDescriptor, State::GetRuntimePixelBits(shader));
-			c.descriptors[2] = permutation.ExtraShaderDescriptor;
+			c.descriptors[2] = Port::ExtraShaderDescriptor(permutation.ExtraShaderDescriptor, frame);
 			c.descriptors[3] = permutation.ExtraFeatureDescriptor;
 			c.effectRadius = permutation.EffectRadius;
 			c.physSky = a_frame.inputs.physSky;

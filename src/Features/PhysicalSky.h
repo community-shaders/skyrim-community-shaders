@@ -51,6 +51,7 @@ struct PhysicalSky final : public Feature
 	void RestoreDefaultSettings() override;
 	void LoadSettings(json& o_json) override;
 	void SaveSettings(json& o_json) override;
+	json GetSettingMapEntrySchemas() const override;
 
 	/**
 	* @brief Whether Physical Sky can run with the current lighting mode and cell settings.
@@ -767,6 +768,13 @@ struct PhysicalSky final : public Feature
 	* On the render graph they are made at SetupVolumetricResources, declared one texel while the clouds are off (ORGVolumetricClouds).
 	*/
 	bool EnsureVolumetricScreenResources();
+	/**
+	* @brief Frees the full-resolution cloud targets; EnsureVolumetricScreenResources recreates them. D3D11 only: on the render graph
+	* their memory follows the clouds' memory demand (ORGVolumetricClouds::WantScreenTargets).
+	*/
+	void ReleaseVolumetricScreenResources();
+	uint32_t volumetricIdleFrames = 0;
+	static constexpr uint32_t kVolumetricIdleReleaseFrames = 600;
 	bool volumetricScreenResourcesFailed = false;
 	bool rendersWhenEnabled = false;  ///< Reset's checks but the toggle, for RendersWhenEnabled
 	/** @brief Clears every cloud output to white transmittance and black luminance. */

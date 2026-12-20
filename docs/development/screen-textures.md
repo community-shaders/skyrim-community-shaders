@@ -47,7 +47,9 @@ The table still counts 262 MiB that a default session does not hold, so the tota
 `Frame/MemoryDemand.h` is for textures that a rare event needs. Their declarations are one texel until the user calls `Want`, and
 the user holds its work until `Held`, when a revision with the full-size textures is adopted. They go again after three minutes
 without use, or at a loading screen. The lightning uses it: a strike asks once its source is found in the clouds, and its masks
-gather frames only from the adoption on. Clouds without a source for a strike cost nothing.
+gather frames only from the adoption on. Clouds without a source for a strike cost nothing. Physical Sky's full-resolution cloud
+targets use it too: Reset asks in every frame the clouds are wanted, in place of the D3D11 path's release after 600 idle frames,
+and the clouds' client is registered only while they hold their memory.
 
 ## Render size under an upscaler
 

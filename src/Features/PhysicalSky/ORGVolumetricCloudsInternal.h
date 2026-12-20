@@ -91,7 +91,7 @@ namespace ORGVolumetricCloudsDetail
 		std::uint32_t clear = 0;
 		std::uint32_t pad[2]{};
 	};
-	static_assert(sizeof(CloudShadowLight) == 288 && offsetof(CloudShadowLight, lightCount) == 272, "PhysicalSky/ApShadow.hlsli's latch layout");
+	static_assert(sizeof(CloudShadowLight) == 368 && offsetof(CloudShadowLight, lightCount) == 352, "PhysicalSky/ApShadow.hlsli's latch layout");
 
 	// The latch: every per-frame value the cloud programs read, at fixed offsets (multiples of 16).
 	inline constexpr std::uint32_t kMaxLatchStorms = 16;

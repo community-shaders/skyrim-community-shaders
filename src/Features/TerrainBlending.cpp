@@ -5,7 +5,10 @@
 #include "Features/DrawcallLimitFix.h"
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
 
+#include <bit>
+
 #include "Deferred.h"
+#include "ExtendedMaterials.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "EnginePorts/Engine.h"
@@ -123,7 +126,7 @@ ID3D11ComputeShader* TerrainBlending::GetMergeDepthShader()
 
 void TerrainBlending::MergeSceneDepthIntoBlend()
 {
-	if (!settings.Enabled || !blendedDepthTexture || !blendedDepthTexture16 || !depthSRVBackup)
+	if (!BlendsDepth() || !blendedDepthTexture || !blendedDepthTexture16 || !depthSRVBackup)
 		return;
 
 	auto* shader = GetMergeDepthShader();
@@ -444,8 +447,13 @@ void TerrainBlending::AroundDepthPass(void (*a_render)(bool, bool), bool a1, boo
 
 	RefreshDepthBackups(singleton);
 	singleton.eyePosition = Util::GetEyePosition();
+	auto& extendedMaterials = globals::features::extendedMaterials;
+	// Drawcall Limit Fix's land and objects never read the virtual texture (its Lighting builds undefine EM_TERRAIN_VT), so while it
+	// draws the world, terrain fades over objects by depth as with the virtual texture off.
+	const bool dclfDraws = globals::features::drawcallLimitFix.loaded && RenderGraph::Engine::GraphMode() && DrawcallLimitFix::SwitchedOn();
+	singleton.useTerrainVT = extendedMaterials.loaded && extendedMaterials.TerrainVTActive() && !dclfDraws;
 
-	if (shaderCache->IsEnabled() && singleton.FrameEnabled()) {
+	if (shaderCache->IsEnabled() && singleton.BlendsDepth()) {
 		// Before the depth table names the blended depth: the ORG path imports the main depth through it.
 		ORGTerrainBlending::Get().Observe();
 		if (!ORGTerrainBlending::Get().BeforeDepth())
@@ -471,10 +479,13 @@ void TerrainBlending::AroundDepthPass(void (*a_render)(bool, bool), bool a1, boo
 
 		singleton.BlendPrepassDepths();
 	} else {
-		mainDepth.depthSRV = REX::W32::AsW32(singleton.depthSRVBackup);
-		zPrepassCopy.depthSRV = REX::W32::AsW32(singleton.prepassSRVBackup);
-		// Imported while off too, so the first enable's revision has the inputs for the blend's client.
-		ORGTerrainBlending::Get().Observe();
+		// Without this feature loaded there are no backups, and nothing replaced the SRVs.
+		if (singleton.loaded) {
+			mainDepth.depthSRV = REX::W32::AsW32(singleton.depthSRVBackup);
+			zPrepassCopy.depthSRV = REX::W32::AsW32(singleton.prepassSRVBackup);
+			// Imported while off too, so the first enable's revision has the inputs for the blend's client.
+			ORGTerrainBlending::Get().Observe();
+		}
 
 		{
 			ZoneScopedN("Terrain Depth - Game Render");
@@ -488,16 +499,12 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 	auto& singleton = globals::features::terrainBlending;
 	auto shaderCache = globals::shaderCache;
 
-	if (shaderCache->IsEnabled() && singleton.FrameEnabled()) {
+	// The terrain virtual texture needs the terrain passes collected even with blending off or not loaded.
+	if (shaderCache->IsEnabled() && ((singleton.loaded && singleton.FrameEnabled()) || singleton.useTerrainVT)) {
 		if (singleton.renderDepth) {
 			// Entering or exiting terrain depth section
-			bool inTerrain = a_pass->shaderProperty && a_pass->shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape);
-
-			if (inTerrain && a_pass->geometry) {
-				if ((a_pass->geometry->worldBound.center.GetDistance(singleton.eyePosition) - a_pass->geometry->worldBound.radius) > kTerrainDepthDistance) {
-					inTerrain = false;
-				}
-			}
+			const bool inTerrain = a_pass->shaderProperty && a_pass->shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape) &&
+			                       singleton.IsNearTerrain(a_pass);
 
 			if (singleton.renderTerrainDepth != inTerrain) {
 				if (!inTerrain)
@@ -511,17 +518,31 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 				globals::profiler->EndPass();
 			}
 		} else if (globals::state->inWorld) {
+			singleton.DropStalePasses();
 			if (auto shaderProperty = a_pass->shaderProperty) {
 				if (a_pass->shader->shaderType.get() == RE::BSShader::Type::Lighting) {
 					if (shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape)) {
-						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags };
-						singleton.terrainRenderPasses.push_back(call);
+						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags, globals::game::shadowState->GetRuntimeData().rasterStateCullMode };
+						if (singleton.IsNearTerrain(a_pass))
+							singleton.terrainRenderPasses.push_back(call);
+						else
+							singleton.farTerrainRenderPasses.push_back(call);
 						return;
 					}
 
 					// Detect meshes which should not get terrain blending using an unused flag (kNoTransparencyMultiSample)
+					// and, with the virtual texture, anything that moves over the ground: actors (skinned tangent-space
+					// meshes reach the pixel shader without SKINNED) and loose items.
+					if (singleton.useTerrainVT && (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kNoTransparencyMultiSample) || IsMovable(a_pass))) {
+						// They draw in place; the flag tells their shader not to fade into the ground.
+						auto& descriptor = globals::state->permutationData.ExtraFeatureDescriptor;
+						descriptor |= static_cast<uint32_t>(State::ExtraFeatureDescriptors::TerrainNoBlend);
+						func(a_pass, a_technique, a_alphaTest, a_renderFlags);
+						descriptor &= ~static_cast<uint32_t>(State::ExtraFeatureDescriptors::TerrainNoBlend);
+						return;
+					}
 					if (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kNoTransparencyMultiSample)) {
-						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags };
+						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags, globals::game::shadowState->GetRuntimeData().rasterStateCullMode };
 						singleton.renderPasses.push_back(call);
 						return;
 					}
@@ -532,22 +553,55 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 	func(a_pass, a_technique, a_alphaTest, a_renderFlags);
 }
 
+bool TerrainBlending::IsMovable(const RE::BSRenderPass* a_pass)
+{
+	const auto* ref = a_pass->geometry ? a_pass->geometry->GetUserData() : nullptr;
+	if (!ref)
+		return false;
+	if (ref->IsActor())
+		return true;
+	const auto* base = ref->GetBaseObject();
+	return base && base->IsInventoryObject();
+}
+
+bool TerrainBlending::IsNearTerrain(const RE::BSRenderPass* a_pass) const
+{
+	if (!a_pass->geometry)
+		return true;
+	const auto& bound = a_pass->geometry->worldBound;
+	return (bound.center.GetDistance(eyePosition) - bound.radius) <= kBlendDistance;
+}
+
+void TerrainBlending::DropStalePasses()
+{
+	if (passesFrame == globals::state->frameCount)
+		return;
+	passesFrame = globals::state->frameCount;
+	terrainRenderPasses.clear();
+	farTerrainRenderPasses.clear();
+	renderPasses.clear();
+}
+
 void TerrainBlending::RenderTerrainBlendingPasses()
 {
 	ZoneScoped;
+	DropStalePasses();
 
 	RefreshDepthBackups(*this);
-	if (!FrameEnabled()) {
+	if (!(loaded && FrameEnabled()) && !useTerrainVT) {
 		renderDepth = false;
 		renderTerrainDepth = false;
 		renderAltTerrain = false;
 		terrainRenderPasses.clear();
+		farTerrainRenderPasses.clear();
 		renderPasses.clear();
 		auto renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 		auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-		mainDepth.depthSRV = REX::W32::AsW32(depthSRVBackup);
-		zPrepassCopy.depthSRV = REX::W32::AsW32(prepassSRVBackup);
+		if (loaded) {
+			mainDepth.depthSRV = REX::W32::AsW32(depthSRVBackup);
+			zPrepassCopy.depthSRV = REX::W32::AsW32(prepassSRVBackup);
+		}
 		return;
 	}
 
@@ -557,13 +611,38 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 	auto shadowState = CS_ENGINE_READ(ShadowState, Other, globals::game::shadowState);
 	auto stateUpdateFlags = CS_ENGINE_READ(Shaders, Other, globals::game::stateUpdateFlags);
 
-	auto* mask = GetMaskSRV();
-	context->PSSetShaderResources(55, 1, &mask);
+	if (!useTerrainVT) {
+		auto* mask = GetMaskSRV();
+		context->PSSetShaderResources(55, 1, &mask);
+	}
+
+	if (auto& extendedMaterials = globals::features::extendedMaterials; extendedMaterials.loaded) {
+		// A quad's geometry with its position, so a reused allocation at another cell reads as new.
+		static std::vector<TerrainVTBake::TerrainPass> bakePasses;
+		static std::vector<const RenderPass*> bakeRenderPasses;
+		bakePasses.clear();
+		bakeRenderPasses.clear();
+		for (auto* passes : { &terrainRenderPasses, &farTerrainRenderPasses }) {
+			for (auto& renderPass : *passes) {
+				const auto& bound = renderPass.a_pass->geometry->worldBound;
+				const uint64_t position = (static_cast<uint64_t>(std::bit_cast<uint32_t>(bound.center.x)) << 32) | std::bit_cast<uint32_t>(bound.center.y);
+				const uint64_t key = std::hash<const void*>{}(renderPass.a_pass->geometry) ^ (position * 0x9E3779B97F4A7C15ull);
+				bakePasses.push_back({ key, bound.center.x - bound.radius, bound.center.y - bound.radius, bound.center.x + bound.radius, bound.center.y + bound.radius });
+				bakeRenderPasses.push_back(&renderPass);
+			}
+		}
+		const auto replay = [&](size_t index) {
+			const auto* renderPass = bakeRenderPasses[index];
+			Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass->a_pass, renderPass->a_technique, renderPass->a_alphaTest, renderPass->a_renderFlags);
+		};
+		extendedMaterials.BakeTerrainVT(bakePasses, replay);
+	}
 
 	const uint64_t terrainPassCount = static_cast<uint64_t>(terrainRenderPasses.size());
+	const uint64_t farTerrainPassCount = static_cast<uint64_t>(farTerrainRenderPasses.size());
 	const uint64_t noBlendPassCount = static_cast<uint64_t>(renderPasses.size());
 
-	if (terrainPassCount != 0 || noBlendPassCount != 0) {
+	if (terrainPassCount != 0 || farTerrainPassCount != 0 || noBlendPassCount != 0) {
 		CS_GPU_ZONE(globals::state->tracyCtx, "Terrain Blending - Render Passes");
 		if (globals::state->frameAnnotations)
 			globals::state->BeginPerfEvent("Terrain Blending - Render Passes");
@@ -572,39 +651,86 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 		auto& alphaBlendWriteMode = shadowState->GetRuntimeData().alphaBlendWriteMode;
 		auto& depthStencilDepthMode = shadowState->GetRuntimeData().depthStencilDepthMode;
 
-		// Reset alpha write and enable alpha blending
+		auto& alphaTestEnabled = shadowState->GetRuntimeData().alphaTestEnabled;
+		auto& cullMode = shadowState->GetRuntimeData().rasterStateCullMode;
+		const auto previousAlphaTestEnabled = alphaTestEnabled;
+		const auto previousCullMode = cullMode;
+
+		// The engine sets these per batch, outside RenderPassImmediately
+		const auto setBatchState = [&](bool a_alphaTest, uint32_t a_cullMode) {
+			if (alphaTestEnabled != a_alphaTest) {
+				alphaTestEnabled = a_alphaTest;
+				stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_TEST_REF);
+			}
+			if (cullMode != a_cullMode) {
+				cullMode = a_cullMode;
+				stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RASTER_CULL_MODE);
+			}
+		};
+		const auto replay = [&](const std::vector<RenderPass>& a_passes) {
+			for (const auto& renderPass : a_passes) {
+				setBatchState(renderPass.a_alphaTest, renderPass.cullMode);
+				Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
+			}
+		};
+
+		// Reset alpha write
 		alphaBlendWriteMode = 1;
-		alphaBlendMode = 1;
-		stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
 
-		// Enable rendering for depth below the surface
-		context->OMSetDepthStencilState(terrainDepthStencilState, 0xFF);
+		if (useTerrainVT) {
+			// Objects already fade into the ground themselves: terrain draws opaque against its own prepass depth.
+			alphaBlendMode = 0;
+			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
+			depthStencilDepthMode = RE::BSGraphics::DepthStencilDepthMode::kTestEqual;
+			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
+			globals::profiler->BeginPass("TerrainBlending::TerrainPasses");
+			replay(terrainRenderPasses);
+			replay(farTerrainRenderPasses);
+			globals::profiler->EndPass();
+		} else {
+			// Enable rendering for depth below the surface
+			context->OMSetDepthStencilState(terrainDepthStencilState, 0xFF);
 
-		globals::profiler->BeginPass("TerrainBlending::TerrainPasses");
-		for (auto& renderPass : terrainRenderPasses)
-			Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
-		globals::profiler->EndPass();
+			// Terrain that can blend over objects. Drawn first so the depth it writes rejects the far terrain behind it.
+			alphaBlendMode = 1;
+			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
 
-		// Reset alpha blending
-		alphaBlendMode = 0;
-		stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
+			globals::profiler->BeginPass("TerrainBlending::TerrainPasses");
+			replay(terrainRenderPasses);
+			globals::profiler->EndPass();
 
-		// Reset depth testing
-		depthStencilDepthMode = RE::BSGraphics::DepthStencilDepthMode::kTestEqual;
-		stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
+			// Far terrain has no terrain depth pass, so the mask depth at each pixel it draws is its own depth
+			// and its blend alpha is exactly 1: blending would only add a read of every render target.
+			// This also resets alpha blending for the no-blend passes below.
+			alphaBlendMode = 0;
+			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
 
-		globals::profiler->BeginPass("TerrainBlending::NoBlendPasses");
-		for (auto& renderPass : renderPasses)
-			Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
-		globals::profiler->EndPass();
+			globals::profiler->BeginPass("TerrainBlending::FarTerrainPasses");
+			replay(farTerrainRenderPasses);
+			globals::profiler->EndPass();
+
+			// Reset depth testing
+			depthStencilDepthMode = RE::BSGraphics::DepthStencilDepthMode::kTestEqual;
+			stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
+
+			globals::profiler->BeginPass("TerrainBlending::NoBlendPasses");
+			replay(renderPasses);
+			globals::profiler->EndPass();
+		}
+
+		setBatchState(previousAlphaTestEnabled, previousCullMode);
 
 		terrainRenderPasses.clear();
+		farTerrainRenderPasses.clear();
 		renderPasses.clear();
 
 		if (globals::state->frameAnnotations)
 			globals::state->EndPerfEvent();
 	}
 
+	// Without this feature loaded nothing replaced the SRVs, and there are no backups.
+	if (!loaded)
+		return;
 	auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 	mainDepth.depthSRV = REX::W32::AsW32(depthSRVBackup);
 	// Point the prepass copy back at its own texture: Deferred copies the final depth into it,

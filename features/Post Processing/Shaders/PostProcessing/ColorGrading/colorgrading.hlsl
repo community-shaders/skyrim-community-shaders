@@ -4,7 +4,7 @@
 // which Apply.hlsli declares. Under ORG (ORG/ORGColorGrading.cpp) the same fields are the LATCH entry ColorGradingFrame
 // (struct ColorConstants), and each field is copied into a static of the same name, so the grading code reads them as
 // it does under D3D11 (ORG_GLOBAL_LATCH_BEGIN in Apply.hlsli).
-#define COLOR_GRADING_RESOURCES(X)         	X(SRV, Texture2D<float4>, TexColor, 0) 	X(SRV, Texture3D<float4>, TexLUT, 1)   	X(UAV, RWTexture3D<float4>, RWLUT, 0)  	X(SAMPLER, SamplerState, GradingSampler, 0)
+#define COLOR_GRADING_RESOURCES(X)         	X(SRV, Texture2D<float4>, TexColor, 0) 	X(SRV, Texture3D<float4>, TexLUT, 1)   	X(UAV, RWTexture3D<float4>, RWLUT, 0)  	X(SAMPLER, SamplerState, GradingSampler, 0)	X(SRV, Texture3D<float4>, TexDisplayLut0, 2)	X(SRV, Texture3D<float4>, TexDisplayLut1, 3)	X(SRV, Texture3D<float4>, TexDisplayLut2, 4)	X(SRV, Texture3D<float4>, TexDisplayLut3, 5)	X(SRV, Texture3D<float4>, TexFinishingLut0, 6)	X(SRV, Texture3D<float4>, TexFinishingLut1, 7)	X(SRV, Texture3D<float4>, TexFinishingLut2, 8)	X(SRV, Texture3D<float4>, TexFinishingLut3, 9)
 ORG_PUSH_BLOCK(COLOR_GRADING_RESOURCES(ORG_HANDLE) ORG_HANDLE(LATCH, ColorConstants, ColorGradingFrame, 1))
 COLOR_GRADING_RESOURCES(ORG_RESOURCE)
 
@@ -727,7 +727,57 @@ float3 LogToLinearSpace(float3 val, uint logType)
 ////////////////////////////////////////////////////////////////////////
 
 
-float3 ColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBalance, bool oklchControlsActive, uint neutralControls)
+float3 SampleExternalLut3D(Texture3D<float4> lutTex, float3 uvw, float3 dims)
+{
+	float3 coord = (saturate(uvw) * (dims - 1.0) + 0.5) / dims;
+	return lutTex.SampleLevel(GradingSampler, coord, 0).rgb;
+}
+
+float3 SampleDisplayLutSlot(uint index, float3 uvw, float3 dims)
+{
+	if (index == 0)
+		return SampleExternalLut3D(TexDisplayLut0, uvw, dims);
+	if (index == 1)
+		return SampleExternalLut3D(TexDisplayLut1, uvw, dims);
+	if (index == 2)
+		return SampleExternalLut3D(TexDisplayLut2, uvw, dims);
+	return SampleExternalLut3D(TexDisplayLut3, uvw, dims);
+}
+
+float3 SampleFinishingLutSlot(uint index, float3 uvw, float3 dims)
+{
+	if (index == 0)
+		return SampleExternalLut3D(TexFinishingLut0, uvw, dims);
+	if (index == 1)
+		return SampleExternalLut3D(TexFinishingLut1, uvw, dims);
+	if (index == 2)
+		return SampleExternalLut3D(TexFinishingLut2, uvw, dims);
+	return SampleExternalLut3D(TexFinishingLut3, uvw, dims);
+}
+
+float3 ApplyDisplayLutLogMode(float3 color, uint logMode)
+{
+	if (logMode == 1)
+		return ACEScct(color, false);
+	if (logMode == 2)
+		return ARRIlogC4(color, false);
+	if (logMode == 3)
+		return SonySLog3(color, false);
+	return color;
+}
+
+float3 EvaluateDisplayTransformLut(uint index, float3 sceneColor)
+{
+	DisplayTransformLutSlotCB slot = displayLuts[index];
+	const float3x3 inMat = float3x3(slot.inputMatrix[0].xyz, slot.inputMatrix[1].xyz, slot.inputMatrix[2].xyz);
+	float3 lutInput = mul(inMat, sceneColor);
+	lutInput = ApplyDisplayLutLogMode(lutInput, slot.logMode);
+	float3 lutOutput = SampleDisplayLutSlot(index, lutInput, slot.dimsAndWeight.xyz);
+	const float3x3 outMat = float3x3(slot.outputMatrix[0].xyz, slot.outputMatrix[1].xyz, slot.outputMatrix[2].xyz);
+	return mul(outMat, lutOutput);
+}
+
+float3 BuiltinColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBalance, bool oklchControlsActive, uint neutralControls)
 {
 	// Stage 1: Scene RGB (sRGB or ACEScg) → Working color space
 	if (enableColorSpaceTransform) {
@@ -789,10 +839,43 @@ float3 ColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBalance, b
 		color = LiftGammaGain(color, liftgammagain[0].gbar, liftgammagain[1].gbar, liftgammagain[2].gbar);
 	}
 
-	float3 luminanceVectorOutSpace = enableHDR ? float3(0.2627, 0.6780, 0.0593) : float3(0.2126, 0.7152, 0.0722);
-	color = CorrectOutOfRangeColor(color, luminanceVectorOutSpace);
-
 	return color;
+}
+
+float3 ColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBalance, bool oklchControlsActive, uint neutralControls)
+{
+	float3 graded = 0.0;
+
+	[branch] if (builtinGradingWeight > 0.0)
+		graded += BuiltinColorGrading(color, whiteBalance, useWhiteBalance, oklchControlsActive, neutralControls) * builtinGradingWeight;
+
+	[branch] if (displayLutCount > 0)
+	{
+		[loop] for (uint i = 0; i < displayLutCount; ++i)
+			graded += EvaluateDisplayTransformLut(i, color) * displayLuts[i].dimsAndWeight.w;
+	}
+
+	float3 luminanceVectorOutSpace = enableHDR ? float3(0.2627, 0.6780, 0.0593) : float3(0.2126, 0.7152, 0.0722);
+	graded = CorrectOutOfRangeColor(graded, luminanceVectorOutSpace);
+
+	[branch] if (finishingLutCount > 0)
+	{
+		float hdrScale = 1.0;
+		float3 finishingInput = graded;
+		if (enableHDR) {
+			float maxChannel = max(graded.r, max(graded.g, graded.b));
+			if (maxChannel > 1.0) {
+				hdrScale = maxChannel;
+				finishingInput = graded / maxChannel;
+			}
+		}
+		float3 finished = graded * finishingIdentityWeight;
+		[loop] for (uint i = 0; i < finishingLutCount; ++i)
+			finished += (SampleFinishingLutSlot(i, finishingInput, finishingLuts[i].dimsAndWeight.xyz) * hdrScale) * finishingLuts[i].dimsAndWeight.w;
+		graded = CorrectOutOfRangeColor(finished, luminanceVectorOutSpace);
+	}
+
+	return graded;
 }
 
 struct ColorGradingVSOutput

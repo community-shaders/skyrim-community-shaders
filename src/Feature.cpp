@@ -3,6 +3,7 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "FeatureIssues.h"
 #include "FeatureVersions.h"
+#include "Features/AtmosphericOptics.h"
 #include "Features/CSEditor.h"
 #include "Features/CloudShadows.h"
 #include "Features/DeveloperTools.h"
@@ -260,7 +261,8 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::physicalSky,
 		&globals::features::skin,
 		&globals::features::postProcessing,
-		&globals::features::proceduralAurora
+		&globals::features::proceduralAurora,
+		&globals::features::atmosphericOptics
 	};
 
 	return features;
@@ -309,6 +311,15 @@ Feature* Feature::FindFeatureByShortName(const std::string& shortName)
 
 	const auto it = featuresByShortName.find(shortName);
 	return it != featuresByShortName.end() && it->second->loaded ? it->second : nullptr;
+}
+
+Feature* Feature::FindAnyFeatureByShortName(const std::string& shortName)
+{
+	for (auto* feature : GetFeatureList()) {
+		if (feature && feature->GetShortName() == shortName)
+			return feature;
+	}
+	return nullptr;
 }
 
 std::vector<std::string> Feature::GetLoadedFeatureNames()

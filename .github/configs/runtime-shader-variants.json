@@ -1,5 +1,15 @@
 {
     "variants": {
+        "ExtendedMaterials/HeightPyramid.cs.hlsl": [
+            { "defines": ["PASS=0"] },
+            { "defines": ["PASS=1"] },
+            { "defines": ["PASS=2"] }
+        ],
+        "ExtendedMaterials/TerrainVTLodBake.ps.hlsl": [
+            { "profile": "vs_5_0", "entry": "FullscreenVS", "defines": [] },
+            { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": [] },
+            { "profile": "ps_5_0", "entry": "TerrainVTLodBakePS", "defines": ["TERRAIN_VARIATION"] }
+        ],
         "ScreenSpaceGI/prefilterDepths.cs.hlsl": [
             { "defines": ["LINEAR_FILTER"] },
             { "defines": ["LINEAR_FILTER", "HALF_RES"] },
@@ -317,6 +327,73 @@
             { "entry": "CS_FarGather", "defines": ["GATHER_RING_COUNT=5"] },
             { "entry": "CS_NearGather", "defines": ["GATHER_RING_COUNT=4"] },
             { "entry": "CS_NearGather", "defines": ["GATHER_RING_COUNT=5"] }
+        ],
+        "InteriorSun/PhysicalOpenings.hlsl": [
+            { "profile": "cs_5_0", "entry": "ReduceDepth", "defines": [] },
+            { "profile": "cs_5_0", "entry": "FindRims", "defines": [] },
+            { "profile": "cs_5_0", "entry": "RefineRims", "defines": [] },
+            { "profile": "cs_5_0", "entry": "SeedRegions", "defines": ["OPENING_REGIONS"] },
+            { "profile": "cs_5_0", "entry": "JoinRegions", "defines": ["OPENING_REGIONS"] },
+            { "profile": "cs_5_0", "entry": "MeasureRims", "defines": ["OPENING_REGIONS"] },
+            { "profile": "cs_5_0", "entry": "ClassifyOpenings", "defines": [] },
+            { "profile": "cs_5_0", "entry": "FindWideCenters", "defines": [] },
+            { "profile": "cs_5_0", "entry": "ExtendOpeningRims", "defines": [] },
+            { "profile": "cs_5_0", "entry": "OpeningEntries", "defines": ["OPENING_CELLS"] },
+            { "profile": "vs_5_0", "entry": "ProjectOpening", "defines": ["OPENING_COMPOSITE"] },
+            { "profile": "ps_5_0", "entry": "MergeEntries", "defines": ["OPENING_COMPOSITE"] },
+            { "profile": "ps_5_0", "entry": "CloseShadowDepth", "defines": ["OPENING_COMPOSITE"] },
+            { "profile": "ps_5_0", "entry": "PreviewShadowMap", "defines": ["OPENING_COMPOSITE"] }
+        ],
+        "InteriorSun/OpeningShell.hlsl": [
+            { "profile": "vs_5_0", "entry": "ShellVS", "defines": [] },
+            { "profile": "ps_5_0", "entry": "ShellDepth", "defines": [] },
+            { "profile": "ps_5_0", "entry": "ShellCutoutDepth", "defines": [] }
+        ],
+        "InteriorSun/WindowShadow.hlsl": [
+            { "profile": "vs_5_0", "entry": "PaneVS", "defines": [] },
+            { "profile": "vs_5_0", "entry": "FullscreenVS", "defines": [] },
+            { "profile": "ps_5_0", "entry": "InitializeDepthPS", "defines": [] },
+            { "profile": "ps_5_0", "entry": "OpaqueCasterPS", "defines": [] }
+        ],
+        "Utility.hlsl": [
+            {
+                "profile": "ps_5_0",
+                "entry": "main",
+                "defines": [
+                    "INTERIOR_WINDOW_PANE",
+                    "RENDER_SHADOWMAP",
+                    "TEXTURE",
+                    "ALPHA_TEST",
+                    "SHADOWFILTER=0",
+                    "SHADOWSPLITCOUNT=3"
+                ]
+            },
+            {
+                "profile": "ps_5_0",
+                "entry": "main",
+                "defines": [
+                    "INTERIOR_WINDOW_CASTER",
+                    "RENDER_SHADOWMAP",
+                    "TEXTURE",
+                    "ALPHA_TEST",
+                    "SHADOWSPLITCOUNT=3"
+                ]
+            },
+            {
+                "profile": "ps_5_0",
+                "entry": "ClipWindowCaster",
+                "defines": ["INTERIOR_WINDOW_CASTER", "RENDER_SHADOWMAP", "SHADOWSPLITCOUNT=3"]
+            },
+            {
+                "profile": "ps_5_0",
+                "entry": "ClipWindowCaster",
+                "defines": [
+                    "INTERIOR_WINDOW_CASTER",
+                    "RENDER_SHADOWMAP",
+                    "SKINNED",
+                    "SHADOWSPLITCOUNT=3"
+                ]
+            }
         ]
     },
     "skip": {}

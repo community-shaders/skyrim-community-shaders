@@ -18,6 +18,7 @@ namespace RenderGraph::Frame::MemoryDemand
 	enum class Use : std::uint8_t
 	{
 		Lightning,  // Physical Sky's lightning masks and channels
+		Clouds,     // Physical Sky's full-resolution volumetric cloud targets
 		Book,       // the book menu's page targets and their depth-stencil
 		LocalMap,   // the local map's two targets
 		Count
@@ -28,6 +29,9 @@ namespace RenderGraph::Frame::MemoryDemand
 
 	/** @brief Render thread. Whether this frame's revision has a_use's memory. */
 	bool Held(Use a_use);
+
+	/** @brief Whether a revision's values give a_use its memory. For a client whose key follows the memory. */
+	bool Has(const Inputs& a_inputs, Use a_use);
 
 	/** @brief a_existence, and only while a_use has its memory. */
 	Existence ExistsFor(Use a_use, Existence a_existence);

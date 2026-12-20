@@ -414,15 +414,14 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			}
 			LightingShaderDescriptors(a_out.pass, false, a_out.vertex, a_out.pixel);
 			// The local map's land passes as the engine draws them: True PBR's glint bit from its material (its GetRenderPasses hook,
-			// TruePBR.cpp) and Landscape Seams' bit on a blended quad (LandscapeSeamsFix.cpp). The ORG Lighting build compiles both features
-			// out, so the bits only name the program.
+			// TruePBR.cpp). The ORG Lighting build compiles glints out, so the bit only names the program. Landscape Seams' bit is a runtime
+			// branch that names no program, and the ORG Lighting build never takes it (LandscapeSeams::IsActive), so it is left off.
 			if (a_in.localMap && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape)) {
 				using LF = SIE::ShaderCache::LightingShaderFlags;
 				const auto seams = static_cast<std::uint32_t>(LF::LandscapeSeams), glint = static_cast<std::uint32_t>(LF::AnisoLighting);
-				const bool blended = LandscapeSeamsFix::GetInstance().IsBlended(const_cast<RE::BSGeometry*>(&a_geometry));
 				const bool glints = (a_out.pass & static_cast<std::uint32_t>(LF::TruePbr)) && static_cast<const BSLightingShaderMaterialPBRLandscape*>(property->material)->HasGlint();
 				for (auto* d : { &a_out.pass, &a_out.pixel, &a_out.rawPixel })
-					*d = (*d & ~(seams | glint)) | (blended ? seams : 0u) | (glints ? glint : 0u);
+					*d = (*d & ~(seams | glint)) | (glints ? glint : 0u);
 			}
 
 			auto* shader = EngineShaders::Lighting();
@@ -2170,15 +2169,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		// The fog of war's overlay (model space normals and vertex colours).
 		queue(View::LocalMapFog, Shader::Utility, ShadowMask::Native::VertexDescriptorOf(UtilityShaderDecl(0x1000ull | 0x20'0000'0000ull) | static_cast<std::uint32_t>(UF::LocalMapFogOfWar)),
 			Family::DefineStage::Vertex, 0, DrawState{ .write = 8, .depth = 0, .cull = 0, .stencil = 0 });
-		// The land: MTLand and MTLandLODBlend with vertex colours, True PBR, Landscape Seams and glint, in the Linear Lighting variant.
+		// The land: MTLand and MTLandLODBlend with vertex colours, True PBR and glint, in the Linear Lighting variant. Landscape Seams is a
+		// runtime branch, so it names no program of its own.
 		using LF = SIE::ShaderCache::LightingShaderFlags;
 		for (const std::uint32_t technique : { 8u, 19u })
 			for (const std::uint32_t pbr : { 0u, static_cast<std::uint32_t>(LF::TruePbr) })
-				for (const std::uint32_t seams : { 0u, static_cast<std::uint32_t>(LF::LandscapeSeams) })
-					for (const std::uint32_t glint : { 0u, static_cast<std::uint32_t>(LF::AnisoLighting) })
-						if (pbr || !glint)
-							queue(View::LocalMap, Shader::Lighting, (technique << 24) | static_cast<std::uint32_t>(LF::VC) | pbr | seams | glint, Family::DefineStage::Pixel,
-								0, DrawState{ .write = 1, .depth = 3, .cull = 1, .stencil = 0 });
+				for (const std::uint32_t glint : { 0u, static_cast<std::uint32_t>(LF::AnisoLighting) })
+					if (pbr || !glint)
+						queue(View::LocalMap, Shader::Lighting, (technique << 24) | static_cast<std::uint32_t>(LF::VC) | pbr | glint, Family::DefineStage::Pixel, 0,
+							DrawState{ .write = 1, .depth = 3, .cull = 1, .stencil = 0 });
 		// The water's LOD pass, with and without vertex colours.
 		for (const std::uint32_t descriptor : { 0x4802u, 0x4803u })
 			queue(View::LocalMap, Shader::Water, descriptor, Family::DefineStage::Vertex, 0, DrawState{ .write = 1, .depth = 1, .cull = 0, .stencil = 30, .stencilRef = 1 });

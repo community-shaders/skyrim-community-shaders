@@ -30,9 +30,9 @@
 * - The post-render list's Sky, Shared particles and Update grass jobs run on the main thread after the frame-job wait, once per
 *   main iteration (AtFrameJobsJoined); on job threads they only count.
 * - The current camera (414580), which the depth-of-field modifier instances read, is the world camera from stage 5 on.
-* - CS's own per-update engine writes, after the capture (plain D3D11 makes them at each frame's end, State::Reset): the LOD blend ring
-*   (LODBlendRingFix), the sun's light mask bits (SunShadowMaskFix), the character light (Subsurface Scattering's settings),
-*   ApplyReflections kept off and bEnableImprovedSnow kept false.
+* - CS's own per-update engine writes, after the capture (plain D3D11 makes them at each frame's end, State::Reset): the sun's
+*   light mask bits (SunShadowMaskFix), the character light (Subsurface Scattering's settings), ApplyReflections kept off and
+*   bEnableImprovedSnow kept false.
 */
 namespace Snapshot::SideEffects
 {

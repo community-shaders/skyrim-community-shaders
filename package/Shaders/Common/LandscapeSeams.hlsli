@@ -1,7 +1,12 @@
 #ifndef __LANDSCAPE_SEAMS_HLSLI__
 #define __LANDSCAPE_SEAMS_HLSLI__
 
+#include "Common/Permutation.hlsli"
+
 // Borrowed layers blend color, normal and material only; parallax height stays on the engine's six layers.
+// Seams are a runtime branch rather than a permutation: every landscape pixel shader carries this code and
+// runs it only on draws whose pass set the seams descriptor bit, which halves the landscape pixel shaders
+// to compile. Every use is gated on IsActive(), so other draws take the same arithmetic as without seams.
 namespace LandscapeSeams
 {
 	struct QuadData
@@ -41,7 +46,30 @@ namespace LandscapeSeams
 	{
 		return ResourceDescriptorHeap[HeapIndex(2 + layer * 3 + texture)];
 	}
+
+	/**
+	 * @brief True when this draw's quad has seam data: its shading row names the weights and the quad's row. One DCLF pipeline draws
+	 * seamed and plain quads alike, so its descriptors cannot say which a draw is.
+	 */
+	bool IsActive()
+	{
+		return min(Descriptor(0), Descriptor(1)) != 0u;
+	}
+#elif defined(LIGHTING_ORG)
+	/** @brief Never: the ORG menu scenes' Lighting build (the local map's land) binds none of the seam resources. */
+	bool IsActive()
+	{
+		return false;
+	}
 #else
+	/** @brief True when this draw's pass carries the seams descriptor bit (LandscapeSeamsFix sets it on blended quads). */
+	bool IsActive()
+	{
+		return (Permutation::PixelShaderDescriptor & Permutation::LightingFlags::LandscapeSeams) != 0;
+	}
+#endif
+
+#if !defined(DCLF_BINDLESS_DRAW)
 	Texture2DArray<float4> Weights : register(t117);
 	StructuredBuffer<QuadData> Quad : register(t118);
 

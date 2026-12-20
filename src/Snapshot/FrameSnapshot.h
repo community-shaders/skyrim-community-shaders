@@ -200,6 +200,7 @@ namespace Snapshot
 		PhysicalSky,           // Features/PhysicalSky.h, PhysicalSky::Block
 		ProceduralSun,         // Features/ProceduralSun.h, ProceduralSun::Block
 		ProceduralAurora,      // Features/ProceduralAurora.h, ProceduralAurora::Block
+		AtmosphericOptics,     // Features/AtmosphericOptics.h, AtmosphericOptics::Block
 		ExtendedHorizon,       // Features/ExtendedHorizon.h, ExtendedHorizon::Block
 		CloudShadows,          // Features/CloudShadows.h, CloudShadows::Block
 		TerrainShadows,        // Features/TerrainShadows.h, TerrainShadows::Block

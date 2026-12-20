@@ -296,6 +296,8 @@ public:
 	void Save(json& o_json);
 	virtual void SaveSettings(json&) {}
 	virtual void LoadSettings(json&) {}
+	/** @brief Entry schema of each map setting whose keys are data, by setting path. */
+	virtual json GetSettingMapEntrySchemas() const { return nullptr; }
 	virtual void RestoreDefaultSettings() {}
 
 	/** @brief Rewrites defaults that depend on the current settings, so a middle-click reset restores the right value.
@@ -393,6 +395,9 @@ public:
 	 * @return Pointer to the feature if found and loaded, nullptr otherwise.
 	 */
 	static Feature* FindFeatureByShortName(const std::string& shortName);
+
+	/** @brief Unlike FindFeatureByShortName, also finds features that are not loaded. */
+	static Feature* FindAnyFeatureByShortName(const std::string& shortName);
 
 	/**
 	 * @brief Gets sorted short names of all loaded features that appear in the menu.

@@ -258,9 +258,8 @@ namespace SharedData
 	/** @brief Terrain Variation feature settings. */
 	struct TerrainVariationSettings
 	{
-		uint enableLODTerrainTilingFix;  ///< 1 = apply variation to LOD terrain.
-		uint enableMeshSupport;          ///< 1 = apply variation to landscape-textured meshes.
-		uint2 pad;
+		uint enableMeshSupport;  ///< 1 = apply variation to landscape-textured meshes.
+		uint3 pad;
 	};
 
 	struct IBLSettings
@@ -676,6 +675,16 @@ namespace SharedData
 		float3 BodyDisplayColor;  // main curtain color in display space
 	};
 
+	struct AtmosphericOpticsSettings
+	{
+		float4 Crystals;  // x: ring, y: plates, z: columns, w: parhelic band, each 0..1
+		float4 Look;      // x: washout, y: plate wobble, z: strength (0 = off), w: sun halo brightness
+		float Time;
+		uint Enabled;
+		float2 MoonLight;  // x: Masser, y: Secunda, phase and fade
+		float4 Moons;      // x: droplet size in micrometres, y: corona strength, z: pillar brightness, w: moon halo brightness
+	};
+
 	ORG_SHARED_CBUFFER(FeatureData, FeatureData, 6)
 	{
 		GrassLightingSettings NSCB(SharedData, grassLightingSettings);
@@ -703,6 +712,7 @@ namespace SharedData
 		ViewAtmosphereSettings NSCB(SharedData, viewAtmosphereSettings);
 		ProceduralSunSettings NSCB(SharedData, proceduralSunSettings);
 		ProceduralAuroraSettings NSCB(SharedData, proceduralAuroraSettings);
+		AtmosphericOpticsSettings NSCB(SharedData, atmosphericOpticsSettings);
 	};
 	ORG_SHARED_VIEW(FeatureData)
 	ORG_SHARED_ALIAS(FeatureData, SharedData, GrassLightingSettings, grassLightingSettings)
@@ -730,6 +740,7 @@ namespace SharedData
 	ORG_SHARED_ALIAS(FeatureData, SharedData, ViewAtmosphereSettings, viewAtmosphereSettings)
 	ORG_SHARED_ALIAS(FeatureData, SharedData, ProceduralSunSettings, proceduralSunSettings)
 	ORG_SHARED_ALIAS(FeatureData, SharedData, ProceduralAuroraSettings, proceduralAuroraSettings)
+	ORG_SHARED_ALIAS(FeatureData, SharedData, AtmosphericOpticsSettings, atmosphericOpticsSettings)
 
 	ORG_HEADER_SRV(Texture2D<float4>, DepthTexture, 17)
 

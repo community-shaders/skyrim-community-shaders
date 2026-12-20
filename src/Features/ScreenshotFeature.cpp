@@ -944,8 +944,11 @@ void ScreenshotFeature::SnapshotCleanScene()
 	const bool previewWanted = std::exchange(previewVisible, false);
 	// The render graph took this frame's capture snapshot already.
 	const bool captureWanted = captureRequested && !ORGScreenshot::Get().HasFreshCleanScene();
-	if (!loaded || !(captureWanted || previewWanted) || IsFlatHdrScreenshotCapture() || !CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer))
+	if (!loaded || !(captureWanted || previewWanted) || IsFlatHdrScreenshotCapture() || !CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)) {
+		if (cleanSceneTexture && globals::state->frameCount - cleanSceneFrame > 600)
+			cleanSceneTexture.reset();
 		return;
+	}
 
 	winrt::com_ptr<ID3D11Texture2D> sceneKeepAlive;
 	auto* scene = ResolveSlotTexture(CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER], sceneKeepAlive);

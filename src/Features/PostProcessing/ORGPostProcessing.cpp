@@ -454,8 +454,6 @@ namespace
 			return ORGPostChain::MakeVignette();
 		case Index::ColorGrading:
 			return ORGPostChain::MakeColorGrading();
-		case Index::LUT:
-			return ORGPostChain::MakeLUT();
 		case Index::Border:
 			return ORGPostChain::MakeBorder();
 		case Index::LensFlare:
@@ -509,8 +507,6 @@ namespace
 			return "composite";
 		case Index::ColorGrading:
 			return "color-grading";
-		case Index::LUT:
-			return "lut";
 		case Index::Camera:
 			return "camera";
 		case Index::Border:

@@ -281,6 +281,13 @@ namespace DCLF::Features::Water::Port
 	};
 	ObjectRow EvaluateObject(const ObjectInputs& a_object, std::uint32_t a_descriptor, const FrameInputs& a_frame);
 
+	/**
+	 * @brief CS's extra shader descriptor for a water draw, from the one CS's BeginTechnique hook leaves: WaterFlowmapAtlas set exactly
+	 * when Unified Water's SetupGeometry hook rewrites the draw's ObjectUV and CellTexCoordOffset (a_frame.unifiedWater.active).
+	 * The hook clears and sets the bit per engine draw, so the value CS's state holds is the last engine water draw's.
+	 */
+	std::uint32_t ExtraShaderDescriptor(std::uint32_t a_engine, const FrameInputs& a_frame);
+
 	/** @brief SetupGeometry's object-by-frame rows: the matrices (VS b2 c0-c11, PS b2 c0-c3), ReflectPlane and ProjData. */
 	struct GeometryRows
 	{

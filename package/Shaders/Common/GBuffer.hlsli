@@ -12,7 +12,7 @@
 
 namespace GBuffer
 {
-	// Masks2.y marks landscape. Masks2.x stores vertex AO.
+	// Masks2.y marks landscape. Masks2.x stores 1 - AO (skin AO on subsurface skin, vertex AO elsewhere).
 	static const float LandscapeMask = 1.0f;
 
 	half2 OctWrap(half2 v)

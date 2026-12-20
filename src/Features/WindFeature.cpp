@@ -8,6 +8,7 @@
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WindFeature::Settings,
+	Enabled,
 	GustFrequency,
 	PrecipitationGust,
 	Shifts,
@@ -32,6 +33,13 @@ void WindFeature::DrawSettings()
 							  .c_str());
 	}
 
+	if (ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled))
+		ApplySettings();
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("enabled_tooltip"), "Turns on the gust frequency, storm wind shifts and snow and rain gusts below. Off, gusts come at the default rate, the wind does not shift, and snow and rain follow the game's own wind."));
+	}
+
+	Util::DisableGuard disabled(!settings.Enabled);
 	if (ImGui::SliderFloat(T(TKEY("gust_frequency"), "Gust Frequency"), &settings.GustFrequency, 0.25f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
 		ApplySettings();
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -98,7 +106,7 @@ void WindFeature::RestoreDefaultSettings()
 
 float WindFeature::GetPrecipitationGust() const
 {
-	return loaded ? std::clamp(settings.PrecipitationGust, 0.0f, 4.0f) : 0.0f;
+	return loaded && settings.Enabled ? std::clamp(settings.PrecipitationGust, 0.0f, 4.0f) : 0.0f;
 }
 
 void WindFeature::DriftPrecipitation(bool a_rain, const RE::NiPoint3& a_windVelocity, float a_cubeSize, RE::NiPoint3& a_compositeOffset, RE::NiPoint3& a_frameVelocity)
@@ -169,8 +177,8 @@ void WindFeature::ApplySettings()
 	settings.SnapMix = std::clamp(settings.SnapMix, 0.0f, 1.0f);
 	settings.Lulls = std::clamp(settings.Lulls, 0.0f, 2.0f);
 	settings.Smoothing = std::clamp(settings.Smoothing, 0.2f, 4.0f);
-	Wind::SetGustTuning({ settings.GustFrequency });
-	Wind::SetShiftTuning({ .enabled = settings.Shifts,
+	Wind::SetGustTuning({ settings.Enabled ? settings.GustFrequency : Wind::GustTuning{}.frequency });
+	Wind::SetShiftTuning({ .enabled = settings.Enabled && settings.Shifts,
 		.turbulence = settings.Turbulence,
 		.turnChance = settings.TurnChance,
 		.maxAngle = settings.MaxAngle,

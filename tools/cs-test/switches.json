@@ -8,6 +8,7 @@
 		"VK_"
 	],
 	"features": [
+		"AtmosphericOptics",
 		"CSEditor",
 		"CameraLatencyFix",
 		"CloudShadows",
