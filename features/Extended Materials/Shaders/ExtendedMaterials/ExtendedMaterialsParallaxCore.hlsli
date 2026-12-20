@@ -33,7 +33,7 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 	float4 w1 = lerp(input.LandBlendWeights1, smoothstep(0, 1, input.LandBlendWeights1), blendFactor);
 	float2 w2 = lerp(input.LandBlendWeights2.xy, smoothstep(0, 1, input.LandBlendWeights2.xy), blendFactor);
 #	if defined(TRUE_PBR)
-	float scale = max(params[0].HeightScale * w1.x, max(params[1].HeightScale * w1.y, max(params[2].HeightScale * w1.z, max(params[3].HeightScale * w1.w, max(params[4].HeightScale * w2.x, params[5].HeightScale * w2.y)))));
+	float scale = TerrainMaxWeightedHeightScaleW(w1, w2, params);
 	float scalercp = rcp(max(scale, 1e-4));
 	float maxHeight = 0.1 * scale;
 #	else
