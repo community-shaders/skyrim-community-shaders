@@ -208,15 +208,25 @@ static bool ProbeDLSSGHardware(uint64_t a_luid)
 	}
 
 	bool found = false;
+	// Why the probe found nothing, when it isn't "the adapter has no optical flow": a Vulkan setup that can't see the adapter
+	// at all also fails CS's device creation, and the log should say so rather than blame the GPU.
+	std::string failure;
+	uint32_t listed = 0;
+	bool adapterListed = false;
 	auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(vk, "vkGetInstanceProcAddr"));
 	auto createInstance = reinterpret_cast<PFN_vkCreateInstance>(GetProcAddress(vk, "vkCreateInstance"));
+	if (!gipa || !createInstance)
+		failure = "the system vulkan-1.dll has no vkCreateInstance";
 	if (gipa && createInstance) {
 		VkApplicationInfo app{ VK_STRUCTURE_TYPE_APPLICATION_INFO };
 		app.apiVersion = VK_API_VERSION_1_1;
 		VkInstanceCreateInfo ici{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
 		ici.pApplicationInfo = &app;
 		VkInstance instance = VK_NULL_HANDLE;
-		if (createInstance(&ici, nullptr, &instance) == VK_SUCCESS && instance) {
+		const VkResult created = createInstance(&ici, nullptr, &instance);
+		if (created != VK_SUCCESS || !instance)
+			failure = std::format("vkCreateInstance failed with VkResult {}", static_cast<int>(created));
+		if (created == VK_SUCCESS && instance) {
 			auto enumDevices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(gipa(instance, "vkEnumeratePhysicalDevices"));
 			auto enumExts = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(gipa(instance, "vkEnumerateDeviceExtensionProperties"));
 			auto destroyInstance = reinterpret_cast<PFN_vkDestroyInstance>(gipa(instance, "vkDestroyInstance"));
@@ -226,6 +236,8 @@ static bool ProbeDLSSGHardware(uint64_t a_luid)
 				enumDevices(instance, &count, nullptr);
 				std::vector<VkPhysicalDevice> devices(count);
 				enumDevices(instance, &count, devices.data());
+				devices.resize(count);
+				listed = count;
 				for (auto dev : devices) {
 					if (a_luid) {
 						VkPhysicalDeviceIDProperties ids{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
@@ -236,6 +248,7 @@ static bool ProbeDLSSGHardware(uint64_t a_luid)
 						if (!ids.deviceLUIDValid || luid != a_luid)
 							continue;
 					}
+					adapterListed = true;
 					uint32_t extCount = 0;
 					enumExts(dev, nullptr, &extCount, nullptr);
 					std::vector<VkExtensionProperties> exts(extCount);
@@ -255,6 +268,16 @@ static bool ProbeDLSSGHardware(uint64_t a_luid)
 		}
 	}
 	FreeLibrary(vk);
+	if (failure.empty() && !adapterListed)
+		failure = a_luid ? std::format("the Vulkan loader lists {} device(s), none with the adapter's LUID {:#018x} (its driver isn't "
+										   "registered for Vulkan, or an implicit layer hides it)",
+							   listed, a_luid) :
+		                   "the Vulkan loader lists no devices";
+	if (!failure.empty()) {
+		logger::warn("[Streamline] hardware probe: Vulkan can't see {}: {}; DLSS-G is treated as unavailable",
+			a_luid ? "the native device's adapter" : "any GPU", failure);
+		return false;
+	}
 	logger::info("[Streamline] hardware probe: DLSS-G-class GPU (VK_NV_optical_flow) {}{}", found ? "present" : "absent",
 		a_luid ? " on the native device's adapter" : "");
 	return found;
