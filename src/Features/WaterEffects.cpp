@@ -1277,7 +1277,7 @@ namespace
 	constexpr float kBvhMargin = 256.0f;
 	constexpr float kBvhTriggerDist = 128.0f;
 	constexpr float kBvhCameraTriggerDist = 512.0f;
-	// Must match SHORE_REACH_METRES in ShoreCaustics.hlsli.
+	// Must match SHORE_REACH_METRES in ReflectedCaustics.hlsli.
 	constexpr float kBvhDirectionalReachMetres = 20.0f;
 	constexpr float kBvhDirectionalRadius = kBvhDirectionalReachMetres * 70.0f + kBvhCameraTriggerDist + kBvhMargin;
 	constexpr std::uint32_t kBvhRefreshFrames = 120;
@@ -1295,7 +1295,7 @@ namespace
 	// budget lasts, so every original occluder stays represented.
 	constexpr float kBvhSplitEdgeSq = 256.0f * 256.0f;
 	constexpr int kBvhSplitMaxDepth = 6;
-	// Must match SHORE_TRACE_GROUPS in ShoreCausticsTraceCS.hlsl.
+	// Must match SHORE_TRACE_GROUPS in ReflectedCausticsTraceCS.hlsl.
 	constexpr std::uint32_t kCausticsTraceGroups = 512u;
 
 	std::uint32_t NextPow2(std::uint32_t a_value)
@@ -2345,14 +2345,14 @@ bool WaterEffects::EnsureCausticsPipeline(std::uint32_t a_width, std::uint32_t a
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", nullptr });
 		causticsClassifyCS = static_cast<ID3D11ComputeShader*>(
-			Util::CompileShader(L"Data\\Shaders\\WaterEffects\\ShoreCausticsClassifyCS.hlsl", defines, "cs_5_0", "ClassifyMain"));
+			Util::CompileShader(L"Data\\Shaders\\WaterEffects\\ReflectedCausticsClassifyCS.hlsl", defines, "cs_5_0", "ClassifyMain"));
 		if (!causticsClassifyCS) {
 			logger::error("[WaterEffects] Failed to compile caustics classifier shader");
 			causticsPipelineFailed = true;
 			return false;
 		}
 		causticsTraceCS = static_cast<ID3D11ComputeShader*>(
-			Util::CompileShader(L"Data\\Shaders\\WaterEffects\\ShoreCausticsTraceCS.hlsl", defines, "cs_5_0", "TraceMain"));
+			Util::CompileShader(L"Data\\Shaders\\WaterEffects\\ReflectedCausticsTraceCS.hlsl", defines, "cs_5_0", "TraceMain"));
 		if (!causticsTraceCS) {
 			logger::error("[WaterEffects] Failed to compile caustics trace shader");
 			causticsPipelineFailed = true;

@@ -180,7 +180,7 @@ public:
 	};
 	STATIC_ASSERT_ALIGNAS_16(FrameCB);
 
-	// Occluder BVH over static triangles near the water. Layouts match ShoreCaustics.hlsli.
+	// Occluder BVH over static triangles near the water. Layouts match ReflectedCaustics.hlsli.
 	// CPU input keeps the original vertices so node bounds use exact source positions.
 	struct BvhTriInput
 	{

@@ -959,20 +959,24 @@ namespace WaterEffects
 		CausticsLight primaryLight = sunLight;
 		float bestScore = 0.0;
 		bool hasPrimary = false;
+		bool primaryIsSun = false;
 		if (hasSun && sunLight.direction.z < -0.05 && (!hasPrimary || sunScore > bestScore)) {
 			primaryLight = sunLight;
 			bestScore = sunScore;
 			hasPrimary = true;
+			primaryIsSun = true;
 		}
 		if (hasMasser && masserLight.direction.z < -0.05 && (!hasPrimary || masserScore > bestScore)) {
 			primaryLight = masserLight;
 			bestScore = masserScore;
 			hasPrimary = true;
+			primaryIsSun = false;
 		}
 		if (hasSecunda && secundaLight.direction.z < -0.05 && (!hasPrimary || secundaScore > bestScore)) {
 			primaryLight = secundaLight;
 			bestScore = secundaScore;
 			hasPrimary = true;
+			primaryIsSun = false;
 		}
 		if (!hasPrimary)
 			return 0.0.xxx;
@@ -1026,12 +1030,25 @@ namespace WaterEffects
 		if (patternColor.x <= 0.0)
 			return 0.0.xxx;
 
-		const float3 shadowWaterPos = primaryReflected.z > 0.05
-			? float3((worldPosition - primaryReflected * primaryRayLength).xy, src.waterZ)
-			: float3(primaryWpos, src.waterZ);  // very low light: shadow the primary water point
-		const float shadowFactor = ShoreDirectionalShadow(shadowWaterPos);
-		if (shadowFactor <= 0.0)
-			return 0.0.xxx;
+		// The sun shadow map applies only to the sun term, sampled at the sun's projected water
+		// point. Moon-only caustics must not inherit the sun shadow factor.
+		float sunShadow = 1.0;
+		if (hasSun) {
+			float3 sunShadowPos;
+			if (primaryIsSun) {
+				sunShadowPos = primaryReflected.z > 0.05
+					? float3((worldPosition - primaryReflected * primaryRayLength).xy, src.waterZ)
+					: float3(primaryWpos, src.waterZ);
+			} else if (sunLight.flatR.z > 0.05) {
+				const float3 sunPos = worldPosition - sunLight.flatR * (heightAbove / sunLight.flatR.z);
+				sunShadowPos = float3(sunPos.xy, src.waterZ);
+			} else {
+				sunShadowPos = float3(primaryWpos, src.waterZ);
+			}
+			sunShadow = ShoreDirectionalShadow(sunShadowPos);
+			if (sunShadow <= 0.0 && !hasMasser && !hasSecunda)
+				return 0.0.xxx;
+		}
 
 		// Local flow direction and speed drive the water normal and the pattern drift.
 		const FlowSample flow = SampleWaterFlow(src.flowPointAbs, fallbackFlowDir, fallbackFlowSpeed);
@@ -1057,7 +1074,7 @@ namespace WaterEffects
 
 		float3 total = 0.0.xxx;
 		if (hasSun)
-			total += patternColor * sunLight.color * sunLight.weight * sunFade * sunAccept;
+			total += patternColor * sunLight.color * sunLight.weight * sunFade * sunAccept * sunShadow;
 		if (hasMasser)
 			total += patternColor * masserLight.color * masserLight.weight * masserFade * masserAccept;
 		if (hasSecunda)
@@ -1066,7 +1083,7 @@ namespace WaterEffects
 		if (!any(total > 0.0))
 			return 0.0.xxx;
 
-		const float3 result = (total * SHORE_STRENGTH) * shadowFactor;
+		const float3 result = total * SHORE_STRENGTH;
 		if (ShoreBvhParams.x > 0.5) {
 			outNeedsBvh = true;
 			outWaterAbs = float3(primaryAbsXY, src.waterZ + FrameBuffer::CameraPosAdjust.z);

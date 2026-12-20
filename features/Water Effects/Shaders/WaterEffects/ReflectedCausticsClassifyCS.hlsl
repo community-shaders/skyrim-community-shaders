@@ -3,7 +3,7 @@
 #include "Common/SharedData.hlsli"
 #include "Common/Game.hlsli"
 
-#include "WaterEffects/ShoreCaustics.hlsli"
+#include "WaterEffects/ReflectedCaustics.hlsli"
 
 Texture2D<unorm float3> NormalRoughnessTexture : register(t2);
 
