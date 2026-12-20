@@ -139,14 +139,14 @@ namespace
 
 	constexpr float KilometersToGameUnits(float a_value) { return a_value / Util::Units::GAME_UNIT_TO_KM; }
 
-	/** @brief The screen targets' extent for a revision's values: the display size while the sky and its clouds are on, else one texel. */
+	/** @brief The screen targets' extent for a revision's values: the render size while the sky and its clouds are on, else one texel. */
 	std::array<std::uint32_t, 2> CloudScreenExtent(const RenderGraph::Frame::Inputs& a_in)
 	{
 		const auto& settings = globals::features::physicalSky.settings;
 		if (!a_in.Get(settings.enabled) || !a_in.Get(settings.enableVolumetricClouds))
 			return { 1, 1 };
-		const auto display = a_in.Get(RenderGraph::Frame::Vars::DisplaySize());
-		return { display.width, display.height };
+		const auto render = a_in.Get(RenderGraph::Frame::Vars::RenderSize());
+		return { render.width, render.height };
 	}
 }
 
@@ -305,12 +305,12 @@ void ORGVolumetricClouds::Setup(const PhysicalSky& a_feature)
 	}
 	if (!next->readback || !*next->candidates || !*next->reflectionLower || !next->tileable)
 		Fatal("the readback, candidates buffer, reflection buffer or tileable sampler could not be made");
-	// On the sky's and the clouds' toggles and the display size, with the inputs the last Stage found.
+	// On the sky's and the clouds' toggles and the render size, with the inputs the last Stage found.
 	using namespace RenderGraph::Frame;
 	const auto& settings = a_feature.settings;
 	const std::weak_ptr<Impl> weak = next;
 	next->client = DeclareClient<CloudClientKey, const CloudClientKey>(
-		kCloudsClientId, DependsOn(Vars::DisplaySize(), settings.enabled, settings.enableVolumetricClouds, next->observed.Var()),
+		kCloudsClientId, DependsOn(Vars::RenderSize(), settings.enabled, settings.enableVolumetricClouds, next->observed.Var()),
 		[weak](const Inputs& a_in) -> std::optional<CloudClientKey> {
 			const auto state = weak.lock();
 			const auto& sky = globals::features::physicalSky.settings;
@@ -371,7 +371,7 @@ Texture2D* ORGVolumetricClouds::MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_d
 	auto exists = ExistsWhen(settings.enabled, settings.enableVolumetricClouds);
 	if (a_lightning)
 		exists = MemoryDemand::ExistsFor(MemoryDemand::Use::Lightning, std::move(exists));
-	auto declared = DeclareTexture2D(name, DisplaySized(desc), options, std::move(exists));
+	auto declared = DeclareTexture2D(name, RenderSized(desc), options, std::move(exists));
 	if (!declared->D3D11() || !declared->SRV() || !declared->UAV())
 		Fatal(fmt::format("{} could not be made on the render graph", name));
 	// Published once, for the session. Readers follow the versions.

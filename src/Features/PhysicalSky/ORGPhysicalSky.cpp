@@ -646,13 +646,13 @@ Texture2D* ORGPhysicalSky::MakeApShadow(const D3D11_TEXTURE2D_DESC& a_desc)
 	if (twin)
 		return nullptr;
 	using namespace RenderGraph::Frame;
-	// Sized for the display: the pass covers the dynamic-resolution region.
+	// Sized for the render: the pass covers the dynamic-resolution region, and readers load it by pixel.
 	// D3D11 writes it on frames the graph does not, every reader reads it, and the next frame's reflection faces read it.
 	// Every version is born zero, which is no shadow, so nothing in the frame clears a new one.
 	const GraphResources::Options options{ .lifetime = GraphResources::Lifetime::History,
 		.d3d11 = GraphResources::Export::SRV | GraphResources::Export::UAV,
 		.birth = Birth::Zero() };
-	auto declared = DeclareTexture2D(std::string(kApShadowId), DisplaySized(PhysSkyTwinDesc(a_desc)), options);
+	auto declared = DeclareTexture2D(std::string(kApShadowId), RenderSized(PhysSkyTwinDesc(a_desc)), options);
 	if (!declared->D3D11() || !declared->SRV() || !declared->UAV())
 		Fatal(fmt::format("{} could not be made on the render graph", kApShadowId));
 	// Published once, for the session. Readers follow the versions.
