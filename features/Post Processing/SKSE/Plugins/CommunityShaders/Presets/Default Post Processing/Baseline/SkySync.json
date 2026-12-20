@@ -3,7 +3,14 @@
     "CustomAngle": -35.0,
     "DimSunlightUnderHorizon": true,
     "DimVolumetricLighting": true,
-    "DisabledWorldspaces": ["Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld"],
+    "DisabledWorldspaces": [
+        "Blackreach",
+        "AlftandWorld",
+        "Sovngarde",
+        "DLC01SoulCairn",
+        "DLC01Boneyard",
+        "DLC2ApocryphaWorld"
+    ],
     "Enabled": true,
     "FullMoonIntensity": 1.0,
     "HorizonElevation": -1.0,
