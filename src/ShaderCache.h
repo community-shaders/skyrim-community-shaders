@@ -1002,6 +1002,8 @@ namespace SIE
 		std::stop_source ssource;
 		std::mutex vertexShadersMutex;
 		std::mutex pixelShadersMutex;
+		// Bumped under the shader mutexes on every insert, replace and erase; per-thread lookup caches trust an entry only while its epoch matches.
+		std::atomic<uint64_t> shaderMapEpoch{ 1 };
 		std::mutex computeShadersMutex;
 		CompilationSet compilationSet;
 		ankerl::unordered_dense::map<std::string, ShaderCacheResult> shaderMap{};
