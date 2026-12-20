@@ -12,8 +12,10 @@
 #include "EnginePorts/Textures/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/InteriorSun.h"
+#include "Features/LinearLighting.h"
 #include "Features/PhysicalSky.h"
 #include "Features/PhysicalSky/ORGVolumetricClouds.h"
+#include "Features/SkySync.h"
 #include "Features/TerrainShadows.h"
 #include "Features/TerrainShadows/ORGTerrainShadows.h"
 #include "Features/VolumetricLighting.h"
@@ -41,6 +43,7 @@
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/Logging.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/Host/HostOptions.h>
 #include <Render/LatchBlock.h>
@@ -57,6 +60,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
 #include <vector>
@@ -446,8 +450,40 @@ namespace
 				const float inverse = 1.0f / length;
 				block.sunDirection = { inverse * x, inverse * y, inverse * z };
 			}
-			block.sunDiffuse = { At<float>(light, 0x11c), At<float>(light, 0x120), At<float>(light, 0x124) };
+			// The colour VL blends from, in the units its blend expects. With Physical Sky's light override on, Sky Sync puts the
+			// procedural sun or moon in the light's diffuse, in the working space at Physical Sky's scale (its sun colour setting, often
+			// near 100), after Sky::Update set the weather's colour. That light follows the sun and moon swap, the horizon dim and the
+			// shadow caster VL samples, and its sunset hue comes from the transmittance the composite multiplies in. Divided by the
+			// luminance of Physical Sky's full sun it is 1 at noon, as the engine's sun is, and keeps its relative change over the day
+			// and night. Without the override the engine's own colour of this update is the light's diffuse.
+			auto& linear = globals::features::linearLighting;
+			const auto* niLight = reinterpret_cast<const RE::NiLight*>(light);
+			const auto& diffuse = niLight->GetLightRuntimeData().diffuse;
+			block.sunWorking = false;
+			block.sunDiffuse = { diffuse.red, diffuse.green, diffuse.blue };
+			if (linear.IsSunlightOverridden(niLight)) {
+				// The working space's luminance weights: ACEScg's (AP1) or Rec. 709's.
+				const bool ap1 = linear.IsACEScgActive();
+				const auto luminance = [ap1](const RE::NiColor& a_c) {
+					return ap1 ? 0.2722287f * a_c.red + 0.6740818f * a_c.green + 0.0536895f * a_c.blue :
+					             0.2126f * a_c.red + 0.7152f * a_c.green + 0.0722f * a_c.blue;
+				};
+				const auto colors = globals::features::skySync.WorkingLightColors();
+				if (const float full = colors ? luminance((*colors)[0]) : 0.0f; full > 1.0e-6f) {
+					block.sunWorking = true;
+					block.sunDiffuse = { diffuse.red / full, diffuse.green / full, diffuse.blue / full };
+				} else {
+					// An override without Physical Sky's colours: the engine's colour, which SetSunlightColor kept.
+					const auto engine = linear.EngineLightColor(niLight);
+					block.sunDiffuse = { engine.red, engine.green, engine.blue };
+				}
+			}
 		}
+		// The composite's colour is a game colour. With Linear Lighting on, the D3D11 composite's render hook
+		// (ImageSpaceColorManagement) turns it into the working space; NativeColour does the same from these.
+		auto& linear = globals::features::linearLighting;
+		block.linearLighting = linear.loaded && linear.IsLinearLightingActive();
+		block.acescg = block.linearLighting && linear.IsACEScgActive();
 		block.cascadeFlag = Global<std::int32_t>(513334, 391108) == 1;
 		block.temporal = TemporalFactor();
 		// The apply effect's no-temporal request (+0x9): the apply consumed it when it ran; native takes it here.
@@ -537,6 +573,8 @@ struct ORGVolumetricLighting::Impl
 	bool announced = false;
 	static constexpr std::uint32_t kLateSkipsLogged = 16;
 	std::uint32_t lateSkips = 0;
+	// The colour CheckColourLimit logged last.
+	std::optional<std::array<float, 3>> checkedColour;
 	Util::ReasonLog skipped{ fmt::format("{}: a frame has no volumetric lighting", kLogPrefix) };
 	Util::ReasonLog engineDispatches{ fmt::format("{}: the VL render's dispatch is withheld", kLogPrefix) };
 
@@ -1027,6 +1065,35 @@ struct ORGVolumetricLighting::Impl
 		const bool noTemporal = block->noTemporal != rendered.noTemporalSeen;
 		rendered.noTemporalSeen = block->noTemporal;
 		pending.temporal = noTemporal ? 0.0f : block->temporal;
+		CheckColourLimit();
+	}
+
+	/**
+	* @brief CS_VL_COLOUR_LIMIT (a test): logs the composite's VL colour at the first render and whenever a channel moves by a tenth,
+	* and an error each time a channel passes the limit.
+	*/
+	void CheckColourLimit()
+	{
+		static const auto limit = Switches::Find("CS_VL_COLOUR_LIMIT");
+		if (!limit)
+			return;
+		const auto colour = NativeColour();
+		const auto* block = Snapshot::CurrentBlock<Block>();
+		if (!block)
+			return;
+		const bool moved = !checkedColour || std::ranges::any_of(std::views::iota(0, 3), [&](int i) {
+			return std::abs(colour[i] - (*checkedColour)[i]) > 0.1f * (std::max)(std::abs((*checkedColour)[i]), 1.0e-3f);
+		});
+		if (!moved)
+			return;
+		checkedColour = colour;
+		const float largest = (std::max)({ colour[0], colour[1], colour[2] });
+		const float bound = std::strtof(limit->c_str(), nullptr);
+		logger::info("[TEST] volumetric lighting colour {:.4g} {:.4g} {:.4g} (sun {:.4g} {:.4g} {:.4g}{}, custom colour share {:.3g}, intensity {:.4g})", colour[0],
+			colour[1], colour[2], block->sunDiffuse[0], block->sunDiffuse[1], block->sunDiffuse[2], block->sunWorking ? " from Physical Sky" : "",
+			block->descriptor[1], pending.intensity);
+		if (!(largest <= bound))
+			logger::error("[TEST] volumetric lighting colour above the limit: {:.4g} > {:.4g}", largest, bound);
 	}
 
 	/** @brief The apply and the blur (ApplyNative): the frame's run on the graph. */
@@ -1197,13 +1264,21 @@ bool ORGVolumetricLighting::NativeActive()
 
 std::array<float, 3> ORGVolumetricLighting::NativeColour()
 {
-	// AE 107017: the sun shadow light's diffuse blended toward the descriptor's colour by its blend factor.
+	// AE 107017: the sun shadow light's diffuse blended toward the descriptor's colour by its blend factor, in Linear Lighting's
+	// working space as the D3D11 composite's render hook gives it.
 	const auto* block = Snapshot::CurrentBlock<Block>();
 	if (!block)
 		return {};
 	const auto& d = block->descriptor;
 	const auto& sun = block->sunDiffuse;
-	return { (d[2] - sun[0]) * d[1] + sun[0], (d[3] - sun[1]) * d[1] + sun[1], (d[4] - sun[2]) * d[1] + sun[2] };
+	// A working-space sun blends with the weather's colour in the working space; an engine sun blends in game units first.
+	std::array<float, 3> custom{ d[2], d[3], d[4] };
+	if (block->sunWorking && block->linearLighting)
+		LinearLighting::SRGBToWorking(custom.data(), block->acescg);
+	std::array<float, 3> colour{ (custom[0] - sun[0]) * d[1] + sun[0], (custom[1] - sun[1]) * d[1] + sun[1], (custom[2] - sun[2]) * d[1] + sun[2] };
+	if (!block->sunWorking && block->linearLighting)
+		LinearLighting::SRGBToWorking(colour.data(), block->acescg);
+	return colour;
 }
 
 std::uint32_t ORGVolumetricLighting::NativeParity()

@@ -1,0 +1,146 @@
+# Volumetric lighting's colour across weathers: outside Whiterun (the autoloaded save) at 17:30, the world held, first person,
+# looking west a little up, VL forced on outdoors (Physical Sky's preset turns it off there) under DLSS quality 1, in
+# SkyrimClear, SkyrimCloudy_A, SkyrimOvercastRain and SkyrimFog, a shot in each. CS_VL_COLOUR_LIMIT logs the composite's colour
+# and an error past the limit. The last three blend VL from the sun light (a custom colour share below 1). Under Physical Sky's
+# light override that light is in the working space at Physical Sky's scale (near 100); VL takes it over Physical Sky's full
+# sun, about 1 by day, and the colour stays below 1.5. The light's raw value in its place gives 20 to 100 and fails. Compose it:
+# native-vulkan+vl-weathers, native-d3d12+vl-weathers, guest+vl-weathers.
+extends = ["base"]
+
+[run]
+timeout_s = 480
+
+[env]
+CS_VL_COLOUR_LIMIT = "5"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 17.5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "VolumetricLighting.ExteriorEnabled=true"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x -8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "clear"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimCloudy_A"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "cloudy"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimOvercastRain"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "rain"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimFog"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "fog"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["clear", "cloudy", "rain", "fog"]
+no_log = ["volumetric lighting colour above the limit"]

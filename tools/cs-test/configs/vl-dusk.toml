@@ -1,0 +1,141 @@
+# Volumetric lighting's colour through an evening: vl-weathers' view in SkyrimClear, a shot at noon, then from 16:30 with time
+# at 400 times through sunset, the sun to moon swap and the night, three shots on the way. CS_VL_COLOUR_LIMIT logs the
+# composite's colour as it moves and an error past the limit. Compose it: native-vulkan+vl-dusk, guest+vl-dusk.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[env]
+CS_VL_COLOUR_LIMIT = "5"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 17.5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "VolumetricLighting.ExteriorEnabled=true"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x -8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 12"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "noon"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 16.5"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "set timescale to 400"
+
+[[steps]]
+at = "previous"
+frames = 1500
+do = "shot"
+arg = "sunset"
+
+[[steps]]
+at = "previous"
+frames = 1500
+do = "shot"
+arg = "dusk"
+
+[[steps]]
+at = "previous"
+frames = 1500
+do = "shot"
+arg = "night"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["noon", "sunset", "dusk", "night"]
+no_log = ["volumetric lighting colour above the limit"]
