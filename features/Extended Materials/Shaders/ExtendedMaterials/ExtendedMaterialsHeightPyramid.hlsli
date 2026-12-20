@@ -11,7 +11,7 @@
 
 #include "ExtendedMaterials/ExtendedMaterialsHeightPyramidLayout.hlsli"
 
-Texture2DArray<float2> TexHeightPyramids : register(t104);
+Texture2DArray<float2> TexHeightPyramids : register(t24);
 
 namespace ExtendedMaterials
 {

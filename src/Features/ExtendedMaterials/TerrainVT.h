@@ -39,7 +39,7 @@ public:
 	/// Readbacks a tile must go unrequested before it can be evicted. The 1/8-res feedback flickers
 	/// between neighbouring pages, so a shorter age evicts pages still on screen.
 	static constexpr uint32_t kEvictAge = 16;
-	static constexpr uint32_t kPageTableSlot = 75;  // EM_VT_PAGE_TABLE_SLOT
+	static constexpr uint32_t kPageTableSlot = 23;  // EM_VT_PAGE_TABLE_SLOT
 	static constexpr uint32_t kPoolSlot = 105;      // EM_VT_POOL_SLOT
 	static constexpr uint32_t kSamplerSlot = 7;
 	static constexpr uint32_t kFeedbackDownscale = 8;

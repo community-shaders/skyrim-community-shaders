@@ -471,6 +471,7 @@ float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6
 	ray.footprint = min(TerrainParallaxTexel() * rcp(max(length(wRise), 1e-6)), ParallaxShadowMaxFootprint);
 	const uint taps = min(iterations, (uint)max(2.0, ceil(ray.riseMax * length(wRise) * rcp(TerrainParallaxTexel() * TerrainTraceStride))));
 	float visibility = 1.0;
+#if defined(EM_TERRAIN_VT_LAND)  // without the height layer terrainParallax.valid is false and fxc flags the dead loop
 	// Two taps per iteration, fetched together; a tap past `taps` counts as lit.
 	[loop] for (uint k = 0; terrainParallax.valid && ray.riseMax > 1e-4 && k < taps; k += 2)
 	{
@@ -482,6 +483,7 @@ float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6
 		}
 		[branch] if (visibility <= 0.0) break;
 	}
+#endif
 	return ParallaxShadowFinish(visibility);
 }
 

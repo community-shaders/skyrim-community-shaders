@@ -1,6 +1,6 @@
 // Terrain runtime virtual texture: landscape colour, normal, RMAOS and parallax height from one world-space page
 // cache shared by loaded and LOD terrain (C++: TerrainVT). Mip m texel = EM_VT_TEXEL0 * 2^m absolute world units.
-// TerrainVTPageTable (t75), 64 x 64 x mips, toroidal at (p & 63, m): [0..7] tile x, [8..15] tile y,
+// TerrainVTPageTable (t23), 64 x 64 x mips, toroidal at (p & 63, m): [0..7] tile x, [8..15] tile y,
 //   [16..22] tag x = (p.x >> 6) & 0x7F, [23..29] tag y, [31] valid; a stale entry's tag misses.
 // TerrainVTPool (t105): bordered tiles, slices 0 albedo (display gamma) + coverage, 1 normal xy, specular
 //   power (EncodeSpecPower, 0 on TruePBR land), gloss, 2 RMAOS, 3 height in alpha (EncodeHeight). Sample takes gradients of absolute world xy; MipLevel is shared with
@@ -20,7 +20,7 @@
 // Texels of anisotropy the border can absorb on the major axis.
 #define EM_VT_MAX_ANISO 8.0
 
-Texture2DArray<uint> TerrainVTPageTable : register(t75);
+Texture2DArray<uint> TerrainVTPageTable : register(t23);
 Texture2DArray<float4> TerrainVTPool : register(t105);
 SamplerState TerrainVTSampler : register(s7);
 

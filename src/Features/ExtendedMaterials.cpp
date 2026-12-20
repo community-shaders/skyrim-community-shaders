@@ -218,7 +218,7 @@ void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)
 	for (uint32_t i = 0; i < 4; ++i)
 		permutation.HeightPyramidSlices[i] = static_cast<uint32_t>(slices[i * 2]) | (static_cast<uint32_t>(slices[i * 2 + 1]) << 16);
 
-	// Bound for every Lighting draw so no permutation can read an unbound t104.
+	// Bound for every Lighting draw so no permutation can read an unbound t24.
 	heightPyramids.Bind(context);
 	if (technique == Technique::MTLand || technique == Technique::MTLandLODBlend) {
 		terrainVT.Bind(context);

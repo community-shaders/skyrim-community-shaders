@@ -1,6 +1,6 @@
 // Terrain RVT bake of LOD land: blends the LAND layers (C++: LodTerrain) into a page's scratch tile, in the
 // layer diffuse's own encoding. Albedo alpha is coverage: 0 where no LAND data is loaded.
-// LodTerrainData: ExtendedMaterialsLodTerrain.hlsli. LodTerrainPalette (t108): slice 2p diffuse, 2p + 1 normal (gloss in alpha) of palette entry p.
+// LodTerrainData: ExtendedMaterialsLodTerrain.hlsli. LodTerrainPalette (t28): slice 2p diffuse, 2p + 1 normal (gloss in alpha) of palette entry p.
 // Texel rows grow with world y. Targets as TerrainVTBakePS: a texel with a TruePBR layer (LodTerrainPbr) is encoded as
 // TruePBR land bakes, else as legacy land with RMAOS defaults.
 
@@ -20,7 +20,7 @@
 #	define EM_LOD_TERRAIN_VARIATION_SCALE (WORLD_SCALE / 96.0)
 #endif
 
-Texture2DArray<float4> LodTerrainPalette : register(t108);
+Texture2DArray<float4> LodTerrainPalette : register(t28);
 SamplerState BakeSampler : register(s0);
 
 struct VSOut

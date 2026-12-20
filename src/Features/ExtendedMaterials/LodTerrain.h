@@ -31,8 +31,8 @@ public:
 	static constexpr uint32_t kPaletteMips = 9;
 	/// Array slices per palette slice: the layer's diffuse, then its normal map.
 	static constexpr uint32_t kPaletteLayers = 2;
-	static constexpr uint32_t kDataSlot = 107;
-	static constexpr uint32_t kPaletteSlot = 108;
+	static constexpr uint32_t kDataSlot = 27;
+	static constexpr uint32_t kPaletteSlot = 28;
 	static constexpr uint32_t kConstantSlot = 13;
 	/// Finished worker jobs uploaded a frame: cells are 20 KB, palette slices 700 KB.
 	static constexpr uint32_t kCellUploadsPerFrame = 16;

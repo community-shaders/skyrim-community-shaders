@@ -7,7 +7,7 @@
 /**
  * @brief Conservative (min, max) height pyramids of parallax height textures for Extended
  * Materials, built once per texture and channel on the GPU and kept in one texture array that
- * Lighting draws read at t104.
+ * Lighting draws read at t24.
  *
  * The parallax march and parallax shadows trace through these bounds (maximum mipmaps), so every
  * draw that binds the same height texture shares one build. A pyramid lives until its source view
@@ -24,7 +24,7 @@ public:
 	static constexpr uint32_t kSliceCount = 512;
 	static constexpr uint16_t kFullRangeSlice = 0;
 	/// Pixel shader texture register of the array.
-	static constexpr uint32_t kTextureSlot = 104;
+	static constexpr uint32_t kTextureSlot = 24;
 
 	/** @brief Creates the array, the build scratch and the build constant buffer, and fills slice 0. */
 	void SetupResources();
