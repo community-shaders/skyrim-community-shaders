@@ -382,10 +382,17 @@ namespace SceneRenderer
 		}
 	};
 
+	/** @brief The main pipeline keys the scene uses, with the pipeline slot of each (DrawPipelines::PostUsedKeys). */
+	struct UsedPipelineKeys
+	{
+		std::vector<std::pair<PipelineKey, std::uint32_t>> keys;
+	};
+
 	/**
 	 * @brief The graphics pipelines for DCLF's indirect draws and the execution sets the draws select them from.
 	 *
-	 * Main pipelines share one layout and are built asynchronously from a key and its SPIR-V program. Vertex stages pull their own
+	 * Main pipelines share one layout and are built asynchronously from a key and its SPIR-V program. Only the keys the scene uses stay
+	 * built (PostUsedKeys); the startup step's builds warm the driver's caches and are dropped unless the scene uses them. Vertex stages pull their own
 	 * attributes, so there is no vertex input. A program that needs a register or attribute the layout cannot supply fails, and its
 	 * objects stay native. Pipelines with the same fixed-function state share an execution set per variant.
 	 *
@@ -422,6 +429,15 @@ namespace SceneRenderer
 				std::uint32_t requested = 0, ready = 0, failed = 0, waits = 0;
 			};
 			std::array<DrawFamilyCounters, kDrawFamilyLanes> drawFamilies{};
+			// Main set residency: pipelines held now, released when their last scene user left, built with no scene user and
+			// dropped (warming the caches), and built again after a release or a drop.
+			std::uint32_t resident = 0, released = 0, dropped = 0, recreated = 0;
+			// Keys released three times or more, and the most releases of one key.
+			std::uint32_t keysReleasedThrice = 0, mostReleases = 0;
+			// Keys the scene asked for during play: how many, and from the first use to the catalog naming them, the mean and longest
+			// wait and how many waited past one, two and four 60 Hz frames.
+			std::uint32_t waits = 0, waitsOver1 = 0, waitsOver2 = 0, waitsOver4 = 0;
+			double waitMeanMs = 0.0, waitLongestMs = 0.0;
 			std::uint32_t forwardRequested = 0, forwardReady = 0, forwardFailed = 0;
 			std::uint32_t forwardWaits = 0;
 			struct Family
@@ -449,8 +465,17 @@ namespace SceneRenderer
 		bool HasTargetFormats() const { return targets.colorCount != 0; }
 		const TargetFormats& Targets() const { return targets; }
 
-		/** @brief Any thread. Asks the lane for a key's program and pipeline. The lane keeps every key. */
-		void RequestLighting(const PipelineKey& a_key, std::uint32_t a_slot);
+		/**
+		 * @brief Scene lane. The keys the scene's pipeline slots use now, staged objects' included, each with its slot. Latest wins.
+		 * The lane builds the keys it lacks, and keeps a key's pipelines only while a posted set names it: a key that leaves the set
+		 * leaves the next catalog, and its pipelines go once the frames that drew with them retire.
+		 */
+		void PostUsedKeys(std::unique_ptr<UsedPipelineKeys> a_keys);
+		/**
+		 * @brief Any thread. Builds a key no scene slot uses yet, to warm the driver's caches for a use that is coming. Like the startup
+		 * step's builds, the pipeline is dropped unless the scene uses the key by the time it is built.
+		 */
+		void WarmLighting(const PipelineKey& a_key);
 		/** @brief Scene lane only. The newest catalog since the last call, or null if none is newer. */
 		std::shared_ptr<const PipelineCatalog> TakeCatalog();
 		/**

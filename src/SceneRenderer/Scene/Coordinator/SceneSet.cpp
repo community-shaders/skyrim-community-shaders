@@ -1144,7 +1144,8 @@ namespace SceneRenderer::Scene
 	{
 		DCLF_ZONE("CS.DCLF.Scene.PublishLookups");
 		auto& publication = tablesPublication;
-		// A newer catalog of the same generations holds every index an older one did.
+		// This pass resolved the lookups against this catalog, so their indices name its set version. A set index can name another
+		// key in a later catalog, once its key was released.
 		publishedCatalog = lookupsCatalog;
 		const auto key = lookups.ChangeKey();
 		if (publishedLookups && key == publishedLookupsKey) {

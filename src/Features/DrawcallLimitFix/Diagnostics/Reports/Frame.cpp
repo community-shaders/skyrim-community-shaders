@@ -139,10 +139,12 @@ void DCLF::Reports::Stats(std::uint32_t frame, SceneRenderer::FrameDriver::Count
 				familyLanes += fmt::format("{} (lane): {} requested, {} built, {} failed{}, frames waited {}; ", family.label, family.requested, family.ready, family.failed,
 					family.failed ? " <- FAILED" : "", family.waits);
 		logger::info("[DCLF] indirect pipelines: {} requested, {} in the set, {} failed ({} Z-prepass pipelines, {} without a pixel stage; {} state classes, the largest of {}); "
+					 "resident {}, released {} ({} keys three times or more, at most {}), built and dropped {}, built again {}; play's waits for a key {} ({:.1f} ms mean, {:.1f} ms longest, over 1/2/4 frames {}/{}/{}); "
 					 "shadow: {} requested, {} in the set, {} failed; "
 					 "set versions published {} (waited {} frames), shadow {} (waited {}); {}forward (lane): {} requested, {} built, {} failed{}, frames waited {}",
 			indirect.requested, indirect.ready, indirect.failed, indirect.zPipelines, indirect.zDepthOnly, indirect.stateClasses, indirect.largestClass,
-			indirect.shadowRequested, indirect.shadowReady, indirect.shadowFailed,
+			indirect.resident, indirect.released, indirect.keysReleasedThrice, indirect.mostReleases, indirect.dropped, indirect.recreated, indirect.waits, indirect.waitMeanMs, indirect.waitLongestMs, indirect.waitsOver1,
+			indirect.waitsOver2, indirect.waitsOver4, indirect.shadowRequested, indirect.shadowReady, indirect.shadowFailed,
 			indirect.setPublishes, indirect.setWaits, indirect.shadowSetPublishes, indirect.shadowSetWaits, familyLanes, indirect.forwardRequested, indirect.forwardReady,
 			indirect.forwardFailed, indirect.forwardFailed ? " <- FAILED" : "", indirect.forwardWaits);
 		// The builds pack by the lane's constant tables. ShaderCache's are the observers'.

@@ -469,12 +469,9 @@ namespace SceneRenderer
 			std::uint32_t slot = kNotReady;
 			bool failed = false;
 		};
-		/** @brief A RequestLighting key and the slot that asked. */
-		struct LightingRequest
-		{
-			PipelineKey key{};
-			std::uint32_t slot = ~0u;
-		};
+		/** @brief A class position whose pipeline left (Lane::classMembers), and a free index's or free group's Z group. */
+		static constexpr std::uint32_t kFreeMember = ~0u;
+		static constexpr std::uint32_t kNoZGroup = ~0u;
 		/** @brief A RequestShadow key, with the casters' key and occlusion view for the warnings. */
 		struct ShadowRequest
 		{
@@ -497,15 +494,18 @@ namespace SceneRenderer
 				std::array<rhi::CommandSignaturePtr, kVariantCount> signatures;
 				std::array<std::vector<rhi::PipelineHandle>, kVariantCount> written;
 				std::array<std::uint32_t, kVariantCount> capacity{};
-				std::uint32_t applied = 0;
+				// The pipeline each set was created with. The set may outlive it as a member, so the set keeps it.
+				std::array<org::services::PipelinePayload, kVariantCount> initial;
+				std::uint32_t applied = 0;  // positions in the class, free ones included
 			};
 			std::vector<ClassSets> classes;
-			// By set index: class << kSetClassShift | index in the class.
+			// By set index: class << kSetClassShift | index in the class. kNoSetClass for a free index.
 			std::vector<std::uint32_t> classOf;
-			// Held while a recording holds the version.
+			// Held while a recording holds the version. Null at a free index.
 			std::vector<org::services::PipelinePayload> pipelines;
+			// kNoZGroup for a free index, and for a free group's first.
 			std::vector<std::uint32_t> zGroupOf, zGroupFirst;
-			std::uint32_t applied = 0;
+			std::uint32_t applied = 0;  // the lane's set serial it was brought up to
 		};
 		// The shadow views' pipelines, versioned the same way.
 		struct ShadowSetVersion
@@ -573,6 +573,11 @@ namespace SceneRenderer
 					}
 					version->applied = a_admitted;
 					published.Publish(version);
+					// A version nobody holds lets go of its pipelines until it is used again, so a released pipeline does not outlive
+					// every recording that drew with it. Its reuse assigns them anew.
+					for (auto& other : owned)
+						if (other && other != version && other.use_count() == 1)
+							other->pipelines = {};
 					return PublishResult::Published;
 				}
 			}
@@ -734,7 +739,7 @@ namespace SceneRenderer
 			RenderGraph::Frame::EventQueue<ForwardDone, 256> forward;
 			RenderGraph::Frame::EventQueue<RefractionDone, 16> refraction;
 			// Requests to the lane, and the lane's engine-state requests back to the render thread.
-			RenderGraph::Frame::EventQueue<LightingRequest, 1024> requests;
+			RenderGraph::Frame::EventQueue<PipelineKey, 256> warmRequests;
 			RenderGraph::Frame::EventQueue<ShadowRequest, 1024> shadowRequests;
 			RenderGraph::Frame::EventQueue<ForwardPipelineKey, 256> forwardRequests;
 			std::array<std::atomic<bool>, kDrawFamilyLanes> familyRequest{};
@@ -903,6 +908,8 @@ namespace SceneRenderer
 		std::mutex renderInputLock;
 		std::vector<std::uint32_t> pendingStateBits;  // asked for by the lane but not readable until the deferred pass
 		::RenderGraph::Frame::LatestSlot<PipelineCatalog> catalogSlot;
+		// The scene lane's newest used keys (DrawPipelines::PostUsedKeys). Latest wins: the lane diffs it against the last it took.
+		::RenderGraph::Frame::LatestSlot<UsedPipelineKeys> usedSlot;
 
 		/** @brief Render thread. Posts the current frame inputs and wakes the lane. */
 		void PostInput(const DrawPipelines& a_owner)
@@ -1011,17 +1018,52 @@ namespace SceneRenderer
 			ankerl::unordered_dense::set<std::uint64_t> deferredStatesAsked;
 			ShaderPrograms::Finished finishedPrograms;
 			Versions<SetVersion> versions;
-			std::vector<org::services::PipelinePayload> setPipelines;  // admitted, not necessarily published
+			// By set index, admitted and not necessarily published. A released key's index is null and listed free for the next.
+			std::vector<org::services::PipelinePayload> setPipelines;
 			std::vector<std::shared_ptr<org::services::LivePipelineSlot>> setSlots;
+			std::vector<std::uint32_t> freeIndices;
+			// Moves with every admission and release, so a set version brought up to it holds exactly the lane's set.
+			std::uint32_t setSerial = 0;
 			std::uint64_t registryGeneration = 0;
-			std::vector<std::uint32_t> zGroupOf, zGroupFirst;
+			// Z groups by set index, each group's first member, member count and key. A group whose members all left is free.
+			std::vector<std::uint32_t> zGroupOf, zGroupFirst, zGroupMembers;
+			std::vector<ZPipelineKey> zGroupKeys;
+			std::vector<std::uint32_t> freeZGroups;
 			ankerl::unordered_dense::map<ZPipelineKey, std::uint32_t, ZPipelineKeyHash> zGroups;
 			std::vector<std::array<RegisterUsage, kVariantCount>> usage;
 			std::vector<std::shared_ptr<const ConstantTables>> constantTables;
-			// State classes in admission order, each pipeline's class word, and each class's members.
+			// State classes in admission order, each pipeline's class word, and each class's members by position, kFreeMember where
+			// one left. A new member takes a free position first, so a class's sets grow only with its live members.
 			std::vector<std::uint32_t> classOf;
 			std::vector<std::vector<std::uint32_t>> classMembers;
+			std::vector<std::vector<std::uint32_t>> classFree;
 			ankerl::unordered_dense::map<StateClassKey, std::uint32_t, StateClassHash, StateClassEqual> classIndex;
+			// The keys the scene's published uses name, with the slot that named each first (UsedPipelineKeys). Only these stay
+			// admitted. Any other build warms the caches and is dropped.
+			ankerl::unordered_dense::map<PipelineKey, std::uint32_t, PipelineKeyHash> used;
+			// Keys built once this session, so a later build of one is a re-creation from warm caches, not a precompile miss.
+			ankerl::unordered_dense::set<PipelineKey, PipelineKeyHash> warmed;
+			// Keys asked to be built ahead of their first use (WarmLighting), until their build comes in.
+			ankerl::unordered_dense::set<PipelineKey, PipelineKeyHash> warming;
+			struct Residency
+			{
+				std::atomic<std::uint32_t> resident{ 0 }, released{ 0 }, dropped{ 0 }, recreated{ 0 };
+				// From the scene's first use of a key to the catalog naming it, for keys the scene asked for during play:
+				// how many, their total and longest wait, and how many took longer than one, two and four 60 Hz frames.
+				std::atomic<std::uint32_t> waits{ 0 }, waitsOver1{ 0 }, waitsOver2{ 0 }, waitsOver4{ 0 };
+				std::atomic<std::uint64_t> waitMicros{ 0 }, longestWaitMicros{ 0 };
+			};
+			// How often each key was released this session, to show keys that leave and come back again and again.
+			struct Releases
+			{
+				std::uint32_t count = 0;
+				std::chrono::steady_clock::time_point last;
+			};
+			ankerl::unordered_dense::map<PipelineKey, Releases, PipelineKeyHash> releases;
+			std::atomic<std::uint32_t> keysReleasedThrice{ 0 }, mostReleases{ 0 };
+			// When the scene first named each key not yet resident, until the catalog names it.
+			ankerl::unordered_dense::map<PipelineKey, std::chrono::steady_clock::time_point, PipelineKeyHash> usedSince;
+			Residency residency;
 			std::atomic<std::uint32_t> stateClasses{ 0 }, largestClass{ 0 };
 			DCLF::Diagnostics::ParityCounter classParity;
 			std::atomic<std::uint64_t> classParityChecks{ 0 }, classParityMismatches{ 0 };
@@ -1277,12 +1319,26 @@ namespace SceneRenderer
 		 * and the catalog is published again. This is the one reload step for every kind.
 		 */
 		void AdoptLivePipelines();
-		/** @brief a_index's Z-prepass group and state class, in admission order. */
+		/** @brief a_index's Z-prepass group and state class. */
 		void IndexMainBuilt(std::uint32_t a_index, const Built& a_built);
-		/** @brief Rebuilds the main set's groups and classes from its pipelines, in index order. */
+		/** @brief Rebuilds the main set's groups and classes from its pipelines, in index order, with no free positions. */
 		void ReindexMainSet();
 		/** @brief Admits completed builds, publishes a set version and hands out their indices. */
 		void AdmitLane();
+		/**
+		 * @brief Takes the scene's newest used keys: requests the keys it names that the lane lacks, and releases the admitted ones it no
+		 * longer names.
+		 */
+		void TakeUsedKeys();
+		/**
+		 * @brief The key's last scene user left. It leaves the lane: an admitted pipeline gives up its set index, class position and Z
+		 * group membership, and the next set version and catalog leave it out. Older versions keep it until their holders retire.
+		 */
+		void ReleaseMain(const PipelineKey& a_key);
+		/** @brief Whether only the scene's keys stay built. Off with CS_DCLF_PIPELINE_RESIDENCY=0: every build stays for the session. */
+		static bool SceneResidency();
+		/** @brief The main set's pipelines resident in the lane now. */
+		std::uint32_t ResidentMain() const;
 		void TryRequestShadow(const ShadowPipelineKey& a_key);
 		void AdmitShadow();
 		void TryRequestFamily(Api::DrawFamily a_family);
@@ -1482,10 +1538,13 @@ namespace SceneRenderer
 			const ShaderPrograms::ShadowProgram* a_program, DXGI_FORMAT a_depthFormat, ShadowRasterState a_state);
 
 		bool CreateSignature(SetVersion::ClassSets& a_class, std::uint32_t a_variant);
-		/** @brief a_index's place in its state class, making the class when it is the first. */
+		/** @brief a_index's place in its state class: a free position if the class has one, else a new one. Makes the class when it is the first. */
 		void AdmitToClass(const Built& a_built, std::uint32_t a_index);
-		/** @brief Brings every class's sets of a_version up to its members below a_admitted. */
-		bool ApplyClasses(SetVersion& a_version, std::uint32_t a_admitted);
+		/**
+		 * @brief Brings every class's sets of a_version to the lane's members. A free position holds a live member of its class, and a class
+		 * with none left has no sets.
+		 */
+		bool ApplyClasses(SetVersion& a_version);
 		/**
 		 * @brief CS_DCLF_PARITY. Checks every class of a just-published version against its members.
 		 * A member whose state differs from its class's first pipeline would draw with the wrong fixed-function state.
@@ -1496,28 +1555,45 @@ namespace SceneRenderer
 		static void CheckClassMembers(const SetVersion& a_version, std::uint32_t a_class, const std::vector<std::uint32_t>& a_members,
 			std::vector<std::uint8_t>& a_seen, Check&& a_check);
 
-		/** @brief Writes [a_applied, a_admitted) into a_set, creating it and its signatures if absent. */
+		/**
+		 * @brief Brings a_set's positions [0, a_count) to a_pipeline's handles, writing only the runs that differ from a_written, and creating
+		 * the set and its signatures if absent. Nothing references the set's version, so any position may be written.
+		 */
 		template <class GetPipeline, class CreateSignatures>
-		bool ApplyToSet(rhi::IndirectPipelineSetPtr& a_set, std::uint32_t a_applied, std::uint32_t a_admitted, std::uint32_t a_capacity, const char* a_name, GetPipeline&& a_pipeline,
-			CreateSignatures&& a_createSignatures)
+		bool ApplyToSet(rhi::IndirectPipelineSetPtr& a_set, std::vector<rhi::PipelineHandle>& a_written, std::uint32_t a_count, std::uint32_t a_capacity, const char* a_name,
+			GetPipeline&& a_pipeline, CreateSignatures&& a_createSignatures)
 		{
-			std::uint32_t from = a_applied;
 			if (!a_set) {
+				a_written.clear();
 				if (device.CreateIndirectPipelineSet(rhi::IndirectPipelineSetDesc{ a_pipeline(0), a_capacity }, a_set) != rhi::Result::Ok)
 					return false;
 				a_set->SetName(a_name);
 				if (!a_createSignatures())
 					return false;
-				from = 1;
+				a_written.push_back(a_pipeline(0));
 			}
-			if (from >= a_admitted)
-				return true;
-			std::vector<rhi::PipelineHandle> pipelines;
-			pipelines.reserve(a_admitted - from);
-			for (std::uint32_t i = from; i < a_admitted; ++i)
-				pipelines.push_back(a_pipeline(i));
-			return device.UpdateIndirectPipelineSet(a_set->GetHandle(), from, { pipelines.data(), static_cast<std::uint32_t>(pipelines.size()) }) ==
-			       rhi::Result::Ok;
+			if (a_written.size() > a_count)
+				a_written.resize(a_count);
+			const auto same = [](const rhi::PipelineHandle& a_left, const rhi::PipelineHandle& a_right) {
+				return a_left.index == a_right.index && a_left.generation == a_right.generation;
+			};
+			std::vector<rhi::PipelineHandle> run;
+			for (std::uint32_t position = 0; position < a_count;) {
+				if (position < a_written.size() && same(a_written[position], a_pipeline(position))) {
+					++position;
+					continue;
+				}
+				const std::uint32_t from = position;
+				run.clear();
+				for (; position < a_count && !(position < a_written.size() && same(a_written[position], a_pipeline(position))); ++position)
+					run.push_back(a_pipeline(position));
+				if (device.UpdateIndirectPipelineSet(a_set->GetHandle(), from, { run.data(), static_cast<std::uint32_t>(run.size()) }) != rhi::Result::Ok)
+					return false;
+				if (a_written.size() < position)
+					a_written.resize(position);
+				std::copy(run.begin(), run.end(), a_written.begin() + from);
+			}
+			return true;
 		}
 	};
 }

@@ -448,7 +448,7 @@ namespace SceneRenderer::Scene
 		if (result.kind != JoinResult::Kind::Joined || result.key == a_result.key || pipelineIndex.contains(result.key))
 			return;
 		if (accumulateSettledAsked.insert(result.key).second)
-			DrawPipelines::Get().RequestLighting(result.key, ~0u);
+			DrawPipelines::Get().WarmLighting(result.key);
 	}
 
 	std::uint32_t Coordinator::BindJoinPipeline(const JoinResult& a_result, const LightingDescriptors& a_descriptors, bool a_layer, PartTimer& a_timer)
