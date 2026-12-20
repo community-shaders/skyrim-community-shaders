@@ -28,6 +28,7 @@
 #include "PhysicalSky/MoonTexture.h"
 #include "PostProcessing/ColorSpace.h"
 #include "PostProcessingMode.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "RenderGraph/Native/Native.h"
 #include "SkySync.h"
 #if !defined(CS_RELEASE_PROFILE)
@@ -870,10 +871,17 @@ void PhysicalSky::Reset()
 		return;
 	}
 
-	// resolution
+	// texDim is the size of the screen targets the passes address their pixels against, frameDim the render area in them. Native
+	// mode's world targets are the render size, so the two are the same there.
 	float2 res{ static_cast<float>(frame->screenWidth), static_cast<float>(frame->screenHeight) };
 	float2 dynres = Util::ConvertToDynamic(res);
 	dynres = float2{ floor(dynres.x), floor(dynres.y) };
+	if (RenderGraph::Frame::Vars::WorldAtRender()) {
+		const auto render = RenderGraph::Frame::Vars::Adopted(RenderGraph::Frame::Vars::RenderSize());
+		if (render.width && render.height)
+			dynres = float2{ static_cast<float>(render.width), static_cast<float>(render.height) };
+		res = dynres;
+	}
 
 	const auto masserDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Masser)];
 	const auto secundaDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Secunda)];

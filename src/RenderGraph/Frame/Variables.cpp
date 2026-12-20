@@ -4,7 +4,6 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/SizeHistory.h"
 #include "Utils/Game.h"
-#include "Utils/Switches.h"
 #include "RenderGraph/Native/Native.h"
 
 // The value types of kTable's rows. The generic functions are instantiated for each.
@@ -562,7 +561,7 @@ namespace RenderGraph::Frame::Vars
 
 namespace RenderGraph::Frame::Vars
 {
-	bool WorldAtRender() { return Engine::Native::Active() && !Switches::Off("CS_ORG_WORLD_AT_RENDER"); }
+	bool WorldAtRender() { return Engine::Native::Active(); }
 
 	float2 DynamicArea(bool a_ignoreLock)
 	{

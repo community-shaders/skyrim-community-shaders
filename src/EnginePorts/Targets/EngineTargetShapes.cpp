@@ -105,6 +105,17 @@ namespace RenderGraph::Engine::Targets
 			Shape shape{ props.width, props.height, 1, 1, static_cast<DXGI_FORMAT>(props.format.underlying()),
 				D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET | (props.supportUnorderedAccess ? static_cast<std::uint32_t>(D3D11_BIND_UNORDERED_ACCESS) : 0u),
 				props.copyable, false, false };
+			// Native mode declares the camera depth with a fixed mip count (kNativeCameraZLevels), and its mip views follow its extent.
+			if (Native::Active() && (a_index == kSaoCameraZ || (a_index >= kSaoMipFirst && a_index < kSaoMipFirst + kSaoMipCount))) {
+				const auto& camera = a_state.colours[kSaoCameraZ].props;
+				const auto extent = NativeCameraZExtent(camera.width, camera.height);
+				const auto level = a_index == kSaoCameraZ ? 0u : a_index - kSaoMipFirst;
+				shape.width = (std::max)(extent[0] >> level, 1u);
+				shape.height = (std::max)(extent[1] >> level, 1u);
+				if (a_index == kSaoCameraZ)
+					shape.mips = kNativeCameraZLevels;
+				return shape;
+			}
 			if (a_index == kFramebuffer) {
 				// The scene back buffer, which present copies into the swap chain.
 				shape.width = a_display.width;

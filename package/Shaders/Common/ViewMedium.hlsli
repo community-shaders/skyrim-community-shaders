@@ -49,13 +49,10 @@ namespace ViewMedium
 #ifdef PHYSICAL_SKY
 		if (!SharedData::physSkyData.enabled || !SharedData::physSkyData.enableVolumetricClouds)
 			return medium;
-		// In render-rectangle pixels, clamped inside it, then over the target's size: the cloud targets are display-sized with the
-		// rectangle in a corner or render-sized (PhysSky::ScreenTargetUv).
+		// In render-rectangle pixels, clamped inside it, then over the screen: the cloud targets are the screen's size, BufferDim.
 		const float2 render = SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy;
-		uint2 dimensions;
-		TexMediumCloudDepth.GetDimensions(dimensions.x, dimensions.y);
 		const float2 maximum = max(floor(render) - 0.5, 0.5);
-		const float2 sampleUv = clamp(screenUV * render, 0.5, maximum) / float2(dimensions);
+		const float2 sampleUv = clamp(screenUV * render, 0.5, maximum) / SharedData::BufferDim.xy;
 		const float4 metadata = TexMediumCloudDepth.SampleLevel(samplerState, sampleUv, 0);
 		const float cloudDistance = metadata.x * 1000.0 / GAME_UNIT_TO_M;
 		const float distance = length(position);
@@ -83,9 +80,7 @@ namespace ViewMedium
 		float3 luminance = medium.luminance;
 #if defined(PHYSICAL_SKY) && defined(MEDIUM_COMPOSITE)
 		if (SharedData::physSkyData.lightningColorIntensity.w > 0.0) {
-			uint2 dimensions;
-			PhysSky::TexLightningChannels.GetDimensions(dimensions.x, dimensions.y);
-			const float2 uv = PhysSky::ScreenTargetUv(FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(screenUV), dimensions);
+			const float2 uv = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(screenUV);
 			const float4 channel = PhysSky::TexLightningChannels.SampleLevel(samplerState, uv, 0);
 			const float distance = channel.a * 1000.0 / GAME_UNIT_TO_M;
 			if (distance > 0.0 && (fullCloudRay || distance < length(position)))

@@ -248,8 +248,9 @@ namespace RenderGraph::Frame::Vars
 	constexpr Var<Ratios> DynamicRatios() { return Detail::TableVar<Ratios>("DynamicRatios"); }
 
 	/**
-	* @brief Any thread, once native mode is known. Whether native mode's world draws into render-sized screen targets and addresses all
-	* of them (ratios of 1), so only the targets after the upscale are display-sized. CS_ORG_WORLD_AT_RENDER=0 turns it off.
+	* @brief Any thread, once native mode is known. Whether the world draws into render-sized screen targets and addresses all of
+	* them (ratios of 1), so only the targets after the upscale are display-sized: native mode. Guest mode's targets are DXVK's,
+	* display-sized, and its world addresses their top-left part with the upscaler's ratios.
 	*/
 	bool WorldAtRender();
 
