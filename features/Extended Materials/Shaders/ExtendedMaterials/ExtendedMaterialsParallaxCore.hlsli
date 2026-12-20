@@ -165,11 +165,11 @@ float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mi
 		terrainParallax.viewHitRaw = (0.5 - s) * rcp(units.heightNorm);
 		surfaceHeight = float2(saturate(1.0 - s), hit ? (1.0 - fade) * smoothstep(0.0, 0.01, units.scale) : 0.0);
 		result = lerp(start + delta * s, coords, fade);
-#		if !defined(EM_TERRAIN_VT_LAND)
+#	if !defined(EM_TERRAIN_VT_LAND)
 		// Height-blend weights at the displaced point. The terrain virtual texture bakes the blend per page,
 		// so its pixels keep the vertex weights.
 		GetTerrainHeightPrepared(noise, input, result, mipLevels, params, blend, w1, w2, sharedOffset, weights);
-#		endif
+#	endif
 	}
 	return result;
 }
