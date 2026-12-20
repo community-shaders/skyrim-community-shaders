@@ -10,6 +10,7 @@
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
+#include "Features/Upscaling/LegacyRenderScale.h"
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "EnginePorts/Textures/GpuTextures.h"
@@ -435,8 +436,10 @@ namespace DCLF::Features::Precipitation
 			const auto& frame = Snapshot::FrameCamera::Main().data;
 			c.projection[0] = frame.CameraProj.m[0][0];
 			c.projection[1] = frame.CameraProj.m[1][1];
-			c.projection[2] = frame.DynamicResolutionParams1.x;
-			c.projection[3] = frame.DynamicResolutionParams1.y;
+			// The world's part of the screen targets: 1 in native, the upscaler's ratios in guest.
+			const auto ratios = LegacyRenderScale::Addressing().ratios;
+			c.projection[2] = ratios.width;
+			c.projection[3] = ratios.height;
 			const auto& bufferDim = globals::state->lastSharedData.BufferDim;
 			c.bufferDim[0] = bufferDim.x;
 			c.bufferDim[1] = bufferDim.y;
