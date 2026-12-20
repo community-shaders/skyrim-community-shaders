@@ -471,7 +471,7 @@ python tools/dclf-capture-poses.py <capture> --list
 python tools/dclf-capture-poses.py <capture> --obj out.obj --actor <id> --update <n> [--stage player-3d] [--render <seq>]
 ```
 
-It needs numpy. Each finding names the actor, the skin, the bones that weigh most on the bad triangles, and the update or render:
+It needs numpy. Before the findings a line counts the blended skins and gives the most any edge grew past both poses of its blend, and the widest gap between skins' copies of a bone in a blended render. Each finding names the actor, the skin, the bones that weigh most on the bad triangles, and the update or render:
 
 | Finding | What was found |
 |---|---|
@@ -493,7 +493,7 @@ What is recorded, for up to 16 actors (the player first, then actors as the writ
   neither the newest sample nor the blend are stored whole.
 
 The reader rebuilds a palette from bone worlds and skin-to-bone exactly as the writer does, checks it against the recorded hash, and
-mirrors FrameValues' blend, slerp included. Skinning is done relative to a point near the actor, as the shader does: half-precision
+mirrors FrameValues' blend, slerp included, about each bone's own origin (`WriterPublish::BonePivots`) when the capture's render blocks say the build did so; `--pivots` replays an older capture as such a build would have drawn it. Skinning is done relative to a point near the actor, as the shader does: half-precision
 weights do not sum to 1, which at world coordinates would move every vertex.
 
 The summary line in the log and `manifest.json` gives the counts and what the hooks cost. With five actors a 10 s sprint stores about

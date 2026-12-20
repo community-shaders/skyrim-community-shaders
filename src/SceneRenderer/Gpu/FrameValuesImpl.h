@@ -365,6 +365,7 @@ namespace SceneRenderer
 			std::uint32_t offset = 0, rows = 0;
 			bool drawnPrevious = false;
 			std::uint8_t clock = kNoClock;
+			std::shared_ptr<const WriterPublish::BonePivots> pivots;  // a bone each when known: what the blend turns its rows about
 		};
 		/**
 		 * @brief A class block a sampling job handed a copy for (PaletteRowsWrite::held): the render half expands it every render. A null
@@ -538,6 +539,9 @@ namespace SceneRenderer
 			std::array<double, 3> time{};
 			std::array<BlendCamera, 3> camera{};  // first person: the main camera of each sample's snapshot
 			std::vector<float> values;            // the samples, then at [3] the value the last upload drew
+			// A palette block's: each bone's pivot (WriterPublish::BonePivots), a bone each matrix. Without them a matrix turns about its own
+			// origin, which for a palette row is the skin's: a bone far from it moves off the line between its samples.
+			std::shared_ptr<const WriterPublish::BonePivots> pivots;
 
 			float* Sample(std::size_t a_index) { return values.data() + a_index * width; }
 			const float* Sample(std::size_t a_index) const { return values.data() + a_index * width; }
@@ -711,7 +715,11 @@ namespace SceneRenderer
 			BindlessPlacement row{}, layer{};
 			// The palette, boneRows rows each when sampled. Empty when the live sample failed.
 			std::vector<PaletteRow> current, previous;
+			std::shared_ptr<const WriterPublish::BonePivots> pivots;  // its skin's, when read
 		};
+
+		// Main thread: the first-person skins' bone pivots of the last SampleRootViews, by geometry, which the next shares while unchanged.
+		ankerl::unordered_dense::map<const void*, std::shared_ptr<const WriterPublish::BonePivots>> rootViewPivots;
 
 		struct Job
 		{
@@ -848,7 +856,8 @@ namespace SceneRenderer
 		 * whether it listed the block.
 		 */
 		static bool WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_own, bool a_continued, std::uint8_t a_clock, const void* a_current,
-			const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs);
+			const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs,
+			const std::shared_ptr<const WriterPublish::BonePivots>& a_pivots = {});
 		struct PaletteRun
 		{
 			const Extensions::PaletteRowsEntry* entry = nullptr;

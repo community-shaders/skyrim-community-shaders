@@ -301,6 +301,7 @@ namespace SceneRenderer
 		if (SkinPartitionWatch::Any())
 			SkinPartitionWatch::Collect(watched);
 		std::vector<std::uint8_t> taken;
+		ankerl::unordered_dense::map<const void*, std::shared_ptr<const WriterPublish::BonePivots>> pivotsNow;
 		const std::uint8_t rootPhases = Extensions::Views().rootPhases;
 		auto take = [&](const Plan::Item& a_item) {
 			if (!a_item.firstPerson || !a_item.geometry || a_item.slot == kNoObjectSlot || !(a_claims.PhasesOf(a_item.geometry.get()) & rootPhases))
@@ -336,6 +337,13 @@ namespace SceneRenderer
 			const auto* previousRows = reinterpret_cast<const PaletteRow*>(previous);
 			sample.current.assign(currentRows, currentRows + a_item.boneRows);
 			sample.previous.assign(previousRows, previousRows + a_item.boneRows);
+			// Its bones' pivots for the blend, shared from the last sample's while the skin's bind is the same.
+			const auto* skin = geometry.GetGeometryRuntimeData().skinInstance.get();
+			if (const auto* data = skin ? skin->skinData.get() : nullptr; data && data->GetBoneCount() * 3 == a_item.boneRows) {  // lifetime-ok: as the palette update above
+				const auto last = rootViewPivots.find(&geometry);
+				sample.pivots = WriterPublish::PivotsOf(*data, last != rootViewPivots.end() ? last->second : nullptr);
+				pivotsNow.insert_or_assign(&geometry, sample.pivots);
+			}
 		};
 		for (const auto& [geometry, item] : rootViewMovers)
 			take(item);
@@ -343,6 +351,7 @@ namespace SceneRenderer
 			if (*it)
 				for (const auto& item : (*it)->written)
 					take(item);
+		rootViewPivots.swap(pivotsNow);
 	}
 
 	void FrameValues::CaptureDeriveNodes(std::vector<ShadingItem>& a_shading)

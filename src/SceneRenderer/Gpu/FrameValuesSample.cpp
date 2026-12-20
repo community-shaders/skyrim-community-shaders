@@ -794,7 +794,7 @@ namespace SceneRenderer
 			} else {
 				// A new owner's first palette has no motion either.
 				const auto* previous = block.continued ? sample.previous.data() : sample.current.data();
-				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.own, block.continued, clock, sample.current.data(), previous, sampledBlocks, paletteRuns);
+				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.own, block.continued, clock, sample.current.data(), previous, sampledBlocks, paletteRuns, sample.pivots);
 			}
 			if (written) {
 				palettes.MarkRange(at.current, 2 * sample.boneRows);
@@ -804,7 +804,8 @@ namespace SceneRenderer
 	}
 
 	bool FrameValues::Impl::WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_own, bool a_continued, std::uint8_t a_clock,
-		const void* a_current, const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs)
+		const void* a_current, const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs,
+		const std::shared_ptr<const WriterPublish::BonePivots>& a_pivots)
 	{
 		auto& paletteOut = a_out.paletteOut;
 		const auto at = PaletteRowsOf(a_offset, a_rows);
@@ -819,7 +820,9 @@ namespace SceneRenderer
 		if (currentChanges)
 			std::memcpy(&paletteOut[at.current], a_current, bytes);
 		// Natively the drawn rows take a continued block's previous half from what the last render drew.
-		a_blocks.push_back({ a_offset, a_rows, a_out.native && a_continued, a_clock });
+		// Pivots that don't give a bone each stay out: the blend then turns the block about the skin's origin.
+		const bool pivots = a_pivots && a_pivots->size() * 3 == a_rows;
+		a_blocks.push_back({ a_offset, a_rows, a_out.native && a_continued, a_clock, pivots ? a_pivots : nullptr });
 		a_runs.emplace_back(at.current, 2 * a_rows);
 		return true;
 	}
@@ -1199,6 +1202,7 @@ namespace SceneRenderer
 		const float* lastCurrent = lastKnown ? a_out.paletteOut[at.current].v : nullptr;
 		// An actor's palette steps on its record's clock; a placement's has none.
 		std::uint8_t clock = kNoClock;
+		const std::shared_ptr<const WriterPublish::BonePivots>* pivots = nullptr;
 		const ScenePublish::Placement* placement = nullptr;
 		// The actor's record publishes no palette for a skin whose bones it could not read (one from an earlier 3D, or one with an unbound
 		// bone). The block then keeps its owner's last rows, or a new owner's draws
@@ -1216,6 +1220,7 @@ namespace SceneRenderer
 			// current (once a frame, as the sampling job runs once a frame), or the current itself for a new block.
 			current = a_record->palette[a_published->paletteAt].data();
 			previous = lastCurrent ? lastCurrent : current;
+			pivots = &a_published->pivots;
 		} else if (const auto placedState = a_out.scene.PlacementOf(&geometry, placement);
 			placement && placement->palette && placement->palette->size() == item.boneRows) {
 			// A skin no actor record carries: its palette from the placement its writers took, previous as for an actor's.
@@ -1250,7 +1255,8 @@ namespace SceneRenderer
 				item.boneOffset, item.boneRows);
 		PoseWatch::OnPaletteSampled(geometry, current, item.boneRows);
 		PoseWatch::OnItem(&geometry, PoseWatch::ItemStep::Sampled);
-		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_own, a_continued, clock, current, previous, a_mine.blocks, a_mine.paletteRuns);
+		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_own, a_continued, clock, current, previous, a_mine.blocks, a_mine.paletteRuns,
+			pivots ? *pivots : std::shared_ptr<const WriterPublish::BonePivots>{});
 		if (parts) {
 			g_paletteUpdateNs.fetch_add(updated - begin, std::memory_order_relaxed);
 			g_paletteWriteNs.fetch_add(StallProbe::ClockNs() - updated, std::memory_order_relaxed);

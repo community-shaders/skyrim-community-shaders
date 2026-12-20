@@ -101,6 +101,14 @@ namespace SceneRenderer::WriterPublish
 	};
 
 	/** @brief One geometry of an actor record. */
+	/**
+	* @brief Each bone's origin in its skin's space, by bone: skin-to-bone's inverse applied to zero. A palette row maps it to the bone's
+	* world translation, so the presentation blend turns and scales each bone's rows about it rather than about the skin's origin.
+	*/
+	using BonePivots = std::vector<std::array<float, 3>>;
+	/** @brief a_data's bone pivots: a_reuse when it holds the same values (records share them while the skin stays), else new ones. */
+	std::shared_ptr<const BonePivots> PivotsOf(const RE::NiSkinData& a_data, const std::shared_ptr<const BonePivots>& a_reuse);
+
 	struct ActorGeometry
 	{
 		const RE::BSGeometry* geometry = nullptr;  // a key
@@ -112,6 +120,7 @@ namespace SceneRenderer::WriterPublish
 		std::uint32_t paletteRows = 0;             // 3 a bone; 0 without a skin
 		const void* skinPartition = nullptr;       // the skin's partition when sampled, a key
 		std::uint32_t skinUnplanned = 0;           // publishes in a row that read another skin than the plan's, whose capture the first asked for
+		std::shared_ptr<const BonePivots> pivots;  // with a palette: its bones' pivots (PivotsOf)
 		bool bonesStale = false;                   // no palette: a skin kept from the actor's earlier 3D (its bones may be freed), or one with an unbound bone
 		std::shared_ptr<const void> surface;       // the surface sampler's value (Advanced Skin's material inputs), or null
 		bool rows = true;                          // false: no transform or palette was sampled (a surface only)
