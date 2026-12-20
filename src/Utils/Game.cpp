@@ -384,13 +384,6 @@ namespace Util
 		};
 	}
 
-	bool IsDynamicResolution()
-	{
-		const static auto address = REL::RelocationID{ 508794, 380760 }.address();
-		bool* bDynamicResolution = reinterpret_cast<bool*>(address);
-		return *bDynamicResolution;
-	}
-
 	std::string FormatTESForm(const RE::TESForm* form)
 	{
 		if (!form) {

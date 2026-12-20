@@ -21,6 +21,7 @@
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Frame/Variables.h"
+#include "EngineFixes/AutoDynamicResolutionFix.h"
 #include "RenderGraph/Mode.h"
 #include "RenderGraph/Native/Native.h"
 #include "EnginePorts/Scaleform/Scaleform.h"
@@ -535,9 +536,6 @@ void Upscaling::PostPostLoad()
 	// Calculates render resolution and temporal jitter.
 	stl::write_thunk_call<Main_UpdateJitter>(Util::VersionedRelocation::RendererBeginJitterCall());
 
-	// Disables the original dynamic-resolution system.
-	REL::safe_write(REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2D, 0x2D), REL::NOP5, sizeof(REL::NOP5));
-
 	// Performs upscaling between volumetric lighting and post-processing.
 	if (!RenderGraph::Engine::GraphMode())
 		stl::write_thunk_call<Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7));
@@ -898,17 +896,19 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 		}
 	}
 
-	auto& runtimeData = a_viewport->GetRuntimeData();
-
-	runtimeData.dynamicResolutionPreviousWidthRatio = dynamicResolutionWidthRatio;
-	runtimeData.dynamicResolutionPreviousHeightRatio = dynamicResolutionHeightRatio;
-	runtimeData.dynamicResolutionWidthRatio = resolutionScale.x;
-	runtimeData.dynamicResolutionHeightRatio = resolutionScale.y;
+	// Guest and D3D11 draw the world into the top-left render-size part of display-sized engine targets, and the engine's viewports
+	// take that part from its dynamic resolution ratios. Native's world targets are render-sized, so it leaves them alone.
+	if (!RenderGraph::Engine::Native::Active()) {
+		auto& runtimeData = a_viewport->GetRuntimeData();
+		runtimeData.dynamicResolutionPreviousWidthRatio = dynamicResolutionWidthRatio;
+		runtimeData.dynamicResolutionPreviousHeightRatio = dynamicResolutionHeightRatio;
+		runtimeData.dynamicResolutionWidthRatio = resolutionScale.x;
+		runtimeData.dynamicResolutionHeightRatio = resolutionScale.y;
+		runtimeData.dynamicResolutionLock = 1;
+	}
 
 	dynamicResolutionWidthRatio = resolutionScale.x;
 	dynamicResolutionHeightRatio = resolutionScale.y;
-
-	runtimeData.dynamicResolutionLock = 1;
 
 	// Written every frame. Only a changed value is an event. The options are the ones the settings choose now, which the next
 	// revision carries; that revision derives its method, render size and ratios from them (Vars::RenderSize).
@@ -1051,13 +1051,14 @@ void Upscaling::PostDisplay()
 		copy[1] = g_jitterCopy[1];
 	}
 
-	auto& runtimeData = viewport->GetRuntimeData();
-
-	runtimeData.dynamicResolutionPreviousWidthRatio = 1;
-	runtimeData.dynamicResolutionPreviousHeightRatio = 1;
-	runtimeData.dynamicResolutionWidthRatio = 1;
-	runtimeData.dynamicResolutionHeightRatio = 1;
-	runtimeData.dynamicResolutionLock = 1;
+	if (!RenderGraph::Engine::Native::Active()) {
+		auto& runtimeData = viewport->GetRuntimeData();
+		runtimeData.dynamicResolutionPreviousWidthRatio = 1;
+		runtimeData.dynamicResolutionPreviousHeightRatio = 1;
+		runtimeData.dynamicResolutionWidthRatio = 1;
+		runtimeData.dynamicResolutionHeightRatio = 1;
+		runtimeData.dynamicResolutionLock = 1;
+	}
 
 	CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->UpdateViewPort(0, 0, 1);
 	UpdateCameraData();
@@ -1222,10 +1223,9 @@ void Upscaling::PerformUpscaling()
 	// Graph mode: the copy into kMAIN and the depth upscale queued above.
 	ORGUpscaling::Get().RunUpscale();
 
-	// Writes engine state: locks dynamic resolution after the upscale.
-	auto& runtimeData = CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData();
-
-	runtimeData.dynamicResolutionLock = 1;
+	// Guest and D3D11: the engine draws at full size after the upscale.
+	if (!RenderGraph::Engine::Native::Active())
+		CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData().dynamicResolutionLock = 1;
 
 	UpdateCameraData();
 	Snapshot::FrameCamera::OnFullResolution();
@@ -1428,6 +1428,10 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 	// with the world's ratios it would sample only the top-left part of the image.
 	const auto& frame = RenderGraph::Frame::Driver::Current();
 	const bool world = frame.kind == RenderGraph::Frame::Kind::World || (frame.kind == RenderGraph::Frame::Kind::FrozenWorld && frame.capture);
+	if (static bool s_loggedWorld = false; world && !s_loggedWorld) {
+		s_loggedWorld = true;
+		AutoDynamicResolutionIniFix::LogEngineState("the first world frame");
+	}
 	Snapshot::FrameCamera::Ratios ratios;
 	if (world)
 		ratios = { upscaling.dynamicResolutionWidthRatio, upscaling.dynamicResolutionHeightRatio, previousWidth, previousHeight };
@@ -1532,7 +1536,8 @@ void Upscaling::Main_RenderPrecipitation::thunk()
 	// Readers of the lock (ImageSpace, Util::ConvertToDynamic) would take the frame as full resolution otherwise.
 	if (RenderGraph::Engine::GraphMode()) {
 		func();
-		CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData().dynamicResolutionLock = 0;
+		if (!RenderGraph::Engine::Native::Active())
+			CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData().dynamicResolutionLock = 0;
 		Snapshot::FrameCamera::SetLocked(false);
 		return;
 	}
@@ -1545,6 +1550,11 @@ void Upscaling::Main_RenderPrecipitation::thunk()
 
 void Upscaling::BSFaceGenManager_UpdatePendingCustomizationTextures::thunk()
 {
+	// Native never sets the engine's ratios, so its face textures are drawn at full size already.
+	if (RenderGraph::Engine::Native::Active()) {
+		func();
+		return;
+	}
 	// Writes engine state: locks dynamic resolution around the engine's face texture update.
 	auto& runtimeData = CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData();
 	runtimeData.dynamicResolutionLock = 1;

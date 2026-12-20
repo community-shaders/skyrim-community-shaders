@@ -171,13 +171,6 @@ namespace Util
 	ScreenRect ProjectBoxToScreenRect(const float3& a_center, const float3& a_halfExtent, float2 a_size);
 
 	/**
-	 * @brief Checks if dynamic resolution is currently enabled.
-	 *
-	 * @return true if dynamic resolution is enabled, false otherwise.
-	 */
-	bool IsDynamicResolution();
-
-	/**
 	 * Usage:
 	 * static FrameChecker frame_checker;
 	 * if(frame_checker.isNewFrame())
