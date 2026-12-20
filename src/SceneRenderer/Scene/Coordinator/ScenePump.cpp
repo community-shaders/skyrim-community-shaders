@@ -143,6 +143,11 @@ namespace SceneRenderer::Scene
 		WakeScenePass(SceneWake::Detach);
 	}
 
+	void Coordinator::RetiredReturned()
+	{
+		Get().WakeLeftWorld();
+	}
+
 	void Coordinator::WakeLeftWorld()
 	{
 		if (worldLeft.load(std::memory_order_acquire))

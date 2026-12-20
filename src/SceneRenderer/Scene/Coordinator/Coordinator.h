@@ -452,7 +452,10 @@ namespace SceneRenderer
 			std::uint64_t lastPublication = 0;          // the last publication that held its node (EngineReleases::PushRetired)
 			bool Empty() const { return slots.empty() && imports.empty() && references.empty() && owners.empty() && plain.empty(); }
 		};
-		org::services::RetirementChain<RetiredBatch> retirement;
+		// A batch returns when its last holder goes, which out of the world can be after the scene lane's last pass: the return wakes a pass
+		// to recycle it, or the menu would keep what it holds.
+		static void RetiredReturned();
+		org::services::RetirementChain<RetiredBatch> retirement{ &RetiredReturned };
 		std::atomic<bool> worldLeft{ false };  // LeaveWorld to EnterWorld
 		bool tablesLeftWorld = false;          // scene lane: the tables were reset since the world ended
 		std::size_t referencesReleased = 0;  // since the last report
