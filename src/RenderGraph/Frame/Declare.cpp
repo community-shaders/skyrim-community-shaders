@@ -108,15 +108,15 @@ namespace RenderGraph::Frame
 		using DeclaredExtent = std::array<unsigned int, 3>;
 
 		/**
-		* @brief Fatal when a size depends on a constants-only variable. Render-size content lives in a texture sized
-		* for the display, and the dynamic part reaches constants and viewports only.
+		* @brief Fatal when a size depends on a constants-only variable (the ratios, the shader generation). Render-size content
+		* is sized by Vars::RenderSize, which changes only with a setting or the display.
 		*/
 		void RequireSizes(const Dependencies& a_dependencies, const DependencyState& a_state, std::string_view a_owner)
 		{
 			for (std::size_t i = 0; i < a_state.indices.size() && i < a_dependencies.size(); ++i)
 				if (!a_dependencies[i].frameVariable.empty() && Vars::Lane::ConstantsOnly(a_state.indices[i]))
-					RenderGraph::Fatal("frame declaration", fmt::format("{} depends on {}, which holds constants only and may not size a texture or a buffer; size it for the "
-												"display and pass the dynamic part as constants and viewports",
+					RenderGraph::Fatal("frame declaration", fmt::format("{} depends on {}, which holds constants only and may not size a texture or a buffer; size it by a "
+												"sizing variable such as RenderSize or DisplaySize",
 						a_owner, a_dependencies[i].frameVariable));
 		}
 	}
@@ -471,6 +471,9 @@ namespace RenderGraph::Frame
 		const org::services::Variable<T> variable{ index };
 		if (const auto* values = DeclaredSnapshotOf(snapshot); values && index < values->Size())
 			return values->Get(variable);
+		// A row of the table: its newest written value, which for a derived row is derived from the newest writes.
+		if (a_variable.index != Vars::kNoTableIndex)
+			return Vars::Written(a_variable);
 		return Vars::Lane::Set().Get(variable);
 	}
 
@@ -538,18 +541,31 @@ namespace RenderGraph::Frame
 		return DeclareTexture2D(std::move(a_name), std::move(a_desc.dependencies), std::move(a_desc.desc), a_options, std::move(a_exists));
 	}
 
+	namespace
+	{
+		SizedDesc2D SizedBy(Vars::Var<Vars::Extent2D> a_size, D3D11_TEXTURE2D_DESC a_desc, std::uint32_t a_divisor)
+		{
+			const auto divisor = (std::max)(a_divisor, 1u);
+			return { DependsOn(a_size), [a_size, a_desc, divisor](const Inputs& a_inputs) {
+						const auto size = a_inputs.Get(a_size);
+						if (!size.width || !size.height)
+							RenderGraph::Fatal("frame declaration", fmt::format("{} is zero; the engine target set writes the display size before the first declaration", a_size.name));
+						auto desc = a_desc;
+						desc.Width = (std::max)(size.width / divisor, 1u);
+						desc.Height = (std::max)(size.height / divisor, 1u);
+						return desc;
+					} };
+		}
+	}
+
 	SizedDesc2D DisplaySized(D3D11_TEXTURE2D_DESC a_desc, std::uint32_t a_divisor)
 	{
-		const auto divisor = (std::max)(a_divisor, 1u);
-		return { DependsOn(Vars::DisplaySize()), [a_desc, divisor](const Inputs& a_inputs) {
-					const auto display = a_inputs.Get(Vars::DisplaySize());
-					if (!display.width || !display.height)
-						RenderGraph::Fatal("frame declaration", "DisplaySize is zero; the engine target set writes it before the first declaration");
-					auto desc = a_desc;
-					desc.Width = (std::max)(display.width / divisor, 1u);
-					desc.Height = (std::max)(display.height / divisor, 1u);
-					return desc;
-				} };
+		return SizedBy(Vars::DisplaySize(), a_desc, a_divisor);
+	}
+
+	SizedDesc2D RenderSized(D3D11_TEXTURE2D_DESC a_desc, std::uint32_t a_divisor)
+	{
+		return SizedBy(Vars::RenderSize(), a_desc, a_divisor);
 	}
 
 	namespace Detail

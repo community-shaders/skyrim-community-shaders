@@ -254,22 +254,28 @@ namespace
 		return inputs;
 	}
 
-	/** @brief The display size. The engine target set writes it before the first declaration, so it is never zero. */
+	/** @brief The display size: the engine targets' size. The engine target set writes it before the first declaration. */
 	Vars::Extent2D SizeFor(const Frame::Inputs& a_in)
 	{
 		return a_in.Get(Vars::DisplaySize());
 	}
 
+	/** @brief The render size: everything the chain makes except the working depth holds content of it or of a fraction of it. */
+	Vars::Extent2D RenderSizeFor(const Frame::Inputs& a_in)
+	{
+		const auto size = a_in.Get(Vars::RenderSize());
+		return { (std::max)(size.width, 1u), (std::max)(size.height, 1u) };
+	}
+
 	/**
-	* @brief The size of the textures that hold the chain's internal-size content: the display size shifted down by the
-	* resolution mode, as INTERNAL_TEX_DIM in common.hlsli. The engine's targets are display size and the chain reads only
-	* their dynamic area, so its content ends at the dynamic area shifted down too: at the render size under an upscaler.
-	* Textures are never sized by the render size (Vars::RenderSize), which can change every frame.
+	* @brief The size of the textures that hold the chain's internal-size content: the render size shifted down by the
+	* resolution mode, as INTERNAL_TEX_DIM in common.hlsli. At full resolution it is the render size, which the outputs
+	* and the full-resolution scratch have too.
 	*/
-	Vars::Extent2D InternalSize(const Vars::Extent2D& a_display, int a_resolutionMode)
+	Vars::Extent2D InternalSize(const Vars::Extent2D& a_render, int a_resolutionMode)
 	{
 		const auto shift = static_cast<std::uint32_t>(a_resolutionMode);
-		return { (std::max)(a_display.width >> shift, 1u), (std::max)(a_display.height >> shift, 1u) };
+		return { (std::max)(a_render.width >> shift, 1u), (std::max)(a_render.height >> shift, 1u) };
 	}
 
 	D3D11_TEXTURE2D_DESC TextureDesc(DXGI_FORMAT a_format, UINT a_mips, const Vars::Extent2D& a_size)
@@ -322,7 +328,8 @@ namespace
 	* is a declared transient: the frame placement may share its bytes. Below full resolution the partner is the history and the
 	* upsample writes the output. The other partners exist only below full resolution and each scratch only at it, so a mode
 	* change is a new version of each. The history (the accumulation, the previous geometry and the partners) holds the chain's
-	* internal-size content, so it is InternalSize; the outputs and the scratch are display size.
+	* internal-size content, so it is InternalSize; the outputs and the scratch are render size. The composite reads the
+	* outputs by pixel, so their size needs nothing from it.
 	*/
 	struct Fixed
 	{
@@ -348,7 +355,8 @@ namespace
 	struct Shape
 	{
 		Config config;  // default (off) while off
-		Vars::Extent2D size{};
+		Vars::Extent2D size{};    // the display size: the working depth's
+		Vars::Extent2D render{};  // the render size: the rest of the chain's
 		std::shared_ptr<const ChainPrograms> programs;  // null while off
 		EngineInputs inputs;
 
@@ -503,6 +511,7 @@ struct ORGScreenSpaceGI::Impl
 			return std::nullopt;
 		shape.config = config;
 		shape.size = SizeFor(a_in);
+		shape.render = RenderSizeFor(a_in);
 		shape.programs = programs.For(a_in);
 		shape.inputs = std::move(inputs);
 		return shape;
@@ -539,7 +548,7 @@ struct ORGScreenSpaceGI::Impl
 			// The working depth's mip 0 is the full-resolution depth (the depth prefilter runs at full resolution). Everything
 			// else the chain makes is internal size.
 			const auto& size = a_shape.size;
-			const auto internal = InternalSize(size, config.resolutionMode);
+			const auto internal = InternalSize(a_shape.render, config.resolutionMode);
 			// A minimized window can shrink the display below kMips levels.
 			state->depthMips = Util::MipChainLength(size.width, size.height, kMips);
 			state->internalMips = Util::MipChainLength(internal.width, internal.height, kMips);
@@ -586,7 +595,7 @@ struct ORGScreenSpaceGI::Impl
 			}
 			// Without the blur, the next frame reads counts the disocclusion pass cannot write in place. The size is the revision's.
 			if (!config.blur) {
-				const auto internal = InternalSize(a_shape.size, config.resolutionMode);
+				const auto internal = InternalSize(a_shape.render, config.resolutionMode);
 				builder.Add(AnchorPasses::CopyOf("keep-accumulation", *state->accumScratch, *state->accum, internal.width, internal.height));
 			}
 		}
@@ -598,9 +607,9 @@ struct ORGScreenSpaceGI::Impl
 		a_client.commit = [this, state](const FrameAnchors::Point&) { Commit(*state); };
 		a_client.active = [this] { return frameReady; };
 		if (on) {
-			const auto internal = InternalSize(a_shape.size, config.resolutionMode);
-			logger::info("[ORG] Screen Space GI: a client for the next revision ({}x{}, internal textures {}x{}, resolution mode {}, GI {}, specular {}, temporal {}, blur {})",
-				a_shape.size.width, a_shape.size.height, internal.width, internal.height, config.resolutionMode, config.gi, config.specular, config.temporal, config.blur);
+			const auto internal = InternalSize(a_shape.render, config.resolutionMode);
+			logger::info("[ORG] Screen Space GI: a client for the next revision (display {}x{}, render {}x{}, internal textures {}x{}, resolution mode {}, GI {}, specular {}, temporal {}, blur {})",
+				a_shape.size.width, a_shape.size.height, a_shape.render.width, a_shape.render.height, internal.width, internal.height, config.resolutionMode, config.gi, config.specular, config.temporal, config.blur);
 		} else {
 			logger::info("[ORG] Screen Space GI: a client for the next revision (off{}, no passes; the outputs hold their zero birth)", a_shape.inputs ? "" : ", no inputs yet");
 		}
@@ -618,16 +627,15 @@ struct ORGScreenSpaceGI::Impl
 		if (!a_state.shape.config.enabled)
 			return;
 
-		// The bound version's extent is the adopted display size, which this registration was made for. The Y output is display
-		// size in every mode (the history is internal size below full resolution).
+		// TexDim is the engine targets' size (the display size this registration was made for), which the inputs and the
+		// working depth have. FrameDim is the render size, which the Y output has: the shaders size the internal textures
+		// from it (INTERNAL_TEX_DIM), so it must be exactly the size they were made at.
+		const auto& shape = a_state.shape;
+		const float2 texDim{ static_cast<float>(shape.size.width), static_cast<float>(shape.size.height) };
 		const auto extent = adopted.Extent(fixed->outputs[kY]);
-		const float2 texDim{ static_cast<float>(extent[0]), static_cast<float>(extent[1]) };
-		const auto constants = feature.BuildConstants(texDim);
+		const std::array<uint, 2> full{ extent[0], extent[1] };
+		const auto constants = feature.BuildConstants(texDim, float2{ static_cast<float>(full[0]), static_cast<float>(full[1]) });
 		fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, constants);
-		// The dynamic render size, never past the bound textures.
-		const auto dynamic = RenderGraph::Frame::Vars::DynamicArea();
-		const std::array<uint, 2> full{ (std::min)(static_cast<uint>(dynamic.x), static_cast<uint>(extent[0])),
-			(std::min)(static_cast<uint>(dynamic.y), static_cast<uint>(extent[1])) };
 		// The registration's resolution mode, which its programs were made for.
 		const auto shift = static_cast<uint>(a_state.shape.config.resolutionMode);
 		const std::array<uint, 2> internal{ full[0] >> shift, full[1] >> shift };
@@ -663,14 +671,14 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 		fixed->latch = RenderGraph::MakeLatch("cs.ssgi.latch", static_cast<std::uint32_t>(sizeof(ScreenSpaceGI::SSGICB)));
 		fixed->gate = RenderGraph::RunGate::Create("cs.ssgi.gate", kSteps);
 
-		// History, declared on the display size, the resolution mode and the settings that make each exist (one texel while it
+		// History, declared on the render size, the resolution mode and the settings that make each exist (one texel while it
 		// does not). Every version is born zero on the lane. A new configuration or a reset (historyResets) is a new version, so
 		// the history never carries over a change, and no pass clears it.
 		const auto& feature = globals::features::screenSpaceGI;
 		// A partner exists only below full resolution, where it is the history. AO's partner always exists.
-		// a_internal: the texture holds the chain's internal-size content (InternalSize). Otherwise it is display size.
+		// a_internal: the texture holds the chain's internal-size content (InternalSize). Otherwise it is render size.
 		const auto declare = [&](const char* a_name, DXGI_FORMAT a_format, bool a_exported, bool a_specular, bool a_partner, bool a_internal) {
-			auto dependencies = DependsOn(Vars::DisplaySize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode,
+			auto dependencies = DependsOn(Vars::RenderSize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode,
 				s.EnableTemporalDenoiser, s.EnableBlur, feature.historyResets);
 			GraphResources::Options options{ .lifetime = GraphResources::Lifetime::History,
 				.d3d11 = a_exported ? GraphResources::Export::SRV : GraphResources::Export::None };
@@ -682,7 +690,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 					const bool exists = config.enabled && (!a_specular || config.specular) && (!a_partner || !config.FullRes());
 					if (!exists)
 						return TextureDesc(a_format, 1, Vars::Extent2D{ 1, 1 });
-					return TextureDesc(a_format, 1, a_internal ? InternalSize(SizeFor(a_in), config.resolutionMode) : SizeFor(a_in));
+					return TextureDesc(a_format, 1, a_internal ? InternalSize(RenderSizeFor(a_in), config.resolutionMode) : RenderSizeFor(a_in));
 				},
 				options,
 				// A new configuration or reset count renews the history at the same size.
@@ -702,11 +710,11 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 		// places it (ORG_FRAME_PLACEMENT). Otherwise each version has memory of its own. One texel below full resolution.
 		const auto declareScratch = [&](const char* a_name, DXGI_FORMAT a_format, bool a_specular) {
 			return Frame::DeclareTexture2D(
-				a_name, DependsOn(Vars::DisplaySize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode, s.EnableTemporalDenoiser),
+				a_name, DependsOn(Vars::RenderSize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode, s.EnableTemporalDenoiser),
 				[a_format, a_specular](const Frame::Inputs& a_in) {
 					const auto config = Config::For(a_in);
 					const bool exists = config.enabled && config.FullRes() && (!a_specular || config.specular);
-					return TextureDesc(a_format, 1, exists ? SizeFor(a_in) : Vars::Extent2D{ 1, 1 });
+					return TextureDesc(a_format, 1, exists ? RenderSizeFor(a_in) : Vars::Extent2D{ 1, 1 });
 				},
 				GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 		};
@@ -740,7 +748,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 			Fatal("its programs could not be built");
 		auto* self = next.get();
 		next->client = Frame::DeclareClient<Shape>(kClientId,
-			DependsOn(Vars::DisplaySize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode, s.EnableTemporalDenoiser, s.EnableBlur,
+			DependsOn(Vars::DisplaySize(), Vars::RenderSize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode, s.EnableTemporalDenoiser, s.EnableBlur,
 				next->forwardMain.Var(), next->flatWorldMap.Var()),
 			[self](const Frame::Inputs& a_in) { return self->KeyFor(a_in); },
 			[self](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) { return self->MakeClient(a_shape, a_client); });

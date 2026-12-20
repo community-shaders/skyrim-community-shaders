@@ -113,28 +113,31 @@ namespace
 		uint32_t stagedBytes = 0;
 	};
 
-	/** @brief The grid of a display size, 64 pixels a cluster. Setup's grid while the display size is zero. */
-	Grid GridFor(const Grid& a_setupGrid, const Frame::Vars::Extent2D& a_display)
+	/**
+	* @brief The grid of a render size, 64 pixels a cluster: the clusters cover what the world draws, which is the render size
+	* under an upscaler. Setup's grid while the size is zero.
+	*/
+	Grid GridFor(const Grid& a_setupGrid, const Frame::Vars::Extent2D& a_render)
 	{
-		if (!a_display.width || !a_display.height)
+		if (!a_render.width || !a_render.height)
 			return a_setupGrid;
-		return { (a_display.width + 63) / 64, (a_display.height + 63) / 64, a_setupGrid[2] };
+		return { (a_render.width + 63) / 64, (a_render.height + 63) / 64, a_setupGrid[2] };
 	}
 
 	/**
-	* @brief The grid the bound buffers hold. Render thread. A version is made from the display size its revision carries, so after
-	* an adoption it is the adopted display's grid. Before the first adoption the buffers hold their first versions.
+	* @brief The grid the bound buffers hold. Render thread. A version is made from the render size its revision carries, so after
+	* an adoption it is the adopted render size's grid. Before the first adoption the buffers hold their first versions.
 	*/
 	Grid BoundGrid(const Resources& a_resources)
 	{
 		const auto& adopted = Frame::Revision::Adopted();
 		const auto bound = adopted.Elements(a_resources.clusters);
-		auto grid = GridFor(a_resources.setupGrid, adopted.Get(Frame::Vars::DisplaySize()));
+		auto grid = GridFor(a_resources.setupGrid, adopted.Get(Frame::Vars::RenderSize()));
 		if (ClustersOf(grid) != bound)
 			grid = a_resources.firstGrid;
 		if (ClustersOf(grid) != bound)
 			RenderGraph::Fatal(ORGLightCulling::kName,
-				std::format("its buffers hold {} clusters, which is neither the adopted display's grid nor their first one", bound));
+				std::format("its buffers hold {} clusters, which is neither the adopted render size's grid nor their first one", bound));
 		return grid;
 	}
 
@@ -417,15 +420,15 @@ namespace
 	}
 
 	/**
-	* @brief A buffer of a_perCluster elements a cluster of the display size's grid, declared on the display size, so a new display
+	* @brief A buffer of a_perCluster elements a cluster of the render size's grid, declared on the render size, so a new render
 	* size is a new version. a_exported adds the D3D11 SRV pixel shaders bind.
 	*/
 	Frame::DeclaredBuffer DeclareClusterBuffer(const Grid& a_setupGrid, uint32_t a_perCluster, uint32_t a_stride, bool a_exported, std::string_view a_name)
 	{
 		return Frame::DeclareBuffer(
-			std::string(a_name), Frame::DependsOn(Frame::Vars::DisplaySize()),
+			std::string(a_name), Frame::DependsOn(Frame::Vars::RenderSize()),
 			[a_setupGrid, a_perCluster, a_stride](const Frame::Inputs& a_values) {
-				return StructuredDesc(ClustersOf(GridFor(a_setupGrid, a_values.Get(Frame::Vars::DisplaySize()))) * a_perCluster, a_stride, true);
+				return StructuredDesc(ClustersOf(GridFor(a_setupGrid, a_values.Get(Frame::Vars::RenderSize()))) * a_perCluster, a_stride, true);
 			},
 			PersistentOptions(a_exported));
 	}
@@ -472,8 +475,8 @@ bool ORGLightCulling::Setup(const std::array<uint32_t, 3>& a_clusterCapacity, ui
 		resources->cull = queue(kCullShader);
 		resources->gate = RenderGraph::RunGate::Create(kGateName, 2);
 		resources->setupGrid = a_clusterCapacity;
-		// The grid the first versions are made for: the newest display size's, as the declarations' descriptions read it.
-		resources->firstGrid = GridFor(a_clusterCapacity, Frame::Inputs(nullptr).Get(Frame::Vars::DisplaySize()));
+		// The grid the first versions are made for: the newest render size's, as the declarations' descriptions read it.
+		resources->firstGrid = GridFor(a_clusterCapacity, Frame::Inputs(nullptr).Get(Frame::Vars::RenderSize()));
 		resources->lightBytes = a_maxLights * a_lightStride;
 		resources->lights = CreateStructured(a_maxLights, a_lightStride, false, true, kLightsId);
 		resources->latch = RenderGraph::MakeLatch("cs.llf.latch", kLatchLightsOffset + a_maxLights * a_lightStride);

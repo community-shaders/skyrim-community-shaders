@@ -1,0 +1,281 @@
+# Render-size textures across upscaler presets: TAA, then DLSS at qualities 0 to 4, then quality 1 again and TAA again, a shot
+# and two VRAM dumps each (dclf:vram-json writes the previous snapshot, so the second of a pair is the one to read), in
+# ssgi-size's frozen Riverwood view with Screen Space GI at half resolution. The repeated quality 1 and TAA shots must match
+# the first ones: a preset switch leaves no stale or wrong-sized content. Compose it: native-vulkan+rsize-presets (or
+# native-d3d12, guest). If DLSS does not run on the device, change the upscale steps' method.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[features]
+ScreenSpaceGI = true
+
+[saved_settings."Screen Space GI"]
+Enabled = true
+EnableGI = true
+EnableBlur = true
+EnableTemporalDenoiser = true
+NumSlices = 4
+NumSteps = 8
+ResolutionMode = 1
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# Riverwood, flicker-scenes' river view turned east, with no actor in view, the HUD off and, once the camera settled, the world
+# frozen (free camera, "tfc 1"): two builds' shots differ by what they draw and the temporal noise.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 390
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=0"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "dlss-q0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "dlss-q1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=2"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "dlss-q2"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=3"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "dlss-q3"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=4"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "dlss-q4"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "dlss-q1-again"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "taa-again"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+

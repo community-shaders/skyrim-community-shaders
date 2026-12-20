@@ -165,6 +165,8 @@ namespace RenderGraph::Frame::Vars
 			using Type = T;
 			std::string_view name;
 			bool sizes = true;
+			// Computed from earlier rows when a revision takes the values (Variables.cpp, DeclareDerived). Nothing writes it.
+			bool derived = false;
 		};
 	}
 
@@ -174,10 +176,13 @@ namespace RenderGraph::Frame::Vars
 	*/
 	inline constexpr std::tuple kTable{
 		Detail::Row<Extent2D>{ "DisplaySize" },
-		// Render size and ratios only reach constants and viewports, so a new dynamic-resolution ratio makes no texture and rebuilds no graph.
-		Detail::Row<Extent2D>{ "RenderSize", false },
-		Detail::Row<Ratios>{ "DynamicRatios", false },
-		Detail::Row<Upscaler>{ "UpscaleMethod" },
+		Detail::Row<UpscalerOptions>{ "UpscalerOptions" },
+		// The method, the render size and the ratios follow from the two rows above in the same revision, so a revision never
+		// carries a render size of one upscaler setting with the method of another. They change only when the display size,
+		// the method or the quality does: the render size may size textures, and a change rebuilds once.
+		Detail::Row<Upscaler>{ "UpscaleMethod", true, true },
+		Detail::Row<Extent2D>{ "RenderSize", true, true },
+		Detail::Row<Ratios>{ "DynamicRatios", false, true },
 		Detail::Row<bool>{ "HdrEnabled" },
 		Detail::Row<TargetIdentity>{ "HdrOutputTarget" },
 		Detail::Row<ShadowMapShape>{ "EngineShadowMap" },
@@ -185,7 +190,6 @@ namespace RenderGraph::Frame::Vars
 		Detail::Row<CubemapShape>{ "ReflectionCubemap" },
 		Detail::Row<HeightMapIdentity>{ "HeightMap" },
 		Detail::Row<SurfaceFormat>{ "PresenterFormat" },
-		Detail::Row<UpscalerOptions>{ "UpscalerOptions" },
 		Detail::Row<ImageSpaceShape>{ "EngineImageSpace" },
 		Detail::Row<FrameGen::PresentationConfig>{ "PresentationConfig" },
 		Detail::Row<bool>{ "Interior" },
@@ -232,11 +236,14 @@ namespace RenderGraph::Frame::Vars
 
 	/** @brief The display size: the swap chain's back buffer and the engine's full-size targets. */
 	constexpr Var<Extent2D> DisplaySize() { return Detail::TableVar<Extent2D>("DisplaySize"); }
-	/** @brief The render size before upscaling. Constants only. */
+	/**
+	* @brief The size the world renders at before upscaling: RenderSizeFor(DisplaySize, UpscalerOptions). Derived. It changes
+	* only with the display size or the upscaler's method or quality, so textures whose content is render-sized are sized by it.
+	*/
 	constexpr Var<Extent2D> RenderSize() { return Detail::TableVar<Extent2D>("RenderSize"); }
-	/** @brief The dynamic resolution ratios. Constants only. */
+	/** @brief The render size over the display size per axis. Derived. Constants only. */
 	constexpr Var<Ratios> DynamicRatios() { return Detail::TableVar<Ratios>("DynamicRatios"); }
-	/** @brief The upscaling method in use. */
+	/** @brief The upscaling method in use: UpscalerOptions' method. Derived. */
 	constexpr Var<Upscaler> UpscaleMethod() { return Detail::TableVar<Upscaler>("UpscaleMethod"); }
 	/** @brief Whether the frame is rendered for an HDR display. */
 	constexpr Var<bool> HdrEnabled() { return Detail::TableVar<bool>("HdrEnabled"); }
@@ -252,7 +259,10 @@ namespace RenderGraph::Frame::Vars
 	constexpr Var<HeightMapIdentity> HeightMap() { return Detail::TableVar<HeightMapIdentity>("HeightMap"); }
 	/** @brief The presenter's committed surface format. Frame generation's hudless colour takes it in SDR. */
 	constexpr Var<SurfaceFormat> PresenterFormat() { return Detail::TableVar<SurfaceFormat>("PresenterFormat"); }
-	/** @brief What the upscaler SDK context is made for. Named ...Var, since the struct has the plain name. */
+	/**
+	* @brief What the upscaler SDK context is made for. Named ...Var, since the struct has the plain name. Upscaling writes it
+	* from its settings; the method, the render size and the ratios are derived from it.
+	*/
 	constexpr Var<UpscalerOptions> UpscalerOptionsVar() { return Detail::TableVar<UpscalerOptions>("UpscalerOptions"); }
 	/** @brief The engine's ImageSpace shape. */
 	constexpr Var<ImageSpaceShape> EngineImageSpace() { return Detail::TableVar<ImageSpaceShape>("EngineImageSpace"); }
@@ -282,6 +292,40 @@ namespace RenderGraph::Frame::Vars
 	constexpr Var<Extent3D> VolumetricLightingSize() { return Detail::TableVar<Extent3D>("VolumetricLightingSize"); }
 	/** @brief The uses whose on-demand memory exists, one bit each. Only MemoryDemand writes and reads it (Frame/MemoryDemand.h). */
 	constexpr Var<std::uint32_t> MemoryDemands() { return Detail::TableVar<std::uint32_t>("MemoryDemands"); }
+
+	/** @brief Whether a_method upscales from a smaller render size: FSR, DLSS and XeSS. TAA and none render at the display size. */
+	constexpr bool UpscalesFromRenderSize(Upscaler a_method)
+	{
+		return a_method == Upscaler::FSR || a_method == Upscaler::DLSS || a_method == Upscaler::XeSS;
+	}
+
+	/** @brief The display size over the render size for an upscaler quality mode (Upscaling's qualityMode setting). */
+	constexpr float UpscaleRatio(std::uint32_t a_qualityMode)
+	{
+		switch (a_qualityMode) {
+		case 0:
+			return 1.0f;  // native
+		case 1:
+			return 1.5f;  // quality
+		case 2:
+			return 1.7f;  // balanced
+		case 3:
+			return 2.0f;  // performance
+		case 4:
+			return 3.0f;  // ultra performance
+		default:
+			return 1.5f;
+		}
+	}
+
+	/** @brief The render size for a display of a_display under a_options: each side divided by the quality's ratio, rounded down. */
+	constexpr Extent2D RenderSizeFor(const Extent2D& a_display, const UpscalerOptions& a_options)
+	{
+		if (!UpscalesFromRenderSize(a_options.method))
+			return a_display;
+		const float scale = 1.0f / UpscaleRatio(a_options.qualityMode);
+		return { static_cast<std::uint32_t>(static_cast<float>(a_display.width) * scale), static_cast<std::uint32_t>(static_cast<float>(a_display.height) * scale) };
+	}
 
 	/** @brief Any thread. Writes a_value to a row of kTable. Returns whether it changed, which is an event. */
 	template <class T>

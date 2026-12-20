@@ -92,6 +92,22 @@
 #include "Common/Math.hlsli"
 #include "Common/Random.hlsli"
 
+#if defined(SSS_RENDER_SIZED)
+/**
+* ColorTexture's UV for a DR-space UV. DR-space UVs address the rendered part of a display-size texture (the depth);
+* ColorTexture is render size, so the rendered part is all of it.
+*/
+float2 SSSColorUV(float2 texcoordDR)
+{
+	return texcoordDR * FrameBuffer::DynamicResolutionParams2.xy;
+}
+#else
+float2 SSSColorUV(float2 texcoordDR)
+{
+	return texcoordDR;
+}
+#endif
+
 float4 SSSSBlurCS(
 	float2 texcoord,
 	float2 dir,
@@ -104,7 +120,7 @@ float4 SSSSBlurCS(
 	float2 texcoordNonDR = texcoord * FrameBuffer::DynamicResolutionParams2.xy;
 
 	// Input is already linear and albedo-free from the pre-pass
-	float4 colorM = ColorTexture.SampleLevel(PointSampler, texcoord, 0);
+	float4 colorM = ColorTexture.SampleLevel(PointSampler, SSSColorUV(texcoord), 0);
 
 	if (sssAmount == 0)
 		return colorM;
@@ -148,7 +164,7 @@ float4 SSSSBlurCS(
 		// Clamp to the DR-rendered region to avoid sampling outside it.
 		sampleCoord = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(sampleCoord, texcoordNonDR);
 
-		float3 color = ColorTexture.SampleLevel(PointSampler, sampleCoord, 0).rgb;
+		float3 color = ColorTexture.SampleLevel(PointSampler, SSSColorUV(sampleCoord), 0).rgb;
 
 		float depth = DepthTexture.SampleLevel(PointSampler, sampleCoord, 0).r;
 		depth = SharedData::GetScreenDepth(depth);
