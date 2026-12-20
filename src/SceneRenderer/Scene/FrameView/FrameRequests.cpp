@@ -18,7 +18,7 @@
 #include "SceneRenderer/Observe/Hooks.h"
 #include "SceneRenderer/Observe/SceneEvents.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
-#include "SceneRenderer/Gpu/ScenePublish.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneTracker.h"
 #include "SceneRenderer/Shading/EngineShaders.h"
@@ -466,10 +466,12 @@ namespace SceneRenderer::Scene
 			auto* switchNode = node ? node->AsSwitchNode() : nullptr;
 			if (!switchNode)
 				continue;
-			caughtUp += CatchUpSwitch(*switchNode) ? 1u : 0u;
-			// Nothing else says that the selected child is current now: neither this write nor the engine's own update of the switch,
-			// which may have come first, raises an event. Until the mirror has it the child stays out of the scene.
-			PushSwitch(switchNode);
+			if (CatchUpSwitch(*switchNode))
+				++caughtUp;
+			else
+				// The engine's own update of the switch may have made the child current first, and it raises no event. Until the mirror
+				// has it the child stays out of the scene. The catch-up's event pushes the switch itself.
+				PushSwitch(switchNode);
 		}
 		channels.catchUps.fetch_add(caughtUp, std::memory_order_relaxed);
 		channels.catchUpNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
@@ -478,27 +480,13 @@ namespace SceneRenderer::Scene
 
 	bool FrameView::CatchUpSwitch(RE::NiSwitchNode& a_switch)
 	{
-		// NiSwitchNode::OnVisible: childRevID.SetAt(index, revID) (FUN_140d29990), then the child's UpdateDownwardPass (vtable slot 0x2C).
-		const auto state = Engine::ReadSwitch(a_switch);
-		const auto selection = Engine::SelectionOf(a_switch, state);
+		// NiSwitchNode::OnVisible's write, which native's cull leaves out. SWF makes it and raises SWF_HOOK_SWITCH_CHILD_UPDATE as for the
+		// engine's cull, whose handler (SceneEvents) publishes the child's placements.
+		const auto selection = Engine::SelectionOf(a_switch, Engine::ReadSwitch(a_switch));
 		if (!selection.child || selection.current)
 			return false;
-		auto* base = reinterpret_cast<std::byte*>(&a_switch);
-		using SetRevision = void (*)(void*, std::uint32_t, const std::uint32_t*);
-		static const REL::Relocation<SetRevision> setRevision{ REL::Offset(Engine::Address::kSwitchSetRevision) };
-		setRevision(base + 0x138, selection.index, reinterpret_cast<const std::uint32_t*>(base + 0x134));
-		struct UpdateData
-		{
-			float time;
-			std::uint32_t flags;
-		} data{ *reinterpret_cast<const float*>(base + 0x130), (state.flags >> 1) & 1u };
-		auto* child = selection.child;
-		using UpdateDownwardPass = void (*)(RE::NiAVObject*, UpdateData*, std::uint32_t);
-		(*reinterpret_cast<UpdateDownwardPass* const*>(child))[0x2C](child, &data, 0);
-		// No write hook sees this update, and the child's geometries were placed while unselected, before any world update reached them.
-		// Their rows draw from the published placements, so publish the ones this update wrote.
-		ScenePublish::PublishPlacementsUnder(child);
-		return true;
+		const auto* api = SceneWriter::Api();
+		return api && api->Write(SWF_WRITE_SWITCH_CHILD_CURRENT, &a_switch, 0) == SWF_OK;
 	}
 
 	bool FrameView::TakeSwitchChanges(std::vector<const RE::NiAVObject*>& a_out)

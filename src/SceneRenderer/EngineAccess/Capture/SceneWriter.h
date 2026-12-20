@@ -10,13 +10,14 @@ namespace SceneRenderer::SceneWriter
 	/**
 	 * @brief The capabilities DCLF cannot run without, since it follows these writers by event alone: every family but the cell
 	 * placement calls, which serve only a diagnostic. The always-render lists' writers put a portal graph's parentless roots in the
-	 * world (AlwaysRender).
+	 * world (AlwaysRender). The switch child calls make native's switch catch-up (FrameView::CatchUpSwitch) and report the engine's.
 	 */
 	inline constexpr SWF_Caps kRequiredCaps = SWF_CAP_SWITCH_INDEX | SWF_CAP_FADE_RESET | SWF_CAP_STRUCTURE | SWF_CAP_SWITCH_STRUCTURAL |
 	                                          SWF_CAP_FADE_CALLS | SWF_CAP_NODE_CALLS | SWF_CAP_PROPERTY_CALLS | SWF_CAP_GEOMETRY_CALLS |
 	                                          SWF_CAP_MATERIAL_CALLS | SWF_CAP_ACTOR_CALLS | SWF_CAP_DECAL_CALLS | SWF_CAP_EFFECT_CALLS |
 	                                          SWF_CAP_ALWAYS_RENDER | SWF_CAP_HIDDEN | SWF_CAP_MOVES | SWF_CAP_LOD_SEGMENT_CALLS |
-	                                          SWF_CAP_TREE_LOD_CALLS | SWF_CAP_TREE_ANIM_CALLS | SWF_CAP_LOADED_3D;
+	                                          SWF_CAP_TREE_LOD_CALLS | SWF_CAP_TREE_ANIM_CALLS | SWF_CAP_LOADED_3D |
+	                                          SWF_CAP_SWITCH_CHILD_CALLS;
 
 	/** @brief CS's kPostLoad, when DCLF will install. The newest SWF copy in the process patches the engine. */
 	void Elect();
