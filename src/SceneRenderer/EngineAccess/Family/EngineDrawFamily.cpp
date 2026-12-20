@@ -5,6 +5,7 @@
 
 #include "Utils/Zones.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
 
 #include <mutex>
 #include "Snapshot/EngineReads.h"
@@ -331,6 +332,23 @@ namespace SceneRenderer::Family
 		Add(EngineTargetId(a_target) + " Copy");
 	}
 
+	void PublishedInputs::AddAlias(std::string_view a_id, std::string_view a_target)
+	{
+		Add(a_target);
+		if (std::ranges::find(aliases, a_id, &std::pair<std::string, std::string>::first) == aliases.end())
+			aliases.emplace_back(a_id, a_target);
+	}
+
+	void PublishedInputs::AddEngineAfterUpscale(RE::RENDER_TARGET_DEPTHSTENCIL a_target)
+	{
+		const auto display = ::RenderGraph::Engine::Targets::DisplayTwinOf(FrameAnchors::Depth(static_cast<std::uint32_t>(a_target)));
+		if (!display) {
+			AddEngine(a_target);
+			return;
+		}
+		AddAlias(EngineTargetId(a_target), display.Id());
+	}
+
 	Extensions::DeclaredReads PublishedInputs::Declare(org::RenderPassBuilder& a_builder)
 	{
 		Extensions::DeclaredReads reads;
@@ -358,6 +376,8 @@ namespace SceneRenderer::Family
 	{
 		if (a_id.empty())
 			return InputResult::NotListed;
+		if (const auto alias = std::ranges::find(aliases, a_id, &std::pair<std::string, std::string>::first); alias != aliases.end())
+			a_id = alias->second;
 		// ids only grow, at setup. Growing may move its strings, so the map is made again whenever it grew.
 		if (positionsOf != ids.size()) {
 			positions.clear();

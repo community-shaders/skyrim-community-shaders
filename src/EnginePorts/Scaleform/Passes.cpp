@@ -2,6 +2,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "EnginePorts/Scaleform/Passes.h"
+#include "EnginePorts/Targets/EngineTargetSet.h"
 #include "Snapshot/EngineReads.h"
 
 #include "EnginePorts/Textures/GpuTextures.h"
@@ -63,6 +64,14 @@ namespace RenderGraph::Engine::Scaleform::Passes
 	namespace
 	{
 		constexpr const char* kClientId = "cs.scaleform";
+
+		/** @brief An engine target as the displays see it. They draw after the upscale, so kMAIN and its depth are the display pair's. */
+		FrameAnchors::Texture AfterUpscale(Targets::TargetRef a_target)
+		{
+			if (auto display = Targets::DisplayTwinOf(a_target))
+				return display;
+			return FrameAnchors::EngineTexture(a_target);
+		}
 		constexpr const char* kVertexShader = "Scaleform/FillVS.hlsl";
 		constexpr const char* kPixelShader = "Scaleform/FillPS.hlsl";
 		constexpr const char* kFilterVertexShader = "Scaleform/FilterVS.hlsl";
@@ -681,7 +690,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			const auto target = EngineTargetOfView(a_view);
 			if (target >= 0) {
 				// An engine target the UI stage draws (the local map's image): read through the graph, by its declared index only.
-				texture = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(target)));
+				texture = AfterUpscale(FrameAnchors::Colour(static_cast<std::uint32_t>(target)));
 			} else if (auto promoted = Engine::Native::PromotedTextureOf(a_view)) {
 				texture = FrameAnchors::Texture(std::move(promoted));
 			} else if (Engine::Native::IsTrackedTexture(a_view)) {
@@ -1194,7 +1203,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 		{
 			a_ownId.clear();
 			if (const auto target = EngineTargetOf(a_colour); target >= 0)
-				return FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(target)));
+				return AfterUpscale(FrameAnchors::Colour(static_cast<std::uint32_t>(target)));
 			if (auto owned = ORGHDRDisplay::Get().GraphOf(a_colour)) {
 				// The graph-owned HDR UI twin, which the composite reads.
 				a_ownId = "cs.scaleform.hdr-ui";
@@ -1208,7 +1217,7 @@ namespace RenderGraph::Engine::Scaleform::Passes
 			if (!a_depth)
 				return {};
 			const auto depth = EngineDepthOf(a_depth);
-			return depth >= 0 ? FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(depth))) : FrameAnchors::Texture{};
+			return depth >= 0 ? AfterUpscale(FrameAnchors::Depth(static_cast<std::uint32_t>(depth))) : FrameAnchors::Texture{};
 		}
 
 		/** @brief Makes the role's surface. It has no passes when the target cannot be imported. */

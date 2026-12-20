@@ -214,6 +214,13 @@ namespace SceneRenderer::Family
 		 * The engine binds the copy where a pass reads the target it draws into.
 		 */
 		void AddEngineCopy(RE::RENDER_TARGET a_target);
+		/**
+		 * @brief Render thread, at setup. Lists a_target and resolves a read of a_id as one of a_target. A client after the upscale reads
+		 * the display pair where the engine binds kMAIN or its depth.
+		 */
+		void AddAlias(std::string_view a_id, std::string_view a_target);
+		/** @brief Render thread, at setup. AddEngine(a_target), or in native mode, for the main depth, its display pair twin under its id. */
+		void AddEngineAfterUpscale(RE::RENDER_TARGET_DEPTHSTENCIL a_target);
 
 		/** @brief Graph build. Declares a read of each registered listed id and returns them for Prepare to check. */
 		Extensions::DeclaredReads Declare(org::RenderPassBuilder& a_builder);
@@ -229,6 +236,7 @@ namespace SceneRenderer::Family
 
 	private:
 		std::vector<std::string> ids;
+		std::vector<std::pair<std::string, std::string>> aliases;  // a read id and the listed id it resolves as
 		// Replaced whole and only grows. Atomic because a graph may be built on the host's owner thread.
 		org::async::PublishedValue<const PublishedIds> declared;
 		std::atomic<std::uint64_t> declaredSerial{ 0 };  // bumped with each replacement of declared

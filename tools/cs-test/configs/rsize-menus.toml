@@ -1,0 +1,282 @@
+# The display pair's readers: the world, then the inventory (its item model), the world map and the journal over it, and the world
+# after them, at Riverwood's river (rsize-readers' view) under DLSS at quality 1 and under TAA, so shots compare against another
+# build's, with a VRAM dump at each of DLSS qualities 1 and 4 and TAA. Compose it: native-vulkan+rsize-menus (or native-d3d12, guest).
+extends = ["base"]
+
+[run]
+timeout_s = 360
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 16"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# Riverwood's river, with no actor in view, the HUD off and, once the camera settled, the world
+# held in first person ("tm", then "pov first"): two builds' shots differ by what they draw and the temporal noise.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 60"
+
+[[steps]]
+at = "previous"
+frames = 390
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "world-dlss-q1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "inventory-dlss-q1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "map-dlss-q1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "journal-dlss-q1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "after-menus-dlss-q1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "setting"
+arg = "Upscaling.qualityMode=4"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "world-dlss-q4"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "world-taa"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "inventory-taa"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "map-taa"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "journal-taa"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "after-menus-taa"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
