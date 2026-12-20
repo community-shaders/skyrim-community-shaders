@@ -507,7 +507,7 @@ namespace RenderGraph::Frame::Revision
 				const auto& retiring = GetCoordinator().retiring;
 				return ::Snapshot::Holders::Count{ .items = retiring.size(), .oldest = retiring.empty() ? 0 : retiring.front().first };
 			},
-			.holds = "a replaced revision kept until the frames that ran it are done" });
+			.watch = true, .holds = "a replaced revision kept until the frames that ran it are done" });
 		[[maybe_unused]] const bool g_revisionReplacedHolders = ::Snapshot::Holders::Register({ .name = "Revision.ReplacedVersions", .bound = ::Snapshot::Holders::Bound::Frame,
 			.side = ::Snapshot::Holders::Side::Render,
 			.count = [] {

@@ -1152,10 +1152,13 @@ namespace SceneRenderer::Scene
 
 	void Coordinator::CloseLeftWorldRetirement()
 	{
+		// Out of the world no publication takes the batch, so nothing but this handle would name it: let go of it at once, and the
+		// batch returns once the publications made before it are let go.
 		if (!retirement.Open().Empty()) {
 			retirement.Open().lastPublication = publicationSequence;
 			publishedRetirement = retirement.Publish();
 		}
+		publishedRetirement.reset();
 		RecycleRetired();
 	}
 

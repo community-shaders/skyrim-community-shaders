@@ -113,7 +113,7 @@ namespace
 				count.bytes += bytecode ? bytecode->size() : 0;
 			return count;
 		},
-		.limit = "unbounded: one per engine shader ever created, keyed by its raw pointer", .holds = "a copy of an engine shader's bytecode" });
+		.limit = "unbounded, on the D3D11 path only: one per engine shader ever created, keyed by its raw pointer", .holds = "a copy of an engine shader's bytecode" });
 	std::mutex ShaderDumpMutex;
 
 	void NormalizeLegacyUtilityDescriptors(const RE::BSShader& a_shader, uint& a_vertexDescriptor, uint& a_pixelDescriptor)

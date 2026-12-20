@@ -96,6 +96,18 @@ namespace Snapshot::Holders
 		SettleState g_settle;
 		std::atomic<std::uint64_t> g_renderFrames{ 0 };
 
+		// Each side's service looks at its rows every kWatchEvery calls, and an Any row on the Game side's.
+		constexpr std::uint64_t kWatchEvery = 60;
+		constexpr std::uint64_t kStuckFrames = 600;
+		struct Watch
+		{
+			std::uint64_t oldest = 0, since = 0;
+			bool stuckLogged = false, overLogged = false;
+		};
+		// A row's watch is only touched by the service of the side that counts it.
+		std::array<Watch, kMaxRows> g_watches{};
+		std::array<std::uint64_t, kSides> g_watchCalls{};
+
 		std::size_t Index(Side a_side)
 		{
 			return static_cast<std::size_t>(a_side);
@@ -142,6 +154,10 @@ namespace Snapshot::Holders
 				};
 				if (row.limit)
 					entry["limit"] = row.limit;
+				if (row.maxItems)
+					entry["maxItems"] = row.maxItems;
+				if (row.varies)
+					entry["varies"] = row.varies;
 				if (row.holds)
 					entry["holds"] = row.holds;
 				if (!a_answers[i].answered)
@@ -389,8 +405,44 @@ namespace Snapshot::Holders
 		return true;
 	}
 
+	namespace
+	{
+		/** @brief a_side's service: logs a watched queue whose oldest item stays, and a row past its maxItems. */
+		void WatchRows(Side a_side)
+		{
+			if (++g_watchCalls[Index(a_side)] % kWatchEvery)
+				return;
+			const auto now = g_renderFrames.load(std::memory_order_relaxed);
+			const auto& table = Rows();
+			const std::size_t size = table.size.load(std::memory_order_acquire);
+			for (std::size_t i = 0; i < size; ++i) {
+				const auto& row = table.rows[i];
+				if ((!row.watch && !row.maxItems) || !row.count || (row.side == Side::Any ? Side::Game : row.side) != a_side)
+					continue;
+				const auto count = row.count();
+				auto& watch = g_watches[i];
+				if (row.maxItems && count.items > row.maxItems && !watch.overLogged) {
+					watch.overLogged = true;
+					logger::error("[HOLDERS] over limit: {} {} items, limit {}", row.name, count.items, row.maxItems);
+				}
+				if (!row.watch)
+					continue;
+				const std::uint64_t oldest = count.items ? count.oldest : 0;
+				if (!oldest || oldest != watch.oldest) {
+					watch.oldest = oldest;
+					watch.since = now;
+					watch.stuckLogged = false;
+				} else if (!watch.stuckLogged && now - watch.since >= kStuckFrames) {
+					watch.stuckLogged = true;
+					logger::error("[HOLDERS] stuck release: {} oldest {} for {} render frames, {} items", row.name, oldest, now - watch.since, count.items);
+				}
+			}
+		}
+	}
+
 	void Service(Side a_side)
 	{
+		WatchRows(a_side);
 		if (a_side == Side::Render)
 			g_renderFrames.fetch_add(1, std::memory_order_relaxed);
 		if (!Open(Scope::World))

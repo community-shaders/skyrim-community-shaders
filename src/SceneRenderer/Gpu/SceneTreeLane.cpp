@@ -329,7 +329,7 @@ namespace SceneRenderer::ScenePublish::TreeLane
 		[[maybe_unused]] const bool g_sceneTreeKeptHolders = Snapshot::Holders::Register({ .name = "DCLF.SceneTree.Kept", .bound = Snapshot::Holders::Bound::Process,
 			.side = Snapshot::Holders::Side::Any,
 			.count = [] { return Snapshot::Holders::Count{ .items = g_stats.kept.load(std::memory_order_relaxed) }; },
-			.limit = "what left the world in the last minute (kKeptFor): its key, so a return is recognised",
+			.limit = "what left the world in the last minute (kKeptFor): its key, so a return is recognised", .varies = "what left the world in the last minute",
 			.holds = "an object that left the world and is still known by its key" });
 		[[maybe_unused]] const bool g_sceneTreeEntryHolders = Snapshot::Holders::Register({ .name = "DCLF.SceneTree.Entries", .bound = Snapshot::Holders::Bound::Record,
 			.side = Snapshot::Holders::Side::Any,

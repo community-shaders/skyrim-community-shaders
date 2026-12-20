@@ -88,6 +88,12 @@ namespace Snapshot::Holders
 		Side side = Side::Any;
 		Count (*count)() = nullptr;
 		const char* limit = nullptr;  // a Process row's limit in words: "fixed", "at most N", "trimmed to the recent peak"
+		std::uint64_t maxItems = 0;  // a Process row's limit as a count, logged once when passed; 0 when the limit is not a count
+		// A release queue: an oldest item (Count::oldest, any unit) that stays the oldest for 600 render frames is logged as stuck.
+		bool watch = false;
+		// Why a Process row's count may differ between two equal rounds (an allocator's layout, a time window, what is loaded now).
+		// The census writes it, and a steady check skips the row.
+		const char* varies = nullptr;
 		const char* holds = nullptr;  // what one item holds, for the reader of holders.json
 		// A World or Load row's end: what lets go of its holds when the scope ends, run on endSide in order. Rows that one end empties
 		// name the same function. A row bound to a scope with no end is logged as an error at the scope's end.

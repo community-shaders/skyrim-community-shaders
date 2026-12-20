@@ -10,7 +10,7 @@ The game writes one census per holders-json step: a row per holder of object lif
 - at: the census world_zero and the limits read, counting from 1 (default: the last), for a run that enters a world again after
   its menu census.
 - steady: a Process-bound row's items and bytes may not grow between the second census and the last one: a cycle of loads
-  or resizes ends where it started.
+  or resizes ends where it started. A row whose census names why it `varies` (an allocator's layout, a time window) is skipped.
 
 A run that wrote no census fails when the config expects one.
 """
@@ -91,7 +91,7 @@ def evaluate(expect, dumps):
             second, final = dumps[1], dumps[-1]
             grown = []
             for name, row in sorted(final.items()):
-                if row.get("bound") != "Process" or name not in second:
+                if row.get("bound") != "Process" or row.get("varies") or name not in second:
                     continue
                 before = second[name]
                 if row.get("items", 0) > before.get("items", 0) or row.get("bytes", 0) > before.get("bytes", 0):

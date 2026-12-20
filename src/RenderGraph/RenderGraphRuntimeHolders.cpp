@@ -47,19 +47,19 @@ namespace
 				const auto& group = GroupBlocks(Group);
 				return H::Count{ .items = group.blocks, .bytes = group.blockBytes };
 			},
-			.limit = a_limit, .holds = "a device memory block of the group (bytes: the blocks' size)" });
+			.limit = a_limit, .varies = "the allocator's layout: blocks are not compacted", .holds = "a device memory block of the group (bytes: the blocks' size)" });
 		H::Register({ .name = a_empty, .bound = H::Bound::Process, .side = H::Side::Any,
 			.count = [] {
 				const auto& group = GroupBlocks(Group);
 				return H::Count{ .items = group.emptyBlocks, .bytes = group.emptyBytes };
 			},
-			.limit = a_limit, .holds = "a block of the group with no allocation in it" });
+			.limit = a_limit, .varies = "the allocator's layout: blocks are not compacted", .holds = "a block of the group with no allocation in it" });
 		H::Register({ .name = a_partial, .bound = H::Bound::Process, .side = H::Side::Any,
 			.count = [] {
 				const auto& group = GroupBlocks(Group);
 				return H::Count{ .items = group.partialBlocks, .bytes = group.blockBytes - group.usedBytes - group.emptyBytes };
 			},
-			.limit = "blocks are not compacted: a partly filled block stays until its last allocation goes",
+			.limit = "blocks are not compacted: a partly filled block stays until its last allocation goes", .varies = "the allocator's layout: blocks are not compacted",
 			.holds = "a partly filled block of the group (bytes: the free space in partly filled blocks)" });
 	}
 }
@@ -68,8 +68,14 @@ bool RenderGraphRuntime::RegisterHolders()
 {
 	// CS's own GPU release queues: the render owner drains the first two each frame, any thread fills the third.
 	H::Register({ .name = "RenderGraph.Releases.D3D11", .bound = H::Bound::Frame, .side = H::Side::Render,
-		.count = [] { return H::Count{ .items = Get().impl ? Get().impl->d3d11Releases.size() : 0 }; },
-		.holds = "an owner held until an event query issued after its release completes (guest)" });
+		.count = [] {
+			auto* impl = Get().impl.get();
+			if (!impl || impl->d3d11Releases.empty())
+				return H::Count{};
+			// The head's query identifies it: the watch needs only to see whether the head changed.
+			return H::Count{ .items = impl->d3d11Releases.size(), .oldest = reinterpret_cast<std::uintptr_t>(impl->d3d11Releases.front().query.get()) };
+		},
+		.watch = true, .holds = "an owner held until an event query issued after its release completes (guest)" });
 	H::Register({ .name = "RenderGraph.Releases.Native", .bound = H::Bound::Frame, .side = H::Side::Render,
 		.count = [] {
 			auto* impl = Get().impl.get();
@@ -77,7 +83,7 @@ bool RenderGraphRuntime::RegisterHolders()
 				return H::Count{};
 			return H::Count{ .items = impl->nativeReleases.size(), .oldest = impl->nativeReleases.empty() ? 0 : impl->nativeReleases.front().submissions };
 		},
-		.holds = "an owner held until every graph submission made before its release completes (native)" });
+		.watch = true, .holds = "an owner held until every graph submission made before its release completes (native)" });
 	H::Register({ .name = "RenderGraph.Releases.FrameEnd", .bound = H::Bound::Frame, .side = H::Side::Any,
 		.count = [] {
 			auto* impl = Get().impl.get();
@@ -95,23 +101,24 @@ bool RenderGraphRuntime::RegisterHolders()
 			if (!impl || !impl->orgRuntime)
 				return H::Count{};
 			const auto pending = impl->orgRuntime->Pending();
-			return H::Count{ .items = pending.objects + pending.allocations + pending.owners, .bytes = pending.allocationBytes };
+			return H::Count{ .items = pending.objects + pending.allocations + pending.owners, .bytes = pending.allocationBytes, .oldest = pending.oldestDeletion };
 		},
-		.holds = "a GPU object, allocation or owner marked for release, waiting for its frontier (bytes: allocations only)" });
+		.watch = true, .holds = "a GPU object, allocation or owner marked for release, waiting for its frontier (bytes: allocations only)" });
 	H::Register({ .name = "ORG.DescriptorReleases", .bound = H::Bound::Frame, .side = H::Side::Any,
 		.count = [] {
 			auto* impl = Get().impl.get();
 			if (!impl || !impl->orgRuntime)
 				return H::Count{};
-			return H::Count{ .items = impl->orgRuntime->Pending().descriptorReleases };
+			const auto pending = impl->orgRuntime->Pending();
+			return H::Count{ .items = pending.descriptorReleases, .oldest = pending.oldestDescriptorRelease };
 		},
-		.holds = "a descriptor heap release waiting for its frontier" });
+		.watch = true, .holds = "a descriptor heap release waiting for its frontier" });
 	H::Register({ .name = "ORG.UploadPages", .bound = H::Bound::Process, .side = H::Side::Any,
 		.count = [] {
 			const auto pages = org::Runtime::UploadPageCensus();
 			return H::Count{ .items = pages.free + pages.ready + pages.open + pages.inFlight, .bytes = pages.bytes };
 		},
-		.limit = "trimmed to what recent frames used; free pages go when idle",
+		.limit = "trimmed to what recent frames used; free pages go when idle", .varies = "what recent frames used",
 		.holds = "a mapped upload page, free, ready, open or in flight" });
 	H::Register({ .name = "BasicRHI.DeferredFrees", .bound = H::Bound::Frame, .side = H::Side::Any,
 		.count = [] {
@@ -121,7 +128,7 @@ bool RenderGraphRuntime::RegisterHolders()
 			const auto frees = impl->device->Get().DeferredFrees();
 			return H::Count{ .items = frees.count, .bytes = frees.bytes[0] + frees.bytes[1], .oldest = frees.oldestEpoch };
 		},
-		.holds = "a driver free queued until the GPU is past its memory" });
+		.watch = true, .holds = "a driver free queued until the GPU is past its memory" });
 
 	// The engine's static geometry: its pages hold the world's meshes, so at the main menu only the menu's own remain.
 	H::Register({ .name = "ORG.GeometryPool.Pages", .bound = H::Bound::Process, .side = H::Side::Any,
@@ -132,7 +139,7 @@ bool RenderGraphRuntime::RegisterHolders()
 			const auto report = impl->geometry->MakeReport();
 			return H::Count{ .items = report.pages.size(), .bytes = report.CommittedBytes() };
 		},
-		.limit = "a page goes with its last range", .holds = "a geometry page of the engine's static vertex and index buffers" });
+		.limit = "a page goes with its last range", .varies = "the pool's layout: pages are not compacted", .holds = "a geometry page of the engine's static vertex and index buffers" });
 
 	RegisterGroup<org::MemoryGroup::Default>("ORG.Memory.Default", "ORG.Memory.Default.Empty", "ORG.Memory.Default.Partial",
 		"the allocator keeps a few empty blocks per pool (BasicRHI keptEmptyBlocks)");

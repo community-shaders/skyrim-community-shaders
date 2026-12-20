@@ -32,7 +32,7 @@ namespace LightAttach
 				std::lock_guard lock(trackerLock);
 				return ::Snapshot::Holders::Count{ .items = tracker.Size() };
 			},
-			.limit = "at most 8192 entries", .holds = "a light's attach state, keyed by its pointer (no reference)" });
+			.limit = "at most 8192 entries", .maxItems = 8192, .holds = "a light's attach state, keyed by its pointer (no reference)" });
 		std::atomic<bool> tracking{ false };
 		std::atomic<bool> installed{ false };
 		std::uintptr_t plainLightVtable = 0;

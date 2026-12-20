@@ -1106,7 +1106,8 @@ namespace SceneRenderer
 					count.bytes += batch ? batch->PageBytes() : 0;
 				return count;
 			},
-			.limit = "unbounded in count: a batch is never removed, its pages are trimmed to the recent peak",
+			.limit = "the batches in flight and at most three free (AcquireStagedBatch); the free ones' pages are trimmed once idle",
+			.varies = "the batches in flight now",
 			.holds = "a staged upload batch for the commits, and its kept mapped pages" });
 		return true;
 	}
