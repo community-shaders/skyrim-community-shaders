@@ -11,8 +11,11 @@
 
 #include "ExtendedMaterials/ExtendedMaterialsHeightPyramidLayout.hlsli"
 
-#if !defined(DCLF_DEPTH_ONLY)
-// Drawcall Limit Fix's colour draws read the array here too, as a frame texture (its Integrations/ExtendedMaterials).
+// Bindless builds (Drawcall Limit Fix's draws, ORG Lighting) carry no draw's slices (Permutation.hlsli), so every draw reads
+// slice 0, the full-range pyramid. They use its content as constants and bind no array.
+#if defined(DCLF_BINDLESS) || defined(CS_ORG_BINDLESS) || defined(DCLF_DEPTH_ONLY)
+#	define EM_HEIGHT_PYRAMID_SLICE0_ONLY
+#else
 Texture2DArray<float2> TexHeightPyramids : register(t24);
 #endif
 
@@ -31,9 +34,8 @@ namespace ExtendedMaterials
 	/// Raw-channel (min, max) over the dilated level-`level` cell containing uv (wrapping).
 	inline float2 PyramidBounds(uint slice, uint level, float2 uv)
 	{
-#if defined(DCLF_DEPTH_ONLY)
-		// Drawcall Limit Fix's Z-prepass build: a depth commit binds no frame textures, and every DCLF draw reads slice 0
-		// (Permutation.hlsli), so this is slice 0's content. The alpha test then sees the UV the colour pass traces.
+#if defined(EM_HEIGHT_PYRAMID_SLICE0_ONLY)
+		// Slice 0's content: every cell holds the full range.
 		return float2(0.0, 1.0);
 #else
 		const uint n = PyramidBaseCells >> level;
@@ -57,7 +59,7 @@ namespace ExtendedMaterials
 	/// floor(log2) of the slice's source width and height.
 	inline float2 PyramidSourceLog2Dims(uint slice)
 	{
-#if defined(DCLF_DEPTH_ONLY)
+#if defined(EM_HEIGHT_PYRAMID_SLICE0_ONLY)
 		// Slice 0's info texel: a source of one texel per base cell, as PyramidBounds above.
 		const float log2Cells = (float)firstbithigh(PyramidBaseCells);
 		return float2(log2Cells, log2Cells);

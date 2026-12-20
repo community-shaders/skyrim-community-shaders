@@ -47,12 +47,6 @@ public:
 	void Bind(ID3D11DeviceContext* context) const;
 
 	/**
-	 * @brief The array's view, as Bind binds it. Null when it could not be created.
-	 * @note Drawcall Limit Fix's Lighting draws read it at kTextureSlot as a frame texture (Integrations/ExtendedMaterials).
-	 */
-	ID3D11ShaderResourceView* SRV() const;
-
-	/**
 	 * @brief True when pyramids can be built; false leaves every texture on kFullRangeSlice.
 	 * Native mode builds none: its emulated context runs no dispatches, so only slice 0, uploaded at setup, holds data.
 	 */

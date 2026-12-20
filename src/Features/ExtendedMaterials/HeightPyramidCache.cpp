@@ -364,11 +364,6 @@ void HeightPyramidCache::Build(ID3D11DeviceContext* context, ID3D11ShaderResourc
 	context->Dispatch(groups(kPyramidWidth), groups(kPyramidHeight), 1);
 }
 
-ID3D11ShaderResourceView* HeightPyramidCache::SRV() const
-{
-	return pyramids ? pyramids->srv.get() : nullptr;
-}
-
 void HeightPyramidCache::Bind(ID3D11DeviceContext* context) const
 {
 	if (!pyramids)
