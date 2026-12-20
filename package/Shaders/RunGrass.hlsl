@@ -787,9 +787,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 outputAlbedo = indirectLobes.diffuse;
 	directionalAmbientColor *= outputAlbedo;
 #				if defined(SKYLIGHTING)
+	// The probes already see what covers the blade; its own thickness says nothing about that cover.
 	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, normal, vertexAO);
-	[branch] if ((PBRFlags & PBR::Flags::Subsurface) != 0)
-		skylightingDiffuse = PBR::GetFoliageSkyVisibility(skylightingDiffuse, material.Thickness);
 	Skylighting::ApplySkylighting(directColor, directionalAmbientColor, outputAlbedo, skylightingDiffuse);
 	sh2 backSkylightingSH = skylightingSH;
 	[branch] if (any(indirectLobes.backTransmission > 0.0f))
@@ -807,7 +806,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			float3 transmissionNormal = side == 0 ? normal : -normal;
 			float3 ambientColor = Color::Ambient(max(0, SharedData::GetAmbient(transmissionNormal)));
 			float3 transmittedAmbientColor = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
-				input.WorldPosition.xyz, vertexAO, material.Thickness
+				input.WorldPosition.xyz, vertexAO, 1.0f
 #				if defined(SKYLIGHTING)
 				,
 				side == 0 ? skylightingSH : backSkylightingSH
@@ -994,9 +993,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		skylightingShadowVisibility
 #					endif
 	);
+	// The probes already see what covers the blade; its own opacity says nothing about that cover.
 	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, positionMSSkylight, normal, vertexAO);
-	if (complex && hasSubsurface)
-		skylightingDiffuse = PBR::GetFoliageSkyVisibility(skylightingDiffuse, grassOpacity);
 #				endif  // SKYLIGHTING
 
 #				if defined(WETNESS_EFFECTS)
@@ -1207,7 +1205,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			float3 transmissionNormal = side == 0 ? normal : -normal;
 			float3 ambientColor = Color::Ambient(max(0, SharedData::GetAmbient(transmissionNormal)));
 			float3 transmittedAmbientColor = GetThinSurfaceTransmissionLighting(ambientColor, transmissionAlbedo, transmissionNormal,
-				input.WorldPosition.xyz, vertexAO, complex ? grassOpacity : 1.0
+				input.WorldPosition.xyz, vertexAO, 1.0f
 #				if defined(SKYLIGHTING)
 				,
 				side == 0 ? skylightingSH : backSkylightingSH
