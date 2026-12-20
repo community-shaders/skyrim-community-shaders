@@ -1,0 +1,419 @@
+# Light Limit Fix's caster rotation with more shadow lights in view than the engine's four: Dragonsreach with shadow-casting
+# fire lights (WRFireLightShadow01, Skyrim.esm 0x77FCE) placed at the braziers, beside the hall's own
+# shadow lights and Window Shadows Ultimate's two spotlights. The rotation takes turns among them, four maps a frame, so every
+# light in view reaches the cache within a few frames and stays shadowed from it while it is not drawn. A light that stays on
+# screen for 300 frames without a cached map while the cache could take it logs "without a cached map", which fails the run.
+# The view turns all the way round, with a DCLF capture: its portals/local-shadows.csv
+# lists each light's copies, and portals/shadow-picks.csv the render pick ("left out by the rotation" for the rest).
+# Compose it: native-vulkan+llf-shadow-rotation, native-d3d12+llf-shadow-rotation, guest+llf-shadow-rotation,
+# d3d11+llf-shadow-rotation.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+# Local shadows on in the saved settings: their hooks install only at startup.
+[saved_settings."Light Limit Fix"]
+EnableLocalShadows = true
+
+[features]
+LightLimitFix = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "first"
+
+# The fire lights, each placed where the player stands.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -576"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 2849"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 76"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -191"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 2845"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 76"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -1951"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 2455"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -16"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -9"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 1085"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -77"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -14"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 882"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -131"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -9"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 689"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -195"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -768"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 720"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -196"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -766"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 908"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -131"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x -769"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 1095"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -76"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.placeatme 77fce 1"
+
+# The capture's place, in the hall between the braziers, facing up the hall.
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setpos x -369"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 1516"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -78"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "hall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "8"
+
+# The capture waits for the GPU's first frame timed per pass, then records; the turns start once it records. The view turns
+# all the way round, so the lights behind the capture's place come into view too. The turns are console steps, since the mouse
+# step needs native mode's input thread.
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "player.setangle z 30"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 60"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 120"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 150"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 210"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 240"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 300"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 330"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle z 0"
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 330"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "left"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 30"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "right"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["hall", "left", "right"]
+no_log = ["without a cached map", "frame tap error", "fatal: frame revision:", "fatal: frame declaration:"]

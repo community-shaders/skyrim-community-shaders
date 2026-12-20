@@ -109,6 +109,20 @@ namespace DCLF::Integrations::LightLimitFix
 		}
 	}
 
+	bool PickRotatedShadowLights(std::span<const RE::BSShadowLight* const> a_candidates, std::span<const RE::BSShadowLight* const> a_required,
+		std::span<const RE::BSShadowLight* const> a_refused, std::uint32_t a_room, std::vector<const RE::BSShadowLight*>& a_out)
+	{
+		a_out.clear();
+		auto& lightFix = globals::features::lightLimitFix;
+		return lightFix.loaded && lightFix.PickDCLFLocalShadowLights(a_candidates, a_required, a_refused, a_room, a_out);
+	}
+
+	std::shared_ptr<const std::vector<const RE::BSShadowLight*>> ShadowLightRotation()
+	{
+		const auto& lightFix = globals::features::lightLimitFix;
+		return lightFix.loaded ? lightFix.LocalShadowRotation() : nullptr;
+	}
+
 	Api::Feature Integration()
 	{
 		return { .name = "light limit fix", .install = &Install, .status = [] { return FeatureStatus(globals::features::lightLimitFix); } };

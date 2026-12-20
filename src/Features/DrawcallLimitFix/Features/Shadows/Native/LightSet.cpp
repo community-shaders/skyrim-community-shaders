@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
+#include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
 #include "Snapshot/FrameCamera.h"
 #include "Utils/Switches.h"
 
@@ -272,9 +273,10 @@ namespace DCLF::Features::Shadows::Native
 		}
 
 		/**
-		 * @brief The candidates of a_set the drawn camera sees: at most four lights with the sun, in the engine's order (activeShadowLights).
-		 * The rest are dropped from the set, the selection's board and the view list. A light keeps the mask channel it had at the last
-		 * render while it stays kept; a newly kept light takes the lowest free channel. The local lights' kSHADOWMAPS slices are given out
+		 * @brief The candidates of a_set the drawn camera sees: at most four lights with the sun, in the engine's order (activeShadowLights),
+		 * or those Light Limit Fix's caster rotation picks while its local shadow cache is on (PickRotatedShadowLights). A light the
+		 * rotation leaves out keeps its cached map. The rest are dropped from the set, the selection's board and the view list. A light
+		 * keeps the mask channel it had at the last render while it stays kept; a newly kept light takes the lowest free channel. The local lights' kSHADOWMAPS slices are given out
 		 * again, since the game half gave its slices to more lights than the target holds.
 		 */
 		void PickLights(LightSet& a_set, const ::Snapshot::CameraView& a_drawn)
@@ -296,12 +298,32 @@ namespace DCLF::Features::Shadows::Native
 			std::ranges::stable_sort(seen, {}, &ShadowLight::order);
 			const std::uint32_t room = LightSelection::kMaxLights - (sun ? 1u : 0u);
 			const bool overflow = seen.size() > room;
+			// Light Limit Fix's rotation: the lights it picks lead, best first, and only they draw.
+			std::size_t keep = room;
+			std::vector<const RE::BSShadowLight*> seenKeys, rotated;
+			seenKeys.reserve(seen.size());
+			for (const auto* light : seen)
+				seenKeys.push_back(light->light);
+			// The focus host the game half chose draws, as the engine's host is always among the lights it lets draw: the focus marks
+			// and the masks' focus test read its focus views.
+			std::vector<const RE::BSShadowLight*> hosts;
+			for (const auto* host : selection->focusHosts)
+				if (host != selection->sun && std::ranges::find(seenKeys, host) != seenKeys.end())
+					hosts.push_back(host);
+			const bool rotation = Integrations::LightLimitFix::PickRotatedShadowLights(seenKeys, hosts, selection->refused, room, rotated);
+			if (rotation) {
+				std::ranges::stable_partition(seen, [&](const ShadowLight* a_light) { return std::ranges::find(rotated, a_light->light) != rotated.end(); });
+				std::stable_sort(seen.begin(), seen.begin() + static_cast<std::ptrdiff_t>(rotated.size()), [&](const ShadowLight* a_left, const ShadowLight* a_right) {
+					return std::ranges::find(rotated, a_left->light) < std::ranges::find(rotated, a_right->light);
+				});
+				keep = rotated.size();
+			}
 			// Keys, not pointers: the drop below moves the set's lights.
 			std::vector<const RE::BSShadowLight*> inView, pastLimit;
 			for (std::size_t i = 0; i < seen.size(); ++i)
-				(i < room ? inView : pastLimit).push_back(seen[i]->light);
-			if (overflow)
-				seen.resize(room);
+				(i < keep ? inView : pastLimit).push_back(seen[i]->light);
+			if (seen.size() > keep)
+				seen.resize(keep);
 			if (a_drawn.valid) {
 				const bool unseen = std::ranges::any_of(seen, [&](const ShadowLight* a_light) {
 					const auto kept = std::ranges::find(selection->locals, a_light->light, &LightSelection::Selected::light);
@@ -374,7 +396,8 @@ namespace DCLF::Features::Shadows::Native
 					if (notes) {
 						const bool met = std::ranges::find(inView, it->light) != inView.end();
 						const bool past = std::ranges::find(pastLimit, it->light) != pastLimit.end();
-						pickNotes.push_back(PickNote(*it, false, !met && !past ? "outside the drawn frustum" : past ? "past the limit" :
+						const char* pastReason = rotation ? "left out by the rotation" : "past the limit";
+						pickNotes.push_back(PickNote(*it, false, !met && !past ? "outside the drawn frustum" : past ? pastReason :
 																													  "no mask channel or shadow map slice left"));
 					}
 					views->DropLight(it->light);

@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContextAtlas.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
+#include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/Extensions/ShadowViews.h"
@@ -389,6 +390,7 @@ namespace DCLF
 			std::uint32_t order = 0;
 			bool seen = false;     // the game camera sees it
 			float offView = 0.0f;  // radians between the game camera's view direction and the light's sphere
+			std::uint32_t rotation = ~0u;  // its place in Light Limit Fix's rotation, ~0u for none
 		};
 		const auto& r = camera->world.rotate.entry;
 		const auto& eye = camera->world.translate;
@@ -405,6 +407,7 @@ namespace DCLF
 			if (!Features::Shadows::Native::UpdateLightCamera(*shadowLight, *camera, &seen)) {
 				if (history)
 					noted.push_back({ light, "failed its own tests", false, false, 0, index });
+				frame.refused.push_back(light);
 				Features::Shadows::Native::ReleaseLight(*shadowLight);
 				continue;
 			}
@@ -421,7 +424,15 @@ namespace DCLF
 			}
 			candidates.push_back({ light, index, seen, offView });
 		}
+		// Light Limit Fix's rotation, as the render thread last published it: its lights first, in its order.
+		if (const auto rotation = Integrations::LightLimitFix::ShadowLightRotation()) {
+			for (auto& candidate : candidates)
+				if (const auto it = std::ranges::find(*rotation, candidate.light); it != rotation->end())
+					candidate.rotation = static_cast<std::uint32_t>(it - rotation->begin());
+		}
 		std::ranges::stable_sort(candidates, [](const Weighed& a_left, const Weighed& a_right) {
+			if (a_left.rotation != a_right.rotation)
+				return a_left.rotation < a_right.rotation;
 			return a_left.seen != a_right.seen ? a_left.seen : a_left.offView < a_right.offView;
 		});
 		static const bool stats = ::Switches::On("CS_DCLF_STATS");
@@ -434,6 +445,8 @@ namespace DCLF
 																							candidate.seen ? "kept as a candidate (seen)" :
 																											 "kept as a candidate (unseen)",
 					underLimit, shares, slot, candidate.order });
+			if (underLimit && !shares)
+				frame.refused.push_back(candidate.light);
 			if (!shares) {
 				if (stats && kept >= kMaxCandidates && shadowLight->GetIsFrustumLight()) {
 					const auto& descriptors = shadowLight->GetRuntimeData().shadowmapDescriptors;
