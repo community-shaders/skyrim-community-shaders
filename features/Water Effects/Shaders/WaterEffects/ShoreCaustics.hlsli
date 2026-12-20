@@ -158,19 +158,20 @@ bool ShoreBvhSegmentBlocked(float3 from, float3 to, float startPad = SHORE_BVH_E
 	const float lastAccepted = checkEndNormal ? max(len - endPad, len + 0.5) : (len - endPad);
 	const float tLo = min(0.0, startPad) - pruneEps;
 	const float tHi = max(len, lastAccepted) + pruneEps;
+	const float3 negOriginScaled = -(from * invDir);
 
 	uint cur = 0;
 	const uint nodeCount = (uint)ShoreBvhParams.z;
 	while (cur < nodeCount) {
 		const ShoreBvhNode node = ShoreBvhNodes[cur];
 
-		const float3 t1 = (node.mn - from) * invDir;
-		const float3 t2 = (node.mx - from) * invDir;
+		const float3 t1 = mad(node.mn, invDir, negOriginScaled);
+		const float3 t2 = mad(node.mx, invDir, negOriginScaled);
 		const float3 tNear = min(t1, t2);
 		const float3 tFar = max(t1, t2);
 		const float tMin = max(max(tNear.x, tNear.y), tNear.z);
 		const float tMax = min(min(tFar.x, tFar.y), tFar.z);
-		if (tMax < max(tMin, tLo) || tMin > tHi) {
+		if (tMax < max(tMin - pruneEps, tLo) || tMin > tHi) {
 			cur = node.escape;
 			continue;
 		}
@@ -705,9 +706,10 @@ namespace WaterEffects
 		// One gray tap instead of three chromatic taps. The colored separation was tiny at caustic
 		// scale and cost two extra texture samples per accepted pair.
 		const float sample = WaterCaustics.SampleLevel(SampColorSampler, uvHigh, mip).x;
-		float3 causticsRaw = max(0.0.xxx, float3(sample, sample, sample) * 4.0 - 1.0.xxx);  // neutral level is 0.25
-		float3 caustics = causticsRaw * (0.35 + 1.3 * CausticsNoise(waterUV));
-		return caustics;
+		const float raw = max(0.0, sample * 4.0 - 1.0);  // neutral level is 0.25
+		if (raw <= 0.0)
+			return 0.0.xxx;  // zero pattern: callers skip occlusion and noise entirely
+		return raw.xxx * (0.35 + 1.3 * CausticsNoise(waterUV));
 	}
 
 	bool MakeCausticsLight(float3 toLight, float3 color, float noonFade, out CausticsLight light, out float score)
@@ -863,6 +865,21 @@ namespace WaterEffects
 		if (sunAccept <= 0.0 && masserAccept <= 0.0 && secundaAccept <= 0.0)
 			return 0.0.xxx;
 
+		// Factual water plane motion from the water form's normal-layer scroll, converted to caustic UV/world.
+		const float2 waterVelocity = GetWaterVelocity(primaryAbsXY);
+		const float2 panOffset = waterVelocity * (SharedData::Timer * CAUSTICS_UV_SCALE);
+
+		const float3 patternColor = SampleCausticsPattern(
+			waterUV,
+			primaryRayLength,
+			panOffset,
+			primaryLight.blurMultiplier,
+			CausticsScreenMip(worldPosition, worldNormal, 1.0, primaryReflected.xy / max(primaryReflected.z, 0.05)));
+		// The caustic texture is neutral over most of its area; a zero pattern contributes nothing
+		// regardless of occlusion, so skip both BVH legs.
+		if (patternColor.x <= 0.0)
+			return 0.0.xxx;
+
 		// Occluder tests run only for accepted receivers, and both legs share the water point.
 		// Water and receiver are absolute world positions for the BVH.
 		if (ShoreBvhParams.x > 0.5) {
@@ -877,17 +894,6 @@ namespace WaterEffects
 			if (ShoreBvhSegmentBlocked(waterAbs, waterAbs + toLight * SHORE_BVH_SUN_LENGTH, SHORE_BVH_EPSILON, 0.0))
 				return 0.0.xxx;
 		}
-
-		// Factual water plane motion from the water form's normal-layer scroll, converted to caustic UV/world.
-		const float2 waterVelocity = GetWaterVelocity(primaryAbsXY);
-		const float2 panOffset = waterVelocity * (SharedData::Timer * CAUSTICS_UV_SCALE);
-
-		float3 patternColor = SampleCausticsPattern(
-			waterUV,
-			primaryRayLength,
-			panOffset,
-			primaryLight.blurMultiplier,
-			CausticsScreenMip(worldPosition, worldNormal, 1.0, primaryReflected.xy / max(primaryReflected.z, 0.05)));
 
 		float3 total = 0.0.xxx;
 		if (hasSun)
@@ -920,8 +926,9 @@ namespace WaterEffects
 			const float2 fallbackFlowDir = SHORE_FALLBACK_FLOW_DIR;
 			const float fallbackFlowSpeed = 1.0;
 
-			// Phase 1 picks the strongest light-surface pair using only cheap arithmetic and the
-			// heightfield veto. Phase 2 runs occlusion and the caustics texture once for that pair.
+			// Phase 1 picks the strongest light-surface pair using only cheap arithmetic.
+			// The heightfield veto is checked once for the top candidate; only when it fails
+			// does a second pass run the original per-record check.
 			bool hasBest = false;
 			float bestScore = 0.0;
 			float3 bestL = 0.0.xxx;
@@ -935,98 +942,122 @@ namespace WaterEffects
 			float bestReach2 = 0.0;
 			float bestProjectionScale = 1.0;
 
-			[loop] for (int i = 0; i < lightCount; ++i) {
-				const float4 lightSlot = ShorePointLight[i];
-				const float reach = lightSlot.w;
-				if (reach <= 0.0)
-					continue;
-				const float3 L = lightSlot.xyz;
-				const float3 fromLight = P - L;
-				if (dot(fromLight, fromLight) > reach * reach)
-					continue;
+			[loop] for (int phase = 0; phase < 2; ++phase) {
+				hasBest = false;
+				bestScore = 0.0;
+				const bool checkTile = phase == 1;
 
-				const int pairCount = (int)ShorePointPairCounts[i];
-				if (pairCount <= 0)
-					continue;
-
-				const float4 colorSlot = ShorePointLightColor[i];
-				const float3 lightBase = colorSlot.xyz;
-				const float lumaBase = colorSlot.w;
-				// Every pair's score is at most lumaBase. The strict score comparison keeps the
-				// earlier candidate on a tie, so a light that cannot beat the current best is skipped.
-				if (hasBest && lumaBase <= bestScore)
-					continue;
-				const float reach2 = reach * 2.0;
-				const int pairBase = i * 8;
-
-				[loop] for (int j = 0; j < pairCount; ++j) {
-					const ShorePointLightSurfacePair pair = ShorePointPairs[pairBase + j];
-					const float4 surfaceSlot = pair.Surface;
-					const float4 params = pair.Params;
-					const float surfaceZ = params.x;
-					const float lightAbove = params.y;
-					const float receiverAbove = P.z - surfaceZ;
-					if (receiverAbove < MIN_RECEIVER_HEIGHT || receiverAbove >= reach2)
+				[loop] for (int i = 0; i < lightCount; ++i) {
+					const float4 lightSlot = ShorePointLight[i];
+					const float reach = lightSlot.w;
+					if (reach <= 0.0)
+						continue;
+					const float3 L = lightSlot.xyz;
+					const float3 fromLight = P - L;
+					const float reachSq = reach * reach;
+					if (dot(fromLight, fromLight) > reachSq)
 						continue;
 
-					// Mirror light is at (L.xy, 2 * surfaceZ - L.z); intersecting its ray to P
-					// with the plane gives W.xy = lerp(L.xy, P.xy, lightAbove / (receiverAbove + lightAbove)).
-					const float denom = receiverAbove + lightAbove;
-					const float2 q = (L.xy - surfaceSlot.xy) * denom + fromLight.xy * lightAbove;
-					if (!SurfaceContainsScaled(surfaceSlot, params.z, pair.Rotation, q, denom))
-						continue;
-					const float invDenom = 1.0 / denom;
-					const float2 wXY = surfaceSlot.xy + q * invDenom;
-					const float t = lightAbove * invDenom;
-					const float3 W = float3(wXY, surfaceZ);
-
-					const float3 toWater = W - L;
-					const float legLength = length(toWater);
-					if (legLength <= 1e-4 || legLength > reach)
-						continue;
-					const float ratio = legLength / reach;
-					const float reachFade = saturate(1.0 - ratio * ratio);
-					const float lightLuma = lumaBase * reachFade;
-					if (lightLuma < 0.01)
+					const int pairCount = (int)ShorePointPairCounts[i];
+					if (pairCount <= 0)
 						continue;
 
-					// Candidate ordering uses a conservative flat-water score: the exact tilted normal
-					// and acceptance run once for the winning pair below. A tilt can rotate the reflected
-					// ray by at most ~46 degrees, so facing < -0.72 can never pass the exact test.
-					const float3 lightDir = toWater / legLength;
-					const float3 flatR = float3(lightDir.x, lightDir.y, -lightDir.z);
-					const float flatFacing = dot(worldNormal, -flatR);
-					if (flatFacing < -0.72)
+					const float4 colorSlot = ShorePointLightColor[i];
+					const float3 lightBase = colorSlot.xyz;
+					const float lumaBase = colorSlot.w;
+					// Every pair's score is at most lumaBase. The strict score comparison keeps the
+					// earlier candidate on a tie, so a light that cannot beat the current best is skipped.
+					if (hasBest && lumaBase <= bestScore)
 						continue;
-					const float proxyAcceptance = saturate(flatFacing + 0.75);
-					const float proxyRayLength = receiverAbove / max(flatR.z, 0.05);
-					const float proxyReachT = saturate(proxyRayLength / max(reach2, 1e-3));
-					const float proxyOneMinus = 1.0 - proxyReachT;
-					float proxyFade = proxyOneMinus * proxyOneMinus *
-					                  smoothstep(0.0, 1.0, saturate(proxyOneMinus / SHORE_EDGE_SOFTNESS));
-					proxyFade = max(proxyFade, 1e-3);
-					const float score = lightLuma * proxyAcceptance * proxyFade;
-					if (hasBest && score <= bestScore)
-						continue;
+					const float reach2 = reach * 2.0;
+					const float invReach = rcp(reach);
+					const float invReach2 = invReach * invReach;
+					const float invReach2Upper = 0.5 * invReach;
+					const int pairBase = i * 8;
 
-					// Heightfield first: a built tile is authoritative. Every surface below must pass
-					// the water-presence check, including small or synthetic bounds that overhang land.
-					if (BuiltTileRejectsPoint(W.xy, surfaceZ))
-						continue;
+					[loop] for (int j = 0; j < pairCount; ++j) {
+						const ShorePointLightSurfacePair pair = ShorePointPairs[pairBase + j];
+						const float4 surfaceSlot = pair.Surface;
+						const float4 params = pair.Params;
+						const float surfaceZ = params.x;
+						const float lightAbove = params.y;
+						const float receiverAbove = P.z - surfaceZ;
+						if (receiverAbove < MIN_RECEIVER_HEIGHT || receiverAbove >= reach2)
+							continue;
 
-					hasBest = true;
-					bestScore = score;
-					bestL = L;
-					bestW = W;
-					bestToWater = toWater;
-					bestLightDir = lightDir;
-					bestRayLength = proxyRayLength;
-					bestLightColor = lightBase * reachFade;
-					bestSurfaceZ = surfaceZ;
-					bestReceiverAbove = receiverAbove;
-					bestReach2 = reach2;
-					bestProjectionScale = t;
+						// Mirror light is at (L.xy, 2 * surfaceZ - L.z); intersecting its ray to P
+						// with the plane gives W.xy = lerp(L.xy, P.xy, lightAbove / (receiverAbove + lightAbove)).
+						const float denom = receiverAbove + lightAbove;
+						const float2 q = (L.xy - surfaceSlot.xy) * denom + fromLight.xy * lightAbove;
+						if (!SurfaceContainsScaled(surfaceSlot, params.z, pair.Rotation, q, denom))
+							continue;
+						const float invDenom = rcp(denom);
+						const float2 wXY = surfaceSlot.xy + q * invDenom;
+						const float t = lightAbove * invDenom;
+						const float3 W = float3(wXY, surfaceZ);
+						const float3 toWater = float3(wXY - L.xy, -lightAbove);
+
+						const float legLen2 = dot(toWater, toWater);
+						if (legLen2 <= 1e-8 || legLen2 > reachSq)
+							continue;
+						const float invLeg = rsqrt(legLen2);
+						const float reachFade = saturate(1.0 - legLen2 * invReach2);
+						const float lightLuma = lumaBase * reachFade;
+						if (lightLuma < 0.01)
+							continue;
+
+						// Candidate ordering uses a conservative flat-water score: the exact tilted normal
+						// and acceptance run once for the winning pair below. A tilt can rotate the reflected
+						// ray by at most ~46 degrees, so facing < -0.72 can never pass the exact test.
+						const float3 lightDir = toWater * invLeg;
+						const float3 flatR = float3(lightDir.x, lightDir.y, -lightDir.z);
+						const float flatFacing = dot(worldNormal, -flatR);
+						if (flatFacing < -0.72)
+							continue;
+						const float proxyAcceptance = saturate(flatFacing + 0.75);
+						// 1 / max(flatR.z, 0.05) without a divide; params.w = 1 / lightAbove.
+						const float flatRz = -lightDir.z;
+						float proxyRayLength;
+						if (flatRz > 0.05)
+							proxyRayLength = receiverAbove * legLen2 * invLeg * params.w;
+						else
+							proxyRayLength = receiverAbove * 20.0;
+						const float proxyReachT = saturate(proxyRayLength * invReach2Upper);
+						const float proxyOneMinus = 1.0 - proxyReachT;
+						float proxyFade = proxyOneMinus * proxyOneMinus *
+						                  smoothstep(0.0, 1.0, saturate(proxyOneMinus / SHORE_EDGE_SOFTNESS));
+						proxyFade = max(proxyFade, 1e-3);
+						const float score = lightLuma * proxyAcceptance * proxyFade;
+						if (hasBest && score <= bestScore)
+							continue;
+
+						// Heightfield first: a built tile is authoritative. Every surface below must pass
+						// the water-presence check, including small or synthetic bounds that overhang land.
+						if (checkTile && BuiltTileRejectsPoint(W.xy, surfaceZ))
+							continue;
+
+						hasBest = true;
+						bestScore = score;
+						bestL = L;
+						bestW = W;
+						bestToWater = toWater;
+						bestLightDir = lightDir;
+						bestRayLength = proxyRayLength;
+						bestLightColor = lightBase * reachFade;
+						bestSurfaceZ = surfaceZ;
+						bestReceiverAbove = receiverAbove;
+						bestReach2 = reach2;
+						bestProjectionScale = t;
+					}
 				}
+
+				if (!hasBest)
+					break;
+				if (checkTile)
+					break;
+				if (!BuiltTileRejectsPoint(bestW.xy, bestSurfaceZ))
+					break;
+				// The top candidate is dry in the built tile: rerun original per-record selection.
 			}
 
 			if (!hasBest)
@@ -1041,7 +1072,17 @@ namespace WaterEffects
 			if (bestAcceptance <= 0.0)
 				return 0.0.xxx;
 
-			const float flatRayLength = bestRayLength;
+			const float2 waterVelocity = GetWaterVelocity(bestW.xy);
+			const float2 panOffset = waterVelocity * (SharedData::Timer * CAUSTICS_UV_SCALE);
+			const float mirrorZ = 2.0 * bestSurfaceZ - bestL.z;
+			const float2 traceShear = -bestToWater.xy / max(P.z - mirrorZ, 1.0);
+
+			const float3 patternColor = SampleCausticsPattern(
+				bestWaterUV, bestRayLength, panOffset, 1.0,
+				CausticsScreenMip(worldPosition, worldNormal, bestProjectionScale, traceShear));
+			// Neutral caustic texels give zero pattern regardless of occlusion, so skip the BVH.
+			if (patternColor.x <= 0.0)
+				return 0.0.xxx;
 
 			// One syntactic call site keeps the two point-light legs from duplicating the traversal in fxc.
 			[loop] for (uint leg = 0; leg < 2; ++leg) {
@@ -1054,14 +1095,6 @@ namespace WaterEffects
 					return 0.0.xxx;
 			}
 
-			const float2 waterVelocity = GetWaterVelocity(bestW.xy);
-			const float2 panOffset = waterVelocity * (SharedData::Timer * CAUSTICS_UV_SCALE);
-			const float mirrorZ = 2.0 * bestSurfaceZ - bestL.z;
-			const float2 traceShear = -bestToWater.xy / max(P.z - mirrorZ, 1.0);
-
-			const float3 patternColor = SampleCausticsPattern(
-				bestWaterUV, flatRayLength, panOffset, 1.0,
-				CausticsScreenMip(worldPosition, worldNormal, bestProjectionScale, traceShear));
 			return patternColor * bestLightColor * (bestAcceptance * bestFade) * SHORE_STRENGTH;
 		}
 }

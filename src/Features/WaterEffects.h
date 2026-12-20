@@ -267,7 +267,7 @@ public:
 		float Surface[4];
 		// Local X axis (xy) and local Y axis (zw) in world XY for oriented rectangles.
 		float Rotation[4];
-		// x = surface Z, y = light height above surface, z = kind (0 rect, 1 disc, 2 oriented rect), w = padding
+		// x = surface Z, y = light height above surface, z = kind (0 rect, 1 disc, 2 oriented rect), w = 1 / lightAbove
 		float Params[4];
 	};
 	STATIC_ASSERT_ALIGNAS_16(PointLightSurfacePair);

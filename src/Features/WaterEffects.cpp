@@ -2048,7 +2048,7 @@ void WaterEffects::UpdatePointLightCB()
 			pair.Params[0] = entry.surfaceZ;
 			pair.Params[1] = lightAbove;
 			pair.Params[2] = rect.kind;
-			pair.Params[3] = 0.0f;
+			pair.Params[3] = 1.0f / lightAbove;
 			++pairCount;
 		}
 		++surfaceCount;

@@ -28,7 +28,7 @@ struct ShorePointLightSurfacePair
 	float4 Surface;
 	// Local X axis (xy) and local Y axis (zw) in world XY for oriented rectangles.
 	float4 Rotation;
-	// x = absolute surface Z, y = light height above surface, z = kind, w = padding
+	// x = absolute surface Z, y = light height above surface, z = kind, w = 1 / light height
 	float4 Params;
 };
 // b7. Absolute world space; the shader adds CameraPosAdjust.
