@@ -267,6 +267,7 @@ namespace
 		shapeMesh.triangleCount = static_cast<uint16_t>(triangleCount);
 		shape->name = ExtendedHorizon::kTileName;
 		shape->GetFlags().set(RE::NiAVObject::Flag::kAlwaysDraw);
+		shape->SetAppCulled(false);
 		shape->GetModelData().modelBound.radius = 1.0e9f;
 		shape->local.rotate = RE::NiMatrix3{};
 		shape->local.scale = divisor;
