@@ -271,9 +271,10 @@ namespace RenderGraph::Engine::Scaleform::Translation
 	/**
 	 * @brief The targets UI::DrawInterface bound, read from the engine's shadow state because the context's state is stale under
 	 * the flush latch. At record time DrawInterface is a game-side producer, so those are capture-point reads. A
-	 * record-only stream reads them at its replay instead (a_atReplay), on the render owner.
+	 * record-only stream reads them at its replay instead (a_atReplay), on the render owner. a_target is the colour target when the
+	 * caller knows it, and kNONE to read it from the shadow state.
 	 */
-	EngineTargets ReadEngineTargets(DisplayTargets& a_out, bool a_atReplay);
+	EngineTargets ReadEngineTargets(DisplayTargets& a_out, bool a_atReplay, RE::RENDER_TARGET a_target = RE::RENDER_TARGET::kNONE);
 
 	/** @brief A display's targets at record time: the engine's, or GFx's current target for a render texture display. */
 	bool ReadTargets(void* a_renderer, DisplayTargets& a_out, bool a_renderTexture);

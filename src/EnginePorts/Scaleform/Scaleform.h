@@ -48,9 +48,11 @@ namespace RenderGraph::Engine::Scaleform
 	/**
 	 * @brief The UI point, native mode, render owner: DrawInterface's render-side work (Upscaling's PostDisplay, the clean-scene copy,
 	 * HDR's UI buffer, temporal off), then a_snapshot's UI stream replayed whole from its header, then temporal back. A repeated
-	 * render of the snapshot calls it again. Call it where Main::DrawFrame calls DrawInterface.
+	 * render of the snapshot calls it again. Call it where Main::DrawFrame calls DrawInterface. a_target is the target the frame left
+	 * bound. The render thread names it: the engine has one shadow state for all threads, and while the render thread draws, the game
+	 * thread may bind targets there (a plugin that draws in a menu's PreDisplay). kNONE reads the shadow state, on the game thread.
 	 */
-	void ReplaySnapshotUi(const Snapshot::FrameSnapshot& a_snapshot);
+	void ReplaySnapshotUi(const Snapshot::FrameSnapshot& a_snapshot, RE::RENDER_TARGET a_target = RE::RENDER_TARGET::kNONE);
 
 	/**
 	 * @brief Whether DrawInterface's render-side work runs at CS's UI point (native, DrawInterface hooked). Then the features'

@@ -6,6 +6,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Gpu/Pipelines/ShaderPrograms.h"
 #include "SceneRenderer/Render/FrameDriver.h"
 #include "Snapshot/ShadowCameras.h"
@@ -238,10 +239,6 @@ namespace DCLF::Features::Water::Native
 					const auto& world = *::RenderGraph::Engine::Native::WorldPass::Current();
 					targets = { world.colours[0], world.colours[1] };
 				} else {
-					if (port.renderMode == 0x12) {
-						a_why = "the local map's surface";
-						return false;
-					}
 					targets = { port.rawWater ? 88 : 1, -1 };
 				}
 				const auto& allowed = a_inputs.view == View::Mask ? kMaskTargets : kSurfaceTargets;
@@ -540,6 +537,9 @@ namespace DCLF::Features::Water::Native
 		// The accumulation hint the accumulator files into geometry group 10, which FinishAccumulatingPostResolveDepth draws just before
 		// the water batch (the wading surface).
 		constexpr std::uint8_t kGroup10Hint = 13;
+		// The main accumulator's render mode. The engine's global render mode is not it: that holds the mode of the scene submitted last,
+		// which can be a local map a plugin draws in a menu.
+		constexpr auto kMainRenderMode = static_cast<std::uint32_t>(RE::BSShaderAccumulator::RENDER_MODE::kNormal);
 		// BSWaterShaderProperty +0xC0: the stencil pass id GetRenderPasses cached the first time.
 		constexpr std::size_t kCachedStencilPass = 0xC0;
 
@@ -550,6 +550,8 @@ namespace DCLF::Features::Water::Native
 			RE::NiBound bound;
 			std::uint32_t cachedStencil = 0;  // GetRenderPasses' cached stencil pass id, or 0
 			std::uint32_t sub = 0;            // the pass group's sub-group
+			// A geometry type drawn over segments (terrain LOD water's BSSubIndexTriShape), of which some can be off.
+			bool ranged = false;
 			PassObject object;
 		};
 
@@ -653,6 +655,7 @@ namespace DCLF::Features::Water::Native
 				shape.cachedStencil = Field<std::uint32_t>(property, kCachedStencilPass);
 				const auto* alpha = geometry->GetGeometryRuntimeData().alphaProperty.get();
 				shape.sub = SubPassOf(alpha && alpha->GetAlphaTesting(), property->flags.underlying());
+				shape.ranged = Extensions::GeometryTypeRanged(static_cast<std::uint8_t>(geometry->GetType().get()));
 				TakeObject(geometry, property, shape.object);
 			}
 			return out;
@@ -669,8 +672,9 @@ namespace DCLF::Features::Water::Native
 		/**
 		 * @brief The passes the main camera's registration would hold in a batch's range and group: each water shape of the frame ticket
 		 * DCLF's epochs do not draw this frame (refused, or not claimed yet) in the render frame's main frustum (the snapshot's camera,
-		 * turned by late look), with GetRenderPasses' passes, in the batch's draw order (technique, then sub-group). False, with a_why,
-		 * without a main camera.
+		 * turned by late look), with GetRenderPasses' passes, in the batch's draw order (technique, then sub-group). None while no
+		 * claims are published: DCLF draws no world then. A ranged shape is only its epochs' to draw: a batch's draw takes the whole
+		 * index range, with the segments that are off. False, with a_why, without a main camera.
 		 */
 		bool ScenePasses(const SceneShapes& a_scene, const BatchInputs& a_inputs, const Port::FrameInputs& a_port, std::vector<ScenePass>& a_out, std::string& a_why)
 		{
@@ -688,11 +692,13 @@ namespace DCLF::Features::Water::Native
 			ShadowCameras::FrustumPlanes(view->frustum, world, planes);
 			// The frame's claims: a shape DCLF draws, or waits to draw, in the main phase is its epochs', not the batch's.
 			const auto claims = Scene::FrameView::Get().FrameClaims();
+			if (!claims)
+				return true;
 			const bool group10 = a_inputs.group == 10;
 			for (const auto& shape : a_scene.shapes) {
-				if ((claims && (claims->ClaimedPhasesOf(shape.geometry) & kSetMain)) || Outside(shape.bound, planes))
+				if (shape.ranged || (claims->ClaimedPhasesOf(shape.geometry) & kSetMain) || Outside(shape.bound, planes))
 					continue;
-				const auto passes = Port::DeriveRenderPasses(shape.object.object, a_port.renderMode, 0, a_port);
+				const auto passes = Port::DeriveRenderPasses(shape.object.object, kMainRenderMode, 0, a_port);
 				if (passes.none || passes.localMap)
 					continue;
 				auto stencil = passes.stencil;

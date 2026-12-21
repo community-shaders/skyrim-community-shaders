@@ -266,6 +266,11 @@ ImGui frame draws them) and `presentshot` saves the overlay texture alone.
     thread; the engine runs both on one thread. FLICK draws ImGui from both, whichever comes first each frame, and crashed in
     ImGui's error recovery when they overlapped (one Vulkan run in three). Both call sites take one lock when the code they call
     is another plugin's (`ForeignDraws::SerializeForeignHook`), so such hooks take turns.
+  - A plugin can render a scene of its own through the engine: Dragon's Eye Minimap submits a local map scene from
+    HUDMenu::PreDisplay, on the game thread, while the render thread draws the world. The engine's functions for it hold CS's
+    call sites of the main world pass, which act only on the thread that draws that pass (`State::inWorld`, one value per thread).
+    The engine's draws are dropped in the graph modes, so the minimap's picture stays empty there; the log names the plugin
+    (`[ORG] scene views: ... fell through`). Config `compat-foreignscene` submits such a scene without the plugin.
 
 Config `compat-imgui2` (SKSE Menu Framework on F1, dMenu on Home, OBody NG on O, Wheeler held on CapsLock) and `compat-flick`
 (FLICK on F7, with Feet of Skyrim). All of them show in d3d11, native Vulkan and native D3D12, as their windows in the shots

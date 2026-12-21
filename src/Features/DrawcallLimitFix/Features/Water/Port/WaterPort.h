@@ -27,7 +27,6 @@ namespace DCLF::Features::Water::Port
 		inline constexpr Engine::Offset kViewProjJittered{ { 391664 }, { 513713 } };    // bool 0x141e103a0: WorldViewProj uses the jittered view-projection
 		inline constexpr Engine::Offset kSunDir{ { 415113 }, { 528168 } };              // float[4] 0x143233640
 		inline constexpr Engine::Offset kSunColor{ { 415117 }, { 528172 } };            // float[4] 0x143233650
-		inline constexpr Engine::Offset kRenderMode{ { 414601 }, { 527651 } };          // std::uint32_t 0x1431d0e28: 0x12 is the local map
 		inline constexpr Engine::Offset kWaterLighting{ { 414848 }, { 527901 } };       // float[4] 0x143232d18: multiplies the water colours
 		inline constexpr Engine::Offset kDefaultFogColor{ { 410515 }, { 523935 } };     // float[3] 0x1430135f0: the fog colours without a fog property
 		inline constexpr Engine::Offset kSsrIntensity{ { 391666 }, { 513715 } };        // float 0x141e103b0: SSRParams.x while SSR is on
@@ -192,7 +191,6 @@ namespace DCLF::Features::Water::Port
 		bool waterEnabled = false;
 		bool localMapPasses = false;
 		bool rawWater = false;
-		std::uint32_t renderMode = 0;
 		// CS's hooks
 		bool linearLighting = false;  // Linear Lighting rewrites the colours (WaterMaterialUpload, WaterGeometryUpload)
 		struct Flowmap

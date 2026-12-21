@@ -651,14 +651,14 @@ namespace RenderGraph::Engine::Scaleform::Translation
 		return ReadTargetViews(CurrentTarget(a_renderer), a_out);
 	}
 
-	EngineTargets ReadEngineTargets(DisplayTargets& a_out, bool a_atReplay)
+	EngineTargets ReadEngineTargets(DisplayTargets& a_out, bool a_atReplay, RE::RENDER_TARGET a_target)
 	{
 		auto* renderer = a_atReplay ? CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer) : CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
 		auto* shadow = a_atReplay ? CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState) : CS_ENGINE_READ(ShadowState, CapturePoint, globals::game::shadowState);
 		if (!renderer || !shadow)
 			return EngineTargets::None;
 		const auto& rss = shadow->GetRuntimeData();
-		const auto index = static_cast<std::uint32_t>(rss.renderTargets[0]);
+		const auto index = static_cast<std::uint32_t>(a_target != RE::RENDER_TARGET::kNONE ? a_target : rss.renderTargets[0]);
 		if (index >= static_cast<std::uint32_t>(RE::RENDER_TARGET::kTOTAL))
 			return EngineTargets::Renderer;
 		auto* rtv = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[index].RTV);
