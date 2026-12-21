@@ -4,11 +4,13 @@
 #include <cctype>
 #include <ranges>
 
+#include "EngineFixes/ShadowCascadeCacheFix.h"
 #include "I18n/I18n.h"
 #include "State.h"
 #include "TerrainHeightMap.h"
 #include "Util.h"
 #include "Utils/DebugSection.h"
+#include "Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.terrain_shadows."
 
@@ -20,10 +22,10 @@ namespace
 	}
 
 	class TimeJumpEventHandler :
-	    public RE::BSTEventSink<RE::TESWaitStopEvent>,
-	    public RE::BSTEventSink<RE::TESSleepStopEvent>,
-	    public RE::BSTEventSink<RE::TESFastTravelEndEvent>,
-	    public RE::BSTEventSink<RE::BGSActorCellEvent>
+		public RE::BSTEventSink<RE::TESWaitStopEvent>,
+		public RE::BSTEventSink<RE::TESSleepStopEvent>,
+		public RE::BSTEventSink<RE::TESFastTravelEndEvent>,
+		public RE::BSTEventSink<RE::BGSActorCellEvent>
 	{
 	public:
 		RE::BSEventNotifyControl ProcessEvent(const RE::TESWaitStopEvent*, RE::BSTEventSource<RE::TESWaitStopEvent>*) override
@@ -135,7 +137,8 @@ namespace
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	TerrainShadows::Settings,
-	EnableTerrainShadow)
+	EnableTerrainShadow,
+	ReplaceFarCascadeTerrain)
 
 void TerrainShadows::PostPostLoad()
 {
@@ -183,6 +186,10 @@ void TerrainShadows::SaveSettings(json& o_json)
 void TerrainShadows::DrawSettings()
 {
 	ImGui::Checkbox(T(TKEY("enable_terrain_shadow"), "Enable Terrain Shadow"), &settings.EnableTerrainShadow);
+	if (ImGui::Checkbox(T(TKEY("replace_far_cascade_terrain"), "Replace Far Cascade Terrain"), &settings.ReplaceFarCascadeTerrain))
+		ShadowCascadeCacheFix::Invalidate();
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("replace_far_cascade_terrain_tooltip"), "Stops drawing terrain into the farthest sun shadow cascade and relies on terrain shadows there instead. Saves some shadow rendering, but ridges lower than a few metres no longer cast shadows at that distance."));
 }
 
 void TerrainShadows::DrawDebugSection()

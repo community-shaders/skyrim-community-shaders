@@ -45,6 +45,20 @@ struct ShadowCascadeCacheFix : EngineFix
 	 */
 	static void CascadeDrawn(const RE::BSShadowDirectionalLight* light, const RE::BSShadowLight::ShadowmapDescriptor& desc);
 
+	/**
+	 * @brief Reports whether terrain is left out of the cascade an accumulator fills.
+	 * @param accumulator The shadow map accumulator collecting casters.
+	 * @return True for the farthest sun cascade while Terrain Shadows covers the worldspace.
+	 */
+	static bool SkipsTerrain(const RE::BSShaderAccumulator* accumulator);
+
+	/** @brief Drops every cached cascade so the next frame draws them all again. */
+	static void Invalidate()
+	{
+		for (auto& state : cascades)
+			state.valid = false;
+	}
+
 private:
 	/** @brief The bounding sphere of one cascade's view slice in the light camera's basis. */
 	struct Fit
@@ -66,6 +80,7 @@ private:
 		float texelSize = 0;  // world units per shadow map texel of the cascade's current contents
 		float sign = 1.0f;    // sign of the engine's culling plane distances on the inside
 		REX::W32::XMFLOAT4X4 lightTransform{};
+		const RE::BSShaderAccumulator* accumulator = nullptr;
 	};
 
 	/** @brief Runs after the engine placed every cascade camera for this frame. */
@@ -82,6 +97,7 @@ private:
 	static inline std::array<CascadeState, kMaxCascades> cascades{};
 	static inline const RE::BSShadowDirectionalLight* sunLight = nullptr;
 	static inline uint32_t shadowMapSize = 0;
+	static inline uint32_t cascadeCount = 0;
 
 	struct BSShadowDirectionalLight_UpdateCamera
 	{

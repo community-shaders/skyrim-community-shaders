@@ -1,5 +1,6 @@
 #include "ShadowCascadeCacheFix.h"
 
+#include "Features/TerrainShadows.h"
 #include "Globals.h"
 #include "State.h"
 
@@ -154,6 +155,7 @@ void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light
 	auto& descriptors = light->GetRuntimeData().shadowmapDescriptors;
 	const auto& sun = light->GetShadowDirectionalLightRuntimeData();
 	const uint32_t count = std::min<uint32_t>(descriptors.size(), kMaxCascades);
+	cascadeCount = count;
 
 	for (uint32_t i = 0; i < kMaxCascades; ++i) {
 		auto& state = cascades[i];
@@ -165,6 +167,7 @@ void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light
 	for (uint32_t i = 0; i < count; ++i) {
 		auto& desc = descriptors[i];
 		auto& state = cascades[i];
+		state.accumulator = desc.shaderAccumulator.get();
 		auto* camera = desc.camera.get();
 		if (!camera || !desc.cullingProcess || camera->parent) {
 			state.valid = false;
@@ -213,6 +216,14 @@ void ShadowCascadeCacheFix::CascadeDrawn(const RE::BSShadowDirectionalLight* lig
 {
 	if (light == sunLight && desc.shadowmapIndex < kMaxCascades)
 		cascades[desc.shadowmapIndex].lightTransform = desc.lightTransform;
+}
+
+bool ShadowCascadeCacheFix::SkipsTerrain(const RE::BSShaderAccumulator* accumulator)
+{
+	if (!accumulator || cascadeCount < 2 || cascades[cascadeCount - 1].accumulator != accumulator)
+		return false;
+	auto& terrainShadows = globals::features::terrainShadows;
+	return terrainShadows.settings.ReplaceFarCascadeTerrain && terrainShadows.IsShadowMapReady();
 }
 
 bool ShadowCascadeCacheFix::BSShadowDirectionalLight_UpdateCamera::thunk(RE::BSShadowDirectionalLight* light, const RE::NiCamera* viewCamera)
