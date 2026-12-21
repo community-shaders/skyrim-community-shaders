@@ -8,6 +8,12 @@ namespace ScreenSpaceShadows
 	// Nothing is bound while the pass is off, which GetDimensions reports as 0.
 	Texture2D<float2> LocalContactShadowTexture : register(t46);
 
+	/** @brief Weight of a local-contact texel at view depth sampleZ for a receiver at centerZ: 1 at equal depth, 0 past about 5%. Shared by the blur and the upsample. */
+	float LocalContactDepthWeight(float sampleZ, float centerZ)
+	{
+		return saturate(1.0 - abs(sampleZ - centerZ) / (0.05 * centerZ + 1.0));
+	}
+
 	/** @brief Visibility for clustered local lights without a shadow map; 1 while the pass is off. Depth-aware bilinear upsample. */
 	float GetLocalContactShadow(float2 screenPosition, float viewZ)
 	{
@@ -25,7 +31,7 @@ namespace ScreenSpaceShadows
 			{
 				int2 o = int2(i & 1, i >> 1);
 				float2 t = LocalContactShadowTexture.Load(int3(clamp(base + o, 0, int2(width, height) - 1), 0));
-				float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * saturate(1.0 - abs(t.y - viewZ) / (0.05 * viewZ + 1.0));
+				float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * LocalContactDepthWeight(t.y, viewZ);
 				sum += t.x * w;
 				weight += w;
 			}

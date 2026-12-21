@@ -95,7 +95,7 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 		pendingLocalContactShader.Cancel();
 		localContactShader = nullptr;
 		localContactBlurShader = nullptr;
-		localContactFailureGeneration = Util::GetShaderCompileFailureGeneration();
+		localContactFailureGeneration = UINT64_MAX;
 	}
 	pendingLocalContactShader.Publish();
 	if (pendingLocalContactShader.Pending())
@@ -103,17 +103,18 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 	if (localContactShader && localContactBlurShader)
 		return true;
 
-	// Nothing queued and no shader: first use, or a failed compile. Retry a failure only after the
-	// compile failure memo has been cleared (any shader or include edit); otherwise the pass stays off.
+	// Nothing queued and a shader missing: first use, an invalidation, or a failed compile. Retry a failure only
+	// after the compile failure memo has been cleared (any shader or include edit); otherwise the pass stays off.
 	const auto failureGeneration = Util::GetShaderCompileFailureGeneration();
-	if (!localContactRequested || failureGeneration != localContactFailureGeneration) {
-		localContactRequested = true;
+	if (failureGeneration != localContactFailureGeneration) {
 		localContactFailureGeneration = failureGeneration;
 		Util::AsyncShaderSet::Defines defines;
+		// TERRAIN_BLENDING switches DepthTexture to R32_FLOAT, as in GetComputeRaymarch.
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", "" });
-		pendingLocalContactShader.Add(localContactShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", defines);
-		pendingLocalContactShader.Add(localContactBlurShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(defines), "Blur");
+		static constexpr auto path = L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl";
+		pendingLocalContactShader.Add(localContactShader, path, defines);
+		pendingLocalContactShader.Add(localContactBlurShader, path, std::move(defines), "Blur");
 	}
 	return false;
 }

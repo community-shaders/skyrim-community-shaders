@@ -43,7 +43,7 @@ public:
 	/** @brief Half-resolution contact shadows for clustered local lights, one importance-sampled light per pixel per frame (the sun stays on Bend). */
 	struct LocalContactSettings
 	{
-		bool LocalContactEnable = true;           ///< Scales with quality; Low is the cheap setting.
+		bool LocalContactEnable = true;           ///< On by default; Quality sets the cost.
 		int LocalContactQuality = 1;              ///< 0 Low (8 steps), 1 Medium (12), 2 High (20).
 		float LocalContactLengthScale = 1.0f;     ///< Multiplies the light-radius-derived trace length.
 		float LocalContactThicknessScale = 1.0f;  ///< Multiplies the depth-derived occluder thickness.
@@ -72,13 +72,12 @@ public:
 	Texture2D* localContactBlurred = nullptr;  ///< Blurred result read by lighting at t46.
 	uint32_t localContactCurrent = 0;
 	bool localContactHistoryValid = false;
-	bool localContactRequested = false;
 	uint32_t localContactSize[2] = {};
 	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
 	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
 	Util::AsyncShaderSet pendingLocalContactShader;
 	std::atomic_bool localContactInvalidateRequested{ false };
-	std::uint64_t localContactFailureGeneration = 0;
+	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
 
 	/** @brief True once the trace and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
 	bool LocalContactShadersReady();

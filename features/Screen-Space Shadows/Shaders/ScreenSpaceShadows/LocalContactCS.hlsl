@@ -1,16 +1,15 @@
-// Half-resolution screen-space contact shadows for clustered local lights.
-// Each texel picks ONE light per frame with probability proportional to its contribution (single-pass weighted
-// reservoir) and traces only that light, so cost does not grow with the light count. The occlusion of the sampled
-// light is an unbiased estimate of the contribution-weighted mean occlusion at the pixel; temporal accumulation
-// per pixel averages it over the light set. Output (R16G16_FLOAT): r = weighted-mean occlusion of the clustered
-// lights without a shadow map, g = linear view depth (0 = no data), used for history rejection, the blur and the
-// depth-aware upsample in ScreenSpaceShadows.hlsli. The sun is not traced here: Bend (RaymarchCS) covers it.
-// main traces and accumulates; Blur filters the accumulated result for lighting (the history stays unblurred).
+// Half-resolution screen-space contact shadows for clustered local lights without a shadow map.
+// main: each texel picks one light per frame with probability proportional to its contribution (weighted reservoir)
+// and traces only that light, so the trace cost does not grow with the light count. The picked light's occlusion is
+// an unbiased estimate of the contribution-weighted mean occlusion; per-pixel temporal accumulation averages it.
+// Blur: filters the accumulated result for lighting; the history stays unblurred.
+// Output (R16G16_FLOAT): r = occlusion, g = linear view depth (0 = sky). The sun is covered by Bend (RaymarchCS).
 
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 #include "LightLimitFix/LightLimitFix.hlsli"
+#include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
 
 #if defined(TERRAIN_BLENDING)
 Texture2D<float> DepthTexture : register(t0);
@@ -30,13 +29,23 @@ cbuffer LocalContactCB : register(b1)
 	float ThicknessScale;  // Multiplies the depth-based occluder thickness
 	float Strength;
 	float TemporalBlend;
-	uint HistoryValid;  // 0 on the first frame and after a resize
+	uint HistoryValid;  // 0 when the pass did not run last frame
 	uint2 pad;
 };
 
+float2 RenderSize()
+{
+	return FullSize * FrameBuffer::DynamicResolutionParams1.xy;
+}
+
+float2 ClipToUV(float4 clip)
+{
+	return float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
+}
+
 float3 ReconstructPosition(int2 pixel, float depth)
 {
-	float2 uv = (float2(pixel) + 0.5) / (FullSize * FrameBuffer::DynamicResolutionParams1.xy);
+	float2 uv = (float2(pixel) + 0.5) / RenderSize();
 	float4 world = mul(FrameBuffer::CameraViewProjInverse, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0));
 	return world.xyz / world.w;
 }
@@ -56,7 +65,7 @@ float3 ReconstructNormal(int2 pixel, float3 position)
 }
 
 // Returns 1 when the ray toward the light is blocked. origin is already pushed off the surface along its normal.
-float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float noise)
+float TraceLight(float3 origin, LightLimitFix::Light light, float noise)
 {
 	float3 toLight = light.positionWS.xyz - origin;
 	float distanceToLight = length(toLight);
@@ -71,10 +80,10 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 		float4 clip = mul(FrameBuffer::CameraViewProj, float4(samplePosition, 1.0));
 		if (clip.w <= 0.0)
 			break;
-		float2 uv = float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
+		float2 uv = ClipToUV(clip);
 		if (any(uv < 0.0) || any(uv > 1.0))
 			break;
-		float sceneDepth = DepthTexture.Load(int3(uv * FullSize * FrameBuffer::DynamicResolutionParams1.xy, 0));
+		float sceneDepth = DepthTexture.Load(int3(uv * RenderSize(), 0));
 		float sceneZ = SharedData::GetScreenDepth(sceneDepth);
 		float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
 		// Depth precision drops with range, so both the minimum gap and the occluder thickness grow with view depth
@@ -98,12 +107,11 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 	float occlusion = 0.0;
 	float storedDepth = 0.0;
 
-	float2 uv = (float2(pixel) + 0.5) / (FullSize * FrameBuffer::DynamicResolutionParams1.xy);
-	// Sky and far geometry have no useful contact detail.
-	[branch] if (depth < 1.0)
+	float2 uv = (float2(pixel) + 0.5) / RenderSize();
+	[branch] if (depth < 1.0)  // not sky
 	{
 		float viewZ = SharedData::GetScreenDepth(depth);
-		storedDepth = min(viewZ, 60000.0);  // half-float range
+		storedDepth = min(viewZ, 60000.0);  // half-float range; farther pixels fail the depth weights and read as lit
 		float3 position = ReconstructPosition(pixel, depth);
 		float3 normal = ReconstructNormal(pixel, position);
 
@@ -143,7 +151,7 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 			{
 				float noise = Random::InterleavedGradientNoise(float2(id), SharedData::FrameCount + 7u);
 				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
-				occlusion = Strength * TraceLight(origin, viewZ, LightLimitFix::lights[picked], noise);
+				occlusion = Strength * TraceLight(origin, LightLimitFix::lights[picked], noise);
 			}
 
 			// Reproject the previous frame's per-pixel estimate; reject it where the depth there disagrees (disocclusion, moving actors).
@@ -151,7 +159,7 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 			{
 				float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered,
 					float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
-				float2 previousUV = float2(previousClip.x, -previousClip.y) / previousClip.w * 0.5 + 0.5;
+				float2 previousUV = ClipToUV(previousClip);
 				[branch] if (previousClip.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
 				{
 					float2 previousHalf = previousUV * (FullSize * FrameBuffer::DynamicResolutionParams1.zw) * 0.5;
@@ -182,7 +190,7 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 			{
 				int2 tap = clamp(int2(id) + int2(x, y), 0, int2(HalfSize) - 1);
 				float2 value = Accumulated.Load(int3(tap, 0));
-				float w = (x == 0 && y == 0 ? 2.0 : 1.0) * saturate(1.0 - abs(value.y - center.y) / (0.05 * center.y + 1.0));
+				float w = (x == 0 && y == 0 ? 2.0 : 1.0) * ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y);
 				sum += value.x * w;
 				weight += w;
 			}
