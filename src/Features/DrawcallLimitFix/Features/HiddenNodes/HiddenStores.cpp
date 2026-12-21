@@ -46,8 +46,9 @@ namespace DCLF::Features::HiddenNodes
 		/**
 		 * @brief SE 24220 / AE 24724 (BipedAnim*, TESObjectREFR*, face node or null for the reference's own): shows or hides an actor's
 		 * hair for the worn headgear's slots. Hair Suppression Fix replaces the code around its two kHidden stores and writes the hair
-		 * and its extra parts itself, so SWF's events for those stores never come. The parts whose bit changed are reported here,
-		 * whichever code wrote it.
+		 * and its extra parts itself, so SWF's events for those stores never come. Dynamic Helmet Hair shows the hair again with a plain
+		 * store after this function hid it. The next call then finds the bit already clear and stores nothing new, while the mirror
+		 * still has the hair hidden. So every part's bit is reported here, changed or not, whichever code wrote it.
 		 */
 		struct HairVisibility
 		{
@@ -56,20 +57,12 @@ namespace DCLF::Features::HiddenNodes
 				RE::NiPointer<RE::NiAVObject> face(a_face);
 				if (!face && a_reference)
 					face.reset(a_reference->GetFaceNodeSkinned());
-				std::vector<std::pair<const RE::BSGeometry*, bool>> before;
-				const auto visit = [&](auto&& a_visit) {
-					if (face)
-						RE::BSVisit::TraverseScenegraphGeometries(face.get(), [&](RE::BSGeometry* a_geometry) {
-							a_visit(a_geometry, a_geometry->GetFlags().any(RE::NiAVObject::Flag::kHidden));
-							return RE::BSVisit::BSVisitControl::kContinue;
-						});
-				};
-				visit([&](const RE::BSGeometry* a_geometry, bool a_hidden) { before.emplace_back(a_geometry, a_hidden); });
 				func(a_biped, a_reference, a_face);
-				visit([&](const RE::BSGeometry* a_geometry, bool a_hidden) {
-					if (std::ranges::find(before, std::pair{ a_geometry, !a_hidden }) != before.end())
+				if (face)
+					RE::BSVisit::TraverseScenegraphGeometries(face.get(), [](RE::BSGeometry* a_geometry) {
 						Scene::PushHiddenUpdate(a_geometry, writeSite);
-				});
+						return RE::BSVisit::BSVisitControl::kContinue;
+					});
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
