@@ -233,6 +233,10 @@ Report what your change adds or saves in its own passes, hooks or jobs. A whole 
 - Leave the menu's "Crash dump (RGD)" mode off. On an RX 7800 XT, AMD's crash capture froze the game at start or crashed it at its
   first pipelines, and the PC once crashed while AMD's tool was starting ([details](./dclf-open-defects.md#crashes-and-hangs)). The
   RGP profile mode worked in a small test program.
+- The GPU memory ledger names memory that was reused or freed while the GPU still used it. Runs that are not timing runs have it at
+  `ORG_GPU_LEDGER=2`, and the summary line counts its findings; a device loss or a GPU stall also leaves `GpuLedger-<n>.json` beside
+  the log. It is only in builds with `CS_GPU_LEDGER` (lab, Dev-Fast and debug builds). For a fault that needs full speed, compare
+  with `--set env.ORG_GPU_LEDGER=1` and `0`. `extern/OpenRenderGraph/docs/gpu-memory-ledger.md` describes the checks and the report.
 - `ORG_RELOCATION_POISON=1` and `BASICRHI_VK_VIEW_REF_POISON=1` turn late reads of freed memory into visible faults.
 - An intermittent fault needs many runs. At one loss in twenty, 14 clean runs are a coin toss and about 60 are 95 % sure. Run the
   unfixed build again at the end, to show that it still fails.

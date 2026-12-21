@@ -2460,11 +2460,11 @@
 			"name": "ORG_GPU_LEDGER",
 			"key": "",
 			"type": "int",
-			"default": "1",
+			"default": "0",
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "0: no GPU memory ledger. 1 (default): the ledger records every resource's memory range and each submission's bakes, and writes GpuLedger-<n>.json beside the log on a device loss or a GPU stall. 2 (cs-test lab default): adds every barrier, target and descriptor use and checks them for memory reused while the GPU may still read it; findings are logged as [GPULEDGER]"
+			"description": "builds with CS_GPU_LEDGER (lab, Dev-Fast, debug). 0 (default): no GPU memory ledger. 1: the ledger records every resource's memory range and what each submission touches, and writes GpuLedger-<n>.json beside the log on a device loss or a GPU stall. 2 (cs-test's default except in timing runs): adds every barrier and target use and checks them for memory reused or freed while the GPU may still use it; findings are logged as [GPULEDGER]"
 		},
 		{
 			"name": "ORG_GPU_LEDGER_FATAL",
@@ -2485,6 +2485,16 @@
 			"kind": "diagnostic",
 			"family": "org",
 			"description": "<n>: how many submissions per queue the ledger keeps for its report (4 to 4096)"
+		},
+		{
+			"name": "ORG_GPU_LEDGER_SELFTEST",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "org",
+			"description": "builds with CS_GPU_LEDGER, with ORG_GPU_LEDGER=2: true: at start, makes one of each mistake the ledger checks for on a small heap of its own, and logs how many kinds it found as \"[GPULEDGER] the self-test found\""
 		},
 		{
 			"name": "ORG_GPU_LEDGER_STRICT_CREATE",

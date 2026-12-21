@@ -7,7 +7,7 @@
 #include "Snapshot/Holders.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
-#include <OpenRenderGraph/GpuMemoryLedger.h>
+#include <OpenRenderGraph/GpuLedger.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Resources/MemoryGroup.h>
 #include <Resources/RangePool.h>
@@ -131,6 +131,7 @@ bool RenderGraphRuntime::RegisterHolders()
 		},
 		.watch = true, .holds = "a driver free queued until the GPU is past its memory" });
 
+#if ORG_ENABLE_GPU_LEDGER
 	// ORG's GPU memory ledger mirrors every live placed or committed resource, and keeps freed ones for its checks.
 	H::Register({ .name = "ORG.GpuLedger.Occupants", .bound = H::Bound::Process, .side = H::Side::Any,
 		.count = [] {
@@ -149,6 +150,7 @@ bool RenderGraphRuntime::RegisterHolders()
 		},
 		.limit = "the newest 8192 freed resources", .varies = "how many resources were freed recently",
 		.holds = "the ledger's record of a freed GPU resource, kept so later uses of its bytes can be checked" });
+#endif
 
 	// The engine's static geometry: its pages hold the world's meshes, so at the main menu only the menu's own remain.
 	H::Register({ .name = "ORG.GeometryPool.Pages", .bound = H::Bound::Process, .side = H::Side::Any,

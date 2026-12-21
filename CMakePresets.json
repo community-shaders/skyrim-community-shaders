@@ -77,6 +77,7 @@
                 "ENABLE_SKYRIM_VR": "ON",
                 "AUTO_PLUGIN_DEPLOYMENT": "OFF",
                 "COMMONLIB_PREBUILT_MULTICONFIG": "ON",
+                "CS_GPU_LEDGER": "OFF",
                 "VCPKG_APPLOCAL_DEPS": "OFF"
             },
             "inherits": "skyrim"
@@ -91,7 +92,8 @@
             "description": "Debug build for CS SKSE plugin. CommonLibSSE is linked against the prebuilt Release package via fallback location properties.",
             "inherits": "ALL",
             "cacheVariables": {
-                "COMMONLIB_PREBUILT_MULTICONFIG": "ON"
+                "COMMONLIB_PREBUILT_MULTICONFIG": "ON",
+                "CS_GPU_LEDGER": "ON"
             }
         },
         {
@@ -107,6 +109,7 @@
                 "VCPKG_APPLOCAL_DEPS": "OFF",
                 "COMMONLIB_PREBUILT_MULTICONFIG": "ON",
                 "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "OFF",
+                "CS_GPU_LEDGER": "ON",
                 "SC_DEVFAST_OPTS": "ON",
                 "SC_UNITY_BUILD": "ON",
                 "CMAKE_CXX_FLAGS_RELEASE": "/Od /Ob1 /DNDEBUG",

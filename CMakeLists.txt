@@ -65,6 +65,11 @@ option(
     ON
 )
 option(
+    CS_GPU_LEDGER
+    "Build ORG's GPU memory ledger and BasicRHI's memory tap (ORG_GPU_LEDGER at run time), which find memory reused or freed while the GPU still uses it. OFF compiles both out. Lab, Dev-Fast and debug builds turn it on; every build that ships leaves it off."
+    OFF
+)
+option(
     AUTO_PLUGIN_DEPLOYMENT
     "Copy the build output and addons to env:CommunityShadersOutputDir."
     OFF

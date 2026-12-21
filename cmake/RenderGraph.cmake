@@ -44,6 +44,9 @@ set(BASICRHI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 # Memory write validation (CS_ORG_MEMCHECK): the layer, and ORG's pass annotations that feed it.
 set(BASICRHI_ENABLE_MEMCHECK ${CS_ORG_MEMCHECK} CACHE BOOL "" FORCE)
 set(OPENRENDERGRAPH_ENABLE_MEMCHECK ${CS_ORG_MEMCHECK} CACHE BOOL "" FORCE)
+# The GPU memory ledger (CS_GPU_LEDGER): ORG's ledger, and BasicRHI's memory tap that feeds it.
+set(BASICRHI_ENABLE_MEMORY_TAP ${CS_GPU_LEDGER} CACHE BOOL "" FORCE)
+set(OPENRENDERGRAPH_ENABLE_GPU_LEDGER ${CS_GPU_LEDGER} CACHE BOOL "" FORCE)
 # CS links the compiled spdlog library (SPDLOG_COMPILED_LIB); header-only copies would collide.
 set(BASICRHI_SPDLOG_TARGET spdlog::spdlog CACHE STRING "" FORCE)
 set(OPENRENDERGRAPH_SPDLOG_TARGET spdlog::spdlog CACHE STRING "" FORCE)
