@@ -110,7 +110,7 @@ namespace StallProbe
 		};
 		constexpr std::size_t kDrawnRows = 1 << 17;
 		constexpr std::size_t kValuesJobs = 1 << 17;
-		constexpr const char* kValuesStepNames[static_cast<std::size_t>(ValuesStep::kCount)] = { "turn", "open", "apply", "still", "blend", "billboards", "held",
+		constexpr const char* kValuesStepNames[static_cast<std::size_t>(ValuesStep::kCount)] = { "turn", "open", "apply", "still", "blend-rows", "blend", "billboards", "held",
 			"probe", "live", "forward", "spheres", "pools", "late", "gather", "write", "publish" };
 
 		/** @brief One game update's latency chain, by snapshot id in a ring. Written on the game thread, read at Present. */

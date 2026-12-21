@@ -352,9 +352,10 @@ namespace StallProbe
 		Open,       // the versions confirmed and the drawn builds opened
 		Apply,      // the staged tickets applied
 		Still,      // the late rows marked and the still rows drawn
-		Blend,      // the presentation blend
+		BlendRows,  // the presentation blend: the placement rows
+		Blend,      // the palette blocks and the billboards' turns
 		Billboards, // the rows under billboards turned
-		Held,       // the held class blocks expanded
+		Held,       // the held class blocks expanded, once the culls started
 		Probe,      // the diagnostics' own measurements
 		Live,       // the live sphere columns
 		Forward,    // the forward sort's rows

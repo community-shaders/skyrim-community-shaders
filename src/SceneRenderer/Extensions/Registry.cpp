@@ -590,7 +590,7 @@ namespace SceneRenderer::Extensions
 				if (a_pool.name.empty() || !a_pool.stride || !a_pool.kick || !a_pool.require || (!a_pool.gpuWritten && (!a_pool.sample || !a_pool.send)))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete frame row set", feature));
 				lists.pools.push_back({ std::string(a_pool.name), a_pool.stride, a_pool.perRender, a_pool.gpuWritten, a_pool.frameStart, a_pool.kick, a_pool.sample,
-					a_pool.send, a_pool.require, a_pool.postRows });
+					a_pool.send, a_pool.require, a_pool.postRows, a_pool.startsCulls });
 				return { static_cast<std::uint32_t>(lists.pools.size() - 1) };
 			}
 
