@@ -49,6 +49,37 @@ struct RuntimeDynamicLOD : Feature
 		bool LargeTrees = false;  ///< big trees become large references
 		std::string Worldspaces;  ///< EditorIDs separated by commas; empty for every worldspace that has LOD
 		bool FixLargeReferences = true;
+
+		int Quality = 1;  ///< Low, Medium, High, Ultra: texture sizes and mesh detail
+		bool SeasonWinter = false;
+		bool SeasonSpring = false;
+		bool SeasonSummer = false;
+		bool SeasonAutumn = false;
+
+		bool StochasticTerrain = true;
+		float TerrainBrightness = 2.15f;  ///< terrain.diffuseGain
+		float UnderwaterDepth = 64.0f;    ///< terrain.waterDelta
+
+		bool SimplifyMissing = true;    ///< objects.generateMissing
+		bool PreferPluginLOD = false;   ///< objects.preferRecordLod
+		bool RemoveHiddenFaces = true;  ///< objects.hiddenFaceLevels
+		int TransparentEdges = 0;       ///< objects.averageColor: off, create, force
+
+		int TreeBillboards = 0;  ///< trees.billboards: missing, always, never
+		int TreeModels = 0;      ///< trees.models: off, missing, all
+		float LargeTreeSize = 400.0f;
+		float TreeCrownBrightness = 1.0f;
+		float TreeTrunkBrightness = 1.0f;
+
+		float GrassDensity = 20.0f;
+		int GrassMode = 1;  ///< 1: active-cell boundary, 2: large-reference boundary
+
+		int OcclusionQuality = 2;
+
+		int NearGrid = 11;  ///< dynamic LOD's near grid, odd
+		int FarGrid = 21;   ///< dynamic LOD's far grid, odd, at least the near one
+
+		int Threads = 0;  ///< 0 for every core
 	} settings;
 
 private:
@@ -64,6 +95,9 @@ private:
 	/** @brief Makes the LOD, or finds it up to date, and has the game load its plugins. */
 	void MakeLOD();
 	void DrawStatus();
+	void DrawAdvanced();
+	/** @brief How the feature works alongside DynDOLOD, Oculory and xLODGen. */
+	void DrawOtherLODTools();
 
 	/** @brief What this launch did; written before the menu can be opened, and not after. */
 	struct Status
