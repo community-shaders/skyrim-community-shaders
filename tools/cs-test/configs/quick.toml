@@ -1,7 +1,7 @@
-# Fast iteration: the autoloaded save (base.toml's game.autoload_save, the guard fight), the fight stopped and time held, one shot
+# Fast iteration: the autoloaded save (base.toml's game.autoload_save, CSLabCalm), AI and combat off and time held, one shot
 # once the load's fade-in and exposure have settled, then exit. Compose it: guest+quick, native-vulkan+quick, native-d3d12+quick,
 # d3d11+quick.
-# God mode first: the save is a guard fight, and a player who dies reloads, so the shot would show a loading screen.
+# God mode first: a player who dies reloads, so the shot would show a loading screen.
 extends = ["base"]
 
 [run]
@@ -13,7 +13,7 @@ frames = 0
 do = "console"
 arg = "tgm"
 
-# AI and combat off, so the guard and the camera stay where the save has them: tai alone leaves combat running.
+# AI and combat off, so the guards and the camera stay where the save has them: tai alone leaves combat AI running.
 [[steps]]
 at = "previous"
 frames = 1
@@ -33,7 +33,7 @@ frames = 1
 do = "console"
 arg = "set timescale to 0"
 
-# The guard may have opened the Health Low tutorial before god mode, which pauses the game and covers the shot.
+# Health back up and the Health Low tutorial closed, should the player be hurt: the tutorial pauses the game and covers the shot.
 [[steps]]
 at = "previous"
 frames = 1

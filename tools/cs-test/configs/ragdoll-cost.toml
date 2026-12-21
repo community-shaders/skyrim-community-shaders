@@ -9,7 +9,9 @@ timing = true                # a timing run: it takes the lab's timing hold, so 
 timeout_s = 300
 exclusive = true
 
+# Save95, the guard fight outside Honningbrew Meadery: the fight is what this run needs, and the autoloaded save is calm.
 [game]
+save = "Save95_00000000_0_507269736F6E6572_Tamriel_000034_20261126040359_1_1"
 uncapped = true
 
 [[steps]]

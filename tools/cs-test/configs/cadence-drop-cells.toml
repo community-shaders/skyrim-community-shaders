@@ -12,7 +12,7 @@ timeout_s = 420
 [snapshot]
 cadence = "drop:3"
 
-# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# A pinned scene, so the shots compare with references: god mode, AI off, time
 # stopped at 13:00, the weather locked (SkyrimClear).
 [[steps]]
 at = "world-ready"
@@ -26,7 +26,7 @@ frames = 1
 do = "console"
 arg = "tai"
 
-# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+# tai alone leaves combat AI running. tcai stops it.
 [[steps]]
 at = "previous"
 frames = 1
@@ -51,7 +51,7 @@ frames = 1
 do = "weather"
 arg = "SkyrimClear"
 
-# The save's guard may have opened the Health Low tutorial before god mode; it pauses the game and shows in the shots.
+# Health back up and the Health Low tutorial closed, should the player be hurt: it pauses the game and shows in the shots.
 [[steps]]
 at = "previous"
 frames = 1

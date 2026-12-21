@@ -72,12 +72,13 @@ The shipped configs:
 
 | Config | What |
 |---|---|
-| `base` | what every run shares: autoload save (`game.autoload_mod`, turned off when `game.save` names a save; `game.autoload_save` pins it to Save95's guard fight), Telemetry off, `DXVK_DEBUG=hang`, Nsight layer off, the live-image check, off (`expect.live_frames = 0`; its D3D11 fallback shots read black in guest) |
+| `base` | what every run shares: autoload save (`game.autoload_mod`, turned off when `game.save` names a save; `game.autoload_save` pins it to CSLabCalm, outside Honningbrew Meadery with no fight; `make-calm-save` makes it from Save95's guard fight), god mode, Telemetry off, `DXVK_DEBUG=hang`, Nsight layer off, the live-image check, off (`expect.live_frames = 0`; its D3D11 fallback shots read black in guest) |
+| `make-calm-save` | makes base's autoload save, CSLabCalm, from Save95: the Whiterun bounty paid, the guards' alarm stopped, the player put back at the pinned position, a save once nobody fights (`combat` logs who is in combat or hostile); copy CSLabCalm.ess and .skse from the slot's Saves into the instance's; `native-vulkan+make-calm-save` |
 | `guest`, `native-vulkan`, `native-d3d12` | the three modes; guest and native run every port |
 | `native-vulkan-lockstep`, `native-d3d12-lockstep` | native with "Multithreaded engine" off (`org.lockstep`): no render thread, input, update and render in order on the main thread; compose them like the modes, `native-vulkan-lockstep+quick` |
 | `compat-foreigndepth` | a foreign full-screen draw on the side device that samples the engine's depth and main colour (`foreigndepth <updates>`, made through stubs outside CS so Tripwire routes it as another plugin's), a present shot of the overlay, and `foreigndepth check`, which fails the run when native made no engine texture mirror; compose it, `native-vulkan-lockstep+compat-foreigndepth` |
 | `d3d11` | plain D3D11 mode, the render graph off (`CS_ORG=0`); compose it, `d3d11+quick` |
-| `quick` | god mode, the guard fight stopped (`tai`, `tcai`) and time held, a shot 6 s after world-ready (past the fade-in), then exit; compose it, `native-vulkan+quick`, `d3d11+quick` |
+| `quick` | god mode, AI and combat off (`tai`, `tcai`) and time held, a shot 6 s after world-ready (past the fade-in), then exit; compose it, `native-vulkan+quick`, `d3d11+quick` |
 | `compat-render` | mod compatibility (rendering and HUD; `docs/development/mod-compatibility.md`): its mods on (`game.mods_on`), bandits placed, an iron sword swung, a bow drawn, aimed and shot (`attack` steps), a coc into Dragonsreach; compose it with a mode, `guest+compat-render`; `--set build.cs_off=true` for the load check without CS |
 | `hdt-smp` | HDT-SMP on the player (hair, cloak, wig, a helmet over the hair) and on two NPCs; needs the `Compat - ` mods it names in `game.mods_on`. Compare its shots with `d3d11+hdt-smp` at the same update rate: HDT-SMP's wind lifts cloth further at 60 updates a second than at 100 |
 | `mod-repro` | another plugin's behaviour in graph modes: one load, shots before and after two cocs (Whiterun, Riverwood, Whiterun), then exit; name the plugin's lab mod with `game.mods_on`, `native-vulkan+mod-repro --set 'game.mods_on=["Compat - Hitch Hunter"]'` (lab folders `Compat - Hitch Hunter`, `Compat - Bobbing Framework`, `Compat - CinematicDoF Standalone`) |
@@ -182,6 +183,8 @@ The shipped configs:
 | `sched-census` | the CPU scheduling census: standing still (from 20 s after the scene is set, past the driver's compile burst), a steady look turn and the stall-walk route, uncapped frame rate, with `run.census` and the stall probe on (see Census); compose it, `native-vulkan+sched-census`, `guest+sched-census`, `d3d11+sched-census`; uncapped updates with `--set 'saved_settings.Advanced={"Update Rate Cap"=0}'`, fewer CPUs with `--set run.affinity=4` |
 | `sched-invariant` | the invariant's limits for the census (`expect.sched`: I-1 and I-2); compose it after `sched-census` |
 | `tree-pan` | Nature of the Wild Lands' animated trees from the hills south of Riverwood, with `fTreesMidLODSwitchDist` at 8300 so far trees take their LOD child, while the first-person camera sweeps left and right; a recording flicker watch, then a capture whose trees in view must each have a depth draw (`expect.capture_drawn`); compose it, `native-vulkan+tree-pan`, `native-d3d12+tree-pan`, `guest+tree-pan` |
+| `nwl-leaves` | Nature of the Wild Lands' base trees (BSLeafAnimNode roots, Tree_Anim leaves, alpha test only) at a user report's spot in Tamriel: the save's main-menu boxes answered, two shots and a capture whose leaves must be cut out in the depth pass (`expect.capture_cutout`); turn the Animations addon off, `guest+nwl-leaves --set 'game.mods_off=["Skyrim Engine Telemetry","Nature of the Wild Lands - Animations MESHES","Nature of the Wild Lands - Animations Addon"]'` |
+| `nwl-leaves-noteleport` | `nwl-leaves` without the `cow`: the player moves from the save to the trees, so their cells attach in play and no teleport sets the engine's fade switches, as when a player loads and walks; same mods_off and checks |
 | `latency-look` | look latency: the `look` command (mouse counts added at the input poll, background-safe) steps and turns in third and first person, pinned scene; with `--set env.CS_STALL_PROBE=1`, `stall.py` prints the chain from the input poll to the Present and each step to its first turned Present; compose it, `native-vulkan+latency-look`, add `cap30` |
 | `camfix` | Camera Latency Fix on (a Beta core feature, off by default) with early poll and late look; compose it after a scenario, `native-vulkan+latency-look+camfix`; `--set 'saved_settings.Camera Latency Fix.LateLook=false'` leaves the early poll alone. The `look` command's counts (`<x>[,<y>]`, `step:<x>[,<y>]`) go through its input tap, so late look sees them as the game does, and `stall.py` also times each step to the first Present whose drawn camera turned |
 | `camfix-turn` | late look while turning: a steady `look` turn with bursts mid-turn and at the stop, third then first person, then pitch steps; look at the bursts (arms locked to the screen, no jitter or snap-back at the stop); compose it, `native-vulkan+camfix-turn+camfix+cap30` |
@@ -245,8 +248,8 @@ world-ready step, so no run's player is hurt. A config that sends `tgm` itself k
 mode off. A config with steps but none at world-ready gets none: a step waiting for a milestone that never comes would fail
 the run.
 
-**Pinned scenes.** The autoloaded save is a guard fight, so unpinned shots depend on timing. The suite configs pin the scene
-before their shots (`update-cap30.toml` and `first-person-switch.toml` show the steps): god mode (`tgm`), AI and combat off (`tai`,
+**Pinned scenes.** The autoloaded save (CSLabCalm) has no fight, but its guards and animals still move and its clock and weather
+run, so unpinned shots depend on timing. The suite configs pin the scene before their shots (`update-cap30.toml` and `first-person-switch.toml` show the steps): god mode (`tgm`), AI and combat off (`tai`,
 `tcai`), the player back at the save's position and heading, health restored and the Health Low tutorial closed, 13:00 with
 timescale 0, and the weather locked (rain, cloud-shadows, sky-native and screen-blood keep their own weather, hours or fight). Two
 native runs then agree closely enough for reference shots. A new config with shots should pin its scene the same way.
@@ -402,6 +405,23 @@ min_open = 50           # the fewest in view, so a camera looking elsewhere fail
 - Guest captures have no slot table (`shadows/slots.txt`), so the check is skipped there and the summary says so.
 - The summary adds `capture: <missing> of <in view> in view undrawn`, and `result.json`'s `capture_drawn` has the counts and
   up to five missing slots.
+
+### Cut-out objects in a capture
+
+`expect.capture_cutout` fails a passed run whose newest DCLF capture shows alpha-tested objects drawn as solid cards in the
+GPU-driven depth pass (`cstest/capturecutout.py`). The run needs a `capture` step.
+
+```toml
+[expect.capture_cutout]
+name = "leaves"      # the alpha-tested objects whose own node has this name
+max_interior = 0.75  # the largest share of an object's pixels with the same draw on all four sides
+min_pixels = 2000    # the fewest pixels an object must cover to be judged
+min_objects = 3      # the fewest objects judged, so a camera looking elsewhere fails
+```
+
+- Cut-out leaves leave holes and ragged edges, so their interior share stays low (0.1 to 0.5 at nwl-leaves' spot); a card
+  whose alpha test was lost covers whole triangles and measures over 0.9.
+- The summary adds `cut-out: <solid> of <judged> solid, worst interior <share>`.
 
 ### Bursts and flicker
 
@@ -702,10 +722,16 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   because the shader store allows one writer per folder and each game rewrites its pipeline cache whole. A run starts from its
   stage's shared cache, and a run puts its copy back however it ended (also one the harness stopped mid-compile, so the next run picks up from there), unless another run on the same stage did so after it
   started (the log says "not kept"). It is put back only once the game process is gone (signaled, not just reporting an exit
-  code), and copies compare each file's own size and time, not the folder listing's, which Windows leaves stale while a game
+  code). When cs-test itself was killed, or the game would not go, the slot's next run puts that cache back first, by the same
+  rule. The store survives a game stopped at any moment: it drops a torn last record, and one of its two indexes is always
+  whole. A put-back that is stopped halfway leaves a readable cache too. Copies compare each file's own size and time, not the folder listing's, which Windows leaves stale while a game
   still holds the file. A new stage's cache starts as a copy of the stage cache a run put back last (stages are mostly built from the newest sources), else `ShaderCache\` (the first shared cache), else MO2's `overwrite\ShaderCache`. Lab slots set the shader store's limit to 16 GB (`LAB_SHADER_STORE_MB`), because one cache holds
   every graph mode's shaders; a config's `[saved_settings]` can set its own. `build.shader_cache = cold` empties the slot's
   copy and keeps nothing.
+  Every run folder has a `cache.json` (also `shader_cache` in `result.json`) with these decisions. `start`: the stage, the
+  generation and the run that put it there, whether the slot copied it or already held it and why, files copied and deleted, a new
+  stage's `seed` (which cache and why that one), and `recovered`, a killed run's cache that was put back first. `end`: kept or
+  not and why, the generation before and after, files copied and deleted.
   `build.shader_cache = private` starts from the shared one and keeps nothing, so a run can make its shaders cold without
   touching the shared cache: with `--set 'saved_settings.Advanced={"Shader Defines"="CS_COLD_SALT=<n>"}'` (a new `<n>` each run),
   every engine shader and DCLF stage misses the store, but the ORG setup and graph programs stay warm.
@@ -761,6 +787,9 @@ back recently, from sources close to the lead's), or start a new stage name: its
 back last (`status` shows each stage's generation; `<lab>\ShaderCaches\<stage>.json`'s time says when). Don't reuse an old
 stage name whose cache predates the current sources by days: pick a new name instead. Keep `build.shader_cache` at its default
 (`warm`); `cold` is only for runs that test compiling itself, and `private` for runs that must not change the shared cache.
+After a run that ran out of time while compiling, run again on the same stage: what it compiled is in the stage's cache already.
+Don't copy another stage's cache over it by hand: that throws those shaders away, and the next run compiles them again. A cache
+put there by hand shows in the next run's `cache.json` as one that names no run.
 A first run on a new stage should log "shader cache from stage ...'s shared one", not a long compile.
 
 **Builds.** Always build through `tools\lab-build.cmd`, run from the main checkout for any worktree:
@@ -774,6 +803,17 @@ It sets up the Visual Studio tools, waits while a timing hold is up (`hold wait`
 runs `cmake --build <dir> -j N -- -k 0` at below-normal priority and exits with cmake's code. `--configure` first runs
 `cmake --preset=Dev-Fast -B <dir> -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF`. A build that is already going
 when a hold is taken keeps going, at below-normal priority.
+
+One build runs in a build folder at a time. A second `lab-build` in the folder waits and says who it waits for. Two ninjas in one
+folder damage its dependency log (`.ninja_deps`), and every later build then compiles hundreds of files again. The lock is
+`<dir>.lock` beside the folder, held by Windows: it is free as soon as the last process of the build has ended, and the file
+that stays behind means nothing. Don't delete it to get past a waiting build. Killing the shell or `lab-build.cmd` does not stop
+the build; it goes on, and the next `lab-build` waits for it. To stop a build, stop its `python ...\lab-build.py` process: the
+rest ends with it. Don't run ninja or `cmake --build` in the folder by hand.
+
+Before it builds, `lab-build` checks the dependency log. It repairs a damaged one and prints `lab-build: repaired ...`, or deletes
+one it can't repair, and then that build compiles everything once. `seed-build.py` does the same to its copy, and it refuses to
+copy from or to a folder that a build is using.
 
 **Timing runs.** A config with `run.timing = true` (perf, pacing, crowd-anim, judder-walk, cadence, stall and census configs;
 `run.census` and `run.presents` imply it) takes the hold for its own length under its stage name (`--hold-owner NAME` or

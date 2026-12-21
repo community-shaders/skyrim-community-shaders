@@ -1,4 +1,4 @@
-# Frame placement with a held scene: the fight stopped and time held, volumetric fog on, then a shot every 60 frames, so a picture that
+# Frame placement with a held scene: AI and combat off and time held, volumetric fog on, then a shot every 60 frames, so a picture that
 # is wrong for seconds (a graph left on an older layout) shows apart from one wrong frame. Then one grid change and three more shots.
 # Compare a run with org.frame_placement on against one with it off. Compose it: native-vulkan+placement-hold.
 extends = ["base"]

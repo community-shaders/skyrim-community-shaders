@@ -10,7 +10,7 @@ CS_STALL_PROBE = "1"
 [run]
 timeout_s = 600
 
-# The suite's pinned scene (native-tour): god mode, AI and combat off (the save is a guard fight), 13:00 with time stopped, the
+# The suite's pinned scene (native-tour): god mode, AI and combat off, 13:00 with time stopped, the
 # weather locked, the Health Low tutorial closed, the save's place, then facing west.
 [[steps]]
 at = "world-ready"

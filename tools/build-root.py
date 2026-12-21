@@ -28,6 +28,7 @@ STARTF_USESTDHANDLES = 0x100
 JOB_LIMIT_KILL_ON_CLOSE = 0x2000
 JOB_EXTENDED_LIMIT_INFORMATION = 9
 INFINITE = 0xFFFFFFFF
+DUPLICATE_SAME_ACCESS = 2
 
 
 class StartupInfo(ctypes.Structure):
@@ -67,16 +68,39 @@ class JobLimits(ctypes.Structure):
 def inner(worktree, command):
     subprocess.check_call(["subst", DRIVE, worktree])
     os.chdir(DRIVE + "\\")
-    return subprocess.call(command)
+    # The command inherits the handles that run() gave this process.
+    return subprocess.call(command, close_fds=False)
 
 
-def main():
-    if len(sys.argv) > 3 and sys.argv[1] == "--inner":
-        return inner(sys.argv[2], sys.argv[3:])
-    if len(sys.argv) < 3:
-        print(__doc__, file=sys.stderr)
-        return 2
-    worktree = os.path.abspath(sys.argv[1])
+def make_job(kernel):
+    """A job that ends its processes when its last handle closes, which Windows does when this process ends in any way."""
+    kernel.CreateJobObjectW.restype = w.HANDLE
+    kernel.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+    kernel.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+    kernel.GetCurrentProcess.restype = w.HANDLE
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    job = kernel.CreateJobObjectW(None, None)
+    check(job)
+    limits = JobLimits(flags=JOB_LIMIT_KILL_ON_CLOSE)
+    check(kernel.SetInformationJobObject(job, JOB_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)))
+    return job
+
+
+def check(ok):
+    if not ok:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def end_children_with_this_process():
+    """Puts this process in such a job, for the processes it starts from now on. The job's handle stays open on purpose."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    job = make_job(kernel)
+    check(kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()))
+
+
+def run(worktree, command, inherit=()):
+    """Runs the command with the worktree at W:\\ and returns its exit code. The command and its children also hold the handles in
+    inherit, open, until they end."""
     if not os.path.isdir(worktree):
         print(f"build-root: no folder {worktree}", file=sys.stderr)
         return 2
@@ -86,29 +110,19 @@ def main():
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-    kernel.CreateJobObjectW.restype = w.HANDLE
-    kernel.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
-    kernel.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
     kernel.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
     kernel.ResumeThread.argtypes = [w.HANDLE]
     kernel.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
     kernel.GetExitCodeProcess.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
-    kernel.GetCurrentProcess.restype = w.HANDLE
+    kernel.DuplicateHandle.argtypes = [w.HANDLE, w.HANDLE, w.HANDLE, ctypes.POINTER(w.HANDLE), w.DWORD, w.BOOL, w.DWORD]
     kernel.GetPriorityClass.argtypes = [w.HANDLE]
     advapi.CreateProcessWithLogonW.argtypes = [
         w.LPCWSTR, w.LPCWSTR, w.LPCWSTR, w.DWORD, w.LPCWSTR, w.LPWSTR, w.DWORD,
         ctypes.c_void_p, w.LPCWSTR, ctypes.POINTER(StartupInfo), ctypes.POINTER(ProcessInfo),
     ]  # fmt: skip
 
-    def check(ok):
-        if not ok:
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    # Stopping this process stops the whole build: the job ends its processes when its last handle closes.
-    job = kernel.CreateJobObjectW(None, None)
-    check(job)
-    limits = JobLimits(flags=JOB_LIMIT_KILL_ON_CLOSE)
-    check(kernel.SetInformationJobObject(job, JOB_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)))
+    # Stopping this process stops the whole build.
+    job = make_job(kernel)
 
     startup = StartupInfo(cb=ctypes.sizeof(StartupInfo), flags=STARTF_USESTDHANDLES)
     startup.stdin, startup.stdout, startup.stderr = (msvcrt.get_osfhandle(fd) for fd in (0, 1, 2))
@@ -118,13 +132,13 @@ def main():
     # cl and link share a PDB server between processes; one started under another worktree's W: would open the wrong files.
     variables = dict(os.environ, _MSPDBSRV_ENDPOINT_=f"build-root-{os.getpid()}")
     environment = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in variables.items()) + "\0")
-    command = subprocess.list2cmdline([sys.executable, os.path.abspath(__file__), "--inner", worktree, *sys.argv[2:]])
+    line = subprocess.list2cmdline([sys.executable, os.path.abspath(__file__), "--inner", worktree, *command])
     # A process made for another logon session does not inherit the priority.
     flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | kernel.GetPriorityClass(kernel.GetCurrentProcess())
     process = ProcessInfo()
     check(
         advapi.CreateProcessWithLogonW(
-            "build", "local", "unused", LOGON_NETCREDENTIALS_ONLY, sys.executable, ctypes.create_unicode_buffer(command),
+            "build", "local", "unused", LOGON_NETCREDENTIALS_ONLY, sys.executable, ctypes.create_unicode_buffer(line),
             flags, environment, os.getcwd(), ctypes.byref(startup), ctypes.byref(process),
         )
     )  # fmt: skip
@@ -132,11 +146,26 @@ def main():
         error = ctypes.get_last_error()
         kernel.TerminateProcess(process.process, 1)
         raise ctypes.WinError(error)
+    # A process made for another logon session inherits no handles, so they are put into it before it runs.
+    this = kernel.GetCurrentProcess()
+    for handle in inherit:
+        check(kernel.DuplicateHandle(this, handle, process.process, ctypes.byref(w.HANDLE()), 0, True, DUPLICATE_SAME_ACCESS))
     kernel.ResumeThread(process.thread)
     kernel.WaitForSingleObject(process.process, INFINITE)
     code = w.DWORD()
     check(kernel.GetExitCodeProcess(process.process, ctypes.byref(code)))
+    # Ends what the command left running, such as a PDB server.
+    kernel.CloseHandle(job)
     return code.value
+
+
+def main():
+    if len(sys.argv) > 3 and sys.argv[1] == "--inner":
+        return inner(sys.argv[2], sys.argv[3:])
+    if len(sys.argv) < 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return run(os.path.abspath(sys.argv[1]), sys.argv[2:])
 
 
 if __name__ == "__main__":
