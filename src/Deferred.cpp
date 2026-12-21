@@ -739,6 +739,11 @@ bool Deferred::GetDirectionalShadowLightData(DirectionalShadowLightData& a_out)
 			DirectX::XMStoreFloat4x4(&dd.ShadowProj[i], proj);
 			DirectX::XMStoreFloat4x4(&dd.InvShadowProj[i], DirectX::XMMatrixInverse(nullptr, proj));
 		}
+		constexpr auto distant = std::size(dd.ShadowProj);
+		if (set->sun.maps > distant && set->sun.descriptors.size() > distant) {
+			dd.DistantEndSplit = set->sun.end[distant];
+			std::memcpy(&dd.DistantShadowProj, set->sun.descriptors[distant].lightTransform.data(), sizeof(dd.DistantShadowProj));
+		}
 		a_out = dd;
 		return true;
 	}

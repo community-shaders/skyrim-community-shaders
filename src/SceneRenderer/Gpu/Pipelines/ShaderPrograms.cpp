@@ -473,8 +473,13 @@ namespace SceneRenderer
 			// The stage cache and the program builds hold each artifact; a second copy in the compiler would only double them.
 			request.keepInMemory = false;
 			request.includeDirectories = { kShaderDirectory };
-			for (const auto& [name, value] : SIE::ShaderCache::GetCompileDefines(a_lighting, a_pixel ? SIE::ShaderClass::Pixel : SIE::ShaderClass::Vertex, a_descriptor))
+			// The window caster bit is CS's own, so the engine's defines come from the technique without it.
+			const bool windowCaster = a_sourceName == kUtilitySourcePath && (a_descriptor & kShadowWindowCasterTechnique);
+			for (const auto& [name, value] : SIE::ShaderCache::GetCompileDefines(a_lighting, a_pixel ? SIE::ShaderClass::Pixel : SIE::ShaderClass::Vertex,
+					 a_descriptor & (windowCaster ? ~kShadowWindowCasterTechnique : ~0u)))
 				request.defines.push_back({ Widen(name), Widen(value) });
+			if (windowCaster)
+				request.defines.push_back({ L"INTERIOR_WINDOW_CASTER", L"1" });
 			const std::size_t communityShadersDefines = request.defines.size();
 			request.defines.push_back({ L"DCLF_ORG", L"1" });
 			// Both stages: the pixel stages also read a pulled draw's sequence by its instance (DCLFDrawSequence).

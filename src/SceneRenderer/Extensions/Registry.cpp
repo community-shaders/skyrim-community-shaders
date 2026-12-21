@@ -473,14 +473,21 @@ namespace SceneRenderer::Extensions
 		Api::ReferenceFactId AddReferenceFact(Lists& a_lists, std::string_view a_who, const Api::ReferenceFact& a_fact)
 		{
 			auto& rules = a_lists.lightingJoinRules;
-			if (a_fact.name.empty() || !a_fact.sample)
+			const bool valued = a_fact.value != nullptr;
+			if (a_fact.name.empty() || valued == (a_fact.sample != nullptr) || (valued ? a_fact.width == 0 || a_fact.width > 16 : a_fact.width != 1))
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete reference fact", a_who));
 			if (rules.factCount >= kReferenceFactSlots)
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s reference fact {} is one past kReferenceFactSlots: grow it first", a_who, a_fact.name));
-			const std::uint32_t index = rules.factCount++;
-			rules.facts[index] = { std::string(a_fact.name), a_fact.none, a_fact.sample };
-			rules.factsNone |= a_fact.none ? 1u << index : 0u;
-			return { index };
+			if (rules.factBits + a_fact.width > 32)
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s reference fact {} does not fit the node record's 32 fact bits", a_who, a_fact.name));
+			const std::uint32_t first = rules.factBits;
+			const std::uint32_t mask = (1u << a_fact.width) - 1u;
+			if (valued && (a_fact.noneValue & ~mask))
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s reference fact {} has a none value past its width", a_who, a_fact.name));
+			rules.facts[rules.factCount++] = { std::string(a_fact.name), a_fact.none, a_fact.sample, a_fact.value, first, a_fact.width };
+			rules.factBits += a_fact.width;
+			rules.factsNone |= (valued ? a_fact.noneValue : (a_fact.none ? 1u : 0u)) << first;
+			return { first, a_fact.width };
 		}
 
 		/** @brief Adds a_bits. */
@@ -511,6 +518,23 @@ namespace SceneRenderer::Extensions
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s Lighting object flag {:#x} is one past kLightingObjectFlagSlots: grow it first", a_who,
 					a_flag.objectFlag));
 			rules.objectFlags[rules.objectFlagCount++] = a_flag;
+		}
+
+		/** @brief Adds a_bit. */
+		void AddFeatureObjectBit(Lists& a_lists, std::string_view a_who, const Api::FeatureObjectBit& a_bit)
+		{
+			auto& rules = a_lists.lightingJoinRules;
+			// Below 1 << 8: the CPU pipeline's Sun lanes carry the exclusions in 8 lane flag bits (Direct::kLaneSunCasterExclusionMask).
+			if (!std::has_single_bit(a_bit.bit) || a_bit.bit >= (1u << 8) || !a_bit.applies)
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete feature object bit", a_who));
+			if (rules.featureBitsTaken & a_bit.bit)
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s feature object bit {:#x} is another registration's", a_who, a_bit.bit));
+			if (rules.featureBitCount >= kFeatureObjectBitSlots)
+				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s feature object bit {:#x} is one past kFeatureObjectBitSlots: grow it first", a_who, a_bit.bit));
+			rules.featureBits[rules.featureBitCount++] = a_bit;
+			rules.featureBitsTaken |= a_bit.bit;
+			if (a_bit.excludesSunCasters)
+				rules.sunCasterExclusions |= a_bit.bit;
 		}
 
 		/** @brief Adds a_rules' masks and derivePass. */
@@ -1211,6 +1235,7 @@ namespace SceneRenderer::Extensions
 
 			void RegisterPropertyBits(const Api::PropertyBits& a_bits) override { AddPropertyBits(lists, feature, a_bits); }
 			void RegisterLightingObjectFlag(const Api::LightingObjectFlag& a_flag) override { AddLightingObjectFlag(lists, feature, a_flag); }
+			void RegisterFeatureObjectBit(const Api::FeatureObjectBit& a_bit) override { AddFeatureObjectBit(lists, feature, a_bit); }
 
 			void RegisterLightingKeyBits(const Api::LightingKeyBits& a_bits) override
 			{

@@ -124,6 +124,9 @@ namespace DCLF::Schedule
 			"shadows.index-pool",
 			"shadows.caster-rows",
 			"shadows.build-draws",
+			// Interior Sun's window entry maps, then the sun cascades' depth from them, before any caster draws.
+			"interior-sun.window-entries",
+			"interior-sun.window-depth",
 			"shadows.view",
 			"shadows.cull-counters",
 			"core.shadow-direct",

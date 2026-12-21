@@ -503,6 +503,12 @@ namespace SceneRenderer
 		 */
 		std::uint32_t ShadowRasterStateId(const D3D11_RASTERIZER_DESC& a_desc, std::uint32_t a_renderMode);
 
+		/**
+		 * @brief Render thread. The id of a_state's window-clip twin: the same rasterizer state, whose pipelines draw with the program
+		 * that clips casters sunward of an Interior Sun window pane. 0 when a_state is not a registered id.
+		 */
+		std::uint32_t ShadowWindowClipTwin(std::uint32_t a_state);
+
 		/** @brief How many shadow rasterizer states are registered, ids 1 to this. */
 		std::uint32_t ShadowRasterStateCount() const;
 

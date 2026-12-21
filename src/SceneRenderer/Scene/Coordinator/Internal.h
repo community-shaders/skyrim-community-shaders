@@ -180,13 +180,13 @@ namespace SceneRenderer
 		// Only the columns the accumulator patch can change. It never writes placement, geometry, bones, wetness or shadow inputs.
 		struct AccumulateSnapshot
 		{
-			std::uint32_t flags, material, pipeline, drawPipeline, extras;
+			std::uint32_t flags, featureBits, material, pipeline, drawPipeline, extras;
 			ObjectAncestorValue ancestorValue;
 			float fade;
 			std::uint8_t resident;
 
 			AccumulateSnapshot(const Coordinator::Tables& a_tables, std::uint32_t a_slot) :
-				flags(a_tables.objects[a_slot].flags), material(a_tables.objects[a_slot].materialIndex),
+				flags(a_tables.objects[a_slot].flags), featureBits(a_tables.featureBits[a_slot]), material(a_tables.objects[a_slot].materialIndex),
 				pipeline(a_tables.objects[a_slot].pipelineIndex), drawPipeline(a_tables.draws[a_slot].pipelineIndex),
 				extras(a_tables.extraOffset[a_slot]), ancestorValue(a_tables.ancestorValue[a_slot]), fade(a_tables.fadeDistance[a_slot]),
 				resident(a_tables.residentSlot[a_slot])
@@ -197,7 +197,7 @@ namespace SceneRenderer
 				auto differs = [](const auto& a, const auto& b) { return std::memcmp(&a, &b, sizeof(a)) != 0; };
 				const auto& object = a_tables.objects[a_slot];
 				std::uint32_t causes = 0;
-				if (flags != object.flags || material != object.materialIndex || pipeline != object.pipelineIndex ||
+				if (flags != object.flags || featureBits != a_tables.featureBits[a_slot] || material != object.materialIndex || pipeline != object.pipelineIndex ||
 					drawPipeline != a_tables.draws[a_slot].pipelineIndex || differs(fade, a_tables.fadeDistance[a_slot]))
 					causes |= kChangeBindings;
 				if (differs(ancestorValue, a_tables.ancestorValue[a_slot]))

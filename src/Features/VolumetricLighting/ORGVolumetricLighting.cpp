@@ -7,6 +7,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Feature.h"
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
 #include "Features/CloudShadows.h"
 #include "Features/CloudShadows/ORGCloudShadows.h"
 #include "EnginePorts/Textures/GpuTextures.h"
@@ -129,6 +130,12 @@ namespace
 		Handle shadowHeights, cloudShadows;
 		Handle cloudShadowVolume, cloudShadowMean;
 	};
+	/** @brief The generate's block with INTERIOR_SUN_WINDOWS, which adds Interior Sun's window entry maps. */
+	struct WindowGenerateBlock
+	{
+		GenerateBlock generate;
+		Handle windowEntries[DCLF::Integrations::InteriorSun::WindowEntries::kCascades];
+	};
 	struct RaymarchBlock
 	{
 		Handle density;
@@ -147,7 +154,7 @@ namespace
 		Handle depthSampler, previousSampler, volumeSampler, noiseGradientSampler, motionVectorsSampler, previousDepthSampler;
 		ShaderBindings::Latch constants;
 	};
-	static_assert(sizeof(NoiseBlock) == 12 && sizeof(GenerateBlock) == 68 && sizeof(RaymarchBlock) == 12 && sizeof(BlurBlock) == 36 && sizeof(ApplyBlock) == 72);
+	static_assert(sizeof(NoiseBlock) == 12 && sizeof(GenerateBlock) == 68 && sizeof(WindowGenerateBlock) == 80 && sizeof(RaymarchBlock) == 12 && sizeof(BlurBlock) == 36 && sizeof(ApplyBlock) == 72);
 
 	/** @brief An engine sampler by its shadow state address and filter modes. */
 	struct SamplerModes
@@ -300,6 +307,7 @@ namespace
 		rhi::Format outputFormat = rhi::Format::Unknown;
 		// The feature is off, so it is the engine's own VL: no feature define, no Terrain or Cloud Shadows input, the engine's volume size.
 		bool vanilla = false;
+		bool windows = false;  // the generate reads Interior Sun's window entry maps (INTERIOR_SUN_WINDOWS)
 		// Taken at a graph build, because the engine fills its table after CS's Setup.
 		std::map<SamplerModes, org::OwnedDescriptorBinding> samplers;
 		// The null descriptor, which the generate reads for the clouds' shadow volume and mean while they are not on the graph.
@@ -316,6 +324,7 @@ namespace
 		ID3D11ShaderResourceView* noiseGradient = nullptr;
 		std::string shadowHeights, cloudShadows;  // published ids, empty for none
 		bool clouds = false;                      // the clouds' shadow volume and its mean, by id
+		bool windows = false;                     // Interior Sun's window entry maps, by id
 		friend bool operator==(const VLInputs&, const VLInputs&) = default;
 	};
 
@@ -334,6 +343,7 @@ namespace
 		FrameAnchors::Texture motionVectors, depth, previousDepth, shadowmap, shadowmapVL, noiseGradient;
 		std::string shadowHeights, cloudShadows;
 		bool clouds = false;
+		bool windows = false;
 		// The density volume, a transient of this registration: the generate writes it and the raymarch and the apply read it
 		// in the same run, so its builds alias it.
 		std::shared_ptr<GraphResources::Texture3D> volume;
@@ -710,6 +720,7 @@ struct ORGVolumetricLighting::Impl
 		// since they write it after the generate. Until a cloud run wrote them the generate reads the null texture, which is no cloud.
 		const auto& physicalSky = globals::features::physicalSky;
 		seen.clouds = !fixed->vanilla && physicalSky.loaded && physicalSky.VolumetricCloudsEnabled() && ORGVolumetricClouds::OutputsWritten();
+		seen.windows = DCLF::Integrations::InteriorSun::WindowEntries::Declared();
 		observed.Observe(seen);
 	}
 
@@ -751,6 +762,7 @@ struct ORGVolumetricLighting::Impl
 		made->shadowHeights = inputs.shadowHeights;
 		made->cloudShadows = inputs.cloudShadows;
 		made->clouds = inputs.clouds;
+		made->windows = inputs.windows;
 
 		// Passes bind this registration's volume. The registration holds it for as long as its passes live.
 		auto* twin = made->volume.get();
@@ -778,14 +790,23 @@ struct ORGVolumetricLighting::Impl
 				return nullptr;
 			}
 			const auto feature = [](const std::string& a_id) { return a_id.empty() ? AnchorPasses::Bind::Unused() : AnchorPasses::Bind::Published(a_id); };
+			// The entry maps are one texel outside an interior with mapped windows, which reads as none, as the null texture does.
+			const auto window = [&](std::uint32_t a_cascade) {
+				return shared->windows ? AnchorPasses::Bind::Published(DCLF::Integrations::InteriorSun::WindowEntries::kEntryIds[a_cascade]) :
+				                         AnchorPasses::Bind::Handle(fixed->null.index);
+			};
 			const auto cloud = [&](const std::string& a_id) { return a_id.empty() ? AnchorPasses::Bind::Handle(fixed->null.index) : AnchorPasses::Bind::Published(a_id); };
+			std::vector<AnchorPasses::Bind> bindings{ AnchorPasses::Bind::Shared(), samplers[0], samplers[1], samplers[2], AnchorPasses::Bind::SrvArray(shared->shadowmap),
+				AnchorPasses::Bind::SrvArray(shared->shadowmapVL), AnchorPasses::Bind::Srv(fixed->noiseVolume->Graph()), AnchorPasses::Bind::Uav(*twin),
+				AnchorPasses::Bind::Latch(offsetof(LatchData, generate)), feature(shared->shadowHeights), feature(shared->cloudShadows), cloud(cloudIds[0]),
+				cloud(cloudIds[1]) };
+			if (fixed->windows)
+				for (std::uint32_t c = 0; c < DCLF::Integrations::InteriorSun::WindowEntries::kCascades; ++c)
+					bindings.push_back(window(c));
 			return MakeStep(*shared, kGenerateEntry, "generate", [&](AnchorPasses::Builder& a_builder) {
 				a_builder.Add(AnchorPasses::Dispatch{ .name = "generate",
 					.program = fixed->generate.Get(),
-					.bindings = { AnchorPasses::Bind::Shared(), samplers[0], samplers[1], samplers[2], AnchorPasses::Bind::SrvArray(shared->shadowmap),
-						AnchorPasses::Bind::SrvArray(shared->shadowmapVL), AnchorPasses::Bind::Srv(fixed->noiseVolume->Graph()), AnchorPasses::Bind::Uav(*twin),
-						AnchorPasses::Bind::Latch(offsetof(LatchData, generate)), feature(shared->shadowHeights), feature(shared->cloudShadows),
-						cloud(cloudIds[0]), cloud(cloudIds[1]) },
+					.bindings = bindings,
 					.gate = kGenerateEntry });
 			});
 		});
@@ -1195,6 +1216,7 @@ void ORGVolumetricLighting::Setup()
 
 		// Same defines as the D3D11 builds. With the feature off the engine's shaders get no feature define.
 		fixed->vanilla = !FeatureOn();
+		fixed->windows = !fixed->vanilla && globals::features::interiorSun.HasShaderDefine(RE::BSShader::Type::ImageSpace) && globals::features::interiorSun.loaded;
 		auto defines = fixed->vanilla ? std::vector<std::pair<std::string, std::string>>{} : FeatureDefines();
 		auto computeDefines = defines;
 		computeDefines.emplace_back("CSHADER", "");
@@ -1203,7 +1225,7 @@ void ORGVolumetricLighting::Setup()
 				ComputeProgram::Desc{ .source = a_source, .constantWords = a_words, .defines = AnchorPasses::Defines(computeDefines) });
 		};
 		fixed->noise = compute("ISPerlinNoiseCS.hlsl", ShaderBindings::Words<NoiseBlock>());
-		fixed->generate = compute("ISVolumetricLightingGenerateCS.hlsl", ShaderBindings::Words<GenerateBlock>());
+		fixed->generate = compute("ISVolumetricLightingGenerateCS.hlsl", fixed->windows ? ShaderBindings::Words<WindowGenerateBlock>() : ShaderBindings::Words<GenerateBlock>());
 		fixed->raymarch = compute("ISVolumetricLightingRaymarchCS.hlsl", ShaderBindings::Words<RaymarchBlock>());
 		fixed->blurH = compute("ISVolumetricLightingBlurHCS.hlsl", ShaderBindings::Words<BlurBlock>());
 		fixed->blurV = compute("ISVolumetricLightingBlurVCS.hlsl", ShaderBindings::Words<BlurBlock>());

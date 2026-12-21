@@ -268,6 +268,9 @@ namespace SceneRenderer
 		std::vector<std::uint8_t> hasFadeNode;  // parallel to objects
 		// Meaningless without kObjectFadeTest. Positive values scale with the camera's LOD factor, negative ones do not.
 		std::vector<float> fadeDistance;  // parallel to objects
+		// Features' own per-object bits (Api::FeatureObjectBit), written by the Lighting join beside the object flags, whose bits are
+		// all taken. Features/Manifest.cpp checks the owners.
+		std::vector<std::uint32_t> featureBits;  // parallel to objects
 		std::vector<std::uint8_t> residentSlot;  // parallel to objects
 		// Written by CommitSet alone, and every build selects by it. kObjectMember is the main phase's copy for the GPU.
 		std::vector<std::uint8_t> setPhases;  // parallel to objects
@@ -324,6 +327,7 @@ namespace SceneRenderer
 			ID3D11ShaderResourceView* shadowDiffuse = nullptr;
 			const RE::BSShaderMaterial* shadowMaterial = nullptr;
 			float fadeDistance = 0.0f;
+			std::uint32_t featureBits = 0;
 			std::uint32_t boneOffset = 0, boneRows = 0, extraOffset = kNoExtraRows, shadowTechnique = 0, streamRow = kNoStreamRow;
 			std::array<std::uint32_t, kOcclusionViews> occlusionTechnique{};
 			std::uint32_t sceneFlags = 0;

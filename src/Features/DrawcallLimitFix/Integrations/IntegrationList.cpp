@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Integrations/ExtendedTranslucency/ExtendedTranslucency.h"
 #include "Features/DrawcallLimitFix/Integrations/IBL/IBL.h"
 #include "Features/DrawcallLimitFix/Integrations/ImprovedCamera/ImprovedCamera.h"
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/InteriorSun.h"
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LightLimitFix.h"
 #include "Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h"
 #include "Features/DrawcallLimitFix/Integrations/PhysicalSky/PhysicalSky.h"
@@ -54,6 +55,7 @@ namespace DCLF::Integrations
 			PhysicalSky::Integration(),
 			ScreenSpaceShadows::Integration(),
 			ImprovedCamera::Integration(),
+			InteriorSun::Integration(),
 		};
 		return kIntegrations;
 	}

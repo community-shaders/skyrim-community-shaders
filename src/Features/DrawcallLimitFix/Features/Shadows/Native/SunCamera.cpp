@@ -645,6 +645,49 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 		float maxZ = kFloatLowest;
 	};
 
+	/** @brief A cascade's held extent while the fit holds cascades (SetSunCascadeHold). Game side. */
+	struct HeldCascade
+	{
+		bool valid = false;
+		float halfX = 0.0f, halfY = 0.0f;
+	};
+	std::array<HeldCascade, kMaxCascades> heldCascades{};
+	bool (*cascadeHold)() = nullptr;
+
+	/**
+	 * @brief Holds a cascade's extent and moves its box by whole texels of it, so a moving or turning camera neither changes the texel
+	 * size nor slides the map by part of a texel. The basis is already the sun's alone (sunUp), so it does not turn with the camera.
+	 * The held extent grows with headroom and shrinks only once it is well past what the slice needs.
+	 */
+	void HoldBounds(HeldCascade& a_held, Bounds& a_bounds, const RE::NiMatrix3& a_w, const RE::NiPoint3& a_reference, float a_resolution)
+	{
+		constexpr float kExtentPadding = 1.1f;
+		constexpr float kExtentSlack = 1.25f;
+		// The held box has to contain the slice's, plus a texel for the snap.
+		const float needX = (a_bounds.maxX - a_bounds.minX) * kHalf * (1.0f + kTwo / a_resolution);
+		const float needY = (a_bounds.maxY - a_bounds.minY) * kHalf * (1.0f + kTwo / a_resolution);
+		if (!(needX > 0.0f) || !(needY > 0.0f) || !std::isfinite(needX) || !std::isfinite(needY)) {
+			a_held.valid = false;
+			return;
+		}
+		if (!a_held.valid || !(a_held.halfX >= needX) || a_held.halfX > needX * kExtentSlack)
+			a_held.halfX = needX * kExtentPadding;
+		if (!a_held.valid || !(a_held.halfY >= needY) || a_held.halfY > needY * kExtentSlack)
+			a_held.halfY = needY * kExtentPadding;
+		a_held.valid = true;
+		// The camera's x is its right axis (column 2) and its y its up axis (column 1). Snap the box's centre in world terms.
+		const float originX = a_w.entry[0][2] * a_reference.x + a_w.entry[1][2] * a_reference.y + a_w.entry[2][2] * a_reference.z;
+		const float originY = a_w.entry[0][1] * a_reference.x + a_w.entry[1][1] * a_reference.y + a_w.entry[2][1] * a_reference.z;
+		const float texelX = kTwo * a_held.halfX / a_resolution;
+		const float texelY = kTwo * a_held.halfY / a_resolution;
+		const float x = std::round((originX + (a_bounds.minX + a_bounds.maxX) * kHalf) / texelX) * texelX - originX;
+		const float y = std::round((originY + (a_bounds.minY + a_bounds.maxY) * kHalf) / texelY) * texelY - originY;
+		a_bounds.minX = x - a_held.halfX;
+		a_bounds.maxX = x + a_held.halfX;
+		a_bounds.minY = y - a_held.halfY;
+		a_bounds.maxY = y + a_held.halfY;
+	}
+
 	float MinOf(float a_value, float a_current)
 	{
 		const float t = a_value < a_current ? a_value : a_current;
@@ -858,6 +901,7 @@ namespace DCLF::Features::Shadows::Native
 			Descriptor* descriptors = a_light.GetRuntimeData().shadowmapDescriptors.data();
 			std::array<RE::NiPoint3, kHullPoints> screen{};  // kept across cascades: a failed projection keeps the slot's last value
 			float start = nearDistance;
+			const bool hold = cascadeHold && cascadeHold();
 
 			for (std::uint32_t i = 0; i < cascades; ++i) {
 				Descriptor& desc = descriptors[i];
@@ -921,7 +965,12 @@ namespace DCLF::Features::Shadows::Native
 				Fields(desc.port).right = static_cast<std::int32_t>(resolution);
 				Fields(desc.port).bottom = 0;
 				Fields(desc.port).top = static_cast<std::int32_t>(resolution);
-				if (!fullViewPort)
+				// A held cascade fills the whole map: its texel size is the held extent's.
+				if (hold)
+					HoldBounds(heldCascades[i], bounds, w, snapped, resolutionF);
+				else
+					heldCascades[i].valid = false;
+				if (!fullViewPort && !(hold && heldCascades[i].valid))
 					FitViewport(desc, bounds, resolutionF, inverseResolution);
 				SetViewFrustum(cam, MakeFrustum(bounds.minX, bounds.maxX, bounds.maxY, bounds.minY, depthNear, depthFar));
 				const float portRight = static_cast<float>(static_cast<std::uint32_t>(Fields(desc.port).right)) * inverseResolution;
@@ -1122,6 +1171,8 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 
 namespace DCLF::Features::Shadows::Native
 {
+	void SetSunCascadeHold(bool (*a_hold)()) { SunCameraImpl::cascadeHold = a_hold; }
+
 	void ReadSunFitGlobals(float& a_viewShadowDistance, std::uint32_t& a_resolution)
 	{
 		const auto& data = SunCameraImpl::Data();

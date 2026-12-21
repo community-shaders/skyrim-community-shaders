@@ -1503,18 +1503,37 @@ namespace SceneRenderer::WriterPublish
 			shard.materials.erase(it);
 	}
 
+	namespace
+	{
+		/** @brief Under a_shard's lock. */
+		bool ReadTexcoords(const Objects::TexcoordShard& a_shard, const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips,
+			std::array<float, 4>& a_out)
+		{
+			const auto it = a_shard.materials.find(a_material);
+			if (it == a_shard.materials.end()) {
+				Objects::g_texcoordMissing.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+			std::memcpy(a_out.data(), Objects::TexcoordRecordAt(it->second, a_flips).values[a_buffer & 1], sizeof(float) * 4);
+			Objects::g_texcoordReads.fetch_add(1, std::memory_order_relaxed);
+			return true;
+		}
+	}
+
 	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out)
 	{
 		auto& shard = Objects::TexcoordShardOf(a_material);
 		std::scoped_lock guard(shard.lock);
-		const auto it = shard.materials.find(a_material);
-		if (it == shard.materials.end()) {
-			Objects::g_texcoordMissing.fetch_add(1, std::memory_order_relaxed);
-			return false;
-		}
-		std::memcpy(a_out.data(), Objects::TexcoordRecordAt(it->second, a_flips).values[a_buffer & 1], sizeof(float) * 4);
-		Objects::g_texcoordReads.fetch_add(1, std::memory_order_relaxed);
-		return true;
+		return ReadTexcoords(shard, a_material, a_buffer, a_flips, a_out);
+	}
+
+	TexcoordRead TryTexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out)
+	{
+		auto& shard = Objects::TexcoordShardOf(a_material);
+		std::unique_lock guard(shard.lock, std::try_to_lock);
+		if (!guard)
+			return TexcoordRead::Busy;
+		return ReadTexcoords(shard, a_material, a_buffer, a_flips, a_out) ? TexcoordRead::Read : TexcoordRead::NotHeld;
 	}
 
 	bool TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material)

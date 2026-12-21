@@ -1,8 +1,13 @@
 #include "InteriorSun.h"
 #include "InteriorSunOpenings.h"
+#include "InteriorSunWindows.h"
+
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
 
 #include "Buffer.h"
 #include "I18n/I18n.h"
+#include "Menu.h"
+#include "Menu/ThemeManager.h"
 #include "EnginePorts/Engine.h"
 #include "Profiler.h"
 #include "SceneRenderer/EngineAccess/EngineReleases.h"
@@ -14,6 +19,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include "Utils/Game.h"
+#include "Utils/Switches.h"
 
 #define I18N_KEY_PREFIX "feature.interior_sun."
 
@@ -49,6 +55,7 @@ namespace
 		RE::NiSourceTexturePtr mask;
 		bool useDiffuseMask{};
 		bool transmitOnly{};
+		std::uint8_t code{};  // InteriorSunWindows::RuleCode
 		std::optional<std::vector<std::string>> whitelist;
 		std::vector<std::string> blacklist;
 
@@ -99,6 +106,14 @@ namespace
 	struct WindowState
 	{
 		std::unordered_map<std::string, WindowTextureRule> masks;
+		// DCLF's view of the rules, built with them at DataLoaded and read-only after: each rule's source diffuse texture (held so its
+		// view stays the one materials bind), the views a pane draws by, and the listed rules by mesh group.
+		std::vector<RE::NiSourceTexturePtr> diffuses;
+		std::unordered_map<const ID3D11ShaderResourceView*, InteriorSunWindows::PaneTexture> paneTextures;
+		std::unordered_map<std::string, std::uint8_t> meshClasses;  // by mesh path; a mesh no list names is class 0
+		std::array<std::bitset<InteriorSunWindows::kMeshClasses>, InteriorSunWindows::kRuleCodes> passes;  // by rule code, then mesh class
+		std::bitset<InteriorSunWindows::kRuleCodes> transmitCodes;
+		std::vector<std::string> inexactRules;
 		std::vector<Pane> panes;
 		std::unordered_map<RE::FormID, LoadedReference> references;
 		std::unordered_set<const RE::BSGeometry*> geometries;
@@ -656,6 +671,12 @@ void InteriorSun::InstallWindowGlowHooks()
 	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
 }
 
+void InteriorSun::InstallWindowShadowHooks()
+{
+	if (InteriorSunWindows::Wanted())
+		stl::write_vfunc<0x25, StartShadowCamera>(RE::VTABLE_BSShaderAccumulator[0]);
+}
+
 void InteriorSun::LoadWindowTextures()
 {
 	auto path = Util::PathHelpers::GetCommunityShaderPath() / "InteriorSun" / "InteriorSunWindows.json";
@@ -711,6 +732,152 @@ void InteriorSun::LoadWindowTextures()
 		windows.masks.emplace(key, std::move(rule));
 	}
 	logger::info("[Interior Sun] Loaded {} window texture mappings", windows.masks.size());
+	if (InteriorSunWindows::Wanted())
+		IndexWindowRules();
+}
+
+void InteriorSun::SetupResources()
+{
+	if (InteriorSunWindows::Wanted())
+		DCLF::Integrations::InteriorSun::WindowEntries::Setup();
+}
+
+void InteriorSun::IndexWindowRules()
+{
+	namespace W = InteriorSunWindows;
+	std::vector<std::pair<const std::string*, WindowTextureRule*>> rules;
+	for (auto& [key, rule] : windows.masks)
+		rules.emplace_back(&key, &rule);
+	std::ranges::sort(rules, [](const auto& a, const auto& b) { return *a.first < *b.first; });
+
+	// Codes: listed rules take one each in path order until the shared codes.
+	std::vector<std::pair<const std::string*, WindowTextureRule*>> listed;
+	std::uint32_t nextCode = W::kRuleCodeFirstListed;
+	for (auto& [key, rule] : rules) {
+		if (!rule->whitelist && rule->blacklist.empty()) {
+			rule->code = static_cast<std::uint8_t>(rule->transmitOnly ? W::kRuleCodeTransmitUnlisted : 1u);
+			continue;
+		}
+		listed.emplace_back(key, rule);
+		if (nextCode < W::kRuleCodeShared) {
+			rule->code = static_cast<std::uint8_t>(nextCode++);
+		} else {
+			rule->code = static_cast<std::uint8_t>(rule->transmitOnly ? W::kRuleCodeSharedTransmit : W::kRuleCodeShared);
+			windows.inexactRules.push_back(*key);
+		}
+		windows.transmitCodes[rule->code] = rule->transmitOnly;
+	}
+	windows.transmitCodes[W::kRuleCodeTransmitUnlisted] = true;
+	windows.transmitCodes[W::kRuleCodeSharedTransmit] = true;
+
+	// Mesh classes: meshes that pass the same listed rules share a class. Class 0 is what a mesh no list names passes.
+	const auto passesOf = [&](const std::string& a_mesh) {
+		std::vector<bool> passes(listed.size());
+		for (std::size_t r = 0; r < listed.size(); ++r)
+			passes[r] = listed[r].second->Matches(a_mesh);
+		return passes;
+	};
+	std::set<std::string> named;
+	for (const auto& [key, rule] : listed) {
+		if (rule->whitelist)
+			named.insert(rule->whitelist->begin(), rule->whitelist->end());
+		named.insert(rule->blacklist.begin(), rule->blacklist.end());
+	}
+	std::map<std::vector<bool>, std::uint8_t> classes{ { passesOf({}), std::uint8_t(0) } };
+	std::vector<std::vector<bool>> classPasses{ passesOf({}) };
+	for (const auto& mesh : named) {
+		auto passes = passesOf(mesh);
+		auto it = classes.find(passes);
+		if (it == classes.end()) {
+			if (classPasses.size() == W::kMeshClasses) {
+				// Past the last class, the last class passes what any of its meshes passes.
+				auto& last = classPasses.back();
+				for (std::size_t r = 0; r < passes.size(); ++r)
+					if (passes[r] != last[r]) {
+						last[r] = last[r] || passes[r];
+						windows.inexactRules.push_back(*listed[r].first);
+					}
+				windows.meshClasses.emplace(mesh, std::uint8_t(W::kMeshClasses - 1));
+				continue;
+			}
+			it = classes.emplace(passes, static_cast<std::uint8_t>(classPasses.size())).first;
+			classPasses.push_back(std::move(passes));
+		}
+		if (it->second != 0)
+			windows.meshClasses.emplace(mesh, it->second);
+	}
+	windows.passes[1].set();
+	windows.passes[W::kRuleCodeTransmitUnlisted].set();
+	for (std::size_t c = 0; c < classPasses.size(); ++c)
+		for (std::size_t r = 0; r < listed.size(); ++r)
+			if (classPasses[c][r])
+				windows.passes[listed[r].second->code][c] = true;
+	std::ranges::sort(windows.inexactRules);
+	windows.inexactRules.erase(std::ranges::unique(windows.inexactRules).begin(), windows.inexactRules.end());
+	if (!windows.inexactRules.empty())
+		logger::warn("[Interior Sun] Drawcall Limit Fix applies the mesh lists of {} window rules inexactly: a pane passes when its mesh passes any rule sharing its code or class",
+			windows.inexactRules.size());
+
+	// The diffuse a material binds is the texture the engine loaded from a rule's path, or from its PBR twin.
+	for (auto& [key, rule] : rules) {
+		constexpr std::string_view textures = "textures/";
+		for (const auto& path : { *key, "textures/pbr/" + key->substr(textures.size()) }) {
+			auto file = std::filesystem::path(path).make_preferred().string();
+			RE::NiPointer<RE::NiTexture> texture;
+			if (RE::BSResourceNiBinaryStream(file).good())
+				RE::BSShaderManager::GetTexture(file.c_str(), true, texture, false);
+			if (!texture || texture->GetRTTI() != globals::rtti::NiSourceTextureRTTI.get())
+				continue;
+			auto* diffuse = static_cast<RE::NiSourceTexture*>(texture.get());
+			auto* mask = rule->useDiffuseMask ? diffuse : rule->mask.get();
+			auto* diffuseView = diffuse->rendererTexture ? REX::W32::AsReal(diffuse->rendererTexture->resourceView) : nullptr;
+			auto* maskView = mask && mask->rendererTexture ? REX::W32::AsReal(mask->rendererTexture->resourceView) : nullptr;
+			if (!diffuseView || !maskView)
+				continue;
+			windows.diffuses.emplace_back(diffuse);
+			windows.paneTextures.emplace(diffuseView, InteriorSunWindows::PaneTexture{ .mask = maskView, .transmitOnly = rule->transmitOnly });
+		}
+	}
+}
+
+namespace InteriorSunWindows
+{
+	bool Wanted()
+	{
+		static const bool wanted = Switches::On("CS_INTERIOR_SUN_WINDOWS");
+		return wanted;
+	}
+
+	std::uint32_t RuleCode(const RE::BSShaderProperty& a_property)
+	{
+		if (windows.masks.empty() || !a_property.material)
+			return 0;
+		RE::NiSourceTexture* diffuse{};
+		const auto* rule = FindWindowTexture(a_property.material, diffuse);
+		return rule ? rule->code : 0u;
+	}
+
+	bool TransmitOnly(std::uint32_t a_code) { return a_code < kRuleCodes && windows.transmitCodes[a_code]; }
+
+	std::uint32_t MeshClassOf(const RE::TESObjectREFR& a_reference)
+	{
+		if (windows.meshClasses.empty())
+			return 0;
+		const auto it = windows.meshClasses.find(MeshPath(const_cast<RE::TESObjectREFR*>(&a_reference)));
+		return it != windows.meshClasses.end() ? it->second : 0u;
+	}
+
+	bool Passes(std::uint32_t a_code, std::uint32_t a_class) { return a_code < kRuleCodes && a_class < kMeshClasses && windows.passes[a_code][a_class]; }
+
+	const PaneTexture* PaneTextureOf(const ID3D11ShaderResourceView* a_diffuse)
+	{
+		const auto it = windows.paneTextures.find(a_diffuse);
+		return it != windows.paneTextures.end() ? &it->second : nullptr;
+	}
+
+	bool HasRules() { return !windows.masks.empty(); }
+
+	const std::vector<std::string>& InexactRules() { return windows.inexactRules; }
 }
 
 void InteriorSun::OnShaderSourceChanged(const std::filesystem::path&)
@@ -768,8 +935,10 @@ void InteriorSun::PreShadowMaps()
 	auto cell = globals::game::tes ? globals::game::tes->interiorCell : nullptr;
 	if (IsInteriorWithSun(cell))
 		ApplyInteriorShadowDistance();
-	// The graph modes' Lighting and shadow passes are Drawcall Limit Fix's, which read no window maps (WindowShadow.hlsli is a stub
-	// in their builds), so the scan and the window rasterization run on D3D11 only.
+	if (!InteriorSunWindows::Wanted())
+		return;
+	// The graph modes' window maps are Drawcall Limit Fix's (DCLF::Integrations::InteriorSun::WindowEntries), so the scan and the
+	// window rasterization here run on D3D11 only.
 	if ((windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() ||
 		!globals::state->ShaderEnabled(RE::BSShader::Type::Utility) || RenderGraph::Engine::GraphMode()) {
 		if (windows.cell)
@@ -849,6 +1018,8 @@ bool InteriorSun::ShouldSkipRenderPass(const RE::BSRenderPass* pass)
 
 void InteriorSun::PostShadowMaps()
 {
+	if (!InteriorSunWindows::Wanted())
+		return;
 	auto* preview = windows.preview.get();
 	if (preview)
 		for (auto& cascade : preview->cascades)
@@ -916,6 +1087,10 @@ namespace
 		.count = [] { return H::Count{ .items = static_cast<std::uint32_t>(windows.references.size() + windows.panes.size()) }; },
 		.holds = "the mapped windows' cell references, pane geometry and opening shell", .end = [] { ReleaseWindowObjects(); },
 		.endSide = H::Side::Render });
+	// The rules' masks and source diffuses, loaded at DataLoaded so a material's diffuse view finds its pane mask.
+	[[maybe_unused]] const bool g_windowRuleHolders = H::Register({ .name = "InteriorSun.WindowRules", .bound = H::Bound::Process, .side = H::Side::Any,
+		.count = [] { return H::Count{ .items = static_cast<std::uint32_t>(windows.masks.size() + windows.diffuses.size()) }; },
+		.limit = "fixed: a mask and up to two diffuses per rule, loaded once", .holds = "the window rules' mask and diffuse textures" });
 }
 
 void InteriorSun::ClearShaderCache()
@@ -934,6 +1109,14 @@ void InteriorSun::DrawDebugSection()
 	Util::DebugSection section;
 	if (!section)
 		return;
+	if (const auto& inexact = InteriorSunWindows::InexactRules(); !inexact.empty()) {
+		const auto& theme = Menu::GetSingleton()->GetTheme();
+		ImGui::TextColored(theme.StatusPalette.Warning, T(TKEY("inexact_mesh_lists"),
+			"Drawcall Limit Fix applies the mesh lists of %u window rules inexactly: their panes pass when the mesh passes any rule sharing their code or class."),
+			unsigned(inexact.size()));
+		for (const auto& rule : inexact)
+			ImGui::BulletText("%s", rule.c_str());
+	}
 	section.Hint(T(TKEY("shadow_map_legend"), "Gray shows shadow depth. Orange marks detected openings and open parts of mapped windows."));
 	if (windows.receiverBound) {
 		if (!windows.preview)

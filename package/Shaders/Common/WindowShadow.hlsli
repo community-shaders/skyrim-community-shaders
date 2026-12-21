@@ -1,9 +1,9 @@
 #ifndef WINDOW_SHADOW_HLSLI
 #define WINDOW_SHADOW_HLSLI
 
-#if defined(CS_ORG_BINDLESS) || defined(DCLF_BINDLESS)
-// ORG and Drawcall Limit Fix builds bind no window entry maps, and t75, t104, t107 and t108 are other resources there.
-// Every cascade reads as an unwritten map does in D3D11: inactive, and fully visible.
+#if (defined(CS_ORG_BINDLESS) || defined(DCLF_BINDLESS)) && !defined(INTERIOR_SUN_WINDOWS)
+// The render graph's builds without window shadows (CS_INTERIOR_SUN_WINDOWS off): there are no window entry maps, and t75, t104, t107
+// and t108 are other resources there. Every cascade reads as an unwritten map does in D3D11: inactive, and fully visible.
 namespace WindowShadow
 {
 	bool Active(uint cascade) { return false; }
@@ -12,14 +12,61 @@ namespace WindowShadow
 	float ActiveVisibility(uint cascade, float3 positionLS, bool filtered = true) { return 0; }
 }
 #else
+// The window entry maps' declarations, by build:
+// - D3D11: the receivers on t75, t104 and t107 and the caster entries on t108. Slots no other shader declares: the receiver entries
+//   stay bound to PS and CS from the end of the shadow maps until the next frame's shadow maps.
+// - Drawcall Limit Fix's Lighting (the includer defines WINDOW_SHADOW_FRAME_TEXTURES): its frame textures t34, t40 and t41
+//   (DCLF::Integrations::InteriorSun).
+// - The native shadow mask (UTILITY_ORG): heap indices of its draw's spare texture slots t1, t3 and t7.
+// - The native volumetric lighting (ISVolumetricLightingGenerateCS): its own resources.
+// - Every other build reads none: every cascade reads as an unwritten map does in D3D11, inactive and fully visible.
+// A cascade the frame wrote no entries for reads as at most one texel: unbound on D3D11 (0 by 0), the graph's null texture or an
+// entry map that does not exist (1 by 1). So Active and ReceiverVisibility take a map of one texel or less as none.
+// Pulled shadow casters (DCLF_PULLED) take their caster entries from their view (ClipSunwardCaster's argument).
+#if !defined(CS_ORG_BINDLESS) && !defined(DCLF_BINDLESS)
+#	define WINDOW_SHADOW_RECEIVERS
+#	define WINDOW_SHADOW_CASTER_REGISTER
+// An unwritten map.
+#	define WINDOW_ENTRIES_MISSING(width) width == 0
+#	define WINDOW_ENTRIES_WRITTEN(width) width != 0
+#elif defined(DCLF_BINDLESS) && defined(WINDOW_SHADOW_FRAME_TEXTURES)
+#	define WINDOW_SHADOW_RECEIVERS
 namespace WindowShadow
 {
-	// Slots no other shader declares: the receiver entries stay bound to PS and CS from
-	// the end of the shadow maps until the next frame's shadow maps.
+	Texture2D<float> NearEntry : register(t34);
+	Texture2D<float> FarEntry : register(t40);
+	Texture2D<float> DistantEntry : register(t41);
+}
+#elif defined(UTILITY_ORG) && !defined(UTILITY_ORG_SCENE) && defined(PSHADER)
+#	define WINDOW_SHADOW_RECEIVERS
+namespace WindowShadow
+{
+	static Texture2D<float> NearEntry = ResourceDescriptorHeap[ShadowMaskDraw.Textures[0].y];
+	static Texture2D<float> FarEntry = ResourceDescriptorHeap[ShadowMaskDraw.Textures[0].w];
+	static Texture2D<float> DistantEntry = ResourceDescriptorHeap[ShadowMaskDraw.Textures[1].w];
+}
+#elif defined(CS_ORG_BINDLESS) && defined(VL_GENERATE_RESOURCES)
+#	define WINDOW_SHADOW_RECEIVERS
+namespace WindowShadow
+{
+	static Texture2D<float> NearEntry = WindowEntriesNear;
+	static Texture2D<float> FarEntry = WindowEntriesFar;
+	static Texture2D<float> DistantEntry = WindowEntriesDistant;
+}
+#endif
+#if !defined(WINDOW_ENTRIES_MISSING)
+#	define WINDOW_ENTRIES_MISSING(width) width <= 1
+#	define WINDOW_ENTRIES_WRITTEN(width) width > 1
+#endif
+
+namespace WindowShadow
+{
+#if defined(WINDOW_SHADOW_CASTER_REGISTER)
 	Texture2D<float> NearEntry : register(t75);
 	Texture2D<float> FarEntry : register(t104);
 	Texture2D<float> DistantEntry : register(t107);
 	Texture2D<float> CasterEntry : register(t108);
+#endif
 
 	static const uint CoverageLevels = 15u;
 	static const uint OpenCoverageMask = (CoverageLevels << 1u) | 1u;
@@ -69,12 +116,21 @@ namespace WindowShadow
 		return (asuint(entry) & TransmitOnlyBit) != 0u || ReachesPane(depth, entry);
 	}
 
+#if defined(WINDOW_SHADOW_CASTER_REGISTER)
 	void ClipSunwardCaster(float2 rasterPosition, float casterDepth)
 	{
 		float entry = CasterEntry.Load(int3(int2(rasterPosition.xy), 0));
 		if (!KeepCaster(casterDepth, entry))
 			discard;
 	}
+#else
+	void ClipSunwardCaster(Texture2D<float> casterEntries, float2 rasterPosition, float casterDepth)
+	{
+		float entry = casterEntries.Load(int3(int2(rasterPosition.xy), 0));
+		if (!KeepCaster(casterDepth, entry))
+			discard;
+	}
+#endif
 
 	float TexelVisibility(Texture2D<float> entries, int2 texel, float receiver)
 	{
@@ -86,7 +142,7 @@ namespace WindowShadow
 	{
 		uint width, height;
 		entries.GetDimensions(width, height);
-		if (width == 0)
+		if (WINDOW_ENTRIES_MISSING(width))
 			return 1;
 		float2 texel = positionLS.xy * float2(width, height);
 		float receiver = Encode(positionLS.z, false);
@@ -107,6 +163,7 @@ namespace WindowShadow
 		return visibility / 9.0;
 	}
 
+#if defined(WINDOW_SHADOW_RECEIVERS)
 	float Visibility(uint cascade, float3 positionLS, bool filtered = true)
 	{
 		float visibility = 1.0;
@@ -129,8 +186,12 @@ namespace WindowShadow
 			FarEntry.GetDimensions(width, height);
 		else
 			DistantEntry.GetDimensions(width, height);
-		return width != 0;
+		return WINDOW_ENTRIES_WRITTEN(width);
 	}
+#else
+	float Visibility(uint cascade, float3 positionLS, bool filtered = true) { return 1; }
+	bool Active(uint cascade) { return false; }
+#endif
 
 	/// With no window entry map written, the sun keeps its legacy unmasked path.
 	bool AnyActive()
@@ -144,5 +205,5 @@ namespace WindowShadow
 		return Active(cascade) ? Visibility(cascade, positionLS, filtered) : 0;
 	}
 }
-#endif  // CS_ORG_BINDLESS || DCLF_BINDLESS
+#endif  // no INTERIOR_SUN_WINDOWS
 #endif

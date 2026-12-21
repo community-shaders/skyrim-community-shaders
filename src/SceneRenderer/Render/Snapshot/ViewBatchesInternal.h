@@ -448,6 +448,9 @@ namespace SceneRenderer::Draws::detail
 			lane.sequence = a_run.first == kNoKey ? 0u : a_run.first;
 			lane.sequenceCount = a_run.count;
 			lane.flags = LaneFlagsOf(a_input);
+			// Only a shadow list's input holds a sun caster exclusion in word 9. The Sun list's lanes take it.
+			if (a_view == ViewType::Sun)
+				lane.flags |= (a_input.sunCasterExclusion << Direct::kLaneSunCasterExclusionShift) & Direct::kLaneSunCasterExclusionMask;
 			lane.fadeRoot = a_input.fadeRoot == ~0u ? 0u : a_input.fadeRoot + 1;
 			lane.fadeDistance = a_input.fadeDistance;
 			lane.partitions = a_input.partitions;

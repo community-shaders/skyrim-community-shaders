@@ -431,22 +431,27 @@ namespace SceneRenderer::Api
 
 	// ---- 5. Lighting join rules. These apply to Lighting objects only.
 
-	/** @brief A registered reference fact's bit in the node record. */
+	/** @brief A registered reference fact's bits in the node record: width bits from index. */
 	struct ReferenceFactId
 	{
 		std::uint32_t index = ~0u;
+		std::uint32_t width = 1;
 		explicit operator bool() const { return index != ~0u; }
 	};
 
 	/**
-	 * @brief A per-reference engine fact a join rule reads, captured with the node's record.
-	 * sample runs per node capture in a copy group member. `none` is the value for a node without a reference.
+	 * @brief A per-reference engine fact a join rule reads, captured with the node's record. Either a bit (sample) or a small value
+	 * of width bits (value, which must fit them). Both run per node capture in a copy group member. `none` and `noneValue` are the
+	 * fact for a node without a reference.
 	 */
 	struct ReferenceFact
 	{
 		std::string_view name;
 		bool none = true;
 		bool (*sample)(const RE::TESObjectREFR& a_reference) = nullptr;
+		std::uint32_t width = 1;
+		std::uint32_t noneValue = 0;
+		std::uint32_t (*value)(const RE::TESObjectREFR& a_reference) = nullptr;
 	};
 
 	/**
@@ -469,6 +474,20 @@ namespace SceneRenderer::Api
 		std::uint32_t objectFlag = 0;
 		std::uint32_t recordFlag = 0;
 		bool (*applies)(const LightingJoinView& a_view) = nullptr;
+	};
+
+	/**
+	 * @brief A bit of an object's feature bits (SceneTables::featureBits), the second per-object word, which a feature's Lighting join rule
+	 * sets. The bit is a compile-time constant that Features/Manifest.cpp checks against the other owners. applies runs per join.
+	 *
+	 * - excludesSunCasters: shadow inputs carry the bit (DrawInput::SunCasterExclusion), so a sun view whose frame turns it on
+	 *   (BuildDrawsLatch::viewExcludedFeatureBits, CullView::excludedFeatureBits) drops the object from its casters.
+	 */
+	struct FeatureObjectBit
+	{
+		std::uint32_t bit = 0;
+		bool (*applies)(const LightingJoinView& a_view) = nullptr;
+		bool excludesSunCasters = false;
 	};
 
 	/**

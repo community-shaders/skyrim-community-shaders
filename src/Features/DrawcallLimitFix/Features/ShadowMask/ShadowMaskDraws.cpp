@@ -5,6 +5,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "EnginePorts/Targets/EngineTargetSet.h"
 
@@ -222,6 +223,10 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 					 Depth::kVOLUMETRIC_LIGHTING_SHADOWMAPS_ESRAM, Depth::kFOCUS_NEO })
 				a_inputs.AddEngine(depth);
 			a_inputs.Add(ORGTerrainBlending::kBlendedDepthId);
+			// Interior Sun's window entry maps, which the sun's masks read at t1, t3 and t7.
+			if (Integrations::InteriorSun::WindowEntries::Declared())
+				for (const auto id : Integrations::InteriorSun::WindowEntries::kEntryIds)
+					a_inputs.Add(id);
 			constexpr std::array<std::uint32_t, 1> kSceneDepthRegister{ 17 };
 			a_inputs.Add(Family::RegisteredIdsAt(kSceneDepthRegister));
 		}

@@ -303,6 +303,15 @@ namespace SceneRenderer::WriterPublish
 	* key. False when DCLF holds no reference on the material. Any thread.
 	*/
 	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out);
+	/** @brief What TryTexcoordsAt found. */
+	enum class TexcoordRead : std::uint8_t
+	{
+		Read,
+		Busy,    // a writer holds the record now
+		NotHeld  // DCLF holds no reference on the material
+	};
+	/** @brief TexcoordsAt that never waits for a writer, for the render thread. a_out is only written when it returns Read. */
+	TexcoordRead TryTexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out);
 	/** @brief Whether a_material's newest texcoord record holds different values in its two buffers. The address is only a key. Any thread. */
 	bool TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material);
 	/** @brief The sampling job: movers made due by changed records; a_all when the job missed a table and marked every record. */

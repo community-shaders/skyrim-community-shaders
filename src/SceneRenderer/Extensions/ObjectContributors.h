@@ -46,11 +46,15 @@ namespace SceneRenderer::Api
 		const SceneCapture::PropertyRecord& property;
 		const SceneCapture::LeafView& leaf;
 		std::int64_t geometryExtra = SceneCapture::GeometryRecord::kNoExtra;  // DeclareGeometryExtra's value, or kNoExtra or kWrongExtra
-		std::uint32_t referenceFacts = 0;  // bit per ReferenceFactId
+		std::uint32_t referenceFacts = 0;  // each ReferenceFactId's bits
 		std::uint8_t contributorBits = 0;
 
 		std::uint64_t PropertyFlags() const { return property.flags; }  // BSShaderProperty::EShaderPropertyFlag bits
 		bool Fact(ReferenceFactId a_fact) const { return a_fact.index < 32 && ((referenceFacts >> a_fact.index) & 1u); }
+		std::uint32_t FactValue(ReferenceFactId a_fact) const
+		{
+			return a_fact.index < 32 ? (referenceFacts >> a_fact.index) & ((1u << a_fact.width) - 1u) : 0u;
+		}
 		bool Skinned() const { return leaf.Skinned(); }
 	};
 }
@@ -260,12 +264,14 @@ namespace SceneRenderer::Extensions
 
 	// ---- The Lighting join rules.
 
-	/** @brief Most reference facts, one bit each in the node record. Grow it before registering more. */
+	/** @brief Most reference facts. They share the node record's 32 fact bits. Grow it before registering more. */
 	inline constexpr std::size_t kReferenceFactSlots = 4;
 	/** @brief Most property bits registrations. They share the property record's 8 contributor bits. */
 	inline constexpr std::size_t kPropertyBitsSlots = 4;
 	/** @brief Most Lighting object flags. Grow it before registering more. */
 	inline constexpr std::size_t kLightingObjectFlagSlots = 2;
+	/** @brief Number of feature object bit registrations. */
+	inline constexpr std::size_t kFeatureObjectBitSlots = 4;
 	/** @brief Most derivePass callbacks. */
 	inline constexpr std::size_t kLightingPassDeriveSlots = 2;
 	/** @brief Pass descriptor bits 3-8, the light counts, which the engine's GetPixelTechnique drops. */
@@ -280,6 +286,9 @@ namespace SceneRenderer::Extensions
 		std::string name;
 		bool none = true;
 		decltype(Api::ReferenceFact::sample) sample = nullptr;
+		decltype(Api::ReferenceFact::value) value = nullptr;
+		std::uint32_t first = 0;
+		std::uint32_t width = 1;
 	};
 	struct PropertyBitsEntry
 	{
@@ -298,13 +307,18 @@ namespace SceneRenderer::Extensions
 	{
 		std::array<ReferenceFactEntry, kReferenceFactSlots> facts{};  // by ReferenceFactId::index
 		std::uint32_t factCount = 0;
-		std::uint32_t factsNone = 0;  // bit f is fact f's none value
+		std::uint32_t factBits = 0;   // node record fact bits taken
+		std::uint32_t factsNone = 0;  // each fact's none value in its bits
 		std::string geometryExtra;    // empty means none
 		std::array<PropertyBitsEntry, kPropertyBitsSlots> propertyBits{};
 		std::uint32_t propertyBitsCount = 0;
 		std::uint8_t propertyBitsTaken = 0;
 		std::array<Api::LightingObjectFlag, kLightingObjectFlagSlots> objectFlags{};
 		std::uint32_t objectFlagCount = 0;
+		std::array<Api::FeatureObjectBit, kFeatureObjectBitSlots> featureBits{};
+		std::uint32_t featureBitCount = 0;
+		std::uint32_t featureBitsTaken = 0;
+		std::uint32_t sunCasterExclusions = 0;  // the feature bits that exclude sun casters
 		std::array<Api::LightingKeyBits, kLightingKeyBitsSlots> keyBits{};
 		std::uint32_t keyBitsCount = 0;
 		LightingPassMasks passMasks{};
@@ -324,6 +338,49 @@ namespace SceneRenderer::Extensions
 	std::uint8_t CapturePropertyBits(const RE::BSShaderProperty& a_property);
 	/** @brief Per join. The object flags whose applies holds for a_view. */
 	std::uint32_t LightingObjectFlagsOf(const Api::LightingJoinView& a_view);
+	/** @brief Per join. The feature object bits whose applies holds for a_view. */
+	std::uint32_t FeatureObjectBitsOf(const Api::LightingJoinView& a_view);
+	/**
+	 * @brief Render thread, in a shadow commit's hooks: adds a_bits to the feature bits this frame's sun views drop casters by. Each
+	 * shadow commit starts with none.
+	 */
+	void ExcludeSunCasters(std::uint32_t a_bits);
+	/** @brief Render thread. The feature bits this frame's sun views drop casters by (BuildDrawsLatch::viewExcludedFeatureBits). */
+	std::uint32_t FrameSunCasterExclusions();
+	/** @brief Render thread, at a shadow commit's start. Clears the frame's caster exclusions and caster clip textures. */
+	void ResetFrameSunCasterExclusions();
+	/**
+	 * @brief Render thread. While on, the sun cascades draw their casters with window-clip pipelines, whose casters a view's clip
+	 * texture discards where they lie sunward of a window pane (Interior Sun). Taken at the next frame's shadow capture.
+	 */
+	void SetSunWindowClip(bool a_on);
+	/** @brief Render thread. What SetSunWindowClip last set. */
+	bool SunWindowClip();
+	/** @brief Render thread, in a shadow commit's hooks: the clip textures the sun needs this cell are not made yet. The load hold waits on it. */
+	void SetSunWindowMapsPending(bool a_pending);
+	/** @brief Render thread. What SetSunWindowMapsPending last set. */
+	bool SunWindowMapsPending();
+	/** @brief The clip texture index a view block carries when its view has none this frame. */
+	inline constexpr std::uint32_t kNoCasterClipTexture = ~0u;
+	/** @brief A view's caster clip texture: its heap index and its texels per pixel of the view. */
+	struct CasterClipTexture
+	{
+		std::uint32_t index = kNoCasterClipTexture;
+		float scale = 1.0f;
+	};
+	/** @brief Render thread, in a shadow commit's hooks: the caster clip texture of the view in shadow slot a_slot. */
+	void SetSunCasterClipTexture(std::uint32_t a_slot, CasterClipTexture a_texture);
+	/** @brief Render thread. The clip texture SetSunCasterClipTexture set for a_slot this frame, else none (kNoCasterClipTexture). */
+	CasterClipTexture SunCasterClipTexture(std::uint32_t a_slot);
+	/**
+	 * @brief Any thread, at install. The published ids of the caster clip textures, which the shadow draws declare as reads in
+	 * every graph, so the graph orders their writes first.
+	 */
+	void SetSunCasterClipIds(std::span<const std::string_view> a_ids);
+	/** @brief Any thread, after install. */
+	std::span<const std::string_view> SunCasterClipIds();
+	/** @brief Any thread, after InstallFeatures. The feature bits a sun view can drop its casters by. */
+	inline std::uint32_t SunCasterExclusionBits() { return RegisteredLightingJoinRules().sunCasterExclusions; }
 	/** @brief The record flags paired with a_objectFlags' Lighting object flags. */
 	inline std::uint32_t LightingRecordFlagsOf(std::uint32_t a_objectFlags)
 	{

@@ -27,6 +27,7 @@
 
 #include "Features/DynamicCubemaps.h"
 #include "Features/ExtendedMaterials.h"
+#include "Features/InteriorSun.h"
 #include "Features/RenderDoc.h"
 #include "Features/TreeWind.h"
 #include "Features/DrawcallLimitFix.h"
@@ -779,6 +780,10 @@ namespace SIE
 			// LOD land's depth pass snaps to the LAND heights as its Lighting pass does.
 			if ((descriptor & static_cast<uint32_t>(LodLandscape)) && globals::features::extendedMaterials.loaded && globals::features::extendedMaterials.TerrainVTActive()) {
 				defines[lastIndex++] = { "EM_TERRAIN_VT", nullptr };
+			}
+			// The sun's mask and its casters read the window entry maps.
+			if (globals::features::interiorSun.loaded && InteriorSunWindows::Wanted()) {
+				defines[lastIndex++] = { "INTERIOR_SUN_WINDOWS", nullptr };
 			}
 
 			defines[lastIndex++] = { nullptr, nullptr };

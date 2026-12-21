@@ -1302,6 +1302,7 @@ namespace SceneRenderer::Scene
 			a_column(a_left.shadowDiffuse, a_right.shadowDiffuse, kChangeShadow);
 			a_column(a_left.shadowMaterial, a_right.shadowMaterial, kChangeShadow);
 			a_column(a_left.fadeDistance, a_right.fadeDistance, kChangeAll);
+			a_column(a_left.featureBits, a_right.featureBits, kChangeAll);
 			a_column(a_left.boneOffset, a_right.boneOffset, kChangeSkin);
 			a_column(a_left.boneRows, a_right.boneRows, kChangeSkin);
 			a_column(a_left.shadowTechnique, a_right.shadowTechnique, kChangeShadow);

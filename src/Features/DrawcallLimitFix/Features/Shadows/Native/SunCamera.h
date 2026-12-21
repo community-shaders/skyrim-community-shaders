@@ -37,6 +37,13 @@ namespace DCLF::Features::Shadows::Native
 	 */
 	bool UpdateSunCamera(RE::BSShadowDirectionalLight& a_light, const RE::NiCamera& a_viewCamera);
 
+	/**
+	 * @brief Install time. a_hold, asked once per fit on the game side, says whether the fit holds the cascades' extents and moves
+	 * them by whole texels of the held extent (Interior Sun's stabilized shadows). RefitSun keeps a held box, since it covers the
+	 * drawn slice. Null turns it off.
+	 */
+	void SetSunCascadeHold(bool (*a_hold)());
+
 	/** @brief The engine globals the fit reads that the render side must not: the view's far clamp and the cascades' map size. Game side. */
 	void ReadSunFitGlobals(float& a_viewShadowDistance, std::uint32_t& a_resolution);
 

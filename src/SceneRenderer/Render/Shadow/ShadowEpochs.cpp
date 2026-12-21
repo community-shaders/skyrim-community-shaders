@@ -5,6 +5,7 @@
 #include "SceneRenderer/Render/Shadow/ShadowEpochs.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/Extensions/Commits.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Extensions/ShadowViews.h"
 #include "SceneRenderer/Extensions/SunVolume.h"
 #include "SceneRenderer/Extensions/VertexStreams.h"
@@ -22,6 +23,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Utils/Switches.h"
 
+#include <bit>
 #include <OpenRenderGraph/Host/GpuPoint.h>
 #include <OpenRenderGraph/Host/HostAccess.h>
 
@@ -156,8 +158,10 @@ namespace SceneRenderer
 			const std::uint32_t offset = a_layout.ViewBlockOffset(a_slot);
 			LatchWrite(a_latchBlock, "shadow view blocks", a_latchRun, offset, std::as_bytes(std::span(a_view.viewBlock)));
 			// DCLFDepthRange in PerTechnique c3. The shader applies the depth range under a [0, 1] viewport,
-			// so a depth range change needs no new recording.
-			const float depthRange[4] = { a_view.minDepth, a_view.maxDepth - a_view.minDepth, 0.0f, 0.0f };
+			// so a depth range change needs no new recording. z and w carry the view's caster clip texture and its texels
+			// per pixel of the view (Utility.hlsl, INTERIOR_WINDOW_CASTER).
+			const auto clip = Extensions::SunCasterClipTexture(a_slot);
+			const float depthRange[4] = { a_view.minDepth, a_view.maxDepth - a_view.minDepth, std::bit_cast<float>(clip.index), clip.scale };
 			LatchWrite(a_latchBlock, "shadow view blocks", a_latchRun, offset + static_cast<std::uint32_t>(sizeof(a_view.viewBlock)), std::as_bytes(std::span(depthRange)));
 			LatchWrite(a_latchBlock, "shadow per-frame view data", a_latchRun, offset + static_cast<std::uint32_t>(kShadowPerFrameOffset), std::span(a_view.perFrame.data(), a_view.perFrameBytes));
 		}
@@ -242,8 +246,9 @@ namespace SceneRenderer
 				auto& uploads = a_commit.uploads;
 				auto& scene = *a_commit.resources.scene;
 				shadowStats.faceUploads += Extensions::UploadVertexStream(adopted, payload.streamRows, scene, uploads);
+				Extensions::ResetFrameSunCasterExclusions();
 				Extensions::RunCommitHooks({ Api::CommitKind::Shadow, adopted, Scene::FrameView::Get().GetTables(), Scene::FrameView::Get().SceneStep(), scene, uploads, nullptr,
-					a_frameOwners });
+					a_frameOwners, &a_commit.pending });
 				shadowStats.records = static_cast<std::uint32_t>(payload.materialRows.Count());
 				shadowStats.skippedTexture = payload.skippedTexture;
 				shadowStats.skippedPipeline = payload.skippedPipeline;
@@ -313,6 +318,9 @@ namespace SceneRenderer
 							latch.minCasterRadius = radius;
 						}
 					latch.viewBits = ShadowViewBits(view.modeIndex, view.sunView);
+					// The cascades and their volumetric copies drop the casters the frame's hooks excluded.
+					if (view.sunView)
+						latch.viewExcludedFeatureBits = Extensions::FrameSunCasterExclusions();
 					// A focus view draws only its target's members. The latch stores root + 1, and an unlisted target draws nothing.
 					if (view.focus) {
 						const auto root = view.focusTarget ? roots.Find(view.focusTarget) : kNoFadeRoot;
@@ -723,6 +731,15 @@ namespace SceneRenderer
 			TracyCZoneN(shadowCommitZone, "CS.DCLF.ShadowInputs.CommitShared", true);
 			const auto inputsStart = std::chrono::steady_clock::now();
 			Draws::CommitShadowShared(commit, modeUsed, owners.List());
+			// A payload built before the switch counts the plain states' waits, so until one has the window-clip states every caster waits.
+			const bool clipPayload = payload.inputs.modeRasterStates[kSunShadowMode] == engine.readyStates[kSunShadowMode];
+			engine.sunWindowWaits = !engine.sunWindowClipOn ? 0u : clipPayload ? payload.deferredPipelines : std::max(payload.deferredPipelines, 1u);
+			if (Extensions::SunWindowMapsPending())
+				engine.sunWindowWaits = std::max(engine.sunWindowWaits, 1u);
+			if (engine.sunWindowClipOn && !engine.sunWindowWaits && !engine.sunWindowReadyLogged) {
+				engine.sunWindowReadyLogged = true;
+				logger::info("[DCLF] every shadow caster has its window-clip pipelines: the sun clips its casters at the windows");
+			}
 			inputsMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - inputsStart).count();
 			TracyCZoneEnd(shadowCommitZone);
 

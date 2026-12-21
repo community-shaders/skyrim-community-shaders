@@ -40,6 +40,7 @@ namespace SceneRenderer
 		listedRoot.resize(a_count, nullptr);
 		hasFadeNode.resize(a_count, 0);
 		fadeDistance.resize(a_count, 0.0f);
+		featureBits.resize(a_count, 0);
 		residentSlot.resize(a_count, 0);
 		streamRow.resize(a_count, kNoStreamRow);
 		shadowDiffuse.resize(a_count, nullptr);
@@ -69,6 +70,7 @@ namespace SceneRenderer
 		columns.shadowDiffuse = shadowDiffuse[a_slot];
 		columns.shadowMaterial = shadowMaterial[a_slot];
 		columns.fadeDistance = fadeDistance[a_slot];
+		columns.featureBits = featureBits[a_slot];
 		columns.boneOffset = boneOffset[a_slot];
 		columns.boneRows = boneRows[a_slot];
 		columns.shadowTechnique = shadowTechnique[a_slot];
@@ -91,7 +93,7 @@ namespace SceneRenderer
 		const auto& y = b.object;
 		// Placement is FrameValues', not a column.
 		if (x.flags != y.flags || x.materialIndex != y.materialIndex || x.pipelineIndex != y.pipelineIndex || a.draw.pipelineIndex != b.draw.pipelineIndex ||
-			!same(a.fadeDistance, b.fadeDistance) || a.sceneFlags != b.sceneFlags || a.hasFadeNode != b.hasFadeNode)
+			!same(a.fadeDistance, b.fadeDistance) || a.featureBits != b.featureBits || a.sceneFlags != b.sceneFlags || a.hasFadeNode != b.hasFadeNode)
 			causes |= kChangeBindings;
 		if (!same(a.ancestorValue, b.ancestorValue))
 			causes |= kChangeAncestorValue;
@@ -180,6 +182,7 @@ namespace SceneRenderer
 		listedRoot[a_slot] = nullptr;
 		hasFadeNode[a_slot] = 0;
 		fadeDistance[a_slot] = 0.0f;
+		featureBits[a_slot] = 0;
 		residentSlot[a_slot] = 0;
 		ClearStreamRow(a_slot);
 		shadowDiffuse[a_slot] = nullptr;
@@ -309,6 +312,7 @@ namespace SceneRenderer
 		listedRoot.clear();
 		hasFadeNode.clear();
 		fadeDistance.clear();
+		featureBits.clear();
 		residentSlot.clear();
 		InvalidateChangeLog();
 		streamRows.clear();

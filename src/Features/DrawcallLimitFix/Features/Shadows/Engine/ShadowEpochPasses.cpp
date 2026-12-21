@@ -5,6 +5,8 @@
 #include "SceneRenderer/Render/Main/Resources.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Engine/Engine.h"
 #include "SceneRenderer/Extensions/CullInputs.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Extensions/FrameBindings.h"
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Extensions/ShadowViews.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
@@ -302,6 +304,8 @@ namespace SceneRenderer::Draws
 			bindings.pool = a_builder.IndexBuffer(*resources->pool->indices);
 			FrameValues::Get().DeclareReads(a_builder);
 			Draws::DeclarePayloadReads(a_builder);
+			// The sun's window-clip casters read their view's clip texture by the index in its view block.
+			(void)Extensions::DeclareGraphTextures(a_builder, Extensions::SunCasterClipIds());
 			return bindings;
 		}
 

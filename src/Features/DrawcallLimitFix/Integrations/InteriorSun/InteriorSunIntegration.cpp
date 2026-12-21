@@ -1,0 +1,72 @@
+// Interior Sun: identifies window panes by their material's rule code and their reference's mesh class. The rules are Interior Sun's, loaded at
+// DataLoaded and read-only after, so the captures read them on any thread.
+
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/InteriorSun.h"
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
+#include "SceneRenderer/Extensions/IntegrationStatus.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
+
+#include "Features/InteriorSun.h"
+#include "Features/InteriorSunWindows.h"
+#include "Globals.h"
+
+#include <array>
+#include <cstdint>
+
+namespace DCLF::Integrations::InteriorSun
+{
+	namespace
+	{
+		static_assert(InteriorSunWindows::kRuleCodes - 1 == (kPaneRule >> kPaneRuleShift), "a rule code does not fit its property bits");
+
+		// The mesh class fact, set at install before any capture.
+		Api::ReferenceFactId meshClass;
+
+		std::uint8_t CaptureRule(const RE::BSShaderProperty& a_property)
+		{
+			return static_cast<std::uint8_t>(InteriorSunWindows::RuleCode(a_property) << kPaneRuleShift);
+		}
+
+		std::uint32_t MeshClass(const RE::TESObjectREFR& a_reference) { return InteriorSunWindows::MeshClassOf(a_reference); }
+
+		std::uint32_t RuleCodeOf(const Api::LightingJoinView& a_view) { return (a_view.contributorBits & kPaneRule) >> kPaneRuleShift; }
+
+		// Interior Sun's scan takes rigid shapes only.
+		bool Pane(const Api::LightingJoinView& a_view)
+		{
+			const std::uint32_t code = RuleCodeOf(a_view);
+			return code != 0 && !a_view.Skinned() && InteriorSunWindows::Passes(code, a_view.FactValue(meshClass));
+		}
+
+		bool PaneCaster(const Api::LightingJoinView& a_view) { return !InteriorSunWindows::TransmitOnly(RuleCodeOf(a_view)) && Pane(a_view); }
+
+		// Game side, once per sun fit.
+		bool HoldCascades()
+		{
+			auto& sun = globals::features::interiorSun;
+			sun.sunFitHoldsCascades = true;
+			return sun.loaded && sun.settings.StabilizeShadows && sun.isInteriorWithSun.load(std::memory_order_relaxed);
+		}
+
+		void Install(Api::InstallContext& a_context)
+		{
+			WindowEntries::RegisterPasses(a_context);
+			if (!InteriorSunWindows::Wanted())
+				return;
+			::DCLF::Features::Shadows::Native::SetSunCascadeHold(&HoldCascades);
+			a_context.RegisterPropertyBits({ .name = "window rule", .bits = kPaneRule, .capture = &CaptureRule });
+			// Class 0 for a node without a reference: what a mesh no list names passes, as Interior Sun's glow test reads it.
+			meshClass = a_context.RegisterReferenceFact(
+				{ .name = "window mesh class", .width = InteriorSunWindows::kMeshClassBits, .noneValue = 0, .value = &MeshClass });
+			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePane, .applies = &Pane });
+			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePaneCaster, .applies = &PaneCaster, .excludesSunCasters = true });
+			WindowEntries::Install(a_context);
+		}
+	}
+
+	Api::Feature Integration()
+	{
+		return { .name = "interior sun", .install = &Install, .status = [] { return FeatureStatus(globals::features::interiorSun); } };
+	}
+}

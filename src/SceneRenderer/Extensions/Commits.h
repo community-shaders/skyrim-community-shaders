@@ -21,6 +21,7 @@ namespace SceneRenderer
 		struct SceneBuffers;
 		class CommitUploads;
 		class LatchedUploads;
+		struct PendingView;
 	}
 }
 
@@ -40,6 +41,8 @@ namespace SceneRenderer::Api
 		// Held until this commit's execution retires, for what only its own GPU work reads.
 		// A descriptor a row names goes with the row instead, since later executions read the row too.
 		std::vector<std::shared_ptr<const void>>& executionOwners;
+		// The shadow commit's views, in the order the engine drew them. Null for the other commits.
+		const std::vector<Draws::PendingView>* shadowViews = nullptr;
 	};
 }
 

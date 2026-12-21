@@ -647,6 +647,7 @@ namespace SceneRenderer::Scene
 			tables.objects[objectId] = object;
 			tables.ancestorValue[objectId] = ObjectAncestorValue{};
 			tables.fadeDistance[objectId] = 0.0f;
+			tables.featureBits[objectId] = 0;
 		}
 		tables.SetClassMembers(objectId, trackedEntry->owner.ownerClass, trackedEntry->owner.published ? trackedEntry->groupIdentity : 0,
 			trackedEntry->identity);
@@ -720,6 +721,7 @@ namespace SceneRenderer::Scene
 			tables.objects[slot] = object;
 			tables.ancestorValue[slot] = ObjectAncestorValue{};
 			tables.fadeDistance[slot] = 0.0f;
+			tables.featureBits[slot] = 0;
 		}
 		tables.SetClassMembers(slot, Api::EntryClass::None, 0, a_tracked.identity);
 		tables.skinPartitions[slot] = 0;

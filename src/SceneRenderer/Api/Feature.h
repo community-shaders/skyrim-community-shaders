@@ -181,6 +181,8 @@ namespace SceneRenderer::Api
 		virtual void RegisterPropertyBits(const PropertyBits& a_bits) = 0;
 		/** @brief Registers a Lighting object flag. The object and record flags must each be a single unclaimed bit. */
 		virtual void RegisterLightingObjectFlag(const LightingObjectFlag& a_flag) = 0;
+		/** @brief Registers a feature object bit. The bit must be a single bit no other registration owns. */
+		virtual void RegisterFeatureObjectBit(const FeatureObjectBit& a_bit) = 0;
 		/** @brief Claims the Lighting key's spare bits. Only one feature may. */
 		virtual void RegisterLightingKeyBits(const LightingKeyBits& a_bits) = 0;
 		/** @brief Registers Lighting pass rules. Only one registration may set a raw rule. */

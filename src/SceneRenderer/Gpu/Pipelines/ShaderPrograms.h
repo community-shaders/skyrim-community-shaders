@@ -113,6 +113,12 @@ namespace SceneRenderer
 	 * Completions push to a lock-free queue and wake the pipeline lane, which owns every program entry. Nothing polls a compile.
 	 * For hot reload, every stage, entry and program belongs to one sources generation. When it moves, the lane drops its entries.
 	 */
+	/**
+	 * @brief A shadow program's technique bit that no Utility descriptor uses: the sun cascades' window casters, built with
+	 * INTERIOR_WINDOW_CASTER (Interior Sun's caster clip). Only program requests carry it, never a key slot's technique.
+	 */
+	inline constexpr std::uint32_t kShadowWindowCasterTechnique = 1u << 31;
+
 	class ShaderPrograms
 	{
 	public:

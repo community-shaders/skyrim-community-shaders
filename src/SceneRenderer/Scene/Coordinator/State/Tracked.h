@@ -65,6 +65,7 @@ namespace SceneRenderer::Scene
 				std::uint32_t biasWitness = 0;
 				LightingDescriptors descriptors;
 				std::uint32_t staticFlags = 0;
+				std::uint32_t featureBits = 0;
 				PipelineKey key{};
 				std::uint32_t geometrySlot = ~0u;
 				std::uint32_t pipelineSlot = ~0u;

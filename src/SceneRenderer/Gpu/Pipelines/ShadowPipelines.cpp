@@ -161,14 +161,16 @@ namespace SceneRenderer
 		const bool startup = precompile.shadow.contains(a_key);
 		std::uint8_t onDemand = 0;
 		bool programFailed = false;
-		const auto program = ShaderPrograms::Get().FindShadow(a_key.technique, *input->utility, true, nullptr, &onDemand, &programFailed);
+		const ShadowRasterState rasterState = (*input->shadowStates)[a_key.viewState - 1];
+		// A window-clip state's views draw their casters with the program that clips them at the window entries.
+		const std::uint32_t programTechnique = a_key.technique | (rasterState.windowClip ? kShadowWindowCasterTechnique : 0u);
+		const auto program = ShaderPrograms::Get().FindShadow(programTechnique, *input->utility, true, nullptr, &onDemand, &programFailed);
 		if (onDemand && startup)
 			++precompile.stageCompiles;
 		else if (onDemand)
 			logger::warn("[DCLF] on-demand SPIR-V compile: Utility {} of technique {:08X} outside the derived stage batch, unexpected ({}), {}", ShaderPrograms::OnDemandStages(onDemand),
 				a_key.technique, SIE::ShaderCache::Instance().IsCompiling() ? "Community Shaders' compile workers still busy" : "Community Shaders' compile workers idle",
 				casters);
-		const ShadowRasterState rasterState = (*input->shadowStates)[a_key.viewState - 1];
 		const DXGI_FORMAT depthFormat = input->shadowFormat;
 		auto manifestIdentity = ShadowManifestIdentity(a_key, depthFormat, rasterState);
 		if (programFailed) {
@@ -179,7 +181,7 @@ namespace SceneRenderer
 			return;
 		}
 		if (!program) {
-			s.programWaiters[a_key.technique].push_back(a_key);
+			s.programWaiters[programTechnique].push_back(a_key);
 			return;
 		}
 		if (s.Full()) {
@@ -191,7 +193,7 @@ namespace SceneRenderer
 			return BuildShadow(device, layout, key, &a_program, depthFormat, rasterState);
 		};
 		auto live = MakeLive(id, ShaderPrograms::SourcePathOf(*input->utility), *program,
-			[technique = a_key.technique, utility = input->utility](ShaderPrograms::Rebuilt<ShaderPrograms::ShadowProgram> a_done) {
+			[technique = programTechnique, utility = input->utility](ShaderPrograms::Rebuilt<ShaderPrograms::ShadowProgram> a_done) {
 				ShaderPrograms::Get().RebuildShadow(technique, *utility, std::move(a_done));
 			},
 			build);
@@ -329,6 +331,22 @@ namespace SceneRenderer
 		renderInput.shadowStates = std::make_shared<const std::vector<ShadowRasterState>>(shadowRasterStates);
 		a_added = true;
 		return static_cast<std::uint32_t>(shadowRasterStates.size());
+	}
+
+	std::uint32_t DrawPipelines::ShadowWindowClipTwin(std::uint32_t a_state)
+	{
+		if (a_state == 0 || a_state > impl->shadowRasterStates.size())
+			return 0;
+		Impl::ShadowRasterState state = impl->shadowRasterStates[a_state - 1];
+		state.windowClip = true;
+		bool added = false;
+		const std::uint32_t id = impl->ShadowRasterStateIdOf(state, added);
+		if (added) {
+			logger::info("[DCLF] shadow view rasterizer state {}: state {} with window-clip casters", id, a_state);
+			if (Enabled())
+				impl->PostInput(*this);
+		}
+		return id;
 	}
 
 	std::uint32_t DrawPipelines::ShadowRasterStateCount() const

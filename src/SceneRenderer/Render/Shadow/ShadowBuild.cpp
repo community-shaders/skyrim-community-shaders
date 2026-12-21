@@ -5,6 +5,7 @@
 #include "Utils/Zones.h"
 #include "SceneRenderer/Observe/DrawEvents.h"
 #include "SceneRenderer/Extensions/MaterialWrites.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Gpu/WriterPublish.h"
 #include "SceneRenderer/Render/Dropped.h"
 #include "RenderGraph/Fatal.h"
@@ -32,6 +33,12 @@ namespace SceneRenderer::Draws
 			return it == a_lookups.shadowSlots.end() ? ~0u : it->second;
 		}
 
+		/** @brief The feature bits that drop a_object from a sun view excluding them (DrawInput::sunCasterExclusion). */
+		std::uint32_t SunCasterExclusionOf(const SceneTables& a_tables, std::uint32_t a_object)
+		{
+			return a_object < a_tables.featureBits.size() ? a_tables.featureBits[a_object] & Extensions::SunCasterExclusionBits() : 0u;
+		}
+
 		/** @brief An object's shadow list input for the modes in a_modes, bit m per mode. */
 		DrawInput ShadowEntry(const SceneTables& a_tables, const Lookups& a_lookups, std::uint32_t a_object, std::uint32_t a_record, std::uint8_t a_modes,
 			std::uint32_t a_stream)
@@ -54,7 +61,7 @@ namespace SceneRenderer::Draws
 			// Keep the focus-only marker, which shares a bit with kObjectDecal. Views use it to skip the object outside focus shadows.
 			const std::uint32_t kept = ObjectFocusOnly(object.flags) ? kObjectFocusOnly : 0u;
 			return { casterKey == ~0u ? 0u : casterKey, a_record, object.geometryIndex, (object.flags & ~(kObjectDecal | kObjectForward)) | kept | kInputDrawable,
-				{ mask, casterKey, { occlusionKey[0], occlusionKey[1] } }, a_object, 0, PartitionsOf(a_tables, a_object), a_stream, FadeRootOf(a_tables, a_object),
+				{ mask, casterKey, { occlusionKey[0], occlusionKey[1] } }, a_object, SunCasterExclusionOf(a_tables, a_object), PartitionsOf(a_tables, a_object), a_stream, FadeRootOf(a_tables, a_object),
 				a_record, LodPartitionsOf(a_tables, a_object) };
 		}
 
