@@ -2861,6 +2861,9 @@ drawn and comes back before the cover detaches (`Features/Lod/LodCovers.{h,cpp}`
 -   **Drawn.** The attach hands the cover's geometry to the scene lane (`Extensions::PushStacked`). When every part is claimed, the commit
     settles the cover and its delta carries the token. The frame that adopts the publication notes the token (`NoteDrawn`), one atomic per
     cover. A cover waits for all of its cell's references, trees too.
+-   **Held.** Outside a load screen, and where the LOD block has objects for the cell, the cover's references are held at fade amount
+    0 (`+0x100`) from their attach: loaded and made ready, but not drawn, so a reference that waits for its textures never shows beside
+    its LOD. A held reference in the player's own cell is let go at once.
 -   **The swap** is made in the next terrain manager update. The references' fade-in ends there (`EndFadeIn`) and the cell's segments and
     tree billboards hide in the same update, so one publication carries both.
 -   **The land.** The rectangle in which terrain LOD is lowered (`HighDetailRect`) holds only cells whose land is drawn.

@@ -14,6 +14,7 @@ namespace DCLF::Features::Lod::Covers
 	 * manager's round-robin next visits the LOD block, seconds later. It decides in BGSTerrainNode::UpdateObjectSegments, from
 	 * TESObjectCELL::IsLODHideTimeReached and BGSLargeRefData::IsCellLoaded. Here both answer whether the cover is drawn, and the
 	 * update runs as soon as one is. The references' fade-in ends with it, since the engine would fade them in over the LOD.
+ * Until then the references are held at fade amount 0, so the ones that wait for their textures do not show beside the LOD.
 	 *
 	 * A cell's land is a cover too, for the terrain LOD: it is lowered under the loaded cells inside one rectangle, which here holds only
 	 * cells whose land is drawn.

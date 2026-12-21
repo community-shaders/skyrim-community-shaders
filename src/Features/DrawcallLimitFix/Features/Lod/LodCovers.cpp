@@ -28,6 +28,13 @@ namespace DCLF::Features::Lod::Covers
 			Land,             // an attached cell's land, which stands in for the terrain LOD
 		};
 
+		/** @brief A reference kept out of the picture until its cell's LOD goes. */
+		struct Held
+		{
+			RE::NiPointer<RE::NiAVObject> root;
+			float fadeAmount;
+		};
+
 		struct Cover
 		{
 			std::int32_t x = 0, y = 0;
@@ -38,8 +45,14 @@ namespace DCLF::Features::Lod::Covers
 			RE::TESObjectCELL* cell = nullptr;  // Kind::Cell and Land. Detach removes the cover before the cell goes.
 			bool named = false;                 // its references were handed to the scene
 			bool whole = false;                 // its references' fade-in was ended
-			const void* appliedTo = nullptr;    // the LOD block whose segments were last updated with this cover drawn
+			bool holds = false;                 // its references wait, unseen, while its LOD shows
+			std::int32_t scannedAt = -1;        // the cell's count of references still loading when they were last held
+			std::vector<Held> held;
+			std::vector<const void*> seen;    // references held once, or whole before the cover opened
+			const void* appliedTo = nullptr;  // the LOD block whose segments were last updated with this cover drawn
 		};
+
+		constexpr std::uint32_t kFadedIn = 1u << 14;  // the fade node flag
 
 		// A token's low bits are its slot. NoteDrawn writes the slot, so the engine side never waits for the scene lane.
 		constexpr std::uint32_t kSlots = 1024;
@@ -102,6 +115,32 @@ namespace DCLF::Features::Lod::Covers
 		const void* SegmentedBlock(const RE::BGSTerrainNode* a_node)
 		{
 			return a_node && BlockLoaded(a_node->objects) ? a_node->objects->block : nullptr;
+		}
+
+		bool LoadScreenUp()
+		{
+			// Set by TES::SetLoadingScreen.
+			static const REL::Relocation<const std::uint8_t*> up{ RELOCATION_ID(516108, 402259) };
+			return *up.get() != 0;
+		}
+
+		/** @brief Whether the block has LOD objects for the cell: triangles in the cell's segment of one of its shapes. */
+		bool HasLodObjects(const RE::BGSTerrainNode* a_node, std::int32_t a_x, std::int32_t a_y)
+		{
+			if (!SegmentedBlock(a_node) || !a_node->objects->block->node)
+				return false;
+			const auto segment = static_cast<std::uint32_t>((a_x - a_node->baseCellX) * static_cast<std::int32_t>(a_node->GetLODLevel()) + (a_y - a_node->baseCellY));
+			for (const auto& child : a_node->objects->block->node->GetChildren()) {
+				auto* holder = child ? child->AsNode() : nullptr;
+				auto* object = holder && !holder->GetChildren().empty() ? holder->GetChildren()[0].get() : nullptr;
+				auto* geometry = object ? object->AsGeometry() : nullptr;
+				if (!geometry || geometry->GetType().get() != RE::BSGeometry::Type::kSubIndexTriShape)
+					continue;
+				const auto& data = static_cast<RE::BSSubIndexTriShape*>(geometry)->GetSubIndexedTrishapeRuntimeData();
+				if (data.segmentData && segment < data.numSegments && data.segmentData[segment].unkTriCount)
+					return true;
+			}
+			return false;
 		}
 
 		/** @brief Has the manager's next update hide the billboards of a cell's trees that are drawn: it asks each tree's fade. */
@@ -178,7 +217,6 @@ namespace DCLF::Features::Lod::Covers
 		 */
 		void EndFadeIn(std::span<const RE::NiPointer<RE::NiAVObject>> a_roots)
 		{
-			constexpr std::uint32_t kFadedIn = 1u << 14;
 			const auto* api = SceneWriter::Api();
 			for (const auto& root : a_roots) {
 				auto* fade = root->AsFadeNode();
@@ -190,6 +228,41 @@ namespace DCLF::Features::Lod::Covers
 				std::atomic_ref(reinterpret_cast<std::uint32_t&>(fade->GetFlags())).fetch_or(kFadedIn, std::memory_order_relaxed);
 				api->NotifyWritten(fade, SWF_FIELD_FADE);
 			}
+		}
+
+		/**
+		 * @brief Keeps references that were not seen before out of the picture: a reference at fade amount 0 is loaded and gets ready to
+		 * draw, but is not drawn. Its LOD shows until every reference of the cover can be, and ReleaseHeld brings them in together.
+		 */
+		void Hold(Cover& a_cover, std::span<const RE::NiPointer<RE::NiAVObject>> a_roots)
+		{
+			for (const auto& root : a_roots) {
+				if (std::ranges::find(a_cover.seen, root.get()) != a_cover.seen.end())
+					continue;
+				a_cover.seen.push_back(root.get());
+				auto* fade = root->AsFadeNode();
+				if (!fade || !(fade->GetFadeAmount() > 0.0f))
+					continue;  // no fade root, or a cover of the other kind holds it
+				a_cover.held.push_back({ root, fade->GetFadeAmount() });
+				fade->GetFadeAmount() = 0.0f;
+				SceneWriter::Api()->NotifyWritten(fade, SWF_FIELD_FADE);
+			}
+		}
+
+		void ReleaseHeld(Cover& a_cover)
+		{
+			for (const auto& held : a_cover.held) {
+				auto* fade = held.root->AsFadeNode();
+				if (fade->GetFadeAmount() != 0.0f)
+					continue;  // a script gave it another alpha meanwhile
+				// The fade went on unseen. It starts over, or EndFadeIn ends it.
+				fade->GetFadeAmount() = held.fadeAmount;
+				fade->GetRuntimeData().currentFade = 0.0f;
+				std::atomic_ref(reinterpret_cast<std::uint32_t&>(fade->GetFlags())).fetch_and(~kFadedIn, std::memory_order_relaxed);
+				SceneWriter::Api()->NotifyWritten(fade, SWF_FIELD_FADE);
+			}
+			a_cover.held.clear();
+			a_cover.holds = false;
 		}
 
 		Cover* Find(Kind a_kind, std::int32_t a_x, std::int32_t a_y)
@@ -221,6 +294,8 @@ namespace DCLF::Features::Lod::Covers
 			freeSlots.pop_back();
 			cover.token = ++serial * kSlots + cover.slot;
 			cover.openedNs = Gates::GateNowNs();
+			// While a load screen is up nobody sees the change, and the player's own surroundings should not wait for all of it.
+			cover.holds = a_kind != Kind::Land && !LoadScreenUp() && HasLodObjects(SegmentedNode(RE::BGSTerrainManager::GetActiveManager(), a_x, a_y), a_x, a_y);
 			opened.fetch_add(1, std::memory_order_relaxed);
 			return &cover;
 		}
@@ -251,8 +326,9 @@ namespace DCLF::Features::Lod::Covers
 		}
 
 		/** @brief Removes the cover. The caller updates the segments, which then show the cell's LOD. */
-		void Close(const Cover& a_cover)
+		void Close(Cover& a_cover)
 		{
+			ReleaseHeld(a_cover);
 			freeSlots.push_back(a_cover.slot);
 			detached.fetch_add(1, std::memory_order_relaxed);
 			covers.erase(covers.begin() + (&a_cover - covers.data()));
@@ -282,7 +358,7 @@ namespace DCLF::Features::Lod::Covers
 					CollectCell(*a_cell, shown);
 				std::erase_if(shown, [](const auto& a_root) {
 					const auto* fade = a_root->AsFadeNode();
-					return !fade || fade->GetRuntimeData().currentFade < fade->GetFadeAmount();
+					return !fade || !(fade->GetFadeAmount() > 0.0f) || fade->GetRuntimeData().currentFade < fade->GetFadeAmount();
 				});
 				func(a_cell, a_flag);
 				EndFadeIn(shown);
@@ -293,11 +369,15 @@ namespace DCLF::Features::Lod::Covers
 					return;
 				// Outside the terrain lock: the walk takes the cell's.
 				std::vector<RE::NiPointer<RE::NiAVObject>> roots;
-				if (Loaded(*a_cell))
-					CollectCell(*a_cell, roots);
+				CollectCell(*a_cell, roots);
 				TerrainLock lock;
 				NameLand(*a_cell, at->cellX, at->cellY);
 				auto* cover = Open(Kind::Cell, at->cellX, at->cellY, a_cell);
+				if (cover->holds) {
+					for (const auto& root : shown)
+						cover->seen.push_back(root.get());
+					Hold(*cover, roots);
+				}
 				if (!cover->named && Loaded(*a_cell))
 					Name(*cover, roots);
 			}
@@ -315,7 +395,7 @@ namespace DCLF::Features::Lod::Covers
 						bool closed = false;
 						// The detach hides the cell's large references too, until the large reference grid claims them again.
 						for (const auto kind : { Kind::Land, Kind::Cell, Kind::LargeReferences })
-							if (const auto* cover = Find(kind, at->cellX, at->cellY)) {
+							if (auto* cover = Find(kind, at->cellX, at->cellY)) {
 								Close(*cover);
 								closed |= kind != Kind::Land;
 							}
@@ -384,10 +464,13 @@ namespace DCLF::Features::Lod::Covers
 					UpdateSegments(node);
 			}
 			for (const auto& [x, y, engineLoaded] : loaded)
-				if (!Find(Kind::LargeReferences, x, y)) {
+				if (auto* cover = Open(Kind::LargeReferences, x, y, nullptr); !cover->named) {
 					std::vector<RE::NiPointer<RE::NiAVObject>> roots;
-					if (CollectLarge(data, x, y, engineLoaded, roots))
-						Name(*Open(Kind::LargeReferences, x, y, nullptr), roots);
+					const bool all = CollectLarge(data, x, y, engineLoaded, roots);
+					if (cover->holds)
+						Hold(*cover, roots);
+					if (all)
+						Name(*cover, roots);
 				}
 		}
 
@@ -399,9 +482,16 @@ namespace DCLF::Features::Lod::Covers
 			{
 				TerrainLock lock;
 				for (auto& cover : covers) {
-					if (cover.kind == Kind::Land || cover.whole || !Drawn(cover))
+					if (cover.kind == Kind::Land || cover.whole)
 						continue;
+					if (!Drawn(cover)) {
+						// Around the player the full objects show as soon as each can be drawn.
+						if (const auto* tes = RE::TES::GetSingleton(); cover.holds && tes && tes->currentGridX == cover.x && tes->currentGridY == cover.y)
+							ReleaseHeld(cover);
+						continue;
+					}
 					cover.whole = true;
+					ReleaseHeld(cover);
 					if (cover.kind == Kind::Cell) {
 						cells.push_back(cover.cell);
 					} else {
@@ -435,16 +525,24 @@ namespace DCLF::Features::Lod::Covers
 				late.clear();
 				{
 					TerrainLock lock;
-					for (const auto& cover : covers)
-						if (cover.kind == Kind::Cell && !cover.named && Loaded(*cover.cell))
-							late.push_back(cover.cell);
+					for (auto& cover : covers) {
+						const auto* loaded = cover.kind == Kind::Cell && !cover.named ? cover.cell->GetRuntimeData().loadedData : nullptr;
+						if (!loaded || (!Loaded(*cover.cell) && (!cover.holds || cover.scannedAt == loaded->queuedRefCount)))
+							continue;
+						cover.scannedAt = loaded->queuedRefCount;
+						late.push_back(cover.cell);
+					}
 				}
 				for (auto* cell : late) {
 					std::vector<RE::NiPointer<RE::NiAVObject>> roots;
 					CollectCell(*cell, roots);
 					TerrainLock lock;
-					if (const auto it = std::ranges::find_if(covers, [&](const Cover& a_cover) { return a_cover.kind == Kind::Cell && a_cover.cell == cell && !a_cover.named; }); it != covers.end())
-						Name(*it, roots);
+					if (const auto it = std::ranges::find_if(covers, [&](const Cover& a_cover) { return a_cover.kind == Kind::Cell && a_cover.cell == cell && !a_cover.named; }); it != covers.end()) {
+						if (it->holds)
+							Hold(*it, roots);
+						if (Loaded(*cell))
+							Name(*it, roots);
+					}
 				}
 				TerrainLock lock;
 				FollowLargeReferences(*a_manager);

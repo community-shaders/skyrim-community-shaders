@@ -65,13 +65,13 @@ namespace DCLF::Features::Fades
 			// A material is no NiObject, and is reported without this field.
 			if (!written.object || !(written.fields & SWF_FIELD_FADE))
 				return;
-			auto* object = netimmerse_cast<RE::NiAVObject*>(static_cast<RE::NiObject*>(written.object));
+			auto* object = netimmerse_cast<RE::NiAVObject*>(static_cast<RE::NiObject*>(written.object));  // lifetime-ok: the writer reports it while it holds it
 			auto* node = object ? object->AsFadeNode() : nullptr;
 			if (!node)
 				return;
 			if (FadeWrittenByDclf(node))
 				storedFadeEvents.Push(node);
-			ChangeOrder::Push([&] { Extensions::PushNodeUpdate(node, Scene::kFadeStatics | Scene::kFadeState); }, [&] { fadeSnapEvents.Push(node); });
+			ChangeOrder::Push([&] { Extensions::PushNodeUpdate(node, Scene::kFadeStatics | Scene::kFadeState | Api::kNodeFieldFadeAmount); }, [&] { fadeSnapEvents.Push(node); });
 			Extensions::WakeChannel(Scene::FadeSnapsChannelId());
 		}
 
