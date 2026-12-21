@@ -53,7 +53,6 @@
 #include "State.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
 #include "Utils/Logging.h"
-#include "Utils/ThreadSide.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
@@ -80,7 +79,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			std::uint64_t leftOut = 0;
 			// Since the last summary: frames with membranes, the membranes found, drawn, left out and refused.
 			std::uint64_t frames = 0, found = 0, drawn = 0, leftOutSince = 0, refusedSince = 0;
-			bool drawnLogged = false;
+			bool drawnLogged = false, firstPersonLogged = false;
 		};
 
 		WorldMembraneState& GetWorldMembranes()
@@ -138,9 +137,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		{
 			std::vector<WorldMembraneCopy> membranes;
 			std::size_t effects = 0;  // the shader effects with a root
+			std::size_t firstPerson = 0;  // the membranes under the first-person skeleton, which nothing draws
 		};
 
-		/** @brief The facts a copied membrane gives: pointers into a_copy. Its place comes from the world pass (PlaceOf). */
+		/** @brief The facts a copied membrane gives: pointers into a_copy. Its place is its scene object's (PlaceOf). */
 		MembraneFacts FactsOf(const WorldMembraneCopy& a_copy)
 		{
 			MembraneFacts f;
@@ -235,17 +235,27 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				CopyMembranes(child.get(), a_seen, a_out);
 		}
 
-		/** @brief The shader effects' attach roots (vfunc 0x3C), the first-person skeleton left out: its view has its own camera. */
-		void EffectRoots(RE::ProcessLists& a_lists, const RE::NiAVObject* a_firstPerson, std::vector<RE::NiPointer<RE::NiAVObject>>& a_out)
+		/**
+		 * @brief The shader effects' attach roots (vfunc 0x3C): a_underFirstPerson takes the first-person skeleton and what hangs under it,
+		 * such as the weapon node of an enchanted weapon, a_world the rest.
+		 */
+		void EffectRoots(RE::ProcessLists& a_lists, const RE::NiAVObject* a_firstPerson, std::vector<RE::NiPointer<RE::NiAVObject>>& a_world,
+			std::vector<RE::NiPointer<RE::NiAVObject>>& a_underFirstPerson)
 		{
 			// The attach root is the 3D the effect data went to: the target's, or a weapon's. lastRootNode is the effect's own particle
 			// shader geometry.
 			a_lists.ForEachShaderEffect([&](RE::ShaderReferenceEffect* a_effect) {
 				auto* root = a_effect->effectShaderData ? a_effect->GetAttachRoot() : nullptr;
-				if (root && root == a_firstPerson)
+				if (!root)
+					return RE::BSContainer::ForEachResult::kContinue;
+				bool firstPerson = false;
+				for (const RE::NiAVObject* at = root; a_firstPerson && at && !firstPerson; at = at->parent)
+					firstPerson = at == a_firstPerson;
+				if (firstPerson)
 					NoteDropped("first person", "the first-person view draws no membranes", a_effect->effectData ? fmt::format("{:08X}", a_effect->effectData->GetFormID()) : "?");
-				if (root && root != a_firstPerson && std::ranges::find(a_out, root, &RE::NiPointer<RE::NiAVObject>::get) == a_out.end())
-					a_out.emplace_back(root);
+				auto& out = firstPerson ? a_underFirstPerson : a_world;
+				if (std::ranges::find(out, root, &RE::NiPointer<RE::NiAVObject>::get) == out.end())
+					out.emplace_back(root);
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
 		}
@@ -265,26 +275,24 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				return nullptr;
 			auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
 			const auto* firstPerson = player ? player->Get3D(true) : nullptr;
-			std::vector<RE::NiPointer<RE::NiAVObject>> roots;
-			EffectRoots(*lists, firstPerson, roots);
-			if (roots.empty())
+			std::vector<RE::NiPointer<RE::NiAVObject>> roots, underFirstPerson;
+			EffectRoots(*lists, firstPerson, roots, underFirstPerson);
+			if (roots.empty() && underFirstPerson.empty())
 				return nullptr;
 			CS_ENGINE_READ_MARK(Scene, CapturePoint);
 			auto out = std::make_shared<WorldMembraneCapture>();
-			out->effects = roots.size();
+			out->effects = roots.size() + underFirstPerson.size();
 			std::vector<const RE::BSGeometry*> seen;
+			// The world pass has the world's camera and depth range, so what hangs under the first-person skeleton stays out of it.
+			std::vector<WorldMembraneCopy> firstPersonParts;
 			for (const auto& root : roots)
 				CopyMembranes(root.get(), seen, out->membranes);
+			for (const auto& root : underFirstPerson)
+				CopyMembranes(root.get(), seen, firstPersonParts);
+			out->firstPerson = firstPersonParts.size();
 			retained.push_back(out);
 			return out;
 		}
-
-		/** @brief Where the world pass draws a membrane's object in this render. */
-		struct MembranePlace
-		{
-			RE::NiTransform world, previousWorld;
-			std::array<std::byte, kBonesBytes> bones;
-		};
 
 		/** @brief a_geometry's object slot in a_tables, or ~0u. Render thread. */
 		std::uint32_t ObjectSlotOf(const SceneTables& a_tables, const RE::BSGeometry* a_geometry)
@@ -303,49 +311,29 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/**
-		 * @brief Takes the transforms, palettes and positions the world pass draws a_copy's object with, so the glow passes its depth
-		 * test. The game's own values are a newer pose: a render blends the last two (Motion Interpolation). Null when taken, else why not.
+		 * @brief Points a_facts at the scene object of a_copy's geometry: the vertex stage reads the placement and palettes the world pass
+		 * draws that object with in this render, so the glow passes its depth test. Both are the frame's blend of the last two poses
+		 * (Motion Interpolation), which its upload job may still be writing: only the slot is known here. A dynamic shape's positions are
+		 * copied. Null when placed, else why not.
 		 */
-		const char* PlaceOf(const WorldMembraneCopy& a_copy, MembraneFacts& a_facts, MembranePlace& a_out, Run& a_run)
+		const char* PlaceOf(const WorldMembraneCopy& a_copy, MembraneFacts& a_facts, EffectObjectRows& a_out, Run& a_run)
 		{
 			const auto& tables = Scene::FrameView::Get().GetTables();
 			const auto slot = ObjectSlotOf(tables, a_copy.geometry.get());
-			const auto* rows = FrameValues::Get().RowsIfDone();
-			if (!rows) {
-				ThreadSide::RefuseRenderWait("the frame values, for a world membrane");
-				rows = FrameValues::Get().RowsIfDone(true);
-			}
-			if (slot == ~0u || !rows || slot >= rows->size())
+			a_out.placements = FrameValues::Get().PlacementsIndex();
+			if (slot == ~0u || !a_out.placements)
 				return kNotDrawn;
-			const BindlessPlacement& row = (*rows)[slot];
-			if (row.bound[3] == kHiddenBoundRadius)
-				return kNotDrawn;
-			const auto transform = [&](const float* a_rows) {
-				RE::NiTransform t;
-				t.scale = a_copy.scale;
-				for (int i = 0; i < 3; ++i)
-					for (int k = 0; k < 3; ++k)
-						t.rotate.entry[i][k] = a_rows[i * 4 + k] / a_copy.scale;
-				t.translate = { a_rows[3], a_rows[7], a_rows[11] };
-				return t;
-			};
-			a_out.world = transform(row.world);
-			a_out.previousWorld = transform(row.previousWorld);
-			a_facts.world = &a_out.world;
-			a_facts.previousWorld = &a_out.previousWorld;
+			a_out.slot = slot;
 			if (a_copy.skinned) {
-				const auto* palettes = FrameValues::Get().PalettesIfDone(true);
-				const std::uint32_t count = slot < tables.boneRows.size() ? tables.boneRows[slot] : 0u;
-				const auto at = PaletteRowsOf(count ? tables.boneOffset[slot] : 0u, count);
-				if (!palettes || !count || count > kPaletteRows || std::size_t(at.previous) + count > palettes->size())
+				a_out.palettes = FrameValues::Get().PalettesIndex();
+				a_out.paletteRows = slot < tables.boneRows.size() ? tables.boneRows[slot] : 0u;
+				if (!a_out.palettes || !a_out.paletteRows)
 					return kNotDrawn;
-				a_out.bones.fill(std::byte{ 0 });
-				for (std::uint32_t i = 0; i < count; ++i) {
-					std::memcpy(a_out.bones.data() + i * 16, (*palettes)[at.previous + i].v, 16);
-					std::memcpy(a_out.bones.data() + kBonesBytes / 2 + i * 16, (*palettes)[at.current + i].v, 16);
-				}
-				a_facts.bones = a_out.bones.data();
+				const auto at = PaletteRowsOf(tables.boneOffset[slot], a_out.paletteRows);
+				a_out.currentPalette = at.current;
+				a_out.previousPalette = at.previous;
 			}
+			a_facts.object = &a_out;
 			if (a_copy.geometry->GetType().get() == RE::BSGeometry::Type::kDynamicTriShape) {
 				const std::uint32_t stream = slot < tables.streamRow.size() ? tables.streamRow[slot] : ~0u;
 				if (stream >= tables.streamRows.size() || !tables.streamRows[stream].vertices)
@@ -403,6 +391,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (!logged.test_and_set(std::memory_order_relaxed))
 				logger::info("[DCLF] world membranes: the first frame with shader effects ({})", effects);
 		}
+		if (captured->firstPerson && !std::exchange(GetWorldMembranes().firstPersonLogged, true))
+			logger::info("[DCLF] world membranes: the first frame with membranes on the first-person view's geometry ({} parts), left out: that view draws none", captured->firstPerson);
 		if (!SceneDraws::CanTake(View::WorldMembrane))
 			return;
 		const auto in = SampleWorldInputs();
@@ -428,8 +418,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		for (const auto* copy : geometries) {
 			std::string detail;
 			auto facts = FactsOf(*copy);
-			MembranePlace place;
-			const char* why = PlaceOf(*copy, facts, place, *run);
+			EffectObjectRows object;
+			const char* why = PlaceOf(*copy, facts, object, *run);
 			if (!why)
 				why = AddMembrane(in, facts, true, kClosestPoint, targets, *run, frame, detail);
 			if (why)

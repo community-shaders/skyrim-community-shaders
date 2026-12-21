@@ -791,6 +791,12 @@ namespace SceneRenderer
 		DeclareReadsExcept(a_builder, a_sets, ~std::size_t(0));
 	}
 
+	void FrameValues::DeclareReadsBySlot(org::RenderPassBuilder& a_builder)
+	{
+		if (const auto wait = FrameWaitBuffer())
+			(void)a_builder.ShaderResource(*wait, std::span<const org::SrvView>{});
+	}
+
 	void FrameValues::DeclareRowSetWrite(org::RenderPassBuilder& a_builder, Api::FrameRowSetId a_pool, std::uint32_t a_sets, RenderGraph::DeclaredRefs& a_out)
 	{
 		const auto buffers = Buffers();

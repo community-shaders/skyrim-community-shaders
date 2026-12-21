@@ -188,6 +188,21 @@ namespace DCLF::Features::MenuViews::Scenes
 		std::uint32_t pad1[2];
 	};
 	static_assert(sizeof(EffectSceneConstants) == 752 && sizeof(EffectSceneConstants) % 16 == 0, "EffectOrgDraw's layout");
+	/** @brief ProgramKey::variant of an Effect draw that reads a scene object's placement and palettes by slot (EFFECT_ORG_OBJECT_ROWS). */
+	inline constexpr std::uint32_t kEffectObjectRowsVariant = 1;
+	/**
+	 * @brief Where such a draw finds its object, in place of vsGeometry's World and PreviousWorld: the frame values the object's own
+	 * draws read. Only a view whose client declares those reads may use it (ReadsObjectRows).
+	 */
+	struct EffectObjectRows
+	{
+		std::uint32_t placements = 0, palettes = 0;  // heap indices (FrameValues::PlacementsIndex, PalettesIndex)
+		std::uint32_t slot = 0;
+		std::uint32_t paletteRows = 0;                          // 0 for an object without a skin
+		std::uint32_t currentPalette = 0, previousPalette = 0;  // their first rows (PaletteRowsOf)
+		std::uint32_t pad[2]{};
+	};
+	static_assert(sizeof(EffectObjectRows) == 32, "EffectOrgDraw's ObjectRows and ObjectPalettes");
 	/** @brief A TEXCOORD_INDEX draw's indexed texture coordinates (VS b11), latched right after its constants. */
 	inline constexpr std::uint32_t kEffectIndexedTexCoordRows = 128;
 	inline constexpr std::uint32_t kEffectIndexedTexCoordBytes = kEffectIndexedTexCoordRows * 16;
@@ -250,6 +265,9 @@ namespace DCLF::Features::MenuViews::Scenes
 
 	/** @brief The stage whose step holds a_view's client: the world stage for the world's membranes, the UI stage for the rest. */
 	std::uint32_t SegmentOf(View a_view);
+
+	/** @brief Whether a_view's passes declare the frame values (FrameValues::DeclareReadsBySlot), so its draws may name scene objects (EffectObjectRows). */
+	bool ReadsObjectRows(View a_view);
 
 	/**
 	 * @brief The native menu scenes (MenuScenesNative.cpp): a menu scene's draws computed by CS from the menu's scene graph, lights and
@@ -503,7 +521,9 @@ namespace DCLF::Features::MenuViews::Scenes
 			std::uint16_t alphaFlags = 0;
 			std::uint8_t alphaThreshold = 0;
 			std::uint32_t partitions = ~0u;  // DrawnPartitions' mask; ~0u reads the geometry's
-			const std::byte* bones = nullptr;  // the world pass's palettes in BoneRows' layout (PlaceOf); null samples the geometry's
+			// The scene object the pass covers, whose placement and palettes the vertex stage reads. Null: world, previousWorld and the
+			// geometry's own palettes.
+			const EffectObjectRows* object = nullptr;
 			// The game half's buffers: the renderer data's at 0 for a shape with its own, else each partition's at its index.
 			const Family::TriShape* const* shapes = nullptr;
 			const std::uint32_t* triangles = nullptr;

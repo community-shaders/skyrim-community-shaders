@@ -181,7 +181,7 @@ namespace SceneRenderer
 		static FirstPersonPaletteStats TakeFirstPersonPaletteStats();
 		/**
 		 * @brief Any thread, in the scatter's declaration. A late-bound buffer whose declaring batches wait for the frame wait
-		 * (LateReady::FrameWait with GraphHost::Desc::scopedFrameWait). Only the scatter declares it.
+		 * (LateReady::FrameWait with GraphHost::Desc::scopedFrameWait). The scatter declares it, and DeclareReadsBySlot.
 		 */
 		std::shared_ptr<org::VersionedBuffer> FrameWaitBuffer();
 		/** @brief Render thread, after the frame's last submission. Lets the render's row views and field owners go. */
@@ -205,6 +205,14 @@ namespace SceneRenderer
 		 * With a scoped frame wait only declaring batches wait, so every pass that reads a row set must declare it.
 		 */
 		void DeclareReads(org::RenderPassBuilder& a_builder, std::uint32_t a_sets = kReadAll);
+		/**
+		 * @brief Any thread, in the declaration of a graphics-queue pass outside the scene's own epochs, which run after the depth commit.
+		 * The pass reads placements and palettes through PlacementsIndex and PalettesIndex, taken each frame. It does not declare the
+		 * buffers: they take a new version whenever the scene grows, and a frame segment's recordings change versions only with a frame
+		 * revision. Its batch waits for the upload job's signal, and the scene's passes, earlier on the same queue, left the buffers
+		 * readable by every vertex stage after the scatter.
+		 */
+		void DeclareReadsBySlot(org::RenderPassBuilder& a_builder);
 		/** @brief Any thread, in a pass's declaration. Declares a registered row set written through RowSetRef, checked again in Prepare. */
 		void DeclareRowSetWrite(org::RenderPassBuilder& a_builder, Api::FrameRowSetId a_pool, std::uint32_t a_sets, RenderGraph::DeclaredRefs& a_out);
 		/** @brief Render thread. The placement buffer's descriptor for the current frame, 0 before the first. */
