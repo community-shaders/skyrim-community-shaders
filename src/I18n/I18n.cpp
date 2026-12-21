@@ -159,14 +159,14 @@ void I18n::Init()
 {
 	std::unique_lock lock(mutex_);
 
-	DiscoverLocales();
-
 	// Always load English as the fallback
 	if (!LoadLocaleInto("en", fallback_)) {
 		logger::info(
 			"[I18n] en.json not found or empty. "
 			"Inline defaults from T(key, default) will be used.");
 	}
+
+	DiscoverLocales();
 
 	// Determine which locale to use.
 	// The saved locale preference is read from SettingsUser.json by State::Load()
@@ -175,11 +175,11 @@ void I18n::Init()
 	if (currentLocale_ != "en") {
 		std::unordered_map<std::string, std::string> loaded;
 		if (LoadLocaleInto(currentLocale_, loaded)) {
-			DropUnsafeFormats(loaded, fallback_, currentLocale_);
 			strings_ = std::move(loaded);
 		} else {
 			logger::warn("[I18n] Could not load locale '{}', falling back to English.",
 				currentLocale_);
+			strings_.clear();
 			currentLocale_ = "en";
 		}
 	}
@@ -279,7 +279,6 @@ void I18n::SetLocale(const std::string& locale)
 
 	std::unordered_map<std::string, std::string> loaded;
 	if (LoadLocaleInto(locale, loaded)) {
-		DropUnsafeFormats(loaded, fallback_, locale);
 		strings_ = std::move(loaded);
 		defaultCache_.clear();
 		defaultStorage_.clear();
@@ -321,13 +320,12 @@ void I18n::Reload()
 	defaultStorage_.clear();
 	availableLocales_.clear();
 
-	DiscoverLocales();
 	LoadLocaleInto("en", fallback_);
+	DiscoverLocales();
 
 	if (currentLocale_ != "en") {
 		std::unordered_map<std::string, std::string> loaded;
 		if (LoadLocaleInto(currentLocale_, loaded)) {
-			DropUnsafeFormats(loaded, fallback_, currentLocale_);
 			strings_ = std::move(loaded);
 		} else {
 			logger::warn(
@@ -371,10 +369,21 @@ void I18n::DiscoverLocales()
 
 		// Try to read _meta.language for a friendly display name
 		if (const auto document = Util::FileHelpers::ReadJsonObject(entry.path(), "locale file")) {
+			if (locale != "en" && std::ranges::none_of(document->items(), [this](const auto& item) {
+					const auto& value = item.value();
+					if (item.key() == "_meta" || !value.is_string())
+						return false;
+					const auto& text = value.template get_ref<const std::string&>();
+					const auto source = fallback_.find(item.key());
+					return !text.empty() && (source == fallback_.end() || IsSafeTranslation(text, source->second));
+				}))
+				continue;
 			if (const auto meta = document->find("_meta"); meta != document->end() && meta->is_object()) {
 				if (const auto language = meta->find("language"); language != meta->end() && language->is_string())
 					displayName = language->get<std::string>();
 			}
+		} else if (locale != "en") {
+			continue;
 		}
 
 		availableLocales_.emplace_back(locale, displayName);
@@ -412,19 +421,19 @@ bool I18n::LoadLocaleInto(const std::string& locale,
 		return false;
 	}
 
-	size_t count = 0;
 	for (const auto& [key, value] : document->items()) {
 		if (key == "_meta")
 			continue;
 
-		if (value.is_string()) {
+		if (value.is_string() && (locale == "en" || !value.get_ref<const std::string&>().empty())) {
 			target[key] = value.get<std::string>();
-			++count;
 		}
 	}
 
-	logger::info("[I18n] Loaded {} keys from '{}'", count, filePath.string());
-	return true;
+	if (locale != "en")
+		DropUnsafeFormats(target, fallback_, locale);
+	logger::info("[I18n] Loaded {} keys from '{}'", target.size(), filePath.string());
+	return !target.empty();
 }
 
 std::filesystem::path I18n::GetLocaleFilePath(const std::string& locale) const
