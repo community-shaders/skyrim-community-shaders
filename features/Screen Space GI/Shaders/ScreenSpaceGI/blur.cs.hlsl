@@ -131,15 +131,17 @@ float2x2 getRotationMatrix(float noise)
 		float3 viewSamplePos = pos + TvBv[0] * poissonOffset.x + TvBv[1] * poissonOffset.y;
 		float2 screenPosSample = FrameBuffer::ViewToUV(viewSamplePos);
 
-		if (any(screenPosSample < 0) || any(screenPosSample > 1)) {
+		if (any(screenPosSample < 0) || any(screenPosSample >= 1)) {
 			continue;
 		}
 
-		float2 uvSample = screenPosSample;
-		uvSample = (floor(uvSample * OUT_FRAME_DIM) + 0.5) * RCP_OUT_FRAME_DIM;  // Snap to the pixel centre
+		const uint2 pixel = uint2(screenPosSample * OUT_FRAME_DIM);
+		if (any(pixel >= uint2(OUT_FRAME_DIM)))
+			continue;
 
-		float depthSample = srcDepth.SampleLevel(samplerPointClamp, uvSample * frameScale, RES_MIP);
-		float3 posSample = ScreenToViewPosition(screenPosSample, depthSample);
+		const float2 uvSample = (pixel + 0.5) * RCP_OUT_FRAME_DIM;
+		float depthSample = READ_DEPTH(srcDepth, pixel);
+		float3 posSample = ScreenToViewPosition(uvSample, depthSample);
 
 		float4 normalRoughnessSample = srcNormalRoughness.SampleLevel(samplerPointClamp, uvSample * frameScale, 0);
 		float3 normalSample = GBuffer::DecodeNormal(normalRoughnessSample.xy);
@@ -152,10 +154,10 @@ float2x2 getRotationMatrix(float noise)
 		w = max(w, 0.01);
 
 		if (w > 1e-8) {
-			ySum += srcIlY.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
-			coCgSum += srcIlCoCg.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
+			ySum += srcIlY[pixel] * w;
+			coCgSum += srcIlCoCg[pixel] * w;
 #if defined(TEMPORAL_DENOISER)
-			fSum += srcAccumFrames.SampleLevel(samplerPointClamp, uvSample * OUT_FRAME_SCALE, 0) * w;
+			fSum += srcAccumFrames[pixel] * w;
 #endif
 			wSum += w;
 		}

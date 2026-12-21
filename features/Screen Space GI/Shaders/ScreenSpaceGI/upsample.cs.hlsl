@@ -28,9 +28,12 @@ RWTexture2D<half4> outGiSpecular : register(u3);
 #else  // QUARTER_RES
 	int2 px00 = (dtid >> 2) + (dtid & 2) / 2 - 1;
 #endif
-	int2 px10 = px00 + int2(1, 0);
-	int2 px01 = px00 + int2(0, 1);
-	int2 px11 = px00 + int2(1, 1);
+	// The working image can occupy only the top left of its backing texture.
+	const int2 lastPixel = max(int2(OUT_FRAME_DIM) - 1, 0);
+	int2 px11 = clamp(px00 + 1, 0, lastPixel);
+	px00 = clamp(px00, 0, lastPixel);
+	int2 px10 = int2(px11.x, px00.y);
+	int2 px01 = int2(px00.x, px11.y);
 
 	float4 d = float4(
 		srcDepth.Load(int3(px00, RES_MIP)),
@@ -43,7 +46,7 @@ RWTexture2D<half4> outGiSpecular : register(u3);
 	float maxd = max4(d);
 	float diffd = maxd - mind;
 	float avg = dot(d, 0.25.xxxx);
-	bool d_edge = (diffd / avg) >= 0.1;
+	bool d_edge = diffd >= 0.1 * max(avg, 1e-5);
 
 	float ao;
 	float4 y;
@@ -70,7 +73,7 @@ RWTexture2D<half4> outGiSpecular : register(u3);
 	}
 	else
 	{
-		float2 uv = (dtid + .5) * RcpFrameDim * OUT_FRAME_DIM * RcpTexDim;
+		float2 uv = clamp((dtid + .5) * RcpFrameDim * OUT_FRAME_DIM, 0.5, lastPixel + 0.5) * RcpTexDim;
 		ao = srcAo.SampleLevel(samplerLinearClamp, uv, 0);
 		y = srcIlY.SampleLevel(samplerLinearClamp, uv, 0);
 		coCg = srcIlCoCg.SampleLevel(samplerLinearClamp, uv, 0);
