@@ -1,0 +1,221 @@
+# Immersive Equipment Displays: a display switched off and on again. "disabled" goes through IED, which takes the display
+# out. "invisible" is the direct store of the hidden bit its "Invisible" option makes. Both are done twice: first the writes are only
+# logged ("[TEST] unreported-writes"), then they are also reported through SceneWriterFramework, as the mod should. The sword over the
+# player must be gone in both. Compose it with a mode: d3d11+compat-ied-toggle, native-vulkan+compat-ied-toggle.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[game]
+mods_on = ["Compat - Immersive Equipment Displays"]
+mods_off = ["ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "ied"
+arg = "create,12eb7,NPC Head [Head]"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "ied"
+arg = "pos,0,0,40"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "shot"
+arg = "shown"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "unreported-writes"
+arg = "300,player"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "ied"
+arg = "enabled,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "disabled"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "ied"
+arg = "enabled,1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "enabled"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "ied"
+arg = "invisible,1"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "shot"
+arg = "invisible"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "ied"
+arg = "invisible,0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "shot"
+arg = "visible"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "half"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "unreported-writes"
+arg = "300,player,report"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "ied"
+arg = "enabled,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "disabled-reported"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "ied"
+arg = "enabled,1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "enabled-reported"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "ied"
+arg = "invisible,1"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "shot"
+arg = "invisible-reported"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "ied"
+arg = "invisible,0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "shot"
+arg = "visible-reported"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "half"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["shown", "disabled", "enabled", "invisible", "visible", "disabled-reported", "enabled-reported", "invisible-reported", "visible-reported"]

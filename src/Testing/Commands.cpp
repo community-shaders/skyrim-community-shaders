@@ -1021,6 +1021,7 @@ namespace Testing
 			RegisterCommand("attack", Cast::StartAttack);
 			RegisterPlayerInputCommands();
 			RegisterIedProbeCommands();
+			RegisterUnreportedWritesCommand();
 			RegisterCommand("signal", [](const std::string& a_arg, std::string&) {
 				auto& registry = Commands();
 				std::scoped_lock lock(registry.mutex);
@@ -2419,6 +2420,7 @@ namespace Testing
 		TickDrag();
 		TickPlayerInput();
 		TickIedProbe();
+		TickUnreportedWrites();
 	}
 }
 

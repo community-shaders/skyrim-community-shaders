@@ -21,6 +21,7 @@ namespace org
 * Static geometry buffers, from the engine's eight VB/IB creators, are objects in the runtime's range pool
 * (RenderGraphRuntime::GeometryPool), and the engine's fields get D3D11 buffers that stand for them. The D3D11 buffer holds the
 * object. Who reads the bytes holds the range Resolve gives.
+* Another plugin's own static vertex or index buffer gets a copy in the pool, so a mesh that plugin gave its buffer to can be drawn.
 * The dynamic ring is an ORG upload ring of persistently mapped chunks. A full chunk is retired through ReleaseAfterD3D11
 * instead of the engine's event query, so nothing spins. Each chunk is a version of one late-bound buffer, and every pass
 * that reads the ring declares it. Buffers made before the graph runs stay D3D11. A failure once it runs is fatal.

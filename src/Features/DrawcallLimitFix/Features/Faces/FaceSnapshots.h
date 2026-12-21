@@ -48,6 +48,12 @@ namespace DCLF::Features::Faces
 		/** @brief Both hooks or neither. The stage join hook is what frees retired snapshots' engine references. */
 		static void Preflight();
 
+		/**
+		 * @brief Takes a head's positions again after another plugin rewrote those of a_shape and reported it. A plugin that deforms
+		 * hair or a face writes after the engine's morph, which the morph hook's copy comes before. Any thread.
+		 */
+		void Retake(const RE::BSGeometry& a_shape);
+
 		/** @brief float4 per vertex. */
 		struct ShapeView
 		{

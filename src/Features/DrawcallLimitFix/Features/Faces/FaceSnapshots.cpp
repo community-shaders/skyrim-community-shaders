@@ -5,6 +5,7 @@
 #include "Snapshot/Holders.h"
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
 #include "SceneRenderer/EngineAccess/Walkers.h"
 #include "SceneRenderer/EngineAccess/HookSites.h"
 #include "SceneRenderer/Settings/Switches.h"
@@ -115,6 +116,8 @@ namespace DCLF::Features::Faces
 		std::atomic<std::uint64_t> generation{ 0 };
 		std::uint64_t nextRecordId = 1; // scene-walk thread only
 		std::atomic<std::uint64_t> stagesCompleted{ 0 };
+		// Retakes in progress. They run outside the morph stage, so nothing they may have looked up is freed meanwhile.
+		std::atomic<std::uint32_t> retaking{ 0 };
 		std::atomic<std::uint32_t> jobCaptures{ 0 }, stageCaptures{ 0 }, mismatches{ 0 }, stages{ 0 }, compared{ 0 };
 		std::atomic<std::uint64_t> compareNs{ 0 };
 
@@ -276,6 +279,10 @@ namespace DCLF::Features::Faces
 
 		void FreeRetired()
 		{
+			// Pairs with Retake's fence. Either this sees the retake, or the retake's lookup misses what was removed before.
+			std::atomic_thread_fence(std::memory_order_seq_cst);
+			if (retaking.load(std::memory_order_relaxed))
+				return;
 			const auto completed = stagesCompleted.load(std::memory_order_acquire);
 			std::erase_if(retired, [&](Record* a_record) {
 				if (a_record->retiredAtStage >= completed)
@@ -373,8 +380,28 @@ namespace DCLF::Features::Faces
 		const auto joinCall = REL::Offset(kJoinCallSite).address();
 		stl::write_thunk_call<MorphHook>(morphCall);
 		stl::write_thunk_call<StageJoinHook>(joinCall);
+		SceneWriter::Follow(SWF_EVENT_WRITTEN, [](const SWF_EventHeader* a_event, std::uintptr_t*, void*) {
+			const auto& written = *reinterpret_cast<const SWF_WrittenEvent*>(a_event);
+			if (!(written.fields & SWF_FIELD_SKIN) || !written.object)
+				return;
+			auto* const object = netimmerse_cast<RE::NiAVObject*>(static_cast<RE::NiObject*>(written.object));
+			if (const auto* geometry = object ? object->AsGeometry() : nullptr)
+				Get().Retake(*geometry);
+		});
 		hooksInstalled = true;
 		logger::info("[DCLF] face snapshots installed on the face morphing stage");
+	}
+
+	void FaceSnapshots::Retake(const RE::BSGeometry& a_shape)
+	{
+		if (!const_cast<RE::BSGeometry&>(a_shape).AsDynamicTriShape() || !a_shape.parent)
+			return;
+		auto& d = *impl;
+		d.retaking.fetch_add(1, std::memory_order_relaxed);
+		std::atomic_thread_fence(std::memory_order_seq_cst);
+		if (auto* record = d.Lookup(a_shape.parent))
+			d.Capture(*record, true);
+		d.retaking.fetch_sub(1, std::memory_order_release);
 	}
 
 	void FaceSnapshots::BeginWalk(std::vector<const RE::NiNode*>& a_published, std::vector<const RE::NiNode*>& a_stale)
