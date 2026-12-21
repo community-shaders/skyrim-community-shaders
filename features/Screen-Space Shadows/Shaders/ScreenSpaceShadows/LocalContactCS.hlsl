@@ -31,19 +31,40 @@ cbuffer LocalContactCB : register(b1)
 	uint2 pad;
 };
 
-float TraceLight(float3 position, LightLimitFix::Light light, float noise)
+float3 ReconstructPosition(int2 pixel, float depth)
 {
-	float3 toLight = light.positionWS.xyz - position;
+	float2 uv = (float2(pixel) + 0.5) / (FullSize * FrameBuffer::DynamicResolutionParams1.xy);
+	float4 world = mul(FrameBuffer::CameraViewProjInverse, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0));
+	return world.xyz / world.w;
+}
+
+// Normal from depth: per axis, take the neighbour closer in depth so silhouettes do not bend it.
+float3 ReconstructNormal(int2 pixel, float3 position)
+{
+	float3 px = ReconstructPosition(pixel + int2(1, 0), DepthTexture.Load(int3(pixel + int2(1, 0), 0)));
+	float3 nx = ReconstructPosition(pixel - int2(1, 0), DepthTexture.Load(int3(pixel - int2(1, 0), 0)));
+	float3 py = ReconstructPosition(pixel + int2(0, 1), DepthTexture.Load(int3(pixel + int2(0, 1), 0)));
+	float3 ny = ReconstructPosition(pixel - int2(0, 1), DepthTexture.Load(int3(pixel - int2(0, 1), 0)));
+	float d = length(position);  // camera-relative, so this is distance from the camera
+	float3 dx = abs(length(px) - d) < abs(length(nx) - d) ? px - position : position - nx;
+	float3 dy = abs(length(py) - d) < abs(length(ny) - d) ? py - position : position - ny;
+	float3 normal = normalize(cross(dx, dy));
+	return dot(normal, position) > 0.0 ? -normal : normal;  // positions are camera-relative: face the camera
+}
+
+// Returns 1 when the ray toward the light is blocked. origin is already pushed off the surface along its normal.
+float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float noise)
+{
+	float3 toLight = light.positionWS.xyz - origin;
 	float distanceToLight = length(toLight);
 	float3 direction = toLight / max(distanceToLight, 1e-4);
 	// A quarter of the light radius reaches real contact detail without tracing across the whole lit area.
 	float rayLength = min(distanceToLight, 0.25 * light.radius * LengthScale);
 
-	float occlusion = 0.0;
 	[loop] for (uint i = 0; i < StepCount; i++)
 	{
 		float t = (float(i) + noise) / float(StepCount);
-		float3 samplePosition = position + direction * (rayLength * t * t + 2.0);  // t^2 packs samples near the receiver
+		float3 samplePosition = origin + direction * (rayLength * t * t);  // t^2 packs samples near the receiver
 		float4 clip = mul(FrameBuffer::CameraViewProj, float4(samplePosition, 1.0));
 		if (clip.w <= 0.0)
 			break;
@@ -53,13 +74,14 @@ float TraceLight(float3 position, LightLimitFix::Light light, float noise)
 		float sceneDepth = DepthTexture.Load(int3(uv * FullSize * FrameBuffer::DynamicResolutionParams1.xy, 0));
 		float sceneZ = SharedData::GetScreenDepth(sceneDepth);
 		float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
-		// Depth precision drops with range, so the tolerance grows with view depth (64 units at 512) and along the ray,
-		// which keeps samples near the receiver strict.
+		// Depth precision drops with range, so both the minimum gap and the occluder thickness grow with view depth
+		// (thickness 64 units at 512); thickness also grows along the ray, which keeps samples near the receiver strict.
+		float minGap = max(0.5, 0.002 * clip.w);
 		float thickness = clamp(0.125 * clip.w, 8.0, 256.0) * ThicknessScale * (0.5 + t);
-		if (delta > 0.5 && delta < thickness)
-			occlusion = 1.0;
+		if (delta > minGap && delta < thickness)
+			return 1.0;
 	}
-	return occlusion;
+	return 0.0;
 }
 
 [numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
@@ -78,9 +100,8 @@ float TraceLight(float3 position, LightLimitFix::Light light, float noise)
 	[branch] if (depth < 1.0)
 	{
 		float viewZ = SharedData::GetScreenDepth(depth);
-		float4 ndc = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
-		float4 world = mul(FrameBuffer::CameraViewProjInverse, ndc);
-		float3 position = world.xyz / world.w;
+		float3 position = ReconstructPosition(pixel, depth);
+		float3 normal = ReconstructNormal(pixel, position);
 
 		uint clusterIndex;
 		[branch] if (LightLimitFix::GetClusterIndex(uv, viewZ, clusterIndex))
@@ -92,10 +113,19 @@ float TraceLight(float3 position, LightLimitFix::Light light, float noise)
 			{
 				uint lightIndex = LightLimitFix::lightList[grid.offset + l];
 				LightLimitFix::Light light = LightLimitFix::lights[lightIndex];
-				if (light.lightFlags & (LightLimitFix::LightFlags::Disabled | LightLimitFix::LightFlags::Lightning))
+				// Shadow-mapped lights are already shadowed. Portal/room culling (IsLightIgnored) needs the strict light
+				// data, which is not bound here, so a light hidden that way can still be picked.
+				if (light.lightFlags & (LightLimitFix::LightFlags::Disabled | LightLimitFix::LightFlags::Lightning |
+										   LightLimitFix::LightFlags::Shadow | LightLimitFix::LightFlags::LocalShadow))
 					continue;
-				float score = dot(light.color, float3(0.2126, 0.7152, 0.0722)) * light.fade *
-				              LightLimitFix::GetAttenuation(length(light.positionWS.xyz - position), light);
+				float3 toLight = light.positionWS.xyz - position;
+				float distanceToLight = length(toLight);
+				// Weight by N.L: a light behind the surface adds no diffuse light, and tracing it would hit the receiver itself.
+				float nDotL = dot(normal, toLight) / max(distanceToLight, 1e-4);
+				if (nDotL <= 0.0)
+					continue;
+				float score = dot(light.color, float3(0.2126, 0.7152, 0.0722)) * light.fade * nDotL *
+				              LightLimitFix::GetAttenuation(distanceToLight, light);
 				if (score <= 0.0)
 					continue;
 				total += score;
@@ -108,7 +138,8 @@ float TraceLight(float3 position, LightLimitFix::Light light, float noise)
 			[branch] if (picked != 0xFFFFFFFFu)
 			{
 				float noise = Random::InterleavedGradientNoise(float2(id), SharedData::FrameCount + 7u);
-				visibility = 1.0 - Strength * TraceLight(position, LightLimitFix::lights[picked], noise);
+				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
+				visibility = 1.0 - Strength * TraceLight(origin, viewZ, LightLimitFix::lights[picked], noise);
 				traced = true;
 			}
 

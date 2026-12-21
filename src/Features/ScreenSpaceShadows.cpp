@@ -411,6 +411,12 @@ void ScreenSpaceShadows::LoadSettings(json& o_json)
 {
 	bendSettings = o_json;
 	localContact = o_json;
+	// Malformed or hand-edited values: keep every setting in its slider range (a blend of 1 would freeze the history).
+	localContact.LocalContactQuality = std::clamp(localContact.LocalContactQuality, 0, 2);
+	localContact.LocalContactLengthScale = std::clamp(localContact.LocalContactLengthScale, 0.1f, 4.0f);
+	localContact.LocalContactThicknessScale = std::clamp(localContact.LocalContactThicknessScale, 0.1f, 4.0f);
+	localContact.LocalContactStrength = std::clamp(localContact.LocalContactStrength, 0.0f, 1.0f);
+	localContact.LocalContactTemporalBlend = std::clamp(localContact.LocalContactTemporalBlend, 0.0f, 0.95f);
 }
 
 void ScreenSpaceShadows::SaveSettings(json& o_json)
