@@ -89,6 +89,8 @@ struct MaterialProperties
 	// The PBR evaluators read AO, so every layout has it; Lighting.hlsl defaults it to 1.
 	float AO;
 #	if defined(CS_SKIN_SHADING)
+	float3 Paint;  // roughness, metallic, coverage
+	float3 PaintF0;
 	float RoughnessSecondary;
 	float SecondarySpecIntensity;
 	float Curvature;

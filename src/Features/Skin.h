@@ -77,10 +77,11 @@ struct Skin : Feature
 	{
 		float4 skinPerGeometry;
 		float4 materialFlags;
-		float4 paint;
 		SkinData profile;
+		float4 paint;
 	};
 	static_assert(sizeof(SkinData) == 112);
+	static_assert(offsetof(PerGeometryData, profile) == 32);
 	static_assert(sizeof(PerGeometryData) == 160);
 	SkinData GetCommonBufferData();
 

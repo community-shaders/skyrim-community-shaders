@@ -126,7 +126,7 @@ float3 EvaluateSoftLighting(DirectContext context, MaterialProperties material, 
 }
 #endif
 
-void EvaluateLighting(DirectContext context, MaterialProperties material,
+void EvaluateBaseLighting(DirectContext context, MaterialProperties material,
 	float3x3 tbnTr, float2 uv, float2 uv_ddx, float2 uv_ddy, out DirectLightingOutput lightingOutput)
 {
 	lightingOutput = (DirectLightingOutput)0;
@@ -157,7 +157,7 @@ void EvaluateLighting(DirectContext context, MaterialProperties material,
 #endif
 }
 
-void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, MaterialProperties material,
+void GetBaseIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, MaterialProperties material,
 	float2 uv)
 {
 	lobeWeights = (IndirectLobeWeights)0;
@@ -189,6 +189,42 @@ void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext
 		lobeWeights.specular = material.F0 * specularBRDF.x + specularBRDF.y;
 	}
 #	endif
+#endif
+}
+
+// Paint can cover both skin and ordinary alpha-blended FaceGen overlay geometry.
+// Only partial coverage needs both the underlying surface and the paint lobe.
+void EvaluateLighting(DirectContext context, MaterialProperties material,
+	float3x3 tbnTr, float2 uv, float2 uv_ddx, float2 uv_ddy, out DirectLightingOutput lightingOutput)
+{
+#if defined(CS_SKIN_SHADING)
+	lightingOutput = (DirectLightingOutput)0;
+	if (material.Paint.z < 1)
+#endif
+		EvaluateBaseLighting(context, material, tbnTr, uv, uv_ddx, uv_ddy, lightingOutput);
+#if defined(CS_SKIN_SHADING)
+	Skin::ApplyPaintDirect(lightingOutput, context, material.Paint, material.PaintF0);
+#endif
+}
+
+void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, inout MaterialProperties material, float2 uv)
+{
+#if defined(CS_SKIN_SHADING)
+	lobeWeights = (IndirectLobeWeights)0;
+	if (material.Paint.z < 1)
+#endif
+		GetBaseIndirectLobeWeights(lobeWeights, context, material, uv);
+#if defined(CS_SKIN_SHADING)
+	Skin::ApplyPaintIndirect(lobeWeights, context, material, material.Paint, material.PaintF0);
+#endif
+}
+
+float GetMaterialSpecularScale(MaterialProperties material, float scale)
+{
+#if defined(CS_SKIN_SHADING)
+	return lerp(scale, 1.0, material.Paint.z);
+#else
+	return scale;
 #endif
 }
 

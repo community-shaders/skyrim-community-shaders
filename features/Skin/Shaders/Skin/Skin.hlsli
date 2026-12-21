@@ -23,8 +23,8 @@ namespace Skin
 	{
 		float4 skinPerGeometry;
 		float4 skinMaterialFlags;
-		float4 paintParams;  // roughness, metallic, overlay enabled, face tint mask enabled
 		SharedData::SkinData skinPerGeometryProfile;
+		float4 paintParams;  // roughness, metallic, overlay enabled, face tint mask enabled
 	};
 
 	SharedData::SkinData GetSkinData()
@@ -43,7 +43,7 @@ namespace Skin
 
 	// RaceMenu already blends overlay geometry by texture and slider alpha.
 	// Fade the additional reflection at faint edges without squaring opacity.
-	float3 ResolvePaint(float2 uv, float alpha, SamplerState samp)
+	float3 SamplePaint(float2 uv, float alpha, SamplerState samp)
 	{
 		if (paintParams.z > 0)
 			return float3(paintParams.xy, smoothstep(0.0, 0.25, alpha));
@@ -53,6 +53,13 @@ namespace Skin
 			return saturate(float3(mask.xy / max(mask.z, 1e-6), mask.z));
 		}
 		return 0;
+	}
+
+	// Resolve once per pixel, including overlays that bypass the skin BRDF.
+	void ResolvePaint(inout MaterialProperties material, float2 uv, float alpha, float3 vertexColor, SamplerState samp)
+	{
+		material.Paint = SamplePaint(uv, alpha, samp);
+		material.PaintF0 = lerp(0.04.xxx, saturate(material.BaseColor * ColorManagement::SRGBToWorking(vertexColor)), material.Paint.y);
 	}
 
 	void ApplyPaintDirect(inout DirectLightingOutput result, DirectContext light, float3 paint, float3 f0)
