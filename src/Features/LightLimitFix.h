@@ -78,7 +78,7 @@ public:
 		LocalShadow = (1 << 4),    /**< Has a cached local shadow slice (localShadowIndex). */
 		Lightning = (1 << 5),      /**< Current-frame source; excluded from fog's light history. */
 		NoWater = (1 << 6),        /**< BSLight::affectWater is off, so water skips it. */
-		PlayerAttached = (1 << 7), /**< Under the player's 3D (a held torch); contact shadows ignore the player's body for it. */
+		PlayerAttached = (1 << 7), /**< Under the player's 3D (a held torch); contact shadows trace it as a sharp point light. */
 
 		Initialised = (1 << 8),
 		Disabled = (1 << 9),
