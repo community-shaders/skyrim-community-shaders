@@ -26,6 +26,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 
 	/** @brief Render thread. Whether this frame's shadow commit drew the entry maps, which the colour pass and the sun's mask then read. */
 	bool DrewThisFrame();
+	/** @brief Render thread. Whether the entry maps are declared, so their ids are published. */
+	bool Declared();
 
 	/** @brief The commit hook, the passes and the frame textures. */
 	void Install(Api::InstallContext& a_context);

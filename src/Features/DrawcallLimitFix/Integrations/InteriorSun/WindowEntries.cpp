@@ -103,6 +103,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			// The maps' size, the sun cascades' slice size.
 			std::uint32_t width = 0;
 			std::uint32_t height = 0;
+			std::uint32_t maps = 0;
 			std::uint64_t frame = 0;
 		};
 
@@ -124,6 +125,10 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		bool windowsSet = false;
 		std::uint32_t panesSeen = 0;
 		std::array<std::uint32_t, 3> drawnSeen{};  // panes drawn, panes, cascades
+		const char* skippedSeen = nullptr;         // a literal
+
+		/** @brief How many of the entry maps a cascade can use: one per slice of the engine's cascade maps, which are two without the distant one. */
+		std::uint32_t MapsOf(const RenderGraph::Frame::Vars::ShadowMapShape& a_shape) { return std::min(a_shape.slices, kCascades); }
 
 		bool Active()
 		{
@@ -141,9 +146,10 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			// The sun cascades draw with window-clip pipelines while the cell has windows, from the next frame's views.
 			Extensions::SetSunWindowClip(a_on);
 			if (a_on) {
-				const auto size = Vars::Adopted(Vars::ShadowCascades()).size;
-				logger::info("[DCLF] interior sun: window entry maps made for this cell, {} of {}x{}, {:.1f} MB", kCascades, size.width, size.height,
-					static_cast<double>(kCascades) * size.width * size.height * sizeof(float) / (1024.0 * 1024.0));
+				const auto shape = Vars::Adopted(Vars::ShadowCascades());
+				const auto size = shape.size;
+				logger::info("[DCLF] interior sun: window entry maps made for this cell, {} of {}x{}, {:.1f} MB", MapsOf(shape), size.width, size.height,
+					static_cast<double>(MapsOf(shape)) * size.width * size.height * sizeof(float) / (1024.0 * 1024.0));
 			} else {
 				logger::info("[DCLF] interior sun: window entry maps released");
 			}
@@ -197,11 +203,12 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		void NoteDrawn(std::uint32_t a_drawn, std::uint32_t a_panes, std::uint32_t a_cascades, const char* a_skipped)
 		{
 			const std::array now{ a_drawn, a_panes, a_cascades };
-			if (now == drawnSeen)
+			if (now == drawnSeen && a_skipped == skippedSeen)
 				return;
 			drawnSeen = now;
+			skippedSeen = a_skipped;
 			logger::info("[DCLF] interior sun: window entries drawn for {} of {} panes in {} cascades{}{}", a_drawn, a_panes, a_cascades,
-				a_skipped ? "; one is left out because " : "", a_skipped ? a_skipped : "");
+				a_skipped ? "; not all of it: " : "", a_skipped ? a_skipped : "");
 		}
 
 		void Commit(const Api::CommitContext& a_commit)
@@ -229,22 +236,25 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			if (!panes || !made || !a_commit.shadowViews)
 				return;
 			auto data = std::make_shared<RunData>();
+			const auto shape = Vars::Adopted(Vars::ShadowCascades());
+			data->maps = MapsOf(shape);
 			std::uint32_t cascade = 0;
+			std::array<std::array<float, 16>, kCascades> cascadeProj{};
 			for (const auto& view : *a_commit.shadowViews) {
-				if (!view.sunView || view.casterClass || !view.hasViewProj || view.targetIndex != 0 || view.slice >= kCascades ||
+				if (!view.sunView || view.casterClass || view.focus || !view.hasViewProj || view.targetIndex != 0 || view.slice >= data->maps ||
 					data->cascades[view.slice].valid)
 					continue;
 				// The receivers pick a map by cascade, which is the slice.
 				++cascade;
+				cascadeProj[view.slice] = view.viewProj;
 				data->cascades[view.slice] = { true, view.slot, view.slice, view.x, view.y, view.width, view.height, view.dsvFormat };
 			}
 			if (!cascade) {
 				NoteDrawn(0, panes, 0, "the frame has no sun cascade view");
 				return;
 			}
-			const auto size = Vars::Adopted(Vars::ShadowCascades()).size;
-			data->width = std::max(size.width, 1u);
-			data->height = std::max(size.height, 1u);
+			data->width = std::max(shape.size.width, 1u);
+			data->height = std::max(shape.size.height, 1u);
 			data->frame = a_commit.frame;
 			const std::uint32_t placements = FrameValues::Get().PlacementsIndex();
 			data->panes.reserve(panes);
@@ -258,6 +268,17 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				else
 					data->panes.push_back(pane);
 			}
+			const auto IsCopyOf = [&](const Draws::PendingView& a_view, std::uint32_t a_cascade) {
+				return a_view.sunView && a_view.casterClass && data->cascades[a_cascade].valid && a_view.slice == a_cascade;
+			};
+			const auto SameRaster = [&](const Draws::PendingView& a_view, std::uint32_t a_cascade) {
+				const auto& of = data->cascades[a_cascade];
+				return a_view.x == of.x && a_view.y == of.y && a_view.width == of.width && a_view.height == of.height && a_view.viewProj == cascadeProj[a_cascade];
+			};
+			for (const auto& view : *a_commit.shadowViews)
+				for (std::uint32_t c = 0; c < kCascades; ++c)
+					if (!skipped && IsCopyOf(view, c) && !SameRaster(view, c))
+						skipped = "a cascade's volumetric copy has another camera or size, so its casters are not clipped";
 			NoteDrawn(static_cast<std::uint32_t>(data->panes.size()), panes, cascade, skipped);
 			if (data->panes.empty())
 				return;
@@ -268,8 +289,13 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				return;
 			// Each sun cascade's window-clip casters discard where they lie sunward of a pane in the cascade's own map.
 			for (std::uint32_t c = 0; c < kCascades; ++c)
-				if (std::uint32_t index = 0; data->cascades[c].valid && Extensions::PublishedIndex(kEntryIds[c], index))
+				if (std::uint32_t index = 0; data->cascades[c].valid && Extensions::PublishedIndex(kEntryIds[c], index)) {
 					Extensions::SetSunCasterClipTexture(data->cascades[c].slot, index);
+					// The cascade's volumetric copy draws with the same camera and size, so its casters clip at the same entries.
+					for (const auto& view : *a_commit.shadowViews)
+						if (IsCopyOf(view, c) && SameRaster(view, c))
+							Extensions::SetSunCasterClipTexture(view.slot, index);
+				}
 			resources->runs.Store(org::host::CurrentRun(*host), std::move(data));
 			entriesThisFrame = true;
 		}
@@ -327,7 +353,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				if (viewBlocks)
 					a_frame.resources->drawnFrame.store(run->frame, std::memory_order_relaxed);
 				RasterProgram::PassRun passes(a_recording);
-				for (std::uint32_t c = 0; c < kCascades; ++c) {
+				for (std::uint32_t c = 0; c < run->maps; ++c) {
 					const auto& cascade = run->cascades[c];
 					// The whole map starts cleared: no pane anywhere, so every receiver of the cascade is shut in. The clear's render area is
 					// the map, since a cascade's viewport can be a part of its slice.
@@ -481,11 +507,12 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			return;
 		auto made = std::make_shared<Resources>();
 		using namespace RenderGraph::Frame;
-		const auto desc = [](const Inputs& a_in) {
+		const auto descOf = [](const Inputs& a_in, std::uint32_t a_map) {
 			const auto shape = a_in.Get(Vars::ShadowCascades());
+			const bool used = a_map < MapsOf(shape);
 			D3D11_TEXTURE2D_DESC d{};
-			d.Width = std::max(shape.size.width, 1u);
-			d.Height = std::max(shape.size.height, 1u);
+			d.Width = used ? std::max(shape.size.width, 1u) : 1u;
+			d.Height = used ? std::max(shape.size.height, 1u) : 1u;
 			d.MipLevels = 1;
 			d.ArraySize = 1;
 			d.Format = DXGI_FORMAT_R32_FLOAT;
@@ -499,7 +526,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 		// Outside a windowed interior each is one texel.
 		const GraphResources::Options options{ .lifetime = GraphResources::Lifetime::Persistent, .versioned = true, .birth = Birth::Zero() };
 		for (std::uint32_t c = 0; c < kCascades; ++c) {
-			made->entries[c] = DeclareTexture2D(std::string(kEntryIds[c]), DependsOn(Vars::ShadowCascades()), desc, options, ExistsWhen(Vars::InteriorSunWindows()));
+			made->entries[c] = DeclareTexture2D(std::string(kEntryIds[c]), DependsOn(Vars::ShadowCascades()), [descOf, c](const Inputs& a_in) { return descOf(a_in, c); }, options, ExistsWhen(Vars::InteriorSunWindows()));
 			PublishedResources::Publish(*made->entries[c]);
 		}
 		made->pane = RenderGraph::Programs::Queue(kOwner, { .pixelSource = kShader,
@@ -518,6 +545,7 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 	}
 
 	bool DrewThisFrame() { return entriesThisFrame; }
+	bool Declared() { return resources != nullptr; }
 
 	void Install(Api::InstallContext& a_context)
 	{

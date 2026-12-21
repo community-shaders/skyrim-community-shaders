@@ -28,6 +28,9 @@ struct VolumetricLightingGenerateConstants
 		X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)                             \
 		X(EXTERN, Texture3D<float>, TexShadowVolume, 112)                                  \
 		X(EXTERN, Texture2D<float4>, MeanProfile, 69)                                      \
+		X(SRV, Texture2D<float>, WindowEntriesNear, 75)                                    \
+		X(SRV, Texture2D<float>, WindowEntriesFar, 104)                                    \
+		X(SRV, Texture2D<float>, WindowEntriesDistant, 107)                                \
 		X(UNREAD, Texture2D<float4>, DepthTexture, 17)                                     \
 		X(UNREAD, Texture2D<float2>, SharedShadowMap, 18)                                  \
 		X(UNREAD, Texture2D<float4>, EnvIBLTexture, 76)                                    \

@@ -7,6 +7,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Feature.h"
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
 #include "Features/CloudShadows.h"
 #include "Features/CloudShadows/ORGCloudShadows.h"
 #include "EnginePorts/Textures/GpuTextures.h"
@@ -128,6 +129,7 @@ namespace
 		ShaderBindings::Latch constants;
 		Handle shadowHeights, cloudShadows;
 		Handle cloudShadowVolume, cloudShadowMean;
+		Handle windowEntries[DCLF::Integrations::InteriorSun::WindowEntries::kCascades];
 	};
 	struct RaymarchBlock
 	{
@@ -147,7 +149,7 @@ namespace
 		Handle depthSampler, previousSampler, volumeSampler, noiseGradientSampler, motionVectorsSampler, previousDepthSampler;
 		ShaderBindings::Latch constants;
 	};
-	static_assert(sizeof(NoiseBlock) == 12 && sizeof(GenerateBlock) == 68 && sizeof(RaymarchBlock) == 12 && sizeof(BlurBlock) == 36 && sizeof(ApplyBlock) == 72);
+	static_assert(sizeof(NoiseBlock) == 12 && sizeof(GenerateBlock) == 80 && sizeof(RaymarchBlock) == 12 && sizeof(BlurBlock) == 36 && sizeof(ApplyBlock) == 72);
 
 	/** @brief An engine sampler by its shadow state address and filter modes. */
 	struct SamplerModes
@@ -316,6 +318,7 @@ namespace
 		ID3D11ShaderResourceView* noiseGradient = nullptr;
 		std::string shadowHeights, cloudShadows;  // published ids, empty for none
 		bool clouds = false;                      // the clouds' shadow volume and its mean, by id
+		bool windows = false;                     // Interior Sun's window entry maps, by id
 		friend bool operator==(const VLInputs&, const VLInputs&) = default;
 	};
 
@@ -334,6 +337,7 @@ namespace
 		FrameAnchors::Texture motionVectors, depth, previousDepth, shadowmap, shadowmapVL, noiseGradient;
 		std::string shadowHeights, cloudShadows;
 		bool clouds = false;
+		bool windows = false;
 		// The density volume, a transient of this registration: the generate writes it and the raymarch and the apply read it
 		// in the same run, so its builds alias it.
 		std::shared_ptr<GraphResources::Texture3D> volume;
@@ -710,6 +714,7 @@ struct ORGVolumetricLighting::Impl
 		// since they write it after the generate. Until a cloud run wrote them the generate reads the null texture, which is no cloud.
 		const auto& physicalSky = globals::features::physicalSky;
 		seen.clouds = !fixed->vanilla && physicalSky.loaded && physicalSky.VolumetricCloudsEnabled() && ORGVolumetricClouds::OutputsWritten();
+		seen.windows = DCLF::Integrations::InteriorSun::WindowEntries::Declared();
 		observed.Observe(seen);
 	}
 
@@ -751,6 +756,7 @@ struct ORGVolumetricLighting::Impl
 		made->shadowHeights = inputs.shadowHeights;
 		made->cloudShadows = inputs.cloudShadows;
 		made->clouds = inputs.clouds;
+		made->windows = inputs.windows;
 
 		// Passes bind this registration's volume. The registration holds it for as long as its passes live.
 		auto* twin = made->volume.get();
@@ -778,6 +784,11 @@ struct ORGVolumetricLighting::Impl
 				return nullptr;
 			}
 			const auto feature = [](const std::string& a_id) { return a_id.empty() ? AnchorPasses::Bind::Unused() : AnchorPasses::Bind::Published(a_id); };
+			// The entry maps are one texel outside an interior with mapped windows, which reads as none, as the null texture does.
+			const auto window = [&](std::uint32_t a_cascade) {
+				return shared->windows ? AnchorPasses::Bind::Published(DCLF::Integrations::InteriorSun::WindowEntries::kEntryIds[a_cascade]) :
+				                         AnchorPasses::Bind::Handle(fixed->null.index);
+			};
 			const auto cloud = [&](const std::string& a_id) { return a_id.empty() ? AnchorPasses::Bind::Handle(fixed->null.index) : AnchorPasses::Bind::Published(a_id); };
 			return MakeStep(*shared, kGenerateEntry, "generate", [&](AnchorPasses::Builder& a_builder) {
 				a_builder.Add(AnchorPasses::Dispatch{ .name = "generate",
@@ -785,7 +796,7 @@ struct ORGVolumetricLighting::Impl
 					.bindings = { AnchorPasses::Bind::Shared(), samplers[0], samplers[1], samplers[2], AnchorPasses::Bind::SrvArray(shared->shadowmap),
 						AnchorPasses::Bind::SrvArray(shared->shadowmapVL), AnchorPasses::Bind::Srv(fixed->noiseVolume->Graph()), AnchorPasses::Bind::Uav(*twin),
 						AnchorPasses::Bind::Latch(offsetof(LatchData, generate)), feature(shared->shadowHeights), feature(shared->cloudShadows),
-						cloud(cloudIds[0]), cloud(cloudIds[1]) },
+						cloud(cloudIds[0]), cloud(cloudIds[1]), window(0), window(1), window(2) },
 					.gate = kGenerateEntry });
 			});
 		});
