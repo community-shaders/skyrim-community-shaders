@@ -32,10 +32,27 @@ def find_project_root():
     sys.exit(1)
 
 
+def unique_keys(items):
+    """Reject duplicates before sorting can discard the first translation."""
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError(f"Duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
 def get_en_key_order(en_path: Path) -> list[str]:
     """Load en.json and return the ordered list of translation keys (excluding _meta)."""
     with open(en_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        try:
+            data = json.load(f, object_pairs_hook=unique_keys)
+        except ValueError as e:
+            sys.exit(f"Cannot read en.json: {e}")
+    if not isinstance(data, dict) or not any(k != "_meta" for k in data):
+        sys.exit("en.json has no translation keys. Check the English source before sorting.")
+    if any(not isinstance(v, str) for k, v in data.items() if k != "_meta"):
+        sys.exit("Invalid translation in en.json. Expected a string for every key.")
     return [k for k in data if k != "_meta"]
 
 
@@ -75,15 +92,7 @@ def get_extra_keys(data: dict, en_key_order: list[str]) -> list[str]:
 
 def check_order(data: dict, en_key_order: list[str]) -> bool:
     """Check if the translation file keys are already in the correct order."""
-    en_order_set = set(en_key_order)
-    locale_keys = [k for k in data if k != "_meta"]
-
-    # Build expected order: en.json keys (that exist in this file) + extra keys sorted
-    expected_keys = [k for k in en_key_order if k in data]
-    extra_keys = sorted(k for k in data if k != "_meta" and k not in en_order_set)
-    expected_keys.extend(extra_keys)
-
-    return locale_keys == expected_keys
+    return list(data) == list(sort_translation_file(data, en_key_order))
 
 
 def main():
@@ -128,21 +137,20 @@ def main():
         sys.exit(0)
 
     changed_files = []
+    invalid_files = []
 
     for path in locale_files:
         try:
             with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except json.JSONDecodeError as e:
+                data = json.load(f, object_pairs_hook=unique_keys)
+        except ValueError as e:
             print(f"  {path.name}: SKIP (invalid JSON: {e})", file=sys.stderr)
-            if args.check:
-                sys.exit(1)
+            invalid_files.append(path)
             continue
 
         if not isinstance(data, dict):
             print(f"  {path.name}: SKIP (root is not a JSON object)", file=sys.stderr)
-            if args.check:
-                sys.exit(1)
+            invalid_files.append(path)
             continue
 
         extra_keys = get_extra_keys(data, en_key_order)
@@ -168,6 +176,9 @@ def main():
                     print(f"    -> Rewritten with correct key order; pruned {len(extra_keys)} extra key(s)")
                 else:
                     print(f"    -> Rewritten with correct key order")
+
+    if invalid_files:
+        sys.exit(f"Could not process {len(invalid_files)} invalid translation file(s).")
 
     print()
     if changed_files:

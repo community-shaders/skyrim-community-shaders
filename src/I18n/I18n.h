@@ -2,7 +2,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -10,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 /**
@@ -167,12 +167,9 @@ private:
 	// (locale_code, display_name) — discovered from Translations/*.json
 	std::vector<std::pair<std::string, std::string>> availableLocales_;
 
-	// Cache of inline defaults and missing keys — ensures pointer stability.
-	// Uses deque for string storage (deque never invalidates pointers on push_back)
-	// and unordered_map for O(1) lookup by key.
-	// Mutable because it's populated lazily from const Get().
-	mutable std::deque<std::string> defaultStorage_;
-	mutable std::unordered_map<std::string, const char*> defaultCache_;
+	// A missing key can be requested with or without a default. Intern the
+	// actual fallback text so either call keeps a stable pointer across rehashes.
+	mutable std::unordered_set<std::string> defaultCache_;
 };
 
 // ─── Convenience free function ───────────────────────────────────────────────

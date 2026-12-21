@@ -141,7 +141,7 @@ def extract_format_calls(clean: str, prefix: str) -> list[tuple[str, str]]:
     """Extract Format(key, args, default) calls using balanced parsing instead of regex."""
     results = []
 
-    for match in re.finditer(r'->Format\s*\(', clean):
+    for match in re.finditer(r'->\s*Format\s*\(', clean):
         open_paren = match.end() - 1
         close_paren = find_matching_paren(clean, open_paren)
         if close_paren == -1:
@@ -155,7 +155,7 @@ def extract_format_calls(clean: str, prefix: str) -> list[tuple[str, str]]:
         default_expr = args[-1].strip()
 
         key_match = re.fullmatch(r'"([^"]+)"', key_expr)
-        tkey_match = re.fullmatch(r'TKEY\(\s*"([^"]+)"\s*\)', key_expr)
+        tkey_match = re.fullmatch(r'TKEY\s*\(\s*"([^"]+)"\s*\)', key_expr)
 
         if key_match:
             key = key_match.group(1)
@@ -184,7 +184,7 @@ def extract_strings(src_dir: Path):
 
     # T("key", "default text")
     t_pattern = re.compile(
-        r'\bT\(\s*"([^"]+)"\s*,\s*'       # T("key",
+        r'\bT\s*\(\s*"([^"]+)"\s*,\s*'       # T("key",
         r'((?:"(?:[^"\\]|\\.)*"\s*)+)'     # one or more adjacent "string" literals
         r'\)',                               # )
         re.DOTALL
@@ -192,7 +192,7 @@ def extract_strings(src_dir: Path):
 
     # T(TKEY("suffix"), "default text")
     tkey_pattern = re.compile(
-        r'\bT\(\s*TKEY\(\s*"([^"]+)"\s*\)\s*,\s*'  # T(TKEY("suffix"),
+        r'\bT\s*\(\s*TKEY\s*\(\s*"([^"]+)"\s*\)\s*,\s*'  # T(TKEY("suffix"),
         r'((?:"(?:[^"\\]|\\.)*"\s*)+)'               # "default text"
         r'\)',                                         # )
         re.DOTALL
@@ -200,19 +200,19 @@ def extract_strings(src_dir: Path):
 
     # T(TKEY("suffix")) — key-only with macro
     tkey_keyonly_pattern = re.compile(
-        r'\bT\(\s*TKEY\(\s*"([^"]+)"\s*\)\s*\)',
+        r'\bT\s*\(\s*TKEY\s*\(\s*"([^"]+)"\s*\)\s*\)',
         re.DOTALL
     )
 
     # T("key") — key-only, no inline default
     t_keyonly_pattern = re.compile(
-        r'\bT\(\s*"([^"]+)"\s*\)',
+        r'\bT\s*\(\s*"([^"]+)"\s*\)',
         re.DOTALL
     )
 
     # #define I18N_KEY_PREFIX "prefix."
     prefix_pattern = re.compile(
-        r'#\s*define\s+I18N_KEY_PREFIX\s+"([^"]+)"'
+        r'^\s*#\s*(?:define\s+I18N_KEY_PREFIX\s+"([^"]+)"|undef\s+I18N_KEY_PREFIX\b)', re.MULTILINE
     )
 
     def concat_string_literals(raw: str) -> str:
@@ -221,22 +221,20 @@ def extract_strings(src_dir: Path):
         return unescape_cpp_string("".join(parts))
 
     for ext in ("*.cpp", "*.h"):
-        for filepath in src_dir.rglob(ext):
+        for filepath in sorted(src_dir.rglob(ext)):
             try:
-                content = filepath.read_text(encoding="utf-8", errors="replace")
+                content = filepath.read_text(encoding="utf-8-sig")
             except Exception as e:
-                print(f"Warning: Could not read {filepath}: {e}", file=sys.stderr)
-                continue
+                sys.exit(f"Could not read {filepath}: {e}")
 
             # Strip comments to avoid matching examples in doc comments
             clean = strip_comments(content)
             rel_path = filepath.relative_to(src_dir.parent)
 
-            # Detect I18N_KEY_PREFIX in this file
-            prefix = ""
-            prefix_match = prefix_pattern.search(clean)
-            if prefix_match:
-                prefix = prefix_match.group(1)
+            # Each define or undef starts a new region for TKEY calls.
+            prefixes = [(0, "")]
+            prefixes.extend((m.end(), m.group(1) or "") for m in prefix_pattern.finditer(clean))
+            prefixes.append((len(clean), ""))
 
             def add_string(key, default, source_path):
                 if key in strings and strings[key] != default:
@@ -252,17 +250,26 @@ def extract_strings(src_dir: Path):
                 default = concat_string_literals(match.group(2))
                 add_string(key, default, rel_path)
 
-            # Extract T(TKEY("suffix"), "default") calls (prefix + suffix)
-            if prefix:
-                for match in tkey_pattern.finditer(clean):
-                    key = prefix + match.group(1)
-                    default = concat_string_literals(match.group(2))
+            for (start, prefix), (end, _) in zip(prefixes, prefixes[1:]):
+                region = clean[start:end]
+                # Extract T(TKEY("suffix"), "default") calls (prefix + suffix)
+                if prefix:
+                    for match in tkey_pattern.finditer(region):
+                        key = prefix + match.group(1)
+                        default = concat_string_literals(match.group(2))
+                        add_string(key, default, rel_path)
+
+                # Extract ->Format(..., ..., "default") calls with balanced parsing.
+                for key, default_expr in extract_format_calls(region, prefix):
+                    default = concat_string_literals(default_expr)
                     add_string(key, default, rel_path)
 
-            # Extract ->Format(..., ..., "default") calls with balanced parsing.
-            for key, default_expr in extract_format_calls(clean, prefix):
-                default = concat_string_literals(default_expr)
-                add_string(key, default, rel_path)
+                # Track T(TKEY("suffix")) key-only calls
+                if prefix:
+                    for match in tkey_keyonly_pattern.finditer(region):
+                        key = prefix + match.group(1)
+                        if key not in strings:
+                            key_only.add(key)
 
             # Track T("key") key-only calls
             for match in t_keyonly_pattern.finditer(clean):
@@ -270,35 +277,28 @@ def extract_strings(src_dir: Path):
                 if key not in strings:
                     key_only.add(key)
 
-            # Track T(TKEY("suffix")) key-only calls
-            if prefix:
-                for match in tkey_keyonly_pattern.finditer(clean):
-                    key = prefix + match.group(1)
-                    if key not in strings:
-                        key_only.add(key)
-
     if conflicts:
         for key, old, new, path in conflicts:
             print(f"Warning: Key '{key}' has conflicting defaults:", file=sys.stderr)
             print(f"  Existing: {old!r}", file=sys.stderr)
             print(f"  New:      {new!r}  (in {path})", file=sys.stderr)
+        sys.exit("Resolve conflicting English defaults before generating en.json.")
 
     return strings, key_only
 
 
 def unescape_cpp_string(s: str) -> str:
     """Unescape C++ string literal escape sequences."""
-    s = s.replace("\\n", "\n")
-    s = s.replace("\\t", "\t")
-    s = s.replace('\\"', '"')
-    s = s.replace("\\\\", "\\")
-    # A run of \xNN escapes is one UTF-8 sequence ("\xC2\xB7" is a middle dot), not one character per byte.
-    s = re.sub(
-        r"(?:\\x[0-9a-fA-F]{2})+",
-        lambda m: bytes.fromhex(m.group(0).replace("\\x", "")).decode("utf-8", errors="replace"),
-        s,
-    )
-    return s
+    escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "'": "'", "\\": "\\"}
+
+    def decode(match):
+        token = match.group()
+        if token.startswith("\\x"):
+            return bytes.fromhex(token.replace("\\x", "")).decode("utf-8", errors="replace")
+        return escapes[token[1]]
+
+    # Consume each escape once so a literal backslash cannot start a second escape.
+    return re.sub(r"""(?:\\x[0-9a-fA-F]{2})+|\\[nrt"'\\]""", decode, s)
 
 
 def load_existing_json(path: Path) -> dict:
@@ -309,9 +309,8 @@ def load_existing_json(path: Path) -> dict:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return {k: v for k, v in data.items() if k != "_meta" and isinstance(v, str)}
-    except Exception as e:
-        print(f"Warning: Could not read {path}: {e}", file=sys.stderr)
-        return {}
+    except (OSError, ValueError, AttributeError) as e:
+        sys.exit(f"Could not read {path}: {e}")
 
 
 def build_output(strings: dict) -> dict:
@@ -373,6 +372,15 @@ def main():
         else:
             print("\nNo orphaned keys found.")
         sys.exit(1 if orphans else 0)
+
+    if not strings:
+        sys.exit("No English defaults found. Check the source directory.")
+
+    if key_only:
+        existing = load_existing_json(en_json_path)
+        for key in key_only:
+            if key in existing:
+                strings[key] = existing[key]
 
     output = build_output(strings)
     output_text = json.dumps(output, indent=4, ensure_ascii=False) + "\n"

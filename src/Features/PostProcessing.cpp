@@ -383,6 +383,16 @@ void PostProcessing::ProcessSettings(json& o_json)
 	}
 }
 
+void PostProcessing::CollectPresetFiles(const json& a_settings, std::map<std::string, std::filesystem::path>& a_files) const
+{
+	for (const auto& pipe : pipeline) {
+		if (!pipe)
+			continue;
+		if (auto section = a_settings.find(pipe->GetType()); section != a_settings.end() && section->contains("settings"))
+			pipe->CollectPresetFiles((*section)["settings"], a_files);
+	}
+}
+
 void PostProcessing::SaveSettings(json& o_json)
 {
 	if (!pendingSettings.empty()) {
