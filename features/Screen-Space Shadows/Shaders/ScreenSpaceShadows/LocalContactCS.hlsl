@@ -39,8 +39,6 @@ static const uint CANDIDATE_COUNT = 8;  // lights scored per texel; a cluster at
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
 static const float MAX_DISTANCE = 4096.0;
 static const float FADE_START = 3072.0;
-// A held torch moves with the player and its shadows with it, which a long history smears; cap its history weight.
-static const float PLAYER_LIGHT_MAX_BLEND = 0.5;
 
 float2 RenderSize()
 {
@@ -139,10 +137,9 @@ float TraceLight(float3 origin, float3 target, float lightRadius, float noise)
 // Contribution of a light to the receiver, 0 when it is excluded or behind the surface.
 float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 {
-	// Shadow-mapped lights are already shadowed. Portal/room culling (IsLightIgnored) needs the strict light
-	// data, which is not bound here, so a light hidden that way can still be picked.
-	if (light.lightFlags & (LightLimitFix::LightFlags::Disabled | LightLimitFix::LightFlags::Lightning |
-							   LightLimitFix::LightFlags::Shadow | LightLimitFix::LightFlags::LocalShadow))
+	// See ContactShadowExcluded. Portal/room culling (IsLightIgnored) needs the strict light data, which is not
+	// bound here, so a light hidden that way can still be picked.
+	if (light.lightFlags & (LightLimitFix::LightFlags::Disabled | LightLimitFix::LightFlags::Lightning | LightLimitFix::LightFlags::ContactShadowExcluded))
 		return 0.0;
 	float3 toLight = light.positionWS.xyz - position;
 	float distanceToLight = length(toLight);
@@ -164,7 +161,6 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 	float occlusion = 0.0;
 	float storedDepth = 0.0;
 	float historyLength = 0.0;
-	bool playerLight = false;
 	uint rng = Random::pcg3d(uint3(id, SharedData::FrameCount)).x;
 
 	[branch] if (depth < 1.0)  // not sky
@@ -201,14 +197,11 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 				LightLimitFix::Light light = LightLimitFix::lights[picked];
 				// Aim at a random point on a disc facing the receiver; with accumulation this gives a penumbra that widens
 				// with the source size. sqrt(sizeBias) is the length that softens the light's inverse-square falloff.
-				// A held torch is close to its main occluder, the player's body, where any source size blurs the shadow
-				// into a blob, so it is traced as a point.
-				playerLight = (light.lightFlags & LightLimitFix::LightFlags::PlayerAttached) != 0;
 				float3 toLight = normalize(light.positionWS.xyz - position);
 				float3 tangent = normalize(abs(toLight.z) < 0.99 ? cross(toLight, float3(0, 0, 1)) : cross(toLight, float3(1, 0, 0)));
 				float3 bitangent = cross(toLight, tangent);
 				float angle = Random01(rng) * Math::TAU;
-				float radius = playerLight ? 0.0 : sqrt(Random01(rng)) * clamp(sqrt(max(light.sizeBias, 0.0)), 2.0, 32.0);
+				float radius = sqrt(Random01(rng)) * clamp(sqrt(max(light.sizeBias, 0.0)), 2.0, 32.0);
 				float3 target = light.positionWS.xyz + (tangent * cos(angle) + bitangent * sin(angle)) * radius;
 
 				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
@@ -241,7 +234,7 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 				[branch] if (sum.z > 0.25)
 				{
 					float previousLength = sum.y / sum.z;
-					float blend = min(playerLight ? min(TemporalBlend, PLAYER_LIGHT_MAX_BLEND) : TemporalBlend, previousLength / (previousLength + 1.0));
+					float blend = min(TemporalBlend, previousLength / (previousLength + 1.0));
 					occlusion = lerp(occlusion, sum.x / sum.z, blend);
 					historyLength = min(previousLength + 1.0, 32.0);
 				}

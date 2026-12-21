@@ -746,7 +746,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				else if (light.lightFlags & LightLimitFix::LightFlags::Shadow)
 					lightShadow = shadowColor[light.shadowLightIndex];
 #					if defined(SCREEN_SPACE_SHADOWS)
-				else lightShadow = localContactVisibility;
+				else if (!(light.lightFlags & LightLimitFix::LightFlags::ContactShadowExcluded))
+					lightShadow = localContactVisibility;
 #					endif
 
 				float3 lightDirection = lightVector / max(lightDist, EPSILON_DIVISION);

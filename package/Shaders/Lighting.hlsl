@@ -3046,8 +3046,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			if (LightLimitFix::IsLightIgnored(light))
 				continue;
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
-			// Shadow-mapped lights are excluded from the contact estimate and keep their own shadow.
-			if (!(light.lightFlags & (LightLimitFix::LightFlags::Shadow | LightLimitFix::LightFlags::LocalShadow)))
+			if (!(light.lightFlags & LightLimitFix::LightFlags::ContactShadowExcluded))
 				localContactShadow = localContactVisibility;
 #			endif
 		}
