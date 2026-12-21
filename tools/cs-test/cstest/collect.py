@@ -436,17 +436,19 @@ GPU_LEDGER_CHECKS = ("created-in-flight", "same-call", "first-use-uninitialized"
                      "stale-bake")
 GPU_LEDGER_STATS = re.compile(r"\[GPULEDGER\] stats: .*? (\d+) findings \[([\d,]*)\]")
 GPU_LEDGER_FINDING = re.compile(r"\[GPULEDGER\] (?P<check>[a-z][a-z /-]+?) #(?P<n>\d+): (?P<text>.*)$")
+GPU_LEDGER_SELFTEST = re.compile(r"\[GPULEDGER\] (the self-test .*)$")
 GPU_LEDGER_KEPT = 50
 
 
-def gpu_ledger(log_path):
+def gpu_ledger(log_path, expected=False):
     """The ledger's findings in a run: counts per check from its last stats line (or from the finding lines when the run ended
-    before one) and the first finding lines. Empty when the log has no ledger lines."""
+    before one) and the first finding lines. Empty when the log has no ledger lines, or only {"built":
+    False} when the run asked for the ledger (expected): the build is without CS_GPU_LEDGER."""
     try:
         lines = Path(log_path).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return {}
-    counts, logged, findings, seen = None, {}, [], False
+    counts, logged, findings, seen, selftest = None, {}, [], False, ""
     for line in lines:
         if "[GPULEDGER]" not in line:
             continue
@@ -456,20 +458,31 @@ def gpu_ledger(log_path):
             values = [int(v) for v in stats.group(2).split(",") if v]
             counts = dict(zip(GPU_LEDGER_CHECKS, values))
             continue
+        tested = GPU_LEDGER_SELFTEST.search(line)
+        if tested:
+            selftest = tested.group(1)
+            continue
         found = GPU_LEDGER_FINDING.search(line)
         if found and not found.group("check").startswith("finding"):
             logged[found.group("check")] = max(logged.get(found.group("check"), 0), int(found.group("n")))
             if len(findings) < GPU_LEDGER_KEPT:
                 findings.append(f"{found.group('check')}: {found.group('text')[:400]}")
     if not seen:
-        return {}
+        return {"built": False} if expected else {}
     by_name = {name: count for name, count in logged.items()}
-    return {"counts": counts, "logged": by_name, "findings": findings,
-            "total": sum(counts.values()) if counts else sum(by_name.values())}
+    summary = {"counts": counts, "logged": by_name, "findings": findings,
+               "total": sum(counts.values()) if counts else sum(by_name.values())}
+    if selftest:
+        summary["selftest"] = selftest
+    return summary
 
 
 def gpu_ledger_text(summary):
     """One clause for the run's summary line, or empty when the ledger found nothing."""
+    if summary and summary.get("built") is False:
+        return "no GPU ledger in this build (CS_GPU_LEDGER is off)"
+    if summary and summary.get("selftest"):
+        return f"GPU ledger: {summary['selftest']}"
     if not summary or not summary.get("total"):
         return ""
     if summary.get("counts"):

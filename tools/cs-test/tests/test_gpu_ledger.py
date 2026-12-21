@@ -37,3 +37,18 @@ def test_quiet_ledger_and_no_ledger(tmp_path):
     quiet = collect.gpu_ledger(write(tmp_path, ["[1] [I] [GPULEDGER] level 1, history 64 submissions per queue"]))
     assert quiet["total"] == 0 and collect.gpu_ledger_text(quiet) == ""
     assert collect.gpu_ledger(write(tmp_path, ["[1] [I] nothing"])) == {}
+
+
+def test_a_build_without_the_ledger_says_so(tmp_path):
+    log = write(tmp_path, ["[1] [I] nothing"])
+    assert collect.gpu_ledger_text(collect.gpu_ledger(log, expected=True)) == "no GPU ledger in this build (CS_GPU_LEDGER is off)"
+    assert collect.gpu_ledger_text(collect.gpu_ledger(log)) == ""
+
+
+def test_the_self_test_is_named(tmp_path):
+    found = collect.gpu_ledger(write(tmp_path, [
+        "[1] [C] [GPULEDGER] stale bake #1: list 'GpuLedger self-test' ...",
+        "[1] [C] [GPULEDGER] the self-test found 6 of 7 kinds of mistakes; missed: stale contents",
+    ]))
+    assert found["total"] == 1
+    assert collect.gpu_ledger_text(found) == "GPU ledger: the self-test found 6 of 7 kinds of mistakes; missed: stale contents"

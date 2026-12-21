@@ -573,7 +573,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             contract["env"].setdefault("CS_UPSCALE_UNFOCUSED", "1")
             contract["env"].setdefault("CS_WINDOW_BACKGROUND", "1")
         # Lab runs check GPU memory use: ORG's ledger checks every use (level 2) and the run's result counts its findings. It is off
-        # by default, so timing runs do not pay for it. A config sets either; ORG_GPU_LEDGER_STRICT_CREATE=1 makes a resource
+        # by default, so timing runs do not pay for it, and only builds with CS_GPU_LEDGER have it. A config sets either; ORG_GPU_LEDGER_STRICT_CREATE=1 makes a resource
         # created over bytes still in flight end the run.
         if not harness["timing"]:
             contract["env"].setdefault("ORG_GPU_LEDGER", "2")
@@ -721,7 +721,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         line += f" ({capturecutout.text(cutout)})"
     if holders_mod.text(held):
         line += f" ({holders_mod.text(held)})"
-    ledger = collect.gpu_ledger(run_dir / LOG_FILE)
+    asked = str(contract["env"].get("ORG_GPU_LEDGER", "0")) != "0"
+    ledger = collect.gpu_ledger(run_dir / LOG_FILE, expected=asked and final.outcome == "passed")
     if collect.gpu_ledger_text(ledger):
         line += f" ({collect.gpu_ledger_text(ledger)})"
     if cpuload.text(cpu):
