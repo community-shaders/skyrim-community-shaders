@@ -305,6 +305,9 @@ namespace
 				row.settings += winner.settings;
 			}
 		}
+		auto& timeOfDay = summary[static_cast<size_t>(Layer::TimeOfDay)];
+		if (timeOfDay.featureShortName.empty() && timeOfDay.otherPeriod)
+			timeOfDay.featureShortName = timeOfDay.otherPeriod->featureShortName;
 		return summary;
 	}
 
