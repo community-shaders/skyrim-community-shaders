@@ -505,7 +505,7 @@ namespace
 
 bool ORGTerrainVT::Wanted()
 {
-	static const bool wanted = !Switches::Off("CS_EMAT_TERRAIN_VT");
+	static const bool wanted = Switches::On("CS_EMAT_TERRAIN_VT");
 	return wanted;
 }
 

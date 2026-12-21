@@ -1,4 +1,4 @@
-# Extended Materials' terrain virtual texture on the render graph (ORGTerrainVT; CS_EMAT_TERRAIN_VT=0 turns it off): the land at the
+# Extended Materials' terrain virtual texture on the render graph (ORGTerrainVT; off by default, CS_EMAT_TERRAIN_VT=1 turns it on): the land at the
 # player's feet and the LOD land to the horizon, from above and then in a sweep of four headings that each request new pages, near
 # and far. The port logs a health line every 600 frames with land: an error when no feedback came back, no page baked, none baked
 # with the loaded land Drawcall Limit Fix draws, or no draw sampled the texture fails the run (no_log). D3D11 bakes and samples
@@ -8,6 +8,9 @@ extends = ["base"]
 
 [run]
 timeout_s = 420
+
+[env]
+CS_EMAT_TERRAIN_VT = "1"
 
 [features]
 ExtendedMaterials = true
