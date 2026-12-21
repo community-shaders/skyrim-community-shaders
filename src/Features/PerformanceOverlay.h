@@ -237,9 +237,9 @@ struct PerformanceOverlay : OverlayFeature
 		bool isFrameGenerationActive = false;
 
 		// Performance counters
-		int64_t frequency;
-		int64_t lastFrameCounter;
-		int64_t currentFrameCounter;
+		int64_t frequency = 0;
+		int64_t lastFrameCounter = 0;
+		int64_t currentFrameCounter = 0;
 
 		// Current frame metrics
 		float frameTimeMs = 0.0f;
