@@ -115,14 +115,16 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	float previousDelta = -1.0;
 	float previousSceneZ = clipStart.w;
 	uint steps = StepCount;
-	// The widest t^2 step covers about 2 / steps of the ray, so more steps than twice its length in pixels would
+	// The widest step covers about 1.5 / steps of the ray, so more steps than 1.5 times its length in pixels would
 	// only read the same depth texels again.
 	if (clipEnd.w > 0.0)
-		steps = clamp(uint(2.0 * min(length((ClipToUV(clipEnd) - ClipToUV(clipStart)) * RenderSize()), 1024.0)) + 1u, 4u, StepCount);
+		steps = clamp(uint(1.5 * min(length((ClipToUV(clipEnd) - ClipToUV(clipStart)) * RenderSize()), 1024.0)) + 1u, 4u, StepCount);
 	[loop] for (uint i = 0; i < steps; i++)
 	{
 		float t = (float(i) + noise) / float(steps);
-		float4 clip = lerp(clipStart, clipEnd, t * t);  // t^2 packs samples near the receiver
+		// Samples are packed toward the receiver, but only mildly: thin occluders near the light decide the far edge of a
+		// long shadow, and steps wider than them leave it broken into bands.
+		float4 clip = lerp(clipStart, clipEnd, t * (0.5 + 0.5 * t));
 		if (clip.w <= 0.0)
 			break;
 		float2 uv = ClipToUV(clip);
@@ -209,7 +211,7 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 
 			uint pattern = BayerIndex(id);
 			float2 disc = float2((pattern + 0.5) / 16.0, frac(pattern * 0.618034));  // golden-angle spiral
-			float noise = (((pattern * 5u + 3u) & 15u) + 0.5) / 16.0;                // same 16 values, other order
+			float noise = (((pattern + 3u) & 15u) + 0.5) / 16.0;                     // same 16 values, other order
 			[loop] for (uint c = 0; c < grid.lightCount; c++)
 			{
 				LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[grid.offset + c]];

@@ -138,7 +138,7 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	const uint32_t sizeX = std::min(((uint32_t)renderSize.x + divisor - 1u) / divisor, localContactSize[0]);
 	const uint32_t sizeY = std::min(((uint32_t)renderSize.y + divisor - 1u) / divisor, localContactSize[1]);
 
-	static constexpr uint32_t steps[3] = { 8, 12, 20 };
+	static constexpr uint32_t steps[3] = { 8, 16, 24 };
 	static constexpr float traceShareMin[3] = { 0.15f, 0.05f, 0.05f };
 	const int quality = std::clamp(localContact.LocalContactQuality, 0, 2);
 	LocalContactCB data{};

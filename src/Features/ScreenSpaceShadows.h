@@ -44,7 +44,7 @@ public:
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;           ///< On by default; Quality sets the cost.
-		int LocalContactQuality = 1;              ///< 0 Low (8 steps, strongest lights only), 1 Medium (12), 2 High (20, full resolution).
+		int LocalContactQuality = 1;              ///< 0 Low (8 steps, strongest lights only), 1 Medium (16), 2 High (24, full resolution).
 		float LocalContactLengthScale = 1.0f;     ///< Multiplies the trace length, which is the light radius at 1.
 		float LocalContactThicknessScale = 2.0f;  ///< Multiplies the depth-derived occluder thickness.
 		float LocalContactStrength = 1.0f;
