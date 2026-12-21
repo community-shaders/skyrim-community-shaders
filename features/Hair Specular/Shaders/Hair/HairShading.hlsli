@@ -176,12 +176,12 @@ namespace Hair
 	}
 
 	// Marschner lobes and diffuse from one light; T runs along the strand.
-	void GetHairMarschnerDirect(float3 T, float3 L, float3 V, float shininess, float3 baseColor, float3 lightColor, float shadow, float2 disk, out float3 specular, out float3 diffuse)
+	void GetHairMarschnerDirect(float3 T, float3 L, float3 V, float shininess, float3 baseColor, float3 lightColor, float shadow, float2 disk, float transmissionScale, out float3 specular, out float3 diffuse)
 	{
 		lightColor *= Color::PBRLightingCompensation;
 		const float roughness = max(1 - saturate(shininess * 0.01), 0.01);
 
-		specular = D_Marschner(L, V, T, roughness, baseColor, 0, SharedData::hairSpecularSettings.Transmission, disk) * lightColor * shadow * SharedData::hairSpecularSettings.SpecularMult;
+		specular = D_Marschner(L, V, T, roughness, baseColor, 0, SharedData::hairSpecularSettings.Transmission * transmissionScale, disk) * lightColor * shadow * SharedData::hairSpecularSettings.SpecularMult;
 		diffuse = GetHairDiffuseAttenuationKajiyaKay(T, V, L, shadow, baseColor, disk) * lightColor * shadow * SharedData::hairSpecularSettings.DiffuseMult;
 	}
 

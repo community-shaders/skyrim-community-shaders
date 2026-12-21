@@ -12,9 +12,15 @@ namespace Hair
 {
 	Texture2D<float> TexTangentShift : register(t73);
 
+	// Shift from the noise texture all hair shares
+	float SampleTangentShift(float2 uv)
+	{
+		return TexTangentShift.SampleLevel(SampColorSampler, uv, 0).x - 0.5;
+	}
+
 	float3 ShiftWorldNormal(float3 T, float3 N, float n, float2 uv)
 	{
-		const float shift = TexTangentShift.SampleLevel(SampColorSampler, uv, 0).x - 0.5;
+		const float shift = SampleTangentShift(uv);
 		float3 T_shifted = ShiftTangent(T, N, shift + n);
 		float3 N_shifted = normalize(cross(T_shifted, cross(N, T_shifted)));
 		return N_shifted;
@@ -22,7 +28,7 @@ namespace Hair
 
 	// [Scheuermann 2004, "Hair Rendering and Shading"]
 	// https://web.engr.oregonstate.edu/~mjb/cs557/Projects/Papers/HairRendering.pdf
-	void GetHairDirectLightScheuermann(out float3 dirDiffuse, out float3 dirSpecular, out float3 dirTransmission, float3 T, float3 L, float3 V, float3 N, float3 VN, DirectContext context, float shininess, float2 uv, float3 baseColor)
+	void GetHairDirectLightScheuermann(out float3 dirDiffuse, out float3 dirSpecular, out float3 dirTransmission, float3 T, float3 L, float3 V, float3 N, float3 VN, DirectContext context, float shininess, float shift, float transmissionScale, float3 baseColor)
 	{
 		const float3 H = normalize(L + V);
 		const float oNdotL = dot(N, L);
@@ -48,7 +54,6 @@ namespace Hair
 		float3 TshiftSecondary;
 
 		if (SharedData::hairSpecularSettings.EnableTangentShift) {
-			const float shift = TexTangentShift.SampleLevel(SampColorSampler, uv, 0).x - 0.5;
 			TshiftPrimary = ShiftTangent(T, N, shift + SharedData::hairSpecularSettings.PrimaryTangentShift);
 			TshiftSecondary = ShiftTangent(T, N, shift + SharedData::hairSpecularSettings.SecondaryTangentShift);
 		} else {
@@ -70,27 +75,26 @@ namespace Hair
 		float3 specR = 0.25 * F * (specPrimary + specSecondary * scatterColor) * NdotL * saturate(VNdotV * (3.4e+38));
 		float scatterFresnel1 = LightDisk::PhongCosine(-V, L, 9.0, context.lightDisk) * pow(saturate(1 - VNdotV * VNdotV), 12);
 		float scatterFresnel2 = saturate(pow(abs(1 - VNdotV), 20));
-		float3 specT = (scatterFresnel1 + scatterFresnel2 * scatterColor) * SharedData::hairSpecularSettings.Transmission;
+		float3 specT = (scatterFresnel1 + scatterFresnel2 * scatterColor) * SharedData::hairSpecularSettings.Transmission * transmissionScale;
 		dirSpecular = specR * lightColor * SharedData::hairSpecularSettings.SpecularMult;
 		dirTransmission = specT * softColor * SharedData::hairSpecularSettings.SpecularMult;
 	}
 
-	void GetHairDirectLightMarschner(out float3 dirDiffuse, out float3 dirSpecular, out float3 dirTransmission, float3 T, float3 L, float3 V, float3 N, float3 VN, DirectContext context, float shininess, float2 uv, float3 baseColor)
+	void GetHairDirectLightMarschner(out float3 dirDiffuse, out float3 dirSpecular, out float3 dirTransmission, float3 T, float3 L, float3 V, float3 N, float3 VN, DirectContext context, float shininess, float shift, float transmissionScale, float3 baseColor)
 	{
 		dirDiffuse = 0;
 		dirSpecular = 0;
 
 		if (SharedData::hairSpecularSettings.EnableTangentShift) {
-			const float shift = TexTangentShift.SampleLevel(SampColorSampler, uv, 0).x - 0.5;
 			T = ShiftTangent(T, N, shift);
 		}
 
 		float3 specular, diffuse;
-		GetHairMarschnerDirect(T, L, V, shininess, baseColor, context.lightColor, context.hairShadow * context.detailedShadow, context.lightDisk, specular, diffuse);
+		GetHairMarschnerDirect(T, L, V, shininess, baseColor, context.lightColor, context.hairShadow * context.detailedShadow, context.lightDisk, transmissionScale, specular, diffuse);
 		dirTransmission = specular + diffuse;
 	}
 
-	void GetHairDirectLight(out DirectLightingOutput lightingOutput, DirectContext context, MaterialProperties material, float3x3 tbnTr, float2 uv)
+	void GetHairDirectLight(out DirectLightingOutput lightingOutput, DirectContext context, MaterialProperties material, float3x3 tbnTr)
 	{
 		const float3 T = normalize(context.worldNormal);
 		const float3 V = normalize(context.viewDir);
@@ -99,13 +103,13 @@ namespace Hair
 		const float3 L = normalize(context.lightDir);
 
 		if (SharedData::hairSpecularSettings.HairMode == 0) {
-			GetHairDirectLightScheuermann(lightingOutput.diffuse, lightingOutput.specular, lightingOutput.transmission, T, L, V, N, VN, context, material.Shininess, uv, material.BaseColor);
+			GetHairDirectLightScheuermann(lightingOutput.diffuse, lightingOutput.specular, lightingOutput.transmission, T, L, V, N, VN, context, material.Shininess, material.StrandShift, material.TransmissionScale, material.BaseColor);
 		} else {
-			GetHairDirectLightMarschner(lightingOutput.diffuse, lightingOutput.specular, lightingOutput.transmission, T, L, V, N, VN, context, material.Shininess, uv, material.BaseColor);
+			GetHairDirectLightMarschner(lightingOutput.diffuse, lightingOutput.specular, lightingOutput.transmission, T, L, V, N, VN, context, material.Shininess, material.StrandShift, material.TransmissionScale, material.BaseColor);
 		}
 	}
 
-	void GetHairIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, MaterialProperties material, float2 uv)
+	void GetHairIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, MaterialProperties material)
 	{
 		lobeWeights = (IndirectLobeWeights)0;
 
@@ -115,8 +119,7 @@ namespace Hair
 
 		if (SharedData::hairSpecularSettings.HairMode == 1) {
 			if (SharedData::hairSpecularSettings.EnableTangentShift) {
-				const float shift = TexTangentShift.SampleLevel(SampColorSampler, uv, 0).x - 0.5;
-				T = ShiftTangent(T, N, shift);
+				T = ShiftTangent(T, N, material.StrandShift);
 			}
 
 			lobeWeights.diffuse = GetHairMarschnerIndirect(T, V, material.Shininess, material.BaseColor);

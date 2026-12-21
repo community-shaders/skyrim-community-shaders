@@ -135,7 +135,7 @@ void EvaluateLighting(DirectContext context, MaterialProperties material,
 #elif defined(LIGHTING)
 #	if defined(CS_HAIR_SHADING)
 	if (SharedData::hairSpecularSettings.Enabled) {
-		Hair::GetHairDirectLight(lightingOutput, context, material, tbnTr, uv);
+		Hair::GetHairDirectLight(lightingOutput, context, material, tbnTr);
 		return;
 	}
 #	endif
@@ -157,8 +157,7 @@ void EvaluateLighting(DirectContext context, MaterialProperties material,
 #endif
 }
 
-void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, MaterialProperties material,
-	float2 uv)
+void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, MaterialProperties material)
 {
 	lobeWeights = (IndirectLobeWeights)0;
 #if defined(TRUE_PBR)
@@ -166,7 +165,7 @@ void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext
 #else
 #	if defined(CS_HAIR_SHADING)
 	if (SharedData::hairSpecularSettings.Enabled) {
-		Hair::GetHairIndirectLobeWeights(lobeWeights, context, material, uv);
+		Hair::GetHairIndirectLobeWeights(lobeWeights, context, material);
 		return;
 	}
 #	endif

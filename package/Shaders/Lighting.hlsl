@@ -1933,6 +1933,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif  // CS_SKIN
 
 #	if defined(CS_HAIR_SHADING)
+	// The game writes LightingEffectParams and slot 2 for hair only with one of these flags on; other hair holds
+	// the last draw's. Rim lighting uses Lighting Effect 2 as its power.
+	const bool hairHasMeshOptions = SharedData::hairSpecularSettings.Enabled && HasSoftLighting() && !HasRimLighting();
+	const bool hairWantsStrandMap = hairHasMeshOptions && LightingEffectParams.x == 0.0;
 	float3 hairTint = 0;
 
 	if (SharedData::hairSpecularSettings.Enabled) {
@@ -2035,7 +2039,38 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	[branch] if (HasRimLighting() || HasSoftLighting())
 	{
-		rimSoftLightColor = TexRimSoftLightWorldMapOverlaySampler.Sample(SampRimSoftLightWorldMapOverlaySampler, uv);
+#		if defined(CS_HAIR_SHADING)
+		// The game sets no filter for slot 12 on hair, so a strand map is read like the diffuse.
+		[branch] if (hairWantsStrandMap)
+			rimSoftLightColor = TexRimSoftLightWorldMapOverlaySampler.SampleBias(SampColorSampler, uv, SharedData::MipBias);
+		else
+#		endif
+			rimSoftLightColor = TexRimSoftLightWorldMapOverlaySampler.Sample(SampRimSoftLightWorldMapOverlaySampler, uv);
+	}
+#	endif
+
+#	if defined(CS_HAIR_SHADING)
+	// Strand map: R strand ID and B root-to-tip, both signed around 127; G ambient occlusion.
+	float hairStrandId = 0;
+	float hairRootTip = 0;
+	float hairAO = 1;
+	float hairStrandShift = 0;
+	bool useHairStrandMap = false;
+	if (SharedData::hairSpecularSettings.Enabled) {
+		if (hairWantsStrandMap) {
+			// An empty slot or a missing file binds a small default texture.
+			uint2 strandMapDimensions = uint2(0, 0);
+			TexRimSoftLightWorldMapOverlaySampler.GetDimensions(strandMapDimensions.x, strandMapDimensions.y);
+			useHairStrandMap = strandMapDimensions.x > 32 && strandMapDimensions.y > 32;
+		}
+		if (useHairStrandMap) {
+			hairStrandId = (rimSoftLightColor.x * 255.0 - 127.0) / 128.0;
+			hairAO = rimSoftLightColor.y;
+			hairRootTip = (rimSoftLightColor.z * 255.0 - 127.0) / 128.0;
+			hairStrandShift = 0.1 * hairStrandId;
+		} else if (SharedData::hairSpecularSettings.EnableTangentShift) {
+			hairStrandShift = Hair::SampleTangentShift(uvOriginal);
+		}
 	}
 #	endif
 
@@ -2480,13 +2515,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(CS_HAIR_SHADING)
 	if (SharedData::hairSpecularSettings.Enabled) {
 		material.Shininess = SharedData::hairSpecularSettings.HairGlossiness;
-		// The game writes LightingEffectParams for hair only with one of these flags on; other hair holds the last
-		// draw's values. Rim lighting uses Lighting Effect 2 as its power.
-		if (HasSoftLighting() && !HasRimLighting()) {
-			const float roughnessScale = Hair::GetMeshRoughnessScale(LightingEffectParams.y);
+		if (hairHasMeshOptions) {
+			const float roughnessScale = Hair::GetMeshRoughnessScale(LightingEffectParams.y) * (1.0 + 0.3 * hairStrandId);
 			if (roughnessScale != 1.0)
 				material.Shininess = Hair::ScaleGlossiness(material.Shininess, roughnessScale);
 		}
+		material.StrandShift = hairStrandShift;
+		material.TransmissionScale = 1.0 + 0.5 * hairRootTip;
 		material.F0 = Hair::HairF0();
 		if (SharedData::hairSpecularSettings.HairMode == 1) {
 			material.Roughness = 1;
@@ -3260,9 +3295,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(CS_HAIR_SHADING)
 	if (SharedData::hairSpecularSettings.Enabled)
 		vertexColor = 1;
+	vertexAO = hairAO;
 #		endif
 #		if defined(SKYLIGHTING)
-	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, ambientNormal);
+	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, ambientNormal, vertexAO);
 #		endif
 #	else
 	float encodedVertexAO = max(max(input.Color.r, input.Color.g), input.Color.b);
@@ -3330,8 +3366,24 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if (indirectFuzzNdotV != directFuzzNdotV)
 		material.Fuzz = PBR::CreateFuzzLayer(material, indirectFuzzNdotV);
 #	endif
-	GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material,
-		uvOriginal);
+#	if defined(CS_HAIR_SHADING)
+	// Marschner expects the strand direction here. With the facing normal, a strand map's shift would turn the wrong
+	// vector, and a neutral one could normalise zero.
+	if (useHairStrandMap && SharedData::hairSpecularSettings.HairMode == 1)
+		indirectContext.worldNormal = hairT;
+#	endif
+	GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material);
+#	if defined(CS_HAIR_SHADING)
+	if (useHairStrandMap) {
+		indirectLobeWeights.diffuse = ColorManagement::SceneColor::ScaleByLinear(indirectLobeWeights.diffuse, hairAO);
+#		if defined(DEFERRED) || defined(DYNAMIC_CUBEMAPS)
+		indirectLobeWeights.specular *= hairAO;
+#		elif !defined(ENABLE_LL)
+		// Reflections reuse the ambient colour here, which already carries the occlusion in game gamma.
+		indirectLobeWeights.specular *= pow(abs(hairAO), 1.0 - TransferFunctions::GAME_GAMMA_INV);
+#		endif
+	}
+#	endif
 #	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
 	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material)) : 1.0f;
 #	endif
