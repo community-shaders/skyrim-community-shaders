@@ -519,18 +519,19 @@ namespace SceneRenderer
 		spheresSlot.Post(std::move(table));
 	}
 
-	void FrameValues::Impl::StoreForwardRows(const Job& a_job, const std::vector<BindlessPlacement>& a_out)
+	void FrameValues::Impl::StoreForwardRows(Job& a_job, const std::vector<BindlessPlacement>& a_out)
 	{
 		const auto* set = a_job.viewBatches.get();
-		auto* target = a_job.forwardRows;
+		// Not kept past this, so the slot can fill the same rows again in its next frame.
+		const auto target = std::exchange(a_job.forwardRows, nullptr);
 		if (!set || !target)
 			return;
 		DCLF_ZONE("CS.DCLF.FrameValues.ForwardRows");
-		if (target->size() < a_out.size())
-			target->resize(a_out.size());
+		if (target->rows.size() < a_out.size())
+			target->rows.resize(a_out.size());
 		const BindlessPlacement* source = a_out.data();
 		const std::size_t sourceRows = a_out.size();
-		Direct::ForwardSortRow* sortRows = target->data();
+		Direct::ForwardSortRow* sortRows = target->rows.data();
 		for (const Direct::ViewType type : { Direct::ViewType::Forward, Direct::ViewType::Refraction })
 			for (const auto& batch : set->List(type)) {
 				const auto* objects = batch.object;
@@ -538,8 +539,7 @@ namespace SceneRenderer
 					if (const std::uint32_t object = objects[lane]; object < sourceRows)
 						sortRows[object] = Direct::ForwardSortRowOf(source[object]);
 			}
-		forwardRowsTarget = target;
-		forwardRowsSeq = a_job.seq;
+		target->filled.store(true, std::memory_order_release);
 	}
 
 	void FrameValues::Impl::MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes) const

@@ -153,7 +153,7 @@ namespace SceneRenderer::Direct::detail
 		const RecordBindings* bindings = nullptr;
 		// The forward and refraction views: their draws are sorted on the pool (StageForward) once the culls and the render thread's
 		// rows are both in (each arrives at stageGate once). The recording thread waits for that and records them. Null: no staged view.
-		const RecordBindings* stageBindings = nullptr;
+		RecordBindings* stageBindings = nullptr;
 		std::atomic<std::uint32_t> cullJobs{ 0 };
 		std::atomic<int> stageGate{ 0 };
 		std::atomic<bool> staged{ false };
@@ -226,8 +226,8 @@ namespace SceneRenderer::Direct::detail
 		std::uint64_t poolFirstsGeometry = 0;
 		std::uint64_t poolFirstsSerial = 0;
 		std::uint32_t poolFirstsStale = 0;
-		// Sort rows for the forward and refraction sort on the CS thread, by object. Only those objects are written.
-		std::vector<ForwardSortRow> forwardRows;
+		// The frame's forward sort rows, shared with its upload job.
+		std::shared_ptr<ForwardRows> forwardRows;
 		// The main list's depth batches, which colour's object words come from, and the gate that dispatches colour culls.
 		std::unique_ptr<std::atomic<const CulledBatch*>[]> mainDepth;
 		std::size_t mainDepthCount = 0;
@@ -246,6 +246,7 @@ namespace SceneRenderer::Direct::detail
 		FrameCounters counters;
 		std::array<std::uint32_t, kSites> siteRuns{}, siteEmpty{};
 		std::uint32_t waits = 0;
+		std::uint32_t unsortedForward = 0;  // forward sorts that found no sort rows
 		// Written by cull jobs and read by the GPU until the frame's signal. A frame that needs more grows it, and its overflow draws directly.
 		std::shared_ptr<org::Buffer> drawBuffer;
 		IndirectBuffer indirect;
@@ -353,6 +354,8 @@ namespace SceneRenderer::Direct::detail
 	/** @brief Waits for batch a_index. Later batches are kept as they arrive. */
 	const CulledBatch& Await(SiteRun& a_run, SiteView& a_view, std::size_t a_index);
 	std::vector<const CulledBatch*> AwaitAll(SiteRun& a_run, SiteView& a_view);
+	/** @brief Any thread, once a forward list's culls of the frame are done: points a_bindings at the slot's sort rows, none when not filled. */
+	void TakeSortRows(FrameSlot& a_slot, RecordBindings& a_bindings);
 
 	/**
 	 * @brief Where a site's callback records on the CS thread. DXVK's buffer gets only barriers and secondary executions.

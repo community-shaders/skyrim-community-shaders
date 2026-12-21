@@ -897,13 +897,6 @@ namespace SceneRenderer
 		return it != s.renderNewest->worlds.end() ? it->second.data() : nullptr;
 	}
 
-	bool FrameValues::ForwardRowsFilled(const std::vector<Direct::ForwardSortRow>* a_target) const
-	{
-		const auto& s = *impl;
-		// The producer wrote them before it stored done.
-		return a_target && s.seq && s.done.load(std::memory_order_acquire) >= s.seq && s.forwardRowsSeq == s.seq && s.forwardRowsTarget == a_target;
-	}
-
 	const org::async::KeptChunks<FrameValues::PaletteRow>* FrameValues::PalettesIfDone(bool a_wait) const
 	{
 		auto& s = *impl;

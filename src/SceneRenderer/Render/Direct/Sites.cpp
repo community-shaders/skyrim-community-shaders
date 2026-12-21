@@ -345,11 +345,21 @@ namespace SceneRenderer::Direct::detail
 	}
 
 
+	void TakeSortRows(FrameSlot& a_slot, RecordBindings& a_bindings)
+	{
+		a_bindings.sortRows = {};
+		if (a_slot.forwardRows && a_slot.forwardRows->filled.load(std::memory_order_acquire))
+			a_bindings.sortRows = a_slot.forwardRows->rows;
+		else
+			Add(a_slot.unsortedForward, 1u);
+	}
+
 	/** @brief Pool. Sorts a staged view's draws (StageForward) once its culls are done. */
 	void StageView(FrameSlot& a_slot, SiteRun& a_run, SiteView& a_view)
 	{
 		DCLF_ZONE("CS.DCLF.Cpu.ForwardSort");
 		const auto batches = AwaitAll(a_run, a_view);
+		TakeSortRows(a_slot, *a_view.stageBindings);
 		StageForward(*a_slot.set, *a_view.stageBindings, batches, a_view.stagedDraws);
 		a_view.staged.store(true, std::memory_order_release);
 		a_view.drawable->Arrive();
@@ -375,7 +385,7 @@ namespace SceneRenderer::Direct::detail
 	namespace
 	{
 		/** @brief Render thread, before the view's culls are dispatched. Its draws are sorted once the culls and the rows are in. */
-		void ArmStage(SiteView& a_view, const RecordBindings& a_bindings)
+		void ArmStage(SiteView& a_view, RecordBindings& a_bindings)
 		{
 			a_view.stageBindings = &a_bindings;
 			a_view.stageGate.store(2, std::memory_order_release);
@@ -1095,6 +1105,7 @@ namespace SceneRenderer::Direct::detail
 		}
 		window.sum.waits += a_slot.waits;
 		window.sum.staleGeometry += c.staleGeometry;
+		window.unsortedForward += std::exchange(a_slot.unsortedForward, 0u);
 		window.sum.binds += c.binds;
 		window.sum.sameBinds += c.sameBinds;
 		window.sum.pushes += c.pushes;
@@ -1152,6 +1163,22 @@ namespace SceneRenderer::Direct::detail
 			slot->index = a_index;
 			slot->recording = SlotRecording(::RenderGraph::Frame::SharedExecutor().FrameJobs());  // the frame-job arena's slots, where culls run
 			return slot;
+		}
+
+		/**
+		 * @brief Render thread. The slot's sort rows for a new frame, emptied. A frame whose upload job still holds its rows leaves them
+		 * to that job, and the slot gets others.
+		 */
+		std::shared_ptr<ForwardRows> NewForwardRows(FrameSlot& a_slot)
+		{
+			if (a_slot.forwardRows && a_slot.forwardRows.use_count() == 1) {
+				// Pairs with the release of the job's reference, whose writes this frame's job overwrites.
+				std::atomic_thread_fence(std::memory_order_acquire);
+				a_slot.forwardRows->filled.store(false, std::memory_order_relaxed);
+			} else {
+				a_slot.forwardRows = std::make_shared<ForwardRows>();
+			}
+			return a_slot.forwardRows;
 		}
 
 		/** @brief Render thread. Ends a forward slot's frame. What it drew retires with everything submitted so far. */
@@ -1586,7 +1613,7 @@ namespace SceneRenderer::Direct
 			}
 			{
 				DCLF_ZONE("CS.DCLF.Cpu.FrameStart.SetViewBatches");
-				FrameValues::Get().SetViewBatches(forward, forward ? &s.current->forwardRows : nullptr);
+				FrameValues::Get().SetViewBatches(forward, forward ? NewForwardRows(*s.current) : nullptr);
 			}
 			{
 				DCLF_ZONE("CS.DCLF.Cpu.FrameStart.PublishViewBatches");
@@ -1617,7 +1644,7 @@ namespace SceneRenderer::Direct
 		// Latch regions go in an external run of the host's, retired after this frame's signal.
 		(void)host->BeginExternalRun(s.timeline, s.signalled + 1);
 		// These must run in this order, before FrameValues::Kick.
-		FrameValues::Get().SetViewBatches(a_set, &slot.forwardRows);
+		FrameValues::Get().SetViewBatches(a_set, NewForwardRows(slot));
 		Draws::PublishViewBatches(a_set.get());
 		KickCpuFrameState(std::move(a_set));
 	}
@@ -2057,11 +2084,6 @@ namespace SceneRenderer::Direct
 			++s.window.rowWaits;
 			ThreadSide::RefuseRenderWait("the frame values, for the forward sort");
 			rows = FrameValues::Get().RowsIfDone(true);
-		}
-		// The producer filled the slot's sort rows. A frame it did not fill them for sorts without them.
-		if (rows && FrameValues::Get().ForwardRowsFilled(&slot->forwardRows)) {
-			run->bindings.sortRows = slot->forwardRows;
-			run->refractionBindings.sortRows = slot->forwardRows;
 		}
 		run->bindings.viewProj = run->forward->view.viewProj;
 		run->refractionBindings.viewProj = run->refractionView->view.viewProj;

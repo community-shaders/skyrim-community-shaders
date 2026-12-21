@@ -71,7 +71,7 @@ namespace SceneRenderer
 	{
 		struct ViewBatchSet;
 		struct SnapshotSpheres;
-		struct ForwardSortRow;
+		struct ForwardRows;
 	}
 
 	/**
@@ -156,13 +156,11 @@ namespace SceneRenderer
 		 * @brief Render thread, before Kick. The CPU pipeline's view batches, kept until replaced. Producers fill their live sphere column.
 		 * The next producer also fills a_forwardRows, the frame slot's forward sort rows, from the Forward and Refraction lists.
 		 */
-		void SetViewBatches(std::shared_ptr<const Direct::ViewBatchSet> a_set, std::vector<Direct::ForwardSortRow>* a_forwardRows = nullptr)
+		void SetViewBatches(std::shared_ptr<const Direct::ViewBatchSet> a_set, std::shared_ptr<Direct::ForwardRows> a_forwardRows = nullptr)
 		{
 			viewBatches = std::move(a_set);
-			forwardRows = a_forwardRows;
+			forwardRows = std::move(a_forwardRows);
 		}
-		/** @brief Render thread, once RowsIfDone gave rows. Whether the newest kick's producer filled a_target's forward sort rows. */
-		bool ForwardRowsFilled(const std::vector<Direct::ForwardSortRow>* a_target) const;
 		/** @brief Any thread. Asks the next producer for every slot's bound. Costly, so made only when asked. Latest wins. */
 		void RequestSnapshotSpheres();
 		/** @brief The newest bounds posted since the last take, or null. */
@@ -320,6 +318,6 @@ namespace SceneRenderer
 		std::unique_ptr<Impl> impl;
 		std::uint32_t frameIndex = 0, paletteIndex = 0, shadingIndex = 0;
 		std::shared_ptr<const Direct::ViewBatchSet> viewBatches;
-		std::vector<Direct::ForwardSortRow>* forwardRows = nullptr;
+		std::shared_ptr<Direct::ForwardRows> forwardRows;
 	};
 }
