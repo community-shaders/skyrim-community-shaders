@@ -137,7 +137,7 @@ namespace CursorWatch
 		{
 			const bool focused = Focused();
 			const int count = g_showCursor(a_show);
-			Note("ShowCursor", _ReturnAddress(), focused, count < 0 ? "hide" : a_show ? "show" : "lower", "display count " + std::to_string(count));
+			Note("ShowCursor", _ReturnAddress(), focused, a_show ? (count < 0 ? "raise" : "show") : count < 0 ? "hide" : "lower", "display count " + std::to_string(count));
 			return count;
 		}
 
