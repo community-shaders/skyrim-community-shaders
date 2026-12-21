@@ -41,6 +41,7 @@
 #include "Feature.h"
 #include "Globals.h"
 #include "Menu.h"
+#include "Input/CursorGate.h"
 #include "Menu/HardwareCursor.h"
 #include "RenderGraph/Native/FreeSlice.h"
 #include "RenderGraph/Native/Native.h"
@@ -1404,6 +1405,8 @@ namespace Hooks
 	{
 		static LRESULT thunk(HWND a_hwnd, UINT a_msg, WPARAM a_wParam, LPARAM a_lParam)
 		{
+			if (const auto answer = Input::CursorGate::HandleMessage(a_hwnd, a_msg, a_wParam, a_lParam))
+				return *answer;
 			if (HardwareCursor::HandleMessage(a_hwnd, a_msg, a_wParam, a_lParam))
 				return TRUE;
 			auto menu = globals::menu;
@@ -2070,6 +2073,9 @@ namespace Hooks
 
 	void InstallEarlyHooks()
 	{
+		// Before the game makes its window, which takes the focus and confines the cursor as it opens.
+		Input::CursorGate::Install();
+
 		// Aftermath installs itself into the driver at device creation, so it has to be armed
 		// before DXVK brings a Vulkan device up. Arming it later collects nothing, silently.
 		Aftermath::Enable();

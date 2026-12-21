@@ -76,6 +76,7 @@ namespace SceneRenderer::Extensions
 			shape.prefix = a_entry.prefix;
 			shape.blocks = a_entry.blocks;
 			shape.target = a_entry.target;
+			a_entry.keys.pixelDefine = a_entry.pixelDefine;
 			shape.labels = { a_entry.labels[0], a_entry.labels[1], a_entry.labels[2], a_entry.labels[3], a_entry.labels[4] };
 		}
 
@@ -89,6 +90,7 @@ namespace SceneRenderer::Extensions
 			a_entry.viewBit = a_view.phase ? a_view.shape.viewBits : 0u;
 			a_entry.membership = a_view.membership;
 			a_entry.keys = a_view.keys;
+			a_entry.pixelDefine = a_view.keys.pixelDefine;
 			SetShape(a_entry, a_view.shape);
 			a_entry.life = a_view.life;
 			a_entry.area = a_view.area;

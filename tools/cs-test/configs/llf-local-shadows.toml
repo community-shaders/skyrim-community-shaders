@@ -19,7 +19,7 @@ EnableLocalShadows = true
 [features]
 LightLimitFix = true
 
-# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# A pinned scene, so the shots compare with references: god mode, AI off, time
 # stopped at 13:00, the weather locked (SkyrimClear).
 [[steps]]
 at = "world-ready"
@@ -33,7 +33,7 @@ frames = 1
 do = "console"
 arg = "tai"
 
-# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+# tai alone leaves combat AI running. tcai stops it.
 [[steps]]
 at = "previous"
 frames = 1

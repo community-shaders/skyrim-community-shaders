@@ -119,6 +119,82 @@ namespace SceneRenderer
 		return impl->ImportViewColourTarget(a_view, a_texture);
 	}
 
+	void IndirectDraws::SetViewOwnedTarget(Api::ViewSetId a_view, const FrameAnchors::Texture& a_target)
+	{
+		impl->View(a_view).ownedTarget = a_target;
+	}
+
+	IndirectDraws::ViewDrawsVisited IndirectDraws::VisitViewDraws(Api::ViewSetId a_view, std::uint32_t a_epoch, std::uint32_t a_objectFlags,
+		ViewDrawsSeen& a_seen, const std::function<void(const ViewDraw&)>& a_visit) const
+	{
+		using R = Impl::SceneRevisions;
+		const std::uint32_t epoch = ViewEpochsOf(a_view).epochs[a_epoch];
+		const auto fragment = impl->revisions.active ? impl->revisions.active->Fragment(R::kShapeSlot + epoch) : nullptr;
+		const auto& draws = impl->installedDraws;
+		const auto* payload = draws ? draws->payloads[kAsyncZPrepass].get() : nullptr;
+		if (!impl->EpochCovered(epoch) || !fragment || !payload || !draws->tables)
+			return ViewDrawsVisited::Unknown;
+		const auto map = fragment->Value<ViewFrame>()->map;
+		const auto same = [](const std::weak_ptr<const void>& a_left, const std::shared_ptr<const void>& a_right) {
+			return !a_left.owner_before(a_right) && !a_right.owner_before(a_left);
+		};
+		if (same(a_seen.draws, draws) && same(a_seen.map, map))
+			return ViewDrawsVisited::Same;
+		if (!map)
+			return ViewDrawsVisited::Unknown;
+		DCLF_ZONE("CS.DCLF.View.VisitDraws");
+		const auto& tables = *draws->tables;
+		const std::uint32_t viewBits = TraitsOf(a_view).viewBits;
+		const std::uint32_t flags = a_objectFlags | kInputDrawable;
+		const auto lookups = impl->adoptedSnapshot && impl->adoptedSnapshot->publication ? impl->adoptedSnapshot->publication->lookups : nullptr;
+		const auto versionOf = [&](std::uint32_t a_material) {
+			const std::uint64_t record = a_material < tables.materialVersion.size() ? tables.materialVersion[a_material] : 0u;
+			const std::uint64_t textures = lookups && a_material < lookups->materials.size() ? lookups->materials[a_material].version : 0u;
+			return textures << 32 | record;
+		};
+		const auto* rows = FrameValues::Get().RowsIfDone();
+		std::unordered_map<std::uint32_t, ViewDrawsSeen::Bound> bounds;
+		bool missing = false;
+		const auto visit = [&](const DrawInput& a_input) {
+			if ((a_input.flags & flags) != flags || !(a_input.view.mask & viewBits) || a_input.objectIndex >= tables.objects.size())
+				return;
+			// The map is by the tables' pipeline slot. The input's own index is the main set's.
+			const auto& object = tables.objects[a_input.objectIndex];
+			if (object.pipelineIndex >= map->size() || (*map)[object.pipelineIndex] == kNoBucket)
+				return;
+			const void* geometry = a_input.objectIndex < tables.objectGeometry.size() ? tables.objectGeometry[a_input.objectIndex] : nullptr;
+			const std::uint64_t vertices = object.geometryIndex < tables.geometryImports.size() ? tables.geometryImports[object.geometryIndex].vertexGeneration : 0;
+			ViewDrawsSeen::Bound bound{ geometry, vertices };
+			if (const auto known = a_seen.bounds.find(a_input.objectIndex); known != a_seen.bounds.end() && known->second.geometry == geometry && known->second.vertices == vertices)
+				bound.value = known->second.value;
+			else {
+				if (!rows)
+					rows = FrameValues::Get().RowsIfDone(true);
+				if (!rows || a_input.objectIndex >= rows->size()) {
+					missing = true;
+					return;
+				}
+				const auto& now = (*rows)[a_input.objectIndex].bound;
+				bound.value = { now[0], now[1], now[2], now[3] };
+			}
+			bounds.insert_or_assign(a_input.objectIndex, bound);
+			a_visit({ a_input.objectIndex, versionOf(object.materialIndex), bound.value });
+		};
+		if (payload->resident.elements)
+			payload->resident.elements->ForEachSpan(0, payload->resident.Count(), [&](const DrawInput* a_data, std::size_t a_count, std::size_t) {
+				for (std::size_t i = 0; i < a_count; ++i)
+					visit(a_data[i]);
+			});
+		for (const auto& input : payload->body->inputList)
+			visit(input);
+		a_seen.bounds = std::move(bounds);
+		if (missing)
+			return ViewDrawsVisited::Unknown;
+		a_seen.draws = draws;
+		a_seen.map = map;
+		return ViewDrawsVisited::Visited;
+	}
+
 	IndirectDraws::ViewInputsTaken IndirectDraws::TakeViewInputs(Api::ViewSetId a_view, ViewInputsFrom a_from, ViewListed& a_listed)
 	{
 		const std::uint32_t frameNumber = Scene::FrameView::Get().SceneStep();

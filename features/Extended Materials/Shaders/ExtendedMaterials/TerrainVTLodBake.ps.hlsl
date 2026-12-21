@@ -9,6 +9,38 @@
 #define EM_LOD_TERRAIN_PALETTE_TEXELS 256.0
 #define EM_VT_BAKE_TILE 144.0
 
+// Dual-target (Common/OrgResources.hlsli). The graph build (C++: ORGTerrainVT) draws every page of a frame into one row of
+// tiles: each page's draw reads its tile's world rectangle and its pixel origin in the row from its own latch region.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#include "Common/OrgResources.hlsli"
+
+struct LodBakePage
+{
+	float4 Rect;    // xy: world minimum of the tile (border included), zw: its world size
+	float4 Origin;  // xy: the tile's first pixel in the row
+};
+
+#define LOD_BAKE_RESOURCES(X)                                        \
+	X(SHARED, ConstantBuffer, Shared, 0)                             \
+	X(SRV, Texture2DArray<float4>, LodTerrainPalette, 28)            \
+	X(SAMPLER, SamplerState, BakeSampler, 0)                         \
+	X(LATCH, LodBakePage, Page, 1)                                   \
+	X(EXTERN, Texture2D<uint4>, LodTerrainData, 27)                  \
+	X(EXTERN, StructuredBuffer<float4>, LodTerrainConstants, 33)
+// Header resources this shader never reads.
+#define LOD_BAKE_UNREAD(X)                                     \
+	X(UNREAD, Texture2DArray<uint>, TerrainVTPageTable, 23)    \
+	X(UNREAD, Texture2DArray<float4>, TerrainVTPool, 32)       \
+	X(UNREAD, SamplerState, TerrainVTSampler, 7)               \
+	X(UNREAD, Texture2D<float4>, DepthTexture, 17)
+ORG_PUSH_BLOCK(LOD_BAKE_RESOURCES(ORG_HANDLE))
+LOD_BAKE_UNREAD(ORG_RESOURCE)
+
+#if defined(CS_ORG_BINDLESS)
+#	define LodBakeRect Page.Rect
+#endif
+
 #include "Common/Random.hlsli"
 #include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
 #include "ExtendedMaterials/ExtendedMaterialsTerrainBlend.hlsli"
@@ -20,8 +52,7 @@
 #	define EM_LOD_TERRAIN_VARIATION_SCALE (WORLD_SCALE / 96.0)
 #endif
 
-Texture2DArray<float4> LodTerrainPalette : register(t28);
-SamplerState BakeSampler : register(s0);
+LOD_BAKE_RESOURCES(ORG_RESOURCE)
 
 struct VSOut
 {
@@ -60,7 +91,12 @@ PSOut TerrainVTLodBakePS(VSOut input)
 	o.rmaos = float4(1, 0, 1, 0.04);
 	o.height = TerrainVT::EncodeHeight(0.0);
 
-	const float2 worldXY = LodBakeRect.xy + input.position.xy / EM_VT_BAKE_TILE * LodBakeRect.zw;
+#if defined(CS_ORG_BINDLESS)
+	const float2 tilePixel = input.position.xy - Page.Origin.xy;
+#else
+	const float2 tilePixel = input.position.xy;
+#endif
+	const float2 worldXY = LodBakeRect.xy + tilePixel / EM_VT_BAKE_TILE * LodBakeRect.zw;
 	const float2 local = worldXY - LodTerrainWindow.xy;
 	// Absolute: the window corner is a whole number of UV tiles, so the wrap is the same.
 	const float2 uv = float2(worldXY.x, -worldXY.y) / EM_LOD_TERRAIN_TILE_UNITS;
@@ -131,10 +167,10 @@ PSOut TerrainVTLodBakePS(VSOut input)
 				diffuse[layer] = LodTerrainPalette.SampleLevel(BakeSampler, float3(frac(uv), slice * 2), lod);
 				normals[layer] = LodTerrainPalette.SampleLevel(BakeSampler, float3(frac(uv), slice * 2 + 1), lod);
 #endif
-				specPowers[layer] = LodTerrainSpecPower[slice >> 2][slice & 3];
+				specPowers[layer] = LodTerrainSpecPowerOf(slice);
 				// As loaded TruePBR land: a TruePBR set's RMAOS, two-channel normal; a legacy set beside one gets
 				// roughness 1 - gloss and no specular.
-				rmaosLayers[layer] = LodTerrainPbr[slice];
+				rmaosLayers[layer] = LodTerrainPbrOf(slice);
 				pbrLayers[layer] = any(rmaosLayers[layer] != 0.0);
 				if (pbrLayers[layer]) {
 					const float2 xy = normals[layer].xy * 2.0 - 1.0;

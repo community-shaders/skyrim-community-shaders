@@ -53,6 +53,8 @@ namespace SceneRenderer
 		// A depthTex build whose two stages carry only what the alpha test reads (DCLF_DEPTH_ALPHA, ShaderPrograms::LightingDepthAlpha).
 		// It changes their interface, and one vertex descriptor draws with pixel descriptors of both kinds, so each has its own build.
 		bool depthAlpha = false;
+		// A pixel stage with its view set's own define (ViewKeyRule::pixelDefine): the set's index plus one, or 0.
+		std::uint8_t pixelView = 0;
 	};
 
 	/**
@@ -65,6 +67,8 @@ namespace SceneRenderer
 		std::uint32_t runtimeVertex = 0, runtimePixel = 0;
 		// 1 when the colour pixel stages are DCLF_LATE_DEPTH builds (ShaderStageSpec::lateDepth, ShaderPrograms::LateDepthOf).
 		std::uint32_t lateDepth = 0;
+		// Forward programs: ShaderStageSpec::pixelView.
+		std::uint32_t pixelView = 0;
 
 		bool operator==(const ProgramDescriptors&) const = default;
 	};

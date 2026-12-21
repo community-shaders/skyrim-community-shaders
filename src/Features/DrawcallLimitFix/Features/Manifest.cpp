@@ -33,6 +33,7 @@
 #include "Features/DrawcallLimitFix/Integrations/CloudShadows/CloudShadows.h"
 #include "Features/DrawcallLimitFix/Integrations/DynamicCubemaps/DynamicCubemaps.h"
 #include "Features/DrawcallLimitFix/Integrations/ExponentialHeightFog/ExponentialHeightFog.h"
+#include "Features/DrawcallLimitFix/Integrations/ExtendedMaterials/ExtendedMaterials.h"
 #include "Features/DrawcallLimitFix/Integrations/IBL/IBL.h"
 #include "Features/DrawcallLimitFix/Integrations/LightLimitFix/LightLimitFix.h"
 #include "Features/DrawcallLimitFix/Integrations/PhysicalSky/PhysicalSky.h"
@@ -96,6 +97,10 @@ namespace DCLF::Features
 			Integrations::CloudShadows::kSelfShadowRegister,
 			Integrations::ExponentialHeightFog::kLightScatteringRegister,
 			Integrations::ExponentialHeightFog::kLightScatteringFarRegister,
+			Integrations::ExtendedMaterials::kPageTableRegister,
+			Integrations::ExtendedMaterials::kLodDataRegister,
+			Integrations::ExtendedMaterials::kPoolRegister,
+			Integrations::ExtendedMaterials::kLodConstantsRegister,
 			Integrations::DynamicCubemaps::kReflectionsRegister,
 			Integrations::DynamicCubemaps::kEnvironmentRegister,
 			Integrations::Skylighting::kProbeArrayRegister,

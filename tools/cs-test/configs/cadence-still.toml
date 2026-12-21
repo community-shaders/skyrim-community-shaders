@@ -11,7 +11,7 @@ extends = ["base"]
 timing = true                # a timing run: it takes the lab's timing hold, so lab builds wait
 timeout_s = 420
 
-# Outside Whiterun with no fight (the autoloaded save has a hostile guard, whose hits before world-ready vary between runs).
+# Outside Whiterun, where the cadence shots were taken.
 [game]
 save = "Save91_00000000_0_507269736F6E6572_Tamriel_000027_20261113033158_1_1"
 

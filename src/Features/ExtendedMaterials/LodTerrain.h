@@ -45,10 +45,19 @@ public:
 	/** @brief Creates the data texture, the palette, the constant buffer, and starts the worker. */
 	void SetupResources();
 
+	/**
+	 * @brief In graph mode, in place of SetupResources: starts the worker, and sends every write to ORGTerrainVT, which holds the
+	 * data, the palette and the constants. ORGTerrainVT must be set up.
+	 */
+	void SetupGraph();
+
 	/** @brief Moves the window with the camera, queues the cells it gains, uploads finished work. Render thread, once a frame. */
 	void Update();
 
-	/** @brief The worldspace whose LAND the player's exterior cell uses (parents that share land data), or null indoors. */
+	/**
+	 * @brief The worldspace whose LAND the player's exterior cell uses (parents that share land data), or null indoors. In graph
+	 * mode, as Extended Materials' snapshot block captured it.
+	 */
 	static RE::TESWorldSpace* CurrentLandWorldSpace();
 
 	/**
@@ -70,12 +79,12 @@ public:
 	void BindForLodLand(ID3D11DeviceContext* context);
 
 	/** @brief True when the resources could not be created; page bakes need the window constants. */
-	bool Failed() const { return !cb; }
+	bool Failed() const { return !cb && !graph; }
 
 	/** @brief The absolute cells whose LAND data finished uploading since the last call. */
 	std::vector<std::pair<int32_t, int32_t>> TakeUploadedCells();
 
-private:
+	/// The constants: LodTerrain in ExtendedMaterialsLodTerrain.hlsli, and the bindless builds' rows of LodTerrainConstants.
 	struct alignas(16) WindowCB
 	{
 		float4 Window;  // xy: window corner (absolute world units), z: 1 when the window holds data, w: 1 to height-blend layers
@@ -87,6 +96,14 @@ private:
 		float4 Pbr[kPaletteSize];            // TruePBR palette slice s: its RMAOS map's mean times (roughness scale, 1, 1, specular level); 0 for a legacy set
 	};
 	STATIC_ASSERT_ALIGNAS_16(WindowCB);
+
+	/**
+	 * @brief `texels` unloaded data texels. Zero weights: an unfilled slot blends nothing and keeps the LOD diffuse. Its elevation
+	 * is the no-heights sentinel: cell (0, 0) matches the zero key before its upload, and must not read as ground at z 0.
+	 */
+	static std::vector<uint32_t> UnloadedTexels(size_t texels);
+
+private:
 
 	struct LoadRequest
 	{
@@ -170,11 +187,17 @@ private:
 	void ClearData();
 	/** @brief Resets cell (x, y)'s data slot to unloaded. */
 	void ClearSlot(int32_t x, int32_t y);
+	/** @brief Writes a box of the data texture (the whole of it when a_box is null). */
+	void WriteData(const D3D11_BOX* a_box, const void* a_bytes, uint32_t a_rowPitch);
+	/** @brief Sends cbData to the constant buffer, or to ORGTerrainVT in graph mode. */
+	void WriteConstants();
 	static uint32_t Key(int32_t x, int32_t y) { return (static_cast<uint32_t>(x) & 0xFFFF) | (static_cast<uint32_t>(y) << 16); }
 
 	std::unique_ptr<Texture2D> data;
 	std::unique_ptr<Texture2D> palette;
 	std::unique_ptr<ConstantBuffer> cb;
+	// Graph mode: ORGTerrainVT holds the GPU side.
+	bool graph = false;
 
 	// Render thread.
 	RE::TESWorldSpace* worldSpace = nullptr;

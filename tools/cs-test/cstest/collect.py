@@ -189,6 +189,7 @@ SKSE_FILES = [
     # Crash Logger's report, and the lab helper's log.
     (re.compile(r"^crash-[\d-]+\.log$"), "copy"),
     (re.compile(r"^CSTestLab\.log$"), "copy"),
+    (re.compile(r"^CSTestLab-cursor\.jsonl$"), "copy"),
 ]
 BOUNDED_LOGS = [re.compile(r"^CommunityShaders\.log$"), re.compile(r"^SkyrimSE_[a-z0-9]+\.log$")]
 

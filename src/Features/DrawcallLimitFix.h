@@ -69,6 +69,11 @@ struct DrawcallLimitFix : Feature
 
 	/** @brief Whether CS_DCLF leaves DCLF on: anything but 0 (unset means on). */
 	static bool SwitchedOn();
+	/**
+	 * @brief Any thread. Whether DCLF draws an exterior's loaded land on the GPU, so it can also draw it into the terrain virtual
+	 * texture's pages. False on a device or with a setting that draws exteriors CPU-driven, which records no view epochs.
+	 */
+	bool DrawsExteriorsOnGpu() const;
 	/** @brief XSE load, before Main's init: the actor, object and scene publishers' hooks on the game's writers. */
 	static void InstallPublishers();
 	/** @brief Boot, before the device exists: the AMD GPU capture's tool listener, whose profile mode sets the debug label switches. */

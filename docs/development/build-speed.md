@@ -61,6 +61,7 @@ worktree:
 1. Build one worktree with `tools\lab-build.cmd <worktree>`.
 2. Check out the same commit and submodules in the next worktree. It may have commits or edits of its own on top.
 3. `python tools/seed-build.py <built worktree> <next worktree> --replace` copies the build folder.
+   It refuses while a build uses either folder.
 4. Build the next worktree. It compiles only what differs from the first, and `BuildInfo.cpp`. The step count starts at several
    hundred and drops to the real one within seconds, when the dependency checks turn out unchanged. Stop it when it goes on
    compiling files you didn't change. A dry run (`ninja -n`) can't tell: it ends at the CMake step.

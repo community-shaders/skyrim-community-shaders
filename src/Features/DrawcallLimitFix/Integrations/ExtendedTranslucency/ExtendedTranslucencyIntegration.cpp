@@ -35,17 +35,19 @@ namespace DCLF::Integrations::ExtendedTranslucency
 			return material == Model::Disabled ? Model::DescriptorDisabled : material;
 		}
 
-		// The key's 3 bits: the model XOR DescriptorDisabled. 0 for unblended geometry and while the feature is unloaded.
+		// The key's value: the model XOR DescriptorDisabled, from kFirstKeyValue up. 0 for unblended geometry and while the feature is
+		// unloaded. The shader reads every descriptor from 5 up as disabled, so those models have no value and the values below stay free.
 		std::uint32_t KeyBits(const Api::LightingJoinView& a_view)
 		{
-			return globals::features::extendedTranslucency.loaded ? (Model::DescriptorDisabled ^ TranslucencyModelOf(a_view)) & 7u : 0u;
+			const auto bits = globals::features::extendedTranslucency.loaded ? (Model::DescriptorDisabled ^ TranslucencyModelOf(a_view)) & 7u : 0u;
+			return bits >= kFirstKeyValue ? bits : 0u;
 		}
 
 		// The material model, as its SetupGeometry hook sets it.
 		std::uint32_t Permutation(std::uint32_t a_keyBits)
 		{
 			return globals::features::extendedTranslucency.loaded ?
-			           (Model::DescriptorDisabled ^ a_keyBits) << ::ExtendedTranslucency::ExtraFeatureDescriptorShift :
+			           (a_keyBits >= kFirstKeyValue ? Model::DescriptorDisabled ^ a_keyBits : Model::DescriptorDisabled) << ::ExtendedTranslucency::ExtraFeatureDescriptorShift :
 			           0u;
 		}
 

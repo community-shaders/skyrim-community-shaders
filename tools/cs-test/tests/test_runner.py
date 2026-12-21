@@ -110,13 +110,14 @@ def test_run_passed_in_a_slot(fake, game):
     # What the game saw while it ran.
     assert game.seen_test_file["env"]["CS_DCLF_PLAIN_SNOW_SPARKLE"] == "0"
     assert game.seen_test_file["env"]["CS_UPSCALE_UNFOCUSED"] == "1"  # a lab run is a background run
+    assert game.seen_test_file["env"]["CS_WINDOW_BACKGROUND"] == "1"
     assert game.seen_test_file["expect"]["live_frames"] == 0  # the frozen-image check is off by default
     # base turns Telemetry off. The staged build, not the other CS mod.
     assert "SKSE/Plugins/ImprovedCameraSE.dll" in game.seen_data and "SKSE/Plugins/Telemetry.dll" not in game.seen_data
     assert "SKSE/Plugins/!CSTestLab.dll" in game.seen_data and "TerrainHelper.esp" in game.seen_data
     assert "bAlwaysActive=1" in game.seen_ini
     # The save base.toml pins, not the newest.
-    assert len(game.seen_saves) == 1 and game.seen_saves[0].startswith("Save95_")
+    assert len(game.seen_saves) == 1 and game.seen_saves[0] == "CSLabCalm.ess"
     assert "*StartOnSave.esp" in game.seen_plugins  # autoload: Start On Save stays on
     # MO2 and Documents unchanged; the slot is free again.
     assert fake.modlist.read_text() == before

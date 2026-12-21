@@ -7,7 +7,12 @@
 #include "SceneRenderer/Api/Feature.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
+#include <cstdint>
+
 namespace DCLF::Integrations::ExtendedTranslucency
 {
+	// Its Lighting key values are this and up. The ones below are free for other claimants.
+	inline constexpr std::uint32_t kFirstKeyValue = 3;
+
 	Api::Feature Integration();
 }

@@ -10,6 +10,7 @@
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/Extensions/CoordinatorComponents.h"
 #include "SceneRenderer/Extensions/RootStates.h"
+#include "SceneRenderer/Render/Direct/Cull.h"
 #include "SceneRenderer/Scene/Coordinator/Coordinator.h"  // NoteFadeRootUnmirrored
 #include "SceneRenderer/Scene/Model/Publication.h"
 #include "SceneRenderer/Scene/Model/SceneMirror.h"
@@ -581,6 +582,46 @@ namespace SceneRenderer::Scene
 		{
 			return a_has && std::isfinite(a_value) ? json(a_value) : json(nullptr);
 		}
+
+		json RootWordNames(std::uint32_t a_word)
+		{
+			json names = json::array();
+			constexpr std::pair<std::uint32_t, const char*> kBits[] = { { Direct::kRootListed, "Listed" }, { Direct::kRootFading, "Fading" },
+				{ Direct::kRootFadedOutOfOcclusion, "FadedOutOfOcclusion" }, { Direct::kRootServiced, "Serviced" }, { Direct::kRootDrawn, "Drawn" },
+				{ Direct::kRootInView, "InView" }, { Direct::kRootUpdated, "Updated" }, { Direct::kRootLodCopy, "LodCopy" } };
+			for (const auto& [bit, name] : kBits)
+				if (a_word & bit)
+					names.push_back(name);
+			return names;
+		}
+
+		/**
+		 * @brief The CPU fade stage's view of a root in the latest cull frame: its state, the verdict the culls read and the bound
+		 * OnVisible tested. A root that is never serviced keeps its seed's fade, and its draws still pass the distance test. On an
+		 * observer's frame FadeStateCS owns the states, so there is no state and only the roots it routed have a verdict.
+		 */
+		json CullFrameRoot(const Direct::CullFrame* a_frame, std::uint32_t a_root)
+		{
+			if (!a_frame)
+				return nullptr;
+			json cpu = json::object();
+			cpu["sceneFrame"] = a_frame->sceneFrame;
+			if (a_root < a_frame->rootWords.size())
+				cpu["word"] = RootWordNames(a_frame->rootWords[a_root]);
+			if (a_root < a_frame->rootGenerations.size())
+				cpu["generation"] = a_frame->rootGenerations[a_root];
+			if (a_root < a_frame->rootStates.size()) {
+				const auto& state = a_frame->rootStates[a_root];
+				cpu["state"] = { { "currentFade", FloatOrNull(true, state.currentFade) }, { "flags", state.flags }, { "generation", state.generation },
+					{ "verdict", state.verdict }, { "frame", state.frame }, { "lastVisible", state.lastVisible } };
+			}
+			if (a_root < a_frame->rootBounds.size()) {
+				const auto& bound = a_frame->rootBounds[a_root];
+				cpu["bound"] = { { "centre", { bound.centre[0], bound.centre[1], bound.centre[2] } }, { "radius", FloatOrNull(true, bound.radius) },
+					{ "generation", bound.generation } };
+			}
+			return cpu;
+		}
 	}
 
 	void FadeRootsCensus(const Api::CoordinatorComponentContext& a_context, std::string& a_text)
@@ -590,6 +631,7 @@ namespace SceneRenderer::Scene
 		const auto list = Extensions::RootListOf(a_context.tables);
 		const auto& mirror = a_context.Mirror();
 		const auto writeBack = DCLF::Features::Fades::PeekWriteBackCensus(true);
+		const auto cullFrame = Direct::LatestCullFrame();
 		RE::NiPoint3 player{};
 		bool havePlayer = false;
 		if (auto* character = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton())) {
@@ -655,6 +697,7 @@ namespace SceneRenderer::Scene
 			entry["sceneWriter"] = FadeRootWriterName(sceneWriter);
 			entry["sceneWriteFrame"] = sceneFrame;
 			entry["appliedFrame"] = appliedFrame;
+			entry["cpu"] = CullFrameRoot(cullFrame.get(), r);
 			roots.push_back(std::move(entry));
 		}
 		const auto writers = DCLF::Features::Fades::PeekFadeWriterCounts();
@@ -669,6 +712,12 @@ namespace SceneRenderer::Scene
 		totals["reseeds"] = state.reseeds;
 		totals["writers"] = { { "gateSkipped", writers.gateSkipped }, { "onVisibleSkipped", writers.onVisibleSkipped }, { "roots", writers.roots }, { "sinceLastReport", true } };
 		totals["seeds"] = { { "unsent", seeds.unsent } };
+		// The engine's fade switches. With fadesOn clear, OnVisible goes into a root's children without stepping its fade, so a root
+		// listed at 0 draws at 0 and a cut-out loses its alpha test. enableFrames counts the world frames since lodUpdates was cleared;
+		// past 20 both switches come back on.
+		totals["engine"] = { { "fadesOn", Engine::Global<std::uint8_t>(Engine::Address::kFadesOn) },
+			{ "lodUpdates", Engine::Global<std::uint8_t>(Engine::Address::kFadeLodUpdates) },
+			{ "enableFrames", *REL::Relocation<const std::int32_t*>(REL::RelocationID(527629, 414558)).get() } };
 		if (writeBack.present)
 			totals["writeBack"] = { { "applied", writeBack.applied }, { "stale", writeBack.stale }, { "busy", writeBack.busy }, { "notWritten", writeBack.notWritten },
 				{ "dropped", writeBack.dropped }, { "harvested", writeBack.harvested }, { "harvestedWithEvents", writeBack.harvestedWithEvents }, { "events", writeBack.events },

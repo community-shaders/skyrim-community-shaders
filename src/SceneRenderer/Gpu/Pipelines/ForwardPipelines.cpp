@@ -173,7 +173,8 @@ namespace SceneRenderer
 			return;
 		}
 		bool programFailed = false;
-		const ProgramDescriptors descriptors{ a_key.vertexDescriptor, a_key.pixelDescriptor, a_key.runtimeVertex, a_key.runtimePixel };
+		const std::uint32_t pixelView = Extensions::ViewEntryOf(view).pixelDefine.empty() ? 0u : view.index + 1u;
+		const ProgramDescriptors descriptors{ a_key.vertexDescriptor, a_key.pixelDescriptor, a_key.runtimeVertex, a_key.runtimePixel, 0, pixelView };
 		const auto program = familyKey ? ShaderPrograms::Get().FindDrawFamilyForward(family, *input->drawFamilySource[d], &programFailed) :
 		                                 ShaderPrograms::Get().FindForward(descriptors, *input->lighting, &programFailed);
 		auto manifestIdentity = ForwardManifestIdentity(a_key, *keyTargets, *input->frontCCW);
