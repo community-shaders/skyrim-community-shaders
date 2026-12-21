@@ -88,8 +88,20 @@ static void TestRebuiltTints()
 		}
 		return slots;
 	};
-	// Three identical tints. The last object is recreated while the first
-	// two move right. Cover every combination of empty and painted slots.
+	// A new tint takes the survivor's old slot. The removed tint's paint
+	// must not travel back along the survivor's move.
+	{
+		EditSession e;
+		const auto pair = list({ 1, 2 });
+		e.setMasks(pair);
+		e.begin(7, 1);
+		e.update(24, 100);
+		assert(e.finish(true) && e.confirmTint(pair));
+		e.setMasks(list({ 3, 1 }));
+		assert(e.effective().empty() && e.saved.empty());
+	}
+
+	// A longer chain with every combination of empty and painted slots.
 	for (unsigned bits = 0; bits < 8; ++bits) {
 		EditSession e;
 		const auto initial = list({ 1, 2, 3 });
@@ -101,13 +113,15 @@ static void TestRebuiltTints()
 			e.update(20 + i, 80 - i);
 			assert(e.finish(true) && e.confirmTint(initial));
 		}
-		const auto original = e.saved;
+		auto survivors = e.saved;
+		std::erase_if(survivors, [](const auto& entry) { return entry.first.slot == 2; });
 		e.setMasks(list({ 4, 1, 2 }));
-		assert(e.saved.size() == original.size());
-		for (int i = 0; i < 3; ++i)
-			assert(e.begin(7, (i + 1) % 3) == ((bits & (1u << i)) ? (20 + i) * 101 + 80 - i : 5050));
+		assert(e.saved.size() == survivors.size());
+		assert(e.begin(7, 0) == 5050);
+		for (int i = 0; i < 2; ++i)
+			assert(e.begin(7, i + 1) == ((bits & (1u << i)) ? (20 + i) * 101 + 80 - i : 5050));
 		e.setMasks(initial);
-		assert(e.saved == original);
+		assert(e.saved == survivors);
 	}
 
 	// An unpainted survivor enters a group with a dormant override at its

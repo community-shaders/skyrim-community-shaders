@@ -2,6 +2,7 @@
 
 #include "LayerID.h"
 #include <map>
+#include <set>
 
 namespace SkinPaint
 {
@@ -88,9 +89,16 @@ namespace SkinPaint
 				prior->second != binding && (!prior->second.texture || prior->second.texture == binding.texture))
 				moves.emplace(prior->second, binding);
 		}
-		// Trace every incoming edge, including placeholders that gained a
-		// texture. Only a vacant start in the same group can take the end's
-		// old value. A chain ending at a free source cannot contain a cycle.
+		if (moves.empty())
+			return moves;
+
+		// New tints have no incoming move, but still occupy their bindings.
+		std::set<LayerID> occupied;
+		for (const auto& [key, slot] : live)
+			if (slot.binding.bound())
+				occupied.insert(slot.binding);
+
+		// Trace every incoming edge, including placeholders that gained a texture.
 		std::map<LayerID, LayerID> incoming;
 		for (const auto& [from, to] : moves)
 			incoming.emplace(to, from);
@@ -100,7 +108,7 @@ namespace SkinPaint
 			auto start = source;
 			while (incoming.contains(start))
 				start = incoming.at(start);
-			if (start.texture == end.texture && start.groupSize == end.groupSize)
+			if (start.texture == end.texture && start.groupSize == end.groupSize && !occupied.contains(start))
 				moves.emplace(end, start);
 		}
 		return moves;
