@@ -7,6 +7,8 @@ Reads lod-coverage.csv and prints, for each handover fault, how many cells had i
 - object LOD over a loaded cell: the cell is attached with all its references' 3D, and object LOD segments of it are still on;
 - object LOD hidden early: the cell is not attached, yet all of its segments are off;
 - land lowered early: the cell is in the range where the LOD land is lowered, and its own land is not loaded;
+- object LOD block no node holds: shown, near the loaded grid, and not the block of any quadtree node (a swap's outgoing block is
+  one until its flip);
 - no land: a level 4 square within the loaded cells' surroundings with no terrain block over it.
 """
 import argparse
@@ -22,6 +24,8 @@ def faults(c):
     attached = c["state"] == ATTACHED
     if attached and c["pending"] <= 0 and on:
         yield "object LOD over a loaded cell" if c["object_level"] == 4 else "coarse object LOD over a loaded cell"
+    if attached and on and c.get("refs_seen", 0) > 0:
+        yield "  of it, full objects show too"
     if attached and on and c.get("refs", 0) > 0 and c.get("refs_whole", 0) * 2 >= c.get("refs", 0):
         yield "  of it, the full objects at least half faded in"
     if attached and c["segments"] and not on and c.get("refs", 0) > 0 and c.get("refs_whole", 0) * 2 < c.get("refs", 0):
@@ -30,12 +34,16 @@ def faults(c):
         yield "  of it, past the engine's hide time"
     if c["large_refs"] and c["large_shown"] == c["large_refs"] and c["large_on"]:
         yield "LOD over loaded large references"
+        if c.get("large_seen", 0) > 0:
+            yield "  of it, large references show too"
     if c["large"] and not c["large_on"] and c["large_shown"] < c["large_refs"]:
         yield "LOD of large references hidden early"
     if c["trees_over"]:
         yield "tree LOD over a full tree"
     if c["trees_over_faded"]:
         yield "  of it, the full tree is faded in"
+    if c.get("trees_missing", 0) > 0:
+        yield "neither the tree LOD nor the full tree shows"
     if attached and c["trees_unmatched"]:
         yield "tree LOD of a loaded cell not matched to its tree"
     if not attached and c["segments"] and not on:
@@ -64,7 +72,7 @@ def read(path):
         rows = csv.reader(f)
         header = next(rows)
         width = len(header)
-        least = {"cell": width, "gone": 5, "grid": 7, "above": 4, "land": 7}
+        least = {"cell": width, "gone": 5, "grid": 7, "above": 4, "land": 7, "stray": 5}
         grid = None
         for row in rows:
             if len(row) < 4 or len(row) < least.get(row[2], 0) or not row[-1]:
@@ -85,6 +93,11 @@ def read(path):
                     open_.setdefault((key, fault), ms)
             elif kind == "gone":
                 close((int(row[3]), int(row[4])), ms)
+            elif kind == "stray":
+                now = {"object LOD block no node holds, near the grid"} if int(row[3]) > 0 else set()
+                close("stray", ms, now)
+                for fault in now:
+                    open_.setdefault(("stray", fault), ms)
             elif kind == "land":
                 key = ("land", int(row[3]), int(row[4]))
                 blocks = int(row[5])

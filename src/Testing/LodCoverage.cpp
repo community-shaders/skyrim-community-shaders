@@ -32,8 +32,10 @@ namespace Testing
 			std::int32_t refs = -1, refsWhole = -1;       // an attached cell's references with distant LOD, and the ones at least half faded in
 			std::int32_t trees = 0, treesOn = 0;          // tree LOD instances of the cell, and those not hidden
 			std::int32_t treesUnmatched = 0;              // shown, and the engine has not found the instance's reference yet
-			std::int32_t treesOver = 0;                   // shown, and the reference's full tree is attached and not hidden
+			std::int32_t treesOver = 0;                   // shown, and so is the reference's full tree
 			std::int32_t treesOverFaded = 0;              // of those, the ones whose full tree is faded in
+			std::int32_t treesMissing = 0;                // hidden, and the reference's full tree does not show either
+			std::int32_t refsSeen = -1, largeSeen = 0;    // of refs and largeRefs, the ones that show
 			auto operator<=>(const CellRow&) const = default;
 		};
 
@@ -61,6 +63,17 @@ namespace Testing
 				if (const auto* extra = a_geometry->extra[i]; extra && std::string_view(extra->GetRTTI()->GetName()) == "BSDistantObjectLargeRefExtraData")
 					return *reinterpret_cast<const bool*>(reinterpret_cast<const std::byte*>(extra) + 0x18);
 			return false;
+		}
+
+		// From this fade on an object counts as seen.
+		constexpr float kSeen = 0.1f;
+
+		/** @brief The fade the object is drawn with. At fade amount 0 it is not drawn, whatever its fade. */
+		float FadeOf(const RE::NiAVObject& a_object)
+		{
+			auto* fade = const_cast<RE::NiAVObject&>(a_object).AsFadeNode();
+			return !fade ? 1.0f : fade->GetFadeAmount() > 0.0f ? fade->GetRuntimeData().currentFade :
+			                                                     0.0f;
 		}
 
 		void CountLargeReferences(const RE::TESWorldSpace& a_world, std::int32_t a_x, std::int32_t a_y, CellRow& a_row)
@@ -94,8 +107,8 @@ namespace Testing
 				if (!object || !object->parent || !Shown(object))
 					continue;
 				++a_row.largeShown;
-				const auto* fade = const_cast<RE::NiAVObject*>(object)->AsFadeNode();
-				a_row.largeFaded += !fade || fade->GetRuntimeData().currentFade >= 1.0f ? 1 : 0;
+				a_row.largeFaded += FadeOf(*object) >= 1.0f ? 1 : 0;
+				a_row.largeSeen += FadeOf(*object) >= kSeen ? 1 : 0;
 			}
 		}
 
@@ -123,11 +136,11 @@ namespace Testing
 		}
 
 		// Counted before the terrain manager's lock is taken, since the walk takes the cell's.
-		std::unordered_map<const RE::TESObjectCELL*, std::pair<std::int32_t, std::int32_t>> references;
+		std::unordered_map<const RE::TESObjectCELL*, std::array<std::int32_t, 3>> references;
 
 		void CountReferences(RE::TESObjectCELL& a_cell)
 		{
-			auto& [refs, whole] = references[&a_cell];
+			auto& [refs, whole, seen] = references[&a_cell];
 			a_cell.ForEachReference([&](RE::TESObjectREFR* a_reference) {
 				constexpr std::uint32_t kDistantLod = 1u << 15;
 				const auto* base = a_reference ? a_reference->GetBaseObject() : nullptr;
@@ -140,8 +153,8 @@ namespace Testing
 				if (!((a_reference->formFlags | base->formFlags) & kDistantLod) && object->worldBound.radius < 256.0f)
 					return RE::BSContainer::ForEachResult::kContinue;
 				++refs;
-				const auto* fade = object->AsFadeNode();
-				whole += !fade || fade->GetRuntimeData().currentFade >= 0.5f ? 1 : 0;
+				whole += FadeOf(*object) >= 0.5f ? 1 : 0;
+				seen += FadeOf(*object) >= kSeen ? 1 : 0;
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
 		}
@@ -157,20 +170,21 @@ namespace Testing
 						continue;
 					++a_row.trees;
 					const auto bits = reinterpret_cast<const std::uint8_t&>(instance.hidden);
-					if (!a_block.allVisible && (bits & 1))
-						continue;
-					++a_row.treesOn;
+					const bool on = a_block.allVisible || !(bits & 1);
+					a_row.treesOn += on ? 1 : 0;
 					if (!(bits & 2)) {
-						++a_row.treesUnmatched;
+						a_row.treesUnmatched += on ? 1 : 0;
 						continue;
 					}
 					const auto* reference = RE::TESForm::LookupByID<RE::TESObjectREFR>(instance.id);
 					const auto* object = reference ? reference->Get3D() : nullptr;
-					if (!object || !object->parent || !Shown(object))
+					const float fade = object && object->parent && Shown(object) ? FadeOf(*object) : 0.0f;
+					if (!on) {
+						a_row.treesMissing += reference && !reference->IsDisabled() && fade < kSeen ? 1 : 0;
 						continue;
-					++a_row.treesOver;
-					const auto* fade = const_cast<RE::NiAVObject*>(object)->AsFadeNode();
-					a_row.treesOverFaded += fade && fade->GetRuntimeData().currentFade >= 1.0f ? 1 : 0;
+					}
+					a_row.treesOver += fade >= kSeen ? 1 : 0;
+					a_row.treesOverFaded += fade >= 1.0f ? 1 : 0;
 				}
 			}
 		}
@@ -179,6 +193,43 @@ namespace Testing
 		std::span<const RE::BGSTerrainNode, 4> ChildrenOf(const RE::BGSTerrainNode& a_node)
 		{
 			return std::span<const RE::BGSTerrainNode, 4>{ reinterpret_cast<const RE::BGSTerrainNode*>(a_node.children), 4 };
+		}
+
+		void CollectOwnedObjects(const RE::BGSTerrainNode& a_node, std::vector<const RE::NiAVObject*>& a_owned)
+		{
+			if (Loaded(a_node.objects))
+				a_owned.push_back(a_node.objects->block->node.get());
+			if (a_node.children)
+				for (const auto& child : ChildrenOf(a_node))
+					CollectOwnedObjects(child, a_owned);
+		}
+
+		/**
+		 * @brief Object LOD blocks shown in the scene graph that no quadtree node holds, over or next to the loaded grid. A swap's outgoing
+		 * blocks are such for a few frames. One that stays is drawn over whatever replaced it.
+		 */
+		void FollowStrayObjects(const RE::BGSTerrainManager& a_manager, const RE::TES& a_tes, double a_ms)
+		{
+			const auto& root = RE::BGSTerrainManager::GetLODObjectRoot();
+			if (!root || !a_manager.rootNode)
+				return;
+			static std::vector<const RE::NiAVObject*> owned;
+			owned.clear();
+			CollectOwnedObjects(*a_manager.rootNode, owned);
+			std::int32_t nearGrid = 0, all = 0;
+			const float x = (static_cast<float>(a_tes.currentGridX) + 0.5f) * 4096.0f, y = (static_cast<float>(a_tes.currentGridY) + 0.5f) * 4096.0f;
+			for (const auto& child : root->GetChildren()) {
+				if (!Shown(child.get()) || std::ranges::find(owned, child.get()) != owned.end())
+					continue;
+				++all;
+				const auto& bound = child->worldBound;
+				nearGrid += std::hypot(bound.center.x - x, bound.center.y - y) < bound.radius + 2.5f * 4096.0f ? 1 : 0;
+			}
+			static std::pair<std::int32_t, std::int32_t> last{ -1, -1 };
+			if (last != std::pair{ nearGrid, all }) {
+				last = { nearGrid, all };
+				out << std::format("{:.1f},{},stray,{},{}\n", a_ms, updates, nearGrid, all);
+			}
 		}
 
 		void Follow(const RE::BGSTerrainNode& a_node, std::int32_t a_x, std::int32_t a_y, CellRow& a_row)
@@ -297,7 +348,7 @@ namespace Testing
 				if (directory.empty())
 					return;
 				out.open(directory / "lod-coverage.csv");
-				out << "ms,update,kind,x,y,state,pending,hide,land,range,terrain_blocks,terrain_level,object_blocks,object_level,segments,segments_on,large,large_on,large_state,large_refs,large_shown,large_faded,queued,refs,refs_whole,trees,trees_on,trees_unmatched,trees_over,trees_over_faded\n";
+				out << "ms,update,kind,x,y,state,pending,hide,land,range,terrain_blocks,terrain_level,object_blocks,object_level,segments,segments_on,large,large_on,large_state,large_refs,large_shown,large_faded,queued,refs,refs_whole,trees,trees_on,trees_unmatched,trees_over,trees_over_faded,trees_missing,refs_seen,large_seen\n";
 				start = std::chrono::steady_clock::now();
 			}
 			const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -316,6 +367,7 @@ namespace Testing
 			}
 			CollectLand();
 			FollowLand(*a_manager.rootNode, ms);
+			FollowStrayObjects(a_manager, *tes, ms);
 			std::unordered_map<std::uint64_t, CellRow> now;
 			for (std::int32_t x = tes->currentGridX - half - kMargin; x <= tes->currentGridX + half + kMargin; ++x)
 				for (std::int32_t y = tes->currentGridY - half - kMargin; y <= tes->currentGridY + half + kMargin; ++y) {
@@ -325,7 +377,7 @@ namespace Testing
 						if (auto* cell = tes->gridCells->GetCell(gridX, gridY)) {
 							row.state = static_cast<std::int32_t>(cell->cellState.underlying());
 							if (const auto counts = references.find(cell); counts != references.end())
-								std::tie(row.refs, row.refsWhole) = counts->second;
+								std::tie(row.refs, row.refsWhole, row.refsSeen) = std::tie(counts->second[0], counts->second[1], counts->second[2]);
 							if (const auto* loaded = cell->GetRuntimeData().loadedData) {
 								row.pending = loaded->queuedDistantRefCount;
 								row.queued = loaded->queuedRefCount;
@@ -353,9 +405,9 @@ namespace Testing
 				}
 			for (const auto& [key, row] : now)
 				if (const auto it = last.find(key); it == last.end() || it->second != row)
-					out << std::format("{:.1f},{},cell,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", ms, updates, static_cast<std::int32_t>(key >> 32), static_cast<std::int32_t>(key), row.state,
+					out << std::format("{:.1f},{},cell,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", ms, updates, static_cast<std::int32_t>(key >> 32), static_cast<std::int32_t>(key), row.state,
 						row.pending, row.hideReached, row.land, row.inHighDetail, row.terrainBlocks, row.terrainLevel, row.objectBlocks, row.objectLevel, row.segments, row.segmentsOn, row.largeSegments, row.largeOn, row.largeState, row.largeRefs, row.largeShown, row.largeFaded,
-						row.queued, row.refs, row.refsWhole, row.trees, row.treesOn, row.treesUnmatched, row.treesOver, row.treesOverFaded);
+						row.queued, row.refs, row.refsWhole, row.trees, row.treesOn, row.treesUnmatched, row.treesOver, row.treesOverFaded, row.treesMissing, row.refsSeen, row.largeSeen);
 			for (const auto& [key, row] : last)
 				if (!now.contains(key))
 					out << std::format("{:.1f},{},gone,{},{}\n", ms, updates, static_cast<std::int32_t>(key >> 32), static_cast<std::int32_t>(key));
