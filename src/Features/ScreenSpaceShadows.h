@@ -68,7 +68,7 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
 	ConstantBuffer* localContactCB = nullptr;
-	Texture2D* localContactTextures[2] = {};  ///< Accumulation ping-pong; [localContactCurrent] is this frame's result and next frame's history.
+	Texture2D* localContactTextures[2] = {};   ///< Accumulation ping-pong; [localContactCurrent] is this frame's result and next frame's history.
 	Texture2D* localContactBlurred = nullptr;  ///< Blurred result read by lighting at t46.
 	uint32_t localContactCurrent = 0;
 	bool localContactHistoryValid = false;

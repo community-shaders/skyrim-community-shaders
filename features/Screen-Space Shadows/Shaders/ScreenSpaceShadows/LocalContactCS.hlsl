@@ -166,8 +166,9 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 	Output[id] = float2(occlusion, storedDepth);
 }
 
-// 3x3 depth-aware blur of the accumulated result: one ray per texel per frame is noisy even after accumulation.
-[numthreads(8, 8, 1)] void Blur(uint2 id : SV_DispatchThreadID) {
+	// 3x3 depth-aware blur of the accumulated result: one ray per texel per frame is noisy even after accumulation.
+	[numthreads(8, 8, 1)] void Blur(uint2 id : SV_DispatchThreadID)
+{
 	if (any(float2(id) >= HalfSize))
 		return;
 	float2 center = Accumulated.Load(int3(id, 0));
