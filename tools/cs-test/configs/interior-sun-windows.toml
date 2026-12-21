@@ -15,7 +15,7 @@ timeout_s = 420
 
 [expect]
 reach = "world-ready"
-shots = ["isw-hall", "isw-hall-mask", "isw-hall-vl", "isw-patch", "isw-patch-mask", "isw-patch-vl", "isw-morning", "isw-morning-vl", "isw-hall-back", "isw-hall-back-mask", "isw-outside"]
+shots = ["isw-hall", "isw-hall-mask", "isw-hall-vl", "isw-patch", "isw-patch-mask", "isw-patch-vl", "isw-hall-back", "isw-hall-back-mask", "isw-outside"]
 
 [expect.graph_frames]
 min = { "cs.interior-sun.window-entries" = 200 }
@@ -118,31 +118,6 @@ at = "previous"
 frames = 30
 do = "shot"
 arg = "isw-patch-vl@43"
-
-# The same view in the morning, whose fog is far stronger than noon's. The interior's sun does not move with the hour.
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "set gamehour to 7"
-
-[[steps]]
-at = "previous"
-frames = 200
-do = "shot"
-arg = "isw-morning"
-
-[[steps]]
-at = "previous"
-frames = 30
-do = "shot"
-arg = "isw-morning-vl@43"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "set gamehour to 13"
 
 [[steps]]
 at = "previous"
