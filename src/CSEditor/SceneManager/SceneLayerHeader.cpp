@@ -277,7 +277,10 @@ namespace
 		summary = {};
 		for (const Layer layer : { Layer::TimeOfDay, Layer::Interior, Layer::Weather, Layer::Location }) {
 			auto& row = summary[static_cast<size_t>(layer)];
-			row.context = SceneSettingsUI::ResolveCurrentContext(ContextTypeOf(layer));
+			if (layer == Layer::TimeOfDay)
+				row.context = SceneContextId{ .type = SceneContextType::TimeOfDay, .period = SceneSettingsManager::GetClockPeriod() };
+			else
+				row.context = SceneSettingsUI::ResolveCurrentContext(ContextTypeOf(layer));
 			if (row.context)
 				row.contextName = manager.GetSceneContextDisplayName(*row.context);
 		}
