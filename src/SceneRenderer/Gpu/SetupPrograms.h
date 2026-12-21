@@ -27,8 +27,11 @@ namespace SceneRenderer::SetupPrograms
 		/** @brief Empty: Get is fatal. */
 		Compute() = default;
 
-		/** @brief Registers the program. a_desc runs at Queue, on the render thread, so it may read switches. Before Queue only. */
-		Compute(std::string_view a_owner, std::function<ComputeProgram::Desc()> a_desc);
+		/**
+		 * @brief Registers the program. a_desc runs at Queue, on the render thread, so it may read switches. Before Queue only.
+		 * a_wanted, when given, is asked at Queue too: false leaves the program out of this session, and its Get is then fatal.
+		 */
+		Compute(std::string_view a_owner, std::function<ComputeProgram::Desc()> a_desc, bool (*a_wanted)() = nullptr);
 
 		/** @brief The program. Fatal when Queue did not queue it or its build is not done. Any thread. */
 		std::shared_ptr<const ComputeProgram> Get() const;

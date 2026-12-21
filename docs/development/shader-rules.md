@@ -409,6 +409,12 @@ FXC differ in ways that compile cleanly and run wrong:
 - **Out-of-bounds texel access**, covered above.
 - **Floating-point contraction**, covered above.
 
+**Ray queries are DXC only.** A shader that traces the ray scene (`RayQuery`, `RaytracingAccelerationStructure`) is a graph shader
+for shader model 6.6 or later, with no FXC variant: keep it inside `#if defined(CS_ORG_BINDLESS)` when it shares a file with D3D11
+code. Take the acceleration structure from `ResourceDescriptorHeap` by its index. BasicRHI's lowering turns that into the
+structure's address on Vulkan devices whose heap can't hold acceleration structures, so the load must be a direct one: don't store
+the object in a struct or pass it through a `select`.
+
 **Check.** The validation commands in `.claude/CLAUDE.md` ("Shader validation"): `hlslkit-compile` for the hlslkit suite,
 `tools/validate-runtime-shaders.py` for runtime-compiled shaders, and `tools/verify-shader-refactor.ps1` to prove a D3D11 refactor
 changes no bytecode. CI runs the full suite with no warnings allowed.
