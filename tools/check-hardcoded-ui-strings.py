@@ -170,6 +170,9 @@ def split_args(arg_text: str) -> list[str]:
     return args
 
 
+TEXT_FORMATS = {
+    "Text", "TextWrapped", "TextDisabled", "BulletText", "TextColored", "SetTooltip", "SetItemTooltip",
+}
 FORMAT_CALL_RE = re.compile(r"^(?:std|fmt)::format\s*\(")
 
 
@@ -217,6 +220,8 @@ def scan_file(path: Path) -> list[tuple[int, str, str]]:
         if index >= len(args):
             continue
         text = literal_text(args[index])
+        if text == "%s" and call.group(1) in TEXT_FORMATS and index + 1 < len(args):
+            text = literal_text(args[index + 1])
         if text is None or not is_user_facing(text):
             continue
         line = raw[: call.start()].count("\n") + 1

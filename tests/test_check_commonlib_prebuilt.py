@@ -71,6 +71,33 @@ class SpdlogDependencyTests(unittest.TestCase):
         self.assertIsNone(check.spdlog_mismatch(ours, theirs))
 
 
+class ReleaseTagTests(unittest.TestCase):
+    def test_unreadable_head_is_an_error(self):
+        with mock.patch.object(check, "git", return_value=(1, "")):
+            self.assertIs(check.release_tag_at_head(), check.NO_HEAD)
+
+    def test_tag_check_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "vcpkg.json").write_text("{}", encoding="utf-8")
+            for tag, status in ((check.UNKNOWN, 0), (check.NO_HEAD, 1), (None, 1), ("v1", 0)):
+                with (
+                    mock.patch.object(check, "SUBMODULE", root),
+                    mock.patch.object(check, "ROOT", root),
+                    mock.patch.object(check, "git", return_value=(0, "")),
+                    mock.patch.object(check, "tree_is_dirty", return_value=False),
+                    mock.patch.object(check, "release_tag_at_head", return_value=tag),
+                    mock.patch("builtins.print") as output,
+                ):
+                    self.assertEqual(check.main(), status)
+                    self.assertEqual("prerequisites hold" in str(output.call_args_list), tag == "v1")
+
+    def test_missing_remote_tag_is_distinct_from_offline(self):
+        for code, expected in ((0, None), (1, check.UNKNOWN)):
+            with mock.patch.object(check, "git", side_effect=[(1, ""), (0, "abc"), (code, "")]):
+                self.assertIs(check.release_tag_at_head(), expected)
+
+
 class DirtyTreeTests(unittest.TestCase):
     def setUp(self):
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -84,6 +111,20 @@ class DirtyTreeTests(unittest.TestCase):
             env=check.git_env(),
             check=True,
         )
+
+    def test_subdirectory_does_not_use_parent_tag(self):
+        sub = self.repo / "external"
+        sub.mkdir()
+        for folder in (self.repo, sub):
+            (folder / "vcpkg.json").write_text("{}", encoding="utf-8")
+        with (
+            mock.patch.object(check, "ROOT", self.repo),
+            mock.patch.object(check, "SUBMODULE", sub),
+            mock.patch.object(check, "release_tag_at_head") as tag,
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(check.main(), 1)
+            tag.assert_not_called()
 
     def test_clean_tree(self):
         self.assertFalse(check.tree_is_dirty(self.repo))
@@ -107,7 +148,10 @@ class DirtyTreeTests(unittest.TestCase):
         for dirty in (False, True):
             if dirty:
                 (self.repo / "a.txt").write_text("changed\n", encoding="utf-8")
-            for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            for name in (
+                "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            ):
                 with (
                     self.subTest(name=name, dirty=dirty),
                     mock.patch.dict(os.environ, {name: str(self.repo / "elsewhere")}),

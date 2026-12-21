@@ -371,6 +371,10 @@ struct PS_OUTPUT
 
 #ifdef PSHADER
 
+#	if defined(EXTENDED_MATERIALS) && defined(MULTI_LAYER_PARALLAX) && defined(PROJECTED_UV)
+#		define PROJECTED_MLP
+#	endif
+
 #	if defined(TRUE_PBR) && !defined(LODLANDSCAPE) && !defined(LODLANDNOISE)
 static const bool PBRTextures = true;
 #	else
@@ -433,7 +437,11 @@ SamplerState SampRMAOSSampler : register(s5);
 
 SamplerState SampGlowSampler : register(s6);
 
-#		if defined(MULTI_LAYER_PARALLAX)
+#		if defined(PROJECTED_MLP)
+// The inner layer shares the diffuse texture's material clamp and filtering.
+#			define SampLayerSampler SampColorSampler
+SamplerState SampProjNormalSampler : register(s8);
+#		elif defined(MULTI_LAYER_PARALLAX)
 SamplerState SampLayerSampler : register(s8);
 #		elif defined(PROJECTED_UV) && !defined(SPARKLE)
 SamplerState SampProjNormalSampler : register(s8);
@@ -531,7 +539,10 @@ Texture2D<float4> TexRMAOSSampler : register(t5);
 
 Texture2D<float4> TexGlowSampler : register(t6);
 
-#		if defined(MULTI_LAYER_PARALLAX)
+#		if defined(PROJECTED_MLP)
+Texture2D<float4> TexLayerSampler : register(t7);  // ExtendedMaterials::SetupMaterial
+Texture2D<float4> TexProjNormalSampler : register(t8);
+#		elif defined(MULTI_LAYER_PARALLAX)
 Texture2D<float4> TexLayerSampler : register(t8);
 #		elif defined(PROJECTED_UV) && !defined(SPARKLE)
 Texture2D<float4> TexProjNormalSampler : register(t8);
@@ -615,6 +626,17 @@ cbuffer PerMaterial : register(b1)
 
 	float4 MaterialObjectRGBScale : packoffset(c17);  // projected material RGB scale, fuzz roughness (negative uses base roughness)
 };
+
+#	if defined(PBR_MATO)
+cbuffer MaterialObject : register(b8)
+{
+	float3 ProjectedColorScale;
+	float ProjectedRoughness;
+	float ProjectedSpecularLevel;
+	uint ProjectedGlintEnabled;
+	float4 ProjectedGlintParameters;
+};
+#	endif
 
 cbuffer PerGeometry : register(b2)
 {
@@ -847,7 +869,7 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 #		include "DynamicCubemaps/DynamicCubemaps.hlsli"
 #	endif
 
-#	if defined(TRUE_PBR)
+#	if defined(TRUE_PBR) || defined(PBR_MATO)
 #		include "Common/PBR.hlsli"
 #	endif
 
@@ -1012,6 +1034,30 @@ bool UseSkylightingShadowVisibility()
 #	endif
 
 #	include "Common/LightingEval.hlsli"
+
+#	if defined(TRUE_PBR) || defined(PBR_MATO)
+float3 GetPBRVertexColor(float3 vertexColor)
+{
+	float3 linearColor = ColorManagement::PBRVertexColorToLinear(vertexColor);
+	return Color::LinearSRGBToWorking(PBR::ApplyVertexAOStrength(linearColor, SharedData::truePBRSettings.VertexAOStrength));
+}
+#	endif
+
+#	if defined(MULTI_LAYER_PARALLAX)
+float3 BlendMultilayerParallax(float4 surface, float2 uv, float3 normalColor, float3 viewDirection, float3x3 tbn, float viewNormalAngle)
+{
+	static const float LayerThicknessToUV = 1.0 / 1024.0;
+
+	float layerValue = MultiLayerParallaxData.x * TexLayerSampler.Sample(SampLayerSampler, uv).w;
+	float3 tangentViewDirection = mul(viewDirection, tbn);
+	float3 layerNormal = MultiLayerParallaxData.yyy * (normalColor.xyz * 2.0.xxx + float3(-1, -1, -2)) + float3(0, 0, 1);
+	float layerViewAngle = dot(-tangentViewDirection.xyz, layerNormal.xyz) * 2;
+	float3 layerViewProjection = -layerNormal.xyz * layerViewAngle.xxx - tangentViewDirection.xyz;
+	float2 layerUv = uv * MultiLayerParallaxData.zw + (LayerThicknessToUV * (layerValue / abs(layerViewProjection.z))).xx * layerViewProjection.xy;
+	float3 layerColor = ColorManagement::DiffuseToWorking(TexLayerSampler.Sample(SampLayerSampler, layerUv).xyz);
+	return lerp(surface.rgb, layerColor, saturate(viewNormalAngle) * (1.0 - surface.a));
+}
+#	endif
 
 #	if defined(LANDSCAPE) && defined(EMAT)
 #		if defined(TRUE_PBR)
@@ -1332,6 +1378,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float2 uv = input.TexCoord0.xy;
 	float2 uvOriginal = uv;
+	float2 uvOriginal_ddx = ddx(uvOriginal);
+	float2 uvOriginal_ddy = ddy(uvOriginal);
 
 	// Lattice cell comes from the geometric UV, before the parallax block below rewrites uv.
 #	if !defined(LANDSCAPE) && (defined(TERRAIN_VARIATION_MESH) || defined(EMAT))
@@ -1691,7 +1739,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if ((PBRFlags & PBR::Flags::InterlayerParallax) != 0)
 		parallaxSurfaceHeight.y = 0.0;
 #			endif
-	wetnessParallaxOffset = WetnessEffects::GetParallaxSampleOffset(uv - uvOriginal, ddx(uvOriginal), ddy(uvOriginal), parallaxSurfaceHeight.y);
+	wetnessParallaxOffset = WetnessEffects::GetParallaxSampleOffset(uv - uvOriginal, uvOriginal_ddx, uvOriginal_ddy, parallaxSurfaceHeight.y);
 #		endif
 #	endif
 
@@ -1704,6 +1752,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float4 baseColor = 0;
 	float4 normal = 0;
 	float glossiness = 0;
+#	if defined(CS_HAIR_SHADING)
+	// A marked hair normal map (HairSpecular::NormalFlowMarker) holds the normal xy in RG and the flow xy in BA.
+	const bool hairNormalFlow = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::HairNormalFlow) != 0;
+	float2 packedHairFlow = 0;
+#	endif
 #	if defined(CS_SKIN)
 	SharedData::SkinData skinData = Skin::GetSkinData();
 #		if defined(CS_SKIN_SHADING)
@@ -1783,6 +1836,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	MESH_TV_SAMPLE_BIAS(normalColor, TexNormalSampler, SampNormalSampler, uv);
 #		if (defined(TRUE_PBR) || defined(CS_SKIN_SHADING)) && !defined(MODELSPACENORMALS)
 	normalColor.xyz = Math::ReconstructTwoChannelNormal(normalColor.xyz);
+#		endif
+#		if defined(CS_HAIR_SHADING)
+	if (hairNormalFlow) {
+		packedHairFlow = normalColor.zw;
+		normalColor.xyz = Math::ReconstructTwoChannelNormal(float3(normalColor.xy, 0.0f));
+		normalColor.w = 0.0f;  // A holds flow y, not a specular or reflection mask
+	}
 #		endif
 	normal = normalColor;
 #		if defined(TRUE_PBR)
@@ -1931,7 +1991,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float3 sampledHairFlow = 0;
 	bool useHairFlowMap = false;
-	if (HasBackLighting() && SharedData::hairSpecularSettings.Enabled) {
+	if (hairNormalFlow) {
+		sampledHairFlow = float3(packedHairFlow * 2.0f - 1.0f, 0.0f);
+		useHairFlowMap = true;
+	} else if (HasBackLighting() && SharedData::hairSpecularSettings.Enabled) {
+		// Without the marker, a back light texture larger than 32 px with nonzero RG is read as the flow map.
 		uint2 hairFlowDimensions = uint2(0, 0);
 		sampledHairFlow = float3(TexBackLightSampler.Sample(SampBackLightSampler, uv).xy, 0.5f);
 		TexBackLightSampler.GetDimensions(hairFlowDimensions.x, hairFlowDimensions.y);
@@ -2010,7 +2074,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	{
 		backLightColor = TexBackLightSampler.Sample(SampBackLightSampler, uv);
 #		if defined(CS_HAIR_SHADING)
-		if (useHairFlowMap) {
+		// The back light texture was the flow map; a marked mesh takes flow from its normal map instead.
+		if (useHairFlowMap && !hairNormalFlow) {
 			backLightColor = 0.0f;
 		}
 #		endif
@@ -2108,9 +2173,22 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float projectedMaterialWeight = 0;
 
+#	if defined(PBR_MATO)
+	ProjectedLayer projection = (ProjectedLayer)0;
+	projection.normal = worldNormal;
+	float3 baseWorldNormal = worldNormal;
+
+	// Terrain replaces part of the base layer; the projection keeps the mesh tint and vertex AO.
+	const float3 projectedVertexColor = input.Color.rgb;
+#	endif
+
 	float projWeight = 0;
 
 #	if defined(PROJECTED_UV)
+#		if defined(PROJECTED_MLP)
+	// Project onto the combined surface so the inner layer cannot show through full MATO coverage.
+	baseColor.xyz = BlendMultilayerParallax(baseColor, uv, normalColor.xyz, viewDirection, tbn, dot(worldNormal, viewDirection));
+#		endif
 	float3 projWorldPos = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
 	float3 triFaceNormal = normalize(-cross(ddx(input.WorldPosition.xyz), ddy(input.WorldPosition.xyz)));
 	float3 triWeights = Triplanar::GetWeights(tbnTr[2], triFaceNormal);
@@ -2133,33 +2211,40 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	baseColor = Permutation::BaseTextureIsWorking ? sampledBaseColor : ColorManagement::DiffuseToWorking(sampledBaseColor, PBRTextures);
 	baseColor.rgb = Color::Albedo(baseColor.rgb);
 	worldNormal.xyz = projectedNormal;
-#		elif !defined(FACEGEN) && !defined(MULTI_LAYER_PARALLAX) && !defined(PARALLAX) && !defined(SPARKLE)
+#		elif !defined(FACEGEN) && !defined(PARALLAX) && (!defined(MULTI_LAYER_PARALLAX) || defined(PROJECTED_MLP))
 	if (ProjectedUVParams3.w > 0.5) {
 		float diffuseNormalScale = ProjectedUVParams3.x * ProjectedUVParams.z;
 		float3 projNormal = TransformNormal(Triplanar::SampleStochastic(TexProjNormalSampler, SampProjNormalSampler, projWorldPos, triWeights, diffuseNormalScale, screenNoise).xyz);
 		float detailNormalScale = ProjectedUVParams3.y * ProjectedUVParams.z;
 		float3 projDetailNormal = Triplanar::SampleStochastic(TexProjDetail, SampProjDetailSampler, projWorldPos, triWeights, detailNormalScale, screenNoise).xyz;
 		float3 finalProjNormal = normalize(TransformNormal(projDetailNormal) * float3(1, 1, projNormal.z) + float3(projNormal.xy, 0));
+
 		float3 projBaseColor = Triplanar::SampleStochastic(TexProjDiffuseSampler, SampProjDiffuseSampler, projWorldPos, triWeights, diffuseNormalScale, screenNoise).xyz;
 #			if defined(ENABLE_LL)
 		bool projectedTextureIsSRGB = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::ProjectedTextureIsSRGB) != 0;
-#				if defined(TRUE_PBR)
+#				if defined(TRUE_PBR) || defined(PBR_MATO)
 		projBaseColor = projectedTextureIsSRGB ? projBaseColor : TransferFunctions::SRGBToLinear(projBaseColor);
 #				else
 		projBaseColor = ColorManagement::DiffuseToWorking(projBaseColor, projectedTextureIsSRGB);
 #				endif
 #			endif
-#			if defined(TRUE_PBR)
+#			if defined(TRUE_PBR) || defined(PBR_MATO)
+#				if defined(TRUE_PBR)
+		float3 projectedScale = MaterialObjectRGBScale.xyz;
+#				else
+		float3 projectedScale = ProjectedColorScale;
+#				endif
 #				if defined(ENABLE_LL)
-		projBaseColor *= ProjectedUVParams2.xyz * max(0, MaterialObjectRGBScale.xyz);
+		projBaseColor *= ProjectedUVParams2.xyz * max(0, projectedScale);
 		projBaseColor = Color::LinearSRGBToWorking(max(0, projBaseColor));
 #				else
 		projBaseColor *= Color::LinearSRGBToWorking(ProjectedUVParams2.xyz);
-		projBaseColor = max(0, projBaseColor.xyz * MaterialObjectRGBScale.xyz);
+		projBaseColor = max(0, projBaseColor.xyz * projectedScale);
 #				endif
 #			else
 		projBaseColor *= ColorManagement::SRGBToWorking(ProjectedUVParams2.xyz);
 #			endif
+
 		projectedMaterialWeight = smoothstep(0, 1, 5 * (0.1 + projWeight));
 #			if defined(TRUE_PBR)
 		rawRMAOS.xyw = lerp(rawRMAOS.xyw, float3(ParallaxOccData.x, 0, ParallaxOccData.y), projectedMaterialWeight);
@@ -2172,18 +2257,34 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			if defined(LOD_BLENDING) && (defined(LODOBJECTS) || defined(LODOBJECTSHD))
 		projBaseColor.xyz = pow(abs(projBaseColor.xyz), SharedData::lodBlendingSettings.LODObjectSnowGamma) * SharedData::lodBlendingSettings.LODObjectSnowBrightness;
 #			endif  // LOD_BLENDING
+
 		float3 projectedWorldNormal = normalize(mul(transpose(tbnTr), finalProjNormal));
 		worldNormal = normalize(lerp(worldNormal, projectedWorldNormal, projectedMaterialWeight));
+
+#			if defined(PBR_MATO)
+		projection.normal = projectedWorldNormal;
+		projection.material.BaseColor = projBaseColor;
+#			else
 		baseColor.xyz = lerp(baseColor.xyz, projBaseColor, projectedMaterialWeight);
+#			endif
 	} else {
 		if (projWeight > 0) {
 #			if defined(TRUE_PBR)
 			baseColor.xyz = Color::Albedo(Color::LinearSRGBToWorking(ProjectedUVParams2.xyz));
+#			elif defined(PBR_MATO)
+			// The color-only projection uses a hard mask and the underlying normal.
+			projectedMaterialWeight = 1;
+			float3 tint = Color::LinearSRGBToWorking(ProjectedUVParams2.xyz * max(0, ProjectedColorScale));
+			projection.material.BaseColor = Color::LinearToPBRMaterial(Color::LambertAlbedo(tint));
 #			else
 			baseColor.xyz = ColorManagement::SRGBToWorking(ProjectedUVParams2.xyz);
 #			endif
 		}
 	}
+
+#			if defined(PBR_MATO)
+	projection.weight = projectedMaterialWeight;
+#			endif
 #		endif  // SPARKLE
 
 #	endif  // PROJECTED_UV
@@ -2230,21 +2331,31 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				const float blend = (1.0 - smoothstep(0.0, band, aboveGround + relief * band * 0.5)) * (ground.hit ? ground.albedo.a : 0.0);
 				[branch] if (blend > 0.0)
 				{
-					baseColor.rgb = lerp(baseColor.rgb, Color::Albedo(TerrainVT::DecodeAlbedo(ground.albedo.rgb / ground.albedo.a)), blend);
+#		if defined(PBR_MATO)
+					// Terrain covers both layers. Normalize its share of the base before the final projection blend.
+					projection.weight *= 1.0 - blend;
+					const float baseBlend = blend / max(blend, 1.0 - projection.weight);
+#		else
+					const float baseBlend = blend;
+#		endif
+					baseColor.rgb = lerp(baseColor.rgb, Color::Albedo(TerrainVT::DecodeAlbedo(ground.albedo.rgb / ground.albedo.a)), baseBlend);
 					// The page albedo carries the land's vertex tint in place of the object's.
-					input.Color.rgb = lerp(input.Color.rgb, 1.0, blend);
+					input.Color.rgb = lerp(input.Color.rgb, 1.0, baseBlend);
 					// The page normal is tangent space on the land's basis (tangent +x, bitangent +y), rebuilt around the ground normal.
 					const float3 groundTangent = normalize(float3(1.0, 0.0, 0.0) - groundNormal * groundNormal.x);
 					const float2 detailXY = ground.normalGloss.xy * 2.0 - 1.0;
 					const float3 detail = groundTangent * detailXY.x + cross(groundNormal, groundTangent) * detailXY.y + groundNormal * sqrt(saturate(1.0 - dot(detailXY, detailXY)));
 					worldNormal = normalize(lerp(worldNormal, detail, blend));
+#		if defined(PBR_MATO)
+					baseWorldNormal = normalize(lerp(baseWorldNormal, detail, baseBlend));
+#		endif
 #		if defined(TRUE_PBR)
 					rawRMAOS = lerp(rawRMAOS, TerrainVT::PbrRmaos(ground), blend);
 #		else
 					float groundShininess, groundGloss;
 					TerrainVT::LegacySpecular(ground, groundShininess, groundGloss);
-					shininess = lerp(shininess, groundShininess, blend);
-					glossiness = lerp(glossiness, groundGloss, blend);
+					shininess = lerp(shininess, groundShininess, baseBlend);
+					glossiness = lerp(glossiness, groundGloss, baseBlend);
 #		endif
 				}
 			}
@@ -2268,6 +2379,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			// A downward normal passes through zero halfway, so fall back to up there instead of normalizing it
 			const float3 blendedNormal = lerp(worldNormal, float3(0, 0, 1), saturate(buriedDepth / 10.0));
 			worldNormal = dot(blendedNormal, blendedNormal) > 1e-6 ? normalize(blendedNormal) : float3(0, 0, 1);
+#		if defined(PBR_MATO)
+			baseWorldNormal = projection.normal = worldNormal;
+#		endif
 			localShadowPosition *= 1.0 - buriedDepth / pixelDepth;
 		}
 	}
@@ -2307,8 +2421,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(TRUE_PBR)
-	material.Noise = screenNoise;
-
 	material.Roughness = clamp(rawRMAOS.x, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness);
 	material.ThinSurfaceSpecularWeight = 1.0f;
 	if (isThinSurface) {
@@ -2329,21 +2441,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (SharedData::lodBlendingSettings.DisableTerrainVertexColors)
 		pbrVertexColorSrc = 1;
 #		endif
-	float3 pbrVertexColor = PBR::ApplyVertexAOStrength(ColorManagement::PBRVertexColorToLinear(pbrVertexColorSrc), SharedData::truePBRSettings.VertexAOStrength);
-	pbrVertexColor = Color::LinearSRGBToWorking(pbrVertexColor);
+	float3 pbrVertexColor = GetPBRVertexColor(pbrVertexColorSrc);
 
 	baseColor.xyz = Color::PBRMaterialToLinear(baseColor.xyz) * pbrVertexColor;
 	material.F0 = lerp(rawRMAOS.w, baseColor.xyz, material.Metallic);
 	baseColor.xyz = Color::LinearToPBRMaterial(baseColor.xyz);
 
-	material.GlintScreenSpaceScale = max(1, glintParameters.x);
-	material.GlintLogMicrofacetDensity = clamp(PBR::Constants::MaxGlintDensity - glintParameters.y, PBR::Constants::MinGlintDensity, PBR::Constants::MaxGlintDensity);
-	material.GlintMicrofacetRoughness = clamp(glintParameters.z, PBR::Constants::MinGlintRoughness, PBR::Constants::MaxGlintRoughness);
-	material.GlintDensityRandomization = clamp(glintParameters.w, PBR::Constants::MinGlintDensityRandomization, PBR::Constants::MaxGlintDensityRandomization);
-
 #		if defined(GLINT)
-	float glintNoise = Random::R1Modified(float(SharedData::FrameCount), (Random::pcg2d(uint2(input.Position.xy)) / 4294967296.0).x);
-	Glints::PrecomputeGlints(glintNoise, uvOriginal, ddx(uvOriginal), ddy(uvOriginal), material.GlintScreenSpaceScale, material.GlintCache);
+	PBR::PrepareGlints(material, glintParameters, screenNoise, input.Position.xy, uvOriginal, uvOriginal_ddx, uvOriginal_ddy);
 #		endif
 
 	baseColor.xyz *= 1 - material.Metallic;
@@ -2477,8 +2582,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE)
 	float envMask = EnvmapData.x * MaterialData.x;
 
-	float viewNormalAngle = dot(worldNormal.xyz, viewDirection);
-	float3 envSamplingPoint = (viewNormalAngle * 2) * worldNormal.xyz - viewDirection;
+#		if defined(PBR_MATO)
+	float3 envNormal = baseWorldNormal;
+#		else
+	float3 envNormal = worldNormal;
+#		endif
+	float viewNormalAngle = dot(envNormal, viewDirection);
+	float3 envSamplingPoint = (viewNormalAngle * 2) * envNormal - viewDirection;
 
 	if (envMask > 0.0) {
 		if (EnvmapData.y) {
@@ -2877,7 +2987,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 coatLightsDiffuseColor = 0.0.xxx;
 	float3 lightsSpecularColor = 0.0.xxx;
 
-	// Directiontal Lighting
+#	if defined(PBR_MATO)
+	// Shadows, wetness and the G-buffer share the coverage normal. Each BRDF uses its own normal.
+	float3 coverageNormal = worldNormal;
+	worldNormal = baseWorldNormal;
+#	endif
+
+	// Directional Lighting
 	DirectContext dirLightContext;
 	DirectLightingOutput dirLightOutput;
 #	if defined(TRUE_PBR)
@@ -2910,12 +3026,39 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 	dirLightContext.lightDisk = LightDisk::DirectionalSource();
 
-	float2 uvOriginal_ddx = ddx(uvOriginal);
-	float2 uvOriginal_ddy = ddy(uvOriginal);
-	EvaluateLighting(dirLightContext, material,
-		tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, dirLightOutput);
-#	if defined(EM_LOD_TERRAIN) && !defined(TRUE_PBR)
+#	if defined(PBR_MATO)
+	[branch] if (projection.weight > 0)
 	{
+		float3 projectedAlbedo = Color::PBRMaterialToLinear(projection.material.BaseColor) * GetPBRVertexColor(projectedVertexColor);
+		projection.material.BaseColor = Color::LinearToPBRMaterial(projectedAlbedo);
+		projection.material.Roughness = clamp(ProjectedRoughness, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness);
+		projection.material.F0 = ProjectedSpecularLevel.xxx;
+		projection.material.AO = 1;
+
+		float ndotv = PBR::GetDirectSpecularNdotV(dot(projection.normal, viewDirection));
+		projection.material.DirectSpecularEnergyCompensation = BRDF::GGXEnergyCompensation(projection.material.Roughness, ndotv, projection.material.F0);
+
+#		if defined(GLINT)
+		[branch] if (ProjectedGlintEnabled)
+			PBR::PrepareGlints(projection.material, ProjectedGlintParameters, screenNoise, input.Position.xy, uvOriginal, uvOriginal_ddx, uvOriginal_ddy);
+#		endif
+
+#		if defined(WETNESS_EFFECTS)
+		projection.wetNormal = wetnessNormal;
+		projection.wetRoughness = waterRoughnessSpecular;
+		WetnessEffects::ApplySurfaceWetnessAlbedo(projection.material.BaseColor, wetnessState, 1.0);
+#		endif
+	}
+
+	dirLightOutput = (DirectLightingOutput)0;
+	AccumulateProjectedLight(projection, dirLightContext, tbnTr, uvOriginal);
+
+	[branch] if (projection.weight < 1)
+#	endif
+	{
+		EvaluateLighting(dirLightContext, material,
+			tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, dirLightOutput);
+#	if defined(EM_LOD_TERRAIN) && !defined(TRUE_PBR)
 		const float3 N = dirLightContext.worldNormal;
 		const float3 V = dirLightContext.viewDir;
 		// Vanilla Blinn-Phong has no N.L: on LOD land's broad normals a low sun lights wide areas of half-vector-aligned
@@ -2936,13 +3079,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			const float3 pbrSpecular = D * visibility * F * dirLightContext.lightColor * dirLightContext.detailedShadow * NdotL * Color::PBRLightingCompensation * Color::PBRLightingScale;
 			dirLightOutput.specular = lerp(dirLightOutput.specular, pbrSpecular, lodPbrWeight);
 		}
-	}
 #	endif
-	dirLightOutput.transmission *= dirTransmissionContactShadow;
+		dirLightOutput.transmission *= dirTransmissionContactShadow;
 #	if defined(WETNESS_EFFECTS)
-	if (waterRoughnessSpecular < 1)
-		EvaluateWetnessLighting(wetnessNormal, dirLightContext, waterRoughnessSpecular, material, dirLightOutput);
+		if (waterRoughnessSpecular < 1)
+			EvaluateWetnessLighting(wetnessNormal, dirLightContext, waterRoughnessSpecular, material, dirLightOutput);
 #	endif
+	}
 
 	lightsDiffuseColor += dirLightOutput.diffuse;
 	lightsSpecularColor += dirLightOutput.specular;
@@ -3000,12 +3143,21 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 #				endif
 #			endif
-		EvaluateLighting(pointLightContext, material,
-			tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
-#			if defined(WETNESS_EFFECTS)
-		if (waterRoughnessSpecular < 1)
-			EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, material, pointLightOutput);
+
+#			if defined(PBR_MATO)
+		pointLightOutput = (DirectLightingOutput)0;
+		AccumulateProjectedLight(projection, pointLightContext, tbnTr, uvOriginal);
+
+		[branch] if (projection.weight < 1)
 #			endif
+		{
+			EvaluateLighting(pointLightContext, material,
+				tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
+#			if defined(WETNESS_EFFECTS)
+			if (waterRoughnessSpecular < 1)
+				EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, material, pointLightOutput);
+#			endif
+		}
 		lightsDiffuseColor += pointLightOutput.diffuse;
 		lightsSpecularColor += pointLightOutput.specular;
 #			if defined(TRUE_PBR)
@@ -3129,12 +3281,21 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 #				endif
 #			endif
-		EvaluateLighting(pointLightContext, material,
-			tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
-#			if defined(WETNESS_EFFECTS)
-		if (waterRoughnessSpecular < 1)
-			EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, material, pointLightOutput);
+
+#			if defined(PBR_MATO)
+		pointLightOutput = (DirectLightingOutput)0;
+		AccumulateProjectedLight(projection, pointLightContext, tbnTr, uvOriginal);
+
+		[branch] if (projection.weight < 1)
 #			endif
+		{
+			EvaluateLighting(pointLightContext, material,
+				tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
+#			if defined(WETNESS_EFFECTS)
+			if (waterRoughnessSpecular < 1)
+				EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, material, pointLightOutput);
+#			endif
+		}
 
 		lightsDiffuseColor += pointLightOutput.diffuse;
 		lightsSpecularColor += pointLightOutput.specular;
@@ -3173,9 +3334,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 glowColor = ColorManagement::TextureToWorking(TexGlowSampler.Sample(SampGlowSampler, uv).xyz, PBRTextures) * SharedData::linearLightingSettings.glowmapMult;
 
 #		if defined(TRUE_PBR)
-		float3 emitVertexColor = PBR::ApplyVertexAOStrength(ColorManagement::PBRVertexColorToLinear(input.Color.xyz), SharedData::truePBRSettings.VertexAOStrength);
-		emitVertexColor = Color::LinearSRGBToWorking(emitVertexColor);
-
+		float3 emitVertexColor = GetPBRVertexColor(input.Color.xyz);
 		emitColor = emitColor * Color::LinearToPBRMaterial(glowColor) * Color::LinearToPBRMaterial(emitVertexColor);
 #		else
 		emitColor *= glowColor;
@@ -3190,20 +3349,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	IndirectContext indirectContext = (IndirectContext)0;
 	IndirectLobeWeights indirectLobeWeights;
 
-#	if defined(MULTI_LAYER_PARALLAX)
-	float layerValue = MultiLayerParallaxData.x * TexLayerSampler.Sample(SampLayerSampler, uv).w;
-	float3 tangentViewDirection = mul(viewDirection, tbn);
-	float3 layerNormal = MultiLayerParallaxData.yyy * (normalColor.xyz * 2.0.xxx + float3(-1, -1, -2)) + float3(0, 0, 1);
-	float layerViewAngle = dot(-tangentViewDirection.xyz, layerNormal.xyz) * 2;
-	float3 layerViewProjection = -layerNormal.xyz * layerViewAngle.xxx - tangentViewDirection.xyz;
-	float2 layerUv = uv * MultiLayerParallaxData.zw + (0.0009765625 * (layerValue / abs(layerViewProjection.z))).xx * layerViewProjection.xy;
-
-	float3 layerColor = ColorManagement::DiffuseToWorking(TexLayerSampler.Sample(SampLayerSampler, layerUv).xyz);
-
-	float mlpBlendFactor = saturate(viewNormalAngle) * (1.0 - baseColor.w);
-
-	material.BaseColor = lerp(material.BaseColor, layerColor, mlpBlendFactor);
-#	endif  // MULTI_LAYER_PARALLAX
+#	if defined(MULTI_LAYER_PARALLAX) && !defined(PROJECTED_MLP)
+	material.BaseColor = BlendMultilayerParallax(float4(material.BaseColor, baseColor.w), uv, normalColor.xyz, viewDirection, tbn, viewNormalAngle);
+#	endif
 
 	float3 ambientNormal = worldNormal.xyz;
 #	if defined(CS_HAIR_SHADING)
@@ -3216,15 +3364,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif
 
-	float3 directionalAmbientColor = Color::Ambient(max(0, mul(DirectionalAmbient, float4(ambientNormal, 1.0))));
-
-#	if defined(IBL)
-	if (SharedData::iblSettings.EnableIBL) {
-		if (SharedData::iblSettings.UseStaticIBL && !inWorld && !inReflection) {
-			directionalAmbientColor = ImageBasedLighting::GetStaticDiffuseIBL(ambientNormal, SampColorSampler);
-		}
-	}
+	float3 directionalAmbientColor = 0;
+#	if defined(PBR_MATO)
+	[branch] if (projection.weight < 1)
 #	endif
+		directionalAmbientColor = GetAmbientLighting(ambientNormal, input.WorldPosition.xyz, inWorld, inReflection);
 
 #	if defined(LANDSCAPE)
 	if (SharedData::lodBlendingSettings.DisableTerrainVertexColors)
@@ -3267,14 +3411,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 #	endif  // defined (HAIR)
 
-#	if defined(IBL)
-	if (SharedData::iblSettings.EnableIBL) {
-		if (!(SharedData::iblSettings.UseStaticIBL && !inWorld && !inReflection)) {
-			directionalAmbientColor = ImageBasedLighting::GetDiffuseIBL(directionalAmbientColor, -ambientNormal, input.WorldPosition.xyz);
-		}
-	}
-#	endif
-
 	float3 reflectionDiffuseColor = diffuseColor + directionalAmbientColor;
 
 	float2 screenMotionVector = MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition);
@@ -3309,8 +3445,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if (indirectFuzzNdotV != directFuzzNdotV)
 		material.Fuzz = PBR::CreateFuzzLayer(material, indirectFuzzNdotV);
 #	endif
-	GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material,
-		uvOriginal);
+
+#	if defined(PBR_MATO)
+	indirectLobeWeights = (IndirectLobeWeights)0;
+	[branch] if (projection.weight < 1)
+#	endif
+		GetIndirectLobeWeights(indirectLobeWeights, indirectContext, material,
+			uvOriginal);
+
 #	if defined(CS_SKIN_SHADING) && defined(SSS) && defined(DEFERRED)
 	const float skinDiffuseAO = skinEnabled ? saturate(Skin::DiffuseAO(material)) : 1.0f;
 #	endif
@@ -3365,13 +3507,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		[branch] if (any(transmissionWeight > 0.0f))
 		{
 			float3 transmissionNormal = side == 0 ? ambientNormal : -ambientNormal;
-			float3 ambientColor = Color::Ambient(max(0, mul(DirectionalAmbient, float4(transmissionNormal, 1.0))));
+			float3 ambientColor = GetAmbientLighting(transmissionNormal, input.WorldPosition.xyz, inWorld, inReflection);
 			float3 transmittedAmbient = GetThinSurfaceTransmissionLighting(ambientColor, transmissionWeight, transmissionNormal,
 				input.WorldPosition.xyz, vertexAO, isFoliage ? material.Thickness : 1.0f
-#		if defined(IBL)
-				,
-				SampColorSampler, SharedData::iblSettings.UseStaticIBL && !inWorld && !inReflection
-#		endif
 #		if defined(SKYLIGHTING)
 				,
 				skylightingSH
@@ -3447,29 +3585,91 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 
 	if (any(indirectLobeWeights.specular > 0)
-#		if defined(WETNESS_EFFECTS)
+#		if defined(WETNESS_EFFECTS) && !defined(PBR_MATO)
 	    || any(wetnessReflectance > 0)
 #		endif
 	)
 #		if defined(DYNAMIC_CUBEMAPS)
 #			if defined(SKYLIGHTING)
 		color.xyz += indirectLobeWeights.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(specularNormal, viewDirection, GetEffectiveRoughness(material), input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
-#				if defined(WETNESS_EFFECTS)
-	if (waterRoughnessSpecular < 1)
-		color.xyz += wetnessReflectance * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(wetnessNormal, viewDirection, waterRoughnessSpecular, input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
-#				endif
 #			else
 		color.xyz += indirectLobeWeights.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(specularNormal, viewDirection, GetEffectiveRoughness(material), input.WorldPosition.xyz);
-#				if defined(WETNESS_EFFECTS)
-	if (waterRoughnessSpecular < 1)
-		color.xyz += wetnessReflectance * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(wetnessNormal, viewDirection, waterRoughnessSpecular, input.WorldPosition.xyz);
-#				endif
 #			endif
 #		else
 #			if defined(CS_PAINT_AMBIENT)
 		color.xyz += GetAmbientSpecular(indirectLobeWeights, directionalAmbientColor, ambientIrradiance);
 #			else
 		color.xyz += indirectLobeWeights.specular * directionalAmbientColor;
+#			endif
+#		endif
+#	endif
+
+#	if defined(PBR_MATO)
+	worldNormal = coverageNormal;
+	[branch] if (projection.weight > 0)
+	{
+		IndirectContext projectedContext = CreateIndirectLightingContext(projection.normal, vertexNormal.xyz, viewDirection);
+		IndirectLobeWeights projectedLobes;
+		PBR::GetIndirectLobeWeights(projectedLobes, projectedContext, projection.material);
+
+#		if defined(WETNESS_EFFECTS) && defined(DYNAMIC_CUBEMAPS)
+		// Both layers share one water film, including its reflection lobe.
+		GetWetnessIndirectLobeWeights(projectedLobes, wetnessNormal, waterRoughnessSpecular, projectedContext);
+#		endif
+
+		float3 projectedAmbient = GetAmbientLighting(projection.normal, input.WorldPosition.xyz, inWorld, inReflection) * projectedLobes.diffuse;
+		float3 projectedColor = (projection.diffuse * projection.material.BaseColor + projectedAmbient) * Color::PBRLightingScale;
+		projectedAmbient *= Color::PBRLightingScale;
+
+#		if defined(DEFERRED) || defined(SKYLIGHTING)
+#			if defined(EM_TERRAIN_VT_OBJECTS)
+		float projectedVertexAO = ColorManagement::SRGBToWorking(max3(projectedVertexColor));
+#			else
+		float projectedVertexAO = vertexAO;
+#			endif
+		// Deferred SSGI also compensates for the AO baked into the projected albedo via Masks2.x.
+		projectedVertexAO = lerp(1, projectedVertexAO, SharedData::truePBRSettings.VertexAOStrength);
+
+#			if defined(SKYLIGHTING)
+		float projectedVisibility = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, projection.normal, projectedVertexAO);
+		Skylighting::ApplySkylighting(projectedColor, projectedAmbient, projectedLobes.diffuse, projectedVisibility);
+#			endif
+		vertexAO = lerp(vertexAO, projectedVertexAO, projection.weight);
+#		endif
+
+#		if defined(DEFERRED)
+		// The G-buffer has one reflection lobe. Store its coverage-weighted parameters.
+		specularColor = lerp(specularColor, projection.specular, projection.weight);
+		directionalAmbientColor = lerp(directionalAmbientColor, projectedAmbient, projection.weight);
+		outputAlbedo = lerp(outputAlbedo, projectedLobes.diffuse * Color::PBRLightingScale, projection.weight);
+		indirectLobeWeights.specular = lerp(indirectLobeWeights.specular, projectedLobes.specular, projection.weight);
+		material.Roughness = lerp(material.Roughness, projection.material.Roughness, projection.weight);
+#		else
+		// Forward can resolve each reflection with its own normal and roughness before mixing radiance.
+		projectedColor = ColorManagement::SceneToLinear(projectedColor) + projection.specular;
+
+#			if defined(DYNAMIC_CUBEMAPS)
+#				if defined(SKYLIGHTING)
+		projectedColor += projectedLobes.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(projection.normal, viewDirection, projection.material.Roughness, input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
+#				else
+		projectedColor += projectedLobes.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(projection.normal, viewDirection, projection.material.Roughness, input.WorldPosition.xyz);
+#				endif
+#			else
+		projectedColor += projectedLobes.specular * projectedAmbient;
+#			endif
+#		endif
+
+		color.xyz = lerp(color.xyz, projectedColor, projection.weight);
+	}
+#	endif
+
+#	if !defined(DEFERRED)
+#		if defined(DYNAMIC_CUBEMAPS) && defined(WETNESS_EFFECTS)
+	if (waterRoughnessSpecular < 1)
+#			if defined(SKYLIGHTING)
+		color.xyz += wetnessReflectance * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(wetnessNormal, viewDirection, waterRoughnessSpecular, input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
+#			else
+		color.xyz += wetnessReflectance * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(wetnessNormal, viewDirection, waterRoughnessSpecular, input.WorldPosition.xyz);
 #			endif
 #		endif
 

@@ -16,7 +16,7 @@
 #include "Features/Effects11/ShaderPatches.h"
 #include "Features/Effects11/UITree.h"
 #include "Features/Effects11/WeatherManager.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -896,15 +896,15 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 		}
 	}
 
-	// Rain is drawn by Rain Refraction, which needs a raindrop texture from the preset or its own default
-	const auto& rainRefraction = globals::features::rainRefraction;
-	const bool usable = a_category != "RAIN" || (rainRefraction.loaded && rainRefraction.GetRaindropSRV());
+	// Rain is drawn by Real Rain, which needs a raindrop texture from the preset or its own default
+	const auto& realRain = globals::features::realRain;
+	const bool usable = a_category != "RAIN" || (realRain.loaded && realRain.GetRaindropSRV());
 	if (!usable) {
-		const std::string reason = rainRefraction.loaded ? rainRefraction.defaultRaindrops.status : T(TKEY("rain_refraction_disabled"), "Rain Refraction is disabled");
+		const std::string reason = realRain.loaded ? realRain.defaultRaindrops.status : T(TKEY("real_rain_disabled"), "Real Rain is disabled");
 		const auto unavailable = I18n::GetSingleton()->Format(TKEY("rain_unavailable"), { { "reason", reason } }, "Rain is unavailable: {reason}");
 		Util::Text::WrappedWarning("%s", unavailable.c_str());
-	} else if (a_category == "RAIN" && !rainRefraction.presetRaindrops.status.empty()) {
-		const auto fallback = I18n::GetSingleton()->Format(TKEY("rain_bundled_texture"), { { "reason", rainRefraction.presetRaindrops.status } }, "Using the bundled raindrop texture: {reason}");
+	} else if (a_category == "RAIN" && !realRain.presetRaindrops.status.empty()) {
+		const auto fallback = I18n::GetSingleton()->Format(TKEY("rain_bundled_texture"), { { "reason", realRain.presetRaindrops.status } }, "Using the bundled raindrop texture: {reason}");
 		Util::Text::WrappedInfo("%s", fallback.c_str());
 	}
 

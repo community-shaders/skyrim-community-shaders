@@ -1,5 +1,7 @@
 #include "ShadowmapCascadeRasterizerFix.h"
 
+#include "ShadowCascadeCacheFix.h"
+
 void ShadowmapRasterizerFix::Install()
 {
 	// This function is called once per cascade to begin the updating and rendering process
@@ -10,8 +12,13 @@ void ShadowmapRasterizerFix::Install()
 
 void ShadowmapRasterizerFix::BSShadowDirectionalLight_RenderShadowmaps_RenderCascade::thunk(RE::BSShadowDirectionalLight* light, void* a_descriptor, void* arg2, uint32_t flags)
 {
+	auto& descriptor = *static_cast<RE::BSShadowLight::ShadowmapDescriptor*>(a_descriptor);
+	// A reused cascade keeps last frame's depth: nothing to draw or clear.
+	if (ShadowCascadeCacheFix::TrySkipCascade(light, descriptor, *static_cast<uint32_t*>(arg2)))
+		return;
+
 	// The descriptor names the cascade being drawn, so a skipped cascade cannot shift the states of the rest
-	const auto index = static_cast<RE::BSShadowLight::ShadowmapDescriptor*>(a_descriptor)->shadowmapIndex;
+	const auto index = descriptor.shadowmapIndex;
 	const uint cascade = std::min<uint>(index, maxCascades - 1);
 
 	// Clone from the engine's own states, never from a table that already holds a cascade's bias
@@ -33,6 +40,7 @@ void ShadowmapRasterizerFix::BSShadowDirectionalLight_RenderShadowmaps_RenderCas
 	globals::game::stateUpdateFlags->set(RE::BSGraphics::DIRTY_RASTER_DEPTH_BIAS);
 
 	func(light, a_descriptor, arg2, flags);
+	ShadowCascadeCacheFix::CascadeDrawn(light, descriptor);
 
 	std::memcpy(*gRasterStates, backupGameRasterStates, sizeof(RasterStateArray));
 	globals::game::stateUpdateFlags->set(RE::BSGraphics::DIRTY_RASTER_DEPTH_BIAS);

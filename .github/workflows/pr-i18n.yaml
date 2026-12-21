@@ -4,6 +4,7 @@ on:
     pull_request:
         types: [opened, synchronize, reopened, ready_for_review]
         paths:
+            - ".github/workflows/pr-i18n.yaml"
             - "src/**"
             - "package/SKSE/Plugins/CommunityShaders/Translations/**"
             - "tools/extract-i18n.py"
@@ -34,6 +35,9 @@ jobs:
             # pre-commit.ci regenerates en.json and sorts locales; this gates merges if the autofix didn't land.
             - name: Check en.json is up to date
               run: python tools/extract-i18n.py --check
+
+            - name: Check locale key order
+              run: python tools/sort-i18n.py --check
 
             # Not autofixable (a human picks the key and wording), so it gates here rather than in pre-commit.
             - name: Check for hardcoded UI strings
@@ -77,6 +81,9 @@ jobs:
                       # Check for keys not in en.json (stale/typo keys) -- run
                       # tools/sort-i18n.py --write --prune-extra to fix.
                       locale_keys = {k for k in data if k != '_meta'}
+                      invalid = sorted(k for k in locale_keys if not isinstance(data[k], str))
+                      if invalid:
+                          errors.append(f'{path.name}: expected strings for {len(invalid)} key(s): {invalid[:5]}')
                       extra_keys = locale_keys - en_keys
                       if extra_keys:
                           errors.append(f'{path.name}: {len(extra_keys)} key(s) not in en.json: {sorted(extra_keys)[:5]}')
