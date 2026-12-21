@@ -81,8 +81,11 @@ def read_changed_list_file(path: str) -> list[str]:
     Newline-separated, not whitespace-separated: feature directory names
     contain spaces (e.g. ``features/Light Limit Fix/Shaders/...``).
     """
-    with open(path, encoding="utf-8") as f:
-        return [line.strip() for line in f.read().splitlines() if line.strip()]
+    with open(path, encoding="utf-8-sig") as f:
+        contents = f.read()
+        if "\0" in contents:
+            return []  # Not a newline-delimited UTF-8 list. Force a full run.
+        return [line.strip() for line in contents.splitlines() if line.strip()]
 
 
 def git_changed_files(base: str, repo_root: str) -> list[str]:
@@ -99,7 +102,7 @@ def git_changed_files(base: str, repo_root: str) -> list[str]:
         # NUL-delimited (-z) output is unquoted, so non-ASCII paths reach the suffix check as-is.
         return [path for path in out.stdout.split("\0") if path.strip()]
 
-    tracked = _run(["diff", "--name-only", "-z", base])
+    tracked = _run(["diff", "--no-renames", "--name-only", "-z", base, "--"])
     untracked = _run(["ls-files", "--others", "--exclude-standard", "-z"])
     return sorted(set(tracked) | set(untracked))
 
@@ -211,7 +214,11 @@ def main(argv: list[str]) -> int:
             changed = []
             empty_means_full = True
         else:
-            changed = read_changed_list_file(args.changed_list_file)
+            try:
+                changed = read_changed_list_file(args.changed_list_file)
+            except (OSError, UnicodeError) as e:
+                print(f"[validate-changed] cannot read change set ({e}); running FULL validation.", file=sys.stderr)
+                changed = []
             empty_means_full = True  # provided-but-empty => unknown => full
     else:
         try:
