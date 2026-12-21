@@ -243,12 +243,13 @@ void SoftGlow::SetupResources()
 
 	softGlowCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SoftGlowCB>(), "Soft Glow Parameters");
 
-	// Clamped so a flat picture stays flat: light that would leave the screen comes back at its edge.
+	// Mirrored so a flat picture stays flat and a bright edge gains no light: clamping would count the edge
+	// texels more than once in the downsample (+12% of a bright edge strip's light at full Spread).
 	const D3D11_SAMPLER_DESC samplerDesc{
 		.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-		.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP,
-		.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP,
-		.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP,
+		.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR,
+		.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR,
+		.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR,
 		.MaxAnisotropy = 1,
 		.MinLOD = 0,
 		.MaxLOD = D3D11_FLOAT32_MAX
