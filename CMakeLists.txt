@@ -17,7 +17,10 @@ endif()
 
 # CS-LOD, which makes the LOD of the Runtime Dynamic LOD feature; before project() for the same reason.
 # Without its submodules, the feature only fixes large references.
-if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/extern/CS-LOD/external/tesworld/CMakeLists.txt")
+if(
+    EXISTS
+        "${CMAKE_CURRENT_LIST_DIR}/extern/CS-LOD/external/tesworld/CMakeLists.txt"
+)
     set(_cslod_present ON)
 else()
     set(_cslod_present OFF)
@@ -44,8 +47,7 @@ if(RUNTIME_LOD)
         list(APPEND VCPKG_MANIFEST_FEATURES "runtime-lod-gpu")
     endif()
     list(
-        APPEND
-        VCPKG_OVERLAY_PORTS
+        APPEND VCPKG_OVERLAY_PORTS
         "${CMAKE_CURRENT_LIST_DIR}/extern/CS-LOD/ports/meshoptimizer"
     )
 endif()
@@ -284,8 +286,7 @@ if(RUNTIME_LOD)
                 https://github.com/Microsoft/DirectX-Headers/archive/v1.722.0-preview.tar.gz
             URL_HASH
                 SHA512=12fef7c1980846fcef8d26f64620ec7435be22551fb3705e8f0b8996ff7373327b7b6cf4b2198d97b7e9622111f96ebf43a278602dd6b544334e263e88cb87dd
-            SOURCE_SUBDIR
-            headers-only
+            SOURCE_SUBDIR headers-only
         )
         FetchContent_MakeAvailable(cslod_directx_headers)
         target_include_directories(
