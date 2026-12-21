@@ -102,7 +102,8 @@ namespace
 		if (rel.empty())
 			return {};
 		auto path = root / Util::PathHelpers::FromUtf8(rel);
-		return std::filesystem::exists(path) ? path : std::filesystem::path{};
+		std::error_code ec;
+		return std::filesystem::exists(path, ec) ? path : std::filesystem::path{};
 	}
 
 	/** @brief The first candidate that exists under root, or an empty path. */
@@ -236,18 +237,19 @@ namespace
 			const auto dir = pack.rootPath / dirName;
 			if (!std::filesystem::is_directory(dir, ec))
 				continue;
-			for (const auto& file : std::filesystem::directory_iterator(dir, ec)) {
-				if (ec || !file.is_regular_file(ec) || !IsImageExtension(file.path()))
+			for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+				if (std::error_code fileEc; !it->is_regular_file(fileEc) || !IsImageExtension(it->path()))
 					continue;
-				pack.screenshotPaths.push_back(file.path());
+				pack.screenshotPaths.push_back(it->path());
 			}
 		}
 
 		// Loose images at pack root (skip logo/cover already chosen).
-		for (const auto& file : std::filesystem::directory_iterator(pack.rootPath, ec)) {
-			if (ec || !file.is_regular_file(ec) || !IsImageExtension(file.path()))
+		ec.clear();
+		for (std::filesystem::directory_iterator it(pack.rootPath, ec), end; !ec && it != end; it.increment(ec)) {
+			if (std::error_code fileEc; !it->is_regular_file(fileEc) || !IsImageExtension(it->path()))
 				continue;
-			const auto path = file.path();
+			const auto path = it->path();
 			if ((!pack.logoPath.empty() && path == pack.logoPath) ||
 				(!pack.coverPath.empty() && path == pack.coverPath))
 				continue;
@@ -729,7 +731,8 @@ std::vector<size_t> UnifiedPresetCatalog::Query(std::optional<PresetType> typeFi
 bool UnifiedPresetCatalog::LoadTextureSRV(const std::filesystem::path& path, winrt::com_ptr<ID3D11ShaderResourceView>& outSRV)
 {
 	outSRV = nullptr;
-	if (path.empty() || !std::filesystem::exists(path) || !globals::d3d::device)
+	std::error_code existsEc;
+	if (path.empty() || !std::filesystem::exists(path, existsEc) || !globals::d3d::device)
 		return false;
 
 	// Read via filesystem::path so MO2 / Unicode paths work; stbi_load(char*) uses fopen and can fail.
