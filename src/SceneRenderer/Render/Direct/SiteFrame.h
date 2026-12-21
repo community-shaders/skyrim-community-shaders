@@ -151,11 +151,10 @@ namespace SceneRenderer::Direct::detail
 		std::uint32_t received = 0;
 		// Null uses the run's bindings.
 		const RecordBindings* bindings = nullptr;
-		// The forward and refraction views: their draws are sorted on the pool (StageForward) once the culls and the render thread's
-		// rows are both in (each arrives at stageGate once). The recording thread waits for that and records them. Null: no staged view.
+		// The forward and refraction views: their draws are sorted on the pool (StageForward) by the view's
+		// last cull. The recording thread waits for that and records them. Null: no staged view.
 		RecordBindings* stageBindings = nullptr;
 		std::atomic<std::uint32_t> cullJobs{ 0 };
-		std::atomic<int> stageGate{ 0 };
 		std::atomic<bool> staged{ false };
 		std::vector<StagedForwardDraw> stagedDraws;
 		// Opens when a recording would no longer wait for the view: its culls are all in, and a staged view is sorted.
@@ -211,6 +210,7 @@ namespace SceneRenderer::Direct::detail
 		bool ownsEpochs = true;
 		std::uint64_t retirePoint = 0;
 		bool retireNoted = false;
+		bool closed = false;  // a forward slot past its retire point: its continuations do nothing, and it waits only for its jobs
 		SlotRecording recording;  // the pool workers' cull arenas and DXVK's CS thread's secondaries
 		std::vector<std::unique_ptr<CulledQueue>> queues;  // reused, because an EventQueue's ring is never freed
 		std::size_t queuesUsed = 0;
@@ -301,10 +301,11 @@ namespace SceneRenderer::Direct::detail
 	/** @brief Render thread. Queues a_run's callback. A failure is fatal. */
 	void Emit(SiteRun& a_run);
 	/**
-	 * @brief Render thread. Hands a_run to the late pass of a GPU-driven frame's epoch. Without a_rowsDone its recording would wait for a
-	 * later frame while frame start waits on this frame's GPU work, so it returns false and draws nothing.
+	 * @brief Render thread. Hands a_run to the late pass of a GPU-driven frame's epoch, whose recording waits for the run's culls. In a
+	 * frame whose CullFrame no upload job publishes (CullFramePromised) it would wait for a later frame, while frame start waits on
+	 * this frame's GPU work, so this returns false and nothing is drawn.
 	 */
-	bool HandOffRun(SiteRun& a_run, bool a_rowsDone);
+	bool HandOffRun(SiteRun& a_run);
 	/** @brief Render thread. Hands a_run to its epoch's late pass, without HandOffRun's checks. Its views' culls must already be dispatched. */
 	void HandOffRunNow(SiteRun& a_run);
 

@@ -593,7 +593,7 @@ namespace SceneRenderer::Direct
 		run.views.push_back(face.site);
 		run.viewState = std::move(state);
 		if (!slot->ownsEpochs)
-			return HandOffRun(run, rowsDone);
+			return rowsDone && HandOffRun(run);
 		SetPending(run);
 		return true;
 	}
