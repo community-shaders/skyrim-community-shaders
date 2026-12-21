@@ -169,8 +169,8 @@ namespace
 	constexpr std::array<QualityLevel, 4> kQualityLevels{ {
 		{ { 256, 128, 128, 64 }, 1.5f, 512, 128 },
 		{ { 512, 256, 256, 128 }, 1.0f, 1024, 256 },
-		{ { 1024, 512, 256, 256 }, 0.75f, 1024, 512 },
-		{ { 2048, 1024, 512, 256 }, 0.5f, 2048, 512 },
+		{ { 512, 256, 256, 512 }, 0.75f, 1024, 512 },  // Dragonborn's Fate's xLODGen terrain sizes
+		{ { 2048, 1024, 512, 512 }, 0.5f, 2048, 512 },
 	} };
 
 	constexpr std::array kAverageColors{ "off", "create", "force" };
@@ -508,6 +508,9 @@ void RuntimeDynamicLOD::DrawSettings()
 
 	ImGui::BeginDisabled(!settings.MakeLOD);
 
+	ImGui::SeparatorText(T(TKEY("presets"), "Presets"));
+	DrawPresets();
+
 	ImGui::SeparatorText(T(TKEY("contents"), "What to Make"));
 	if (ImGui::BeginTable("##RuntimeLODContents", 2, ImGuiTableFlags_SizingStretchSame)) {
 		ImGui::TableNextColumn();
@@ -539,7 +542,7 @@ void RuntimeDynamicLOD::DrawSettings()
 			"Texture sizes and mesh detail of the LOD.\n"
 			"Low: smallest files, least VRAM, blurrier distance.\n"
 			"Medium: the defaults; suits 1080p and 1440p, as DynDOLOD's 1024 max LOD tile size.\n"
-			"High: sharper terrain and tree textures, more terrain detail.\n"
+			"High: more terrain detail, sharper tree billboards and a sharper world map (LOD32), as Dragonborn's Fate's LOD guide.\n"
 			"Ultra: the sharpest, for 4K (2048 tiles); more VRAM, disk space and a longer first run."));
 
 	ImGui::InputText(T(TKEY("worldspaces"), "Worldspaces"), &settings.Worldspaces);
@@ -599,6 +602,45 @@ void RuntimeDynamicLOD::DrawSettings()
 		T(TKEY("fix_large_references_tooltip"),
 			"Hides the LOD of large references once their full models are there, also in cells with deleted, disabled or overridden ones,\n"
 			"where the game leaves it visible and it flickers. Works with any LOD, not only what's made here."));
+}
+
+void RuntimeDynamicLOD::DrawPresets()
+{
+	// Each sets what a typical DynDOLOD setup picks; worldspaces, seasons, grass and the engine fix are the user's own.
+	const auto apply = [&](int a_quality, bool a_ultraTrees, bool a_extras, bool a_occlusion) {
+		settings.Quality = a_quality;
+		settings.Terrain = settings.Objects = settings.Trees = settings.DynamicLOD = true;
+		settings.TreeModels = a_ultraTrees ? 1 : 0;
+		settings.TreeBillboards = 0;
+		settings.GlowingWindows = settings.FakeLights = a_extras;
+		settings.LargeTrees = false;
+		settings.Occlusion = a_occlusion;
+		settings.OcclusionQuality = 2;
+		settings.NearGrid = 11;
+		settings.FarGrid = 21;
+	};
+	if (ImGui::BeginTable("##RuntimeLODPresets", 3, ImGuiTableFlags_SizingStretchSame)) {
+		ImGui::TableNextColumn();
+		if (Util::Button(T(TKEY("preset_performance"), "Performance"), ImVec2(-FLT_MIN, 0)))
+			apply(0, false, false, true);
+		Tooltip(T(TKEY("preset_performance_tooltip"),
+			"Low quality, billboard trees, no glowing windows or fake lights, and occlusion data so hidden LOD isn't drawn.\n"
+			"For low VRAM (under 6 GB) or older GPUs."));
+		ImGui::TableNextColumn();
+		if (Util::Button(T(TKEY("preset_balanced"), "Balanced"), ImVec2(-FLT_MIN, 0)))
+			apply(1, false, false, false);
+		Tooltip(T(TKEY("preset_balanced_tooltip"), "Medium quality, billboard trees and dynamic LOD: the defaults, and the quickest first run."));
+		ImGui::TableNextColumn();
+		if (Util::Button(T(TKEY("preset_quality"), "Quality"), ImVec2(-FLT_MIN, 0)))
+			apply(2, true, true, true);
+		Tooltip(T(TKEY("preset_quality_tooltip"),
+			"Dragonborn's Fate's DynDOLOD setup: High quality, 3D tree LOD (DynDOLOD's Ultra trees), glowing windows,\n"
+			"fake lights, occlusion data and dynamic LOD grids of 11 and 21. Needs DynDOLOD Resources SE.\n"
+			"3D trees use noticeably more VRAM; the first run takes longest."));
+		ImGui::EndTable();
+	}
+	ImGui::TextColored(globals::menu->GetTheme().StatusPalette.Disable, "%s",
+		T(TKEY("presets_note"), "A preset sets the options below; change any of them afterwards."));
 }
 
 void RuntimeDynamicLOD::DrawAdvanced()

@@ -95,6 +95,7 @@ private:
 	/** @brief Makes the LOD, or finds it up to date, and has the game load its plugins. */
 	void MakeLOD();
 	void DrawStatus();
+	void DrawPresets();
 	void DrawAdvanced();
 	/** @brief How the feature works alongside DynDOLOD, Oculory and xLODGen. */
 	void DrawOtherLODTools();
