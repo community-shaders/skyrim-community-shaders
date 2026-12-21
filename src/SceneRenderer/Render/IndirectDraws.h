@@ -317,6 +317,11 @@ namespace SceneRenderer
 		/** @brief Render thread. The draw families whose decision this frame waited for their pipelines. */
 		std::uint32_t DrawFamiliesWaiting() const;
 		/**
+		 * @brief Render thread. While the sun cascades clip their casters at windows (Extensions::SetSunWindowClip), the shadow casters
+		 * that waited for a pipeline at the last shadow commit; else 0.
+		 */
+		std::uint32_t SunWindowCastersWaiting() const;
+		/**
 		 * @brief The family's pipelines in the adopted revision, or null. A frame owns a family only while these match its catalog,
 		 * so an owned family always has a recording that draws it.
 		 */

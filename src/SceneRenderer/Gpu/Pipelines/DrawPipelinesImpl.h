@@ -767,6 +767,9 @@ namespace SceneRenderer
 			bool frontCCW = false;
 			// D3D11's DepthClipEnable. Off clamps depth to the viewport's range instead of clipping.
 			bool depthClip = true;
+			// A sun cascade's while it has Interior Sun window entries: its pipelines clip casters sunward of a window pane
+			// (kShadowWindowCasterTechnique).
+			bool windowClip = false;
 
 			bool operator==(const ShadowRasterState&) const = default;
 		};

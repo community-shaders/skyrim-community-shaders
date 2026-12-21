@@ -225,7 +225,7 @@ namespace SceneRenderer
 		using namespace PipelinePrecompileDetail;
 		return { a_key.technique, a_key.rasterFlags, static_cast<std::uint32_t>(a_key.vertexLayout), static_cast<std::uint32_t>(a_key.vertexLayout >> 32),
 			static_cast<std::uint32_t>(a_format), FloatWord(a_state.depthBias), FloatWord(a_state.depthBiasClamp), FloatWord(a_state.slopeScaledDepthBias),
-			static_cast<std::uint32_t>(a_state.cull), a_state.frontCCW ? 1u : 0u, a_state.depthClip ? 1u : 0u };
+			static_cast<std::uint32_t>(a_state.cull), a_state.frontCCW ? 1u : 0u, (a_state.depthClip ? 1u : 0u) | (a_state.windowClip ? 2u : 0u) };
 	}
 
 	bool DrawPipelines::Impl::ShadowFromManifest(const PipelineWords& a_identity, ShadowPipelineKey& a_key, DXGI_FORMAT& a_format, ShadowRasterState& a_state)
@@ -234,7 +234,7 @@ namespace SceneRenderer
 		if (a_identity.size() != kShadowManifestIdentityWords)
 			return false;
 		const auto* w = a_identity.data();
-		if (w[8] > kLastCullMode || w[9] > 1 || w[10] > 1)
+		if (w[8] > kLastCullMode || w[9] > 1 || w[10] > 3)
 			return false;
 		a_key = ShadowPipelineKey{};
 		a_key.technique = w[0];
@@ -246,7 +246,8 @@ namespace SceneRenderer
 		a_state.slopeScaledDepthBias = WordFloat(w[7]);
 		a_state.cull = static_cast<rhi::CullMode>(w[8]);
 		a_state.frontCCW = w[9] != 0;
-		a_state.depthClip = w[10] != 0;
+		a_state.depthClip = (w[10] & 1u) != 0;
+		a_state.windowClip = (w[10] & 2u) != 0;
 		return true;
 	}
 

@@ -142,6 +142,21 @@ namespace SceneRenderer
 		 */
 		std::vector<ShadowViewLayout> shadowPlacements;
 		bool BuildShadowPlacements();
+		/**
+		 * @brief Each sun cascade placement's rasterizer state and its window-clip twin (DrawPipelines::ShadowWindowClipTwin),
+		 * registered with the placements, so every latch has map rows for both.
+		 */
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> sunWindowTwins;
+		bool sunWindowClipOn = false;
+		/**
+		 * @brief Render thread, before the frame's views are captured. Puts the sun cascade placements and the catalog on their
+		 * window-clip twins (a_on) or back on the plain states. True when that changed them.
+		 */
+		bool ApplySunWindowClip(bool a_on);
+		// While the sun cascades clip at windows, the shadow casters that waited for a pipeline at the last shadow commit. Each casts no
+		// shadow until its pipelines are built. The load hold waits on them.
+		std::uint32_t sunWindowWaits = 0;
+		bool sunWindowReadyLogged = false;
 		/** @brief The placement a captured view drew at, or SIZE_MAX. */
 		std::size_t PlacementOf(const PendingView& a_view) const;
 		std::uint32_t placementDefectsLogged = 0;

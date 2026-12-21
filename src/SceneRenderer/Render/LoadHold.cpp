@@ -108,7 +108,7 @@ namespace SceneRenderer::LoadHold
 			std::uint32_t claimsFrame = 0;
 			bool heldThisFrame = false, lagThisFrame = false;
 			// Frames each condition was unmet, and the most objects that waited by reason.
-			std::uint32_t waitedPublication = 0, waitedObjects = 0, waitedClaims = 0, waitedFamilies = 0, waitedLags = 0, waitedViews = 0, waitedMissing = 0, waitedPrecompile = 0;
+			std::uint32_t waitedPublication = 0, waitedObjects = 0, waitedClaims = 0, waitedFamilies = 0, waitedLags = 0, waitedViews = 0, waitedMissing = 0, waitedPrecompile = 0, waitedWindowCasters = 0;
 			// The geometries in the world that the adopted scene does not hold (SceneCoverage): the most, and the last comparison.
 			std::uint32_t peakMissing = 0;
 			SceneCoverage::Result coverage;
@@ -259,9 +259,9 @@ namespace SceneRenderer::LoadHold
 					peaks += fmt::format("{}{} {}", peaks.empty() ? "" : ", ", kSetWaitReasonNames[why], hold.peakWaiting[why]);
 			return fmt::format(
 				"the load's publication {} frames, waiting objects {} frames (at most: {}), claims changing {} frames, draw families {} frames, a "
-				"family's programs or textures {} frames, a view not covered {} frames, geometries not in the scene yet {} frames (at most {}), the startup pipeline step {} frames",
+				"family's programs or textures {} frames, a view not covered {} frames, geometries not in the scene yet {} frames (at most {}), the startup pipeline step {} frames, window-clip casters {} frames",
 				hold.waitedPublication, hold.waitedObjects, peaks.empty() ? "none" : peaks, hold.waitedClaims, hold.waitedFamilies, hold.waitedLags, hold.waitedViews,
-				hold.waitedMissing, hold.peakMissing, hold.waitedPrecompile);
+				hold.waitedMissing, hold.peakMissing, hold.waitedPrecompile, hold.waitedWindowCasters);
 		}
 
 		/** @brief A geometry the scene does not hold, for the logs. Reads its name, which the tree's reference allows. */
@@ -364,13 +364,15 @@ namespace SceneRenderer::LoadHold
 			const bool lag = hold.lagThisFrame || a_familyPrograms;
 			// The startup pipeline step still building: the world shows once every object it lists can draw.
 			const bool precompiling = DrawPipelines::Get().PrecompileHoldsLoads();
-			const bool others = fresh && objectsSettled && stable && !families && !lag && !hold.heldThisFrame && !precompiling;
+			// While the sun clips its casters at Interior Sun's windows, each caster casts no shadow until its pipelines are built.
+			const std::uint32_t windowCasters = IndirectDraws::Get().SunWindowCastersWaiting();
+			const bool others = fresh && objectsSettled && stable && !families && !lag && !hold.heldThisFrame && !precompiling && !windowCasters;
 			// Last, since it walks the world: nobody draws what the scene does not hold.
 			const bool compared = others && publication->tracked;
 			if (compared)
 				hold.coverage = SceneCoverage::Compare(*publication->tracked, hold.firstSequence, kCoverageSamples);
 			const std::uint32_t missing = compared ? hold.coverage.missing : 0u;
-			a_waits = transient + families + (lag ? 1u : 0u) + (hold.heldThisFrame ? 1u : 0u) + missing + (precompiling ? 1u : 0u);
+			a_waits = transient + families + (lag ? 1u : 0u) + (hold.heldThisFrame ? 1u : 0u) + missing + (precompiling ? 1u : 0u) + windowCasters;
 			hold.waitedPublication += fresh ? 0u : 1u;
 			hold.waitedObjects += fresh && !objectsSettled ? 1u : 0u;
 			hold.waitedClaims += stable ? 0u : 1u;
@@ -379,6 +381,7 @@ namespace SceneRenderer::LoadHold
 			hold.waitedViews += hold.heldThisFrame ? 1u : 0u;
 			hold.waitedMissing += missing ? 1u : 0u;
 			hold.waitedPrecompile += precompiling ? 1u : 0u;
+			hold.waitedWindowCasters += windowCasters ? 1u : 0u;
 			hold.peakMissing = (std::max)(hold.peakMissing, missing);
 			if (fresh)
 				for (std::size_t why = 0; why < kSetWaitReasons; ++why)
@@ -624,12 +627,12 @@ namespace SceneRenderer::LoadHold
 			logger::info(
 				"[DCLF] load hold: still held after {:.0f} ms: {} game updates counted; frames skipped: scene repeated {}, no snapshot {}, render "
 				"repeat {}, sub-step {}, other load epoch {} (hold's {}, last seen {}); waits {} (best {}), {:.0f} ms since progress{}; unmet: "
-				"publication {}, objects {}, claims {}, families {}, views {}, not in the scene {}, precompile {}",
+				"publication {}, objects {}, claims {}, families {}, views {}, not in the scene {}, precompile {}, window-clip casters {}",
 				MillisecondsSince(hold.start), hold.frames, hold.skippedScene, hold.skippedSnapshot, hold.skippedRepeat, hold.skippedSub,
 				hold.skippedEpoch, hold.loadEpoch, hold.lastEpochSeen, a_waits == ~0u ? std::string("none") : std::to_string(a_waits),
 				hold.best == ~0u ? std::string("none") : std::to_string(hold.best), MillisecondsSince(hold.progress),
 				a_compiling ? ", compiling" : "", hold.waitedPublication, hold.waitedObjects, hold.waitedClaims, hold.waitedFamilies,
-				hold.waitedViews, hold.waitedMissing, hold.waitedPrecompile);
+				hold.waitedViews, hold.waitedMissing, hold.waitedPrecompile, hold.waitedWindowCasters);
 		}
 
 		void LogHoldStatus(bool a_compiling) { LogHoldStatus(a_compiling, ~0u); }

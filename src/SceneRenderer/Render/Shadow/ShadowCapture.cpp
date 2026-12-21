@@ -2,6 +2,7 @@
 // constants, from DCLF's own camera. Also decides whether DCLF covers the frame's shadows.
 
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Render/FrameDriver.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "SceneRenderer/Render/LoadHold.h"
@@ -135,6 +136,8 @@ namespace SceneRenderer
 			LoadHold::NoteUndrawable(LoadHold::View::Shadow, "the shadow views have no resources or no placements");
 			return 0;
 		}
+		// The frame's views take their placements' states, so the window clip switches before any is captured.
+		engine.ApplySunWindowClip(Extensions::SunWindowClip());
 		// The shadow maps were imported when the placements were built. The engine target set keeps their textures for the
 		// session, so they are never replaced.
 		if (Scene::FrameView::Get().NotDrawingYet())

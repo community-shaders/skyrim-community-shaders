@@ -33,6 +33,19 @@ namespace SceneRenderer::Draws
 			if (const auto it = std::lower_bound(ids.begin(), ids.end(), a_state); it == ids.end() || *it != a_state)
 				ids.insert(it, a_state);
 		}
+		/** @brief Removes a_state from both classes. Returns which held it: bit 0 the casters, bit 1 the volumetric class. */
+		std::uint32_t Remove(std::uint32_t a_state)
+		{
+			std::uint32_t held = 0;
+			for (std::uint32_t c = 0; c < 2; ++c) {
+				auto& ids = c ? volumetric : casters;
+				if (const auto it = std::lower_bound(ids.begin(), ids.end(), a_state); it != ids.end() && *it == a_state) {
+					ids.erase(it);
+					held |= 1u << c;
+				}
+			}
+			return held;
+		}
 		const std::vector<std::uint32_t>& Of(bool a_volumetric) const { return a_volumetric ? volumetric : casters; }
 		bool Empty() const { return casters.empty() && volumetric.empty(); }
 		/** @brief Every state of either class, once each. */

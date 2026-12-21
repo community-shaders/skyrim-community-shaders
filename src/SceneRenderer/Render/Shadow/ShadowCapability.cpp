@@ -106,7 +106,16 @@ namespace SceneRenderer
 		}
 		if (placements.empty() || !plainState || !unclampedState)
 			return false;
+		// The new placements start on the plain states.
+		if (sunWindowClipOn)
+			ApplySunWindowClip(false);
 		shadowPlacements = std::move(placements);
+		sunWindowTwins.clear();
+		for (const auto& placement : shadowPlacements)
+			if (placement.modeIndex == kSunShadowMode && placement.target == 0 &&
+				std::ranges::none_of(sunWindowTwins, [&](const auto& a_pair) { return a_pair.first == placement.rasterState; }))
+				if (const std::uint32_t twin = DrawPipelines::Get().ShadowWindowClipTwin(placement.rasterState))
+					sunWindowTwins.emplace_back(placement.rasterState, twin);
 		if (shadow)
 			ShareDrawArgs(*shadow, shadowPlacements);
 		// The next revision reserves the latch and slots for these placements.
@@ -114,6 +123,44 @@ namespace SceneRenderer
 		logger::info("[DCLF] shadow view placements: {} (slots {} to {})", shadowPlacements.size(), shadowPlacements.front().slot, shadowPlacements.back().slot);
 		return true;
 	}
+
+	bool ShadowEngine::ApplySunWindowClip(bool a_on)
+	{
+		if (a_on == sunWindowClipOn)
+			return false;
+		sunWindowClipOn = a_on;
+		sunWindowReadyLogged = false;
+		for (auto& placement : shadowPlacements)
+			for (const auto& [plain, twin] : sunWindowTwins)
+				if (placement.modeIndex == kSunShadowMode && placement.target == 0 && placement.rasterState == (a_on ? plain : twin)) {
+					placement.rasterState = a_on ? twin : plain;
+					break;
+				}
+		// The catalog follows, so the shadow build makes and waits for the pipelines of the states the views now draw with.
+		auto& states = readyStates[kSunShadowMode];
+		for (const auto& [plain, twin] : sunWindowTwins) {
+			const std::uint32_t held = states.Remove(a_on ? plain : twin);
+			// A state another sun placement still draws with stays.
+			if (const bool shared = std::ranges::any_of(shadowPlacements, [&](const ShadowViewLayout& a_placement) {
+					return a_placement.modeIndex == kSunShadowMode && a_placement.rasterState == (a_on ? plain : twin);
+				}); shared) {
+				for (std::uint32_t c = 0; c < 2; ++c)
+					if (held & (1u << c))
+						states.Add(a_on ? plain : twin, c != 0);
+			}
+			for (std::uint32_t c = 0; c < 2; ++c)
+				if (held & (1u << c))
+					states.Add(a_on ? twin : plain, c != 0);
+		}
+		std::string pairs;
+		for (const auto& [plain, twin] : sunWindowTwins)
+			pairs += fmt::format("{}{}->{}", pairs.empty() ? "" : ", ", a_on ? plain : twin, a_on ? twin : plain);
+		logger::info("[DCLF] sun cascades draw their casters with {} pipelines (states {})", a_on ? "window-clip" : "plain", pairs);
+		shadowHost.PostRevisionInputs();
+		return true;
+	}
+
+	std::uint32_t IndirectDraws::SunWindowCastersWaiting() const { return impl ? impl->shadowEngine->sunWindowWaits : 0u; }
 
 	std::size_t ShadowEngine::PlacementOf(const PendingView& a_view) const
 	{

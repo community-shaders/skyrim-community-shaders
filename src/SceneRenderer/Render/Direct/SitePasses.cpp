@@ -7,6 +7,7 @@
 #include "SceneRenderer/Render/Main/Resources.h"
 #include "SceneRenderer/Extensions/DeferredRanges.h"
 #include "SceneRenderer/Extensions/FrameBindings.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Render/Direct/SiteFrame.h"
@@ -245,8 +246,8 @@ namespace SceneRenderer::Direct
 		}
 
 		/**
-		 * @brief What the shadow site's draws read, declared in every graph: the shadow constants, view blocks and index pool.
-		 * The declarations order the site after the passes that write them.
+		 * @brief What the shadow site's draws read, declared in every graph: the shadow constants, view blocks, index pool and the sun's
+		 * caster clip textures. The declarations order the site after the passes that write them.
 		 */
 		void DeclareShadowReads(org::PassBuilder& a_builder, const Draws::ShadowResources& a_shadow)
 		{
@@ -257,6 +258,7 @@ namespace SceneRenderer::Direct
 				a_builder.ShaderResource(*a_shadow.viewBlocks.buffer, noViews);
 			if (a_shadow.pool && a_shadow.pool->indices)
 				(void)a_builder.IndexBuffer(*a_shadow.pool->indices);
+			(void)Extensions::DeclareGraphTextures(a_builder, Extensions::SunCasterClipIds());
 		}
 
 		// shadow: every shadow view and occlusion map, into the imported maps.
