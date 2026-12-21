@@ -1,6 +1,7 @@
 #include "ExtendedMaterials.h"
 #include "../I18n/I18n.h"
 #include "EnginePorts/Engine.h"
+#include "Features/DrawcallLimitFix.h"
 #include "Features/ExtendedMaterials/ORGTerrainVT.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
@@ -8,6 +9,7 @@
 #include "Features/LODBlending.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
+#include "RenderGraph/RenderGraphRuntime.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "TruePBR.h"
@@ -148,7 +150,6 @@ void ExtendedMaterials::SetupResources()
 {
 	heightPyramids.SetupResources();
 	if (RenderGraph::Engine::GraphMode()) {
-		// The graph's terrain virtual texture is still partial (LOD land only) and nothing samples it, so it runs only on request.
 		if (ORGTerrainVT::Wanted()) {
 			ORGTerrainVT::Get().Setup();
 			lodTerrain.SetupGraph();
@@ -173,20 +174,38 @@ void ExtendedMaterials::SelectGraphPages()
 {
 	static const std::vector<std::pair<int32_t, int32_t>> kNoCells;
 	const auto* block = Snapshot::CurrentBlock<Block>();
-	const auto pages = terrainVTBake.TakeGraphPages(terrainVT, block ? block->landCells : kNoCells, TerrainVTContentKey());
-	std::vector<ORGTerrainVT::Bake> bakes;
-	bakes.reserve(pages.size());
-	for (const auto& [page, complete] : pages) {
-		const auto rect = page.RectWithBorder();
-		bakes.push_back({ static_cast<float>(rect.minX), static_cast<float>(rect.minY), static_cast<float>(rect.maxX - rect.minX), page.tileX, page.tileY });
-		// The bake, encoding and pool copy run in the run that uploads this entry, ahead of every reader.
-		terrainVT.FinishPage(page, complete);
-	}
-	terrainVT.FlushPageTable();
-	auto& port = ORGTerrainVT::Get();
-	port.SetBakes(bakes);
+	graphLandDrawn = false;
+	graphPages = terrainVTBake.TakeGraphPages(terrainVT, block ? block->landCells : kNoCells, TerrainVTContentKey());
 	// No land to page in an interior or outside the world, nor behind a loading screen, where no land is drawn.
-	port.SetFeedback(block && block->landWorldSpace && !globals::state->IsMainOrLoadingMenuOpen());
+	graphLand = block && block->landWorldSpace && !globals::state->IsMainOrLoadingMenuOpen();
+	ORGTerrainVT::Get().SetFeedback(graphLand);
+}
+
+void ExtendedMaterials::FinishGraphPages()
+{
+	std::vector<ORGTerrainVT::Bake> bakes;
+	bakes.reserve(graphPages.size());
+	for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(graphPages.size()); ++i) {
+		const auto& page = graphPages[i];
+		const auto bake = terrainVTBake.GraphBakeOf(terrainVT, page, graphLandDrawn);
+		// Its land did not draw this frame. The page stays requested, and its tile waits for it.
+		if (bake == TerrainVTBake::GraphBake::Wait)
+			continue;
+		const auto rect = page.RectWithBorder();
+		bakes.push_back({ static_cast<float>(rect.minX), static_cast<float>(rect.minY), static_cast<float>(rect.maxX - rect.minX), page.tileX, page.tileY, i,
+			graphLandDrawn && terrainVTBake.GraphQuadsUnder(page) });
+		// The bake, encoding and pool copy run in the run that uploads this entry, ahead of every reader.
+		terrainVT.FinishPage(page, bake == TerrainVTBake::GraphBake::Complete);
+	}
+	graphPages.clear();
+	terrainVT.FlushPageTable();
+	ORGTerrainVT::Get().SetBakes(bakes);
+}
+
+void ExtendedMaterials::Prepass()
+{
+	if (terrainVT.OnGraph())
+		FinishGraphPages();
 }
 
 void ExtendedMaterials::EarlyPrepass()
@@ -207,6 +226,9 @@ void ExtendedMaterials::EarlyPrepass()
 	if (terrainVTWasActive && *terrainVTWasActive != vtActive) {
 		globals::shaderCache->Clear(RE::BSShader::Type::Lighting);
 		globals::shaderCache->Clear(RE::BSShader::Type::Utility);
+		// Drawcall Limit Fix's programs are kept until their shader files are reloaded.
+		if (RenderGraph::Engine::GraphMode())
+			RenderGraphRuntime::RequestShaderReload("Data/Shaders/Lighting.hlsl");
 	}
 	terrainVTWasActive = vtActive;
 }
@@ -228,14 +250,16 @@ std::vector<std::pair<std::string_view, std::string_view>> ExtendedMaterials::Ge
 
 bool ExtendedMaterials::TerrainVTActive() const
 {
-	// Graph mode bakes only the LOD land so far, and Drawcall Limit Fix's land does not sample the texture yet.
 	if (RenderGraph::Engine::GraphMode())
-		return false;
+		return terrainVT.OnGraph() && terrainVT.Enabled() && !lodTerrain.Failed() && globals::features::drawcallLimitFix.DrawsExteriorsOnGpu();
 	return terrainVT.Enabled() && !lodTerrain.Failed() && !terrainVTBake.Failed() && TerrainBlending::Hooks::installed;
 }
 
 void ExtendedMaterials::BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw)
 {
+	// Graph mode bakes at Prepass (FinishGraphPages).
+	if (terrainVT.OnGraph())
+		return;
 	terrainVTBake.Bake(terrainVT, lodTerrain, passes, TerrainVTContentKey(), draw);
 }
 

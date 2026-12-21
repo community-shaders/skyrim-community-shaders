@@ -249,6 +249,8 @@ std::string RenderGraphRuntime::Impl::ProfilerName(Segment a_segment, const std:
 		return "DrawcallLimitFix::Water mask / " + a_pass;
 	case Segment::WaterSurface:
 		return "DrawcallLimitFix::Water surface / " + a_pass;
+	case Segment::TerrainBake:
+		return "DrawcallLimitFix::Terrain bake / " + a_pass;
 	default:
 		if (const auto* anchor = FrameAnchors::NamesOf(static_cast<std::uint32_t>(a_segment))) {
 			// "FrameAnchors::Tonemap / " becomes "PostProcessing::Tonemap / " for a Post Processing pass.

@@ -272,6 +272,8 @@ namespace SceneRenderer::Extensions
 	inline constexpr std::uint32_t kLightingPixelSplitBits = 0x1f8u;
 	/** @brief Number of spare bits in a Lighting key. */
 	inline constexpr std::uint32_t kLightingKeySpareBits = 3;
+	/** @brief Lighting key bit claimants (Api::LightingKeyBits). */
+	inline constexpr std::uint32_t kLightingKeyBitsSlots = 2;
 
 	struct ReferenceFactEntry
 	{
@@ -303,7 +305,8 @@ namespace SceneRenderer::Extensions
 		std::uint8_t propertyBitsTaken = 0;
 		std::array<Api::LightingObjectFlag, kLightingObjectFlagSlots> objectFlags{};
 		std::uint32_t objectFlagCount = 0;
-		Api::LightingKeyBits keyBits{};  // null keyBits means none
+		std::array<Api::LightingKeyBits, kLightingKeyBitsSlots> keyBits{};
+		std::uint32_t keyBitsCount = 0;
 		LightingPassMasks passMasks{};
 		std::array<decltype(Api::LightingPassRules::derivePass), kLightingPassDeriveSlots> derives{};
 		std::uint32_t deriveCount = 0;
@@ -332,7 +335,7 @@ namespace SceneRenderer::Extensions
 	}
 	/** @brief Per join. The Lighting key's spare bits for a_view, or 0 without a claimant. */
 	std::uint32_t LightingKeyBitsOf(const Api::LightingJoinView& a_view);
-	/** @brief Per new pipeline key. The extraFeatureDescriptor for a_keyBits, or 0 without a claimant. */
+	/** @brief Per new pipeline key. The extraFeatureDescriptor for a_keyBits: every claimant's bits, or 0 without one. */
 	std::uint32_t LightingKeyPermutation(std::uint32_t a_keyBits);
 	inline const LightingPassMasks& LightingPassRule() { return RegisteredLightingJoinRules().passMasks; }
 	/** @brief The pixel split bits PixelDescriptorFromPass clears. */

@@ -25,8 +25,8 @@ namespace RenderGraph::Frame::Recipes::Table
 	using Anchor = FrameAnchors::Anchor;
 	using Segment = RenderGraphRuntime::Segment;
 
-	// Prepass holds eleven with Physical Sky's cloud clients (cs.physical-sky.cloud-maps and cs.physical-sky.clouds) and Light Limit Fix's culling.
-	inline constexpr std::size_t kMaxNames = 11;
+	// Prepass holds twelve.
+	inline constexpr std::size_t kMaxNames = 12;
 	inline constexpr std::size_t kMaxSteps = 36;
 	inline constexpr std::size_t kMaxEpochs = 10;
 	inline constexpr std::size_t kMaxCommitBefore = 20;
@@ -114,7 +114,7 @@ namespace RenderGraph::Frame::Recipes::Table
 	constexpr Segment StageSegment(SegmentId a_segment) { return RenderGraphRuntime::StageSegment(static_cast<std::uint32_t>(a_segment)); }
 
 	constexpr Epoch Own(Segment a_segment) { return { a_segment }; }
-	/** @brief A fragment source's own epoch that it covers whenever it draws. */
+	/** @brief A fragment source's own epoch that it covers whenever it draws. Own is for one it may leave out. */
 	constexpr Epoch Covered(Segment a_segment) { return { a_segment, true }; }
 
 	// Epochs whose submission commits the point-ended world stages when their usual next GPU work does not come.
@@ -146,13 +146,13 @@ namespace RenderGraph::Frame::Recipes::Table
 				// Shadow map clears DCLF's shadow view does not host, in frames where it draws none of them. Before the volumetric shadows read them.
 				{ .anchor = Anchor::EngineShadowClear, .clients = { "cs.engine.skeleton.shadow@pre-depth-shadows" } },
 				{ .anchor = Anchor::EarlyPrepass,
-					.clients = { "cs.cloud-shadows.layers", "cs.emat.terrain-vt", "cs.grass-collision", "cs.llf.local-shadows", "cs.physical-sky.luts", "cs.terrain-blending.terrain-depth-clear",
+					.clients = { "cs.cloud-shadows.layers", "cs.grass-collision", "cs.llf.local-shadows", "cs.physical-sky.luts", "cs.terrain-blending.terrain-depth-clear",
 						"cs.terrain-shadows", "cs.true-pbr.glints", "cs.volumetric-shadows" },
 					.whole = true },
 				{ .anchor = Anchor::EngineFrameClear, .clients = { "cs.engine.skeleton.frame@pre-depth" } },
 				{ .point = true },
 			} },
-			.commitBefore = Segments({ Segment::ZPrepass, Segment::FirstPersonDepth, Segment::Reflection, Segment::MainOpaque, StageSegment(SegmentId::PreMain),
+			.commitBefore = Segments({ Segment::ZPrepass, Segment::FirstPersonDepth, Segment::Reflection, Segment::TerrainBake, Segment::MainOpaque, StageSegment(SegmentId::PreMain),
 				StageSegment(SegmentId::Deferred), kWaterEpochs[0], kWaterEpochs[1], kWaterEpochs[2], kWaterEpochs[3], kEndsWorld[0], kEndsWorld[1], kEndsWorld[2] }),
 			.commit = "just before DCLF's Z-prepass, or Main::RenderDepth's depth copy",
 			.commitSite = "BeforeGpuWork, before DCLF's Z-prepass or later GPU work; at the latest Main::RenderDepth's depth copy (Engine/Skeleton, RunCopy)",
@@ -162,7 +162,8 @@ namespace RenderGraph::Frame::Recipes::Table
 			.owner = Owner::Fragment,
 			.name = "depth",
 			.commit = "Main::RenderDepth",
-			.epochs = { Covered(Segment::ZPrepass), Covered(Segment::FirstPersonDepth), Covered(Segment::Reflection) } },
+			// The terrain bake runs only in frames with pages over loaded land, and a page it did not draw is asked for again.
+			.epochs = { Covered(Segment::ZPrepass), Covered(Segment::FirstPersonDepth), Covered(Segment::Reflection), Own(Segment::TerrainBake) } },
 		// Pre-main: the depth copy, the Prepass clients (Light Limit Fix's culling first) and the main pass's sky batch. Nothing else runs in between.
 		// The sky batch does not run every frame, so it ends at a point just before DCLF's main opaque epoch or a later stage.
 		{ .id = StageId::PreMain,
@@ -175,7 +176,7 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::DepthDone, .clients = { "cs.terrain-blending" }, .whole = true },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.engine.skeleton.frame@engine-draws", "cs.shadow-mask.world" } },
 				{ .anchor = Anchor::Prepass,
-					.clients = { "cs.deferred.clears", "cs.engine.skeleton.frame@prepass", "cs.exp-height-fog", "cs.ibl", "cs.llf.light-culling", "cs.physical-sky",
+					.clients = { "cs.deferred.clears", "cs.emat.terrain-vt", "cs.engine.skeleton.frame@prepass", "cs.exp-height-fog", "cs.ibl", "cs.llf.light-culling", "cs.physical-sky",
 						"cs.physical-sky.cloud-maps", "cs.physical-sky.clouds", "cs.screen-space-shadows", "cs.skylighting", "cs.view-atmosphere" },
 					.whole = true },
 				{ .anchor = Anchor::Sky, .clients = { "cs.sky.main" }, .whole = true },

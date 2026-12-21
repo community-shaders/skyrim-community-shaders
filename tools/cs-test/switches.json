@@ -1044,7 +1044,7 @@
 			"choices": [],
 			"kind": "feature",
 			"family": "cs",
-			"description": "1, graph modes: Extended Materials' terrain virtual texture runs on the render graph (ORGTerrainVT): its pages bake their LOD land and its feedback reads back, though nothing samples it yet"
+			"description": "graph modes, default on: Extended Materials' terrain virtual texture on the render graph (ORGTerrainVT), which land, LOD land and the objects that fade into the ground sample. 0 leaves it out, and land blends its layers directly"
 		},
 		{
 			"name": "CS_ENABLE_FEATURES",

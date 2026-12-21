@@ -9,18 +9,33 @@ static const uint kBlocks = 36;  // (144 / 4) blocks per side
 #if defined(CS_ORG_BINDLESS)
 // The graph build (C++: ORGTerrainVT) encodes a row of tiles at once: a texture per slice, tile t at x = 144 t, and
 // z = slice + 4 t. Tile t's blocks go to x = 36 t of the block texture's slice.
+// Those textures hold the LOD land. The loaded land is layer t of Land, a slice per channel as RGBA8 (Lighting.hlsl,
+// DCLFTerrainBakePS), and covers the LOD land wherever it was drawn: where its albedo's alpha is set.
+struct CompressTiles
+{
+	uint4 Land;  // x: bit t is set when layer t of Land was drawn this frame
+};
 #	define COMPRESS_RESOURCES(X)                  \
 		X(SRV, Texture2D<float4>, Scratch0, 0)     \
 		X(SRV, Texture2D<float4>, Scratch1, 1)     \
 		X(SRV, Texture2D<float4>, Scratch2, 2)     \
 		X(SRV, Texture2D<float4>, Scratch3, 3)     \
-		X(UAV, RWTexture2DArray<uint4>, Blocks, 0)
+		X(UAV, RWTexture2DArray<uint4>, Blocks, 0) \
+		X(SRV, Texture2DArray<uint4>, Land, 4)     \
+		X(LATCH, CompressTiles, Tiles, 0)
 ORG_PUSH_BLOCK(COMPRESS_RESOURCES(ORG_HANDLE))
 COMPRESS_RESOURCES(ORG_RESOURCE)
 
 float4 LoadScratch(uint2 texel, uint z)
 {
-	const int3 at = int3(texel.x + (z >> 2) * kBlocks * 4, texel.y, 0);
+	const uint tile = z >> 2;
+	[branch] if ((Tiles.Land.x >> tile) & 1)
+	{
+		const uint4 land = Land.Load(int4(texel, tile, 0));
+		if (land.x >> 24)
+			return float4((land[z & 3] >> uint4(0, 8, 16, 24)) & 255) / 255.0;
+	}
+	const int3 at = int3(texel.x + tile * kBlocks * 4, texel.y, 0);
 	switch (z & 3) {
 	case 0:
 		return Scratch0.Load(at);

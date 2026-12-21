@@ -231,6 +231,8 @@ namespace SceneRenderer
 				return { "CS DCLF: water mask", "CS DCLF: water mask inputs" };
 			case S::WaterSurface:
 				return { "CS DCLF: water surface", "CS DCLF: water surface inputs" };
+			case S::TerrainBake:
+				return { "CS DCLF: terrain bake", "CS DCLF: terrain bake inputs" };
 			default:
 				return { "CS DCLF", "CS DCLF: inputs" };
 			}
@@ -746,6 +748,7 @@ namespace SceneRenderer
 		IndirectDraws::Get().CaptureDepthPass(work);
 		if (!ran)
 			RunViewWork(Api::ViewPoint::DepthCommitted);
+		RunViewWork(Api::ViewPoint::DepthSubmitted);
 	}
 
 	void FrameDriver::RunViewWork(Api::ViewPoint a_point)

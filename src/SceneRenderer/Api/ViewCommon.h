@@ -15,6 +15,7 @@ namespace SceneRenderer::Api
 		FrameStartBeforeCoverage,  // the render half's frame start, before coverage is decided
 		FrameStartAfterTreeLod,    // the render half's frame start, after the draw families decide and before FrameValues::Kick
 		DepthCommitted,            // inside the depth commit, before its epoch is submitted, or after the depth epoch if it did not commit
+		DepthSubmitted,            // after the depth epoch was submitted, for views with an epoch of their own there
 		FrameStartGame,            // the game half's frame start (engine reads; values go to the render half in a ticket part)
 		Count,
 	};

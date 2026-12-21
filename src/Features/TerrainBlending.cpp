@@ -2,7 +2,6 @@
 #include "GpuFrameTimer.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix.h"
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
 
 #include <bit>
@@ -448,10 +447,7 @@ void TerrainBlending::AroundDepthPass(void (*a_render)(bool, bool), bool a1, boo
 	RefreshDepthBackups(singleton);
 	singleton.eyePosition = Util::GetEyePosition();
 	auto& extendedMaterials = globals::features::extendedMaterials;
-	// Drawcall Limit Fix's land and objects never read the virtual texture (its Lighting builds undefine EM_TERRAIN_VT), so while it
-	// draws the world, terrain fades over objects by depth as with the virtual texture off.
-	const bool dclfDraws = globals::features::drawcallLimitFix.loaded && RenderGraph::Engine::GraphMode() && DrawcallLimitFix::SwitchedOn();
-	singleton.useTerrainVT = extendedMaterials.loaded && extendedMaterials.TerrainVTActive() && !dclfDraws;
+	singleton.useTerrainVT = extendedMaterials.loaded && extendedMaterials.TerrainVTActive();
 
 	if (shaderCache->IsEnabled() && singleton.BlendsDepth()) {
 		// Before the depth table names the blended depth: the ORG path imports the main depth through it.

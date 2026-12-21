@@ -1216,10 +1216,10 @@ namespace SceneRenderer::Extensions
 			{
 				if (!a_bits.keyBits || !a_bits.permutation)
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered incomplete Lighting key bits", feature));
-				auto& claimed = lists.lightingJoinRules.keyBits;
-				if (claimed.keyBits)
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered Lighting key bits, which another registration has", feature));
-				claimed = a_bits;
+				auto& rules = lists.lightingJoinRules;
+				if (rules.keyBitsCount == rules.keyBits.size())
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered Lighting key bits past the {} claimants (kLightingKeyBitsSlots)", feature, rules.keyBits.size()));
+				rules.keyBits[rules.keyBitsCount++] = a_bits;
 			}
 
 			void RegisterLightingPassRules(const Api::LightingPassRules& a_rules) override { AddLightingPassRules(lists, feature, a_rules); }

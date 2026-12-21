@@ -1,16 +1,13 @@
-# Extended Materials' terrain virtual texture on the render graph (CS_EMAT_TERRAIN_VT=1, ORGTerrainVT): the land at the player's
-# feet and the LOD land to the horizon, from above and then in a sweep of four headings that each request new pages, near and far. The graph bakes the
-# LOD land background of each page, encodes it and reads the feedback back; nothing samples the texture yet, so the shots must
-# match the same run without the switch. The port logs a health line every 600 frames with land: an error when no feedback came
-# back or no page baked fails the run (no_log). D3D11 bakes and samples upstream's texture, for the reference shots.
+# Extended Materials' terrain virtual texture on the render graph (ORGTerrainVT; CS_EMAT_TERRAIN_VT=0 turns it off): the land at the
+# player's feet and the LOD land to the horizon, from above and then in a sweep of four headings that each request new pages, near
+# and far. The port logs a health line every 600 frames with land: an error when no feedback came back, no page baked, none baked
+# with the loaded land Drawcall Limit Fix draws, or no draw sampled the texture fails the run (no_log). D3D11 bakes and samples
+# upstream's texture, for the reference shots.
 # Compose it: native-vulkan+emat-terrain-vt, native-d3d12+emat-terrain-vt, guest+emat-terrain-vt, d3d11+emat-terrain-vt.
 extends = ["base"]
 
 [run]
 timeout_s = 420
-
-[env]
-CS_EMAT_TERRAIN_VT = "1"
 
 [features]
 ExtendedMaterials = true
@@ -20,20 +17,14 @@ EnableTerrain = 1
 
 [expect]
 reach = "world-ready"
-shots = ["aerial-north", "aerial-south", "north", "east", "south", "west", "ground"]
-no_log = ["no feedback readback arrived over", "no page marked over", "no page baked over", "frame tap error"]
+shots = ["aerial-north", "aerial-south", "aerial-north-2", "north", "east", "south", "west", "ground"]
+no_log = ["no feedback readback arrived over", "no page marked over", "no page baked over", "no page baked with loaded land over", "no draw sampled the pages over", "frame tap error"]
 
 [[steps]]
 at = "world-ready"
 frames = 0
 do = "console"
 arg = "tai"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "tcai"
 
 [[steps]]
 at = "previous"
@@ -116,6 +107,21 @@ at = "previous"
 frames = 1
 do = "shot"
 arg = "aerial-south"
+wait = "elapsed"
+wait_s = 4
+
+# North again: the first look may come before D3D11 has read the LOD land's records, and then shows the LOD mesh's own texture.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "aerial-north-2"
 wait = "elapsed"
 wait_s = 4
 

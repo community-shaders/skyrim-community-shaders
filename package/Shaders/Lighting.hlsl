@@ -183,9 +183,9 @@ void DCLFPermutationStatics()
 #if defined(EM_VT_BAKE)
 #	undef EM_TERRAIN_VT
 #endif
-// ORG and Drawcall Limit Fix builds bind no terrain virtual texture (t23, t27, t32, t33), so their land blends its layers
-// directly, as with the virtual texture off. Utility.hlsl's LOD land depth matches.
-#if defined(DCLF_BINDLESS) || defined(CS_ORG_BINDLESS)
+// ORG builds other than Drawcall Limit Fix's bind no terrain virtual texture (t23, t27, t32, t33), so their land blends its
+// layers directly, as with the virtual texture off.
+#if defined(CS_ORG_BINDLESS) && !defined(DCLF_BINDLESS)
 #	undef EM_TERRAIN_VT
 #endif
 
@@ -500,7 +500,8 @@ bool DCLFTreeLodWindOf(uint a_object)
 #		endif
 #	endif
 
-#	if defined(EXTENDED_MATERIALS) && defined(EM_TERRAIN_VT) && (defined(LODLANDSCAPE) || defined(LODLANDNOISE)) && !defined(WORLD_MAP)
+// Drawcall Limit Fix's vertex stages bind no LOD terrain data, so its LOD land keeps the mesh's heights here and in Utility.hlsl.
+#	if defined(EXTENDED_MATERIALS) && defined(EM_TERRAIN_VT) && (defined(LODLANDSCAPE) || defined(LODLANDNOISE)) && !defined(WORLD_MAP) && !defined(DCLF_BINDLESS)
 #		define EM_LOD_TERRAIN_VS
 #		include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
 #	endif
@@ -2220,6 +2221,24 @@ VTBakeOutput TerrainVTBakePS(PS_INPUT input)
 #		endif
 	return output;
 }
+
+#		if defined(DCLF_PULLED)
+uint DCLFPackUnorm(float4 value)
+{
+	const uint4 bytes = uint4(round(saturate(value) * 255.0));
+	return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+}
+
+// Drawcall Limit Fix's terrain bake faces have one R32G32B32A32_UINT target: the four pool slices as RGBA8, a channel each.
+// Albedo's alpha is 255 on every texel land wrote and 0 where the face was only cleared, which the encoder tests
+// (TerrainVTCompress.cs.hlsl).
+uint4 DCLFTerrainBakePS(PS_INPUT input)
+{
+	const VTBakeOutput bake = TerrainVTBakePS(input);
+	return uint4(DCLFPackUnorm(bake.Albedo), DCLFPackUnorm(bake.Normal), DCLFPackUnorm(bake.Rmaos), DCLFPackUnorm(bake.Height));
+}
+#			define DCLF_TERRAIN_BAKE
+#		endif
 #	endif
 
 #	if defined(DCLF_PULLED)
@@ -4836,7 +4855,14 @@ void DCLFPixelObjectStatics()
 // wraps every read marked non-uniform in a loop over the wave's distinct indices, hundreds of them in a terrain stage. Each pass
 // takes at least one lane, so 64 passes are enough for any wave, and the bound keeps a miscompiled exit from losing the device.
 // One call site, and the exit is one compare (AGENTS.md).
-PS_OUTPUT DCLFPulledPixel(PS_INPUT input, bool frontFace, uint a_instance)
+#		if defined(DCLF_TERRAIN_BAKE)
+#			define DCLF_PULLED_OUTPUT uint4
+#			define DCLF_PULLED_SEMANTIC : SV_Target0
+#		else
+#			define DCLF_PULLED_OUTPUT PS_OUTPUT
+#			define DCLF_PULLED_SEMANTIC
+#		endif
+DCLF_PULLED_OUTPUT DCLFPulledPixel(PS_INPUT input, bool frontFace, uint a_instance)
 {
 #		if defined(DCLF_DEPTH_TEX)
 	DCLFDepthTexIndices = input.DCLFDepthTex;
@@ -4845,16 +4871,20 @@ PS_OUTPUT DCLFPulledPixel(PS_INPUT input, bool frontFace, uint a_instance)
 	DCLFObjectWord = DCLFSequenceObjectWord(sequence);
 	DCLFRowStatics(DCLFSequenceRows(sequence));
 	DCLFPixelObjectStatics();
+#		if defined(DCLF_TERRAIN_BAKE)
+	return DCLFTerrainBakePS(input);
+#		else
 	return DCLFShadePS(input, frontFace);
+#		endif
 }
 
 #		if DCLF_EARLY_DEPTH
 [earlydepthstencil]
 #		endif
-PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
+DCLF_PULLED_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace) DCLF_PULLED_SEMANTIC
 {
 #		if defined(DCLF_KEYED_DRAWS)
-	PS_OUTPUT psout = (PS_OUTPUT)0;
+	DCLF_PULLED_OUTPUT psout = (DCLF_PULLED_OUTPUT)0;
 	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(input.DCLFDrawInstance);
 		[branch] if (drawInstance == input.DCLFDrawInstance) {

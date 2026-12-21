@@ -65,6 +65,9 @@ struct ExtendedMaterials : Feature
 	 */
 	virtual void EarlyPrepass() override;
 
+	/** @brief Graph mode: hands the frame's terrain virtual texture pages to the graph (FinishGraphPages). */
+	virtual void Prepass() override;
+
 	/** @brief Drops the height pyramid and terrain virtual texture shaders so they recompile on next use. */
 	virtual void ClearShaderCache() override;
 
@@ -74,8 +77,9 @@ struct ExtendedMaterials : Feature
 	virtual std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override;
 
 	/**
-	 * @brief True while the terrain virtual texture has its resources, LOD terrain data and working bake, and Terrain Blending's
-	 * hooks, which collect the passes the bake replays, are installed (PostPostLoad installs them either way).
+	 * @brief True while the terrain virtual texture has its resources, LOD terrain data and working bake: in graph mode Drawcall
+	 * Limit Fix's GPU-driven land, else Terrain Blending's hooks, which collect the passes the bake replays (PostPostLoad installs
+	 * them either way).
 	 * Terrain Blending, when loaded and enabled, only decides whether objects also fade into the ground through the RVT.
 	 */
 	bool TerrainVTActive() const;
@@ -118,8 +122,18 @@ struct ExtendedMaterials : Feature
 	/** @brief What a page holds depends on these: a change evicts every page. */
 	uint64_t TerrainVTContentKey() const;
 
-	/** @brief Graph mode: picks this frame's pages, publishes their table entries and hands them to ORGTerrainVT. */
+	/** @brief Graph mode: picks this frame's pages, ahead of the depth pass, after which Drawcall Limit Fix draws their loaded land. */
 	void SelectGraphPages();
+
+	/** @brief Graph mode: publishes the table entries of the pages whose land is there and hands them to ORGTerrainVT. */
+	void FinishGraphPages();
+
+	/// Graph mode: this frame's pages from SelectGraphPages until FinishGraphPages. A page's index is its scratch tile and land layer.
+	std::vector<TerrainVT::Page> graphPages;
+	/// Graph mode: whether the frame has land to page: an exterior behind no loading screen.
+	bool graphLand = false;
+	/// Graph mode: whether Drawcall Limit Fix drew the loaded land of graphPages this frame.
+	bool graphLandDrawn = false;
 
 	LodTerrain lodTerrain;
 	/// TerrainVTActive() at the last EarlyPrepass; unset before the first.

@@ -88,7 +88,18 @@ namespace
 	{
 		ShaderBindings::Handle scratch[kSlices];
 		ShaderBindings::Handle blocks;
+		ShaderBindings::Handle land;
+		ShaderBindings::Latch tiles;
 	};
+
+	// TerrainVTCompress.cs.hlsl's CompressTiles, in the bake latch after the pages.
+	struct CompressTiles
+	{
+		std::uint32_t land = 0;  // bit t: LandTarget's layer t was drawn this frame
+		std::uint32_t unused[3]{};
+	};
+	static_assert(sizeof(CompressTiles) == 16 && kMaxBakes <= 32);
+	constexpr std::uint32_t kTilesOffset = ((kMaxBakes * 32 + 255) / 256) * 256;
 
 	// In FEEDBACK_RESOURCES order.
 	struct FeedbackBlock
@@ -133,7 +144,7 @@ struct ORGTerrainVT::Impl
 	RenderGraph::Programs::Fixed<ComputeProgram> compress, feedback, clearRequests;
 	org::OwnedDescriptorBinding bakeSampler;
 
-	std::unique_ptr<GraphResources::Texture2D> pool, pageTable, lodData, palette, blocks;
+	std::unique_ptr<GraphResources::Texture2D> pool, pageTable, lodData, palette, blocks, land;
 	std::array<std::unique_ptr<GraphResources::Texture2D>, kSlices> scratch;
 	std::unique_ptr<GraphResources::StructuredBuffer> lodConstants, requests;
 
@@ -158,10 +169,10 @@ struct ORGTerrainVT::Impl
 	std::uint32_t firstStamp = 0;
 
 	// Render thread. The health line's window (SetFeedback): frames with land, and the pages and readbacks in them.
-	std::uint32_t windowFrames = 0, windowPages = 0, windowReadbacks = 0, windowMarks = 0;
+	std::uint32_t windowFrames = 0, windowPages = 0, windowLandPages = 0, windowReadbacks = 0, windowMarks = 0, windowReads = 0;
 	// The last readback's header: the camera's mip-0 page, as the mark pass saw it.
 	std::array<std::int32_t, 2> cameraPage{};
-	std::uint64_t totalPages = 0;
+	std::uint64_t totalPages = 0, totalLandPages = 0;
 };
 
 namespace
@@ -183,7 +194,7 @@ namespace
 		.count = &GraphTextureCount,
 		.limit = "fixed",
 		.maxItems = 1,
-		.holds = "the terrain virtual texture's pool and page table, and LOD terrain's data, palette and constants on the render graph" });
+		.holds = "the terrain virtual texture's pool, page table and land target, and LOD terrain's data, palette and constants on the render graph" });
 
 	std::uint32_t TexelBytes(ORGTerrainVT::Target a_target)
 	{
@@ -293,12 +304,11 @@ namespace
 			auto& commands = a_recording.Commands();
 			const auto source = a_recording.Resolve(a_bindings.blocks).GetHandle();
 			const auto target = a_recording.Resolve(a_bindings.pool).GetHandle();
-			for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(frame->bakes.size()); ++i) {
-				const auto& bake = frame->bakes[i];
+			for (const auto& bake : frame->bakes) {
 				for (std::uint32_t slice = 0; slice < kSlices; ++slice) {
 					// A block texel holds the 4x4 texels it encodes: the source box is in blocks, the destination in texels.
 					commands.CopyTextureRegion({ .texture = target, .mip = 0, .arraySlice = slice, .x = bake.tileX * kTile, .y = bake.tileY * kTile },
-						{ .texture = source, .mip = 0, .arraySlice = slice, .x = i * kBlocks, .y = 0, .width = kBlocks, .height = kBlocks });
+						{ .texture = source, .mip = 0, .arraySlice = slice, .x = bake.scratch * kBlocks, .y = 0, .width = kBlocks, .height = kBlocks });
 				}
 			}
 		}
@@ -356,15 +366,22 @@ namespace
 			return;
 		}
 		std::array<LodBakePage, kMaxBakes> pages{};
+		CompressTiles tiles;
+		std::uint32_t used = 0;
 		for (std::uint32_t i = 0; i < count; ++i) {
 			const auto& bake = a_impl.bakes[i];
-			pages[i] = { { bake.minX, bake.minY, bake.side, bake.side }, { static_cast<float>(i * kTile), 0.0f, 0.0f, 0.0f } };
-			a_impl.bakeGate->OpenDraw(i);
+			pages[bake.scratch] = { { bake.minX, bake.minY, bake.side, bake.side }, { static_cast<float>(bake.scratch * kTile), 0.0f, 0.0f, 0.0f } };
+			a_impl.bakeGate->OpenDraw(bake.scratch);
+			tiles.land |= bake.land ? 1u << bake.scratch : 0u;
+			a_impl.windowLandPages += bake.land ? 1 : 0;
+			used = (std::max)(used, bake.scratch + 1);
 		}
-		a_impl.bakeLatch->Write(run, 0, std::as_bytes(std::span(pages.data(), count)));
-		a_impl.bakeGate->OpenDispatch(kEncodeEntry, (kBlocks + 7) / 8, (kBlocks + 7) / 8, kSlices * count);
+		a_impl.bakeLatch->Write(run, 0, std::as_bytes(std::span(pages)));
+		a_impl.bakeLatch->WriteValue(run, kTilesOffset, tiles);
+		a_impl.bakeGate->OpenDispatch(kEncodeEntry, (kBlocks + 7) / 8, (kBlocks + 7) / 8, kSlices * used);
 		a_impl.windowPages += count;
 		a_impl.totalPages += count;
+		a_impl.totalLandPages += std::popcount(tiles.land);
 		auto frame = std::make_shared<PoolFrame>();
 		frame->bakes.assign(a_impl.bakes.begin(), a_impl.bakes.begin() + count);
 		a_impl.poolSlots->Store(run, std::move(frame));
@@ -375,7 +392,7 @@ namespace
 	{
 		namespace AnchorPasses = RenderGraph::AnchorPasses;
 		using Bind = AnchorPasses::Bind;
-		AnchorPasses::Builder builder(FrameAnchors::Anchor::EarlyPrepass, kBakeClientId, kBakeOrder, a_impl.bakeLatch, a_impl.bakeGate);
+		AnchorPasses::Builder builder(FrameAnchors::Anchor::Prepass, kBakeClientId, kBakeOrder, a_impl.bakeLatch, a_impl.bakeGate);
 		const Impl* impl = &a_impl;
 		builder.Add("upload", FrameAnchors::PassKind::Copy, [impl]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<UploadPass>(*impl); }, true);
 		std::vector<FrameAnchors::Texture> extra;
@@ -394,7 +411,7 @@ namespace
 		builder.Add(AnchorPasses::Dispatch{ .name = "encode",
 			.program = a_impl.compress.Get(),
 			.bindings = { Bind::Srv(*a_impl.scratch[0]), Bind::Srv(*a_impl.scratch[1]), Bind::Srv(*a_impl.scratch[2]), Bind::Srv(*a_impl.scratch[3]),
-				Bind::UavArray(AnchorPasses::TextureOf(*a_impl.blocks)) },
+				Bind::UavArray(AnchorPasses::TextureOf(*a_impl.blocks)), Bind::SrvArray(AnchorPasses::TextureOf(*a_impl.land)), Bind::Latch(kTilesOffset) },
 			.gate = kEncodeEntry });
 		builder.Add("pool", FrameAnchors::PassKind::Copy, [impl]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<PoolCopyPass>(*impl); }, true);
 
@@ -403,7 +420,7 @@ namespace
 		a_client.passes = builder.TakeOrFatal(ORGTerrainVT::kName);
 		a_client.gates = { a_impl.bakeGate };
 		a_client.registerResources = [impl](org::RenderGraph& a_graph) {
-			for (const auto* twin : { impl->pool.get(), impl->pageTable.get(), impl->lodData.get(), impl->palette.get(), impl->blocks.get() })
+			for (const auto* twin : { impl->pool.get(), impl->pageTable.get(), impl->lodData.get(), impl->palette.get(), impl->blocks.get(), impl->land.get() })
 				twin->Register(a_graph);
 			for (const auto& twin : impl->scratch)
 				twin->Register(a_graph);
@@ -488,7 +505,7 @@ namespace
 
 bool ORGTerrainVT::Wanted()
 {
-	static const bool wanted = Switches::On("CS_EMAT_TERRAIN_VT");
+	static const bool wanted = !Switches::Off("CS_EMAT_TERRAIN_VT");
 	return wanted;
 }
 
@@ -556,12 +573,19 @@ void ORGTerrainVT::Setup()
 	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 	next->blocks = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Blocks", Lifetime::Transient);
 
+	desc = base;
+	desc.Width = desc.Height = kTile;
+	desc.ArraySize = kMaxBakes;
+	desc.Format = kLandFormat;
+	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+	next->land = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Land", Lifetime::Persistent);
+
 	static_assert(sizeof(LodTerrain::WindowCB) % 16 == 0);
 	next->lodConstants = MakeBuffer(sizeof(LodTerrain::WindowCB) / 16, 16, D3D11_BIND_SHADER_RESOURCE, "ExtendedMaterials::LodTerrain::Constants", Lifetime::Persistent);
 	next->requests = MakeBuffer(TerrainVT::kRequestUints, 4, D3D11_BIND_UNORDERED_ACCESS, "ExtendedMaterials::TerrainVT::Requests", Lifetime::Transient);
 
 	std::uint64_t bytes = 0;
-	for (const auto* twin : { next->pool.get(), next->pageTable.get(), next->lodData.get(), next->palette.get() }) {
+	for (const auto* twin : { next->pool.get(), next->pageTable.get(), next->lodData.get(), next->palette.get(), next->land.get() }) {
 		const auto& d = twin->Desc();
 		std::uint64_t perSlice = 0;
 		for (UINT mip = 0; mip < d.MipLevels; ++mip) {
@@ -593,7 +617,7 @@ void ORGTerrainVT::Setup()
 	sampler.MaxLOD = D3D11_FLOAT32_MAX;
 	next->bakeSampler = ShaderBindings::CreateSamplerFromD3D11(sampler);
 
-	next->bakeLatch = RenderGraph::MakeLatch("ExtendedMaterials::TerrainVT::BakeLatch", kMaxBakes * static_cast<std::uint32_t>(sizeof(LodBakePage)));
+	next->bakeLatch = RenderGraph::MakeLatch("ExtendedMaterials::TerrainVT::BakeLatch", kTilesOffset + static_cast<std::uint32_t>(sizeof(CompressTiles)));
 	next->bakeGate = RenderGraph::RunGate::Create("ExtendedMaterials::TerrainVT::BakeGate", kBakeEntries);
 	next->feedbackLatch = RenderGraph::MakeLatch("ExtendedMaterials::TerrainVT::FeedbackLatch", static_cast<std::uint32_t>(sizeof(org::RunReadback::Stamp)));
 	next->feedbackGate = RenderGraph::RunGate::Create("ExtendedMaterials::TerrainVT::FeedbackGate", 2);
@@ -625,7 +649,7 @@ void ORGTerrainVT::Setup()
 			return state && MakeFeedbackClient(*state, a_client);
 		});
 	impl = next;
-	logger::info("[ORG] {}: pages bake on the render graph ({} at EarlyPrepass, {} at DeferredPasses), up to {} a frame", kName, kBakeClientId,
+	logger::info("[ORG] {}: pages bake on the render graph ({} at Prepass, {} at DeferredPasses), up to {} a frame", kName, kBakeClientId,
 		kFeedbackClientId, kMaxBakes);
 }
 
@@ -667,7 +691,18 @@ void ORGTerrainVT::SetBakes(std::span<const Bake> a_bakes)
 {
 	if (!IsActive())
 		return;
-	impl->bakes.assign(a_bakes.begin(), a_bakes.begin() + (std::min)(a_bakes.size(), static_cast<std::size_t>(kMaxBakes)));
+	std::uint32_t taken = 0;
+	for (const auto& bake : a_bakes) {
+		if (bake.scratch >= kMaxBakes || (taken >> bake.scratch) & 1)
+			Fatal(std::format("a page takes scratch tile {}, which is past the row or another page's", bake.scratch));
+		taken |= 1u << bake.scratch;
+	}
+	impl->bakes.assign(a_bakes.begin(), a_bakes.end());
+}
+
+const GraphResources::Texture2D* ORGTerrainVT::LandTarget() const
+{
+	return impl ? impl->land.get() : nullptr;
 }
 
 void ORGTerrainVT::SetFeedback(bool a_on)
@@ -678,20 +713,30 @@ void ORGTerrainVT::SetFeedback(bool a_on)
 	state.feedbackOn = a_on;
 	if (!a_on)
 		return;
-	// A health line every kWindow frames with land on screen. Feedback that never comes back or marks nothing, or land that never
-	// bakes a page, is an error, which a test run's log check catches.
+	// A health line every kWindow frames with land on screen. Feedback that never comes back or marks nothing, land that never
+	// bakes a page, or a texture no draw reads, is an error, which a test run's log check catches.
 	constexpr std::uint32_t kWindow = 600;
 	if (++state.windowFrames < kWindow)
 		return;
-	logger::info("[ORG] {}: {} pages baked and {} feedback readbacks marking {} pages (camera on page {}, {}) over {} frames with land, {} pages in all",
-		kName, state.windowPages, state.windowReadbacks, state.windowMarks, state.cameraPage[0], state.cameraPage[1], kWindow, state.totalPages);
+	logger::info("[ORG] {}: {} pages baked, {} of them with loaded land, and {} feedback readbacks marking {} pages (camera on page {}, {}), read by {} commits, over {} frames with land, {} pages in all",
+		kName, state.windowPages, state.windowLandPages, state.windowReadbacks, state.windowMarks, state.cameraPage[0], state.cameraPage[1], state.windowReads, kWindow, state.totalPages);
 	if (!state.windowReadbacks)
 		logger::error("[ORG] {}: no feedback readback arrived over {} frames with land", kName, kWindow);
 	else if (!state.windowMarks)
 		logger::error("[ORG] {}: no page marked over {} frames with land", kName, kWindow);
 	if (!state.totalPages)
 		logger::error("[ORG] {}: no page baked over {} frames with land", kName, kWindow);
-	state.windowFrames = state.windowPages = state.windowReadbacks = state.windowMarks = 0;
+	else if (!state.totalLandPages)
+		logger::error("[ORG] {}: no page baked with loaded land over {} frames with land", kName, kWindow);
+	if (!state.windowReads)
+		logger::error("[ORG] {}: no draw sampled the pages over {} frames with land", kName, kWindow);
+	state.windowFrames = state.windowPages = state.windowLandPages = state.windowReadbacks = state.windowMarks = state.windowReads = 0;
+}
+
+void ORGTerrainVT::NoteRead()
+{
+	if (IsActive())
+		++impl->windowReads;
 }
 
 void ORGTerrainVT::DropFeedback()
