@@ -64,8 +64,8 @@ namespace SkinPaint
 						}
 						SKSE::GetTaskInterface()->AddTask([saving] {
 							RE::DebugMessageBox(saving ?
-													  T("feature.skin.paint_save_failed", "Appearance saved without paint. Could not save paint settings.") :
-													  T("feature.skin.paint_load_failed", "Appearance loaded. Invalid paint settings were cleared."));
+													T("feature.skin.paint_save_failed", "Appearance saved without paint. Could not save paint settings.") :
+													T("feature.skin.paint_load_failed", "Appearance loaded. Invalid paint settings were cleared."));
 						});
 					}
 					return;

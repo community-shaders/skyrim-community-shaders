@@ -211,7 +211,8 @@ void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext
 #if defined(CS_SKIN_SHADING)
 	inout
 #endif
-	MaterialProperties material, float2 uv)
+		MaterialProperties material,
+	float2 uv)
 {
 #if defined(CS_SKIN_SHADING)
 	lobeWeights = (IndirectLobeWeights)0;
