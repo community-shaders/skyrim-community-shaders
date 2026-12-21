@@ -114,6 +114,13 @@ public:
 			headIdx = 0;
 	}
 
+	/** @brief Empties the buffer without changing its size: every slot back to T{}. */
+	void Clear()
+	{
+		std::fill(data.begin(), data.end(), T{});
+		headIdx = 0;
+	}
+
 	std::span<const T> GetData() const { return { data }; }
 	size_t GetHeadIdx() const { return headIdx; }
 };

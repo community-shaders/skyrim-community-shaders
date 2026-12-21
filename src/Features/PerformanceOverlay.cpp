@@ -2132,7 +2132,11 @@ void PerformanceOverlay::UpdateFrameStats()
 void PerformanceOverlay::UpdateGraphValues()
 {
 	// Check if Frame Generation is active
+	const bool wasFrameGenerationActive = state.isFrameGenerationActive;
 	state.isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
+	// Each frame generation session starts its post-FG graph empty rather than with an earlier session's frames
+	if (state.isFrameGenerationActive && !wasFrameGenerationActive)
+		state.postFGFrameTimeHistory.Clear();
 
 	// Sync frame history buffer size with user settings
 	settings.FrameHistorySize = std::clamp(
