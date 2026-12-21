@@ -6,6 +6,10 @@ Both build folders must be made under W: (tools/build-root.py, which lab-build.c
 submodules first. The build folder is copied with its file times. ninja compares times, not contents, so each source file that
 is the same in both worktrees gets the time it has in the first, and each one that differs gets the current time.
 
+It refuses a target whose submodules lack files the source has: a file checked out after the seed is newer than the seed's objects,
+and everything that includes it would be compiled again. Build the seeded worktree with lab-build.cmd as usual; --configure keeps
+the copied objects.
+
 It holds the build locks of both folders (build_lock.py) for the whole copy. It refuses when a build uses either folder: a copy
 of a folder that is being written fits no moment of it. A damaged .ninja_deps is repaired in the copy (ninja_deps.py).
 """
@@ -44,6 +48,24 @@ def same_text(one, other):
         return a.read().replace(b"\r\n", b"\n") == b.read().replace(b"\r\n", b"\n")
 
 
+def missing(source, target):
+    """Files in submodules that the source has on disk and the target doesn't, as (submodule, number of files)."""
+    out = []
+    entries = subprocess.check_output(["git", "-C", source, "ls-files", "-s", "-z"]).decode("utf-8").split("\0")
+    for entry in filter(None, entries):
+        kind, name = entry.split("\t", 1)
+        theirs, ours = os.path.join(source, name), os.path.join(target, name)
+        if not kind.startswith("160000 ") or not os.path.exists(os.path.join(theirs, ".git")):
+            continue
+        lost = [file for file in files(theirs) if os.path.isfile(os.path.join(theirs, file)) and not os.path.isfile(os.path.join(ours, file))]
+        # Files another commit of the submodule doesn't have are not missing. Without a checkout, all of them are.
+        if lost and os.path.exists(os.path.join(ours, ".git")):
+            lost = set(lost) & set(files(ours))
+        if lost:
+            out.append((name, len(lost)))
+    return out
+
+
 def cache_home(build):
     try:
         with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8") as cache:
@@ -74,6 +96,12 @@ def main():
         return f"seed-build: {build} was not configured under W: (it has {home}); configure it with lab-build.cmd --configure"
     if os.path.exists(seeded) and not args.replace:
         return f"seed-build: {seeded} exists; pass --replace to replace it"
+
+    if lacking := missing(source, target):
+        listed = "\n".join(f"  {name}: {count} files" for name, count in lacking)
+        return (f"seed-build: {target} is not checked out completely, so nothing was copied. Missing in:\n{listed}\n"
+                "Check the submodules out at their pins first (git submodule update --init --recursive; a submodule with files\n"
+                "missing at the right commit needs git -C <submodule> checkout -f HEAD), then seed.")
 
     locks = [build_lock.BuildLock(folder) for folder in (build, seeded)]
     try:
