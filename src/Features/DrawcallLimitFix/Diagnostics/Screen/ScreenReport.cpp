@@ -52,6 +52,11 @@ namespace DCLF::Screen
 			"                  its screen-space shadows and depth, the ambient occlusion, the normals). The crop is 480x270 display pixels;\n"
 			"                  a buffer at a fraction of the display shows each of its texels as a block. A pattern on a surface (stripes,\n"
 			"                  banding, dots) starts in the first of them that has it. detail.csv has each picture's buffer, format and white.\n"
+			"surface/          Three of those inputs over the whole frame, every texel, right before the composite: the lit colour (kMAIN), the\n"
+			"                  normals and roughness (kRAWINDIRECT_DOWNSCALED, encoded as in GBuffer.hlsli) and the ambient occlusion. 16-bit\n"
+			"                  PNGs of the values themselves, linear, 65535 being surface.json's whiteIs. For a pattern on a character: poses/\n"
+			"                  has the vertices, their normals and the bones of the same frames. surface.json has the pictures' frame and each\n"
+			"                  frame's camera, its ns on the clock of the renders in poses.bin and its matrices laid out as in mesh/frame.json.\n"
 			"\n"
 			"The edge check looks at the right and the bottom edge of every earlier render size inside the present one, for a step that\n"
 			"runs the whole edge, stops at its corner and stands out from the picture around it. Both edges are a finding. One is only\n"
@@ -454,6 +459,22 @@ namespace DCLF::Screen
 						picture.before ? "before" : "after", picture.shape.width, picture.shape.height, white, picture.region.left, picture.region.top, picture.region.width,
 						picture.region.height);
 				}
+				nlohmann::json surface;
+				for (const auto& picture : r.surface) {
+					float white = 0.0f;
+					const auto file = fmt::format("surface/{}.png", FileName(picture.texture));
+					auto bytes = EncodeValues(picture, white);
+					if (bytes.empty())
+						continue;
+					a_files.emplace_back(file, std::move(bytes));
+					surface["pictures"].push_back({ { "file", file }, { "buffer", picture.texture }, { "before", picture.pass }, { "format", picture.shape.format }, { "width", picture.width },
+						{ "height", picture.height }, { "whiteIs", white }, { "frame", picture.frame } });
+				}
+				if (!surface.empty()) {
+					for (const auto& camera : r.cameras)
+						surface["cameras"].push_back({ { "frame", camera.frame }, { "ns", camera.ns }, { "eye", camera.eye }, { "view", camera.view }, { "viewProjection", camera.viewProjection } });
+					a_files.emplace_back("surface/surface.json", surface.dump(1));
+				}
 				if (SUCCEEDED(com))
 					CoUninitialize();
 			}
@@ -550,8 +571,8 @@ namespace DCLF::Screen
 				text += fmt::format("Passes: {} in the frame, {} ran, {} with kept recordings for an earlier size beside the present one's (passes.csv, mixed).\n",
 					rows.size(), std::ranges::count_if(rows, [](const PassRow& a_row) { return a_row.note != nullptr; }),
 					std::ranges::count(rows, std::string("mixed"), &PassRow::verdict));
-				text += fmt::format("Pictures: {} in before/, {} in used/, {} in detail/. Taken from frame {} on (the sizes at frame {}), in {:.0f} ms over {} presents, {} mode.\n",
-					r.before.size(), r.used.size(), r.detail.size(), r.firstFrame, r.sizesFrame, r.milliseconds, r.presents, r.mode);
+				text += fmt::format("Pictures: {} in before/, {} in used/, {} in detail/, {} in surface/. Taken from frame {} on (the sizes at frame {}), in {:.0f} ms over {} presents, {} mode.\n",
+					r.before.size(), r.used.size(), r.detail.size(), r.surface.size(), r.firstFrame, r.sizesFrame, r.milliseconds, r.presents, r.mode);
 				if (!r.left.empty()) {
 					text += "\nNot taken:\n";
 					for (const auto& line : r.left)

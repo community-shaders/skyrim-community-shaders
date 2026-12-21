@@ -22,7 +22,7 @@ namespace org
 */
 namespace RenderGraph::ScreenTaps
 {
-	/** @brief Every picture's grid: enough for an edge at a few pixels of a 1440p frame, and a crop of this many texels read one to one. */
+	/** @brief A reduced picture's grid: enough for an edge at a few pixels of a 1440p frame, and a crop of this many texels read one to one. */
 	inline constexpr std::uint32_t kWidth = 480, kHeight = 270;
 
 	/** @brief The epoch's end, as Want::after. */
@@ -44,6 +44,7 @@ namespace RenderGraph::ScreenTaps
 		bool before = false;
 		std::vector<std::string> textures;  // graph names
 		Region region;
+		bool everyTexel = false;  // the whole texture, each texel once, in place of the grid. Eight bytes a texel, so name few textures
 	};
 
 	/** @brief A graph texture's current shape. */
@@ -61,8 +62,9 @@ namespace RenderGraph::ScreenTaps
 		bool before = false;
 		Shape shape;
 		std::uint64_t frame = 0;            // State::frameCount of its recording
-		std::vector<std::uint16_t> texels;  // kWidth x kHeight, four half floats each
+		std::vector<std::uint16_t> texels;  // width x height, four half floats each
 		Region region;
+		std::uint32_t width = kWidth, height = kHeight;
 	};
 
 	/** @brief The textures of the stages' graphs by graph name, as the graphs hold them now. Render thread. */

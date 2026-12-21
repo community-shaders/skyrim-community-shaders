@@ -7,6 +7,7 @@
 #include "RenderGraph/Frame/Transients.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Snapshot/FrameCamera.h"
 #include "State.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
@@ -29,6 +30,8 @@ namespace DCLF::Screen
 		// Enough frames for every frame slot and both of the engine's alternating targets.
 		constexpr std::uint32_t kWatchedPresents = 8;
 		constexpr std::size_t kMaxBlockBytes = 64 * 1024;
+		// The surface set's: the lit colour, the G-buffer's normals (Deferred.h, NORMALROUGHNESS) and the ambient occlusion.
+		constexpr std::array<std::string_view, 3> kSurface{ "Engine::kMAIN", "Engine::kRAWINDIRECT_DOWNSCALED", "SSGI::AO" };
 
 		enum class Step : std::uint8_t
 		{
@@ -36,6 +39,7 @@ namespace DCLF::Screen
 			Before,
 			Used,
 			Detail,
+			Surface,
 			Done,
 		};
 
@@ -200,6 +204,39 @@ namespace DCLF::Screen
 			return { .left = 0.5f - width * 0.5f, .top = 0.5f - height * 0.5f, .width = width, .height = height };
 		}
 
+		/** @brief What tells a pattern in a surface's normals from one in its light or its ambient occlusion, right before the composite. */
+		std::vector<Taps::Want> SurfaceWants(const Recording& a_r)
+		{
+			const auto composite = std::ranges::find_if(a_r.passes, [&](const FramePass& a_pass) { return a_pass.cs && a_pass.stageRan && a_pass.name == kComposite; });
+			if (composite == a_r.passes.end())
+				return {};
+			Taps::Want want{ .epoch = composite->epoch, .pass = composite->name, .before = true, .everyTexel = true };
+			for (const auto name : kSurface)
+				if (Readable(a_r, std::string(name)))
+					want.textures.emplace_back(name);
+			if (want.textures.empty())
+				return {};
+			return { std::move(want) };
+		}
+
+		/** @brief Keeps the frame's camera. */
+		void NoteCamera(Recording& a_r)
+		{
+			const auto& camera = Snapshot::FrameCamera::Main();
+			const auto& eye = camera.GetCameraPosAdjust();
+			const auto now = std::chrono::steady_clock::now().time_since_epoch();
+			const auto rows = [](const DirectX::SimpleMath::Matrix& a_matrix) {
+				std::array<float, 16> out;
+				std::memcpy(out.data(), &a_matrix, sizeof(out));
+				return out;
+			};
+			a_r.cameras.push_back({ .frame = FrameNow(),
+				.ns = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()),
+				.eye = { eye.x, eye.y, eye.z },
+				.view = rows(camera.GetCameraView()),
+				.viewProjection = rows(camera.GetCameraViewProj()) });
+		}
+
 		/** @brief Starts a set of pictures. False, with the reason kept, when it cannot. */
 		bool StartPictures(Recording& a_r, std::vector<Taps::Want> a_wants, const char* a_set)
 		{
@@ -219,8 +256,8 @@ namespace DCLF::Screen
 		{
 			a_r.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 			step = Step::Done;
-			logger::info("[DCLF] capture: the screen buffers took {:.0f} ms over {} presents: {} passes, {} textures, {} + {} + {} pictures", a_r.milliseconds, a_r.presents,
-				a_r.passes.size(), a_r.textures.size(), a_r.before.size(), a_r.used.size(), a_r.detail.size());
+			logger::info("[DCLF] capture: the screen buffers took {:.0f} ms over {} presents: {} passes, {} textures, {} + {} + {} + {} pictures", a_r.milliseconds, a_r.presents,
+				a_r.passes.size(), a_r.textures.size(), a_r.before.size(), a_r.used.size(), a_r.detail.size(), a_r.surface.size());
 		}
 	}
 
@@ -286,12 +323,21 @@ namespace DCLF::Screen
 				else if (StartPictures(r, UsedWants(r, &feeds, MiddleCrop(r)), "detail"))
 					return false;
 			}
-			Finish(r);
-			break;
+			[[fallthrough]];
 		case Step::Detail:
+			// Nothing to take when the set did not start.
 			if (!Taps::Poll())
 				return false;
 			r.detail = Taps::Take(r.left);
+			step = Step::Surface;
+			if (StartPictures(r, SurfaceWants(r), "surface"))
+				return false;
+			[[fallthrough]];
+		case Step::Surface:
+			NoteCamera(r);
+			if (!Taps::Poll())
+				return false;
+			r.surface = Taps::Take(r.left);
 			Finish(r);
 			break;
 		case Step::Done:

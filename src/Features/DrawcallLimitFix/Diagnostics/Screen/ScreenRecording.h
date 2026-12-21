@@ -5,6 +5,7 @@
 #include "RenderGraph/ScreenTaps.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -57,6 +58,18 @@ namespace DCLF::Screen
 		// What the deferred composite lights with, read one to one in a crop at the middle of the screen: a pattern finer than the
 		// reduced pictures' grid (stripes, banding, dots) shows in the buffer it starts in.
 		std::vector<::RenderGraph::ScreenTaps::Picture> detail;
+		// The surface set: the lit colour, the normals and the ambient occlusion at every texel, in one frame. The poses section
+		// records that frame's skinned meshes, so a pattern on a character can be told apart: in the mesh, its skinning or the shading.
+		std::vector<::RenderGraph::ScreenTaps::Picture> surface;
+		/** @brief One frame's camera, for the frames the surface set may be from. The matrices take a column vector relative to the eye, as mesh/frame.json's do. */
+		struct Camera
+		{
+			std::uint64_t frame = 0;
+			std::uint64_t ns = 0;  // steady clock, as a render's in poses.bin
+			std::array<float, 3> eye{};
+			std::array<float, 16> view{}, viewProjection{};
+		};
+		std::vector<Camera> cameras;
 		std::vector<std::string> left;  // what was not taken, and why
 	};
 
@@ -82,4 +95,10 @@ namespace DCLF::Screen
 	* a_white: the value shown as white. Needs COM.
 	*/
 	std::string Encode(const ::RenderGraph::ScreenTaps::Picture& a_picture, float& a_white, bool a_lossless);
+
+	/**
+	* @brief The picture's values as a 16-bit PNG, linear and unsigned, empty when it cannot be made. a_white: the value of 65535, one
+	* unless a value is above it. Needs COM.
+	*/
+	std::string EncodeValues(const ::RenderGraph::ScreenTaps::Picture& a_picture, float& a_white);
 }

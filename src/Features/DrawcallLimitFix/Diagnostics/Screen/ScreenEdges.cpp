@@ -160,4 +160,29 @@ namespace DCLF::Screen
 			return {};
 		return { reinterpret_cast<const char*>(blob.GetBufferPointer()), blob.GetBufferSize() };
 	}
+
+	std::string EncodeValues(const Taps::Picture& a_picture, float& a_white)
+	{
+		const std::size_t width = a_picture.width, height = a_picture.height;
+		a_white = 1.0f;
+		for (std::size_t i = 0; i < width * height; ++i)
+			for (std::size_t c = 0; c < 3; ++c)
+				a_white = std::max(a_white, Texel(a_picture, i, c));
+		DirectX::ScratchImage image;
+		if (FAILED(image.Initialize2D(DXGI_FORMAT_R16G16B16A16_UNORM, width, height, 1, 1)))
+			return {};
+		const auto* target = image.GetImage(0, 0, 0);
+		for (std::size_t y = 0; y < height; ++y) {
+			auto* row = reinterpret_cast<std::uint16_t*>(target->pixels + y * target->rowPitch);
+			for (std::size_t x = 0; x < width; ++x) {
+				for (std::size_t c = 0; c < 3; ++c)
+					row[x * 4 + c] = static_cast<std::uint16_t>(std::lround(std::max(Texel(a_picture, y * width + x, c), 0.0f) / a_white * 65535.0f));
+				row[x * 4 + 3] = 65535;
+			}
+		}
+		DirectX::Blob blob;
+		if (FAILED(DirectX::SaveToWICMemory(*target, DirectX::WIC_FLAGS_NONE, DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), blob)))
+			return {};
+		return { reinterpret_cast<const char*>(blob.GetBufferPointer()), blob.GetBufferSize() };
+	}
 }

@@ -518,6 +518,13 @@ namespace DCLF::Capture
 			logger::info("[DCLF] capture {}: waiting for the GPU's first frame timed per pass", a_session.id);
 		}
 
+		/** @brief poses/: every nearby character's skeleton, skins and poses until the window's end (PoseCapture.h). Render thread. */
+		void StartPoses(Session& a_session)
+		{
+			if (auto refused = PoseCapture::Begin(a_session.dir / "poses"); !refused.empty())
+				a_session.Note("poses/poses.bin", std::move(refused));
+		}
+
 		/**
 		 * @brief Starts the window: flushes the reports, writes the start sections and asks for the screenshot. The GPU's passes
 		 * are timed by now when the graph runs. Render thread.
@@ -534,9 +541,8 @@ namespace DCLF::Capture
 			Reports::Flush();
 			Diagnostics::TelemetryPhase("capture", s.dir / "telemetry");
 			Snapshot::MotionTrace::Begin();
-			// poses/: every nearby character's skeleton, skins and poses over the window (PoseCapture.h).
-			if (auto refused = PoseCapture::Begin(s.dir / "poses"); !refused.empty())
-				s.Note("poses/poses.bin", std::move(refused));
+			if (!PoseCapture::Recording())
+				StartPoses(s);
 			Features::Water::Trace::Begin();
 			Features::Water::Shapes::Begin();
 			WriteRenderSnapshot(s, "start");
@@ -632,6 +638,8 @@ namespace DCLF::Capture
 				// a pass that kept an old size. The meshes follow: their picture's passes are a build of their own.
 				if (const auto refused = Screen::Begin(); refused.empty()) {
 					s->screenPending = true;
+					// The surface pictures are read against the poses of their frame.
+					StartPoses(*s);
 					AskScreenshot(*s);
 					logger::info("[DCLF] capture {}: taking the screen buffers", s->id);
 				} else {

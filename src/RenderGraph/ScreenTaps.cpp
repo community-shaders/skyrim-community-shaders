@@ -48,7 +48,6 @@ namespace RenderGraph::ScreenTaps
 
 	namespace
 	{
-		constexpr std::uint32_t kWordsEach = kWidth * kHeight * 2;
 		// The stages' builds, then a frame that runs them. A stage the frames do not reach (under water) is given up on.
 		constexpr std::chrono::milliseconds kBuildPatience{ 4000 }, kFramePatience{ 500 }, kSettled{ 1500 };
 		// In guest mode a list is recorded in DXVK's stream, ahead of its submission. A few presents later it was submitted.
@@ -68,6 +67,10 @@ namespace RenderGraph::ScreenTaps
 			std::string name;
 			FrameAnchors::Texture texture;
 			Shape shape;
+			std::uint32_t width = kWidth, height = kHeight;  // the picture's
+			std::uint32_t firstWord = 0;                     // in the tap's buffers
+
+			std::uint32_t Words() const { return width * height * 2; }
 		};
 
 		/**
@@ -79,6 +82,7 @@ namespace RenderGraph::ScreenTaps
 			std::size_t want = 0;
 			Region region;
 			std::vector<Item> items;
+			std::uint32_t words = 0;  // all the items'
 			std::shared_ptr<org::Buffer> texels, host;
 			std::shared_ptr<const ComputeProgram> program;
 			std::atomic<bool> reached{ false };          // a frame asked its pass, so its build runs
@@ -175,15 +179,18 @@ namespace RenderGraph::ScreenTaps
 				const auto& tap = *a_frame.tap;
 				a_recording.Retain(a_frame.tap);
 				for (std::size_t i = 0; i < a_bindings.sources.size(); ++i) {
+					const auto& item = tap.items[i];
 					TapBlock block{};
 					block.source = a_recording.Index(a_bindings.sources[i]);
 					block.texels = a_recording.Index(a_bindings.texels);
-					block.firstWord = static_cast<std::uint32_t>(i) * kWordsEach;
+					block.firstWord = item.firstWord;
+					block.width = item.width;
+					block.height = item.height;
 					block.left = std::bit_cast<std::uint32_t>(tap.region.left);
 					block.top = std::bit_cast<std::uint32_t>(tap.region.top);
 					block.regionWidth = std::bit_cast<std::uint32_t>(tap.region.width);
 					block.regionHeight = std::bit_cast<std::uint32_t>(tap.region.height);
-					tap.program->Dispatch(a_recording, ShaderBindings::Data(block), (kWidth + 7) / 8, (kHeight + 7) / 8, 1);
+					tap.program->Dispatch(a_recording, ShaderBindings::Data(block), (item.width + 7) / 8, (item.height + 7) / 8, 1);
 				}
 				a_frame.tap->dispatched.store(FrameNow() + 1, std::memory_order_release);
 			}
@@ -235,7 +242,7 @@ namespace RenderGraph::ScreenTaps
 				const auto& tap = *a_frame.tap;
 				a_recording.Retain(a_frame.tap);
 				a_recording.Commands().CopyBufferRegion(tap.host->GetAPIResource().GetHandle(), 0, a_recording.Resolve(a_bindings.texels).GetHandle(), 0,
-					std::uint64_t(tap.items.size()) * kWordsEach * sizeof(std::uint32_t));
+					std::uint64_t(tap.words) * sizeof(std::uint32_t));
 				a_frame.tap->copied.store(true, std::memory_order_release);
 			}
 
@@ -457,12 +464,13 @@ namespace RenderGraph::ScreenTaps
 					continue;
 				for (std::size_t i = 0; i < tap->items.size(); ++i) {
 					const auto& want = plan->wants[tap->want];
-					if (!have.emplace(tap->want, tap->items[i].name).second)
+					const auto& item = tap->items[i];
+					if (!have.emplace(tap->want, item.name).second)
 						continue;
-					const auto* words = static_cast<const std::uint32_t*>(mapped) + i * kWordsEach;
-					Picture picture{ tap->items[i].name, want.pass, want.epoch, want.before, tap->items[i].shape, recorded - 1, {}, want.region };
-					picture.texels.resize(std::size_t{ kWordsEach } * 2);
-					std::memcpy(picture.texels.data(), words, std::size_t{ kWordsEach } * 4);
+					const auto* words = static_cast<const std::uint32_t*>(mapped) + item.firstWord;
+					Picture picture{ item.name, want.pass, want.epoch, want.before, item.shape, recorded - 1, {}, tap->region, item.width, item.height };
+					picture.texels.resize(std::size_t{ item.Words() } * 2);
+					std::memcpy(picture.texels.data(), words, std::size_t{ item.Words() } * 4);
 					pictures.push_back(std::move(picture));
 				}
 				tap->host->GetAPIResource().Unmap(0, 0);
@@ -505,7 +513,7 @@ namespace RenderGraph::ScreenTaps
 			return {};
 		auto tap = std::make_shared<Tap>();
 		tap->want = static_cast<std::size_t>(want - plan->wants.begin());
-		tap->region = want->region;
+		tap->region = want->everyTexel ? Region{} : want->region;
 		for (const auto& name : want->textures) {
 			const auto found = plan->textures.find(name);
 			if (found == plan->textures.end())
@@ -518,12 +526,19 @@ namespace RenderGraph::ScreenTaps
 					a_graph.RegisterResolver(id, texture.Slot());
 			} else if (!a_graph.RegisteredResource(id))
 				a_graph.RegisterResource(id, texture.Plain());
-			tap->items.push_back({ name, texture, found->second.shape });
+			Item item{ name, texture, found->second.shape };
+			if (want->everyTexel) {
+				item.width = item.shape.width;
+				item.height = item.shape.height;
+			}
+			item.firstWord = tap->words;
+			tap->words += item.Words();
+			tap->items.push_back(std::move(item));
 		}
 		if (tap->items.empty())
 			return {};
 		tap->program = plan->program.Get();
-		const auto words = static_cast<std::uint32_t>(tap->items.size()) * kWordsEach;
+		const auto words = tap->words;
 		try {
 			tap->texels = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, words, sizeof(std::uint32_t), true);
 			tap->texels->SetName(fmt::format("cs.capture.taps.{}.{}", a_epoch, tap->want));
