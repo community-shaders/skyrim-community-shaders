@@ -173,7 +173,7 @@ namespace SkinPaint
 			setMasks(std::move(live));
 			if (!pending)
 				return false;
-			const auto layer = masks.at(pending->key).binding;
+			const auto& layer = masks.at(pending->key).binding;
 			if (pending->value)
 				saved[layer] = *pending->value;
 			else

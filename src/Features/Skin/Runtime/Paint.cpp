@@ -11,7 +11,7 @@ namespace SkinPaint
 	namespace
 	{
 		bool installed = false;
-		// Only the main-thread task reads the player tint list and loads game textures.
+		// Only the main thread reads the player tint list and loads game textures.
 		// The render thread consumes a complete snapshot and keeps SRVs alive between draws.
 		struct Snapshot
 		{
@@ -75,6 +75,7 @@ namespace SkinPaint
 				std::scoped_lock lock(guard);
 				if (epoch != world)
 					return;
+				collectorThread = std::this_thread::get_id();
 				notify = edit.setMasks(std::move(lookup));
 				data.settings = edit.effective();
 				// An unmatched binding may become available after a race change.

@@ -19,6 +19,13 @@ namespace Serialization
 		return SKSE::GetSerializationInterface() && handlers.emplace(handler.type, handler).second;
 	}
 
+	void PrepareSave()
+	{
+		for (const auto& [type, handler] : handlers)
+			if (handler.prepareSave)
+				handler.prepareSave();
+	}
+
 	void Install()
 	{
 		if (handlers.empty())

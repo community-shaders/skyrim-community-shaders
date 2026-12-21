@@ -31,10 +31,26 @@ namespace SkinPaint
 		};
 		static_assert(sizeof(TintRecord) == 16);
 
-		void Save(Serialization::Interface* stream)
+		Materials SaveSnapshot()
 		{
 			std::scoped_lock lock(guard);
-			for (const auto& [layer, value] : edit.saved) {
+			// A save may overtake the queued confirmation. Validate a copy so
+			// the normal task still owns the live commit and any notification.
+			if (edit.awaitingTint() && collectorThread == std::this_thread::get_id()) {
+				auto snapshot = edit;
+				snapshot.confirmTint(ReadTintSlots());
+				return std::move(snapshot.saved);
+			}
+			// Without a game-thread checkpoint the same cached binding can
+			// describe a surviving tint or a replaced one. Keep the live task.
+			if (edit.awaitingTint())
+				logger::warn("[Advanced Skin] Saving confirmed paint only. Tint validation is still pending.");
+			return edit.saved;
+		}
+
+		void Save(Serialization::Interface* stream)
+		{
+			for (const auto& [layer, value] : SaveSnapshot()) {
 				const Record record{ static_cast<uint16_t>(layer.slot), layer.part, static_cast<uint8_t>(layer.spell),
 					static_cast<uint8_t>(value.roughness), static_cast<uint8_t>(value.metallic) };
 				const bool ok = layer.bound() ?
@@ -79,6 +95,6 @@ namespace SkinPaint
 
 	bool RegisterRecords()
 	{
-		return Serialization::Register({ recordType, Save, Load, Revert });
+		return Serialization::Register({ recordType, Save, Load, Revert, ConfirmTint });
 	}
 }

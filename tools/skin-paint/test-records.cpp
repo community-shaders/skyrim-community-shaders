@@ -4,12 +4,19 @@
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <string_view>
+#include <thread>
 #include <vector>
 
-// Standalone test translation unit. Substitute only the SKSE stream and logger.
+// Standalone test translation unit. Substitute the SKSE stream, tint lookup and logger.
 namespace logger
 {
-	void warn(const char*) { assert(false); }
+	unsigned pendingWarnings = 0;
+	void warn(const char* message)
+	{
+		assert(std::string_view(message).find("Tint validation is still pending") != std::string_view::npos);
+		++pendingWarnings;
+	}
 }
 namespace SKSE
 {
@@ -62,6 +69,130 @@ namespace SKSE
 #include "../../src/Features/Skin/Paint/PaintRecords.cpp"
 #include "../../src/Serialization.cpp"
 
+static SkinPaint::TintSlots live;
+static unsigned conflicts = 0;
+void SkinPaint::Picker::NotifyTintChange()
+{
+	assert(std::this_thread::get_id() == collectorThread);
+	++conflicts;
+}
+
+SkinPaint::TintSlots SkinPaint::ReadTintSlots()
+{
+	assert(std::this_thread::get_id() == collectorThread);
+	return live;
+}
+
+static void TestImmediateSave()
+{
+	using namespace SkinPaint;
+	auto& io = SKSE::stream;
+	collectorThread = std::this_thread::get_id();
+	const TintSlots initial{ { { 7, 0 }, TintSlot{ 3, 123, 7, 88 } } };
+	const LayerID binding{ Part::Tint, 0, false, 7, 1, 88 };
+	for (bool worker : { false, true }) {
+		for (bool reset : { false, true }) {
+			for (bool changed : { false, true }) {
+				io.revert(&io);
+				io.records.clear();
+				io.next = 0;
+				live = initial;
+				edit.setMasks(live);
+				edit.saved[binding] = { 17, 93 };
+				const auto original = edit.saved;
+				edit.begin(7, 0);
+				if (reset)
+					edit.resetMaterial();
+				else
+					edit.update(24, 100);
+				assert(edit.finish(true));
+				if (changed) {
+					live.at({ 7, 0 }).object = 456;
+					if (worker)
+						assert(edit.setMasks(live));
+				}
+				if (worker) {
+					Serialization::PrepareSave();
+					const auto prepared = edit.saved;
+					std::thread([&] { io.save(&io); }).join();
+					assert(!edit.awaitingTint() && edit.saved == prepared);
+					assert(!edit.confirmTint(live));
+				} else {
+					io.save(&io);
+					assert(edit.saved == original && edit.awaitingTint());
+					assert(edit.confirmTint(live) == !changed);
+				}
+				const auto confirmed = edit.saved;
+				if (changed)
+					assert(confirmed == original);
+				else if (reset)
+					assert(confirmed.empty());
+				else
+					assert((confirmed.at(binding) == Material{ 24, 100 }));
+				io.load(&io);
+				assert(edit.saved == confirmed);
+			}
+		}
+	}
+	assert(logger::pendingWarnings == 0 && conflicts == 0);
+	// The collector has not seen the substitution. The pre-save message
+	// must check the live object even when the writer runs elsewhere.
+	for (bool prepareOnWorker : { false, true }) {
+		for (bool reset : { false, true }) {
+			io.revert(&io);
+			io.records.clear();
+			io.next = 0;
+			live = initial;
+			edit.setMasks(live);
+			edit.saved[binding] = { 17, 93 };
+			const auto original = edit.saved;
+			edit.begin(7, 0);
+			if (reset)
+				edit.resetMaterial();
+			else
+				edit.update(24, 100);
+			assert(edit.finish(true));
+			live.at({ 7, 0 }).object = 456;
+			if (!prepareOnWorker)
+				Serialization::PrepareSave();
+			std::thread([&] {
+				if (prepareOnWorker)
+					Serialization::PrepareSave();
+				io.save(&io);
+			}).join();
+			assert(edit.awaitingTint() == prepareOnWorker);
+			ConfirmTint();
+			assert(edit.saved == original && !edit.awaitingTint());
+			io.load(&io);
+			assert(edit.saved == original);
+		}
+	}
+	assert(logger::pendingWarnings == 2 && conflicts == 4);
+
+	// Neither callback can inspect the player here. Only the confirmed
+	// material belongs in this file, and the pending edit must stay live.
+	io.records.clear();
+	io.next = 0;
+	live = initial;
+	edit.setMasks(live);
+	const auto previous = edit.saved;
+	edit.begin(7, 0);
+	edit.update(32, 67);
+	assert(edit.finish(true));
+	std::thread([&] {
+		Serialization::PrepareSave();
+		io.save(&io);
+	}).join();
+	assert(edit.awaitingTint() && edit.saved == previous && logger::pendingWarnings == 3);
+	ConfirmTint();
+	assert((edit.saved.at(binding) == Material{ 32, 67 }));
+	io.load(&io);
+	assert(edit.saved == previous && conflicts == 4);
+	io.revert(&io);
+	io.records.clear();
+	io.next = 0;
+}
+
 int main()
 {
 	using namespace SkinPaint;
@@ -72,6 +203,7 @@ int main()
 	assert(!RegisterRecords());
 	Serialization::Install();
 	assert(io.id == 0x43534844 && io.save && io.revert && io.load);
+	TestImmediateSave();
 	for (int i = 0; i <= 100; i++) {
 		for (int part = 0; part < 4; part++) {
 			edit.begin(256 + part, i);
@@ -149,4 +281,5 @@ int main()
 	const Materials boundary{ { { Part::Tint, 4095 }, { 24, 100 } } };
 	assert(edit.saved == boundary && loaded == 1);
 	std::cout << "Passed CS record routing, versioning, validation, reset and 606-layer round trip\n";
+	return 0;
 }

@@ -23,20 +23,6 @@ namespace SkinPaint
 			RE::DebugMessageBox(T("feature.skin.paint_tint_changed", "The tint layer changed. Reopen the color picker and try again."));
 		}
 
-		// The UI can accept between two collections. Check the player's array
-		// on the game thread, even if skin rendering has since been disabled.
-		void ConfirmTint()
-		{
-			std::unique_lock lock(guard);
-			if (!edit.awaitingTint())
-				return;
-			const bool applied = edit.confirmTint(ReadTintSlots());
-			dirty = true;
-			lock.unlock();
-			if (!applied)
-				NotifyTintChange();
-		}
-
 		class Bridge final : public RE::GFxFunctionHandler
 		{
 		public:
