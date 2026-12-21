@@ -2262,7 +2262,7 @@
 			"type": "bool",
 			"default": "",
 			"choices": [],
-			"kind": "test",
+			"kind": "other",
 			"family": "cs",
 			"description": "1: the game's window opens behind the others without taking the focus, and stays there until it is clicked or chosen in the task bar or with Alt+Tab (background test runs; src/Input/CursorGate.h)"
 		},
