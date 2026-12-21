@@ -94,7 +94,8 @@ public:
 	/** @brief Disables the vanilla land fade INI setting after game data is loaded. */
 	virtual void DataLoaded() override;
 
-	bool renderDepth = false;
+	/** @brief This thread draws the main depth pass now. Another plugin's scene on the game thread is not part of it (State::inWorld). */
+	static inline thread_local bool renderDepth = false;
 	bool renderTerrainDepth = false;
 	bool renderAltTerrain = false;
 

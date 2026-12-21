@@ -1073,6 +1073,11 @@ void Deferred::WorldOpaqueEnd(const std::function<void()>* a_decals)
 
 void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumulator* This, uint32_t RenderFlags)
 {
+	// Every scene the engine draws comes through here: first person, reflections, another plugin's. Only the main world pass ends here.
+	if (!globals::state->inWorld) {
+		func(This, RenderFlags);
+		return;
+	}
 	const std::function<void()> decals = [&] { func(This, RenderFlags); };
 	globals::deferred->WorldOpaqueEnd(&decals);
 };
