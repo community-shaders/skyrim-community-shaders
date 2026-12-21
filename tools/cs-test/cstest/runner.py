@@ -722,7 +722,9 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     if holders_mod.text(held):
         line += f" ({holders_mod.text(held)})"
     asked = str(contract["env"].get("ORG_GPU_LEDGER", "0")) != "0"
-    ledger = collect.gpu_ledger(run_dir / LOG_FILE, expected=asked and final.outcome == "passed")
+    # A run that ends before the game has a device (list-switches) logs nothing about the ledger, whatever the build.
+    had_device = {"main-menu", "world-ready"} & set((status or {}).get("milestones") or {})
+    ledger = collect.gpu_ledger(run_dir / LOG_FILE, expected=bool(asked and had_device and final.outcome == "passed"))
     if collect.gpu_ledger_text(ledger):
         line += f" ({collect.gpu_ledger_text(ledger)})"
     if cpuload.text(cpu):
