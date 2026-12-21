@@ -164,6 +164,12 @@ void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light
 			state.valid = false;
 	}
 
+	std::array<Fit, kMaxCascades> fits{};
+	std::array<bool, kMaxCascades> placeable{};
+	std::array<bool, kMaxCascades> reusable{};
+	// Set when a cached cascade is redrawn this frame, so a cascade whose reuse just ran out waits one frame.
+	bool cachedRedraw = false;
+
 	for (uint32_t i = 0; i < count; ++i) {
 		auto& desc = descriptors[i];
 		auto& state = cascades[i];
@@ -173,11 +179,9 @@ void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light
 			state.valid = false;
 			continue;
 		}
+		placeable[i] = true;
 
-		const uint32_t maxReuse = kMaxReuseFrames[i];
-
-		const Fit fit = FitSlice(viewCamera, camera, sun.startSplitDistances[i], sun.endSplitDistances[i]);
-		const float halfExtent = fit.radius * (1.0f + (maxReuse ? kReuseMargin : 0.0f));
+		const Fit& fit = fits[i] = FitSlice(viewCamera, camera, sun.startSplitDistances[i], sun.endSplitDistances[i]);
 
 		// The margin is the slack: the slice may drift that far, along the sun too, before it must be redrawn.
 		const float slack = state.halfExtent - fit.radius;
@@ -185,13 +189,32 @@ void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light
 		// The engine nudges the sun vector every frame; redraw once it has turned about a texel at the slice's edge.
 		const float maxTurn = state.texelSize / fit.radius;
 		const bool sunSame = state.valid && 1.0f - state.sunVector.Dot(sun.sunVector) <= 0.5f * maxTurn * maxTurn;
-		if (maxReuse && covered && sunSame && state.framesReused < maxReuse) {
+		reusable[i] = kMaxReuseFrames[i] && covered && sunSame;
+		if (kMaxReuseFrames[i] && !reusable[i])
+			cachedRedraw = true;
+	}
+
+	for (uint32_t i = 0; i < count; ++i) {
+		if (!placeable[i])
+			continue;
+		auto& desc = descriptors[i];
+		auto& state = cascades[i];
+		const uint32_t maxReuse = kMaxReuseFrames[i];
+
+		// Staggers timed redraws so two cached cascades never redraw on the same frame; a cascade that no
+		// longer covers its slice is always redrawn at once, and a deferred one waits at most a frame.
+		const bool defer = cachedRedraw && state.framesReused == maxReuse;
+		if (reusable[i] && (state.framesReused < maxReuse || defer)) {
 			state.reused = true;
 			++state.framesReused;
 			RejectAllCasters(desc, state.sign);
 			continue;
 		}
+		if (maxReuse)
+			cachedRedraw = true;
 
+		const Fit& fit = fits[i];
+		const float halfExtent = fit.radius * (1.0f + (maxReuse ? kReuseMargin : 0.0f));
 		PlaceCascade(desc, fit, halfExtent, state);
 		state.sunVector = sun.sunVector;
 		state.framesReused = 0;

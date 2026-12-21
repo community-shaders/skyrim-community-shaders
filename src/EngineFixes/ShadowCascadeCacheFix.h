@@ -24,7 +24,7 @@ struct ShadowCascadeCacheFix : EngineFix
 
 	/** @brief Cascades the engine draws for the sun at most (`iNumSplits`). */
 	static constexpr uint32_t kMaxCascades = 3;
-	/** @brief Frames each cascade may be reused before it is redrawn, nearest first; 0 draws it every frame. */
+	/** @brief Frames each cascade may be reused before it is redrawn, nearest first; 0 draws it every frame. A timed redraw may wait one more frame so cascades redraw on different frames. */
 	static constexpr std::array<uint32_t, kMaxCascades> kMaxReuseFrames = { 0, 8, 16 };
 	/** @brief Extra half extent drawn around a reused cascade, as a fraction of its sphere radius. */
 	static constexpr float kReuseMargin = 0.15f;
