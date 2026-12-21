@@ -43,8 +43,8 @@ public:
 	/** @brief Half-resolution contact shadows for clustered local lights, one importance-sampled light per pixel per frame (the sun stays on Bend). */
 	struct LocalContactSettings
 	{
-		bool LocalContactEnable = true;  ///< Scales with quality; Low is the cheap setting.
-		int LocalContactQuality = 1;     ///< 0 Low (8 steps), 1 Medium (12), 2 High (20).
+		bool LocalContactEnable = true;           ///< Scales with quality; Low is the cheap setting.
+		int LocalContactQuality = 1;              ///< 0 Low (8 steps), 1 Medium (12), 2 High (20).
 		float LocalContactLengthScale = 1.0f;     ///< Multiplies the light-radius-derived trace length.
 		float LocalContactThicknessScale = 1.0f;  ///< Multiplies the depth-derived occluder thickness.
 		float LocalContactStrength = 1.0f;
