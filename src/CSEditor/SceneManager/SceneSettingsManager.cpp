@@ -472,12 +472,18 @@ SceneSettingsManager::PeriodLookup SceneSettingsManager::FindBlendPeriod(const B
 	return FindPeriodForHour(blended.starts, hour);
 }
 
+SceneSettingsManager::TimeOfDayPeriod SceneSettingsManager::GetClockPeriod()
+{
+	const auto lookup = FindPeriodForHour(GetPeriodStartHours(), GetCurrentGameHour());
+	return lookup.index < 0 ? TimeOfDayPeriod::Day : static_cast<TimeOfDayPeriod>(lookup.index);
+}
+
 SceneSettingsManager::TimeOfDayPeriod SceneSettingsManager::GetCurrentPeriod()
 {
-	// Read as the blend weights are, so mid-blend the period is the outgoing one and the next is incoming.
 	const auto* manager = GetSingleton();
-	const auto lookup = manager ? FindBlendPeriod(manager->GetBlendedPeriods()) :
-	                              FindPeriodForHour(GetPeriodStartHours(), GetCurrentGameHour());
+	if (!manager)
+		return GetClockPeriod();
+	const auto lookup = FindBlendPeriod(manager->GetBlendedPeriods());
 	return lookup.index < 0 ? TimeOfDayPeriod::Day : static_cast<TimeOfDayPeriod>(lookup.index);
 }
 
