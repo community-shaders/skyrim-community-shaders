@@ -44,7 +44,7 @@ namespace RenderGraph::Engine::Buffers::detail
 	*/
 	winrt::com_ptr<ID3D11Buffer> EngineView(const D3D11_BUFFER_DESC& a_desc, const Backing& a_backing, const char* a_name);
 
-	/** @brief The engine functions that make vertex and index buffers. Each is detoured, and its CreateBuffer calls are served on ORG. */
+	/** @brief The engine functions that make vertex and index buffers. Each is detoured, and its CreateBuffer calls are served on ORG. Plugin is the exception. */
 	enum class Creator : std::uint8_t
 	{
 		TriShape,            // SE 75473 / AE 77259: a NIF's VB and IB, from the stream
@@ -55,6 +55,7 @@ namespace RenderGraph::Engine::Buffers::detail
 		DynamicFromMemory,   // SE 75482 / AE 77269: the same from memory (Utility::CreateDynamicTriShape)
 		SharedVertexBuffer,  // SE 75502 / AE 77293: a skin partition set's VB, and the weight-blended actor parts
 		IndexBuffer,         // SE 75503 / AE 77294: the shared land IB, and effect particle geometry's IB
+		Plugin,              // no engine function: another plugin's own CreateBuffer of a static VB or IB
 		kCount
 	};
 	inline constexpr std::size_t kCreators = static_cast<std::size_t>(Creator::kCount);

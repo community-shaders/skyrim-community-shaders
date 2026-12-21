@@ -155,10 +155,11 @@ namespace RenderGraph::Engine::Tripwire
 	namespace
 	{
 		/**
-		 * @brief Whether a_resource is one of the engine's GPU-only vertex buffers: a mesh's or a skin partition's. Another plugin
-		 * that writes one, as a body morph uploaded straight to the GPU does, means it for the drawn mesh.
+		 * @brief Whether a_resource is a buffer only the GPU writes, with one of a_binds. For an engine handle with VERTEX_BUFFER that is
+		 * a mesh's or a skin partition's. Another plugin that writes one, as a body morph uploaded straight to the GPU does, means it
+		 * for the drawn mesh.
 		 */
-		bool EngineVertexBuffer(ID3D11Resource* a_resource)
+		bool GpuOnlyBuffer(ID3D11Resource* a_resource, UINT a_binds)
 		{
 			D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
 			a_resource->GetType(&dimension);
@@ -166,8 +167,11 @@ namespace RenderGraph::Engine::Tripwire
 				return false;
 			D3D11_BUFFER_DESC desc{};
 			static_cast<ID3D11Buffer*>(a_resource)->GetDesc(&desc);
-			return (desc.BindFlags & D3D11_BIND_VERTEX_BUFFER) && desc.Usage == D3D11_USAGE_DEFAULT && !desc.CPUAccessFlags;
+			return (desc.BindFlags & a_binds) && desc.Usage == D3D11_USAGE_DEFAULT && !desc.CPUAccessFlags;
 		}
+
+		bool EngineVertexBuffer(ID3D11Resource* a_resource) { return GpuOnlyBuffer(a_resource, D3D11_BIND_VERTEX_BUFFER); }
+		bool StaticGeometryBuffer(ID3D11Resource* a_resource) { return GpuOnlyBuffer(a_resource, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER); }
 
 		std::atomic<std::uint64_t> foreignVertexWrites{ 0 }, foreignVertexDrops{ 0 };
 	}
@@ -205,6 +209,14 @@ namespace RenderGraph::Engine::Tripwire
 				return;
 			TW_CONTEXT_FORWARD(UpdateSubresource, Detail::UnwrapAt(a_resource, twSite), a_subresource, a_box, a_data, a_rowPitch, a_depthPitch);
 			return;
+		}
+		// A plugin's own static buffer has a copy in the geometry pool, which the graph draws. The write below updates only the plugin's.
+		if (a_resource && a_data && !IsHandle(a_resource) && ForeignDraws::IsForeign(twCaller) && StaticGeometryBuffer(a_resource)) {
+			auto* const buffer = static_cast<ID3D11Buffer*>(a_resource);
+			D3D11_BUFFER_DESC desc{};
+			buffer->GetDesc(&desc);
+			const std::uint64_t from = a_box ? a_box->left : 0;
+			Buffers::WriteGeometry(buffer, from, a_data, a_box ? std::uint64_t(a_box->right) - a_box->left : desc.ByteWidth);
 		}
 		const ForeignDraws::SideWrite twWrite(twNative && ForeignDraws::NativeImmediate(twCaller) ? a_resource : nullptr);
 		TW_FOREIGN_IMMEDIATE(return, UpdateSubresource(a_resource, a_subresource, a_box, a_data, a_rowPitch, a_depthPitch), a_resource);
