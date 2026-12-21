@@ -4,8 +4,8 @@
 #include "Common/PreExposure.hlsli"
 #include "Common/SharedData.hlsli"
 
-#if defined(HORIZON_FIX)
-#	include "Common/HorizonFix.hlsli"
+#if defined(EXTENDED_HORIZON)
+#	include "Common/ExtendedHorizon.hlsli"
 #endif
 
 typedef VS_OUTPUT PS_INPUT;
@@ -49,8 +49,8 @@ float2 ConvertRaySample(float2 raySample)
 	return FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(raySample);
 }
 
-#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
-static const float maxOriginDepth = HorizonFix::SkyDepthThreshold;
+#	if defined(UNIFIED_WATER) && defined(EXTENDED_HORIZON)
+static const float maxOriginDepth = ExtendedHorizon::Enabled() ? ExtendedHorizon::SkyDepthThreshold : maxValidDepth;
 #	else
 static const float maxOriginDepth = maxValidDepth;
 #	endif
@@ -58,18 +58,23 @@ static const float maxOriginDepth = maxValidDepth;
 /**
  * @brief Whether a ray sample can never be a hit, so the march passes over it
  *
- * Depths between maxValidDepth and the sky are skipped. With Unified Water and HorizonFix, water pixels are
+ * Depths between maxValidDepth and the sky are skipped. With Unified Water and Extended Horizon, water pixels are
  * skipped too: a ray leaving the water surface upward cannot hit water, and the colour this pass samples at a
- * water pixel is whatever was behind the water. Behind the game's water that is seabed, but behind HorizonFix's
+ * water pixel is whatever was behind the water. Behind the game's water that is seabed, but behind Extended Horizon's
  * far water it is the sky, which a hit would reflect as bright patches the game's own water never shows.
  */
 bool IsSkippedSample(float depth, float2 sampleUV)
 {
 	if (depth > maxValidDepth && depth <= skyDepth)
 		return true;
-#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
+#	if defined(UNIFIED_WATER) && defined(EXTENDED_HORIZON)
 	// The water mask the origin test below reads: z is set on water pixels only
-	return NormalTex.SampleLevel(NormalSampler, ConvertRaySample(sampleUV), 0).z > 0;
+	bool skip = false;
+	[branch] if (ExtendedHorizon::Enabled())
+	{
+		skip = NormalTex.SampleLevel(NormalSampler, ConvertRaySample(sampleUV), 0).z > 0;
+	}
+	return skip;
 #	else
 	return false;
 #	endif

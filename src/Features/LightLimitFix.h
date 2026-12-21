@@ -44,10 +44,10 @@ struct LightLimitFix : OverlayFeature
 	eastl::vector<ResolvedParticleLight> currentParticleLights;
 	std::shared_mutex particleLightsMutex;
 
-	bool CheckParticleLights(RE::BSRenderPass* a_pass, uint32_t a_technique);
-
-	/** @brief Queues or culls a candidate particle light pass. Kept out of line so other passes skip its vector register saves. */
-	[[msvc::noinline]] bool CheckParticleLightPass(RE::BSRenderPass* a_pass);
+	/** @brief Inspect particle lights before their geometry draws. */
+	bool WantsRenderPassSkipHook() const override { return true; }
+	/** @brief Queue particle lights and skip only their culled source passes. */
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* a_pass) override;
 
 public:
 	virtual inline std::string GetName() override { return "Light Limit Fix"; }
@@ -148,6 +148,7 @@ public:
 	static constexpr float LOCAL_SHADOW_MOVED_SCORE = 100000.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_THRESHOLD = 12.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_RADIUS_FRACTION = 0.02f;
+	static constexpr float LOCAL_SHADOW_FLICKER_REACH = 1.5f;
 	static constexpr float LOCAL_SHADOW_STATIC_IMPORTANCE_BASE = 0.25f;
 	static constexpr float LOCAL_SHADOW_ACTOR_MAX_SPEED = 64.0f;
 	static constexpr float LOCAL_SHADOW_ACTOR_REST_SPEED = 0.5f;
@@ -209,6 +210,11 @@ public:
 		float actorImportance = 0.0f;
 		float actorSpeed = 0.0f;
 		float intervalEma = 1.0f;
+		/** @brief LIGH flicker/pulse movement amplitude; the shadow renders from the parent node the light jitters around. */
+		float flickerAmplitude = 0.0f;
+		/** @brief LIGH form flickerAmplitude was read from; 0 until the light is initialised. */
+		RE::FormID flickerLighFormId = 0;
+		bool pinned = false;
 		bool hidden = false;
 		bool dynamic = false;
 		float4x4 shadowProj{};
@@ -371,6 +377,7 @@ public:
 	ankerl::unordered_dense::map<RE::FormID, RE::NiPoint3> localShadowActorHistoryNext;
 	bool localShadowSelecting = false;
 	bool localShadowHooksInstalled = false;
+	bool localShadowPinInstalled = false;  ///< The EnableLight call hook is in place, so flickering casters are pinned for both EnableLight and UpdateCamera.
 	/** @brief True inside the first-person pass, which rebases posAdjust, so shaders take the world eye from WorldEyePosition. */
 	bool localShadowFirstPersonPass = false;
 	uint32_t localShadowFrame = 0;
@@ -430,6 +437,10 @@ public:
 	 * @return The result the engine should see.
 	 */
 	bool FilterLocalShadowCaster(RE::BSShadowLight* a_light, const RE::NiCamera* a_camera, bool a_result);
+	/** @brief Moves a flickering caster's light to its rest position for UpdateCamera and EnableLight; returns the light to restore from a_saved, or nullptr. */
+	RE::NiLight* PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved);
+	/** @brief Movement amplitude of a light whose LIGH flickers or pulses, 0 otherwise. Slow flicker never moves the light, and the sign of the LIGH value is ignored. */
+	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
 	void CopyLocalShadowMaps();
 	/** @brief Binds the local shadow cache and projection buffer for pixel shaders. */
@@ -537,18 +548,6 @@ public:
 		using ValidLight2 = ValidLight<2>;
 		using ValidLight3 = ValidLight<3>;
 
-		template <int N>
-		struct BSBatchRenderer_RenderPassImmediately
-		{
-			static void thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		using RenderPass1 = BSBatchRenderer_RenderPassImmediately<1>;
-		using RenderPass2 = BSBatchRenderer_RenderPassImmediately<2>;
-		using RenderPass3 = BSBatchRenderer_RenderPassImmediately<3>;
-		using RenderPass4 = BSBatchRenderer_RenderPassImmediately<4>;
-
 		struct BSGeometry_Destroy
 		{
 			static void thunk(RE::BSGeometry* This);
@@ -576,6 +575,13 @@ public:
 		struct BSShadowFrustumLight_UpdateCamera
 		{
 			static bool thunk(RE::BSShadowLight* This, const RE::NiCamera* a_camera);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		/** @brief The EnableLight call in CalculateActiveShadowCasterLights; enables a flickering caster at its pinned origin, as UpdateCamera renders it. */
+		struct ShadowSceneNode_EnableLight
+		{
+			static void thunk(RE::ShadowSceneNode* This, RE::BSShadowLight* a_light);
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
@@ -641,6 +647,8 @@ private:
 
 	static inline float SmoothStep(float edge0, float edge1, float x);
 
-	VertexColorCacheEntry GetParticleLightConfig(RE::BSRenderPass* a_pass);
-	bool QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
+	// Keep vector register saves off the common non-particle path.
+	[[msvc::noinline]] bool ShouldCullParticleLight(const RE::BSRenderPass* a_pass);
+	VertexColorCacheEntry GetParticleLightConfig(const RE::BSRenderPass* a_pass);
+	bool QueueParticleLight(const RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
 };

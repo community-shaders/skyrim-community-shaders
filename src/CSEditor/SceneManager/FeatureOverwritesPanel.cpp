@@ -56,7 +56,7 @@ namespace
 				// Rediscovery clears the verdict until the next load applies the file, so recheck against the live shape.
 				json shape;
 				feature->SaveSettings(shape);
-				Util::Settings::CollectUnknownSettingKeys(info.values, shape, "", unknownKeys);
+				Util::Settings::CollectUnknownSettingKeys(info.values, shape, "", unknownKeys, feature->GetSettingMapEntrySchemas());
 			}
 			for (const auto& key : unknownKeys)
 				row.unknownKeys += (row.unknownKeys.empty() ? "" : "\n") + key;

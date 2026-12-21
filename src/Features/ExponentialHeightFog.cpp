@@ -5,6 +5,7 @@
 #include "Effects11/SettingManager.h"
 #include "Features/CloudShadows.h"
 #include "Features/IBL.h"
+#include "Features/InteriorSun.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
 #include "Features/PhysicalSky.h"
@@ -74,13 +75,13 @@ namespace
 void ExponentialHeightFog::RestoreDefaultSettings()
 {
 	settings = {};
-	disableInWorldMap = false;
+	disableInWorldMap = kDefaultDisableInWorldMap;
 }
 
 void ExponentialHeightFog::LoadSettings(json& o_json)
 {
 	settings = o_json;
-	disableInWorldMap = o_json.value("disableInWorldMap", false);
+	disableInWorldMap = o_json.value("disableInWorldMap", kDefaultDisableInWorldMap);
 }
 
 void ExponentialHeightFog::SaveSettings(json& o_json)
@@ -92,6 +93,7 @@ void ExponentialHeightFog::SaveSettings(json& o_json)
 ExponentialHeightFog::Settings ExponentialHeightFog::GetCommonBufferData() const
 {
 	Settings data = settings;
+	data.volumetricDirectionalScatteringIntensity *= globals::features::interiorSun.GetVolumetricIntensity();
 	auto& linearLighting = globals::features::linearLighting;
 	linearLighting.SRGBToWorking(&data.inscatteringTint.x);
 	linearLighting.SRGBToWorking(&data.fogInscatteringColor.x);

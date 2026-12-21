@@ -10,7 +10,7 @@ public:
 	std::string GetName() override { return "Atmosphere and Fog"; }
 	std::string GetShortName() override { return "ViewAtmosphere"; }
 	std::string GetDisplayName() override { return T("feature.view_atmosphere.name", "Atmosphere and Fog"); }
-	std::string_view GetCategory() const override { return FeatureCategories::kLighting; }
+	std::string_view GetCategory() const override { return FeatureCategories::kSky; }
 	bool IsCore() const override { return true; }
 	bool IsAlwaysEnabled() const override { return true; }
 	/** @brief Describes the shared volume and its quality controls. */
@@ -97,6 +97,8 @@ private:
 	std::unique_ptr<ConstantBuffer> dispatchCB;
 	std::unique_ptr<ConstantBuffer> engineLocalShadowCB;
 	std::unique_ptr<Texture3D> source, history, integratedLum, integratedTr;
+	uint32_t idleFrames = 0;
+	static constexpr uint32_t kReleaseIdleFrames = 600;  // Frames without the shared volume before it is freed.
 	winrt::com_ptr<ID3D11ComputeShader> injectCS, integrateCS;
 	winrt::com_ptr<ID3D11SamplerState> linearSampler, shadowSampler;
 	winrt::com_ptr<ID3D11ComputeShader> mediumCompositeCS;

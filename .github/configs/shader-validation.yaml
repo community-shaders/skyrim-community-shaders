@@ -14254,17 +14254,6 @@ shaders:
                   - entry: Lighting:Pixel:1001
                     defines:
                         - BACK_LIGHTING
-                  - entry: Lighting:Pixel:13000001
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                  - entry: Lighting:Pixel:13000021
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - LANDSCAPE_SEAMS
                   - entry: Lighting:Pixel:10100001
                     defines:
                         - DO_ALPHA_TEST
@@ -14380,11 +14369,6 @@ shaders:
                     defines:
                         - MULTI_TEXTURE
                         - LANDSCAPE
-                  - entry: Lighting:Pixel:8000021
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LANDSCAPE_SEAMS
                   - entry: Lighting:Pixel:6118001
                     defines:
                         - ANISO_LIGHTING
@@ -14666,12 +14650,6 @@ shaders:
                         - MULTI_TEXTURE
                         - LANDSCAPE
                         - TRUE_PBR
-                  - entry: Lighting:Pixel:8000029
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - TRUE_PBR
-                        - LANDSCAPE_SEAMS
                   - entry: Lighting:Pixel:8010009
                     defines:
                         - ANISO_LIGHTING
@@ -14679,54 +14657,6 @@ shaders:
                         - LANDSCAPE
                         - TRUE_PBR
                         - GLINT
-                  - entry: Lighting:Pixel:8010029
-                    defines:
-                        - ANISO_LIGHTING
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - TRUE_PBR
-                        - GLINT
-                        - LANDSCAPE_SEAMS
-                  - entry: Lighting:Pixel:13000009
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - TRUE_PBR
-                  - entry: Lighting:Pixel:13000029
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - TRUE_PBR
-                        - LANDSCAPE_SEAMS
-                  - entry: Lighting:Pixel:13010009
-                    defines:
-                        - ANISO_LIGHTING
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - TRUE_PBR
-                        - GLINT
-                  - entry: Lighting:Pixel:13010029
-                    defines:
-                        - ANISO_LIGHTING
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - TRUE_PBR
-                        - GLINT
-                        - LANDSCAPE_SEAMS
-                  - entry: Lighting:Pixel:13010039
-                    defines:
-                        - ANISO_LIGHTING
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - DEFERRED
-                        - TRUE_PBR
-                        - GLINT
-                        - LANDSCAPE_SEAMS
                   - entry: Lighting:Pixel:108019
                     defines:
                         - PROJECTED_UV
@@ -14893,13 +14823,6 @@ shaders:
                         - LANDSCAPE
                         - DEFERRED
                         - TRUE_PBR
-                  - entry: Lighting:Pixel:8000039
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - DEFERRED
-                        - TRUE_PBR
-                        - LANDSCAPE_SEAMS
                   - entry: Lighting:Pixel:8010019
                     defines:
                         - ANISO_LIGHTING
@@ -14908,30 +14831,6 @@ shaders:
                         - DEFERRED
                         - TRUE_PBR
                         - GLINT
-                  - entry: Lighting:Pixel:8010039
-                    defines:
-                        - ANISO_LIGHTING
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - DEFERRED
-                        - TRUE_PBR
-                        - GLINT
-                        - LANDSCAPE_SEAMS
-                  - entry: Lighting:Pixel:13000019
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - DEFERRED
-                        - TRUE_PBR
-                  - entry: Lighting:Pixel:13000039
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - DEFERRED
-                        - TRUE_PBR
-                        - LANDSCAPE_SEAMS
                   - entry: Lighting:Pixel:1B
                     defines:
                         - SKINNED
@@ -15146,19 +15045,6 @@ shaders:
                     defines:
                         - BACK_LIGHTING
                         - DEFERRED
-                  - entry: Lighting:Pixel:13000011
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - DEFERRED
-                  - entry: Lighting:Pixel:13000031
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
-                        - DEFERRED
-                        - LANDSCAPE_SEAMS
                   - entry: Lighting:Pixel:10100011
                     defines:
                         - DO_ALPHA_TEST
@@ -15309,12 +15195,6 @@ shaders:
                         - MULTI_TEXTURE
                         - LANDSCAPE
                         - DEFERRED
-                  - entry: Lighting:Pixel:8000031
-                    defines:
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - DEFERRED
-                        - LANDSCAPE_SEAMS
                   - entry: Lighting:Pixel:6118011
                     defines:
                         - ANISO_LIGHTING
@@ -15480,12 +15360,6 @@ shaders:
                     defines:
                         - SPECULAR
                         - BACK_LIGHTING
-                  - entry: Lighting:Pixel:13000201
-                    defines:
-                        - SPECULAR
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
                   - entry: Lighting:Pixel:10100201
                     defines:
                         - SPECULAR
@@ -15778,13 +15652,6 @@ shaders:
                     defines:
                         - SPECULAR
                         - BACK_LIGHTING
-                        - DEFERRED
-                  - entry: Lighting:Pixel:13000211
-                    defines:
-                        - SPECULAR
-                        - MULTI_TEXTURE
-                        - LANDSCAPE
-                        - LOD_LAND_BLEND
                         - DEFERRED
                   - entry: Lighting:Pixel:10100211
                     defines:

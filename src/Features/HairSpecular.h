@@ -31,6 +31,42 @@ public:
 	/** @brief Loads the tangent shift DDS texture from disk and creates its SRV. */
 	virtual void SetupResources() override;
 
+	/** @brief Installs the hook that reads the normal-flow marker from loaded NIFs. */
+	virtual void PostPostLoad() override;
+
+	/**
+	 * @brief NIF marker for a hair normal-flow map: an NiIntegerExtraData with a nonzero value on the hair shape's
+	 * BSLightingShaderProperty. Its normal map (slot 1) then holds the tangent-space normal xy in RG and the flow xy in BA.
+	 */
+	static constexpr const char* NormalFlowMarker = "CSHairNormalFlow";
+
+	/**
+	 * @brief Runtime flag a marked hair property carries. The engine reads Weapon_Blood only on weapons, so it means
+	 * nothing on worn hair. Clones of the property (the player's hair, for one) copy it with the other flags.
+	 */
+	static constexpr auto NormalFlowFlag = RE::BSShaderProperty::EShaderPropertyFlag::kWeaponBlood;
+
+	/** @brief True for a hair-technique property marked as having a normal-flow map. */
+	static bool HasNormalFlow(const RE::BSShaderProperty* a_property)
+	{
+		return a_property && a_property->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kHairTint, NormalFlowFlag);
+	}
+
+	struct Hooks
+	{
+		struct BSLightingShaderProperty_PostLinkObject
+		{
+			static void thunk(RE::BSLightingShaderProperty* a_property, RE::NiStream& a_stream);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		static void Install()
+		{
+			stl::write_vfunc<0x1E, BSLightingShaderProperty_PostLinkObject>(RE::VTABLE_BSLightingShaderProperty[0]);
+			logger::info("[HairSpecular] Installed hooks");
+		}
+	};
+
 	struct alignas(16) Settings
 	{
 		uint Enabled = true;

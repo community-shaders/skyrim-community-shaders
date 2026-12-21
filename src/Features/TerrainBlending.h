@@ -75,6 +75,17 @@ public:
 	bool renderTerrainDepth = false;
 	bool renderAltTerrain = false;
 
+	/**
+	 * True while Extended Materials' terrain virtual texture is active (TerrainVTActive), whether this feature is
+	 * loaded and enabled or not: terrain passes are collected for its bake and drawn opaque, with no terrain depth pass or
+	 * depth merge. With the toggle on, objects fade into the ground through the RVT instead of terrain fading over
+	 * them by depth. Decided once a frame, at the depth prepass.
+	 */
+	bool useTerrainVT = false;
+
+	/** @brief True when terrain fades over objects by depth, so the blended depth textures are current. */
+	bool BlendsDepth() const { return loaded && settings.Enabled && !useTerrainVT; }
+
 	RE::NiPoint3 eyePosition;
 
 	struct RenderPass
@@ -83,10 +94,33 @@ public:
 		uint32_t a_technique;
 		bool a_alphaTest;
 		uint32_t a_renderFlags;
+		uint32_t cullMode;
 	};
 
+	/** Distance from the eye within which terrain gets a separate depth pass and can blend over objects. */
+	static constexpr float kBlendDistance = 1024.0f;
+
+	/**
+	 * @brief True when a landscape pass lies within kBlendDistance of the eye, as its bounding sphere says.
+	 * @note The depth prepass and the main pass both use this test, so they agree on which terrain can blend.
+	 */
+	bool IsNearTerrain(const RE::BSRenderPass* a_pass) const;
+
+	/** @brief True when a pass's geometry belongs to an actor or a loose inventory item, which move over the ground. */
+	static bool IsMovable(const RE::BSRenderPass* a_pass);
+
 	std::vector<RenderPass> renderPasses;
+	/** Landscape passes within kBlendDistance, drawn with alpha blending. */
 	std::vector<RenderPass> terrainRenderPasses;
+	/** Landscape passes beyond kBlendDistance. They have no separate terrain depth, so every pixel they draw
+	 *  has blend alpha 1, and they are drawn without alpha blending to save the render-target reads. */
+	std::vector<RenderPass> farTerrainRenderPasses;
+	/** Frame the pass lists were collected in (State::frameCount). */
+	uint passesFrame = 0;
+
+	/** @brief Clears pass lists collected in an earlier frame: a world render that never reached the
+	 *  terrain draw leaves them behind, and their geometry may have unloaded since (a cell change). */
+	void DropStalePasses();
 
 	/** @brief Applies terrain-specific vertex shader overrides and render target swaps during depth rendering. */
 	void TerrainShaderHacks();
@@ -131,8 +165,16 @@ public:
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/** True once the hooks are in. Extended Materials also installs them when this feature is not loaded, so the
+		 *  terrain virtual texture still gets its terrain passes; every blend path then also checks `loaded`. */
+		static inline bool installed = false;
+
 		static void Install()
 		{
+			if (installed)
+				return;
+			installed = true;
+
 			// To know when we are rendering z-prepass depth vs shadows depth
 			stl::write_thunk_call<Main_RenderDepth>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x395, 0x395, 0x3B3));
 

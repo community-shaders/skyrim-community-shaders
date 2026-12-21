@@ -8,7 +8,7 @@
 #include "Features/CloudShadows.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
-#include "Features/HorizonFix.h"
+#include "Features/ExtendedHorizon.h"
 #include "Features/IBL.h"
 #include "Features/LightLimitFix.h"
 #include "Features/PhysicalSky.h"
@@ -151,8 +151,15 @@ bool ViewAtmosphere::Prepare()
 		!CompositeEnabled()) {
 		lastFrame = UINT32_MAX;
 		heldAcrossMap = false;
+		if (source && ++idleFrames > kReleaseIdleFrames) {
+			source.reset();
+			history.reset();
+			integratedLum.reset();
+			integratedTr.reset();
+		}
 		return false;
 	}
+	idleFrames = 0;
 	// The map leaves the history volume untouched: count its frames as consecutive so the medium stays
 	// converged. Skip this if lastFrame is stale (Prepare() is not run while shaders are disabled).
 	if (globals::state->isMapMenuOpen) {
@@ -605,8 +612,8 @@ bool ViewAtmosphere::CompositeEnabled()
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
 		// Far water past the far plane must not be composited as sky (Composite.cs.hlsl)
-		if (globals::features::horizonFix.loaded)
-			defines.emplace_back("HORIZON_FIX", "");
+		if (globals::features::extendedHorizon.loaded)
+			defines.emplace_back("EXTENDED_HORIZON", "");
 		if (auto* shader = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Composite.cs.hlsl", defines, "cs_5_0")))
 			mediumCompositeCS.attach(shader);
 	}

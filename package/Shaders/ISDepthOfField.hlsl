@@ -2,17 +2,17 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/SharedData.hlsli"
 
-#if defined(HORIZON_FIX)
-#	include "Common/HorizonFix.hlsli"
+#if defined(EXTENDED_HORIZON)
+#	include "Common/ExtendedHorizon.hlsli"
 #endif
 
 namespace DepthOfField
 {
 	// Scene depth above this is sky, which the blur and the fogged variant leave untouched
-#if defined(HORIZON_FIX)
+#if defined(EXTENDED_HORIZON)
 	// Only the depth clear itself: water past the far plane is folded just inside it
-	// (HorizonFix::FoldedDepth) and is blurred and fogged like the water in front of it
-	static const float SkyDepth = HorizonFix::SkyDepthThreshold;
+	// (ExtendedHorizon::FoldedDepth) and is blurred and fogged like the water in front of it
+	static const float SkyDepth = ExtendedHorizon::Enabled() ? ExtendedHorizon::SkyDepthThreshold : 0.999998987;
 #else
 	static const float SkyDepth = 0.999998987;
 #endif

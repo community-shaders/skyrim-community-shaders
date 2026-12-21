@@ -12,7 +12,7 @@ public:
 	virtual std::string GetDisplayName() override { return T("feature.exponential_height_fog.name", "Exponential Height Fog"); }
 	virtual inline std::string GetShortName() override { return "ExponentialHeightFog"; }
 	virtual inline std::string GetFeatureModLink() override { return MakeNexusModURL(MOD_ID); }
-	virtual std::string_view GetCategory() const override { return FeatureCategories::kLighting; }
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kSky; }
 
 	virtual inline std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
@@ -87,7 +87,8 @@ public:
 	 * Drawing only: the volumetric prepass keeps accumulating its temporal history, so the fog is
 	 * already converged when the map closes. CPU-side, so it is not part of the shader-visible Settings.
 	 */
-	bool disableInWorldMap = false;
+	static constexpr bool kDefaultDisableInWorldMap = true;  // Weather fog over map-camera distances hides the map.
+	bool disableInWorldMap = kDefaultDisableInWorldMap;
 
 	Settings GetCommonBufferData() const;
 	/** @brief Reports whether height fog contributes in the current scene. */
