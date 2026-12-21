@@ -116,6 +116,11 @@ The shipped configs:
 | `ray-scene-off` | `ray-scene`'s run with the ray scene off: any pass, resource or line of it fails the run |
 | `ray-scene-unavailable` | the ray scene asked for where it can't run: one line says why, and nothing of it is made; compose it, `guest+ray-scene-unavailable` |
 | `ray-scene-census` | the ray scene's census in the autoloaded save, Whiterun (outskirts and city), Riverwood and Dragonsreach: counts, triangles and the driver's size estimates |
+| `ray-scene-whiterun`, `ray-scene-dragonsreach` | the ray scene's structures in Whiterun's city and in Dragonsreach: everything eligible is built and compacted, and a ray through every pixel agrees with the depth pass (`rayscene.verify=static`) |
+| `ray-scene-drop`, `ray-scene-shift` | compose after one of those two: every seventh structure left out, or the instances misplaced, which the check must report (`VERIFY FAIL static`) |
+| `ray-scene-trip` | the same check in Whiterun, Riverwood and Whiterun again |
+| `ray-scene-budget` | a 16 MB budget in Whiterun: meshes wait for room, and the near field still agrees (`rayscene.verify=budget`) |
+| `ray-scene-menu` | `vram-menu-return` with the ray scene on: its holder rows must be zero at the main menu |
 | `amd-igpu` | any run on the lab PC's AMD integrated GPU (`CS_TEST_ADAPTER`), at 1280x720 with time limits for a slow GPU; compose it last, `native-vulkan+ray-scene+amd-igpu` |
 | `guest-quick`, `native-quick`, `native-d3d12-quick` || a mode with `quick`'s steps ||
 | `agility-whiterun` | native D3D12's Agility SDK route: DLSS on, a coc into Whiterun, two shots; `native-d3d12+agility-whiterun --set env.CS_ORG_D3D12_SIMULATE=win10` makes the device with the shipped SDK as on Windows 10, `win10-old` checks the fallback to native Vulkan |

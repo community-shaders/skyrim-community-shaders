@@ -32,11 +32,12 @@ namespace DCLF::Features::RayScene
 	/** @brief RayScene::Frame, as the shaders read it. RayInstancesCS.hlsl writes it with the instances. */
 	struct FrameRow
 	{
-		float anchor[3] = {};             // the world position the instances are relative to
-		std::uint32_t objectCount = 0;    // instances [0, objectCount) are object slots
-		std::uint32_t stamp = 0;          // the run's
+		float anchor[3] = {};           // the world position the instances are relative to
+		std::uint32_t objectCount = 0;  // instances [0, objectCount) are object slots
+		std::uint32_t stamp = 0;        // the run's
 		std::uint32_t activeInstances = 0;
-		std::uint32_t pad[10] = {};
+		std::uint32_t missingInstances = 0;  // shown, and without a structure
+		std::uint32_t pad[9] = {};
 	};
 	static_assert(sizeof(FrameRow) == 64);
 
@@ -78,14 +79,20 @@ namespace DCLF::Features::RayScene
 		std::vector<BuildRecord> builds;
 		std::vector<std::uint32_t> addressIndices;  // the geometry each of the upload region's addresses is for
 
-		// The agreement pass's, when the run has one.
-		bool verify = false;
-		std::array<float, 16> clipToEye{};  // of the depth pass's camera, by rows
-		std::array<float, 3> eye{};         // relative to the anchor
-		std::array<float, 2> ratio{ 1.0f, 1.0f };
-
 		mutable std::atomic<bool> recorded{ false };  // the top level build was recorded, so the run's work is submitted whole
 		mutable std::atomic<bool> dropped{ false };   // the run was let go without it
+	};
+
+	/** @brief The agreement pass's work in one colour epoch, over the run of the same frame's depth epoch. */
+	struct Check
+	{
+		std::uint32_t stamp = 0;            // the run's
+		std::uint32_t topIndex = 0;         // the run's top level structure
+		std::array<float, 16> clipToEye{};  // of the depth pass's camera, by rows
+		std::array<float, 3> eye{};         // relative to the run's anchor
+		std::array<float, 2> ratio{ 1.0f, 1.0f };
+		mutable std::atomic<bool> recorded{ false };  // its readback was recorded
+		mutable std::atomic<bool> ended{ false };     // the GPU is done with the epoch, or it was let go
 	};
 
 	/** @brief The GPU resources, made once with the scene's. */
@@ -93,19 +100,20 @@ namespace DCLF::Features::RayScene
 	{
 		rhi::Device device;
 		std::uint64_t scratchAlignment = 256;
-		Draws::Versioned rows;       // uint per object slot (Scene::rows)
-		Draws::Versioned instances;  // rhi::PackedRayTracingInstanceDesc per object slot
-		Draws::Versioned top;        // the top level structure's storage, for as many instances
-		std::shared_ptr<org::Buffer> addresses;    // uint2 per geometry: its structure's address, or 0
-		std::shared_ptr<org::Buffer> scratch;      // the bottom level builds', then the top level build's
-		std::shared_ptr<org::Buffer> buildPage;    // where structures are built, until they are compacted
-		std::shared_ptr<org::Buffer> sizes;        // the compacted sizes a batch's builds report
-		std::shared_ptr<org::Buffer> frame;        // FrameRow
+		Draws::Versioned rows;                       // uint per object slot (Scene::rows)
+		Draws::Versioned instances;                  // rhi::PackedRayTracingInstanceDesc per object slot
+		Draws::Versioned top;                        // the top level structure's storage, for as many instances
+		std::shared_ptr<org::Buffer> addresses;      // uint2 per geometry: its structure's address, or 0
+		std::shared_ptr<org::Buffer> scratch;        // the bottom level builds', then the top level build's
+		std::shared_ptr<org::Buffer> buildPage;      // where structures are built, until they are compacted
+		std::shared_ptr<org::Buffer> sizes;          // the compacted sizes a batch's builds report
+		std::shared_ptr<org::Buffer> frame;          // FrameRow
 		std::shared_ptr<org::Buffer> addressUpload;  // host memory, a region per batch
 		std::shared_ptr<org::RunReadback> readback;  // a region per batch: FrameRow, then the sizes
 		std::shared_ptr<org::Buffer> agreement;      // the agreement pass's results. Null without the checks.
 		std::shared_ptr<org::RunReadback> agreementReadback;
 		org::RunSlots<Run> runs;
+		org::RunSlots<Check> checks;
 	};
 
 	/** @brief Install. The buffers and the commit hook. */
@@ -125,9 +133,8 @@ namespace DCLF::Features::RayScene
 	{
 		std::uint32_t geometries = 0;  // the adopted scene's
 		std::uint32_t pending = 0, building = 0, built = 0, compacting = 0, ready = 0, refused = 0;
-		bool overBudget = false;       // something waits for room the budget does not have
-		bool settled = false;          // nothing is out, and nothing more can start
-		std::uint32_t activeInstances = 0;  // the last batch's or check's count
+		bool overBudget = false;                           // something waits for room the budget does not have
+		bool settled = false;                              // nothing is out, and nothing more can start
 		std::uint64_t builtBytes = 0, compactedBytes = 0;  // of the structures that are Ready
 		std::uint64_t arenaUsed = 0, arenaBytes = 0, buildUsed = 0;
 		std::uint32_t releasing = 0;
@@ -135,9 +142,9 @@ namespace DCLF::Features::RayScene
 	};
 	Census TakeCensus();
 
-	/** @brief Render thread. Asks the next commit for a run with the agreement pass. False while one is out. */
+	/** @brief Render thread. Asks the next frame for the agreement pass. False while one is out. */
 	bool AskAgreement();
-	/** @brief Render thread. The words of the agreement run asked for, once the GPU is done with it. A dropped run is asked again. */
+	/** @brief Render thread. The words of the agreement run asked for, once the GPU is done with it. One that did not run is asked again. */
 	std::optional<std::vector<std::uint32_t>> TakeAgreement(const Resources& a_resources);
 
 	inline constexpr std::uint32_t kAgreementCounters = 16, kAgreementSamples = 8, kAgreementSampleWords = 4;

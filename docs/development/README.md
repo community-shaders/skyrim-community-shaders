@@ -7,6 +7,7 @@
 - **[Shader Workflow](./shader-workflow.md)** - Fast shader iteration and deployment
 - **[Writing ORG passes](./org-passes.md)** - How to write and schedule render-graph passes in CS: the pass contract, scheduling, recording ahead and on workers, resources, readback, synchronization rules, worked examples
 - **[View sets](./view-sets.md)** - Drawing every scene object in a set of view bits from your own cameras: registering a set, its pipeline rule, targets, face culls and scheduling
+- **[Ray scene](./ray-scene.md)** - The acceleration structure of the static world: what it holds, how it is built within a budget, and how it is checked
 - **[Shader rules](./shader-rules.md)** - Correctness and performance rules for native-path shaders, per GPU generation: early exits, helper lanes, early depth, constants, descriptor indexing, unwritten reads, waves, precision
 - **[Build speed](./build-speed.md)** - Why incremental builds are fast (unity batches, the render-graph PCH, narrow headers) and the rules that keep them fast
 - **[Nsight Perf](./nsight-perf.md)** - GPU hardware counters per render pass, D3D11 and DXVK/Vulkan backends (Developer Tools, `NVPERF_SUPPORT`, `CS_NVPERF_*`)

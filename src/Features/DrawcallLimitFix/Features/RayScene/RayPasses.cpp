@@ -183,9 +183,7 @@ namespace DCLF::Features::RayScene
 				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
 				if (!run)
 					return;
-				InstanceConstants constants{ .rows = a_recording.Index(a_bindings.rows), .addresses = a_recording.Index(a_bindings.addresses),
-					.placements = run->placementsIndex, .instances = a_recording.Index(a_bindings.instances), .frame = a_recording.Index(a_bindings.frame),
-					.objectCount = run->objectCount, .stamp = run->stamp, .begin = 1 };
+				InstanceConstants constants{ .rows = a_recording.Index(a_bindings.rows), .addresses = a_recording.Index(a_bindings.addresses), .placements = run->placementsIndex, .instances = a_recording.Index(a_bindings.instances), .frame = a_recording.Index(a_bindings.frame), .objectCount = run->objectCount, .stamp = run->stamp, .begin = 1 };
 				std::copy_n(run->anchor.data(), 3, constants.anchor);
 				std::copy_n(run->instanceAnchor.data(), 3, constants.instanceAnchor);
 				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, 1);

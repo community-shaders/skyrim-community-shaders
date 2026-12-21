@@ -46,11 +46,11 @@ namespace DCLF::Features::RayScene
 	/** @brief What one payload's objects need. Immutable. */
 	struct Scene
 	{
-		std::vector<std::uint32_t> rows;                          // by object slot
-		std::vector<std::shared_ptr<const Geometry>> geometries;  // by geometry index. Null for a free index.
+		std::vector<std::uint32_t> rows;                                                 // by object slot
+		std::vector<std::shared_ptr<const Geometry>> geometries;                         // by geometry index. Null for a free index.
 		std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> verdicts{};  // live objects by Classify's answer
-		std::uint32_t geometryCount = 0;                          // those that are not null
-		std::shared_ptr<void> registry;                           // the builder's own state, which the next build goes on from
+		std::uint32_t geometryCount = 0;                                                 // those that are not null
+		std::shared_ptr<void> registry;                                                  // the builder's own state, which the next build goes on from
 	};
 
 	/** @brief Install. a_install runs on the render thread with the adopted scene, or null when the payload goes. */

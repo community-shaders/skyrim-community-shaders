@@ -38,6 +38,7 @@ static const uint kCullDisable = 1u << 0;
 static const uint kFrontCounterClockwise = 1u << 1;
 static const uint kMaskOpaque = 0x01;
 static const uint kActiveInstancesWord = 5;
+static const uint kMissingInstancesWord = 6;
 
 [numthreads(64, 1, 1)] void main(uint a_slot : SV_DispatchThreadID) {
 	RWStructuredBuffer<uint> frame = ResourceDescriptorHeap[FrameIndex];
@@ -49,6 +50,7 @@ static const uint kActiveInstancesWord = 5;
 			frame[3] = ObjectCount;
 			frame[4] = Stamp;
 			frame[kActiveInstancesWord] = 0;
+			frame[kMissingInstancesWord] = 0;
 		}
 		return;
 	}
@@ -63,7 +65,10 @@ static const uint kActiveInstancesWord = 5;
 		StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
 		const uint2 structure = addresses[(row & kGeometryMask) - 1];
 		const DCLFPlacement placement = placements[a_slot];
-		if (any(structure) && placement.Bound.w >= 0.0f) {
+		const bool shown = placement.Bound.w >= 0.0f;
+		if (shown && !any(structure))
+			InterlockedAdd(frame[kMissingInstancesWord], 1);
+		if (shown && any(structure)) {
 			[unroll] for (uint i = 0; i < 3; ++i)
 				instance.Transform[i] = float4(placement.World[i].xyz, placement.World[i].w - InstanceAnchor[i]);
 			// Rays tell front from back in the mesh's own space, the rasterizer on the screen: a mirrored object differs.

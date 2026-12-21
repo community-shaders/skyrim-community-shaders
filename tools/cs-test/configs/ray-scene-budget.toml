@@ -15,11 +15,48 @@ frames = 1
 do = "console"
 arg = "cow Tamriel 5 -1"
 
+# The arrival point varies, so the player is put in one place, with nobody walking through the view.
 [[steps]]
 at = "world-ready"
-frames = 300
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22790"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -3849"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -2972"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 240
 do = "call"
-arg = "rayscene.verify=budget:1"
+arg = "rayscene.verify=budget:35"
 
 [[steps]]
 at = "previous"

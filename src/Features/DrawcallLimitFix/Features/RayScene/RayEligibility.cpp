@@ -43,8 +43,11 @@ namespace DCLF::Features::RayScene
 		if (flags & TreeWind::kObjectTreeAnim)
 			return Refusal::TreeAnimation;
 		const auto& pipeline = a_tables.pipelines[object.pipelineIndex];
+		// The depth pass leaves water out, and it shows what is behind it.
+		if (pipeline.rasterFlags & kRasterWater)
+			return Refusal::Blended;
 		const auto technique = static_cast<Technique>((pipeline.pixelDescriptor >> 24) & 0x3F);
-		if (!(pipeline.rasterFlags & (kRasterEffect | kRasterWater | kRasterParticleShader)) &&
+		if (!(pipeline.rasterFlags & (kRasterEffect | kRasterParticleShader)) &&
 			(technique == Technique::LODLand || technique == Technique::LODLandNoise))
 			return Refusal::LodLand;
 		if (a_tables.streamRow[a_slot] != kNoStreamRow)

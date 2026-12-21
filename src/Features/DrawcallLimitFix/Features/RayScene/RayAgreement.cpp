@@ -40,7 +40,7 @@ namespace DCLF::Features::RayScene
 			std::uint32_t depth = 0, results = 0;
 			std::uint32_t stamp = 0;
 			float nearDistance = kNearDistance;
-			std::uint32_t begin = 0, pad = 0;
+			std::uint32_t begin = 0, frame = 0;
 		};
 		static_assert(sizeof(AgreementConstants) == 112);
 
@@ -59,7 +59,9 @@ namespace DCLF::Features::RayScene
 			kSky,
 			kNearPixels,
 			kNearMatch,
-			kSampleTotal
+			kSampleTotal,
+			kActiveInstances,
+			kMissingInstances
 		};
 
 		struct Ask
@@ -82,13 +84,12 @@ namespace DCLF::Features::RayScene
 		};
 		struct Bindings
 		{
-			org::DeclaredViewToken depth, results;
+			org::DeclaredViewToken depth, results, frame;
 		};
 
 		bool Skips(const Frame& a_frame, const org::PassRecordContext& a_recording)
 		{
-			const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
-			return !run || !run->verify;
+			return !a_frame.state->resources->checks.Find(a_recording.Run());
 		}
 
 		class AgreementPass final : public org::TypedRenderGraphPass<AgreementPass, Frame, Bindings>
@@ -105,7 +106,8 @@ namespace DCLF::Features::RayScene
 				a_builder.AccelerationStructureRead(*state->resources->top);
 				// A trace reads the bottom level structures too, though the shader names only the top level one.
 				a_builder.AccelerationStructureRead(state->resources->buildPage);
-				return { a_builder.ShaderResource(main->nativeDepth).View(), a_builder.UnorderedAccess(state->resources->agreement).View() };
+				return { a_builder.ShaderResource(main->nativeDepth).View(), a_builder.UnorderedAccess(state->resources->agreement).View(),
+					a_builder.ShaderResource(state->resources->frame).View() };
 			}
 			void Revision(std::vector<std::uint64_t>&) const {}
 			Frame Prepare(const Bindings&, const org::PassPrepareContext&) const { return { state, main->width, main->height }; }
@@ -113,12 +115,10 @@ namespace DCLF::Features::RayScene
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
-				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
-				if (!run || !run->verify)
+				const auto check = a_frame.state->resources->checks.Find(a_recording.Run());
+				if (!check)
 					return;
-				AgreementConstants constants{ .clipToEye = run->clipToEye, .eye = run->eye, .top = run->topIndex,
-					.size = { static_cast<std::uint32_t>(a_frame.width * run->ratio[0] + 0.5f), static_cast<std::uint32_t>(a_frame.height * run->ratio[1] + 0.5f) },
-					.depth = a_recording.Index(a_bindings.depth), .results = a_recording.Index(a_bindings.results), .stamp = run->stamp, .begin = 1 };
+				AgreementConstants constants{ .clipToEye = check->clipToEye, .eye = check->eye, .top = check->topIndex, .size = { static_cast<std::uint32_t>(a_frame.width * check->ratio[0] + 0.5f), static_cast<std::uint32_t>(a_frame.height * check->ratio[1] + 0.5f) }, .depth = a_recording.Index(a_bindings.depth), .results = a_recording.Index(a_bindings.results), .stamp = check->stamp, .begin = 1, .frame = a_recording.Index(a_bindings.frame) };
 				const auto dispatch = [&](std::uint32_t a_x, std::uint32_t a_y) {
 					a_frame.state->program->Dispatch(a_recording, std::span(reinterpret_cast<const std::uint32_t*>(&constants), sizeof(constants) / 4), a_x, a_y, 1);
 				};
@@ -157,7 +157,11 @@ namespace DCLF::Features::RayScene
 			static bool SkipsAtExecution(const CopyBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording) { return Skips(a_frame, a_recording); }
 			static void Record(const CopyBindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
+				const auto check = a_frame.state->resources->checks.Find(a_recording.Run());
+				if (!check)
+					return;
 				a_frame.state->resources->agreementReadback->RecordCopy(a_recording.Commands(), 0, 0, a_recording.Resolve(a_bindings.results).GetHandle(), 0, kAgreementWords * 4);
+				check->recorded.store(true, std::memory_order_release);
 			}
 
 		private:
@@ -193,7 +197,7 @@ namespace DCLF::Features::RayScene
 			};
 			need(a_words[kPixels] != 0, "no pixels");
 			need(a_words[kFront] <= kMostFront * a_words[kPixels] / kFrontPixels, "front");
-			need(eligible > 0, "no instances");
+			need(eligible > 0 && a_words[kActiveInstances] > 0, "no instances");
 			need(built > 0, "no structures");
 			need(!a_census.refused, "refused");
 			if (a_ask.budget) {
@@ -203,16 +207,17 @@ namespace DCLF::Features::RayScene
 				need(a_census.arenaBytes + a_census.buildUsed <= BudgetBytes(), "budget");
 			} else {
 				need(built == a_census.geometries, "built");
+				need(!a_words[kMissingInstances], "missing");
 				need(a_census.ready == built, "compacted");
 				need(!a_census.pending, "pending");
 				need(match >= a_ask.leastMatch, "match");
 			}
 			const auto line = fmt::format(
 				"[RayScene] VERIFY {} {}: match {:.2f}% (least {:.2f}%), near match {:.2f}%, bvhFront {} px, edge {} px, rasterOnly {} px, sky {} px of {}; "
-				"instances {} eligible, {} active; blas {} of {} built, {} compacted, {} refused, pendingOverBudget {}; {:.1f} MB built, {:.1f} MB compacted, "
+				"instances {} eligible, {} active, {} missing; blas {} of {} built, {} compacted, {} refused, pendingOverBudget {}; {:.1f} MB built, {:.1f} MB compacted, "
 				"{:.1f} of {:.1f} MB of pages, {:.1f} MB in the build page{}",
 				failed.empty() ? "PASS" : "FAIL", a_ask.budget ? "budget" : "static", match, a_ask.leastMatch, nearMatch, a_words[kFront], a_words[kEdge], a_words[kRasterOnly],
-				a_words[kSky], a_words[kPixels], eligible, a_census.activeInstances, built, a_census.geometries, a_census.ready, a_census.refused, a_census.pending,
+				a_words[kSky], a_words[kPixels], eligible, a_words[kActiveInstances], a_words[kMissingInstances], built, a_census.geometries, a_census.ready, a_census.refused, a_census.pending,
 				a_census.builtBytes / kMB, a_census.compactedBytes / kMB, a_census.arenaUsed / kMB, a_census.arenaBytes / kMB, a_census.buildUsed / kMB, failed);
 			if (failed.empty())
 				logger::info("{}", line);
@@ -220,7 +225,7 @@ namespace DCLF::Features::RayScene
 				logger::error("{}", line);
 		}
 
-		/** @brief Once the structures settled, one run with the agreement pass answers the check. */
+		/** @brief Once the structures settled, one frame with the agreement pass answers the check. */
 		void Commit(const Api::CommitContext& a_commit)
 		{
 			if (a_commit.kind != Api::CommitKind::Depth || !ask)

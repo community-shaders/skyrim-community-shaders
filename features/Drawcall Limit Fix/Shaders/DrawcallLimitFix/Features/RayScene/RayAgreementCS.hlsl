@@ -19,7 +19,7 @@ cbuffer AgreementConstants : register(b0)
 	uint Stamp;
 	float NearDistance;
 	uint Begin;  // 1: clear the results, 0: trace
-	uint Padding;
+	uint FrameIndex;  // StructuredBuffer<uint>: FrameRow in RayStructures.h
 }
 
 // Words of the results. Must match RayAgreement.cpp.
@@ -33,6 +33,8 @@ static const uint kSky = 6;
 static const uint kNearPixels = 7;
 static const uint kNearMatch = 8;
 static const uint kSamples = 9;
+static const uint kActiveInstances = 10;
+static const uint kMissingInstances = 11;
 static const uint kCounters = 16;
 static const uint kSampleCount = 8;
 static const uint kSampleWords = 4;
@@ -56,6 +58,10 @@ float2 NdcOf(int2 a_pixel)
 		const uint word = a_pixel.y * 8 + a_pixel.x;
 		if (word < kCounters + kSampleCount * kSampleWords)
 			results[word] = word == kStamp ? Stamp : 0;
+		if (word == kActiveInstances || word == kMissingInstances) {
+			StructuredBuffer<uint> frame = ResourceDescriptorHeap[FrameIndex];
+			results[word] = frame[5 + word - kActiveInstances];
+		}
 		return;
 	}
 	if (any(a_pixel >= Size))

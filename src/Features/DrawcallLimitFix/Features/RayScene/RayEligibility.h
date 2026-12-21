@@ -15,17 +15,17 @@ namespace DCLF::Features::RayScene
 	/** @brief Why an object is left out. The first rule that refuses it names the reason. */
 	enum class Refusal : std::uint8_t
 	{
-		None,             // the ray scene holds it
-		NotMainView,      // only other views draw it: shadow casters, first person, the volumetric copy
-		NoDraw,           // it has no geometry, or its level draws none of its ranges
-		Blended,          // a decal, a blended or a refracting surface
-		PaletteVertices,  // a skin's bones or a particle system's quads place its vertices
-		TreeAnimation,    // its vertex stage sways it
-		LodLand,          // its vertex stage lowers it around the loaded cells
-		VertexStream,     // its positions are in a second, engine-written stream
-		NotPooled,        // its buffers are not in the geometry pool
-		LodRanges,        // it draws several ranges of its shape
-		AlphaTested,      // its texture cuts holes
+		None,               // the ray scene holds it
+		NotMainView,        // only other views draw it: shadow casters, first person, the volumetric copy
+		NoDraw,             // it has no geometry, or its level draws none of its ranges
+		Blended,            // a decal, a blended or a refracting surface, or water
+		PaletteVertices,    // a skin's bones or a particle system's quads place its vertices
+		TreeAnimation,      // its vertex stage sways it
+		LodLand,            // its vertex stage lowers it around the loaded cells
+		VertexStream,       // its positions are in a second, engine-written stream
+		NotPooled,          // its buffers are not in the geometry pool
+		LodRanges,          // it draws several ranges of its shape
+		AlphaTested,        // its texture cuts holes
 		TooManyGeometries,  // the geometry index is out of numbers (kMaxGeometries)
 		Count
 	};

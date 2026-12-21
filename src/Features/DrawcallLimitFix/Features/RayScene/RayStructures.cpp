@@ -15,8 +15,8 @@
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Render/Direct/Direct.h"
 #include "SceneRenderer/Render/Payload/Uploads.h"
-#include "SceneRenderer/Render/Resources/SceneBuffers.h"
 #include "SceneRenderer/Render/Resources/SceneBufferSet.h"
+#include "SceneRenderer/Render/Resources/SceneBuffers.h"
 #include "SceneRenderer/Settings/Switches.h"
 
 #include "RenderGraph/Fatal.h"
@@ -70,12 +70,12 @@ namespace DCLF::Features::RayScene
 
 		struct Entry
 		{
-			std::shared_ptr<const Geometry> geometry;  // null for a free index
+			std::shared_ptr<const Geometry> geometry;      // null for a free index
 			std::shared_ptr<const GeometryInputs> inputs;  // until it is built
 			State state = State::Pending;
 			Structure current, next;  // next: the compacted one, while Compacting
 			std::uint64_t builtBytes = 0, compactedBytes = 0;
-			float distance = FLT_MAX;   // from the eye to the nearest object with it
+			float distance = FLT_MAX;  // from the eye to the nearest object with it
 		};
 
 		struct Batch
@@ -107,9 +107,9 @@ namespace DCLF::Features::RayScene
 
 			std::shared_ptr<org::Buffer> buildBuffer;
 			Arena buildArena, arena;
-			std::vector<Entry> entries;             // by geometry index
-			std::shared_ptr<const Scene> scene;     // the one entries follow
-			std::vector<std::uint32_t> pending;     // nearest first, once measured
+			std::vector<Entry> entries;              // by geometry index
+			std::shared_ptr<const Scene> scene;      // the one entries follow
+			std::vector<std::uint32_t> pending;      // nearest first, once measured
 			std::vector<std::uint32_t> uncompacted;  // the Built ones
 			std::array<std::optional<Batch>, kRegions> batches;
 			struct Release
@@ -121,7 +121,6 @@ namespace DCLF::Features::RayScene
 			std::uint64_t measureAsked = 0, measured = 0;  // questions for the objects' bounds
 			bool overBudget = false;
 			bool started = false;  // the last commit started a batch
-			std::uint32_t activeInstances = 0;
 		};
 
 		/** @brief The top level structure over one version of its storage. */
@@ -135,10 +134,12 @@ namespace DCLF::Features::RayScene
 			std::uint32_t instances = 0;
 		};
 
+		struct Execution;
 		struct Agreement
 		{
 			bool asked = false;
-			std::shared_ptr<const Run> run;
+			std::shared_ptr<const Execution> execution;  // the depth epoch's, from its commit to the colour epoch's
+			std::shared_ptr<Check> check;
 		};
 
 		// Render thread, except completed.
@@ -181,6 +182,14 @@ namespace DCLF::Features::RayScene
 			}
 		};
 
+		/** @brief Lives as long as the execution of a checked colour epoch. The depth epoch's execution lives as long, so nothing it traces is freed. */
+		struct CheckExecution
+		{
+			std::shared_ptr<const Check> check;
+			std::shared_ptr<const Execution> depth;
+			~CheckExecution() { check->ended.store(true, std::memory_order_release); }
+		};
+
 		bool Completed(std::uint32_t a_stamp) { return g.completed->load(std::memory_order_acquire) >= a_stamp; }
 
 		std::uint32_t DropEvery()
@@ -209,7 +218,10 @@ namespace DCLF::Features::RayScene
 		{
 			rhi::RayTracingGeometryDesc geometry{};
 			rhi::AccelerationStructurePrebuildInfo sizes{};
-			if (!rhi::IsOk(a_device.GetAccelerationStructurePrebuildInfo(TopInputs(geometry, a_instances, a_count), sizes)) || !sizes.resultDataMaxSizeInBytes)
+			const auto inputs = TopInputs(geometry, a_instances, a_count);
+			// Sizes are asked for counts past the buffer's end too. A size query reads no instance, so it names only the first.
+			geometry.instances.instanceBuffer.size = geometry.instances.stride;
+			if (!rhi::IsOk(a_device.GetAccelerationStructurePrebuildInfo(inputs, sizes)) || !sizes.resultDataMaxSizeInBytes)
 				::RenderGraph::Fatal(kOwner, fmt::format("the device gave no sizes for a top level structure of {} instances", a_count));
 			return sizes;
 		}
@@ -406,8 +418,6 @@ namespace DCLF::Features::RayScene
 						std::memcpy(sizes.data(), a_bytes + sizeof(row), batch->builds.size() * kSizeBytes);
 					});
 				const bool ran = !dropped && row.stamp == run.stamp;
-				if (ran)
-					a_world.activeInstances = row.activeInstances;
 				const auto entryOf = [&](const Batch::Item& a_item, State a_state) -> Entry* {
 					auto& entry = a_world.entries[a_item.index];
 					return entry.geometry == a_item.geometry && entry.state == a_state ? &entry : nullptr;
@@ -635,20 +645,37 @@ namespace DCLF::Features::RayScene
 			g.top = std::move(top);
 		}
 
-		void SetCamera(Run& a_run)
+		void SetCamera(Check& a_check, const Run& a_run)
 		{
 			const auto& block = ::Snapshot::FrameCamera::Main();
 			std::array<float, 16> clip{};
 			std::memcpy(clip.data(), &block.GetCameraViewProj(), sizeof(clip));
-			a_run.clipToEye = ::Snapshot::FrameCamera::Inverse(clip);
+			a_check.clipToEye = ::Snapshot::FrameCamera::Inverse(clip);
 			const auto eye = ::Snapshot::FrameCamera::DrawnEye();
-			a_run.eye = { eye.x - a_run.anchor[0], eye.y - a_run.anchor[1], eye.z - a_run.anchor[2] };
+			a_check.eye = { eye.x - a_run.anchor[0], eye.y - a_run.anchor[1], eye.z - a_run.anchor[2] };
 			const auto& ratio = block.GetDynamicResolutionParams1();
-			a_run.ratio = { ratio.x, ratio.y };
+			a_check.ratio = { ratio.x, ratio.y };
+		}
+
+		/** @brief The colour epoch's commit gives the asked check its epoch. */
+		void CommitCheck(const Api::CommitContext& a_commit)
+		{
+			auto depth = std::exchange(g.agreement.execution, nullptr);
+			const auto* resources = Extensions::SceneResourcesOf<Resources>(a_commit.scene, resourcesId);
+			auto* host = RenderGraphRuntime::Get().Host();
+			if (!depth || !resources || !host)
+				return;
+			auto execution = std::make_shared<CheckExecution>();
+			execution->check = g.agreement.check;
+			execution->depth = std::move(depth);
+			a_commit.executionOwners.push_back(std::move(execution));
+			resources->checks.Store(org::host::CurrentRun(*host), std::shared_ptr<const Check>(g.agreement.check));
 		}
 
 		void Commit(const Api::CommitContext& a_commit)
 		{
+			if (a_commit.kind == Api::CommitKind::Colour)
+				CommitCheck(a_commit);
 			if (a_commit.kind != Api::CommitKind::Depth || !g.adopted)
 				return;
 			const auto* resources = Extensions::SceneResourcesOf<Resources>(a_commit.scene, resourcesId);
@@ -694,11 +721,6 @@ namespace DCLF::Features::RayScene
 			run->topScratchBytes = g.top->scratchBytes;
 			std::optional<Batch> batch;
 			Pick(*resources, world, *run, execution->inputs, batch);
-			if (std::exchange(g.agreement.asked, false)) {
-				run->verify = true;
-				SetCamera(*run);
-				g.agreement.run = run;
-			}
 			if (batch) {
 				batch->run = run;
 				world.batches[run->region] = std::move(batch);
@@ -707,6 +729,15 @@ namespace DCLF::Features::RayScene
 			execution->world = g.world;
 			execution->top = g.top;
 			execution->completed = g.completed;
+			// A frame whose colour epoch never came is asked again.
+			const bool lost = std::exchange(g.agreement.execution, nullptr) != nullptr;
+			if (std::exchange(g.agreement.asked, false) || lost) {
+				g.agreement.check = std::make_shared<Check>();
+				g.agreement.check->stamp = run->stamp;
+				g.agreement.check->topIndex = run->topIndex;
+				SetCamera(*g.agreement.check, *run);
+				g.agreement.execution = execution;
+			}
 			a_commit.executionOwners.push_back(std::move(execution));
 			resources->runs.Store(org::host::CurrentRun(*host), std::shared_ptr<const Run>(run));
 		}
@@ -729,22 +760,23 @@ namespace DCLF::Features::RayScene
 		}
 
 		namespace H = ::Snapshot::Holders;
-		[[maybe_unused]] const bool g_structureHolders = H::Register({ .name = "DCLF.RayScene.Structures", .bound = H::Bound::World, .side = H::Side::Render,
-			.count = [] {
-				const auto census = TakeCensus();
-				return H::Count{ .items = census.building + census.built + census.compacting + census.ready, .bytes = census.arenaUsed + census.buildUsed };
-			},
-			.holds = "a bottom level acceleration structure of the ray scene", .end = &EndWorld, .endSide = H::Side::Render, .order = H::EndOrder::IndirectDraws });
-		[[maybe_unused]] const bool g_geometryHolders = H::Register({ .name = "DCLF.RayScene.Geometries", .bound = H::Bound::World, .side = H::Side::Any,
-			.count = [] { return H::Count{ .items = H::Live<Geometry>::Alive() }; },
-			.holds = "a distinct geometry of the ray scene, with its vertex and index ranges until it is built", .end = &EndWorld, .endSide = H::Side::Render,
+		[[maybe_unused]] const bool g_structureHolders = H::Register({ .name = "DCLF.RayScene.Structures", .bound = H::Bound::World, .side = H::Side::Render, .count = [] {
+																		  const auto census = TakeCensus();
+																		  return H::Count{ .items = census.building + census.built + census.compacting + census.ready, .bytes = census.arenaUsed + census.buildUsed };
+																	  },
+			.holds = "a bottom level acceleration structure of the ray scene",
+			.end = &EndWorld,
+			.endSide = H::Side::Render,
 			.order = H::EndOrder::IndirectDraws });
-		[[maybe_unused]] const bool g_pageHolders = H::Register({ .name = "DCLF.RayScene.Pages", .bound = H::Bound::World, .side = H::Side::Render,
-			.count = [] {
-				const auto census = TakeCensus();
-				return H::Count{ .items = census.arenaBytes ? (census.arenaBytes + kPageBytes - 1) / kPageBytes : 0, .bytes = census.arenaBytes };
-			},
-			.holds = "a page of compacted acceleration structures", .end = &EndWorld, .endSide = H::Side::Render, .order = H::EndOrder::IndirectDraws });
+		[[maybe_unused]] const bool g_geometryHolders = H::Register({ .name = "DCLF.RayScene.Geometries", .bound = H::Bound::World, .side = H::Side::Any, .count = [] { return H::Count{ .items = H::Live<Geometry>::Alive() }; }, .holds = "a distinct geometry of the ray scene, with its vertex and index ranges until it is built", .end = &EndWorld, .endSide = H::Side::Render, .order = H::EndOrder::IndirectDraws });
+		[[maybe_unused]] const bool g_pageHolders = H::Register({ .name = "DCLF.RayScene.Pages", .bound = H::Bound::World, .side = H::Side::Render, .count = [] {
+																	 const auto census = TakeCensus();
+																	 return H::Count{ .items = census.arenaBytes ? (census.arenaBytes + kPageBytes - 1) / kPageBytes : 0, .bytes = census.arenaBytes };
+																 },
+			.holds = "a page of compacted acceleration structures",
+			.end = &EndWorld,
+			.endSide = H::Side::Render,
+			.order = H::EndOrder::IndirectDraws });
 	}
 
 	rhi::AccelerationStructureBuildInputs BottomInputs(rhi::RayTracingGeometryDesc& a_geometry)
@@ -788,11 +820,21 @@ namespace DCLF::Features::RayScene
 				continue;
 			++census.geometries;
 			switch (entry.state) {
-			case State::Pending: ++census.pending; break;
-			case State::Building: ++census.building; break;
-			case State::Built: ++census.built; break;
-			case State::Compacting: ++census.compacting; break;
-			case State::Refused: ++census.refused; break;
+			case State::Pending:
+				++census.pending;
+				break;
+			case State::Building:
+				++census.building;
+				break;
+			case State::Built:
+				++census.built;
+				break;
+			case State::Compacting:
+				++census.compacting;
+				break;
+			case State::Refused:
+				++census.refused;
+				break;
 			case State::Ready:
 				++census.ready;
 				census.builtBytes += entry.builtBytes;
@@ -803,7 +845,6 @@ namespace DCLF::Features::RayScene
 		if (world.scene)
 			census.verdicts = world.scene->verdicts;
 		census.overBudget = world.overBudget;
-		census.activeInstances = world.activeInstances;
 		census.arenaUsed = world.arena.Used();
 		census.arenaBytes = world.arena.Bytes();
 		census.buildUsed = world.buildArena.Used();
@@ -818,7 +859,7 @@ namespace DCLF::Features::RayScene
 	bool AskAgreement()
 	{
 		using namespace StructureSet;
-		if (g.agreement.asked || g.agreement.run)
+		if (g.agreement.asked || g.agreement.check)
 			return false;
 		g.agreement.asked = true;
 		return true;
@@ -827,18 +868,15 @@ namespace DCLF::Features::RayScene
 	std::optional<std::vector<std::uint32_t>> TakeAgreement(const Resources& a_resources)
 	{
 		using namespace StructureSet;
-		const auto& run = g.agreement.run;
-		if (!run)
-			return std::nullopt;
-		const bool dropped = run->dropped.load(std::memory_order_acquire);
-		if (!dropped && !Completed(run->stamp))
+		const auto check = g.agreement.check;
+		if (!check || !check->ended.load(std::memory_order_acquire))
 			return std::nullopt;
 		std::vector<std::uint32_t> words(kAgreementWords, 0);
-		if (!dropped)
+		const bool recorded = check->recorded.load(std::memory_order_acquire);
+		if (recorded)
 			a_resources.agreementReadback->ReadRegion(0, [&](const std::byte* a_bytes) { std::memcpy(words.data(), a_bytes, words.size() * 4); });
-		const bool ran = !dropped && words[0] == run->stamp;
-		g.agreement.run.reset();
-		if (ran)
+		g.agreement.check.reset();
+		if (recorded && words[0] == check->stamp)
 			return words;
 		g.agreement.asked = true;
 		return std::nullopt;

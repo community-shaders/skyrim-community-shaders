@@ -18,7 +18,7 @@ arg = "coc WhiterunDragonsreach"
 at = "world-ready"
 frames = 300
 do = "call"
-arg = "rayscene.verify=static:1"
+arg = "rayscene.verify=static:65"
 
 [[steps]]
 at = "previous"

@@ -787,6 +787,26 @@
 			"description": "the most video memory the acceleration structures may take, in MiB (default 512)"
 		},
 		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "N: the ray scene leaves out every Nth geometry's structure, so its agreement check must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene's instances are placed one anchor cell off, so its agreement check must fail"
+		},
+		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_SMOKE_FLIP",
 			"key": "",
 			"type": "bool",
