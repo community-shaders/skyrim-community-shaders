@@ -45,9 +45,16 @@ void Skin::DataLoaded()
 	Invalidate(true);
 }
 
+void Skin::ClearShaderCache()
+{
+	std::lock_guard lock(mutex);
+	SkinPaint::Reload();
+}
+
 void Skin::ReloadResources()
 {
 	std::lock_guard lock(mutex);
+	SkinPaint::Reload();
 	SkinCharacters::Reload();
 	Invalidate(true);
 	editor.thumbnailKey.clear();
@@ -239,6 +246,7 @@ void Skin::Prepare(GeometryEntry& a_entry, const SkinCharacters::State& a_state)
 void Skin::Prepass()
 {
 	std::lock_guard lock(mutex);
+	paintMask = nullptr;
 	SkinPaint::Prepass(settings.EnableSkin);
 	const auto characters = SkinCharacters::Get();
 	RestoreSampler();
@@ -329,7 +337,7 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	PerGeometryData data{};
 	data.profile = MakeData(Resolve({}, settings.DefaultProfile), false);
 	data.profile.skinParams.w = 0;
-	const bool overlay = a_pass && SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty);
+	const auto overlay = a_pass ? SkinSurfaces::RaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty) : std::nullopt;
 	paintMask = nullptr;
 	if (settings.EnableSkin)
 		SkinPaint::Bind(a_pass, overlay, data.paint, paintMask);
@@ -379,7 +387,7 @@ void Skin::SetShaderResources(ID3D11DeviceContext* a_context)
 	}
 	if (paintMask || paintMaskBound) {
 		auto* mask = paintMask.get();
-		a_context->PSSetShaderResources(107, 1, &mask);
+		a_context->PSSetShaderResources(59, 1, &mask);
 		paintMaskBound = mask != nullptr;
 	}
 	if (pendingViews[2] && detailSampler) {

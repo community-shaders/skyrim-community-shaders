@@ -3,6 +3,7 @@
 
 #include "Common/BRDF.hlsli"
 #include "Common/Color.hlsli"
+#include "Common/ColorManagement.hlsli"
 #include "Common/LightDisk.hlsli"
 #include "Common/LightingCommon.hlsli"
 #include "Common/Math.hlsli"
@@ -39,7 +40,7 @@ namespace Skin
 #endif
 #if defined(CS_SKIN_SHADING)
 	Texture2D<float4> TexSkinDetailNormal : register(t72);
-	Texture2D<float4> PaintMask : register(t107);
+	Texture2D<float4> PaintMask : register(t59);
 
 	// RaceMenu already blends overlay geometry by texture and slider alpha.
 	// Fade the additional reflection at faint edges without squaring opacity.

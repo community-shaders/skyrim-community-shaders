@@ -10,18 +10,18 @@ class Clip{
 for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice(2)]){
  const f=Object.assign(new Clip(),{_y:372.45,_visible:false,buttonPanel:{_y:96},presetPanel:{_y:124},currentSelectionLeft:{},currentSelectionRight:{},_sliderCount:4,UpdateSelection(){},onAccept(){m.ShowColorField(false);},onCancel(){m.ShowColorField(false);},handleInput(){return 'native'}});
  let saved={},log=[],id,temp;
- const m={colorField:f,itemList:{entryList:[{sliderID:7,position:9}]},ShowColorField(open,args){f._visible=open;f._currentSlider=0;if(open)f.entry=args.entry},pmBridge(op,x,y){
+ const m={pmRoughness:"Test R",pmMetallic:"Test M",colorField:f,itemList:{entryList:[{sliderID:7,position:9}]},ShowColorField(open,args){f._visible=open;f._currentSlider=0;if(open)f.entry=args.entry},pmBridge(op,x,y){
  log.push(op);if(op==='begin'){id=x+'-'+y;temp=null;return saved[id]??5050}
  if(op==='preview')temp=101*x+y;if(op==='accept'&&temp!=null)saved[id]=temp;
  }};
- let fail=false,ops=[],paths=[];
+ let bridgeResult=0,fail=false,ops=[],paths=[];
  const cg={
   SavePreset(path,json){assert.equal(this,cg);ops.push(['save',path,json]);return fail},
   LoadPreset(path,data,json){assert.equal(this,cg);data.marker=42;ops.push(['load',path,json]);return fail},
   ReadPreset(){ops.push(['preview']);return false}
  };
  const original=m.pmBridge;
- m.pmBridge=function(op,path,y){if(op==='savePreset'||op==='loadPreset')paths.push([op,path]);return original(op,path,y)};
+ m.pmBridge=function(op,path,y){if(op==='savePreset'||op==='loadPreset'){paths.push([op,path]);return bridgeResult}return original(op,path,y)};
  const host={_parent:m,stop(){},TextFormat:function(){},_global:{skse:{plugins:{CharGen:cg}}}};
  vm.runInNewContext(fs.readFileSync(file,'utf8'),host,{timeout:1500});
  assert.equal(log[0],'ready');
@@ -33,6 +33,15 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  assert.equal(cg.SavePreset(path,true),false);assert.equal(cg.LoadPreset(path,data,true),false);
  assert.equal(data.marker,42);assert.deepEqual(paths,[['savePreset',path],['loadPreset',path]]);
  assert.equal(ops.length,7);
+ for (bridgeResult of [-1,undefined]) {
+   assert.equal(cg.SavePreset(path,true),true);
+   assert.equal(cg.LoadPreset(path,data,true),true);
+ }
+ bridgeResult=3;
+ assert.equal(cg.SavePreset(path,true),false);
+ assert.equal(cg.LoadPreset(path,data,true),false);
+ assert.equal(f.pmRows.row0.title.text,'Test R');
+ assert.equal(f.pmRows.row1.title.text,'Test M');
  const p=f.pmRows,key=navEquivalent=>f.handleInput({navEquivalent,value:'keyDown'});
  assert.equal(p.row0.hit.draws.length,71);
  for(let t of [7,256,257,258,259]){

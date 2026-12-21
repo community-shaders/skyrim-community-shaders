@@ -1,3 +1,4 @@
+#include "Serialization.h"
 #include "Deferred.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
@@ -150,6 +151,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				Feature::ForEachLoadedFeature("DataLoaded", [](Feature* feature) { feature->DataLoaded(); });
 
+				Serialization::Install();
 				NativeMenu::Register();
 			}
 

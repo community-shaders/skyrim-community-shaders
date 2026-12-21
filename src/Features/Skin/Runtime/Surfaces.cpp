@@ -75,40 +75,25 @@ namespace SkinSurfaces
 		return !SkinTexturePath(material->textureSet.get()).empty();
 	}
 
-	bool IsRaceMenuOverlay(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty* a_property)
+	std::optional<SkinPaint::LayerID> RaceMenuOverlay(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty* a_property)
 	{
 		if (!a_geometry || !a_property || !a_property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned))
-			return false;
+			return {};
 		const auto* material = a_property->material;
 		using Feature = RE::BSShaderMaterial::Feature;
 		if (!material || material->GetType() != RE::BSShaderMaterial::Type::kLighting ||
 			(material->GetFeature() != Feature::kFaceGen && material->GetFeature() != Feature::kFaceGenRGBTint))
-			return false;
+			return {};
 		const auto* alpha = a_geometry->GetGeometryRuntimeData().alphaProperty.get();
 		if (!alpha || !alpha->GetAlphaBlending())
-			return false;
+			return {};
 		const auto* geometryName = a_geometry->name.c_str();
 		if (!geometryName)
-			return false;
-		std::string_view name = geometryName;
-		static constexpr std::array<std::string_view, 5> parts{ "Body", "Hands", "Feet", "Face", "Hair" };
-		const auto separator = name.find(" [");
-		// BSFixedString can retain another caller's casing, even across slots on the same actor.
-		if (separator == std::string_view::npos || std::ranges::none_of(parts, [&](auto part) {
-				return part.size() == separator && _strnicmp(name.data(), part.data(), separator) == 0;
-			}))
-			return false;
-		name.remove_prefix(separator + 2);
-		if (name.size() >= 4 && _strnicmp(name.data(), "SOvl", 4) == 0)
-			name.remove_prefix(4);
-		else if (name.size() >= 3 && _strnicmp(name.data(), "Ovl", 3) == 0)
-			name.remove_prefix(3);
-		else
-			return false;
-		if (!name.ends_with("]"))
-			return false;
-		name.remove_suffix(1);
-		return !name.empty() && name.find_first_not_of("0123456789") == std::string_view::npos;
+			return {};
+		auto layer = SkinPaint::LayerID::parse(geometryName);
+		if (!layer || layer->part == SkinPaint::Part::Tint)
+			return {};
+		return layer;
 	}
 
 	bool IsHead(RE::BSGeometry* a_geometry)

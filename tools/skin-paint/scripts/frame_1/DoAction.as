@@ -75,8 +75,8 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
             a.drag = -1;
         };
     };
-    p.make(0,"Roughness");
-    p.make(1,"Metallic");
+    p.make(0,menu.pmRoughness);
+    p.make(1,menu.pmMetallic);
     p.paint = function() {
         var i = 0; while (i<2) {
             var row = this["row"+i];
@@ -226,14 +226,16 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
             cg.SavePreset = function(path,json) {
                 var failed = this.pmSaveOriginal(path,json);
                 if (!failed && json && path.substring(path.length-6,path.length).toLowerCase() == ".jslot") {
-                    this.pmOwner.pmBridge("savePreset",path);
+                    var count = this.pmOwner.pmBridge("savePreset",path);
+                    if (count == undefined || count < 0) return true;
                 }
                 return failed;
             };
             cg.LoadPreset = function(path,data,json) {
                 var failed = this.pmLoadOriginal(path,data,json);
                 if (!failed && json && path.substring(path.length-6,path.length).toLowerCase() == ".jslot") {
-                    this.pmOwner.pmBridge("loadPreset",path);
+                    var count = this.pmOwner.pmBridge("loadPreset",path);
+                    if (count == undefined || count < 0) return true;
                 }
                 return failed;
             };

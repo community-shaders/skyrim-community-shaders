@@ -41,6 +41,7 @@ struct Skin : Feature
 	void SetupResources() override;
 	void DataLoaded() override;
 	void GameReset() override;
+	void ClearShaderCache() override;
 	void DrawMaterialEditor();
 	/// Page header subtitle and right-aligned page actions, drawn by the CS Editor beside the page title.
 	std::string GetEditorSubtitle();

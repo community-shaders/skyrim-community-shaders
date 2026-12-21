@@ -207,7 +207,11 @@ void EvaluateLighting(DirectContext context, MaterialProperties material,
 #endif
 }
 
-void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, inout MaterialProperties material, float2 uv)
+void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context,
+#if defined(CS_SKIN_SHADING)
+	inout
+#endif
+	MaterialProperties material, float2 uv)
 {
 #if defined(CS_SKIN_SHADING)
 	lobeWeights = (IndirectLobeWeights)0;
