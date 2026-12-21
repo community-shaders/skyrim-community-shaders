@@ -23,6 +23,9 @@ struct RuntimeDynamicLOD : Feature
 				T("feature.runtime_dynamic_lod.key_feature_4", "Fixes the large reference bugs that leave LOD visible on top of full models") } };
 	}
 
+	/** @brief Off until the user turns it on: it writes LOD into the Data folder and patches the engine. */
+	virtual bool IsDisabledByDefault() const override { return true; }
+
 	virtual void DrawSettings() override;
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;

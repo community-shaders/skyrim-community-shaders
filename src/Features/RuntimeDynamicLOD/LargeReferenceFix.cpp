@@ -158,5 +158,5 @@ bool LargeReferenceFix::Install()
 	// With only one of the two in place, the references would be on neither list.
 	if (AddReference::func.address())
 		stl::detour_thunk<RemoveReference>(remove);
-	return true;
+	return AddReference::func.address() && RemoveReference::func.address();
 }
