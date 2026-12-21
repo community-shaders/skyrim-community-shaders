@@ -128,6 +128,21 @@ struct MaterialProperties
 #endif
 };
 
+#if defined(PBR_MATO)
+struct ProjectedLayer
+{
+	MaterialProperties material;
+	float3 normal;
+	float weight;
+	float3 diffuse;
+	float3 specular;
+#	if defined(WETNESS_EFFECTS)
+	float3 wetNormal;
+	float wetRoughness;
+#	endif
+};
+#endif
+
 float ShininessToRoughness(float shininess)
 {
 	return pow(abs(2.0 / (shininess + 2.0)), 0.25);
