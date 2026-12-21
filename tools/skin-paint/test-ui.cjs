@@ -56,7 +56,11 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  assert.equal(ops.length,8);
  for (bridgeResult of [-1,undefined]) {
    assert.equal(cg.SavePreset(path,true),true);
-   assert.equal(cg.LoadPreset(path,data,true),true);
+   const loaded={};
+   assert.equal(cg.LoadPreset(path,loaded,true),false);
+   assert.equal(loaded.marker,42);assert.deepEqual(paths.at(-1),['finishPreset']);
+   assert.equal(cg.LoadPreset('a.slot',{},false),false);
+   assert.equal(log.at(-1),'clearPreset');
  }
  bridgeResult=3;
  assert.equal(cg.SavePreset(path,true),false);

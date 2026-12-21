@@ -313,17 +313,12 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
                 var managed = json && path.substring(path.length-6,path.length).toLowerCase() == ".jslot";
                 if (managed && typeof(owner.pmBridge("prepareLoad",path)) != "string") return true;
                 var failed = this.pmLoadOriginal(path,data,json);
+                // CharGen owns the appearance result. The bridge reports paint errors separately.
                 if (managed) {
-                    if (failed) {
-                        owner.pmBridge("abortPreset");
-                        return true;
-                    }
-                    var count = owner.pmBridge("finishPreset");
-                    return count == undefined || count < 0;
-                }
-                if (!failed && !json && path.substring(path.length-5,path.length).toLowerCase() == ".slot") {
-                    var cleared = owner.pmBridge("clearPreset");
-                    if (cleared == undefined || cleared < 0) return true;
+                    if (failed) owner.pmBridge("abortPreset");
+                    else owner.pmBridge("finishPreset");
+                } else if (!failed && !json && path.substring(path.length-5,path.length).toLowerCase() == ".slot") {
+                    owner.pmBridge("clearPreset");
                 }
                 return failed;
             };
