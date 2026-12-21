@@ -210,7 +210,7 @@ namespace DCLF::Features::RayScene
 				TopBindings bindings{};
 				bindings.instances = a_builder.AccelerationStructureBuildInput(*resources.instances).Resource();
 				a_builder.AccelerationStructureRead(resources.buildPage);
-				bindings.scratch = a_builder.AccelerationStructureBuildOutput(resources.scratch).Resource();
+				bindings.scratch = a_builder.AccelerationStructureBuildOutput(*resources.topScratch).Resource();
 				a_builder.AccelerationStructureBuild(*resources.top);
 				return bindings;
 			}

@@ -240,14 +240,18 @@ namespace DCLF::Features::RayScene
 			made->rows = Draws::MakeVersioned(a_setup.StructuredBuffer(slots, 4, "RayScene::Rows"), { .extent = { 0, 4, 4 } });
 			const auto instances = a_setup.StructuredBuffer(slots, sizeof(rhi::PackedRayTracingInstanceDesc), "RayScene::Instances", true);
 			made->instances = Draws::MakeVersioned(instances, { .extent = { 0, sizeof(rhi::PackedRayTracingInstanceDesc), sizeof(rhi::PackedRayTracingInstanceDesc) } });
-			// The driver's size grows with the count, not in proportion: a fixed part and the steepest share seen cover every count.
+			// The driver's sizes grow with the count, not in proportion: a fixed part and the steepest share seen cover every count.
 			const auto handle = instances->GetAPIResource().GetHandle();
-			const std::uint64_t fixed = (TopSizes(device, handle, 1).resultDataMaxSizeInBytes + 0xFFFF) & ~0xFFFFull;
-			std::uint64_t share = 1;
-			for (std::uint32_t count = 1024; count <= (1u << 20); count *= 2)
-				share = std::max(share, (TopSizes(device, handle, count).resultDataMaxSizeInBytes + count - 1) / count);
-			share = (share + 255) & ~255ull;
-			made->top = Draws::MakeVersioned(MakeBuffer("RayScene::Tlas", fixed + share * slots, rhi::HeapType::DeviceLocal, true, true), { .extent = { fixed, share, 0 } });
+			const auto bufferFor = [&](const char* a_name, std::uint64_t rhi::AccelerationStructurePrebuildInfo::* a_size, bool a_structures) {
+				const std::uint64_t fixed = (TopSizes(device, handle, 1).*a_size + 0xFFFF) & ~0xFFFFull;
+				std::uint64_t share = 1;
+				for (std::uint32_t count = 1024; count <= (1u << 20); count *= 2)
+					share = std::max(share, (TopSizes(device, handle, count).*a_size + count - 1) / count);
+				share = (share + 255) & ~255ull;
+				return Draws::MakeVersioned(MakeBuffer(a_name, fixed + share * slots, rhi::HeapType::DeviceLocal, true, a_structures), { .extent = { fixed, share, 0 } });
+			};
+			made->top = bufferFor("RayScene::Tlas", &rhi::AccelerationStructurePrebuildInfo::resultDataMaxSizeInBytes, true);
+			made->topScratch = bufferFor("RayScene::TlasScratch", &rhi::AccelerationStructurePrebuildInfo::scratchDataSizeInBytes, false);
 			made->addresses = a_setup.StructuredBuffer(kMaxGeometries, kAddressBytes, "RayScene::Addresses");
 			made->scratch = MakeBuffer("RayScene::Scratch", kScratchBytes, rhi::HeapType::DeviceLocal, true);
 			made->buildPage = MakeBuffer("RayScene::BuildPage", BuildPageBytes(), rhi::HeapType::DeviceLocal, true, true);
@@ -259,8 +263,8 @@ namespace DCLF::Features::RayScene
 				made->agreement = a_setup.StructuredBuffer(kAgreementWords, 4, "RayScene::Agreement", true);
 				made->agreementReadback = org::RunReadback::CreateRegions("RayScene::AgreementReadback", kAgreementWords * 4, 1, ::RenderGraph::FatalHandler(kOwner));
 			}
-			logger::info("[RayScene] made for {} object slots: {:.1f} MB of top level structure, a {} MB build page and up to {} MB of compacted structures", slots,
-				(fixed + share * slots) / 1048576.0, BuildPageBytes() >> 20, ArenaLimit() >> 20);
+			logger::info("[RayScene] made for {} object slots: {:.1f} MB of top level structure and {:.1f} MB of its scratch memory, a {} MB build page and up to {} MB of compacted structures", slots,
+				made->top->Current()->buffer->GetSize() / 1048576.0, made->topScratch->Current()->buffer->GetSize() / 1048576.0, BuildPageBytes() >> 20, ArenaLimit() >> 20);
 			return made;
 		}
 
@@ -275,14 +279,14 @@ namespace DCLF::Features::RayScene
 		void Require(const Api::SceneResourcesRequirements& a_requirements)
 		{
 			const auto& made = a_requirements.State<Resources>();
-			Draws::UnitGroup{}.Add(made.rows).Add(made.instances).Add(made.top).Require(a_requirements.build, a_requirements.objectRows);
+			Draws::UnitGroup{}.Add(made.rows).Add(made.instances).Add(made.top).Add(made.topScratch).Require(a_requirements.build, a_requirements.objectRows);
 		}
 
 		/** @brief The object slots every buffer of the adopted set holds. */
 		std::uint32_t SlotsOf(const Resources& a_resources, const Draws::NamedVersions& a_adopted)
 		{
 			return static_cast<std::uint32_t>(std::min({ Draws::NamedUnits(a_adopted, a_resources.rows), Draws::NamedUnits(a_adopted, a_resources.instances),
-				Draws::NamedUnits(a_adopted, a_resources.top) }));
+				Draws::NamedUnits(a_adopted, a_resources.top), Draws::NamedUnits(a_adopted, a_resources.topScratch) }));
 		}
 
 		rhi::RayTracingGeometryDesc TrianglesOf(const GeometryKey& a_key, const GeometryInputs& a_inputs)
@@ -618,7 +622,7 @@ namespace DCLF::Features::RayScene
 				return;
 			auto device = a_resources.device;
 			const auto sizes = TopSizes(device, a_commit.adopted.Of(a_resources.instances).version->buffer->GetAPIResource().GetHandle(), a_slots);
-			if (sizes.resultDataMaxSizeInBytes > version.bytes || sizes.scratchDataSizeInBytes > kScratchBytes)
+			if (sizes.resultDataMaxSizeInBytes > version.bytes || sizes.scratchDataSizeInBytes > a_commit.adopted.Of(a_resources.topScratch).bytes)
 				::RenderGraph::Fatal(kOwner, fmt::format("a top level structure of {} instances takes {} bytes and {} of scratch, more than was made for it", a_slots,
 												 sizes.resultDataMaxSizeInBytes, sizes.scratchDataSizeInBytes));
 			auto top = std::make_shared<Top>();

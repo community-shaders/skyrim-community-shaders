@@ -103,8 +103,9 @@ namespace DCLF::Features::RayScene
 		Draws::Versioned rows;                       // uint per object slot (Scene::rows)
 		Draws::Versioned instances;                  // rhi::PackedRayTracingInstanceDesc per object slot
 		Draws::Versioned top;                        // the top level structure's storage, for as many instances
+		Draws::Versioned topScratch;                 // its build's. AMD's D3D12 driver wants nearly as much as the structure
 		std::shared_ptr<org::Buffer> addresses;      // uint2 per geometry: its structure's address, or 0
-		std::shared_ptr<org::Buffer> scratch;        // the bottom level builds', then the top level build's
+		std::shared_ptr<org::Buffer> scratch;        // the bottom level builds'
 		std::shared_ptr<org::Buffer> buildPage;      // where structures are built, until they are compacted
 		std::shared_ptr<org::Buffer> sizes;          // the compacted sizes a batch's builds report
 		std::shared_ptr<org::Buffer> frame;          // FrameRow
