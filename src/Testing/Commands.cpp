@@ -26,6 +26,7 @@
 #	include "FlickerScope/FlickerScope.h"
 #	include "Features/Upscaling.h"
 #	include "Globals.h"
+#	include "Input/CursorGate.h"
 #	include "Input/InputThread.h"
 #	include "Menu.h"
 #	include "Profiler.h"
@@ -847,7 +848,7 @@ namespace Testing
 			} else if (a_arg == "background") {
 				done = ::SetForegroundWindow(::GetShellWindow());
 			} else if (a_arg == "foreground") {
-				done = ::SetForegroundWindow(window);
+				done = Input::CursorGate::TakeForeground();
 			} else if (std::sscanf(a_arg.c_str(), "%ux%u", &width, &height) == 2 && width && height) {
 				// The client area at that size, the frame around it as the window's style draws it.
 				RECT rect{ 0, 0, static_cast<LONG>(width), static_cast<LONG>(height) };
