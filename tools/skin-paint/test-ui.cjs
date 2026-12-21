@@ -92,7 +92,26 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  const tick=n=>{for(let i=0;i<n;i++)f.pmTimer.onEnterFrame()};
  tick(120);assert.equal(p.active,false);mapping=true;tick(6);
  assert.equal(p.active,true);assert.equal(id,'7-4');
- editing=false;tick(6);assert.equal(p.active,true);assert.equal(editing,true);f.onCancel();
+ editing=false;tick(6);assert.equal(p.active,false);assert.equal(editing,false);f.onCancel();
+ // RaceMenu can reuse the same entry object between the final tick and Accept.
+ for(const t of [7,256,257,258,259]){
+   const entry={tintType:t,tintIndex:8};
+   m.ShowColorField(true,{entry});
+   const hit=p.row1.hit;
+   hit._xmouse=138;hit.onPress();entry.tintIndex=9;f.onAccept();
+   assert.equal(log.at(-1),'cancel');assert.equal(saved[t+'-8'],undefined);
+   m.ShowColorField(true,{entry});key('up');key('right');entry.tintType=2;
+   tick(6);assert.equal(p.active,false);assert.equal(log.at(-1),'cancel');f.onCancel();
+ }
+ m.ShowColorField(true,{entry:{tintType:258}});assert.equal(p.active,false);f.onCancel();
+ m.ShowColorField(true,{entry:{tintType:7}});p.set(0,17);
+ m.itemList.entryList[0].position=3;f.onAccept();assert.equal(log.at(-1),'cancel');
+ m.itemList.entryList=[];m.ShowColorField(true,{entry:{tintType:7}});assert.equal(p.active,false);f.onCancel();
+ m.ShowColorField(true,{entry:{tintType:1}});assert.equal(id,'1-0');f.onCancel();
+ m.ShowColorField(true,{entry:{tintType:258,tintIndex:0}});
+ for(const [navEquivalent,value] of [['up','keyDown'],['up','keyDown'],['right','keyHold'],['gamepad_R2','keyDown']])
+   assert.equal(f.handleInput({navEquivalent,value}),true);
+ assert.equal(p.row1.num.text,'0.11');f.onCancel();
  mapping=false;m.ShowColorField(true,{entry:{tintType:7,tintIndex:5}});
  f.onCancel();mapping=true;tick(120);assert.equal(p.active,false);
  mapping=false;m.ShowColorField(true,{entry:{tintType:7,tintIndex:6}});

@@ -35,10 +35,13 @@ namespace SkinPaint
 		}
 
 		constexpr size_t tintTypeCount = 15;
-		TintSlots MapTints(const auto* list)
+		TintSlots MapTints(RE::PlayerCharacter* player, const auto* list)
 		{
 			TintSlots lookup;
 			if (list && list->size() <= 4096) {
+				const auto* race = player->GetRace();
+				const auto* base = player->GetActorBase();
+				const Appearance owner{ race ? race->GetFormID() : 0, static_cast<uint32_t>(base ? base->GetSex() : RE::SEX::kNone) };
 				std::array<int, tintTypeCount> counts{};
 				for (unsigned i = 0; i < list->size(); ++i) {
 					auto* tint = (*list)[i];
@@ -49,7 +52,7 @@ namespace SkinPaint
 						continue;
 					const char* name = tint->texture ? tint->texture->textureName.c_str() : nullptr;
 					lookup.emplace(TintKey{ int(type), counts[type]++ },
-						TintSlot{ i, reinterpret_cast<uintptr_t>(tint), static_cast<uint8_t>(type), TintTexture(name ? name : "") });
+						TintSlot{ i, reinterpret_cast<uintptr_t>(tint), static_cast<uint8_t>(type), TintTexture(name ? name : ""), owner });
 				}
 			}
 			return lookup;
@@ -65,7 +68,7 @@ namespace SkinPaint
 				return;
 			}
 			auto* list = PlayerTints(pc);
-			auto lookup = MapTints(list);
+			auto lookup = MapTints(pc, list);
 			Snapshot data;
 			bool notify;
 			{
@@ -120,7 +123,7 @@ namespace SkinPaint
 	TintSlots ReadTintSlots()
 	{
 		auto* pc = RE::PlayerCharacter::GetSingleton();
-		return pc ? MapTints(PlayerTints(pc)) : TintSlots{};
+		return pc ? MapTints(pc, PlayerTints(pc)) : TintSlots{};
 	}
 	void Install()
 	{

@@ -7,6 +7,62 @@
 
 using namespace SkinPaint;
 
+static void TestRebuiltTints()
+{
+	auto list = [](std::initializer_list<unsigned> tokens, Appearance owner = {}) {
+		TintSlots slots;
+		unsigned i = 0;
+		for (auto token : tokens) {
+			slots.emplace(TintKey{ 7, i }, TintSlot{ i, token, 7, 88, owner });
+			++i;
+		}
+		return slots;
+	};
+	// Three identical tints. The last object is recreated while the first
+	// two move right. Cover every combination of empty and painted slots.
+	for (unsigned bits = 0; bits < 8; ++bits) {
+		EditSession e;
+		const auto initial = list({ 1, 2, 3 });
+		e.setMasks(initial);
+		for (int i = 0; i < 3; ++i) {
+			if (!(bits & (1u << i)))
+				continue;
+			e.begin(7, i);
+			e.update(20 + i, 80 - i);
+			assert(e.finish(true) && e.confirmTint(initial));
+		}
+		const auto original = e.saved;
+		e.setMasks(list({ 4, 1, 2 }));
+		assert(e.saved.size() == original.size());
+		for (int i = 0; i < 3; ++i)
+			assert(e.begin(7, (i + 1) % 3) == ((bits & (1u << i)) ? (20 + i) * 101 + 80 - i : 5050));
+		e.setMasks(initial);
+		assert(e.saved == original);
+	}
+
+	for (const Appearance owner : { Appearance{ 1, 0 }, Appearance{ 0, 1 } }) {
+		EditSession e;
+		const auto initial = list({ 1, 2 });
+		e.setMasks(initial);
+		e.begin(7, 0);
+		e.update(17, 93);
+		assert(e.finish(true) && e.confirmTint(initial));
+		const auto original = e.saved;
+		e.begin(7, 0);
+		e.resetMaterial();
+		assert(e.finish(true));
+		// Even a matching address and texture cannot validate the old draft.
+		assert(!e.confirmTint(list({ 1, 2 }, owner)));
+		assert(e.saved == original);
+		e.begin(7, 0);
+		e.update(55, 55);
+		assert(e.setMasks(initial));
+		assert(!e.finish(true) && e.saved == original);
+		e.setMasks(list({ 2, 1 }, owner));
+		assert(e.saved == original);
+	}
+}
+
 static void TestTintIdentity()
 {
 	const auto red = TintTexture("Textures\\Paint\\Red.dds");
@@ -76,6 +132,7 @@ static void TestTintIdentity()
 
 int main(int argc, char** argv)
 {
+	TestRebuiltTints();
 	TestTintIdentity();
 	EditSession editor;
 	assert(editor.begin(128, 0) == EditSession::unsupported);

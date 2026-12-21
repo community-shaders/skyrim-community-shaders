@@ -7,21 +7,30 @@ namespace SkinPaint
 {
 	using TintKey = std::pair<int, int>;
 
+	// A race or sex change can rebuild a mask at the same address.
+	struct Appearance
+	{
+		uint32_t race = 0;
+		uint32_t sex = 0;
+		bool operator==(const Appearance&) const = default;
+	};
+
 	// Only compare the live token. Never dereference it or put it in a file.
 	struct TintSlot
 	{
 		LayerID physical;
 		uintptr_t object;
 		LayerID binding;
+		Appearance appearance;
 
 		TintSlot(LayerID layer) : physical(layer), object(0), binding(layer) {}
-		TintSlot(unsigned slot, uintptr_t token, uint8_t type, uint64_t texture) :
-			physical{ Part::Tint, slot }, object(token), binding{ Part::Tint, 0, false, type, 1, texture } {}
+		TintSlot(unsigned slot, uintptr_t token, uint8_t type, uint64_t texture, Appearance owner = {}) :
+			physical{ Part::Tint, slot }, object(token), binding{ Part::Tint, 0, false, type, 1, texture }, appearance(owner) {}
 		bool operator==(const TintSlot&) const = default;
 
 		bool sameTarget(const TintSlot& other) const
 		{
-			return physical == other.physical && object == other.object &&
+			return appearance == other.appearance && physical == other.physical && object == other.object &&
 			       (!binding.texture || !other.binding.texture || binding.texture == other.binding.texture);
 		}
 	};
@@ -51,9 +60,11 @@ namespace SkinPaint
 	inline std::map<LayerID, LayerID> BindTints(TintSlots& live, const TintSlots& previous)
 	{
 		std::map<uintptr_t, LayerID> objects;
-		for (const auto& [key, slot] : previous)
-			if (slot.object)
-				objects.emplace(slot.object, slot.binding);
+		if (!live.empty() && !previous.empty() && live.begin()->second.appearance == previous.begin()->second.appearance) {
+			for (const auto& [key, slot] : previous)
+				if (slot.object)
+					objects.emplace(slot.object, slot.binding);
+		}
 
 		std::map<std::pair<uint8_t, uint64_t>, uint16_t> counts;
 		std::map<LayerID, LayerID> moves;
@@ -76,6 +87,21 @@ namespace SkinPaint
 			if (prior != objects.end() && prior->second.tintType == binding.tintType &&
 				prior->second != binding && (!prior->second.texture || prior->second.texture == binding.texture))
 				moves.emplace(prior->second, binding);
+		}
+		// A partial rebuild can leave an open chain of moves (A -> B -> C).
+		// Return C's previous value, including an empty slot, to A. Otherwise
+		// a surviving tint can overwrite or inherit a recreated tint's paint.
+		std::map<LayerID, LayerID> incoming;
+		for (const auto& [from, to] : moves)
+			if (from.texture == to.texture && from.groupSize == to.groupSize)
+				incoming.emplace(to, from);
+		for (const auto& [end, source] : incoming) {
+			if (moves.contains(end))
+				continue;
+			auto start = source;
+			while (incoming.contains(start))
+				start = incoming.at(start);
+			moves.emplace(end, start);
 		}
 		return moves;
 	}

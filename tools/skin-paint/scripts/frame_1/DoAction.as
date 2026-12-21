@@ -141,20 +141,23 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
     timer.onEnterFrame = function() {
         this._parent.pmRows.tick();
     };
+    p.sameEntry = function() {
+        return this.field.entry == this.entry &&
+            Number(this.entry.tintType) == this.type && this.indexFor(this.entry,this.type) == this.index;
+    };
     p.tick = function() {
         if (this.active && this.drag >= 0) this.readMouse();
-        if (this.waiting == undefined && (!this.active || !this.isTint)) return;
+        if (this.waiting == undefined && !this.active) return;
         this.frames = this.frames + 1;
         if (this.frames < 6) return;
         this.frames = 0;
-        if (!this.field._visible || this.field.entry != this.entry) {
+        if (!this.field._visible || !this.sameEntry()) {
             this.finish(false);
             return;
         }
         if (this.active) {
-            if (this.menu.pmBridge("editing") == 1) return;
+            if (!this.isTint || this.menu.pmBridge("editing") == 1) return;
             this.finish(false);
-            this.open();
         } else if (this.waiting > 0) {
             this.waiting = this.waiting - 1;
             this.begin();
@@ -166,38 +169,37 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
         if (this.active) return;
         this.frames = 0;
         this.entry = this.field.entry;
+        if (this.entry == undefined || this.entry.tintType == undefined) return;
+        this.type = Number(this.entry.tintType);
+        this.index = this.indexFor(this.entry,this.type);
+        if (this.type == 128 || this.type < 0 || this.index < 0) return;
         this.waiting = 60;
         this.begin();
     };
-    p.begin = function() {
-        var entry = this.entry;
-        if (entry == undefined || entry.tintType == undefined) {
-            this.waiting = undefined;
-            return;
-        }
-        var type = Number(entry.tintType);
-        if (type == 128 || type < 0) {
-            this.waiting = undefined;
-            return;
-        }
-        var idx = 0;
-        if (entry.tintIndex != undefined) {
-            idx = Number(entry.tintIndex);
-        } else if (type == 7 || type == 14) {
+    p.indexFor = function(entry,type) {
+        if (entry.tintIndex != undefined) return Number(entry.tintIndex);
+        if (type >= 256) return -1;
+        if (type == 7 || type == 14) {
             var id = type == 7 ? 7 : 4;
             var list = this.menu.itemList.entryList;
             var k = 0; while (k<list.length) {
-                var slider = list[k]; k = k + 1; if (slider.sliderID == id) {
-                    idx = Number(slider.position);
-                    break;
-                }
+                var slider = list[k]; k = k + 1;
+                if (slider.sliderID == id) return Number(slider.position);
             }
+            return -1;
         }
-        var packed = this.menu.pmBridge("begin",type,idx);
+        return 0;
+    };
+    p.begin = function() {
+        if (!this.sameEntry()) {
+            this.waiting = undefined;
+            return;
+        }
+        var packed = this.menu.pmBridge("begin",this.type,this.index);
         if (packed == -2) return;
         this.waiting = undefined;
         if (packed == undefined || packed < 0) return;
-        this.isTint = type <= 14;
+        this.isTint = this.type <= 14;
         this.removing = false;
         this.values = [Math.floor(packed/101),packed%101];
         this.active = true;
@@ -212,6 +214,7 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
         this.select(-1);
     };
     p.finish = function(apply) {
+        if (apply && this.active && !this.sameEntry()) apply = false;
         this.waiting = undefined;
         this.entry = undefined;
         if (!this.active) return;
