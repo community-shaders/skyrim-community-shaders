@@ -3,7 +3,6 @@
 // adopts it at a Begin, with the staged builds it was recorded on, alone or with the revision whose versions it recorded against.
 // A Begin never waits for one.
 
-#include "SceneRenderer/Render/Shadow/ShadowEngine.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "Snapshot/Holders.h"
 #include <Render/Runtime/StagedUploadBatch.h>

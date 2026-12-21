@@ -3,6 +3,7 @@
 #include "SceneRenderer/EngineAccess/Walkers.h"
 #include "SceneRenderer/Gpu/WriterPublish.h"
 #include "Utils/FileSystem.h"
+#include "Utils/Hash.h"
 #include "Utils/Switches.h"
 
 #include <algorithm>
