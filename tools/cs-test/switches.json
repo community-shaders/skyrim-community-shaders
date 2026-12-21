@@ -2044,6 +2044,22 @@
 			"description": "a regular expression on <path>:<target>:<descriptor>: the shaders that build with DXC; empty: every shader with FXC"
 		},
 		{
+			"name": "CS_SIMD_LEVEL",
+			"key": "cs.simd_level",
+			"type": "enum",
+			"default": "",
+			"choices": [
+				"scalar",
+				"sse",
+				"avx",
+				"avx2",
+				"avx512"
+			],
+			"kind": "test",
+			"family": "cs",
+			"description": "scalar|sse|avx|avx2|avx512 (default: the widest the CPU has): the instruction set of the CPU cull's and the presentation blend's kernels, never above what the CPU has. scalar: the blend's reference, one matrix at a time, and the cull's SSE. The results are the same bits at every level"
+		},
+		{
 			"name": "CS_SIM_LANE",
 			"key": "cs.sim_lane",
 			"type": "enum",

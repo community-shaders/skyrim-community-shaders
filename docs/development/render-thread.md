@@ -50,8 +50,17 @@ sample of each source. It draws each source one of its own periods late, blended
   (`Frame::enabled`), so a change never lands mid-frame. `CS_MOTION_INTERP` (cs-test `cs.motion_interp`) overrides it when set.
   Game-half readers (culling guards) use `PresentationClock::Enabled()`, the newest capture's value. Off, a ticket carries no sample
   times, so nothing blends and held entries draw their newest sample and leave.
+- **The kernels** (`SceneRenderer/Gpu/Blend`): the sampling job writes each palette block a second time as columns of 16 matrices, with
+  what the blend needs worked out (`MatrixGroup`), into a ticket that never changes. What moves is a dense list of tracks
+  (`Blend/Tracks.h`) that point into the tickets. The upload blends them with the widest kernel the CPU has (SSE, AVX, AVX2, AVX-512;
+  `CS_SIMD_LEVEL` picks one). Every kernel gives the scalar reference's bits (`Blend/Reference.h`), which
+  `DclfBlendKernelTests` checks, so no fused multiply-add and no approximate square root. A matrix that turned too far for a lerp comes back
+  in a mask and takes the reference's slerp.
+- **Order in the upload**: what the culls read comes first (rows, billboards, spheres, then the row set with `startsCulls`); held particle
+  blocks and the other `perRender` row sets follow. With the stall probe on, `stall-values.csv` has every job's steps.
 - **Cost**: one main pass of delay on the player's position and the camera position, one lane step (plus margin) on NPCs and
-  physics; about 1 ms of producer time a render at 80 skinned actors on DCLF's frame-values pool thread.
+  physics. The upload job (the blend is part of it) takes about 1.1 ms a render with 80 placed bandits (crowd-anim), on DCLF's
+  frame-values pool thread.
 - **Debug**: the Simulation Lane card's Debug section shows both clocks (period, delay, margin, alpha, samples, late renders,
   resets) and the entries each blend holds.
 

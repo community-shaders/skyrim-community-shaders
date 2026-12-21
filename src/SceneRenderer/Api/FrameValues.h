@@ -57,6 +57,8 @@ namespace SceneRenderer::Api
 		std::uint32_t stride = 0;  // bytes per row
 		// Kicked and sampled with each render's upload, from render-side state (the render's view batches, its placement rows).
 		bool perRender = false;
+		// Its sample publishes the frame's CullFrame, which starts the culls: it runs before the other perRender row sets' samples.
+		bool startsCulls = false;
 		// A pass writes every row each frame (FrameValues::DeclareRowSetWrite). The row set has no sample or send, and the scatter skips it.
 		bool gpuWritten = false;
 		void (*frameStart)(const FrameRowSetFrameStart& a_start) = nullptr;

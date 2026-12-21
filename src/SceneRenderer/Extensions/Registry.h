@@ -43,6 +43,7 @@ namespace SceneRenderer::Extensions
 		decltype(Api::FrameRowSet::send) send = nullptr;
 		decltype(Api::FrameRowSet::require) require = nullptr;
 		decltype(Api::FrameRowSet::postRows) postRows = nullptr;
+		bool startsCulls = false;
 	};
 	/** @brief A registered payload product. */
 	struct PayloadProductEntry

@@ -595,9 +595,7 @@ namespace DCLF::Features::Fades
 		// Must register after the seeds' pool, because its sample reads this producer's seeds.
 		// Per render: it steps the render's view batches against its placement rows.
 		// A state per listed root.
-		cpuStatesPool = a_context.RegisterFrameRowSet({ .name = "fade-states-cpu", .stride = sizeof(FadeNodeState), .perRender = true, .kick = &CpuStatesKick,
-			.sample = &CpuStatesSample, .send = &CpuStatesSend,
-			.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return Extensions::RootListOf(a_requirements.tables).Size(); } });
+		cpuStatesPool = a_context.RegisterFrameRowSet({ .name = "fade-states-cpu", .stride = sizeof(FadeNodeState), .perRender = true, .startsCulls = true, .kick = &CpuStatesKick, .sample = &CpuStatesSample, .send = &CpuStatesSend, .require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return Extensions::RootListOf(a_requirements.tables).Size(); } });
 	}
 
 	std::uint32_t CpuStatesIndex()

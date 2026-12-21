@@ -143,7 +143,7 @@ namespace SceneRenderer
 		StageSampled(a_job.seq, a_job.times);
 		if (staged.size() > kMaxStaged) {
 			OpenDrawnBuilds(drawnFloors);
-			ApplyStaged(staged[staged.size() - kMaxStaged - 1].seq);
+			ApplyStaged(staged[staged.size() - kMaxStaged - 1]->seq);
 			DedupeMoving();
 		}
 		const auto us = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
@@ -583,8 +583,8 @@ namespace SceneRenderer
 			static_assert(sizeof(PaletteRow) == 4 * sizeof(float));
 			heading[k] = headingOf(a_palettes[current].v, blockRows);
 			newestHeading[k] = heading[k];
-			if (const auto it = blockBlends.find(offset); it != blockBlends.end() && it->second.count && it->second.width == blockRows * 4)
-				newestHeading[k] = headingOf(it->second.Sample(it->second.count - 1), blockRows);
+			if (const auto* track = BlockTrackOf(offset, blockRows))
+				newestHeading[k] = headingOf(track->Newest().Palette(), blockRows);
 			have[k] = true;
 		}
 		StallProbe::OnDrawnRows(a_seq, at, heading, newestHeading, have);
@@ -610,8 +610,8 @@ namespace SceneRenderer
 			if (rows < 3 || std::size_t(current) + rows > a_palettes.size())
 				continue;
 			newest[k] = a_palettes[current].v;
-			if (const auto it = blockBlends.find(offset); it != blockBlends.end() && it->second.count && it->second.width == rows * 4) {
-				newest[k] = it->second.Sample(it->second.count - 1);
+			if (const auto* track = BlockTrackOf(offset, rows)) {
+				newest[k] = track->Newest().Palette();
 				blending[k] = true;
 			}
 			++seams.blocks;
@@ -739,7 +739,6 @@ namespace SceneRenderer
 	{
 		auto& out = a_out.out;
 		auto& paletteOut = a_out.paletteOut;
-		std::vector<std::pair<std::uint32_t, std::uint32_t>> paletteRuns;
 		Changed unsampledChange;
 		for (const auto& sample : a_job.rootViewSamples) {
 			if (sample.slot >= out.size())
@@ -790,7 +789,6 @@ namespace SceneRenderer
 			if (std::size_t(at.previous) + sample.boneRows > paletteOut.size() || std::size_t(at.current) + sample.boneRows > paletteOut.size())
 				continue;
 			const auto block = ClaimOwner(blockOwners, sample.boneOffset, sample.geometry, sample.blockGeneration);
-			paletteRuns.clear();
 			bool written = false;
 			if (sample.current.size() != sample.boneRows || sample.previous.size() != sample.boneRows) {
 				// The live sample failed: as SamplePalette's.
@@ -804,18 +802,15 @@ namespace SceneRenderer
 			} else {
 				// A new owner's first palette has no motion either.
 				const auto* previous = block.continued ? sample.previous.data() : sample.current.data();
-				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.own, block.continued, clock, sample.current.data(), previous, sampledBlocks, paletteRuns, sample.pivots);
+				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.own, block.continued, clock, sample.current.data(), previous, sampledBlocks, sample.pivots);
 			}
-			if (written) {
-				palettes.MarkRange(at.current, 2 * sample.boneRows);
+			if (written)
 				a_paletteMarked += 2 * sample.boneRows;
-			}
 		}
 	}
 
 	bool FrameValues::Impl::WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_own, bool a_continued, std::uint8_t a_clock,
-		const void* a_current, const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs,
-		const std::shared_ptr<const WriterPublish::BonePivots>& a_pivots)
+		const void* a_current, const void* a_previous, std::vector<StagedBlock>& a_blocks, const std::shared_ptr<const WriterPublish::BonePivots>& a_pivots)
 	{
 		auto& paletteOut = a_out.paletteOut;
 		const auto at = PaletteRowsOf(a_offset, a_rows);
@@ -832,8 +827,8 @@ namespace SceneRenderer
 		// Natively the drawn rows take a continued block's previous half from what the last render drew.
 		// Pivots that don't give a bone each stay out: the blend then turns the block about the skin's origin.
 		const bool pivots = a_pivots && a_pivots->size() * 3 == a_rows;
+		// The block is staged as a whole (StageBlocks), so the array's journal does not hold it.
 		a_blocks.push_back({ a_offset, a_rows, a_out.native && a_continued, a_clock, pivots ? a_pivots : nullptr });
-		a_runs.emplace_back(at.current, 2 * a_rows);
 		return true;
 	}
 
@@ -1190,7 +1185,7 @@ namespace SceneRenderer
 		thread_local std::vector<PaletteRow> t_zeros;
 		if (t_zeros.size() < a_item.boneRows)
 			t_zeros.resize(a_item.boneRows, PaletteRow{});
-		return WritePalette(a_out, a_item.boneOffset, a_item.boneRows, a_own, false, kNoClock, t_zeros.data(), t_zeros.data(), a_mine.blocks, a_mine.paletteRuns);
+		return WritePalette(a_out, a_item.boneOffset, a_item.boneRows, a_own, false, kNoClock, t_zeros.data(), t_zeros.data(), a_mine.blocks);
 	}
 
 	bool FrameValues::Impl::SamplePalette(const Plan::Item& a_item, bool a_continued, bool a_own, const SampleOut& a_out, Changed& a_mine,
@@ -1265,7 +1260,7 @@ namespace SceneRenderer
 				item.boneOffset, item.boneRows);
 		PoseWatch::OnPaletteSampled(geometry, current, item.boneRows);
 		PoseWatch::OnItem(&geometry, PoseWatch::ItemStep::Sampled);
-		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_own, a_continued, clock, current, previous, a_mine.blocks, a_mine.paletteRuns,
+		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_own, a_continued, clock, current, previous, a_mine.blocks,
 			pivots ? *pivots : std::shared_ptr<const WriterPublish::BonePivots>{});
 		if (parts) {
 			g_paletteUpdateNs.fetch_add(updated - begin, std::memory_order_relaxed);
@@ -1323,6 +1318,8 @@ namespace SceneRenderer
 				palettes.MarkRange(first, count);
 				a_paletteMarked += count;
 			}
+			for (const auto& block : chunk.blocks)
+				a_paletteMarked += 2 * block.rows;
 			skins += chunk.skins;
 			unplannedSkins += chunk.unplannedSkins;
 			waitingSkins += chunk.waitingSkins;

@@ -645,9 +645,11 @@ namespace SceneRenderer
 		TracyCZoneN(kJob, "CS.DCLF.FV.K.Job", true);
 		const std::uint64_t seq = ++s.seq;
 		s.kickedSeq.store(seq, std::memory_order_release);
-		if (StallProbe::On())
-			StallProbe::OnValuesKick(seq);
 		Impl::Job job;
+		if (StallProbe::On()) {
+			StallProbe::OnValuesKick(seq);
+			job.kickNs = StallProbe::ClockNs();
+		}
 		job.upload = true;
 		job.seq = seq;
 		// Its shading slots were raised by every sampling job kicked before it. Its chain place comes at its dispatch.
@@ -716,6 +718,8 @@ namespace SceneRenderer
 		auto upload = std::make_shared<Impl::Job>(std::move(job));
 		s.chain.PushUpload(a_ticketSample, [&s, upload](std::uint64_t a_chain) {
 			upload->chain = a_chain;
+			if (upload->kickNs)
+				upload->dispatchNs = StallProbe::ClockNs();
 			if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values", [&s, upload](const auto&) {
 					s.RunUpload(*upload);
 				}))

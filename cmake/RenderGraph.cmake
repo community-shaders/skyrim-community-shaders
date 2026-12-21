@@ -215,5 +215,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::SphereCull)
 set(_cs_dclf_simd ${CMAKE_SOURCE_DIR}/src/SceneRenderer/Render/Direct)
 set_source_files_properties(${_cs_dclf_simd}/CullAvx2.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS /arch:AVX2)
 set_source_files_properties(${_cs_dclf_simd}/CullAvx512.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS /arch:AVX512)
+# The presentation blend's kernels (SceneRenderer/Gpu/Blend/Kernels.h), built the same way.
+include(${CMAKE_CURRENT_LIST_DIR}/BlendKernels.cmake)
 message(STATUS "Drawcall Limit Fix: built")
 set_property(TARGET ${PROJECT_NAME} PROPERTY SOURCES ${_cs_dclf_plugin_sources})

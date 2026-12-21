@@ -5,29 +5,31 @@
 // newer ones, and the draws point into the copy by their payload's animated slots.
 
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransformsPool.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "RenderGraph/Fatal.h"
+#include "SceneRenderer/Gpu/Blend/Kernels.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "SceneRenderer/Gpu/WriterPublish.h"
 #include "SceneRenderer/Runtime/KeptState.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
-#include "Utils/Zones.h"
-#include "RenderGraph/Fatal.h"
 #include "Simulation/Publication.h"
 #include "Simulation/Step.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
-#include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "Utils/Zones.h"
 
 #include <ankerl/unordered_dense.h>
 
+#include <ORGModuleServices/Async/PublishedValue.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <functional>
-#include <ORGModuleServices/Async/PublishedValue.h>
 
 namespace DCLF::Features::TextureTransforms
 {
@@ -74,10 +76,7 @@ namespace DCLF::Features::TextureTransforms
 				return material ^ (components * 31u) ^ (a_key.workingColour ? 0x9e3779b9u : 0u);
 			}
 		};
-		/**
-		 * @brief The game half's read of one list: values[i] is entry i's. A render whose list is this one indexes it directly; a render
-		 * of another list looks its entries up by key (byKey, built once, by the upload jobs).
-		 */
+		/** @brief The game half's read of one list: values[i] is entry i's. A render of another list joins the two by key (Join). */
 		struct Values
 		{
 			std::shared_ptr<const TextureTransformList> list;
@@ -85,10 +84,6 @@ namespace DCLF::Features::TextureTransforms
 			std::uint64_t read = 0;  // the frame start that filled it: a reused Values is a new read
 			double time = 0.0;       // the lane step's time (PresentationClock::LaneTime) the values were written in, 0 unknown
 		};
-		// The key lookup over one Values, for a render whose list differs from the game half's newest. A flat map: a node map's
-		// allocations would cost most of the time.
-		using ValueIndex = ankerl::unordered_dense::map<ValueKey, std::uint32_t, ValueKeyHash>;
-
 		ValueKey KeyOf(const TextureTransformList::Entry& a_entry) { return { a_entry.material, a_entry.components, a_entry.workingColour }; }
 
 		// The game half's last reads. The upload jobs read the newest.
@@ -111,33 +106,102 @@ namespace DCLF::Features::TextureTransforms
 		// The upload jobs run one at a time in frame order.
 		KeptWholeArray<TextureTransformRow> transforms;
 
-		// The blend pair's key lookups, by pair place (0 from, 1 to), each over one read of another list than the newest's. Upload jobs.
-		struct PairIndex
+		constexpr std::uint32_t kNoValue = ~0u;
+		/** @brief Where each entry of a render's list is in a read's list, by key. Upload jobs. */
+		struct Join
+		{
+			std::shared_ptr<const TextureTransformList> of, in;  // held, so a new list is never taken for a freed one
+			std::vector<std::uint32_t> at;                       // by entry of of: its place in in, or kNoValue
+			std::uint32_t missing = 0;
+
+			void Make(std::shared_ptr<const TextureTransformList> a_of, std::shared_ptr<const TextureTransformList> a_in)
+			{
+				of = std::move(a_of);
+				in = std::move(a_in);
+				missing = 0;
+				const auto& entries = of->entries;
+				const auto& read = in->entries;
+				at.resize(entries.size());
+				// One list follows the other with a few entries put in or taken out, so an entry is mostly right after the last one's
+				// place. The lookup is made when one is not.
+				ankerl::unordered_dense::map<ValueKey, std::uint32_t, ValueKeyHash> index;
+				std::size_t next = 0;
+				for (std::size_t i = 0; i < entries.size(); ++i) {
+					const auto key = KeyOf(entries[i]);
+					if (next >= read.size() || KeyOf(read[next]) != key) {
+						if (index.empty()) {
+							index.reserve(read.size());
+							for (std::size_t k = 0; k < read.size(); ++k)
+								index.try_emplace(KeyOf(read[k]), static_cast<std::uint32_t>(k));
+						}
+						const auto it = index.find(key);
+						if (it == index.end()) {
+							at[i] = kNoValue;
+							++missing;
+							continue;
+						}
+						next = it->second;
+					}
+					at[i] = static_cast<std::uint32_t>(next++);
+				}
+			}
+		};
+		/** @brief A read's values in the order of a render's list, as the blend kernel takes them. Upload jobs. */
+		struct Lined
 		{
 			std::uint64_t read = 0;
-			ValueIndex index;
+			std::uint64_t used = 0;  // the last use, by linedUses
+			Join join;
+			std::vector<std::array<float, 4>> values;
 		};
-		std::array<PairIndex, 2> pairIndexes;
-
-		/**
-		* @brief Entry a_newestAt of a_newest (key a_key) in a_read, a blend pair's read: the same place when both are of one list, else
-		* found by key. Null when a_read has no such entry (it came into the list since). Upload jobs.
-		*/
-		const std::array<float, 4>* PairValue(const Values& a_read, std::size_t a_place, const Values& a_newest, std::size_t a_newestAt, const ValueKey& a_key)
+		/** @brief A read lined up with a render's list. */
+		struct LinedView
 		{
-			if (a_read.list == a_newest.list)
-				return a_newestAt < a_read.values.size() ? &a_read.values[a_newestAt] : nullptr;
-			auto& [read, index] = pairIndexes[a_place];
-			if (read != a_read.read) {
-				index.clear();
-				index.reserve(a_read.values.size());
-				for (std::size_t i = 0; i < a_read.values.size() && i < a_read.list->entries.size(); ++i)
-					index.try_emplace(KeyOf(a_read.list->entries[i]), static_cast<std::uint32_t>(i));
-				read = a_read.read;
+			const std::array<float, 4>* values = nullptr;
+			const Join* join = nullptr;  // set when entries are missing from the read
+
+			bool Has(std::size_t a_entry) const { return values && (!join || join->at[a_entry] != kNoValue); }
+		};
+		// A render takes at most three reads. The least recently used place makes room, which is never one the render already took.
+		std::array<Lined, 4> lined;
+		std::uint64_t linedUses = 0;
+
+		LinedView LineUp(const Values* a_read, const std::shared_ptr<const TextureTransformList>& a_list)
+		{
+			if (!a_read || !a_read->list)
+				return {};
+			if (a_read->list == a_list)
+				return { a_read->values.data() };
+			auto it = std::ranges::find_if(lined, [&](const Lined& a_lined) { return a_lined.read == a_read->read && a_lined.join.of == a_list; });
+			if (it == lined.end()) {
+				it = std::ranges::min_element(lined, {}, &Lined::used);
+				if (it->join.of != a_list || it->join.in != a_read->list) {
+					const auto same = std::ranges::find_if(lined, [&](const Lined& a_lined) { return a_lined.join.of == a_list && a_lined.join.in == a_read->list; });
+					if (same != lined.end())
+						it->join = same->join;
+					else
+						it->join.Make(a_list, a_read->list);
+				}
+				it->read = a_read->read;
+				it->values.resize(a_list->entries.size());
+				for (std::size_t i = 0; i < it->values.size(); ++i)
+					it->values[i] = it->join.at[i] != kNoValue ? a_read->values[it->join.at[i]] : std::array<float, 4>{};
 			}
-			const auto it = index.find(a_key);
-			return it != index.end() ? &a_read.values[it->second] : nullptr;
+			it->used = ++linedUses;
+			return { it->values.data(), it->join.missing ? &it->join : nullptr };
 		}
+
+		/** @brief The rows as last built. Upload jobs. */
+		struct Built
+		{
+			std::shared_ptr<const TextureTransformList> list;
+			std::vector<std::array<float, 4>> values;    // each entry's drawn values, as its row's
+			std::vector<std::uint32_t> wraps;            // four masks an entry: a texcoord offset (components 0 and 1) repeats every whole unit
+			std::vector<std::uint64_t> changed;          // a bit per entry
+			std::vector<std::array<float, 4>> from, to;  // a pair with entries one read lacks
+			std::uint32_t unread = 0;
+		};
+		Built built;
 
 		/** @brief What the last frame start read with: kept values hold while all of it holds. Game half. */
 		struct LastRead
@@ -248,6 +312,136 @@ namespace DCLF::Features::TextureTransforms
 			return { installed };
 		}
 
+		/** @brief The reads a render draws between. from is null when it draws the newest. */
+		struct Pair
+		{
+			const Values* from = nullptr;
+			const Values* to = nullptr;
+			float alpha = 1.0f;
+		};
+
+		// Natively, the pair of reads around the lane clock's presentation time (the rows' rule: the pair whose start is at or before
+		// it). A read of another list than the render's is lined up with it (LineUp).
+		Pair PairAround(const Reads* a_ring, const std::shared_ptr<const Values>& a_values, const KickInput* a_input)
+		{
+			using Clock = Snapshot::PresentationClock::Clock;
+			if (!a_ring || !a_values || a_values->time <= 0.0 || a_ring->reads[2] != a_values)
+				return {};
+			const auto& r = a_ring->reads;
+			const auto usable = [&](const std::shared_ptr<const Values>& a_read, const Values& a_next) {
+				return a_read && a_read->list && a_read->time > 0.0 && a_read->time < a_next.time;
+			};
+			if (!usable(r[1], *a_values))
+				return {};
+			// The usable reads oldest first, then the shared pair rule (Snapshot/Presented.h).
+			std::array<const Values*, 3> samples{};
+			std::array<double, 3> times{};
+			std::size_t n = 0;
+			if (usable(r[0], *r[1]))
+				samples[n++] = r[0].get();
+			samples[n++] = r[1].get();
+			samples[n++] = a_values.get();
+			for (std::size_t k = 0; k < n; ++k)
+				times[k] = samples[k]->time;
+			const double present = a_input->present.present[static_cast<std::size_t>(Clock::Lane)];
+			const std::size_t first = Snapshot::PairStart(times.data(), n, present);
+			return { samples[first], samples[first + 1], Snapshot::PairAlpha(present, times[first], times[first + 1]) };
+		}
+
+		/** @brief Starts the built rows over for a new list, from what its rows hold. */
+		void Relist(const std::shared_ptr<const TextureTransformList>& a_list, const std::vector<TextureTransformRow>& a_rows)
+		{
+			const std::size_t count = a_list ? a_list->entries.size() : 0;
+			built.list = a_list;
+			built.values.resize(count);
+			built.wraps.assign(count * 4, 0u);
+			built.changed.resize((count + 63) / 64);
+			for (std::size_t i = 0; i < count; ++i) {
+				std::memcpy(built.values[i].data(), a_rows[i + 1].values, sizeof(a_rows[i + 1].values));
+				if (!a_list->entries[i].components)
+					built.wraps[i * 4] = built.wraps[i * 4 + 1] = ~0u;
+			}
+		}
+
+		/** @brief Writes and marks the rows whose values the blend changed. The rows' places and masks move only with the list, or with what no read has. */
+		void PutRows(const TextureTransformList& a_list, const LinedView& a_newest, bool a_relisted, std::uint32_t a_unread, std::vector<TextureTransformRow>& a_rows,
+			std::uint64_t& a_changed, std::uint64_t& a_variablesChanged)
+		{
+			for (std::size_t w = 0; w < built.changed.size(); ++w)
+				for (std::uint64_t left = built.changed[w]; left; left &= left - 1) {
+					const std::size_t i = w * 64 + static_cast<std::size_t>(std::countr_zero(left));
+					std::memcpy(a_rows[i + 1].values, built.values[i].data(), sizeof(a_rows[i + 1].values));
+					transforms.Mark(i + 1);
+					++a_changed;
+					a_variablesChanged += a_list.entries[i].components ? 1u : 0u;
+				}
+			if (a_relisted || a_unread || built.unread)
+				for (std::size_t i = 0; i < a_list.entries.size(); ++i) {
+					const auto& entry = a_list.entries[i];
+					auto& row = a_rows[i + 1];
+					const std::uint32_t mask = a_newest.Has(i) ? entry.mask : 0u;
+					if (row.rowOffset == entry.rowOffset && row.mask == mask)
+						continue;
+					row.rowOffset = entry.rowOffset;
+					row.mask = mask;
+					transforms.Mark(i + 1);
+					a_changed += built.changed[i / 64] >> (i % 64) & 1 ? 0u : 1u;
+				}
+			built.unread = a_unread;
+		}
+
+		/** @brief The stall probe's watched entry: the first texcoord entry seen scrolling, by material. a_a is null without a pair. */
+		void Watch(const KickInput& a_input, const TextureTransformList& a_list, const std::array<float, 4>* a_a, const std::array<float, 4>* a_b, const Pair& a_pair, const LinedView& a_newest, const Values* a_values, std::uint32_t a_jumps, std::uint32_t a_lerps)
+		{
+			static std::uintptr_t watched = 0;
+			static std::size_t place = 0;
+			const auto keyOf = [&](std::size_t a_entry) { return reinterpret_cast<std::uintptr_t>(a_list.entries[a_entry].material); };
+			const auto jumped = [&](std::size_t a_entry) {
+				bool jump = false;
+				for (std::size_t c = 0; c < 4; ++c) {
+					const float step = a_b[a_entry][c] - a_a[a_entry][c];
+					jump = jump || std::abs(c < 2 ? step - std::round(step) : step) > kTransformJump;
+				}
+				return jump;
+			};
+			const auto& entries = a_list.entries;
+			if (!watched && a_a) {
+				for (place = 0; place < entries.size(); ++place)
+					if (!entries[place].components && (a_a[place][0] != a_b[place][0] || a_a[place][1] != a_b[place][1]) && !jumped(place)) {
+						watched = keyOf(place);
+						break;
+					}
+			} else if (watched && (place >= entries.size() || entries[place].components || keyOf(place) != watched)) {
+				for (place = 0; place < entries.size() && (entries[place].components || keyOf(place) != watched);)
+					++place;
+				// A watched entry the list no longer names gives the watch up.
+				if (place == entries.size())
+					watched = 0;
+			}
+			if (!watched || !a_newest.Has(place))
+				return;
+			const auto& drawn = built.values[place];
+			const auto& newest = a_newest.values[place];
+			StallProbe::TextureWatch watch{ .ns = StallProbe::ClockNs(),
+				.present = a_input.present.present[static_cast<std::size_t>(Snapshot::PresentationClock::Clock::Lane)],
+				.newestTime = a_values->time,
+				.u = drawn[0],
+				.v = drawn[1],
+				.newestU = newest[0],
+				.newestV = newest[1],
+				.key = watched,
+				.jumps = a_jumps,
+				.lerps = a_lerps };
+			if (a_a) {
+				watch.fromTime = a_pair.from->time;
+				watch.toTime = a_pair.to->time;
+				watch.alpha = a_pair.alpha;
+				watch.blend = true;
+				watch.jump = jumped(place);
+			}
+			StallProbe::OnTextureWatch(watch);
+		}
+
 		/** @brief The render's upload: its list's rows from the game half's newest values. Reads no engine memory. */
 		void Sample(Api::FrameRowSetProducer& a_producer)
 		{
@@ -255,7 +449,8 @@ namespace DCLF::Features::TextureTransforms
 			a_producer.BeginBuild(transforms);
 			auto& out = transforms.Mutable();
 			const auto* input = a_producer.Input<KickInput>();
-			const auto* list = input && input->fits ? input->list.get() : nullptr;
+			const auto list = input && input->fits ? input->list : nullptr;
+			const bool relisted = built.list != list;
 			const std::size_t count = list ? list->entries.size() : 0;
 			const std::size_t animated = list ? list->animatedSlots.size() : 0;
 			if (out.size() < count + animated + 1) {
@@ -269,7 +464,7 @@ namespace DCLF::Features::TextureTransforms
 				out[0].mask = static_cast<std::uint32_t>(animated);
 				transforms.Mark(0);
 			}
-			for (std::size_t k = 0; k < animated; ++k) {
+			for (std::size_t k = 0; k < animated && relisted; ++k) {
 				const std::uint32_t slot = list->animatedSlots[k];
 				TextureTransformRow next{};
 				next.rowOffset = slot == ~0u ? ~0u : slot * kMaterialRowBytes;
@@ -281,123 +476,38 @@ namespace DCLF::Features::TextureTransforms
 			// Natively the newest read is the reads' ring's, so the pair and the newest are of one publish.
 			const auto ring = input && input->blend ? publishedReads.Load() : nullptr;
 			const auto values = ring && ring->reads[2] ? ring->reads[2] : published.Load();
-			// Natively, the pair of reads around the lane clock's presentation time (the rows' rule: the pair whose start is at or before
-			// it). A read of another list than the newest's finds its entries by key (PairValue).
-			const Values* from = nullptr;
-			const Values* to = nullptr;
-			float alpha = 1.0f;
-			if (ring && values && values->time > 0.0)
-				if (ring->reads[2] == values) {
-					using Clock = Snapshot::PresentationClock::Clock;
-					const auto& r = ring->reads;
-					const auto usable = [&](const std::shared_ptr<const Values>& a_read, const Values& a_next) {
-						return a_read && a_read->list && a_read->time > 0.0 && a_read->time < a_next.time;
-					};
-					const double present = input->present.present[static_cast<std::size_t>(Clock::Lane)];
-					if (usable(r[1], *values)) {
-						// The usable reads oldest first, then the shared pair rule (Snapshot/Presented.h).
-						std::array<const Values*, 3> samples{};
-						std::array<double, 3> times{};
-						std::size_t n = 0;
-						if (usable(r[0], *r[1]))
-							samples[n++] = r[0].get();
-						samples[n++] = r[1].get();
-						samples[n++] = values.get();
-						for (std::size_t k = 0; k < n; ++k)
-							times[k] = samples[k]->time;
-						const std::size_t first = Snapshot::PairStart(times.data(), n, present);
-						from = samples[first];
-						to = samples[first + 1];
-						alpha = Snapshot::PairAlpha(present, from->time, to->time);
+			const auto pair = PairAround(ring.get(), values, input);
+			if (relisted)
+				Relist(list, out);
+			std::uint64_t changed = 0, lerped = 0, variablesChanged = 0;
+			std::uint32_t unread = 0, jumps = 0;
+			if (count) {
+				const auto newest = LineUp(values.get(), list);
+				const auto first = LineUp(pair.from, list), second = LineUp(pair.to, list);
+				const std::array<float, 4>*a = pair.from ? first.values : newest.values, *b = pair.from ? second.values : newest.values;
+				lerped = pair.from ? count : 0;
+				if (!newest.values || newest.join || first.join || second.join) {
+					// An entry one of the pair's reads lacks draws the newest. One no frame start read yet (a list newer than the last one's) keeps
+					// the values it has, and patches nothing.
+					built.from.resize(count);
+					built.to.resize(count);
+					for (std::size_t i = 0; i < count; ++i) {
+						const bool found = newest.Has(i), paired = found && pair.from && first.Has(i) && second.Has(i);
+						built.from[i] = paired ? a[i] : found ? newest.values[i] :
+						                                        built.values[i];
+						built.to[i] = paired ? b[i] : built.from[i];
+						unread += !found;
+						lerped -= pair.from && !paired;
 					}
+					a = built.from.data();
+					b = built.to.data();
 				}
-			// The same list as the game half's read: entry i is values[i]. Another list: by key, through an index built once per read.
-			const bool sameList = values && values->list.get() == list;
-			static std::uint64_t indexed = 0;
-			static ValueIndex index;
-			if (values && !sameList && indexed != values->read) {
-				index.clear();
-				index.reserve(values->values.size());
-				for (std::size_t i = 0; i < values->values.size(); ++i)
-					index.try_emplace(KeyOf(values->list->entries[i]), static_cast<std::uint32_t>(i));
-				indexed = values->read;
-			}
-			std::uint64_t changed = 0, unread = 0, variablesChanged = 0, lerped = 0;
-			// The stall probe's watched entry: the first texcoord entry seen scrolling, by material.
-			static std::uintptr_t watched = 0;
-			const bool probe = StallProbe::On();
-			StallProbe::TextureWatch watch;
-			std::uint32_t jumps = 0;
-			for (std::size_t i = 0; i < count; ++i) {
-				const auto& entry = list->entries[i];
-				auto& row = out[i + 1];
-				TextureTransformRow next = row;
-				next.rowOffset = entry.rowOffset;
-				next.mask = entry.mask;
-				const std::array<float, 4>* found = nullptr;
-				if (sameList)
-					found = &values->values[i];
-				else if (values)
-					if (const auto it = index.find(KeyOf(entry)); it != index.end())
-						found = &values->values[it->second];
-				const std::array<float, 4>* pairFrom = nullptr;
-				const std::array<float, 4>* pairTo = nullptr;
-				if (found && from) {
-					const std::size_t k = static_cast<std::size_t>(found - values->values.data());
-					const auto key = KeyOf(values->list->entries[k]);
-					pairFrom = PairValue(*from, 0, *values, k, key);
-					pairTo = PairValue(*to, 1, *values, k, key);
-				}
-				if (pairFrom && pairTo) {
-					const auto& a = *pairFrom;
-					const auto& b = *pairTo;
-					// A texcoord offset (components 0 and 1) repeats every whole unit, so a scroll's loop back by whole units is no jump:
-					// it lerps by the step left over. A frame variable's components have no such period.
-					float step[4];
-					bool jump = false;
-					for (std::size_t c = 0; c < 4; ++c) {
-						step[c] = b[c] - a[c];
-						if (!entry.components && c < 2)
-							step[c] -= std::round(step[c]);
-						jump = jump || std::abs(step[c]) > kTransformJump;
-					}
-					for (std::size_t c = 0; c < 4; ++c)
-						next.values[c] = jump ? b[c] : a[c] + step[c] * alpha;
-					lerped += jump ? 0u : 1u;
-					jumps += jump ? 1u : 0u;
-					if (probe && !entry.components) {
-						const auto key = reinterpret_cast<std::uintptr_t>(entry.material);
-						if (!watched && !jump && (a[0] != b[0] || a[1] != b[1]))
-							watched = key;
-						if (key == watched)
-							watch = StallProbe::TextureWatch{ .ns = StallProbe::ClockNs(), .present = input->present.present[static_cast<std::size_t>(Snapshot::PresentationClock::Clock::Lane)],
-								.fromTime = from->time, .toTime = to->time, .newestTime = values->time, .alpha = alpha, .u = next.values[0], .v = next.values[1],
-								.newestU = (*found)[0], .newestV = (*found)[1], .blend = true, .jump = jump, .key = key };
-					}
-				} else if (found) {
-					std::memcpy(next.values, found->data(), sizeof(next.values));
-					if (probe && watched && reinterpret_cast<std::uintptr_t>(entry.material) == watched && !entry.components)
-						watch = StallProbe::TextureWatch{ .ns = StallProbe::ClockNs(), .present = input ? input->present.present[static_cast<std::size_t>(Snapshot::PresentationClock::Clock::Lane)] : 0.0,
-							.newestTime = values->time, .u = next.values[0], .v = next.values[1], .newestU = (*found)[0], .newestV = (*found)[1], .key = watched };
-				} else {
-					// Not read yet (a list newer than the game half's last frame start): the row keeps the installed values.
-					++unread;
-					next.mask = 0;
-				}
-				if (std::memcmp(&next, &row, sizeof(row)) != 0) {
-					row = next;
-					transforms.Mark(i + 1);
-					++changed;
-					variablesChanged += entry.components ? 1u : 0u;
-				}
-			}
-			// A watched entry the list no longer names gives the watch up.
-			if (probe && !watch.key)
-				watched = 0;
-			if (probe && watch.key) {
-				watch.jumps = jumps;
-				watch.lerps = static_cast<std::uint32_t>(lerped);
-				StallProbe::OnTextureWatch(watch);
+				// A scroll's loop back by whole units is no jump: it lerps by the step left over. A frame variable's components have no such period.
+				jumps = ::SceneRenderer::Blend::Active().transforms({ .a = a->data(), .b = b->data(), .wraps = built.wraps.data(), .alpha = pair.alpha, .jump = kTransformJump, .entries = static_cast<std::uint32_t>(count), .values = built.values.front().data(), .changed = built.changed.data() });
+				lerped -= jumps;
+				PutRows(*list, newest, relisted, unread, out, changed, variablesChanged);
+				if (StallProbe::On())
+					Watch(*input, *list, pair.from ? a : nullptr, b, pair, newest, values.get(), jumps, static_cast<std::uint32_t>(lerped));
 			}
 			CountPoolLine(count, changed, unread, list ? list->variables : 0u, variablesChanged);
 			Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::TextureTransforms, lerped);
