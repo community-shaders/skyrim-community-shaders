@@ -1,0 +1,105 @@
+# Responsive Foliage (Nexus 202918): a shrub placed at the player parts around them. The mod shows a copy of the plant's mesh in its
+# place and gives the copy a new vertex buffer each time it bends, with no engine setter.
+# The writes are logged ("[TEST] unreported-writes"). The branches must lean away from the player. Compose it with a mode:
+# d3d11+compat-foliage, native-vulkan+compat-foliage.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[game]
+mods_on = ["Compat - Responsive Foliage"]
+mods_off = ["ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "unreported-writes"
+arg = "420,300"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "player.placeatme aae8f 1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "plant"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "mark"
+arg = "done"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["plant"]

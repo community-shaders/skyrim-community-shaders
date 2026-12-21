@@ -23,11 +23,17 @@ if (swf)
     swf->NotifyWritten(geometry, SWF_FIELD_SKIN);
 ```
 
+A vertex or index buffer the plugin makes itself must be `D3D11_USAGE_DEFAULT` or `IMMUTABLE`, with no CPU access and only the
+vertex or index bind flag, and be created with its data. CS copies the data when the buffer is created, so later changes to it are
+seen only through `UpdateSubresource`.
+
 There are two calls:
 
 - `NotifyWritten(object, fields)` reports a store the plugin already made. `swf.h` lists which object each `SWF_FIELD_*` expects.
   DCLF also takes `SWF_FIELD_HIDDEN` on an `NiAVObject*` for a hidden bit the plugin stored itself, `SWF_FIELD_FADE` on a
   `BSFadeNode*` for its current fade, and `SWF_FIELD_CHILDREN` on an `NiNode*` whose child slots the plugin rewrote in place.
+- `SWF_FIELD_SKIN` on a geometry covers everything its mesh is drawn from: the skin instance and partitions, the vertex and index
+  buffers of its `BSGraphics::TriShape`s, and a `BSDynamicTriShape`'s `dynamicData`.
 - `Write(kind, object, value)` makes the store for the plugin and reports it (`SWF_WRITE_HIDDEN`, `SWF_WRITE_SHADER_PROPERTY`,
   `SWF_WRITE_ALPHA_PROPERTY`, `SWF_WRITE_ALPHA_FLAGS`). Prefer it where a `kind` exists. It reports nothing when the field
   already holds the value, so it cannot report a store made before it.
@@ -272,10 +278,49 @@ Based on the public source (`github.com/SlavicPotato/ied-dev`, 1.7.4).
 
 IED shows and hides its displays and skeleton nodes with direct stores (`ObjectEntryBase::State::SetVisible`,
 `INodeOverride::ApplyNodeVisibility`, `IObjectManager`'s `SetVisible` and `SetHidden`), so these flips send no hidden event either.
-None showed with the default configuration in the compat-actors runs. **Needed:** the same `Write(SWF_WRITE_HIDDEN, ...)` as
-Simple Dual Sheath. Its node-override transforms are written from its worker threads inside its own main-thread task, after the
+A display hidden with its "Invisible" option stays on screen in native. Switching a display off takes its model out through the engine's detach, which DCLF follows. **Needed:** the same
+`Write(SWF_WRITE_HIDDEN, ...)` as Simple Dual Sheath; `cs-test` config `compat-ied-toggle` shows both routes, and that a reported
+store is drawn. Its node-override transforms are written from its worker threads inside its own main-thread task, after the
 engine's actor update; reporting them with `NotifyWritten(node, SWF_FIELD_TRANSFORM)` would keep the simulation publication's
 actor records exact.
+
+## Dynamic Helmet Hair
+
+Based on the public source (Nexus 201462, 1.3.8).
+
+The mod keeps hair shown under an open helmet. It shows the hair the engine hid, swaps in vertex and index buffers of its own, and
+pushes the hair inside the helmet's shell by writing `dynamicData`. All of these are direct stores.
+
+The engine's face morph puts the positions back whenever the face moves. The mod pushes them again from its hook on
+`BSFaceGenNiNode::OnVisible`, which the engine's scene cull calls. Native has no such cull pass, so that hook never runs, and the hair
+is drawn unpushed, over the helmet.
+
+**Needed:**
+
+1. After swapping or restoring a buffer (`HairSolver.cpp`, the cover cull, SMP lock and static push), call
+   `NotifyWritten(geometry, SWF_FIELD_SKIN)`.
+2. Show and hide hair, and its parents, with `Write(SWF_WRITE_HIDDEN, object, hidden)` in place of `SetAppCulled`.
+3. Push the positions again after the morph instead of in the cull. Hook the call of the per-head morph
+   (SE 26418+0x13 / AE 26999+0x13, `void(BSFaceGenNiNode*, std::uint8_t)`; keep the target it held, since CS hooks it too), run
+   `ReapplyIfOverwritten` after the original, and call `NotifyWritten(shape, SWF_FIELD_SKIN)` for each shape written. It runs on a job thread, one head per job, and DCLF takes the report from any thread. Report the first push
+   and the restore, made outside the morph, the same way.
+
+**What Community Shaders handles itself:** hair the engine shows again when the helmet comes off is seen even if the mod had already
+stored the bit (`HiddenStores.cpp`, `HairVisibility`).
+
+The `cs-test` configs are `compat-helmet-hair`, `compat-helmet-hair-ks` (SMP hair) and `compat-face-push` (reported positions, no mod
+needed).
+
+## Responsive Foliage
+
+Based on the released DLL (Nexus 202918, 2.1); no source was found.
+
+When an actor comes near, the mod attaches a copy of the plant's model. Each time the plant bends it makes a new vertex buffer and
+stores it into the copy's `BSGraphics::TriShape`. No engine writer runs, so in guest and native the plant stands unbent.
+
+**Needed:** after storing the buffer, call `NotifyWritten(geometry, SWF_FIELD_SKIN)` with the copy's `BSTriShape`, on the thread that
+stored it. With that report, native draws the plant bent as D3D11 does (`cs-test` configs `compat-foliage` and
+`compat-foliage-reported`).
 
 ## IED and Simple Dual Sheath: the epilogue read window
 

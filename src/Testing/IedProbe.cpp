@@ -301,6 +301,26 @@ namespace Testing
 				AddTask([x, y, z] { CallForPlayer("SetItemPositionActor", std::vector<float>{ x, y, z }); });
 				return true;
 			}
+			if (v == "enabled" || v == "invisible") {
+				// enabled,<0|1>: the item switched off or on through IED. invisible,<0|1>: the store IED's "Invisible" option makes, which
+				// has no Papyrus function: the hidden bit of the display's own node, with no engine setter.
+				if (rest != "0" && rest != "1") {
+					a_error = fmt::format("'{}' is not {},<0|1>", a_arg, v);
+					return false;
+				}
+				AddTask([on = rest == "1", enabled = v == "enabled"] {
+					if (enabled) {
+						CallForPlayer("SetItemEnabledActor", bool(on));
+						return;
+					}
+					auto* actor = g_targetNpc ? NearestNpc() : RE::PlayerCharacter::GetSingleton();
+					auto* node = actor ? FindByPrefix(actor->Get3D(false), "OBJECT ") : nullptr;
+					if (node)
+						node->SetAppCulled(on);
+					logger::info("[TEST] ied: invisible {} on '{}'", on, node ? node->name.c_str() : "no display");
+				});
+				return true;
+			}
 			if (v == "watch") {
 				// watch,<frames>,<player|npc>,<node name prefix>: samples the node each step frame for that many frames.
 				char who[16]{};
@@ -362,7 +382,7 @@ namespace Testing
 				});
 				return true;
 			}
-			a_error = fmt::format("'{}': ied takes create, pos, target, watch, chain or dump", a_arg);
+			a_error = fmt::format("'{}': ied takes create, pos, enabled, invisible, target, watch, chain or dump", a_arg);
 			return false;
 		}
 	}

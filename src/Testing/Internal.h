@@ -195,6 +195,12 @@ namespace Testing
 	/** @brief The "ied" node watch's sample, queued to the main thread. Once per step clock frame. */
 	void TickIedProbe();
 
+	/** @brief The "unreported-writes" command (UnreportedWrites.cpp): plugins' direct stores into attached 3D, logged or reported. */
+	void RegisterUnreportedWritesCommand();
+
+	/** @brief The "unreported-writes" command's sample, queued to the main thread. Once per step clock frame. */
+	void TickUnreportedWrites();
+
 	/** @brief "feature" (SettingCommands.cpp): "<ShortName>=0|1" switches a feature off or on. */
 	bool SetFeature(const std::string& a_arg, std::string& a_error);
 

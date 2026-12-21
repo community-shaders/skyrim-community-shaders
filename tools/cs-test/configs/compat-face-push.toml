@@ -1,0 +1,128 @@
+# A plugin that rewrites the positions of a head's dynamic shape in place, as Dynamic Helmet Hair does: the player's hair is raised by
+# 12 units each time the engine's morph has put it back. First with no report, then reported through SceneWriterFramework
+# (SWF_FIELD_SKIN). The hair must float over the head in "raised-reported". Compose it with a mode: native-vulkan+compat-face-push.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[game]
+mods_on = []
+mods_off = ["ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.removeallitems"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hair"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "face-push"
+arg = "240,HairMaleNord01,12"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "raised"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "mark"
+arg = "half"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "face-push"
+arg = "240,HairMaleNord01,12,report"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "raised-reported"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "mark"
+arg = "half"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["hair", "raised", "raised-reported"]
