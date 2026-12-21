@@ -266,6 +266,10 @@ Known gaps in the ORG ports of Community Shaders features.
 -   **Native Vulkan draws a black world with fog when every feature except Drawcall Limit Fix is off.** It needs no plugin
     and no special scene. Other native modes were not tried. **Next:** turn features back on by halves to find which one the
     world's lighting depends on, then make DCLF or the native frame do that work itself.
+-   **Hair under an armour spell's shell is darker in native.** With Ebonyflesh on the player in third person, D3D11 shows part
+    of the blond hair through the shell, and native Vulkan draws all of it dark. Seen in the `membranes-fp` config's
+    `third-flesh` shot. **Next:** compare the hair's membrane pass in both modes: its alpha test, its blend and the order
+    against the hair's own blended draw.
 
 ## Crashes and hangs
 
