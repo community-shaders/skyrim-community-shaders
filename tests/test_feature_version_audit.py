@@ -7,6 +7,24 @@ from tools import feature_version_audit as audit
 
 
 class FeatureVersionTests(unittest.TestCase):
+    def test_compatibility_uses_selected_revision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ini = root / "Fog.ini"
+            ini.write_text("[Info]\nVersion=1-0-0\n[Nexus]\nAutoUpload=false\n", encoding="utf-8")
+            feature = {"name": "Fog", "mod_id": "123"}
+            head = b"[Info]\nVersion=1-0-1\n[Nexus]\nAutoUpload=true\nNexusFilename=New Fog\n"
+            with (
+                mock.patch.object(audit, "PROJECT_ROOT", root),
+                mock.patch.object(audit, "HEAD_REF", "refs/pr_head"),
+                mock.patch.object(audit, "get_feature_ini", return_value=ini),
+                mock.patch.object(audit.subprocess, "check_output", return_value=head) as read,
+            ):
+                self.assertEqual(audit._build_compat_bullets([feature], None), ["\u2022 New Fog 1.0.1"])
+                self.assertEqual(read.call_args.args[0], ["git", "show", "refs/pr_head:Fog.ini"])
+                read.return_value = head.replace(b"AutoUpload=true", b"AutoUpload=false")
+                self.assertEqual(audit._build_compat_bullets([feature], None), [])
+
     def test_version_in_later_info_section(self):
         content = "[Info]\nAlpha=true\n[Other]\nVersion=9-9-9\n[Info]\nVersion=1-2-3\n"
         match = audit.find_version(content)

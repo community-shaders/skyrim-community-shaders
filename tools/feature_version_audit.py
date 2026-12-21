@@ -175,6 +175,17 @@ def get_feature_mod_id_from_ini(feature_dir):
     m = RE_MOD_ID.search(content)
     return m.group(1) if m else None
 
+def read_ini_at_head(ini_path):
+    try:
+        if HEAD_REF == "HEAD":
+            return Path(ini_path).read_text(encoding="utf-8-sig")
+        rel_path = os.path.relpath(ini_path, PROJECT_ROOT).replace("\\", "/")
+        return subprocess.check_output(
+            ["git", "show", f"{HEAD_REF}:{rel_path}"], cwd=PROJECT_ROOT, stderr=subprocess.DEVNULL
+        ).decode("utf-8-sig")
+    except (OSError, subprocess.CalledProcessError, UnicodeError):
+        return None
+
 def get_feature_ini_metadata(feature_dir_or_ini_path, content=None):
     # Accept both directory and direct INI path
     if isinstance(feature_dir_or_ini_path, (str, Path)):
@@ -188,13 +199,14 @@ def get_feature_ini_metadata(feature_dir_or_ini_path, content=None):
 
     if not ini_path:
         return {}
+    if content is None:
+        content = read_ini_at_head(ini_path)
+        if content is None:
+            return {}
     parser = configparser.ConfigParser(interpolation=None)
     try:
-        if content is None:
-            parser.read(ini_path, encoding='utf-8-sig')
-        else:
-            parser.read_string(content.lstrip('\ufeff'))
-    except Exception:
+        parser.read_string(content.lstrip('\ufeff'))
+    except configparser.Error:
         return {}
 
     sections = [s for s in parser.sections() if s.lower() in {'info', 'nexus'}]
@@ -249,20 +261,9 @@ def find_version(content):
 
 def get_version_from_ini(ini_path, content=None):
     if content is None:
-        if HEAD_REF != "HEAD":
-            rel_path = os.path.relpath(ini_path, PROJECT_ROOT).replace("\\", "/")
-            try:
-                content = subprocess.check_output(
-                    ["git", "show", f"{HEAD_REF}:{rel_path}"], stderr=subprocess.DEVNULL
-                ).decode("utf-8")
-            except Exception:
-                return None
-        else:
-            try:
-                with open(ini_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-            except Exception:
-                return None
+        content = read_ini_at_head(ini_path)
+        if content is None:
+            return None
     m = find_version(content)
     if m:
         return tuple(map(int, m.groups()))
