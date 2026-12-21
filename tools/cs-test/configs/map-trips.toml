@@ -1,0 +1,231 @@
+# The local map opened and closed five times in Whiterun: each trip changes which command lists a frame submits together. On a quiet CPU this is what
+# stops the D3D12 graphics queue if kept lists are merged carelessly (BasicRHI, Dx12StartsNewCall). Compose it: native-d3d12+map-trips.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+# The save's low health shows a help message over the map otherwise.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "localmap"
+
+[[steps]]
+at = "previous"
+frames = 3
+do = "shot"
+arg = "swap@17"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "localmap"
+
+[[steps]]
+at = "previous"
+frames = 3
+do = "shot"
+arg = "swap@17"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "localmap"
+
+[[steps]]
+at = "previous"
+frames = 3
+do = "shot"
+arg = "swap@17"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "localmap"
+
+[[steps]]
+at = "previous"
+frames = 3
+do = "shot"
+arg = "swap@17"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "localmap"
+
+[[steps]]
+at = "previous"
+frames = 3
+do = "shot"
+arg = "swap@17"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "uievent"
+arg = "MapMenu=LocalMap"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "exit"
+
+[expect]
+reach = "world-ready"

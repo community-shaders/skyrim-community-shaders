@@ -19,11 +19,13 @@ These fixes are merged. Each still needs the check named.
     load to end. Seen once, in a player's game. `LoadingActorMoveFix` skips that move while the NPC loads. **Check:** the
     case can't be forced. Look in the log for `Loading Actor Move: actor ... kept in place`, then whether that NPC stands
     where it should with its weapon in hand: the weapon's wrong position itself is not corrected.
--   **Native D3D12 keeps inline late lists**, as Vulkan does. Re-recording them every frame had hidden a hang that was
-    never explained: a submission that never finishes, seconds after a settings change, a load or a camera cut, in the sun
-    glare's or Atmosphere and Fog's draw (about 1 in 50 runs). **Check:** watch native D3D12 for a stall or 0x887A0006
-    after settings changes and loads. On one, keep the run: the stall report's crash markers name the stuck list and
-    label, and `org.kept_list_check=1` names what changed under it.
+-   **Native D3D12 on NVIDIA: the graphics queue stopped for good**, with the GPU idle, mostly as a map or another menu
+    closed. NVIDIA's driver stops at a kept command list that runs again in one `ExecuteCommandLists` call behind another
+    list than before, after it swapped in a pipeline it recompiled in the background. It needs a quiet CPU, because that
+    recompiling runs on idle cores. BasicRHI now begins a new call at such a list (`Dx12StartsNewCall`). **Check:** watch
+    native D3D12 for a stall or 0x887A0006 after menus, loads and settings changes; `native-d3d12+map-trips` on a quiet PC
+    repeats it best. On one, keep the run and repeat it with `BASICRHI_DX12_BACKGROUND_WORK=0`. With a new NVIDIA driver,
+    `BASICRHI_DX12_SPLIT_CALLS=0` shows whether the split is still needed.
 -   **Native Vulkan: fatal "uncovered epoch" tap error, the shadow epoch with "recording none".** A restage of every DCLF
     graph (the profiler going idle, for example) froze the attached graphs while the snapshot builder still worked from
     inputs that named them, so a revision was sealed without the shadow recording. `AssembleRevision` now waits while the
