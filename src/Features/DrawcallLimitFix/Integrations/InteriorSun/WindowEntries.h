@@ -29,6 +29,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 	/** @brief Render thread. Whether the entry maps are declared, so their ids are published. */
 	bool Declared();
 
-	/** @brief The commit hook, the passes and the frame textures. */
+	/** @brief The passes, which the schedule names in every install. None is made while the window shadows are off (PassDef::present). */
+	void RegisterPasses(Api::InstallContext& a_context);
+	/** @brief The commit hook and the frame textures, while the window shadows are on. */
 	void Install(Api::InstallContext& a_context);
 }

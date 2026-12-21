@@ -582,14 +582,18 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 	bool DrewThisFrame() { return entriesThisFrame; }
 	bool Declared() { return resources != nullptr; }
 
+	void RegisterPasses(Api::InstallContext& a_context)
+	{
+		a_context.RegisterPass({ .key = "interior-sun.window-entries", .passName = "cs.dclf.shadow.window-entries", .kind = Api::PassKind::Render,
+			.make = &MakeEntries, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true, .present = &InteriorSunWindows::Wanted });
+		a_context.RegisterPass({ .key = "interior-sun.window-depth", .passName = "cs.dclf.shadow.window-depth", .kind = Api::PassKind::Render,
+			.make = &MakeDepth, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true, .present = &InteriorSunWindows::Wanted });
+	}
+
 	void Install(Api::InstallContext& a_context)
 	{
 		a_context.RegisterCommitHook({ .name = "interior sun window entries", .commit = &Commit });
 		Extensions::SetSunCasterClipIds(kEntryIds);
-		a_context.RegisterPass({ .key = "interior-sun.window-entries", .passName = "cs.dclf.shadow.window-entries", .kind = Api::PassKind::Render,
-			.make = &MakeEntries, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true });
-		a_context.RegisterPass({ .key = "interior-sun.window-depth", .passName = "cs.dclf.shadow.window-depth", .kind = Api::PassKind::Render,
-			.make = &MakeDepth, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true });
 		a_context.RegisterFrameTexture({ .name = "window entries near", .textureRegister = kEntryRegisters[0], .view = &NoView, .graphResources = { kEntryIds[0] }, .graphId = &EntriesId<0> });
 		a_context.RegisterFrameTexture({ .name = "window entries far", .textureRegister = kEntryRegisters[1], .view = &NoView, .graphResources = { kEntryIds[1] }, .graphId = &EntriesId<1> });
 		a_context.RegisterFrameTexture({ .name = "window entries distant", .textureRegister = kEntryRegisters[2], .view = &NoView, .graphResources = { kEntryIds[2] }, .graphId = &EntriesId<2> });

@@ -51,6 +51,7 @@ namespace DCLF::Integrations::InteriorSun
 
 		void Install(Api::InstallContext& a_context)
 		{
+			WindowEntries::RegisterPasses(a_context);
 			if (!InteriorSunWindows::Wanted())
 				return;
 			::DCLF::Features::Shadows::Native::SetSunCascadeHold(&HoldCascades);
