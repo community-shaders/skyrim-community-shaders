@@ -227,7 +227,7 @@ void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dir
 	if (cell && IsInteriorWithSun(cell) && !jobArrays.empty()) {
 		if (singleton.settings.DetectOpenings)
 			singleton.ExtendOpeningDepth(cell, *dirLight);
-		if (singleton.settings.StabilizeShadows)
+		if (singleton.settings.StabilizeShadows && !singleton.sunFitHoldsCascades)
 			singleton.StabilizeCascades(*dirLight);
 		const auto* loadedData = cell->GetRuntimeData().loadedData;
 		const auto portalGraph = loadedData ? loadedData->portalGraph : nullptr;

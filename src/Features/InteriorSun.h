@@ -33,6 +33,8 @@ public:
 	virtual void PostPostLoad() override;
 	/** @brief Updates the interior sun state based on the current cell during the early prepass. */
 	virtual void EarlyPrepass() override;
+	/** @brief Declares Drawcall Limit Fix's window entry maps on the render graph. */
+	void SetupResources() override;
 	bool WantsPreShadowMapsHook() const override { return true; }
 	/** @brief Collects the cell's mapped window panes and prepares their pipeline before the sun cascades render. */
 	void PreShadowMaps() override;
@@ -84,6 +86,8 @@ public:
 
 	// The render side's: set at EarlyPrepass from the snapshot it draws. The shadow cull (game side) tests its own cell.
 	std::atomic<bool> isInteriorWithSun = false;
+	// Game thread. Drawcall Limit Fix's sun fit holds the cascades itself (StabilizeShadows), so the cull hook leaves them alone.
+	bool sunFitHoldsCascades = false;
 
 	/** @brief Hook that intercepts world space queries to enable/disable interior sun based on cell flags. */
 	struct GetWorldSpace
@@ -192,6 +196,8 @@ private:
 	};
 	/** @brief Reads Data/SKSE/Plugins/CommunityShaders/InteriorSun/InteriorSunWindows.json. */
 	void LoadWindowTextures();
+	// Gives the loaded rules their mesh groups and pane textures for Drawcall Limit Fix (InteriorSunWindows.h).
+	void IndexWindowRules();
 	/** @brief Deepens the sun cascades so physical openings behind the player stay inside the shadow depth range. */
 	void ExtendOpeningDepth(RE::TESObjectCELL* cell, RE::BSShadowDirectionalLight& light);
 	/** @brief Refits each ortho sun cascade to a sun-fixed basis and a held, texel-snapped extent, so its texels stay put in the world while the camera moves. */
