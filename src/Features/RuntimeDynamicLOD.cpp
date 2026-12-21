@@ -265,8 +265,9 @@ namespace
 		std::ranges::transform(a_settings.TerrainNormalSize, normal.begin(), TextureSize);
 		terrain["diffuseSize"] = diffuse;
 		terrain["normalSize"] = normal;
-		const float error = std::clamp(a_settings.TerrainMeshError, 0.1f, 4.0f);
-		terrain["maxError"] = { 64.0f * error, 128.0f * error, 256.0f * error, 512.0f * error };
+		std::array<float, 4> error{};
+		std::ranges::transform(a_settings.TerrainMeshError, error.begin(), [](float a_error) { return std::clamp(a_error, 1.0f, 2048.0f); });
+		terrain["maxError"] = error;
 		terrain["skirt"] = std::clamp(a_settings.TerrainSkirt, 0.0f, 1024.0f);
 		terrain["protectCellBorders"] = a_settings.ProtectCellBorders;
 		terrain["vertexColors"] = a_settings.TerrainVertexColors;
@@ -695,6 +696,15 @@ void RuntimeDynamicLOD::DrawStatusCard()
 	ImGui::TextColored(palette.RestartNeeded, "%s", T(TKEY("restart"), "Changes apply on restart."));
 }
 
+namespace
+{
+	/** @brief CS-LOD's default height errors per terrain level, times a_scale. */
+	std::array<float, 4> MeshError(float a_scale)
+	{
+		return { 64.0f * a_scale, 128.0f * a_scale, 256.0f * a_scale, 512.0f * a_scale };
+	}
+}
+
 void RuntimeDynamicLOD::DrawPresets()
 {
 	struct Preset
@@ -712,14 +722,14 @@ void RuntimeDynamicLOD::DrawPresets()
 	} };
 	const auto matches = [&](const Preset& a_preset) {
 		return settings.TerrainDiffuseSize == a_preset.terrainTextures && settings.TerrainNormalSize == a_preset.terrainTextures &&
-		       settings.TerrainMeshError == a_preset.meshError && settings.ObjectAtlasSize == a_preset.objectAtlas && settings.BillboardSize == a_preset.billboard &&
+		       settings.TerrainMeshError == MeshError(a_preset.meshError) && settings.ObjectAtlasSize == a_preset.objectAtlas && settings.BillboardSize == a_preset.billboard &&
 		       settings.Terrain && settings.Objects && settings.Trees && settings.DynamicLOD && (settings.TreeModels == 1) == a_preset.ultraTrees &&
 		       settings.TreeBillboards == 0 && settings.GlowingWindows == a_preset.extras && settings.FakeLights == a_preset.extras && !settings.LargeTrees &&
 		       settings.Occlusion == a_preset.occlusion && settings.OcclusionQuality == 2 && settings.NearGrid == 11 && settings.FarGrid == 21;
 	};
 	const auto apply = [&](const Preset& a_preset) {
 		settings.TerrainDiffuseSize = settings.TerrainNormalSize = a_preset.terrainTextures;
-		settings.TerrainMeshError = a_preset.meshError;
+		settings.TerrainMeshError = MeshError(a_preset.meshError);
 		settings.ObjectAtlasSize = a_preset.objectAtlas;
 		settings.BillboardSize = a_preset.billboard;
 		settings.Terrain = settings.Objects = settings.Trees = settings.DynamicLOD = true;
@@ -837,10 +847,6 @@ void RuntimeDynamicLOD::DrawTerrain()
 		SliderFloat(T(TKEY("underwater_depth"), "Underwater Drop"), settings.UnderwaterDepth, 0.0f, 512.0f, "%.0f",
 			T(TKEY("underwater_depth_tooltip"), "Lowers terrain under water by this many units, so it doesn't poke through distant water. Default 64."));
 		columns.Next();
-		SliderFloat(T(TKEY("mesh_error"), "Mesh Error"), settings.TerrainMeshError, 0.25f, 2.0f, "%.2fx",
-			T(TKEY("mesh_error_tooltip"),
-				"How far simplified terrain may stray from the real heights, times 64 units at LOD4 (doubling per level).\n"
-				"Lower keeps more detail and makes bigger meshes. xLODGen's Quality."));
 		SliderFloat(T(TKEY("skirt"), "Skirt"), settings.TerrainSkirt, 0.0f, 1024.0f, "%.0f",
 			T(TKEY("skirt_tooltip"), "Depth of the strip hung from each block's edges to hide cracks between LOD levels. Default 256."));
 		Choice(T(TKEY("texture_format"), "Format"), settings.TerrainFormat, { "BC7", "BC3", "BC1", T(TKEY("texture_format_rgba8"), "Uncompressed") },
@@ -848,30 +854,27 @@ void RuntimeDynamicLOD::DrawTerrain()
 				"Compression of terrain LOD textures. BC7: best quality. BC3 and BC1: smaller and quicker, blockier.\n"
 				"Uncompressed: largest; only for testing."));
 	}
-	if (!ImGui::BeginTable("##RuntimeLODTerrainSizes", 5, ImGuiTableFlags_SizingStretchSame))
-		return;
-	ImGui::TableSetupColumn(T(TKEY("texture_size"), "Texture Size"));
-	for (const char* level : { "LOD4", "LOD8", "LOD16", "LOD32" })  // i18n-ignore: LOD level names
-		ImGui::TableSetupColumn(level);
-	ImGui::TableHeadersRow();
-	for (const auto& [label, tooltip, sizes] : { std::tuple{ T(TKEY("diffuse"), "Diffuse"), T(TKEY("diffuse_size_tooltip"), "Colour texture size per LOD level. LOD32 is also the world map."),
-													 &settings.TerrainDiffuseSize },
-			 std::tuple{ T(TKEY("normal"), "Normal"), T(TKEY("normal_size_tooltip"), "Normal map size per LOD level."), &settings.TerrainNormalSize } }) {
-		ImGui::TableNextRow();
-		ImGui::TableNextColumn();
-		ImGui::AlignTextToFramePadding();
-		ImGui::TextUnformatted(label);
-		Tooltip(tooltip);
-		for (std::size_t level = 0; level < sizes->size(); ++level) {
-			ImGui::TableNextColumn();
-			ImGui::PushID(static_cast<int>(level));
-			ImGui::PushID(label);
-			SizeChoice("##Size", (*sizes)[level], tooltip);
-			ImGui::PopID();
-			ImGui::PopID();
-		}
-	}
-	ImGui::EndTable();
+	ImGui::Spacing();
+	const std::array<Util::Segment, 4> levels{ {
+		{ .label = "LOD4", .tooltip = T(TKEY("lod4_tooltip"), "The nearest LOD, around the loaded cells.") },  // i18n-ignore: LOD level name
+		{ .label = "LOD8", .tooltip = T(TKEY("lod8_tooltip"), "Middle distance.") },                           // i18n-ignore: LOD level name
+		{ .label = "LOD16", .tooltip = T(TKEY("lod16_tooltip"), "Far distance.") },                            // i18n-ignore: LOD level name
+		{ .label = "LOD32", .tooltip = T(TKEY("lod32_tooltip"), "The horizon and the world map.") },           // i18n-ignore: LOD level name
+	} };
+	selectedTerrainLevel = std::clamp(selectedTerrainLevel, 0, 3);
+	if (const int clicked = Util::SegmentedControl("##RuntimeLODTerrainLevel", levels, selectedTerrainLevel); clicked >= 0)
+		selectedTerrainLevel = clicked;
+	const auto level = static_cast<std::size_t>(selectedTerrainLevel);
+	Util::SettingColumns columns("##RuntimeLODTerrainLevelOptions", 3, 12.0f);
+	SizeChoice(T(TKEY("diffuse_size"), "Diffuse Size"), settings.TerrainDiffuseSize[level],
+		T(TKEY("diffuse_size_tooltip"), "Colour texture size of each terrain block at this level. LOD32 is also the world map."));
+	columns.Next();
+	SizeChoice(T(TKEY("normal_size"), "Normal Size"), settings.TerrainNormalSize[level], T(TKEY("normal_size_tooltip"), "Normal map size of each terrain block at this level."));
+	columns.Next();
+	SliderFloat(T(TKEY("mesh_error"), "Mesh Error"), settings.TerrainMeshError[level], 8.0f, 1024.0f, "%.0f",
+		T(TKEY("mesh_error_tooltip"),
+			"How far simplified terrain may stray from the real heights at this level, in game units. xLODGen's Quality.\n"
+			"Lower keeps more detail and makes bigger meshes. Defaults 64, 128, 256, 512."));
 }
 
 void RuntimeDynamicLOD::DrawObjects()

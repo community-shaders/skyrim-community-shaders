@@ -61,7 +61,7 @@ struct RuntimeDynamicLOD : Feature
 		float TerrainBias = -0.04f;                                   ///< terrain.diffuseBias
 		std::array<int, 4> TerrainDiffuseSize{ 512, 256, 256, 128 };  ///< per terrain level: LOD4, 8, 16, 32
 		std::array<int, 4> TerrainNormalSize{ 512, 256, 256, 128 };
-		float TerrainMeshError = 1.0f;  ///< times CS-LOD's height errors
+		std::array<float, 4> TerrainMeshError{ 64.0f, 128.0f, 256.0f, 512.0f };  ///< terrain.maxError per level, in game units
 		float TerrainSkirt = 256.0f;
 		bool ProtectCellBorders = true;
 		bool TerrainVertexColors = true;
@@ -136,5 +136,6 @@ private:
 	} status;
 
 	bool remakeQueued = false;
-	int selectedLayer = 0;  ///< the layer card whose options show
+	int selectedLayer = 0;
+	int selectedTerrainLevel = 0;  ///< LOD4, 8, 16 or 32 in the terrain options  ///< the layer card whose options show
 };
