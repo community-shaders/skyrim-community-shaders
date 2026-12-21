@@ -43,7 +43,7 @@ float4 TestPaint() : SV_Target
 #if defined(TEST_SURFACE)
 \tDirectLightingOutput film = (DirectLightingOutput)0;
 \tEvaluateWetnessLighting(light.worldNormal, light, 0.5, material, film);
-\tfloat3 ambient = GetAmbientSpecular(weights, weights.diffuse, 1.0);
+\tfloat3 ambient = GetAmbientSpecular(weights, weights.diffuse, 1.0, SKY_VISIBILITY);
 \tmaterial.Paint.x = 0.25;
 \treturn float4(film.specular.x * scale, GetSkinScatteringMask(0.8, material), ambient.x, GetEffectiveRoughness(material));
 #else
@@ -64,12 +64,13 @@ def main():
         src.write_text(PROBE, encoding="utf-8")
         asm = src.with_suffix(".txt")
 
-        def sample(metal, coverage, ao, scale, surface=False):
+        def sample(metal, coverage, ao, scale, surface=False, visibility=1):
             subprocess.run(
                 [
                     args.fxc, "/nologo", *(["/DTEST_SURFACE"] if surface else []), "/I", str(args.shaders.resolve()),
                     "/T", "ps_5_0", "/E", "TestPaint", f"/DAO_INPUT={ao}",
                     f"/DSCALE_INPUT={scale}", f"/DCOVERAGE={coverage}", f"/DMETAL={metal}",
+                    f"/DSKY_VISIBILITY={visibility}",
                     "/Fo", str(src.with_suffix(".cso")), "/Fc", str(asm), str(src),
                 ],
                 stdout=subprocess.DEVNULL,
@@ -101,6 +102,10 @@ def main():
                 assert isclose(roughness, 0.5 - 0.25 * coverage, abs_tol=1e-6)
                 if coverage == 1:
                     assert ambient > 0
+        # Only the paint lobe needs visibility here. The base already received it.
+        sky = [sample(1, 1, 1, 1, True, visibility)[2] for visibility in (0, 0.5, 1)]
+        assert sky[0] == 0 and 0 < sky[1] < sky[2], sky
+        assert sample(1, 0, 1, 1, True, 0)[2] == sample(1, 0, 1, 1, True, 1)[2]
     print("Paint lighting, wetness, scattering, fallback and roughness checks passed")
 
 

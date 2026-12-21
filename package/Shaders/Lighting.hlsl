@@ -3553,6 +3553,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(CS_PAINT_AMBIENT)
 	const float3 ambientIrradiance = directionalAmbientColor;
+#		if !defined(SKYLIGHTING)
+	const float skylightingDiffuse = 1.0;
+#		endif
 #	endif
 	directionalAmbientColor *= outputAlbedo;
 
@@ -3597,7 +3600,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 #		else
 #			if defined(CS_PAINT_AMBIENT)
-		color.xyz += GetAmbientSpecular(indirectLobeWeights, directionalAmbientColor, ambientIrradiance);
+		color.xyz += GetAmbientSpecular(indirectLobeWeights, directionalAmbientColor, ambientIrradiance, skylightingDiffuse);
 #			else
 		color.xyz += indirectLobeWeights.specular * directionalAmbientColor;
 #			endif

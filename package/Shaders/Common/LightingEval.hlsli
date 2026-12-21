@@ -244,9 +244,10 @@ void ApplyEnvironmentMask(inout IndirectLobeWeights weights, float mask)
 }
 
 #if defined(CS_PAINT_AMBIENT)
-float3 GetAmbientSpecular(IndirectLobeWeights weights, float3 diffuseAmbient, float3 irradiance)
+float3 GetAmbientSpecular(IndirectLobeWeights weights, float3 diffuseAmbient, float3 irradiance, float skyVisibility)
 {
-	// The paint lobe reflects incident light even when metal has zero diffuse albedo.
+	// The base already includes skylighting. A metal reflects the visible sky even at zero diffuse albedo.
+	irradiance = ColorManagement::SceneColor::ScaleByLinear(irradiance, skyVisibility);
 	return (weights.specular - weights.paintSpecular) * diffuseAmbient + weights.paintSpecular * irradiance;
 }
 #endif
