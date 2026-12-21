@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <ktmw32.h>
 #include <random>
+#include <type_traits>
 #include <vector>
 
 namespace SkinPaint::Presets
@@ -30,43 +32,157 @@ namespace SkinPaint::Presets
 		return path;
 	}
 
-	// Keep the destination open without write sharing while comparing and
-	// publishing. Windows needs delete sharing for atomic replacement.
-	class PresetReader
+	// Keep both non-replacing moves private until commit where the volume
+	// supports it. Neither KTM nor the transacted file API is a DLL import.
+	class Publication
 	{
 	public:
-		explicit PresetReader(const fs::path& path, DWORD sharing = FILE_SHARE_READ | FILE_SHARE_DELETE, DWORD access = GENERIC_READ) :
-			file(CreateFileW(path.c_str(), access, sharing,
-				nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
+		explicit Publication(bool existing)
+		{
+			if (!existing)
+				return;
+			module.reset(LoadLibraryExW(L"KtmW32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32));
+			if (!module) {
+				Check(GetLastError() == ERROR_MOD_NOT_FOUND, "Cannot load transaction support");
+				return;
+			}
+			auto create = reinterpret_cast<decltype(&CreateTransaction)>(GetProcAddress(module.get(), "CreateTransaction"));
+			commit = reinterpret_cast<decltype(&CommitTransaction)>(GetProcAddress(module.get(), "CommitTransaction"));
+			open = reinterpret_cast<decltype(&CreateFileTransactedW)>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateFileTransactedW"));
+			if (create && commit && open) {
+				transaction = create(nullptr, nullptr, 0, 0, 0, 0, nullptr);
+				Check(Active() || Unsupported(GetLastError()), "Cannot start preset transaction");
+			}
+		}
+		~Publication()
+		{
+			// Closing the last handle rolls back an uncommitted transaction.
+			if (Active())
+				CloseHandle(transaction);
+		}
+		Publication(const Publication&) = delete;
+		Publication& operator=(const Publication&) = delete;
+
+		bool Active() const { return transaction != INVALID_HANDLE_VALUE; }
+
+		HANDLE Open(const fs::path& path, DWORD access, DWORD creation)
+		{
+			if (Active()) {
+				HANDLE file = open(path.c_str(), access, FILE_SHARE_READ, nullptr, creation, FILE_ATTRIBUTE_NORMAL, nullptr, transaction, nullptr, nullptr);
+				if (file != INVALID_HANDLE_VALUE || creation != CREATE_NEW)
+					return file;
+				// Only the first, private create can select the portable path.
+				// A sharing violation, conflict or failed commit must not retry.
+				if (!Unsupported(GetLastError()))
+					return INVALID_HANDLE_VALUE;
+				CloseHandle(transaction);
+				transaction = INVALID_HANDLE_VALUE;
+			}
+			return CreateFileW(path.c_str(), access, FILE_SHARE_READ, nullptr, creation, FILE_ATTRIBUTE_NORMAL, nullptr);
+		}
+
+		void Commit() const
+		{
+			if (Active())
+				Check(commit(transaction) != FALSE, "Cannot commit preset");
+		}
+
+	private:
+		static bool Unsupported(DWORD error)
+		{
+			return error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION || error == ERROR_CALL_NOT_IMPLEMENTED ||
+			       error == ERROR_TRANSACTIONS_UNSUPPORTED_REMOTE || error == ERROR_RM_NOT_ACTIVE;
+		}
+		std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> module{ nullptr, FreeLibrary };
+		HANDLE transaction = INVALID_HANDLE_VALUE;
+		decltype(&CommitTransaction) commit{};
+		decltype(&CreateFileTransactedW) open{};
+	};
+
+	// Prepare both names before moving the original. A rename must never
+	// replace a file another writer created while the name was vacant.
+	struct RenameTarget
+	{
+		std::vector<std::byte> buffer;
+		explicit RenameTarget(const fs::path& path) :
+			buffer(sizeof(FILE_RENAME_INFO) + path.native().size() * sizeof(wchar_t))
+		{
+			auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+			info->ReplaceIfExists = FALSE;
+			info->FileNameLength = DWORD(path.native().size() * sizeof(wchar_t));
+			std::memcpy(info->FileName, path.c_str(), info->FileNameLength);
+		}
+	};
+
+	struct FileIdentity
+	{
+		DWORD volume, high, low;
+		bool operator==(const FileIdentity&) const = default;
+	};
+
+	struct Original
+	{
+		FileIdentity identity;
+		std::string bytes;
+	};
+
+	class PresetFile
+	{
+	public:
+		explicit PresetFile(const fs::path& path) :
+			file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
 		{}
-		~PresetReader()
+		PresetFile(Publication& op, const fs::path& path, DWORD access, DWORD creation) :
+			file(op.Open(path, access, creation))
+		{}
+		~PresetFile()
 		{
 			if (file != INVALID_HANDLE_VALUE)
 				CloseHandle(file);
 		}
-		PresetReader(const PresetReader&) = delete;
-		PresetReader& operator=(const PresetReader&) = delete;
+		PresetFile(const PresetFile&) = delete;
+		PresetFile& operator=(const PresetFile&) = delete;
 
 		bool Valid() const { return file != INVALID_HANDLE_VALUE; }
 
-		// Hold the name against further writes and renames through the identity
-		// check and move. Never move a third writer's file, even for equal bytes.
-		bool Withdraw(const BY_HANDLE_FILE_INFORMATION& staged, std::string_view bytes, const fs::path& temp) const
+		FileIdentity Identity() const
 		{
-			BY_HANDLE_FILE_INFORMATION current{};
-			if (!Valid() || !GetFileInformationByHandle(file, &current) ||
-				current.dwVolumeSerialNumber != staged.dwVolumeSerialNumber ||
-				current.nFileIndexHigh != staged.nFileIndexHigh || current.nFileIndexLow != staged.nFileIndexLow ||
-				!Matches(bytes))
-				return false;
+			BY_HANDLE_FILE_INFORMATION info{};
+			Check(Valid() && GetFileInformationByHandle(file, &info), "Cannot identify preset");
+			return { info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow };
+		}
 
-			const auto length = DWORD(temp.native().size() * sizeof(wchar_t));
-			std::vector<std::byte> buffer(sizeof(FILE_RENAME_INFO) + length);
-			auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
-			info->ReplaceIfExists = FALSE;
-			info->FileNameLength = length;
-			std::memcpy(info->FileName, temp.c_str(), length);
-			return SetFileInformationByHandle(file, FileRenameInfo, info, DWORD(buffer.size())) != FALSE;
+		// A virtual filesystem can redirect CreateFile without redirecting
+		// FileRenameInfo. Keep the existing virtual mapping's backing name.
+		fs::path OpenedPath() const
+		{
+			const auto size = GetFinalPathNameByHandleW(file, nullptr, 0, FILE_NAME_OPENED);
+			Check(size != 0, "Cannot resolve preset");
+			std::wstring buffer(size, L'\0');
+			const auto length = GetFinalPathNameByHandleW(file, buffer.data(), size, FILE_NAME_OPENED);
+			Check(length && length < size, "Cannot resolve preset");
+			buffer.resize(length);
+			return fs::path(std::move(buffer));
+		}
+
+		bool MoveTo(RenameTarget& target) const
+		{
+			return SetFileInformationByHandle(file, FileRenameInfo, target.buffer.data(), DWORD(target.buffer.size())) != FALSE;
+		}
+
+		bool Discard() const
+		{
+			FILE_DISPOSITION_INFO disposition{ TRUE };
+			return SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
+		}
+
+		void Stage(std::string_view bytes) const
+		{
+			DWORD written{};
+			Check(WriteFile(file, bytes.data(), DWORD(bytes.size()), &written, nullptr) &&
+					  written == bytes.size() && FlushFileBuffers(file),
+				"Incomplete preset write");
+			Check(SetFilePointerEx(file, {}, nullptr, FILE_BEGIN) && Matches(bytes), "Staged preset verification failed");
 		}
 
 		std::string Read() const
@@ -103,58 +219,48 @@ namespace SkinPaint::Presets
 	};
 
 	// Stage in the destination directory. Never open CharGen's file for writing.
-	static void Publish(const fs::path& path, const std::optional<std::string>& original, const std::string& updated)
+	static void StagePublication(Publication& op, const fs::path& path, const std::optional<Original>& original, const std::string& updated)
 	{
 		auto temp = path;
 		temp += std::format(L".cs-{}-{}-{}.tmp", GetCurrentProcessId(), GetCurrentThreadId(), GetTickCount64());
 		auto backup = temp;
 		backup.replace_extension(L".bak");
-		Check(!fs::exists(backup), "Backup already exists");
-		HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-		Check(file != INVALID_HANDLE_VALUE, "Cannot stage paint preset");
+		PresetFile staged(op, temp, GENERIC_READ | GENERIC_WRITE | DELETE, CREATE_NEW);
+		Check(staged.Valid(), "Cannot stage paint preset");
 		try {
-			DWORD written = 0;
-			BY_HANDLE_FILE_INFORMATION staged{};
-			bool ok = WriteFile(file, updated.data(), DWORD(updated.size()), &written, nullptr) &&
-			          written == updated.size() && FlushFileBuffers(file) && GetFileInformationByHandle(file, &staged);
-			ok = CloseHandle(file) && ok;
-			Check(ok, "Incomplete preset write");
-			Check(PresetReader(temp).Matches(updated), "Staged preset verification failed");
+			staged.Stage(updated);
 			if (!original) {
-				// A competing creator owns the name if it appeared while CharGen was saving.
-				Check(MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH), "Cannot publish new preset");
+				RenameTarget publish(path);
+				Check(staged.MoveTo(publish), "Cannot publish new preset");
 				return;
 			}
-			const PresetReader destination(path);
-			Check(destination.Matches(*original), "Preset changed or in use during save");
 
-			// A different editor can still replace the *name*. Retain the exact
-			// displaced file until we know it contains the bytes we verified.
-			if (!ReplaceFileW(path.c_str(), temp.c_str(), backup.c_str(), 0, nullptr, nullptr)) {
-				// Some failure modes move the destination to the backup first.
-				// Never replace a new file that has appeared in the meantime.
-				if (GetLastError() == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 &&
-					!MoveFileExW(backup.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH))
-					throw RecoveryRequired("Replacement failed. Check the preset backup");
-				throw std::runtime_error("Cannot replace preset atomically");
+			// Pin both files against writes and renames. Park exactly the file
+			// we compared, then publish only if the name is still vacant.
+			PresetFile destination(op, path, GENERIC_READ | DELETE, OPEN_EXISTING);
+			Check(destination.Identity() == original->identity && destination.Matches(original->bytes), "Preset changed or in use during save");
+			Check(staged.Identity().volume == original->identity.volume, "Preset staging and destination are on different volumes");
+			const auto actual = destination.OpenedPath();
+			Check(!_wcsicmp(actual.filename().c_str(), path.filename().c_str()), "Unexpected preset redirection");
+			RenameTarget publish(actual);
+			RenameTarget park(actual.parent_path() / backup.filename());
+			Check(destination.MoveTo(park), "Cannot back up preset");
+			if (!staged.MoveTo(publish)) {
+				if (op.Active())
+					throw std::runtime_error("Cannot publish transacted preset");
+				if (destination.MoveTo(publish))
+					throw RecoveryRequired("Original restored. Paint save retained as .tmp", true);
+				throw RecoveryRequired("Preset publication blocked. Check the recovery files");
 			}
-			if (!PresetReader(backup).Matches(*original)) {
-				// A competing rename won after the comparison. Withdraw only our
-				// own revision and restore the displaced one without overwriting
-				// any file created in the meantime.
-				if (PresetReader(path, FILE_SHARE_READ, GENERIC_READ | DELETE).Withdraw(staged, updated, temp)) {
-					if (MoveFileExW(backup.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH))
-						throw RecoveryRequired("Concurrent preset restored. Paint save retained as .tmp", true);
-					MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH);
-				}
-				throw RecoveryRequired("Concurrent preset replacement. Check the recovery files");
-			}
-			DeleteFileW(backup.c_str());
+			// Only a transactional publication can still be aborted at this point.
+			if (!destination.Discard() && op.Active())
+				throw std::runtime_error("Cannot retire previous preset");
 		} catch (const RecoveryRequired&) {
-			// If both replacement and rollback failed, the .tmp is the only complete new save.
+			// Leave the complete new save beside the destination for recovery.
 			throw;
 		} catch (...) {
-			DeleteFileW(temp.c_str());
+			if (!op.Active())
+				staged.Discard();
 			throw;
 		}
 	}
@@ -163,8 +269,8 @@ namespace SkinPaint::Presets
 	{
 		fs::path destination;
 		std::string native;
-		std::unique_ptr<PresetReader> readLock;
-		std::optional<std::string> original;
+		std::unique_ptr<PresetFile> readLock;
+		std::optional<Original> original;
 		Materials values;
 		fs::path staging;
 		HANDLE reservation = INVALID_HANDLE_VALUE;
@@ -186,7 +292,7 @@ namespace SkinPaint::Presets
 		op.native = raw;
 		if (!saving) {
 			// Pin the same file through both native load and paint decoding.
-			op.readLock = std::make_unique<PresetReader>(op.destination, FILE_SHARE_READ);
+			op.readLock = std::make_unique<PresetFile>(op.destination);
 			Check(op.readLock->Valid(), "Preset unavailable for shared read");
 			return;
 		}
@@ -194,8 +300,10 @@ namespace SkinPaint::Presets
 		if (op.values.empty())
 			return;  // CharGen is the sole writer.
 		fs::create_directories(op.destination.parent_path());
-		if (fs::exists(op.destination))
-			op.original = PresetReader(op.destination).Read();
+		if (fs::exists(op.destination)) {
+			PresetFile current(op.destination);
+			op.original = Original{ current.Identity(), current.Read() };
+		}
 
 		// Give CharGen a private sibling, never infer its output by reopening the public name.
 		auto suffix = std::format(".cs-{:08x}{:08x}.jslot", std::random_device{}(), std::random_device{}());
@@ -219,7 +327,7 @@ namespace SkinPaint::Presets
 		auto op = std::move(state);
 		if (!op->readLock && op->values.empty())
 			return {};
-		auto bytes = op->readLock ? op->readLock->Read() : PresetReader(op->staging, FILE_SHARE_READ).Read();
+		auto bytes = op->readLock ? op->readLock->Read() : PresetFile(op->staging).Read();
 		auto root = Json::parse(bytes);
 		Check(root.is_object() && root.at("version").contains("formatVersion"), "Invalid RaceMenu header");
 		if (op->readLock)
@@ -231,7 +339,9 @@ namespace SkinPaint::Presets
 		pos = bytes.find_last_not_of(" \n\r\t", pos - 1) + 1;
 		bytes.insert(pos, ",\n   \"pbrMakeup\" : " + Encode(op->values));
 		Check(bytes.size() <= 64 * 1024 * 1024, "Extended preset too large");
-		Publish(op->destination, op->original, bytes);
+		Publication publication(op->original.has_value());
+		StagePublication(publication, op->destination, op->original, bytes);
+		publication.Commit();
 		return std::move(op->values);
 	}
 }

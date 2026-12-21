@@ -83,7 +83,7 @@ namespace SkinPaint
 					logger::warn("[Advanced Skin] {}", ex.what());
 					SKSE::GetTaskInterface()->AddTask([restored = ex.restoredOriginal] {
 						if (restored)
-							RE::DebugMessageBox(T("feature.skin.paint_restored", "Another editor saved this preset. Its version was restored. Your changes are in the .cs-*.tmp file beside it."));
+							RE::DebugMessageBox(T("feature.skin.paint_restored", "Could not publish the preset. The original was restored. Your changes are in the .cs-*.tmp file beside it."));
 						else
 							RE::DebugMessageBox(T("feature.skin.paint_recovery", "Preset conflict. Check the .cs-*.bak and .cs-*.tmp files beside your preset before saving again."));
 					});
