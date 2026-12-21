@@ -1,7 +1,7 @@
 # Interior Sun's mapped windows in Dragonsreach: a test plugin (data/isw-dragonsreach) gives the cell the sky lighting and
-# sunlight shadow flags Interior Sun needs, and a test rule there maps Whiterun's window texture, so the sun
+# sunlight shadow flags Interior Sun needs, and a test rule there maps Whiterun's window texture to a lattice mask, so the sun
 # reaches the hall only through those panes. Time stopped at 13:00 in clear weather, shots of the hall
-# and its shadow mask there, at 9:00 and at 16:00, then a coc out, where
+# and of the wall the sun reaches, each with its shadow mask, then a coc out, where
 # the window entry maps are released. The run fails when the window maps never drew (expect.graph_frames). Compose it with a
 # mode, `native-vulkan+interior-sun-windows`, `native-d3d12+interior-sun-windows`, `guest+interior-sun-windows`,
 # `d3d11+interior-sun-windows` (the reference, which draws them on D3D11 and skips the graph check).
@@ -14,7 +14,7 @@ timeout_s = 420
 
 [expect]
 reach = "world-ready"
-shots = ["isw-hall", "isw-hall-mask", "isw-morning", "isw-morning-mask", "isw-afternoon", "isw-afternoon-mask", "isw-hall-back", "isw-outside"]
+shots = ["isw-hall", "isw-hall-mask", "isw-patch", "isw-patch-mask", "isw-hall-back", "isw-outside"]
 
 [expect.graph_frames]
 min = { "cs.interior-sun.window-entries" = 200 }
@@ -81,47 +81,36 @@ frames = 30
 do = "shot"
 arg = "isw-hall-mask@shadowmask"
 
+# Towards the wall the sun lights through the lattice.
 [[steps]]
 at = "previous"
 frames = 1
 do = "console"
-arg = "set gamehour to 9"
+arg = "player.setangle z 325"
 
 [[steps]]
 at = "previous"
-frames = 120
+frames = 1
+do = "console"
+arg = "player.setangle x -20"
+
+[[steps]]
+at = "previous"
+frames = 200
 do = "shot"
-arg = "isw-morning"
+arg = "isw-patch"
 
 [[steps]]
 at = "previous"
 frames = 30
 do = "shot"
-arg = "isw-morning-mask@shadowmask"
+arg = "isw-patch-mask@shadowmask"
 
 [[steps]]
 at = "previous"
 frames = 1
 do = "console"
-arg = "set gamehour to 16"
-
-[[steps]]
-at = "previous"
-frames = 120
-do = "shot"
-arg = "isw-afternoon"
-
-[[steps]]
-at = "previous"
-frames = 30
-do = "shot"
-arg = "isw-afternoon-mask@shadowmask"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "set gamehour to 13"
+arg = "player.setangle x 0"
 
 # The cascades follow the camera: a turn shows the shafts on the far side of the hall.
 [[steps]]
