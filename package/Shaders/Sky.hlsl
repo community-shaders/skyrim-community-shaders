@@ -14,6 +14,10 @@
 #	include "ProceduralAurora/ProceduralAurora.hlsli"
 #endif
 
+#if defined(ATMOSPHERIC_OPTICS)
+#	include "AtmosphericOptics/AtmosphericOptics.hlsli"
+#endif
+
 #if defined(PROCEDURAL_SUN)
 #	include "ProceduralSun/ProceduralSun.hlsli"
 
@@ -594,13 +598,28 @@ PS_OUTPUT main(PS_INPUT input)
 	const float auroraPixelAngle = length(fwidth(auroraDirection));
 	[branch] if (SharedData::proceduralAuroraSettings.Enabled && SharedData::proceduralAuroraSettings.Atmosphere.x > 0.0 && auroraDirection.z > -0.03)
 	{
-		auroraColor = ColorManagement::SRGBToWorking(ProceduralAurora::Render(auroraDirection, auroraPixelAngle));
+		const bool inReflection = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection) != 0;
+		// Reflections only need the glow: a wider pixel softens the fine detail that would glitter on the ground
+		auroraColor = ColorManagement::SRGBToWorking(ProceduralAurora::Render(auroraDirection, inReflection ? auroraPixelAngle * 4.0 : auroraPixelAngle));
 #					if defined(EFFECTS11)
 		[branch] if (SharedData::enbSettings.Enable)
 			auroraColor = pow(max(auroraColor, 0.0), SharedData::enbSettings.AuroraCurve) * SharedData::enbSettings.AuroraIntensity;
 #					endif
+		// Brighter low in the reflection snapshot: water reflects the low sky, while overhead light stays a soft tint
+		[flatten] if (inReflection)
+			auroraColor *= 3.0 - 2.0 * smoothstep(0.1, 0.45, auroraDirection.z);
 		psout.Color.xyz += auroraColor;
 	}
+#				endif
+
+#				if defined(ATMOSPHERIC_OPTICS)
+	bool opticsInSky = AtmosphericOptics::Enabled();
+#					if defined(PHYSICAL_SKY)
+	// Off under Physical Sky
+	opticsInSky = opticsInSky && !SharedData::physSkyData.enabled;
+#					endif
+	[branch] if (opticsInSky)
+		psout.Color.xyz = AtmosphericOptics::ApplySky(psout.Color.xyz, normalize(input.WorldPosition.xyz));
 #				endif
 
 #				if defined(EFFECTS11)
@@ -622,6 +641,15 @@ PS_OUTPUT main(PS_INPUT input)
 
 #		elif defined(MOONMASK)
 	psout.Color.xyzw = baseColor;
+#			if defined(ATMOSPHERIC_OPTICS)
+	// The mask hides the stars behind a moon, so it also has to carry the halo glow drawn there
+	bool opticsInMask = AtmosphericOptics::Enabled();
+#				if defined(PHYSICAL_SKY)
+	opticsInMask = opticsInMask && !SharedData::physSkyData.enabled;
+#				endif
+	[branch] if (opticsInMask)
+		psout.Color.xyz = AtmosphericOptics::ApplySky(psout.Color.xyz, normalize(input.WorldPosition.xyz));
+#			endif
 
 	if (baseColor.w - AlphaTestRefRS.x < 0) {
 		discard;
@@ -719,6 +747,15 @@ PS_OUTPUT main(PS_INPUT input)
 		}
 	}
 #			endif
+
+#			if defined(CLOUDS) && defined(ATMOSPHERIC_OPTICS)
+	bool opticsInClouds = AtmosphericOptics::Enabled();
+#				if defined(PHYSICAL_SKY)
+	opticsInClouds = opticsInClouds && !SharedData::physSkyData.enabled;
+#				endif
+	[branch] if (opticsInClouds)
+		psout.Color.xyz = AtmosphericOptics::ApplyClouds(psout.Color, normalize(input.WorldPosition.xyz));
+#			endif
 #		endif
 
 #		if defined(EFFECTS11_CELESTIAL_EXTINCTION)
@@ -749,6 +786,10 @@ PS_OUTPUT main(PS_INPUT input)
 			PhysSky::TexSkyTail.GetDimensions(tailWidth, tailHeight);
 			const float3 tail = PhysSky::TexSkyTail.SampleLevel(PhysSky::SampSv, PhysSky::SkyViewLutUv(skyViewDir, tailHeight), 0).rgb;
 			skyColor = PhysSky::CompositeReflectionMedium(tail, skyViewDir, PhysSky::AP_MAX_DIST, PhysSky::SampSv, true);
+#			if defined(PROCEDURAL_AURORA)
+			// Added after the medium: the celestial transmittance already covers it
+			skyColor += auroraColor * PhysSky::SampleViewCelestialTr(skyViewDir, PhysSky::SampSv);
+#			endif
 		} else if (SharedData::physSkyData.enableVolumetricClouds && (inReflection || !SharedData::PostWaterComposite))
 			skyColor = inReflection ? PhysSky::CompositeVolumetricCloudsCube(physSkyColor, skyViewDir, PhysSky::SampSv) : PhysSky::CompositeVolumetricCloudsUv(physSkyColor, physSkyScreenUV, PhysSky::SampSv);
 		psout.Color = lerp(float4(skyColor, 1.0f), psout.Color, SharedData::physSkyData.vanillaMix);

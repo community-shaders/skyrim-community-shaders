@@ -524,7 +524,9 @@ void BaselineManager::PruneUnknownKeys(BaselineFile& file, const json& featureJs
 	if (!featureJson.is_object() || featureJson.empty())
 		return;
 	std::vector<std::string> pruned;
-	Util::Settings::PruneUnknownSettingKeys(file.values, featureJson, "", pruned);
+	// Baselines apply before features load.
+	const auto* feature = Feature::FindAnyFeatureByShortName(file.featureName);
+	Util::Settings::PruneUnknownSettingKeys(file.values, featureJson, "", pruned, feature ? feature->GetSettingMapEntrySchemas() : nullptr);
 	if (pruned.empty())
 		return;
 	std::string keys;

@@ -694,7 +694,7 @@ void SettingsTabRenderer::RenderShadersSection()
 			Util::Text::Disabled("%s", T("menu.home.shaders_none", "No shaders compiled yet"));
 		} else {
 			ImGui::TextUnformatted(i18n->Format("menu.home.shaders_build_time",
-										   { { "time", shaderCache->GetShaderStatsString(true, true) } }, "Last build: {time}")
+										   { { "time", shaderCache->GetShaderStatsString(true) } }, "Last build: {time}")
 					.c_str());
 			ImGui::SameLine();
 			if (failed > 0)

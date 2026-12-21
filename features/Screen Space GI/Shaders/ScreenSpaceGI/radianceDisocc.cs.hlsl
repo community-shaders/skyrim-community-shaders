@@ -108,6 +108,8 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 	prev_screen_pos += FULLRES_LOAD(srcMotionVec, pixCoord, uv * frameScale, samplerLinearClamp).xy;
 #endif
 	float2 prev_uv = prev_screen_pos;
+	// Where a stationary point at this pixel was last frame: only camera motion moves it there.
+	float2 staticPrevScreenPos = screen_pos;
 
 	half3 prev_ambient = 0;
 	half prev_ao = 0;
@@ -132,7 +134,16 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 		// float3 curr_normal = GBuffer::DecodeNormal(srcCurrNormal[pixCoord]);
 		// curr_normal = ViewToWorldVector(curr_normal, FrameBuffer::CameraViewInverse);
 		float3 curr_pos = ScreenToViewPosition(screen_pos, curr_depth);
-		curr_pos = ViewToWorldPosition(curr_pos, FrameBuffer::CameraViewInverse) + FrameBuffer::CameraPosAdjust.xyz;
+		curr_pos = ViewToWorldPosition(curr_pos, FrameBuffer::CameraViewInverse);
+#	if defined(GI) && defined(TEMPORAL_DENOISER)
+		// Camera turns move stationary surfaces on screen without invalidating their reprojected lighting.
+		float4 staticPrevClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered,
+			float4(curr_pos + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
+		float2 staticPrevUV = staticPrevClip.xy / staticPrevClip.w * float2(0.5, -0.5) + 0.5;
+		if (staticPrevClip.w > 0.0 && all(staticPrevUV >= 0.0) && all(staticPrevUV < 1.0))
+			staticPrevScreenPos = staticPrevUV;
+#	endif
+		curr_pos += FrameBuffer::CameraPosAdjust.xyz;
 
 		float2 prev_px_coord = prev_uv * OUT_FRAME_DIM;
 		int2 prev_px_lu = floor(prev_px_coord - 0.5);
@@ -183,8 +194,9 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 	if (wsum < 1e-2)
 		prevAccum = prevAccum * 0.5;
 
-	// Lag ~ speed x history: cap it at ~16 px of motion at 2160 lines.
-	float2 motionVec = (prev_screen_pos - screen_pos) * float2(FrameDim.x * RcpFrameDim.y, 1);
+	// Lag ~ speed x history: cap it at ~16 px of motion at 2160 lines. Only the motion the camera
+	// does not explain counts, so turning the camera keeps the history of stationary surfaces.
+	float2 motionVec = (prev_screen_pos - staticPrevScreenPos) * float2(FrameDim.x * RcpFrameDim.y, 1);
 	float motionMaxAccum = min(max((16.0 / 2160.0) / max(length(motionVec), 1e-6), 2.0), MaxAccumFrames);
 
 	accum_frames = max(1, min(prevAccum + 1, motionMaxAccum));

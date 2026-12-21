@@ -9,6 +9,7 @@
 
 #include "Effects11.h"
 #include "Globals.h"
+#include "InteriorSun.h"
 #include "LightLimitFix/Common.h"
 #include "PhysicalSky.h"
 #include "PostProcessing.h"
@@ -213,7 +214,9 @@ LinearLighting::PerFrameData LinearLighting::GetCommonBufferData()
 	const float reflectance = bounded(settings.diffuseMidReflectance, 0.2871746f, 0.0001f, data.diffuseWhiteReflectance * 0.999f);
 	const float midpoint = std::pow(0.5f, data.diffuseGamma);
 	data.diffuseCurve = reflectance * (1.0f - midpoint) / (midpoint * (data.diffuseWhiteReflectance - reflectance));
-	data.directionalLightMult = 1.0f;
+	// Interior Sun's intensity applies whether or not Linear Lighting is active, as every directional consumer reads this multiplier
+	const float interiorDirectionalIntensity = globals::features::interiorSun.GetDirectionalIntensity();
+	data.directionalLightMult = interiorDirectionalIntensity;
 	data.pointLightMult = 1.0f;
 	data.ambientMult = 1.0f;
 	data.glowmapMult = 1.0f;
@@ -241,7 +244,7 @@ LinearLighting::PerFrameData LinearLighting::GetCommonBufferData()
 	}
 
 	// Legacy light colors represent the response of a white Lambert surface.
-	data.directionalLightMult = (physicalSkyEnabled ? 1.0f : RE::NI_PI) * settings.directionalLightMult;
+	data.directionalLightMult = (physicalSkyEnabled ? 1.0f : RE::NI_PI) * settings.directionalLightMult * interiorDirectionalIntensity;
 	data.pointLightMult = RE::NI_PI * settings.pointLightMult;
 	data.ambientMult = settings.ambientMult;
 	data.glowmapMult = settings.glowmapMult;

@@ -136,12 +136,13 @@ private:
 		std::vector<Instruction>* GetInstructions(int32_t lodLevel, int32_t x, int32_t y);
 	};
 
+	/** The monitor is last so it joins before the pool and flags it uses are destroyed. */
 	struct AsyncBuild
 	{
 		std::unique_ptr<BS::thread_pool<>> pool;
-		std::jthread monitor;
 		std::atomic<bool> running{ false };
 		std::atomic<bool> failed{ false };
+		std::jthread monitor;
 	};
 
 	struct BuildProgress
@@ -195,7 +196,6 @@ private:
 	};
 
 	BuildProgress buildProgress;
-	AsyncBuild async;
 
 	using CacheMap = std::unordered_map<std::string, std::shared_ptr<RuntimeCache>>;
 
@@ -205,6 +205,9 @@ private:
 	std::mutex currentCacheMutex;
 	std::shared_ptr<RuntimeCache> currentCache;
 	std::string currentWorldSpace;
+
+	// Last, so the build threads stop before the caches and progress they write are destroyed.
+	AsyncBuild async;
 
 	/** @brief Same as SetCurrentWorldSpace, but assumes currentCacheMutex is already held. */
 	bool SetCurrentWorldSpaceLocked(const RE::TESWorldSpace* worldSpace);

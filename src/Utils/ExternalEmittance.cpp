@@ -9,6 +9,26 @@ namespace ExternalEmittance
 	using ShaderPropertyFlag = RE::BSShaderProperty::EShaderPropertyFlag;
 	static constexpr auto ExternalEmittanceFlag = ShaderPropertyFlag::kExternalEmittance;
 	static constexpr auto SuppressionDescriptor = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SuppressExternalEmittance);
+	// Placement can clear Own Emit when it binds an external color, so the authored flag is kept as extra data.
+	static const RE::BSFixedString AuthoredOwnEmitTag{ "CommunityShadersExternalOwnEmit" };
+
+	void RecordOwnEmit(const RE::BSShaderProperty& a_property, RE::BSGeometry* a_geometry)
+	{
+		if (!a_property.flags.all(ExternalEmittanceFlag, ShaderPropertyFlag::kOwnEmit) ||
+			!a_geometry || !a_geometry->AsTriShape() || a_geometry->HasExtraData(AuthoredOwnEmitTag))
+			return;
+
+		RE::NiPointer tag{ RE::NiBooleanExtraData::Create(AuthoredOwnEmitTag, true) };
+		if (tag)
+			a_geometry->AddExtraData(tag.get());
+	}
+
+	bool UsesOwnEmit(const RE::BSRenderPass& a_pass)
+	{
+		const auto* property = a_pass.shaderProperty;
+		return property && property->flags.any(ExternalEmittanceFlag) && a_pass.geometry && a_pass.geometry->AsTriShape() &&
+		       (property->flags.any(ShaderPropertyFlag::kOwnEmit) || a_pass.geometry->HasExtraData(AuthoredOwnEmitTag));
+	}
 
 	static RE::TESObjectREFR* GetReference(const RE::BSGeometry* a_geometry)
 	{

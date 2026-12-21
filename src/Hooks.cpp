@@ -179,7 +179,8 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 	auto state = globals::state;
 	auto shaderCache = globals::shaderCache;
 
-	// Landscape Seams: draw the vanilla terrain permutation while the seams one is compiling or failed.
+	// Landscape Seams: vanilla has no shader for the seams bit, so drop it and draw the vanilla terrain shader
+	// while the landscape shader is compiling or failed.
 	constexpr auto landscapeSeamsFlag = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::LandscapeSeams);
 	if (shader->shaderType.get() == RE::BSShader::Type::Lighting && (pixelDescriptor & landscapeSeamsFlag) != 0) {
 		auto probeVertexDescriptor = vertexDescriptor;
@@ -323,6 +324,21 @@ namespace GrassExtensions
 			LegacyGraphicsCompatibility::BindLegacyGrassPerGeometryToPixelShader();
 
 			auto state = globals::state;
+
+			// A grass pixel shader from a pre-1.7.99 Shaders.bsa lacks the full PerGeometry group, so bind the vertex shader's group instead.
+			if (state->customPixelShader && !LegacyGraphicsCompatibility::IsLegacyVersion()) {
+				const auto level = RE::BSGraphics::ConstantGroupLevel::PerGeometry;
+				REX::W32::D3D11_BUFFER_DESC desc{};
+
+				if (auto* pixelBuffer = globals::game::shadowState->GetPSConstantGroup(level).buffer)
+					pixelBuffer->GetDesc(&desc);
+
+				if (desc.byteWidth < 0x160) {
+					auto* buffer = reinterpret_cast<ID3D11Buffer*>(globals::game::shadowState->GetVSConstantGroup(level).buffer);
+					globals::d3d::context->PSSetConstantBuffers(static_cast<UINT>(level), 1, &buffer);
+				}
+			}
+
 			const auto* shaderProperty = static_cast<RE::BSShaderProperty*>(pass->geometry->GetGeometryRuntimeData().shaderProperty.get());
 			// TruePBR marks converted grass properties with kMenuScreen.
 			state->SetGrassFlags(shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting),
@@ -394,6 +410,7 @@ namespace WeatherExtensions
 			if (globals::features::effects11.loaded)
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			globals::features::skySync.OnSkyUpdateColors(sky);
+			globals::features::interiorSun.OnSkyUpdateColors();
 			globals::features::proceduralAurora.OnSkyUpdate(sky);
 			if (globals::features::extendedHorizon.loaded)
 				globals::features::extendedHorizon.OnSkyUpdate();
