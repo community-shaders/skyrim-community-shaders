@@ -17,9 +17,12 @@ namespace LightFlags
 	static const uint Lightning = (1 << 5);
 	static const uint NoWater = (1 << 6);
 	static const uint PlayerAttached = (1 << 7);  // Mirrors LightLimitFix::LightFlags in LightLimitFix.h
-	// Lights Screen Space Shadows' local contact pass neither traces nor darkens: shadow-mapped lights are already
-	// shadowed, and a light the player carries would shadow everything it lights with the player's body.
-	static const uint ContactShadowExcluded = Shadow | LocalShadow | PlayerAttached;
+	// Lights Screen Space Shadows' local contact pass neither traces nor darkens: a light the player carries would
+	// shadow everything it lights with the player's body.
+	static const uint ContactShadowExcluded = PlayerAttached;
+	// Shadow-mapped lights: the contact pass traces them only a short way, to close the gap the shadow map's depth
+	// bias leaves where an object meets the surface it stands on.
+	static const uint ShadowMapped = Shadow | LocalShadow;
 
 	static const uint Initialised = (1 << 8);
 	static const uint Disabled = (1 << 9);

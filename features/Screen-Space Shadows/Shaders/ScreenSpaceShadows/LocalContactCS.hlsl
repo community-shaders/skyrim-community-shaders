@@ -1,4 +1,5 @@
-// Half-resolution screen-space contact shadows for clustered local lights without a shadow map.
+// Half-resolution screen-space contact shadows for clustered local lights. Shadow-mapped lights are traced only a short
+// way (SHADOW_MAPPED_REACH), which closes the gap their depth bias leaves at contact points (chair legs on a floor).
 // main: each texel draws a fixed number of candidate lights from its cluster, picks one in proportion to its
 // contribution (resampled importance sampling over a weighted reservoir) and traces only that light, so the cost
 // does not grow with the light count. The picked light's occlusion estimates the contribution-weighted mean
@@ -41,6 +42,10 @@ static const uint CANDIDATE_COUNT = 8;  // lights scored per texel; a cluster at
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
 static const float MAX_DISTANCE = 4096.0;
 static const float FADE_START = 3072.0;
+// Reach of a shadow-mapped light's trace: a fraction of the distance to the light, as its shadow map's texels and
+// depth bias grow with that distance, and at least a few units.
+static const float SHADOW_MAPPED_REACH = 0.1;
+static const float SHADOW_MAPPED_REACH_MIN = 16.0;
 
 float2 RenderSize()
 {
@@ -93,13 +98,15 @@ void ReconstructSurface(int2 pixel, float depth, out float3 position, out float3
 }
 
 // Returns 1 when the ray from origin (already off the surface) to target is blocked.
-float TraceLight(float3 origin, float3 target, float lightRadius, float noise)
+float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMapped, float noise)
 {
 	float3 toTarget = target - origin;
 	float distanceToTarget = length(toTarget);
 	// Trace most of the way to the light so occluders between the two are reached; stop short of the light itself,
 	// whose own fixture (fire pit, lantern) would otherwise shadow everything it lights.
 	float rayLength = min(0.9 * distanceToTarget, lightRadius * LengthScale);
+	if (shadowMapped)
+		rayLength = min(rayLength, max(SHADOW_MAPPED_REACH * distanceToTarget, SHADOW_MAPPED_REACH_MIN));
 	float3 rayEnd = origin + toTarget * (rayLength / max(distanceToTarget, 1e-4));
 
 	// Clip space is linear in position, so the ray is projected once and samples are interpolated.
@@ -207,7 +214,7 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 
 				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
 				float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START));
-				occlusion = Strength * fade * TraceLight(origin, target, light.radius, Random01(rng));
+				occlusion = Strength * fade * TraceLight(origin, target, light.radius, (light.lightFlags & LightLimitFix::LightFlags::ShadowMapped) != 0, Random01(rng));
 			}
 		}
 	}
