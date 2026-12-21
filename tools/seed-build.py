@@ -13,6 +13,7 @@ of a folder that is being written fits no moment of it. A damaged .ninja_deps is
 import argparse
 import filecmp
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -107,6 +108,9 @@ def copy(source, target, build, seeded):
             continue
         if os.path.isfile(theirs) and same_text(theirs, ours):
             stat = os.stat(theirs)
+            if stat.st_size != os.path.getsize(ours):
+                # The seed's precompiled headers check each header's size too, so ours takes the seed's line endings with its time.
+                shutil.copyfile(theirs, ours)
             os.utime(ours, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             same += 1
         else:

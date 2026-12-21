@@ -283,6 +283,7 @@ def test_seed_build_gives_every_checked_out_submodule_its_times(project, tmp_pat
         inside = made.root / "extern" / "inner"
         inside.mkdir(parents=True)
         (inside / "f.txt").write_text("same")
+        (inside / "ends.txt").write_bytes(b"one\r\ntwo\r\n" if made is project else b"one\ntwo\n")
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C"]
         for where, command in ((inside, "init -q"), (inside, "add ."), (inside, "commit -qm one"), (made.root, "add .")):
             subprocess.run([*git, str(where), *command.split()], check=True, capture_output=True)
@@ -291,6 +292,8 @@ def test_seed_build_gives_every_checked_out_submodule_its_times(project, tmp_pat
     project.built()
     subprocess.run([sys.executable, str(TOOLS / "seed-build.py"), str(project.root), str(target.root)], check=True, capture_output=True)
     assert (target.root / "extern" / "inner" / "f.txt").stat().st_mtime == 1_000_000_000
+    # With the seed's time a file has the seed's size too: a precompiled header checks both.
+    assert (target.root / "extern" / "inner" / "ends.txt").read_bytes() == b"one\r\ntwo\r\n"
 
 
 @needs_ninja
