@@ -403,9 +403,9 @@ def set_ini_values(text, values):
 
 def mods_for_run(lab, harness, log=print):
     """The enabled mods with the run's mods_on, those without its mods_off, the plugin files of the mods it turns off, and
-    the plugins of its mods_on in load order.
+    the plugins of its mods_on and data_files in load order.
 
-    A mods_on mod goes on top of the enabled ones. Its plugins go into the slot's plugins.txt after the profile's own, the
+    A mods_on mod goes on top of the enabled ones. Its plugins, and those at the root of a data_files folder, go into the slot's plugins.txt after the profile's own, the
     master-flagged ones first and each after its masters; a master that nothing in the run loads is an error."""
     mods = lab.enabled_mods()
     on = []
@@ -427,6 +427,7 @@ def mods_for_run(lab, harness, log=print):
             log(f"warning: no enabled mod '{mod}' in the mod list")
     plugins_off = [p for mod in off for p in lab_mod.plugins_of(lab.paths.mods / mod)]
     added = [(p, lab.paths.mods / mod / p) for mod in on if mod not in off for p in lab_mod.plugins_of(lab.paths.mods / mod)]
+    added += [(p, DATA_DIR / name / p) for name in harness.get("data_files", []) for p in lab_mod.plugins_of(DATA_DIR / name)]
     plugins_on = lab_mod.order_plugins(added, lab_mod.enabled_plugins(lab.paths, plugins_off)) if added else []
     if plugins_on:
         log(f"Plugins on for this run: {', '.join(plugins_on)}")
