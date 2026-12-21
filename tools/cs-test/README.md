@@ -367,6 +367,12 @@ sees N CPUs. Every passed run also checks the CPU count in the log's `[Scheduler
 A new CS, ORG or OMS thread needs a name (`SetThreadDescription`, or `org::NameCurrentThread`) and a row in
 `data/thread-roles.json`.
 
+### Log lines
+
+`expect.no_log` lists substrings that fail the run if they are in Community Shaders' log or DXVK's; `expect.log` lists substrings
+that fail a passed run if none of those logs has them. Name a check's success line in `log`: a check that never ran logs no
+failure. A layer's list replaces the one of the config it extends.
+
 ### Graph frames
 
 `[expect.graph_frames]` checks, after a passed run, which clients ran on the render graph:

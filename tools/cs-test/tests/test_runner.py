@@ -450,3 +450,15 @@ def test_forbidden_lines_in_dxvks_log_fail_the_run(tmp_path):
     contract = {"expect": {"no_log": ["err:   VUID-"]}}
     final = runner.check_expectations(contract, tmp_path, {"milestones": {}}, Final("passed", "", "game"))
     assert final.outcome == "failed" and "VUID-" in final.reason
+
+
+def test_a_required_line_missing_from_the_logs_fails_the_run(tmp_path):
+    """A check that never ran logs no failure either, so a config names the line its success writes."""
+    from cstest.outcome import Final
+    from cstest.paths import LOG_FILE
+    (tmp_path / LOG_FILE).write_text("[I] [Feature] VERIFY PASS one\n")
+    passed = Final("passed", "", "game")
+    assert runner.check_expectations({"expect": {"log": ["VERIFY PASS one"]}}, tmp_path, {"milestones": {}}, passed) == passed
+    final = runner.check_expectations({"expect": {"log": ["VERIFY PASS one", "VERIFY PASS two"]}}, tmp_path, {"milestones": {}}, passed)
+    assert final.outcome == "failed"
+    assert "not logged: VERIFY PASS two" in final.reason and "VERIFY PASS one" not in final.reason

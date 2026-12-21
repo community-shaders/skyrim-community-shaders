@@ -20,7 +20,7 @@ from .schema import ConfigError
 
 # pipelines-ready: DCLF's startup pipeline step built and saved. It runs behind the main menu, and the first load waits for it.
 MILESTONES = ["plugin", "data-loaded", "shaders-ready", "main-menu", "pipelines-ready", "load-start", "loading-screen", "held-frame", "world-ready"]
-WAITS = ("settled", "shaders", "reload", "defines", "nvperf", "capture-done", "vram-settled", "holders-released", "elapsed")
+WAITS = ("settled", "shaders", "reload", "defines", "nvperf", "capture-done", "vram-settled", "holders-released", "rayscene", "elapsed")
 DEFAULT_TIMEOUTS = {"launch": 60, "compile": 600, "load": 120, "step_wait": 60}
 
 # Tables with fixed fields, and each field's type.
@@ -50,9 +50,10 @@ FIXED = {
     # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py); expect.flicker_scope: the flicker-scope instances'
     # limits (flickerscope.py); expect.capture_drawn: objects the run's DCLF capture shows in view with no draw (capturedrawn.py);
     # expect.capture_cutout: alpha-tested objects its depth picture shows drawn as solid cards (capturecutout.py);
-    # expect.holders: the holder census's limits (holders.py).
+    # expect.holders: the holder census's limits (holders.py); expect.log: texts that must each be in the run's logs, as no_log's
+    # must not (runner.py).
     # All the harness's, not the game's.
-    "expect": {"reach": str, "shots": list, "no_log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,
+    "expect": {"reach": str, "shots": list, "no_log": list, "log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,
                "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "holders": dict},
     # fg.presentmon: the game's presents per second from the PresentMon service, next to the [FGTEST] lines (presentmon.py).
     "fg": {"presentmon": bool},
@@ -434,6 +435,7 @@ def flatten(merged, schema, name):
         "timeouts": timeouts,
         "steps": steps,
         "expect": {"reach": expect.get("reach", ""), "shots": list(expect.get("shots", [])), "no_log": list(expect.get("no_log", [])),
+                   "log": list(expect.get("log", [])),
                    "live_frames": expect.get("live_frames", 0), "graph_frames": graph_frames},
     }
     # A named save: the autoload mod would load its own save first, so it is turned off too.
