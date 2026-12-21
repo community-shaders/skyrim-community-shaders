@@ -236,8 +236,9 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 	Output[id] = float4(occlusion, storedDepth, historyLength, 0.0);
 }
 
-// 3x3 depth-aware blur of the accumulated result: one ray per texel per frame is noisy even after accumulation.
-[numthreads(8, 8, 1)] void Blur(uint2 id : SV_DispatchThreadID) {
+	// 3x3 depth-aware blur of the accumulated result: one ray per texel per frame is noisy even after accumulation.
+	[numthreads(8, 8, 1)] void Blur(uint2 id : SV_DispatchThreadID)
+{
 	if (any(float2(id) >= HalfSize))
 		return;
 	float4 center = Accumulated.Load(int3(id, 0));
