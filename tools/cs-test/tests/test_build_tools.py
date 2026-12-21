@@ -276,6 +276,24 @@ def test_a_killed_build_takes_its_ninja_along(project):
 
 
 @needs_ninja
+def test_seed_build_gives_every_checked_out_submodule_its_times(project, tmp_path, stub):
+    # A clone in a submodule's place that its parent's config does not name, as BasicRHI's SPIRV-Tools is.
+    target = Project(tmp_path / "two", stub)
+    for made in (project, target):
+        inside = made.root / "extern" / "inner"
+        inside.mkdir(parents=True)
+        (inside / "f.txt").write_text("same")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C"]
+        for where, command in ((inside, "init -q"), (inside, "add ."), (inside, "commit -qm one"), (made.root, "add .")):
+            subprocess.run([*git, str(where), *command.split()], check=True, capture_output=True)
+    source_file = project.root / "extern" / "inner" / "f.txt"
+    os.utime(source_file, (1_000_000_000, 1_000_000_000))
+    project.built()
+    subprocess.run([sys.executable, str(TOOLS / "seed-build.py"), str(project.root), str(target.root)], check=True, capture_output=True)
+    assert (target.root / "extern" / "inner" / "f.txt").stat().st_mtime == 1_000_000_000
+
+
+@needs_ninja
 def test_seed_build_refuses_a_folder_in_use_and_repairs_the_copy(project, tmp_path, stub):
     project.built()
     log = project.build / ".ninja_deps"
