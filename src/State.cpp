@@ -602,6 +602,9 @@ void State::Load(bool a_allowReload)
 		}
 	}
 	json settings = defaultSettings;
+	// The locale captured at startup is not a saved user preference.
+	if (auto general = settings.find("General"); general != settings.end() && general->is_object())
+		general->erase("Language");
 
 	// Step 2: Read the user's config
 	json userSettings = json::object();
@@ -952,7 +955,7 @@ void State::LoadFromJson(nlohmann::json& settings)
 			// No saved language preference — auto-detect from system locale on first launch
 			auto* i18n = I18n::GetSingleton();
 			auto detected = i18n->DetectSystemLocale();
-			if (detected != "en" && detected != i18n->GetCurrentLocale()) {
+			if (detected != i18n->GetCurrentLocale()) {
 				i18n->SetLocale(detected);
 				logger::info("[I18n] Auto-detected system locale: '{}'", detected);
 			}

@@ -201,7 +201,10 @@ const char* I18n::Get(std::string_view key, const char* defaultText) const
 		if (!strings_.empty()) {
 			auto it = strings_.find(keyStr);
 			if (it != strings_.end() && !it->second.empty()) {
-				return it->second.c_str();
+				// A missing English key skips the format check at load time.
+				if (!defaultText || it->second.find('%') == std::string::npos ||
+					fallback_.contains(keyStr) || IsSafeTranslation(it->second, defaultText))
+					return it->second.c_str();
 			}
 		}
 
@@ -213,31 +216,14 @@ const char* I18n::Get(std::string_view key, const char* defaultText) const
 			}
 		}
 
-		// 3. Check if already cached
-		{
-			auto it = defaultCache_.find(keyStr);
-			if (it != defaultCache_.end()) {
-				return it->second;
-			}
-		}
+		if (defaultText)
+			keyStr = defaultText;
+		if (auto it = defaultCache_.find(keyStr); it != defaultCache_.end())
+			return it->c_str();
 	}
 
-	// Slow path: need to insert into defaultCache_ — acquire exclusive lock
-	{
-		std::unique_lock lock(mutex_);
-
-		// Double-check after acquiring exclusive lock (another thread may have inserted)
-		auto it = defaultCache_.find(keyStr);
-		if (it != defaultCache_.end()) {
-			return it->second;
-		}
-
-		// Store string in deque (pointer-stable: deque never invalidates on push_back)
-		defaultStorage_.emplace_back(defaultText ? std::string(defaultText) : keyStr);
-		const char* ptr = defaultStorage_.back().c_str();
-		defaultCache_.emplace(keyStr, ptr);
-		return ptr;
-	}
+	std::unique_lock lock(mutex_);
+	return defaultCache_.insert(std::move(keyStr)).first->c_str();
 }
 
 std::string I18n::Format(std::string_view key,
@@ -270,7 +256,6 @@ void I18n::SetLocale(const std::string& locale)
 		// English uses fallback_ directly; no need for strings_
 		strings_.clear();
 		defaultCache_.clear();
-		defaultStorage_.clear();
 		currentLocale_ = "en";
 		generation_.fetch_add(1, std::memory_order_relaxed);
 		logger::info("[I18n] Switched to English (en).");
@@ -281,7 +266,6 @@ void I18n::SetLocale(const std::string& locale)
 	if (LoadLocaleInto(locale, loaded)) {
 		strings_ = std::move(loaded);
 		defaultCache_.clear();
-		defaultStorage_.clear();
 		currentLocale_ = locale;
 		generation_.fetch_add(1, std::memory_order_relaxed);
 		logger::info("[I18n] Switched to locale '{}'.", locale);
@@ -317,7 +301,6 @@ void I18n::Reload()
 	fallback_.clear();
 	strings_.clear();
 	defaultCache_.clear();
-	defaultStorage_.clear();
 	availableLocales_.clear();
 
 	LoadLocaleInto("en", fallback_);
@@ -365,6 +348,8 @@ void I18n::DiscoverLocales()
 			continue;
 
 		auto locale = entry.path().stem().string();
+		if (!IsValidLocaleCode(locale))
+			continue;
 		std::string displayName = locale;  // default to code
 
 		// Try to read _meta.language for a friendly display name
@@ -403,9 +388,8 @@ void I18n::DiscoverLocales()
 			return a.first < b.first;
 		});
 
-	if (availableLocales_.empty()) {
-		availableLocales_.emplace_back("en", "English");
-	}
+	if (availableLocales_.empty() || availableLocales_.front().first != "en")
+		availableLocales_.insert(availableLocales_.begin(), { "en", "English" });
 }
 
 bool I18n::LoadLocaleInto(const std::string& locale,
@@ -495,6 +479,12 @@ std::string I18n::DetectSystemLocale() const
 	case LANG_KOREAN:
 		detected = "ko";
 		break;
+	case LANG_DUTCH:
+		detected = "nl";
+		break;
+	case LANG_SWEDISH:
+		detected = "sv";
+		break;
 	case LANG_GERMAN:
 		detected = "de";
 		break;
@@ -548,7 +538,7 @@ std::string I18n::DetectSystemLocale() const
 	// Try matching just the primary language prefix (e.g. "zh" matches "zh_CN")
 	std::string prefix = detected.substr(0, 2);
 	for (const auto& [code, name] : availableLocales_) {
-		if (code.starts_with(prefix)) {
+		if (code == prefix || code.starts_with(prefix + "_")) {
 			return code;
 		}
 	}
