@@ -2775,8 +2775,13 @@ void EditorWindow::RefreshJsonAttachmentCache(const std::vector<Widget*>& widget
 		if (!widget) {
 			continue;
 		}
-		if (!jsonAttachmentCache.contains(widget)) {
-			jsonAttachmentCache.emplace(widget, widget->HasSavedFile());
+		if (jsonAttachmentCache.contains(widget)) {
+			continue;
+		}
+		// A failed check is left uncached so the next list rebuild asks again;
+		// until then the widget reads as having no saved file.
+		if (const auto saved = widget->CheckSavedFile()) {
+			jsonAttachmentCache.emplace(widget, *saved);
 		}
 	}
 }
