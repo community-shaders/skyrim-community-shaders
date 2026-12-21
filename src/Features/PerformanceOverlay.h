@@ -270,6 +270,7 @@ struct PerformanceOverlay : OverlayFeature
 
 		// State flags
 		bool isFrameGenerationActive = false;
+		uint32_t lastGraphFrame = UINT32_MAX;  // Frame UpdateGraphValues last ran; it doesn't run while the overlay is hidden
 
 		// Performance counters
 		int64_t frequency;

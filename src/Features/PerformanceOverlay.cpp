@@ -2134,8 +2134,12 @@ void PerformanceOverlay::UpdateGraphValues()
 	// Check if Frame Generation is active
 	const bool wasFrameGenerationActive = state.isFrameGenerationActive;
 	state.isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
+	// A frame gap means the overlay was hidden, so frame generation may have restarted unseen
+	const uint32_t frame = globals::state->frameCount;
+	const bool sawPreviousFrame = frame == state.lastGraphFrame || frame == state.lastGraphFrame + 1;
+	state.lastGraphFrame = frame;
 	// Each frame generation session starts its post-FG graph empty rather than with an earlier session's frames
-	if (state.isFrameGenerationActive && !wasFrameGenerationActive)
+	if (state.isFrameGenerationActive && (!wasFrameGenerationActive || !sawPreviousFrame))
 		state.postFGFrameTimeHistory.Clear();
 
 	// Sync frame history buffer size with user settings
