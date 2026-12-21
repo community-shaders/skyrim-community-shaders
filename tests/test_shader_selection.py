@@ -58,12 +58,14 @@ class ShaderSelectionTests(unittest.TestCase):
                 run.assert_not_called()
 
     def test_unavailable_diff_runs_everything(self):
-        with (
-            mock.patch.object(selector, "git_changed_files", side_effect=subprocess.CalledProcessError(1, "git")),
-            mock.patch.object(selector, "_run", return_value=0) as run,
-        ):
-            self.assertEqual(self.invoke(), 0)
-            run.assert_called_once_with(["compiler", "--flag"], False)
+        for error in (subprocess.CalledProcessError(1, "git"), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")):
+            with (
+                self.subTest(error=error),
+                mock.patch.object(selector, "git_changed_files", side_effect=error),
+                mock.patch.object(selector, "_run", return_value=0) as run,
+            ):
+                self.assertEqual(self.invoke(), 0)
+                run.assert_called_once_with(["compiler", "--flag"], False)
 
     def test_unknown_paths_and_build_changes_override_incremental_selection(self):
         for path in ("other/Test.hlsl", "CMakeLists.txt", "extern/lib", ".github/configs/shaders.yaml"):

@@ -223,7 +223,7 @@ def main(argv: list[str]) -> int:
     else:
         try:
             changed = git_changed_files(args.base, args.repo_root)
-        except (subprocess.CalledProcessError, OSError) as e:
+        except (subprocess.CalledProcessError, OSError, UnicodeError) as e:
             # CalledProcessError: not a git repo / bad ref. OSError: git not on PATH.
             print(f"[validate-changed] git diff failed ({e}); running FULL validation.", file=sys.stderr)
             changed = []
