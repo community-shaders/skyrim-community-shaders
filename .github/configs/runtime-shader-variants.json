@@ -28,10 +28,12 @@
             { "entry": "Temporal", "defines": ["TERRAIN_BLENDING"] },
             { "entry": "Blur", "defines": [] },
             { "entry": "Blur", "defines": ["TERRAIN_BLENDING"] },
-            { "defines": ["FULL_RES"] },
-            { "defines": ["FULL_RES", "TERRAIN_BLENDING"] },
-            { "entry": "Blur", "defines": ["FULL_RES"] },
-            { "entry": "Blur", "defines": ["FULL_RES", "TERRAIN_BLENDING"] }
+            { "defines": ["DETERMINISTIC"] },
+            { "defines": ["DETERMINISTIC", "TERRAIN_BLENDING"] },
+            { "defines": ["DETERMINISTIC", "FULL_RES"] },
+            { "defines": ["DETERMINISTIC", "FULL_RES", "TERRAIN_BLENDING"] },
+            { "entry": "Blur", "defines": ["DETERMINISTIC"] },
+            { "entry": "Blur", "defines": ["DETERMINISTIC", "TERRAIN_BLENDING"] }
         ],
         "DeferredCompositeCS.hlsl": [
             { "defines": [] },

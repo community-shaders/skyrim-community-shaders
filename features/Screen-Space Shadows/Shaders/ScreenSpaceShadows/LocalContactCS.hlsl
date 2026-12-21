@@ -7,10 +7,11 @@
 // Temporal: accumulates main's estimate over frames, after clamping the reprojected history to the current
 // neighbourhood so shadows of moving actors do not leave trails on the static surfaces under them.
 // Blur: filters the accumulated result for lighting; the history stays unblurred.
-// FULL_RES (High quality) replaces the random estimate and Temporal: main runs per pixel, traces every light with a
+// DETERMINISTIC (Medium and High quality) replaces the random estimate and Temporal: main traces every light with a
 // meaningful share of the contribution, and takes its penumbra and step offsets from a 4x4 pattern fixed to the
 // screen. Blur averages exactly one period of that pattern, so the result is clean within a single frame.
-// Output (half resolution R16G16B16A16_FLOAT, FULL_RES R16G16_FLOAT): r = occlusion, g = linear view depth (0 = sky), b = history length in frames (0 from main).
+// FULL_RES (High, with DETERMINISTIC) runs at full instead of half resolution.
+// Output (R16G16B16A16_FLOAT, DETERMINISTIC R16G16_FLOAT): r = occlusion, g = linear view depth (0 = sky), b = history length in frames (0 from main).
 // The sun is covered by Bend (RaymarchCS).
 
 #include "Common/FrameBuffer.hlsli"
@@ -49,7 +50,7 @@ static const float FADE_START = 3072.0;
 // depth bias grow with that distance, and at least a few units.
 static const float SHADOW_MAPPED_REACH = 0.1;
 static const float SHADOW_MAPPED_REACH_MIN = 16.0;
-// FULL_RES traces a light only above this share of the summed contribution, which bounds the rays per pixel. Its
+// DETERMINISTIC traces a light only above this share of the summed contribution, which bounds the rays per pixel. Its
 // occlusion fades in up to the second value so a light crossing the bound does not pop.
 static const float TRACE_SHARE_MIN = 0.05;
 static const float TRACE_SHARE_FULL = 0.1;
@@ -132,7 +133,7 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	float previousDelta = -1.0;
 	float previousSceneZ = clipStart.w;
 	uint steps = StepCount;
-#if defined(FULL_RES)
+#if defined(DETERMINISTIC)
 	// The widest t^2 step covers about 2 / steps of the ray, so more steps than twice its length in pixels would
 	// only read the same depth texels again.
 	if (clipEnd.w > 0.0)
@@ -203,6 +204,8 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 
 #if defined(FULL_RES)
 	int2 pixel = int2(id);
+#elif defined(DETERMINISTIC)
+	int2 pixel = int2(id * 2);
 #else
 	// Full-resolution pixel under this half texel; the 2x2 quad is sampled in a rotating corner for temporal coverage.
 	uint2 corner = uint2(SharedData::FrameCount & 1u, (SharedData::FrameCount >> 1) & 1u);
@@ -226,7 +229,7 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 			LightLimitFix::LightGrid grid = LightLimitFix::lightGrid[clusterIndex];
 			float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START));
 			float total = 0.0;
-#if defined(FULL_RES)
+#if defined(DETERMINISTIC)
 			[loop] for (uint s = 0; s < grid.lightCount; s++)
 				total += ScoreLight(LightLimitFix::lights[LightLimitFix::lightList[grid.offset + s]], position, normal);
 
@@ -340,10 +343,10 @@ static const float HISTORY_CLIP_SIGMA = 1.5;
 	Output[id] = float4(occlusion, center.y, historyLength, 0.0);
 }
 
-// Depth-aware blur of the result for lighting. Half resolution: 3x3, as one ray per texel is noisy even after
-// accumulation. FULL_RES: 5x5 with half-weight borders, so each axis sums 4 texels and every value of the 4x4
+// Depth-aware blur of the result for lighting. Low quality: 3x3, as one ray per texel is noisy even after
+// accumulation. DETERMINISTIC: 5x5 with half-weight borders, so each axis sums 4 texels and every value of the 4x4
 // pattern counts equally.
-#if defined(FULL_RES)
+#if defined(DETERMINISTIC)
 static const int BLUR_RADIUS = 2;
 static const float BLUR_WEIGHTS[BLUR_RADIUS + 1] = { 1.0, 1.0, 0.5 };
 #else
