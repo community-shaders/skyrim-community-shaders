@@ -94,7 +94,6 @@ namespace DCLF::Features::Water::Port
 		f.cameraUnderwater = Read<bool>(Address::kCameraUnderwater);
 		f.waterEnabled = Read<bool>(Address::kWaterEnabled);
 		f.localMapPasses = Read<bool>(Address::kLocalMapPasses);
-		f.renderMode = Read<std::uint32_t>(Address::kRenderMode);
 		if (auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton())) {
 			auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
 			auto* cell = player ? player->GetParentCell() : nullptr;

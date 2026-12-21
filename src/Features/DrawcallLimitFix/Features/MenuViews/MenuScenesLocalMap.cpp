@@ -278,7 +278,6 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		f.eyePosition = {};
 		f.waterEnabled = a_water;
 		f.localMapPasses = true;
-		f.renderMode = 0x12;
 		f.rawWater = false;
 		f.mapMenuOpen = true;
 		f.linearLighting = false;
