@@ -267,7 +267,7 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
 
 def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None, cutout=None, cursor=None):
     """The harness's own checks, after a passed run: the CPUs CS's scheduler sized itself for (cpus: the run's affinity, else
-    the machine's), shots on disk, forbidden log lines, the milestone reached, the graph frames, the reference shots (refs,
+    the machine's), shots on disk, forbidden and required log lines, the milestone reached, the graph frames, the reference shots (refs,
     from shotref.check_run), the bursts (from flicker.check_run), the capture's drawn objects (drawn, from
     capturedrawn.check_run), the capture's alpha-tested objects (cutout, from capturecutout.check_run), the cursor and
     the focus (cursor, from cursor.check_run) and the census's limits (sched, from sched.evaluate:
@@ -286,6 +286,10 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
     found = set().union(*(collect.log_contains(Path(run_dir) / name, forbidden) for name in (LOG_FILE, *DXVK_LOG_FILES)))
     if found:
         return Final("failed", f"logged: {', '.join(sorted(found))} (harness)", "harness")
+    needed = list(dict.fromkeys(expect.get("log", [])))
+    seen = set().union(*(collect.log_contains(Path(run_dir) / name, needed) for name in (LOG_FILE, *DXVK_LOG_FILES)))
+    if absent := [text for text in needed if text not in seen]:
+        return Final("failed", f"not logged: {', '.join(absent)} (harness)", "harness")
     reach = expect.get("reach")
     if reach and reach not in ((status or {}).get("milestones") or {}):
         return Final("failed", f"never reached {reach} (harness)", "harness")

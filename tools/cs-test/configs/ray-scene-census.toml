@@ -1,0 +1,110 @@
+# What the ray scene would hold in five places: the autoloaded save's exterior, Whiterun's outskirts (coc Whiterun), the city itself
+# (in Tamriel, since the lab has an open cities mod), Riverwood and Dragonsreach. Counts and the driver's size estimates only, as
+# "[RayScene] census:" lines, five groups in that order. Compose it: native-vulkan+ray-scene-census, native-d3d12+ray-scene-census.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.census"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.census"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "whiterun"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "cow Tamriel 5 -1"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.census"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "city"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.census"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "riverwood"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.census"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "whiterun", "city", "riverwood", "dragonsreach"]
+log = ["[RayScene] census:"]

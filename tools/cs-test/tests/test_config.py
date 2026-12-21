@@ -161,7 +161,7 @@ def test_contract_shape(configs):
     contract, _ = r("b", configs)
     assert set(contract) == {"version", "name", "run_id", "run_dir", "env", "features_disabled", "features_enabled", "dclf_ini", "game", "timeouts", "steps", "expect"}
     assert contract["timeouts"] == {"launch": 60, "compile": 600, "load": 120, "step_wait": 60}
-    assert contract["expect"] == {"reach": "", "shots": [], "no_log": [], "live_frames": 0, "graph_frames": {}}
+    assert contract["expect"] == {"reach": "", "shots": [], "no_log": [], "log": [], "live_frames": 0, "graph_frames": {}}
 
 
 def test_label_argument(configs):

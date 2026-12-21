@@ -1,0 +1,7 @@
+# The ray scene asked for on a device that can't have it: it says why, once, makes nothing, and the game runs as without it.
+# Compose it with a mode that has no ray scene, such as guest+ray-scene-unavailable.
+extends = ["ray-scene"]
+
+[expect]
+log = ["[RayScene] unavailable: "]
+no_log = ["[RayScene] VERIFY", "[RayScene] smoke check made", "RayScene::"]

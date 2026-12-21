@@ -71,6 +71,7 @@ do = "exit"
 reach = "world-ready"
 shots = ["start"]
 no_log = ["device fault"]     # substrings that fail the run if they are logged, in CommunityShaders.log or DXVK's logs
+log = ["my check passed"]     # substrings that fail a passed run if no log has them
 live_frames = 30              # two shots this many frames apart at the exit must differ (0: off, base's default)
 ```
 
@@ -96,7 +97,7 @@ The harness writes this file. All keys are present; empty means none.
     { "at": "world-ready", "frames": 60, "do": "shot", "arg": "start" },
     { "at": "previous", "frames": 10, "do": "exit", "arg": "" }
   ],
-  "expect": { "reach": "world-ready", "shots": ["start"], "no_log": ["device fault"] }
+  "expect": { "reach": "world-ready", "shots": ["start"], "no_log": ["device fault"], "log": [] }
 }
 ```
 

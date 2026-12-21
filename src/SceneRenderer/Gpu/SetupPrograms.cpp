@@ -13,6 +13,7 @@ namespace SceneRenderer::SetupPrograms
 	{
 		std::string owner;
 		std::function<ComputeProgram::Desc()> desc;
+		bool (*wanted)() = nullptr;
 		::RenderGraph::Programs::Fixed<ComputeProgram> fixed;  // written once at Queue, before any frame
 	};
 
@@ -28,11 +29,12 @@ namespace SceneRenderer::SetupPrograms
 		bool s_queued = false;  // render thread
 	}
 
-	Compute::Compute(std::string_view a_owner, std::function<ComputeProgram::Desc()> a_desc) :
+	Compute::Compute(std::string_view a_owner, std::function<ComputeProgram::Desc()> a_desc, bool (*a_wanted)()) :
 		entry(std::make_shared<Detail::Entry>())
 	{
 		entry->owner = a_owner;
 		entry->desc = std::move(a_desc);
+		entry->wanted = a_wanted;
 		Registry().push_back(entry);
 	}
 
@@ -47,8 +49,13 @@ namespace SceneRenderer::SetupPrograms
 	{
 		if (std::exchange(s_queued, true))
 			return;
-		for (const auto& entry : Registry())
+		std::size_t queued = 0;
+		for (const auto& entry : Registry()) {
+			if (entry->wanted && !entry->wanted())
+				continue;
 			entry->fixed = ::RenderGraph::Programs::Queue(entry->owner, entry->desc());
-		logger::info("[DCLF] {} fixed compute programs queued with CS's setup batch", Registry().size());
+			++queued;
+		}
+		logger::info("[DCLF] {} fixed compute programs queued with CS's setup batch", queued);
 	}
 }
