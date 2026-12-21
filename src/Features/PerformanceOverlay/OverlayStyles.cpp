@@ -258,6 +258,36 @@ namespace
 		if (filled > 0.0f)
 			drawList->AddRectFilled(p0, ImVec2(p0.x + filled, p1.y), ImGui::GetColorU32(color), rounding);
 	}
+
+	/** @brief A frame history to graph, with the smoothed frametime and range that go with it. */
+	struct GraphSource
+	{
+		const CircularBuffer<float>* history = nullptr;
+		float smoothMs = 0.0f;
+		float yMaxMs = 0.0f;
+		bool postFG = false;
+	};
+
+	/**
+	 * @brief The graphs the toggles ask for: pre-FG, then post-FG while frame generation runs.
+	 * Post-FG frames take a fixed fraction of the pre-FG time, so its range scales the same way.
+	 * @param firstOnly Only the first graph, for the single-line styles.
+	 */
+	std::vector<GraphSource> GetGraphSources(const PerformanceOverlay& overlay, bool firstOnly)
+	{
+		using Settings = PerformanceOverlay::Settings;
+		const auto& settings = overlay.settings;
+		const auto& state = overlay.state;
+		std::vector<GraphSource> sources;
+		if (!settings.ShowFPS)
+			return sources;
+		const float preYMax = std::max(state.smoothedMaxFrameTime, state.smoothFrameTimeMs * Settings::kStutterRatio);
+		if (settings.ShowPreFGFrameTimeGraph)
+			sources.push_back({ &state.frameTimeHistory, state.smoothFrameTimeMs, preYMax, false });
+		if (state.isFrameGenerationActive && settings.ShowPostFGFrameTimeGraph && !(firstOnly && !sources.empty()))
+			sources.push_back({ &state.postFGFrameTimeHistory, state.postFGSmoothFrameTimeMs, preYMax / Settings::kFrameGenerationMultiplier, true });
+		return sources;
+	}
 }
 
 PerfOverlayStyle PerformanceOverlay::GetStyle() const
@@ -312,14 +342,17 @@ void PerformanceOverlay::DrawStyledOverlay()
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));
 
 	// Same placement as the Classic window: only a drag saves a position
+	// A fresh default placement (first show, or Reset Position) moves the window even while it stays visible.
+	bool placeNow = false;
 	if (settings.PositionSet) {
 		defaultPlacement.reset();
 	} else if (!defaultPlacement) {
 		const float defaultPad = std::floor(Settings::kDefaultWindowPadding * scale);
 		defaultPlacement = ImVec2(defaultPad, defaultPad);
+		placeNow = true;
 	}
 	const ImVec2 placedPos = settings.PositionSet ? settings.Position : *defaultPlacement;
-	ImGui::SetNextWindowPos(placedPos, ImGuiCond_Appearing);
+	ImGui::SetNextWindowPos(placedPos, placeNow ? ImGuiCond_Always : ImGuiCond_Appearing);
 
 	Util::BeginWithRoundedClose(std::format("{}{}", T(TKEY("overlay_title"), "Performance Overlay"), kStyledWindowId).c_str(), nullptr, flags);
 
@@ -421,10 +454,11 @@ void PerformanceOverlay::DrawOSDStyle()
 		DrawRow(layout, labelDrawCalls, palette.label, drawCells, palette.unit);
 	}
 
-	if (settings.ShowFPS && settings.ShowPreFGFrameTimeGraph) {
+	for (const GraphSource& source : GetGraphSources(*this, false)) {
 		ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.2f));
-		ImGui::TextColored(palette.label, "%s", labelFrametime);
-		const std::string current = std::format("{:.1f} {}", state.smoothFrameTimeMs, kUnitMs);
+		ImGui::TextColored(palette.label, "%s", !fg ? labelFrametime : source.postFG ? T(TKEY("osd_frametime_post_fg"), "Frametime (Post-FG)") :
+																					   T(TKEY("osd_frametime_pre_fg"), "Frametime (Pre-FG)"));
+		const std::string current = std::format("{:.1f} {}", source.smoothMs, kUnitMs);
 		const float valueWidth = ImGui::CalcTextSize(current.c_str()).x;
 		const float graphWidth = std::max(RowWidth(layout, 2) - valueWidth - layout.gap, ImGui::GetFontSize() * 8.0f);
 		const float graphHeight = ImGui::GetFontSize() * 2.2f;
@@ -436,10 +470,9 @@ void PerformanceOverlay::DrawOSDStyle()
 		options.target = ImVec4(palette.unit.x, palette.unit.y, palette.unit.z, 0.35f);
 		options.frame = ImVec4(0, 0, 0, 0);
 		options.targetMs = 1000.0f / settings.TargetFPS;
-		options.stutterMs = settings.HighlightStutters ? state.smoothFrameTimeMs * Settings::kStutterRatio : 0.0f;
+		options.stutterMs = settings.HighlightStutters ? source.smoothMs * Settings::kStutterRatio : 0.0f;
 		options.lineThickness = std::max(1.0f, 1.25f * Util::GetUIScale());
-		DrawFrameTimeGraph(state.frameTimeHistory, ImVec2(graphWidth, graphHeight),
-			std::max(state.smoothedMaxFrameTime, state.smoothFrameTimeMs * Settings::kStutterRatio), options);
+		DrawFrameTimeGraph(*source.history, ImVec2(graphWidth, graphHeight), source.yMaxMs, options);
 
 		// Current value beside the graph, level with its bottom
 		ImGui::SameLine(0.0f, layout.gap);
@@ -527,7 +560,7 @@ void PerformanceOverlay::DrawCompactBarStyle()
 		value(std::format("{:.0f}", globals::state->GetTotalSmoothedDrawCalls()), palette.value, 5);
 	}
 
-	if (settings.ShowFPS && settings.ShowPreFGFrameTimeGraph) {
+	for (const GraphSource& source : GetGraphSources(*this, true)) {
 		beginGroup();
 		place(0.0f);
 		const float height = ImGui::GetTextLineHeight();
@@ -535,11 +568,12 @@ void PerformanceOverlay::DrawCompactBarStyle()
 		options.line = palette.graphLine;
 		options.fill = palette.graphFill;
 		options.stutter = globals::menu->GetTheme().StatusPalette.Error;
+		options.target = ImVec4(palette.unit.x, palette.unit.y, palette.unit.z, 0.35f);
 		options.frame = ImVec4(0, 0, 0, 0);
-		options.stutterMs = settings.HighlightStutters ? state.smoothFrameTimeMs * Settings::kStutterRatio : 0.0f;
+		options.targetMs = 1000.0f / settings.TargetFPS;
+		options.stutterMs = settings.HighlightStutters ? source.smoothMs * Settings::kStutterRatio : 0.0f;
 		options.lineThickness = std::max(1.0f, Util::GetUIScale());
-		DrawFrameTimeGraph(state.frameTimeHistory, ImVec2(ImGui::GetFontSize() * 6.0f, height),
-			std::max(state.smoothedMaxFrameTime, state.smoothFrameTimeMs * Settings::kStutterRatio), options);
+		DrawFrameTimeGraph(*source.history, ImVec2(ImGui::GetFontSize() * 6.0f, height), source.yMaxMs, options);
 	}
 }
 
@@ -630,8 +664,10 @@ void PerformanceOverlay::DrawAnalysisStyle()
 		}
 	}
 
-	if (settings.ShowFPS && settings.ShowPreFGFrameTimeGraph) {
+	for (const GraphSource& source : GetGraphSources(*this, false)) {
 		ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.25f));
+		if (fg)
+			ImGui::TextColored(source.postFG ? kPostFGColor : kFrameColor, "%s", source.postFG ? T(TKEY("analysis_graph_post_fg"), "Post-FG frametime") : T(TKEY("analysis_graph_pre_fg"), "Pre-FG frametime"));
 		const float targetMs = 1000.0f / settings.TargetFPS;
 		GraphOptions options;
 		options.line = palette.graphLine;
@@ -640,11 +676,11 @@ void PerformanceOverlay::DrawAnalysisStyle()
 		options.target = ImVec4(status.Warning.x, status.Warning.y, status.Warning.z, 0.6f);
 		options.frame = ImVec4(palette.unit.x, palette.unit.y, palette.unit.z, 0.5f);
 		options.targetMs = targetMs;
-		options.stutterMs = settings.HighlightStutters ? state.smoothFrameTimeMs * Settings::kStutterRatio : 0.0f;
+		options.stutterMs = settings.HighlightStutters ? source.smoothMs * Settings::kStutterRatio : 0.0f;
 		options.lineThickness = std::max(1.0f, 1.25f * Util::GetUIScale());
 		// Room for the target line as well as the spikes
-		const float yMax = std::max({ state.smoothedMaxFrameTime, state.smoothFrameTimeMs * Settings::kStutterRatio, targetMs * 1.15f });
-		DrawFrameTimeGraph(state.frameTimeHistory, ImVec2(contentWidth, ImGui::GetFontSize() * 3.5f), yMax, options);
+		const float yMax = std::max(source.yMaxMs, targetMs * 1.15f);
+		DrawFrameTimeGraph(*source.history, ImVec2(contentWidth, ImGui::GetFontSize() * 3.5f), yMax, options);
 
 		const std::string legend = I18n::GetSingleton()->Format(TKEY("analysis_graph_legend"),
 			{ { "max", std::format("{:.1f}", yMax) }, { "target", std::format("{:.0f}", settings.TargetFPS) }, { "target_ms", std::format("{:.1f}", targetMs) } },
@@ -699,16 +735,23 @@ void PerformanceOverlay::DrawMinimalStyle()
 		}
 	}
 
-	if (settings.ShowFPS && settings.ShowPreFGFrameTimeGraph) {
+	if (settings.ShowDrawCalls) {
+		const std::string text = std::format("{} {:.0f}", T(TKEY("minimal_draw_calls"), "Draws"), globals::state->GetTotalSmoothedDrawCalls());
+		ImGui::TextColored(palette.unit, "%s", text.c_str());
+		blockWidth = std::max(blockWidth, ImGui::GetItemRectSize().x);
+	}
+
+	for (const GraphSource& source : GetGraphSources(*this, true)) {
 		GraphOptions options;
 		options.line = palette.graphLine;
 		options.fill = palette.graphFill;
 		options.stutter = globals::menu->GetTheme().StatusPalette.Error;
+		options.target = ImVec4(palette.unit.x, palette.unit.y, palette.unit.z, 0.35f);
 		options.frame = ImVec4(0, 0, 0, 0);
-		options.stutterMs = settings.HighlightStutters ? state.smoothFrameTimeMs * Settings::kStutterRatio : 0.0f;
+		options.targetMs = 1000.0f / settings.TargetFPS;
+		options.stutterMs = settings.HighlightStutters ? source.smoothMs * Settings::kStutterRatio : 0.0f;
 		options.lineThickness = std::max(1.0f, Util::GetUIScale());
-		DrawFrameTimeGraph(state.frameTimeHistory, ImVec2(std::max(blockWidth, ImGui::GetFontSize() * 6.0f), ImGui::GetFontSize() * 1.2f),
-			std::max(state.smoothedMaxFrameTime, state.smoothFrameTimeMs * Settings::kStutterRatio), options);
+		DrawFrameTimeGraph(*source.history, ImVec2(std::max(blockWidth, ImGui::GetFontSize() * 6.0f), ImGui::GetFontSize() * 1.2f), source.yMaxMs, options);
 	}
 }
 
