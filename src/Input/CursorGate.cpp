@@ -334,14 +334,20 @@ namespace Input::CursorGate
 			stl::write_vfunc<0x9, Mouse_Reinitialize>(RE::VTABLE_BSWin32MouseDevice[0]);
 		}
 
-		/** @brief The window has the focus: it is an ordinary window from now on, and the callers' cursor state applies. Window thread. */
+		/** @brief The user chose the window: Windows treats it as any other from now on. Window thread. */
+		void LeaveBackground(HWND a_window)
+		{
+			if (Get().background.exchange(false, std::memory_order_acq_rel))
+				SetWindowLongPtrW(a_window, GWL_EXSTYLE, GetWindowLongPtrW(a_window, GWL_EXSTYLE) & ~WindowCursor().addedStyle);
+		}
+
+		/** @brief The window has the focus: the callers' cursor state applies. Window thread. */
 		void Gained(HWND a_window)
 		{
 			auto& shared = Get();
 			auto& cursor = WindowCursor();
 			shared.hadFocus.store(true, std::memory_order_release);
-			if (shared.background.exchange(false, std::memory_order_acq_rel))
-				SetWindowLongPtrW(a_window, GWL_EXSTYLE, GetWindowLongPtrW(a_window, GWL_EXSTYLE) & ~cursor.addedStyle);
+			LeaveBackground(a_window);
 			ApplyCount();
 			if (std::exchange(cursor.replaced, false))
 				g_setCursor(cursor.wanted);
@@ -418,14 +424,16 @@ namespace Input::CursorGate
 			if (background && static_cast<int>(a_wParam) == GWL_EXSTYLE)
 				reinterpret_cast<STYLESTRUCT*>(a_lParam)->styleNew |= static_cast<DWORD>(kBackgroundStyle);
 			break;
-		case WM_LBUTTONDOWN:
-		case WM_RBUTTONDOWN:
-		case WM_MBUTTONDOWN:
-		case WM_NCLBUTTONDOWN:
-			// Windows activates a clicked window itself, except one that asked not to be handed the focus.
-			if (background && !Focused())
+		case WM_MOUSEACTIVATE:
+			// A click on a window that asked not to be handed the focus makes it active within the game only. Taking the foreground
+			// first makes this an ordinary activation, whose messages the game's other handlers get while the window has the focus.
+			if (background && !Focused()) {
+				LeaveBackground(a_window);
 				TakeForeground();
+				return MA_ACTIVATE;
+			}
 			break;
+		case WM_NCACTIVATE:
 		case WM_ACTIVATE:
 		case WM_ACTIVATEAPP:
 		case WM_SETFOCUS:
