@@ -1,6 +1,7 @@
 """The build scripts beside cs-test: ninja_deps.py, build_lock.py, lab-build.cmd and seed-build.py. The builds here are of a tiny
 project whose steps are Python lines."""
 
+import importlib
 import os
 import shutil
 import struct
@@ -16,6 +17,8 @@ sys.path.insert(0, str(TOOLS))
 
 import build_lock  # noqa: E402
 import ninja_deps  # noqa: E402
+
+lab_build = importlib.import_module("lab-build")
 
 needs_ninja = pytest.mark.skipif(not (shutil.which("ninja") and shutil.which("cmake")), reason="needs cmake and ninja")
 
@@ -183,10 +186,10 @@ class Project:
         subprocess.run([sys.executable, str(TOOLS / "build-root.py"), str(self.root), "cmake", "-G", "Ninja", "-B", "build/Opt"], check=True,
                        capture_output=True, stdin=subprocess.DEVNULL)
 
-    def start(self, script="cmd"):
+    def start(self, script="cmd", options=()):
         """lab-build, with a stand-in for cs-test and for the compiler it looks for. Its output goes to log.txt."""
         env = dict(os.environ, CS_TEST_MAIN=str(self.stub), PATH=f"{self.stub}{os.pathsep}{os.environ['PATH']}")
-        command = [str(TOOLS / "lab-build.cmd"), str(self.root)]
+        command = [str(TOOLS / "lab-build.cmd"), *options, str(self.root)]
         if script == "py":
             command = [sys.executable, str(TOOLS / "lab-build.py"), str(self.root), "--cs-test", str(self.stub / "tools" / "cs-test" / "cs_test.py")]
         out = open(self.root.parent / f"log-{time.monotonic_ns()}.txt", "w+")
@@ -294,6 +297,51 @@ def test_seed_build_gives_every_checked_out_submodule_its_times(project, tmp_pat
     assert (target.root / "extern" / "inner" / "f.txt").stat().st_mtime == 1_000_000_000
     # With the seed's time a file has the seed's size too: a precompiled header checks both.
     assert (target.root / "extern" / "inner" / "ends.txt").read_bytes() == b"one\r\ntwo\r\n"
+
+
+@needs_ninja
+def test_configuring_keeps_what_is_built(project):
+    (project.root / "CMakePresets.json").write_text('{"version": 6, "configurePresets": [{"name": "Dev-Fast", "generator": "Ninja"}]}')
+    project.built()
+    built = project.build / "CMakeFiles" / "plugin.obj"
+    built.write_text("")
+    process = project.start(options=["--configure"])
+    assert process.wait(60) == 0, process.text()
+    assert "keeping its 1 objects" in process.text() and "no work to do" in process.text() and built.exists()
+    process = project.start(options=["--fresh"])
+    assert process.wait(60) == 0, process.text()
+    assert "from nothing: --fresh was given. Its 1 objects" in process.text() and not built.exists()
+
+
+def test_a_folder_of_another_compiler_or_place_is_configured_fresh(tmp_path):
+    cache = tmp_path / "CMakeCache.txt"
+    compiler = tmp_path / "clang-cl.exe"
+    assert lab_build.fresh_reason(tmp_path, "W:") is None
+    cache.write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL=W:/\nCMAKE_CXX_COMPILER:FILEPATH={compiler}\n")
+    assert "compiler" in lab_build.fresh_reason(tmp_path, "W:")
+    compiler.write_text("")
+    assert lab_build.fresh_reason(tmp_path, "W:") is None
+    cache.write_text(cache.read_text().replace("W:/", "C:/tree"))
+    assert "W:" in lab_build.fresh_reason(tmp_path, "W:")
+
+
+@needs_ninja
+def test_seed_build_refuses_a_target_without_its_submodule_files(project, tmp_path, stub):
+    target = Project(tmp_path / "two", stub)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C"]
+    for made in (project, target):
+        inside = made.root / "extern" / "inner"
+        inside.mkdir(parents=True)
+        (inside / "f.txt").write_text("same")
+        for where, command in ((inside, "init -q"), (inside, "add ."), (inside, "commit -qm one"), (made.root, "add .")):
+            subprocess.run([*git, str(where), *command.split()], check=True, capture_output=True)
+    project.built()
+    seed = [sys.executable, str(TOOLS / "seed-build.py"), str(project.root), str(target.root)]
+    (target.root / "extern" / "inner" / "f.txt").unlink()
+    refused = subprocess.run(seed, capture_output=True, text=True)
+    assert refused.returncode == 1 and "extern/inner: 1 files" in refused.stderr and not target.build.exists()
+    subprocess.run([*git, str(target.root / "extern" / "inner"), "checkout", "-f", "HEAD"], check=True, capture_output=True)
+    subprocess.run(seed, check=True, capture_output=True)
 
 
 @needs_ninja

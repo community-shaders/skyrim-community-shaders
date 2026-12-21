@@ -846,11 +846,12 @@ A first run on a new stage should log "shader cache from stage ...'s shared one"
 
 ```
 cmd //c "<checkout>\tools\lab-build.cmd <worktree>"                               # build\Opt, 4 jobs
-cmd //c "<checkout>\tools\lab-build.cmd --configure <worktree> build\Opt -j 4"     # first time: configure too
+cmd //c "<checkout>\tools\lab-build.cmd --configure <worktree> build\Opt -j 4"     # first time without a seed: configure too
 ```
 
 It sets up the Visual Studio tools, waits while a timing hold is up (`hold wait`, in the queue under the worktree's name), then
-runs `cmake --build <dir> -j N -- -k 0` at below-normal priority and exits with cmake's code. `--configure` first runs
+runs `cmake --build <dir> -j N -- -k 0` at below-normal priority and exits with cmake's code. `--configure` keeps what the folder
+has built, unless it was made at another path or with another compiler; `--fresh` always starts from nothing. It first runs
 `cmake --preset=Dev-Fast -B <dir> -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF`. A build that is already going
 when a hold is taken keeps going, at below-normal priority.
 
@@ -863,7 +864,7 @@ rest ends with it. Don't run ninja or `cmake --build` in the folder by hand.
 
 Before it builds, `lab-build` checks the dependency log. It repairs a damaged one and prints `lab-build: repaired ...`, or deletes
 one it can't repair, and then that build compiles everything once. `seed-build.py` does the same to its copy, and it refuses to
-copy from or to a folder that a build is using.
+copy from or to a folder that a build is using, or to a worktree whose submodules are not fully checked out.
 
 **Timing runs.** A config with `run.timing = true` (perf, pacing, crowd-anim, judder-walk, cadence, stall and census configs;
 `run.census` and `run.presents` imply it) takes the hold for its own length under its stage name (`--hold-owner NAME` or
