@@ -464,7 +464,9 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
     saved = {"Advanced": {"Shader Store Max MB": LAB_SHADER_STORE_MB}}
     deep_merge(saved, copy.deepcopy(harness["saved_settings"] or {}))
     write_saved_settings(slot, saved, log)
-    lab_mod.prepare_cache(lab, slot, stage, harness["shader_cache"] == "cold", log=log)
+    cache = lab_mod.prepare_cache(lab, slot, stage, harness["shader_cache"] == "cold", log=log, run=contract["run_id"],
+                                  keep=harness["shader_cache"] != "private")
+    lab_mod.write_cache_record(contract["run_dir"], mode=harness["shader_cache"], start=cache)
     save = lab_mod.write_home(paths, slot, contract, harness["prefs_ini"], plugins_off, set_ini_values, log=log,
                                plugins_on=plugins_on, autoload_save=harness.get("autoload_save", ""), game_ini=harness.get("game_ini"))
     log(f"Slot {slot.number}: home ready, save {save}" + (f"; plugins off: {', '.join(plugins_off)}" if plugins_off else ""))
@@ -547,6 +549,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     gate = None
     launched = False
     killed = False
+    cache_record = {}
     pids = []
     lab_info = {"slot": slot.number, "slots": claim.numbers, "exclusive": exclusive, "home": str(slot.home), "game": str(slot.game)}
     try:
@@ -616,15 +619,21 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             watch.presents.finish()
             watch.presents = None
         if launched:
-            # The cache files are written to survive a stopped game (the store's index has two copies, packs recover a torn tail,
-            # pipeline caches are renamed into place and merge_cache leaves out .tmp files), so what a run compiled is kept however
-            # it ended, also when the harness stopped it in the middle of compiling: the next run picks up from there. Only a game
-            # still running (its files may still be written) or a private cache keeps nothing.
-            # A stopped game reports its exit code while it is still torn down with its files open, so wait until it is gone.
+            # What a run compiled is kept however it ended, also when the harness stopped it in the middle of compiling: the cache
+            # files survive a stopped game (see lab.py). A stopped game reports its exit code while it is still torn down with its
+            # files open, so wait until it is gone. If it isn't, or the copy fails, the slot's next run puts the cache back.
             private = harness["shader_cache"] == "private"
             ending = procs.pids_of(slot.exe)
-            gone = not ending or procs.wait_gone(ending, 60)
-            lab_mod.merge_cache(lab, slot, clean=not private and gone, log=log)
+            if not private and ending and not procs.wait_gone(ending, 60):
+                cache_end = {"kept": False, "reason": f"game {ending} still shutting down: the slot's next run puts it back"}
+                log(f"Shader cache: slot {slot.number}'s not put back yet: {cache_end['reason']}")
+            else:
+                try:
+                    cache_end = lab_mod.merge_cache(lab, slot, clean=not private, log=log, why="build.shader_cache = private")
+                except (lab_mod.LabError, locks.LockError, OSError) as error:
+                    cache_end = {"kept": False, "reason": f"{error}: the slot's next run puts it back"}
+                    log(f"Shader cache: slot {slot.number}'s not put back yet: {cache_end['reason']}")
+            cache_record = lab_mod.write_cache_record(run_dir, end=cache_end)
         if active:
             active.unlink(missing_ok=True)
         claim.release()
@@ -717,6 +726,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "resolved": contract,
         "harness": harness,
         "lab": {**lab_info, "game_pids": pids, "killed": killed, "helper": lab_mod.helper_marker(slot)},
+        "shader_cache": cache_record,
         "shots": shots,
         "live_image": collect.live_image(run_dir, contract["expect"]),
         "graph_frames": collect.graph_frames(contract, collect.final_status(run_dir, status)),

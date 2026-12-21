@@ -718,10 +718,16 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   because the shader store allows one writer per folder and each game rewrites its pipeline cache whole. A run starts from its
   stage's shared cache, and a run puts its copy back however it ended (also one the harness stopped mid-compile, so the next run picks up from there), unless another run on the same stage did so after it
   started (the log says "not kept"). It is put back only once the game process is gone (signaled, not just reporting an exit
-  code), and copies compare each file's own size and time, not the folder listing's, which Windows leaves stale while a game
+  code). When cs-test itself was killed, or the game would not go, the slot's next run puts that cache back first, by the same
+  rule. The store survives a game stopped at any moment: it drops a torn last record, and one of its two indexes is always
+  whole. A put-back that is stopped halfway leaves a readable cache too. Copies compare each file's own size and time, not the folder listing's, which Windows leaves stale while a game
   still holds the file. A new stage's cache starts as a copy of the stage cache a run put back last (stages are mostly built from the newest sources), else `ShaderCache\` (the first shared cache), else MO2's `overwrite\ShaderCache`. Lab slots set the shader store's limit to 16 GB (`LAB_SHADER_STORE_MB`), because one cache holds
   every graph mode's shaders; a config's `[saved_settings]` can set its own. `build.shader_cache = cold` empties the slot's
   copy and keeps nothing.
+  Every run folder has a `cache.json` (also `shader_cache` in `result.json`) with these decisions. `start`: the stage, the
+  generation and the run that put it there, whether the slot copied it or already held it and why, files copied and deleted, a new
+  stage's `seed` (which cache and why that one), and `recovered`, a killed run's cache that was put back first. `end`: kept or
+  not and why, the generation before and after, files copied and deleted.
   `build.shader_cache = private` starts from the shared one and keeps nothing, so a run can make its shaders cold without
   touching the shared cache: with `--set 'saved_settings.Advanced={"Shader Defines"="CS_COLD_SALT=<n>"}'` (a new `<n>` each run),
   every engine shader and DCLF stage misses the store, but the ORG setup and graph programs stay warm.
@@ -777,6 +783,9 @@ back recently, from sources close to the lead's), or start a new stage name: its
 back last (`status` shows each stage's generation; `<lab>\ShaderCaches\<stage>.json`'s time says when). Don't reuse an old
 stage name whose cache predates the current sources by days: pick a new name instead. Keep `build.shader_cache` at its default
 (`warm`); `cold` is only for runs that test compiling itself, and `private` for runs that must not change the shared cache.
+After a run that ran out of time while compiling, run again on the same stage: what it compiled is in the stage's cache already.
+Don't copy another stage's cache over it by hand: that throws those shaders away, and the next run compiles them again. A cache
+put there by hand shows in the next run's `cache.json` as one that names no run.
 A first run on a new stage should log "shader cache from stage ...'s shared one", not a long compile.
 
 **Builds.** Always build through `tools\lab-build.cmd`, run from the main checkout for any worktree:
@@ -790,6 +799,17 @@ It sets up the Visual Studio tools, waits while a timing hold is up (`hold wait`
 runs `cmake --build <dir> -j N -- -k 0` at below-normal priority and exits with cmake's code. `--configure` first runs
 `cmake --preset=Dev-Fast -B <dir> -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF`. A build that is already going
 when a hold is taken keeps going, at below-normal priority.
+
+One build runs in a build folder at a time. A second `lab-build` in the folder waits and says who it waits for. Two ninjas in one
+folder damage its dependency log (`.ninja_deps`), and every later build then compiles hundreds of files again. The lock is
+`<dir>.lock` beside the folder, held by Windows: it is free as soon as the last process of the build has ended, and the file
+that stays behind means nothing. Don't delete it to get past a waiting build. Killing the shell or `lab-build.cmd` does not stop
+the build; it goes on, and the next `lab-build` waits for it. To stop a build, stop its `python ...\lab-build.py` process: the
+rest ends with it. Don't run ninja or `cmake --build` in the folder by hand.
+
+Before it builds, `lab-build` checks the dependency log. It repairs a damaged one and prints `lab-build: repaired ...`, or deletes
+one it can't repair, and then that build compiles everything once. `seed-build.py` does the same to its copy, and it refuses to
+copy from or to a folder that a build is using.
 
 **Timing runs.** A config with `run.timing = true` (perf, pacing, crowd-anim, judder-walk, cadence, stall and census configs;
 `run.census` and `run.presents` imply it) takes the hold for its own length under its stage name (`--hold-owner NAME` or

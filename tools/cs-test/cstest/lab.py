@@ -8,7 +8,8 @@ The lab folder (CS_TEST_LAB, paths.DEFAULT_LAB) sits on the game's volume, so th
     slots/<n>/game/    a slot's game folder: the game folder's own files, and Data built from the layers
     slots/<n>/home/    the slot's Documents and local AppData: INIs, plugins.txt, the save, the SKSE logs
     slots/<n>/manifest.json   what each file in the slot's Data came from
-    slots/<n>/slot.json       the stage cache and generation it holds, and its last game's PID
+    slots/<n>/slot.json       the stage cache and generation it holds, a run's cache that is not put back yet, and its last
+                              game's PID
 
 Data is MO2's view of the game: the game's own Data, then each enabled mod by priority, then the staged build, then
 overwrite. Every CS mod in the mod list is left out but the staged one. A file the game or a plugin may write is copied
@@ -147,7 +148,8 @@ def copied(rel_lower, kind):
 
 
 def replace(src, dst, mode):
-    """Puts src at dst as a hard link or a copy. An existing dst is deleted first, so nothing is written through a hard link."""
+    """Puts src at dst as a hard link or a copy. An existing dst is deleted first, so nothing is written through a hard link.
+    Mode "whole" copies under a .tmp name and renames, so a killed copy never leaves part of a file at dst."""
     dst = Path(dst)
     # A game that just exited can hold its files (a mapped DLL, open plugins) for a few seconds more.
     deadline = time.monotonic() + 30
@@ -165,33 +167,48 @@ def replace(src, dst, mode):
     dst.parent.mkdir(parents=True, exist_ok=True)
     if mode == "link":
         os.link(src, dst)
+    elif mode == "whole":
+        temporary = dst.with_name(dst.name + ".tmp")
+        shutil.copy2(src, temporary)
+        temporary.replace(dst)
     else:
         shutil.copy2(src, dst)
 
 
-def mirror(src_root, dst_root, exclude=excluded, log=print, exact=False):
-    """Makes dst_root hold copies of src_root's files (only changed ones are copied). Returns (copied, deleted).
+def is_store_index(rel_lower):
+    return rel_lower.rsplit("/", 1)[-1] in ("index.a", "index.b")
+
+
+def mirror(src_root, dst_root, exclude=excluded, log=print, exact=False, on_change=None):
+    """Makes dst_root hold copies of src_root's files (only changed ones are copied). Returns (copied, deleted). on_change is
+    called once before the first change, if there is one.
 
     A file counts as unchanged when its size and time match. exact reads them from each file (see scan), as the shader cache
     needs: a pack a game appended to can keep its old listing entry, and comparing listings then left the appended pack
-    behind while the index that points into it was copied."""
+    behind while the index that points into it was copied. exact also keeps dst_root readable if the copy is stopped halfway:
+    each file appears whole, the store's indexes come after the packs they point into, and old files go last."""
     wanted = {k: v for k, v in scan(src_root, exact=exact).items() if not exclude(k)}
     have = scan(dst_root, exact=exact)
-    copied_n = deleted = 0
-    for key, (_, path, _, _) in have.items():
-        if key not in wanted:
+    old = [path for key, (_, path, _, _) in have.items() if key not in wanted]
+    new = [(key, rel, path) for key, (rel, path, size, mtime) in wanted.items()
+           if key not in have or not same_file(have[key][2], have[key][3], size, mtime)]
+    if on_change and (old or new):
+        on_change()
+
+    def delete_old():
+        for path in old:
             try:
                 os.unlink(path)
             except OSError as error:
                 raise LabError(f"cannot delete {path} ({error}): a running game has it open") from error
-            deleted += 1
-    for key, (rel, path, size, mtime) in wanted.items():
-        old = have.get(key)
-        if old and same_file(old[2], old[3], size, mtime):
-            continue
-        replace(path, Path(dst_root) / rel, "copy")
-        copied_n += 1
-    return copied_n, deleted
+
+    if not exact:
+        delete_old()
+    for _, rel, path in sorted(new, key=lambda item: is_store_index(item[0])):
+        replace(path, Path(dst_root) / rel, "whole" if exact else "copy")
+    if exact:
+        delete_old()
+    return len(new), len(old)
 
 
 class Lab:
@@ -553,17 +570,33 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
 # The shader cache. The store keeps one writer per folder (a named mutex from the folder's path), and every game rewrites its
 # pipeline cache whole, so two games never share a folder. Each slot has its own copy. Each stage has its own shared cache:
 # stages built from different sources compile different shaders, and one shared cache made their runs replace each other's
-# work. A stage's shared cache is the newest a run on that stage finished with: a run starts from it and, ending cleanly,
-# puts its copy back when no other run on the stage did so meanwhile. A new stage's cache starts as a copy of the stage cache a
-# run put back last (stages are mostly built from the newest sources, so it holds the newest shaders), else the first shared
-# cache (ShaderCache), else MO2's; only the new stage's own changes compile.
+# work. A stage's shared cache is the newest a run on that stage finished with: a run starts from it and puts its copy back when
+# no other run on the stage did so meanwhile. A new stage's cache starts as a copy of the stage cache a run put back last (stages
+# are mostly built from the newest sources, so it holds the newest shaders), else the first shared cache (ShaderCache), else
+# MO2's; only the new stage's own changes compile.
+#
+# A run's copy is put back however the run ended, once its game is gone. A game stopped at any moment leaves a cache the next one
+# can read: the store appends shaders to packs, where each record has a hash and a start drops a torn last one; it saves its
+# index over the older of two copies, each with a hash; and the other caches are written to a .tmp file and renamed.
+#
+# <stage>.json holds the generation and the run that put it there. slot.json's cache_pending names the run whose copy is still to
+# be put back. A run leaves it when its cs-test was killed too, and the slot's next run then puts that copy back first.
+#
+# Both functions return what they decided and why, for the run folder's cache.json.
+
+CACHE_RECORD = "cache.json"
+
+
+def cache_state(lab, stage):
+    try:
+        state = json.loads(lab.stage_cache(stage)[1].read_text(encoding="utf-8"))
+        return state if isinstance(state.get("generation"), int) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
 
 def cache_generation(lab, stage):
-    _, state = lab.stage_cache(stage)
-    try:
-        return json.loads(state.read_text(encoding="utf-8"))["generation"]
-    except (OSError, ValueError, KeyError):
-        return 0
+    return cache_state(lab, stage).get("generation", 0)
 
 
 def newest_stage_cache(lab, exclude):
@@ -574,69 +607,159 @@ def newest_stage_cache(lab, exclude):
     return lab.caches / max(states, key=lambda state: state.stat().st_mtime).stem
 
 
-def prepare_cache(lab, slot, stage, cold, log=print):
-    """Before a run: the slot's cache from the stage's shared one (or empty for a cold run)."""
+def cache_seed(lab, stage):
+    """The folder a new stage's cache is copied from, and why that one."""
+    newest = newest_stage_cache(lab, stage)
+    if newest:
+        put_back = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(lab.stage_cache(newest.name)[1].stat().st_mtime))
+        return newest, f"the stage cache put back last ({put_back}, generation {cache_generation(lab, newest.name)})"
+    if lab.cache.exists():
+        return lab.cache, "no other stage has a cache: the first shared one"
+    return lab.paths.overwrite / "ShaderCache", "the lab has no cache yet: MO2's"
+
+
+def write_cache_record(run_dir, **parts):
+    """Adds parts to a run folder's record of its cache decisions."""
+    path = Path(run_dir) / CACHE_RECORD
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    record.update(parts)
+    locks.write_json(path, record)
+    return record
+
+
+def recover_cache(lab, slot, log=print):
+    """Puts back the cache of the slot's last run when that run's cs-test was killed before it could. Returns the decision, or
+    None when nothing was left."""
+    pending = slot.state().get("cache_pending")
+    if not pending:
+        return None
+    held = slot.state()
+    if (pending.get("stage"), pending.get("generation")) != (held.get("cache_stage"), held.get("cache")):
+        # An older cs-test, which knows no pending caches, has used the slot since.
+        slot.set_state(cache=-1, cache_pending=None)
+        return None
+    run = pending.get("run") or "a run"
+    if not pending.get("keep"):
+        why = "a private cache"
+    elif procs.pids_of(slot.exe):
+        why = "its game is still running"
+    else:
+        why = None
+        log(f"Slot {slot.number}: {run} ended without putting its shader cache back: doing that first")
+    end = merge_cache(lab, slot, clean=why is None, log=log, why=why)
+    folder = lab.paths.runs / run
+    if folder.is_dir():
+        write_cache_record(folder, end={**end, "by": "the slot's next run"})
+    return {"run": run, **end}
+
+
+def prepare_cache(lab, slot, stage, cold, log=print, run=None, keep=True):
+    """Before a run: the slot's cache from the stage's shared one (or empty for a cold run). run names the run, and keep says
+    whether its copy goes back afterwards."""
+    record = {"stage": stage, "slot": slot.number}
+    recovered = recover_cache(lab, slot, log)
+    if recovered:
+        record["recovered"] = recovered
     if cold:
+        slot.set_state(cache=-1, cache_stage=None, cache_run=None, cache_pending=None)
         if slot.cache.exists():
             shutil.rmtree(slot.cache)
-        slot.set_state(cache=-1, cache_stage=None)
         log(f"Slot {slot.number}: empty shader cache for this run (build.shader_cache = cold)")
-        return
+        return {**record, "action": "empty", "reason": "build.shader_cache = cold"}
     shared, state = lab.stage_cache(stage)
     lock = lab.lock("cache", f"slot {slot.number} cache")
     lock.acquire(600, log=log)
     try:
-        generation = cache_generation(lab, stage)
-        if generation == 0:
-            seed = newest_stage_cache(lab, stage) or (lab.cache if lab.cache.exists() else lab.paths.overwrite / "ShaderCache")
-            log(f"Making stage {stage}'s shared shader cache from {seed}")
+        if cache_generation(lab, stage) == 0:
+            seed, reason = cache_seed(lab, stage)
+            log(f"Making stage {stage}'s shared shader cache from {seed}: {reason}")
             started = time.monotonic()
-            mirror(seed, shared, exclude=lambda _: False, exact=True)
-            generation = 1
-            locks.write_json(state, {"generation": generation})
-            log(f"  {time.monotonic() - started:.1f} s")
+            copied_n, deleted = mirror(seed, shared, exclude=lambda _: False, exact=True)
+            seconds = round(time.monotonic() - started, 1)
+            record["seed"] = {"from": str(seed), "reason": reason, "copied": copied_n, "deleted": deleted, "seconds": seconds}
+            locks.write_json(state, {"generation": 1, "run": run, "seed": {"from": str(seed), "reason": reason}})
+            log(f"  {seconds} s")
+        current = cache_state(lab, stage)
+        generation, put_back_by = current["generation"], current.get("run")
+        record.update(generation=generation, put_back_by=put_back_by)
+        if put_back_by is None:
+            record["note"] = "the generation file names no run: an older cs-test or a person wrote it"
         held = slot.state()
-        if held.get("cache_stage") != stage or held.get("cache") != generation:
+        if held.get("cache_stage") == stage and held.get("cache") == generation and held.get("cache_run") == put_back_by:
+            record.update(action="reused", reason="the slot already holds this generation", copied=0, deleted=0)
+            log(f"Slot {slot.number}: already holds stage {stage}'s shared shader cache (generation {generation})")
+        else:
+            if held.get("cache_stage") != stage:
+                reason = f"the slot held stage {held.get('cache_stage')}'s"
+            elif held.get("cache", -1) < 0:
+                reason = "the slot's own was not kept"
+            else:
+                reason = f"the slot held generation {held['cache']} from {held.get('cache_run')}"
             started = time.monotonic()
+            # Nothing valid while files change: a copy that is stopped halfway starts over.
+            slot.set_state(cache=-1, cache_stage=None, cache_run=None)
             copied_n, deleted = mirror(shared, slot.cache, exclude=lambda _: False, exact=True)
-            slot.set_state(cache=generation, cache_stage=stage)
+            seconds = round(time.monotonic() - started, 1)
+            record.update(action="copied", reason=reason, copied=copied_n, deleted=deleted, seconds=seconds)
             log(f"Slot {slot.number}: shader cache from stage {stage}'s shared one (generation {generation}): {copied_n} files copied, "
-                f"{deleted} deleted, in {time.monotonic() - started:.1f} s")
+                f"{deleted} deleted, in {seconds} s")
+        slot.set_state(cache=generation, cache_stage=stage, cache_run=put_back_by,
+                       cache_pending={"run": run, "keep": keep, "stage": stage, "generation": generation})
     finally:
         lock.release()
+    return record
 
 
-def merge_cache(lab, slot, clean, log=print):
-    """After a run: the slot's cache becomes its stage's shared one, unless the caller says it can't be kept (clean false: a
-    private cache, or a game still running) or another run on the stage put its cache back since this one started. A slot
+def merge_cache(lab, slot, clean, log=print, why=None):
+    """After a run: the slot's cache becomes its stage's shared one, unless the caller says it can't be kept (clean false, and why:
+    a private cache, or a game still running) or another run on the stage put its cache back since this one started. A slot
     whose cache is not kept starts from the shared one next time."""
     held_state = slot.state()
     held = held_state.get("cache")
     stage = held_state.get("cache_stage")
+    run = (held_state.get("cache_pending") or {}).get("run")
+
+    def not_kept(reason, **more):
+        slot.set_state(cache=-1, cache_pending=None)
+        return {"kept": False, "reason": reason, **more}
+
     if held is None or held < 0 or not stage:
-        return
+        return not_kept("a cold cache is not shared")
+    before = {"stage": stage, "generation_before": held}
     if not clean:
-        slot.set_state(cache=-1)
-        return
+        log(f"Shader cache: slot {slot.number}'s not kept: {why or 'the run asked for that'}")
+        return not_kept(why or "the run asked for that", **before)
     shared, state = lab.stage_cache(stage)
     lock = lab.lock("cache", f"slot {slot.number} cache")
     lock.acquire(600, log=log)
     try:
-        generation = cache_generation(lab, stage)
-        if held != generation:
-            log(f"Shader cache: slot {slot.number}'s not kept: another run on stage {stage} (generation {generation}) went in after "
-                f"this run started from {held}")
-            slot.set_state(cache=-1)
-            return
+        current = cache_state(lab, stage)
+        generation = current.get("generation", 0)
+        # A put-back that was stopped halfway has this run's name in the generation file already: it goes on from there.
+        started_here = held == generation and held_state.get("cache_run") == current.get("run")
+        if not started_here and not (run and current.get("run") == run):
+            reason = (f"another run on stage {stage} (generation {generation}, {current.get('run') or 'no run named'}) went in after "
+                      f"this run started from {held}")
+            log(f"Shader cache: slot {slot.number}'s not kept: {reason}")
+            return not_kept(reason, **before, generation_after=generation)
         started = time.monotonic()
+        # The generation goes up before the files change, so no run that started from the old ones takes them for its own.
+        take = lambda: locks.write_json(state, {**current, "generation": generation + 1, "run": run})  # noqa: E731
         # A .tmp file is a save the game did not finish (its pipeline caches write one and rename it into place).
-        copied_n, deleted = mirror(slot.cache, shared, exclude=lambda rel: rel.endswith(".tmp"), exact=True)
+        copied_n, deleted = mirror(slot.cache, shared, exclude=lambda rel: rel.endswith(".tmp"), exact=True, on_change=take)
+        seconds = round(time.monotonic() - started, 1)
+        reason = "no file changed"
         if copied_n or deleted:
             generation += 1
-            locks.write_json(state, {"generation": generation})
+            reason = "the stage's shared one now"
             log(f"Shader cache: slot {slot.number}'s is stage {stage}'s shared one now (generation {generation}): {copied_n} files copied, "
-                f"{deleted} deleted, in {time.monotonic() - started:.1f} s")
-        slot.set_state(cache=generation)
+                f"{deleted} deleted, in {seconds} s")
+        slot.set_state(cache=generation, cache_run=cache_state(lab, stage).get("run"), cache_pending=None)
+        return {"kept": True, "reason": reason, **before, "generation_after": generation, "copied": copied_n, "deleted": deleted,
+                "seconds": seconds}
     finally:
         lock.release()
 
