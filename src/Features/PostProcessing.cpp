@@ -15,6 +15,7 @@
 #include "Profiler.h"
 #include "State.h"
 #include "Util.h"
+#include "VanillaBinding.h"
 
 #include "PostProcessing/RasterPass.h"
 
@@ -32,15 +33,6 @@ namespace
 {
 	constexpr std::array kPointerButtons{ ImGuiMouseButton_Left, ImGuiMouseButton_Right, ImGuiMouseButton_Middle };
 	constexpr std::array kActivateKeys{ ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space, ImGuiKey_GamepadFaceDown };
-
-	// Pipeline shaders decode PreExposure from b5; an unbound slot reads 0 and freezes auto exposure.
-	void BindSharedData()
-	{
-		auto* context = globals::d3d::context;
-		ID3D11Buffer* buffers[2] = { globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };
-		context->CSSetConstantBuffers(5, 2, buffers);
-		context->PSSetConstantBuffers(5, 2, buffers);
-	}
 
 	/** @brief Continues the current line and moves the cursor so an item of @p width ends at the content's right edge. */
 	void RightAlignOnLine(float width)
@@ -661,6 +653,11 @@ void PostProcessing::ReleaseIdleColorTargets()
 
 bool PostProcessing::BeginLinearProcessing(PostProcessFeature::TextureInfo& texture)
 {
+	// Both pipeline paths start here. Pipeline shaders decode PreExposure from b5, and an unbound slot
+	// reads 0 and freezes auto exposure. PS b4 is left alone: Composite binds its own buffer there.
+	// Bound before the RasterPass below so its restore of PS b0-b5 keeps SharedData on b5.
+	VanillaBinding::BindSharedConstantBuffers(VanillaBinding::SharedBuffers::DataOnly);
+
 	auto& ll = globals::features::linearLighting;
 	if (ll.IsLinearLightingActive())
 		return true;
@@ -718,7 +715,6 @@ void PostProcessing::DrawBeforeUpscaling()
 	bool processing = false;
 
 	state->BeginPerfEvent("[Post Processing] Pre-Upscale");
-	BindSharedData();
 
 	// update auto-enabled features
 	for (auto& pipe : pipeline) {
@@ -782,7 +778,6 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 
 	auto gameTexMain = useMainCopy ? gameTexMainCopyRT : gameTexMainRT;
 	PostProcessFeature::TextureInfo lastTexColor = { REX::W32::AsReal(gameTexMain.texture), REX::W32::AsReal(gameTexMain.SRV) };
-	BindSharedData();
 	if (!BeginLinearProcessing(lastTexColor))
 		return sceneTarget;
 	auto gameTexMainAlt = useMainCopy ? gameTexMainRT : gameTexMainCopyRT;
