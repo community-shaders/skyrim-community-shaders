@@ -2244,6 +2244,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			else
 		projBaseColor *= ColorManagement::SRGBToWorking(ProjectedUVParams2.xyz);
 #			endif
+		projBaseColor = Color::LambertAlbedo(projBaseColor);
 
 		projectedMaterialWeight = smoothstep(0, 1, 5 * (0.1 + projWeight));
 #			if defined(TRUE_PBR)
@@ -2277,7 +2278,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			float3 tint = Color::LinearSRGBToWorking(ProjectedUVParams2.xyz * max(0, ProjectedColorScale));
 			projection.material.BaseColor = Color::LinearToPBRMaterial(Color::LambertAlbedo(tint));
 #			else
-			baseColor.xyz = ColorManagement::SRGBToWorking(ProjectedUVParams2.xyz);
+			baseColor.xyz = Color::Albedo(ColorManagement::SRGBToWorking(ProjectedUVParams2.xyz));
 #			endif
 		}
 	}
@@ -3530,7 +3531,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (!dynamicCubemap)
 #		endif
 		specularColor += envColor * ColorManagement::SceneToLinear(diffuseColor);
-	indirectLobeWeights.diffuse += envColor;
 #	endif
 
 #	if defined(EMAT_ENVMAP)
