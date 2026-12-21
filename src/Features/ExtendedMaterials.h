@@ -27,6 +27,9 @@ struct ExtendedMaterials : Feature
 	/** @brief Returns true for Lighting and Grass shader types. */
 	bool HasShaderDefine(RE::BSShader::Type shaderType) override;
 
+	/** @brief Precompiles single-pass material projections on multilayer parallax meshes. */
+	void GenerateShaderPermutations(RE::BSShader* shader) override;
+
 	struct alignas(16) Settings
 	{
 		uint EnableComplexMaterial = 1;
@@ -52,7 +55,7 @@ struct ExtendedMaterials : Feature
 	virtual bool HasDebugSection() const override { return true; }
 	virtual void DrawDebugSection() override;
 
-	/** @brief Installs Terrain Blending's hooks, which the terrain virtual texture needs even when that feature is not loaded. */
+	/** @brief Installs the projected multilayer hooks and the Terrain Blending hooks required by the terrain virtual texture. */
 	virtual void PostPostLoad() override;
 
 	/** @brief Creates the height pyramid array, the height cache, the LOD terrain and the terrain virtual texture resources. */
