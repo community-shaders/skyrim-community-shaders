@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <psapi.h>
+#include <shlobj.h>
 
 namespace Util
 {
@@ -40,6 +41,25 @@ namespace Util
 				next += std::wcslen(next) + 1;
 			}
 		return result;
+	}
+
+	FileDialogResult ShowFolderDialog(const wchar_t* a_title)
+	{
+		std::array<wchar_t, MAX_PATH> buffer{};
+		BROWSEINFOW dialog{};
+		dialog.hwndOwner = GetActiveWindow();
+		dialog.pszDisplayName = buffer.data();
+		dialog.lpszTitle = a_title;
+		// The old-style dialog: BIF_NEWDIALOGSTYLE needs COM initialised on the calling thread, and hangs the game without it
+		dialog.ulFlags = BIF_RETURNONLYFSDIRS | BIF_EDITBOX;
+		const auto item = SHBrowseForFolderW(&dialog);
+		if (!item)
+			return {};
+		const bool resolved = SHGetPathFromIDListW(item, buffer.data()) != FALSE;
+		CoTaskMemFree(item);
+		if (!resolved)
+			return { {}, 1 };
+		return { { std::filesystem::path(buffer.data()) }, 0 };
 	}
 
 	// Path helper utilities implementation

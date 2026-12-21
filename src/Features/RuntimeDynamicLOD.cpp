@@ -956,9 +956,17 @@ void RuntimeDynamicLOD::DrawOutput()
 		Tooltip(T(TKEY("output_mod_tooltip"), "The mod's folder name in MO2."));
 		columns.Next();
 		const auto hint = found ? found->u8string() : std::u8string();
-		Util::FitNextItemWithLabel(T(TKEY("mods_folder"), "Mods Folder"));
-		ImGui::InputTextWithHint(T(TKEY("mods_folder"), "Mods Folder"), found ? reinterpret_cast<const char*>(hint.c_str()) : T(TKEY("mods_folder_none"), "Not found"), &settings.ModsFolder);
+		const float browse = ImGui::GetFrameHeight();
+		ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - browse - ImGui::GetStyle().ItemInnerSpacing.x));
+		ImGui::InputTextWithHint("##RuntimeLODModsFolder", found ? reinterpret_cast<const char*>(hint.c_str()) : T(TKEY("mods_folder_none"), "Mods folder not found"), &settings.ModsFolder);
 		Tooltip(T(TKEY("mods_folder_tooltip"), "MO2's mods folder. Leave empty to use the one Community Shaders is installed in."));
+		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+		if (Util::LabeledButton("##RuntimeLODChooseMods", Icons::TI(ICON_TI_FOLDER_OPEN), nullptr, ImVec2(browse, browse))) {
+			const auto title = stl::utf8_to_utf16(T(TKEY("mods_folder_title"), "Choose MO2's mods folder")).value_or(L"");
+			if (const auto chosen = Util::ShowFolderDialog(title.c_str()); !chosen.paths.empty())
+				settings.ModsFolder = reinterpret_cast<const char*>(chosen.paths.front().u8string().c_str());
+		}
+		Tooltip(T(TKEY("mods_folder_choose"), "Choose a folder"));
 	}
 	try {
 		const auto folder = OutputFolder(settings);
@@ -970,13 +978,39 @@ void RuntimeDynamicLOD::DrawOutput()
 
 void RuntimeDynamicLOD::DrawOtherLODTools()
 {
-	const auto flags = status.outcome == Outcome::OtherLOD ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None;
-	if (!ImGui::TreeNodeEx(T(TKEY("other_tools"), "Using DynDOLOD or xLODGen"), flags))
+	Util::SectionCard card("##RuntimeLODOtherTools", ICON_TI_INFO_CIRCLE, T(TKEY("other_tools"), "With DynDOLOD or xLODGen"));
+	const auto& palette = globals::menu->GetTheme().StatusPalette;
+	const bool otherActive = status.outcome == Outcome::OtherLOD;
+	const bool runtime = GetModuleHandleW(L"DynDOLOD.dll") != nullptr;
+	struct Row
+	{
+		const char* icon;
+		ImVec4 color;
+		const char* text;
+	};
+	const std::array<Row, 3> rows{ {
+		{ otherActive ? ICON_TI_ALERT_TRIANGLE : ICON_TI_STACK_3, otherActive ? palette.Warning : palette.InfoColor,
+			T(TKEY("other_tools_output_text"), "An active DynDOLOD.esm, DynDOLOD.esp or Oculory LOD.esp turns this off. Disable that output to use this.") },
+		{ runtime ? ICON_TI_CIRCLE_CHECK : ICON_TI_WINDMILL, runtime ? palette.SuccessColor : palette.InfoColor,
+			T(TKEY("other_tools_runtime_text"), "Keep DynDOLOD DLL NG and DynDOLOD Resources SE installed: dynamic LOD, glow windows and fake lights need them.") },
+		{ ICON_TI_MOUNTAIN, palette.InfoColor,
+			T(TKEY("other_tools_xlodgen_text"), "Terrain and object LOD from here override xLODGen's. Turn off Terrain or Objects to keep theirs.") },
+	} };
+	if (!ImGui::BeginTable("##RuntimeLODOtherToolsRows", 2, ImGuiTableFlags_SizingFixedFit))
 		return;
-	ImGui::BulletText("%s", T(TKEY("other_tools_output_text"), "An active DynDOLOD.esm, DynDOLOD.esp or Oculory LOD.esp turns this off. Disable that output to use this."));
-	ImGui::BulletText("%s", T(TKEY("other_tools_runtime_text"), "Keep DynDOLOD DLL NG and DynDOLOD Resources SE installed: dynamic LOD, glow windows and fake lights need them."));
-	ImGui::BulletText("%s", T(TKEY("other_tools_xlodgen_text"), "Terrain and object LOD from here override xLODGen's. Turn off Terrain or Objects to keep theirs."));
-	ImGui::TreePop();
+	ImGui::TableSetupColumn("##Icon", ImGuiTableColumnFlags_WidthFixed);    // i18n-ignore: layout column id
+	ImGui::TableSetupColumn("##Text", ImGuiTableColumnFlags_WidthStretch);  // i18n-ignore: layout column id
+	for (const auto& row : rows) {
+		ImGui::TableNextRow();
+		ImGui::TableNextColumn();
+		{
+			Icons::FontGuard font(Icons::TI(row.icon));
+			ImGui::TextColored(row.color, "%s", row.icon);
+		}
+		ImGui::TableNextColumn();
+		ImGui::TextWrapped("%s", row.text);
+	}
+	ImGui::EndTable();
 }
 
 void RuntimeDynamicLOD::DrawSettings()

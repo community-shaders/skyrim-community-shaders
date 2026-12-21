@@ -7,7 +7,6 @@
 #include <fstream>
 #include <mutex>
 #include <set>
-#include <shlobj.h>
 
 namespace SkinEditor
 {
@@ -116,21 +115,13 @@ namespace SkinEditor
 
 	std::optional<std::filesystem::path> ChooseFolder()
 	{
-		std::array<wchar_t, MAX_PATH> buffer{};
 		const auto title = winrt::to_hstring(T("feature.skin.choose_output_folder_title", "Choose the mod folder that contains (or will contain) textures"));
-		BROWSEINFOW dialog{};
-		dialog.hwndOwner = GetActiveWindow();
-		dialog.pszDisplayName = buffer.data();
-		dialog.lpszTitle = title.c_str();
-		dialog.ulFlags = BIF_RETURNONLYFSDIRS | BIF_EDITBOX;
-		const auto item = SHBrowseForFolderW(&dialog);
-		if (!item)
-			return std::nullopt;
-		const bool resolved = SHGetPathFromIDListW(item, buffer.data()) != FALSE;
-		CoTaskMemFree(item);
-		if (!resolved)
+		const auto result = Util::ShowFolderDialog(title.c_str());
+		if (result.error)
 			throw std::runtime_error(T("feature.skin.choose_a_file_system_folder", "Choose an ordinary file system folder."));
-		return std::filesystem::path(buffer.data());
+		if (result.paths.empty())
+			return std::nullopt;
+		return result.paths.front();
 	}
 
 	std::optional<std::filesystem::path> ChooseFile(bool a_save, FileFilter a_filter, const wchar_t* a_extension, const std::filesystem::path& a_initial)

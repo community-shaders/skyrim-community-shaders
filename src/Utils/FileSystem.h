@@ -39,6 +39,12 @@ namespace Util
 	FileDialogResult ShowFileDialog(const FileDialogOptions& a_options);
 
 	/**
+	 * @brief Opens the shell's folder picker, which works over the game's window.
+	 * @return The folder in paths; empty paths with zero error means cancellation, error 1 a folder outside the file system.
+	 */
+	FileDialogResult ShowFolderDialog(const wchar_t* a_title);
+
+	/**
 	 * Path construction utilities for consistent file system path handling.
 	 * Reduces repeated path construction and provides consistent path handling.
 	 */
