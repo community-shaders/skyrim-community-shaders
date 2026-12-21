@@ -5,6 +5,9 @@
 Both build folders must be made under W: (tools/build-root.py, which lab-build.cmd uses). Check out the target's commit and its
 submodules first. The build folder is copied with its file times. ninja compares times, not contents, so each source file that
 is the same in both worktrees gets the time it has in the first, and each one that differs gets the current time.
+
+It holds the build locks of both folders (build_lock.py) for the whole copy. It refuses when a build uses either folder: a copy
+of a folder that is being written fits no moment of it. A damaged .ninja_deps is repaired in the copy (ninja_deps.py).
 """
 
 import argparse
@@ -13,6 +16,9 @@ import os
 import subprocess
 import sys
 import time
+
+import build_lock
+import ninja_deps
 
 
 def files(worktree):
@@ -59,6 +65,18 @@ def main():
     if os.path.exists(seeded) and not args.replace:
         return f"seed-build: {seeded} exists; pass --replace to replace it"
 
+    locks = [build_lock.BuildLock(folder) for folder in (build, seeded)]
+    try:
+        for lock in locks:
+            if who := lock.busy(f"seed-build {source} -> {target}"):
+                return f"seed-build: {lock.build} is in use by {who}; nothing was copied, try again when it is done"
+        return copy(source, target, build, seeded)
+    finally:
+        for lock in locks:
+            lock.release()
+
+
+def copy(source, target, build, seeded):
     started = time.time()
     code = subprocess.call(
         ["robocopy", os.path.normpath(build), os.path.normpath(seeded), "/MIR", "/COPY:DAT", "/DCOPY:DAT", "/MT:16", "/R:2", "/W:1",
@@ -66,6 +84,8 @@ def main():
     )  # fmt: skip
     if code >= 8:
         return f"seed-build: robocopy failed ({code}); the target's build folder is incomplete"
+
+    ninja_deps.repair(seeded, log=lambda text: print(f"seed-build: {text}"))
 
     same = changed = 0
     for name in files(target):

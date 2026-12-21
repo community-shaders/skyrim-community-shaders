@@ -791,6 +791,17 @@ runs `cmake --build <dir> -j N -- -k 0` at below-normal priority and exits with 
 `cmake --preset=Dev-Fast -B <dir> -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF`. A build that is already going
 when a hold is taken keeps going, at below-normal priority.
 
+One build runs in a build folder at a time. A second `lab-build` in the folder waits and says who it waits for. Two ninjas in one
+folder damage its dependency log (`.ninja_deps`), and every later build then compiles hundreds of files again. The lock is
+`<dir>.lock` beside the folder, held by Windows: it is free as soon as the last process of the build has ended, and the file
+that stays behind means nothing. Don't delete it to get past a waiting build. Killing the shell or `lab-build.cmd` does not stop
+the build; it goes on, and the next `lab-build` waits for it. To stop a build, stop its `python ...\lab-build.py` process: the
+rest ends with it. Don't run ninja or `cmake --build` in the folder by hand.
+
+Before it builds, `lab-build` checks the dependency log. It repairs a damaged one and prints `lab-build: repaired ...`, or deletes
+one it can't repair, and then that build compiles everything once. `seed-build.py` does the same to its copy, and it refuses to
+copy from or to a folder that a build is using.
+
 **Timing runs.** A config with `run.timing = true` (perf, pacing, crowd-anim, judder-walk, cadence, stall and census configs;
 `run.census` and `run.presents` imply it) takes the hold for its own length under its stage name (`--hold-owner NAME` or
 `CS_TEST_HOLD_OWNER` names another owner) and releases it when its game ends. It records its PID, so a killed run's hold ends
