@@ -878,15 +878,10 @@ namespace SceneRenderer
 		s.RetireFieldOwners();
 	}
 
-	const org::async::KeptChunks<BindlessPlacement>* FrameValues::RowsIfDone(bool a_wait) const
+	const org::async::KeptChunks<BindlessPlacement>* FrameValues::RowsIfDone() const
 	{
 		auto& s = *impl;
-		if (!s.seq)
-			return nullptr;
-		if (a_wait)
-			for (auto finished = s.done.load(std::memory_order_acquire); finished < s.seq; finished = s.done.load(std::memory_order_acquire))
-				s.done.wait(finished, std::memory_order_acquire);
-		if (s.done.load(std::memory_order_acquire) < s.seq)
+		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq)
 			return nullptr;
 		return s.renderRows.get();
 	}
@@ -903,28 +898,18 @@ namespace SceneRenderer
 		return it != s.renderNewest->worlds.end() ? it->second.data() : nullptr;
 	}
 
-	const org::async::KeptChunks<FrameValues::PaletteRow>* FrameValues::PalettesIfDone(bool a_wait) const
+	const org::async::KeptChunks<FrameValues::PaletteRow>* FrameValues::PalettesIfDone() const
 	{
 		auto& s = *impl;
-		if (!s.seq)
-			return nullptr;
-		if (a_wait)
-			for (auto finished = s.done.load(std::memory_order_acquire); finished < s.seq; finished = s.done.load(std::memory_order_acquire))
-				s.done.wait(finished, std::memory_order_acquire);
-		if (s.done.load(std::memory_order_acquire) < s.seq)
+		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq)
 			return nullptr;
 		return s.renderPalettes.get();
 	}
 
-	const org::async::KeptChunks<BindlessShading>* FrameValues::ShadingIfDone(bool a_wait) const
+	const org::async::KeptChunks<BindlessShading>* FrameValues::ShadingIfDone() const
 	{
 		auto& s = *impl;
-		if (!s.seq)
-			return nullptr;
-		if (a_wait)
-			for (auto finished = s.done.load(std::memory_order_acquire); finished < s.seq; finished = s.done.load(std::memory_order_acquire))
-				s.done.wait(finished, std::memory_order_acquire);
-		if (s.done.load(std::memory_order_acquire) < s.seq)
+		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq)
 			return nullptr;
 		return s.renderShading.get();
 	}

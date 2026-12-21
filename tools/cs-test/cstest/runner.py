@@ -28,9 +28,10 @@ CRASH_DUMP_EXE = "CommunityShadersCrashDump.exe"
 POLL_S = 1.0
 # Log lines that fail every run, whatever its config: BasicRHI refusing a resource created without a content lifetime
 # (ResourceDesc::contentLifetime), and the holder table's checks (a hold past its scope, a record without its pin, a release
-# queue that stopped moving, a row past its limit). The game goes on after each, so the run can otherwise look healthy.
+# queue that stopped moving, a row past its limit), and the render thread waiting for a frame job (ThreadSide::RefuseRenderWait).
+# The game goes on after each, so the run can otherwise look healthy.
 ALWAYS_NO_LOG = ["was created without a content lifetime", "[HOLDERS] held past world end", "[HOLDERS] record mismatch",
-                 "[HOLDERS] stuck release", "[HOLDERS] over limit"]
+                 "[HOLDERS] stuck release", "[HOLDERS] over limit", "[ThreadSide] the render thread waited for"]
 EXIT_WAIT_S = 15  # how long a game that reported its outcome gets to exit by itself
 
 # CS_TEST_BACKGROUND=1: an exclusive run, the only kind that may take the focus, never focuses the game or moves the mouse

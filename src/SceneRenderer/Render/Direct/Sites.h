@@ -151,7 +151,7 @@ namespace SceneRenderer::Direct
 		FrameCounters sum;
 		std::uint32_t frames = 0;
 		std::array<std::uint32_t, static_cast<std::size_t>(Site::kCount)> siteRuns{}, siteEmpty{};  // callbacks, and those that drew nothing
-		std::uint32_t slotWaits = 0, rowWaits = 0;
+		std::uint32_t slotWaits = 0;
 		std::uint32_t unsortedForward = 0;  // forward sorts without sort rows, whose upload job failed
 		std::uint32_t forwardSkipped = 0;  // GPU-driven frames whose forward draws had no cull frame
 		// Depth commits with focus targets, their mark views, and GPU-driven frames whose marks had no cull frame yet.

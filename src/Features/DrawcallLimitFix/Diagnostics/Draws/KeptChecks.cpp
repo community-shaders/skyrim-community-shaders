@@ -208,8 +208,8 @@ namespace DCLF::Diagnostics
 	void CheckShadingSampled(const SceneTables& a_tables)
 	{
 		// A shading row is sampled once, when named. A row still zero at two checks was never sampled and draws with alpha 0.
-		// Never wait for the producer here, since waiting holds every lease. Frames whose rows are not done are skipped.
-		const auto* shading = FrameValues::Get().ShadingIfDone(false);
+		// Frames whose rows are not done are skipped.
+		const auto* shading = FrameValues::Get().ShadingIfDone();
 		if (!shading)
 			return;
 		auto& s = DrawsState::Get().frameValues;

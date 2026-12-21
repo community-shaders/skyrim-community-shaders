@@ -40,9 +40,9 @@ namespace DCLF::Reports
 			[&] { double d = 0; for (auto v : w.sum.drawn) d += v; return d / n; }(), w.sum.indirects / n, w.sum.pushes / n, w.sum.binds / n, w.sum.sameBinds / n, w.renderBusyUs / n,
 			w.wallUs > 0.0 ? 100.0 * w.renderBusyUs / w.wallUs : 0.0, w.csBusyUs / n, w.wallUs > 0.0 ? 100.0 * w.csBusyUs / w.wallUs : 0.0);
 		return fmt::format("[DCLF] [CPU] {} frames, record {}, batches of {} lanes (the setting); a frame's cull (pool) by view: {}; record (DXVK's CS thread) by site: {}; {}; "
-						   "{} callback waits for a batch, {} frame slot waits ({:.2f} ms), {} forward row waits, {:.1f} geometry slots a frame changed since their set (not drawn){}",
+						   "{} callback waits for a batch, {} frame slot waits ({:.2f} ms), {:.1f} geometry slots a frame changed since their set (not drawn){}",
 			w.frames, mode.record == Direct::RecordMode::Indirect ? "indirect" : "serial", Draws::BatchLanes(), views.empty() ? "none" : views,
-			sites.empty() ? "none" : sites, calls, w.sum.waits, w.slotWaits, w.slotWaitMs, w.rowWaits,
+			sites.empty() ? "none" : sites, calls, w.sum.waits, w.slotWaits, w.slotWaitMs,
 			w.sum.staleGeometry / n,
 			(w.forwardSkipped ? fmt::format(", {} forward epochs without a cull frame <- FORWARD SKIPPED", w.forwardSkipped) : std::string()) +
 				(w.unsortedForward ? fmt::format(", {} forward sorts without sort rows <- FORWARD UNSORTED", w.unsortedForward) : std::string()) +

@@ -255,15 +255,15 @@ namespace SceneRenderer
 		/**
 		 * @brief Render thread. The rows the render's upload job left, or null while it runs: a copy-on-write view the job took, so a
 		 * later sampling job never writes what the render reads (it copies the kept array first while a view holds it). Valid until
-		 * the next Kick; EndFrame lets it go.
+		 * the next Kick; EndFrame lets it go. Nothing waits for the job: a caller without rows does its work in a later frame.
 		 */
-		const org::async::KeptChunks<BindlessPlacement>* RowsIfDone(bool a_wait = false) const;
+		const org::async::KeptChunks<BindlessPlacement>* RowsIfDone() const;
 		/** @brief Those rows to keep: they don't change any more. */
 		org::async::KeptElements<BindlessPlacement> SharedRowsIfDone() const;
 		/** @brief Render thread. The palette rows, likewise. */
-		const org::async::KeptChunks<PaletteRow>* PalettesIfDone(bool a_wait = false) const;
+		const org::async::KeptChunks<PaletteRow>* PalettesIfDone() const;
 		/** @brief Render thread. The shading rows, likewise. */
-		const org::async::KeptChunks<BindlessShading>* ShadingIfDone(bool a_wait = false) const;
+		const org::async::KeptChunks<BindlessShading>* ShadingIfDone() const;
 		/**
 		 * @brief Diagnostics, render thread, once RowsIfDone gave rows. A slot the render's upload drew blended (presentation interpolation):
 		 * its newest sample's world (3x4, row-major), which is what the engine holds; null for a slot drawn as sampled. The first call asks
