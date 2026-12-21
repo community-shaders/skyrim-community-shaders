@@ -2088,9 +2088,13 @@ void PerformanceOverlay::UpdateGraphValues()
 	// The first update only takes the baseline: an interval measured from a counter
 	// read moments earlier is not a frame, and would inflate FPS, the smoothed stats
 	// and the graph. The draw shows the zero-initialised state until the next update.
+	// The stats and graph frame markers still advance, so the next update counts as
+	// contiguous rather than as a gap that would discard its interval.
 	if (state.frequency == 0) {
 		REX::W32::QueryPerformanceFrequency(&state.frequency);
 		REX::W32::QueryPerformanceCounter(&state.lastFrameCounter);
+		state.lastStatsFrame = globals::state->frameCount;
+		state.graphSampleGate.ShouldSample();
 		return;
 	}
 
