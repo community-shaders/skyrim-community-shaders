@@ -222,9 +222,8 @@ namespace SharedData
 	/** @brief Terrain Variation feature settings. */
 	struct TerrainVariationSettings
 	{
-		uint enableLODTerrainTilingFix;  ///< 1 = apply variation to LOD terrain.
-		uint enableMeshSupport;          ///< 1 = apply variation to landscape-textured meshes.
-		uint2 pad;
+		uint enableMeshSupport;  ///< 1 = apply variation to landscape-textured meshes.
+		uint3 pad;
 	};
 
 	struct IBLSettings
@@ -627,17 +626,30 @@ namespace SharedData
 		float4 BodyColor;    // xyz: main curtain color, w: storm level of the current night (0..1)
 		float4 CrownColor;   // xyz: top color in display space, w: height where the top color starts
 		float Brightness;
-		float Time;  // animation clock (speed and night strength already applied)
-		float RayDetail;
+		float Time;      // animation clock (speed and night strength already applied)
 		float Softness;  // 0 crisp .. 1 soft and see-through
-		float FoldStrength;
 		float RayStrength;
 		float Seed;
+		float CoronaAmount;  // corona brightness tonight, 0 hides it
 		uint Enabled;
+		float pad0;
 		float3 Atmosphere;        // x: vanilla aurora visibility (0..1), y: haze amount, z: nebula glow
 		float CurtainSize;        // curtain width and height relative to the default
 		float CurtainCount;       // curtains drawn, 1 .. 7; a fraction fades the last one in or out
 		float3 BodyDisplayColor;  // main curtain color in display space
+		float4 RibbonMotion[7];   // per curtain, once a frame: x sway, y breathe, z swell, w ripple angle
+		float4 CoronaMotion;      // xy: drift, z: breath, w: rock angle
+		float4 SkyMotion;         // x: surge, y: corona side angle, z: corona pulse
+	};
+
+	struct AtmosphericOpticsSettings
+	{
+		float4 Crystals;  // x: ring, y: plates, z: columns, w: parhelic band, each 0..1
+		float4 Look;      // x: washout, y: plate wobble, z: strength (0 = off), w: sun halo brightness
+		float Time;
+		uint Enabled;
+		float2 MoonLight;  // x: Masser, y: Secunda, phase and fade
+		float4 Moons;      // x: droplet size in micrometres, y: corona strength, z: pillar brightness, w: moon halo brightness
 	};
 
 	cbuffer FeatureData : register(b6)
@@ -667,6 +679,7 @@ namespace SharedData
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		ProceduralSunSettings proceduralSunSettings;
 		ProceduralAuroraSettings proceduralAuroraSettings;
+		AtmosphericOpticsSettings atmosphericOpticsSettings;
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);
