@@ -11,9 +11,9 @@ find_package(detours CONFIG QUIET)
 find_path(DETOURS_INCLUDE_DIRS "detours/detours.h" REQUIRED)
 find_library(DETOURS_LIBRARY detours REQUIRED)
 
-add_library(CSTestLab SHARED src/Plugin.cpp)
+add_library(CSTestLab SHARED src/CursorWatch.cpp src/Plugin.cpp)
 target_include_directories(CSTestLab PRIVATE "${DETOURS_INCLUDE_DIRS}")
-target_link_libraries(CSTestLab PRIVATE "${DETOURS_LIBRARY}" shell32 user32 ole32)
+target_link_libraries(CSTestLab PRIVATE "${DETOURS_LIBRARY}" shell32 user32 ole32 dxguid)
 target_compile_definitions(CSTestLab PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(CSTestLab PRIVATE /W4 /permissive- /utf-8)
 # "!" sorts before every other plugin name, and SKSE loads plugins in directory order (NTFS: by name).
