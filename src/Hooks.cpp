@@ -31,6 +31,7 @@
 #include "Utils/ExternalEmittance.h"
 #include "Utils/GameThread.h"
 #include "Utils/Runtime.h"
+#include "Utils/Switches.h"
 #include "Utils/VersionedRelocation.h"
 #include <intrin.h>
 
@@ -951,13 +952,38 @@ static void LogAdapters(IDXGIFactory* a_factory)
 	}
 }
 
-/** @brief The game's only call is in its device creation, which reads the fullscreen setting after it. */
+/**
+ * @brief CS_TEST_ADAPTER=<part of its name>: the game makes its device on that GPU. A PC with two can then test both: the game
+ * itself takes the first one whatever its INI says.
+ */
+static void TakeTestAdapter(IDXGIFactory* a_factory)
+{
+	const auto wanted = Switches::Value("CS_TEST_ADAPTER");
+	auto* renderer = wanted.empty() ? nullptr : CS_ENGINE_READ(Renderer, CapturePoint, RE::BSGraphics::Renderer::GetSingleton());
+	if (!renderer)
+		return;
+	winrt::com_ptr<IDXGIAdapter> adapter;
+	for (UINT i = 0; SUCCEEDED(a_factory->EnumAdapters(i, adapter.put())) && adapter; ++i) {
+		DXGI_ADAPTER_DESC desc{};
+		adapter->GetDesc(&desc);
+		adapter = nullptr;
+		if (!Util::WStringToString(desc.Description).contains(wanted))
+			continue;
+		renderer->GetRuntimeData().uiAdapter = i;
+		logger::info("[Display] CS_TEST_ADAPTER: the game gets GPU {}", i);
+		return;
+	}
+	logger::error("[Display] CS_TEST_ADAPTER: no GPU's name contains '{}'", wanted);
+}
+
+/** @brief The game's only call is in its device creation, which reads the adapter and the fullscreen setting after it. */
 HRESULT WINAPI hk_CreateDXGIFactory(REFIID, void** ppFactory)
 {
 	const HRESULT hr = ptrCreateDXGIFactory(__uuidof(IDXGIFactory4), ppFactory);
 	if (SUCCEEDED(hr) && ppFactory && *ppFactory) {
 		auto* factory = static_cast<IDXGIFactory4*>(*ppFactory);
 		LogAdapters(factory);
+		TakeTestAdapter(factory);
 		LeaveFullscreenWithoutOutput(factory);
 	}
 	return hr;

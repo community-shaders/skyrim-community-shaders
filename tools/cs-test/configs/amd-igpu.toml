@@ -1,0 +1,18 @@
+# The run on the lab PC's AMD integrated GPU instead of its NVIDIA card: small targets, and time limits for a GPU that draws a few
+# frames a second. Compose it last: native-vulkan+ray-scene+amd-igpu, native-d3d12+quick+amd-igpu. One such run at a time.
+extends = ["base"]
+
+[run]
+timeout_s = 1500
+
+[timeouts]
+compile = 600
+load = 900
+step_wait = 300
+
+[env]
+CS_TEST_ADAPTER = "AMD Radeon"
+
+[prefs_ini.Display]
+"iSize W" = 1280
+"iSize H" = 720

@@ -2097,6 +2097,16 @@
 			"description": "0: Streamline does not load Reflex, PCL or DLSS-G (for Nsight captures)"
 		},
 		{
+			"name": "CS_TEST_ADAPTER",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "<part of a GPU's name>: the game makes its device on that GPU, for testing on a PC with two"
+		},
+		{
 			"name": "CS_TEST_CHAIN_HOOK",
 			"key": "cs.test_chain_hook",
 			"type": "bool",
