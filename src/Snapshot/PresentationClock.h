@@ -20,8 +20,9 @@
 * D = the clock's period plus a margin from its arrival jitter (an async lane tail can seal late). D rises fast and falls slowly.
 * Without the lane both clocks use the main clock's D, so the world and the player stay on one delay.
 *
-* Everything resets on HistoryBreak (CameraCut, Teleport, LoadStarted, FirstAfterLoad), on pause and on non-world frames: the frame
-* is then inactive (alpha 1, the newest sample) and the epoch steps, so consumers drop the samples they hold.
+* Everything resets on HistoryBreak (CameraCut, Teleport, LoadStarted, FirstAfterLoad), while the game does not run
+* (FrameSnapshot::gameRan) and on non-world frames: the frame is then inactive (alpha 1, the newest sample) and the epoch steps, so
+* consumers drop the samples they hold.
 *
 * The Motion Interpolation setting (Advanced, Simulation Lane card; on by default) turns it on or off natively. CS_MOTION_INTERP, when
 * set, overrides the setting. Each capture takes the setting into its snapshot (FrameSnapshot::motionInterp), and a render follows

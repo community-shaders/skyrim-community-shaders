@@ -268,6 +268,11 @@ namespace Simulation::Lane
 		return g_mainOnly;
 	}
 
+	bool InPass() noexcept
+	{
+		return g_pass.active;
+	}
+
 	bool MainPollsInput() noexcept
 	{
 		return g_mainOnly || (g_pass.active && g_overlapPass);

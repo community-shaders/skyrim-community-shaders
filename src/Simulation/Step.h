@@ -56,6 +56,13 @@ namespace Simulation
 	float FrameSeconds() noexcept;
 
 	/**
+	* @brief The running Main::Update chose an unpaused pass: it ran the player and the camera in game mode. The engine chooses before
+	* it processes the menus' messages, so in the update that closes a pausing menu this is false though the UI no longer pauses. Main
+	* thread, up to the frame-job wait's return.
+	*/
+	bool InUnpausedPass() noexcept;
+
+	/**
 	* @brief How many times the engine's TexcoordOffset buffer has flipped to a step's values. The controllers that write a buffer run
 	* between two flips and stamp their texcoord records with this count; a reader that captured the index with a count takes the
 	* newest record stamped at or before it. Between two flips every material's TexcoordOffset reads the same. Any thread.
@@ -80,6 +87,8 @@ namespace Simulation
 		* are sealed and the message goes out. a_game and a_real are the step's game and real seconds. Main thread.
 		*/
 		void SyncPoint(float a_game, float a_real);
+		/** @brief InUnpausedPass without the lane: this update started its frame jobs. Main thread. */
+		bool UpdateStepping() noexcept;
 		/** @brief Installs the variant without the lane. */
 		void InstallUpdateStep();
 
