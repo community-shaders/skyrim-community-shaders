@@ -8,7 +8,9 @@
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include "RenderGraph/Fatal.h"
 #include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
+#include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "SceneRenderer/Extensions/EngineEvents.h"
+#include "Snapshot/Holders.h"
 
 #include <algorithm>
 #include <array>
@@ -31,7 +33,7 @@ namespace DCLF::Features::Lod::Covers
 		/** @brief A reference kept out of the picture until its cell's LOD goes. */
 		struct Held
 		{
-			RE::NiPointer<RE::NiAVObject> root;
+			RE::NiPointer<RE::NiAVObject> root;  // holder: DCLF.Lod.CoverHolds
 			float fadeAmount;
 		};
 
@@ -62,6 +64,9 @@ namespace DCLF::Features::Lod::Covers
 		std::vector<Cover> covers;
 		std::vector<std::uint32_t> freeSlots;
 		std::uint64_t serial = 0;
+
+		// The references the covers hold, for the holder census. Changed under the lock.
+		std::atomic<std::uint64_t> heldCount{ 0 };
 
 		// Counted under the lock, taken by the report on the render thread.
 		std::atomic<std::uint64_t> opened{ 0 }, drawn{ 0 }, detached{ 0 }, segmentUpdates{ 0 }, sumUs{ 0 }, maxUs{ 0 };
@@ -244,6 +249,7 @@ namespace DCLF::Features::Lod::Covers
 				if (!fade || !(fade->GetFadeAmount() > 0.0f))
 					continue;  // no fade root, or a cover of the other kind holds it
 				a_cover.held.push_back({ root, fade->GetFadeAmount() });
+				heldCount.fetch_add(1, std::memory_order_relaxed);
 				fade->GetFadeAmount() = 0.0f;
 				SceneWriter::Api()->NotifyWritten(fade, SWF_FIELD_FADE);
 			}
@@ -261,8 +267,16 @@ namespace DCLF::Features::Lod::Covers
 				std::atomic_ref(reinterpret_cast<std::uint32_t&>(fade->GetFlags())).fetch_and(~kFadedIn, std::memory_order_relaxed);
 				SceneWriter::Api()->NotifyWritten(fade, SWF_FIELD_FADE);
 			}
+			// The references go through the engine release lane: their last release may run the engine's destructors.
+			std::vector<RE::NiPointer<RE::NiRefObject>> references;
+			references.reserve(a_cover.held.size());
+			for (auto& held : a_cover.held)
+				references.emplace_back(std::move(held.root));
+			heldCount.fetch_sub(references.size(), std::memory_order_relaxed);
 			a_cover.held.clear();
 			a_cover.holds = false;
+			if (!references.empty())
+				SceneRenderer::EngineReleases::PushReferences(std::move(references));
 		}
 
 		Cover* Find(Kind a_kind, std::int32_t a_x, std::int32_t a_y)
@@ -658,6 +672,18 @@ namespace DCLF::Features::Lod::Covers
 			static bool thunk(RE::BGSTerrainNode*, RE::TESObjectCELL*, bool) { return true; }
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		/** @brief The world's end, on the game side: every cover closes and gives its references back to their fades. */
+		void EndWorld()
+		{
+			TerrainLock lock;
+			while (!covers.empty())
+				Close(covers.back());
+		}
+
+		[[maybe_unused]] const bool g_coverHolders = Snapshot::Holders::Register({ .name = "DCLF.Lod.CoverHolds", .bound = Snapshot::Holders::Bound::World,
+			.side = Snapshot::Holders::Side::Any, .count = [] { return Snapshot::Holders::Count{ .items = heldCount.load(std::memory_order_relaxed) }; },
+			.holds = "a loaded cell's reference root, kept at fade amount 0 until its cell's LOD swaps out", .end = &EndWorld });
 
 		template <class T>
 		void Detour(REL::RelocationID a_id, const char* a_name)
