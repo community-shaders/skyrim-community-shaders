@@ -7,6 +7,12 @@ from tools import feature_version_audit as audit
 
 
 class FeatureVersionTests(unittest.TestCase):
+    def test_version_in_later_info_section(self):
+        content = "[Info]\nAlpha=true\n[Other]\nVersion=9-9-9\n[Info]\nVersion=1-2-3\n"
+        match = audit.find_version(content)
+        self.assertEqual(match.groups(), ("1", "2", "3"))
+        self.assertEqual(content[match.start(1):match.end(3)], "1-2-3")
+
     def test_reads_features_and_opt_out_from_the_requested_ref(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

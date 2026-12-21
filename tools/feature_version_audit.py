@@ -241,8 +241,11 @@ def get_feature_ini_metadata(feature_dir_or_ini_path, content=None):
     return {k: v for k, v in metadata.items() if v is not None and v != ""}
 
 def find_version(content):
-    info = RE_INFO.search(content)
-    return RE_VERSION.search(content, *info.span(1)) if info else None
+    for info in RE_INFO.finditer(content):
+        match = RE_VERSION.search(content, *info.span(1))
+        if match:
+            return match
+    return None
 
 def get_version_from_ini(ini_path, content=None):
     if content is None:

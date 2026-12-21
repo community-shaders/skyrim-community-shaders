@@ -313,32 +313,44 @@ foreach(FEATURE_PATH ${FEATURE_CONFIG_FILES})
     get_filename_component(FEATURE ${FEATURE_PATH} NAME_WE)
     file(READ "${FEATURE_PATH}" CONFIG_VALUE)
     string(STRIP "${CONFIG_VALUE}" CONFIG_VALUE)
+    # Brackets in comments and values affect CMake list splitting. Read
+    # each physical line once for both the version and the release flags.
+    set(_STAGE_ALPHA "")
+    set(_STAGE_BETA "")
+    set(_STAGE_UNRELEASED "")
+    set(_IN_INFO FALSE)
+    set(_VERSION_MATCH FALSE)
     if(CONFIG_VALUE)
-        # Match the runtime's [Info] lookup, ignoring comments and other sections.
-        file(STRINGS "${FEATURE_PATH}" _INI_LINES ENCODING UTF-8)
-        set(_IN_INFO FALSE)
-        set(_VERSION_MATCH "")
-        foreach(_LINE IN LISTS _INI_LINES)
+        string(ASCII 239 187 191 _UTF8_BOM)
+        string(REGEX REPLACE "^${_UTF8_BOM}" "" _INI_TEXT "${CONFIG_VALUE}\n")
+        while(NOT _INI_TEXT STREQUAL "")
+            string(FIND "${_INI_TEXT}" "\n" _LINE_END)
+            string(SUBSTRING "${_INI_TEXT}" 0 ${_LINE_END} _LINE)
+            math(EXPR _NEXT_LINE "${_LINE_END} + 1")
+            string(SUBSTRING "${_INI_TEXT}" ${_NEXT_LINE} -1 _INI_TEXT)
+            string(STRIP "${_LINE}" _LINE)
             string(TOLOWER "${_LINE}" _LINE)
-            if(_LINE MATCHES "^[ \t]*\\[([^]]+)\\]")
+            if(_LINE MATCHES "^\\[([^]]+)\\]")
                 if(CMAKE_MATCH_1 STREQUAL "info")
                     set(_IN_INFO TRUE)
                 else()
                     set(_IN_INFO FALSE)
                 endif()
+            elseif(NOT _IN_INFO)
+                continue()
             elseif(
-                _IN_INFO
-                AND _LINE
-                    MATCHES
-                    "^[ \t]*version[ \t]*=[ \t]*([0-9]+)-([0-9]+)-([0-9]+)"
+                NOT _VERSION_MATCH
+                AND _LINE MATCHES "^version[ \t]*=[ \t]*([0-9]+)-([0-9]+)-([0-9]+)"
             )
                 set(ver_major ${CMAKE_MATCH_1})
                 set(ver_minor ${CMAKE_MATCH_2})
                 set(ver_patch ${CMAKE_MATCH_3})
                 set(_VERSION_MATCH TRUE)
-                break()
+            elseif(_LINE MATCHES "^(alpha|beta|unreleased)[ \t]*=[ \t]*([a-z0-9]+)[ \t]*([;#].*)?$")
+                string(TOUPPER "${CMAKE_MATCH_1}" _STAGE_KEY)
+                set(_STAGE_${_STAGE_KEY} "${CMAKE_MATCH_2}")
             endif()
-        endforeach()
+        endwhile()
         if(_VERSION_MATCH)
             list(
                 APPEND FEATURE_VERSIONS
@@ -357,31 +369,6 @@ foreach(FEATURE_PATH ${FEATURE_CONFIG_FILES})
         )
     endif()
 
-    # Only [Info] declares release flags. Other sections may contain settings
-    # with the same names. Keep in sync with tools/feature_version_audit.py.
-    file(STRINGS "${FEATURE_PATH}" _STAGE_LINES ENCODING UTF-8)
-    set(_STAGE_ALPHA "")
-    set(_STAGE_BETA "")
-    set(_STAGE_UNRELEASED "")
-    set(_IN_INFO FALSE)
-    foreach(_LINE IN LISTS _STAGE_LINES)
-        string(TOLOWER "${_LINE}" _LINE)
-        if(_LINE MATCHES "^[ \t]*\\[([^]]+)\\]")
-            if(CMAKE_MATCH_1 STREQUAL "info")
-                set(_IN_INFO TRUE)
-            else()
-                set(_IN_INFO FALSE)
-            endif()
-        elseif(
-            _IN_INFO
-            AND _LINE
-                MATCHES
-                "^[ \t]*(alpha|beta|unreleased)[ \t]*=[ \t]*([a-z0-9]+)[ \t]*([;#].*)?$"
-        )
-            string(TOUPPER "${CMAKE_MATCH_1}" _STAGE_KEY)
-            set(_STAGE_${_STAGE_KEY} "${CMAKE_MATCH_2}")
-        endif()
-    endforeach()
     if(_STAGE_ALPHA MATCHES "^(true|1|yes|on)$")
         list(APPEND FEATURE_ALPHA_NAMES "\t\t\"${FEATURE}\"sv")
     elseif(_STAGE_BETA MATCHES "^(true|1|yes|on)$")
