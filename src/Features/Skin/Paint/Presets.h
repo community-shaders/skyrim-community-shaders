@@ -2,6 +2,7 @@
 
 #include "Layers.h"
 #include <cmath>
+#include <memory>
 #include <nlohmann/json.hpp>
 
 namespace SkinPaint::Presets
@@ -12,7 +13,19 @@ namespace SkinPaint::Presets
 	};
 	using Json = nlohmann::json;
 	constexpr auto key = "pbrMakeup";
-	Materials Transfer(const std::string& raw, const Materials* saving);
+	// A transaction spans exactly one synchronous CharGen operation.
+	class Transaction
+	{
+	public:
+		explicit Transaction(const std::string& path, const Materials* saving = nullptr);
+		~Transaction();
+		const std::string& nativePath() const;
+		Materials finish();
+
+	private:
+		struct State;
+		std::unique_ptr<State> state;
+	};
 	inline void Check(bool ok, const char* message)
 	{
 		if (!ok)

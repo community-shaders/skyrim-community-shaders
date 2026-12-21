@@ -16,6 +16,73 @@ namespace SkinPaint
 		public:
 			explicit Bridge(unsigned stamp) : epoch(stamp) {}
 			unsigned epoch;
+			std::unique_ptr<Presets::Transaction> transaction;
+			bool saving = false;
+
+			bool replacePaint(Materials values)
+			{
+				std::scoped_lock lock(guard);
+				if (!open || generation != epoch)
+					return false;
+				edit.finish(false);
+				edit.saved.swap(values);
+				edit.setMasks({});
+				dirty = true;
+				return true;
+			}
+
+			void preset(Params& a, std::string_view cmd)
+			{
+				if (cmd == "abortPreset") {
+					transaction.reset();
+					return;
+				}
+				const bool finishing = cmd == "finishPreset";
+				try {
+					if (!finishing) {
+						if (!a.movie || !a.retVal || a.argCount != 2 || !a.args[1].IsString() || transaction)
+							return;
+						saving = cmd == "prepareSave";
+						Materials values;
+						if (saving) {
+							std::scoped_lock lock(guard);
+							values = edit.saved;
+						}
+						transaction = std::make_unique<Presets::Transaction>(a.args[1].GetString(), saving ? &values : nullptr);
+						a.movie->CreateString(a.retVal, transaction->nativePath().c_str());
+						return;
+					}
+					auto current = std::move(transaction);
+					if (!current)
+						return;
+					auto result = current->finish();
+					auto count = result.size();
+					if (!saving && !replacePaint(std::move(result)))
+						return;
+					if (a.retVal)
+						a.retVal->SetNumber(double(count));
+				} catch (const Presets::RecoveryRequired& ex) {
+					logger::warn("[Advanced Skin] {}", ex.what());
+					SKSE::GetTaskInterface()->AddTask([] {
+						RE::DebugMessageBox(T("feature.skin.paint_recovery", "Preset conflict. Check the .cs-*.bak and .cs-*.tmp files beside your preset before saving again."));
+					});
+				} catch (const std::exception& ex) {
+					transaction.reset();
+					logger::warn("[Advanced Skin] {} failed: {}", cmd, ex.what());
+					// Only discard accepted paint if CharGen has actually changed the appearance.
+					if (finishing && !saving && !replacePaint({}))
+						return;
+					SKSE::GetTaskInterface()->AddTask([save = saving, finishing] {
+						if (save)
+							RE::DebugMessageBox(T("feature.skin.paint_save_failed", "Could not save the preset. Check for another editor and try again."));
+						else if (finishing)
+							RE::DebugMessageBox(T("feature.skin.paint_load_failed", "Appearance loaded. Invalid paint settings were cleared."));
+						else
+							RE::DebugMessageBox(T("feature.skin.paint_open_failed", "Could not open the preset for reading. No changes were applied."));
+					});
+				}
+			}
+
 			void Call(Params& a) override
 			{
 				if (a.retVal)
@@ -29,62 +96,12 @@ namespace SkinPaint
 				}
 
 				if (cmd == "clearPreset") {
-					// Native binary .slot files have no paint extension.
-					std::scoped_lock lock(guard);
-					if (!open || generation != epoch)
-						return;
-					edit.finish(false);
-					edit.saved.clear();
-					dirty = true;
-					if (a.retVal)
+					if (replacePaint({}) && a.retVal)
 						a.retVal->SetNumber(0);
 					return;
 				}
-				if (cmd == "savePreset" || cmd == "loadPreset") {
-					if (a.argCount != 2 || !a.args[1].IsString())
-						return;
-					const bool saving = cmd == "savePreset";
-					try {
-						Materials values;
-						if (saving) {
-							std::scoped_lock lock(guard);
-							values = edit.saved;
-						}
-						auto result = Presets::Transfer(a.args[1].GetString(), saving ? &values : nullptr);
-						auto count = result.size();
-						if (!saving) {
-							std::scoped_lock lock(guard);
-							if (!open || generation != epoch)
-								return;
-							edit.finish(false);
-							edit.saved.swap(result);
-							dirty = true;
-						}
-
-						if (a.retVal)
-							a.retVal->SetNumber(double(count));
-					} catch (const Presets::RecoveryRequired& ex) {
-						logger::warn("[Advanced Skin] {}", ex.what());
-						SKSE::GetTaskInterface()->AddTask([] {
-							RE::DebugMessageBox(T("feature.skin.paint_recovery", "Preset save conflict. Check the .cs-*.bak file beside your preset before saving again."));
-						});
-					} catch (const std::exception& ex) {
-						logger::warn("[Advanced Skin] {} failed: {}", cmd, ex.what());
-						if (!saving) {
-							// CharGen has already changed the face. Never reuse the last preset's paint.
-							std::scoped_lock lock(guard);
-							if (!open || generation != epoch)
-								return;
-							edit.finish(false);
-							edit.saved.clear();
-							dirty = true;
-						}
-						SKSE::GetTaskInterface()->AddTask([saving] {
-							RE::DebugMessageBox(saving ?
-													T("feature.skin.paint_save_failed", "Appearance saved without paint. Could not save paint settings.") :
-													T("feature.skin.paint_load_failed", "Appearance loaded. Invalid paint settings were cleared."));
-						});
-					}
+				if (cmd == "prepareSave" || cmd == "prepareLoad" || cmd == "finishPreset" || cmd == "abortPreset") {
+					preset(a, cmd);
 					return;
 				}
 				int x = -1, y = -1;
@@ -100,10 +117,17 @@ namespace SkinPaint
 				std::scoped_lock lock(guard);
 				if (!open || generation != epoch)
 					return;
+				if (cmd == "editing") {
+					if (a.retVal)
+						a.retVal->SetNumber(edit.id ? 1 : 0);
+					return;
+				}
 				if (cmd == "begin") {
 					auto packed = edit.begin(x, y);
 					if (a.retVal)
 						a.retVal->SetNumber(packed);
+				} else if (cmd == "resetMaterial") {
+					edit.resetMaterial();
 				} else if (cmd == "preview") {
 					edit.update(x, y);
 				} else if (cmd == "accept" || cmd == "cancel") {
@@ -131,6 +155,8 @@ namespace SkinPaint
 			menu.SetMember("pmRoughness", label);
 			movie->CreateString(&label, T("feature.skin.paint_metallic", "Metallic"));
 			menu.SetMember("pmMetallic", label);
+			movie->CreateString(&label, T("feature.skin.paint_reset", "Reset Material"));
+			menu.SetMember("pmReset", label);
 			RE::GFxValue existing;
 			if (field.GetMember("pmRows", &existing) && existing.IsDisplayObject()) {
 				auto handler = new Bridge(stamp);
@@ -194,6 +220,7 @@ namespace SkinPaint
 					open = e->opening;
 					std::scoped_lock lock(guard);
 					edit.finish(false);
+					edit.setMasks({});
 					dirty = true;
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -203,7 +230,7 @@ namespace SkinPaint
 		bool Install()
 		{
 			auto* ui = RE::UI::GetSingleton();
-			if (REL::Module::IsVR() || !GetModuleHandleW(L"skee64.dll") || GetModuleHandleW(L"PBRMakeup.dll") || !ui || !RegisterRecords())
+			if (!ui || !RegisterRecords())
 				return false;
 			static Events events;
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&events);

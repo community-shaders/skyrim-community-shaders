@@ -17,6 +17,7 @@ namespace SkinPaint
 		{
 			Materials settings;
 			Masks::Stack tints;
+			bool hasConfiguredTints = false;
 		};
 		Snapshot next, current;
 		bool changed = false;
@@ -29,12 +30,15 @@ namespace SkinPaint
 			if (epoch != world)
 				return;
 			auto* pc = RE::PlayerCharacter::GetSingleton();
-			if (!pc)
+			if (!pc) {
+				dirty = true;
 				return;
+			}
 			Snapshot data;
 			{
 				std::scoped_lock lock(guard);
 				data.settings = edit.effective();
+				data.hasConfiguredTints = HasConfiguredTints(data.settings);
 			}
 			TintSlots lookup;
 			auto& runtime = pc->GetPlayerRuntimeData();
@@ -79,7 +83,13 @@ namespace SkinPaint
 			std::scoped_lock lock(guard);
 			if (epoch != world)
 				return;
-			edit.masks.swap(lookup);
+			if (edit.setMasks(std::move(lookup))) {
+				// Never publish a draft built against the previous mapping.
+				data.settings = edit.saved;
+				data.hasConfiguredTints = HasConfiguredTints(data.settings);
+				data.tints.clear();
+				dirty = true;
+			}
 			next = std::move(data);
 			changed = true;
 		}
@@ -115,7 +125,7 @@ namespace SkinPaint
 		std::scoped_lock lock(guard);
 		ReleaseSnapshots();
 		edit.finish(false);
-		edit.masks.clear();
+		edit.setMasks({});
 	}
 	void Prepass(bool a_enabled)
 	{
@@ -133,7 +143,9 @@ namespace SkinPaint
 		enabled = true;
 		const auto now = GetTickCount64();
 		static uint64_t last = 0;
-		if (!scheduled && (dirty.exchange(false) || ((Picker::IsOpen() || !current.tints.empty()) && now - last > (Picker::IsOpen() ? 120u : 900u)))) {
+		const bool pickerOpen = Picker::IsOpen();
+		const bool due = (pickerOpen || current.hasConfiguredTints) && now - last > (pickerOpen ? 120u : 900u);
+		if (!scheduled && (dirty.exchange(false) || due)) {
 			last = now;
 			scheduled = true;
 			SKSE::GetTaskInterface()->AddTask([epoch = world.load()] {

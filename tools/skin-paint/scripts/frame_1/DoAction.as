@@ -39,11 +39,11 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
         tx.text = t;
         tx.setTextFormat(fmt);
     };
-    p.rect(p,-154,0,308,68,0,84);
+    p.rect(p,-154,0,308,98,0,84);
     p.rect(p,-154,0,308,1,10921638,80);
-    p.rect(p,-154,67,308,1,10921638,80);
-    p.rect(p,-154,0,1,68,10921638,80);
-    p.rect(p,153,0,1,68,10921638,80);
+    p.rect(p,-154,97,308,1,10921638,80);
+    p.rect(p,-154,0,1,98,10921638,80);
+    p.rect(p,153,0,1,98,10921638,80);
     p.make = function(i,label) {
         var row = this.createEmptyMovieClip("row"+i,this.getNextHighestDepth());
         row._y = 6 + i*30;
@@ -77,6 +77,22 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
     };
     p.make(0,menu.pmRoughness);
     p.make(1,menu.pmMetallic);
+    var reset = p.createEmptyMovieClip("resetButton",p.getNextHighestDepth());
+    reset._y = 66;
+    reset.tabEnabled = false;
+    p.rect(reset,-141,0,282,24,16777215,10);
+    p.text(reset,"title",-136,0,272,"center",menu.pmReset);
+    reset.onPress = function() {
+        this._parent.resetMaterial();
+    };
+    p.resetMaterial = function() {
+        if (!this.active) return;
+        this.drag = -1;
+        this.removing = true;
+        this.values = [50,0];
+        this.menu.pmBridge("resetMaterial");
+        this.select(2);
+    };
     p.paint = function() {
         var i = 0; while (i<2) {
             var row = this["row"+i];
@@ -84,8 +100,11 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
             row.hit.thumb._x = 138*val/100;
             var digits = String(val+100);
             row.num.text = Math.floor(val/100)+"."+digits.substr(1,2);
+            if (this.removing) row.num.text = "--";
+            row.hit._alpha = this.removing ? 45 : 100;
             row.title.textColor = this.sel == i ? 16777215 : 13421772; i = i + 1;
         }
+        this.resetButton.title.textColor = this.removing || this.sel == 2 ? 16777215 : 13421772;
         this.marker._visible = this.sel >= 0;
         this.marker._y = 18+30*this.sel;
     };
@@ -107,7 +126,8 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
     p.set = function(i,v) {
         if (!this.active) return;
         v = Math.max(0,Math.min(100,Math.round(v)));
-        if (v == this.values[i]) return;
+        if (v == this.values[i] && !this.removing) return;
+        this.removing = false;
         this.values[i] = v;
         this.paint();
         this.menu.pmBridge("preview",this.values[0],this.values[1]);
@@ -117,13 +137,43 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
     };
     p.onEnterFrame = function() {
         if (this.active && this.drag >= 0) this.readMouse();
+        if (this.waiting == undefined && (!this.active || !this.isTint)) return;
+        this.frames = this.frames + 1;
+        if (this.frames < 6) return;
+        this.frames = 0;
+        if (!this.field._visible || this.field.entry != this.entry) {
+            this.finish(false);
+            return;
+        }
+        if (this.active) {
+            if (this.menu.pmBridge("editing") == 1) return;
+            this.finish(false);
+            this.open();
+        } else if (this.waiting > 0) {
+            this.waiting = this.waiting - 1;
+            this.begin();
+        } else {
+            this.waiting = undefined;
+        }
     };
     p.open = function() {
         if (this.active) return;
-        var entry = this.field.entry;
-        if (entry == undefined || entry.tintType == undefined) return;
+        this.frames = 0;
+        this.entry = this.field.entry;
+        this.waiting = 60;
+        this.begin();
+    };
+    p.begin = function() {
+        var entry = this.entry;
+        if (entry == undefined || entry.tintType == undefined) {
+            this.waiting = undefined;
+            return;
+        }
         var type = Number(entry.tintType);
-        if (type == 128 || type < 0) return;
+        if (type == 128 || type < 0) {
+            this.waiting = undefined;
+            return;
+        }
         var idx = 0;
         if (entry.tintIndex != undefined) {
             idx = Number(entry.tintIndex);
@@ -138,20 +188,26 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
             }
         }
         var packed = this.menu.pmBridge("begin",type,idx);
+        if (packed == -2) return;
+        this.waiting = undefined;
         if (packed == undefined || packed < 0) return;
+        this.isTint = type <= 14;
+        this.removing = false;
         this.values = [Math.floor(packed/101),packed%101];
         this.active = true;
         this.drag = -1;
         this.baseY = this.field._y;
         this.btnY = this.field.buttonPanel._y;
         this.saveY = this.field.presetPanel._y;
-        this.field._y = this.baseY-36;
-        this.field.buttonPanel._y = this.btnY+83;
-        this.field.presetPanel._y = this.saveY+83;
+        this.field._y = this.baseY-51;
+        this.field.buttonPanel._y = this.btnY+113;
+        this.field.presetPanel._y = this.saveY+113;
         this._visible = true;
         this.select(-1);
     };
     p.finish = function(apply) {
+        this.waiting = undefined;
+        this.entry = undefined;
         if (!this.active) return;
         if (apply && this.drag >= 0) this.readMouse();
         this.drag = -1;
@@ -184,7 +240,7 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
             if (key == "up" || key == "down") {
                 var n = this._sliderCount;
                 var pos = i < 0 ? this._currentSlider : n+i;
-                pos = (pos+n+2+(key == "up" ? -1 : 1))%(n+2);
+                pos = (pos+n+3+(key == "up" ? -1 : 1))%(n+3);
                 if (pos < n) {
                     this._currentSlider = pos;
                     this.UpdateSelection();
@@ -193,6 +249,13 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
                     a.select(pos-n);
                 }
                 return true;
+            }
+            if (i == 2) {
+                if (key == "left" || key == "right" || key == "home" || key == "gamepad_L1") {
+                    a.resetMaterial();
+                    return true;
+                }
+                return this.pmInput(d,path);
             }
             if (i >= 0) {
                 var v = a.values[i];
@@ -224,22 +287,34 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
             cg.pmSaveOriginal = cg.SavePreset;
             cg.pmLoadOriginal = cg.LoadPreset;
             cg.SavePreset = function(path,json) {
-                var failed = this.pmSaveOriginal(path,json);
-                if (!failed && json && path.substring(path.length-6,path.length).toLowerCase() == ".jslot") {
-                    var count = this.pmOwner.pmBridge("savePreset",path);
-                    if (count == undefined || count < 0) return true;
+                if (!json || path.substring(path.length-6,path.length).toLowerCase() != ".jslot")
+                    return this.pmSaveOriginal(path,json);
+                var owner = this.pmOwner;
+                var staging = owner.pmBridge("prepareSave",path);
+                if (typeof(staging) != "string") return true;
+                if (this.pmSaveOriginal(staging,json)) {
+                    owner.pmBridge("abortPreset");
+                    return true;
                 }
-                return failed;
+                var count = owner.pmBridge("finishPreset");
+                return count == undefined || count < 0;
             };
             cg.LoadPreset = function(path,data,json) {
+                var owner = this.pmOwner;
+                var managed = json && path.substring(path.length-6,path.length).toLowerCase() == ".jslot";
+                if (managed && typeof(owner.pmBridge("prepareLoad",path)) != "string") return true;
                 var failed = this.pmLoadOriginal(path,data,json);
-                if (!failed && !json && path.substring(path.length-5,path.length).toLowerCase() == ".slot") {
-                    var cleared = this.pmOwner.pmBridge("clearPreset");
-                    if (cleared == undefined || cleared < 0) return true;
+                if (managed) {
+                    if (failed) {
+                        owner.pmBridge("abortPreset");
+                        return true;
+                    }
+                    var count = owner.pmBridge("finishPreset");
+                    return count == undefined || count < 0;
                 }
-                if (!failed && json && path.substring(path.length-6,path.length).toLowerCase() == ".jslot") {
-                    var count = this.pmOwner.pmBridge("loadPreset",path);
-                    if (count == undefined || count < 0) return true;
+                if (!failed && !json && path.substring(path.length-5,path.length).toLowerCase() == ".slot") {
+                    var cleared = owner.pmBridge("clearPreset");
+                    if (cleared == undefined || cleared < 0) return true;
                 }
                 return failed;
             };

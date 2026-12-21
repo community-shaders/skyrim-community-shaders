@@ -3,7 +3,7 @@
 #include <Windows.h>
 #include <array>
 #include <filesystem>
-#include <fstream>
+#include <random>
 
 namespace SkinPaint::Presets
 {
@@ -32,8 +32,8 @@ namespace SkinPaint::Presets
 	class PresetReader
 	{
 	public:
-		explicit PresetReader(const fs::path& path) :
-			file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+		explicit PresetReader(const fs::path& path, DWORD sharing = FILE_SHARE_READ | FILE_SHARE_DELETE) :
+			file(CreateFileW(path.c_str(), GENERIC_READ, sharing,
 				nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
 		{}
 		~PresetReader()
@@ -43,6 +43,20 @@ namespace SkinPaint::Presets
 		}
 		PresetReader(const PresetReader&) = delete;
 		PresetReader& operator=(const PresetReader&) = delete;
+
+		bool Valid() const { return file != INVALID_HANDLE_VALUE; }
+
+		std::string Read() const
+		{
+			LARGE_INTEGER size{};
+			Check(file != INVALID_HANDLE_VALUE && GetFileSizeEx(file, &size) && size.QuadPart >= 0 &&
+					  size.QuadPart <= 64 * 1024 * 1024,
+				"Invalid or locked preset");
+			std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
+			DWORD count{};
+			Check(ReadFile(file, bytes.data(), DWORD(bytes.size()), &count, nullptr) && count == bytes.size(), "Incomplete preset read");
+			return bytes;
+		}
 
 		bool Matches(std::string_view remaining) const
 		{
@@ -66,7 +80,7 @@ namespace SkinPaint::Presets
 	};
 
 	// Stage in the destination directory. Never open CharGen's file for writing.
-	static void Publish(const fs::path& path, const std::string& original, const std::string& updated)
+	static void Publish(const fs::path& path, const std::optional<std::string>& original, const std::string& updated)
 	{
 		auto temp = path;
 		temp += std::format(L".cs-{}-{}-{}.tmp", GetCurrentProcessId(), GetCurrentThreadId(), GetTickCount64());
@@ -82,8 +96,13 @@ namespace SkinPaint::Presets
 			ok = CloseHandle(file) && ok;
 			Check(ok, "Incomplete preset write");
 			Check(PresetReader(temp).Matches(updated), "Staged preset verification failed");
+			if (!original) {
+				// A competing creator owns the name if it appeared while CharGen was saving.
+				Check(MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH), "Cannot publish new preset");
+				return;
+			}
 			const PresetReader destination(path);
-			Check(destination.Matches(original), "Preset changed or in use during save");
+			Check(destination.Matches(*original), "Preset changed or in use during save");
 
 			// A different editor can still replace the *name*. Retain the exact
 			// displaced file until we know it contains the bytes we verified.
@@ -95,40 +114,91 @@ namespace SkinPaint::Presets
 					throw RecoveryRequired("Replacement failed. Check the preset backup");
 				throw std::runtime_error("Cannot replace preset atomically");
 			}
-			if (!PresetReader(backup).Matches(original))
+			if (!PresetReader(backup).Matches(*original))
 				throw RecoveryRequired("Concurrent preset replacement. Displaced file retained as .bak");
 			DeleteFileW(backup.c_str());
+		} catch (const RecoveryRequired&) {
+			// If both replacement and rollback failed, the .tmp is the only complete new save.
+			throw;
 		} catch (...) {
 			DeleteFileW(temp.c_str());
 			throw;
 		}
 	}
 
-	// Keep all original JSON numbers byte-for-byte, including high precision sculpt data.
-	Materials Transfer(const std::string& raw, const Materials* saving)
+	struct Transaction::State
 	{
-		if (saving && saving->empty())
+		fs::path destination;
+		std::string native;
+		std::unique_ptr<PresetReader> readLock;
+		std::optional<std::string> original;
+		Materials values;
+		fs::path staging;
+		HANDLE reservation = INVALID_HANDLE_VALUE;
+
+		~State()
+		{
+			if (reservation != INVALID_HANDLE_VALUE) {
+				CloseHandle(reservation);
+				DeleteFileW(staging.c_str());
+			}
+		}
+	};
+
+	Transaction::Transaction(const std::string& raw, const Materials* saving) :
+		state(std::make_unique<State>())
+	{
+		auto& op = *state;
+		op.destination = checkedPath(raw);
+		op.native = raw;
+		if (!saving) {
+			// Pin the same file through both native load and paint decoding.
+			op.readLock = std::make_unique<PresetReader>(op.destination, FILE_SHARE_READ);
+			Check(op.readLock->Valid(), "Preset unavailable for shared read");
+			return;
+		}
+		op.values = *saving;
+		if (op.values.empty())
+			return;  // CharGen is the sole writer.
+		fs::create_directories(op.destination.parent_path());
+		if (fs::exists(op.destination))
+			op.original = PresetReader(op.destination).Read();
+
+		// Give CharGen a private sibling, never infer its output by reopening the public name.
+		auto suffix = std::format(".cs-{:08x}{:08x}.jslot", std::random_device{}(), std::random_device{}());
+		op.native = raw.substr(0, raw.size() - 6) + suffix;
+		op.staging = checkedPath(op.native);
+		op.reservation = CreateFileW(op.staging.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
+			nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+		Check(op.reservation != INVALID_HANDLE_VALUE, "Cannot reserve preset staging file");
+	}
+
+	Transaction::~Transaction() = default;
+
+	const std::string& Transaction::nativePath() const
+	{
+		return state->native;
+	}
+
+	Materials Transaction::finish()
+	{
+		Check(bool(state), "Preset transaction already finished");
+		auto op = std::move(state);
+		if (!op->readLock && op->values.empty())
 			return {};
-		auto path = checkedPath(raw);
-		std::ifstream input(path, std::ios::binary | std::ios::ate);
-		auto size = input.tellg();
-		Check(size > 0 && size <= 64 * 1024 * 1024, "Invalid preset size");
-		std::string bytes(static_cast<size_t>(size), '\0');
-		input.seekg(0);
-		Check(bool(input.read(bytes.data(), size)), "Incomplete preset read");
-		input.close();
+		auto bytes = op->readLock ? op->readLock->Read() : PresetReader(op->staging, FILE_SHARE_READ).Read();
 		auto root = Json::parse(bytes);
 		Check(root.is_object() && root.at("version").contains("formatVersion"), "Invalid RaceMenu header");
-		if (!saving)
+		if (op->readLock)
 			return Decode(root);
+		// Keep sculpt precision and formatting byte-for-byte.
 		Check(!root.contains(key), "Unexpected existing paint data");
 		auto pos = bytes.find_last_not_of(" \n\r\t");
 		Check(pos != bytes.npos && bytes[pos] == '}', "Invalid preset object");
 		pos = bytes.find_last_not_of(" \n\r\t", pos - 1) + 1;
-		auto updated = bytes;
-		updated.insert(pos, ",\n   \"pbrMakeup\" : " + Encode(*saving));
-		Check(updated.size() <= 64 * 1024 * 1024, "Extended preset too large");
-		Publish(path, bytes, updated);
-		return *saving;
+		bytes.insert(pos, ",\n   \"pbrMakeup\" : " + Encode(op->values));
+		Check(bytes.size() <= 64 * 1024 * 1024, "Extended preset too large");
+		Publish(op->destination, op->original, bytes);
+		return std::move(op->values);
 	}
 }

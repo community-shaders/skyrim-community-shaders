@@ -10,7 +10,11 @@ using namespace SkinPaint;
 int main(int argc, char** argv)
 {
 	EditSession editor;
-	editor.masks[{ 7, 0 }] = LayerID{ Part::Tint, 12 };
+	assert(editor.begin(128, 0) == EditSession::unsupported);
+	assert(editor.begin(7, 0) == EditSession::mappingPending);
+	const LayerID tint{ Part::Tint, 12 };
+	const LayerID other{ Part::Tint, 15 };
+	assert(!editor.setMasks({ { { 7, 0 }, tint } }));
 	assert(editor.begin(7, 0) == 5050);
 	editor.update(24, 100);
 	editor.finish(true);
@@ -18,6 +22,31 @@ int main(int argc, char** argv)
 	editor.update(100, 0);
 	editor.finish(false);
 	assert(editor.begin(7, 0) == 2524);
+	assert(HasConfiguredTints(editor.saved));
+	editor.resetMaterial();
+	assert(editor.effective().empty() && !editor.saved.empty());
+	editor.finish(false);
+	assert(editor.begin(7, 0) == 2524);
+	editor.update(88, 44);
+	assert(!editor.setMasks({ { { 7, 0 }, tint }, { { 8, 0 }, other } }));
+	assert(editor.preview);
+	assert(editor.setMasks({ { { 7, 0 }, other } }));
+	editor.finish(true);
+	assert(editor.saved.at(tint).roughness == 24 && !editor.saved.contains(other));
+	assert(editor.begin(7, 0) == 5050);
+	editor.update(35, 76);
+	editor.finish(true);
+	editor.begin(7, 0);
+	editor.resetMaterial();
+	editor.finish(true);
+	assert(!editor.saved.contains(other) && editor.saved.contains(tint));
+	editor.begin(256, 0);
+	editor.resetMaterial();
+	editor.update(50, 0);
+	editor.finish(true);
+	assert(editor.saved.contains({ Part::Body, 0 }));
+	editor.saved.erase(tint);
+	assert(!HasConfiguredTints(editor.saved));
 	for (int part = 0; part < 4; ++part) {
 		for (int slot = 0; slot < (part == 0 ? 6 : 3); ++slot) {
 			assert(editor.begin(256 + part, slot) == 5050);

@@ -10,15 +10,45 @@ namespace SkinPaint
 		bool operator==(const Material&) const = default;
 	};
 	using Materials = std::map<LayerID, Material>;
-	using TintSlots = std::map<std::pair<int, int>, LayerID>;
+	using TintKey = std::pair<int, int>;
+	using TintSlots = std::map<TintKey, LayerID>;
+
+	inline bool HasConfiguredTints(const Materials& settings)
+	{
+		const auto first = settings.lower_bound({ Part::Tint, 0 });
+		return first != settings.end() && first->first.part == Part::Tint;
+	}
+
 	// Keep the same identifiers as standalone PBR Makeup co-saves. The menu supplies an index
 	// relative to one type, while the player stores all tints in one array.
 	struct EditSession
 	{
 		Materials saved;
-		TintSlots masks;
 		std::optional<LayerID> id;
 		std::optional<Material> preview;
+		bool removing = false;
+		static constexpr int unsupported = -1;
+		static constexpr int mappingPending = -2;
+
+	private:
+		std::optional<TintKey> selectedTint;
+		TintSlots masks;
+
+	public:
+		// The absolute slot is valid only while this exact picker key still maps to it.
+		// Ignore unrelated changes, but cancel a remapped draft before it can be saved.
+		bool setMasks(TintSlots lookup)
+		{
+			if (lookup == masks)
+				return false;
+			masks.swap(lookup);
+			if (selectedTint && resolve(selectedTint->first, selectedTint->second) != id) {
+				finish(false);
+				return true;
+			}
+			return false;
+		}
+
 		std::optional<LayerID> resolve(int type, int slot) const
 		{
 			if (slot < 0 || slot > 4095)
@@ -32,33 +62,53 @@ namespace SkinPaint
 		}
 		int begin(int type, int slot)
 		{
-			preview.reset();
+			finish(false);
+			if (slot < 0 || slot > 4095)
+				return unsupported;
 			id = resolve(type, slot);
 			if (!id)
-				return -1;
+				return type >= 0 && type <= 14 ? mappingPending : unsupported;
+			if (id->part == Part::Tint)
+				selectedTint = TintKey{ type, slot };
 			auto it = saved.find(*id);
 			Material v = it == saved.end() ? Material{} : it->second;
 			return v.roughness * 101 + v.metallic;
 		}
 		void update(int r, int m)
 		{
-			if (id.has_value() && unsigned(r) <= 100 && unsigned(m) <= 100)
+			if (id && unsigned(r) <= 100 && unsigned(m) <= 100) {
+				removing = false;
 				preview = Material{ r, m };
+			}
+		}
+		void resetMaterial()
+		{
+			preview.reset();
+			removing = id.has_value();
+		}
+		void apply(Materials& target) const
+		{
+			if (!id)
+				return;
+			if (removing)
+				target.erase(*id);
+			else if (preview)
+				target[*id] = *preview;
 		}
 		void finish(bool accept)
 		{
-			if (accept && preview && id.has_value())
-				saved[*id] = *preview;
+			if (accept)
+				apply(saved);
+			selectedTint.reset();
 			id.reset();
 			preview.reset();
+			removing = false;
 		}
 		Materials effective() const
 		{
 			Materials result = saved;
-			if (preview && id.has_value())
-				result[*id] = *preview;
+			apply(result);
 			return result;
 		}
 	};
-
 }

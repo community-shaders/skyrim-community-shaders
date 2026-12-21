@@ -9,10 +9,12 @@ class Clip{
 }
 for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice(2)]){
  const f=Object.assign(new Clip(),{_y:372.45,_visible:false,buttonPanel:{_y:96},presetPanel:{_y:124},currentSelectionLeft:{},currentSelectionRight:{},_sliderCount:4,UpdateSelection(){},onAccept(){m.ShowColorField(false);},onCancel(){m.ShowColorField(false);},handleInput(){return 'native'}});
- let saved={},log=[],id,temp;
- const m={pmRoughness:"Test R",pmMetallic:"Test M",colorField:f,itemList:{entryList:[{sliderID:7,position:9}]},ShowColorField(open,args){f._visible=open;f._currentSlider=0;if(open)f.entry=args.entry},pmBridge(op,x,y){
- log.push(op);if(op==='clearPreset')return bridgeResult;if(op==='begin'){id=x+'-'+y;temp=null;return saved[id]??5050}
- if(op==='preview')temp=101*x+y;if(op==='accept'&&temp!=null)saved[id]=temp;
+ let saved={},log=[],id,temp,mapping=true,editing=true;
+ const m={pmRoughness:"Test R",pmMetallic:"Test M",pmReset:"Reset Material",colorField:f,itemList:{entryList:[{sliderID:7,position:9}]},ShowColorField(open,args){f._visible=open;f._currentSlider=0;if(open)f.entry=args.entry},pmBridge(op,x,y){
+ log.push(op);if(op==='clearPreset')return bridgeResult;if(op==='editing')return Number(editing);
+ if(op==='resetMaterial')temp=-1;
+ if(op==='begin'){if(!mapping)return -2;editing=true;id=x+'-'+y;temp=null;return saved[id]??5050}
+ if(op==='preview')temp=101*x+y;if(op==='accept'&&temp!=null){if(temp===-1)delete saved[id];else saved[id]=temp;}
  }};
  let bridgeResult=0,fail=false,ops=[],paths=[];
  const cg={
@@ -21,7 +23,16 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
   ReadPreset(){ops.push(['preview']);return false}
  };
  const original=m.pmBridge;
- m.pmBridge=function(op,path,y){if(op==='savePreset'||op==='loadPreset'){paths.push([op,path]);return bridgeResult}return original(op,path,y)};
+ let canOpen=true;
+ m.pmBridge=function(op,path,y){
+   if(op==='prepareSave'||op==='prepareLoad'){
+     paths.push([op,path]);
+     if(!canOpen)return -1;
+     return op==='prepareSave'?'private.jslot':path;
+   }
+   if(op==='finishPreset'||op==='abortPreset'){paths.push([op]);return bridgeResult}
+   return original(op,path,y);
+ };
  const host={_parent:m,stop(){},TextFormat:function(){},_global:{skse:{plugins:{CharGen:cg}}}};
  vm.runInNewContext(fs.readFileSync(file,'utf8'),host,{timeout:1500});
  assert.equal(log[0],'ready');
@@ -31,11 +42,17 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  fail=true;assert.equal(cg.SavePreset(path,true),true);assert.equal(cg.LoadPreset(path,{},true),true);
  assert.equal(cg.LoadPreset('a.slot',{},false),true);
  assert.deepEqual(log,['ready']);
+ assert.deepEqual(paths,[['prepareSave',path],['abortPreset'],['prepareLoad',path],['abortPreset']]);
+ paths.length=0;
  fail=false;assert.equal(cg.LoadPreset('a.SLOT',{},false),false);
  assert.deepEqual(log,['ready','clearPreset']);
  cg.SavePreset('a.slot',true);assert.equal(paths.length,0);
  assert.equal(cg.SavePreset(path,true),false);assert.equal(cg.LoadPreset(path,data,true),false);
- assert.equal(data.marker,42);assert.deepEqual(paths,[['savePreset',path],['loadPreset',path]]);
+ assert.equal(data.marker,42);assert.deepEqual(paths,[['prepareSave',path],['finishPreset'],['prepareLoad',path],['finishPreset']]);
+ assert.equal(ops.at(-2)[1],'private.jslot');assert.equal(ops.at(-1)[1],path);
+ canOpen=false;
+ assert.equal(cg.SavePreset(path,true),true);assert.equal(cg.LoadPreset(path,data,true),true);
+ canOpen=true;
  assert.equal(ops.length,8);
  for (bridgeResult of [-1,undefined]) {
    assert.equal(cg.SavePreset(path,true),true);
@@ -51,19 +68,34 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  for(let t of [7,256,257,258,259]){
  m.ShowColorField(true,{entry:{tintType:t,tintIndex:2}});
  assert.equal(id,t+'-2');assert.equal(p.row0.num.text,'0.50');assert.equal(p.row1.num.text,'0.00');
- assert.equal(p._y,105);assert.equal(f.buttonPanel._y,179);assert.equal(f.presetPanel._y,207);assert.equal(f.buttonPanel._y-p._y-68,6);
+ assert.equal(p._y,105);assert.equal(f.buttonPanel._y,209);assert.equal(f.presetPanel._y,237);assert.equal(f.buttonPanel._y-p._y-98,6);
  assert.equal(key('right'),'native');
  for(let i=0;i<4;i++)key('down');key('right');assert.equal(p.row0.num.text,'0.51');
- key('down');key('end');assert.equal(p.row1.num.text,'1.00');key('down');assert.equal(f._currentSlider,0);
+ key('down');key('end');assert.equal(p.row1.num.text,'1.00');key('down');assert.equal(p.sel,2);key('down');assert.equal(f._currentSlider,0);
  let hit=p.row0.hit;hit._xmouse=34.5;hit.onPress();assert.equal(p.row0.num.text,'0.25');hit._xmouse=13.8;p.onEnterFrame();hit.onReleaseOutside();
  assert.equal(p.row0.num.text,'0.10');f.onAccept();assert.equal(saved[id],1110);
  assert.equal(f._y,372.45);assert.equal(f.buttonPanel._y,96);assert.equal(f.presetPanel._y,124);
- m.ShowColorField(true,{entry:{tintType:t,tintIndex:2}});key('up');key('home');assert.equal(p.row1.num.text,'0.00');f.onCancel();
+ m.ShowColorField(true,{entry:{tintType:t,tintIndex:2}});key('up');key('up');key('home');assert.equal(p.row1.num.text,'0.00');f.onCancel();
  assert.equal(saved[id],1110);assert.equal(p._visible,false);
+ m.ShowColorField(true,{entry:{tintType:t,tintIndex:2}});
+ assert.equal(p.resetButton.title.text,'Reset Material');
+ p.resetButton.onPress();assert.equal(p.row0.num.text,'--');f.onCancel();assert.equal(saved[id],1110);
+ m.ShowColorField(true,{entry:{tintType:t,tintIndex:2}});
+ key('up');key('right');f.onAccept();assert.equal(saved[id],undefined);
  }
  m.ShowColorField(true,{entry:{tintType:128}});assert.equal(p.active,false);f.onCancel();
  m.ShowColorField(true,{entry:{tintType:7}});assert.equal(id,'7-9');
  for(let i=0;i<=100;i++){p.set(1,i);assert.equal(p.row1.num.text,(i/100).toFixed(2));}
  m.ShowColorField(false);assert.equal(log.at(-1),'cancel');
+ mapping=false;
+ m.ShowColorField(true,{entry:{tintType:7,tintIndex:4}});
+ const tick=n=>{for(let i=0;i<n;i++)p.onEnterFrame()};
+ tick(120);assert.equal(p.active,false);mapping=true;tick(6);
+ assert.equal(p.active,true);assert.equal(id,'7-4');
+ editing=false;tick(6);assert.equal(p.active,true);assert.equal(editing,true);f.onCancel();
+ mapping=false;m.ShowColorField(true,{entry:{tintType:7,tintIndex:5}});
+ f.onCancel();mapping=true;tick(120);assert.equal(p.active,false);
+ mapping=false;m.ShowColorField(true,{entry:{tintType:7,tintIndex:6}});
+ tick(400);mapping=true;tick(6);assert.equal(p.active,false);f.onCancel();
  console.log('PASS',file,'5 layer types, navigation, drag, accept, cancel, every displayed value');
 }
