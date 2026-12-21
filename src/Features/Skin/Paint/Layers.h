@@ -50,6 +50,11 @@ namespace SkinPaint
 			for (const auto& [from, to] : moves)
 				if (auto item = saved.extract(from); item)
 					moved.emplace(to, item.mapped());
+			// Empty slots move too. Resolving an unknown texture is a lookup,
+			// so keep its saved override unless the placeholder had its own.
+			for (const auto& [from, to] : moves)
+				if (from.texture == to.texture)
+					saved.erase(to);
 			for (const auto& [to, value] : moved)
 				saved.insert_or_assign(to, value);
 
@@ -182,6 +187,14 @@ namespace SkinPaint
 			for (const auto& [key, slot] : masks)
 				if (auto it = saved.find(slot.binding); it != saved.end())
 					result.emplace(slot.physical, it->second);
+			// Keep the accepted preview visible until the game thread confirms
+			// the write. setMasks drops pending edits whose target changed.
+			if (pending) {
+				if (pending->value)
+					result[pending->expected.physical] = *pending->value;
+				else
+					result.erase(pending->expected.physical);
+			}
 			apply(result);
 			return result;
 		}

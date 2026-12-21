@@ -40,6 +40,30 @@ static void TestRebuiltTints()
 		assert(e.saved == original);
 	}
 
+	// An unpainted survivor enters a group with a dormant override at its
+	// destination. The new group size prevents closing this move as a swap.
+	{
+		EditSession e;
+		const auto pair = list({ 1, 2 });
+		e.setMasks(pair);
+		e.begin(7, 0);
+		e.update(20, 80);
+		assert(e.finish(true) && e.confirmTint(pair));
+		EditSession restored;
+		restored.saved = e.saved;
+		auto loading = pair;
+		loading.at({ 7, 0 }).binding.texture = 0;
+		restored.setMasks(loading);
+		assert(restored.effective().empty());
+		restored.setMasks(pair);
+		assert(restored.effective() == e.effective());
+
+		e.setMasks(list({ 2 }));
+		assert(e.effective().empty() && !e.saved.empty());
+		e.setMasks(list({ 2, 3 }));
+		assert(e.effective().empty() && e.saved.empty());
+	}
+
 	for (const Appearance owner : { Appearance{ 1, 0 }, Appearance{ 0, 1 } }) {
 		EditSession e;
 		const auto initial = list({ 1, 2 });
@@ -87,6 +111,8 @@ static void TestTintIdentity()
 		assert(e.begin(7, 0) == 20 * 101 + 80);
 		e.update(99, 99);
 		assert(e.finish(true));
+		const auto pending = e.effective();
+		assert(pending.at(left).roughness == 99 && pending.at(right).roughness == 21);
 		assert(!e.confirmTint(pair(true, duplicate)));
 		assert(e.effective().at(left).roughness == 21 && e.effective().at(right).roughness == 20);
 
@@ -144,6 +170,7 @@ int main(int argc, char** argv)
 	editor.update(24, 100);
 	assert(editor.finish(true));
 	assert(editor.saved.empty() && editor.awaitingTint());
+	assert((editor.effective().at(tint) == Material{ 24, 100 }));
 	assert(editor.begin(7, 0) == EditSession::mappingPending);
 	assert(editor.confirmTint({ { { 7, 0 }, tint } }));
 	assert(!editor.awaitingTint());
@@ -180,6 +207,11 @@ int main(int argc, char** argv)
 				editor.update(15, 91);
 			assert(editor.finish(true));
 			assert(editor.saved == original);
+			const auto snapshot = editor.effective();
+			if (reset)
+				assert(!snapshot.contains(other));
+			else
+				assert((snapshot.at(other) == Material{ 15, 91 }));
 			assert(!editor.confirmTint(missing ? TintSlots{} : TintSlots{ { { 7, 0 }, tint } }));
 			assert(!editor.awaitingTint() && editor.saved == original);
 		}
