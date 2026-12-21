@@ -11,7 +11,7 @@ frames = 0
 do = "console"
 arg = "tgm"
 
-# AI off: the save's hostile guards follow into Dragonsreach and fight, which makes the shots differ between runs.
+# AI off: NPCs that walk into view make the shots differ between runs.
 [[steps]]
 at = "previous"
 frames = 1

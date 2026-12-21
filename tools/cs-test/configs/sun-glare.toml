@@ -17,7 +17,7 @@ timeout_s = 420
 [features]
 PhysicalSky = false
 
-# God mode and AI off (the save is a guard fight), time stopped at 16:00, the weather locked.
+# God mode and AI off, time stopped at 16:00, the weather locked.
 [[steps]]
 at = "world-ready"
 frames = 0
@@ -30,7 +30,7 @@ frames = 1
 do = "console"
 arg = "tai"
 
-# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+# tai alone leaves combat AI running. tcai stops it.
 [[steps]]
 at = "previous"
 frames = 1
@@ -55,7 +55,7 @@ frames = 1
 do = "weather"
 arg = "SkyrimClear"
 
-# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game.
+# Health back up and the Health Low tutorial closed, should the player be hurt: the tutorial pauses the game.
 [[steps]]
 at = "previous"
 frames = 1

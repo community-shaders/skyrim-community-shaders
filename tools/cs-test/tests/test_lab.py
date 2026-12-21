@@ -364,7 +364,7 @@ def test_mods_on_plugins_follow_the_profile_in_master_order(fake):
     assert plugins_on == ["Flagged.esp", "Light.esl", "A.esp", "B.esp"]
     slot = lab.slot(0)
     lab_mod.write_home(fake, slot, {"game": {"save": "autoload"}}, {}, [], runner.set_ini_values, log=lambda *_: None,
-                       plugins_on=plugins_on)
+                       plugins_on=plugins_on, autoload_save="CSLabCalm")
     lines = (slot.local / "plugins.txt").read_text().splitlines()
     assert lines[-5:] == ["*TerrainHelper.esp", "*Flagged.esp", "*Light.esl", "*A.esp", "*B.esp"]
     # The profile's own plugins.txt is only read.

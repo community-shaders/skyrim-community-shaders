@@ -1,5 +1,5 @@
 # window-resize-stress with TAA (render size equal to display size): growing the window loses the device in native Vulkan if a
-# draw takes the engine's live viewport. God mode first: the save's hostile guard. Compose it:
+# draw takes the engine's live viewport. Compose it:
 # native-vulkan+window-resize-stress-taa.
 extends = ["base"]
 

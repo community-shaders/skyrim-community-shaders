@@ -28,7 +28,7 @@ frames = 0
 do = "console"
 arg = "tgm"
 
-# AI and combat off, so the guard and the camera stay where the save has them: tai alone leaves combat running.
+# AI and combat off, so the guards and the camera stay where the save has them: tai alone leaves combat AI running.
 [[steps]]
 at = "previous"
 frames = 1
@@ -48,7 +48,7 @@ frames = 1
 do = "console"
 arg = "set timescale to 0"
 
-# The guard may have opened the Health Low tutorial before god mode, which pauses the game and covers the shot.
+# Health back up and the Health Low tutorial closed, should the player be hurt: the tutorial pauses the game and covers the shot.
 [[steps]]
 at = "previous"
 frames = 1

@@ -1,5 +1,5 @@
 # Effects11's rays with a preset's enbseries.ini (data_files names the preset; default fx-colorprobe, a local probe that
-# shows the FX chain's input colour with NAT.ENB's settings, not committed). killall ends the save's fight, so no blood on the
+# shows the FX chain's input colour with NAT.ENB's settings, not committed). killall leaves nobody to fight, so no blood on the
 # camera covers the view. One shot, then one after a camera turn. Compose it: native-d3d12+effects11-rays, d3d11+effects11-rays.
 extends = ["base"]
 

@@ -11,11 +11,12 @@ shader_cache = "warm"
 [game]
 save = "autoload"
 autoload_mod = "Start On Save"   # the MO2 mod that loads a save at the main menu; turned off when save names one
-# The save "autoload" loads: the guard fight outside Honningbrew Meadery that the reference shots and the pinned scenes' positions
-# come from. Pinned, so a save the user makes while playing the lab character does not move every config's scene.
-autoload_save = "Save95_00000000_0_507269736F6E6572_Tamriel_000034_20261126040359_1_1"
+# The save "autoload" loads: CSLabCalm, outside Honningbrew Meadery with nobody fighting (make-calm-save.toml makes it from
+# Save95, the guard fight there that the pinned scenes' positions come from). Pinned, so a save the user makes while playing the
+# lab character does not move every config's scene. A config that needs the fight names Save95 in game.save.
+autoload_save = "CSLabCalm"
 mods_off = ["Skyrim Engine Telemetry"]
-god_mode = true                  # console "tgm" at world-ready before the config's own steps: the save starts in combat, and the low-health effect spoils shots
+god_mode = true                  # console "tgm" at world-ready before the config's own steps: many configs start fights (bandits, Save95), and a hurt player's low-health effect spoils shots
 
 [expect]
 live_frames = 0              # the two-shot frozen-image check: off, since its D3D11 fallback shots read black in guest. N: shots N frames apart must differ
