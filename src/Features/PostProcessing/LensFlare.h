@@ -130,8 +130,8 @@ struct LensFlare : public PostProcessFeature
 	eastl::unique_ptr<Texture2D> texBlurTemp = nullptr;   // quarter resolution
 
 	// FFT ghost pipeline textures
-	eastl::unique_ptr<Texture2D> texFFT[2] = {};          // RG32F ping-pong (N×N)
-	eastl::unique_ptr<Texture2D> texSceneFFT = nullptr;   // RG32F cached scene FFT (N×N)
+	eastl::unique_ptr<Texture2D> texFFT[2] = {};         // RG32F ping-pong (N×N)
+	eastl::unique_ptr<Texture2D> texSceneFFT = nullptr;  // RG32F cached scene FFT (N×N)
 
 	winrt::com_ptr<ID3D11SamplerState> colorSampler = nullptr;
 	winrt::com_ptr<ID3D11SamplerState> borderSampler = nullptr;
