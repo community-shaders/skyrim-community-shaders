@@ -3,6 +3,7 @@
 
 #include "RenderGraph/Native/NativeDeviceInternal.h"
 #include "RenderGraph/Native/FreeSlice.h"
+#include "StallProbe.h"
 
 namespace RenderGraph::Engine::Native
 {
@@ -346,8 +347,11 @@ namespace RenderGraph::Engine::Native
 				}
 				{
 					ZoneScopedN("CS.Native.PresentPace");
+					const auto began = StallProbe::On() ? StallProbe::ClockNs() : 0;
 					for (auto done = donePresents.load(std::memory_order_acquire); done < queued; done = donePresents.load(std::memory_order_acquire))
 						donePresents.wait(done, std::memory_order_acquire);
+					if (began)
+						StallProbe::OnQueuedPresentWait(StallProbe::ClockNs() - began);
 				}
 				if (slice)
 					FreeSlice::End(leftWaitingNs[(queued - 1) % kPacedPresents].load(std::memory_order_acquire));

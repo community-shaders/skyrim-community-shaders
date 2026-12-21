@@ -85,6 +85,7 @@ namespace StallProbe
 			bool haveEye = false;
 			float alphaMain = std::numeric_limits<float>::quiet_NaN(), alphaLane = std::numeric_limits<float>::quiet_NaN();
 			std::uint64_t valuesSeq = 0;
+			std::int64_t queuedPresentNs = 0;
 			// The watched actors' lights and grass bodies (OnDrawnPoint), by WatchedPoint.
 			std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedPoint::kCount)> points{};
 			std::uint32_t havePoints = 0;
@@ -108,6 +109,9 @@ namespace StallProbe
 			std::array<bool, kWatched> have{};
 		};
 		constexpr std::size_t kDrawnRows = 1 << 17;
+		constexpr std::size_t kValuesJobs = 1 << 17;
+		constexpr const char* kValuesStepNames[static_cast<std::size_t>(ValuesStep::kCount)] = { "turn", "open", "apply", "still", "blend", "billboards", "held",
+			"probe", "live", "forward", "spheres", "pools", "late", "gather", "write", "publish" };
 
 		/** @brief One game update's latency chain, by snapshot id in a ring. Written on the game thread, read at Present. */
 		struct Chain
@@ -205,6 +209,9 @@ namespace StallProbe
 			std::mutex textureMutex;
 			std::vector<TextureWatch> textures;
 			std::unique_ptr<DrawnRows[]> drawnRows = std::make_unique<DrawnRows[]>(kDrawnRows);
+			std::unique_ptr<ValuesJob[]> valuesJobs = std::make_unique<ValuesJob[]>(kValuesJobs);
+			std::atomic<std::size_t> valuesJobCount{ 0 };
+			std::array<std::atomic<const char*>, kValuesPools> valuesPoolNames{};
 		};
 
 		State* g_state = nullptr;
@@ -218,6 +225,7 @@ namespace StallProbe
 		thread_local bool t_haveEye = false;
 		thread_local float t_alphaMain = std::numeric_limits<float>::quiet_NaN(), t_alphaLane = std::numeric_limits<float>::quiet_NaN();
 		thread_local std::uint64_t t_valuesSeq = 0;
+		thread_local std::int64_t t_queuedPresentNs = 0;
 		thread_local std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedPoint::kCount)> t_points{};
 		thread_local std::uint32_t t_havePoints = 0;
 		thread_local RelocationCommit t_relocations{};
@@ -346,7 +354,7 @@ namespace StallProbe
 				out << ",rec.passes";
 				for (const auto* name : org::diagnostics::kRecordMissNames)
 					out << ",miss." << name;
-				out << ",rec.reprepares,rec.reprepare_us,rec.ticket_waits,rec.ticket_wait_us,rec.record_late_us,rec.revision,rec.stage_switches,rec.heaviest";
+				out << ",rec.reprepares,rec.reprepare_us,rec.ticket_waits,rec.ticket_wait_us,rec.record_late_us,rec.revision,rec.stage_switches,rec.heaviest,queued_present_ns";
 				out << '\n';
 				const double usPerCycle = static_cast<double>(SteadyNs() - s.startNs) / 1e3 / static_cast<double>(std::max<std::uint64_t>(1, __rdtsc() - s.startTsc));
 				const auto point = [&out](bool a_have, const RE::NiPoint3& a_at) {
@@ -404,7 +412,7 @@ namespace StallProbe
 					for (const auto n : rec.misses)
 						out << ',' << n;
 					out << ',' << rec.reprepares << ',' << rec.reprepareUs << ',' << rec.ticketWaits << ',' << rec.ticketWaitUs << ',' << rec.recordLateUs << ','
-						<< rec.revisionRecordings << ',' << r.stageSwitches << ",\"" << rec.heaviest << ' ' << rec.heaviestUs << "\"";
+						<< rec.revisionRecordings << ',' << r.stageSwitches << ",\"" << rec.heaviest << ' ' << rec.heaviestUs << "\"," << r.queuedPresentNs;
 					out << '\n';
 				}
 			}
@@ -432,6 +440,30 @@ namespace StallProbe
 					out << r.beginNs << ',' << r.endNs << ',' << (r.cycles < 0 ? -1 : static_cast<std::int64_t>(static_cast<double>(r.cycles) * nsPerCycle)) << ','
 						<< r.thread << ',' << kGroupPartNames[static_cast<std::size_t>(r.part)] << ',' << r.id << ',' << r.value << ',' << r.value2 << ",\""
 						<< (r.name ? r.name : "") << "\"\n";
+				}
+			}
+			{
+				const double nsPerCycle = static_cast<double>(SteadyNs() - s.startNs) / static_cast<double>(std::max<std::uint64_t>(1, __rdtsc() - s.startTsc));
+				std::ofstream out(directory / "stall-values.csv");
+				out << "seq,kick_ns,dispatch_ns,start_ns,end_ns,cpu_ns";
+				for (const auto* name : kValuesStepNames)
+					out << ",s." << name;
+				for (std::size_t p = 0; p < kValuesPools; ++p) {
+					const auto* name = s.valuesPoolNames[p].load(std::memory_order_acquire);
+					out << ",p." << (name ? name : std::to_string(p).c_str());
+				}
+				out << ",tickets,staged_rows,staged_palette_rows,blend_rows,blend_blocks,blend_palette_rows,copied_kb,runs,sent_kb,cpu\n";
+				const auto jobs = std::min(s.valuesJobCount.load(std::memory_order_acquire), kValuesJobs);
+				for (std::size_t i = 0; i < jobs; ++i) {
+					const auto& j = s.valuesJobs[i];
+					out << j.seq << ',' << j.kickNs << ',' << j.dispatchNs << ',' << j.startNs << ',' << j.endNs << ','
+						<< static_cast<std::int64_t>(static_cast<double>(j.cycles) * nsPerCycle);
+					for (const auto ns : j.stepNs)
+						out << ',' << ns;
+					for (const auto ns : j.poolNs)
+						out << ',' << ns;
+					out << ',' << j.tickets << ',' << j.stagedRows << ',' << j.stagedPaletteRows << ',' << j.blendRows << ',' << j.blendBlocks << ',' << j.blendPaletteRows
+						<< ',' << j.copiedKb << ',' << j.runs << ',' << j.sentKb << ',' << j.cpu << '\n';
 				}
 			}
 			{
@@ -686,6 +718,7 @@ namespace StallProbe
 		record.alphaMain = std::exchange(t_alphaMain, std::numeric_limits<float>::quiet_NaN());
 		record.alphaLane = std::exchange(t_alphaLane, std::numeric_limits<float>::quiet_NaN());
 		record.valuesSeq = std::exchange(t_valuesSeq, 0);
+		record.queuedPresentNs = std::exchange(t_queuedPresentNs, 0);
 		record.points = t_points;
 		record.havePoints = std::exchange(t_havePoints, 0u);
 		record.relocations = std::exchange(t_relocations, {});
@@ -896,6 +929,29 @@ namespace StallProbe
 	void OnValuesKick(std::uint64_t a_seq) noexcept
 	{
 		t_valuesSeq = a_seq;
+	}
+
+	void OnValuesJob(const ValuesJob& a_job) noexcept
+	{
+		if (!On())
+			return;
+		auto& s = *g_state;
+		const auto at = s.valuesJobCount.load(std::memory_order_relaxed);
+		if (at >= kValuesJobs)
+			return;
+		s.valuesJobs[at] = a_job;
+		s.valuesJobCount.store(at + 1, std::memory_order_release);
+	}
+
+	void NameValuesPool(std::size_t a_index, const char* a_name) noexcept
+	{
+		if (On() && a_index < kValuesPools)
+			g_state->valuesPoolNames[a_index].store(a_name, std::memory_order_release);
+	}
+
+	void OnQueuedPresentWait(std::int64_t a_ns) noexcept
+	{
+		t_queuedPresentNs += a_ns;
 	}
 
 	void OnDrawnRows(std::uint64_t a_seq, const std::array<RE::NiPoint3, kWatched>& a_at, const std::array<float, kWatched>& a_heading,

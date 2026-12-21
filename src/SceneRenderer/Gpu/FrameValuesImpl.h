@@ -732,6 +732,7 @@ namespace SceneRenderer
 			std::uint64_t chain = 0;  // its place on the chain
 			std::uint64_t seq = 0;    // the upload's frame wait value, or the sampling job's own sequence
 			std::uint64_t ticketSample = 0;  // an upload's: its ticket's sampling job, the newest staged ticket it may apply
+			std::int64_t kickNs = 0, dispatchNs = 0;  // an upload's, for the stall probe
 			const Plan* plan = nullptr;
 			std::uint64_t planSerial = 0;
 			std::vector<const Plan*> written;
@@ -928,6 +929,19 @@ namespace SceneRenderer
 		// The job's copy group place ends once its engine reads are done, before its own bookkeeping.
 		void RunSample(Job& a_job, Snapshot::CopyGroup::Member& a_member);
 		void RunUpload(Job& a_job);
+		// Chain: the running upload's record for the stall probe, and when its last step ended (0 with the probe off).
+		StallProbe::ValuesJob probed;
+		std::int64_t probedAt = 0;
+		/** @brief The time since the last step's end goes to a_step. */
+		void EndStep(StallProbe::ValuesStep a_step)
+		{
+			if (probedAt) {
+				const auto now = StallProbe::ClockNs();
+				probed.stepNs[static_cast<std::size_t>(a_step)] += now - std::exchange(probedAt, now);
+			}
+		}
+		void BeginProbe(const Job& a_job);
+		void EndProbe();
 		/** @brief The upload's blend step: each blend entry's row or block drawn at the render's presentation time. After DrawStill. */
 		void BlendDrawn(const Job& a_job);
 		/** @brief The upload's last step on the rows: each one under billboards, and its skin's palette, turned to the render's drawn camera. After BlendDrawn. */

@@ -345,6 +345,54 @@ namespace StallProbe
 	void OnGroupPart(GroupPart a_part, std::int64_t a_beginNs, std::int64_t a_endNs, std::uint64_t a_id, std::uint32_t a_value = 0, std::uint32_t a_value2 = 0,
 		const char* a_name = nullptr, std::int64_t a_cycles = -1) noexcept;
 
+	/** @brief The steps of a frame values upload job, in the order they run. */
+	enum class ValuesStep : std::uint8_t
+	{
+		Turn,       // the wait for its turn on the chain
+		Open,       // the versions confirmed and the drawn builds opened
+		Apply,      // the staged tickets applied
+		Still,      // the late rows marked and the still rows drawn
+		Blend,      // the presentation blend
+		Billboards, // the rows under billboards turned
+		Held,       // the held class blocks expanded
+		Probe,      // the diagnostics' own measurements
+		Live,       // the live sphere columns
+		Forward,    // the forward sort's rows
+		Spheres,    // the snapshot's sphere tables
+		Pools,      // the render-side row sets
+		Late,       // the late poses' rows
+		Gather,     // the runs each version lacks
+		Write,      // the runs copied into staging
+		Publish,    // the cull frame settled, the signal and the shared views
+		kCount
+	};
+
+	/** @brief The render-side row sets whose samples a job times one by one. */
+	inline constexpr std::size_t kValuesPools = 4;
+
+	/** @brief One frame values upload job: its times (ClockNs), its steps and what it handled. */
+	struct ValuesJob
+	{
+		std::uint64_t seq = 0;
+		std::int64_t kickNs = 0, dispatchNs = 0, startNs = 0, endNs = 0;
+		std::int64_t cycles = 0;  // of its thread (ThreadCycles)
+		std::array<std::int64_t, static_cast<std::size_t>(ValuesStep::kCount)> stepNs{};
+		std::array<std::int64_t, kValuesPools> poolNs{};  // the first render-side row sets, in the order they are sampled
+		std::uint32_t tickets = 0, stagedRows = 0, stagedPaletteRows = 0;    // applied
+		std::uint32_t blendRows = 0, blendBlocks = 0, blendPaletteRows = 0;  // blended
+		std::uint32_t copiedKb = 0;                                          // arrays copied whole because a view held them
+		std::uint32_t runs = 0, sentKb = 0;
+		std::uint32_t cpu = 0;  // the logical processor it ended on
+	};
+
+	/** @brief Records one upload job for stall-values.csv. The chain's jobs only, one at a time. Only with the stall probe on. */
+	void OnValuesJob(const ValuesJob& a_job) noexcept;
+	/** @brief Names ValuesJob::poolNs's entry a_index. a_name lives as long as the process. The chain's jobs only. */
+	void NameValuesPool(std::size_t a_index, const char* a_name) noexcept;
+
+	/** @brief The render's wait for the previous present to be submitted (CS.Native.PresentPace). The thread that renders. */
+	void OnQueuedPresentWait(std::int64_t a_ns) noexcept;
+
 	/** @brief steady_clock in nanoseconds. */
 	std::int64_t ClockNs() noexcept;
 
@@ -416,6 +464,9 @@ namespace StallProbe
 	inline void OnDrawnRows(std::uint64_t, const std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedRow::kCount)>&,
 		const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>&, const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>&,
 		const std::array<bool, static_cast<std::size_t>(WatchedRow::kCount)>&) noexcept {}
+	inline void OnValuesJob(const ValuesJob&) noexcept {}
+	inline void NameValuesPool(std::size_t, const char*) noexcept {}
+	inline void OnQueuedPresentWait(std::int64_t) noexcept {}
 	inline void OnLookStep(std::int32_t, std::int32_t) noexcept {}
 	inline void InstallLookHops() {}
 	inline void OnLookHop(LookHop, float, float, std::uint64_t) noexcept {}

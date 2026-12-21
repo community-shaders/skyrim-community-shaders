@@ -25,10 +25,50 @@ namespace SceneRenderer
 		};
 	}
 
+	namespace
+	{
+		/** @brief The bytes a kept array copied whole so far, because a view held it when a build first wrote it. */
+		template <class... Rows>
+		std::uint64_t CopiedBytes(const Rows&... a_rows)
+		{
+			return (a_rows.CopyStats().bytesCopied + ...);
+		}
+	}
+
+	void FrameValues::Impl::BeginProbe(const Job& a_job)
+	{
+		probedAt = 0;
+		if (!StallProbe::On())
+			return;
+		probed = {};
+		probed.seq = a_job.seq;
+		probed.kickNs = a_job.kickNs;
+		probed.dispatchNs = a_job.dispatchNs;
+		probed.startNs = probedAt = StallProbe::ClockNs();
+		probed.cycles = StallProbe::ThreadCycles();
+	}
+
+	void FrameValues::Impl::EndProbe()
+	{
+		if (!probedAt)
+			return;
+		EndStep(StallProbe::ValuesStep::Publish);
+		probed.endNs = probedAt;
+		probed.cycles = StallProbe::ThreadCycles() - probed.cycles;
+		probed.cpu = ::GetCurrentProcessorNumber();
+		StallProbe::OnValuesJob(probed);
+		probedAt = 0;
+	}
+
 	void FrameValues::Impl::RunUpload(Job& a_job)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues");
+		using Step = StallProbe::ValuesStep;
+		BeginProbe(a_job);
 		WaitTurn(a_job.chain);
+		EndStep(Step::Turn);
+		const std::uint64_t copiedBefore = probedAt ? CopiedBytes(drawn.rows, drawn.palettes, drawn.shading) : 0;
+		const std::uint64_t runsBefore = runs.load(std::memory_order_relaxed), bytesBefore = bytes.load(std::memory_order_relaxed);
 		// It reads only sampled rows and render-side state, never the engine.
 		// The last upload's sends are in the versions only if an epoch took its scatter. Otherwise they are sent again.
 		for (std::size_t b = 0; b < pending.size(); ++b) {
@@ -53,19 +93,25 @@ namespace SceneRenderer
 		try {
 			// Each upload opens its own builds of the drawn rows, so what it applies and marks is a new content epoch every version is sent.
 			OpenDrawnBuilds(drawnFloors);
+			EndStep(Step::Open);
 			// Only forced early applies (kMaxStaged) can have sent a later ticket's rows than this render's.
 			if (drawn.applied > a_job.ticketSample)
 				++aheadUploads;
 			const std::uint64_t appliedSeq = drawn.applied;
 			ApplyStaged(a_job.ticketSample);
+			EndStep(Step::Apply);
 			if (!staged.empty())
 				++heldBack;
 			// The late copies' rows of the last upload go back to the plain rows in the versions that held them.
 			MarkLateDirty();
 			DrawStill();
+			EndStep(Step::Still);
 			BlendDrawn(a_job);
+			EndStep(Step::Blend);
 			TurnDrawn(a_job);
+			EndStep(Step::Billboards);
 			ExpandHeld(a_job, drawn.applied == appliedSeq);
+			EndStep(Step::Held);
 			if (PoseCapture::Recording())
 				CapturePoses(a_job);
 			const auto& out = drawn.rows.Get();
@@ -74,20 +120,35 @@ namespace SceneRenderer
 				if (PoseWatch::On())
 					MeasureSkinSeams(drawn.palettes.Get());
 			}
+			EndStep(Step::Probe);
 			StoreLiveSpheres(a_job, out);
+			EndStep(Step::Live);
 			StoreForwardRows(a_job, out);
+			EndStep(Step::Forward);
 			PostSnapshotSpheres(a_job, out);
+			EndStep(Step::Spheres);
 			{
 				DCLF_ZONE("CS.DCLF.FV.S.OnSampled");
 				Direct::OnFrameValuesSampled(a_job.seq, std::span<const BindlessPlacement>(out));
 			}
 			{
 				DCLF_ZONE("CS.DCLF.FV.S.RenderSidePools");
-				ForEachRegistered(a_job, Pools::RenderSide, [](const Extensions::FrameRowSetEntry& a_entry, Api::FrameRowSetProducer& a_producer) { a_entry.sample(a_producer); });
+				std::size_t probedPools = 0;
+				ForEachRegistered(a_job, Pools::RenderSide, [&](const Extensions::FrameRowSetEntry& a_entry, Api::FrameRowSetProducer& a_producer) {
+					const auto began = probedAt ? StallProbe::ClockNs() : 0;
+					a_entry.sample(a_producer);
+					if (const auto p = probedPools++; began && p < StallProbe::kValuesPools) {
+						StallProbe::NameValuesPool(p, a_entry.name.c_str());
+						probed.poolNs[p] = StallProbe::ClockNs() - began;
+					}
+				});
 			}
+			EndStep(Step::Pools);
 			if (a_job.latePlan)
 				BuildLateRows(a_job);
+			EndStep(Step::Late);
 			Upload(a_job);
+			EndStep(Step::Write);
 			uploadUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 		} catch (const std::exception& e) {
 			if (failures++ == 0)
@@ -108,6 +169,12 @@ namespace SceneRenderer
 		renderNewest = std::exchange(newest, nullptr);
 		done.store(a_job.seq, std::memory_order_release);
 		done.notify_all();
+		if (probedAt) {
+			probed.copiedKb = static_cast<std::uint32_t>((CopiedBytes(drawn.rows, drawn.palettes, drawn.shading) - copiedBefore) / 1024);
+			probed.runs = static_cast<std::uint32_t>(runs.load(std::memory_order_relaxed) - runsBefore);
+			probed.sentKb = static_cast<std::uint32_t>((bytes.load(std::memory_order_relaxed) - bytesBefore) / 1024);
+		}
+		EndProbe();
 		EndTurn(a_job.chain);
 	}
 
@@ -537,6 +604,11 @@ namespace SceneRenderer
 	{
 		const bool native = Snapshot::FrameCamera::Owned();
 		while (!staged.empty() && staged.front().seq <= a_through) {
+			if (probedAt) {
+				++probed.tickets;
+				probed.stagedRows += static_cast<std::uint32_t>(staged.front().rowData.size());
+				probed.stagedPaletteRows += static_cast<std::uint32_t>(staged.front().paletteData.size());
+			}
 			ApplyOne(staged.front(), native);
 			staged.pop_front();
 		}
@@ -1285,6 +1357,12 @@ namespace SceneRenderer
 		DCLF_ZONE("CS.DCLF.FrameValues.Blend");
 		const auto start = std::chrono::steady_clock::now();
 		const auto& frame = a_job.present;
+		if (probedAt) {
+			probed.blendRows = static_cast<std::uint32_t>(rowBlends.size() + turnBlends.size());
+			probed.blendBlocks = static_cast<std::uint32_t>(blockBlends.size());
+			for (const auto& [offset, entry] : blockBlends)
+				probed.blendPaletteRows += entry.width / 4;
+		}
 		// First-person members are placed at the render's first-person anchor, which its first-person view draws from.
 		const BlendCamera& place = a_job.havePlace ? a_job.place : appliedCamera;
 		// A reset (a cut, a teleport, a load, a pause): every entry draws its newest sample and leaves, except a first-person member's.
@@ -1629,6 +1707,7 @@ namespace SceneRenderer
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.Upload");
 		GatherAll(a_job);
+		EndStep(StallProbe::ValuesStep::Gather);
 		if (WriteScatter(a_job))
 			return;
 		// The runs outgrew the table Kick sized. The kept arrays hold every row current, so each version sent whole is right too,
