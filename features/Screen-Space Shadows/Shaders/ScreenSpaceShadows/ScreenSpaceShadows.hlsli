@@ -3,23 +3,35 @@ namespace ScreenSpaceShadows
 {
 	Texture2D<unorm float2> ScreenSpaceShadowsTexture : register(t45);
 
-	// Half-resolution local-light contact visibility (LocalContactCS.hlsl): the contribution-weighted mean over
-	// the clustered lights at the pixel, so it applies to every clustered light alike.
-	Texture2D<float> LocalContactShadowTexture : register(t46);
+	// Half-resolution local-light contact shadows (LocalContactCS.hlsl): r = contribution-weighted mean occlusion
+	// of the clustered lights without a shadow map, g = linear view depth. Apply it to those lights only.
+	// Nothing is bound while the pass is off, which GetDimensions reports as 0.
+	Texture2D<float2> LocalContactShadowTexture : register(t46);
 
-	// Bilinear over the four nearest half-res texels.
-	// shortcut: not depth-aware, so shadow can bleed about two pixels over silhouettes; add a bilateral weight if that shows.
-	float GetLocalContactShadow(float2 screenPosition)
+	/** @brief Visibility for clustered local lights without a shadow map; 1 while the pass is off. Depth-aware bilinear upsample. */
+	float GetLocalContactShadow(float2 screenPosition, float viewZ)
 	{
-		float2 p = screenPosition * 0.5 - 0.5;
-		int2 base = int2(floor(p));
-		float2 f = p - float2(base);
-		float4 v = float4(
-			LocalContactShadowTexture.Load(int3(max(base, 0), 0)),
-			LocalContactShadowTexture.Load(int3(max(base + int2(1, 0), 0), 0)),
-			LocalContactShadowTexture.Load(int3(max(base + int2(0, 1), 0), 0)),
-			LocalContactShadowTexture.Load(int3(max(base + int2(1, 1), 0), 0)));
-		return lerp(lerp(v.x, v.y, f.x), lerp(v.z, v.w, f.x), f.y);
+		uint width, height;
+		LocalContactShadowTexture.GetDimensions(width, height);
+		float visibility = 1.0;
+		[branch] if (width > 0)
+		{
+			float2 p = screenPosition * 0.5 - 0.5;
+			int2 base = int2(floor(p));
+			float2 f = p - float2(base);
+			float sum = 0.0;
+			float weight = 0.0;
+			[unroll] for (int i = 0; i < 4; i++)
+			{
+				int2 o = int2(i & 1, i >> 1);
+				float2 t = LocalContactShadowTexture.Load(int3(clamp(base + o, 0, int2(width, height) - 1), 0));
+				float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * saturate(1.0 - abs(t.y - viewZ) / (0.05 * viewZ + 1.0));
+				sum += t.x * w;
+				weight += w;
+			}
+			visibility = weight > 1e-3 ? 1.0 - sum / weight : 1.0;
+		}
+		return visibility;
 	}
 
 	float2 GetScreenSpaceShadows(float3 screenPosition, float2 uv, float noise)

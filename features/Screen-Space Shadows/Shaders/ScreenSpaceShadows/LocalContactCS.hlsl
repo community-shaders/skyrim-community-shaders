@@ -2,8 +2,10 @@
 // Each texel picks ONE light per frame with probability proportional to its contribution (single-pass weighted
 // reservoir) and traces only that light, so cost does not grow with the light count. The occlusion of the sampled
 // light is an unbiased estimate of the contribution-weighted mean occlusion at the pixel; temporal accumulation
-// per pixel averages it over the light set. Output (R16_UNORM) = weighted-mean visibility, applied to all
-// clustered local light by Lighting.hlsl. The sun is not traced here: Bend (RaymarchCS) covers it.
+// per pixel averages it over the light set. Output (R16G16_FLOAT): r = weighted-mean occlusion of the clustered
+// lights without a shadow map, g = linear view depth (0 = no data), used for history rejection, the blur and the
+// depth-aware upsample in ScreenSpaceShadows.hlsli. The sun is not traced here: Bend (RaymarchCS) covers it.
+// main traces and accumulates; Blur filters the accumulated result for lighting (the history stays unblurred).
 
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Random.hlsli"
@@ -15,8 +17,9 @@ Texture2D<float> DepthTexture : register(t0);
 #else
 Texture2D<unorm float> DepthTexture : register(t0);
 #endif
-Texture2D<float> History : register(t1);
-RWTexture2D<unorm float> Output : register(u0);
+Texture2D<float2> History : register(t1);      // main: previous accumulated result
+Texture2D<float2> Accumulated : register(t2);  // Blur: this frame's accumulated result
+RWTexture2D<float2> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
 {
@@ -92,14 +95,15 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 	uint2 corner = uint2(SharedData::FrameCount & 1u, (SharedData::FrameCount >> 1) & 1u);
 	int2 pixel = int2(id * 2 + corner);
 	float depth = DepthTexture.Load(int3(pixel, 0));
-	float visibility = 1.0;
-	bool traced = false;
+	float occlusion = 0.0;
+	float storedDepth = 0.0;
 
 	float2 uv = (float2(pixel) + 0.5) / (FullSize * FrameBuffer::DynamicResolutionParams1.xy);
 	// Sky and far geometry have no useful contact detail.
 	[branch] if (depth < 1.0)
 	{
 		float viewZ = SharedData::GetScreenDepth(depth);
+		storedDepth = min(viewZ, 60000.0);  // half-float range
 		float3 position = ReconstructPosition(pixel, depth);
 		float3 normal = ReconstructNormal(pixel, position);
 
@@ -139,12 +143,11 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 			{
 				float noise = Random::InterleavedGradientNoise(float2(id), SharedData::FrameCount + 7u);
 				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
-				visibility = 1.0 - Strength * TraceLight(origin, viewZ, LightLimitFix::lights[picked], noise);
-				traced = true;
+				occlusion = Strength * TraceLight(origin, viewZ, LightLimitFix::lights[picked], noise);
 			}
 
-			// Reproject the previous frame's per-pixel estimate.
-			[branch] if (traced && HistoryValid != 0)
+			// Reproject the previous frame's per-pixel estimate; reject it where the depth there disagrees (disocclusion, moving actors).
+			[branch] if (HistoryValid != 0)
 			{
 				float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered,
 					float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
@@ -152,11 +155,37 @@ float TraceLight(float3 origin, float viewZ, LightLimitFix::Light light, float n
 				[branch] if (previousClip.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
 				{
 					float2 previousHalf = previousUV * (FullSize * FrameBuffer::DynamicResolutionParams1.zw) * 0.5;
-					visibility = lerp(visibility, History.Load(int3(min(uint2(previousHalf), uint2(HalfSize) - 1u), 0)), TemporalBlend);
+					float2 history = History.Load(int3(min(uint2(previousHalf), uint2(HalfSize) - 1u), 0));
+					if (abs(history.y - previousClip.w) < 0.05 * previousClip.w + 4.0)
+						occlusion = lerp(occlusion, history.x, TemporalBlend);
 				}
 			}
 		}
 	}
 
-	Output[id] = visibility;
+	Output[id] = float2(occlusion, storedDepth);
+}
+
+// 3x3 depth-aware blur of the accumulated result: one ray per texel per frame is noisy even after accumulation.
+[numthreads(8, 8, 1)] void Blur(uint2 id : SV_DispatchThreadID) {
+	if (any(float2(id) >= HalfSize))
+		return;
+	float2 center = Accumulated.Load(int3(id, 0));
+	float sum = 0.0;
+	float weight = 0.0;
+	[branch] if (center.y > 0.0)
+	{
+		[unroll] for (int y = -1; y <= 1; y++)
+		{
+			[unroll] for (int x = -1; x <= 1; x++)
+			{
+				int2 tap = clamp(int2(id) + int2(x, y), 0, int2(HalfSize) - 1);
+				float2 value = Accumulated.Load(int3(tap, 0));
+				float w = (x == 0 && y == 0 ? 2.0 : 1.0) * saturate(1.0 - abs(value.y - center.y) / (0.05 * center.y + 1.0));
+				sum += value.x * w;
+				weight += w;
+			}
+		}
+	}
+	Output[id] = float2(weight > 0.0 ? sum / weight : 0.0, center.y);
 }

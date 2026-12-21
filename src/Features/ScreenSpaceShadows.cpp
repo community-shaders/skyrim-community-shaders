@@ -89,18 +89,19 @@ void ScreenSpaceShadows::ClearShaderCache()
 	localContactInvalidateRequested = true;
 }
 
-ID3D11ComputeShader* ScreenSpaceShadows::GetLocalContactShader()
+bool ScreenSpaceShadows::LocalContactShadersReady()
 {
 	if (localContactInvalidateRequested.exchange(false)) {
 		pendingLocalContactShader.Cancel();
 		localContactShader = nullptr;
+		localContactBlurShader = nullptr;
 		localContactFailureGeneration = Util::GetShaderCompileFailureGeneration();
 	}
 	pendingLocalContactShader.Publish();
 	if (pendingLocalContactShader.Pending())
-		return nullptr;
-	if (localContactShader)
-		return localContactShader.get();
+		return false;
+	if (localContactShader && localContactBlurShader)
+		return true;
 
 	// Nothing queued and no shader: first use, or a failed compile. Retry a failure only after the
 	// compile failure memo has been cleared (any shader or include edit); otherwise the pass stays off.
@@ -111,21 +112,21 @@ ID3D11ComputeShader* ScreenSpaceShadows::GetLocalContactShader()
 		Util::AsyncShaderSet::Defines defines;
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", "" });
-		pendingLocalContactShader.Add(localContactShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(defines));
+		pendingLocalContactShader.Add(localContactShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", defines);
+		pendingLocalContactShader.Add(localContactBlurShader, L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl", std::move(defines), "Blur");
 	}
-	return nullptr;
+	return false;
 }
 
-void ScreenSpaceShadows::DrawLocalContactShadows()
+bool ScreenSpaceShadows::DrawLocalContactShadows()
 {
 	ZoneScopedS(8);
 	TracyD3D11Zone(globals::state->tracyCtx, "SSS - Local Contact");
 
 	auto context = globals::d3d::context;
 	auto& llf = globals::features::lightLimitFix;
-	auto* shader = GetLocalContactShader();
-	if (!shader || !llf.loaded || !llf.lights || !llf.lightIndexList || !llf.lightGrid)
-		return;
+	if (!LocalContactShadersReady() || !llf.loaded || !llf.lights || !llf.lightIndexList || !llf.lightGrid)
+		return false;
 
 	const uint32_t current = localContactCurrent ^ 1u;
 	auto* output = localContactTextures[current];
@@ -169,11 +170,18 @@ void ScreenSpaceShadows::DrawLocalContactShadows()
 	auto* uav = output->uav.get();
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 
-	context->CSSetShader(shader, nullptr, 0);
+	context->CSSetShader(localContactShader.get(), nullptr, 0);
 	context->Dispatch((halfX + 7) / 8, (halfY + 7) / 8, 1);
 
 	ID3D11ShaderResourceView* nullViews[3]{};
 	context->CSSetShaderResources(0, 2, nullViews);
+	ID3D11UnorderedAccessView* blurUAV = localContactBlurred->uav.get();
+	context->CSSetUnorderedAccessViews(0, 1, &blurUAV, nullptr);
+	auto* accumulatedSRV = output->srv.get();
+	context->CSSetShaderResources(2, 1, &accumulatedSRV);
+	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
+	context->Dispatch((halfX + 7) / 8, (halfY + 7) / 8, 1);
+	context->CSSetShaderResources(2, 1, nullViews);
 	context->CSSetShaderResources(35, 3, nullViews);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
@@ -187,7 +195,7 @@ void ScreenSpaceShadows::DrawLocalContactShadows()
 
 	localContactCurrent = current;
 	localContactHistoryValid = true;
-	localContactCleared = false;
+	return true;
 }
 
 uint ScreenSpaceShadows::GetScaledSampleCount()
@@ -394,16 +402,11 @@ void ScreenSpaceShadows::PostPrepass()
 	auto view = screenSpaceShadowsTexture->srv.get();
 	context->PSSetShaderResources(45, 1, &view);
 
-	if (localContact.LocalContactEnable)
-		DrawLocalContactShadows();
-	else if (!localContactCleared) {
-		float clear[4] = { 1, 1, 1, 1 };
-		for (auto* texture : localContactTextures)
-			context->ClearUnorderedAccessViewFloat(texture->uav.get(), clear);
+	// Unbound while off: GetLocalContactShadow sees zero dimensions and skips its loads.
+	const bool localContactDrawn = localContact.LocalContactEnable && DrawLocalContactShadows();
+	if (!localContactDrawn)
 		localContactHistoryValid = false;
-		localContactCleared = true;
-	}
-	auto localView = localContactTextures[localContactCurrent]->srv.get();
+	ID3D11ShaderResourceView* localView = localContactDrawn ? localContactBlurred->srv.get() : nullptr;
 	context->PSSetShaderResources(46, 1, &localView);
 }
 
@@ -486,20 +489,20 @@ void ScreenSpaceShadows::SetupResources()
 		screenSpaceShadowsTexture->CreateSRV(srvDesc);
 		screenSpaceShadowsTexture->CreateUAV(uavDesc);
 
-		// Half-resolution local-light visibility (see LocalContactCS.hlsl).
+		// Half-resolution local-light occlusion and view depth (see LocalContactCS.hlsl).
 		localContactSize[0] = (texDesc.Width + 1) / 2;
 		localContactSize[1] = (texDesc.Height + 1) / 2;
 		texDesc.Width = localContactSize[0];
 		texDesc.Height = localContactSize[1];
-		texDesc.Format = DXGI_FORMAT_R16_UNORM;
+		texDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
 		srvDesc.Format = texDesc.Format;
 		uavDesc.Format = texDesc.Format;
-		const float clear[4] = { 1, 1, 1, 1 };
-		for (int i = 0; i < 2; i++) {
-			localContactTextures[i] = new Texture2D(texDesc, i == 0 ? "SSS::LocalContact A" : "SSS::LocalContact B");
-			localContactTextures[i]->CreateSRV(srvDesc);
-			localContactTextures[i]->CreateUAV(uavDesc);
-			globals::d3d::context->ClearUnorderedAccessViewFloat(localContactTextures[i]->uav.get(), clear);
+		const char* names[3] = { "SSS::LocalContact A", "SSS::LocalContact B", "SSS::LocalContact Blurred" };
+		for (int i = 0; i < 3; i++) {
+			auto* texture = new Texture2D(texDesc, names[i]);
+			texture->CreateSRV(srvDesc);
+			texture->CreateUAV(uavDesc);
+			(i < 2 ? localContactTextures[i] : localContactBlurred) = texture;
 		}
 	}
 }

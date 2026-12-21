@@ -3030,7 +3030,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
-	const float localContactVisibility = numClusteredLights > 0 ? ScreenSpaceShadows::GetLocalContactShadow(input.Position.xy) : 1.0;
+	const float localContactVisibility = numClusteredLights > 0 ? ScreenSpaceShadows::GetLocalContactShadow(input.Position.xy, viewPosition.z) : 1.0;
 #			endif
 
 	[loop] for (uint lightIndex = 0; lightIndex < totalLightCount; lightIndex++)
@@ -3046,7 +3046,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			if (LightLimitFix::IsLightIgnored(light))
 				continue;
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
-			localContactShadow = localContactVisibility;
+			// Shadow-mapped lights are excluded from the contact estimate and keep their own shadow.
+			if (!(light.lightFlags & (LightLimitFix::LightFlags::Shadow | LightLimitFix::LightFlags::LocalShadow)))
+				localContactShadow = localContactVisibility;
 #			endif
 		}
 

@@ -68,21 +68,25 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
 	ConstantBuffer* localContactCB = nullptr;
-	Texture2D* localContactTextures[2] = {};  ///< Ping-pong; [localContactCurrent] is this frame's output.
+	Texture2D* localContactTextures[2] = {};  ///< Accumulation ping-pong; [localContactCurrent] is this frame's result and next frame's history.
+	Texture2D* localContactBlurred = nullptr;  ///< Blurred result read by lighting at t46.
 	uint32_t localContactCurrent = 0;
 	bool localContactHistoryValid = false;
-	bool localContactCleared = false;
 	bool localContactRequested = false;
 	uint32_t localContactSize[2] = {};
 	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
+	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
 	Util::AsyncShaderSet pendingLocalContactShader;
 	std::atomic_bool localContactInvalidateRequested{ false };
 	std::uint64_t localContactFailureGeneration = 0;
 
-	/** @brief Returns the local-light contact shader, queueing its compile if missing; nullptr while it compiles or after a failed compile (the pass then stays off). */
-	ID3D11ComputeShader* GetLocalContactShader();
-	/** @brief Traces and temporally accumulates local-light contact shadows, then binds the result at t46. Needs Light Limit Fix. */
-	void DrawLocalContactShadows();
+	/** @brief True once the trace and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
+	bool LocalContactShadersReady();
+	/**
+	 * @brief Traces, accumulates and blurs local-light contact shadows. Needs Light Limit Fix.
+	 * @return False when the pass could not run; the caller then leaves t46 unbound so lighting skips it.
+	 */
+	bool DrawLocalContactShadows();
 
 	struct alignas(16) RaymarchCB
 	{
