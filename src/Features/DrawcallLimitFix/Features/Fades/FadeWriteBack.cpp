@@ -2,6 +2,7 @@
 // The main thread writes those stores to the engine nodes at Main::Update's entry.
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
+#include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 #include "Utils/Zones.h"
 
 #include "SceneRenderer/EngineAccess/Capture/SceneCapture.h"
@@ -74,6 +75,8 @@ namespace DCLF::Features::Fades
 				++notWritten;
 				continue;
 			}
+			if (FadeStoredSince(store.node, store.generation))
+				continue;
 			// The flag bits are changed atomically because the engine owns the other bits.
 			auto* node = static_cast<std::byte*>(store.node);
 			std::atomic_ref<std::uint32_t> flags(*reinterpret_cast<std::uint32_t*>(node + 0xF4));
@@ -168,7 +171,7 @@ namespace DCLF::Features::Fades
 					}
 					state.appliedFrame[event.root] = batch->frame;
 					const std::uint32_t plan = list.rows[event.root].bits & kFadeRootPlanMask;
-					stores->stores.push_back({ const_cast<void*>(list.nodes[event.root]), event.flags & kFadeFlagMask, event.currentFade, event.amountFade,
+					stores->stores.push_back({ const_cast<void*>(list.nodes[event.root]), event.generation, event.flags & kFadeFlagMask, event.currentFade, event.amountFade,
 						plan == kFadeRootLeaf || plan == kFadeRootTree, event.levels, event.blend });
 				}
 				delete batch;

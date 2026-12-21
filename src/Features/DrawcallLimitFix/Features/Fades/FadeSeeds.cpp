@@ -78,6 +78,7 @@ namespace DCLF::Features::Fades
 				// A detached node can outlive its reference: ReferenceOf gives it only while the node is attached.
 				if (const auto* reference = SceneRenderer::Engine::Lifetime::ReferenceOf(*seed.node); reference && reference->IsActor())
 					RecheckFadeAmount(seed.node.get());
+				NoteFadeSeeded(seed.node.get(), seed.generation);
 				auto& copy = unsentSeeds.emplace_back();
 				std::memcpy(copy.bytes.data(), static_cast<const void*>(seed.node.get()), FadeState::NodeBytes(FadeState::PlanOf(*seed.node)));
 				copy.treeLod = FadeState::TreeLodSelected(*seed.node);
