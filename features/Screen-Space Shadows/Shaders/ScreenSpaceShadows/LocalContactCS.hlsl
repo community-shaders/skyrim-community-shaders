@@ -2,9 +2,11 @@
 // main: each texel draws a fixed number of candidate lights from its cluster, picks one in proportion to its
 // contribution (resampled importance sampling over a weighted reservoir) and traces only that light, so the cost
 // does not grow with the light count. The picked light's occlusion estimates the contribution-weighted mean
-// occlusion; per-pixel temporal accumulation averages it, and aiming at a random point on the light gives soft edges.
+// occlusion; aiming at a random point on the light gives soft edges.
+// Temporal: accumulates main's estimate over frames, after clamping the reprojected history to the current
+// neighbourhood so shadows of moving actors do not leave trails on the static surfaces under them.
 // Blur: filters the accumulated result for lighting; the history stays unblurred.
-// Output (R16G16B16A16_FLOAT): r = occlusion, g = linear view depth (0 = sky), b = history length in frames.
+// Output (R16G16B16A16_FLOAT): r = occlusion, g = linear view depth (0 = sky), b = history length in frames (0 from main).
 // The sun is covered by Bend (RaymarchCS).
 
 #include "Common/FrameBuffer.hlsli"
@@ -18,8 +20,8 @@ Texture2D<float> DepthTexture : register(t0);
 #else
 Texture2D<unorm float> DepthTexture : register(t0);
 #endif
-Texture2D<float4> History : register(t1);      // main: previous accumulated result
-Texture2D<float4> Accumulated : register(t2);  // Blur: this frame's accumulated result
+Texture2D<float4> History : register(t1);  // Temporal: previous accumulated result
+Texture2D<float4> Input : register(t2);    // Temporal: main's estimate; Blur: this frame's accumulated result
 RWTexture2D<float4> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
@@ -160,7 +162,6 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 	float depth = DepthTexture.Load(int3(pixel, 0));
 	float occlusion = 0.0;
 	float storedDepth = 0.0;
-	float historyLength = 0.0;
 	uint rng = Random::pcg3d(uint3(id, SharedData::FrameCount)).x;
 
 	[branch] if (depth < 1.0)  // not sky
@@ -209,40 +210,78 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 				occlusion = Strength * fade * TraceLight(origin, target, light.radius, Random01(rng));
 			}
 		}
+	}
+
+	Output[id] = float4(occlusion, storedDepth, 0.0, 0.0);
+}
+
+// History is clipped to mean +- HISTORY_CLIP_SIGMA standard deviations of main's estimate over a 5x5 neighbourhood
+// at matching depth. A neighbourhood that is fully lit (or fully shadowed) this frame has no spread, so a shadow that
+// moved away is dropped at once; noisy penumbrae have a wide spread and keep their history.
+static const int CLIP_RADIUS = 2;
+static const float HISTORY_CLIP_SIGMA = 1.5;
+
+[numthreads(8, 8, 1)] void Temporal(uint2 id : SV_DispatchThreadID) {
+	if (any(float2(id) >= HalfSize))
+		return;
+	float4 center = Input.Load(int3(id, 0));
+	float occlusion = center.x;
+	float historyLength = 0.0;
+
+	[branch] if (center.y > 0.0 && HistoryValid != 0)
+	{
+		float2 moments = 0.0;
+		float weight = 0.0;
+		[unroll] for (int y = -CLIP_RADIUS; y <= CLIP_RADIUS; y++)
+		{
+			[unroll] for (int x = -CLIP_RADIUS; x <= CLIP_RADIUS; x++)
+			{
+				float4 value = Input.Load(int3(clamp(int2(id) + int2(x, y), 0, int2(HalfSize) - 1), 0));
+				float w = ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y);
+				moments += float2(value.x, value.x * value.x) * w;
+				weight += w;
+			}
+		}
+		moments /= weight;  // the centre always has weight 1
+		float spread = HISTORY_CLIP_SIGMA * sqrt(max(moments.y - moments.x * moments.x, 0.0));
+
+		// Same full-resolution pixel main traced this frame.
+		uint2 corner = uint2(SharedData::FrameCount & 1u, (SharedData::FrameCount >> 1) & 1u);
+		int2 pixel = int2(id * 2 + corner);
+		float4 world = mul(FrameBuffer::CameraViewProjInverse, PixelToNDC(pixel, DepthTexture.Load(int3(pixel, 0))));
+		float3 position = world.xyz / world.w;
 
 		// Reproject the previous frame's estimate: bilinear over the four nearest history texels, each kept only where
 		// its depth matches (disocclusion, moving actors). The history weight ramps up with the surviving history
 		// length, so newly revealed areas converge quickly instead of waiting on a fixed blend.
-		[branch] if (HistoryValid != 0)
+		float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered,
+			float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
+		float2 previousUV = ClipToUV(previousClip);
+		[branch] if (previousClip.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
 		{
-			float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered,
-				float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
-			float2 previousUV = ClipToUV(previousClip);
-			[branch] if (previousClip.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
+			float2 p = previousUV * (FullSize * FrameBuffer::DynamicResolutionParams1.zw) * 0.5 - 0.5;
+			int2 base = int2(floor(p));
+			float2 f = p - float2(base);
+			float3 sum = 0.0;  // occlusion, history length, weight
+			[unroll] for (int i = 0; i < 4; i++)
 			{
-				float2 p = previousUV * (FullSize * FrameBuffer::DynamicResolutionParams1.zw) * 0.5 - 0.5;
-				int2 base = int2(floor(p));
-				float2 f = p - float2(base);
-				float3 sum = 0.0;  // occlusion, history length, weight
-				[unroll] for (int i = 0; i < 4; i++)
-				{
-					int2 o = int2(i & 1, i >> 1);
-					float4 h = History.Load(int3(clamp(base + o, 0, int2(HalfSize) - 1), 0));
-					float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * ScreenSpaceShadows::LocalContactDepthWeight(h.y, previousClip.w);
-					sum += float3(h.x, h.z, 1.0) * w;
-				}
-				[branch] if (sum.z > 0.25)
-				{
-					float previousLength = sum.y / sum.z;
-					float blend = min(TemporalBlend, previousLength / (previousLength + 1.0));
-					occlusion = lerp(occlusion, sum.x / sum.z, blend);
-					historyLength = min(previousLength + 1.0, 32.0);
-				}
+				int2 o = int2(i & 1, i >> 1);
+				float4 h = History.Load(int3(clamp(base + o, 0, int2(HalfSize) - 1), 0));
+				float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * ScreenSpaceShadows::LocalContactDepthWeight(h.y, previousClip.w);
+				sum += float3(h.x, h.z, 1.0) * w;
+			}
+			[branch] if (sum.z > 0.25)
+			{
+				float previousLength = sum.y / sum.z;
+				float history = clamp(sum.x / sum.z, moments.x - spread, moments.x + spread);
+				float blend = min(TemporalBlend, previousLength / (previousLength + 1.0));
+				occlusion = lerp(occlusion, history, blend);
+				historyLength = min(previousLength + 1.0, 32.0);
 			}
 		}
 	}
 
-	Output[id] = float4(occlusion, storedDepth, historyLength, 0.0);
+	Output[id] = float4(occlusion, center.y, historyLength, 0.0);
 }
 
 	// 3x3 depth-aware blur of the accumulated result: one ray per texel per frame is noisy even after accumulation.
@@ -250,7 +289,7 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 {
 	if (any(float2(id) >= HalfSize))
 		return;
-	float4 center = Accumulated.Load(int3(id, 0));
+	float4 center = Input.Load(int3(id, 0));
 	float sum = 0.0;
 	float weight = 0.0;
 	[branch] if (center.y > 0.0)
@@ -260,7 +299,7 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 			[unroll] for (int x = -1; x <= 1; x++)
 			{
 				int2 tap = clamp(int2(id) + int2(x, y), 0, int2(HalfSize) - 1);
-				float4 value = Accumulated.Load(int3(tap, 0));
+				float4 value = Input.Load(int3(tap, 0));
 				float w = (x == 0 && y == 0 ? 2.0 : 1.0) * ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y);
 				sum += value.x * w;
 				weight += w;

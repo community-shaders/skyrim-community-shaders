@@ -94,13 +94,14 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 	if (localContactInvalidateRequested.exchange(false)) {
 		pendingLocalContactShader.Cancel();
 		localContactShader = nullptr;
+		localContactTemporalShader = nullptr;
 		localContactBlurShader = nullptr;
 		localContactFailureGeneration = UINT64_MAX;
 	}
 	pendingLocalContactShader.Publish();
 	if (pendingLocalContactShader.Pending())
 		return false;
-	if (localContactShader && localContactBlurShader)
+	if (localContactShader && localContactTemporalShader && localContactBlurShader)
 		return true;
 
 	// Nothing queued and a shader missing: first use, an invalidation, or a failed compile. Retry a failure only
@@ -114,6 +115,7 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 			defines.push_back({ "TERRAIN_BLENDING", "" });
 		static constexpr auto path = L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl";
 		pendingLocalContactShader.Add(localContactShader, path, defines);
+		pendingLocalContactShader.Add(localContactTemporalShader, path, defines, "Temporal");
 		pendingLocalContactShader.Add(localContactBlurShader, path, std::move(defines), "Blur");
 	}
 	return false;
@@ -162,28 +164,33 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	auto* buffer = localContactCB->CB();
 	context->CSSetConstantBuffers(1, 1, &buffer);
 
+	// main traces into the blurred texture, which is free until Blur; Temporal accumulates it into output.
+	const uint32_t groupsX = (halfX + 7) / 8, groupsY = (halfY + 7) / 8;
+	ID3D11ShaderResourceView* nullViews[3]{};
 	auto* depthSRV = Util::GetCurrentSceneDepthSRV(false);
 	context->CSSetShaderResources(0, 1, &depthSRV);
-	auto* historySRV = history->srv.get();
-	context->CSSetShaderResources(1, 1, &historySRV);
 	ID3D11ShaderResourceView* lightViews[3]{ llf.lights->srv.get(), llf.lightIndexList->srv.get(), llf.lightGrid->srv.get() };
 	context->CSSetShaderResources(35, 3, lightViews);
+	ID3D11UnorderedAccessView* scratchUAV = localContactBlurred->uav.get();
+	context->CSSetUnorderedAccessViews(0, 1, &scratchUAV, nullptr);
+	context->CSSetShader(localContactShader.get(), nullptr, 0);
+	context->Dispatch(groupsX, groupsY, 1);
+	context->CSSetShaderResources(35, 3, nullViews);
+
 	auto* uav = output->uav.get();
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+	ID3D11ShaderResourceView* temporalViews[2]{ history->srv.get(), localContactBlurred->srv.get() };
+	context->CSSetShaderResources(1, 2, temporalViews);
+	context->CSSetShader(localContactTemporalShader.get(), nullptr, 0);
+	context->Dispatch(groupsX, groupsY, 1);
 
-	context->CSSetShader(localContactShader.get(), nullptr, 0);
-	context->Dispatch((halfX + 7) / 8, (halfY + 7) / 8, 1);
-
-	ID3D11ShaderResourceView* nullViews[3]{};
-	context->CSSetShaderResources(0, 2, nullViews);
-	ID3D11UnorderedAccessView* blurUAV = localContactBlurred->uav.get();
-	context->CSSetUnorderedAccessViews(0, 1, &blurUAV, nullptr);
+	context->CSSetShaderResources(0, 3, nullViews);
+	context->CSSetUnorderedAccessViews(0, 1, &scratchUAV, nullptr);
 	auto* accumulatedSRV = output->srv.get();
 	context->CSSetShaderResources(2, 1, &accumulatedSRV);
 	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
-	context->Dispatch((halfX + 7) / 8, (halfY + 7) / 8, 1);
+	context->Dispatch(groupsX, groupsY, 1);
 	context->CSSetShaderResources(2, 1, nullViews);
-	context->CSSetShaderResources(35, 3, nullViews);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
 	context->CSSetShader(nullptr, nullptr, 0);

@@ -74,6 +74,7 @@ public:
 	bool localContactHistoryValid = false;
 	uint32_t localContactSize[2] = {};
 	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
+	winrt::com_ptr<ID3D11ComputeShader> localContactTemporalShader;
 	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
 	Util::AsyncShaderSet pendingLocalContactShader;
 	std::atomic_bool localContactInvalidateRequested{ false };
