@@ -4518,6 +4518,8 @@
     "feature.terrain_shadows.key_feature_4": "Real-time shadow preprocessing and computation",
     "feature.terrain_shadows.key_feature_5": "Integration with existing shadow systems",
     "feature.terrain_shadows.name": "Terrain Shadows",
+    "feature.terrain_shadows.replace_far_cascade_terrain": "Replace Far Cascade Terrain",
+    "feature.terrain_shadows.replace_far_cascade_terrain_tooltip": "Stops drawing terrain into the farthest sun shadow cascade and relies on terrain shadows there instead. Saves some shadow rendering, but ridges lower than a few metres no longer cast shadows at that distance.",
     "feature.terrain_shadows.view_resize": "View Resize",
     "feature.terrain_variation.always_enabled_note": "Terrain Variation is always enabled when installed. To turn it off, use Disable at Boot.",
     "feature.terrain_variation.description": "Terrain Variation reduces the repeating pattern effect on terrain textures.\nThis technique creates more natural-looking terrain by adding variation to texture sampling.",

@@ -23,6 +23,8 @@ struct ShadowCasterFlagFix : EngineFix
 private:
 	/** @brief Whether the render mode draws a shadow map, as opposed to the shadow mask that receives shadows. */
 	static bool IsShadowMapPass(uint32_t renderMode);
+	/** @brief Whether the property draws loaded-cell terrain. */
+	static bool IsTerrain(const RE::BSShaderProperty* property);
 
 	struct BSLightingShaderProperty_GetRenderPasses_ShadowMapOrMask
 	{
