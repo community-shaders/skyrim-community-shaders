@@ -7,12 +7,15 @@
 
 namespace VanillaBinding
 {
-	void BindSharedConstantBuffers()
+	void BindSharedConstantBuffers(SharedBuffers a_buffers)
 	{
 		auto* state = globals::state;
 		auto* context = globals::d3d::context;
 		ID3D11Buffer* buffers[] = { state->permutationCB->CB(), state->sharedDataCB->CB(), state->featureDataCB->CB() };
-		context->PSSetConstantBuffers(4, static_cast<UINT>(std::size(buffers)), buffers);
+		if (a_buffers == SharedBuffers::All)
+			context->PSSetConstantBuffers(4, static_cast<UINT>(std::size(buffers)), buffers);
+		else
+			context->PSSetConstantBuffers(5, 2, buffers + 1);
 		context->CSSetConstantBuffers(5, 2, buffers + 1);
 	}
 

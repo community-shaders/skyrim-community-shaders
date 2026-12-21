@@ -15,6 +15,7 @@
 #include "Profiler.h"
 #include "State.h"
 #include "Util.h"
+#include "VanillaBinding.h"
 
 #include "PostProcessing/RasterPass.h"
 
@@ -662,6 +663,11 @@ void PostProcessing::ReleaseIdleColorTargets()
 
 bool PostProcessing::BeginLinearProcessing(PostProcessFeature::TextureInfo& texture)
 {
+	// Both pipeline paths start here. Pipeline shaders decode PreExposure from b5, and an unbound slot
+	// reads 0 and freezes auto exposure. PS b4 is left alone: Composite binds its own buffer there.
+	// Bound before the RasterPass below so its restore of PS b0-b5 keeps SharedData on b5.
+	VanillaBinding::BindSharedConstantBuffers(VanillaBinding::SharedBuffers::DataOnly);
+
 	auto& ll = globals::features::linearLighting;
 	if (ll.IsLinearLightingActive())
 		return true;
