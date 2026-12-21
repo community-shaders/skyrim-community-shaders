@@ -11,6 +11,7 @@
 #include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/WriterPublish.h"
 #include "SceneRenderer/Render/Epochs/BuildState.h"
 #include "SceneRenderer/Render/Passes/DrawHelpers.h"
 #include "SceneRenderer/Render/Resources/GpuLayouts.h"
@@ -18,6 +19,7 @@
 #include "SceneRenderer/Scene/Model/Records.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
 #include "SceneRenderer/Shading/ConstantEvaluator.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 
 #include "EnginePorts/Textures/GpuTextures.h"
 #include "Features/InteriorSun.h"
@@ -195,6 +197,14 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			// The engine's alpha test reference where the pane has one, else half way (WindowShadow.hlsl's PaneConstants).
 			block.alphaReference = (object.flags & kObjectAlphaTest) ? static_cast<float>((object.flags >> kObjectAlphaThresholdShift) & 0xFFu) / 255.0f : 0.5f;
 			block.transmitOnly = rule ? (rule->transmitOnly ? 1u : 0u) : 0u;
+			// Texcoord buffer 0, which InteriorSunWindows.cpp reads too: its panes do not follow the engine's flips.
+			std::array<float, 4> texcoord;  // offset in xy, scale in zw
+			if (!WriterPublish::TexcoordsAt(a_tables.materialSlotKey[object.materialIndex].first, 0, FrameGlobals::Current().material.vanilla.textureFlips, texcoord))
+				return "its material has no texcoord record";
+			block.uvTransform[0] = texcoord[2];
+			block.uvTransform[1] = texcoord[3];
+			block.uvTransform[2] = texcoord[0];
+			block.uvTransform[3] = texcoord[1];
 			a_out.indexCount = geometry.indexCount;
 			return nullptr;
 		}
@@ -271,14 +281,16 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			const auto IsCopyOf = [&](const Draws::PendingView& a_view, std::uint32_t a_cascade) {
 				return a_view.sunView && a_view.casterClass && data->cascades[a_cascade].valid && a_view.slice == a_cascade;
 			};
-			const auto SameRaster = [&](const Draws::PendingView& a_view, std::uint32_t a_cascade) {
+			// The copy has its cascade's camera and a smaller map: its casters read the cascade's entries at their own pixel's centre.
+			const auto SameFrame = [&](const Draws::PendingView& a_view, std::uint32_t a_cascade) {
 				const auto& of = data->cascades[a_cascade];
-				return a_view.x == of.x && a_view.y == of.y && a_view.width == of.width && a_view.height == of.height && a_view.viewProj == cascadeProj[a_cascade];
+				return a_view.width && !a_view.x && !a_view.y && !of.x && !of.y && a_view.width * of.height == a_view.height * of.width &&
+				       a_view.viewProj == cascadeProj[a_cascade];
 			};
 			for (const auto& view : *a_commit.shadowViews)
 				for (std::uint32_t c = 0; c < kCascades; ++c)
-					if (!skipped && IsCopyOf(view, c) && !SameRaster(view, c))
-						skipped = "a cascade's volumetric copy has another camera or size, so its casters are not clipped";
+					if (!skipped && IsCopyOf(view, c) && !SameFrame(view, c))
+						skipped = "a cascade's volumetric copy has another camera or shape, so its casters are not clipped";
 			NoteDrawn(static_cast<std::uint32_t>(data->panes.size()), panes, cascade, skipped);
 			if (data->panes.empty())
 				return;
@@ -290,11 +302,10 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			// Each sun cascade's window-clip casters discard where they lie sunward of a pane in the cascade's own map.
 			for (std::uint32_t c = 0; c < kCascades; ++c)
 				if (std::uint32_t index = 0; data->cascades[c].valid && Extensions::PublishedIndex(kEntryIds[c], index)) {
-					Extensions::SetSunCasterClipTexture(data->cascades[c].slot, index);
-					// The cascade's volumetric copy draws with the same camera and size, so its casters clip at the same entries.
+					Extensions::SetSunCasterClipTexture(data->cascades[c].slot, { index });
 					for (const auto& view : *a_commit.shadowViews)
-						if (IsCopyOf(view, c) && SameRaster(view, c))
-							Extensions::SetSunCasterClipTexture(view.slot, index);
+						if (IsCopyOf(view, c) && SameFrame(view, c))
+							Extensions::SetSunCasterClipTexture(view.slot, { index, static_cast<float>(data->cascades[c].width) / static_cast<float>(view.width) });
 				}
 			resources->runs.Store(org::host::CurrentRun(*host), std::move(data));
 			entriesThisFrame = true;

@@ -81,7 +81,7 @@ namespace SceneRenderer::Extensions
 		std::uint32_t frameSunCasterExclusions = 0;  // render thread
 		bool sunWindowClip = false;  // render thread
 		bool sunWindowMapsPending = false;  // render thread
-		std::vector<std::pair<std::uint32_t, std::uint32_t>> frameCasterClipTextures;  // render thread: slot, heap index
+		std::vector<std::pair<std::uint32_t, CasterClipTexture>> frameCasterClipTextures;  // render thread, by slot
 		std::vector<std::string_view> sunCasterClipIds;  // written at install
 	}
 
@@ -96,13 +96,13 @@ namespace SceneRenderer::Extensions
 	bool SunWindowClip() { return sunWindowClip; }
 	void SetSunWindowMapsPending(bool a_pending) { sunWindowMapsPending = a_pending; }
 	bool SunWindowMapsPending() { return sunWindowMapsPending; }
-	void SetSunCasterClipTexture(std::uint32_t a_slot, std::uint32_t a_index) { frameCasterClipTextures.emplace_back(a_slot, a_index); }
-	std::uint32_t SunCasterClipTexture(std::uint32_t a_slot)
+	void SetSunCasterClipTexture(std::uint32_t a_slot, CasterClipTexture a_texture) { frameCasterClipTextures.emplace_back(a_slot, a_texture); }
+	CasterClipTexture SunCasterClipTexture(std::uint32_t a_slot)
 	{
-		for (const auto& [slot, index] : frameCasterClipTextures)
+		for (const auto& [slot, texture] : frameCasterClipTextures)
 			if (slot == a_slot)
-				return index;
-		return kNoCasterClipTexture;
+				return texture;
+		return {};
 	}
 	void SetSunCasterClipIds(std::span<const std::string_view> a_ids) { sunCasterClipIds.assign(a_ids.begin(), a_ids.end()); }
 	std::span<const std::string_view> SunCasterClipIds() { return sunCasterClipIds; }

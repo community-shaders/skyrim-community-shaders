@@ -202,14 +202,14 @@ struct VS_OUTPUT
 	float ClipDistance: SV_ClipDistance0;
 #endif
 // DCLF_PULLED holds TEXCOORD7 for DCLFDraw, so its window casters (a sun cascade's, while it has window entries) pass the clip depth on
-// TEXCOORD9, and their view's caster entry map's heap index on TEXCOORD10 (DCLFDepthRange.z, below).
+// TEXCOORD9, and their view's caster entry map on TEXCOORD10: its heap index and its texels per pixel of the view (DCLFDepthRange.zw, below).
 #if (defined(RENDER_SHADOWMAP) || defined(INTERIOR_WINDOW_CASTER)) && !defined(RENDER_SHADOWMAP_PB) && !defined(INTERIOR_WINDOW_PANE) && !defined(DCLF_PULLED)
 	float2 CasterClipZW: TEXCOORD7;
 #elif defined(INTERIOR_WINDOW_PANE)
 	nointerpolation uint TransmitOnly: TEXCOORD7;
 #elif defined(DCLF_PULLED) && defined(INTERIOR_WINDOW_CASTER) && !defined(RENDER_SHADOWMAP_PB)
 	float2 CasterClipZW: TEXCOORD9;
-	nointerpolation uint DCLFWindowEntries: TEXCOORD10;
+	nointerpolation uint2 DCLFWindowEntries: TEXCOORD10;
 #endif
 };
 
@@ -236,7 +236,8 @@ cbuffer PerTechnique : register(b0)
 #	endif
 #	if defined(DCLF_PULLED)
 	// The view's viewport depth range (min, max - min): the engine's, which changes from frame to frame for some views. The
-	// pulled stage applies it, and the draw's viewport is [0, 1], so the view's recording does not change with it.
+	// pulled stage applies it, and the draw's viewport is [0, 1], so the view's recording does not change with it. z and w are the
+	// caster entry map of a sun view (INTERIOR_WINDOW_CASTER).
 	float4 DCLFDepthRange : packoffset(c3);
 #	endif
 };
@@ -592,7 +593,7 @@ VS_OUTPUT DCLFShadowVertex(uint index, uint a_instance)
 	vsout.PositionCS.z = DCLFDepthRange.x * vsout.PositionCS.w + clipZ * DCLFDepthRange.y;
 #		if defined(INTERIOR_WINDOW_CASTER) && !defined(RENDER_SHADOWMAP_PB)
 	// Interior Sun: the heap index of the view's own window entry map, or ~0 on a frame that drew none.
-	vsout.DCLFWindowEntries = asuint(DCLFDepthRange.z);
+	vsout.DCLFWindowEntries = asuint(DCLFDepthRange.zw);
 #		endif
 	// The pixel stage's: the diffuse's descriptor (the shadow material row's, kShadowRowDiffuseOffset) and the object word; nothing for
 	// an empty one (DCLF_EMPTY_PIXEL).
@@ -1084,9 +1085,10 @@ void ClipWindowCaster(PS_INPUT input)
 {
 	// Clamping and raster bias flatten sunward meshes onto the cascade's near plane.
 #		if defined(DCLF_PULLED)
-	if (input.DCLFWindowEntries != 0xFFFFFFFFu) {
-		Texture2D<float> casterEntries = ResourceDescriptorHeap[NonUniformResourceIndex(input.DCLFWindowEntries)];
-		WindowShadow::ClipSunwardCaster(casterEntries, input.PositionCS.xy, input.CasterClipZW.x / input.CasterClipZW.y);
+	if (input.DCLFWindowEntries.x != 0xFFFFFFFFu) {
+		Texture2D<float> casterEntries = ResourceDescriptorHeap[NonUniformResourceIndex(input.DCLFWindowEntries.x)];
+		// The volumetric lighting's copy of a cascade is smaller than the cascade, whose entry map it reads.
+		WindowShadow::ClipSunwardCaster(casterEntries, input.PositionCS.xy * asfloat(input.DCLFWindowEntries.y), input.CasterClipZW.x / input.CasterClipZW.y);
 	}
 #		else
 	WindowShadow::ClipSunwardCaster(input.PositionCS.xy, input.CasterClipZW.x / input.CasterClipZW.y);

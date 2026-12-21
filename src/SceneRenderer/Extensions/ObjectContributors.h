@@ -359,10 +359,16 @@ namespace SceneRenderer::Extensions
 	bool SunWindowMapsPending();
 	/** @brief The clip texture index a view block carries when its view has none this frame. */
 	inline constexpr std::uint32_t kNoCasterClipTexture = ~0u;
-	/** @brief Render thread, in a shadow commit's hooks: the heap index of the view in shadow slot a_slot's caster clip texture. */
-	void SetSunCasterClipTexture(std::uint32_t a_slot, std::uint32_t a_index);
-	/** @brief Render thread. The clip texture SetSunCasterClipTexture set for a_slot this frame, else kNoCasterClipTexture. */
-	std::uint32_t SunCasterClipTexture(std::uint32_t a_slot);
+	/** @brief A view's caster clip texture: its heap index and its texels per pixel of the view. */
+	struct CasterClipTexture
+	{
+		std::uint32_t index = kNoCasterClipTexture;
+		float scale = 1.0f;
+	};
+	/** @brief Render thread, in a shadow commit's hooks: the caster clip texture of the view in shadow slot a_slot. */
+	void SetSunCasterClipTexture(std::uint32_t a_slot, CasterClipTexture a_texture);
+	/** @brief Render thread. The clip texture SetSunCasterClipTexture set for a_slot this frame, else none (kNoCasterClipTexture). */
+	CasterClipTexture SunCasterClipTexture(std::uint32_t a_slot);
 	/**
 	 * @brief Any thread, at install. The published ids of the caster clip textures, which the shadow draws declare as reads in
 	 * every graph, so the graph orders their writes first.

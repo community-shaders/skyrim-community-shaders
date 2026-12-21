@@ -158,8 +158,10 @@ namespace SceneRenderer
 			const std::uint32_t offset = a_layout.ViewBlockOffset(a_slot);
 			LatchWrite(a_latchBlock, "shadow view blocks", a_latchRun, offset, std::as_bytes(std::span(a_view.viewBlock)));
 			// DCLFDepthRange in PerTechnique c3. The shader applies the depth range under a [0, 1] viewport,
-			// so a depth range change needs no new recording. z carries the view's caster clip texture (Utility.hlsl, INTERIOR_WINDOW_CASTER).
-			const float depthRange[4] = { a_view.minDepth, a_view.maxDepth - a_view.minDepth, std::bit_cast<float>(Extensions::SunCasterClipTexture(a_slot)), 0.0f };
+			// so a depth range change needs no new recording. z and w carry the view's caster clip texture and its texels
+			// per pixel of the view (Utility.hlsl, INTERIOR_WINDOW_CASTER).
+			const auto clip = Extensions::SunCasterClipTexture(a_slot);
+			const float depthRange[4] = { a_view.minDepth, a_view.maxDepth - a_view.minDepth, std::bit_cast<float>(clip.index), clip.scale };
 			LatchWrite(a_latchBlock, "shadow view blocks", a_latchRun, offset + static_cast<std::uint32_t>(sizeof(a_view.viewBlock)), std::as_bytes(std::span(depthRange)));
 			LatchWrite(a_latchBlock, "shadow per-frame view data", a_latchRun, offset + static_cast<std::uint32_t>(kShadowPerFrameOffset), std::span(a_view.perFrame.data(), a_view.perFrameBytes));
 		}
