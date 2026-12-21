@@ -398,6 +398,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     - One hung: the render thread waited in `Direct::detail::Await` for
       a culled batch for 150 s while the layer's queue threads were idle.
     - **Next:** only if GPU-AV is needed again. For the hang, find the cull job `Await` waits for in the dump.
+-   **A movie played in the world is fatal in the native modes.** Its ticks come on the game thread, which does not own rendering
+    there, so its draw has no path (`BinkHooks.cpp`, "it plays on thread ..., which does not own rendering"). The intro movie
+    is fine. `native-vulkan+bink` and `native-d3d12+bink` fail on it 60 frames after the world is ready. Release builds log it
+    and go on, without the movie. **Next:** hand the decoded frames to the render thread through the frame ticket.
 
 ## Parity checks and tooling
 
