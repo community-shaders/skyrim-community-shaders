@@ -13,7 +13,7 @@ repos:
           - id: check-json
 
     - repo: https://github.com/pre-commit/mirrors-clang-format
-      rev: v23.1.5
+      rev: v23.1.8
       hooks:
           - id: clang-format
             args: [--style=file]
