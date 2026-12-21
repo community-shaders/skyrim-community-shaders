@@ -16,13 +16,19 @@ namespace
 		return std::regex_match(locale, pattern);
 	}
 
-	/** The argument types a printf-style string reads, in order: i (integer), f (double), s (string), p (pointer). */
-	std::string PrintfArguments(std::string_view text)
+	/**
+	 * The arguments a printf-style string reads, in order, one token per argument: the length modifier that
+	 * changes what is read, then i (integer), f (floating point), s (narrow string), p (pointer) or n.
+	 * Conversions that read the same argument share a token: d/i/o/u/x/X/c all read an int, h and hh read an
+	 * int-promoted value, and %f equals %lf. Anything else stays distinct, so %ls, %hs, %lld or %I64d never
+	 * match %s or %d. MSVC's %S and %C read wide characters and map to the l forms.
+	 */
+	std::vector<std::string> PrintfArguments(std::string_view text)
 	{
 		constexpr std::string_view flags = "-+#0";
-		constexpr std::string_view lengths = "hljztLI";
+		constexpr std::string_view lengths = "hljztLIw";
 		constexpr std::string_view digits = "0123456789";
-		std::string arguments;
+		std::vector<std::string> arguments;
 		for (size_t i = 0; i + 1 < text.size(); ++i) {
 			if (text[i] != '%')
 				continue;
@@ -31,11 +37,11 @@ namespace
 				i = j;
 				continue;
 			}
-			std::string pending;
+			std::vector<std::string> pending;
 			while (j < text.size() && flags.find(text[j]) != std::string_view::npos)
 				++j;
 			if (j < text.size() && text[j] == '*') {
-				pending += 'i';
+				pending.emplace_back("i");
 				++j;
 			}
 			while (j < text.size() && digits.find(text[j]) != std::string_view::npos)
@@ -43,12 +49,13 @@ namespace
 			if (j < text.size() && text[j] == '.') {
 				++j;
 				if (j < text.size() && text[j] == '*') {
-					pending += 'i';
+					pending.emplace_back("i");
 					++j;
 				}
 				while (j < text.size() && digits.find(text[j]) != std::string_view::npos)
 					++j;
 			}
+			const size_t lengthStart = j;
 			while (j < text.size() && lengths.find(text[j]) != std::string_view::npos) {
 				const bool sized = text[j] == 'I';
 				++j;
@@ -57,7 +64,8 @@ namespace
 			}
 			if (j >= text.size())
 				break;
-			char type = 0;
+			std::string length(text.substr(lengthStart, j - lengthStart));
+			std::string token;
 			switch (text[j]) {
 			case 'd':
 			case 'i':
@@ -66,7 +74,12 @@ namespace
 			case 'x':
 			case 'X':
 			case 'c':
-				type = 'i';
+				if (length == "h" || length == "hh")
+					length.clear();
+				token = length + 'i';
+				break;
+			case 'C':
+				token = "li";
 				break;
 			case 'e':
 			case 'E':
@@ -76,23 +89,38 @@ namespace
 			case 'G':
 			case 'a':
 			case 'A':
-				type = 'f';
+				if (length == "l")
+					length.clear();
+				token = length + 'f';
 				break;
 			case 's':
+				token = length + 's';
+				break;
+			case 'S':
+				token = "ls";
+				break;
 			case 'p':
+				token = "p";
+				break;
 			case 'n':
-				type = text[j];
+				token = "n";
 				break;
 			default:
 				break;
 			}
-			if (type) {
-				arguments += pending;
-				arguments += type;
+			if (!token.empty()) {
+				arguments.insert(arguments.end(), pending.begin(), pending.end());
+				arguments.push_back(std::move(token));
 				i = j;
 			}
 		}
 		return arguments;
+	}
+
+	/** Whether a translation reads only arguments the English text passes, in the same order and types. */
+	bool ReadsSubsetOf(const std::vector<std::string>& translation, const std::vector<std::string>& english)
+	{
+		return translation.size() <= english.size() && std::equal(translation.begin(), translation.end(), english.begin());
 	}
 
 	/** Drops translations that would read printf arguments the English text does not pass, so they fall back to English. */
@@ -101,7 +129,7 @@ namespace
 		size_t dropped = 0;
 		for (auto it = strings.begin(); it != strings.end();) {
 			const auto source = english.find(it->first);
-			if (source != english.end() && !PrintfArguments(source->second).starts_with(PrintfArguments(it->second))) {
+			if (source != english.end() && !ReadsSubsetOf(PrintfArguments(it->second), PrintfArguments(source->second))) {
 				if (dropped++ < 8)
 					logger::warn("[I18n] '{}' in locale '{}' has format specifiers that differ from English, using English", it->first, locale);
 				it = strings.erase(it);
