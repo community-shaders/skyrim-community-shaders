@@ -265,7 +265,7 @@ namespace SceneRenderer
 		// An Effect or particle shader key whose alpha Linear Lighting decodes (State::ExtraShaderDescriptors::SourceAlphaBlend). The
 		// blend mode cannot tell it: several blend functions share one. Not an engine state index, so RasterStateBits leaves it out.
 		kRasterSourceAlphaBlend = 1u << 20,
-		// The next three bits mean different things by key family. On Lighting keys they belong to Api::LightingKeyBits' claimant.
+		// The next three bits mean different things by key family. On Lighting keys they belong to Api::LightingKeyBits' claimants.
 		kRasterLightingSpareShift = 21,
 		// Group 1 blends with depth LESS_EQUAL and writes. Group 2 does not blend and tests EQUAL. No depth bias.
 		kRasterTerrainGroupShift = 24,

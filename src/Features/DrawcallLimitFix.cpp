@@ -1009,6 +1009,10 @@ void DrawcallLimitFix::OnUpdateSubresource(ID3D11Resource* a_resource, const D3D
 }
 
 bool DrawcallLimitFix::SwitchedOn() { return SceneRenderer::SwitchOnUnlessZero(SceneRenderer::Switch::Dclf); }
+bool DrawcallLimitFix::DrawsExteriorsOnGpu() const
+{
+	return loaded && SwitchedOn() && !SceneRenderer::Draws::CpuPipelineForCell(SceneRenderer::ActiveToggles(), false);
+}
 
 void DrawcallLimitFix::InstallPublishers()
 {

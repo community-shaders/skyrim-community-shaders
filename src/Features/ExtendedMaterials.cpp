@@ -1,10 +1,15 @@
 #include "ExtendedMaterials.h"
 #include "../I18n/I18n.h"
+#include "EnginePorts/Engine.h"
+#include "Features/DrawcallLimitFix.h"
+#include "Features/ExtendedMaterials/ORGTerrainVT.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/Publication.h"
 
 #include "Features/LODBlending.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
+#include "RenderGraph/RenderGraphRuntime.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "TruePBR.h"
@@ -116,14 +121,91 @@ void ExtendedMaterials::PostPostLoad()
 {
 	// The terrain virtual texture bakes from the terrain passes Terrain Blending's hooks collect.
 	TerrainBlending::Hooks::Install();
+	Snapshot::RegisterCapture(&ExtendedMaterials::Capture);
+}
+
+RE::TESWorldSpace* ExtendedMaterials::LandWorldSpace()
+{
+	auto* player = RE::PlayerCharacter::GetSingleton();
+	auto* parentCell = player ? player->GetParentCell() : nullptr;
+	if (!parentCell || parentCell->IsInteriorCell())
+		return nullptr;
+	auto* tes = RE::TES::GetSingleton();
+	return tes ? Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace) : nullptr;
+}
+
+void ExtendedMaterials::Capture(Snapshot::Builder& a_builder)
+{
+	const auto& feature = globals::features::extendedMaterials;
+	if (!feature.loaded || !feature.terrainVT.OnGraph())
+		return;
+	Block block{};
+	block.landWorldSpace = LandWorldSpace();
+	if (block.landWorldSpace)
+		block.landCells = TerrainVTBake::LoadedLandCells();
+	a_builder.Set(std::move(block));
 }
 
 void ExtendedMaterials::SetupResources()
 {
 	heightPyramids.SetupResources();
+	if (RenderGraph::Engine::GraphMode()) {
+		if (ORGTerrainVT::Wanted()) {
+			ORGTerrainVT::Get().Setup();
+			lodTerrain.SetupGraph();
+			terrainVT.SetupGraph();
+		}
+		return;
+	}
 	lodTerrain.SetupResources();
 	terrainVT.SetupResources();
 	terrainVTBake.SetupResources();
+}
+
+uint64_t ExtendedMaterials::TerrainVTContentKey() const
+{
+	// What a page holds depends on these: the blend, the parallax gate of the height blend, the TruePBR encoding and
+	// whether the land's vertex colours tint it (LOD Blending).
+	return (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull) |
+	       (globals::features::lodBlending.settings.DisableTerrainVertexColors ? 8ull : 0ull);
+}
+
+void ExtendedMaterials::SelectGraphPages()
+{
+	static const std::vector<std::pair<int32_t, int32_t>> kNoCells;
+	const auto* block = Snapshot::CurrentBlock<Block>();
+	graphLandDrawn = false;
+	graphPages = terrainVTBake.TakeGraphPages(terrainVT, block ? block->landCells : kNoCells, TerrainVTContentKey());
+	// No land to page in an interior or outside the world, nor behind a loading screen, where no land is drawn.
+	graphLand = block && block->landWorldSpace && !globals::state->IsMainOrLoadingMenuOpen();
+	ORGTerrainVT::Get().SetFeedback(graphLand);
+}
+
+void ExtendedMaterials::FinishGraphPages()
+{
+	std::vector<ORGTerrainVT::Bake> bakes;
+	bakes.reserve(graphPages.size());
+	for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(graphPages.size()); ++i) {
+		const auto& page = graphPages[i];
+		const auto bake = terrainVTBake.GraphBakeOf(terrainVT, page, graphLandDrawn);
+		// Its land did not draw this frame. The page stays requested, and its tile waits for it.
+		if (bake == TerrainVTBake::GraphBake::Wait)
+			continue;
+		const auto rect = page.RectWithBorder();
+		bakes.push_back({ static_cast<float>(rect.minX), static_cast<float>(rect.minY), static_cast<float>(rect.maxX - rect.minX), page.tileX, page.tileY, i,
+			graphLandDrawn && terrainVTBake.GraphQuadsUnder(page) });
+		// The bake, encoding and pool copy run in the run that uploads this entry, ahead of every reader.
+		terrainVT.FinishPage(page, bake == TerrainVTBake::GraphBake::Complete);
+	}
+	graphPages.clear();
+	terrainVT.FlushPageTable();
+	ORGTerrainVT::Get().SetBakes(bakes);
+}
+
+void ExtendedMaterials::Prepass()
+{
+	if (terrainVT.OnGraph())
+		FinishGraphPages();
 }
 
 void ExtendedMaterials::EarlyPrepass()
@@ -136,12 +218,17 @@ void ExtendedMaterials::EarlyPrepass()
 		++terrainVT.counters.lodUploads;
 		terrainVT.InvalidateWorldRect(x * kCell, y * kCell, (x + 1) * kCell, (y + 1) * kCell);
 	}
+	if (terrainVT.OnGraph())
+		SelectGraphPages();
 	// The draw-time shader caches key on the descriptor alone, so a gate change must drop the variants compiled
 	// with the other EM_TERRAIN_VT state.
 	const bool vtActive = TerrainVTActive();
 	if (terrainVTWasActive && *terrainVTWasActive != vtActive) {
 		globals::shaderCache->Clear(RE::BSShader::Type::Lighting);
 		globals::shaderCache->Clear(RE::BSShader::Type::Utility);
+		// Drawcall Limit Fix's programs are kept until their shader files are reloaded.
+		if (RenderGraph::Engine::GraphMode())
+			RenderGraphRuntime::RequestShaderReload("Data/Shaders/Lighting.hlsl");
 	}
 	terrainVTWasActive = vtActive;
 }
@@ -163,16 +250,17 @@ std::vector<std::pair<std::string_view, std::string_view>> ExtendedMaterials::Ge
 
 bool ExtendedMaterials::TerrainVTActive() const
 {
+	if (RenderGraph::Engine::GraphMode())
+		return terrainVT.OnGraph() && terrainVT.Enabled() && !lodTerrain.Failed() && globals::features::drawcallLimitFix.DrawsExteriorsOnGpu();
 	return terrainVT.Enabled() && !lodTerrain.Failed() && !terrainVTBake.Failed() && TerrainBlending::Hooks::installed;
 }
 
 void ExtendedMaterials::BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw)
 {
-	// What a page holds depends on these: the blend, the parallax gate of the height blend, the TruePBR encoding and
-	// whether the land's vertex colours tint it (LOD Blending).
-	const uint64_t contentKey = (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull) |
-	                            (globals::features::lodBlending.settings.DisableTerrainVertexColors ? 8ull : 0ull);
-	terrainVTBake.Bake(terrainVT, lodTerrain, passes, contentKey, draw);
+	// Graph mode bakes at Prepass (FinishGraphPages).
+	if (terrainVT.OnGraph())
+		return;
+	terrainVTBake.Bake(terrainVT, lodTerrain, passes, TerrainVTContentKey(), draw);
 }
 
 void ExtendedMaterials::PrepareHeightPyramids(ID3D11DeviceContext* context)

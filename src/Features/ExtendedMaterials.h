@@ -5,6 +5,7 @@
 #include "ExtendedMaterials/LodTerrain.h"
 #include "ExtendedMaterials/TerrainVT.h"
 #include "ExtendedMaterials/TerrainVTBake.h"
+#include "Snapshot/FrameSnapshot.h"
 
 struct ExtendedMaterials : Feature
 {
@@ -64,6 +65,9 @@ struct ExtendedMaterials : Feature
 	 */
 	virtual void EarlyPrepass() override;
 
+	/** @brief Graph mode: hands the frame's terrain virtual texture pages to the graph (FinishGraphPages). */
+	virtual void Prepass() override;
+
 	/** @brief Drops the height pyramid and terrain virtual texture shaders so they recompile on next use. */
 	virtual void ClearShaderCache() override;
 
@@ -73,8 +77,9 @@ struct ExtendedMaterials : Feature
 	virtual std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override;
 
 	/**
-	 * @brief True while the terrain virtual texture has its resources, LOD terrain data and working bake, and Terrain Blending's
-	 * hooks, which collect the passes the bake replays, are installed (PostPostLoad installs them either way).
+	 * @brief True while the terrain virtual texture has its resources, LOD terrain data and working bake: in graph mode Drawcall
+	 * Limit Fix's GPU-driven land, else Terrain Blending's hooks, which collect the passes the bake replays (PostPostLoad installs
+	 * them either way).
 	 * Terrain Blending, when loaded and enabled, only decides whether objects also fade into the ground through the RVT.
 	 */
 	bool TerrainVTActive() const;
@@ -97,6 +102,38 @@ struct ExtendedMaterials : Feature
 	 * @note Render thread, before the terrain passes draw (TerrainBlending::RenderTerrainBlendingPasses).
 	 */
 	void BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw);
+
+	/** @brief Extended Materials' snapshot block: what the graph's terrain virtual texture reads of the game, captured on the game thread. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::ExtendedMaterials;
+
+		RE::TESWorldSpace* landWorldSpace = nullptr;              // LandWorldSpace()
+		std::vector<std::pair<int32_t, int32_t>> landCells;       // TerrainVTBake::LoadedLandCells()
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Fills the block while the graph's terrain virtual texture runs. Registered with Snapshot::RegisterCapture in PostPostLoad. Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
+	/** @brief The worldspace whose LAND the player's exterior cell uses (parents that share land data), or null indoors. Game state. */
+	static RE::TESWorldSpace* LandWorldSpace();
+
+	/** @brief What a page holds depends on these: a change evicts every page. */
+	uint64_t TerrainVTContentKey() const;
+
+	/** @brief Graph mode: picks this frame's pages, ahead of the depth pass, after which Drawcall Limit Fix draws their loaded land. */
+	void SelectGraphPages();
+
+	/** @brief Graph mode: publishes the table entries of the pages whose land is there and hands them to ORGTerrainVT. */
+	void FinishGraphPages();
+
+	/// Graph mode: this frame's pages from SelectGraphPages until FinishGraphPages. A page's index is its scratch tile and land layer.
+	std::vector<TerrainVT::Page> graphPages;
+	/// Graph mode: whether the frame has land to page: an exterior behind no loading screen.
+	bool graphLand = false;
+	/// Graph mode: whether Drawcall Limit Fix drew the loaded land of graphPages this frame.
+	bool graphLandDrawn = false;
 
 	LodTerrain lodTerrain;
 	/// TerrainVTActive() at the last EarlyPrepass; unset before the first.

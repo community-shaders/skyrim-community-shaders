@@ -382,6 +382,7 @@ namespace SceneRenderer
 		}
 		std::vector<rhi::PipelineHandle> slotPipelines;
 		std::shared_ptr<Draws::ViewResources> resources;
+		FrameAnchors::Texture ownedTarget;  // IndirectDraws::SetViewOwnedTarget
 		bool setupFailed = false;
 		// Until the first coverage decision, coveredInitially stands in.
 		bool covered = false;

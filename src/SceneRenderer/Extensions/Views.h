@@ -108,6 +108,7 @@ namespace SceneRenderer::Extensions
 		// The shape's string views, and Core's ViewTraits, point into strings owned here.
 		Api::ViewShape shape;
 		std::string name, prefix, blocks, target;
+		std::string pixelDefine;  // keys.pixelDefine, owned
 		std::array<std::string, 5> labels;  // map, tables, latches, blocks, trees
 		Api::ViewShapeLife life = Api::ViewShapeLife::KeepLast;
 		Api::ViewArea area = Api::ViewArea::Target;

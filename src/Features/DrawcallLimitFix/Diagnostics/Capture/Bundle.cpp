@@ -143,7 +143,8 @@ namespace DCLF::Capture
 		constexpr std::pair<CaptureSegment, const char*> kCaptureDclfSegments[] = { { CaptureSegment::ZPrepass, "z_prepass" },
 			{ CaptureSegment::MainOpaque, "main_opaque" }, { CaptureSegment::ShadowView, "shadow_view" }, { CaptureSegment::SkyOcclusion, "sky_occlusion" },
 			{ CaptureSegment::Reflection, "reflection" }, { CaptureSegment::Forward, "forward" }, { CaptureSegment::FirstPersonDepth, "first_person_depth" },
-			{ CaptureSegment::FirstPerson, "first_person" }, { CaptureSegment::WaterMask, "water_mask" }, { CaptureSegment::WaterSurface, "water_surface" } };
+			{ CaptureSegment::FirstPerson, "first_person" }, { CaptureSegment::WaterMask, "water_mask" }, { CaptureSegment::WaterSurface, "water_surface" },
+			{ CaptureSegment::TerrainBake, "terrain_bake" } };
 		constexpr std::size_t kCaptureDclfSegmentCount = std::size(kCaptureDclfSegments);
 		// frames.csv's main opaque pass and sub-range columns: the largest by time over the window.
 		constexpr std::size_t kCaptureTopPasses = 8;

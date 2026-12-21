@@ -277,9 +277,14 @@ namespace SceneRenderer::Draws
 		/**
 		 * @brief Fails the install unless each view set's epochs, in frame order with hosted epochs at their place in the host's list,
 		 * name each of the set's stages (Api::ViewPipelineStages) once and in order. Other view keys may be named: they make nothing.
+		 * An epoch that builds a set's draws itself must copy the set's latched values first: without them its draws read empty lists.
 		 */
 		void CheckViewStages(const Executor& a_state, const Api::FrameSchedule& a_schedule)
 		{
+			for (const auto& epoch : a_schedule.epochs)
+				if (epoch.shape == Api::EpochShape::View && epoch.hostedBy.empty() && epoch.sharesWith.empty() &&
+					(epoch.passes.empty() || epoch.passes.front() != "view.latched-copies"))
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the schedule's epoch {} builds its view set's draws but does not list view.latched-copies first", epoch.id));
 			for (std::uint32_t v = 0; v < Extensions::ViewSetCount(); ++v) {
 				const auto& entry = Extensions::ViewEntryOf(Api::ViewSetAt(v));
 				const auto stages = Api::ViewPipelineStages(entry.shape.pipeline);
