@@ -326,7 +326,12 @@ foreach(FEATURE_PATH ${FEATURE_CONFIG_FILES})
                 else()
                     set(_IN_INFO FALSE)
                 endif()
-            elseif(_IN_INFO AND _LINE MATCHES "^[ \t]*version[ \t]*=[ \t]*([0-9]+)-([0-9]+)-([0-9]+)")
+            elseif(
+                _IN_INFO
+                AND _LINE
+                    MATCHES
+                    "^[ \t]*version[ \t]*=[ \t]*([0-9]+)-([0-9]+)-([0-9]+)"
+            )
                 set(ver_major ${CMAKE_MATCH_1})
                 set(ver_minor ${CMAKE_MATCH_2})
                 set(ver_patch ${CMAKE_MATCH_3})
@@ -367,7 +372,12 @@ foreach(FEATURE_PATH ${FEATURE_CONFIG_FILES})
             else()
                 set(_IN_INFO FALSE)
             endif()
-        elseif(_IN_INFO AND _LINE MATCHES "^[ \t]*(alpha|beta|unreleased)[ \t]*=[ \t]*([a-z0-9]+)[ \t]*([;#].*)?$")
+        elseif(
+            _IN_INFO
+            AND _LINE
+                MATCHES
+                "^[ \t]*(alpha|beta|unreleased)[ \t]*=[ \t]*([a-z0-9]+)[ \t]*([;#].*)?$"
+        )
             string(TOUPPER "${CMAKE_MATCH_1}" _STAGE_KEY)
             set(_STAGE_${_STAGE_KEY} "${CMAKE_MATCH_2}")
         endif()
