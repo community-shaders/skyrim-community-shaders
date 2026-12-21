@@ -228,14 +228,12 @@ float GetEffectiveRoughness(MaterialProperties material)
 #endif
 }
 
+#if defined(CS_PAINT_SHADING)
 float GetSkinScatteringMask(float amount, MaterialProperties material)
 {
-#if defined(CS_PAINT_SHADING)
-	amount *= 1.0 - material.Paint.z;
-#endif
-	// Smallest normal R11G11B10_FLOAT value.
-	return amount < 6.103515625e-5 ? 0.0 : saturate(amount);
+	return amount * (1.0 - material.Paint.z);
 }
+#endif
 
 void ApplyEnvironmentMask(inout IndirectLobeWeights weights, float mask)
 {

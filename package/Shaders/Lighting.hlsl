@@ -3695,10 +3695,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.MotionVectors.zw = float2(0.0, psout.Diffuse.w);
 	psout.Specular = float4(specularColor, psout.Diffuse.w);
 	psout.Albedo = float4(outputAlbedo, psout.Diffuse.w);
-	float reflectionRoughness = material.Roughness;
-#		if defined(CS_PAINT_SHADING)
-	reflectionRoughness = GetEffectiveRoughness(material);
-#		endif
+	float reflectionRoughness = GetEffectiveRoughness(material);
 
 #		if defined(WETNESS_EFFECTS)
 	indirectLobeWeights.specular += wetnessReflectance;
@@ -3725,7 +3722,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (skinEnabled)
 		skinSSSAmount *= skinData.sssParams.z;
 #			endif
+#			if defined(CS_PAINT_SHADING)
 	skinSSSAmount = GetSkinScatteringMask(skinSSSAmount, material);
+#			endif
+	// Smallest normal R11G11B10_FLOAT value.
+	skinSSSAmount = skinSSSAmount < 6.103515625e-5 ? 0.0 : saturate(skinSSSAmount);
 	if (skinSSSAmount > 0.0) {
 		masks2AO = 1.0;
 #			if defined(CS_SKIN_SHADING)
