@@ -39,6 +39,7 @@
 #include "Simulation/Publication.h"
 #include "Simulation/Step.h"
 #include "Scheduling/EngineThreads.h"
+#include "Testing/LodCoverage.h"
 #include "Testing/PageHeapReads.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
@@ -111,6 +112,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	// it logs (Utils/LogTee.h).
 	Util::LogTee::Install();
 	Testing::InstallLogWatcher();
+	Testing::InstallLodCoverage();
 	GraphicsAPI::LogBoot();
 	logger::info("Community Shaders {} | branch: {} | describe: {} | hash: {}{}",
 		Util::GetFormattedVersion(Plugin::VERSION),
