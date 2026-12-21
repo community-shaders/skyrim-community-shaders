@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -37,6 +38,8 @@ namespace SceneRenderer::Api
 		std::uint32_t frame = 0;
 		const SceneTables* tables = nullptr;         // the frame's installed tables
 		const PipelineCatalog* catalog = nullptr;
+		// EpochBefore: what the epoch's execution holds until it retires. Null at every other point.
+		std::vector<std::shared_ptr<const void>>* owners = nullptr;
 	};
 
 	/**

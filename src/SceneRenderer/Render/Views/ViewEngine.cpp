@@ -389,7 +389,22 @@ namespace SceneRenderer
 		Direct::HostedViewCommitted(commit);
 	}
 
-	IndirectDraws::ViewSubmit IndirectDraws::Impl::SubmitDirectViewEpoch(std::uint32_t a_epoch, RenderGraphRuntime::Segment a_segment,
+	namespace
+	{
+		/** @brief Runs a_view's own work at a point of its epoch (EpochBefore, EpochCommit). */
+		void RunEpochWork(Api::ViewSetId a_view, Api::ViewPoint a_point, std::vector<std::shared_ptr<const void>>* a_owners = nullptr)
+		{
+			const auto& work = Extensions::ViewEntryOf(a_view).work[static_cast<std::size_t>(a_point)];
+			if (work.empty())
+				return;
+			const auto& frame = Scene::FrameView::Get();
+			const Api::ViewPointContext context{ frame.SceneStep(), &frame.GetTables(), FrameCatalog(), a_owners };
+			for (const auto run : work)
+				run(context);
+		}
+	}
+
+	IndirectDraws::ViewSubmit IndirectDraws::Impl::SubmitDirectViewEpoch(ViewKind a_view, std::uint32_t a_epoch, RenderGraphRuntime::Segment a_segment,
 		const IndirectDraws::ViewListed& a_listed, std::span<const ViewFace> a_faces)
 	{
 		if (!a_faces.empty() || !EpochCovered(a_epoch))
@@ -400,7 +415,9 @@ namespace SceneRenderer
 			return IndirectDraws::ViewSubmit::NoOwners;
 		bool reached = false;
 		const auto revision = RevisionOf(a_epoch);
+		RunEpochWork(a_view, Api::ViewPoint::EpochBefore, &owners.List());
 		const bool ok = Direct::ExecuteEpoch(a_segment, [&] {
+			RunEpochWork(a_view, Api::ViewPoint::EpochCommit);
 			reached = Direct::FirstPersonColourReached();
 			if (revision && revision.recordings && !revision.recordings->recordings.empty())
 				SubmitRevisionRecording(a_epoch, *revision.recordings, 0);
@@ -437,7 +454,7 @@ namespace SceneRenderer
 		}
 		// In CPU mode the only epoch of its own is first person's colour, which draws what the first-person depth pass culled.
 		if (Direct::CpuFrame())
-			return impl->SubmitDirectViewEpoch(epoch, epochs.segments[a_epoch], a_listed, a_faces);
+			return impl->SubmitDirectViewEpoch(a_view, epoch, epochs.segments[a_epoch], a_listed, a_faces);
 		// Trust the selected revision, because coverage was decided before the engine drew.
 		const auto revision = impl->RevisionOf(epoch);
 		if (!revision)
@@ -460,7 +477,9 @@ namespace SceneRenderer
 		std::uint32_t drawn = 0;
 		// First person's forward part is drawn by the CPU, and its run is handed to the epoch's late pass ahead of execution.
 		const bool handedOff = a_faces.empty() && TraitsOf(a_view).forwardPart && Direct::FirstPersonColourReached();
+		RunEpochWork(a_view, Api::ViewPoint::EpochBefore, &owners.List());
 		const bool ok = RenderGraphRuntime::Get().ExecuteEpoch(epochs.segments[a_epoch], [&](org::RenderGraph&) {
+			RunEpochWork(a_view, Api::ViewPoint::EpochCommit);
 			if (!a_faces.empty())
 				drawn = impl->CommitView(*shape, a_faces, a_listed.inputs, trees ? &rows : nullptr);
 			else if (const auto frame = revision.shape->Value<ViewFrame>(); frame && frame->latch) {
