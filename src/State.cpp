@@ -20,6 +20,7 @@
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedMaterials.h"
 #include "Features/HDRDisplay.h"
+#include "Features/HairSpecular.h"
 #include "Features/InteriorSun.h"
 #include "Features/LinearLighting.h"
 #include "Features/PerformanceOverlay.h"
@@ -106,10 +107,14 @@ void State::DispatchSceneTransitions()
 void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
 {
 	constexpr auto additiveLighting = static_cast<uint32_t>(ExtraShaderDescriptors::AdditiveLighting);
-	permutationData.ExtraShaderDescriptor &= ~additiveLighting;
+	constexpr auto hairNormalFlow = static_cast<uint32_t>(ExtraShaderDescriptors::HairNormalFlow);
+	permutationData.ExtraShaderDescriptor &= ~(additiveLighting | hairNormalFlow);
 
 	if (!a_pass || !a_pass->geometry)
 		return;
+
+	if (HairSpecular::HasNormalFlow(a_pass->shaderProperty))
+		permutationData.ExtraShaderDescriptor |= hairNormalFlow;
 
 	auto* alphaProperty = a_pass->geometry->GetGeometryRuntimeData().alphaProperty.get();
 	if (alphaProperty && alphaProperty->GetAlphaBlending() &&
