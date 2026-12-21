@@ -36,6 +36,17 @@ namespace DCLF::ShadowCameras
 	struct Planes;
 }
 
+namespace org
+{
+	class RenderPass;
+}
+
+namespace SceneRenderer::Api
+{
+	class PassContext;
+	class ViewPointContext;
+}
+
 namespace DCLF::Features::MenuViews::Scenes
 {
 	enum class View : std::uint8_t
@@ -48,6 +59,9 @@ namespace DCLF::Features::MenuViews::Scenes
 		// The world's membrane passes (the main pass's membrane group, FUN_1414b3d50): enchantment glows, hit shaders, Detect Life. CS
 		// computes them too (Native::RenderWorldMembranes), because DCLF's objects never reach the engine's accumulator.
 		WorldMembrane,
+		// The same passes on the first-person arms and what they hold, between first person's opaque and blended draws (the first-person
+		// accumulator's membrane group). A pass of DCLF's first-person colour epoch draws them, so this view has no client of its own.
+		FirstPersonMembrane,
 		Count
 	};
 
@@ -56,6 +70,9 @@ namespace DCLF::Features::MenuViews::Scenes
 	 * (RecipeTable.h). The game draws one; plugins draw more, such as a character under the movie and the item over it.
 	 */
 	inline constexpr std::uint32_t kMenuScenePlaces = 3;
+
+	/** @brief Whether a_view draws scene objects into the game's world, not a menu's own scene. */
+	constexpr bool DrawsInWorld(View a_view) { return a_view == View::WorldMembrane || a_view == View::FirstPersonMembrane; }
 
 	/** @brief The view's name for logs and client ids. */
 	const char* NameOf(View a_view);
@@ -298,6 +315,10 @@ namespace DCLF::Features::MenuViews::Scenes
 			// The local map's draws (SampleLocalMapInputs), lit in the engine's own units: no previous camera (FrameBuffer c16-c19 and c41 zero, PreviousWorld from a zero
 			// eye), the sun as the only light, and the land's descriptor bits as the engine's local map passes carry them.
 			bool localMap = false;
+			// A view of the world (DrawsInWorld): the FrameBuffer (b12) rows its objects' own draws read, which must outlive the call, and
+			// their viewport, with no depth bias in its range.
+			std::span<const std::byte> frameBlock;
+			Family::Viewport viewport;
 			// The scene node's shadow lights' dimmers as MistMenu's shadow render sets them (ShadowLightDimmers); empty outside scheme 4.
 			std::vector<std::pair<const RE::BSLight*, float>> shadowDimmers;
 		};
@@ -596,8 +617,15 @@ namespace DCLF::Features::MenuViews::Scenes
 		 */
 		void RenderWorldMembranes();
 
-		/** @brief At install: native's game half copies the world membranes into the frame ticket (TicketPart::WorldMembranes). */
-		void RegisterWorldMembranesCapture();
+		/**
+		 * @brief The first-person view's membrane passes, computed from what its epochs draw with: the first-person camera and depth range,
+		 * and the parts its set holds. Render thread, before its colour epoch is submitted (ViewPoint::EpochBefore); the epoch holds
+		 * what they read.
+		 */
+		void RenderFirstPersonMembranes(const Api::ViewPointContext& a_context);
+
+		/** @brief At install: the game half copies the world's and first person's membranes into the frame ticket (TicketPart::Membranes). */
+		void RegisterMembranesCapture();
 
 		/**
 		 * @brief UI3DSceneManager::Render (AE 52727) by CS: its update half (lights, the root's update, the
@@ -632,6 +660,16 @@ namespace DCLF::Features::MenuViews::Scenes
 		 * when submitted.
 		 */
 		bool Hand(std::shared_ptr<Run> a_run);
+
+		/** @brief Graph build: the pass of the first-person colour epoch that draws the staged run. Null without the view's resources. */
+		std::shared_ptr<org::RenderPass> MakeFirstPersonPass(const Api::PassContext& a_context);
+		/**
+		 * @brief Render thread, before the first-person colour epoch is submitted: a_run is what its commit takes, null for no draws.
+		 * a_owners hold what it reads.
+		 */
+		void StageFirstPerson(std::shared_ptr<Run> a_run, std::vector<std::shared_ptr<const void>>& a_owners);
+		/** @brief Inside the first-person colour epoch's commit: writes the staged run's latch and opens its draws, or draws nothing without one. */
+		void CommitFirstPerson(const Api::ViewPointContext& a_context);
 		std::string Status();
 	}
 }

@@ -14,6 +14,6 @@ namespace DCLF::Features::MenuViews
 {
 	Api::Feature Feature();
 
-	/** @brief The world's membrane passes at the main pass's membrane group (MenuScenesNative.cpp, RenderWorldMembranes). Render thread. */
+	/** @brief The world's membrane passes at the main pass's membrane group (MenuScenesMembranes.cpp, RenderWorldMembranes). Render thread. */
 	void DrawWorldMembranes();
 }

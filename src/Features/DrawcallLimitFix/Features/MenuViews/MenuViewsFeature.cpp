@@ -1,10 +1,12 @@
 // MenuViews: the detours that put CS's menu scenes in place of the engine's renders (graph mode).
 
+#include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/Scaleform/Scaleform.h"
 
+#include "SceneRenderer/Api/Passes.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
 #include "SceneRenderer/Settings/Switches.h"
 
@@ -55,11 +57,18 @@ namespace DCLF::Features::MenuViews
 													   Menu3DRender::func.address() != 0, LocalMapRender::func.address() != 0));
 		}
 
-		void Install(Api::InstallContext&)
+		// first-person.membranes: the shells on the arms and what they hold, in first person's colour epoch.
+		constexpr Api::PassDef kFirstPersonMembranes{ .key = "first-person.membranes", .passName = "{view}.membranes", .kind = Api::PassKind::Render,
+			.make = &Scenes::SceneDraws::MakeFirstPersonPass, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true };
+
+		void Install(Api::InstallContext& a_context)
 		{
 			// The frame may render on CS's render thread, so the game half copies the scene graph and the effect data into the frame
-			// ticket (TicketPart::WorldMembranes).
-			Scenes::Native::RegisterWorldMembranesCapture();
+			// ticket (TicketPart::Membranes).
+			Scenes::Native::RegisterMembranesCapture();
+			a_context.RegisterPass(kFirstPersonMembranes);
+			a_context.RegisterViewWork({ .view = FirstPerson::gView, .point = Api::ViewPoint::EpochBefore, .run = &Scenes::Native::RenderFirstPersonMembranes });
+			a_context.RegisterViewWork({ .view = FirstPerson::gView, .point = Api::ViewPoint::EpochCommit, .run = &Scenes::SceneDraws::CommitFirstPerson });
 			InstallSceneHooks();
 			Family::AddSetup("menu scenes", &Scenes::SceneDraws::Setup);
 		}

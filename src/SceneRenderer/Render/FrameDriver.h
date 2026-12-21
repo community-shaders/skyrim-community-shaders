@@ -48,7 +48,7 @@ namespace SceneRenderer
 		AnimatedFades,  // the animation job's fade updates (Features/Fades/FadeWriters.cpp)
 		FirstPerson,  // the first-person latch and skeleton walk (Features/FirstPerson/FirstPersonView.cpp)
 		Portals,      // the main camera's portal programs (Features/Portals/PortalsFeature.cpp)
-		WorldMembranes,  // the shader effects' membrane geometry (Features/MenuViews/MenuScenesNative.cpp)
+		Membranes,  // the shader effects' membrane geometry, the world's and first person's (Features/MenuViews/MenuScenesMembranes.cpp)
 		Precipitation,   // the rain and snow geometry (Features/Precipitation/PrecipitationNative.cpp)
 		Count
 	};

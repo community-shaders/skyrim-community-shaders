@@ -193,7 +193,7 @@ namespace SceneRenderer
 		std::uint32_t CommitView(const ViewFrame& a_shape, std::span<const ViewFace> a_faces, std::uint32_t a_inputs, const ViewFamilyRows* a_rows);
 		// CPU mode. A hosted epoch's committed view is posted for the depth site to draw.
 		void PostHostedView(ViewKind a_view, std::uint32_t a_epoch, std::span<const ViewFace> a_faces);
-		IndirectDraws::ViewSubmit SubmitDirectViewEpoch(std::uint32_t a_epoch, RenderGraphRuntime::Segment a_segment, const IndirectDraws::ViewListed& a_listed,
+		IndirectDraws::ViewSubmit SubmitDirectViewEpoch(ViewKind a_view, std::uint32_t a_epoch, RenderGraphRuntime::Segment a_segment, const IndirectDraws::ViewListed& a_listed,
 			std::span<const ViewFace> a_faces);
 		/**
 		 * @brief Commits a hosted view epoch into its host's current commit. Only valid from inside the host's commit.

@@ -136,7 +136,7 @@ All paths are under `src/`.
 |---|---|---|
 | Frame ticket | `SceneRenderer/Render/FrameTicket.h` | The game half's product: frame globals, scene step, installed frame, late-pose plan, sampling sequence, ticket parts, the scene fragment. |
 | Game half and render half | `SceneRenderer/Render/FrameDriver.{h,cpp}` | `GameFrameStart` (game), `BeginFrame` (render), `GameHalfEnd`, `TicketSuperseded`. |
-| Ticket parts | `FrameDriver.h` `TicketPart`, `RegisterTicketPart`, `TicketPartOf` | WaterScene, SkyRoot, Fades, AnimatedFades, FirstPerson, Portals, WorldMembranes, Precipitation. A part may have a fold for skipped tickets. |
+| Ticket parts | `FrameDriver.h` `TicketPart`, `RegisterTicketPart`, `TicketPartOf` | WaterScene, SkyRoot, Fades, AnimatedFades, FirstPerson, Portals, Membranes, Precipitation. A part may have a fold for skipped tickets. |
 | Frame values producer | `SceneRenderer/Gpu/FrameValues.{h,cpp}`, `Api/FrameValues.h` | `KickSample` per ticket on the game half; `Kick` per render on the render side; staged records applied in ticket order; `perRender` pools. |
 | Scene state per half | `SceneRenderer/Scene/FrameView/` | `InstalledFrame` copied per ticket and adopted per render; `SceneStep`, `RenderSerial`. |
 | Shadow light set | `Features/Shadows/Native/LightSet.{h,cpp}` | Captured shadow lights, boards and portal context; the render side reads only this. |

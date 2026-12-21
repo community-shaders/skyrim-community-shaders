@@ -17,6 +17,8 @@ namespace SceneRenderer::Api
 		DepthCommitted,            // inside the depth commit, before its epoch is submitted, or after the depth epoch if it did not commit
 		DepthSubmitted,            // after the depth epoch was submitted, for views with an epoch of their own there
 		FrameStartGame,            // the game half's frame start (engine reads; values go to the render half in a ticket part)
+		EpochBefore,               // before a view's epoch of its own (not a hosted one) is submitted: that view's work alone
+		EpochCommit,               // inside that epoch's commit, whose run is CurrentRun: that view's work alone
 		Count,
 	};
 

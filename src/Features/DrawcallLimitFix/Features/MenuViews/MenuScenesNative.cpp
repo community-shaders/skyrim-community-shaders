@@ -1364,7 +1364,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			a_draw.colourCount = 0;
 			// After the upscale kMAIN stands for the display-sized DisplayColour, and with the world at the render size the motion vectors
 			// and normals are smaller: those outputs are left unbound. Nothing reads them there, as TAA is off around the UI.
-			const bool worldOutputsOff = a_view != View::WorldMembrane && ::RenderGraph::Frame::Vars::WorldAtRender();
+			const bool worldOutputsOff = !DrawsInWorld(a_view) && ::RenderGraph::Frame::Vars::WorldAtRender();
 			for (std::uint32_t i = 0; i < (std::min)(a_outputs, kMaxColours); ++i) {
 				if (a_targets[i] < 0)
 					break;
@@ -1548,11 +1548,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (a_cached != ~0u)
 				return a_cached;
 			float rows[kFrameRows][4]{};
-			// The world's draws read the frame's own block: its jitter and previous camera are the world pass's.
-			if (a_run.view == View::WorldMembrane) {
-				static_assert(sizeof(globals::FrameBuffer) == kFrameBytes, "the per-frame block is 45 rows");
-				std::memcpy(rows, &Snapshot::FrameCamera::Main().data, kFrameBytes);
-			} else
+			// A world view's draws read the block of the pass they lie on: its jitter and previous camera.
+			if (DrawsInWorld(a_run.view))
+				std::memcpy(rows, a_in.frameBlock.data(), kFrameBytes);
+			else
 				FrameRows(a_in, rows);
 			a_cached = a_run.Append(std::as_bytes(std::span<const float[4]>(rows, kFrameRows)));
 			return a_cached;
@@ -1727,8 +1726,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			c.effectRadius = a_facts ? a_facts->radius : a_geometry.worldBound.radius;
 			c.baseTextureIsWorking = permutation.baseTextureIsWorking;
 			c.renderToUI = permutation.renderToUI;
-			// A world membrane is drawn inside Main::RenderWorld: InWorld stays set, and Linear Lighting's RenderToUI is the menus' only.
-			if (a_run.view == View::WorldMembrane) {
+			// A world view is drawn inside Main::RenderWorld or RenderFirstPersonView: InWorld stays set, and Linear Lighting's RenderToUI
+			// is the menus' only.
+			if (DrawsInWorld(a_run.view)) {
 				c.descriptors[2] |= globals::state->permutationData.ExtraShaderDescriptor & static_cast<std::uint32_t>(State::ExtraShaderDescriptors::InWorld);
 				c.renderToUI = 0;
 			}
@@ -1781,13 +1781,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				PlacePositions(draw, a_run, c);
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const EffectSceneConstants, 1>(&c, 1)));
 			}
-			// A world draw takes the world pass's viewport: the render size and the depth window it draws in. The driver's RenderWorld writes
-			// no shadow state, so its viewport comes from CS's frame.
-			namespace WorldPass = ::RenderGraph::Engine::Native::WorldPass;
-			if (a_run.view != View::WorldMembrane)
+			if (DrawsInWorld(a_run.view)) {
+				draw.viewport = a_in.viewport;
+				draw.viewport.depthRange[1] -= Family::DepthBiasViewportOffset(a_state.depthBias);
+			} else
 				draw.viewport = MenuViewport(a_targets[0], a_state);
-			else
-				draw.viewport = Family::FrameViewport(kMainTarget, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), a_state.depthBias, WorldPass::InShiftWindow());
 			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail, a_facts);
 		}
 	}
@@ -1801,10 +1799,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		DrawState state;
 		if (!MembraneStateOf(a_facts, a_closestPoint, state))
 			return "a membrane blend pair its setup leaves as it finds it";
-		// The world's membranes draw after the deferred composite, where nothing reads the stencil they would write.
-		if (a_run.view == View::WorldMembrane) {
+		// A world view draws after the deferred composite, where nothing reads the stencil its membranes would write.
+		if (DrawsInWorld(a_run.view))
 			state.stencil = 0;
-		}
 		return AddEffect(a_in, *a_facts.geometry, result, state, a_targets, a_run, a_frame, a_detail, a_copied ? &a_facts : nullptr);
 	}
 
