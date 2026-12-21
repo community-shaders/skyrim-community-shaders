@@ -177,12 +177,12 @@ VS_OUTPUT main(VS_INPUT input)
 #	if defined(EM_LOD_TERRAIN_VS)
 	{
 		// LOD meshes carry simplified, rounded heights, so where they meet the loaded cells their edge steps away from
-		// the loaded land's. A vertex near the loaded cells takes its height from the LAND data (LodTerrainSnap), so a
+		// the loaded land's. A vertex near the camera takes its height from the LAND data (LodTerrainSnap), so a
 		// boundary vertex on the 128-unit LAND grid lands on the loaded land's edge. The vanilla drop below still sinks
 		// the vertices inside the loaded cells. Utility.hlsl mirrors this for the depth prepass.
 		// shortcut: between LOD edge vertices coarser than the grid the LOD edge stays a chord of the loaded land's;
 		// add a skirt if those slivers show.
-		inputPosition.z += LodTerrainSnap(mul(World, inputPosition).xyz, HighDetailRange) * rcp(World[2][2]);
+		inputPosition.z += LodTerrainSnap(mul(World, inputPosition).xyz) * rcp(World[2][2]);
 	}
 #	endif
 #	if defined(LODLANDNOISE) || defined(LODLANDSCAPE)
