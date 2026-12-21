@@ -61,6 +61,8 @@ namespace RenderGraph::Engine::Scaleform
 			std::unordered_map<const RE::GTexture*, std::uint32_t> textures;
 			std::shared_ptr<const UiStream> stream;
 			std::size_t cursor = 0;
+			// The target the replayed frame left bound (ReplaySnapshotUi's a_target), or kNONE to read the engine's shadow state.
+			RE::RENDER_TARGET target = RE::RENDER_TARGET::kNONE;
 		};
 
 		Replay& Replayer()
@@ -94,7 +96,7 @@ namespace RenderGraph::Engine::Scaleform
 					// shadow state that names none.
 					DisplayTargets engine;
 					if (c.c) {
-						switch (ReadEngineTargets(engine, true)) {
+						switch (ReadEngineTargets(engine, true, a_replay.target)) {
 						case EngineTargets::Read:
 							targets = &engine;
 							break;
@@ -1521,13 +1523,13 @@ namespace RenderGraph::Engine::Scaleform
 		return RecordOnlyFrame(a_snapshot);
 	}
 
-	void ReplaySnapshotUi(const Snapshot::FrameSnapshot& a_snapshot)
+	void ReplaySnapshotUi(const Snapshot::FrameSnapshot& a_snapshot, RE::RENDER_TARGET a_target)
 	{
 		if (!FrameAnchors::IsRenderOwner())
 			RenderGraph::Fatal("Scaleform", "the UI point's replay off the render owner");
 		const UiPoint point;
 		// DrawInterface's binds before its displays: no bound target means kMAIN. The record-only stream reads the targets here.
-		if (auto* shadow = globals::game::shadowState) {
+		if (auto* shadow = globals::game::shadowState; shadow && a_target == RE::RENDER_TARGET::kNONE) {
 			auto& rss = shadow->GetRuntimeData();
 			if (static_cast<std::int32_t>(rss.renderTargets[0]) == -1) {
 				rss.renderTargets[0] = static_cast<std::remove_cvref_t<decltype(rss.renderTargets[0])>>(RE::RENDER_TARGET::kMAIN);
@@ -1541,6 +1543,7 @@ namespace RenderGraph::Engine::Scaleform
 		auto& replay = Replayer();
 		// The replay starts from the stream's header, a repeated render's too.
 		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Render, std::exchange(replay.stream, nullptr));
+		replay.target = a_target;
 		RunReplay(stream);
 	}
 

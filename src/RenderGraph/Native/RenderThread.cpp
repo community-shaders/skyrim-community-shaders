@@ -686,6 +686,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 		Scene::RecordRouted(payload->prepared);
 		StallProbe::MarkRender(StallProbe::RenderMark::Recorded);
 		part.emplace(StallProbe::RenderPart::Interface);
+		// The interface's target: a routed frame is a world frame, whose chain ends in kFRAMEBUFFER. So does volumetric lighting's copy.
+		constexpr auto uiTarget = RE::RENDER_TARGET::kFRAMEBUFFER;
 		if (engineCode) {
 			lock(renderer);
 			if (payload->volumetricLighting) {
@@ -700,14 +702,14 @@ namespace RenderGraph::Engine::Native::RenderThread
 				const auto redirect = InterfaceRedirect();
 				(redirect ? redirect : drawInterface.get())(RE::UI::GetSingleton());
 			} else
-				Scaleform::ReplaySnapshotUi(*snapshot);
+				Scaleform::ReplaySnapshotUi(*snapshot, uiTarget);
 			part.emplace(StallProbe::RenderPart::End);
 			PresentHooks::Adopt();
 			EndWait::Entered();
 			end(renderer);
 			release(renderer);
 		} else {
-			Scaleform::ReplaySnapshotUi(*snapshot);
+			Scaleform::ReplaySnapshotUi(*snapshot, uiTarget);
 			part.emplace(StallProbe::RenderPart::End);
 			PresentHooks::Adopt();
 			// Renderer::End without the lock. Its body touches only render-owned memory: its frame timer, bLockFramerate's wait, the
