@@ -279,6 +279,9 @@ namespace Raindrop
 		const float cell = GustCell * scale;
 		const float lifetime = GustLifetime * scale;
 		const int2 home = int2(floor(air / cell));
+		// The particle pass has no view ray. Keep both sides of the select finite.
+		const float rayLengthSq = dot(rayDirection, rayDirection);
+		const float2 ray = rayDirection * rsqrt(rayLengthSq > 0.0 ? rayLengthSq : 1.0);
 		float2 sheets = 0.0;
 		// A loop, not unrolled: unrolled, the curtain trace's two calls inline 18 copies and take minutes to compile
 		[loop] for (uint searched = 0; searched < 9; ++searched)
@@ -313,7 +316,7 @@ namespace Raindrop
 			const float footShare = 1.0 / (1.0 + 1.1 * foot);
 			// Spread over the ray stretch's crossing of the sheet, and at least the pixel's width. Widening a Gaussian
 			// and lowering its peak by the same ratio keeps its integral
-			const float crossing = any(rayDirection != 0.0) ? blur * abs(dot(normalize(rayDirection), along)) : blur;
+			const float crossing = rayLengthSq > 0.0 ? blur * abs(dot(ray, along)) : blur;
 			const float spread = sqrt(crossing * crossing + footprint * footprint);
 			const float thickness = sqrt(sharpThickness * sharpThickness + spread * spread);
 			float profile = exp(-depth * depth / (thickness * thickness)) * sharpThickness / thickness;
