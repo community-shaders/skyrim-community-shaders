@@ -93,8 +93,8 @@ namespace SkinPaint
 				if (e3 != std::errc{} || c == end || *c != ':')
 					return {};
 				uint16_t count{};
-				auto [last, e4] = std::from_chars(c + 1, end, count);
-				if (e4 != std::errc{} || last != end || occurrence >= count || count > 4096)
+				auto [countEnd, e4] = std::from_chars(c + 1, end, count);
+				if (e4 != std::errc{} || countEnd != end || occurrence >= count || count > 4096)
 					return {};
 				return LayerID{ Part::Tint, occurrence, false, static_cast<uint8_t>(type), count, asset };
 			}
