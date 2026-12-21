@@ -85,7 +85,7 @@ bool Flowmap::FindFlowmaps(std::vector<std::filesystem::path>& paths)
 	const fs::directory_iterator end;
 	for (; !ec && entry != end; entry.increment(ec)) {
 		// Only generated atlases are candidates, so a stray or hand-renamed file never blocks reuse or gets deleted.
-		if (!WaterFlowmapLayout::ParseFilename(entry->path().filename().string(), kMaxCellRadius))
+		if (!WaterFlowmapLayout::ParseFilename(Util::PathHelpers::ToUtf8(entry->path().filename()), kMaxCellRadius))
 			continue;
 		if (entry->is_regular_file(ec))
 			paths.push_back(entry->path());

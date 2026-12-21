@@ -120,7 +120,7 @@ file_common_defines:
             - CLOUD_SHADOWS
             - WATER_EFFECTS
             - SSS
-            - RAIN_REFRACTION
+            - REAL_RAIN
         VSHADER:
             - IBL
             - DYNAMIC_CUBEMAPS
@@ -133,7 +133,7 @@ file_common_defines:
             - CLOUD_SHADOWS
             - WATER_EFFECTS
             - SSS
-            - RAIN_REFRACTION
+            - REAL_RAIN
         CSHADER: []
     Effect.hlsl:
         PSHADER:
@@ -2331,7 +2331,7 @@ shaders:
                   - CLOUD_SHADOWS
                   - WATER_EFFECTS
                   - SSS
-                  - RAIN_REFRACTION
+                  - REAL_RAIN
               entries:
                   - entry: Particle:Pixel:0
                     defines: []
@@ -2369,7 +2369,7 @@ shaders:
                   - CLOUD_SHADOWS
                   - WATER_EFFECTS
                   - SSS
-                  - RAIN_REFRACTION
+                  - REAL_RAIN
               entries:
                   - entry: Particle:Vertex:0
                     defines: []
@@ -14349,6 +14349,17 @@ shaders:
                   - entry: Lighting:Pixel:C000001
                     defines:
                         - TREE_ANIM
+                  - entry: Lighting:Pixel:B108001
+                    defines:
+                        - PROJECTED_UV
+                        - DO_ALPHA_TEST
+                        - MULTI_LAYER_PARALLAX
+                        - ENVMAP
+                  - entry: Lighting:Pixel:B008001
+                    defines:
+                        - PROJECTED_UV
+                        - MULTI_LAYER_PARALLAX
+                        - ENVMAP
                   - entry: Lighting:Pixel:B100001
                     defines:
                         - DO_ALPHA_TEST
@@ -15185,6 +15196,19 @@ shaders:
                   - entry: Lighting:Pixel:C000011
                     defines:
                         - TREE_ANIM
+                        - DEFERRED
+                  - entry: Lighting:Pixel:B108011
+                    defines:
+                        - PROJECTED_UV
+                        - DO_ALPHA_TEST
+                        - MULTI_LAYER_PARALLAX
+                        - ENVMAP
+                        - DEFERRED
+                  - entry: Lighting:Pixel:B008011
+                    defines:
+                        - PROJECTED_UV
+                        - MULTI_LAYER_PARALLAX
+                        - ENVMAP
                         - DEFERRED
                   - entry: Lighting:Pixel:B100011
                     defines:
@@ -17051,6 +17075,12 @@ shaders:
                         - VC
                         - PROJECTED_UV
                         - TREE_ANIM
+                  - entry: Lighting:Vertex:B008001
+                    defines:
+                        - VC
+                        - PROJECTED_UV
+                        - MULTI_LAYER_PARALLAX
+                        - ENVMAP
                   - entry: Lighting:Vertex:B000001
                     defines:
                         - VC
@@ -17080,6 +17110,11 @@ shaders:
                   - entry: Lighting:Vertex:8000
                     defines:
                         - PROJECTED_UV
+                  - entry: Lighting:Vertex:B008000
+                    defines:
+                        - PROJECTED_UV
+                        - MULTI_LAYER_PARALLAX
+                        - ENVMAP
                   - entry: Lighting:Vertex:B000000
                     defines:
                         - MULTI_LAYER_PARALLAX

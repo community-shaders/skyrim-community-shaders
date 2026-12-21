@@ -3,7 +3,7 @@
 #include "D3D11StateBackup.h"
 #include "Editor/Effects11Editor.h"
 #include "Features/Effects11.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Globals.h"
 #include "Menu.h"
 #include "Overlays/PresetOverlays.h"
@@ -158,8 +158,8 @@ void EffectManager::Apply()
 	// Overlays must be read before compiling, since #define values are taken from them while preprocessing
 	Overlays::Manager::GetSingleton().LoadFiles();
 	Overlays::Manager::GetSingleton().ClearCompiledDefines();
-	if (auto& rainRefraction = globals::features::rainRefraction; rainRefraction.loaded)
-		rainRefraction.LoadPresetRaindrops(PresetManager::GetSingleton().GetENBSeriesPath());
+	if (auto& realRain = globals::features::realRain; realRain.loaded)
+		realRain.LoadPresetRaindrops(PresetManager::GetSingleton().GetENBSeriesPath());
 
 	enbDepthOfField.Apply();
 	enbBloom.Apply();
