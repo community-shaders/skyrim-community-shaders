@@ -181,6 +181,8 @@ The shipped configs:
 | `sched-census` | the CPU scheduling census: standing still (from 20 s after the scene is set, past the driver's compile burst), a steady look turn and the stall-walk route, uncapped frame rate, with `run.census` and the stall probe on (see Census); compose it, `native-vulkan+sched-census`, `guest+sched-census`, `d3d11+sched-census`; uncapped updates with `--set 'saved_settings.Advanced={"Update Rate Cap"=0}'`, fewer CPUs with `--set run.affinity=4` |
 | `sched-invariant` | the invariant's limits for the census (`expect.sched`: I-1 and I-2); compose it after `sched-census` |
 | `tree-pan` | Nature of the Wild Lands' animated trees from the hills south of Riverwood, with `fTreesMidLODSwitchDist` at 8300 so far trees take their LOD child, while the first-person camera sweeps left and right; a recording flicker watch, then a capture whose trees in view must each have a depth draw (`expect.capture_drawn`); compose it, `native-vulkan+tree-pan`, `native-d3d12+tree-pan`, `guest+tree-pan` |
+| `nwl-leaves` | Nature of the Wild Lands' base trees (BSLeafAnimNode roots, Tree_Anim leaves, alpha test only) at a user report's spot in Tamriel: the save's main-menu boxes answered, two shots and a capture whose leaves must be cut out in the depth pass (`expect.capture_cutout`); turn the Animations addon off, `guest+nwl-leaves --set 'game.mods_off=["Skyrim Engine Telemetry","Nature of the Wild Lands - Animations MESHES","Nature of the Wild Lands - Animations Addon"]'` |
+| `nwl-leaves-noteleport` | `nwl-leaves` without the `cow`: the player moves from the save to the trees, so their cells attach in play and no teleport sets the engine's fade switches, as when a player loads and walks; same mods_off and checks |
 | `latency-look` | look latency: the `look` command (mouse counts added at the input poll, background-safe) steps and turns in third and first person, pinned scene; with `--set env.CS_STALL_PROBE=1`, `stall.py` prints the chain from the input poll to the Present and each step to its first turned Present; compose it, `native-vulkan+latency-look`, add `cap30` |
 | `camfix` | Camera Latency Fix on (a Beta core feature, off by default) with early poll and late look; compose it after a scenario, `native-vulkan+latency-look+camfix`; `--set 'saved_settings.Camera Latency Fix.LateLook=false'` leaves the early poll alone. The `look` command's counts (`<x>[,<y>]`, `step:<x>[,<y>]`) go through its input tap, so late look sees them as the game does, and `stall.py` also times each step to the first Present whose drawn camera turned |
 | `camfix-turn` | late look while turning: a steady `look` turn with bursts mid-turn and at the stop, third then first person, then pitch steps; look at the bursts (arms locked to the screen, no jitter or snap-back at the stop); compose it, `native-vulkan+camfix-turn+camfix+cap30` |
@@ -399,6 +401,23 @@ min_open = 50           # the fewest in view, so a camera looking elsewhere fail
 - Guest captures have no slot table (`shadows/slots.txt`), so the check is skipped there and the summary says so.
 - The summary adds `capture: <missing> of <in view> in view undrawn`, and `result.json`'s `capture_drawn` has the counts and
   up to five missing slots.
+
+### Cut-out objects in a capture
+
+`expect.capture_cutout` fails a passed run whose newest DCLF capture shows alpha-tested objects drawn as solid cards in the
+GPU-driven depth pass (`cstest/capturecutout.py`). The run needs a `capture` step.
+
+```toml
+[expect.capture_cutout]
+name = "leaves"      # the alpha-tested objects whose own node has this name
+max_interior = 0.75  # the largest share of an object's pixels with the same draw on all four sides
+min_pixels = 2000    # the fewest pixels an object must cover to be judged
+min_objects = 3      # the fewest objects judged, so a camera looking elsewhere fails
+```
+
+- Cut-out leaves leave holes and ragged edges, so their interior share stays low (0.1 to 0.5 at nwl-leaves' spot); a card
+  whose alpha test was lost covers whole triangles and measures over 0.9.
+- The summary adds `cut-out: <solid> of <judged> solid, worst interior <share>`.
 
 ### Bursts and flicker
 
