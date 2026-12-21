@@ -53,7 +53,8 @@ namespace DCLF::Features::TreeLod
 				s[3] = hidden ? 0 : data.scale;
 				s[4] = toHalf(cosine(toFloat(data.rotZ)));
 				s[5] = toHalf(sine(toFloat(data.rotZ)));
-				s[6] = data.alpha;
+				// The alpha is what the full tree's fade-in left. With allVisible there is no full tree, and nothing has set it back.
+				s[6] = a_allVisible ? one : data.alpha;
 				s[7] = one;
 			}
 		}
