@@ -405,6 +405,9 @@ namespace SceneRenderer::Direct
 			const bool volumetric = (a_lane.flags & kLaneVolumetricOnly) != 0;
 			if (((a_view.cullFlags & Draws::kCullCastersOnly) && volumetric) || ((a_view.cullFlags & Draws::kCullVolumetricOnly) && !volumetric))
 				return true;
+			// As BuildDrawsCS: a sun view the frame has drop casters by feature bits.
+			if (((a_lane.flags & kLaneSunCasterExclusionMask) >> kLaneSunCasterExclusionShift) & a_view.excludedFeatureBits)
+				return true;
 			if ((a_view.cullFlags & Draws::kCullSunEntry) && a_view.sunEntryCount && a_lane.object < a_frame.sunEntry.size()) {
 				const auto& entry = a_frame.sunEntry[a_lane.object];
 				const float grown[4]{ entry[0], entry[1], entry[2], entry[3] + a_view.planeMargin };
@@ -953,6 +956,7 @@ namespace SceneRenderer::Direct
 		view.planeMargin = a_latch.cullEye[3];
 		ApplyPlaneMargin(view);
 		view.minCasterRadius = a_latch.minCasterRadius;
+		view.excludedFeatureBits = a_latch.viewExcludedFeatureBits;
 		if (a_latch.cullFlags & Draws::kCullSphere)
 			view.reachSphere = { a_latch.cullPlanes[5][0], a_latch.cullPlanes[5][1], a_latch.cullPlanes[5][2], a_latch.cullPlanes[5][3] + view.planeMargin };
 		view.cullEye = { a_latch.cullEye[0], a_latch.cullEye[1], a_latch.cullEye[2] };

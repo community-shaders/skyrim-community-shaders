@@ -50,8 +50,11 @@ namespace SceneRenderer::Extensions
 		if (!a_reference)
 			return rules.factsNone;
 		std::uint32_t facts = 0;
-		for (std::uint32_t f = 0; f < rules.factCount; ++f)
-			facts |= rules.facts[f].sample(*a_reference) ? 1u << f : 0u;
+		for (std::uint32_t f = 0; f < rules.factCount; ++f) {
+			const auto& fact = rules.facts[f];
+			const std::uint32_t value = fact.value ? fact.value(*a_reference) & ((1u << fact.width) - 1u) : (fact.sample(*a_reference) ? 1u : 0u);
+			facts |= value << fact.first;
+		}
 		return facts;
 	}
 
@@ -71,6 +74,46 @@ namespace SceneRenderer::Extensions
 		for (std::uint32_t i = 0; i < rules.objectFlagCount; ++i)
 			flags |= rules.objectFlags[i].applies(a_view) ? rules.objectFlags[i].objectFlag : 0u;
 		return flags;
+	}
+
+	namespace
+	{
+		std::uint32_t frameSunCasterExclusions = 0;  // render thread
+		bool sunWindowClip = false;  // render thread
+		bool sunWindowMapsPending = false;  // render thread
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> frameCasterClipTextures;  // render thread: slot, heap index
+		std::vector<std::string_view> sunCasterClipIds;  // written at install
+	}
+
+	void ExcludeSunCasters(std::uint32_t a_bits) { frameSunCasterExclusions |= a_bits & SunCasterExclusionBits(); }
+	std::uint32_t FrameSunCasterExclusions() { return frameSunCasterExclusions; }
+	void ResetFrameSunCasterExclusions()
+	{
+		frameSunCasterExclusions = 0;
+		frameCasterClipTextures.clear();
+	}
+	void SetSunWindowClip(bool a_on) { sunWindowClip = a_on; }
+	bool SunWindowClip() { return sunWindowClip; }
+	void SetSunWindowMapsPending(bool a_pending) { sunWindowMapsPending = a_pending; }
+	bool SunWindowMapsPending() { return sunWindowMapsPending; }
+	void SetSunCasterClipTexture(std::uint32_t a_slot, std::uint32_t a_index) { frameCasterClipTextures.emplace_back(a_slot, a_index); }
+	std::uint32_t SunCasterClipTexture(std::uint32_t a_slot)
+	{
+		for (const auto& [slot, index] : frameCasterClipTextures)
+			if (slot == a_slot)
+				return index;
+		return kNoCasterClipTexture;
+	}
+	void SetSunCasterClipIds(std::span<const std::string_view> a_ids) { sunCasterClipIds.assign(a_ids.begin(), a_ids.end()); }
+	std::span<const std::string_view> SunCasterClipIds() { return sunCasterClipIds; }
+
+	std::uint32_t FeatureObjectBitsOf(const Api::LightingJoinView& a_view)
+	{
+		const auto& rules = RegisteredLightingJoinRules();
+		std::uint32_t bits = 0;
+		for (std::uint32_t i = 0; i < rules.featureBitCount; ++i)
+			bits |= rules.featureBits[i].applies(a_view) ? rules.featureBits[i].bit : 0u;
+		return bits;
 	}
 
 	std::uint32_t LightingKeyBitsOf(const Api::LightingJoinView& a_view)

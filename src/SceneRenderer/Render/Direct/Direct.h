@@ -123,6 +123,9 @@ namespace SceneRenderer::Direct
 		kLaneFocusOnly = 1u << 12,
 		// A particle shader key (ProgramFamily::ParticleShader): the engine's grouped alphas, drawn after the other forward draws.
 		kLaneForwardLast = 1u << 13,
+		// A Sun lane's sun caster exclusion (DrawInput::sunCasterExclusion), shifted. Feature object bits stay below 1 << 8.
+		kLaneSunCasterExclusionShift = 16,
+		kLaneSunCasterExclusionMask = 0xFFu << kLaneSunCasterExclusionShift,
 	};
 
 	/**
@@ -303,6 +306,7 @@ namespace SceneRenderer::Direct
 		float planeMargin = 0.0f;
 		float treeHeightBase = 0.0f;  // BSTreeNode::OnVisible's height test base, +infinity when off
 		float minCasterRadius = 0.0f;  // kCullMinTexels
+		std::uint32_t excludedFeatureBits = 0;  // BuildDrawsLatch::viewExcludedFeatureBits
 		// A view set's reach, as BuildDrawsCS's ReachRejected tests it: kCullSphere's world sphere, grown by planeMargin, and
 		// kCullMinProjected's least size against the cull eye.
 		std::array<float, 4> reachSphere{};

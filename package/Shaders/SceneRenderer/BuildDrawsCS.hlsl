@@ -212,6 +212,8 @@ bool FadedOutOfOcclusion(uint a_root)
 static uint DrawCount;
 // Bits 0-3 mode (0 off, 1 frustum, 2 frustum then HZB), 4-7 phase (push constants), bit 9 NoNearPlane.
 static uint CullFlags;
+// BuildDrawsLatch::viewExcludedFeatureBits: a sun view drops shadow inputs whose sun caster exclusion meets it. 0 elsewhere.
+static uint ViewExcludedFeatureBits;
 // A word without the current stamp counts as visible to the colour segment. A needless draw fails its EQUAL test, while a stale
 // "hidden" would drop an object that has depth and nothing else to shade it.
 static uint VisibilityStamp;
@@ -331,10 +333,11 @@ void LoadViewLatch()
 	LocalShadowOffset = sunRegions.z;
 	// Each depth phase has its own bucket table; they share the slot-to-bucket map. So does each face phase.
 	BucketTableOffset = latch.Load(LatchOffset + (((PhaseBits >> 4) & 0xFu) == 2 || FacePhase == 2 ? 244 : 236));
-	const uint3 face = latch.Load3(LatchOffset + 416);
+	const uint4 face = latch.Load4(LatchOffset + 416);
 	FaceRecordOffset = face.x;
 	FaceSlot = face.y;
 	RetestCapacity = face.z;
+	ViewExcludedFeatureBits = face.w;
 	BucketMapOffset = latch.Load(LatchOffset + 248);
 	FadeStatesIndex = latch.Load(LatchOffset + 240);
 	PlacementsIndex = latch.Load(LatchOffset + 252);
@@ -1230,6 +1233,10 @@ DrawInputWords LoadInputWords(ByteAddressBuffer a_inputs, uint a_draw)
 	return loaded;
 }
 
+// A shadow list input's word 9 (DrawInput::sunCasterExclusion): its object's feature bits that drop it from a sun view excluding them.
+// A main list's input holds its decal ordinal there instead, and its views exclude nothing.
+uint ShadowInputSunCasterExclusion(DrawInputWords a_words) { return a_words.words[2].y; }
+
 // The checks that drop an input in this view before its culling. False drops it. a_objectWord gains the sun miss and local shadow bits.
 bool InputKept(DrawInputWords a_words, uint a_keyWord, uint a_drawKey, uint a_phase, inout uint a_objectWord)
 {
@@ -1267,6 +1274,9 @@ bool InputKept(DrawInputWords a_words, uint a_keyWord, uint a_drawKey, uint a_ph
 	// A shadow view draws one caster class, and the mode's inputs hold both.
 	const bool volumetricCaster = (input.w & kObjectVolumetricOnly) != 0;
 	if ((CastersOnly() && volumetricCaster) || (VolumetricOnly() && !volumetricCaster))
+		return false;
+	// A sun view the frame has drop casters by feature bits, such as Interior Sun's window panes while their entries are drawn.
+	if ((ShadowInputSunCasterExclusion(a_words) & ViewExcludedFeatureBits) != 0)
 		return false;
 	if (a_phase == kPhaseSingle)
 		count.InterlockedAdd(kCountCasterClass, 1, scratch);

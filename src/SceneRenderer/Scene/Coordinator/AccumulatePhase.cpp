@@ -95,6 +95,7 @@ namespace SceneRenderer::Scene
 		object.pipelineIndex = a_patch.pipeline;
 		object.flags = a_patch.flags;
 		tables.fadeDistance[objectId] = a_patch.fadeDistance;
+		tables.featureBits[objectId] = a_patch.featureBits;
 		tables.draws[objectId].pipelineIndex = a_patch.pipeline;
 		tables.ancestorValue[objectId] = a_patch.ancestorValue;
 		bool extrasWritten = false;
@@ -234,7 +235,7 @@ namespace SceneRenderer::Scene
 
 	struct Coordinator::JoinBinding
 	{
-		std::uint32_t pipelineSlot = Tables::kSlotFree, materialSlot = Tables::kSlotFree, staticFlags = 0;
+		std::uint32_t pipelineSlot = Tables::kSlotFree, materialSlot = Tables::kSlotFree, staticFlags = 0, featureBits = 0;
 		PipelineKey key{};
 	};
 
@@ -396,6 +397,7 @@ namespace SceneRenderer::Scene
 			binding.pipelineSlot = derived.pipelineSlot;
 			binding.materialSlot = derived.materialSlot;
 			binding.staticFlags = derived.staticFlags;
+			binding.featureBits = derived.featureBits;
 			binding.key = derived.key;
 			tables.MarkMaterialUsed(binding.materialSlot);
 			joinMarkedMaterials.push_back(binding.materialSlot);
@@ -417,6 +419,7 @@ namespace SceneRenderer::Scene
 				return;
 			}
 			binding.staticFlags = a_result.staticFlags;
+			binding.featureBits = a_result.featureBits;
 			RecordJoinDerivation(a_entry, a_result, a_frame, descriptors, binding, derived);
 			if (!layer && a_entry.accumulated->hint == kFadingHint)
 				RequestSettledPipeline(a_entry, a_result);
@@ -628,6 +631,7 @@ namespace SceneRenderer::Scene
 		derived.biasWitness = a_frame.biasWitness;
 		derived.descriptors = descriptors;
 		derived.staticFlags = staticFlags;
+		derived.featureBits = a_binding.featureBits;
 		derived.key = key;
 		derived.geometrySlot = a_result.geometrySlot;
 		derived.pipelineSlot = pipelineSlot;
@@ -660,6 +664,7 @@ namespace SceneRenderer::Scene
 		if (PhasesIn(tables, objectId) & kSetMain)
 			++setStats.patchedMember;
 		patch.fadeDistance = accumulated->fadeDistance;
+		patch.featureBits = a_binding.featureBits;
 		timer.Add(BuildPart::Record);
 		if (a_frame.ancestorValueOn) {
 			if (a_result.ancestorSet) {
@@ -1064,6 +1069,7 @@ namespace SceneRenderer::Scene
 		                (descriptors.forward ? kObjectForward : 0u) |
 		                (!descriptors.port && (a_property.flags & LandscapeLightFlags()) ? kObjectLandscapeLights : 0u) |
 		                (!descriptors.port ? Extensions::LightingObjectFlagsOf(view) : 0u);  // Integrations/SubsurfaceScattering's kObjectBeastRace
+		r.featureBits = !descriptors.port ? Extensions::FeatureObjectBitsOf(view) : 0u;
 	}
 
 	bool Coordinator::MemberBindingStands(std::uint32_t a_slot, const Tracked& a_entry) const
@@ -1097,6 +1103,7 @@ namespace SceneRenderer::Scene
 		tables.ancestorValue[a_slot] = ObjectAncestorValue{};
 		tables.FreeExtras(a_slot);
 		tables.fadeDistance[a_slot] = 0.0f;
+		tables.featureBits[a_slot] = 0;
 		tables.NoteWrite(a_slot, columnsBefore);
 	}
 

@@ -199,7 +199,13 @@ namespace SceneRenderer::Draws
 		} view;
 		// Lets the colour segment find the visibility the depth segment published.
 		std::uint32_t objectIndex;
-		std::uint32_t decalOrdinal;  // decals only: the slot in the group's range
+		// Word 9 has one meaning per list. BuildDrawsCS reads decalOrdinal only for a main list's decal inputs, and sunCasterExclusion
+		// only for a shadow list's inputs (the CPU pipeline's cull reads the latter too).
+		union
+		{
+			std::uint32_t decalOrdinal;        // a main list's decal input: its slot in the group's range
+			std::uint32_t sunCasterExclusion;  // a shadow list's input: the object's feature bits that drop it from a sun view that excludes them
+		};
 		// Skins: bit i draws partition i. 0 draws the whole geometry, kNoPartitions nothing.
 		std::uint32_t partitions;
 		// A face shape's second vertex stream: the GeometryDraw holding its row, or ~0u.
@@ -212,6 +218,7 @@ namespace SceneRenderer::Draws
 		float fadeDistance = 0.0f;
 	};
 	static_assert(sizeof(DrawInput) == 64);
+	static_assert(offsetof(DrawInput, decalOrdinal) == 36 && offsetof(DrawInput, sunCasterExclusion) == 36, "BuildDrawsCS reads word 9 as words[2].y");
 	// The depth segment culls every candidate but records only inputs with a bindings record.
 	constexpr std::uint32_t kInputDrawable = 1u << 16;
 	// View types an object takes part in. Must match BuildDrawsCS.hlsl.
@@ -430,7 +437,10 @@ namespace SceneRenderer::Draws
 		std::uint32_t faceRecordOffset = 0;
 		std::uint32_t faceSlot = 0;
 		std::uint32_t retestCapacity = 0;
-		std::uint32_t facePad = 0;
+		// A sun view's excluded feature bits, at byte 428: it drops each shadow input whose DrawInput::sunCasterExclusion meets them.
+		// 0 for every other view. The frame sets them (ShadowViewSet::excludedFeatureBits), such as Interior Sun's panes while their
+		// window entries are drawn.
+		std::uint32_t viewExcludedFeatureBits = 0;
 	};
 	/** @brief The camera that drew a depth pyramid layer, as BuildDrawsCS's first face phase reads it. */
 	struct GpuFaceRecord
@@ -450,6 +460,7 @@ namespace SceneRenderer::Draws
 	constexpr std::uint32_t kLatchCullEyeOffset = 368;
 	static_assert(offsetof(BuildDrawsLatch, minPixels) == 408, "BuildDrawsCS reads minPixels and pixelScale at byte 408");
 	static_assert(offsetof(BuildDrawsLatch, faceRecordOffset) == 416, "BuildDrawsCS reads the face words at byte 416");
+	static_assert(offsetof(BuildDrawsLatch, viewExcludedFeatureBits) == 428, "BuildDrawsCS reads viewExcludedFeatureBits at byte 428");
 	static_assert(sizeof(BuildDrawsLatch) == 432 && offsetof(BuildDrawsLatch, previousVisibilityStamp) == 400 && offsetof(BuildDrawsLatch, animatedRowsCount) == 404 && offsetof(BuildDrawsLatch, materialRowsRef) == 384 && offsetof(BuildDrawsLatch, animatedRowsRef) == 392 &&
 				  offsetof(BuildDrawsLatch, cullEye) == kLatchCullEyeOffset && offsetof(BuildDrawsLatch, animatedRowsLo) == 348 && offsetof(BuildDrawsLatch, frameRowsRef) == 356 && offsetof(BuildDrawsLatch, fadeRootBoundsIndex) == kLatchFadeRootBoundsOffset && offsetof(BuildDrawsLatch, slotLayoutsOffset) == 336 && offsetof(BuildDrawsLatch, minCasterRadius) == 340 && offsetof(BuildDrawsLatch, portalProgramsIndex) == kLatchPortalProgramsOffset &&
 				  offsetof(BuildDrawsLatch, lightContextsIndex) == 324 && offsetof(BuildDrawsLatch, strictContext) == 332 && offsetof(BuildDrawsLatch, terrainNear) == 304 && offsetof(BuildDrawsLatch, classTableOffset) == 292 &&

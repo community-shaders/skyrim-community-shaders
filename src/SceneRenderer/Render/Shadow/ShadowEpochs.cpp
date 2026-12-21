@@ -5,6 +5,7 @@
 #include "SceneRenderer/Render/Shadow/ShadowEpochs.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
 #include "SceneRenderer/Extensions/Commits.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Extensions/ShadowViews.h"
 #include "SceneRenderer/Extensions/SunVolume.h"
 #include "SceneRenderer/Extensions/VertexStreams.h"
@@ -242,8 +243,9 @@ namespace SceneRenderer
 				auto& uploads = a_commit.uploads;
 				auto& scene = *a_commit.resources.scene;
 				shadowStats.faceUploads += Extensions::UploadVertexStream(adopted, payload.streamRows, scene, uploads);
+				Extensions::ResetFrameSunCasterExclusions();
 				Extensions::RunCommitHooks({ Api::CommitKind::Shadow, adopted, Scene::FrameView::Get().GetTables(), Scene::FrameView::Get().SceneStep(), scene, uploads, nullptr,
-					a_frameOwners });
+					a_frameOwners, &a_commit.pending });
 				shadowStats.records = static_cast<std::uint32_t>(payload.materialRows.Count());
 				shadowStats.skippedTexture = payload.skippedTexture;
 				shadowStats.skippedPipeline = payload.skippedPipeline;
@@ -313,6 +315,9 @@ namespace SceneRenderer
 							latch.minCasterRadius = radius;
 						}
 					latch.viewBits = ShadowViewBits(view.modeIndex, view.sunView);
+					// The cascades drop the casters the frame's hooks excluded. The volumetric copy draws only its own class.
+					if (view.sunView && !view.casterClass)
+						latch.viewExcludedFeatureBits = Extensions::FrameSunCasterExclusions();
 					// A focus view draws only its target's members. The latch stores root + 1, and an unlisted target draws nothing.
 					if (view.focus) {
 						const auto root = view.focusTarget ? roots.Find(view.focusTarget) : kNoFadeRoot;

@@ -13,6 +13,7 @@ namespace SceneRenderer::Scene
 		struct AccumulatePatch
 		{
 			std::uint32_t object = 0, material = 0, pipeline = 0, flags = 0;
+			std::uint32_t featureBits = 0;  // SceneTables::featureBits
 			float fadeDistance = 0.0f;
 			ObjectAncestorValue ancestorValue{};
 			bool projectedUV = false, landBlend = false;
@@ -59,6 +60,7 @@ namespace SceneRenderer::Scene
 			LightingDescriptors descriptors;
 			PipelineKey key{};
 			std::uint32_t staticFlags = 0;
+			std::uint32_t featureBits = 0;  // SceneTables::featureBits, made with the static flags
 			bool ancestorSet = false;  // the ancestor value retaken (the ancestor map moved on: Light Limit Fix's room map)
 			std::int32_t ancestorValue = -1;
 		};
