@@ -3,8 +3,9 @@
 // A set without a depth pass (the reflection) draws face by face into its target's slice, which is loaded because the engine's
 // sky is there, with a depth of the site's own that each face clears. The face's tree LOD is a rendering of its own after the
 // face's draws.
-// A set with a depth pass (first person) draws its depth into the main depth after main depth. Its colour draws its buckets
-// into kMAIN and the motion vectors against kPOST_ZPREPASS_COPY, then the forward range back to front onto every main target.
+// A set with a depth pass (first person) draws its depth into the main depth after main depth. Its colour epoch has two passes of
+// this site, with the membranes between them: the buckets into kMAIN and the motion vectors against kPOST_ZPREPASS_COPY, then the
+// forward range back to front onto every main target.
 // Lanes bind pipelines as the view's shape has them, so a lane the GPU map sends to no bucket draws nothing here either.
 
 // Main/Resources.h goes first because volk must come before every Vulkan header.
@@ -76,7 +77,6 @@ namespace SceneRenderer::Direct::detail
 			rhi::Format colourFormat = rhi::Format::Unknown, depthFormat = rhi::Format::Unknown;
 			std::uint32_t faces = 0, width = 0, height = 0;
 			bool valid = false;
-			std::shared_ptr<const void> keep;  // the targets a rebound copy replaced, with their heaps
 		};
 
 		/** @brief One face of a hosted view: its cull's view, its push words and its view of the depth run. */
@@ -407,48 +407,7 @@ namespace SceneRenderer::Direct::detail
 		}
 	}
 
-	void UseFirstPersonImages(SiteRun& a_run, const SiteImages& a_images)
-	{
-		const auto* run = static_cast<const FirstPersonRun*>(a_run.viewState.get());
-		if (!run || !run->view || !run->view->main || !run->view->targets)
-			return;
-		const auto same = [](rhi::ResourceHandle a_left, rhi::ResourceHandle a_right) {
-			return a_left.index == a_right.index && a_left.generation == a_right.generation;
-		};
-		auto& view = *run->view;
-		const auto& main = *view.main;
-		const std::uint32_t colours = std::min<std::uint32_t>(main.count, static_cast<std::uint32_t>(a_images.colours.size()));
-		bool coloursDiffer = false;
-		for (std::uint32_t i = 0; i < colours; ++i)
-			coloursDiffer = coloursDiffer || !same(main.colourResources[i], a_images.colours[i].resource);
-		if (coloursDiffer) {
-			auto views = TargetViews::RebindOf(view.main);
-			for (std::uint32_t i = 0; i < colours; ++i) {
-				views->colours[i] = a_images.colours[i].view;
-				views->colourResources[i] = a_images.colours[i].resource;
-			}
-			view.main = std::move(views);
-		}
-		if (!a_images.depths.empty() && !same(view.targets->depthResource, a_images.depths.front().resource)) {
-			// Only first person's depth target: no colours of its own and no faces' depth.
-			auto targets = std::make_shared<ViewTargets>();
-			const auto& made = *view.targets;
-			targets->target = made.target;
-			targets->targetResource = made.targetResource;
-			targets->colourFormat = made.colourFormat;
-			targets->depthFormat = made.depthFormat;
-			targets->faces = made.faces;
-			targets->width = made.width;
-			targets->height = made.height;
-			targets->valid = made.valid;
-			targets->keep = view.targets;
-			targets->dsv = a_images.depths.front().view;
-			targets->depthResource = a_images.depths.front().resource;
-			view.targets = std::move(targets);
-		}
-	}
-
-	void RecordFirstPersonSite(SiteOut& a_out, SiteRun& a_run)
+	void RecordFirstPersonSite(SiteOut& a_out, SiteRun& a_run, const SiteImages* a_images, SitePart a_part)
 	{
 		auto* run = static_cast<FirstPersonRun*>(a_run.viewState.get());
 		if (!run || !run->view || !run->view->valid)
@@ -457,55 +416,54 @@ namespace SceneRenderer::Direct::detail
 		const auto& view = *run->view;
 		const auto& shape = *view.shape;
 		const auto& main = *view.main;
-		const auto& targets = *view.targets;
+		const bool forwardPart = a_part == SitePart::Forward;
+		// In a GPU-driven frame the lanes are the forward part, so the ranges of the lists the graph draws say nothing of it.
+		if (forwardPart && slot.ownsEpochs && shape.forwardRanges.empty())
+			return;
 		// The depth site's callback already drained every first-person batch on this thread.
 		const auto batches = AwaitAll(a_run, *view.faces.front().site);
 		auto& list = a_out.Inline();
-		// Each lane's first-person forward pipeline into kMAIN and the motion vectors, tested against kPOST_ZPREPASS_COPY.
-		Barrier(list, kAttachments);
+		// The two parts may record on different threads, so each resolves its attachments here and leaves the view as it is.
+		const std::uint32_t count = forwardPart ? main.count : 2u;
 		std::array<rhi::ColorAttachment, Draws::kColorTargets> colours{};
-		for (std::uint32_t i = 0; i < main.count; ++i) {
-			colours[i].rtv = main.colours[i];
+		for (std::uint32_t i = 0; i < count; ++i) {
+			const bool declared = a_images && i < a_images->colours.size();
+			colours[i].rtv = declared ? a_images->colours[i].view : main.colours[i];
 			colours[i].loadOp = rhi::LoadOp::Load;
 			colours[i].storeOp = rhi::StoreOp::Store;
-			colours[i].resource = main.colourResources[i];
+			colours[i].resource = declared ? a_images->colours[i].resource : main.colourResources[i];
 		}
 		rhi::DepthAttachment depth{};
-		depth.dsv = targets.dsv;
+		depth.dsv = a_images && !a_images->depths.empty() ? a_images->depths.front().view : view.targets->dsv;
 		depth.depthLoad = rhi::LoadOp::Load;
 		depth.depthStore = rhi::StoreOp::Store;
 		depth.stencilLoad = rhi::LoadOp::Load;
 		depth.stencilStore = rhi::StoreOp::Store;
 		rhi::PassBeginInfo begin{};
-		begin.colors = { colours.data(), 2u };
+		begin.colors = { colours.data(), count };
 		begin.depth = &depth;
 		begin.width = shape.width;
 		begin.height = shape.height;
 		begin.minDepth = 0.0f;
 		begin.maxDepth = shape.depthRange;
-		begin.debugName = "DCLF direct first person";
-		// In a GPU-driven frame the graph draws the buckets, and the lanes are only the forward part.
-		if (slot.ownsEpochs) {
-			list.BeginPass(begin);
-			RecordContext colour{ list, *slot.set, run->view->type, 0, Site::FirstPerson, false, run->colour, &slot.counters };
-			colour.mainTargets = false;  // kMAIN and the motion vectors only
-			if (BeginList(colour))
+		begin.debugName = forwardPart ? "DCLF direct first-person forward" : "DCLF direct first person";
+		Barrier(list, kAttachments);
+		list.BeginPass(begin);
+		if (forwardPart) {
+			// Forward lanes with the main set's pipelines, farthest first, onto every main target.
+			TakeSortRows(slot, run->forward);
+			RecordContext context{ list, *slot.set, run->view->type, 0, Site::FirstPerson, false, run->forward, &slot.counters };
+			if (BeginList(context))
+				RecordForward(context, batches);
+		} else {
+			// Each lane's first-person forward pipeline into kMAIN and the motion vectors, tested against kPOST_ZPREPASS_COPY.
+			RecordContext context{ list, *slot.set, run->view->type, 0, Site::FirstPerson, false, run->colour, &slot.counters };
+			context.mainTargets = false;  // kMAIN and the motion vectors only
+			if (BeginList(context))
 				for (const auto* batch : batches)
 					if (batch->count)
-						RecordBatch(colour, *batch);
-			list.EndPass();
+						RecordBatch(context, *batch);
 		}
-		// The forward part: forward lanes with the main set's pipelines, farthest first, onto every main target.
-		if (slot.ownsEpochs && shape.forwardRanges.empty())
-			return;
-		Barrier(list, kAttachments);
-		begin.colors = { colours.data(), main.count };
-		begin.debugName = "DCLF direct first-person forward";
-		list.BeginPass(begin);
-		TakeSortRows(slot, run->forward);
-		RecordContext forward{ list, *slot.set, run->view->type, 0, Site::FirstPerson, false, run->forward, &slot.counters };
-		if (BeginList(forward))
-			RecordForward(forward, batches);
 		list.EndPass();
 	}
 }
@@ -559,8 +517,10 @@ namespace SceneRenderer::Direct
 		// Its view is the depth site's, for the drawn counts and the callback's drain.
 		run.views.push_back(face.site);
 		run.viewState = std::move(state);
+		// In a GPU-driven frame the graph draws the buckets, and the run is only the forward part.
 		if (!slot->ownsEpochs)
 			return HandOffRun(run);
+		run.passesLeft = 2;
 		SetPending(run);
 		return true;
 	}

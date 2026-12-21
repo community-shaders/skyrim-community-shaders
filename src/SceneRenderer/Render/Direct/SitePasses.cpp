@@ -37,6 +37,7 @@ namespace SceneRenderer::Direct
 		struct SiteBindings
 		{
 			Site site = Site::Depth;
+			detail::SitePart part = detail::SitePart::Whole;
 			RenderGraph::DeclaredRefs sequences;  // the recorder pushes refs into these
 			// The declared colours, then depths, which the recording resolves to the images this frame's graph binds.
 			std::vector<org::DeclaredResourceUse> colours, depths;
@@ -57,13 +58,13 @@ namespace SceneRenderer::Direct
 			using Reads = std::function<void(org::PassBuilder&)>;
 			// a_order: the recording's colours as indices into a_colours, for a site that draws one of several target sets sharing
 			// targets (the water sites). Empty: a_colours in order.
-			SitePass(Site a_site, Textures a_colours, Textures a_depths, Reads a_reads, std::vector<std::uint32_t> a_order = {}) :
-				site(a_site), colours(std::move(a_colours)), depths(std::move(a_depths)), reads(std::move(a_reads)), order(std::move(a_order)) {}
+			SitePass(Site a_site, Textures a_colours, Textures a_depths, Reads a_reads, detail::SitePart a_part, std::vector<std::uint32_t> a_order = {}) :
+				site(a_site), part(a_part), colours(std::move(a_colours)), depths(std::move(a_depths)), reads(std::move(a_reads)), order(std::move(a_order)) {}
 
 			SiteBindings Declare(org::PassBuilder& a_builder)
 			{
 				a_builder.PreferQueue(org::QueueKind::Graphics);
-				SiteBindings bindings{ site };
+				SiteBindings bindings{ site, part };
 				bindings.order = order;
 				for (const auto& colour : colours)
 					bindings.colours.push_back(a_builder.RenderTarget(colour));
@@ -90,6 +91,7 @@ namespace SceneRenderer::Direct
 			void Revision(std::vector<std::uint64_t>& a_out) const
 			{
 				a_out.push_back(static_cast<std::uint64_t>(site));
+				a_out.push_back(static_cast<std::uint64_t>(part));
 			}
 
 			// A worker gets the recording only once the run's culls and sorts are in, so it never waits on the pool work that makes them.
@@ -118,24 +120,26 @@ namespace SceneRenderer::Direct
 						ordered.push_back(images.colours[index]);
 					images.colours = std::move(ordered);
 				}
-				(void)detail::RecordExecutingSite(a_bindings.site, a_recording.Commands(), &run, &images);
+				(void)detail::RecordExecutingSite(a_bindings.site, a_recording.Commands(), &run, &images, a_bindings.part);
 			}
 
 		private:
 			Site site;
+			detail::SitePart part;
 			Textures colours, depths;
 			Reads reads;
 			std::vector<std::uint32_t> order;
 		};
 
 		/** @brief A site's pass, or null when it would declare no target, since a pass that writes nothing would be culled. */
-		std::shared_ptr<org::RenderPass> MakeSitePass(Site a_site, SitePass::Textures a_colours, SitePass::Textures a_depths, SitePass::Reads a_reads = nullptr)
+		std::shared_ptr<org::RenderPass> MakeSitePass(Site a_site, SitePass::Textures a_colours, SitePass::Textures a_depths, SitePass::Reads a_reads = nullptr,
+			detail::SitePart a_part = detail::SitePart::Whole)
 		{
 			std::erase(a_colours, nullptr);
 			std::erase(a_depths, nullptr);
 			if (a_colours.empty() && a_depths.empty())
 				return nullptr;
-			return std::make_shared<SitePass>(a_site, std::move(a_colours), std::move(a_depths), std::move(a_reads));
+			return std::make_shared<SitePass>(a_site, std::move(a_colours), std::move(a_depths), std::move(a_reads), a_part);
 		}
 
 		/** @brief What the forward family's draws read of the main resources, declared in a GPU-driven graph. */
@@ -270,8 +274,8 @@ namespace SceneRenderer::Direct
 				[resources = a_context.Shadow()](org::PassBuilder& a_builder) { DeclareShadowReads(a_builder, *resources); });
 		}
 
-		// fp.colour: first person's colour and forward part, into the main targets against kPOST_ZPREPASS_COPY.
-		std::shared_ptr<org::RenderPass> FirstPersonSite(const Api::PassContext& a_context)
+		/** @brief A part of first person's colour, against kPOST_ZPREPASS_COPY: the buckets into kMAIN and the motion vectors, or the forward part into every main target. */
+		std::shared_ptr<org::RenderPass> FirstPersonSite(const Api::PassContext& a_context, detail::SitePart a_part)
 		{
 			const auto& conditions = a_context.Conditions();
 			// Use the build state's target and main resources, since the render thread imports the live ones.
@@ -286,8 +290,17 @@ namespace SceneRenderer::Direct
 				};
 			else
 				reads = [main = view->main](org::PassBuilder& a_builder) { DeclareColourRecordReads(a_builder, *main); };
-			return MakeSitePass(Site::FirstPerson, MainColours(*view->main), { view->target }, std::move(reads));
+			auto colours = MainColours(*view->main);
+			if (a_part == detail::SitePart::Colour)
+				colours.resize(std::min<std::size_t>(colours.size(), 2));
+			return MakeSitePass(Site::FirstPerson, std::move(colours), { view->target }, std::move(reads), a_part);
 		}
+
+		// fp.colour, CPU-driven graph only: first person's buckets.
+		std::shared_ptr<org::RenderPass> FirstPersonColourSite(const Api::PassContext& a_context) { return FirstPersonSite(a_context, detail::SitePart::Colour); }
+
+		// fp.colour: first person's forward part, after the membranes.
+		std::shared_ptr<org::RenderPass> FirstPersonForwardSite(const Api::PassContext& a_context) { return FirstPersonSite(a_context, detail::SitePart::Forward); }
 
 		constexpr Api::PassDef kSitePasses[] = {
 			{ .key = "core.z.direct", .passName = "cs.dclf.z.direct", .kind = Api::PassKind::Render, .make = &DepthSite, .cpuPipeline = true, .recordAtExecution = true },
@@ -295,7 +308,8 @@ namespace SceneRenderer::Direct
 			{ .key = "core.direct", .passName = "cs.dclf.direct", .kind = Api::PassKind::Render, .make = &ColourSite, .cpuPipeline = true, .recordAtExecution = true },
 			{ .key = "core.forward-direct", .passName = "cs.dclf.forward.direct", .kind = Api::PassKind::Render, .make = &ForwardSite, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true },
 			{ .key = "core.shadow-direct", .passName = "cs.dclf.shadow.direct", .kind = Api::PassKind::Render, .make = &ShadowSite, .cpuPipeline = true, .recordAtExecution = true },
-			{ .key = "view.direct", .passName = "{view}.direct", .kind = Api::PassKind::Render, .make = &FirstPersonSite, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true },
+			{ .key = "view.direct-colour", .passName = "{view}.direct-colour", .kind = Api::PassKind::Render, .make = &FirstPersonColourSite, .cpuPipeline = true, .recordAtExecution = true },
+			{ .key = "view.direct", .passName = "{view}.direct", .kind = Api::PassKind::Render, .make = &FirstPersonForwardSite, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true },
 		};
 	}
 

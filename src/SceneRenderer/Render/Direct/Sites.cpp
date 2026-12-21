@@ -811,7 +811,7 @@ namespace SceneRenderer::Direct::detail
 
 	namespace
 	{
-		/** @brief Takes the run AdoptSiteRun kept. a_found says whether the commit kept any entry, null or not. */
+		/** @brief Takes the run AdoptSiteRun kept, for one of its passes. a_found says whether the commit kept any entry, null or not. */
 		SiteRun* TakeSiteRun(const org::RunRef& a_run, bool& a_found)
 		{
 			auto& s = S();
@@ -819,7 +819,11 @@ namespace SceneRenderer::Direct::detail
 			a_found = a_run.lease < s.siteRuns.size() && s.siteRuns[a_run.lease].first == a_run;
 			if (!a_found)
 				return nullptr;
-			return std::exchange(s.siteRuns[a_run.lease].second, nullptr);
+			auto& kept = s.siteRuns[a_run.lease].second;
+			auto* const run = kept;
+			if (run && --run->passesLeft == 0)
+				kept = nullptr;
+			return run;
 		}
 	}
 
@@ -833,10 +837,6 @@ namespace SceneRenderer::Direct::detail
 		/** @brief Points a run's views at the images its pass's recording binds, when they differ from the ones made at commit. */
 		void UseSiteImages(SiteRun& a_run, const SiteImages& a_images)
 		{
-			if (a_run.site == Site::FirstPerson) {
-				UseFirstPersonImages(a_run, a_images);
-				return;
-			}
 			if (!a_run.targets)
 				return;
 			const auto& made = *a_run.targets;
@@ -868,29 +868,41 @@ namespace SceneRenderer::Direct::detail
 		}
 	}
 
-	bool RecordExecutingSite(Site a_site, rhi::CommandList& a_list, const org::RunRef* a_run, const SiteImages* a_images)
+	namespace
 	{
-		auto& s = S();
-		auto* run = executing;
-		// Outside a site callback, a native frame records the run its epoch's commit opened or was handed, on the thread that submits the epoch.
-		const bool callback = run != nullptr;
-		bool adopted = false;
-		if (!callback && a_run) {
-			run = TakeSiteRun(*a_run, adopted);
-			if (run && run->site != a_site)
-				run = nullptr;
+		/** @brief The run a late pass of a_site records, or null. a_run: its epoch's run, the key its commit kept its site's run by. */
+		SiteRun* RunToRecord(Site a_site, const org::RunRef* a_run)
+		{
+			auto& s = S();
+			// Outside a site callback, a native frame records the run its epoch's commit opened or was handed, on the thread that submits the epoch.
+			if (executing)
+				return executing;
+			SiteRun* run = nullptr;
+			bool adopted = false;
+			if (a_run) {
+				run = TakeSiteRun(*a_run, adopted);
+				if (run && run->site != a_site)
+					run = nullptr;
+			}
+			// The pending run is the render thread's: a late recording worker takes its run only from the table the commit filled.
+			const bool worker = org::runtime::OnLateRecordingWorker();
+			if (worker && !adopted)
+				org::runtime::NoteOnLateRecordingWorker("DCLF's site run fallback (S().pending) in RecordExecutingSite");
+			if (!worker && !adopted && SitesInline() && s.pending && s.pending->site == a_site && s.pending->slot->ownsEpochs)
+				run = s.pending;
+			if (!run && !adopted) {
+				run = s.handedOff.load(std::memory_order_acquire);
+				if (run && run->site == a_site)
+					s.handedOff.store(nullptr, std::memory_order_release);
+			}
+			return run;
 		}
-		// The pending run is the render thread's: a late recording worker takes its run only from the table the commit filled.
-		const bool worker = org::runtime::OnLateRecordingWorker();
-		if (worker && !callback && !adopted)
-			org::runtime::NoteOnLateRecordingWorker("DCLF's site run fallback (S().pending) in RecordExecutingSite");
-		if (!worker && !callback && !adopted && SitesInline() && s.pending && s.pending->site == a_site && s.pending->slot->ownsEpochs)
-			run = s.pending;
-		if (!run && !adopted) {
-			run = s.handedOff.load(std::memory_order_acquire);
-			if (run && run->site == a_site)
-				s.handedOff.store(nullptr, std::memory_order_release);
-		}
+	}
+
+	bool RecordExecutingSite(Site a_site, rhi::CommandList& a_list, const org::RunRef* a_run, const SiteImages* a_images, SitePart a_part)
+	{
+		const bool callback = executing != nullptr;
+		auto* run = RunToRecord(a_site, a_run);
 		// valid and recordedDraws are shared with the render thread when a worker records the run.
 		if (!run || run->site != a_site || !std::atomic_ref<bool>(run->valid).load(std::memory_order_acquire))
 			return false;
@@ -933,7 +945,7 @@ namespace SceneRenderer::Direct::detail
 			RecordForwardSite(out, *run);
 			break;
 		case Site::FirstPerson:
-			RecordFirstPersonSite(out, *run);
+			RecordFirstPersonSite(out, *run, a_images, a_part);
 			break;
 		case Site::WaterMask:
 		case Site::WaterSurface:
@@ -943,13 +955,18 @@ namespace SceneRenderer::Direct::detail
 			break;
 		}
 		out.Flush();
+		// Executing secondaries leaves the buffer's bindings undefined, and the next pass of the epoch may draw into it directly.
+		out.BindHeaps();
 		SiteStats::End(a_list, statsSlot);
 		std::atomic_ref<bool>(run->recordedDraws).store(true, std::memory_order_release);
 		if (!callback) {
 			auto& slot = *run->slot;
-			Add(slot.siteRuns[siteIndex], 1u);
-			if (drawnNow() == drawnBefore)
-				Add(slot.siteEmpty[siteIndex], 1u);
+			// A run drawn in two parts counts once, with the first.
+			if (a_part != SitePart::Forward || !slot.ownsEpochs) {
+				Add(slot.siteRuns[siteIndex], 1u);
+				if (drawnNow() == drawnBefore)
+					Add(slot.siteEmpty[siteIndex], 1u);
+			}
 			Add(slot.counters.recordUs[siteIndex], MicrosecondsSince(start));
 		}
 		return true;

@@ -196,6 +196,8 @@ namespace SceneRenderer::Direct::detail
 		// commit adopts it (AdoptSiteRun). marksOnly: the run records only its focus marks, so only they count.
 		std::shared_ptr<RecordLatch> recordable = std::make_shared<RecordLatch>();
 		bool recordableArmed = false;
+		// The late passes that record a part of the run (SitePart) and have not taken it yet. Under State::siteRunsLock.
+		std::uint32_t passesLeft = 1;
 		bool marksOnly = false;
 	};
 
@@ -270,7 +272,8 @@ namespace SceneRenderer::Direct::detail
 		// A GPU-driven frame's forward run, on its way to its epoch's late pass.
 		std::atomic<SiteRun*> handedOff{ nullptr };
 		// The late pass records after its run's commit (native: at the commit's end; guest: in DXVK's stream, later), when the render
-		// thread may have opened the next site, so pending and handedOff may already name another run. Each commit stores its run by lease index for the late pass to take.
+		// thread may have opened the next site, so pending and handedOff may already name another run. Each commit stores its run by
+		// lease index for its late passes to take, and the last of them (SiteRun::passesLeft) clears it.
 		std::mutex siteRunsLock;
 		std::vector<std::pair<org::RunRef, SiteRun*>> siteRuns;
 		bool wasCpu = false;
@@ -409,10 +412,22 @@ namespace SceneRenderer::Direct::detail
 	};
 
 	/**
-	 * @brief From a site epoch's late pass, after a full barrier, records the site's draws into a_list. The barrier is needed because
-	 * the CPU pipeline passes write memory the graph does not track. False when there is no run or its inputs are incomplete.
+	 * @brief What one pass records of its site's run. First person's epoch draws its buckets and its forward part in two passes, since
+	 * the membranes come between them. Every other site has one pass.
 	 */
-	bool RecordExecutingSite(Site a_site, rhi::CommandList& a_list, const org::RunRef* a_run = nullptr, const SiteImages* a_images = nullptr);
+	enum class SitePart : std::uint8_t
+	{
+		Whole,
+		Colour,   // first person's buckets, in a CPU-driven frame
+		Forward,  // first person's forward part
+	};
+
+	/**
+	 * @brief From a site epoch's late pass, after a full barrier, records a_part of the site's draws into a_list. The barrier is needed
+	 * because the CPU pipeline passes write memory the graph does not track. False when there is no run or its inputs are incomplete.
+	 */
+	bool RecordExecutingSite(Site a_site, rhi::CommandList& a_list, const org::RunRef* a_run = nullptr, const SiteImages* a_images = nullptr,
+		SitePart a_part = SitePart::Whole);
 
 	/**
 	 * @brief Committing thread, after the commit. Calls a_ready once the run a_run's commit kept for a_site has every view its
@@ -420,13 +435,10 @@ namespace SceneRenderer::Direct::detail
 	 */
 	void WhenSiteRecordable(Site a_site, const org::RunRef& a_run, std::function<void()> a_ready);
 
-	/** @brief Points a first-person run's views at a_images (SiteImages): the main colours, then its depth target. */
-	void UseFirstPersonImages(SiteRun& a_run, const SiteImages& a_images);
-
-
 	void RecordShadowSite(SiteOut& a_out, SiteRun& a_run);
 	void RecordHostedDepthViews(SiteOut& a_out, SiteRun& a_run);
-	void RecordFirstPersonSite(SiteOut& a_out, SiteRun& a_run);
+	/** @brief A part of first person's colour, into a_images (the main colours its pass declares, then its depth target) or, without them, the commit's. */
+	void RecordFirstPersonSite(SiteOut& a_out, SiteRun& a_run, const SiteImages* a_images, SitePart a_part);
 	void PrepareFamilies(FrameSlot& a_slot, SiteRun& a_run, const MainCommitInputs& a_inputs);
 	void RecordFamilies(SiteOut& a_out, SiteRun& a_run, bool a_depthPass);
 }
