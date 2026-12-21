@@ -3,7 +3,32 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+
+// Run a competing editor at the precise boundary between validation and
+// publication. All renames, locks and file writes use the real Windows APIs.
+static std::function<void(LPCWSTR)> beforeReplace, afterReplace, beforeRestore;
+static BOOL WINAPI ReplaceWithRace(LPCWSTR path, LPCWSTR staged, LPCWSTR backup, DWORD flags, LPVOID exclude, LPVOID reserved)
+{
+	if (beforeReplace)
+		beforeReplace(path);
+	const auto result = ReplaceFileW(path, staged, backup, flags, exclude, reserved);
+	if (result && afterReplace)
+		afterReplace(path);
+	return result;
+}
+static BOOL WINAPI MoveWithRace(LPCWSTR from, LPCWSTR to, DWORD flags)
+{
+	if (beforeRestore && std::filesystem::path(from).extension() == ".bak")
+		beforeRestore(to);
+	return MoveFileExW(from, to, flags);
+}
+#define ReplaceFileW ReplaceWithRace
+#define MoveFileExW MoveWithRace
+#include "../../src/Features/Skin/Paint/Presets.cpp"
+#undef MoveFileExW
+#undef ReplaceFileW
 
 int main()
 {
@@ -76,6 +101,68 @@ int main()
 	};
 	conflict(true);
 	conflict(false);
+	const auto replace = [&](LPCWSTR dest, const std::string& content) {
+		const auto other = path.parent_path() / "competing.tmp";
+		std::ofstream(other, std::ios::binary) << content;
+		assert(ReplaceFileW(dest, other.c_str(), nullptr, 0, nullptr, nullptr));
+	};
+	enum class Race
+	{
+		Rename,
+		ThirdWriter,
+		Locked,
+		DuringRestore
+	};
+	for (auto race : { Race::Rename, Race::ThirdWriter, Race::Locked, Race::DuringRestore }) {
+		std::ofstream(path, std::ios::binary) << original;
+		beforeReplace = [&](LPCWSTR dest) { replace(dest, newer); };
+		const std::string latest = R"({"version":{"formatVersion":3},"sculpt":[888]})";
+		HANDLE lock = INVALID_HANDLE_VALUE;
+		if (race == Race::ThirdWriter)
+			afterReplace = [&](LPCWSTR dest) { replace(dest, latest); };
+		if (race == Race::Locked)
+			afterReplace = [&](LPCWSTR dest) {
+				lock = CreateFileW(dest, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+				assert(lock != INVALID_HANDLE_VALUE);
+			};
+		if (race == Race::DuringRestore)
+			beforeRestore = [&](LPCWSTR dest) {
+				assert(!fs::exists(dest));
+				std::ofstream(fs::path(dest), std::ios::binary) << latest;
+			};
+		bool notified = false;
+		try {
+			save();
+		} catch (const Presets::RecoveryRequired& ex) {
+			notified = true;
+			assert(ex.restoredOriginal == (race == Race::Rename));
+		}
+		beforeReplace = afterReplace = beforeRestore = {};
+		if (lock != INVALID_HANDLE_VALUE)
+			CloseHandle(lock);
+		assert(notified);
+		if (race == Race::Locked)
+			assert(Presets::Transaction(path.string()).finish() == values);
+		else
+			assert(read() == (race == Race::Rename ? newer : latest));
+		unsigned recovered = 0;
+		for (const auto& file : fs::directory_iterator(path.parent_path())) {
+			if (file.path() == path)
+				continue;
+			std::ifstream input(file.path(), std::ios::binary);
+			const std::string data(std::istreambuf_iterator<char>(input), {});
+			if (file.path().extension() == ".bak")
+				assert(race != Race::Rename && data == newer);
+			else {
+				assert(file.path().extension() == ".tmp" && (race == Race::Rename || race == Race::DuringRestore));
+				assert(Presets::Decode(Presets::Json::parse(data)) == values);
+			}
+			input.close();
+			fs::remove(file.path());
+			++recovered;
+		}
+		assert(recovered == (race == Race::DuringRestore ? 2u : 1u));
+	}
 	fs::remove(path);
 	{
 		Presets::Transaction canceled(path.string(), &values);

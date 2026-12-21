@@ -7,6 +7,76 @@
 
 using namespace SkinPaint;
 
+static void TestResolvingTints()
+{
+	// Remove A while C gains the same texture as A and B. Neither order
+	// of the survivors may turn A's material into a fallback for C.
+	const TintSlots initial{
+		{ { 7, 0 }, TintSlot{ 0, 11, 7, 88 } },
+		{ { 7, 1 }, TintSlot{ 1, 22, 7, 88 } },
+		{ { 7, 2 }, TintSlot{ 2, 33, 7, 0 } }
+	};
+	for (bool reverse : { false, true }) {
+		const TintSlots live{
+			{ { 7, 0 }, TintSlot{ 0, reverse ? 33u : 22u, 7, 88 } },
+			{ { 7, 1 }, TintSlot{ 1, reverse ? 22u : 33u, 7, 88 } }
+		};
+		for (unsigned bits = 0; bits < 8; ++bits) {
+			EditSession e;
+			e.setMasks(initial);
+			for (int i = 0; i < 3; ++i) {
+				if (bits & (1u << i)) {
+					e.begin(7, i);
+					e.update(20 + i, 80 - i);
+					assert(e.finish(true) && e.confirmTint(initial));
+				}
+			}
+			e.setMasks(live);
+			Materials expected;
+			if (bits & 2)
+				expected[{ Part::Tint, reverse ? 1u : 0u }] = { 21, 79 };
+			if (bits & 4)
+				expected[{ Part::Tint, reverse ? 0u : 1u }] = { 22, 78 };
+			assert(e.effective() == expected && e.saved.size() == expected.size());
+			EditSession restored;
+			restored.saved = Presets::Decode({ { Presets::key, Presets::Json::parse(Presets::Encode(e.saved)) } });
+			restored.setMasks(live);
+			assert(restored.effective() == expected);
+		}
+	}
+}
+
+static void TestMenuReopen()
+{
+	const TintSlots live{ { { 7, 0 }, TintSlot{ 3, 11, 7, 88 } } };
+	for (bool reset : { false, true }) {
+		EditSession e;
+		e.setMasks(live);
+		e.begin(7, 0);
+		e.update(17, 93);
+		assert(e.finish(true) && e.confirmTint(live));
+		e.begin(7, 0);
+		if (reset)
+			e.resetMaterial();
+		else
+			e.update(31, 72);
+		assert(e.finish(true));
+		e.menuChanged(false);
+		e.menuChanged(true);
+		assert(e.awaitingTint() && e.begin(7, 0) == EditSession::mappingPending);
+		auto changed = e;
+		assert(e.confirmTint(live));
+		assert(e.begin(7, 0) == (reset ? 5050 : 31 * 101 + 72));
+		assert(!changed.confirmTint({}) && !changed.awaitingTint());
+		changed.setMasks(live);
+		assert(changed.begin(7, 0) == 17 * 101 + 93);
+		changed.update(1, 2);
+		changed.menuChanged(false);
+		changed.menuChanged(true);
+		assert(!changed.preview && !changed.id && !changed.awaitingTint());
+	}
+}
+
 static void TestRebuiltTints()
 {
 	auto list = [](std::initializer_list<unsigned> tokens, Appearance owner = {}) {
@@ -158,6 +228,8 @@ static void TestTintIdentity()
 
 int main(int argc, char** argv)
 {
+	TestResolvingTints();
+	TestMenuReopen();
 	TestRebuiltTints();
 	TestTintIdentity();
 	EditSession editor;

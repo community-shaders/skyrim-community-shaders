@@ -10,7 +10,9 @@ namespace SkinPaint::Presets
 {
 	struct RecoveryRequired : std::runtime_error
 	{
-		using std::runtime_error::runtime_error;
+		explicit RecoveryRequired(const char* message, bool restored = false) :
+			std::runtime_error(message), restoredOriginal(restored) {}
+		bool restoredOriginal;
 	};
 	using Json = nlohmann::json;
 	constexpr auto key = "pbrMakeup";

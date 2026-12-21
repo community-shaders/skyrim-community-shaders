@@ -88,20 +88,20 @@ namespace SkinPaint
 				prior->second != binding && (!prior->second.texture || prior->second.texture == binding.texture))
 				moves.emplace(prior->second, binding);
 		}
-		// A partial rebuild can leave an open chain of moves (A -> B -> C).
-		// Return C's previous value, including an empty slot, to A. Otherwise
-		// a surviving tint can overwrite or inherit a recreated tint's paint.
+		// Trace every incoming edge, including placeholders that gained a
+		// texture. Only a vacant start in the same group can take the end's
+		// old value. A chain ending at a free source cannot contain a cycle.
 		std::map<LayerID, LayerID> incoming;
 		for (const auto& [from, to] : moves)
-			if (from.texture == to.texture && from.groupSize == to.groupSize)
-				incoming.emplace(to, from);
+			incoming.emplace(to, from);
 		for (const auto& [end, source] : incoming) {
 			if (moves.contains(end))
 				continue;
 			auto start = source;
 			while (incoming.contains(start))
 				start = incoming.at(start);
-			moves.emplace(end, start);
+			if (start.texture == end.texture && start.groupSize == end.groupSize)
+				moves.emplace(end, start);
 		}
 		return moves;
 	}

@@ -4278,6 +4278,7 @@
     "feature.skin.paint_pending": "A tint change is still being checked. Please save the preset again.",
     "feature.skin.paint_recovery": "Preset conflict. Check the .cs-*.bak and .cs-*.tmp files beside your preset before saving again.",
     "feature.skin.paint_reset": "Reset Material",
+    "feature.skin.paint_restored": "Another editor saved this preset. Its version was restored. Your changes are in the .cs-*.tmp file beside it.",
     "feature.skin.paint_roughness": "Roughness",
     "feature.skin.paint_save_failed": "Could not save the preset. Check for another editor and try again.",
     "feature.skin.paint_tint_changed": "The tint layer changed. Reopen the color picker and try again.",

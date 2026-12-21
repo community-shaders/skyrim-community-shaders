@@ -2,8 +2,11 @@
 
 #include <Windows.h>
 #include <array>
+#include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <random>
+#include <vector>
 
 namespace SkinPaint::Presets
 {
@@ -32,8 +35,8 @@ namespace SkinPaint::Presets
 	class PresetReader
 	{
 	public:
-		explicit PresetReader(const fs::path& path, DWORD sharing = FILE_SHARE_READ | FILE_SHARE_DELETE) :
-			file(CreateFileW(path.c_str(), GENERIC_READ, sharing,
+		explicit PresetReader(const fs::path& path, DWORD sharing = FILE_SHARE_READ | FILE_SHARE_DELETE, DWORD access = GENERIC_READ) :
+			file(CreateFileW(path.c_str(), access, sharing,
 				nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
 		{}
 		~PresetReader()
@@ -45,6 +48,26 @@ namespace SkinPaint::Presets
 		PresetReader& operator=(const PresetReader&) = delete;
 
 		bool Valid() const { return file != INVALID_HANDLE_VALUE; }
+
+		// Hold the name against further writes and renames through the identity
+		// check and move. Never move a third writer's file, even for equal bytes.
+		bool Withdraw(const BY_HANDLE_FILE_INFORMATION& staged, std::string_view bytes, const fs::path& temp) const
+		{
+			BY_HANDLE_FILE_INFORMATION current{};
+			if (!Valid() || !GetFileInformationByHandle(file, &current) ||
+				current.dwVolumeSerialNumber != staged.dwVolumeSerialNumber ||
+				current.nFileIndexHigh != staged.nFileIndexHigh || current.nFileIndexLow != staged.nFileIndexLow ||
+				!Matches(bytes))
+				return false;
+
+			const auto length = DWORD(temp.native().size() * sizeof(wchar_t));
+			std::vector<std::byte> buffer(sizeof(FILE_RENAME_INFO) + length);
+			auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+			info->ReplaceIfExists = FALSE;
+			info->FileNameLength = length;
+			std::memcpy(info->FileName, temp.c_str(), length);
+			return SetFileInformationByHandle(file, FileRenameInfo, info, DWORD(buffer.size())) != FALSE;
+		}
 
 		std::string Read() const
 		{
@@ -91,8 +114,9 @@ namespace SkinPaint::Presets
 		Check(file != INVALID_HANDLE_VALUE, "Cannot stage paint preset");
 		try {
 			DWORD written = 0;
+			BY_HANDLE_FILE_INFORMATION staged{};
 			bool ok = WriteFile(file, updated.data(), DWORD(updated.size()), &written, nullptr) &&
-			          written == updated.size() && FlushFileBuffers(file);
+			          written == updated.size() && FlushFileBuffers(file) && GetFileInformationByHandle(file, &staged);
 			ok = CloseHandle(file) && ok;
 			Check(ok, "Incomplete preset write");
 			Check(PresetReader(temp).Matches(updated), "Staged preset verification failed");
@@ -114,8 +138,17 @@ namespace SkinPaint::Presets
 					throw RecoveryRequired("Replacement failed. Check the preset backup");
 				throw std::runtime_error("Cannot replace preset atomically");
 			}
-			if (!PresetReader(backup).Matches(*original))
-				throw RecoveryRequired("Concurrent preset replacement. Displaced file retained as .bak");
+			if (!PresetReader(backup).Matches(*original)) {
+				// A competing rename won after the comparison. Withdraw only our
+				// own revision and restore the displaced one without overwriting
+				// any file created in the meantime.
+				if (PresetReader(path, FILE_SHARE_READ, GENERIC_READ | DELETE).Withdraw(staged, updated, temp)) {
+					if (MoveFileExW(backup.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH))
+						throw RecoveryRequired("Concurrent preset restored. Paint save retained as .tmp", true);
+					MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH);
+				}
+				throw RecoveryRequired("Concurrent preset replacement. Check the recovery files");
+			}
 			DeleteFileW(backup.c_str());
 		} catch (const RecoveryRequired&) {
 			// If both replacement and rollback failed, the .tmp is the only complete new save.

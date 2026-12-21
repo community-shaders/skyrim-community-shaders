@@ -95,8 +95,11 @@ namespace SkinPaint
 						a.retVal->SetNumber(double(count));
 				} catch (const Presets::RecoveryRequired& ex) {
 					logger::warn("[Advanced Skin] {}", ex.what());
-					SKSE::GetTaskInterface()->AddTask([] {
-						RE::DebugMessageBox(T("feature.skin.paint_recovery", "Preset conflict. Check the .cs-*.bak and .cs-*.tmp files beside your preset before saving again."));
+					SKSE::GetTaskInterface()->AddTask([restored = ex.restoredOriginal] {
+						if (restored)
+							RE::DebugMessageBox(T("feature.skin.paint_restored", "Another editor saved this preset. Its version was restored. Your changes are in the .cs-*.tmp file beside it."));
+						else
+							RE::DebugMessageBox(T("feature.skin.paint_recovery", "Preset conflict. Check the .cs-*.bak and .cs-*.tmp files beside your preset before saving again."));
 					});
 				} catch (const std::exception& ex) {
 					transaction.reset();
@@ -255,10 +258,7 @@ namespace SkinPaint
 					attempts = 0;
 					attached = false;
 					open = e->opening;
-					if (e->opening)
-						edit.invalidate();
-					else
-						edit.finish(false);  // An accepted tint can still be awaiting validation.
+					edit.menuChanged(e->opening);
 					dirty = true;
 				}
 				return RE::BSEventNotifyControl::kContinue;

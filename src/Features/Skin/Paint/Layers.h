@@ -1,5 +1,6 @@
 #pragma once
 #include "TintSlots.h"
+#include <set>
 
 namespace SkinPaint
 {
@@ -42,7 +43,7 @@ namespace SkinPaint
 			return selectedTint ? masks.at(*selectedTint).binding : *id;
 		}
 
-		void remap(const std::map<LayerID, LayerID>& moves)
+		void remap(const std::map<LayerID, LayerID>& moves, const TintSlots& previous)
 		{
 			// Extract every source before insertion so a swap cannot overwrite
 			// either material. No physical indices are used for bound values.
@@ -50,11 +51,19 @@ namespace SkinPaint
 			for (const auto& [from, to] : moves)
 				if (auto item = saved.extract(from); item)
 					moved.emplace(to, item.mapped());
-			// Empty slots move too. Resolving an unknown texture is a lookup,
-			// so keep its saved override unless the placeholder had its own.
-			for (const auto& [from, to] : moves)
+			// Empty slots move too. A late texture can recover a dormant save,
+			// but it must not inherit paint from a removed live occupant.
+			std::set<LayerID> resolving;
+			for (const auto& [from, to] : moves) {
 				if (from.texture == to.texture)
 					saved.erase(to);
+				else if (saved.contains(to))
+					resolving.insert(to);
+			}
+			if (!resolving.empty())
+				for (const auto& [key, slot] : previous)
+					if (resolving.contains(slot.binding))
+						saved.erase(slot.binding);
 			for (const auto& [to, value] : moved)
 				saved.insert_or_assign(to, value);
 
@@ -89,7 +98,7 @@ namespace SkinPaint
 			}
 			masks.swap(lookup);
 			if (HasConfiguredTints(saved))
-				remap(moves);
+				remap(moves, lookup);
 			return notify;
 		}
 
@@ -171,6 +180,14 @@ namespace SkinPaint
 				saved.erase(layer);
 			pending.reset();
 			return true;
+		}
+		void menuChanged(bool opening)
+		{
+			finish(false);
+			// A queued accept still needs its reference mapping for validation.
+			// begin() blocks new tint edits until that check completes.
+			if (opening && !pending)
+				masks.clear();
 		}
 		void invalidate()
 		{
