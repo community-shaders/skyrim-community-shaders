@@ -3032,6 +3032,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[loop] for (uint lightIndex = 0; lightIndex < totalLightCount; lightIndex++)
 	{
 		LightLimitFix::Light light;
+		float localContactShadow = 1.0;
 		if (lightIndex < LightLimitFix::NumStrictLights) {
 			light = LightLimitFix::StrictLights[lightIndex];
 		} else {
@@ -3040,6 +3041,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 			if (LightLimitFix::IsLightIgnored(light))
 				continue;
+#			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
+			localContactShadow = ScreenSpaceShadows::GetLocalContactShadow(input.Position.xy, clusteredLightIndex);
+#			endif
 		}
 
 		float3 lightDirection = light.positionWS.xyz - input.WorldPosition.xyz;
@@ -3050,7 +3054,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			continue;
 
 		float3 lightColor = Color::PointLight(light.color.xyz) * intensityMultiplier * light.fade;
-		float lightShadow = 1.0;
+		float lightShadow = localContactShadow;
 		float3 normalizedLightDirection = normalize(lightDirection);
 
 #			if defined(SKYLIGHTING)

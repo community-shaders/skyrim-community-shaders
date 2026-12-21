@@ -40,6 +40,50 @@ public:
 
 	BendSettings bendSettings;
 
+	/** @brief Half-resolution contact shadows for the two strongest clustered local lights per pixel (the sun stays on Bend). */
+	struct LocalContactSettings
+	{
+		bool LocalContactEnable = false;  ///< Off by default: GPU-heavy.
+		int LocalContactQuality = 1;      ///< 0 Low (8 steps), 1 Medium (12), 2 High (20).
+		float LocalContactLength = 48.0f;
+		float LocalContactThickness = 20.0f;
+		float LocalContactStrength = 1.0f;
+		float LocalContactTemporalBlend = 0.85f;
+	};
+
+	LocalContactSettings localContact;
+
+	struct alignas(16) LocalContactCB
+	{
+		float FullSize[2];
+		float HalfSize[2];
+		uint32_t StepCount;
+		float TraceLength;
+		float Thickness;
+		float Strength;
+		float TemporalBlend;
+		uint32_t HistoryValid;
+		uint32_t pad[2];
+	};
+	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
+
+	ConstantBuffer* localContactCB = nullptr;
+	Texture2D* localContactTextures[2] = {};  ///< Ping-pong; [localContactCurrent] is this frame's output.
+	uint32_t localContactCurrent = 0;
+	bool localContactHistoryValid = false;
+	bool localContactCleared = false;
+	bool localContactRequested = false;
+	uint32_t localContactSize[2] = {};
+	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
+	Util::AsyncShaderSet pendingLocalContactShader;
+	std::atomic_bool localContactInvalidateRequested{ false };
+	std::uint64_t localContactFailureGeneration = 0;
+
+	/** @brief Returns the local-light contact shader, queueing its compile if missing; nullptr while it compiles or after a failed compile (the pass then stays off). */
+	ID3D11ComputeShader* GetLocalContactShader();
+	/** @brief Traces and temporally accumulates local-light contact shadows, then binds the result at t46. Needs Light Limit Fix. */
+	void DrawLocalContactShadows();
+
 	struct alignas(16) RaymarchCB
 	{
 		// Runtime data returned from BuildDispatchList():

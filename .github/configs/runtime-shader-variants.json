@@ -21,6 +21,10 @@
             { "defines": ["SAMPLE_COUNT=184"] },
             { "defines": ["SAMPLE_COUNT=184", "TERRAIN_BLENDING"] }
         ],
+        "ScreenSpaceShadows/LocalContactCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["TERRAIN_BLENDING"] }
+        ],
         "DeferredCompositeCS.hlsl": [
             { "defines": [] },
             {
