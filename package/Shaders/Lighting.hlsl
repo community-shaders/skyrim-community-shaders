@@ -2993,6 +2993,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// Directional Lighting
 	DirectContext dirLightContext;
 	DirectLightingOutput dirLightOutput;
+	const bool dirLightVisible = dirDetailedShadow != 0 || dirSoftShadow != 0;
 #	if defined(TRUE_PBR)
 	dirLightContext = CreateDirectLightingContext(worldNormal.xyz, coatWorldNormal, vertexNormal.xyz, refractedViewDirection, viewDirection, refractedDirLightDirection, DirLightDirection, dirLightColor, dirDetailedShadow, dirSoftShadow);
 	dirLightContext.frontTransmissionVisibility = dirFrontContactShadow;
@@ -3015,13 +3016,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #		endif
 #		if defined(CS_HAIR_SHADING)
-	if (SharedData::hairSpecularSettings.Enabled) {
+	if (SharedData::hairSpecularSettings.Enabled && dirLightVisible) {
 		float hairShadow = Hair::HairSelfShadow(input.WorldPosition.xyz, DirLightDirection, screenNoise);
 		dirLightContext.hairShadow = hairShadow;
 	}
 #		endif
 #	endif
 	dirLightContext.lightDisk = LightDisk::DirectionalSource();
+	dirLightOutput = (DirectLightingOutput)0;
 
 #	if defined(PBR_MATO)
 	[branch] if (projection.weight > 0)
@@ -3047,10 +3049,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 	}
 
-	dirLightOutput = (DirectLightingOutput)0;
-	AccumulateProjectedLight(projection, dirLightContext, tbnTr, uvOriginal);
+	if (dirLightVisible)
+		AccumulateProjectedLight(projection, dirLightContext, tbnTr, uvOriginal);
 
-	[branch] if (projection.weight < 1)
+	[branch] if (dirLightVisible && projection.weight < 1)
+#	else
+	[branch] if (dirLightVisible)
 #	endif
 	{
 		EvaluateLighting(dirLightContext, material,
@@ -3111,6 +3115,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			if (lightIndex < numShadowLights) {
 				lightShadow *= shadowColor[ShadowLightMaskSelect[lightIndex]];
 			}
+		}
+		if (lightShadow == 0) {
+			continue;
 		}
 
 		float3 normalizedLightDirection = normalize(lightDirection);
@@ -3223,6 +3230,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				shadowComponent = shadowColor[light.shadowLightIndex];
 				lightShadow *= shadowComponent;
 			}
+		}
+		if (lightShadow == 0) {
+			continue;
 		}
 
 		float lightAngle = dot(worldNormal.xyz, normalizedLightDirection.xyz);
