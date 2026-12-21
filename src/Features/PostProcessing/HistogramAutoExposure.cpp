@@ -1,5 +1,7 @@
 #include "HistogramAutoExposure.h"
 
+#include <bit>
+
 #include "Features/LinearLighting.h"
 #include "Features/PostProcessing.h"
 #include "I18n/I18n.h"
@@ -47,8 +49,10 @@ float HistogramAutoExposure::GetPreExposure()
 
 HistogramAutoExposure::ExposureParameters HistogramAutoExposure::GetExposureParameters() const
 {
+	// The two EV sliders can cross, including in scene overrides.
+	const auto [low, high] = std::minmax(settings.AdaptationRange.x, settings.AdaptationRange.y);
 	ExposureParameters parameters{
-		.LuminanceRange = { exp2(settings.AdaptationRange.x - 3.0f), exp2(settings.AdaptationRange.y - 3.0f) },
+		.LuminanceRange = { exp2(std::clamp(low, -10.f, 21.f) - 3.0f), exp2(std::clamp(high, -10.f, 21.f) - 3.0f) },
 		.CompensationEV = settings.ExposureCompensation,
 	};
 	if (const auto* cam = owner ? owner->GetActivePhysicalCameraState() : nullptr) {
@@ -392,6 +396,14 @@ void HistogramAutoExposure::Draw(TextureInfo& inout_tex)
 		srvs[0] = inout_tex.srv;
 		uavs[0] = histogramSB->UAV();
 		uavs[1] = adaptationSB->UAV();
+
+		if (resetAdaptation) {
+			// Both passes read the old contents, even on a first frame with no luminance samples.
+			constexpr UINT empty[4]{};
+			constexpr UINT neutral[4]{ std::bit_cast<UINT>(0.18f) };
+			context->ClearUnorderedAccessViewUint(uavs[0], empty);
+			context->ClearUnorderedAccessViewUint(uavs[1], neutral);
+		}
 
 		context->CSSetShaderResources(0, (UINT)srvs.size(), srvs.data());
 		context->CSSetUnorderedAccessViews(0, (UINT)uavs.size(), uavs.data(), nullptr);

@@ -45,6 +45,7 @@ void CODBloom::DrawDebugSection()
 {
 	Util::SectionCard card("##CODBloomMips", ICON_TI_SPARKLES, T("feature.post_processing.codbloom.debug_card_mips", "Bloom Mips"));
 	static int mip = 0;
+	mip = std::min(mip, static_cast<int>(mipCount) - 1);
 	ImGui::SliderInt(T("feature.post_processing.codbloom.debug_mip_level", "Debug Mip Level"), &mip, 0, (int)mipCount - 1, "%d", ImGuiSliderFlags_NoInput | ImGuiSliderFlags_AlwaysClamp);
 	Util::SettingHint(T("feature.post_processing.codbloom.debug_mip_hint", "Shows one mip of the bloom texture, from full size down to the smallest."), false);
 	if (texBloomMipSRVs[mip] && texBloom)
@@ -224,12 +225,13 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 	auto state = globals::state;
 	auto context = globals::d3d::context;
 
+	outputReady = false;
 	if (!AllShadersReady({ &thresholdPS, &downsampleFirstMipPS, &downsamplePS, &upsamplePS }))
 		return;
 	if (!owner || !owner->GetFullscreenVS())
 		return;
 	idleFrames = 0;
-	if (!EnsureTextures())
+	if (!EnsureTextures() || mipCount < 2)
 		return;
 
 	state->BeginPerfEvent("COD Bloom");

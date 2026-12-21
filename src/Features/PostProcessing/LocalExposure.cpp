@@ -116,8 +116,8 @@ void LocalExposure::SetupResources()
 	{
 		uint w = fullW, h = fullH;
 		while (w > 1 && h > 1 && numMips < s_MaxMips) {
-			w = (w + 1) / 2;
-			h = (h + 1) / 2;
+			w /= 2;
+			h /= 2;
 			numMips++;
 		}
 	}
@@ -350,7 +350,7 @@ void LocalExposure::Draw(TextureInfo& inout_tex)
 	};
 
 	auto mipDim = [](uint dim, uint mip) {
-		return std::max(1u, (dim + ((1u << mip) - 1u)) >> mip);
+		return std::max(1u, dim >> mip);
 	};
 
 	// === Pass 1: Set up scene log luminance ===

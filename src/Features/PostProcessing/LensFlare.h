@@ -6,6 +6,7 @@
 struct LensFlare : public PostProcessFeature
 {
 	bool outputReady = false;
+	bool fftPreviewReady = false;
 	virtual inline std::string GetType() const override { return "Lens Flare"; }
 	virtual inline std::string GetDisplayName() const override { return T("feature.post_processing.lens_flare.name", "Lens Flare"); }
 	virtual inline std::string GetDesc() const override { return T("feature.post_processing.lens_flare.description", "Screen-space lens flare with ghosts and halo. Supports FFT bokeh convolution for physically-shaped ghosts."); }
@@ -131,7 +132,6 @@ struct LensFlare : public PostProcessFeature
 	// FFT ghost pipeline textures
 	eastl::unique_ptr<Texture2D> texFFT[2] = {};          // RG32F ping-pong (N×N)
 	eastl::unique_ptr<Texture2D> texSceneFFT = nullptr;   // RG32F cached scene FFT (N×N)
-	eastl::unique_ptr<Texture2D> texFFTResult = nullptr;  // RGBA16F FFT convolution result (N×N)
 
 	winrt::com_ptr<ID3D11SamplerState> colorSampler = nullptr;
 	winrt::com_ptr<ID3D11SamplerState> borderSampler = nullptr;
