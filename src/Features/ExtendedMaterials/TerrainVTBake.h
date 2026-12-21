@@ -65,6 +65,24 @@ public:
 	void Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std::vector<TerrainPass>& passes,
 		uint64_t contentKey, const std::function<void(size_t index)>& draw);
 
+	/// A page the graph bakes, and whether its bake holds all the land under it (TerrainVT::FinishPage's complete).
+	struct GraphPage
+	{
+		TerrainVT::Page page;
+		bool complete;
+	};
+
+	/**
+	 * @brief Graph mode: this frame's pages, for ORGTerrainVT, which draws only their LOD land. A page over loaded land is
+	 * incomplete, as a D3D11 bake whose land passes did not draw, so fine pages there wait as they do on D3D11.
+	 * @param landCells The absolute cells of the TES grid that are attached and have land.
+	 * @param contentKey As Bake's.
+	 */
+	std::vector<GraphPage> TakeGraphPages(TerrainVT& terrainVT, const std::vector<std::pair<int32_t, int32_t>>& landCells, uint64_t contentKey);
+
+	/** @brief The absolute cells of the TES grid that are attached and have land. Game state: the capture point, or D3D11's render thread. */
+	static std::vector<std::pair<int32_t, int32_t>> LoadedLandCells();
+
 private:
 	using ShaderFuture = std::shared_future<ID3D11DeviceChild*>;
 
@@ -74,8 +92,8 @@ private:
 	/** @brief The LOD background shaders, or false while they compile; sets lodFailed when one failed. */
 	bool LodShadersReady();
 
-	/** @brief Evicts the pages over land cells that were loaded or unloaded since the last call. */
-	void TrackLoadedCells(TerrainVT& terrainVT);
+	/** @brief Evicts the pages over land cells that were loaded or unloaded since the last call; a_cells are the loaded ones now. */
+	void TrackLoadedCells(TerrainVT& terrainVT, const std::vector<std::pair<int32_t, int32_t>>& a_cells);
 
 	/** @brief False when a loaded quad over the page's interior has no pass this frame (`drawnQuads`, CellKey of quad indices). */
 	bool PassesCoverPage(const TerrainVT::Page& page, const std::unordered_set<uint32_t>& drawnQuads) const;

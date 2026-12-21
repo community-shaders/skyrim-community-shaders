@@ -1,0 +1,212 @@
+# Extended Materials' terrain virtual texture on the render graph (CS_EMAT_TERRAIN_VT=1, ORGTerrainVT): the land at the player's
+# feet and the LOD land to the horizon, from above and then in a sweep of four headings that each request new pages, near and far. The graph bakes the
+# LOD land background of each page, encodes it and reads the feedback back; nothing samples the texture yet, so the shots must
+# match the same run without the switch. The port logs a health line every 600 frames with land: an error when no feedback came
+# back or no page baked fails the run (no_log). D3D11 bakes and samples upstream's texture, for the reference shots.
+# Compose it: native-vulkan+emat-terrain-vt, native-d3d12+emat-terrain-vt, guest+emat-terrain-vt, d3d11+emat-terrain-vt.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_EMAT_TERRAIN_VT = "1"
+
+[features]
+ExtendedMaterials = true
+
+[saved_settings."Extended Materials"]
+EnableTerrain = 1
+
+[expect]
+reach = "world-ready"
+shots = ["aerial-north", "aerial-south", "north", "east", "south", "west", "ground"]
+no_log = ["no feedback readback arrived over", "no page marked over", "no page baked over", "frame tap error"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# From above first, inside the first health window: the LOD land past the loaded cells, which bakes even while nothing
+# draws the near land into its pages. Then the fall back to the ground (12 s) sweeps new pages in.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 15000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 20"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "aerial-north"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "aerial-south"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+# Four headings, level: the near land and the LOD land to the horizon. Each turn requests pages the last one did not.
+[[steps]]
+at = "previous"
+frames = 1
+wait = "elapsed"
+wait_s = 12
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "north"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "east"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "south"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "west"
+wait = "elapsed"
+wait_s = 4
+
+# The ground at the player's feet: the finest pages.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "ground"
+wait = "elapsed"
+wait_s = 4
+
+# Past the first health line (600 frames with land).
+[[steps]]
+at = "previous"
+frames = 300
+do = "exit"

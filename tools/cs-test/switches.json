@@ -1037,6 +1037,16 @@
 			"description": "comma-separated feature short names disabled at boot (write [features] instead)"
 		},
 		{
+			"name": "CS_EMAT_TERRAIN_VT",
+			"key": "",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "feature",
+			"family": "cs",
+			"description": "1, graph modes: Extended Materials' terrain virtual texture runs on the render graph (ORGTerrainVT): its pages bake their LOD land and its feedback reads back, though nothing samples it yet"
+		},
+		{
 			"name": "CS_ENABLE_FEATURES",
 			"key": "",
 			"type": "string",

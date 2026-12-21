@@ -183,8 +183,8 @@ void DCLFPermutationStatics()
 #if defined(EM_VT_BAKE)
 #	undef EM_TERRAIN_VT
 #endif
-// ORG and Drawcall Limit Fix builds bind no terrain virtual texture (t23, t27, t105: DCLF reads the view medium's cloud depth at
-// t105), so their land blends its layers directly, as with the virtual texture off. Utility.hlsl's LOD land depth matches.
+// ORG and Drawcall Limit Fix builds bind no terrain virtual texture (t23, t27, t32, t33), so their land blends its layers
+// directly, as with the virtual texture off. Utility.hlsl's LOD land depth matches.
 #if defined(DCLF_BINDLESS) || defined(CS_ORG_BINDLESS)
 #	undef EM_TERRAIN_VT
 #endif

@@ -5,6 +5,7 @@
 #include "ExtendedMaterials/LodTerrain.h"
 #include "ExtendedMaterials/TerrainVT.h"
 #include "ExtendedMaterials/TerrainVTBake.h"
+#include "Snapshot/FrameSnapshot.h"
 
 struct ExtendedMaterials : Feature
 {
@@ -97,6 +98,28 @@ struct ExtendedMaterials : Feature
 	 * @note Render thread, before the terrain passes draw (TerrainBlending::RenderTerrainBlendingPasses).
 	 */
 	void BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw);
+
+	/** @brief Extended Materials' snapshot block: what the graph's terrain virtual texture reads of the game, captured on the game thread. */
+	struct Block
+	{
+		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::ExtendedMaterials;
+
+		RE::TESWorldSpace* landWorldSpace = nullptr;              // LandWorldSpace()
+		std::vector<std::pair<int32_t, int32_t>> landCells;       // TerrainVTBake::LoadedLandCells()
+		bool operator==(const Block&) const = default;
+	};
+
+	/** @brief Fills the block while the graph's terrain virtual texture runs. Registered with Snapshot::RegisterCapture in PostPostLoad. Game thread. */
+	static void Capture(Snapshot::Builder& a_builder);
+
+	/** @brief The worldspace whose LAND the player's exterior cell uses (parents that share land data), or null indoors. Game state. */
+	static RE::TESWorldSpace* LandWorldSpace();
+
+	/** @brief What a page holds depends on these: a change evicts every page. */
+	uint64_t TerrainVTContentKey() const;
+
+	/** @brief Graph mode: picks this frame's pages, publishes their table entries and hands them to ORGTerrainVT. */
+	void SelectGraphPages();
 
 	LodTerrain lodTerrain;
 	/// TerrainVTActive() at the last EarlyPrepass; unset before the first.

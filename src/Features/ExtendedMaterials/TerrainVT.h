@@ -40,7 +40,7 @@ public:
 	/// between neighbouring pages, so a shorter age evicts pages still on screen.
 	static constexpr uint32_t kEvictAge = 16;
 	static constexpr uint32_t kPageTableSlot = 23;  // EM_VT_PAGE_TABLE_SLOT
-	static constexpr uint32_t kPoolSlot = 105;      // EM_VT_POOL_SLOT
+	static constexpr uint32_t kPoolSlot = 32;       // EM_VT_POOL_SLOT
 	static constexpr uint32_t kSamplerSlot = 7;
 	static constexpr uint32_t kFeedbackDownscale = 8;
 
@@ -89,11 +89,20 @@ public:
 	/** @brief Creates the page table, pool, scratch tile, feedback buffers and sampler. A failure disables the RVT. */
 	void SetupResources();
 
+	/**
+	 * @brief In graph mode, in place of SetupResources: keeps the residency here and leaves the GPU side to ORGTerrainVT, which
+	 * takes the page table rows, bakes the pages and returns the feedback. ORGTerrainVT must be set up.
+	 */
+	void SetupGraph();
+
 	/** @brief Drops the feedback shader (it recompiles in the background) and evicts every page. */
 	void ClearShaderCache();
 
 	/** @brief True while the RVT has all its resources and shaders. */
-	bool Enabled() const { return enabled && !shaderFailed && !compress.Failed(); }
+	bool Enabled() const { return enabled && (graph || (!shaderFailed && !compress.Failed())); }
+
+	/** @brief True when ORGTerrainVT holds the GPU side (SetupGraph). */
+	bool OnGraph() const { return graph; }
 
 	/**
 	 * @brief Reads back a finished feedback frame and updates residency and the bake queue.
@@ -132,6 +141,13 @@ public:
 
 	/** @brief True when `page` already shows from some tile, complete or not. */
 	bool Published(const Page& page);
+
+	/** @brief Sends the page-table changes on: to the GPU, or in graph mode to ORGTerrainVT's next upload. */
+	void FlushPageTable()
+	{
+		if (dirtyMips)
+			UploadPageTable();
+	}
 
 	/** @brief Unbinds the scratch targets, uploads the page-table changes and marks the engine's render target and viewport dirty. */
 	void EndBakes();
@@ -175,8 +191,11 @@ private:
 	/** @brief Starts the feedback compile; true once ready. Sets shaderFailed on failure. */
 	bool FeedbackShaderReady();
 
-	/** @brief Decodes the newest readable staging buffer into the request set. */
+	/** @brief Decodes the newest readable staging buffer, or ORGTerrainVT's newest readback, into the request set. */
 	void ReadbackFeedback();
+
+	/** @brief Replaces the request set with a readback's kRequestUints words. */
+	void DecodeRequests(const uint32_t* data);
 
 	/** @brief Frees a tile: clears its page-table entry when it still points there. */
 	void Evict(uint32_t tileIndex);
@@ -198,6 +217,7 @@ private:
 	winrt::com_ptr<ID3D11DeviceContext1> context1;
 	ShaderFuture feedbackCS;
 	bool enabled = false;
+	bool graph = false;
 	/** Written on the render thread, read by shader compile workers through Enabled(). */
 	std::atomic<bool> shaderFailed = false;
 

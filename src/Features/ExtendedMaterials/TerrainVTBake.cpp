@@ -146,11 +146,9 @@ ID3D11DeviceChild* TerrainVTBake::GetBakeShader(std::unordered_map<uint32_t, Sha
 	return it->second.get();
 }
 
-void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
+std::vector<std::pair<int32_t, int32_t>> TerrainVTBake::LoadedLandCells()
 {
-	std::unordered_set<uint32_t> current;
 	std::vector<std::pair<int32_t, int32_t>> cells;
-
 	const auto tes = globals::game::tes;
 	if (tes && tes->gridCells) {
 		const auto& gridCells = tes->gridCells;
@@ -168,13 +166,20 @@ void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
 				} else {
 					cell = gridCells->GetCell(x, y);
 				}
-				if (cell && cell->IsAttached() && cell->GetRuntimeData().cellLand) {
-					current.insert(CellKey(x + offsetX, y + offsetY));
+				if (cell && cell->IsAttached() && cell->GetRuntimeData().cellLand)
 					cells.emplace_back(x + offsetX, y + offsetY);
-				}
 			}
 		}
 	}
+	return cells;
+}
+
+void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT, const std::vector<std::pair<int32_t, int32_t>>& a_cells)
+{
+	std::unordered_set<uint32_t> current;
+	for (const auto& [x, y] : a_cells)
+		current.insert(CellKey(x, y));
+	const auto& cells = a_cells;
 
 	const auto evict = [&](uint32_t key) {
 		++terrainVT.counters.cellChanges;
@@ -296,7 +301,7 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 	if (!terrainVT.Enabled() || !depthState || lodTerrain.Failed())
 		return;
 
-	TrackLoadedCells(terrainVT);
+	TrackLoadedCells(terrainVT, LoadedLandCells());
 	if (contentKey != bakedContentKey) {
 		bakedContentKey = contentKey;
 		terrainVT.InvalidateAll();
@@ -343,6 +348,28 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 		logger::error("[Extended Materials] Terrain virtual texture page bake failed: {}", e.what());
 	}
 	EndBake();
+}
+
+std::vector<TerrainVTBake::GraphPage> TerrainVTBake::TakeGraphPages(TerrainVT& terrainVT, const std::vector<std::pair<int32_t, int32_t>>& landCells,
+	uint64_t contentKey)
+{
+	if (!terrainVT.Enabled())
+		return {};
+	TrackLoadedCells(terrainVT, landCells);
+	if (contentKey != bakedContentKey) {
+		bakedContentKey = contentKey;
+		terrainVT.InvalidateAll();
+	}
+	// No land pass draws into a graph page: a page over a loaded quad bakes as one whose passes did not cover it.
+	const std::unordered_set<uint32_t> drawnQuads;
+	const auto pages = terrainVT.TakeBakes([&](const TerrainVT::Page& page) {
+		return PassesCoverPage(page, drawnQuads) || (page.mip > kStrictMips && !terrainVT.Published(page));
+	});
+	std::vector<GraphPage> out;
+	out.reserve(pages.size());
+	for (const auto& page : pages)
+		out.push_back({ page, PassesCoverPage(page, drawnQuads) });
+	return out;
 }
 
 void TerrainVTBake::ShaderHacks()

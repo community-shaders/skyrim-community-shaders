@@ -206,6 +206,7 @@ const char* RenderGraphRuntime::Impl::PassFeature(std::string_view a_pass)
 		{ "cs.cloud-shadows", "CloudShadows" },
 		{ "cs.terrain-blending", "TerrainBlending" },
 		{ "cs.terrain-shadows", "TerrainShadows" },
+		{ "cs.emat", "ExtendedMaterials" },
 		{ "cs.ibl", "ImageBasedLighting" },
 		{ "cs.physical-sky", "PhysicalSky" },
 		{ "cs.grass-collision", "GrassCollision" },

@@ -4,6 +4,9 @@
 #include <bit>
 
 #include "Features/ExtendedMaterials.h"
+#include "EnginePorts/Engine.h"
+#include "Features/ExtendedMaterials/ORGTerrainVT.h"
+#include "Snapshot/Publication.h"
 #include "TruePBR.h"
 #include "Util.h"
 
@@ -283,6 +286,14 @@ void LodTerrain::SetupResources()
 	SetThreadPriority(worker.native_handle(), THREAD_PRIORITY_BELOW_NORMAL);
 }
 
+void LodTerrain::SetupGraph()
+{
+	graph = true;
+	// The data's first contents are unloaded texels (ORGTerrainVT::Setup).
+	worker = std::jthread([this](std::stop_token stop) { WorkerLoop(stop); });
+	SetThreadPriority(worker.native_handle(), THREAD_PRIORITY_BELOW_NORMAL);
+}
+
 void LodTerrain::Post(Request request)
 {
 	{
@@ -294,50 +305,58 @@ void LodTerrain::Post(Request request)
 
 RE::TESWorldSpace* LodTerrain::CurrentLandWorldSpace()
 {
-	auto* player = RE::PlayerCharacter::GetSingleton();
-	auto* parentCell = player ? player->GetParentCell() : nullptr;
-	if (!parentCell || parentCell->IsInteriorCell())
-		return nullptr;
-	auto* tes = RE::TES::GetSingleton();
-	return tes ? Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace) : nullptr;
+	if (RenderGraph::Engine::GraphMode()) {
+		const auto* block = Snapshot::CurrentBlock<ExtendedMaterials::Block>();
+		return block ? block->landWorldSpace : nullptr;
+	}
+	return ExtendedMaterials::LandWorldSpace();
 }
 
-namespace
+std::vector<uint32_t> LodTerrain::UnloadedTexels(size_t texels)
 {
-	/// `texels` unloaded data texels. Zero weights: an unfilled slot blends nothing and keeps the LOD diffuse. Its
-	/// elevation is the no-heights sentinel: cell (0, 0) matches the zero key before its upload, and must not read as
-	/// ground at z 0.
-	std::vector<uint32_t> UnloadedTexels(size_t texels)
-	{
-		std::vector<uint32_t> out(texels * 4, 0u);
-		for (size_t i = 2; i < out.size(); i += 4)
-			out[i] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
-		return out;
-	}
+	std::vector<uint32_t> out(texels * 4, 0u);
+	for (size_t i = 2; i < out.size(); i += 4)
+		out[i] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
+	return out;
+}
+
+void LodTerrain::WriteData(const D3D11_BOX* a_box, const void* a_bytes, uint32_t a_rowPitch)
+{
+	if (graph)
+		ORGTerrainVT::Get().WriteTexture(ORGTerrainVT::Target::LodData, 0, 0, a_box, a_bytes, a_rowPitch);
+	else
+		globals::d3d::context->UpdateSubresource(data->resource.get(), 0, a_box, a_bytes, a_rowPitch, 0);
+}
+
+void LodTerrain::WriteConstants()
+{
+	if (graph)
+		ORGTerrainVT::Get().WriteLodConstants(std::as_bytes(std::span(&cbData, 1)));
+	else
+		cb->Update(cbData);
 }
 
 void LodTerrain::ClearData()
 {
-	const auto& desc = data->desc;
-	const auto texels = UnloadedTexels(static_cast<size_t>(desc.Width) * desc.Height);
-	globals::d3d::context->UpdateSubresource(data->resource.get(), 0, nullptr, texels.data(), desc.Width * 16, 0);
+	constexpr uint32_t width = kCells * kSlotTexels, height = kCells * kSlotTexels + kCells * 2;
+	const auto texels = UnloadedTexels(static_cast<size_t>(width) * height);
+	WriteData(nullptr, texels.data(), width * 16);
 }
 
 void LodTerrain::ClearSlot(int32_t x, int32_t y)
 {
-	auto* context = globals::d3d::context;
 	const uint32_t slot[2] = { static_cast<uint32_t>(x & (kCells - 1)), static_cast<uint32_t>(y & (kCells - 1)) };
 	const auto texels = UnloadedTexels(static_cast<size_t>(kSlotTexels) * kSlotTexels);
 	const D3D11_BOX vertexBox{ slot[0] * kSlotTexels, slot[1] * kSlotTexels, 0, (slot[0] + 1) * kSlotTexels, (slot[1] + 1) * kSlotTexels, 1 };
-	context->UpdateSubresource(data->resource.get(), 0, &vertexBox, texels.data(), kSlotTexels * 16, 0);
+	WriteData(&vertexBox, texels.data(), kSlotTexels * 16);
 	const uint32_t quadRow = kCells * kSlotTexels + slot[1] * 2;
 	const D3D11_BOX quadBox{ slot[0] * 4, quadRow, 0, slot[0] * 4 + 4, quadRow + 2, 1 };
-	context->UpdateSubresource(data->resource.get(), 0, &quadBox, texels.data(), 4 * 16, 0);
+	WriteData(&quadBox, texels.data(), 4 * 16);
 }
 
 void LodTerrain::Update()
 {
-	if (!data)
+	if (!data && !graph)
 		return;
 
 	RE::TESWorldSpace* current = CurrentLandWorldSpace();
@@ -406,7 +425,7 @@ void LodTerrain::Update()
 		cbData.Window.z = 0.0f;
 	}
 	cbData.Window.w = globals::features::extendedMaterials.settings.EnableHeightBlending ? 1.0f : 0.0f;
-	cb->Update(cbData);
+	WriteConstants();
 
 	// In order: a cell's palette slices are queued before the cell.
 	uint32_t cellUploads = 0, paletteUploads = 0;
@@ -436,7 +455,11 @@ void LodTerrain::Upload(PaletteJob& job)
 	for (uint32_t layer = 0; layer < kPaletteLayers; ++layer) {
 		for (uint32_t mip = 0; mip < kPaletteMips; ++mip) {
 			const uint32_t side = kPaletteResolution >> mip;
-			context->UpdateSubresource(palette->resource.get(), D3D11CalcSubresource(mip, job.slice * kPaletteLayers + layer, kPaletteMips), nullptr, job.pixels.data() + offset, side * 4, 0);
+			if (graph)
+				ORGTerrainVT::Get().WriteTexture(ORGTerrainVT::Target::LodPalette, mip, job.slice * kPaletteLayers + layer, nullptr, job.pixels.data() + offset, side * 4);
+			else
+				context->UpdateSubresource(palette->resource.get(), D3D11CalcSubresource(mip, job.slice * kPaletteLayers + layer, kPaletteMips), nullptr,
+					job.pixels.data() + offset, side * 4, 0);
 			offset += static_cast<size_t>(side) * side * 4;
 		}
 	}
@@ -456,14 +479,13 @@ void LodTerrain::Upload(CellJob& job)
 	if (!job.hasLand)
 		return;
 
-	auto* context = globals::d3d::context;
 	const uint32_t slot[2] = { static_cast<uint32_t>(job.x & (kCells - 1)), static_cast<uint32_t>(job.y & (kCells - 1)) };
 	// Vertices before the quads: the quad texels carry the key that makes the slot readable.
 	const D3D11_BOX vertexBox{ slot[0] * kSlotTexels, slot[1] * kSlotTexels, 0, (slot[0] + 1) * kSlotTexels, (slot[1] + 1) * kSlotTexels, 1 };
-	context->UpdateSubresource(data->resource.get(), 0, &vertexBox, job.vertices.data(), kSlotTexels * 16, 0);
+	WriteData(&vertexBox, job.vertices.data(), kSlotTexels * 16);
 	const uint32_t quadRow = kCells * kSlotTexels + slot[1] * 2;
 	const D3D11_BOX quadBox{ slot[0] * 4, quadRow, 0, slot[0] * 4 + 4, quadRow + 2, 1 };
-	context->UpdateSubresource(data->resource.get(), 0, &quadBox, job.quads.data(), 4 * 16, 0);
+	WriteData(&quadBox, job.quads.data(), 4 * 16);
 	uploadedCells.emplace_back(job.x, job.y);
 }
 
