@@ -355,6 +355,21 @@ namespace
 		meta << "[General]\r\nmodid=0\r\nversion=\r\ncomments=Made by Community Shaders' Runtime Dynamic LOD\r\n";
 	}
 
+	/**
+	 * @brief Maps a folder into Data for this session through MO2's virtual file system, above every mod, so a new output
+	 * mod works without enabling it in MO2 and restarting. False outside MO2.
+	 */
+	bool MapIntoData(const std::filesystem::path& a_folder, const std::filesystem::path& a_data)
+	{
+		const auto usvfs = GetModuleHandleW(L"usvfs_x64.dll");
+		if (!usvfs)
+			return false;
+		using Link = BOOL(WINAPI*)(LPCWSTR, LPCWSTR, unsigned int);
+		const auto link = reinterpret_cast<Link>(GetProcAddress(usvfs, "usvfsVirtualLinkDirectoryStatic"));
+		constexpr unsigned int kRecursive = 0x8;  // usvfs.h LINKFLAG_RECURSIVE
+		return link && link(a_folder.c_str(), a_data.c_str(), kRecursive);
+	}
+
 	std::string ReadAll(const std::filesystem::path& a_path)
 	{
 		std::ifstream file(a_path, std::ios::binary);
@@ -451,7 +466,11 @@ void RuntimeDynamicLOD::MakeLOD()
 		if (!paths.output.empty()) {
 			// The virtual file system shows a mod folder in Data only when it's active at launch.
 			const auto list = ReadAll(paths.output / "oculory-lod.json");
-			const auto seen = ReadAll(paths.data / "oculory-lod.json");
+			auto seen = ReadAll(paths.data / "oculory-lod.json");
+			if (!list.empty() && seen != list && MapIntoData(paths.output, paths.data)) {
+				logger::info("[Runtime Dynamic LOD] Mapped {} into Data through MO2's virtual file system", paths.output.filename().string());
+				seen = ReadAll(paths.data / "oculory-lod.json");
+			}
 			status.hidden = !list.empty() && seen.empty();
 			status.shadowed = !list.empty() && !seen.empty() && seen != list;
 			if (status.hidden)
@@ -609,7 +628,7 @@ void RuntimeDynamicLOD::DrawStatusCard()
 	if (!status.problem.empty())
 		ImGui::TextColored(palette.Warning, "%s %s", T(TKEY("status_dynamic"), "No dynamic LOD:"), status.problem.c_str());
 	if (status.hidden)
-		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_hidden"), "The LOD mod isn't active. Enable it in MO2 and restart."));
+		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_hidden"), "The LOD mod isn't in Data. Enable it in your mod manager and restart."));
 	if (status.shadowed)
 		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_shadowed"), "Older LOD overrides the LOD mod. Remove it from MO2's overwrite folder."));
 	if (status.largeReferences == false)
@@ -925,7 +944,7 @@ void RuntimeDynamicLOD::DrawOutput()
 		T(TKEY("output_to_mod_tooltip"),
 			"Writes LOD into its own folder in MO2's mods folder, listed like any other mod.\n"
 			"Off writes into Data: MO2's overwrite, or the game's Data folder with Vortex or a manual install.\n"
-			"MO2 only sees a new mod after it restarts: enable the mod after the first build, then start the game again."));
+			"The mod loads at once, even while it's disabled in MO2."));
 	if (!settings.OutputToMod)
 		return;
 
@@ -937,22 +956,9 @@ void RuntimeDynamicLOD::DrawOutput()
 		Tooltip(T(TKEY("output_mod_tooltip"), "The mod's folder name in MO2."));
 		columns.Next();
 		const auto hint = found ? found->u8string() : std::u8string();
-		const float button = ImGui::GetFrameHeight();
-		ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - button - ImGui::GetStyle().ItemInnerSpacing.x));
-		ImGui::InputTextWithHint("##RuntimeLODModsFolder", found ? reinterpret_cast<const char*>(hint.c_str()) : T(TKEY("mods_folder_none"), "Mods folder not found"), &settings.ModsFolder);
+		Util::FitNextItemWithLabel(T(TKEY("mods_folder"), "Mods Folder"));
+		ImGui::InputTextWithHint(T(TKEY("mods_folder"), "Mods Folder"), found ? reinterpret_cast<const char*>(hint.c_str()) : T(TKEY("mods_folder_none"), "Not found"), &settings.ModsFolder);
 		Tooltip(T(TKEY("mods_folder_tooltip"), "MO2's mods folder. Leave empty to use the one Community Shaders is installed in."));
-		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-		if (Util::LabeledButton("##RuntimeLODChooseMods", Icons::TI(ICON_TI_FOLDER_OPEN), nullptr, ImVec2(button, button))) {
-			std::array<wchar_t, MAX_PATH> buffer{};
-			const auto title = stl::utf8_to_utf16(T(TKEY("mods_folder_title"), "Choose MO2's mods folder")).value_or(L"");
-			BROWSEINFOW dialog{ .hwndOwner = GetActiveWindow(), .pszDisplayName = buffer.data(), .lpszTitle = title.c_str(), .ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE };
-			if (const auto item = SHBrowseForFolderW(&dialog)) {
-				if (SHGetPathFromIDListW(item, buffer.data()))
-					settings.ModsFolder = reinterpret_cast<const char*>(std::filesystem::path(buffer.data()).u8string().c_str());
-				CoTaskMemFree(item);
-			}
-		}
-		Tooltip(T(TKEY("mods_folder_choose"), "Choose a folder"));
 	}
 	try {
 		const auto folder = OutputFolder(settings);
