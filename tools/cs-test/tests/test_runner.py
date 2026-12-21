@@ -110,6 +110,7 @@ def test_run_passed_in_a_slot(fake, game):
     # What the game saw while it ran.
     assert game.seen_test_file["env"]["CS_DCLF_PLAIN_SNOW_SPARKLE"] == "0"
     assert game.seen_test_file["env"]["CS_UPSCALE_UNFOCUSED"] == "1"  # a lab run is a background run
+    assert game.seen_test_file["env"]["CS_WINDOW_BACKGROUND"] == "1"
     assert game.seen_test_file["expect"]["live_frames"] == 0  # the frozen-image check is off by default
     # base turns Telemetry off. The staged build, not the other CS mod.
     assert "SKSE/Plugins/ImprovedCameraSE.dll" in game.seen_data and "SKSE/Plugins/Telemetry.dll" not in game.seen_data
