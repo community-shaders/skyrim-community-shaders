@@ -316,8 +316,9 @@ namespace
 		request["seasons"] = seasons;
 		request["threads"] = std::max(a_settings.Threads, 0);
 
-		// LOD shaders draw every texture as a legacy diffuse: True PBR materials are baked to the one that shows the same
-		// colour under the lighting CS draws with now, Linear Lighting's or the gamma pipeline's.
+		// Atlas tiles and HD shapes keep True PBR (TruePBR precompiles the LOD object permutations); what is charted or a
+		// billboard is baked to the legacy diffuse that shows the same colour under the lighting CS draws with now, Linear
+		// Lighting's or the gamma pipeline's.
 		const auto& linearLighting = globals::features::linearLighting;
 		auto& materials = request["materials"];
 		materials["model"] = "communityShaders";
