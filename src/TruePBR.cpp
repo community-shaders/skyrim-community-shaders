@@ -1122,7 +1122,8 @@ bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::B
 				lodTexParams[3] = pbrMaterial->terrainTexFade;
 				shadowState->SetPSConstant(lodTexParams, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.LODTexParams);
 			}
-		} else if (lightingType == None || lightingType == TreeAnim) {
+		} else if (lightingType == None || lightingType == TreeAnim || lightingType == LODObjects || lightingType == LODObjectHD) {
+			// Object LOD's PBR shapes bind the same textures and constants: vanilla's setup is skipped for every TruePbr pass.
 			auto* pbrMaterial = static_cast<const BSLightingShaderMaterialPBR*>(material);
 			CHECK_PBR_TEXTURE(diffuseTexture);
 			CHECK_PBR_TEXTURE(normalTexture);
