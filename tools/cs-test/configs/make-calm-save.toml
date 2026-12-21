@@ -1,0 +1,188 @@
+# Makes CSLabCalm, the save base.toml's autoload loads: Save95 (the guard fight outside Honningbrew Meadery) with the fight
+# ended. The Whiterun bounty is paid without jail, the guards' alarm stopped and the dead chicken they fight over removed, and AI
+# runs for 45 s so the guards walk back to their patrols. Then the player goes back to the pinned scenes' place and heading, with
+# full health, and the game saves. "combat" logs who is in combat or hostile before and after, so the log shows the save is calm.
+# The save lands in the slot's Saves folder, which the slot's next run empties: copy CSLabCalm.ess and CSLabCalm.skse from there
+# into the instance's Saves folder, where cs-test looks for saves. Compose it with a mode: native-vulkan+make-calm-save.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+save = "Save95_00000000_0_507269736F6E6572_Tamriel_000034_20261126040359_1_1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+# Game time held while the fight ends, so the save keeps Save95's hour; set back to the default 20 before saving.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "combat"
+
+# AI and combat off while the fight is ended and the player moved, so nobody acts on a half-done state.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The Whiterun hold's bounty (CrimeFactionWhiterun, 267EA) paid, with no jail and stolen items kept: the guards fight a player
+# with a bounty.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.paycrimegold 0 0 267ea"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.stopcombatalarm"
+
+# The dead chicken, whose killing earned the bounty, deleted and moved out of sight: a guard walks up to it and kneels in view.
+# "disable" has no effect on it, and markfordelete alone leaves it lying there.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "00106740.markfordelete"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "00106740.setpos z -20000"
+
+# AI and combat back on for a while, so the guards go back to their posts rather than stand at the camera.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "combat"
+wait = "elapsed"
+wait_s = 45
+
+# The position and heading the pinned suite configs put the player at.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "combat"
+wait = "elapsed"
+wait_s = 5
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 20"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "save CSLabCalm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "combat"
+wait = "elapsed"
+wait_s = 5
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "saved"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["before", "saved"]

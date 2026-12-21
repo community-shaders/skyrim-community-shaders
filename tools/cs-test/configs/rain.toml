@@ -5,7 +5,7 @@ extends = ["base"]
 [run]
 timeout_s = 420
 
-# God mode and AI off (the save is a guard fight), so the shots compare with references. The storm is locked before the coc
+# God mode and AI off, so the shots compare with references. The storm is locked before the coc
 # (the CS weather lock, which holds it against the climate); game time runs from 13:00, since precipitation needs it.
 [[steps]]
 at = "world-ready"
@@ -19,7 +19,7 @@ frames = 1
 do = "console"
 arg = "tai"
 
-# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+# tai alone leaves combat AI running. tcai stops it.
 [[steps]]
 at = "previous"
 frames = 1

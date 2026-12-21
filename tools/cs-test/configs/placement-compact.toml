@@ -1,4 +1,4 @@
-# Frame placement closing its gaps: the fight stopped and time held, then the window goes to 1280x720 and stays there. The layout leaves
+# Frame placement closing its gaps: AI and combat off and time held, then the window goes to 1280x720 and stays there. The layout leaves
 # most of its memory unused, so it empties a block once quiet for some seconds. Shots before, during and after show a wrong frame or a
 # picture that stays wrong. Then 1920x1080 again, which adds a block. Compose it:
 # native-vulkan+placement-compact.

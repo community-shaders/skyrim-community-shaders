@@ -1,6 +1,6 @@
 # A save's screenshot: an autosave and a quicksave through the save request pump (both wait for a save screenshot, request
 # bit 29), then the newest save loaded again. A written save must hold its screenshot (tools/cs-test/essshot.py reads it from the
-# .ess). The save's guard is hostile: without tgm the "Health Low" tutorial opens, pauses the game and the second save is refused
+# .ess). A hurt player opens the "Health Low" tutorial, pauses the game and the second save is refused
 # (Save_Impl writes nothing while it is up). Native logs "save screenshot 1 copied by the render side, completed for the game".
 # Compose it: native-vulkan+save-screenshot, guest+save-screenshot.
 extends = ["base"]
@@ -8,7 +8,7 @@ extends = ["base"]
 [run]
 timeout_s = 300
 
-# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# A pinned scene, so the shots compare with references: god mode, AI off, time
 # stopped at 13:00, the weather locked (SkyrimClear).
 [[steps]]
 at = "world-ready"
@@ -22,7 +22,7 @@ frames = 1
 do = "console"
 arg = "tai"
 
-# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+# tai alone leaves combat AI running. tcai stops it.
 [[steps]]
 at = "previous"
 frames = 1
@@ -47,8 +47,8 @@ frames = 1
 do = "weather"
 arg = "SkyrimClear"
 
-# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game and keeps the steps below
-# from moving the player: health back up, the tutorial closed.
+# Health back up and the Health Low tutorial closed, should the player be hurt: the tutorial pauses the game and keeps the
+# steps below from moving the player.
 [[steps]]
 at = "previous"
 frames = 1
@@ -61,8 +61,8 @@ frames = 30
 do = "menu"
 arg = "Tutorial Menu=hide"
 
-# The player put back where the save has it (Save95's player location), facing one way: the fight moves and turns the
-# player before AI goes off.
+# The player put back where the save has it (Save95's player location, which CSLabCalm keeps), facing one way, so a step
+# that moved the player before this one changes no shot.
 [[steps]]
 at = "previous"
 frames = 1
