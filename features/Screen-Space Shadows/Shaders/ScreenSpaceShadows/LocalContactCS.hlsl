@@ -17,14 +17,14 @@ RWTexture2D<unorm float4> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
 {
-	float2 FullSize;      // Screen size in pixels, before dynamic resolution
-	float2 HalfSize;      // Dispatched half-resolution extent
+	float2 FullSize;  // Screen size in pixels, before dynamic resolution
+	float2 HalfSize;  // Dispatched half-resolution extent
 	uint StepCount;
-	float TraceLength;    // World units
-	float Thickness;      // World units
+	float TraceLength;  // World units
+	float Thickness;    // World units
 	float Strength;
 	float TemporalBlend;
-	uint HistoryValid;    // 0 on the first frame and after a resize
+	uint HistoryValid;  // 0 on the first frame and after a resize
 	uint2 pad;
 };
 
