@@ -54,7 +54,7 @@ public:
 		bool land = false;          // LandTarget's layer holds its loaded land this frame
 	};
 
-	/** @brief False when the switch turns the graph's terrain virtual texture off (CS_EMAT_TERRAIN_VT=0). */
+	/** @brief Whether the terrain virtual texture runs, in every mode: only with CS_EMAT_TERRAIN_VT=1, since the graph's bake can block the render thread on new land. */
 	static bool Wanted();
 
 	/** @brief At SetupResources in graph mode, when Wanted(): makes the resources, programs and clients. */

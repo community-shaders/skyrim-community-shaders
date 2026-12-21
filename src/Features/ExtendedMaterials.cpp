@@ -149,12 +149,12 @@ void ExtendedMaterials::Capture(Snapshot::Builder& a_builder)
 void ExtendedMaterials::SetupResources()
 {
 	heightPyramids.SetupResources();
+	if (!ORGTerrainVT::Wanted())
+		return;
 	if (RenderGraph::Engine::GraphMode()) {
-		if (ORGTerrainVT::Wanted()) {
-			ORGTerrainVT::Get().Setup();
-			lodTerrain.SetupGraph();
-			terrainVT.SetupGraph();
-		}
+		ORGTerrainVT::Get().Setup();
+		lodTerrain.SetupGraph();
+		terrainVT.SetupGraph();
 		return;
 	}
 	lodTerrain.SetupResources();
