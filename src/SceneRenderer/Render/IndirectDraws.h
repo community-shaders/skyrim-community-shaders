@@ -449,12 +449,12 @@ namespace SceneRenderer
 		{
 			Same,     // nothing moved since a_seen, so nothing was visited
 			Visited,
-			Unknown,  // no covered epoch or no placements
+			Unknown,  // no covered epoch, or no placements yet: ask again in a later frame
 		};
 		/**
 		 * @brief Visits the objects with all of a_objectFlags (ObjectFlags) that the view's epoch draws, before culling: a drawable
 		 * input of its view bits whose pipeline slot has a bucket. Scans the whole input list, so only when a_seen moved. Render thread.
-		 * For objects that don't move: a bound is read once, and that read waits for the frame's placements, which are rarely in at the depth pass.
+		 * For objects that don't move: a bound is read once. A frame whose placements are not in yet answers Unknown and keeps the bounds seen so far.
 		 */
 		ViewDrawsVisited VisitViewDraws(Api::ViewSetId a_view, std::uint32_t a_epoch, std::uint32_t a_objectFlags, ViewDrawsSeen& a_seen,
 			const std::function<void(const ViewDraw&)>& a_visit) const;

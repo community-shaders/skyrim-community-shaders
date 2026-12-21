@@ -6,7 +6,9 @@
 // (Features/DrawcallLimitFix/Features/MenuViews): a menu model's glow and the main menu's mist; and by its sky family
 // (Features/DrawcallLimitFix/Features/Sky): the sky-object effects, such as storm nebulae. A draw's engine constants (both
 // stages' PerTechnique, PerMaterial and PerGeometry, the alpha test reference), CS's permutation block, its textures' and samplers'
-// heap indices and its geometry are one latch region; a skinned draw's palettes are another (Common/Skinned.hlsli). FrameBuffer
+// heap indices and its geometry are one latch region; a skinned draw's palettes are another (Common/Skinned.hlsli). Under
+// EFFECT_ORG_OBJECT_ROWS the draw is a scene object's (a world membrane): the vertex stage reads its placement row and palettes by
+// object slot, the ones the object itself is drawn with, so both land on the same depth. FrameBuffer
 // (the engine's VS_PerFrame), SharedData and FeatureData are the shared constants. The world's CS features are off, as in
 // Lighting.hlsl's ORG build.
 #	define EFFECT_ORG
@@ -34,7 +36,17 @@ struct EffectOrgDraw
 {
 	float4 VSTechnique[3];  // VS b0: FogParam, FogNearColor, FogFarColor
 	float4 VSMaterial[3];   // VS b1: TexcoordOffset, SoftMateralVSParams, FalloffData
+#	if defined(EFFECT_ORG_OBJECT_ROWS)
+	// In place of VS b2's World and PreviousWorld (EffectObjectRows in MenuScenes.h).
+	uint4 ObjectRows;      // the placements' and the palettes' heap indices, the object's slot, its palette's rows
+	uint4 ObjectPalettes;  // this frame's palette's first row, the previous frame's
+	float4 ObjectPad[4];
+	float4 VSGeometry[9];  // VS b2 from c6: MatProj, EyePosition (c12, not read), PosAdjust, TexcoordOffsetMembrane
+#		define EFFECT_ORG_VS_GEOMETRY(a_row) EffectDraw.VSGeometry[(a_row) - 6]
+#	else
 	float4 VSGeometry[15];  // VS b2: World, PreviousWorld, MatProj, EyePosition (c12), PosAdjust, TexcoordOffsetMembrane
+#		define EFFECT_ORG_VS_GEOMETRY(a_row) EffectDraw.VSGeometry[a_row]
+#	endif
 	float4 PSTechnique[2];  // PS b0: CameraDataEffect, VPOSOffset and FilteringParam
 	float4 PSMaterial[3];   // PS b1: BaseColor, BaseColorScale, LightingInfluence
 	float4 PSGeometry[12];  // PS b2
@@ -70,6 +82,14 @@ ORG_PUSH_BLOCK(EFFECT_ORG_RESOURCES(ORG_HANDLE))
 EFFECT_ORG_RESOURCES(ORG_RESOURCE)
 
 #	include "Common/OrgSceneDrawBindings.hlsli"
+
+#	if defined(EFFECT_ORG_OBJECT_ROWS)
+#		include "Common/DCLFPlacement.hlsli"
+static StructuredBuffer<DCLFPlacement> DCLFPlacements = ResourceDescriptorHeap[EffectDraw.ObjectRows.x];
+static StructuredBuffer<float4> DCLFPalettes = ResourceDescriptorHeap[EffectDraw.ObjectRows.y];
+static const uint DCLFObjectIndex = EffectDraw.ObjectRows.z;
+#		define SKINNED_OBJECT_PALETTES
+#	endif
 
 #	define DCLF_PULLED_VERTICES
 #	include "Common/DCLFVertexPull.hlsli"
@@ -196,12 +216,14 @@ static float4 FogFarColor = EffectDraw.VSTechnique[2];
 static float4 TexcoordOffset = EffectDraw.VSMaterial[0];
 static float4 SoftMateralVSParams = EffectDraw.VSMaterial[1];
 static float4 FalloffData = EffectDraw.VSMaterial[2];
+#		if !defined(EFFECT_ORG_OBJECT_ROWS)
 static row_major float3x4 World = float3x4(EffectDraw.VSGeometry[0], EffectDraw.VSGeometry[1], EffectDraw.VSGeometry[2]);
 static row_major float3x4 PreviousWorld = float3x4(EffectDraw.VSGeometry[3], EffectDraw.VSGeometry[4], EffectDraw.VSGeometry[5]);
-static float4 MatProj[3] = { EffectDraw.VSGeometry[6], EffectDraw.VSGeometry[7], EffectDraw.VSGeometry[8] };
 static float4 EyePosition = EffectDraw.VSGeometry[12];
-static float4 PosAdjust = EffectDraw.VSGeometry[13];
-static float4 TexcoordOffsetMembrane = EffectDraw.VSGeometry[14];
+#		endif
+static float4 MatProj[3] = { EFFECT_ORG_VS_GEOMETRY(6), EFFECT_ORG_VS_GEOMETRY(7), EFFECT_ORG_VS_GEOMETRY(8) };
+static float4 PosAdjust = EFFECT_ORG_VS_GEOMETRY(13);
+static float4 TexcoordOffsetMembrane = EFFECT_ORG_VS_GEOMETRY(14);
 // The indexed texture coordinates (b11) follow the draw's latched values. A vertex loads the row it names from the latch.
 // A static array written and read at a per-vertex index lives in scratch memory on AMD.
 float4 EffectIndexedTexCoord(uint a_index)
@@ -280,7 +302,7 @@ float4 EffectIndexedTexCoord(uint a_index)
 #	endif  // !DCLF_PARTICLE_PULL
 #	endif  // EFFECT_ORG
 
-#	if defined(DCLF_BINDLESS)
+#	if defined(DCLF_BINDLESS) || defined(EFFECT_ORG_OBJECT_ROWS)
 // World and PreviousWorld are the object's placement row's (absolute), made relative to this draw's eye and previous eye, the
 // subtraction SetupGeometry does on the CPU for the engine's own draws (Lighting.hlsl, DCLF_VS_WORLD).
 float3x4 DCLFEyeRelative(float3x4 a_world, float3 a_eye)
@@ -308,7 +330,11 @@ void DCLFVertexObjectStatics()
 static precise float3x4 World = DCLFEffectWorld(false);
 static precise float3x4 PreviousWorld = DCLFEffectWorld(true);
 #		endif
-#	endif  // DCLF_BINDLESS
+#		if defined(EFFECT_ORG_OBJECT_ROWS)
+// The eye in the object's model space, as SetupGeometry computes it. World is relative to the eye, so the eye is its origin.
+static float4 EyePosition = float4(mul(-float3(World[0].w, World[1].w, World[2].w), (float3x3)World) / max(dot(World[0].xyz, World[0].xyz), 1e-12), 0);
+#		endif
+#	endif  // DCLF_BINDLESS || EFFECT_ORG_OBJECT_ROWS
 
 #	if defined(PROJECTED_UV)
 float GetProjectedU(float3 worldPosition, float4 texCoordOffset)
@@ -473,6 +499,9 @@ VS_OUTPUT main(VS_INPUT input)
 #			if defined(DCLF_BINDLESS)
 	float3x4 previousBoneTransformMatrix =
 		Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFPreviousBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, PreviousBonesPivot, input.BoneWeights);
+#			elif defined(EFFECT_ORG_OBJECT_ROWS)
+	float3x4 previousBoneTransformMatrix =
+		Skinned::GetBoneTransformMatrixBindless(EffectDraw.ObjectPalettes.y, EffectDraw.ObjectRows.w, actualIndices, PreviousBonesPivot, input.BoneWeights);
 #			else
 	float3x4 previousBoneTransformMatrix =
 		Skinned::GetBoneTransformMatrix(PreviousBones, actualIndices, PreviousBonesPivot, input.BoneWeights);
@@ -483,6 +512,9 @@ VS_OUTPUT main(VS_INPUT input)
 #		if defined(DCLF_BINDLESS)
 	float3x4 boneTransformMatrix =
 		Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, BonesPivot, input.BoneWeights);
+#		elif defined(EFFECT_ORG_OBJECT_ROWS)
+	float3x4 boneTransformMatrix =
+		Skinned::GetBoneTransformMatrixBindless(EffectDraw.ObjectPalettes.x, EffectDraw.ObjectRows.w, actualIndices, BonesPivot, input.BoneWeights);
 #		else
 	float3x4 boneTransformMatrix =
 		Skinned::GetBoneTransformMatrix(Bones, actualIndices, BonesPivot, input.BoneWeights);
@@ -497,6 +529,11 @@ VS_OUTPUT main(VS_INPUT input)
 #	endif
 
 	vsout.Position = viewPos;
+#	if defined(EFFECT_ORG_OBJECT_ROWS)
+	// A hidden object draws nothing: every vertex goes to one point outside the view.
+	if (DCLFPlacements[DCLFObjectIndex].Bound.w < 0.0)
+		vsout.Position = float4(2, 2, 2, 1);
+#	endif
 #	if defined(DCLF_BINDLESS)
 	// A decal's depth toward the eye (DCLFObjects.hlsli, DCLFDecalNudged), on top of the pipeline's depth bias.
 	// The view has no translation, so this entry of the matrix is the projection's: about -near.
@@ -506,6 +543,8 @@ VS_OUTPUT main(VS_INPUT input)
 #	if defined(SKINNED)
 #		if defined(DCLF_BINDLESS)
 	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, input.BoneWeights);
+#		elif defined(EFFECT_ORG_OBJECT_ROWS)
+	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(EffectDraw.ObjectPalettes.x, EffectDraw.ObjectRows.w, actualIndices, input.BoneWeights);
 #		else
 	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrix(Bones, actualIndices, input.BoneWeights);
 #		endif  // DCLF_BINDLESS

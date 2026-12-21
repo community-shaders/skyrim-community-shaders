@@ -161,6 +161,33 @@ namespace SceneRenderer::Direct
 
 	/** @brief Publishes the frame's CullFrame and runs continuations waiting for it. Producer thread. */
 	void PublishCullFrame(std::shared_ptr<CullFrame> a_frame);
+
+	/**
+	 * @brief A CullFrame the frame's upload job will publish. The render thread makes it as it arms the job, so a site can queue its
+	 * draws before the CullFrame is there: their culls run when it is published. The job keeps it whatever happens (SettleCullFrame).
+	 */
+	struct CullPromise
+	{
+		std::uint32_t sceneFrame = 0;
+		std::shared_ptr<const ViewBatchSet> set;  // null for no promise
+	};
+	/** @brief Render thread, from the CPU stage's kick: the upload job being made will publish a_sceneFrame's CullFrame for a_set. */
+	void OfferCullFrame(std::uint32_t a_sceneFrame, std::shared_ptr<const ViewBatchSet> a_set);
+	/** @brief Render thread, once the upload job is certain to be queued: the offer, for the job to keep. */
+	CullPromise TakeCullPromise();
+	/** @brief Render thread: whether a queued upload job publishes a_sceneFrame's CullFrame, or did already. */
+	bool CullFramePromised(std::uint32_t a_sceneFrame);
+	/**
+	 * @brief Producer thread, on every way out of the upload job. When the CPU stage did not publish the promised CullFrame, because
+	 * the job failed before it, publishes a plain one, so nothing waits for it forever. The plain frame only leaves things in.
+	 */
+	void SettleCullFrame(const CullPromise& a_promise);
+	/**
+	 * @brief A CullFrame for a_set with no root words, states or portal programs: each lane's LOD partitions are drawn as they are.
+	 * It uses the newest frame values that wrote a_set's live spheres. When none did yet, it says that its spheres are unknown.
+	 */
+	std::shared_ptr<CullFrame> PlainCullFrame(std::shared_ptr<const ViewBatchSet> a_set);
+
 	/** @brief Lets go of the newest frame when no CPU frame runs, so its tables do not hold back the scene's retirements. */
 	void DropCullFrame();
 	/** @brief Any thread: runs a_then once a_sceneFrame's CullFrame or a later one is published. Lock-free, each continuation runs once. */

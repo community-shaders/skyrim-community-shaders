@@ -213,7 +213,7 @@ after loads.
 
 | # | Rule | Why |
 |---|---|---|
-| 1 | Neither thread waits on the other. The render thread renders the newest snapshot or repeats; the game thread paces itself by the update cap. The only wait is a park at a route change. | Any wait couples frame rates and can deadlock with `Renderer::Lock`. |
+| 1 | Neither thread waits on the other. The render thread renders the newest snapshot or repeats; the game thread paces itself by the update cap. The only wait is a park at a route change. The render thread does not wait for DCLF's pool jobs (the frame values' upload job, the cull jobs) either: it names buffers and slots, and the late recording or the GPU reads the values. `ThreadSide::RefuseRenderWait` marks what is left of such waits, reports each site once, and cs-test fails a run that logs it. | Any wait couples frame rates and can deadlock with `Renderer::Lock`. |
 | 2 | Game logic stays on the game thread; only rendering moves. | Engine CPU logic (camera updates, menu PreDisplay, light selection bookkeeping) is not rendering and is not thread-safe. |
 | 3 | Native never calls the engine's render functions, latches engine draws or reads engine-bound GPU state. Port the work instead. | Engine render code assumes the main thread and live engine state. The engine-render detector guards it. |
 | 4 | The render side reads only the snapshot, the payload (ticket, `Prepared`, light set) and its own state. Never live engine memory, never game-half state. | The game thread is already running the next update. The live-read detector counts game-mutated reads in the render half. |

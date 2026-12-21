@@ -71,7 +71,7 @@ namespace SceneRenderer
 	{
 		struct ViewBatchSet;
 		struct SnapshotSpheres;
-		struct ForwardSortRow;
+		struct ForwardRows;
 	}
 
 	/**
@@ -156,13 +156,11 @@ namespace SceneRenderer
 		 * @brief Render thread, before Kick. The CPU pipeline's view batches, kept until replaced. Producers fill their live sphere column.
 		 * The next producer also fills a_forwardRows, the frame slot's forward sort rows, from the Forward and Refraction lists.
 		 */
-		void SetViewBatches(std::shared_ptr<const Direct::ViewBatchSet> a_set, std::vector<Direct::ForwardSortRow>* a_forwardRows = nullptr)
+		void SetViewBatches(std::shared_ptr<const Direct::ViewBatchSet> a_set, std::shared_ptr<Direct::ForwardRows> a_forwardRows = nullptr)
 		{
 			viewBatches = std::move(a_set);
-			forwardRows = a_forwardRows;
+			forwardRows = std::move(a_forwardRows);
 		}
-		/** @brief Render thread, once RowsIfDone gave rows. Whether the newest kick's producer filled a_target's forward sort rows. */
-		bool ForwardRowsFilled(const std::vector<Direct::ForwardSortRow>* a_target) const;
 		/** @brief Any thread. Asks the next producer for every slot's bound. Costly, so made only when asked. Latest wins. */
 		void RequestSnapshotSpheres();
 		/** @brief The newest bounds posted since the last take, or null. */
@@ -183,7 +181,7 @@ namespace SceneRenderer
 		static FirstPersonPaletteStats TakeFirstPersonPaletteStats();
 		/**
 		 * @brief Any thread, in the scatter's declaration. A late-bound buffer whose declaring batches wait for the frame wait
-		 * (LateReady::FrameWait with GraphHost::Desc::scopedFrameWait). Only the scatter declares it.
+		 * (LateReady::FrameWait with GraphHost::Desc::scopedFrameWait). The scatter declares it, and DeclareReadsBySlot.
 		 */
 		std::shared_ptr<org::VersionedBuffer> FrameWaitBuffer();
 		/** @brief Render thread, after the frame's last submission. Lets the render's row views and field owners go. */
@@ -207,6 +205,14 @@ namespace SceneRenderer
 		 * With a scoped frame wait only declaring batches wait, so every pass that reads a row set must declare it.
 		 */
 		void DeclareReads(org::RenderPassBuilder& a_builder, std::uint32_t a_sets = kReadAll);
+		/**
+		 * @brief Any thread, in the declaration of a graphics-queue pass outside the scene's own epochs, which run after the depth commit.
+		 * The pass reads placements and palettes through PlacementsIndex and PalettesIndex, taken each frame. It does not declare the
+		 * buffers: they take a new version whenever the scene grows, and a frame segment's recordings change versions only with a frame
+		 * revision. Its batch waits for the upload job's signal, and the scene's passes, earlier on the same queue, left the buffers
+		 * readable by every vertex stage after the scatter.
+		 */
+		void DeclareReadsBySlot(org::RenderPassBuilder& a_builder);
 		/** @brief Any thread, in a pass's declaration. Declares a registered row set written through RowSetRef, checked again in Prepare. */
 		void DeclareRowSetWrite(org::RenderPassBuilder& a_builder, Api::FrameRowSetId a_pool, std::uint32_t a_sets, RenderGraph::DeclaredRefs& a_out);
 		/** @brief Render thread. The placement buffer's descriptor for the current frame, 0 before the first. */
@@ -249,15 +255,15 @@ namespace SceneRenderer
 		/**
 		 * @brief Render thread. The rows the render's upload job left, or null while it runs: a copy-on-write view the job took, so a
 		 * later sampling job never writes what the render reads (it copies the kept array first while a view holds it). Valid until
-		 * the next Kick; EndFrame lets it go.
+		 * the next Kick; EndFrame lets it go. Nothing waits for the job: a caller without rows does its work in a later frame.
 		 */
-		const org::async::KeptChunks<BindlessPlacement>* RowsIfDone(bool a_wait = false) const;
+		const org::async::KeptChunks<BindlessPlacement>* RowsIfDone() const;
 		/** @brief Those rows to keep: they don't change any more. */
 		org::async::KeptElements<BindlessPlacement> SharedRowsIfDone() const;
 		/** @brief Render thread. The palette rows, likewise. */
-		const org::async::KeptChunks<PaletteRow>* PalettesIfDone(bool a_wait = false) const;
+		const org::async::KeptChunks<PaletteRow>* PalettesIfDone() const;
 		/** @brief Render thread. The shading rows, likewise. */
-		const org::async::KeptChunks<BindlessShading>* ShadingIfDone(bool a_wait = false) const;
+		const org::async::KeptChunks<BindlessShading>* ShadingIfDone() const;
 		/**
 		 * @brief Diagnostics, render thread, once RowsIfDone gave rows. A slot the render's upload drew blended (presentation interpolation):
 		 * its newest sample's world (3x4, row-major), which is what the engine holds; null for a slot drawn as sampled. The first call asks
@@ -320,6 +326,6 @@ namespace SceneRenderer
 		std::unique_ptr<Impl> impl;
 		std::uint32_t frameIndex = 0, paletteIndex = 0, shadingIndex = 0;
 		std::shared_ptr<const Direct::ViewBatchSet> viewBatches;
-		std::vector<Direct::ForwardSortRow>* forwardRows = nullptr;
+		std::shared_ptr<Direct::ForwardRows> forwardRows;
 	};
 }

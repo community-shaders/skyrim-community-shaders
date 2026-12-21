@@ -1013,12 +1013,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			ConstantBlock vs2, ps2;
 			vs2.Reset();
 			ps2.Reset();
-			if (!(d & EF::Skinned)) {
+			if (!(d & EF::Skinned) && !a_facts.object) {
 				WorldRows(*a_facts.world, a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSWorld));
 				WorldRows(*a_facts.previousWorld, a_in.havePrevious ? a_in.previousEye : a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSPreviousWorld));
 			}
-			{
-				// EyePosition: the accumulator's eye in the geometry's model space (the inverse world).
+			if (!a_facts.object) {
+				// EyePosition: the accumulator's eye in the geometry's model space (the inverse world). The vertex stage makes it from an
+				// object's placement.
 				const auto& t = *a_facts.world;
 				const auto& r = t.rotate.entry;
 				const auto offset = a_in.eye - t.translate;
@@ -1026,6 +1027,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				float* eye = Variable(vs2, vsLayout, Effects::kEffectVSEyePosition);
 				for (int i = 0; i < 3; ++i)
 					eye[i] = (r[0][i] * offset.x + r[1][i] * offset.y + r[2][i] * offset.z) * inverseScale;
+			}
+			{
 				float* texcoord = Variable(vs2, vsLayout, Effects::kEffectVSTexcoordOffsetMembrane);
 				texcoord[0] = data.uOffset;
 				texcoord[1] = data.vOffset;
@@ -1070,6 +1073,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			}
 			Pack(vs2, vsLayout, vsTable, Effects::kEffectVSGroups[2], Effects::kEffectVSFirstVariable[2], c.vsGeometry, kEffectVSGeometryRows);
 			Pack(ps2, psLayout, psTable, Effects::kEffectPSGroups[2], Effects::kEffectPSFirstVariable[2], c.psGeometry, kEffectPSGeometryRows);
+			if (a_facts.object)
+				std::memcpy(c.vsGeometry, a_facts.object, sizeof(*a_facts.object));
 			return true;
 		}
 
@@ -1428,7 +1433,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		auto triangles = static_cast<std::uint32_t>(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
 		if (a_facts) {
 			const auto mask = a_facts->partitions;
-			if (mask && !a_facts->bones)
+			if (mask && !(a_facts->object && a_facts->object->paletteRows))
 				return kNotDrawn;
 			const auto index = !mask ? 0u : a_partition == ~0u ? static_cast<std::uint32_t>(std::countr_zero(mask)) : a_partition;
 			if (index >= a_facts->shapeCount)
@@ -1554,16 +1559,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/** @brief A skinned draw's palettes, appended to the run's latch. */
-		const char* AddBones(const RE::BSGeometry& a_geometry, Run& a_run, Draw& a_draw, std::string& a_detail, const MembraneFacts* a_facts = nullptr)
+		const char* AddBones(const RE::BSGeometry& a_geometry, Run& a_run, Draw& a_draw, std::string& a_detail)
 		{
 			std::array<std::byte, kBonesBytes> bones;
-			if (a_facts && a_facts->bones)
-				std::memcpy(bones.data(), a_facts->bones, kBonesBytes);
-			else if (a_facts) {
-				// The render half never reads the skin: the game may be writing it.
-				a_detail = "no palettes";
-				return kNotDrawn;
-			} else if (!BoneRows(a_geometry, bones)) {
+			if (!BoneRows(a_geometry, bones)) {
 				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 				a_detail = skin ? std::format("{} matrices ({} rows fit), palettes {} and {}", skin->numMatrices, kPaletteRows, skin->boneMatrices != nullptr,
 									  skin->prevBoneMatrices != nullptr) :
@@ -1757,13 +1756,22 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 						c.samplers[t], a_detail))
 					return why;
 			}
+			if (a_facts && a_facts->object)
+				draw.key.variant = kEffectObjectRowsVariant;
 			bool building = false;
 			draw.program = SceneDraws::EffectProgram(draw.key, *shader, &building);
 			if (!draw.program)
 				return building ? kBuilding : "its ORG program cannot be built";
-			if (a_result.vertex & Effects::EffectFlag::Skinned)
-				if (const char* why = AddBones(a_geometry, a_run, draw, a_detail, a_facts))
-					return why;
+			if (a_result.vertex & Effects::EffectFlag::Skinned) {
+				if (!a_facts) {
+					if (const char* why = AddBones(a_geometry, a_run, draw, a_detail))
+						return why;
+				} else if (!a_facts->object || !a_facts->object->paletteRows) {
+					// The render half never reads the skin: the game may be writing it.
+					a_detail = "no palettes";
+					return kNotDrawn;
+				}
+			}
 			draw.frameOffset = FrameOffset(a_in, a_run, a_frame);
 			if (particles) {
 				// The constants, then the quads' block (AddParticles), one latch region.
