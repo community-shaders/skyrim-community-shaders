@@ -33,6 +33,7 @@ namespace SceneRenderer::Api
 		std::span<const std::uint32_t> dirtyMaterials;
 		bool everyMaterial = true;
 		const std::shared_ptr<const void>* previous = nullptr;  // null or empty when there is none
+		std::uint32_t tablesGeneration = 0;                     // tables' generation, for a cursor into their logs
 	};
 }
 

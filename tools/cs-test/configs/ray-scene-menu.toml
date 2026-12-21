@@ -1,0 +1,10 @@
+# The ray scene over a return to the main menu: every structure, geometry and page is let go there (the DCLF.RayScene rows of the
+# first holder census are zero), and the next world builds its own. Compose it: native-vulkan+ray-scene-menu.
+extends = ["vram-menu-return"]
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[expect]
+log = ["[RayScene] made for"]

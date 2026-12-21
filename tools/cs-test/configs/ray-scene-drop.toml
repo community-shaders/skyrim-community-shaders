@@ -1,0 +1,10 @@
+# The agreement check must be able to fail. Every 7th mesh is left out of the ray scene, so the check has to say FAIL. Compose it over a
+# scene: native-vulkan+ray-scene-whiterun+ray-scene-drop.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_DROP_EVERY = "7"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL static"]
+no_log = ["[RayScene] VERIFY PASS"]

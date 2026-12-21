@@ -1,0 +1,40 @@
+# A budget far below what the city of Whiterun needs: the nearest meshes are held, the rest waits, and near pixels still agree.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+CS_DCLF_RAY_SCENE_BUDGET_MB = "16"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "cow Tamriel 5 -1"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.verify=budget:1"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "city"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["city"]
+log = ["[RayScene] VERIFY PASS budget"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

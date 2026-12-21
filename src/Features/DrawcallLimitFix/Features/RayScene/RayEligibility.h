@@ -26,6 +26,7 @@ namespace DCLF::Features::RayScene
 		NotPooled,        // its buffers are not in the geometry pool
 		LodRanges,        // it draws several ranges of its shape
 		AlphaTested,      // its texture cuts holes
+		TooManyGeometries,  // the geometry index is out of numbers (kMaxGeometries)
 		Count
 	};
 	std::string_view NameOf(Refusal a_refusal);

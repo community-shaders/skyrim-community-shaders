@@ -1,0 +1,295 @@
+// The ray scene's passes in the depth epoch: the bottom level builds and compactions of the run's batch, the instances from this
+// frame's rows, the top level structure, and the copy of what the batch reports. All are recorded at execution from the run's value,
+// and skip a run that has none.
+
+// Main/Resources.h first, because volk must precede every Vulkan header.
+#include "SceneRenderer/Render/Main/Resources.h"
+
+#include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
+#include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/SetupPrograms.h"
+
+#include <Render/PassBuilders.h>
+#include <RenderPasses/Base/TypedRenderGraphPass.h>
+
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace DCLF::Features::RayScene
+{
+	// A name of its own, because a unity build puts other files' anonymous namespaces beside this one.
+	namespace Passes
+	{
+		constexpr std::uint32_t kInstanceGroup = 64;
+
+		/** @brief RayInstancesCS.hlsl's constants. */
+		struct InstanceConstants
+		{
+			std::uint32_t rows = 0, addresses = 0, placements = 0, instances = 0;
+			float anchor[3] = {};
+			std::uint32_t frame = 0;
+			float instanceAnchor[3] = {};
+			std::uint32_t objectCount = 0;
+			std::uint32_t stamp = 0;
+			std::uint32_t begin = 0;  // 1: write the frame row, 0: write the instances
+			std::uint32_t pad[2] = {};
+		};
+		static_assert(sizeof(InstanceConstants) == 64);
+
+		const SetupPrograms::Compute kInstanceProgram{ "DCLF ray scene",
+			[] { return ComputeProgram::Desc{ .source = "DrawcallLimitFix/Features/RayScene/RayInstancesCS.hlsl", .constantWords = sizeof(InstanceConstants) / 4 }; }, &Wanted };
+
+		struct State
+		{
+			std::shared_ptr<const Resources> resources;
+			std::shared_ptr<const ComputeProgram> instances;
+		};
+		struct Frame
+		{
+			std::shared_ptr<const State> state;
+		};
+
+		void Barrier(rhi::CommandList& a_commands)
+		{
+			const rhi::GlobalBarrier barrier = rhi::FullMemoryBarrier();
+			a_commands.Barriers({ {}, {}, { &barrier, 1 } });
+		}
+
+		/** @brief What the passes share: their state, and that they record only in a run with a value. */
+		template <class Pass, class Bindings, bool kBatchOnly>
+		class RunPass : public org::TypedRenderGraphPass<Pass, Frame, Bindings>
+		{
+		public:
+			static constexpr bool kRecordOnWorker = true;
+
+			explicit RunPass(std::shared_ptr<const State> a_state) :
+				state(std::move(a_state)) {}
+			void Revision(std::vector<std::uint64_t>&) const {}
+			Frame Prepare(const Bindings&, const org::PassPrepareContext&) const { return { state }; }
+			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
+			{
+				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
+				return !run || (kBatchOnly && run->region == ~0u);
+			}
+
+		protected:
+			std::shared_ptr<const State> state;
+		};
+
+		struct BuildBindings
+		{
+			org::ResourceBindingToken addresses, sizes, scratch;
+			org::DeclaredViewToken sizesView;
+		};
+
+		/**
+		 * @brief Compacts and builds the batch's structures and writes their addresses into the table the instances read, so an address is
+		 * there only once the commands that make its structure ran. The compacted structures' pages and the meshes' pages are not declared:
+		 * they come and go without a graph build, and neither has a layout, so the full barriers order every use of them on this queue.
+		 */
+		class BuildPass final : public RunPass<BuildPass, BuildBindings, true>
+		{
+		public:
+			using RunPass::RunPass;
+			BuildBindings Declare(org::PassBuilder& a_builder)
+			{
+				a_builder.PreferQueue(org::QueueKind::Graphics);
+				const auto& resources = *state->resources;
+				BuildBindings bindings{};
+				a_builder.AccelerationStructureBuild(resources.buildPage);
+				bindings.scratch = a_builder.AccelerationStructureBuildOutput(resources.scratch).Resource();
+				const auto sizes = a_builder.UnorderedAccess(resources.sizes);
+				bindings.sizes = sizes.Resource();
+				bindings.sizesView = sizes.View();
+				a_builder.CopySource(resources.addressUpload);
+				bindings.addresses = a_builder.CopyDestination(resources.addresses);
+				return bindings;
+			}
+
+			static void Record(const BuildBindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
+			{
+				const auto& resources = *a_frame.state->resources;
+				const auto run = resources.runs.Find(a_recording.Run());
+				if (!run || run->region == ~0u)
+					return;
+				auto& commands = a_recording.Commands();
+				Barrier(commands);
+				for (const auto& compaction : run->compactions) {
+					rhi::AccelerationStructureCopyDesc copy{};
+					copy.mode = rhi::RayTracingAccelerationStructureCopyMode::Compact;
+					copy.destination = compaction.to;
+					copy.source = compaction.from;
+					commands.CopyAccelerationStructure(copy);
+				}
+				if (!run->builds.empty()) {
+					std::vector<rhi::RayTracingGeometryDesc> geometries(run->builds.size());
+					std::vector<rhi::AccelerationStructureBuildDesc> builds(run->builds.size());
+					std::vector<rhi::AccelerationStructureHandle> structures(run->builds.size());
+					const auto scratch = a_recording.Resolve(a_bindings.scratch).GetHandle();
+					for (std::size_t i = 0; i < builds.size(); ++i) {
+						const auto& build = run->builds[i];
+						geometries[i].type = rhi::RayTracingGeometryType::Triangles;
+						geometries[i].flags = rhi::RTGeometry_Opaque;
+						geometries[i].triangles = build.triangles;
+						builds[i].destination = build.structure;
+						builds[i].inputs = BottomInputs(geometries[i]);
+						builds[i].scratch = { scratch, build.scratchOffset, build.scratchBytes };
+						structures[i] = build.structure;
+					}
+					commands.BuildAccelerationStructures(builds.data(), static_cast<std::uint32_t>(builds.size()));
+					Barrier(commands);
+					rhi::AccelerationStructurePropertiesDesc properties{};
+					properties.accelerationStructures = { structures.data(), static_cast<std::uint32_t>(structures.size()) };
+					properties.property = rhi::RayTracingAccelerationStructureProperty::CompactedSize;
+					properties.destinationBuffer = { a_recording.Resolve(a_bindings.sizes).GetHandle(), 0, structures.size() * kSizeBytes };
+					commands.WriteAccelerationStructureProperties(properties);
+				}
+				const auto upload = resources.addressUpload->GetAPIResource().GetHandle();
+				const auto addresses = a_recording.Resolve(a_bindings.addresses).GetHandle();
+				const std::uint64_t first = std::uint64_t(run->region) * kUploadRegionBytes;
+				for (std::size_t i = 0; i < run->addressIndices.size(); ++i)
+					commands.CopyBufferRegion(addresses, std::uint64_t(run->addressIndices[i]) * kAddressBytes, upload, first + i * kAddressBytes, kAddressBytes);
+				Barrier(commands);
+			}
+		};
+
+		struct InstanceBindings
+		{
+			org::DeclaredViewToken rows, addresses, instances, frame;
+		};
+
+		class InstancePass final : public RunPass<InstancePass, InstanceBindings, false>
+		{
+		public:
+			using RunPass::RunPass;
+			InstanceBindings Declare(org::PassBuilder& a_builder)
+			{
+				a_builder.PreferQueue(org::QueueKind::Graphics);
+				const auto& resources = *state->resources;
+				InstanceBindings bindings{};
+				bindings.rows = a_builder.ShaderResource(*resources.rows).View();
+				bindings.addresses = a_builder.ShaderResource(resources.addresses).View();
+				bindings.instances = a_builder.UnorderedAccess(*resources.instances).View();
+				bindings.frame = a_builder.UnorderedAccess(resources.frame).View();
+				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements);
+				return bindings;
+			}
+
+			static void Record(const InstanceBindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
+			{
+				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
+				if (!run)
+					return;
+				InstanceConstants constants{ .rows = a_recording.Index(a_bindings.rows), .addresses = a_recording.Index(a_bindings.addresses),
+					.placements = run->placementsIndex, .instances = a_recording.Index(a_bindings.instances), .frame = a_recording.Index(a_bindings.frame),
+					.objectCount = run->objectCount, .stamp = run->stamp, .begin = 1 };
+				std::copy_n(run->anchor.data(), 3, constants.anchor);
+				std::copy_n(run->instanceAnchor.data(), 3, constants.instanceAnchor);
+				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, 1);
+				Barrier(a_recording.Commands());
+				constants.begin = 0;
+				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, (run->objectCount + kInstanceGroup - 1) / kInstanceGroup);
+			}
+		};
+
+		struct TopBindings
+		{
+			org::ResourceBindingToken instances, scratch;
+		};
+
+		/** @brief Builds the top level structure anew each frame, from every object slot's instance. */
+		class TopPass final : public RunPass<TopPass, TopBindings, false>
+		{
+		public:
+			using RunPass::RunPass;
+			TopBindings Declare(org::PassBuilder& a_builder)
+			{
+				a_builder.PreferQueue(org::QueueKind::Graphics);
+				const auto& resources = *state->resources;
+				TopBindings bindings{};
+				bindings.instances = a_builder.AccelerationStructureBuildInput(*resources.instances).Resource();
+				a_builder.AccelerationStructureRead(resources.buildPage);
+				bindings.scratch = a_builder.AccelerationStructureBuildOutput(resources.scratch).Resource();
+				a_builder.AccelerationStructureBuild(*resources.top);
+				return bindings;
+			}
+
+			static void Record(const TopBindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
+			{
+				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
+				if (!run)
+					return;
+				rhi::RayTracingGeometryDesc geometry{};
+				rhi::AccelerationStructureBuildDesc build{};
+				build.destination = run->top;
+				build.inputs = TopInputs(geometry, a_recording.Resolve(a_bindings.instances).GetHandle(), std::max(run->objectCount, 1u));
+				build.scratch = { a_recording.Resolve(a_bindings.scratch).GetHandle(), 0, run->topScratchBytes };
+				a_recording.Commands().BuildAccelerationStructures(&build, 1);
+				run->recorded.store(true, std::memory_order_release);
+			}
+		};
+
+		struct ReadbackBindings
+		{
+			org::ResourceBindingToken frame, sizes;
+		};
+
+		class ReadbackPass final : public RunPass<ReadbackPass, ReadbackBindings, true>
+		{
+		public:
+			using RunPass::RunPass;
+			ReadbackBindings Declare(org::PassBuilder& a_builder)
+			{
+				a_builder.PreferQueue(org::QueueKind::Graphics);
+				return { a_builder.CopySource(state->resources->frame), a_builder.CopySource(state->resources->sizes) };
+			}
+
+			static void Record(const ReadbackBindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
+			{
+				const auto& resources = *a_frame.state->resources;
+				const auto run = resources.runs.Find(a_recording.Run());
+				if (!run || run->region == ~0u)
+					return;
+				resources.readback->RecordCopy(a_recording.Commands(), run->region, 0, a_recording.Resolve(a_bindings.frame).GetHandle(), 0, sizeof(FrameRow));
+				if (!run->builds.empty())
+					resources.readback->RecordCopy(a_recording.Commands(), run->region, sizeof(FrameRow), a_recording.Resolve(a_bindings.sizes).GetHandle(), 0,
+						run->builds.size() * kSizeBytes);
+			}
+		};
+
+		std::shared_ptr<const void> Setup(const Api::PassSetup& a_setup)
+		{
+			auto resources = ResourcesOf(a_setup.scene);
+			if (!resources)
+				return nullptr;
+			auto state = std::make_shared<State>();
+			state->resources = std::move(resources);
+			state->instances = kInstanceProgram.Get();
+			return state;
+		}
+
+		template <class Pass>
+		std::shared_ptr<org::RenderPass> Make(const Api::PassContext& a_context)
+		{
+			auto state = a_context.State<State>();
+			return state ? std::make_shared<Pass>(std::move(state)) : nullptr;
+		}
+
+		template <class Pass>
+		void RegisterPass(Api::InstallContext& a_context, std::string_view a_key, std::string_view a_name, Api::PassKind a_kind)
+		{
+			a_context.RegisterPass({ .key = a_key, .passName = a_name, .kind = a_kind, .make = &Make<Pass>, .setup = Wanted() ? &Setup : nullptr, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true, .present = &Wanted });
+		}
+	}
+
+	void RegisterPasses(Api::InstallContext& a_context)
+	{
+		Passes::RegisterPass<Passes::BuildPass>(a_context, "ray-scene.build", "cs.dclf.ray-scene.build", Api::PassKind::Compute);
+		Passes::RegisterPass<Passes::InstancePass>(a_context, "ray-scene.instances", "cs.dclf.ray-scene.instances", Api::PassKind::Compute);
+		Passes::RegisterPass<Passes::TopPass>(a_context, "ray-scene.top", "cs.dclf.ray-scene.top", Api::PassKind::Compute);
+		Passes::RegisterPass<Passes::ReadbackPass>(a_context, "ray-scene.readback", "cs.dclf.ray-scene.readback", Api::PassKind::Copy);
+	}
+}

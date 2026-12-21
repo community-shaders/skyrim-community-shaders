@@ -698,6 +698,8 @@ namespace SceneRenderer
 		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres> spheresSlot;
 		std::atomic<bool> streamSpheresWanted{ false };
 		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres> streamSpheresSlot;
+		std::atomic<bool> raySpheresWanted{ false };
+		::RenderGraph::Frame::LatestSlot<Direct::SnapshotSpheres> raySpheresSlot;
 
 		// The moved-only sampling. Plans are applied in order as deltas onto kept movers and roots, indexed by move key.
 		// Each keeps engine references that go to the render thread when it leaves.

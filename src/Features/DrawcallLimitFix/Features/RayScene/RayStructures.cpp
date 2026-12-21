@@ -1,0 +1,857 @@
+// The ray scene's structures on the render thread: what the adopted scene needs, what the next run builds and compacts within its
+// limits, and what the GPU is done with. A run's results are its own evidence: a structure's address reaches the instances in the
+// same commands that build the structure, and its state moves on only once the run's stamp came back.
+
+// Main/Resources.h first, because volk must precede every Vulkan header.
+#include "SceneRenderer/Render/Main/Resources.h"
+
+#include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
+
+#include "Features/DrawcallLimitFix/Features/RayScene/RayArena.h"
+#include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
+#include "SceneRenderer/Extensions/Commits.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Render/Direct/Direct.h"
+#include "SceneRenderer/Render/Payload/Uploads.h"
+#include "SceneRenderer/Render/Resources/SceneBuffers.h"
+#include "SceneRenderer/Render/Resources/SceneBufferSet.h"
+#include "SceneRenderer/Settings/Switches.h"
+
+#include "RenderGraph/Fatal.h"
+#include "RenderGraph/RenderGraphRuntime.h"
+#include "RenderGraph/ShaderBindings.h"
+#include "Snapshot/FrameCamera.h"
+#include "Snapshot/Holders.h"
+
+#include <OpenRenderGraph/Host/HostAccess.h>
+#include <Render/Runtime/ResourceCleanupQueue.h>
+#include <Resources/RangePool.h>
+#include <rhi_feature_info.h>
+
+#include <algorithm>
+#include <cfloat>
+#include <charconv>
+#include <cmath>
+#include <cstring>
+#include <deque>
+
+namespace DCLF::Features::RayScene
+{
+	// A name of its own, because a unity build puts other files' anonymous namespaces beside this one.
+	namespace StructureSet
+	{
+		constexpr std::string_view kOwner = "DCLF ray scene";
+		constexpr std::uint32_t kInitialSlots = 65'536;
+		constexpr std::uint64_t kPageBytes = 64ull << 20;
+		constexpr float kAnchorCell = 4096.0f;
+		constexpr auto kBottomFlags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowCompaction | rhi::RTASBuild_PreferFastTrace);
+
+		Api::SceneResourcesId resourcesId;            // install
+		Api::SwitchId dropSwitch, shiftAnchorSwitch;  // install
+
+		struct Structure
+		{
+			Arena::Range place;
+			rhi::AccelerationStructurePtr structure;
+			std::uint64_t address = 0;
+		};
+
+		enum class State : std::uint8_t
+		{
+			Pending,     // waits for a batch
+			Building,    // in a batch that is out
+			Built,       // traced from the build page. Its compacted size is known.
+			Compacting,  // in a batch that is out
+			Ready,       // traced from the arena
+			Refused      // the driver gives no size for it, or it fits no page
+		};
+
+		struct Entry
+		{
+			std::shared_ptr<const Geometry> geometry;  // null for a free index
+			std::shared_ptr<const GeometryInputs> inputs;  // until it is built
+			State state = State::Pending;
+			Structure current, next;  // next: the compacted one, while Compacting
+			std::uint64_t builtBytes = 0, compactedBytes = 0;
+			float distance = FLT_MAX;   // from the eye to the nearest object with it
+		};
+
+		struct Batch
+		{
+			std::shared_ptr<const Run> run;
+			struct Item
+			{
+				std::uint32_t index = 0;
+				std::shared_ptr<const Geometry> geometry;  // the entry's, to tell a geometry that took the index since
+				std::shared_ptr<const GeometryInputs> inputs;
+			};
+			std::vector<Item> builds;
+			std::vector<Item> compactions;
+		};
+
+		/** @brief What one world's structures are. Runs keep it, so it goes once the GPU is done with the last of them. */
+		struct World
+		{
+			explicit World(const Resources& a_resources, std::uint64_t a_arenaLimit) :
+				buildBuffer(a_resources.buildPage), buildArena(a_resources.buildPage), arena(kPageBytes, a_arenaLimit, [](std::uint64_t a_bytes) {
+					auto page = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, a_bytes, true);
+					page->SetAllowAlias(false);
+					page->SetAccelerationStructureStorage(true);
+					page->SetName("RayScene::BlasArena");
+					page->Materialize();
+					return page;
+				})
+			{}
+
+			std::shared_ptr<org::Buffer> buildBuffer;
+			Arena buildArena, arena;
+			std::vector<Entry> entries;             // by geometry index
+			std::shared_ptr<const Scene> scene;     // the one entries follow
+			std::vector<std::uint32_t> pending;     // nearest first, once measured
+			std::vector<std::uint32_t> uncompacted;  // the Built ones
+			std::array<std::optional<Batch>, kRegions> batches;
+			struct Release
+			{
+				std::uint32_t stamp = 0;  // the first run without them
+				std::vector<Structure> structures;
+			};
+			std::deque<Release> releases;
+			std::uint64_t measureAsked = 0, measured = 0;  // questions for the objects' bounds
+			bool overBudget = false;
+			bool started = false;  // the last commit started a batch
+			std::uint32_t activeInstances = 0;
+		};
+
+		/** @brief The top level structure over one version of its storage. */
+		struct Top
+		{
+			std::shared_ptr<org::Buffer> storage;
+			rhi::AccelerationStructurePtr structure;
+			org::OwnedDescriptorBinding view;
+			std::uint64_t scratchBytes = 0;
+			std::uint64_t serial = 0;  // the storage version's
+			std::uint32_t instances = 0;
+		};
+
+		struct Agreement
+		{
+			bool asked = false;
+			std::shared_ptr<const Run> run;
+		};
+
+		// Render thread, except completed.
+		struct RenderState
+		{
+			std::shared_ptr<const Scene> adopted;
+			std::shared_ptr<World> world;
+			std::weak_ptr<World> ended;  // the last world, while a run still uses it
+			std::shared_ptr<Top> top;
+			std::uint32_t stamp = 0;
+			// The newest run that was submitted whole and that the GPU is done with.
+			std::shared_ptr<std::atomic<std::uint32_t>> completed = std::make_shared<std::atomic<std::uint32_t>>(0u);
+			std::uint32_t addressesUsed = 0;  // indices whose address may not be 0
+			org::services::FilledVersion rowsFilled;
+			std::shared_ptr<const Scene> rowsScene;  // what the rows buffer holds
+			Agreement agreement;
+		};
+		// Never destroyed: the device is gone before static objects are.
+		RenderState& g = *new RenderState;
+
+		/** @brief Lives as long as a run's execution, and keeps what the run uses. */
+		struct Execution
+		{
+			std::shared_ptr<const Run> run;
+			std::shared_ptr<const World> world;
+			std::shared_ptr<const Top> top;
+			std::vector<std::shared_ptr<const GeometryInputs>> inputs;
+			std::shared_ptr<std::atomic<std::uint32_t>> completed;
+			~Execution()
+			{
+				if (!run)
+					return;
+				if (!run->recorded.load(std::memory_order_acquire)) {
+					run->dropped.store(true, std::memory_order_release);
+					return;
+				}
+				std::uint32_t seen = completed->load(std::memory_order_relaxed);
+				while (seen < run->stamp && !completed->compare_exchange_weak(seen, run->stamp, std::memory_order_acq_rel)) {
+				}
+			}
+		};
+
+		bool Completed(std::uint32_t a_stamp) { return g.completed->load(std::memory_order_acquire) >= a_stamp; }
+
+		std::uint32_t DropEvery()
+		{
+			const auto& value = SwitchValue(dropSwitch);
+			std::uint32_t every = 0;
+			std::from_chars(value.data(), value.data() + value.size(), every);
+			return every;
+		}
+
+		std::shared_ptr<org::Buffer> MakeBuffer(const char* a_name, std::uint64_t a_bytes, rhi::HeapType a_heap, bool a_written, bool a_structures = false)
+		{
+			auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, a_heap, a_bytes, a_written);
+			buffer->SetAllowAlias(false);
+			buffer->SetAccelerationStructureStorage(a_structures);
+			buffer->SetName(a_name);
+			buffer->Materialize();
+			return buffer;
+		}
+
+		/** @brief Where structures are built: a share of the budget, and room for the largest meshes. */
+		std::uint64_t BuildPageBytes() { return std::clamp<std::uint64_t>(BudgetBytes() / 4, 8ull << 20, 32ull << 20); }
+		std::uint64_t ArenaLimit() { return BudgetBytes() > BuildPageBytes() ? BudgetBytes() - BuildPageBytes() : 0; }
+
+		rhi::AccelerationStructurePrebuildInfo TopSizes(rhi::Device a_device, rhi::ResourceHandle a_instances, std::uint32_t a_count)
+		{
+			rhi::RayTracingGeometryDesc geometry{};
+			rhi::AccelerationStructurePrebuildInfo sizes{};
+			if (!rhi::IsOk(a_device.GetAccelerationStructurePrebuildInfo(TopInputs(geometry, a_instances, a_count), sizes)) || !sizes.resultDataMaxSizeInBytes)
+				::RenderGraph::Fatal(kOwner, fmt::format("the device gave no sizes for a top level structure of {} instances", a_count));
+			return sizes;
+		}
+
+		std::shared_ptr<void> Setup(const Api::SceneResourcesSetup& a_setup)
+		{
+			auto device = a_setup.device;
+			if (!Available(device))
+				return nullptr;
+			auto made = std::make_shared<Resources>();
+			made->device = device;
+			::RayTracingFeatureInfo info{};
+			if (rhi::IsOk(device.QueryFeatureInfo(&info.header)))
+				made->scratchAlignment = std::max<std::uint64_t>(info.scratchAlignment, 256);
+			const std::uint32_t slots = a_setup.smallStart ? 1024u : kInitialSlots;
+			made->rows = Draws::MakeVersioned(a_setup.StructuredBuffer(slots, 4, "RayScene::Rows"), { .extent = { 0, 4, 4 } });
+			const auto instances = a_setup.StructuredBuffer(slots, sizeof(rhi::PackedRayTracingInstanceDesc), "RayScene::Instances", true);
+			made->instances = Draws::MakeVersioned(instances, { .extent = { 0, sizeof(rhi::PackedRayTracingInstanceDesc), sizeof(rhi::PackedRayTracingInstanceDesc) } });
+			// The driver's size grows with the count, not in proportion: a fixed part and the steepest share seen cover every count.
+			const auto handle = instances->GetAPIResource().GetHandle();
+			const std::uint64_t fixed = (TopSizes(device, handle, 1).resultDataMaxSizeInBytes + 0xFFFF) & ~0xFFFFull;
+			std::uint64_t share = 1;
+			for (std::uint32_t count = 1024; count <= (1u << 20); count *= 2)
+				share = std::max(share, (TopSizes(device, handle, count).resultDataMaxSizeInBytes + count - 1) / count);
+			share = (share + 255) & ~255ull;
+			made->top = Draws::MakeVersioned(MakeBuffer("RayScene::Tlas", fixed + share * slots, rhi::HeapType::DeviceLocal, true, true), { .extent = { fixed, share, 0 } });
+			made->addresses = a_setup.StructuredBuffer(kMaxGeometries, kAddressBytes, "RayScene::Addresses");
+			made->scratch = MakeBuffer("RayScene::Scratch", kScratchBytes, rhi::HeapType::DeviceLocal, true);
+			made->buildPage = MakeBuffer("RayScene::BuildPage", BuildPageBytes(), rhi::HeapType::DeviceLocal, true, true);
+			made->sizes = a_setup.StructuredBuffer(kMaxBuilds, kSizeBytes, "RayScene::Sizes", true);
+			made->frame = a_setup.StructuredBuffer(sizeof(FrameRow) / 4, 4, "RayScene::Frame", true);
+			made->addressUpload = MakeBuffer("RayScene::AddressUpload", std::uint64_t(kRegions) * kUploadRegionBytes, rhi::HeapType::Upload, false);
+			made->readback = org::RunReadback::CreateRegions("RayScene::Readback", kReadbackBytes, kRegions, ::RenderGraph::FatalHandler(kOwner));
+			if (Verifying()) {
+				made->agreement = a_setup.StructuredBuffer(kAgreementWords, 4, "RayScene::Agreement", true);
+				made->agreementReadback = org::RunReadback::CreateRegions("RayScene::AgreementReadback", kAgreementWords * 4, 1, ::RenderGraph::FatalHandler(kOwner));
+			}
+			logger::info("[RayScene] made for {} object slots: {:.1f} MB of top level structure, a {} MB build page and up to {} MB of compacted structures", slots,
+				(fixed + share * slots) / 1048576.0, BuildPageBytes() >> 20, ArenaLimit() >> 20);
+			return made;
+		}
+
+		void RegisterGraph(const Api::SceneResourcesGraph& a_graph)
+		{
+			const auto& made = a_graph.State<Resources>();
+			for (const auto& buffer : { made.addresses, made.scratch, made.buildPage, made.sizes, made.frame, made.addressUpload, made.agreement })
+				if (buffer)
+					Draws::Register(a_graph.graph, org::ResourceIdentifier(buffer->GetName()), buffer);
+		}
+
+		void Require(const Api::SceneResourcesRequirements& a_requirements)
+		{
+			const auto& made = a_requirements.State<Resources>();
+			Draws::UnitGroup{}.Add(made.rows).Add(made.instances).Add(made.top).Require(a_requirements.build, a_requirements.objectRows);
+		}
+
+		/** @brief The object slots every buffer of the adopted set holds. */
+		std::uint32_t SlotsOf(const Resources& a_resources, const Draws::NamedVersions& a_adopted)
+		{
+			return static_cast<std::uint32_t>(std::min({ Draws::NamedUnits(a_adopted, a_resources.rows), Draws::NamedUnits(a_adopted, a_resources.instances),
+				Draws::NamedUnits(a_adopted, a_resources.top) }));
+		}
+
+		rhi::RayTracingGeometryDesc TrianglesOf(const GeometryKey& a_key, const GeometryInputs& a_inputs)
+		{
+			rhi::RayTracingGeometryDesc geometry{};
+			geometry.type = rhi::RayTracingGeometryType::Triangles;
+			geometry.flags = rhi::RTGeometry_Opaque;
+			auto& triangles = geometry.triangles;
+			triangles.vertexBuffer = { a_inputs.vertices->Resource()->GetAPIResource().GetHandle(), a_inputs.vertices->Offset(), std::uint64_t(a_key.vertexCount) * a_key.vertexStride };
+			triangles.vertexStride = a_key.vertexStride;
+			triangles.vertexFormat = rhi::Format::R32G32B32_Float;
+			triangles.vertexCount = a_key.vertexCount;
+			triangles.indexBuffer = { a_inputs.indices->Resource()->GetAPIResource().GetHandle(), a_inputs.indices->Offset() + std::uint64_t(a_key.firstIndex) * 2,
+				std::uint64_t(a_key.indexCount) * 2 };
+			triangles.indexFormat = rhi::Format::R16_UInt;
+			triangles.indexCount = a_key.indexCount;
+			return geometry;
+		}
+
+		bool MakeStructure(rhi::Device a_device, Structure& a_out, std::uint64_t a_bytes, const char* a_name)
+		{
+			rhi::AccelerationStructureDesc desc{};
+			desc.type = rhi::RayTracingAccelerationStructureType::BottomLevel;
+			desc.storage = a_out.place.page->buffer->GetAPIResource().GetHandle();
+			desc.storageOffset = a_out.place.offset;
+			desc.sizeBytes = a_bytes;
+			desc.flags = kBottomFlags;
+			desc.debugName = a_name;
+			if (!rhi::IsOk(a_device.CreateAccelerationStructure(desc, a_out.structure)))
+				return false;
+			a_out.address = a_device.GetAccelerationStructureDeviceAddress(a_out.structure->GetHandle());
+			return a_out.address != 0;
+		}
+
+		void Refuse(Entry& a_entry, std::string_view a_why)
+		{
+			a_entry.state = State::Refused;
+			a_entry.inputs.reset();
+			const auto& key = a_entry.geometry->key;
+			logger::error("[RayScene] refused build: {} ({} indices, {} vertices of {} bytes)", a_why, key.indexCount, key.vertexCount, key.vertexStride);
+		}
+
+		/** @brief Asks for the objects' bounds, which Measure sorts the waiting geometries by. */
+		void AskMeasure(World& a_world)
+		{
+			++a_world.measureAsked;
+			(void)FrameValues::Get().TakeRaySceneSpheres();  // an answer to an older question
+			FrameValues::Get().RequestRaySceneSpheres();
+		}
+
+		/** @brief Follows the adopted scene: new geometries wait for a build, and those that left are released once this run replaced them. */
+		void TakeScene(const Api::CommitContext& a_commit, const Resources& a_resources, World& a_world)
+		{
+			if (a_world.scene == g.adopted)
+				return;
+			a_world.scene = g.adopted;
+			const auto& geometries = a_world.scene->geometries;
+			World::Release release{ .stamp = g.stamp };
+			std::vector<std::uint32_t> cleared;
+			bool left = false, came = false;
+			if (a_world.entries.size() < geometries.size())
+				a_world.entries.resize(geometries.size());
+			for (std::uint32_t i = 0; i < a_world.entries.size(); ++i) {
+				auto& entry = a_world.entries[i];
+				const auto& wanted = i < geometries.size() ? geometries[i] : nullptr;
+				if (entry.geometry == wanted)
+					continue;
+				if (entry.geometry) {
+					left = true;
+					for (auto* structure : { &entry.current, &entry.next })
+						if (structure->place)
+							release.structures.push_back(std::move(*structure));
+					cleared.push_back(i);
+				}
+				entry = {};
+				if (!wanted)
+					continue;
+				entry.geometry = wanted;
+				entry.inputs = wanted->inputs.exchange(nullptr, std::memory_order_acq_rel);
+				if (!entry.inputs) {
+					Refuse(entry, "its inputs are gone");
+					continue;
+				}
+				a_world.pending.push_back(i);
+				came = true;
+			}
+			if (left) {
+				std::erase_if(a_world.pending, [&](std::uint32_t a_index) { return !a_world.entries[a_index].geometry || a_world.entries[a_index].state != State::Pending; });
+				std::sort(a_world.pending.begin(), a_world.pending.end());
+				a_world.pending.erase(std::unique(a_world.pending.begin(), a_world.pending.end()), a_world.pending.end());
+				std::erase_if(a_world.uncompacted, [&](std::uint32_t a_index) { return a_world.entries[a_index].state != State::Built; });
+				static const std::vector<std::uint64_t> kZeros(kMaxGeometries, 0);
+				// Exact runs: an address between two cleared ones is a live structure's.
+				for (std::size_t i = 0; i < cleared.size();) {
+					const std::size_t first = i++;
+					while (i < cleared.size() && cleared[i] == cleared[i - 1] + 1)
+						++i;
+					a_commit.uploads(a_resources.addresses, kZeros.data(), (i - first) * kAddressBytes, std::uint64_t(cleared[first]) * kAddressBytes);
+				}
+			}
+			if (!release.structures.empty())
+				a_world.releases.push_back(std::move(release));
+			// Pending is in index order after a removal, and what came is at its end.
+			if (came || (left && !a_world.pending.empty()))
+				AskMeasure(a_world);
+		}
+
+		void FreeStructure(World& a_world, Structure& a_structure)
+		{
+			if (!a_structure.place)
+				return;
+			a_structure.structure.Reset();
+			(a_structure.place.page->buffer == a_world.buildBuffer ? a_world.buildArena : a_world.arena).Free(a_structure.place);
+			a_structure = {};
+		}
+
+		/** @brief Puts the batches whose run is done, or was let go, into the entries' states. */
+		void Harvest(const Resources& a_resources, World& a_world)
+		{
+			for (std::uint32_t region = 0; region < kRegions; ++region) {
+				auto& batch = a_world.batches[region];
+				if (!batch)
+					continue;
+				const auto& run = *batch->run;
+				const bool dropped = run.dropped.load(std::memory_order_acquire);
+				if (!dropped && !(run.recorded.load(std::memory_order_acquire) && Completed(run.stamp)))
+					continue;
+				FrameRow row{};
+				std::array<std::uint64_t, kMaxBuilds> sizes{};
+				if (!dropped)
+					a_resources.readback->ReadRegion(region, [&](const std::byte* a_bytes) {
+						std::memcpy(&row, a_bytes, sizeof(row));
+						std::memcpy(sizes.data(), a_bytes + sizeof(row), batch->builds.size() * kSizeBytes);
+					});
+				const bool ran = !dropped && row.stamp == run.stamp;
+				if (ran)
+					a_world.activeInstances = row.activeInstances;
+				const auto entryOf = [&](const Batch::Item& a_item, State a_state) -> Entry* {
+					auto& entry = a_world.entries[a_item.index];
+					return entry.geometry == a_item.geometry && entry.state == a_state ? &entry : nullptr;
+				};
+				bool again = false;
+				for (std::size_t i = 0; i < batch->builds.size(); ++i) {
+					auto* entry = entryOf(batch->builds[i], State::Building);
+					if (!entry)
+						continue;
+					if (!ran) {
+						FreeStructure(a_world, entry->current);
+						entry->state = State::Pending;
+						a_world.pending.push_back(batch->builds[i].index);
+						again = true;
+						continue;
+					}
+					entry->inputs.reset();
+					entry->compactedBytes = sizes[i];
+					if (!sizes[i] || sizes[i] > entry->builtBytes)
+						::RenderGraph::Fatal(kOwner, fmt::format("a structure of {} bytes reported a compacted size of {}", entry->builtBytes, sizes[i]));
+					entry->state = State::Built;
+					a_world.uncompacted.push_back(batch->builds[i].index);
+				}
+				for (const auto& item : batch->compactions) {
+					auto* entry = entryOf(item, State::Compacting);
+					if (!entry)
+						continue;
+					if (!ran) {
+						FreeStructure(a_world, entry->next);
+						entry->state = State::Built;
+						a_world.uncompacted.push_back(item.index);
+						continue;
+					}
+					// This run's top level structure names the compacted one, and the GPU is done with every run before it.
+					FreeStructure(a_world, entry->current);
+					entry->current = std::exchange(entry->next, {});
+					entry->state = State::Ready;
+				}
+				if (again)
+					AskMeasure(a_world);
+				batch.reset();
+			}
+			while (!a_world.releases.empty() && Completed(a_world.releases.front().stamp)) {
+				for (auto& structure : a_world.releases.front().structures)
+					FreeStructure(a_world, structure);
+				a_world.releases.pop_front();
+			}
+		}
+
+		/** @brief Sorts the waiting geometries by how near the eye their nearest object is, once the bounds asked for are here. */
+		void Measure(World& a_world, const RE::NiPoint3& a_eye)
+		{
+			if (a_world.pending.empty() || a_world.measured == a_world.measureAsked)
+				return;
+			const auto spheres = FrameValues::Get().TakeRaySceneSpheres();
+			if (!spheres)
+				return;
+			a_world.measured = a_world.measureAsked;
+			for (const std::uint32_t index : a_world.pending)
+				a_world.entries[index].distance = FLT_MAX;
+			const auto& rows = a_world.scene->rows;
+			for (std::size_t slot = 0; slot < std::min(rows.size(), spheres->sphere.size()); ++slot) {
+				const std::uint32_t held = rows[slot] & kRowGeometryMask;
+				if (!held || a_world.entries[held - 1].state != State::Pending)
+					continue;
+				const auto& sphere = spheres->sphere[slot];
+				const float dx = sphere[0] - a_eye.x, dy = sphere[1] - a_eye.y, dz = sphere[2] - a_eye.z;
+				auto& distance = a_world.entries[held - 1].distance;
+				distance = std::min(distance, std::max(0.0f, std::sqrt(dx * dx + dy * dy + dz * dz) - std::fabs(sphere[3])));
+			}
+			std::sort(a_world.pending.begin(), a_world.pending.end(), [&](std::uint32_t a_left, std::uint32_t a_right) {
+				const float left = a_world.entries[a_left].distance, right = a_world.entries[a_right].distance;
+				return left != right ? left < right : a_left < a_right;
+			});
+		}
+
+		/** @brief Gives a_run the compactions and builds that fit its limits. */
+		void Pick(const Resources& a_resources, World& a_world, Run& a_run, std::vector<std::shared_ptr<const GeometryInputs>>& a_inputs, std::optional<Batch>& a_batch)
+		{
+			a_world.overBudget = false;
+			a_world.started = false;
+			const auto free = std::find_if(a_world.batches.begin(), a_world.batches.end(), [](const auto& a_out) { return !a_out; });
+			// The last world's structures are in the build page until the GPU is done with them.
+			if (free == a_world.batches.end() || !g.ended.expired())
+				return;
+			auto device = a_resources.device;
+			Batch batch;
+			std::vector<std::uint64_t> addresses;
+			const std::uint32_t dropEvery = DropEvery();
+			const auto write = [&](std::uint32_t a_index, std::uint64_t a_address) {
+				a_run.addressIndices.push_back(a_index);
+				addresses.push_back(dropEvery && a_index % dropEvery == 0 ? 0 : a_address);
+			};
+			std::erase_if(a_world.uncompacted, [&](std::uint32_t a_index) {
+				auto& entry = a_world.entries[a_index];
+				if (batch.compactions.size() >= kMaxCompactions)
+					return false;
+				entry.next.place = a_world.arena.Allocate(entry.compactedBytes);
+				if (!entry.next.place) {
+					a_world.overBudget = true;
+					return false;
+				}
+				if (!MakeStructure(device, entry.next, entry.compactedBytes, "RayScene::Blas"))
+					::RenderGraph::Fatal(kOwner, "a compacted structure could not be made");
+				a_run.compactions.push_back({ entry.current.structure->GetHandle(), entry.next.structure->GetHandle() });
+				write(a_index, entry.next.address);
+				batch.compactions.push_back({ a_index, entry.geometry, nullptr });
+				entry.state = State::Compacting;
+				return true;
+			});
+			std::uint64_t scratch = 0;
+			std::uint32_t triangles = 0;
+			std::size_t taken = 0;
+			if (a_world.measured == a_world.measureAsked)
+				for (; taken < a_world.pending.size() && batch.builds.size() < kMaxBuilds; ++taken) {
+					const std::uint32_t index = a_world.pending[taken];
+					auto& entry = a_world.entries[index];
+					const auto& key = entry.geometry->key;
+					if (triangles && triangles + key.indexCount / 3 > kBatchTriangles)
+						break;
+					if (key.vertexStride < 12 || key.vertexStride % 4) {
+						Refuse(entry, "its stride cannot hold positions");
+						continue;
+					}
+					auto geometry = TrianglesOf(key, *entry.inputs);
+					rhi::AccelerationStructurePrebuildInfo sizes{};
+					if (!rhi::IsOk(device.GetAccelerationStructurePrebuildInfo(BottomInputs(geometry), sizes)) || !sizes.resultDataMaxSizeInBytes) {
+						Refuse(entry, "the driver gives no size for it");
+						continue;
+					}
+					if (sizes.resultDataMaxSizeInBytes > a_resources.buildPage->GetSize() || sizes.scratchDataSizeInBytes > kScratchBytes) {
+						Refuse(entry, "it is larger than the build page or the scratch memory");
+						continue;
+					}
+					const std::uint64_t scratchBytes = (sizes.scratchDataSizeInBytes + a_resources.scratchAlignment - 1) & ~(a_resources.scratchAlignment - 1);
+					if (scratch + scratchBytes > kScratchBytes)
+						break;
+					entry.current.place = a_world.buildArena.Allocate(sizes.resultDataMaxSizeInBytes);
+					if (!entry.current.place)
+						break;
+					entry.builtBytes = sizes.resultDataMaxSizeInBytes;
+					if (!MakeStructure(device, entry.current, sizes.resultDataMaxSizeInBytes, "RayScene::Blas (built)"))
+						::RenderGraph::Fatal(kOwner, "a structure could not be made");
+					a_run.builds.push_back({ entry.current.structure->GetHandle(), geometry.triangles, scratch, scratchBytes });
+					write(index, entry.current.address);
+					batch.builds.push_back({ index, entry.geometry, entry.inputs });
+					a_inputs.push_back(entry.inputs);
+					entry.state = State::Building;
+					scratch += scratchBytes;
+					triangles += key.indexCount / 3;
+				}
+			a_world.pending.erase(a_world.pending.begin(), a_world.pending.begin() + static_cast<std::ptrdiff_t>(taken));
+			if (a_run.addressIndices.empty())
+				return;
+			a_world.started = true;
+			a_run.region = static_cast<std::uint32_t>(free - a_world.batches.begin());
+			g.addressesUsed = std::max(g.addressesUsed, *std::max_element(a_run.addressIndices.begin(), a_run.addressIndices.end()) + 1);
+			auto upload = a_resources.addressUpload->GetAPIResource();
+			void* mapped = nullptr;
+			upload.Map(&mapped);
+			if (!mapped)
+				::RenderGraph::Fatal(kOwner, "the address upload buffer could not be mapped");
+			const std::uint64_t offset = std::uint64_t(a_run.region) * kUploadRegionBytes;
+			std::memcpy(static_cast<std::byte*>(mapped) + offset, addresses.data(), addresses.size() * kAddressBytes);
+			upload.Unmap(offset, addresses.size() * kAddressBytes);
+			a_batch = std::move(batch);
+		}
+
+		/** @brief Brings the rows buffer to the adopted scene's rows. */
+		void UploadRows(const Api::CommitContext& a_commit, const Resources& a_resources, const std::shared_ptr<const Scene>& a_scene, std::uint32_t a_slots)
+		{
+			const auto& version = a_commit.adopted.Of(a_resources.rows);
+			const bool whole = !g.rowsFilled.Holds(version) || !g.rowsScene;
+			if (!whole && g.rowsScene == a_scene)
+				return;
+			const std::uint32_t slots = std::min<std::uint32_t>(a_slots, static_cast<std::uint32_t>(a_scene->rows.size()));
+			if (whole) {
+				a_commit.uploads(a_resources.rows, a_scene->rows.data(), std::size_t(slots) * 4, 0);
+			} else {
+				const auto& before = g.rowsScene->rows;
+				std::vector<std::uint32_t> changed;
+				for (std::uint32_t slot = 0; slot < slots; ++slot)
+					if (slot >= before.size() || before[slot] != a_scene->rows[slot])
+						changed.push_back(slot);
+				Draws::SendWordRuns(changed, [&](std::uint32_t a_first, std::uint32_t a_count) {
+					a_commit.uploads(a_resources.rows, a_scene->rows.data() + a_first, std::size_t(a_count) * 4, std::uint64_t(a_first) * 4);
+				});
+			}
+			g.rowsFilled.Filled(version);
+			g.rowsScene = a_scene;
+		}
+
+		/** @brief The top level structure over the adopted storage. A new version of the storage, made as the scene grows, gets a new one. */
+		void TakeTop(const Api::CommitContext& a_commit, const Resources& a_resources, std::uint32_t a_slots)
+		{
+			const auto& version = a_commit.adopted.Of(a_resources.top);
+			if (g.top && g.top->serial == version.serial && g.top->instances == a_slots)
+				return;
+			auto device = a_resources.device;
+			const auto sizes = TopSizes(device, a_commit.adopted.Of(a_resources.instances).version->buffer->GetAPIResource().GetHandle(), a_slots);
+			if (sizes.resultDataMaxSizeInBytes > version.bytes || sizes.scratchDataSizeInBytes > kScratchBytes)
+				::RenderGraph::Fatal(kOwner, fmt::format("a top level structure of {} instances takes {} bytes and {} of scratch, more than was made for it", a_slots,
+												 sizes.resultDataMaxSizeInBytes, sizes.scratchDataSizeInBytes));
+			auto top = std::make_shared<Top>();
+			top->storage = version.version->buffer;
+			top->serial = version.serial;
+			top->instances = a_slots;
+			top->scratchBytes = sizes.scratchDataSizeInBytes;
+			rhi::AccelerationStructureDesc desc{};
+			desc.type = rhi::RayTracingAccelerationStructureType::TopLevel;
+			desc.storage = top->storage->GetAPIResource().GetHandle();
+			desc.sizeBytes = sizes.resultDataMaxSizeInBytes;
+			desc.flags = rhi::RTASBuild_PreferFastBuild;
+			desc.debugName = "RayScene::Tlas";
+			if (!rhi::IsOk(device.CreateAccelerationStructure(desc, top->structure)))
+				::RenderGraph::Fatal(kOwner, "the top level structure could not be made");
+			rhi::SrvDesc view{};
+			view.dimension = rhi::SrvDim::AccelerationStruct;
+			// The union's other fields are not zeroed by its initialiser.
+			view.accel = {};
+			view.accel.accelerationStructure = top->structure->GetHandle();
+			top->view = ShaderBindings::CreateShaderResourceView(rhi::Resource{}, top->storage, view);
+			if (!top->view)
+				::RenderGraph::Fatal(kOwner, "the top level structure has no descriptor");
+			g.top = std::move(top);
+		}
+
+		void SetCamera(Run& a_run)
+		{
+			const auto& block = ::Snapshot::FrameCamera::Main();
+			std::array<float, 16> clip{};
+			std::memcpy(clip.data(), &block.GetCameraViewProj(), sizeof(clip));
+			a_run.clipToEye = ::Snapshot::FrameCamera::Inverse(clip);
+			const auto eye = ::Snapshot::FrameCamera::DrawnEye();
+			a_run.eye = { eye.x - a_run.anchor[0], eye.y - a_run.anchor[1], eye.z - a_run.anchor[2] };
+			const auto& ratio = block.GetDynamicResolutionParams1();
+			a_run.ratio = { ratio.x, ratio.y };
+		}
+
+		void Commit(const Api::CommitContext& a_commit)
+		{
+			if (a_commit.kind != Api::CommitKind::Depth || !g.adopted)
+				return;
+			const auto* resources = Extensions::SceneResourcesOf<Resources>(a_commit.scene, resourcesId);
+			auto* host = RenderGraphRuntime::Get().Host();
+			if (!resources || !host)
+				return;
+			const std::uint32_t slots = SlotsOf(*resources, a_commit.adopted);
+			// The set was sealed for this scene's slots. A scene of another set waits for its own.
+			if (!slots || g.adopted->rows.size() > slots)
+				return;
+			DCLF_ZONE("CS.DCLF.RayScene.Commit");
+			++g.stamp;
+			if (!g.world) {
+				const auto cleanup = org::host::ResourceCleanup(*host);
+				if (!cleanup)
+					::RenderGraph::Fatal(kOwner, "the render graph's host has no cleanup queue");
+				g.world = cleanup->Make<World>(*resources, ArenaLimit());
+				// The ended world's addresses.
+				if (const std::uint32_t used = std::exchange(g.addressesUsed, 0u)) {
+					const std::vector<std::uint64_t> zeros(used, 0);
+					a_commit.uploads(resources->addresses, zeros.data(), zeros.size() * kAddressBytes, 0);
+				}
+			}
+			auto& world = *g.world;
+			Harvest(*resources, world);
+			TakeScene(a_commit, *resources, world);
+			const auto eye = ::Snapshot::FrameCamera::DrawnEye();
+			Measure(world, eye);
+			TakeTop(a_commit, *resources, slots);
+			UploadRows(a_commit, *resources, world.scene, slots);
+
+			auto run = std::make_shared<Run>();
+			auto execution = std::make_shared<Execution>();
+			run->stamp = g.stamp;
+			run->objectCount = static_cast<std::uint32_t>(world.scene->rows.size());
+			run->placementsIndex = FrameValues::Get().PlacementsIndex();
+			run->anchor = { std::floor(eye.x / kAnchorCell) * kAnchorCell, std::floor(eye.y / kAnchorCell) * kAnchorCell, std::floor(eye.z / kAnchorCell) * kAnchorCell };
+			run->instanceAnchor = run->anchor;
+			if (SwitchEnabled(shiftAnchorSwitch))
+				run->instanceAnchor[0] += kAnchorCell;
+			run->top = g.top->structure->GetHandle();
+			run->topIndex = g.top->view.Index();
+			run->topScratchBytes = g.top->scratchBytes;
+			std::optional<Batch> batch;
+			Pick(*resources, world, *run, execution->inputs, batch);
+			if (std::exchange(g.agreement.asked, false)) {
+				run->verify = true;
+				SetCamera(*run);
+				g.agreement.run = run;
+			}
+			if (batch) {
+				batch->run = run;
+				world.batches[run->region] = std::move(batch);
+			}
+			execution->run = run;
+			execution->world = g.world;
+			execution->top = g.top;
+			execution->completed = g.completed;
+			a_commit.executionOwners.push_back(std::move(execution));
+			resources->runs.Store(org::host::CurrentRun(*host), std::shared_ptr<const Run>(run));
+		}
+
+		void InstallScene(std::shared_ptr<const void> a_scene)
+		{
+			g.adopted = std::static_pointer_cast<const Scene>(std::move(a_scene));
+		}
+
+		/** @brief The world's end. What a run still uses goes with that run. */
+		void EndWorld()
+		{
+			g.adopted.reset();
+			g.rowsScene.reset();
+			g.rowsFilled = {};
+			g.agreement = {};
+			if (g.world)
+				g.ended = g.world;
+			g.world.reset();
+		}
+
+		namespace H = ::Snapshot::Holders;
+		[[maybe_unused]] const bool g_structureHolders = H::Register({ .name = "DCLF.RayScene.Structures", .bound = H::Bound::World, .side = H::Side::Render,
+			.count = [] {
+				const auto census = TakeCensus();
+				return H::Count{ .items = census.building + census.built + census.compacting + census.ready, .bytes = census.arenaUsed + census.buildUsed };
+			},
+			.holds = "a bottom level acceleration structure of the ray scene", .end = &EndWorld, .endSide = H::Side::Render, .order = H::EndOrder::IndirectDraws });
+		[[maybe_unused]] const bool g_geometryHolders = H::Register({ .name = "DCLF.RayScene.Geometries", .bound = H::Bound::World, .side = H::Side::Any,
+			.count = [] { return H::Count{ .items = H::Live<Geometry>::Alive() }; },
+			.holds = "a distinct geometry of the ray scene, with its vertex and index ranges until it is built", .end = &EndWorld, .endSide = H::Side::Render,
+			.order = H::EndOrder::IndirectDraws });
+		[[maybe_unused]] const bool g_pageHolders = H::Register({ .name = "DCLF.RayScene.Pages", .bound = H::Bound::World, .side = H::Side::Render,
+			.count = [] {
+				const auto census = TakeCensus();
+				return H::Count{ .items = census.arenaBytes ? (census.arenaBytes + kPageBytes - 1) / kPageBytes : 0, .bytes = census.arenaBytes };
+			},
+			.holds = "a page of compacted acceleration structures", .end = &EndWorld, .endSide = H::Side::Render, .order = H::EndOrder::IndirectDraws });
+	}
+
+	rhi::AccelerationStructureBuildInputs BottomInputs(rhi::RayTracingGeometryDesc& a_geometry)
+	{
+		using namespace StructureSet;
+		rhi::AccelerationStructureBuildInputs inputs{};
+		inputs.type = rhi::RayTracingAccelerationStructureType::BottomLevel;
+		inputs.flags = kBottomFlags;
+		inputs.geometries = { &a_geometry, 1 };
+		return inputs;
+	}
+
+	rhi::AccelerationStructureBuildInputs TopInputs(rhi::RayTracingGeometryDesc& a_geometry, rhi::ResourceHandle a_instances, std::uint32_t a_count)
+	{
+		a_geometry.type = rhi::RayTracingGeometryType::Instances;
+		a_geometry.instances.instanceBuffer = { a_instances, 0, std::uint64_t(a_count) * sizeof(rhi::PackedRayTracingInstanceDesc) };
+		a_geometry.instances.stride = sizeof(rhi::PackedRayTracingInstanceDesc);
+		a_geometry.instances.count = a_count;
+		rhi::AccelerationStructureBuildInputs inputs{};
+		inputs.type = rhi::RayTracingAccelerationStructureType::TopLevel;
+		inputs.flags = rhi::RTASBuild_PreferFastBuild;
+		inputs.geometries = { &a_geometry, 1 };
+		return inputs;
+	}
+
+	std::shared_ptr<const Resources> ResourcesOf(const Draws::SceneBuffers& a_scene)
+	{
+		using namespace StructureSet;
+		return Extensions::SharedSceneResourcesOf<Resources>(a_scene, resourcesId);
+	}
+
+	Census TakeCensus()
+	{
+		using namespace StructureSet;
+		Census census{};
+		if (!g.world)
+			return census;
+		const auto& world = *g.world;
+		for (const auto& entry : world.entries) {
+			if (!entry.geometry)
+				continue;
+			++census.geometries;
+			switch (entry.state) {
+			case State::Pending: ++census.pending; break;
+			case State::Building: ++census.building; break;
+			case State::Built: ++census.built; break;
+			case State::Compacting: ++census.compacting; break;
+			case State::Refused: ++census.refused; break;
+			case State::Ready:
+				++census.ready;
+				census.builtBytes += entry.builtBytes;
+				census.compactedBytes += entry.compactedBytes;
+				break;
+			}
+		}
+		if (world.scene)
+			census.verdicts = world.scene->verdicts;
+		census.overBudget = world.overBudget;
+		census.activeInstances = world.activeInstances;
+		census.arenaUsed = world.arena.Used();
+		census.arenaBytes = world.arena.Bytes();
+		census.buildUsed = world.buildArena.Used();
+		for (const auto& release : world.releases)
+			census.releasing += static_cast<std::uint32_t>(release.structures.size());
+		const bool out = std::any_of(world.batches.begin(), world.batches.end(), [](const auto& a_batch) { return a_batch.has_value(); });
+		census.settled = world.scene == g.adopted && world.scene && !out && !world.started && (world.pending.empty() || world.measured == world.measureAsked) && !census.releasing &&
+		                 g.ended.expired() && (census.overBudget || (!census.pending && !census.built));
+		return census;
+	}
+
+	bool AskAgreement()
+	{
+		using namespace StructureSet;
+		if (g.agreement.asked || g.agreement.run)
+			return false;
+		g.agreement.asked = true;
+		return true;
+	}
+
+	std::optional<std::vector<std::uint32_t>> TakeAgreement(const Resources& a_resources)
+	{
+		using namespace StructureSet;
+		const auto& run = g.agreement.run;
+		if (!run)
+			return std::nullopt;
+		const bool dropped = run->dropped.load(std::memory_order_acquire);
+		if (!dropped && !Completed(run->stamp))
+			return std::nullopt;
+		std::vector<std::uint32_t> words(kAgreementWords, 0);
+		if (!dropped)
+			a_resources.agreementReadback->ReadRegion(0, [&](const std::byte* a_bytes) { std::memcpy(words.data(), a_bytes, words.size() * 4); });
+		const bool ran = !dropped && words[0] == run->stamp;
+		g.agreement.run.reset();
+		if (ran)
+			return words;
+		g.agreement.asked = true;
+		return std::nullopt;
+	}
+
+	void RegisterStructures(Api::InstallContext& a_context)
+	{
+		StructureSet::dropSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY", .kind = Api::SwitchKind::Test, .description = "N: the ray scene leaves out every Nth geometry's structure, so its agreement check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SMOKE_FLIP" });
+		StructureSet::shiftAnchorSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR", .kind = Api::SwitchKind::Test, .description = "1: the ray scene's instances are placed one anchor cell off, so its agreement check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY" });
+		if (!Wanted())
+			return;
+		RegisterRegistry(a_context, &StructureSet::InstallScene);
+		StructureSet::resourcesId = a_context.RegisterSceneResources({ .name = "ray scene", .setup = &StructureSet::Setup, .registerGraph = &StructureSet::RegisterGraph, .require = &StructureSet::Require });
+		a_context.RegisterCommitHook({ .name = "ray scene", .commit = &StructureSet::Commit });
+	}
+}

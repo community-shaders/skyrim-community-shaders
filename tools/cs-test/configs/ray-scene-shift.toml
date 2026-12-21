@@ -1,0 +1,10 @@
+# The agreement check must be able to fail. The ray scene's instances are placed one anchor cell off, so the check has to say FAIL. Compose it over a
+# scene: native-vulkan+ray-scene-whiterun+ray-scene-shift.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR = "1"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL static"]
+no_log = ["[RayScene] VERIFY PASS"]

@@ -486,6 +486,15 @@ namespace SceneRenderer
 				table->owner[i] = rowOwners[i].geometry;
 			streamSpheresSlot.Post(std::move(table));
 		}
+		if (raySpheresWanted.exchange(false, std::memory_order_acq_rel)) {
+			DCLF_ZONE("CS.DCLF.FrameValues.RaySceneSpheres");
+			auto table = std::make_unique<Direct::SnapshotSpheres>();
+			table->seq = a_job.seq;
+			table->sphere.resize(a_out.size());
+			for (std::size_t i = 0; i < a_out.size(); ++i)
+				std::memcpy(table->sphere[i].data(), a_out[i].bound, sizeof(a_out[i].bound));
+			raySpheresSlot.Post(std::move(table));
+		}
 		if (!spheresWanted.exchange(false, std::memory_order_acq_rel))
 			return;
 		DCLF_ZONE("CS.DCLF.FrameValues.SnapshotSpheres");
@@ -684,6 +693,16 @@ namespace SceneRenderer
 	std::unique_ptr<Direct::SnapshotSpheres> FrameValues::TakeStreamingSpheres()
 	{
 		return impl->streamSpheresSlot.Take();
+	}
+
+	void FrameValues::RequestRaySceneSpheres()
+	{
+		impl->raySpheresWanted.store(true, std::memory_order_release);
+	}
+
+	std::unique_ptr<Direct::SnapshotSpheres> FrameValues::TakeRaySceneSpheres()
+	{
+		return impl->raySpheresSlot.Take();
 	}
 
 	// First-person items are sampled by the render thread, except palette rows class items.

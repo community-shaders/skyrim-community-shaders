@@ -1,0 +1,150 @@
+#pragma once
+
+// The ray scene on the render thread: the memory of its acceleration structures, what each depth commit builds, and what the passes of
+// that commit's run record. Nothing here waits: a run's results are read once the GPU is done with the run.
+
+#include "Features/DrawcallLimitFix/Features/RayScene/RayRegistry.h"
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "SceneRenderer/Api/SceneResources.h"
+#include "SceneRenderer/Render/Payload/Versioned.h"
+
+#include <Render/OwnedDescriptorBinding.h>
+#include <Render/RunReadback.h>
+#include <Render/RunSlots.h>
+#include <Resources/Buffers/Buffer.h>
+#include <rhi.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace SceneRenderer::Api
+{
+	class CommitContext;
+}
+
+namespace DCLF::Features::RayScene
+{
+	/** @brief RayScene::Frame, as the shaders read it. RayInstancesCS.hlsl writes it with the instances. */
+	struct FrameRow
+	{
+		float anchor[3] = {};             // the world position the instances are relative to
+		std::uint32_t objectCount = 0;    // instances [0, objectCount) are object slots
+		std::uint32_t stamp = 0;          // the run's
+		std::uint32_t activeInstances = 0;
+		std::uint32_t pad[10] = {};
+	};
+	static_assert(sizeof(FrameRow) == 64);
+
+	inline constexpr std::uint32_t kRegions = 8;            // batches out at a time
+	inline constexpr std::uint32_t kMaxBuilds = 512;        // of one batch
+	inline constexpr std::uint32_t kMaxCompactions = 1024;  // of one batch
+	inline constexpr std::uint32_t kBatchTriangles = 400'000;
+	inline constexpr std::uint64_t kScratchBytes = 32ull << 20;
+	inline constexpr std::uint32_t kAddressBytes = 8;
+	inline constexpr std::uint32_t kSizeBytes = 8;
+	inline constexpr std::uint32_t kUploadRegionBytes = (kMaxBuilds + kMaxCompactions) * kAddressBytes;
+	inline constexpr std::uint32_t kReadbackBytes = sizeof(FrameRow) + kMaxBuilds * kSizeBytes;
+
+	/** @brief One acceleration structure build as a pass records it. */
+	struct BuildRecord
+	{
+		rhi::AccelerationStructureHandle structure;
+		rhi::RayTracingTriangleGeometryDesc triangles;
+		std::uint64_t scratchOffset = 0, scratchBytes = 0;
+	};
+	struct CompactionRecord
+	{
+		rhi::AccelerationStructureHandle from, to;
+	};
+
+	/** @brief What one run of the depth epoch does. Its handles stay valid until the run's execution retires. */
+	struct Run
+	{
+		std::uint32_t stamp = 0;
+		std::uint32_t objectCount = 0;
+		std::uint32_t placementsIndex = 0;
+		std::array<float, 3> anchor{}, instanceAnchor{};
+		rhi::AccelerationStructureHandle top;
+		std::uint32_t topIndex = 0;  // its descriptor
+		std::uint64_t topScratchBytes = 0;
+
+		std::uint32_t region = ~0u;  // the batch's readback and upload region, or ~0 without a batch
+		std::vector<CompactionRecord> compactions;
+		std::vector<BuildRecord> builds;
+		std::vector<std::uint32_t> addressIndices;  // the geometry each of the upload region's addresses is for
+
+		// The agreement pass's, when the run has one.
+		bool verify = false;
+		std::array<float, 16> clipToEye{};  // of the depth pass's camera, by rows
+		std::array<float, 3> eye{};         // relative to the anchor
+		std::array<float, 2> ratio{ 1.0f, 1.0f };
+
+		mutable std::atomic<bool> recorded{ false };  // the top level build was recorded, so the run's work is submitted whole
+		mutable std::atomic<bool> dropped{ false };   // the run was let go without it
+	};
+
+	/** @brief The GPU resources, made once with the scene's. */
+	struct Resources
+	{
+		rhi::Device device;
+		std::uint64_t scratchAlignment = 256;
+		Draws::Versioned rows;       // uint per object slot (Scene::rows)
+		Draws::Versioned instances;  // rhi::PackedRayTracingInstanceDesc per object slot
+		Draws::Versioned top;        // the top level structure's storage, for as many instances
+		std::shared_ptr<org::Buffer> addresses;    // uint2 per geometry: its structure's address, or 0
+		std::shared_ptr<org::Buffer> scratch;      // the bottom level builds', then the top level build's
+		std::shared_ptr<org::Buffer> buildPage;    // where structures are built, until they are compacted
+		std::shared_ptr<org::Buffer> sizes;        // the compacted sizes a batch's builds report
+		std::shared_ptr<org::Buffer> frame;        // FrameRow
+		std::shared_ptr<org::Buffer> addressUpload;  // host memory, a region per batch
+		std::shared_ptr<org::RunReadback> readback;  // a region per batch: FrameRow, then the sizes
+		std::shared_ptr<org::Buffer> agreement;      // the agreement pass's results. Null without the checks.
+		std::shared_ptr<org::RunReadback> agreementReadback;
+		org::RunSlots<Run> runs;
+	};
+
+	/** @brief Install. The buffers and the commit hook. */
+	void RegisterStructures(Api::InstallContext& a_context);
+	/** @brief The resources of a_scene, or null when the ray scene is unavailable. */
+	std::shared_ptr<const Resources> ResourcesOf(const Draws::SceneBuffers& a_scene);
+	/** @brief Install. The build, instance, top level and readback passes. */
+	void RegisterPasses(Api::InstallContext& a_context);
+
+	/** @brief The build inputs of a bottom level structure over a_geometry. */
+	rhi::AccelerationStructureBuildInputs BottomInputs(rhi::RayTracingGeometryDesc& a_geometry);
+	/** @brief Of the top level structure over a_count instances in a_instances. */
+	rhi::AccelerationStructureBuildInputs TopInputs(rhi::RayTracingGeometryDesc& a_geometry, rhi::ResourceHandle a_instances, std::uint32_t a_count);
+
+	/** @brief The structures' census, as the checks and the holder rows read it. Render thread. */
+	struct Census
+	{
+		std::uint32_t geometries = 0;  // the adopted scene's
+		std::uint32_t pending = 0, building = 0, built = 0, compacting = 0, ready = 0, refused = 0;
+		bool overBudget = false;       // something waits for room the budget does not have
+		bool settled = false;          // nothing is out, and nothing more can start
+		std::uint32_t activeInstances = 0;  // the last batch's or check's count
+		std::uint64_t builtBytes = 0, compactedBytes = 0;  // of the structures that are Ready
+		std::uint64_t arenaUsed = 0, arenaBytes = 0, buildUsed = 0;
+		std::uint32_t releasing = 0;
+		std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> verdicts{};
+	};
+	Census TakeCensus();
+
+	/** @brief Render thread. Asks the next commit for a run with the agreement pass. False while one is out. */
+	bool AskAgreement();
+	/** @brief Render thread. The words of the agreement run asked for, once the GPU is done with it. A dropped run is asked again. */
+	std::optional<std::vector<std::uint32_t>> TakeAgreement(const Resources& a_resources);
+
+	inline constexpr std::uint32_t kAgreementCounters = 16, kAgreementSamples = 8, kAgreementSampleWords = 4;
+	inline constexpr std::uint32_t kAgreementWords = kAgreementCounters + kAgreementSamples * kAgreementSampleWords;
+	/** @brief Install. The agreement pass, in a schedule that has it only with the checks on. */
+	void RegisterAgreement(Api::InstallContext& a_context);
+	/** @brief Render thread. A test command's "static" or "budget", each with an optional ":<least match share in percent>". */
+	bool AskVerify(const std::string& a_arg, std::string& a_error);
+	bool VerifyAnswered();
+}

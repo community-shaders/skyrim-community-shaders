@@ -1,0 +1,58 @@
+# The ray scene in the city of Whiterun (in Tamriel, since the lab has an open cities mod): every eligible object's structure is built and
+# compacted, and rays through the depth pass's pixels find what the raster drew. The share is the least of the surface pixels that must
+# agree. Compose it: native-vulkan+ray-scene-whiterun, native-d3d12+ray-scene-whiterun.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "cow Tamriel 5 -1"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.verify=static:1"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "city"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "profiler"
+arg = "on"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "profiler"
+arg = "dump"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["city"]
+log = ["[RayScene] VERIFY PASS static"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

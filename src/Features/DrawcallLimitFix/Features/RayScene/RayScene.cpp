@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 
+#include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayVerify.h"
 #include "RenderGraph/Mode.h"
 #include "SceneRenderer/Settings/Switches.h"
@@ -43,10 +44,8 @@ namespace DCLF::Features::RayScene
 		void RegisterTestCommands()
 		{
 			::Testing::RegisterFeatureCommand("rayscene", "verify", [](const std::string& a_arg, std::string& a_error) {
-				if (a_arg != "smoke") {
-					a_error = fmt::format("'{}' is not a ray scene check: smoke", a_arg);
-					return false;
-				}
+				if (a_arg != "smoke")
+					return AskVerify(a_arg, a_error);
 				AskSmoke();
 				return true;
 			});
@@ -54,7 +53,7 @@ namespace DCLF::Features::RayScene
 				AskCensus();
 				return true;
 			});
-			::Testing::RegisterWait("rayscene", [] { return SmokeAnswered() && CensusAnswered(); });
+			::Testing::RegisterWait("rayscene", [] { return SmokeAnswered() && CensusAnswered() && VerifyAnswered(); });
 		}
 
 		void Install(Api::InstallContext& a_context)
@@ -63,6 +62,9 @@ namespace DCLF::Features::RayScene
 			budgetSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_BUDGET_MB", .kind = Api::SwitchKind::Other, .description = "the most video memory the acceleration structures may take, in MiB (default 512)", .after = "CS_DCLF_RAY_SCENE" });
 			verifySwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_VERIFY", .kind = Api::SwitchKind::Diagnostic, .description = "1: with CS_DCLF_RAY_SCENE, make the ray scene's checks and test commands", .after = "CS_DCLF_RAY_SCENE_BUDGET_MB" });
 			RegisterSmoke(a_context);
+			RegisterStructures(a_context);
+			RegisterPasses(a_context);
+			RegisterAgreement(a_context);
 			if (!Verifying())
 				return;
 			RegisterCensus(a_context);

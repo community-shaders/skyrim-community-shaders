@@ -1,0 +1,83 @@
+# The ray scene over cell changes: Whiterun, Riverwood and Whiterun again, each checked. Compare the first and the third line's structure
+# counts: what the first visit built is let go and built again, and nothing is kept.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "cow Tamriel 5 -1"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.verify=static:1"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "whiterun-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.verify=static:1"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "riverwood"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "cow Tamriel 5 -1"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.verify=static:1"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "whiterun-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["whiterun-1", "riverwood", "whiterun-2"]
+log = ["[RayScene] VERIFY PASS static"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]
