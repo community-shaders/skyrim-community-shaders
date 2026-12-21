@@ -53,7 +53,7 @@ public:
 		std::array<float, 3> BodyColor = { 0.15f, 1.00f, 0.45f };
 		std::array<float, 3> CrownColor = { 1.00f, 0.28f, 0.42f };
 		// Editor IDs; the defaults are realms whose own sky model sits in the aurora slot
-		std::vector<std::string> DisabledWorldspaces = { "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
+		std::vector<std::string> DisabledWorldspaces = std::vector<std::string>(Util::kOtherRealms.begin(), Util::kOtherRealms.end());
 	} settings;
 
 	struct alignas(16) CommonBufferData

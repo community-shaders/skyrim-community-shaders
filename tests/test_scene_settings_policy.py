@@ -97,6 +97,8 @@ class SceneSettingsPolicyTests(unittest.TestCase):
         cls.time_paths = extract_paths(
             cls.policy, "kTimeOfDayFeatureWhitelist")
         cls.time_features = {path[0] for path in cls.time_paths}
+        cls.interior_paths = extract_paths(
+            cls.policy, "kInteriorFeatureWhitelist")
 
     def test_policy_collections_are_nonempty_and_unique(self):
         # The blacklist may legitimately be empty when no shipped setting needs excluding.
@@ -158,7 +160,7 @@ class SceneSettingsPolicyTests(unittest.TestCase):
                                             for address in feature_addresses))
 
     def test_time_of_day_whitelist_prefixes_resolve(self):
-        for path in self.time_paths:
+        for path in [*self.time_paths, *self.interior_paths]:
             prefix = normalize_path(path)
             with self.subTest(path=path):
                 self.assertTrue(any(is_prefix(prefix, address)
@@ -177,6 +179,31 @@ class SceneSettingsPolicyTests(unittest.TestCase):
             with self.subTest(address=address):
                 self.assertTrue(any(is_prefix(prefix, address)
                                     for prefix in blacklist))
+
+    def test_interior_whitelist_scopes_sky_sync_sun_path_to_interiors(self):
+        """Mirrors IsSceneSettingAllowedForType and IsInteriorScopedSetting: a location may hold the sun
+        path, which resolves indoors only, while an ordinary location setting resolves everywhere."""
+        self.assertTrue(self.interior_paths)
+        blacklist = [normalize_path(path) for path in self.blacklist]
+        interior = [normalize_path(path) for path in self.interior_paths]
+        location = [normalize_path(path) for path in self.location_paths]
+        time = [normalize_path(path) for path in self.time_paths]
+        entries = {entry["key"]: entry for entry in self.entries if entry["feature"] == "SkySync"}
+
+        def matches(prefixes, address):
+            return any(is_prefix(prefix, address) for prefix in prefixes)
+
+        def resolves(key, indoors):
+            address = normalize_path(catalog_address(entries[key]))
+            allowed = not matches(blacklist, address) and (
+                matches(interior, address) or matches(location, address) or matches(time, address))
+            interior_scoped = matches(interior, address) and not matches(location, address) and not matches(time, address)
+            return allowed and (indoors or not interior_scoped)
+
+        self.assertTrue(resolves("SunPath", indoors=True))
+        self.assertFalse(resolves("SunPath", indoors=False))
+        self.assertTrue(resolves("SkyNorthAngle", indoors=True))
+        self.assertTrue(resolves("SkyNorthAngle", indoors=False))
 
     def test_extended_horizon_worldspace_controls(self):
         entries = {entry["key"]: entry for entry in self.entries if entry["feature"] == "ExtendedHorizon"}
@@ -318,6 +345,7 @@ class SceneSettingsPolicyTests(unittest.TestCase):
         for name in (
                 "kSettingBlacklist",
                 "kLocationFeatureWhitelist",
+                "kInteriorFeatureWhitelist",
                 "kTimeOfDayFeatureWhitelist"):
             self.assertIn(f"SceneSettingsPolicy::{name}", self.manager)
 

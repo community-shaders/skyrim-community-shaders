@@ -717,17 +717,27 @@ namespace SceneSettingsInternal
 		const std::string& settingKey)
 	{
 		const auto address = GetSceneSettingAddress(featureShortName, settingPath, settingKey);
+		const bool interior = MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kInteriorFeatureWhitelist);
 		switch (type) {
 		case SceneSettingsManager::SceneType::InteriorOnly:
-			return MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kLocationFeatureWhitelist);
+			return interior || MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kLocationFeatureWhitelist);
 		case SceneSettingsManager::SceneType::TimeOfDay:
 			return MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kTimeOfDayFeatureWhitelist);
 		case SceneSettingsManager::SceneType::Location:
-			return MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kLocationFeatureWhitelist) ||
+			return interior || MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kLocationFeatureWhitelist) ||
 			       MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kTimeOfDayFeatureWhitelist);
 		default:
 			return false;
 		}
+	}
+
+	bool IsInteriorScopedSetting(const std::string& featureShortName, const std::vector<std::string>& settingPath,
+		const std::string& settingKey)
+	{
+		const auto address = GetSceneSettingAddress(featureShortName, settingPath, settingKey);
+		return MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kInteriorFeatureWhitelist) &&
+		       !MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kLocationFeatureWhitelist) &&
+		       !MatchesSceneSettingPolicy(address, SceneSettingsPolicy::kTimeOfDayFeatureWhitelist);
 	}
 
 	bool ComputeCatalogSettingAllowedByPolicy(const SceneSettingsCatalog::SettingMetadata& setting)

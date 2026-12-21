@@ -12,6 +12,7 @@
 #include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
+#include "Features/ExtendedMaterials.h"
 #include "Features/IBL.h"
 #include "Features/PhysicalSky.h"
 #include "Features/ScreenSpaceGI.h"
@@ -350,6 +351,10 @@ void Deferred::DeferredPasses()
 	auto finalDepthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 	context->CopyResource(REX::W32::AsReal(finalDepthCopy.texture), REX::W32::AsReal(depth.texture));
 	sceneDepthFinal = true;
+
+	// The pages the terrain shaders sample next frame: nothing is bound as a depth target here.
+	if (globals::features::extendedMaterials.loaded)
+		globals::features::extendedMaterials.terrainVT.DispatchFeedback(REX::W32::AsReal(finalDepthCopy.depthSRV));
 	auto reflectance = renderer->GetRuntimeData().renderTargets[REFLECTANCE];
 
 	auto motionVectors = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
@@ -582,7 +587,7 @@ void Deferred::ResetBlendStates()
 }
 
 template <typename T>
-void Deferred::SetShadowCascadeParameters(T& lightData, DirectionalShadowLightData& dd)
+void Deferred::SetShadowCascadeParameters(T& lightData, DirectionalShadowLightData& dd, const RE::BSShadowDirectionalLight& sun)
 {
 	const auto count = std::min(lightData.shadowmapDescriptors.size(), static_cast<uint32_t>(std::size(dd.ShadowProj)));
 	for (uint32_t i = 0; i < count; i++) {
@@ -591,6 +596,12 @@ void Deferred::SetShadowCascadeParameters(T& lightData, DirectionalShadowLightDa
 
 		DirectX::XMMATRIX invProj = DirectX::XMMatrixInverse(nullptr, proj);
 		DirectX::XMStoreFloat4x4(&dd.InvShadowProj[i], invProj);
+	}
+
+	constexpr auto distant = static_cast<uint32_t>(std::extent_v<decltype(dd.ShadowProj)>);
+	if (sun.shadowMapCount > distant && lightData.shadowmapDescriptors.size() > distant) {
+		dd.DistantEndSplit = sun.GetShadowDirectionalLightRuntimeData().endSplitDistances[distant];
+		dd.DistantShadowProj = *reinterpret_cast<const DirectX::XMFLOAT4X4*>(&lightData.shadowmapDescriptors[distant].lightTransform);
 	}
 }
 
@@ -615,7 +626,7 @@ void Deferred::CopyShadowLightData()
 	dd.EndSplitDistances = { dirData.endSplitDistances[0], dirData.endSplitDistances[1] };
 	dd.StartSplitDistances = { dirData.startSplitDistances[0], dirData.startSplitDistances[1] };
 
-	SetShadowCascadeParameters(sunShadowLight->GetRuntimeData(), dd);
+	SetShadowCascadeParameters(sunShadowLight->GetRuntimeData(), dd, *sunShadowLight);
 
 	D3D11_MAPPED_SUBRESOURCE mapped{};
 	DX::ThrowIfFailed(context->Map(directionalShadowLights->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
@@ -841,7 +852,7 @@ void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumula
 	if (globals::shaderCache->IsEnabled() && globals::state->inWorld) {
 		auto& terrainBlending = globals::features::terrainBlending;
 		// Defer terrain rendering until after everything else
-		if (terrainBlending.loaded && terrainBlending.settings.Enabled) {
+		if ((terrainBlending.loaded && terrainBlending.settings.Enabled) || terrainBlending.useTerrainVT) {
 			terrainBlending.RenderTerrainBlendingPasses();
 		}
 	}

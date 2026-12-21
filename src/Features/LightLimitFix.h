@@ -377,6 +377,7 @@ public:
 	ankerl::unordered_dense::map<RE::FormID, RE::NiPoint3> localShadowActorHistoryNext;
 	bool localShadowSelecting = false;
 	bool localShadowHooksInstalled = false;
+	bool localShadowPinInstalled = false;  ///< The EnableLight call hook is in place, so flickering casters are pinned for both EnableLight and UpdateCamera.
 	/** @brief True inside the first-person pass, which rebases posAdjust, so shaders take the world eye from WorldEyePosition. */
 	bool localShadowFirstPersonPass = false;
 	uint32_t localShadowFrame = 0;
@@ -436,9 +437,9 @@ public:
 	 * @return The result the engine should see.
 	 */
 	bool FilterLocalShadowCaster(RE::BSShadowLight* a_light, const RE::NiCamera* a_camera, bool a_result);
-	/** @brief Moves a flickering caster's light to its rest position for UpdateCamera; returns the light to restore from a_saved, or nullptr. */
+	/** @brief Moves a flickering caster's light to its rest position for UpdateCamera and EnableLight; returns the light to restore from a_saved, or nullptr. */
 	RE::NiLight* PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved);
-	/** @brief Movement amplitude of a light whose LIGH flickers or pulses, 0 otherwise. */
+	/** @brief Movement amplitude of a light whose LIGH flickers or pulses, 0 otherwise. Slow flicker never moves the light, and the sign of the LIGH value is ignored. */
 	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
 	void CopyLocalShadowMaps();
@@ -574,6 +575,13 @@ public:
 		struct BSShadowFrustumLight_UpdateCamera
 		{
 			static bool thunk(RE::BSShadowLight* This, const RE::NiCamera* a_camera);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		/** @brief The EnableLight call in CalculateActiveShadowCasterLights; enables a flickering caster at its pinned origin, as UpdateCamera renders it. */
+		struct ShadowSceneNode_EnableLight
+		{
+			static void thunk(RE::ShadowSceneNode* This, RE::BSShadowLight* a_light);
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 

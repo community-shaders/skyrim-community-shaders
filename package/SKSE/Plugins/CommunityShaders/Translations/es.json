@@ -4258,8 +4258,6 @@
     "feature.terrain_shadows.name": "Sombras del terreno",
     "feature.terrain_shadows.view_resize": "Redimensionar vista",
     "feature.terrain_variation.always_enabled_note": "La Variación del terreno está siempre activada una vez instalada. Para desactivarla, use Desactivar al iniciar.",
-    "feature.terrain_variation.apply_to_lod_terrain": "Aplicar al terreno LOD",
-    "feature.terrain_variation.apply_to_lod_terrain_tooltip": "Aplica la corrección de repetición a los objetos de terreno LOD.\nEsto ayuda a reducir el efecto visible de repetición en el terreno lejano.",
     "feature.terrain_variation.description": "La Variación del terreno reduce el efecto de patrón repetitivo en las texturas del terreno.\nEsta técnica crea un terreno de aspecto más natural añadiendo variación al muestreo de texturas.",
     "feature.terrain_variation.enable_mesh_support": "Activar soporte de mallas",
     "feature.terrain_variation.enable_mesh_support_tooltip": "Aplica la corrección de repetición a las mallas que comparten textura con la superficie del paisaje, como acantilados de tierra, rocas y losas de montaña.\nLas ramas de los árboles, las raíces, el follaje y los decales nunca se ven afectados.",

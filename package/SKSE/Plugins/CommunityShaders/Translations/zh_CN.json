@@ -4256,8 +4256,6 @@
     "feature.terrain_shadows.name": "地形阴影",
     "feature.terrain_shadows.view_resize": "视图缩放",
     "feature.terrain_variation.always_enabled_note": "地形变化在安装后始终启用。要关闭它，请使用启动时禁用。",
-    "feature.terrain_variation.apply_to_lod_terrain": "应用到 LOD 地形",
-    "feature.terrain_variation.apply_to_lod_terrain_tooltip": "将该平铺修复应用到 LOD 地形对象。\n这有助于减少远处地形上可见的重复平铺效果。",
     "feature.terrain_variation.description": "减少地形纹理的重复图案效果。\n通过为纹理采样添加变化来创造更自然的地形外观。",
     "feature.terrain_variation.enable_mesh_support": "启用网格支持",
     "feature.terrain_variation.enable_mesh_support_tooltip": "将平铺修复应用到使用地形纹理的网格，例如泥土悬崖和山体。\n树叶和贴花等使用 Alpha 测试的网格不会受到影响。",

@@ -4258,8 +4258,6 @@
     "feature.terrain_shadows.name": "Geländeschatten",
     "feature.terrain_shadows.view_resize": "Vorschau-Größe",
     "feature.terrain_variation.always_enabled_note": "Geländevariation ist nach der Installation immer aktiviert. Zum Ausschalten Beim Start deaktivieren verwenden.",
-    "feature.terrain_variation.apply_to_lod_terrain": "Auf LOD-Gelände anwenden",
-    "feature.terrain_variation.apply_to_lod_terrain_tooltip": "Wendet die Kachelkorrektur auf LOD-Geländeobjekte an.\nDas verringert den sichtbaren Kachel-Effekt im entfernten Gelände.",
     "feature.terrain_variation.description": "Geländevariation verringert den sich wiederholenden Mustereffekt auf Geländetexturen.\nDiese Technik erzeugt natürlicher wirkendes Gelände, indem sie die Texturabtastung variiert.",
     "feature.terrain_variation.enable_mesh_support": "Mesh-Unterstützung aktivieren",
     "feature.terrain_variation.enable_mesh_support_tooltip": "Wendet die Kachelkorrektur auf Meshes an, die eine Textur mit der Landschaftsoberfläche teilen, etwa erdige Klippen, Felsen und Bergplatten.\nBaumäste, Wurzeln, Laub und Dekals sind nie betroffen.",
