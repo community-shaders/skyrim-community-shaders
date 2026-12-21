@@ -149,14 +149,23 @@ namespace CursorWatch
 			return g_setCursor(a_cursor);
 		}
 
+		/** @brief Whether a mouse button is held over the window: the call then answers the user's click on it. */
+		bool Clicked(HWND a_window)
+		{
+			POINT point{};
+			return (GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0 || GetAsyncKeyState(VK_MBUTTON) < 0) && GetCursorPos(&point) &&
+			       WindowFromPoint(point) == a_window;
+		}
+
 		template <class Call>
 		auto Window(const char* a_api, void* a_caller, HWND a_window, const std::string& a_detail, Call&& a_call)
 		{
 			const bool before = Focused();
+			const bool clicked = Clicked(a_window);
 			const auto result = a_call();
 			const auto error = GetLastError();
 			const bool after = Focused();
-			Note(a_api, a_caller, before, !before && after ? "takes the foreground" : "no foreground change", Class(a_window) + (a_detail.empty() ? "" : ", " + a_detail));
+			Note(a_api, a_caller, before, before || !after ? "no foreground change" : clicked ? "takes the foreground for the user" : "takes the foreground", Class(a_window) + (a_detail.empty() ? "" : ", " + a_detail));
 			SetLastError(error);
 			return result;
 		}

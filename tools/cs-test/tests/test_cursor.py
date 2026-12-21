@@ -46,7 +46,8 @@ def test_reading_the_input_unfocused_fails(tmp_path):
 
 
 def test_taking_the_focus_fails_unless_the_user_gave_it(tmp_path):
-    write(tmp_path, {"api": "foreground", "focus": True, "effect": "gained by the user"})
+    write(tmp_path, {"api": "foreground", "focus": True, "effect": "gained by the user"},
+          {"api": "SetForegroundWindow", "focus": False, "effect": "takes the foreground for the user"})
     found = check(tmp_path)
     assert found["failures"] == [] and found["focused_by_user"]
     write(tmp_path, {"api": "ShowWindow", "focus": False, "effect": "takes the foreground", "caller": "SkyrimSE.exe+0x2"}, {"api": "foreground", "focus": True, "effect": "gained"})
