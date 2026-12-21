@@ -1,0 +1,259 @@
+# A shell on the first-person arms while they move: Ebonyflesh's shader on the player with bare fists, held still, turning (a steady
+# look turn), punching, and punching while turning, then a sword swung, and swung while turning. A burst of each, all frames kept: the
+# shell must stay on the arms in every frame, with no hole, edge or missing frame. Updates capped at 30, so most renders blend two
+# snapshots. Compose it: native-vulkan+membranes-fp-swing+cap30, native-d3d12+membranes-fp-swing+cap30.
+extends = ["base"]
+
+[game]
+# Parts of Improved Camera's first-person body flicker in native (known-mod-issues.md): off in every mode.
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+
+# A pinned scene, so the shots compare with references: god mode, AI off, time
+# stopped at 13:00, the weather locked (SkyrimClear).
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat AI running. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# Health back up and the Health Low tutorial closed, should the player be hurt: the tutorial pauses the game and keeps the
+# steps below from moving the player.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The player put back where the save has it (Save95's player location, which CSLabCalm keeps), facing one way, so a step
+# that moved the player before this one changes no shot.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "first"
+
+# The save's weapons off, so the drawn hands are fists.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.unequipall"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.pms 94162"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "still:20"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "look"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "burst"
+arg = "turn:40"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "look"
+arg = "0"
+
+# The press comes about 1.5 s after its step: the draw animation the attack waits for.
+[[steps]]
+at = "previous"
+frames = 60
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 42
+do = "burst"
+arg = "punch:120"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "look"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 42
+do = "burst"
+arg = "punch-turn:120"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "look"
+arg = "0"
+
+# A sword, whose swing brings the covered arm into view.
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.additem 12eb7 1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.equipitem 12eb7"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 42
+do = "burst"
+arg = "sword:120"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "look"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 42
+do = "burst"
+arg = "sword-turn:120"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["still"]
+
+# For looking through by eye: the whole view moves with the turn.
+[expect.flicker]
+keep_pngs = true
+max_spike = 1000
+max_tiles = 10000

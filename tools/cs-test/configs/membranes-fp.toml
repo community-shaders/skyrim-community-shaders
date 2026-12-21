@@ -1,7 +1,9 @@
-# Membranes on the first-person view's own geometry: an enchanted weapon (its glow's root is a node inside the first-person skeleton)
-# and Detect Life's shader on the player, looked at in first person. The world's membrane pass must not draw them: its camera and depth
-# range are not the arms', so the glow would show in the wrong place. The pinned scene of membranes. Compose it:
-# d3d11+membranes-fp, native-vulkan+membranes-fp.
+# Membranes on the first-person view's own geometry, beside the game's: Ebonyflesh's shader (094162, a strong textured shell) and Detect
+# Life's on bare arms, the shell in third person and back in first person, since the game moves the effect to the skeleton that is
+# shown, the arms without it, which should look as before it, an enchanted weapon (its glow's root is a node inside the first-person
+# skeleton; a flat blade shows hardly any of it in any mode), Flames cast over the shell, and a bound battleaxe,
+# which is blended. The pinned scene of membranes. Compose it:
+# d3d11+membranes-fp, native-vulkan+membranes-fp, and native-d3d12+membranes-fp with env.CS_DCLF_PIPELINE="cpu" set.
 extends = ["base"]
 
 [game]
@@ -102,9 +104,94 @@ frames = 30
 do = "pov"
 arg = "first"
 
+# The save's weapons off, so the drawn hands are fists.
 [[steps]]
 at = "previous"
 frames = 1
+do = "console"
+arg = "player.unequipall"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "arms"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.pms 94162"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "flesh"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "third-flesh"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "back-flesh"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.sms 94162"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "cleared"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.pms 146"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "detect"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.sms 146"
+
+[[steps]]
+at = "previous"
+frames = 120
 do = "console"
 arg = "player.additem 4b453 1"
 
@@ -126,24 +213,61 @@ frames = 240
 do = "shot"
 arg = "weapon"
 
+# Flames held from the right hand over the shell: the game draws the blended fire after the shells.
 [[steps]]
 at = "previous"
 frames = 1
 do = "console"
-arg = "player.pms 146"
+arg = "player.unequipitem 4b453"
 
 [[steps]]
 at = "previous"
-frames = 180
+frames = 1
+do = "console"
+arg = "player.pms 94162"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "cast"
+arg = "12fcd,right,8"
+
+[[steps]]
+at = "previous"
+frames = 400
 do = "shot"
-arg = "detect"
+arg = "flames"
+
+# A bound battleaxe over the shell: its blades are blended first-person objects, which draw after the shells.
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "player.additem 424f7 1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.equipitem 424f7"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "bound"
 
 [[steps]]
 at = "previous"
 frames = 10
 do = "exit"
-arg = ""
 
 [expect]
 reach = "world-ready"
-shots = ["weapon", "detect"]
+shots = ["arms", "flesh", "third-flesh", "back-flesh", "cleared", "detect", "weapon", "flames", "bound"]
