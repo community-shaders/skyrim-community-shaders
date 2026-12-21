@@ -73,7 +73,7 @@ void ScreenSpaceShadows::DrawSettings()
 		ImGui::SliderFloat(T(TKEY("local_contact_strength"), "Strength"), &localContact.LocalContactStrength, 0.0f, 1.0f);
 		ImGui::SliderFloat(T(TKEY("local_contact_temporal_blend"), "Temporal Blend"), &localContact.LocalContactTemporalBlend, 0.0f, 0.95f);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_temporal_blend_tooltip"), "Weight of the previous frame. Higher is smoother but ghosts more behind moving objects."));
+			ImGui::Text("%s", T(TKEY("local_contact_temporal_blend_tooltip"), "Maximum weight of the previous frame. Newly revealed areas start lower and ramp up to it. Higher is smoother but reacts slower."));
 	}
 }
 
@@ -490,12 +490,12 @@ void ScreenSpaceShadows::SetupResources()
 		screenSpaceShadowsTexture->CreateSRV(srvDesc);
 		screenSpaceShadowsTexture->CreateUAV(uavDesc);
 
-		// Half-resolution local-light occlusion and view depth (see LocalContactCS.hlsl).
+		// Half-resolution local-light occlusion, view depth and history length (see LocalContactCS.hlsl).
 		localContactSize[0] = (texDesc.Width + 1) / 2;
 		localContactSize[1] = (texDesc.Height + 1) / 2;
 		texDesc.Width = localContactSize[0];
 		texDesc.Height = localContactSize[1];
-		texDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+		texDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		srvDesc.Format = texDesc.Format;
 		uavDesc.Format = texDesc.Format;
 		const char* names[3] = { "SSS::LocalContact A", "SSS::LocalContact B", "SSS::LocalContact Blurred" };

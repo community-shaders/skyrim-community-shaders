@@ -3988,7 +3988,7 @@
     "feature.screen_space_shadows.local_contact_quality_tooltip": "Number of depth samples along each ray: 8, 12 or 20.",
     "feature.screen_space_shadows.local_contact_strength": "Strength",
     "feature.screen_space_shadows.local_contact_temporal_blend": "Temporal Blend",
-    "feature.screen_space_shadows.local_contact_temporal_blend_tooltip": "Weight of the previous frame. Higher is smoother but ghosts more behind moving objects.",
+    "feature.screen_space_shadows.local_contact_temporal_blend_tooltip": "Maximum weight of the previous frame. Newly revealed areas start lower and ramp up to it. Higher is smoother but reacts slower.",
     "feature.screen_space_shadows.local_contact_thickness": "Thickness Scale",
     "feature.screen_space_shadows.local_contact_thickness_tooltip": "Scales the assumed occluder thickness. The base grows with distance from the camera, since depth precision drops with range. Lower values let rays pass behind thin objects.",
     "feature.screen_space_shadows.name": "Screen Space Shadows",
