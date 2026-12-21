@@ -505,13 +505,6 @@ namespace
 		ImGui::TextColored(a_color, "%s", a_text);
 	}
 
-	/** @brief A checkbox with a one-line explanation under it and the full one on hover. */
-	void Option(const char* a_label, bool& a_value, const char* a_hint, const char* a_tooltip)
-	{
-		Checkbox(a_label, a_value, a_tooltip);
-		Util::SettingHint(a_hint);
-	}
-
 	/** @brief A combo over translated item names; a_tooltip explains every choice. */
 	void Choice(const char* a_label, int& a_value, std::initializer_list<const char*> a_items, const char* a_tooltip)
 	{
@@ -529,9 +522,18 @@ namespace
 		Tooltip(a_tooltip);
 	}
 
+	/** @brief An odd-only grid size slider, as DynDOLOD's grids are. */
+	void GridSlider(const char* a_label, int& a_value, int a_min, int a_max, const char* a_tooltip)
+	{
+		Util::FitNextItemWithLabel(a_label);
+		if (ImGui::SliderInt(a_label, &a_value, a_min, a_max, "%d", ImGuiSliderFlags_AlwaysClamp))
+			a_value |= 1;
+		Tooltip(a_tooltip);
+	}
+
 	/**
 	 * @brief A row of OptionCards of equal height.
-	 * @return The index of the card clicked, or -1; o_click says whether its card or its action/corner button was.
+	 * @return The index of the card clicked, or -1; o_click says whether its card or its corner button was.
 	 */
 	int CardRow(const char* a_id, std::span<const Util::OptionCardContent> a_cards, int a_selected, Util::OptionCardClick& o_click)
 	{
@@ -563,22 +565,22 @@ void RuntimeDynamicLOD::DrawStatusCard()
 	const auto& palette = globals::menu->GetTheme().StatusPalette;
 	const char* icon = ICON_TI_INFO_CIRCLE;
 	ImVec4 color = palette.Disable;
-	const char* text = T(TKEY("status_not_run"), "No LOD was made at this launch.");
+	const char* text = T(TKEY("status_not_run"), "No LOD made this launch");
 	switch (status.outcome) {
 	case Outcome::Made:
 		icon = ICON_TI_CIRCLE_CHECK;
 		color = palette.SuccessColor;
-		text = T(TKEY("status_made"), "LOD was made at this launch.");
+		text = T(TKEY("status_made"), "LOD made this launch");
 		break;
 	case Outcome::UpToDate:
 		icon = ICON_TI_CIRCLE_CHECK;
 		color = palette.SuccessColor;
-		text = T(TKEY("status_up_to_date"), "LOD is up to date.");
+		text = T(TKEY("status_up_to_date"), "LOD is up to date");
 		break;
 	case Outcome::OtherLOD:
 		icon = ICON_TI_ALERT_TRIANGLE;
 		color = palette.Warning;
-		text = T(TKEY("status_other"), "No LOD was made, because your load order has another program's:");
+		text = T(TKEY("status_other"), "Skipped: another LOD plugin is active:");
 		break;
 	case Outcome::Stopped:
 		icon = ICON_TI_ALERT_TRIANGLE;
@@ -591,41 +593,36 @@ void RuntimeDynamicLOD::DrawStatusCard()
 	if (REL::Module::IsVR()) {
 		icon = ICON_TI_ALERT_TRIANGLE;
 		color = palette.Warning;
-		text = T(TKEY("status_vr"), "Skyrim VR isn't supported.");
+		text = T(TKEY("status_vr"), "Skyrim VR isn't supported");
 	}
 
-	Util::SectionCard card("##RuntimeLODStatus", icon, T(TKEY("status_card"), "This Launch"));
-	ImGui::TextColored(color, "%s", text);
-	if (!status.detail.empty() && (status.outcome == Outcome::OtherLOD || status.outcome == Outcome::Stopped))
-		ImGui::TextWrapped("%s", status.detail.c_str());
-	if (!status.plugins.empty()) {
-		ImGui::TextUnformatted(T(TKEY("status_plugins"), "Plugins loaded last:"));
+	Util::SectionCard card("##RuntimeLODStatus", ICON_TI_MAP_2, T(TKEY("status_card"), "Runtime LOD"));
+	IconText(icon, color, text);
+	if (!status.detail.empty() && (status.outcome == Outcome::OtherLOD || status.outcome == Outcome::Stopped)) {
 		ImGui::SameLine();
-		ImGui::TextColored(palette.InfoColor, "%s", pystring::join(", ", status.plugins).c_str());
+		ImGui::TextWrapped("%s", status.detail.c_str());
 	}
-	if (!status.problem.empty()) {
-		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_dynamic"), "Dynamic LOD wasn't made:"));
-		ImGui::TextWrapped("%s", status.problem.c_str());
+	if (!status.plugins.empty()) {
+		ImGui::SameLine();
+		ImGui::TextColored(palette.Disable, "(%s)", pystring::join(", ", status.plugins).c_str());
 	}
+	if (!status.problem.empty())
+		ImGui::TextColored(palette.Warning, "%s %s", T(TKEY("status_dynamic"), "No dynamic LOD:"), status.problem.c_str());
 	if (status.hidden)
-		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_hidden"), "The LOD mod isn't active: activate it in your mod manager and restart the game."));
+		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_hidden"), "The LOD mod isn't active. Enable it in MO2 and restart."));
 	if (status.shadowed)
-		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_shadowed"), "Other LOD wins over the LOD mod's: delete the old LOD in MO2's overwrite folder, or move that mod below it."));
+		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_shadowed"), "Older LOD overrides the LOD mod. Remove it from MO2's overwrite folder."));
 	if (status.largeReferences == false)
-		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_large_references"), "Large references aren't fixed: this version of the game, or another mod, has different code."));
+		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_large_references"), "Large reference fix not installed: unknown game version, or another mod patches the same code."));
 
-	ImGui::Spacing();
-	Util::SettingColumns columns("##RuntimeLODStatusColumns", 2, 16.0f);
-	Option(T(TKEY("make_lod"), "Make LOD When the Game Starts"), settings.MakeLOD,
-		T(TKEY("make_lod_hint"), "Checks your load order at each start; remakes only what changed."),
+	Checkbox(T(TKEY("make_lod"), "Make LOD at Startup"), settings.MakeLOD,
 		T(TKEY("make_lod_tooltip"),
-			"Makes distant LOD for your load order before the game loads its plugins, but only when the load order, its files\n"
-			"or a setting here changed since last time. Otherwise the check takes about a second.\n"
-			"The first time takes longest (several minutes on a large load order); a window shows the progress and can skip it.\n"
-			"Does the job of running DynDOLOD, TexGen and xLODGen yourself."));
-	columns.Next();
+			"Builds distant LOD for your load order before the game loads plugins.\n"
+			"Only runs when the load order, its files or these settings change; otherwise the check takes under a second.\n"
+			"Replaces running DynDOLOD, TexGen and xLODGen yourself."));
+	ImGui::SameLine();
 	ImGui::BeginDisabled(remakeQueued || !settings.MakeLOD);
-	if (Util::LabeledButton("##RuntimeLODRemake", Icons::TI(ICON_TI_REFRESH), T(TKEY("remake"), "Remake LOD at the Next Launch"))) {
+	if (Util::LabeledButton("##RuntimeLODRemake", Icons::TI(ICON_TI_REFRESH), T(TKEY("remake"), "Rebuild Next Launch"))) {
 		std::error_code error;
 		std::filesystem::path state = StatePath();
 		try {
@@ -639,8 +636,9 @@ void RuntimeDynamicLOD::DrawStatusCard()
 			logger::error("[Runtime Dynamic LOD] Can't remove {}: {}", state.string(), error.message());
 	}
 	ImGui::EndDisabled();
-	Tooltip(T(TKEY("remake_tooltip"), "Makes all the LOD again at the next start, even if nothing changed.\nUse it if distant LOD looks wrong after changing mods by hand."));
-	ImGui::TextColored(palette.RestartNeeded, "%s", T(TKEY("restart"), "Changes apply the next time the game starts."));
+	Tooltip(T(TKEY("remake_tooltip"), "Rebuilds all LOD at the next start. Use it if distant LOD looks wrong after editing mods by hand."));
+	ImGui::SameLine();
+	ImGui::TextColored(palette.RestartNeeded, "%s", T(TKEY("restart"), "Changes apply on restart."));
 }
 
 void RuntimeDynamicLOD::DrawPresets()
@@ -675,31 +673,29 @@ void RuntimeDynamicLOD::DrawPresets()
 	std::array<Util::OptionCardContent, 3> cards{};
 	cards[0] = { .icon = ICON_TI_GAUGE,
 		.title = T(TKEY("preset_performance"), "Performance"),
-		.status = T(TKEY("preset_performance_status"), "Low quality, billboard trees"),
-		.statusColor = palette.Disable,
-		.description = T(TKEY("preset_performance_tooltip"), "Smallest LOD, plus occlusion data so hidden LOD isn't drawn. For low VRAM (under 6 GB) or older GPUs.") };
+		.status = T(TKEY("preset_performance_status"), "Low, billboard trees, occlusion"),
+		.statusColor = palette.Disable };
 	cards[1] = { .icon = ICON_TI_ADJUSTMENTS_HORIZONTAL,
 		.title = T(TKEY("preset_balanced"), "Balanced"),
-		.status = T(TKEY("preset_balanced_status"), "Medium quality, billboard trees"),
-		.statusColor = palette.Disable,
-		.description = T(TKEY("preset_balanced_tooltip"), "The defaults, and the quickest first run.") };
+		.status = T(TKEY("preset_balanced_status"), "Medium, billboard trees"),
+		.statusColor = palette.Disable };
 	cards[2] = { .icon = ICON_TI_SPARKLES,
 		.title = T(TKEY("preset_quality"), "Quality"),
-		.status = T(TKEY("preset_quality_status"), "High quality, 3D trees, glow"),
-		.statusColor = palette.Disable,
-		.description = T(TKEY("preset_quality_tooltip"),
-			"Dragonborn's Fate's DynDOLOD setup: 3D tree LOD (DynDOLOD's Ultra trees), glowing windows, fake lights and occlusion. "
-			"Needs DynDOLOD Resources SE; 3D trees use noticeably more VRAM.") };
+		.status = T(TKEY("preset_quality_status"), "High, 3D trees, glow, occlusion"),
+		.statusColor = palette.Disable };
 	int selected = -1;
 	for (int i = 0; i < static_cast<int>(kPresets.size()); ++i)
 		if (matches(kPresets[i]))
 			selected = i;
-	if (selected < 0)
-		Util::SettingHint(T(TKEY("presets_custom"), "Custom: your options differ from every preset."), false);
 
 	Util::OptionCardClick click;
 	if (const int clicked = CardRow("##RuntimeLODPresets", cards, selected, click); clicked >= 0)
 		apply(kPresets[clicked]);
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		Tooltip(T(TKEY("presets_tooltip"),
+			"Performance: smallest LOD; occlusion skips LOD hidden behind hills. For under 6 GB of VRAM.\n"
+			"Balanced: the defaults and the quickest first run.\n"
+			"Quality: Dragonborn's Fate's DynDOLOD setup. 3D trees use noticeably more VRAM."));
 }
 
 void RuntimeDynamicLOD::DrawLayers()
@@ -707,59 +703,50 @@ void RuntimeDynamicLOD::DrawLayers()
 	const auto& palette = globals::menu->GetTheme().StatusPalette;
 	const char* on = T(TKEY("layer_on"), "On");
 	const char* off = T(TKEY("layer_off"), "Off");
-	const char* toggle = T(TKEY("layer_toggle"), "Turn this LOD on or off");
+	const char* toggle = T(TKEY("layer_toggle"), "Turn on or off");
 
 	struct Layer
 	{
 		const char* icon;
 		const char* title;
-		const char* description;
 		bool* enabled;
 		const char* detail;
 	};
-	const char* treeMode = settings.TreeModels == 0 ? T(TKEY("layer_trees_billboards"), "Billboards") : T(TKEY("layer_trees_3d"), "3D trees");
+	const char* treeMode = settings.TreeModels == 0 ? T(TKEY("layer_trees_billboards"), "Billboards") : T(TKEY("layer_trees_3d"), "3D");
 	const std::array<Layer, 6> layers{ {
-		{ ICON_TI_MOUNTAIN, T(TKEY("terrain"), "Terrain"), T(TKEY("terrain_blurb"), "Distant landscape and water, as xLODGen."), &settings.Terrain, nullptr },
-		{ ICON_TI_BUILDING_CASTLE, T(TKEY("objects"), "Objects"), T(TKEY("objects_blurb"), "Buildings, rocks and bridges, as DynDOLOD's object LOD."), &settings.Objects,
-			settings.GlowingWindows ? T(TKEY("layer_objects_windows"), "Windows") : nullptr },
-		{ ICON_TI_TREES, T(TKEY("trees"), "Trees"), T(TKEY("trees_blurb"), "Distant forests, as DynDOLOD's tree LOD."), &settings.Trees, treeMode },
-		{ ICON_TI_PLANT_2, T(TKEY("grass"), "Grass"), T(TKEY("grass_blurb"), "Distant grass from a No Grass In Objects cache."), &settings.Grass, nullptr },
-		{ ICON_TI_WINDMILL, T(TKEY("dynamic_lod"), "Dynamic LOD"), T(TKEY("dynamic_blurb"), "Windmills, lit windows and moving water far away."), &settings.DynamicLOD,
+		{ ICON_TI_MOUNTAIN, T(TKEY("terrain"), "Terrain"), &settings.Terrain, nullptr },
+		{ ICON_TI_BUILDING_CASTLE, T(TKEY("objects"), "Objects"), &settings.Objects, settings.GlowingWindows ? T(TKEY("layer_objects_windows"), "Glow") : nullptr },
+		{ ICON_TI_TREES, T(TKEY("trees"), "Trees"), &settings.Trees, treeMode },
+		{ ICON_TI_PLANT_2, T(TKEY("grass"), "Grass"), &settings.Grass, nullptr },
+		{ ICON_TI_WINDMILL, T(TKEY("dynamic_lod"), "Dynamic"), &settings.DynamicLOD,
 			GetModuleHandleW(L"DynDOLOD.dll") ? nullptr : T(TKEY("layer_dynamic_needs"), "Needs DynDOLOD NG") },
-		{ ICON_TI_EYE_OFF, T(TKEY("occlusion"), "Occlusion"), T(TKEY("occlusion_blurb"), "Skips LOD that hills hide, for more FPS."), &settings.Occlusion, nullptr },
+		{ ICON_TI_EYE_OFF, T(TKEY("occlusion"), "Occlusion"), &settings.Occlusion, nullptr },
 	} };
 
-	std::array<Util::OptionCardContent, 3> row{};
-	for (int r = 0; r < 2; ++r) {
-		for (int c = 0; c < 3; ++c) {
-			const auto& layer = layers[r * 3 + c];
-			auto& card = row[c];
-			card = { .icon = layer.icon,
-				.title = layer.title,
-				.status = *layer.enabled ? on : off,
-				.statusColor = *layer.enabled ? palette.SuccessColor : palette.Disable,
-				.status2 = *layer.enabled ? layer.detail : nullptr,
-				.status2Color = palette.InfoColor,
-				.cornerIcon = ICON_TI_POWER,
-				.cornerTooltip = toggle,
-				.cornerActive = *layer.enabled,
-				.description = layer.description,
-				.unavailable = !*layer.enabled };
-		}
-		Util::OptionCardClick click;
-		const int selected = selectedLayer / 3 == r ? selectedLayer % 3 : -1;
-		if (const int clicked = CardRow(r == 0 ? "##RuntimeLODLayers0" : "##RuntimeLODLayers1", row, selected, click); clicked >= 0) {
-			selectedLayer = r * 3 + clicked;
-			if (click == Util::OptionCardClick::Action)
-				*layers[selectedLayer].enabled = !*layers[selectedLayer].enabled;
-		}
+	std::array<Util::OptionCardContent, 6> cards{};
+	for (std::size_t i = 0; i < layers.size(); ++i) {
+		const auto& layer = layers[i];
+		cards[i] = { .icon = layer.icon,
+			.title = layer.title,
+			.status = *layer.enabled ? on : off,
+			.statusColor = *layer.enabled ? palette.SuccessColor : palette.Disable,
+			.status2 = *layer.enabled ? layer.detail : nullptr,
+			.status2Color = palette.InfoColor,
+			.cornerIcon = ICON_TI_POWER,
+			.cornerTooltip = toggle,
+			.cornerActive = *layer.enabled,
+			.unavailable = !*layer.enabled };
+	}
+	Util::OptionCardClick click;
+	if (const int clicked = CardRow("##RuntimeLODLayers", cards, selectedLayer, click); clicked >= 0) {
+		selectedLayer = clicked;
+		if (click == Util::OptionCardClick::Action)
+			*layers[selectedLayer].enabled = !*layers[selectedLayer].enabled;
 	}
 
-	const auto& layer = layers[std::clamp(selectedLayer, 0, 5)];
+	selectedLayer = std::clamp(selectedLayer, 0, 5);
 	ImGui::Spacing();
-	IconText(layer.icon, ImGui::GetStyleColorVec4(ImGuiCol_Text), layer.title);
-	ImGui::Separator();
-	ImGui::BeginDisabled(!*layer.enabled);
+	ImGui::BeginDisabled(!*layers[selectedLayer].enabled);
 	switch (selectedLayer) {
 	case 0:
 		DrawTerrain();
@@ -785,214 +772,179 @@ void RuntimeDynamicLOD::DrawLayers()
 
 void RuntimeDynamicLOD::DrawTerrain()
 {
-	Util::SettingColumns columns("##RuntimeLODTerrain", 2, 16.0f);
-	Option(T(TKEY("stochastic"), "Blend Terrain Textures"), settings.StochasticTerrain, T(TKEY("stochastic_hint"), "Hides repeating ground tiles in the distance."),
-		T(TKEY("stochastic_tooltip"), "Bakes landscape textures with stochastic tiling and blending, so distant ground doesn't show repeating tiles."));
+	Util::SettingColumns columns("##RuntimeLODTerrain", 3, 12.0f);
+	Checkbox(T(TKEY("stochastic"), "Blend Textures"), settings.StochasticTerrain,
+		T(TKEY("stochastic_tooltip"), "Bakes landscape textures with stochastic tiling, so distant ground doesn't show a repeating pattern."));
 	columns.Next();
-	SliderFloat(T(TKEY("terrain_brightness"), "Terrain Brightness"), settings.TerrainBrightness, 0.5f, 4.0f, "%.2f",
-		T(TKEY("terrain_brightness_tooltip"), "How much brighter terrain LOD textures are baked than the landscape textures, which the game's shaders light up.\nRaise it if distant ground looks darker than near ground. Default 2.15."));
-	SliderFloat(T(TKEY("underwater_depth"), "Lower Terrain Under Water"), settings.UnderwaterDepth, 0.0f, 512.0f, "%.0f",
-		T(TKEY("underwater_depth_tooltip"), "How far terrain under water is lowered, in game units, so it doesn't poke through distant water.\nDefault 64."));
+	SliderFloat(T(TKEY("terrain_brightness"), "Brightness"), settings.TerrainBrightness, 0.5f, 4.0f, "%.2f",
+		T(TKEY("terrain_brightness_tooltip"), "Brightness of baked terrain textures. Raise it if distant ground is darker than near ground. Default 2.15."));
+	columns.Next();
+	SliderFloat(T(TKEY("underwater_depth"), "Underwater Drop"), settings.UnderwaterDepth, 0.0f, 512.0f, "%.0f",
+		T(TKEY("underwater_depth_tooltip"), "Lowers terrain under water by this many units, so it doesn't poke through distant water. Default 64."));
 }
 
 void RuntimeDynamicLOD::DrawObjects()
 {
 	{
-		Util::SettingColumns columns("##RuntimeLODObjects", 2, 16.0f);
-		Option(T(TKEY("glowing_windows"), "Glowing Windows"), settings.GlowingWindows, T(TKEY("glowing_windows_hint"), "Distant windows light up at night."),
-			T(TKEY("glowing_windows_tooltip"), "Distant windows that light up at night, as DynDOLOD's Glow windows.\nNeeds the window LOD models of DynDOLOD Resources SE."));
-		Option(T(TKEY("simplify_missing"), "Simplify Models Without LOD"), settings.SimplifyMissing, T(TKEY("simplify_missing_hint"), "Gives LOD to objects whose mods have none."),
-			T(TKEY("simplify_missing_tooltip"), "Objects flagged for LOD that have no LOD model get one simplified from their full model.\nTurn off to leave such objects out."));
+		Util::SettingColumns columns("##RuntimeLODObjects", 2, 14.0f);
+		Checkbox(T(TKEY("glowing_windows"), "Glowing Windows"), settings.GlowingWindows,
+			T(TKEY("glowing_windows_tooltip"), "Distant windows light up at night (DynDOLOD's Glow windows). Uses DynDOLOD Resources SE models."));
+		Checkbox(T(TKEY("simplify_missing"), "Simplify Models Without LOD"), settings.SimplifyMissing,
+			T(TKEY("simplify_missing_tooltip"), "Generates LOD from the full model for objects whose mod ships none. Off leaves them out."));
 		columns.Next();
-		Option(T(TKEY("remove_hidden_faces"), "Remove Faces Under the Terrain"), settings.RemoveHiddenFaces, T(TKEY("remove_hidden_faces_hint"), "Smaller LOD that's faster to draw."),
-			T(TKEY("remove_hidden_faces_tooltip"), "Leaves out the parts of LOD models buried in the landscape, so LOD is smaller and faster to draw."));
-		Option(T(TKEY("prefer_plugin_lod"), "Prefer Plugins' LOD Models"), settings.PreferPluginLOD, T(TKEY("prefer_plugin_lod_hint"), "Off lets LOD model mods win, as in DynDOLOD."),
-			T(TKEY("prefer_plugin_lod_tooltip"), "Uses the LOD models a plugin's records name over those found by file name in meshes\\lod.\nDynDOLOD's Prefer base record LOD assignments over rules; it notes worse visuals."));
+		Checkbox(T(TKEY("remove_hidden_faces"), "Cut Faces Below Terrain"), settings.RemoveHiddenFaces,
+			T(TKEY("remove_hidden_faces_tooltip"), "Drops the parts of LOD models buried in the ground. Smaller and faster to draw."));
+		Checkbox(T(TKEY("prefer_plugin_lod"), "Prefer Plugin LOD Models"), settings.PreferPluginLOD,
+			T(TKEY("prefer_plugin_lod_tooltip"), "Uses the LOD models named in plugin records over those found by file name in meshes\\lod.\nOff lets LOD model mods win, as DynDOLOD does by default."));
 	}
-	Choice(T(TKEY("transparent_edges"), "Transparent Edges"), settings.TransparentEdges,
-		{ T(TKEY("transparent_edges_off"), "As They Are"), T(TKEY("transparent_edges_create"), "Fill When Missing"), T(TKEY("transparent_edges_force"), "Always Fill") },
+	Choice(T(TKEY("transparent_edges"), "Cut-out Edges"), settings.TransparentEdges,
+		{ T(TKEY("transparent_edges_off"), "Unchanged"), T(TKEY("transparent_edges_create"), "Fill When Missing"), T(TKEY("transparent_edges_force"), "Always Fill") },
 		T(TKEY("transparent_edges_tooltip"),
-			"Colour of the see-through pixels around leaves, fences and other cut-out textures, which mipmaps blend in at a distance.\n"
-			"As They Are: unchanged. Fill When Missing: the texture's average colour where it has none.\n"
-			"Always Fill: the average colour everywhere. Filling stops dark or white outlines."));
+			"Colour of the transparent pixels around leaves and fences, which blend in at a distance.\n"
+			"Filling them with the texture's average colour stops dark or white outlines."));
 }
 
 void RuntimeDynamicLOD::DrawTrees()
 {
 	{
-		Util::SettingColumns columns("##RuntimeLODTrees", 2, 16.0f);
-		Choice(T(TKEY("tree_models"), "3D Tree LOD"), settings.TreeModels,
+		Util::SettingColumns columns("##RuntimeLODTrees", 2, 14.0f);
+		Choice(T(TKEY("tree_models"), "3D Trees"), settings.TreeModels,
 			{ T(TKEY("tree_models_off"), "Off"), T(TKEY("tree_models_missing"), "Make Missing"), T(TKEY("tree_models_all"), "Make All") },
 			T(TKEY("tree_models_tooltip"),
-				"Simplified 3D models for distant trees instead of billboards, as DynDOLOD's Ultra trees.\n"
-				"Make Missing: for trees without a shipped 3D LOD model. Make All: replaces shipped ones too.\n"
-				"Looks better from above and at an angle; uses more VRAM and GPU time than billboards."));
-		Choice(T(TKEY("tree_billboards"), "Tree Billboards"), settings.TreeBillboards,
-			{ T(TKEY("tree_billboards_missing"), "Render Missing"), T(TKEY("tree_billboards_always"), "Render All"), T(TKEY("tree_billboards_never"), "Never Render") },
+				"Simplified 3D models for distant trees (DynDOLOD's Ultra trees).\n"
+				"Make Missing: only trees with no shipped 3D LOD. Make All: replaces shipped ones too.\n"
+				"Better from above and at angles; more VRAM and GPU time."));
+		Choice(T(TKEY("tree_billboards"), "Billboards"), settings.TreeBillboards,
+			{ T(TKEY("tree_billboards_missing"), "Render Missing"), T(TKEY("tree_billboards_always"), "Render All"), T(TKEY("tree_billboards_never"), "Never") },
 			T(TKEY("tree_billboards_tooltip"),
-				"Billboards are the flat pictures of trees in the distance, as TexGen renders them.\n"
-				"Render Missing: only for trees whose mod has none. Render All: also replaces shipped ones, so all match your tree mods.\n"
-				"Never Render: trees without a billboard get no LOD."));
+				"Flat tree images for the distance, as TexGen makes.\n"
+				"Render Missing: only trees whose mod has none. Render All: re-renders every tree to match your tree mods.\n"
+				"Never: trees without a billboard get no LOD."));
 		columns.Next();
-		SliderFloat(T(TKEY("crown_brightness"), "Crown Brightness"), settings.TreeCrownBrightness, 0.1f, 3.0f, "%.2f",
-			T(TKEY("crown_brightness_tooltip"), "Brightness of the leaves of tree LOD. Lower it if distant forests look lighter than near ones."));
+		SliderFloat(T(TKEY("crown_brightness"), "Leaf Brightness"), settings.TreeCrownBrightness, 0.1f, 3.0f, "%.2f",
+			T(TKEY("crown_brightness_tooltip"), "Lower it if distant forests look lighter than near ones."));
 		SliderFloat(T(TKEY("trunk_brightness"), "Trunk Brightness"), settings.TreeTrunkBrightness, 0.1f, 3.0f, "%.2f",
-			T(TKEY("trunk_brightness_tooltip"), "Brightness of the trunks and branches of tree LOD."));
+			T(TKEY("trunk_brightness_tooltip"), "Brightness of trunks and branches in tree LOD."));
 	}
+	Util::SettingColumns columns("##RuntimeLODLargeTrees", 2, 14.0f);
 	ImGui::BeginDisabled(!settings.Objects || !settings.DynamicLOD);
-	Option(T(TKEY("large_trees"), "Full Trees in the Distance"), settings.LargeTrees,
-		T(TKEY("large_trees_hint"), "Big trees keep their full model further out; costs performance."),
+	Checkbox(T(TKEY("large_trees"), "Full Trees Further Out"), settings.LargeTrees,
 		T(TKEY("large_trees_tooltip"),
-			"Makes big trees large references, so their full models show as far as uLargeRefLODGridSize reaches,\n"
-			"as DynDOLOD's Large tree option. Needs Objects and Dynamic LOD. Many more full trees are drawn."));
+			"Big trees keep their full model out to uLargeRefLODGridSize (DynDOLOD's Large option).\n"
+			"Needs Objects and Dynamic. Costs performance."));
+	columns.Next();
 	ImGui::BeginDisabled(!settings.LargeTrees);
-	SliderFloat(T(TKEY("large_tree_size"), "Full Tree Size"), settings.LargeTreeSize, 100.0f, 2000.0f, "%.0f",
-		T(TKEY("large_tree_size_tooltip"), "Trees at least this large (radius, game units) keep their full model.\nLower shows more full trees and costs more. DynDOLOD's TreeLargeRefSize, default 400."));
+	SliderFloat(T(TKEY("large_tree_size"), "Min Tree Size"), settings.LargeTreeSize, 100.0f, 2000.0f, "%.0f",
+		T(TKEY("large_tree_size_tooltip"), "Trees at least this large (radius in units) keep their full model. Lower means more trees. Default 400."));
 	ImGui::EndDisabled();
 	ImGui::EndDisabled();
 }
 
 void RuntimeDynamicLOD::DrawGrass()
 {
-	Util::SettingHint(T(TKEY("grass_requirement"), "Needs a grass cache made with No Grass In Objects; without one there's nothing to make."), false);
-	Util::SettingColumns columns("##RuntimeLODGrass", 2, 16.0f);
-	SliderFloat(T(TKEY("grass_density"), "Grass Density"), settings.GrassDensity, 1.0f, 100.0f, "%.0f%%",
-		T(TKEY("grass_density_tooltip"), "The share of cached grass that gets a distant billboard. Higher looks fuller and costs memory and GPU time.\nDynDOLOD suggests 50 or less with HD grass billboards, 33 or less for very dense grass. Default 20."));
+	Util::SettingColumns columns("##RuntimeLODGrass", 2, 14.0f);
+	SliderFloat(T(TKEY("grass_density"), "Density"), settings.GrassDensity, 1.0f, 100.0f, "%.0f%%",
+		T(TKEY("grass_density_tooltip"),
+			"Share of cached grass that gets a distant billboard. Default 20.\n"
+			"Needs a grass cache made with No Grass In Objects."));
 	columns.Next();
-	Choice(T(TKEY("grass_mode"), "Grass LOD Starts At"), settings.GrassMode, { T(TKEY("grass_mode_1"), "Loaded Cells"), T(TKEY("grass_mode_2"), "Large Reference Grid") },
+	Choice(T(TKEY("grass_mode"), "Starts At"), settings.GrassMode, { T(TKEY("grass_mode_1"), "Loaded Cells"), T(TKEY("grass_mode_2"), "Large Ref Grid") },
 		T(TKEY("grass_mode_tooltip"),
-			"Where grass LOD takes over from real grass.\n"
-			"Loaded Cells: at the edge of the loaded cells (DynDOLOD's Mode 1), better performance.\n"
-			"Large Reference Grid: further out (Mode 2), better visuals.\n"
+			"Where grass LOD takes over from real grass. Loaded Cells is faster; Large Ref Grid looks better.\n"
 			"Must match DynDOLODGrassMode in No Grass In Objects' settings."));
 }
 
 void RuntimeDynamicLOD::DrawDynamic()
 {
 	const auto& palette = globals::menu->GetTheme().StatusPalette;
-	if (GetModuleHandleW(L"DynDOLOD.dll"))
-		IconText(ICON_TI_CIRCLE_CHECK, palette.SuccessColor, T(TKEY("dyndolod_runtime_found"), "DynDOLOD NG's runtime is installed."));
-	else
-		IconText(ICON_TI_ALERT_TRIANGLE, palette.Warning, T(TKEY("dyndolod_runtime_missing"), "DynDOLOD NG's runtime isn't installed: only static LOD is made."));
-	Util::SettingHint(T(TKEY("dynamic_requirements"),
-						  "Needs DynDOLOD DLL NG with its scripts and DynDOLOD Resources SE, at the versions CS-LOD was made for. "
-						  "Saves made with dynamic LOD need its plugins: keep it on for that playthrough."),
-		false);
-	ImGui::Spacing();
-	{
-		Util::SettingColumns columns("##RuntimeLODDynamic", 2, 16.0f);
-		Option(T(TKEY("fake_lights"), "Fake Lights"), settings.FakeLights, T(TKEY("fake_lights_hint"), "A glow at distant light sources."),
-			T(TKEY("fake_lights_tooltip"), "A soft glow at distant light sources that reach far, such as city lights at night.\nUses the glow models of DynDOLOD Resources SE."));
-		columns.Next();
-		Util::FitNextItemWithLabel(T(TKEY("near_grid"), "Near Grid"));
-		if (ImGui::SliderInt(T(TKEY("near_grid"), "Near Grid"), &settings.NearGrid, 5, 31, "%d", ImGuiSliderFlags_AlwaysClamp))
-			settings.NearGrid |= 1;
-		Tooltip(T(TKEY("near_grid_tooltip"), "Cells across, around the player, where dynamic LOD shows its nearer models. Odd numbers only.\nDynDOLOD's NearGridsToLoad, default 11."));
-		Util::FitNextItemWithLabel(T(TKEY("far_grid"), "Far Grid"));
-		if (ImGui::SliderInt(T(TKEY("far_grid"), "Far Grid"), &settings.FarGrid, 5, 61, "%d", ImGuiSliderFlags_AlwaysClamp))
-			settings.FarGrid |= 1;
-		settings.FarGrid = std::max(settings.FarGrid, settings.NearGrid);
-		Tooltip(T(TKEY("far_grid_tooltip"), "Cells across where dynamic LOD shows at all. At least the near grid; larger costs far more than it looks.\nDynDOLOD's FarGridsToLoad, default 21."));
-	}
+	if (!GetModuleHandleW(L"DynDOLOD.dll"))
+		IconText(ICON_TI_ALERT_TRIANGLE, palette.Warning, T(TKEY("dyndolod_runtime_missing"), "DynDOLOD NG isn't installed, so only static LOD is made."));
+	Util::SettingColumns columns("##RuntimeLODDynamic", 3, 10.0f);
+	Checkbox(T(TKEY("fake_lights"), "Fake Lights"), settings.FakeLights,
+		T(TKEY("fake_lights_tooltip"), "A glow at distant light sources such as city lights at night. Uses DynDOLOD Resources SE models."));
+	columns.Next();
+	GridSlider(T(TKEY("near_grid"), "Near Grid"), settings.NearGrid, 5, 31,
+		T(TKEY("near_grid_tooltip"), "Cells across where dynamic LOD uses its closer models. DynDOLOD's NearGridsToLoad, default 11."));
+	columns.Next();
+	GridSlider(T(TKEY("far_grid"), "Far Grid"), settings.FarGrid, 5, 61,
+		T(TKEY("far_grid_tooltip"), "Cells across where dynamic LOD shows at all. Larger costs a lot. DynDOLOD's FarGridsToLoad, default 21."));
+	settings.FarGrid = std::max(settings.FarGrid, settings.NearGrid);
 }
 
 void RuntimeDynamicLOD::DrawOcclusion()
 {
-	Util::SettingHint(T(TKEY("occlusion_hint"), "Tells the game which distant LOD each cell can't see, so it isn't drawn. Makes the first run longer."), false);
-	Choice(T(TKEY("occlusion_quality"), "Occlusion Quality"), settings.OcclusionQuality,
+	Choice(T(TKEY("occlusion_quality"), "Quality"), settings.OcclusionQuality,
 		{ T(TKEY("occlusion_quality_1"), "Low"), T(TKEY("occlusion_quality_2"), "Medium"), T(TKEY("occlusion_quality_3"), "High") },
 		T(TKEY("occlusion_quality_tooltip"),
-			"How many viewpoints in each cell are tested: Low its centre, Medium centre and corners, High sixteen.\n"
-			"Medium is DynDOLOD's default; High compares far more samples, hides more LOD and can make the run many times longer."));
+			"Viewpoints tested per cell: Low 1, Medium 5, High 16.\n"
+			"High hides more LOD but can make the run many times longer. Medium is DynDOLOD's default."));
 }
 
 void RuntimeDynamicLOD::DrawGeneral()
 {
-	Util::SectionCard card("##RuntimeLODGeneral", ICON_TI_WORLD, T(TKEY("general_card"), "Quality and Worldspaces"));
+	Util::SectionCard card("##RuntimeLODGeneral", ICON_TI_SETTINGS, T(TKEY("general_card"), "General"));
 	{
-		Util::SettingColumns columns("##RuntimeLODGeneralColumns", 2, 16.0f);
-		Choice(T(TKEY("quality"), "LOD Quality"), settings.Quality,
+		Util::SettingColumns columns("##RuntimeLODGeneralColumns", 3, 12.0f);
+		Choice(T(TKEY("quality"), "Quality"), settings.Quality,
 			{ T(TKEY("quality_low"), "Low"), T(TKEY("quality_medium"), "Medium"), T(TKEY("quality_high"), "High"), T(TKEY("quality_ultra"), "Ultra") },
 			T(TKEY("quality_tooltip"),
-				"Texture sizes and mesh detail of the LOD.\n"
-				"Low: smallest files, least VRAM, blurrier distance.\n"
-				"Medium: the defaults; suits 1080p and 1440p, as DynDOLOD's 1024 max LOD tile size.\n"
-				"High: more terrain detail, sharper tree billboards and a sharper world map (LOD32), as Dragonborn's Fate's LOD guide.\n"
-				"Ultra: the sharpest, for 4K (2048 tiles); more VRAM, disk space and a longer first run."));
-		Util::FitNextItemWithLabel(T(TKEY("threads"), "Threads"));
-		ImGui::SliderInt(T(TKEY("threads"), "Threads"), &settings.Threads, 0, static_cast<int>(std::max(1u, std::thread::hardware_concurrency())), "%d", ImGuiSliderFlags_AlwaysClamp);
-		Tooltip(T(TKEY("threads_tooltip"), "CPU threads the LOD run uses. 0 uses every core, which is fastest.\nLower it to keep the PC responsive while it runs."));
+				"Texture sizes and mesh detail.\n"
+				"Low: least VRAM, blurrier.\n"
+				"Medium: default, for 1080p and 1440p.\n"
+				"High: sharper terrain, billboards and world map, per Dragonborn's Fate's guide.\n"
+				"Ultra: for 4K. More VRAM, disk and build time."));
 		columns.Next();
 		Util::FitNextItemWithLabel(T(TKEY("worldspaces"), "Worldspaces"));
-		ImGui::InputTextWithHint(T(TKEY("worldspaces"), "Worldspaces"), T(TKEY("worldspaces_all"), "All with LOD"), &settings.Worldspaces);
-		Tooltip(T(TKEY("worldspaces_tooltip"),
-			"EditorIDs of the worldspaces that get LOD, separated by commas, such as Tamriel, DLC2SolstheimWorld.\n"
-			"Empty for every worldspace that has LOD settings; fewer makes the first run shorter."));
+		ImGui::InputTextWithHint(T(TKEY("worldspaces"), "Worldspaces"), T(TKEY("worldspaces_all"), "All"), &settings.Worldspaces);
+		Tooltip(T(TKEY("worldspaces_tooltip"), "Comma-separated EditorIDs, such as Tamriel, DLC2SolstheimWorld. Empty builds every worldspace with LOD."));
+		columns.Next();
+		Util::FitNextItemWithLabel(T(TKEY("threads"), "Threads"));
+		ImGui::SliderInt(T(TKEY("threads"), "Threads"), &settings.Threads, 0, static_cast<int>(std::max(1u, std::thread::hardware_concurrency())), "%d", ImGuiSliderFlags_AlwaysClamp);
+		Tooltip(T(TKEY("threads_tooltip"), "CPU threads for the build. 0 uses all cores."));
 	}
 
-	ImGui::Spacing();
+	ImGui::AlignTextToFramePadding();
 	ImGui::TextUnformatted(T(TKEY("seasons"), "Seasons"));
-	Tooltip(T(TKEY("seasons_tooltip"), "Extra object and tree LOD for Seasons of Skyrim, which a seasons mod switches to.\nOnly tick the seasons your mods have; each adds to the run and to disk space."));
-	Util::SettingColumns seasons("##RuntimeLODSeasons", 4, 7.0f);
-	Checkbox(T(TKEY("season_winter"), "Winter"), settings.SeasonWinter, T(TKEY("season_winter_tooltip"), "Snow-covered LOD for winter (WIN)."));
-	seasons.Next();
-	Checkbox(T(TKEY("season_spring"), "Spring"), settings.SeasonSpring, T(TKEY("season_spring_tooltip"), "LOD for spring (SPR)."));
-	seasons.Next();
-	Checkbox(T(TKEY("season_summer"), "Summer"), settings.SeasonSummer, T(TKEY("season_summer_tooltip"), "LOD for summer (SUM)."));
-	seasons.Next();
-	Checkbox(T(TKEY("season_autumn"), "Autumn"), settings.SeasonAutumn, T(TKEY("season_autumn_tooltip"), "LOD for autumn (AUT)."));
-}
-
-void RuntimeDynamicLOD::DrawOtherLODTools()
-{
-	Util::SectionCard card("##RuntimeLODOtherTools", ICON_TI_STACK_3, T(TKEY("other_tools"), "DynDOLOD and Other LOD Tools"));
-	const auto& palette = globals::menu->GetTheme().StatusPalette;
-	const auto item = [&](const char* a_icon, const char* a_title, const char* a_text) {
-		IconText(a_icon, palette.InfoColor, a_title);
-		Util::SettingHint(a_text, false);
-		ImGui::Spacing();
-	};
-	item(ICON_TI_ALERT_TRIANGLE, T(TKEY("other_tools_output"), "DynDOLOD or Oculory output"),
-		T(TKEY("other_tools_output_text"),
-			"While DynDOLOD.esm, DynDOLOD.esp or Oculory LOD.esp made by them is active, nothing is made here and their LOD is used. "
-			"To use this feature instead, disable their output mod; to keep theirs, turn off Make LOD When the Game Starts. "
-			"Dynamic LOD made here writes its own DynDOLOD.esm and DynDOLOD.esp, which DynDOLOD NG's runtime reads."));
-	item(ICON_TI_WINDMILL, T(TKEY("other_tools_runtime"), "DynDOLOD DLL NG and DynDOLOD Resources SE"),
-		T(TKEY("other_tools_runtime_text"),
-			"Not output: keep them installed. Static LOD needs neither. Dynamic LOD needs both, at the versions CS-LOD was made for; "
-			"glowing windows and fake lights use Resources' models."));
-	item(ICON_TI_MOUNTAIN, T(TKEY("other_tools_xlodgen"), "xLODGen and LOD texture mods"),
-		T(TKEY("other_tools_xlodgen_text"), "Terrain and object LOD made here replace theirs where both exist. Turn off Terrain or Objects to keep theirs."));
+	Tooltip(T(TKEY("seasons_tooltip"), "Extra object and tree LOD for Seasons of Skyrim. Tick only the seasons your mods cover; each adds build time and disk space."));
+	for (auto [label, value] : { std::pair{ T(TKEY("season_winter"), "Winter"), &settings.SeasonWinter }, std::pair{ T(TKEY("season_spring"), "Spring"), &settings.SeasonSpring },
+			 std::pair{ T(TKEY("season_summer"), "Summer"), &settings.SeasonSummer }, std::pair{ T(TKEY("season_autumn"), "Autumn"), &settings.SeasonAutumn } }) {
+		ImGui::SameLine();
+		ImGui::Checkbox(label, value);
+	}
+	Checkbox(T(TKEY("fix_large_references"), "Fix Large References"), settings.FixLargeReferences,
+		T(TKEY("fix_large_references_tooltip"),
+			"Hides a large reference's LOD once its full model has loaded, where the game leaves both visible and they flicker.\n"
+			"Works with any LOD, including DynDOLOD's."));
 }
 
 void RuntimeDynamicLOD::DrawOutput()
 {
-	Util::SectionCard card("##RuntimeLODOutput", ICON_TI_FOLDER_OPEN, T(TKEY("output"), "Where LOD Goes"));
+	Util::SectionCard card("##RuntimeLODOutput", ICON_TI_FOLDER_OPEN, T(TKEY("output"), "Output"));
 	const auto& palette = globals::menu->GetTheme().StatusPalette;
-	Option(T(TKEY("output_to_mod"), "Save LOD as a Mod"), settings.OutputToMod,
-		T(TKEY("output_to_mod_hint"), "A mod of its own in MO2's mods folder, instead of overwrite or Data."),
+	Checkbox(T(TKEY("output_to_mod"), "Save as a Mod"), settings.OutputToMod,
 		T(TKEY("output_to_mod_tooltip"),
-			"Writes the LOD into a mod folder of its own, which your mod manager lists like any other mod.\n"
-			"Off writes into Data: MO2 puts it in overwrite, Vortex and manual installs in the game's Data folder.\n"
-			"The mod only shows in the game while it's active, and MO2 picks up a new mod at its next launch:\n"
-			"the first time, the LOD is made, then you activate the mod in MO2 and start the game again."));
+			"Writes LOD into its own folder in MO2's mods folder, listed like any other mod.\n"
+			"Off writes into Data: MO2's overwrite, or the game's Data folder with Vortex or a manual install.\n"
+			"MO2 only sees a new mod after it restarts: enable the mod after the first build, then start the game again."));
 	if (!settings.OutputToMod)
 		return;
 
 	const auto& found = FindModsFolder();
 	{
-		Util::SettingColumns columns("##RuntimeLODOutputColumns", 2, 16.0f);
+		Util::SettingColumns columns("##RuntimeLODOutputColumns", 2, 14.0f);
 		Util::FitNextItemWithLabel(T(TKEY("output_mod"), "Mod Name"));
 		ImGui::InputText(T(TKEY("output_mod"), "Mod Name"), &settings.OutputMod);
-		Tooltip(T(TKEY("output_mod_tooltip"), "The mod's folder name, as your mod manager lists it."));
+		Tooltip(T(TKEY("output_mod_tooltip"), "The mod's folder name in MO2."));
 		columns.Next();
-		const auto hint = found ? found->u8string() : std::u8string(u8"");
-		Util::FitNextItemWithLabel(T(TKEY("mods_folder"), "Mods Folder"));
-		ImGui::InputTextWithHint(T(TKEY("mods_folder"), "Mods Folder"), found ? reinterpret_cast<const char*>(hint.c_str()) : T(TKEY("mods_folder_none"), "Not found: choose one"), &settings.ModsFolder);
-		Tooltip(T(TKEY("mods_folder_tooltip"), "Your mod manager's mods folder. Empty for the one Community Shaders is installed in, which MO2's is found as."));
-		if (Util::LabeledButton("##RuntimeLODChooseMods", Icons::TI(ICON_TI_FOLDER_OPEN), T(TKEY("mods_folder_choose"), "Choose"))) {
+		const auto hint = found ? found->u8string() : std::u8string();
+		const float button = ImGui::GetFrameHeight();
+		ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - button - ImGui::GetStyle().ItemInnerSpacing.x));
+		ImGui::InputTextWithHint("##RuntimeLODModsFolder", found ? reinterpret_cast<const char*>(hint.c_str()) : T(TKEY("mods_folder_none"), "Mods folder not found"), &settings.ModsFolder);
+		Tooltip(T(TKEY("mods_folder_tooltip"), "MO2's mods folder. Leave empty to use the one Community Shaders is installed in."));
+		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+		if (Util::LabeledButton("##RuntimeLODChooseMods", Icons::TI(ICON_TI_FOLDER_OPEN), nullptr, ImVec2(button, button))) {
 			std::array<wchar_t, MAX_PATH> buffer{};
-			const auto title = stl::utf8_to_utf16(T(TKEY("mods_folder_title"), "Choose your mod manager's mods folder")).value_or(L"");
+			const auto title = stl::utf8_to_utf16(T(TKEY("mods_folder_title"), "Choose MO2's mods folder")).value_or(L"");
 			BROWSEINFOW dialog{ .hwndOwner = GetActiveWindow(), .pszDisplayName = buffer.data(), .lpszTitle = title.c_str(), .ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE };
 			if (const auto item = SHBrowseForFolderW(&dialog)) {
 				if (SHGetPathFromIDListW(item, buffer.data()))
@@ -1000,48 +952,41 @@ void RuntimeDynamicLOD::DrawOutput()
 				CoTaskMemFree(item);
 			}
 		}
+		Tooltip(T(TKEY("mods_folder_choose"), "Choose a folder"));
 	}
 	try {
 		const auto folder = OutputFolder(settings);
-		ImGui::TextUnformatted(T(TKEY("output_folder"), "LOD goes into:"));
-		ImGui::SameLine();
-		ImGui::TextColored(palette.InfoColor, "%s", reinterpret_cast<const char*>(folder.u8string().c_str()));
+		ImGui::TextColored(palette.Disable, "%s", reinterpret_cast<const char*>(folder.u8string().c_str()));
 	} catch (const std::exception& error) {
 		ImGui::TextColored(palette.Warning, "%s", error.what());
 	}
-	Util::SettingHint(T(TKEY("output_steps"),
-						  "After the LOD is made the first time: activate the mod in MO2's left pane, then start the game again. "
-						  "Remove old LOD from MO2's overwrite folder (meshes, textures, CS-LOD.esp, oculory-lod.json), or it wins over the mod."),
-		false);
+}
+
+void RuntimeDynamicLOD::DrawOtherLODTools()
+{
+	const auto flags = status.outcome == Outcome::OtherLOD ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None;
+	if (!ImGui::TreeNodeEx(T(TKEY("other_tools"), "Using DynDOLOD or xLODGen"), flags))
+		return;
+	ImGui::BulletText("%s", T(TKEY("other_tools_output_text"), "An active DynDOLOD.esm, DynDOLOD.esp or Oculory LOD.esp turns this off. Disable that output to use this."));
+	ImGui::BulletText("%s", T(TKEY("other_tools_runtime_text"), "Keep DynDOLOD DLL NG and DynDOLOD Resources SE installed: dynamic LOD, glow windows and fake lights need them."));
+	ImGui::BulletText("%s", T(TKEY("other_tools_xlodgen_text"), "Terrain and object LOD from here override xLODGen's. Turn off Terrain or Objects to keep theirs."));
+	ImGui::TreePop();
 }
 
 void RuntimeDynamicLOD::DrawSettings()
 {
 	DrawStatusCard();
-
 	{
 		Util::DisableGuard disabled(!settings.MakeLOD);
 		{
-			Util::SectionCard card("##RuntimeLODPresetsCard", ICON_TI_SPARKLES, T(TKEY("presets"), "Presets"));
+			Util::SectionCard card("##RuntimeLODLayersCard", ICON_TI_STACK_3, T(TKEY("layers"), "What to Build"));
 			DrawPresets();
-		}
-		{
-			Util::SectionCard card("##RuntimeLODLayersCard", ICON_TI_STACK_3, T(TKEY("layers"), "What to Make"));
-			Util::SettingHint(T(TKEY("layers_hint"), "Pick a layer to see its options; the power button turns it on or off."), false);
 			DrawLayers();
 		}
 		DrawGeneral();
 		DrawOutput();
 	}
-
 	DrawOtherLODTools();
-
-	Util::SectionCard card("##RuntimeLODEngine", ICON_TI_TOOLS, T(TKEY("engine"), "Engine"));
-	Option(T(TKEY("fix_large_references"), "Fix Large References"), settings.FixLargeReferences,
-		T(TKEY("fix_large_references_hint"), "Stops LOD showing on top of full models. Works with any LOD."),
-		T(TKEY("fix_large_references_tooltip"),
-			"Hides the LOD of large references once their full models are there, also in cells with deleted, disabled or overridden ones,\n"
-			"where the game leaves it visible and it flickers. Works with any LOD, including DynDOLOD's."));
 }
 
 #undef I18N_KEY_PREFIX
