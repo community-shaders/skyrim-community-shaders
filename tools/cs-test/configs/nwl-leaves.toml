@@ -1,0 +1,139 @@
+# Nature of the Wild Lands' base trees, whose leaves are plain Tree_Anim shapes under a BSLeafAnimNode (the Animations
+# addon swaps them for BSTreeNode trees, so turn it off with game.mods_off). Teleports to the user report's spot in Tamriel
+# (pine_common_medium01_summer and reach_tree_rock01 at refs 000BB59A and 000BB5A7), takes shots looking at the leaves and a
+# DCLF capture, then exits. Compose it with a mode: guest+nwl-leaves --set 'game.mods_off=["Skyrim Engine Telemetry",
+# "Nature of the Wild Lands - Animations MESHES", "Nature of the Wild Lands - Animations Addon"]'.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+# The lab save names the Animations addon's plugin; answer the main-menu boxes: No to activating it (its masters are missing),
+# then Yes to loading without it. The boxes open a varying time after load-start, so each press waits seconds rather than frames.
+[[steps]]
+at = "load-start"
+frames = 1
+do = "msgbox"
+arg = "1"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "msgbox"
+arg = "0"
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 11"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "cow Tamriel -12 15"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "console"
+arg = "player.setpos x -46710"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 64430"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -13860"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle z 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "leaves"
+wait = "elapsed"
+wait_s = 8
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.setangle z 70"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "pine"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "capture"
+arg = "3"
+
+[[steps]]
+at = "previous"
+frames = 1800
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+# The leaves must be cut out in the depth pass: a lost alpha test draws them as solid cards (capturecutout.py).
+[expect.capture_cutout]
+name = "leaves"
+max_interior = 0.75
+min_objects = 3

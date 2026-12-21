@@ -10,7 +10,7 @@ import signal
 import time
 from pathlib import Path
 
-from . import capturedrawn, collect, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
+from . import capturecutout, capturedrawn, collect, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
 from .paths import CONFIG_DIR, DATA_DIR, DXVK_LOG_FILES, LOG_FILE, STATUS_FILE
@@ -264,11 +264,11 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
             return final, status
 
 
-def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None):
+def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None, cutout=None):
     """The harness's own checks, after a passed run: the CPUs CS's scheduler sized itself for (cpus: the run's affinity, else
     the machine's), shots on disk, forbidden log lines, the milestone reached, the graph frames, the reference shots (refs,
     from shotref.check_run), the bursts (from flicker.check_run), the capture's drawn objects (drawn, from
-    capturedrawn.check_run) and the census's limits (sched, from sched.evaluate:
+    capturedrawn.check_run), the capture's alpha-tested objects (cutout, from capturecutout.check_run) and the census's limits (sched, from sched.evaluate:
     inconclusive when only CPU-load limits broke while other processes saturated the CPUs)."""
     if final.outcome != "passed":
         return final
@@ -301,6 +301,8 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
         return Final("failed", "; ".join(scopes["failures"]) + " (harness)", "harness")
     if drawn and drawn.get("failures"):
         return Final("failed", "; ".join(drawn["failures"]) + " (harness)", "harness")
+    if cutout and cutout.get("failures"):
+        return Final("failed", "; ".join(cutout["failures"]) + " (harness)", "harness")
     if held and held.get("failures"):
         return Final("failed", "; ".join(held["failures"]) + " (harness)", "harness")
     if sched and sched.get("failures"):
@@ -462,7 +464,9 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
     saved = {"Advanced": {"Shader Store Max MB": LAB_SHADER_STORE_MB}}
     deep_merge(saved, copy.deepcopy(harness["saved_settings"] or {}))
     write_saved_settings(slot, saved, log)
-    lab_mod.prepare_cache(lab, slot, stage, harness["shader_cache"] == "cold", log=log)
+    cache = lab_mod.prepare_cache(lab, slot, stage, harness["shader_cache"] == "cold", log=log, run=contract["run_id"],
+                                  keep=harness["shader_cache"] != "private")
+    lab_mod.write_cache_record(contract["run_dir"], mode=harness["shader_cache"], start=cache)
     save = lab_mod.write_home(paths, slot, contract, harness["prefs_ini"], plugins_off, set_ini_values, log=log,
                                plugins_on=plugins_on, autoload_save=harness.get("autoload_save", ""), game_ini=harness.get("game_ini"))
     log(f"Slot {slot.number}: home ready, save {save}" + (f"; plugins off: {', '.join(plugins_off)}" if plugins_off else ""))
@@ -545,6 +549,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     gate = None
     launched = False
     killed = False
+    cache_record = {}
     pids = []
     lab_info = {"slot": slot.number, "slots": claim.numbers, "exclusive": exclusive, "home": str(slot.home), "game": str(slot.game)}
     try:
@@ -614,15 +619,21 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             watch.presents.finish()
             watch.presents = None
         if launched:
-            # The cache files are written to survive a stopped game (the store's index has two copies, packs recover a torn tail,
-            # pipeline caches are renamed into place and merge_cache leaves out .tmp files), so what a run compiled is kept however
-            # it ended, also when the harness stopped it in the middle of compiling: the next run picks up from there. Only a game
-            # still running (its files may still be written) or a private cache keeps nothing.
-            # A stopped game reports its exit code while it is still torn down with its files open, so wait until it is gone.
+            # What a run compiled is kept however it ended, also when the harness stopped it in the middle of compiling: the cache
+            # files survive a stopped game (see lab.py). A stopped game reports its exit code while it is still torn down with its
+            # files open, so wait until it is gone. If it isn't, or the copy fails, the slot's next run puts the cache back.
             private = harness["shader_cache"] == "private"
             ending = procs.pids_of(slot.exe)
-            gone = not ending or procs.wait_gone(ending, 60)
-            lab_mod.merge_cache(lab, slot, clean=not private and gone, log=log)
+            if not private and ending and not procs.wait_gone(ending, 60):
+                cache_end = {"kept": False, "reason": f"game {ending} still shutting down: the slot's next run puts it back"}
+                log(f"Shader cache: slot {slot.number}'s not put back yet: {cache_end['reason']}")
+            else:
+                try:
+                    cache_end = lab_mod.merge_cache(lab, slot, clean=not private, log=log, why="build.shader_cache = private")
+                except (lab_mod.LabError, locks.LockError, OSError) as error:
+                    cache_end = {"kept": False, "reason": f"{error}: the slot's next run puts it back"}
+                    log(f"Shader cache: slot {slot.number}'s not put back yet: {cache_end['reason']}")
+            cache_record = lab_mod.write_cache_record(run_dir, end=cache_end)
         if active:
             active.unlink(missing_ok=True)
         claim.release()
@@ -665,11 +676,12 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             log(text_line)
     drawn = capturedrawn.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     held = holders_mod.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
+    cutout = capturecutout.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     cpu = watch.cpu.result() if watch.cpu else None
     sched = census_result(run_dir, harness, cpu, log) if watch.census else None
     watch.census = None
     if not harness.get("cs_off"):
-        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes, drawn, held)
+        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes, drawn, held, cutout)
     scan = collect.scan_log(run_dir / LOG_FILE)
     fault = ((status or {}).get("fault") or {}).get("address") or scan["fault_address"]
     shots = collect.shots_in(run_dir)
@@ -691,6 +703,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         line += f" ({flickerscope.text(scopes)})"
     if capturedrawn.text(drawn):
         line += f" ({capturedrawn.text(drawn)})"
+    if capturecutout.text(cutout):
+        line += f" ({capturecutout.text(cutout)})"
     if holders_mod.text(held):
         line += f" ({holders_mod.text(held)})"
     if cpuload.text(cpu):
@@ -712,6 +726,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "resolved": contract,
         "harness": harness,
         "lab": {**lab_info, "game_pids": pids, "killed": killed, "helper": lab_mod.helper_marker(slot)},
+        "shader_cache": cache_record,
         "shots": shots,
         "live_image": collect.live_image(run_dir, contract["expect"]),
         "graph_frames": collect.graph_frames(contract, collect.final_status(run_dir, status)),
@@ -720,6 +735,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "flicker_watch": watches,
         "flicker_scope": scopes,
         "capture_drawn": drawn,
+        "capture_cutout": cutout,
         "holders": held,
         "detectors": detected,
         "first_error": scan["first_error"] or (status or {}).get("last_error", ""),
