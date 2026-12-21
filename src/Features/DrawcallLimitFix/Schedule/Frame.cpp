@@ -131,11 +131,12 @@ namespace DCLF::Schedule
 			"shadows.cull-counters",
 			"core.shadow-direct",
 		};
-		// First person's colour epoch, in the game's order: the opaque draws (the CPU pipeline's in its site), then the
+		// First person's colour epoch, in the game's order: the opaque draws (the CPU pipeline's in its site), the membranes on them, then the
 		// blended part back to front. Its depth work lives in the depth epoch.
 		constexpr std::string_view kFirstPersonColour[] = {
 			"view.colour",
 			"view.direct-colour",
+			"first-person.membranes",
 			"view.direct",
 		};
 

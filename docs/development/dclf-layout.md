@@ -238,7 +238,7 @@ classes and the engine's forward points) are not views.
   from the revision while off), its area (`Target`, `MainColourViewport`), its target import (`ColourWithOwnDepth`, `DepthTarget`), its coverage
   before the first decision and on a failed graph, its decals as forward objects, and its `covered` callback (required; render thread,
   once a frame at `DecideCoverage`, the views in slot order, over Core's precomputed, side-effect-free `ViewCoverage`). `ViewWork` runs
-  the feature's work at a `ViewPoint` (`FrameStartBeforeCoverage`, `FrameStartAfterTreeLod`, `DepthCommitted`), once a frame on the render
+  the feature's work at a `ViewPoint` (`FrameStartBeforeCoverage`, `FrameStartAfterTreeLod`, `DepthCommitted`, `EpochBefore`, `EpochCommit`), once a frame on the render
   thread, the views in slot order and a view's work in registration order, whatever the toggle (the work reads it).
 - **Resolved once, read as data.** `Extensions::ResolveViews` (the end of `InstallFeatures`) makes each view's `ViewEntry` (none for a view
   no feature takes: every per-view loop skips it) and derives what the per-object paths read: the set's phases, `rootPhases` and
@@ -417,7 +417,7 @@ Every pass DCLF adds to the graph is an `Api::PassDef` (`Api/Passes.h`): a key, 
    - A feature includes `Api/`, `SceneRenderer/`, its own folder, and the features it declares as dependencies.
    - An integration includes `Api/` and `SceneRenderer/`.
    - The dependencies are the check's `DEPENDS` (Shadows/Sun: Shadows/Engine, Shadows/Local; Shadows/Local: Shadows/Engine;
-     OcclusionMaps: Shadows/Engine; LocalLights: Portals; FirstPerson: Actors, Skins; Effects: Skins; Actors: Shadows/Sun, Shadows/Local).
+     OcclusionMaps: Shadows/Engine; LocalLights: Portals; FirstPerson: Actors, Skins; MenuViews: FirstPerson; Effects: Skins; Actors: Shadows/Sun, Shadows/Local).
    - `Api/` and `SceneRenderer/` never include `Diagnostics/`: Core announces what happens through its observer contract (`SceneRenderer/Observe/`:
      hook points, `Observation`, `Policy`, report points), and `Diagnostics::Install` subscribes. Features, integrations and the
      shell may include `Diagnostics/`.

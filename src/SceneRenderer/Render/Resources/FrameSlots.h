@@ -1,4 +1,5 @@
 #pragma once
+#include "SceneRenderer/Shading/LightingConstants.h"
 #include "SceneRenderer/Shading/LightingDescriptors.h"
 #include "RenderGraph/BufferRef.h"
 #include "RenderGraph/BufferRefs.h"

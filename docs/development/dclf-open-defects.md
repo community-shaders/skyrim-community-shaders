@@ -213,9 +213,8 @@ Known gaps in the ORG ports of Community Shaders features.
 -   **Native's no-sky reflection faces draw their LOD at full light.** D3D11's mode 0x19 faces draw it much darker (down
     face 0.09 against 0.96 with the sky); the cause in `FUN_1414b2b90`'s group renderer path was not found. Silhouette
     faces (mode 0x1B, off by default) are still not drawn in native.
--   **World membranes are not complete in graph modes.** A membrane that is lit, uses projected UVs or has a block-out
-    texture is refused and logged once (`MenuScenesNative.cpp`), and first person draws none, so an enchanted weapon in
-    first person has no glow. **Next:** draw them in the first-person colour epoch with its own camera.
+-   **Membranes are not complete in graph modes.** A membrane that is lit, uses projected UVs or has a block-out
+    texture is refused and logged once (`MenuScenesNative.cpp`).
 -   **After a window drag, the post schedule lacks `cs.upscaling` for tens of frames** (native). Those frames take the
     engine's upsample instead of the SDK upscaler. **Next:** find why the post build without it is taken first.
 -   **Turning Color Grading on again in a session is fatal.** It imports its curve ramp again outside a revision start

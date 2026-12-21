@@ -2,6 +2,8 @@
 // The menu clients are steps of the UI stage in every frame kind; the world membranes' client is a step of the deferred+water stage.
 // The draw list is a frame input stored per run, so the stage's kept recording never changes with the draws.
 // The clients are declared at setup and registered by the next frame revision.
+// First person's membranes have no client: DCLF's first-person colour epoch holds their pass, between its opaque and blended draws,
+// and its commit takes their run.
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
@@ -14,7 +16,11 @@
 #include "Snapshot/EngineReads.h"
 
 #include "SceneRenderer/EngineAccess/Family/FamilyClient.h"
+#include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/Views.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Render/Epochs/BuildState.h"
+#include "SceneRenderer/Render/Resources/FrameSlots.h"
 
 #include "Globals.h"
 #include "EnginePorts/Buffers/EngineBuffers.h"
@@ -102,9 +108,38 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			return false;
 		}
 
+		/** @brief What a pass draws into. */
+		struct PassTargets
+		{
+			std::array<FrameAnchors::Texture, kMaxImports> colours;
+			std::uint32_t colourCount = 0;
+			FrameAnchors::Texture depth;
+			std::uint32_t depthSlices = 1;
+		};
+
+		PassTargets TargetsOfClient(const Client& a_client) { return { a_client.colours, a_client.colourCount, a_client.depth, a_client.depthSlices }; }
+
+		/**
+		 * @brief The scene's frame constants, for a pass in one of DCLF's epochs. The shared constants are a stage step's, so such a pass
+		 * reads CS's SharedData and FeatureData where the epoch's other draws do.
+		 */
+		struct SceneConstants
+		{
+			std::shared_ptr<org::Buffer> buffer;
+			std::shared_ptr<const Draws::FrameBlockViews> blocks;
+
+			/** @brief The push block's shared handles. The draws read FrameBuffer and Permutation from their latch, so those two only name a block. */
+			SharedConstants::Handles Handles() const
+			{
+				const auto at = [&](std::uint32_t a_register) { return blocks->indices[Draws::FrameBlockOrdinal(true, a_register)]; };
+				const auto sharedData = at(kSharedDataRegister);
+				return { .frameBuffer = sharedData, .sharedData = sharedData, .featureData = at(kFeatureDataRegister), .permutation = sharedData };
+			}
+		};
+
 		struct Bindings
 		{
-			SharedConstants::Bindings shared;
+			SharedConstants::Bindings shared;  // unused by a pass with SceneConstants
 			Extensions::DeclaredReads inputs;  // the published inputs (Client::inputs)
 			std::array<org::DeclaredViewToken, kMaxImports> colours{};
 			std::array<org::DeclaredViewToken, kMaxShadowSlices> depth{};  // a view per slice
@@ -114,6 +149,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		{
 			std::shared_ptr<const Client> client;
 			std::uint32_t instance = 0;
+			std::shared_ptr<const SceneConstants> scene;  // a pass of a DCLF epoch's
 		};
 
 		const char* DebugName(View a_view)
@@ -129,6 +165,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				return "MenuShadow";
 			case View::WorldMembrane:
 				return "WorldMembrane";
+			case View::FirstPersonMembrane:
+				return "FirstPersonMembrane";
 			default:
 				return "MenuColour";
 			}
@@ -138,25 +176,37 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		class ScenePass final : public org::TypedRenderGraphPass<ScenePass, Frame, Bindings>
 		{
 		public:
+			/** @brief A client's pass, in a stage's step. */
 			ScenePass(std::shared_ptr<Client> a_client, std::uint32_t a_instance) :
-				client(std::move(a_client)), instance(a_instance) {}
+				client(std::move(a_client)), targets(TargetsOfClient(*client)), instance(a_instance) {}
+
+			/** @brief A pass of a DCLF epoch, which gives the targets and the constants. */
+			ScenePass(std::shared_ptr<Client> a_client, PassTargets a_targets, SceneConstants a_scene) :
+				client(std::move(a_client)), targets(std::move(a_targets)), scene(std::make_shared<const SceneConstants>(std::move(a_scene))) {}
 
 			Bindings Declare(org::PassBuilder& a_builder)
 			{
 				Bindings bindings{};
-				bindings.shared = SharedConstants::Declare(a_builder);
-				for (std::uint32_t i = 0; i < client->colourCount; ++i)
-					bindings.colours[i] = a_builder.RenderTarget(client->colours[i]).View();
+				if (scene) {
+					a_builder.PreferQueue(org::QueueKind::Graphics);
+					a_builder.ShaderResource(scene->buffer, std::span<const org::SrvView>{});
+				} else
+					bindings.shared = SharedConstants::Declare(a_builder);
+				for (std::uint32_t i = 0; i < targets.colourCount; ++i)
+					bindings.colours[i] = a_builder.RenderTarget(targets.colours[i]).View();
 				std::array<org::DsvView, kMaxShadowSlices> slices{};
-				for (std::uint32_t slice = 0; slice < client->depthSlices; ++slice)
+				for (std::uint32_t slice = 0; slice < targets.depthSlices; ++slice)
 					slices[slice].slice = slice;
-				const auto declared = a_builder.DepthReadWrite(client->depth, std::span<const org::DsvView>(slices.data(), client->depthSlices));
-				for (std::uint32_t slice = 0; slice < client->depthSlices; ++slice)
+				const auto declared = a_builder.DepthReadWrite(targets.depth, std::span<const org::DsvView>(slices.data(), targets.depthSlices));
+				for (std::uint32_t slice = 0; slice < targets.depthSlices; ++slice)
 					bindings.depth[slice] = declared.View(slice);
 				bindings.inputs = client->inputs.Declare(a_builder);
 				// A geometry's buffer may be a chunk of the engine's dynamic ring.
 				::RenderGraph::Engine::Buffers::DeclareRingRead(a_builder);
-				if (client->objectRows)
+				// A DCLF epoch's graph is recorded again when the frame values' buffers change, so its passes declare them.
+				if (client->objectRows && scene)
+					FrameValues::Get().DeclareReads(a_builder);
+				else if (client->objectRows)
 					FrameValues::Get().DeclareReadsBySlot(a_builder);
 				return bindings;
 			}
@@ -171,7 +221,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			Frame Prepare(const Bindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
 				Extensions::CheckDeclaredReads(a_bindings.inputs, a_preparation, client->id);
-				return { client, instance };
+				return { client, instance, scene };
 			}
 
 			/** @brief A run whose commit opened no draw records only the pass's barriers. */
@@ -191,7 +241,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				const auto& run = *committed->run;
 				const auto& storage = *committed->storage;
 				const auto& c = *a_frame.client;
-				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
+				const auto shared = a_frame.scene ? a_frame.scene->Handles() : SharedConstants::Index(a_recording, a_bindings.shared);
 				// The first menu scene's depth is cleared by the skeleton's step before it. A later one clears its own.
 				bool clearDepth = a_frame.instance > 0;
 				for (std::uint32_t i = 0; i < run.draws.size(); ++i) {
@@ -228,7 +278,9 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 
 		private:
 			std::shared_ptr<Client> client;
+			PassTargets targets;
 			std::uint32_t instance = 0;
+			std::shared_ptr<const SceneConstants> scene;
 		};
 
 		/** @brief The programs a Utility vertex descriptor can be drawn with. Programs are keyed by the vertex descriptor. */
@@ -274,10 +326,24 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			return {};
 		}
 
+		/** @brief First person's membranes: what its epoch's pass and its programs read. Setup gives the formats. */
+		std::shared_ptr<Client> MakeFirstPersonClient()
+		{
+			auto client = std::make_shared<Client>();
+			client->view = View::FirstPersonMembrane;
+			client->id = std::string("cs.menu-scenes.") + NameOf(client->view);
+			client->objectRows = ReadsObjectRows(client->view);
+			client->depthTarget = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY);
+			return client;
+		}
+
 		/** @brief Render-thread state. */
 		struct DrawsState
 		{
 			Family::Client<Run, Client, kViews> clients{ "menu scenes" };
+			// First person's membranes: no client of the frame's, so it is never declared. Its pass takes its targets from its epoch.
+			std::shared_ptr<Client> firstPerson = MakeFirstPersonClient();
+			std::shared_ptr<const Run> firstPersonStaged;  // for the epoch being submitted
 			Family::EngineDrawPrograms utility{ "menu scenes (Utility)", { .source = "Utility.hlsl",
 																			 .constantWords = ShaderBindings::Words<UtilityBlock>(),
 																			 .shaderType = static_cast<std::uint32_t>(RE::BSShader::Type::Utility),
@@ -331,8 +397,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		 */
 		void ListInputs(View a_view, Family::PublishedInputs& a_inputs)
 		{
-			// The world's membranes sample material and effect textures only, which are imports.
-			if (a_view == View::WorldMembrane)
+			// Membranes sample material and effect textures only, which are imports.
+			if (DrawsInWorld(a_view))
 				return;
 			a_inputs.AddEngine(RE::RENDER_TARGET::kSHADOW_MASK);
 			// An Effect draw's soft depth (t3): the depth copy, or kMAIN's.
@@ -384,6 +450,19 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			return client;
 		}
 
+		/** @brief In a commit: what a_draws draw in the run being committed. A null a_run draws nothing. */
+		void CommitRun(const std::string& a_id, Family::RunDraws<Run>& a_draws, const std::shared_ptr<const Run>& a_run, const org::RunRef& a_at)
+		{
+			const auto storage = a_draws.Store(a_id, a_at, a_run, a_run ? a_run->latch.size() : 0);
+			if (!storage)
+				return;
+			if (!a_run->latch.empty())
+				storage->latch->Write(a_at, 0, std::span<const std::byte>(a_run->latch));
+			for (std::uint32_t i = 0; i < a_run->draws.size(); ++i)
+				if (a_run->draws[i].program)
+					storage->gate->OpenDraw(a_at, i, a_run->draws[i].indexCount, 1);
+		}
+
 		/** @brief The registration of a_client. Its targets were imported at setup. */
 		bool MakeDesc(const std::shared_ptr<Client>& a_client, FrameAnchors::ClientDesc& a_desc)
 		{
@@ -416,14 +495,9 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				const std::uint32_t instance = client->instances > 1 ? FrameAnchors::TapInstance() : 0;
 				if (instance >= client->instances)
 					return;
-				const auto storage = client->draws[instance].Store(client->id, latchRun, run, run ? run->latch.size() : 0);
-				if (!storage)
+				CommitRun(client->id, client->draws[instance], run, latchRun);
+				if (!run)
 					return;
-				if (!run->latch.empty())
-					storage->latch->Write(latchRun, 0, std::span<const std::byte>(run->latch));
-				for (std::uint32_t i = 0; i < run->draws.size(); ++i)
-					if (run->draws[i].program)
-						storage->gate->OpenDraw(latchRun, i, run->draws[i].indexCount, 1);
 				if (!client->backBufferLogged.load(std::memory_order_relaxed) && DrawsIntoBackBuffer(*run))
 					client->backBufferCommitted.store(true, std::memory_order_relaxed);
 			};
@@ -441,8 +515,22 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			return true;
 		}
 
+		/** @brief At setup: the formats a client without a registration draws into, those of its view's engine targets. */
+		void SetFormats(Client& a_client)
+		{
+			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
+			for (const auto target : TargetsOf(a_client.view))
+				if (!(a_client.colourFormats[a_client.colourCount++] = FormatOf(REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[target].RTV))))
+					::RenderGraph::Fatal("menu scenes", std::format("render target {} of {} has no format", target, a_client.id));
+			a_client.depthFormat = FormatOf(REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[a_client.depthTarget].views[0]));
+			if (!a_client.depthFormat)
+				::RenderGraph::Fatal("menu scenes", std::format("depth target {} of {} has no format", a_client.depthTarget, a_client.id));
+		}
+
 		const std::shared_ptr<Client>& ClientOf(View a_view)
 		{
+			if (a_view == View::FirstPersonMembrane)
+				return GetState().firstPerson;
 			return GetState().clients.At(static_cast<std::size_t>(a_view));
 		}
 	}
@@ -454,8 +542,11 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		state.lighting.Prebuild();
 		state.effect.Prebuild();
 		state.water.Prebuild();
+		SetFormats(*state.firstPerson);
 		namespace RF = ::RenderGraph::Frame;
 		for (std::size_t v = 0; v < kViews; ++v) {
+			if (static_cast<View>(v) == View::FirstPersonMembrane)
+				continue;
 			const auto client = MakeClient(static_cast<View>(v));
 			state.clients.Declare<Family::NoKey>(
 				v, client, RF::DependsOn(), [](const RF::Inputs&) -> std::optional<Family::NoKey> { return Family::NoKey{}; },
@@ -529,6 +620,36 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		return false;
 	}
 
+	std::shared_ptr<org::RenderPass> MakeFirstPersonPass(const Api::PassContext& a_context)
+	{
+		// The build state's targets and main resources, since the render thread imports the live ones.
+		const auto* view = a_context.Build().ViewOf(a_context.View().get());
+		if (!view || !view->main || !view->target || !view->main->native[0] || !view->main->native[1] || !view->main->frameConstants || !view->main->frameBlocks)
+			return nullptr;
+		PassTargets targets{ .colourCount = 2, .depth = view->target };
+		targets.colours[0] = view->main->native[0];
+		targets.colours[1] = view->main->native[1];
+		return std::make_shared<ScenePass>(GetState().firstPerson, std::move(targets), SceneConstants{ view->main->frameConstants, view->main->frameBlocks });
+	}
+
+	void StageFirstPerson(std::shared_ptr<Run> a_run, std::vector<std::shared_ptr<const void>>& a_owners)
+	{
+		auto& state = GetState();
+		state.firstPersonStaged = nullptr;
+		if (!a_run)
+			return;
+		a_owners.insert(a_owners.end(), a_run->owners.begin(), a_run->owners.end());
+		state.clients.Keep(std::move(a_run->owners));
+		state.firstPersonStaged = std::move(a_run);
+	}
+
+	void CommitFirstPerson(const Api::ViewPointContext&)
+	{
+		auto& state = GetState();
+		const auto run = std::exchange(state.firstPersonStaged, nullptr);
+		CommitRun(state.firstPerson->id, state.firstPerson->draws[0], run, org::host::CurrentRun(*RenderGraphRuntime::Get().Host()));
+	}
+
 	std::string Status()
 	{
 		const auto& state = GetState();
@@ -547,6 +668,8 @@ namespace DCLF::Features::MenuViews::Scenes
 		// UI3DSceneManager::Render (AE 0x140972590) binds no colour target for it. TAA's UI form then reads the back buffer.
 		constexpr std::array<std::int32_t, 5> kMenuColourTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget,
 			kFramebufferTarget };
+		// First person's opaque draws' targets. A membrane writes only the first.
+		constexpr std::array<std::int32_t, 2> kFirstPersonTargets{ kMainTarget, kMotionVectorTarget };
 		// The world pass's forward targets after the deferred composite (Deferred::EndDeferred restores them): kMAIN, the motion vectors and
 		// the normals target, which alternates between the two TAA mask targets (WorldPass::NormalsTarget).
 		constexpr std::array<std::int32_t, 4> kWorldTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget };
@@ -567,6 +690,8 @@ namespace DCLF::Features::MenuViews::Scenes
 			return "menu-shadow";
 		case View::WorldMembrane:
 			return "world-membrane";
+		case View::FirstPersonMembrane:
+			return "first-person-membrane";
 		default:
 			return "?";
 		}
@@ -582,12 +707,14 @@ namespace DCLF::Features::MenuViews::Scenes
 			return kMenuColourTargets;
 		if (a_view == View::WorldMembrane)
 			return kWorldTargets;
+		if (a_view == View::FirstPersonMembrane)
+			return kFirstPersonTargets;
 		return kMenuTargets;
 	}
 
 	bool ReadsObjectRows(View a_view)
 	{
-		return a_view == View::WorldMembrane;
+		return DrawsInWorld(a_view);
 	}
 
 	std::uint32_t SegmentOf(View a_view)

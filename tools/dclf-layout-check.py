@@ -68,6 +68,7 @@ DEPENDS = {
     "Effects": {"Skins"},
     "Fades": {"Portals"},
     "MainView": set(),
+    "MenuViews": {"FirstPerson"},
     "Actors": {"Shadows/Sun", "Shadows/Local"},
 }
 FEATURE_LIST = TREE / "Features" / "FeatureList.cpp"

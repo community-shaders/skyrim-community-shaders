@@ -2694,7 +2694,7 @@ from the shape (Features/Faces).
 -   **A face shape is never drawn without its positions.** Without a snapshot or region it gets no record and waits; an
     input whose layout reads its position from stream 1 is drawn only with a stream row (otherwise UVs and weights are drawn as
     positions).
--   **Their membranes** (enchantment glows, hit shaders) latch the positions of the same row. Every world membrane takes its transform
+-   **Their membranes** (enchantment glows, hit shaders) latch the positions of the same row. Every membrane on a scene object takes its transform
     and palettes from the rows its object is drawn with in that render (`PlaceOf`), so the glow lies on the drawn shape. One whose object
     the scene does not draw is left out.
 -   **NPC face parts in the main pass** take hints 0, 3, 7 and 11; the claims cover the direct group insertions those make.
@@ -3163,9 +3163,15 @@ decals on its entries draw in its forward part).
     its residue. Its cull runs after phase 2 (the visibility verdicts the
     frame's own epoch at that draw read). A frame not in first person submits the depth epoch's recording without its work.
 -   **Colour epoch** (`fp.colour`, `Main::RenderFirstPersonView`'s accumulator render; an epoch of its own, sharing `fp.depth`'s shape): the same sequences with each bucket's
-    first-person forward pipeline into kMAIN and the motion vectors, tested against `kPOST_ZPREPASS_COPY`, then its forward range.
+    first-person forward pipeline into kMAIN and the motion vectors, tested against `kPOST_ZPREPASS_COPY`, then the membranes on
+    them, then its forward range. The CPU pipeline draws the buckets in `view.direct-colour` and the forward range in `view.direct`:
+    one run of its site, recorded by two late passes (`SitePart`).
     Both epochs use the viewport depth range [0, `f1stPersonFarDepthRange`]. First-person forward keys carry
     `kForwardKeyFirstPerson`: two attachments, every channel written.
+-   **Membranes** (hit shaders, enchantment glows; `first-person.membranes`, Features/MenuViews): the ones on parts under the
+    first-person skeleton, computed as the world's are, from this frame's first-person block, eyes and depth range
+    (`SampleFirstPersonInputs`), and reading each part's placement and palettes by slot. Computed before the epoch is submitted
+    (`ViewPoint::EpochBefore`) and latched in its commit (`EpochCommit`). A part the view's set does not draw gets none.
 -   **Sun shadows on the arms**: no first-person caster (the casters run with both roots hidden); the colour pass samples the
     screen-space shadow mask made from the main depth, which holds the arms' depth.
 -   **First-person decals**: a decal in group 1 or 2 on a first-person entry becomes a forward object of the first-person forward part
@@ -3354,8 +3360,8 @@ keeps a subset of the GPU's draws. No HZB: more overdraw in colour, which draws 
 Nothing of the world in the graph modes: `Main::RenderWorld`, `RenderDepth`, `RenderShadowMaps` and the first-person render are not
 entered. DCLF's set holds the cells' category nodes and the class roots features list, such as the particle shader root and the
 scene's `Weather` node (the weathers' visual effects, such as camera-attached cloud fluff; `Features/Effects`). CS draws the rest with
-families of its own (water, sky with the effects under its root, grass, precipitation, blood splatter, shader effect membranes in the
-world, the menus' scenes; `Features/`). Each family registers a geometry claim (`Api::GeometryClaimContribution`) for what it draws
+families of its own (water, sky with the effects under its root, grass, precipitation, blood splatter, shader effect membranes, the
+menus' scenes; `Features/`). Each family registers a geometry claim (`Api::GeometryClaimContribution`) for what it draws
 outside the set. What no one draws is a gap:
 -   **Classes DCLF refuses**: the effect variants not ported (wireframe, the effect Lighting variant without Light Limit Fix,
     projected UV, unrecognised blend pairs, mesh particle systems), another shader's object that no family claims, and an object
@@ -3363,9 +3369,8 @@ outside the set. What no one draws is a gap:
     16 a reason, hidden objects apart (`RefusedNames`). A name may be of an object of which nothing would show, such as an unused
     overlay slot.
 -   **Objects still waiting**: not yet a member, a pair a register is missing for, a texture still importing.
--   **By view**: the first-person view's decals, refraction (the Flames spell's heat on the hand) and shader effect membranes
-    (cloaks and spell effects on the player's own arms); the reflection's mode `0x1B`; a shadow view whose rasterizer state no
-    pipeline expresses (wireframe, or no depth clip without depth clamp).
+-   **By view**: the first-person view's decals and refraction (the Flames spell's heat on the hand); the reflection's mode `0x1B`;
+    a shadow view whose rasterizer state no pipeline expresses (wireframe, or no depth clip without depth clamp).
 -   **Caps**: a particle system past a snapshot's particle or strip point limit loses the rest.
 
 Every such object goes through `NoteDropped` (`SceneRenderer/Render/Dropped.h`): counted by family and reason, the first names of each logged
