@@ -370,7 +370,7 @@ void TruePBR::DrawSettings()
 				ImGui::TreePop();
 			}
 			if (wasEdited) {
-				UpdateMaterialObjectBinding(*selectedPbrMaterialObject);
+				UpdateMaterialObjectBinding(selectedPbrMaterialObjectName, *selectedPbrMaterialObject);
 				std::lock_guard lock(BSLightingShaderMaterialPBR::AllMutex);
 				for (auto& [material, extensions] : BSLightingShaderMaterialPBR::All) {
 					if (extensions.materialObjectData == selectedPbrMaterialObject) {
@@ -420,9 +420,14 @@ void TruePBR::RestoreDefaultSettings()
 void TruePBR::SetupResources()
 {
 	SetupTextureSetData();
-	// Render targets can be recreated while live geometries still hold their MATO indices.
-	if (hybridMaterialBuffers.empty())
+	// Live materials and geometries retain their config pointers and indices across renderer setup.
+	if (pbrMaterialObjects.empty())
 		SetupMaterialObjectData();
+
+	for (const auto& [editorId, data] : pbrMaterialObjects) {
+		if (!hybridMaterialBuffers[data.bindingIndex])
+			UpdateMaterialObjectBinding(editorId, data);
+	}
 }
 
 void TruePBR::Prepass()
@@ -607,7 +612,7 @@ namespace
 			const auto* extra = geometry->GetExtraData(MaterialObjectKey());
 			if (extra && extra->GetRTTI() == globals::rtti::NiIntegerExtraDataRTTI.get()) {
 				const auto index = static_cast<size_t>(static_cast<const RE::NiIntegerExtraData*>(extra)->value);
-				if (index < buffers.size())
+				if (index < buffers.size() && buffers[index])
 					return buffers[index]->CB();
 			}
 		}
@@ -615,7 +620,7 @@ namespace
 	}
 }
 
-void TruePBR::UpdateMaterialObjectBinding(const PBRMaterialObjectData& data)
+void TruePBR::UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data)
 {
 	struct alignas(16) Constants
 	{
@@ -629,11 +634,22 @@ void TruePBR::UpdateMaterialObjectBinding(const PBRMaterialObjectData& data)
 	static_assert(offsetof(Constants, glint) == 32);
 	static_assert(sizeof(Constants) == 48);
 	const auto& g = data.glintParameters;
-	auto& buffer = hybridMaterialBuffers[data.bindingIndex];
-	if (!buffer)
-		buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Constants>(), "TruePBR::HybridMaterialObject");
-	buffer->Update(Constants{ data.baseColorScale, data.roughness, data.specularLevel, g.enabled, {},
-		{ g.screenSpaceScale, 40.f - g.logMicrofacetDensity, g.microfacetRoughness, g.densityRandomization } });
+	const Constants constants{ data.baseColorScale, data.roughness, data.specularLevel, g.enabled, {},
+		{ g.screenSpaceScale, 40.f - g.logMicrofacetDensity, g.microfacetRoughness, g.densityRandomization } };
+	auto& binding = hybridMaterialBuffers[data.bindingIndex];
+	try {
+		if (binding) {
+			binding->Update(constants);
+			return;
+		}
+
+		// A non-null slot makes the pass eligible for hybrid lighting. Publish only after the first upload.
+		auto buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Constants>(), "TruePBR::HybridMaterialObject");
+		buffer->Update(constants);
+		binding = std::move(buffer);
+	} catch (const std::exception& e) {
+		logger::warn("[TruePBR] Failed to upload hybrid material object {}: {}", editorId, e.what());
+	}
 }
 
 void TruePBR::SetupMaterialObjectData()
@@ -655,10 +671,8 @@ void TruePBR::SetupMaterialObjectData()
 
 	hybridMaterialBuffers.resize(pbrMaterialObjects.size());
 	int32_t index = 0;
-	for (auto& [_, data] : pbrMaterialObjects) {
+	for (auto& [_, data] : pbrMaterialObjects)
 		data.bindingIndex = index++;
-		UpdateMaterialObjectBinding(data);
-	}
 }
 
 TruePBR::PBRMaterialObjectData* TruePBR::GetPBRMaterialObjectData(const RE::TESForm* materialObject)
@@ -1399,10 +1413,22 @@ bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::B
 struct BSLightingShader_SetupGeometry
 {
 	// Vanilla needs the point-light count in bits 3-5. Pixel lookups during setup need the pass flags there.
+	static constexpr uint32_t LightCountMask = 0b111000u;
 	struct Technique
 	{
 		uint32_t withLightCount;
 		uint32_t original;
+
+		uint32_t ForPixelLookup(uint32_t technique) const
+		{
+			// A projected lookup can already have unrelated flags masked or remapped by the caller.
+			// Restore only the count field and the flags temporarily changed for native PBR.
+			if ((technique & original & ProjectedUVFlag) != 0) {
+				const auto setupMask = LightCountMask | (withLightCount ^ original);
+				return (technique & ~setupMask) | (original & setupMask);
+			}
+			return technique == withLightCount ? original : technique;
+		}
 	};
 	static inline thread_local Technique activeTechnique{};
 
@@ -1415,7 +1441,7 @@ struct BSLightingShader_SetupGeometry
 			shader->currentRawTechnique ^= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::AnisoLighting);
 		}
 
-		shader->currentRawTechnique &= ~0b111000u;
+		shader->currentRawTechnique &= ~LightCountMask;
 		shader->currentRawTechnique |= (std::clamp(pass->numLights - 1, 0, 7) << 3);
 
 		const auto previous = std::exchange(activeTechnique, Technique{ shader->currentRawTechnique, originalTechnique });
@@ -1434,8 +1460,7 @@ struct BSLightingShader_GetPixelTechnique
 {
 	static uint32_t thunk(uint32_t rawTechnique)
 	{
-		const auto& active = BSLightingShader_SetupGeometry::activeTechnique;
-		const auto passTechnique = rawTechnique == active.withLightCount ? active.original : rawTechnique;
+		const auto passTechnique = BSLightingShader_SetupGeometry::activeTechnique.ForPixelLookup(rawTechnique);
 
 		uint32_t pixelTechnique = passTechnique & ~0b111000000u;
 		if (IsHybridPass(passTechnique)) {

@@ -260,8 +260,8 @@ public:
 
 	std::vector<std::unique_ptr<ConstantBuffer>> hybridMaterialBuffers;
 
-	/** @brief Upload the projection constants used by the hybrid vanilla-mesh shader. */
-	void UpdateMaterialObjectBinding(const PBRMaterialObjectData& data);
+	/** @brief Upload projection constants, keeping the last successful binding on failure. */
+	void UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data);
 
 	/** @brief Loads all PBR material object configurations from JSON files in Data/PBRMaterialObjects. */
 	void SetupMaterialObjectData();

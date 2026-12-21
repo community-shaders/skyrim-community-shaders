@@ -3647,14 +3647,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 projectedAmbient = GetAmbientLighting(projection.normal, input.WorldPosition.xyz, inWorld, inReflection) * projectedLobes.diffuse;
 		float3 projectedColor = (projection.diffuse * projection.material.BaseColor + projectedAmbient) * Color::PBRLightingScale;
 		projectedAmbient *= Color::PBRLightingScale;
-#		if defined(EM_TERRAIN_VT_OBJECTS) || defined(SKYLIGHTING)
+#		if defined(DEFERRED) || defined(SKYLIGHTING)
 #			if defined(EM_TERRAIN_VT_OBJECTS)
 		float projectedVertexAO = ColorManagement::SRGBToWorking(max3(projectedVertexColor));
 #			else
 		float projectedVertexAO = vertexAO;
 #			endif
-#			if defined(SKYLIGHTING)
+		// Deferred SSGI also compensates for the AO baked into the projected albedo via Masks2.x.
 		projectedVertexAO = lerp(1, projectedVertexAO, SharedData::truePBRSettings.VertexAOStrength);
+#			if defined(SKYLIGHTING)
 		float projectedVisibility = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, projection.normal, projectedVertexAO);
 		Skylighting::ApplySkylighting(projectedColor, projectedAmbient, projectedLobes.diffuse, projectedVisibility);
 #			endif
