@@ -28,6 +28,18 @@ namespace SkinPaint
 					return;
 				}
 
+				if (cmd == "clearPreset") {
+					// Native binary .slot files have no paint extension.
+					std::scoped_lock lock(guard);
+					if (!open || generation != epoch)
+						return;
+					edit.finish(false);
+					edit.saved.clear();
+					dirty = true;
+					if (a.retVal)
+						a.retVal->SetNumber(0);
+					return;
+				}
 				if (cmd == "savePreset" || cmd == "loadPreset") {
 					if (a.argCount != 2 || !a.args[1].IsString())
 						return;
@@ -51,6 +63,11 @@ namespace SkinPaint
 
 						if (a.retVal)
 							a.retVal->SetNumber(double(count));
+					} catch (const Presets::RecoveryRequired& ex) {
+						logger::warn("[Advanced Skin] {}", ex.what());
+						SKSE::GetTaskInterface()->AddTask([] {
+							RE::DebugMessageBox(T("feature.skin.paint_recovery", "Preset save conflict. Check the .cs-*.bak file beside your preset before saving again."));
+						});
 					} catch (const std::exception& ex) {
 						logger::warn("[Advanced Skin] {} failed: {}", cmd, ex.what());
 						if (!saving) {

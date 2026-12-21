@@ -6,6 +6,10 @@
 
 namespace SkinPaint::Presets
 {
+	struct RecoveryRequired : std::runtime_error
+	{
+		using std::runtime_error::runtime_error;
+	};
 	using Json = nlohmann::json;
 	constexpr auto key = "pbrMakeup";
 	Materials Transfer(const std::string& raw, const Materials* saving);

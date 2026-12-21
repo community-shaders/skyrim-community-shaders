@@ -11,7 +11,7 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  const f=Object.assign(new Clip(),{_y:372.45,_visible:false,buttonPanel:{_y:96},presetPanel:{_y:124},currentSelectionLeft:{},currentSelectionRight:{},_sliderCount:4,UpdateSelection(){},onAccept(){m.ShowColorField(false);},onCancel(){m.ShowColorField(false);},handleInput(){return 'native'}});
  let saved={},log=[],id,temp;
  const m={pmRoughness:"Test R",pmMetallic:"Test M",colorField:f,itemList:{entryList:[{sliderID:7,position:9}]},ShowColorField(open,args){f._visible=open;f._currentSlider=0;if(open)f.entry=args.entry},pmBridge(op,x,y){
- log.push(op);if(op==='begin'){id=x+'-'+y;temp=null;return saved[id]??5050}
+ log.push(op);if(op==='clearPreset')return bridgeResult;if(op==='begin'){id=x+'-'+y;temp=null;return saved[id]??5050}
  if(op==='preview')temp=101*x+y;if(op==='accept'&&temp!=null)saved[id]=temp;
  }};
  let bridgeResult=0,fail=false,ops=[],paths=[];
@@ -29,10 +29,14 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  const path='Data/SKSE/Plugins/CharGen/Presets/test/a 你好.JSLOT',data={};
  cg.ReadPreset(path,{},true);
  fail=true;assert.equal(cg.SavePreset(path,true),true);assert.equal(cg.LoadPreset(path,{},true),true);
- fail=false;cg.LoadPreset('a.slot',{},false);cg.SavePreset('a.slot',true);assert.equal(paths.length,0);
+ assert.equal(cg.LoadPreset('a.slot',{},false),true);
+ assert.deepEqual(log,['ready']);
+ fail=false;assert.equal(cg.LoadPreset('a.SLOT',{},false),false);
+ assert.deepEqual(log,['ready','clearPreset']);
+ cg.SavePreset('a.slot',true);assert.equal(paths.length,0);
  assert.equal(cg.SavePreset(path,true),false);assert.equal(cg.LoadPreset(path,data,true),false);
  assert.equal(data.marker,42);assert.deepEqual(paths,[['savePreset',path],['loadPreset',path]]);
- assert.equal(ops.length,7);
+ assert.equal(ops.length,8);
  for (bridgeResult of [-1,undefined]) {
    assert.equal(cg.SavePreset(path,true),true);
    assert.equal(cg.LoadPreset(path,data,true),true);

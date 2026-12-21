@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Layers.h"
+#include <atomic>
+#include <mutex>
 
 namespace SkinPaint
 {

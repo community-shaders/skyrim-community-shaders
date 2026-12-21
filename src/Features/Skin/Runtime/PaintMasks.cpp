@@ -147,8 +147,8 @@ namespace SkinPaint::Masks
 			return Dispatch(layers);
 		} catch (const std::exception& error) {
 			logger::warn("[Advanced Skin] Could not create paint mask: {}", error.what());
+			// Keep the compiled shader. The next refreshed snapshot can retry allocation.
 			Release();
-			shader = nullptr;
 			return nullptr;
 		}
 	}

@@ -99,18 +99,23 @@ namespace SkinPaint
 			dirty = true;
 		}
 	}
-	void Reset()
+	// Caller holds guard. The picker can outlive the render resources.
+	static void ReleaseSnapshots()
 	{
-		std::scoped_lock lock(guard);
 		++world;
 		next = {};
 		current = {};
 		mask = nullptr;
 		Masks::Release();
 		changed = false;
+		dirty = true;
+	}
+	void Reset()
+	{
+		std::scoped_lock lock(guard);
+		ReleaseSnapshots();
 		edit.finish(false);
 		edit.masks.clear();
-		dirty = true;
 	}
 	void Prepass(bool a_enabled)
 	{
@@ -118,8 +123,10 @@ namespace SkinPaint
 			return;
 		static bool enabled = true;
 		if (!a_enabled) {
-			if (enabled)
-				Reset();
+			if (enabled) {
+				std::scoped_lock lock(guard);
+				ReleaseSnapshots();
+			}
 			enabled = false;
 			return;
 		}

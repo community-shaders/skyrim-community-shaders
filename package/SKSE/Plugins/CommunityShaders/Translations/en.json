@@ -4177,6 +4177,7 @@
     "feature.skin.overridden_by_normal_banner": "Overridden on {parts} by normal texture {normal} (normal takes priority).",
     "feature.skin.paint_load_failed": "Appearance loaded. Invalid paint settings were cleared.",
     "feature.skin.paint_metallic": "Metallic",
+    "feature.skin.paint_recovery": "Preset save conflict. Check the .cs-*.bak file beside your preset before saving again.",
     "feature.skin.paint_roughness": "Roughness",
     "feature.skin.paint_save_failed": "Appearance saved without paint. Could not save paint settings.",
     "feature.skin.physical_main_roughness_multiplier": "Physical Main Roughness Multiplier",

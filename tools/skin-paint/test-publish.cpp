@@ -24,19 +24,24 @@ int main()
 		std::ifstream in(path, std::ios::binary);
 		return std::string(std::istreambuf_iterator<char>(in), {});
 	};
-	HANDLE lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-	assert(lock != INVALID_HANDLE_VALUE);
-	bool failed = false;
-	try {
-		Presets::Transfer(path.string(), &values);
-	} catch (const std::exception&) {
-		failed = true;
-	}
-	CloseHandle(lock);
-	assert(failed && read() == original);
-	assert(std::distance(fs::directory_iterator(path.parent_path()), fs::directory_iterator{}) == 1);
+	const auto checkLocked = [&](DWORD access, DWORD share) {
+		HANDLE lock = CreateFileW(path.c_str(), access, share, nullptr, OPEN_EXISTING, 0, nullptr);
+		assert(lock != INVALID_HANDLE_VALUE);
+		bool failed = false;
+		try {
+			Presets::Transfer(path.string(), &values);
+		} catch (const std::exception&) {
+			failed = true;
+		}
+		CloseHandle(lock);
+		assert(failed && read() == original);
+		assert(std::distance(fs::directory_iterator(path.parent_path()), fs::directory_iterator{}) == 1);
+	};
+	checkLocked(GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE);
+	checkLocked(GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
 	assert(Presets::Transfer(path.string(), nullptr).empty());
 	Presets::Transfer(path.string(), &values);
+	assert(std::distance(fs::directory_iterator(path.parent_path()), fs::directory_iterator{}) == 1);
 	assert(read().starts_with(original.substr(0, original.size() - 1)));
 	assert(Presets::Transfer(path.string(), nullptr) == values);
 	fs::current_path(before);

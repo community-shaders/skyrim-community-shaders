@@ -233,6 +233,10 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
             };
             cg.LoadPreset = function(path,data,json) {
                 var failed = this.pmLoadOriginal(path,data,json);
+                if (!failed && !json && path.substring(path.length-5,path.length).toLowerCase() == ".slot") {
+                    var cleared = this.pmOwner.pmBridge("clearPreset");
+                    if (cleared == undefined || cleared < 0) return true;
+                }
                 if (!failed && json && path.substring(path.length-6,path.length).toLowerCase() == ".jslot") {
                     var count = this.pmOwner.pmBridge("loadPreset",path);
                     if (count == undefined || count < 0) return true;

@@ -1,6 +1,7 @@
 #include "Presets.h"
 
 #include <Windows.h>
+#include <array>
 #include <filesystem>
 #include <fstream>
 
@@ -26,12 +27,52 @@ namespace SkinPaint::Presets
 		return path;
 	}
 
-	// Stage in the destination directory. A locked file or unsupported virtual
-	// filesystem must fail without opening the CharGen preset for writing.
+	// Keep the destination open without write sharing while comparing and
+	// publishing. Windows needs delete sharing for atomic replacement.
+	class PresetReader
+	{
+	public:
+		explicit PresetReader(const fs::path& path) :
+			file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+				nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
+		{}
+		~PresetReader()
+		{
+			if (file != INVALID_HANDLE_VALUE)
+				CloseHandle(file);
+		}
+		PresetReader(const PresetReader&) = delete;
+		PresetReader& operator=(const PresetReader&) = delete;
+
+		bool Matches(std::string_view remaining) const
+		{
+			LARGE_INTEGER size{};
+			if (file == INVALID_HANDLE_VALUE || !GetFileSizeEx(file, &size) || size.QuadPart != static_cast<int64_t>(remaining.size()))
+				return false;
+			std::array<char, 16384> buffer;
+			while (!remaining.empty()) {
+				auto count = std::min(remaining.size(), buffer.size());
+				DWORD bytes{};
+				if (!ReadFile(file, buffer.data(), DWORD(count), &bytes, nullptr) || bytes != count ||
+					!remaining.starts_with(std::string_view(buffer.data(), count)))
+					return false;
+				remaining.remove_prefix(count);
+			}
+			return true;
+		}
+
+	private:
+		HANDLE file;
+	};
+
+	// Stage in the destination directory. Never open CharGen's file for writing.
 	static void Publish(const fs::path& path, const std::string& original, const std::string& updated)
 	{
 		auto temp = path;
 		temp += std::format(L".cs-{}-{}-{}.tmp", GetCurrentProcessId(), GetCurrentThreadId(), GetTickCount64());
+		auto backup = temp;
+		backup.replace_extension(L".bak");
+		Check(!fs::exists(backup), "Backup already exists");
 		HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
 		Check(file != INVALID_HANDLE_VALUE, "Cannot stage paint preset");
 		try {
@@ -40,27 +81,29 @@ namespace SkinPaint::Presets
 			          written == updated.size() && FlushFileBuffers(file);
 			ok = CloseHandle(file) && ok;
 			Check(ok, "Incomplete preset write");
-			const auto matches = [](const fs::path& name, const std::string& expected) {
-				std::ifstream stream(name, std::ios::binary);
-				std::array<char, 16384> buffer;
-				std::string_view remaining = expected;
-				while (!remaining.empty()) {
-					auto count = std::min(remaining.size(), buffer.size());
-					if (!stream.read(buffer.data(), count) || !remaining.starts_with(std::string_view(buffer.data(), count)))
-						return false;
-					remaining.remove_prefix(count);
-				}
-				return stream.peek() == EOF && !stream.bad();
-			};
-			Check(matches(temp, updated), "Staged preset verification failed");
-			Check(matches(path, original), "Preset changed during save");
-			Check(MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING),
-				"Cannot replace preset atomically");
+			Check(PresetReader(temp).Matches(updated), "Staged preset verification failed");
+			const PresetReader destination(path);
+			Check(destination.Matches(original), "Preset changed or in use during save");
+
+			// A different editor can still replace the *name*. Retain the exact
+			// displaced file until we know it contains the bytes we verified.
+			if (!ReplaceFileW(path.c_str(), temp.c_str(), backup.c_str(), 0, nullptr, nullptr)) {
+				// Some failure modes move the destination to the backup first.
+				// Never replace a new file that has appeared in the meantime.
+				if (GetLastError() == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 &&
+					!MoveFileExW(backup.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH))
+					throw RecoveryRequired("Replacement failed. Check the preset backup");
+				throw std::runtime_error("Cannot replace preset atomically");
+			}
+			if (!PresetReader(backup).Matches(original))
+				throw RecoveryRequired("Concurrent preset replacement. Displaced file retained as .bak");
+			DeleteFileW(backup.c_str());
 		} catch (...) {
 			DeleteFileW(temp.c_str());
 			throw;
 		}
 	}
+
 	// Keep all original JSON numbers byte-for-byte, including high precision sculpt data.
 	Materials Transfer(const std::string& raw, const Materials* saving)
 	{

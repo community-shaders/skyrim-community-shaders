@@ -2,9 +2,9 @@
 
 Advanced Skin loads `Interface/CSPaint.swf` when the player opens RaceMenu on SE or AE with skee64 installed. Disable the standalone PBR Makeup plugin before testing. Both implementations use the same SKSE serialization ID. A RaceMenu preset stores accepted per-slot settings in `pbrMakeup.layers`. Loading a preset without that key clears overrides.
 
-The bridge stages JSON in the same directory, verifies the bytes and requires a successful rename. There is no direct-write fallback. If replacement fails, the original CharGen file stays intact and accepted paint remains available for a retry. If CharGen loads an appearance but its paint cannot be decoded, the previous overrides are cleared. Both partial failures return an error to RaceMenu and display a localized message.
+The bridge stages and verifies JSON in the preset directory. It checks the original bytes with write sharing disabled and uses `ReplaceFileW` to publish. If a competing rename displaces different bytes, the bridge keeps that file as a sibling `.cs-*.bak` and reports a recovery warning. If CharGen loads an appearance but its paint cannot be decoded, the previous overrides are cleared. A successful legacy `.slot` load also clears paint.
 
-The skin profile keeps its original offset at byte 32 in b7. The last 16 bytes hold the paint parameters. Only the skin pixel shader uses t59 for the tint mask. The compute shader runs when the inputs change. It keeps premultiplied values in RGBA16F to preserve low coverage through successive blends. At 2048² a single tint uses 32 MiB of targets and multiple tints use 64 MiB. Clearing tints or disabling skin releases those targets.
+The DLL sets `CS_SKIN_PAINT` to enable the extra constants and mask. When an older DLL compiles these shaders without that define, it uses the original skin path. The skin profile keeps its original offset at byte 32 in b7. The last 16 bytes hold the paint parameters. Only the skin pixel shader uses t59 for the tint mask. The compute shader runs when the inputs change. It keeps premultiplied values in RGBA16F to preserve low coverage through successive blends. At 2048² a single tint uses 32 MiB of targets and multiple tints use 64 MiB. Clearing tints or disabling skin releases those targets.
 
 ## Build and test
 
@@ -16,8 +16,11 @@ Compile `test-layers.cpp` with MSVC, C++23, assertions enabled and the nlohmann/
 
 Compile test-publish.cpp together with src/Features/Skin/Paint/Presets.cpp using the same settings and /DNOMINMAX. It stages a disposable game directory under the Windows temp folder and tests a destination locked against replacement, cleanup, numeric precision and a successful round trip.
 
+Run `python tools/skin-paint/test-lighting.py path/to/merged/Shaders --fxc path/to/fxc.exe` to check direct and indirect highlight blending, ambient occlusion and forward rendering without dynamic cubemaps.
+
 ## In-game checks
 
+- Toggle Advanced Skin off and back on during a picker edit. Verify the pending values can still be changed and accepted.
 - Open a visible warpaint tint and a body overlay. Change Roughness and Metallic independently, then check both Accept and Cancel.
 - Check hands and feet with the skin exposed. Compare the player against an NPC wearing the same paint.
 - Save and reload a game and a preset. Check that browsing the preset list leaves materials untouched.

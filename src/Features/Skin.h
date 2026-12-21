@@ -22,6 +22,11 @@ struct Skin : Feature
 	std::string GetDisplayName() override { return T("feature.skin.name", "Advanced Skin"); }
 	std::string GetShortName() override { return "Skin"; }
 	std::string_view GetShaderDefineName() override { return "CS_SKIN"; }
+	// The shader must not read the tail of b7 when compiled by a pre-paint DLL.
+	std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override
+	{
+		return { { "CS_SKIN_PAINT", "1" } };
+	}
 	std::string_view GetCategory() const override { return FeatureCategories::kCharacters; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{

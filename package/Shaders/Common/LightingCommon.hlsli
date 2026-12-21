@@ -3,6 +3,9 @@
 
 #if defined(SKIN) && defined(CS_SKIN) && !defined(TRUE_PBR)
 #	define CS_SKIN_SHADING
+#	if defined(CS_SKIN_PAINT)
+#		define CS_PAINT_SHADING
+#	endif
 #endif
 
 #if defined(HAIR) && defined(CS_HAIR) && !defined(TRUE_PBR)
@@ -89,8 +92,11 @@ struct MaterialProperties
 	// The PBR evaluators read AO, so every layout has it; Lighting.hlsl defaults it to 1.
 	float AO;
 #	if defined(CS_SKIN_SHADING)
+#		if defined(CS_PAINT_SHADING)
 	float3 Paint;  // roughness, metallic, coverage
 	float3 PaintF0;
+	float BaseSpecularScale;
+#		endif
 	float RoughnessSecondary;
 	float SecondarySpecIntensity;
 	float Curvature;

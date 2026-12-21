@@ -25,7 +25,9 @@ namespace Skin
 		float4 skinPerGeometry;
 		float4 skinMaterialFlags;
 		SharedData::SkinData skinPerGeometryProfile;
+#	if defined(CS_PAINT_SHADING)
 		float4 paintParams;  // roughness, metallic, overlay enabled, face tint mask enabled
+#	endif
 	};
 
 	SharedData::SkinData GetSkinData()
@@ -40,6 +42,18 @@ namespace Skin
 #endif
 #if defined(CS_SKIN_SHADING)
 	Texture2D<float4> TexSkinDetailNormal : register(t72);
+
+	float DiffuseAO(MaterialProperties material)
+	{
+		return MultiBounceAO(material.BaseColor, material.AO).y;
+	}
+
+	float SpecularAO(float NdotV, float ao, float roughness, float3 f0)
+	{
+		return MultiBounceAO(f0, SpecularAOLagarde(NdotV, ao, roughness)).y;
+	}
+
+#	if defined(CS_PAINT_SHADING)
 	Texture2D<float4> PaintMask : register(t59);
 
 	// RaceMenu already blends overlay geometry by texture and slider alpha.
@@ -57,14 +71,23 @@ namespace Skin
 	}
 
 	// Resolve once per pixel, including overlays that bypass the skin BRDF.
-	void ResolvePaint(inout MaterialProperties material, float2 uv, float alpha, float3 vertexColor, SamplerState samp)
+	void ResolvePaint(inout MaterialProperties material, float2 uv, float alpha, float3 vertexColor, SamplerState samp, float baseSpecularScale)
 	{
+		material.BaseSpecularScale = baseSpecularScale;
 		material.Paint = SamplePaint(uv, alpha, samp);
 		material.PaintF0 = lerp(0.04.xxx, saturate(material.BaseColor * ColorManagement::SRGBToWorking(vertexColor)), material.Paint.y);
 	}
 
-	void ApplyPaintDirect(inout DirectLightingOutput result, DirectContext light, float3 paint, float3 f0)
+	// The legacy fade belongs to the substrate. Blending the fade a second time
+	// would darken the paint and leak the underlying highlight at soft edges.
+	float3 BlendPaintSpecular(float3 base, float3 paint, MaterialProperties material)
 	{
+		return lerp(base * material.BaseSpecularScale, paint, material.Paint.z);
+	}
+
+	void ApplyPaintDirect(inout DirectLightingOutput result, DirectContext light, MaterialProperties material)
+	{
+		float3 paint = material.Paint;
 		if (paint.z <= 0)
 			return;
 		float3 N = light.worldNormal;
@@ -75,27 +98,31 @@ namespace Skin
 		float nv = max(1e-4, abs(dot(N, V)));
 		float r = max(0.05, paint.x);
 		float d = BRDF::D_GGX(r, saturate(dot(N, H))) * LightDisk::GGXNormalization(r, light.lightDisk);
-		float3 f = BRDF::F_Schlick(f0, saturate(dot(V, H)));
+		float3 f = BRDF::F_Schlick(material.PaintF0, saturate(dot(V, H)));
 		float3 irradiance = light.lightColor * light.detailedShadow * Color::BRDFScale;
 		float cosine = LightDisk::DiffuseCosine(dot(N, light.lightDir), light.lightDisk);
 		result.diffuse = lerp(result.diffuse, irradiance * cosine * (1 - f) * (1 - paint.y), paint.z);
-		result.specular = lerp(result.specular, irradiance * nl * Math::PI * d * BRDF::Vis_Smith(r, nv, nl) * f, paint.z);
+		result.specular = BlendPaintSpecular(result.specular, irradiance * nl * Math::PI * d * BRDF::Vis_Smith(r, nv, nl) * f, material);
 		result.transmission *= 1 - paint.z;
 	}
 
-	void ApplyPaintIndirect(inout IndirectLobeWeights result, IndirectContext light, inout MaterialProperties material, float3 paint, float3 f0)
+	void ApplyPaintIndirect(inout IndirectLobeWeights result, IndirectContext light, inout MaterialProperties material)
 	{
+		const float3 paint = material.Paint;
 		if (paint.z <= 0)
 			return;
-		float3 spec = 0;
-#	if defined(DYNAMIC_CUBEMAPS)
-		float2 env = BRDF::EnvBRDF(paint.x, saturate(dot(light.worldNormal, light.viewDir)));
-		spec = f0 * env.x + env.y;
-#	endif
-		result.diffuse = lerp(result.diffuse, material.BaseColor * (1 - paint.y), paint.z);
-		result.specular = lerp(result.specular, spec, paint.z);
+		// Forward rendering also consumes this weight with directional ambient
+		// lighting when dynamic cubemaps are disabled.
+		const float nv = saturate(dot(light.worldNormal, light.viewDir));
+		const float2 env = BRDF::EnvBRDF(paint.x, nv);
+		const float3 spec = (material.PaintF0 * env.x + env.y) * SpecularAO(nv, material.AO, paint.x, material.PaintF0);
+		const float3 diffuse = material.BaseColor * (1 - paint.y) * DiffuseAO(material);
+		result.diffuse = lerp(result.diffuse, diffuse, paint.z);
+		result.specular = BlendPaintSpecular(result.specular, spec, material);
 		material.Roughness = lerp(material.Roughness, paint.x, paint.z);
 	}
+#	endif
+
 	SamplerState DetailSampler : register(s15);
 
 	float3x3 SurfaceBasis(float3 position, float3 normal, float2 uv)
@@ -241,11 +268,6 @@ namespace Skin
 		lightingOutput.transmission = min(sssTransmittance * context.lightColor * context.softShadow * material.BaseColor, context.lightColor);
 	}
 
-	float DiffuseAO(MaterialProperties material)
-	{
-		return MultiBounceAO(material.BaseColor, material.AO).y;
-	}
-
 	void SkinIndirectLobeWeights(
 		out IndirectLobeWeights lobeWeights,
 		MaterialProperties material,
@@ -273,9 +295,7 @@ namespace Skin
 		horizon *= horizon;
 		lobeWeights.specular *= horizon;
 
-		float3 specularAO = SpecularAOLagarde(NdotV, material.AO, averageRoughness);
-		specularAO = MultiBounceAO(material.F0, specularAO.x).y;
-
+		const float specularAO = SpecularAO(NdotV, material.AO, averageRoughness, material.F0);
 		lobeWeights.diffuse *= DiffuseAO(material);
 		lobeWeights.specular *= specularAO;
 	}

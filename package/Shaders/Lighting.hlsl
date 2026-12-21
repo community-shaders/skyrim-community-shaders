@@ -2866,8 +2866,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// Filtered moments mix window bars with deeper casters and can leak light through both.
 	dirSoftShadow = min(dirSoftShadow * softWindowWeight, hasWindowShadows ? min(shadowMapDetailedShadow * detailedWindowWeight, windowVisibility) : windowVisibility);
 
-#	if defined(CS_SKIN_SHADING)
-	Skin::ResolvePaint(material, uvOriginal, baseColor.a, input.Color.xyz, SampColorSampler);
+#	if defined(CS_PAINT_SHADING)
+	Skin::ResolvePaint(material, uvOriginal, baseColor.a, input.Color.xyz, SampColorSampler, HasSpecular() ? MaterialData.y : 1.0);
 #	endif
 	float3 diffuseColor = 0.0.xxx;
 	float3 specularColor = 0.0.xxx;
