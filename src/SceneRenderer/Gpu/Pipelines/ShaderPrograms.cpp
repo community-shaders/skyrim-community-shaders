@@ -3,6 +3,7 @@
 #include "RenderGraph/ShaderDebugInfo.h"
 #include "SceneRenderer/Gpu/Pipelines/ShaderPrograms.h"
 #include "RenderGraph/Fatal.h"
+#include "SceneRenderer/Extensions/Views.h"
 #include "SceneRenderer/Gpu/Pipelines/DxilStages.h"
 #include "SceneRenderer/Gpu/Pipelines/PipelineCensus.h"
 #include "Utils/Zones.h"
