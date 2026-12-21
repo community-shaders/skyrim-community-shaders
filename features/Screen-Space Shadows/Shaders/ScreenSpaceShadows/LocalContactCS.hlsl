@@ -39,6 +39,7 @@ static const uint CANDIDATE_COUNT = 8;  // lights scored per texel; a cluster at
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
 static const float MAX_DISTANCE = 4096.0;
 static const float FADE_START = 3072.0;
+static const float PLAYER_LIGHT_CLEARANCE = 128.0;  // about the player's reach around a held light
 
 float2 RenderSize()
 {
@@ -90,14 +91,17 @@ void ReconstructSurface(int2 pixel, float depth, out float3 position, out float3
 	normal = dot(normal, position) > 0.0 ? -normal : normal;  // face the camera
 }
 
-// Returns 1 when the ray from origin (already off the surface) to target is blocked.
-float TraceLight(float3 origin, float3 target, float lightRadius, float noise)
+// Returns 1 when the ray from origin (already off the surface) to target is blocked. Nothing within clearance
+// of the light is tested.
+float TraceLight(float3 origin, float3 target, float lightRadius, float clearance, float noise)
 {
 	float3 toTarget = target - origin;
 	float distanceToTarget = length(toTarget);
 	// Trace most of the way to the light so occluders between the two are reached; stop short of the light itself,
 	// whose own fixture (fire pit, lantern) would otherwise shadow everything it lights.
-	float rayLength = min(0.9 * distanceToTarget, lightRadius * LengthScale);
+	float rayLength = min(min(0.9 * distanceToTarget, distanceToTarget - clearance), lightRadius * LengthScale);
+	if (rayLength <= 0.0)
+		return 0.0;
 	float3 rayEnd = origin + toTarget * (rayLength / max(distanceToTarget, 1e-4));
 
 	// Clip space is linear in position, so the ray is projected once and samples are interpolated.
@@ -207,7 +211,10 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 
 				float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
 				float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START));
-				occlusion = Strength * fade * TraceLight(origin, target, light.radius, Random01(rng));
+				// A held torch sits inside the player's silhouette, whose body would cast one large blob over everything
+				// it lights: skip the space around it, so only occluders between the receiver and the player count.
+				float clearance = (light.lightFlags & LightLimitFix::LightFlags::PlayerAttached) ? PLAYER_LIGHT_CLEARANCE : 0.0;
+				occlusion = Strength * fade * TraceLight(origin, target, light.radius, clearance, Random01(rng));
 			}
 		}
 

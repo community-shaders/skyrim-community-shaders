@@ -16,6 +16,7 @@ namespace LightFlags
 	static const uint LocalShadow = (1 << 4);
 	static const uint Lightning = (1 << 5);
 	static const uint NoWater = (1 << 6);
+	static const uint PlayerAttached = (1 << 7);  // Mirrors LightLimitFix::LightFlags in LightLimitFix.h
 
 	static const uint Initialised = (1 << 8);
 	static const uint Disabled = (1 << 9);

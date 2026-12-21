@@ -671,15 +671,27 @@ void LightLimitFix::UpdateLights()
 		light.roomFlags.SetBit(roomIndex, 1);
 	};
 
+	// A held torch's light hangs under the player's third- or first-person 3D.
+	auto* player = RE::PlayerCharacter::GetSingleton();
+	const RE::NiAVObject* playerRoots[2] = { player ? player->Get3D(false) : nullptr, player ? player->Get3D(true) : nullptr };
+	auto isPlayerAttached = [&](const RE::NiAVObject* a_object) {
+		for (auto* parent = a_object->parent; parent; parent = parent->parent)
+			if (parent == playerRoots[0] || parent == playerRoots[1])
+				return true;
+		return false;
+	};
+
 	auto addLight = [&](const RE::NiPointer<RE::BSLight>& e) {
 		if (auto bsLight = e.get()) {
 			if (auto niLight = bsLight->light.get()) {
 				if (IsValidLight(bsLight)) {
 					auto light = ProcessLight(bsLight, niLight);
 
-					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater);
+					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater, LightFlags::PlayerAttached);
 					if (!bsLight->affectWater)
 						light.lightFlags.set(LightFlags::NoWater);
+					if (isPlayerAttached(niLight))
+						light.lightFlags.set(LightFlags::PlayerAttached);
 					// A shadow light's lodDimmer is zeroed past the shadow distance, which would drop demoted lights; use the light LOD fade instead.
 					if (bsLight->IsShadowLight() && IsLocalShadowCacheActive()) {
 						const float radius = niLight->GetLightRuntimeData().radius.x;
