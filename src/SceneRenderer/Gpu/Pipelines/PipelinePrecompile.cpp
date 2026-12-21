@@ -11,6 +11,7 @@
 #include "SceneRenderer/Gpu/Pipelines/PipelineExpander.h"
 #include "SceneRenderer/Gpu/Pipelines/PipelineKeySource.h"
 #include "SceneRenderer/Extensions/DrawFamilies.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Extensions/ProgramFamilies.h"
 #include "SceneRenderer/Extensions/Views.h"
 #include "Globals.h"
@@ -374,7 +375,8 @@ namespace SceneRenderer
 						++malformed;
 						continue;
 					}
-					if (format != input.shadowFormat) {
+					// While no feature clips the sun's casters (Extensions::SetSunCasterClipIds), the lines with window-clip states are skipped too.
+					if (format != input.shadowFormat || (raster.windowClip && Extensions::SunCasterClipIds().empty())) {
 						++job->otherTargets;
 						continue;
 					}

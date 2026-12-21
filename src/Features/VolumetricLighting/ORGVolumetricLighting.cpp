@@ -129,6 +129,11 @@ namespace
 		ShaderBindings::Latch constants;
 		Handle shadowHeights, cloudShadows;
 		Handle cloudShadowVolume, cloudShadowMean;
+	};
+	/** @brief The generate's block with INTERIOR_SUN_WINDOWS, which adds Interior Sun's window entry maps. */
+	struct WindowGenerateBlock
+	{
+		GenerateBlock generate;
 		Handle windowEntries[DCLF::Integrations::InteriorSun::WindowEntries::kCascades];
 	};
 	struct RaymarchBlock
@@ -149,7 +154,7 @@ namespace
 		Handle depthSampler, previousSampler, volumeSampler, noiseGradientSampler, motionVectorsSampler, previousDepthSampler;
 		ShaderBindings::Latch constants;
 	};
-	static_assert(sizeof(NoiseBlock) == 12 && sizeof(GenerateBlock) == 80 && sizeof(RaymarchBlock) == 12 && sizeof(BlurBlock) == 36 && sizeof(ApplyBlock) == 72);
+	static_assert(sizeof(NoiseBlock) == 12 && sizeof(GenerateBlock) == 68 && sizeof(WindowGenerateBlock) == 80 && sizeof(RaymarchBlock) == 12 && sizeof(BlurBlock) == 36 && sizeof(ApplyBlock) == 72);
 
 	/** @brief An engine sampler by its shadow state address and filter modes. */
 	struct SamplerModes
@@ -302,6 +307,7 @@ namespace
 		rhi::Format outputFormat = rhi::Format::Unknown;
 		// The feature is off, so it is the engine's own VL: no feature define, no Terrain or Cloud Shadows input, the engine's volume size.
 		bool vanilla = false;
+		bool windows = false;  // the generate reads Interior Sun's window entry maps (INTERIOR_SUN_WINDOWS)
 		// Taken at a graph build, because the engine fills its table after CS's Setup.
 		std::map<SamplerModes, org::OwnedDescriptorBinding> samplers;
 		// The null descriptor, which the generate reads for the clouds' shadow volume and mean while they are not on the graph.
@@ -790,13 +796,17 @@ struct ORGVolumetricLighting::Impl
 				                         AnchorPasses::Bind::Handle(fixed->null.index);
 			};
 			const auto cloud = [&](const std::string& a_id) { return a_id.empty() ? AnchorPasses::Bind::Handle(fixed->null.index) : AnchorPasses::Bind::Published(a_id); };
+			std::vector<AnchorPasses::Bind> bindings{ AnchorPasses::Bind::Shared(), samplers[0], samplers[1], samplers[2], AnchorPasses::Bind::SrvArray(shared->shadowmap),
+				AnchorPasses::Bind::SrvArray(shared->shadowmapVL), AnchorPasses::Bind::Srv(fixed->noiseVolume->Graph()), AnchorPasses::Bind::Uav(*twin),
+				AnchorPasses::Bind::Latch(offsetof(LatchData, generate)), feature(shared->shadowHeights), feature(shared->cloudShadows), cloud(cloudIds[0]),
+				cloud(cloudIds[1]) };
+			if (fixed->windows)
+				for (std::uint32_t c = 0; c < DCLF::Integrations::InteriorSun::WindowEntries::kCascades; ++c)
+					bindings.push_back(window(c));
 			return MakeStep(*shared, kGenerateEntry, "generate", [&](AnchorPasses::Builder& a_builder) {
 				a_builder.Add(AnchorPasses::Dispatch{ .name = "generate",
 					.program = fixed->generate.Get(),
-					.bindings = { AnchorPasses::Bind::Shared(), samplers[0], samplers[1], samplers[2], AnchorPasses::Bind::SrvArray(shared->shadowmap),
-						AnchorPasses::Bind::SrvArray(shared->shadowmapVL), AnchorPasses::Bind::Srv(fixed->noiseVolume->Graph()), AnchorPasses::Bind::Uav(*twin),
-						AnchorPasses::Bind::Latch(offsetof(LatchData, generate)), feature(shared->shadowHeights), feature(shared->cloudShadows),
-						cloud(cloudIds[0]), cloud(cloudIds[1]), window(0), window(1), window(2) },
+					.bindings = bindings,
 					.gate = kGenerateEntry });
 			});
 		});
@@ -1206,6 +1216,7 @@ void ORGVolumetricLighting::Setup()
 
 		// Same defines as the D3D11 builds. With the feature off the engine's shaders get no feature define.
 		fixed->vanilla = !FeatureOn();
+		fixed->windows = !fixed->vanilla && globals::features::interiorSun.HasShaderDefine(RE::BSShader::Type::ImageSpace) && globals::features::interiorSun.loaded;
 		auto defines = fixed->vanilla ? std::vector<std::pair<std::string, std::string>>{} : FeatureDefines();
 		auto computeDefines = defines;
 		computeDefines.emplace_back("CSHADER", "");
@@ -1214,7 +1225,7 @@ void ORGVolumetricLighting::Setup()
 				ComputeProgram::Desc{ .source = a_source, .constantWords = a_words, .defines = AnchorPasses::Defines(computeDefines) });
 		};
 		fixed->noise = compute("ISPerlinNoiseCS.hlsl", ShaderBindings::Words<NoiseBlock>());
-		fixed->generate = compute("ISVolumetricLightingGenerateCS.hlsl", ShaderBindings::Words<GenerateBlock>());
+		fixed->generate = compute("ISVolumetricLightingGenerateCS.hlsl", fixed->windows ? ShaderBindings::Words<WindowGenerateBlock>() : ShaderBindings::Words<GenerateBlock>());
 		fixed->raymarch = compute("ISVolumetricLightingRaymarchCS.hlsl", ShaderBindings::Words<RaymarchBlock>());
 		fixed->blurH = compute("ISVolumetricLightingBlurHCS.hlsl", ShaderBindings::Words<BlurBlock>());
 		fixed->blurV = compute("ISVolumetricLightingBlurVCS.hlsl", ShaderBindings::Words<BlurBlock>());

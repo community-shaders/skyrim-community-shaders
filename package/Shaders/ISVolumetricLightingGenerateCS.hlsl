@@ -14,6 +14,15 @@ struct VolumetricLightingGenerateConstants
 	float4 Rows[25];
 };
 
+// Interior Sun's window entry maps, one per sun cascade (Common/WindowShadow.hlsli).
+#	if defined(INTERIOR_SUN_WINDOWS)
+#		define VL_GENERATE_WINDOW_ENTRIES(X)              \
+			X(SRV, Texture2D<float>, WindowEntriesNear, 75) \
+			X(SRV, Texture2D<float>, WindowEntriesFar, 104) \
+			X(SRV, Texture2D<float>, WindowEntriesDistant, 107)
+#	else
+#		define VL_GENERATE_WINDOW_ENTRIES(X)
+#	endif
 #	define VL_GENERATE_RESOURCES(X)                                                        \
 		X(SHARED, ConstantBuffer, Shared, 0)                                               \
 		X(SAMPLER, SamplerState, ShadowmapSampler, 0)                                      \
@@ -28,9 +37,7 @@ struct VolumetricLightingGenerateConstants
 		X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)                             \
 		X(EXTERN, Texture3D<float>, TexShadowVolume, 112)                                  \
 		X(EXTERN, Texture2D<float4>, MeanProfile, 69)                                      \
-		X(SRV, Texture2D<float>, WindowEntriesNear, 75)                                    \
-		X(SRV, Texture2D<float>, WindowEntriesFar, 104)                                    \
-		X(SRV, Texture2D<float>, WindowEntriesDistant, 107)                                \
+		VL_GENERATE_WINDOW_ENTRIES(X)                                                      \
 		X(UNREAD, Texture2D<float4>, DepthTexture, 17)                                     \
 		X(UNREAD, Texture2D<float2>, SharedShadowMap, 18)                                  \
 		X(UNREAD, Texture2D<float4>, EnvIBLTexture, 76)                                    \

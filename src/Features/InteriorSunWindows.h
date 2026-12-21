@@ -18,6 +18,12 @@ namespace RE
 namespace InteriorSunWindows
 {
 	/**
+	 * @brief Any thread. Whether the sun shines through mapped windows and detected openings, in every mode: only with
+	 * CS_INTERIOR_SUN_WINDOWS=1. Without it nothing of either exists, and the shaders have no INTERIOR_SUN_WINDOWS.
+	 */
+	bool Wanted();
+
+	/**
 	 * @brief A property's rule code, 5 bits: 0 for no rule, 1 and 2 for any rule without mesh lists (2 is transmitOnly), 3 to 29
 	 * for one rule with mesh lists each, and 30 and 31 for the listed rules past those (31 is transmitOnly), which share a code.
 	 */

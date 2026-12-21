@@ -3,6 +3,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 #include "InteriorSunOpenings.h"
+#include "InteriorSunWindows.h"
 #include "RE/B/BSVolumetricLightingRenderData.h"
 #include "State.h"
 #include "Utils/Serialize.h"
@@ -127,7 +128,7 @@ void InteriorSun::PostPostLoad()
 {
 	Snapshot::RegisterCapture(&InteriorSun::Capture);
 	InstallWindowGlowHooks();
-	stl::write_vfunc<0x25, StartShadowCamera>(RE::VTABLE_BSShaderAccumulator[0]);
+	InstallWindowShadowHooks();
 	stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
 
 	// Hooks and patch to enable directional lighting for interiors
@@ -225,7 +226,7 @@ void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dir
 
 	// The cull's own cell decides, not isInteriorWithSun: in native the render side sets that from the snapshot it draws.
 	if (cell && IsInteriorWithSun(cell) && !jobArrays.empty()) {
-		if (singleton.settings.DetectOpenings)
+		if (singleton.settings.DetectOpenings && InteriorSunWindows::Wanted())
 			singleton.ExtendOpeningDepth(cell, *dirLight);
 		if (singleton.settings.StabilizeShadows && !singleton.sunFitHoldsCascades)
 			singleton.StabilizeCascades(*dirLight);

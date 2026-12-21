@@ -51,6 +51,8 @@ namespace DCLF::Integrations::InteriorSun
 
 		void Install(Api::InstallContext& a_context)
 		{
+			if (!InteriorSunWindows::Wanted())
+				return;
 			::DCLF::Features::Shadows::Native::SetSunCascadeHold(&HoldCascades);
 			a_context.RegisterPropertyBits({ .name = "window rule", .bits = kPaneRule, .capture = &CaptureRule });
 			// Class 0 for a node without a reference: what a mesh no list names passes, as Interior Sun's glow test reads it.

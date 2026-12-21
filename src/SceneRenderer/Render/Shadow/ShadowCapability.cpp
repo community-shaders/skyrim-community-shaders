@@ -120,8 +120,10 @@ namespace SceneRenderer
 			ApplySunWindowClip(false);
 		shadowPlacements = std::move(placements);
 		sunWindowTwins.clear();
+		// Only a feature with caster clip textures ever clips, so without one no twin exists.
+		const bool clips = !Extensions::SunCasterClipIds().empty();
 		for (const auto& placement : shadowPlacements) {
-			if (placement.modeIndex != kSunShadowMode)
+			if (!clips || placement.modeIndex != kSunShadowMode)
 				continue;
 			auto pair = std::ranges::find(sunWindowTwins, placement.rasterState, &SunWindowTwin::plain);
 			if (pair == sunWindowTwins.end())

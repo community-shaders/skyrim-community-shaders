@@ -1,4 +1,5 @@
 #pragma once
+#include "InteriorSunWindows.h"
 #include "ShaderCache.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameSnapshot.h"
@@ -33,6 +34,12 @@ public:
 	virtual void PostPostLoad() override;
 	/** @brief Updates the interior sun state based on the current cell during the early prepass. */
 	virtual void EarlyPrepass() override;
+	/** @brief INTERIOR_SUN_WINDOWS, while the window shadows are on (InteriorSunWindows::Wanted). Utility takes it from the shader cache. */
+	std::string_view GetShaderDefineName() override { return InteriorSunWindows::Wanted() ? "INTERIOR_SUN_WINDOWS" : ""; }
+	bool HasShaderDefine(RE::BSShader::Type a_type) override
+	{
+		return InteriorSunWindows::Wanted() && (a_type == RE::BSShader::Type::Lighting || a_type == RE::BSShader::Type::ImageSpace);
+	}
 	/** @brief Declares Drawcall Limit Fix's window entry maps on the render graph. */
 	void SetupResources() override;
 	bool WantsPreShadowMapsHook() const override { return true; }
@@ -203,6 +210,8 @@ private:
 	/** @brief Refits each ortho sun cascade to a sun-fixed basis and a held, texel-snapped extent, so its texels stay put in the world while the camera moves. */
 	void StabilizeCascades(RE::BSShadowDirectionalLight& light);
 	void InstallWindowGlowHooks();
+	/** @brief The shadow camera hook, which only the window shadows need. */
+	void InstallWindowShadowHooks();
 
 	enum class CellFlagExt : uint16_t
 	{

@@ -1,6 +1,17 @@
 #ifndef WINDOW_SHADOW_HLSLI
 #define WINDOW_SHADOW_HLSLI
 
+#if (defined(CS_ORG_BINDLESS) || defined(DCLF_BINDLESS)) && !defined(INTERIOR_SUN_WINDOWS)
+// The render graph's builds without window shadows (CS_INTERIOR_SUN_WINDOWS off): there are no window entry maps, and t75, t104, t107
+// and t108 are other resources there. Every cascade reads as an unwritten map does in D3D11: inactive, and fully visible.
+namespace WindowShadow
+{
+	bool Active(uint cascade) { return false; }
+	bool AnyActive() { return false; }
+	float Visibility(uint cascade, float3 positionLS, bool filtered = true) { return 1; }
+	float ActiveVisibility(uint cascade, float3 positionLS, bool filtered = true) { return 0; }
+}
+#else
 // The window entry maps' declarations, by build:
 // - D3D11: the receivers on t75, t104 and t107 and the caster entries on t108. Slots no other shader declares: the receiver entries
 //   stay bound to PS and CS from the end of the shadow maps until the next frame's shadow maps.
@@ -15,13 +26,9 @@
 #if !defined(CS_ORG_BINDLESS) && !defined(DCLF_BINDLESS)
 #	define WINDOW_SHADOW_RECEIVERS
 #	define WINDOW_SHADOW_CASTER_REGISTER
-namespace WindowShadow
-{
-	Texture2D<float> NearEntry : register(t75);
-	Texture2D<float> FarEntry : register(t104);
-	Texture2D<float> DistantEntry : register(t107);
-	Texture2D<float> CasterEntry : register(t108);
-}
+// An unwritten map.
+#	define WINDOW_ENTRIES_MISSING(width) width == 0
+#	define WINDOW_ENTRIES_WRITTEN(width) width != 0
 #elif defined(DCLF_BINDLESS) && defined(WINDOW_SHADOW_FRAME_TEXTURES)
 #	define WINDOW_SHADOW_RECEIVERS
 namespace WindowShadow
@@ -47,9 +54,20 @@ namespace WindowShadow
 	static Texture2D<float> DistantEntry = WindowEntriesDistant;
 }
 #endif
+#if !defined(WINDOW_ENTRIES_MISSING)
+#	define WINDOW_ENTRIES_MISSING(width) width <= 1
+#	define WINDOW_ENTRIES_WRITTEN(width) width > 1
+#endif
 
 namespace WindowShadow
 {
+#if defined(WINDOW_SHADOW_CASTER_REGISTER)
+	Texture2D<float> NearEntry : register(t75);
+	Texture2D<float> FarEntry : register(t104);
+	Texture2D<float> DistantEntry : register(t107);
+	Texture2D<float> CasterEntry : register(t108);
+#endif
+
 	static const uint CoverageLevels = 15u;
 	static const uint OpenCoverageMask = (CoverageLevels << 1u) | 1u;
 	static const uint TransmitOnlyBit = OpenCoverageMask + 1u;
@@ -98,12 +116,21 @@ namespace WindowShadow
 		return (asuint(entry) & TransmitOnlyBit) != 0u || ReachesPane(depth, entry);
 	}
 
+#if defined(WINDOW_SHADOW_CASTER_REGISTER)
+	void ClipSunwardCaster(float2 rasterPosition, float casterDepth)
+	{
+		float entry = CasterEntry.Load(int3(int2(rasterPosition.xy), 0));
+		if (!KeepCaster(casterDepth, entry))
+			discard;
+	}
+#else
 	void ClipSunwardCaster(Texture2D<float> casterEntries, float2 rasterPosition, float casterDepth)
 	{
 		float entry = casterEntries.Load(int3(int2(rasterPosition.xy), 0));
 		if (!KeepCaster(casterDepth, entry))
 			discard;
 	}
+#endif
 
 	float TexelVisibility(Texture2D<float> entries, int2 texel, float receiver)
 	{
@@ -115,7 +142,7 @@ namespace WindowShadow
 	{
 		uint width, height;
 		entries.GetDimensions(width, height);
-		if (width <= 1)
+		if (WINDOW_ENTRIES_MISSING(width))
 			return 1;
 		float2 texel = positionLS.xy * float2(width, height);
 		float receiver = Encode(positionLS.z, false);
@@ -135,13 +162,6 @@ namespace WindowShadow
 				visibility += weightX[asuint(x)] * weightY[asuint(y)] * TexelVisibility(entries, base + int2(x - 1, y - 1), receiver);
 		return visibility / 9.0;
 	}
-
-#if defined(WINDOW_SHADOW_CASTER_REGISTER)
-	void ClipSunwardCaster(float2 rasterPosition, float casterDepth)
-	{
-		ClipSunwardCaster(CasterEntry, rasterPosition, casterDepth);
-	}
-#endif
 
 #if defined(WINDOW_SHADOW_RECEIVERS)
 	float Visibility(uint cascade, float3 positionLS, bool filtered = true)
@@ -166,7 +186,7 @@ namespace WindowShadow
 			FarEntry.GetDimensions(width, height);
 		else
 			DistantEntry.GetDimensions(width, height);
-		return width > 1;
+		return WINDOW_ENTRIES_WRITTEN(width);
 	}
 #else
 	float Visibility(uint cascade, float3 positionLS, bool filtered = true) { return 1; }
@@ -185,4 +205,5 @@ namespace WindowShadow
 		return Active(cascade) ? Visibility(cascade, positionLS, filtered) : 0;
 	}
 }
+#endif  // no INTERIOR_SUN_WINDOWS
 #endif

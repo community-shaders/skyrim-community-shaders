@@ -1,4 +1,4 @@
-# Interior Sun's mapped windows in Dragonsreach: a test plugin (data/isw-dragonsreach) gives the cell the sky lighting and
+# Interior Sun's mapped windows (off by default, CS_INTERIOR_SUN_WINDOWS=1 turns them on) in Dragonsreach: a test plugin (data/isw-dragonsreach) gives the cell the sky lighting and
 # sunlight shadow flags Interior Sun needs, and a test rule there maps Whiterun's window texture to a lattice mask, so the sun
 # reaches the hall only through those panes. Time stopped at 13:00 in clear weather, shots of the hall
 # and of the wall the sun reaches, each with its shadow mask and the
@@ -9,6 +9,9 @@
 
 [game]
 data_files = ["isw-dragonsreach"]
+
+[env]
+CS_INTERIOR_SUN_WINDOWS = "1"
 
 [run]
 timeout_s = 420

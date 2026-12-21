@@ -19,6 +19,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include "Utils/Game.h"
+#include "Utils/Switches.h"
 
 #define I18N_KEY_PREFIX "feature.interior_sun."
 
@@ -670,6 +671,12 @@ void InteriorSun::InstallWindowGlowHooks()
 	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
 }
 
+void InteriorSun::InstallWindowShadowHooks()
+{
+	if (InteriorSunWindows::Wanted())
+		stl::write_vfunc<0x25, StartShadowCamera>(RE::VTABLE_BSShaderAccumulator[0]);
+}
+
 void InteriorSun::LoadWindowTextures()
 {
 	auto path = Util::PathHelpers::GetCommunityShaderPath() / "InteriorSun" / "InteriorSunWindows.json";
@@ -725,12 +732,14 @@ void InteriorSun::LoadWindowTextures()
 		windows.masks.emplace(key, std::move(rule));
 	}
 	logger::info("[Interior Sun] Loaded {} window texture mappings", windows.masks.size());
-	IndexWindowRules();
+	if (InteriorSunWindows::Wanted())
+		IndexWindowRules();
 }
 
 void InteriorSun::SetupResources()
 {
-	DCLF::Integrations::InteriorSun::WindowEntries::Setup();
+	if (InteriorSunWindows::Wanted())
+		DCLF::Integrations::InteriorSun::WindowEntries::Setup();
 }
 
 void InteriorSun::IndexWindowRules()
@@ -833,6 +842,12 @@ void InteriorSun::IndexWindowRules()
 
 namespace InteriorSunWindows
 {
+	bool Wanted()
+	{
+		static const bool wanted = Switches::On("CS_INTERIOR_SUN_WINDOWS");
+		return wanted;
+	}
+
 	std::uint32_t RuleCode(const RE::BSShaderProperty& a_property)
 	{
 		if (windows.masks.empty() || !a_property.material)
@@ -920,6 +935,8 @@ void InteriorSun::PreShadowMaps()
 	auto cell = globals::game::tes ? globals::game::tes->interiorCell : nullptr;
 	if (IsInteriorWithSun(cell))
 		ApplyInteriorShadowDistance();
+	if (!InteriorSunWindows::Wanted())
+		return;
 	// The graph modes' window maps are Drawcall Limit Fix's (DCLF::Integrations::InteriorSun::WindowEntries), so the scan and the
 	// window rasterization here run on D3D11 only.
 	if ((windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() ||
@@ -1001,6 +1018,8 @@ bool InteriorSun::ShouldSkipRenderPass(const RE::BSRenderPass* pass)
 
 void InteriorSun::PostShadowMaps()
 {
+	if (!InteriorSunWindows::Wanted())
+		return;
 	auto* preview = windows.preview.get();
 	if (preview)
 		for (auto& cascade : preview->cascades)
