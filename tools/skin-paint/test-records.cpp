@@ -102,6 +102,30 @@ int main()
 	io.load(&io);
 	assert(edit.saved == expected);
 
+	// Version 2 survives a realignment after load. No runtime token enters the record.
+	io.revert(&io);
+	const auto texture = TintTexture("paint/red.dds");
+	edit.setMasks({ { { 7, 0 }, TintSlot{ 3, 123, 7, texture } } });
+	edit.begin(7, 0);
+	edit.update(24, 100);
+	assert(edit.finish(true) && edit.confirmTint({ { { 7, 0 }, TintSlot{ 3, 123, 7, texture } } }));
+	io.records.clear();
+	io.next = 0;
+	io.save(&io);
+	assert(io.records.size() == 1 && io.records[0].version == 2 && io.records[0].bytes.size() == 16);
+	io.revert(&io);
+	io.load(&io);
+	edit.setMasks({ { { 7, 0 }, TintSlot{ 9, 456, 7, texture } }, { { 1, 0 }, TintSlot{ 3, 789, 1, texture } } });
+	assert(edit.effective().size() == 1 && edit.effective().at({ Part::Tint, 9 }).metallic == 100);
+	const auto valid = io.records.front();
+	for (int index : { 8, 10, 12, 13, 14, 15 }) {
+		io.records[0] = valid;
+		io.records[0].bytes[index] = index == 10 ? 0 : 255;
+		io.next = 0;
+		io.load(&io);
+		assert(edit.saved.empty());
+	}
+
 	// Invalid and unrelated records must not block later handlers.
 	static unsigned loaded = 0;
 	assert(Serialization::Register({ 42, [](auto*) {}, [](auto*, uint32_t, uint32_t) { ++loaded; }, [] {} }));

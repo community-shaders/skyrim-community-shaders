@@ -7,8 +7,76 @@
 
 using namespace SkinPaint;
 
+static void TestTintIdentity()
+{
+	const auto red = TintTexture("Textures\\Paint\\Red.dds");
+	const auto blue = TintTexture("paint/blue.dds");
+	assert(red == TintTexture("paint/red.DDS") && red != blue);
+	const TintKey first{ 7, 0 }, second{ 7, 1 };
+	auto pair = [&](bool swap, bool duplicate) -> TintSlots {
+		return {
+			{ first, TintSlot{ 3, swap ? 22u : 11u, 7, swap && !duplicate ? blue : red } },
+			{ second, TintSlot{ 8, swap ? 11u : 22u, 7, !swap && !duplicate ? blue : red } }
+		};
+	};
+	const LayerID left{ Part::Tint, 3 }, right{ Part::Tint, 8 };
+	for (bool duplicate : { false, true }) {
+		EditSession e;
+		e.setMasks(pair(false, duplicate));
+		for (int i = 0; i < 2; ++i) {
+			e.begin(7, i);
+			e.update(20 + i, 80 - i);
+			assert(e.finish(true) && e.confirmTint(pair(false, duplicate)));
+		}
+		assert(e.begin(7, 0) == 20 * 101 + 80);
+		e.update(99, 99);
+		assert(e.finish(true));
+		assert(!e.confirmTint(pair(true, duplicate)));
+		assert(e.effective().at(left).roughness == 21 && e.effective().at(right).roughness == 20);
+
+		e.begin(7, 0);
+		e.resetMaterial();
+		assert(e.setMasks(pair(false, duplicate)));
+		assert(!e.setMasks(pair(false, duplicate)) && !e.finish(true));
+		assert(e.effective().at(left).roughness == 20 && e.effective().at(right).roughness == 21);
+		const auto json = Presets::Json::parse(Presets::Encode(e.saved));
+		assert(json.at("version") == 2);
+		EditSession restored;
+		restored.saved = Presets::Decode({ { Presets::key, json } });
+		assert(restored.saved == e.saved);
+		restored.setMasks(pair(!duplicate, duplicate));
+		assert(restored.effective().at(left).roughness == (duplicate ? 20 : 21));
+
+		e.setMasks({ { first, TintSlot{ 3, 22, 7, duplicate ? red : blue } } });
+		assert(e.effective().size() == 1 && e.effective().at(left).roughness == 21);
+		e.setMasks({ { { 8, 0 }, TintSlot{ 3, 22, 8, red } } });
+		assert(e.effective().empty() && !e.saved.empty());
+	}
+
+	EditSession legacy;
+	legacy.saved[left] = { 17, 81 };
+	legacy.setMasks(pair(false, false));
+	assert(legacy.saved.begin()->first.bound() && HasConfiguredTints(legacy.saved));
+	legacy.begin(7, 0);
+	legacy.update(12, 33);
+	auto absent = pair(false, false);
+	absent.at(first).binding.texture = 0;
+	assert(!legacy.setMasks(absent));
+	assert(legacy.finish(true) && legacy.confirmTint(pair(false, false)));
+	legacy.setMasks({ { first, TintSlot{ 8, 33, 7, red } }, { { 4, 0 }, TintSlot{ 3, 44, 4, red } } });
+	assert(!legacy.effective().contains(left) && legacy.effective().at(right).roughness == 12);
+	legacy.begin(7, 0);
+	legacy.resetMaterial();
+	assert(legacy.finish(true));
+	assert(!legacy.confirmTint({ { first, TintSlot{ 8, 99, 7, red } } }));
+	assert(legacy.saved.size() == 1);
+	assert(!LayerID::parse("Tint [7:0000000000000001:1:1]"));
+	assert(!LayerID::parse("Tint [15:0000000000000001:0:1]"));
+}
+
 int main(int argc, char** argv)
 {
+	TestTintIdentity();
 	EditSession editor;
 	assert(editor.begin(128, 0) == EditSession::unsupported);
 	assert(editor.begin(7, 0) == EditSession::mappingPending);

@@ -17,6 +17,7 @@ namespace SkinPaint
 	{
 		bool Install();
 		bool IsOpen();
+		void NotifyTintChange();
 		void Schedule(uint64_t now);
 	}
 }

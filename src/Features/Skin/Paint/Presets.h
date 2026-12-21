@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Layers.h"
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -33,7 +34,9 @@ namespace SkinPaint::Presets
 	}
 	inline std::string Encode(const Materials& layers)
 	{
-		std::string out = R"({"version":1,"layers":{)";
+		Check(layers.size() <= 36864, "Too many paint layers");
+		const bool bound = std::any_of(layers.begin(), layers.end(), [](const auto& entry) { return entry.first.bound(); });
+		std::string out = bound ? R"({"version":2,"layers":{)" : R"({"version":1,"layers":{)";
 		bool first = true;
 		for (auto& [layer, v] : layers) {
 			Check(layer.editable() && unsigned(v.roughness) <= 100 && unsigned(v.metallic) <= 100, "Invalid layer");
@@ -57,12 +60,13 @@ namespace SkinPaint::Presets
 		if (!root.contains(key))
 			return values;
 		const auto& pm = root.at(key);
-		Check(pm.at("version") == 1, "Unsupported preset extension");
+		const bool v2 = pm.at("version") == 2;
+		Check(v2 || pm.at("version") == 1, "Unsupported preset extension");
 		const auto& layers = pm.at("layers");
 		Check(layers.is_object() && layers.size() <= 36864, "Invalid layer map");
 		for (auto& [id, v] : layers.items()) {
 			auto layer = LayerID::parse(id);
-			Check(layer && layer->editable(), "Unknown layer name");
+			Check(layer && layer->editable() && (v2 || !layer->bound()), "Unknown layer name");
 			Check(values.emplace(*layer, Material{ Amount(v.at("roughness")), Amount(v.at("metallic")) }).second,
 				"Duplicate material layer");
 		}

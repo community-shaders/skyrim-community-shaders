@@ -34,7 +34,7 @@ namespace SkinPaint
 			return list;
 		}
 
-		constexpr size_t tintTypeCount = 256;
+		constexpr size_t tintTypeCount = 15;
 		TintSlots MapTints(const auto* list)
 		{
 			TintSlots lookup;
@@ -47,8 +47,9 @@ namespace SkinPaint
 					auto type = static_cast<unsigned>(tint->type.underlying());
 					if (type >= counts.size())
 						continue;
-					LayerID id{ Part::Tint, i };
-					lookup[{ int(type), counts[type]++ }] = id;
+					const char* name = tint->texture ? tint->texture->textureName.c_str() : nullptr;
+					lookup.emplace(TintKey{ int(type), counts[type]++ },
+						TintSlot{ i, reinterpret_cast<uintptr_t>(tint), static_cast<uint8_t>(type), TintTexture(name ? name : "") });
 				}
 			}
 			return lookup;
@@ -63,15 +64,22 @@ namespace SkinPaint
 				dirty = true;
 				return;
 			}
-			Snapshot data;
-			{
-				std::scoped_lock lock(guard);
-				data.settings = edit.effective();
-				data.hasConfiguredTints = HasConfiguredTints(data.settings);
-			}
 			auto* list = PlayerTints(pc);
 			auto lookup = MapTints(list);
-			if (data.hasConfiguredTints && !lookup.empty()) {
+			Snapshot data;
+			bool notify;
+			{
+				std::scoped_lock lock(guard);
+				if (epoch != world)
+					return;
+				notify = edit.setMasks(std::move(lookup));
+				data.settings = edit.effective();
+				// An unmatched binding may become available after a race change.
+				data.hasConfiguredTints = HasConfiguredTints(edit.saved) || HasConfiguredTints(data.settings);
+			}
+			if (notify)
+				Picker::NotifyTintChange();
+			if (list && HasConfiguredTints(data.settings)) {
 				auto value = data.settings.lower_bound({ Part::Tint, 0 });
 				for (; value != data.settings.end() && value->first.part == Part::Tint; ++value) {
 					const auto slot = value->first.slot;
@@ -105,13 +113,6 @@ namespace SkinPaint
 			std::scoped_lock lock(guard);
 			if (epoch != world)
 				return;
-			if (edit.setMasks(std::move(lookup))) {
-				// Never publish a draft built against the previous mapping.
-				data.settings = edit.saved;
-				data.hasConfiguredTints = HasConfiguredTints(data.settings);
-				data.tints.clear();
-				dirty = true;
-			}
 			next = std::move(data);
 			changed = true;
 		}

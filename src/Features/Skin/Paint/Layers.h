@@ -1,6 +1,5 @@
 #pragma once
-#include "LayerID.h"
-#include <map>
+#include "TintSlots.h"
 
 namespace SkinPaint
 {
@@ -10,13 +9,11 @@ namespace SkinPaint
 		bool operator==(const Material&) const = default;
 	};
 	using Materials = std::map<LayerID, Material>;
-	using TintKey = std::pair<int, int>;
-	using TintSlots = std::map<TintKey, LayerID>;
 
 	inline bool HasConfiguredTints(const Materials& settings)
 	{
-		const auto first = settings.lower_bound({ Part::Tint, 0 });
-		return first != settings.end() && first->first.part == Part::Tint;
+		// Tint is ordered after the geometry parts, including bound slot zero.
+		return !settings.empty() && settings.rbegin()->first.part == Part::Tint;
 	}
 
 	// The menu indexes tints by type. The player stores all tints in one array.
@@ -33,26 +30,62 @@ namespace SkinPaint
 		struct TintCommit
 		{
 			TintKey key;
-			LayerID expected;
+			TintSlot expected;
 			std::optional<Material> value;  // Empty for Reset Material.
 		};
 		std::optional<TintCommit> pending;
 		std::optional<TintKey> selectedTint;
 		TintSlots masks;
 
+		LayerID binding() const
+		{
+			return selectedTint ? masks.at(*selectedTint).binding : *id;
+		}
+
+		void remap(const std::map<LayerID, LayerID>& moves)
+		{
+			// Extract every source before insertion so a swap cannot overwrite
+			// either material. No physical indices are used for bound values.
+			Materials moved;
+			for (const auto& [from, to] : moves)
+				if (auto item = saved.extract(from); item)
+					moved.emplace(to, item.mapped());
+			for (const auto& [to, value] : moved)
+				saved.insert_or_assign(to, value);
+
+			// Version 1 knows only the old array index. Bind it once when its
+			// slot first becomes available, without replacing a newer record.
+			for (const auto& [key, slot] : masks) {
+				if (!slot.binding.bound())
+					continue;
+				if (auto item = saved.extract(slot.physical); item)
+					saved.try_emplace(slot.binding, item.mapped());
+			}
+		}
+
 	public:
-		// The absolute slot is valid only while this exact picker key still maps to it.
-		// Ignore unrelated changes, but cancel a remapped draft before it can be saved.
 		bool setMasks(TintSlots lookup)
 		{
+			const auto moves = BindTints(lookup, masks);
 			if (lookup == masks)
 				return false;
-			masks.swap(lookup);
-			if (selectedTint && resolve(selectedTint->first, selectedTint->second) != id) {
+			auto changed = [&](TintKey key, const TintSlot& expected) {
+				auto it = lookup.find(key);
+				return it == lookup.end() || !expected.sameTarget(it->second);
+			};
+			bool notify = false;
+			if (selectedTint && changed(*selectedTint, masks.at(*selectedTint))) {
+				notify = preview.has_value() || removing;
 				finish(false);
-				return true;
 			}
-			return false;
+			if (pending && changed(pending->key, pending->expected)) {
+				pending.reset();
+				notify = true;
+			}
+			masks.swap(lookup);
+			if (HasConfiguredTints(saved))
+				remap(moves);
+			return notify;
 		}
 
 		std::optional<LayerID> resolve(int type, int slot) const
@@ -64,7 +97,7 @@ namespace SkinPaint
 			if (type < 0 || type > 14)
 				return {};
 			auto it = masks.find({ type, slot });
-			return it != masks.end() ? it->second : std::optional<LayerID>{};
+			return it != masks.end() ? it->second.physical : std::optional<LayerID>{};
 		}
 		int begin(int type, int slot)
 		{
@@ -78,7 +111,7 @@ namespace SkinPaint
 				return type >= 0 && type <= 14 ? mappingPending : unsupported;
 			if (id->part == Part::Tint)
 				selectedTint = TintKey{ type, slot };
-			auto it = saved.find(*id);
+			auto it = saved.find(binding());
 			Material v = it == saved.end() ? Material{} : it->second;
 			return v.roughness * 101 + v.metallic;
 		}
@@ -109,7 +142,7 @@ namespace SkinPaint
 		{
 			const bool verify = accept && selectedTint && id && (preview || removing);
 			if (verify)
-				pending = TintCommit{ *selectedTint, *id, preview };
+				pending = TintCommit{ *selectedTint, masks.at(*selectedTint), preview };
 			else if (accept && !selectedTint)
 				apply(saved);
 			selectedTint.reset();
@@ -123,15 +156,15 @@ namespace SkinPaint
 		{
 			if (!pending)
 				return false;
-			const auto change = *pending;
-			pending.reset();
 			setMasks(std::move(live));
-			if (resolve(change.key.first, change.key.second) != change.expected)
+			if (!pending)
 				return false;
-			if (change.value)
-				saved[change.expected] = *change.value;
+			const auto layer = masks.at(pending->key).binding;
+			if (pending->value)
+				saved[layer] = *pending->value;
 			else
-				saved.erase(change.expected);
+				saved.erase(layer);
+			pending.reset();
 			return true;
 		}
 		void invalidate()
@@ -142,7 +175,13 @@ namespace SkinPaint
 		}
 		Materials effective() const
 		{
-			Materials result = saved;
+			Materials result;
+			for (const auto& [layer, value] : saved)
+				if (layer.part != Part::Tint)
+					result.emplace(layer, value);
+			for (const auto& [key, slot] : masks)
+				if (auto it = saved.find(slot.binding); it != saved.end())
+					result.emplace(slot.physical, it->second);
 			apply(result);
 			return result;
 		}

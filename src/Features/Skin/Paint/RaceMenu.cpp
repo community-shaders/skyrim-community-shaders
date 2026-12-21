@@ -18,6 +18,11 @@ namespace SkinPaint
 		std::atomic_uint generation{}, attempts{};
 		constexpr const char* panelsPath = "_root.RaceSexMenuBaseInstance.RaceSexPanelsInstance";
 
+		void NotifyTintChange()
+		{
+			RE::DebugMessageBox(T("feature.skin.paint_tint_changed", "The tint layer changed. Reopen the color picker and try again."));
+		}
+
 		// The UI can accept between two collections. Check the player's array
 		// on the game thread, even if skin rendering has since been disabled.
 		void ConfirmTint()
@@ -29,7 +34,7 @@ namespace SkinPaint
 			dirty = true;
 			lock.unlock();
 			if (!applied)
-				RE::DebugMessageBox(T("feature.skin.paint_tint_changed", "The tint layer changed. Reopen the color picker and try again."));
+				NotifyTintChange();
 		}
 
 		class Bridge final : public RE::GFxFunctionHandler

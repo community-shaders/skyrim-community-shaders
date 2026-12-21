@@ -27,13 +27,29 @@ namespace SkinPaint
 		Part part;
 		unsigned slot;
 		bool spell = false;
+		// A legacy tint uses the absolute index. A bound tint uses the
+		// occurrence within its type and texture, independent of array order.
+		static constexpr uint8_t unbound = 0xff;
+		uint8_t tintType = unbound;
+		uint16_t groupSize = 0;
+		uint64_t texture = 0;
+		bool bound() const { return part == Part::Tint && tintType != unbound; }
 		auto operator<=>(const LayerID&) const = default;
 
 		// Geometry classification also covers hair and slots outside the picker range.
-		bool editable() const { return slot <= 4095 && (part <= Part::Face || (part == Part::Tint && !spell)); }
+		bool editable() const
+		{
+			if (slot > 4095)
+				return false;
+			if (bound())
+				return !spell && tintType <= 14 && slot < groupSize && groupSize <= 4096;
+			return groupSize == 0 && tintType == unbound && texture == 0 && (part <= Part::Face || (part == Part::Tint && !spell));
+		}
 
 		std::string name() const
 		{
+			if (bound())
+				return std::format("Tint [{}:{:016x}:{}:{}]", tintType, texture, slot, groupSize);
 			if (part == Part::Tint)
 				return std::format("Tint [{}]", slot);
 			return std::format("{} [{}Ovl{}]", parts.at(static_cast<size_t>(part)), spell ? "S" : "", slot);
@@ -62,6 +78,25 @@ namespace SkinPaint
 				if (!spell && (digits.size() < 3 || _strnicmp(digits.data(), "Ovl", 3)))
 					return {};
 				digits.remove_prefix(spell ? 4 : 3);
+			}
+			if (part == Part::Tint && digits.contains(':')) {
+				unsigned type{}, occurrence{};
+				uint64_t asset{};
+				const auto end = digits.data() + digits.size();
+				auto [a, e1] = std::from_chars(digits.data(), end, type);
+				if (e1 != std::errc{} || type > 14 || end - a < 19 || *a != ':' || a[17] != ':')
+					return {};
+				auto [b, e2] = std::from_chars(a + 1, a + 17, asset, 16);
+				if (e2 != std::errc{} || b != a + 17)
+					return {};
+				auto [c, e3] = std::from_chars(b + 1, end, occurrence);
+				if (e3 != std::errc{} || c == end || *c != ':')
+					return {};
+				uint16_t count{};
+				auto [last, e4] = std::from_chars(c + 1, end, count);
+				if (e4 != std::errc{} || last != end || occurrence >= count || count > 4096)
+					return {};
+				return LayerID{ Part::Tint, occurrence, false, static_cast<uint8_t>(type), count, asset };
 			}
 			unsigned slot{};
 			auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), slot);

@@ -6,7 +6,8 @@ namespace SkinPaint
 	namespace
 	{
 		constexpr uint32_t recordType = 0x53504E54;  // SPNT
-		constexpr uint32_t recordVersion = 1;
+		constexpr uint32_t slotVersion = 1;
+		constexpr uint32_t tintVersion = 2;
 		// Store the numeric layer identity and exact slider hundredths.
 		// Preset strings and JSON belong to the RaceMenu interchange format.
 		struct Record
@@ -18,6 +19,17 @@ namespace SkinPaint
 			uint8_t metallic;
 		};
 		static_assert(sizeof(Record) == 6);
+		struct TintRecord
+		{
+			uint64_t texture;
+			uint16_t occurrence;
+			uint16_t groupSize;
+			uint8_t type;
+			uint8_t roughness;
+			uint8_t metallic;
+			uint8_t reserved;
+		};
+		static_assert(sizeof(TintRecord) == 16);
 
 		void Save(Serialization::Interface* stream)
 		{
@@ -25,21 +37,36 @@ namespace SkinPaint
 			for (const auto& [layer, value] : edit.saved) {
 				const Record record{ static_cast<uint16_t>(layer.slot), layer.part, static_cast<uint8_t>(layer.spell),
 					static_cast<uint8_t>(value.roughness), static_cast<uint8_t>(value.metallic) };
-				if (!stream->WriteRecord(recordType, recordVersion, record))
+				const bool ok = layer.bound() ?
+				                    stream->WriteRecord(recordType, tintVersion, TintRecord{ layer.texture, record.slot, layer.groupSize, layer.tintType, record.roughness, record.metallic, 0 }) :
+				                    stream->WriteRecord(recordType, slotVersion, record);
+				if (!ok)
 					logger::warn("[Advanced Skin] Could not write paint record");
 			}
 		}
 		void Load(Serialization::Interface* stream, uint32_t version, uint32_t size)
 		{
-			Record record{};
-			if (version != recordVersion || size != sizeof(record) || stream->ReadRecordData(record) != sizeof(record) ||
-				record.spell > 1 || record.roughness > 100 || record.metallic > 100)
+			LayerID layer{};
+			Material value;
+			if (version == slotVersion) {
+				Record record{};
+				if (size != sizeof(record) || stream->ReadRecordData(record) != sizeof(record) || record.spell > 1)
+					return;
+				layer = { record.part, record.slot, record.spell != 0 };
+				value = { record.roughness, record.metallic };
+			} else if (version == tintVersion) {
+				TintRecord record{};
+				if (size != sizeof(record) || stream->ReadRecordData(record) != sizeof(record) || record.reserved || record.type > 14)
+					return;
+				layer = { Part::Tint, record.occurrence, false, record.type, record.groupSize, record.texture };
+				value = { record.roughness, record.metallic };
+			} else {
 				return;
-			const LayerID layer{ record.part, record.slot, record.spell != 0 };
-			if (!layer.editable())
+			}
+			if (!layer.editable() || value.roughness > 100 || value.metallic > 100)
 				return;
 			std::scoped_lock lock(guard);
-			edit.saved[layer] = { record.roughness, record.metallic };
+			edit.saved[layer] = value;
 			dirty = true;
 		}
 		void Revert()

@@ -2,11 +2,15 @@
 
 Advanced Skin loads `Interface/CSPaint.swf` when the player opens RaceMenu on SE or AE with skee64 installed. The paint bridge stays disabled when PBRMakeup.dll is present. Other CS serialization handlers remain available.
 
-Community Shaders owns the SKSE co-save ID **CSHD**. Advanced Skin uses **SPNT** version 1 with a six-byte payload per accepted override. Builds that used the prototype PMK1 ID do not transfer paint through game saves. To keep test settings, export a RaceMenu .jslot with the earlier build, disable the standalone plugin and import the preset with this build. The existing pbrMakeup.layers preset format is unchanged. Loading a preset without that key clears overrides.
+Community Shaders owns the SKSE co-save ID **CSHD**. Advanced Skin writes **SPNT** v1 (six bytes) for geometry overlays and unbound legacy tints. Bound tints use **SPNT** v2 (16 bytes). RaceMenu presets retain the pbrMakeup.layers object. A preset containing a bound tint uses extension version 2 and names the type, normalized texture identifier, zero-based occurrence and group size. The identity excludes color and opacity. No runtime addresses are serialized.
+
+An accepted tint follows its type and texture through slot reordering. A missing match stays inactive until a compatible layer is present. Identical textures on the same type use live object identity during a reorder and occurrence order after a reload. After all objects have been rebuilt there is no way to distinguish otherwise identical entries beyond their order. Switching to a different texture may therefore show its own material settings.
+
+Version 1 presets and CSHD saves with only absolute tint slots are read and bound against the first available player list. They cannot recover a previous order that was already lost. Keep a copy before upgrading. Older builds do not understand the new tint records or version 2 presets. To transfer PMK1 prototype settings, first export a RaceMenu .jslot with the older build, disable the standalone plugin and import the preset here. Loading a preset without the paint key clears overrides.
 
 Select **Reset Material** with the mouse or highlight it and press Left or Right. The two values show dashes while previewing the original material. Accept removes just the selected record. Cancel restores the previous settings. Moving a slider after reset starts a new override.
 
-Accepting a tint queues a game-thread check of its type, relative index and absolute slot. A changed or missing mapping cancels the write, including a reset. A preset save requested before that check finishes reports an error and leaves the destination untouched. Geometry overlays commit immediately.
+Accepting a tint queues a game-thread check of its type, relative index, absolute slot, live object and available texture identity. A changed or missing mapping cancels the write, including a reset. A discarded edit reports a conflict whether the collector or the final confirmation detects the change first. A preset save requested before that check finishes reports an error and leaves the destination untouched. Geometry overlays commit immediately.
 
 The bridge pins a read-only preset through both native load and paint decoding. When saving overrides, CharGen writes to a private sibling. The bridge verifies the combined JSON, checks the destination against the pre-save snapshot and publishes by atomic replacement or a non-overwriting move. An intervening rename leaves the displaced file in a sibling `.cs-*.bak`. If replacement and rollback both fail, keep the complete new `.cs-*.tmp` as well. A successful legacy `.slot` load or invalid paint after native load clears old overrides.
 
@@ -32,6 +36,7 @@ Run `python tools/skin-paint/test-lighting.py path/to/merged/Shaders --fxc path/
 - Open a picker before the tint list is ready. Leave it open and verify that both controls appear. Try a race change and check that an old draft cannot write to a different tint.
 - After loading a save with tint overrides, verify recovery when a texture becomes available late. Compare wet highlights at the edge of a metallic tint, then check deferred Burley and Separable SSS. Check full metal in forward rendering without dynamic cubemaps.
 - Open a visible warpaint tint and a body overlay. Change Roughness and Metallic independently, then check both Accept and Cancel.
+- Swap two tints of one type during preview and reset. Check for one warning and no unintended writes. Try different textures and two occurrences of the same texture. Export and reload the preset, then check a race change and restoration.
 - Check hands and feet with the skin exposed. Compare the player against an NPC wearing the same paint.
 - Save and reload a game and a preset. Check that browsing the preset list leaves materials untouched.
 - Check the unmodified lighting path with no overrides, with Advanced Skin disabled and with RaceMenu absent.
