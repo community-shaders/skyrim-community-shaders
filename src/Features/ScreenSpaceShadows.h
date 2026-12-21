@@ -45,8 +45,8 @@ public:
 	{
 		bool LocalContactEnable = true;  ///< Scales with quality; Low is the cheap setting.
 		int LocalContactQuality = 1;     ///< 0 Low (8 steps), 1 Medium (12), 2 High (20).
-		float LocalContactLength = 128.0f;
-		float LocalContactThickness = 64.0f;
+		float LocalContactLengthScale = 1.0f;     ///< Multiplies the light-radius-derived trace length.
+		float LocalContactThicknessScale = 1.0f;  ///< Multiplies the depth-derived occluder thickness.
 		float LocalContactStrength = 1.0f;
 		float LocalContactTemporalBlend = 0.85f;
 	};
@@ -58,8 +58,8 @@ public:
 		float FullSize[2];
 		float HalfSize[2];
 		uint32_t StepCount;
-		float TraceLength;
-		float Thickness;
+		float LengthScale;
+		float ThicknessScale;
 		float Strength;
 		float TemporalBlend;
 		uint32_t HistoryValid;

@@ -27,8 +27,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ScreenSpaceShadows::LocalContactSettings,
 	LocalContactEnable,
 	LocalContactQuality,
-	LocalContactLength,
-	LocalContactThickness,
+	LocalContactLengthScale,
+	LocalContactThicknessScale,
 	LocalContactStrength,
 	LocalContactTemporalBlend)
 
@@ -64,12 +64,12 @@ void ScreenSpaceShadows::DrawSettings()
 		ImGui::Combo(T(TKEY("local_contact_quality"), "Quality"), &localContact.LocalContactQuality, qualities, 3);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_quality_tooltip"), "Number of depth samples along each ray: 8, 12 or 20."));
-		ImGui::SliderFloat(T(TKEY("local_contact_length"), "Trace Length"), &localContact.LocalContactLength, 8.0f, 512.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat(T(TKEY("local_contact_length"), "Trace Length Scale"), &localContact.LocalContactLengthScale, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_length_tooltip"), "How far each ray travels toward the light, in game units."));
-		ImGui::SliderFloat(T(TKEY("local_contact_thickness"), "Thickness"), &localContact.LocalContactThickness, 2.0f, 256.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+			ImGui::Text("%s", T(TKEY("local_contact_length_tooltip"), "Scales how far each ray travels toward the light. The base is a fraction of the light's radius, so large lights reach farther."));
+		ImGui::SliderFloat(T(TKEY("local_contact_thickness"), "Thickness Scale"), &localContact.LocalContactThicknessScale, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_thickness_tooltip"), "Assumed thickness of occluders, in game units. Thinner values let rays pass behind thin objects."));
+			ImGui::Text("%s", T(TKEY("local_contact_thickness_tooltip"), "Scales the assumed occluder thickness. The base grows with distance from the camera, since depth precision drops with range. Lower values let rays pass behind thin objects."));
 		ImGui::SliderFloat(T(TKEY("local_contact_strength"), "Strength"), &localContact.LocalContactStrength, 0.0f, 1.0f);
 		ImGui::SliderFloat(T(TKEY("local_contact_temporal_blend"), "Temporal Blend"), &localContact.LocalContactTemporalBlend, 0.0f, 0.95f);
 		if (auto _tt = Util::HoverTooltipWrapper())
@@ -142,8 +142,8 @@ void ScreenSpaceShadows::DrawLocalContactShadows()
 	data.HalfSize[0] = (float)halfX;
 	data.HalfSize[1] = (float)halfY;
 	data.StepCount = steps[std::clamp(localContact.LocalContactQuality, 0, 2)];
-	data.TraceLength = localContact.LocalContactLength;
-	data.Thickness = localContact.LocalContactThickness;
+	data.LengthScale = localContact.LocalContactLengthScale;
+	data.ThicknessScale = localContact.LocalContactThicknessScale;
 	data.Strength = localContact.LocalContactStrength;
 	data.TemporalBlend = localContact.LocalContactTemporalBlend;
 	data.HistoryValid = localContactHistoryValid ? 1u : 0u;

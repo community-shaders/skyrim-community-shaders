@@ -23,20 +23,21 @@ cbuffer LocalContactCB : register(b1)
 	float2 FullSize;  // Screen size in pixels, before dynamic resolution
 	float2 HalfSize;  // Dispatched half-resolution extent
 	uint StepCount;
-	float TraceLength;  // World units
-	float Thickness;    // World units
+	float LengthScale;     // Multiplies the light-radius-based trace length
+	float ThicknessScale;  // Multiplies the depth-based occluder thickness
 	float Strength;
 	float TemporalBlend;
 	uint HistoryValid;  // 0 on the first frame and after a resize
 	uint2 pad;
 };
 
-float TraceLight(float3 position, float3 lightPosition, float noise)
+float TraceLight(float3 position, LightLimitFix::Light light, float noise)
 {
-	float3 toLight = lightPosition - position;
+	float3 toLight = light.positionWS.xyz - position;
 	float distanceToLight = length(toLight);
 	float3 direction = toLight / max(distanceToLight, 1e-4);
-	float rayLength = min(distanceToLight, TraceLength);
+	// A quarter of the light radius reaches real contact detail without tracing across the whole lit area.
+	float rayLength = min(distanceToLight, 0.25 * light.radius * LengthScale);
 
 	float occlusion = 0.0;
 	[loop] for (uint i = 0; i < StepCount; i++)
@@ -52,7 +53,10 @@ float TraceLight(float3 position, float3 lightPosition, float noise)
 		float sceneDepth = DepthTexture.Load(int3(uv * FullSize * FrameBuffer::DynamicResolutionParams1.xy, 0));
 		float sceneZ = SharedData::GetScreenDepth(sceneDepth);
 		float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
-		if (delta > 0.5 && delta < Thickness)
+		// Depth precision drops with range, so the tolerance grows with view depth (64 units at 512) and along the ray,
+		// which keeps samples near the receiver strict.
+		float thickness = clamp(0.125 * clip.w, 8.0, 256.0) * ThicknessScale * (0.5 + t);
+		if (delta > 0.5 && delta < thickness)
 			occlusion = 1.0;
 	}
 	return occlusion;
@@ -104,7 +108,7 @@ float TraceLight(float3 position, float3 lightPosition, float noise)
 			[branch] if (picked != 0xFFFFFFFFu)
 			{
 				float noise = Random::InterleavedGradientNoise(float2(id), SharedData::FrameCount + 7u);
-				visibility = 1.0 - Strength * TraceLight(position, LightLimitFix::lights[picked].positionWS.xyz, noise);
+				visibility = 1.0 - Strength * TraceLight(position, LightLimitFix::lights[picked], noise);
 				traced = true;
 			}
 
