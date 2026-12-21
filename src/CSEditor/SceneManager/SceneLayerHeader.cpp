@@ -259,7 +259,15 @@ namespace
 	/** @brief One layer's row of the summary. */
 	struct LayerSummary
 	{
+		struct PeriodOverride
+		{
+			SceneContextId context;
+			std::string name;
+			std::string featureShortName;
+		};
+
 		std::optional<SceneContextId> context;
+		std::optional<PeriodOverride> otherPeriod;
 		std::string contextName;
 		std::string featureShortName;  ///< First feature the layer overrides, selected when its page opens.
 		size_t settings = 0;
@@ -287,8 +295,13 @@ namespace
 		for (const auto& featureShortName : SceneSettingsManager::GetLocationRelevantFeatureNames()) {
 			for (const auto& winner : manager.GetWinningContexts(featureShortName)) {
 				auto& row = summary[static_cast<size_t>(LayerOf(winner.context.type))];
-				if (row.featureShortName.empty())
+				// A blend can still count overrides from the period on the other side of the clock boundary.
+				if (winner.context.type == SceneContextType::TimeOfDay && row.context && winner.context.period != row.context->period) {
+					if (!row.otherPeriod)
+						row.otherPeriod = LayerSummary::PeriodOverride{ winner.context, manager.GetSceneContextDisplayName(winner.context), featureShortName };
+				} else if (row.featureShortName.empty()) {
 					row.featureShortName = featureShortName;
+				}
 				row.settings += winner.settings;
 			}
 		}
@@ -321,6 +334,13 @@ namespace
 					.c_str());
 		else
 			Util::Text::Disabled("-");
+
+		if (row.otherPeriod) {
+			const auto& period = *row.otherPeriod;
+			if (BrowserUI::Link("##otherPeriod", period.name.c_str(), ImGui::CalcTextSize(period.name.c_str()).x))
+				SceneSettingsUI::OpenSceneContext(period.context, period.featureShortName);
+			Util::AddTooltip(T(TKEY("layer_override_link_tooltip"), "Open this layer with the feature selected, to change the value it applies."));
+		}
 	}
 
 	/** @brief Lists the layers overriding the feature here, each a link to the page that edits it. */
