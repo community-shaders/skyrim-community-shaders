@@ -40,15 +40,15 @@ public:
 
 	BendSettings bendSettings;
 
-	/** @brief Half-resolution contact shadows for clustered local lights, one importance-sampled light per pixel per frame (the sun stays on Bend). */
+	/** @brief Contact shadows for clustered local lights (the sun stays on Bend). Low and Medium trace one importance-sampled light per half-resolution pixel and accumulate over frames; High traces every significant light at full resolution without accumulation. */
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;           ///< On by default; Quality sets the cost.
-		int LocalContactQuality = 1;              ///< 0 Low (8 steps), 1 Medium (12), 2 High (20).
+		int LocalContactQuality = 1;              ///< 0 Low (8 steps), 1 Medium (12), 2 High (20, full resolution).
 		float LocalContactLengthScale = 1.0f;     ///< Multiplies the trace length, which is the light radius at 1.
 		float LocalContactThicknessScale = 2.0f;  ///< Multiplies the depth-derived occluder thickness.
 		float LocalContactStrength = 1.0f;
-		float LocalContactTemporalBlend = 0.85f;
+		float LocalContactTemporalBlend = 0.85f;  ///< Low and Medium only.
 	};
 
 	LocalContactSettings localContact;
@@ -56,7 +56,7 @@ public:
 	struct alignas(16) LocalContactCB
 	{
 		float FullSize[2];
-		float HalfSize[2];
+		float OutputSize[2];
 		uint32_t StepCount;
 		float LengthScale;
 		float ThicknessScale;
@@ -68,8 +68,9 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
 	ConstantBuffer* localContactCB = nullptr;
-	Texture2D* localContactTextures[2] = {};   ///< Accumulation ping-pong; [localContactCurrent] is this frame's result and next frame's history.
-	Texture2D* localContactBlurred = nullptr;  ///< Blurred result read by lighting at t46.
+	std::unique_ptr<Texture2D> localContactTextures[2];  ///< Accumulation ping-pong; [localContactCurrent] is this frame's result and next frame's history. At full resolution only [0] exists and holds the trace.
+	std::unique_ptr<Texture2D> localContactBlurred;      ///< Blurred result read by lighting at t46.
+	bool localContactFullRes = false;                    ///< Resolution the textures and shaders were created for.
 	uint32_t localContactCurrent = 0;
 	bool localContactHistoryValid = false;
 	uint32_t localContactSize[2] = {};
@@ -80,10 +81,12 @@ public:
 	std::atomic_bool localContactInvalidateRequested{ false };
 	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
 
+	/** @brief Creates the local contact textures for localContactFullRes, replacing any others. */
+	void CreateLocalContactTextures();
 	/** @brief True once the trace and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
 	bool LocalContactShadersReady();
 	/**
-	 * @brief Traces, accumulates and blurs local-light contact shadows. Needs Light Limit Fix.
+	 * @brief Traces, accumulates (half resolution only) and blurs local-light contact shadows. Needs Light Limit Fix.
 	 * @return False when the pass could not run; the caller then leaves t46 unbound so lighting skips it.
 	 */
 	bool DrawLocalContactShadows();
