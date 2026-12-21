@@ -13,6 +13,7 @@
 #	include "Snapshot/FrameCamera.h"
 #	include "Testing/ForeignCompute.h"
 #	include "Testing/ForeignDepth.h"
+#	include "Testing/ForeignScene.h"
 #	include "Testing/Internal.h"
 
 #	include "CSEditor/EditorWindow.h"
@@ -2044,6 +2045,20 @@ namespace Testing
 					return false;
 				}
 				ForeignCompute::Start(updates);
+				return true;
+			});
+			// "foreignscene": <displays>, a scene the game thread submits to the engine in each of that many HUD displays, as a minimap plugin
+			// does, while the render thread draws the world (Testing/ForeignScene.h); "foreignscene": check, the run fails when none rendered.
+			RegisterCommand("foreignscene", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg == "check")
+					return ForeignScene::Check(a_error);
+				std::uint32_t displays = 0;
+				const auto parsed = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), displays);
+				if (parsed.ec != std::errc{} || parsed.ptr != a_arg.data() + a_arg.size() || !displays || displays > 100000) {
+					a_error = fmt::format("'{}' is not check or a count from 1 to 100000", a_arg);
+					return false;
+				}
+				ForeignScene::Start(displays);
 				return true;
 			});
 			// "cursor": <x>,<y>, the menu cursor moved to that fraction of its bounds (MenuCursor::SetPosition, SE 80430 / AE 82542, which
