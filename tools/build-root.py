@@ -24,6 +24,8 @@ DRIVE = "W:"
 LOGON_NETCREDENTIALS_ONLY = 2
 CREATE_SUSPENDED = 0x4
 CREATE_UNICODE_ENVIRONMENT = 0x400
+CREATE_NO_WINDOW = 0x08000000
+STARTF_USESHOWWINDOW = 0x1
 STARTF_USESTDHANDLES = 0x100
 JOB_LIMIT_KILL_ON_CLOSE = 0x2000
 JOB_EXTENDED_LIMIT_INFORMATION = 9
@@ -124,7 +126,8 @@ def run(worktree, command, inherit=()):
     # Stopping this process stops the whole build.
     job = make_job(kernel)
 
-    startup = StartupInfo(cb=ctypes.sizeof(StartupInfo), flags=STARTF_USESTDHANDLES)
+    # A process made for another logon session gets a console of its own, which must not open a window: the show value stays 0, hidden.
+    startup = StartupInfo(cb=ctypes.sizeof(StartupInfo), flags=STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW)
     startup.stdin, startup.stdout, startup.stderr = (msvcrt.get_osfhandle(fd) for fd in (0, 1, 2))
     for handle in (startup.stdin, startup.stdout, startup.stderr):
         os.set_handle_inheritable(handle, True)
@@ -134,7 +137,7 @@ def run(worktree, command, inherit=()):
     environment = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in variables.items()) + "\0")
     line = subprocess.list2cmdline([sys.executable, os.path.abspath(__file__), "--inner", worktree, *command])
     # A process made for another logon session does not inherit the priority.
-    flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | kernel.GetPriorityClass(kernel.GetCurrentProcess())
+    flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | kernel.GetPriorityClass(kernel.GetCurrentProcess())
     process = ProcessInfo()
     check(
         advapi.CreateProcessWithLogonW(
