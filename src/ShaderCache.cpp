@@ -4331,30 +4331,39 @@ namespace SIE
 				Util::ClearShaderCompileFailures();
 				bool clearCache = false;
 				for (fileAction fAction : queue) {
-					const std::filesystem::path filePath = std::filesystem::path(std::format("{}\\{}", fAction.dir, fAction.filename));
-					bool fileDone = false;
-					switch (fAction.action) {
-					case efsw::Actions::Add:
-						logger::debug("Detected Added path {}", filePath.string());
-						UpdateCache(filePath, cache, clearCache, fileDone);
-						break;
-					case efsw::Actions::Delete:
-						logger::debug("Detected Deleted path {}", filePath.string());
-						break;
-					case efsw::Actions::Modified:
-						if (!std::filesystem::is_directory(filePath)) {
-							logger::debug("Detected Changed path {}", filePath.string());
+					// This thread has no outer handler, so a path the filesystem or a narrow conversion
+					// rejects must not escape: skip that file and keep watching. Logs use UTF-8, which
+					// cannot fail, unlike path::string() on characters outside the ANSI code page.
+					try {
+						const std::filesystem::path filePath = std::filesystem::path(std::format("{}\\{}", fAction.dir, fAction.filename));
+						const std::string pathText = Util::PathHelpers::ToUtf8(filePath);
+						bool fileDone = false;
+						switch (fAction.action) {
+						case efsw::Actions::Add:
+							logger::debug("Detected Added path {}", pathText);
+							UpdateCache(filePath, cache, clearCache, fileDone);
+							break;
+						case efsw::Actions::Delete:
+							logger::debug("Detected Deleted path {}", pathText);
+							break;
+						case efsw::Actions::Modified:
+							{
+								std::error_code fsError;
+								if (!std::filesystem::is_directory(filePath, fsError)) {
+									logger::debug("Detected Changed path {}", pathText);
+								}
+							}
+							UpdateCache(filePath, cache, clearCache, fileDone);
+							break;
+						case efsw::Actions::Moved:
+							logger::debug("Detected Moved path {}", pathText);
+							break;
+						default:
+							logger::error("Filewatcher received invalid action {}", magic_enum::enum_name(fAction.action));
 						}
-						UpdateCache(filePath, cache, clearCache, fileDone);
-						break;
-					case efsw::Actions::Moved:
-						logger::debug("Detected Moved path {}", filePath.string());
-						break;
-					default:
-						logger::error("Filewatcher received invalid action {}", magic_enum::enum_name(fAction.action));
+					} catch (const std::exception& e) {
+						logger::warn("Filewatcher skipped a change in {}: {}", fAction.dir, e.what());
 					}
-					if (fileDone)
-						continue;
 				}
 				if (clearCache) {
 					cache->DeleteDiskCache(true);

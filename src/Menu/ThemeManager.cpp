@@ -738,25 +738,26 @@ size_t ThemeManager::DiscoverThemes()
 
 	// Primary themes directory (always check this first)
 	auto themesDir = GetThemesDirectory();
-	logger::info("Checking base themes directory: {}", themesDir.string());
-	if (std::filesystem::exists(themesDir)) {
+	logger::info("Checking base themes directory: {}", Util::PathHelpers::ToUtf8(themesDir));
+	std::error_code existsError;
+	if (std::filesystem::exists(themesDir, existsError)) {
 		searchPaths.push_back(themesDir);
 		logger::info("Base themes directory exists, added to search paths");
 	} else {
-		logger::warn("Base themes directory does not exist: {}", themesDir.string());
+		logger::warn("Base themes directory does not exist: {}", Util::PathHelpers::ToUtf8(themesDir));
 	}
 
 	// Check for MO2 Overwrite directory
 	auto dataPath = Util::PathHelpers::GetDataPath();
 	auto parentPath = dataPath.parent_path();  // Go up from Data to game root or MO2 instance
 
-	logger::info("Data path: {}", dataPath.string());
-	logger::info("Parent path: {}", parentPath.string());
+	logger::info("Data path: {}", Util::PathHelpers::ToUtf8(dataPath));
+	logger::info("Parent path: {}", Util::PathHelpers::ToUtf8(parentPath));
 
 	// MO2 Overwrite path: <MO2 instance>/overwrite/SKSE/Plugins/CommunityShaders/Themes
 	auto mo2OverwritePath = parentPath / "overwrite" / "SKSE" / "Plugins" / "CommunityShaders" / "Themes";
-	logger::info("Checking MO2 Overwrite path: {}", mo2OverwritePath.string());
-	if (std::filesystem::exists(mo2OverwritePath)) {
+	logger::info("Checking MO2 Overwrite path: {}", Util::PathHelpers::ToUtf8(mo2OverwritePath));
+	if (std::filesystem::exists(mo2OverwritePath, existsError)) {
 		searchPaths.push_back(mo2OverwritePath);
 		logger::info("Found MO2 Overwrite themes directory");
 	} else {
@@ -773,7 +774,7 @@ size_t ThemeManager::DiscoverThemes()
 
 	// Search all paths for theme files
 	for (const auto& searchPath : searchPaths) {
-		logger::info("Searching for themes in: {}", searchPath.string());
+		logger::info("Searching for themes in: {}", Util::PathHelpers::ToUtf8(searchPath));
 
 		try {
 			for (const auto& entry : std::filesystem::directory_iterator(searchPath)) {
@@ -793,7 +794,7 @@ size_t ThemeManager::DiscoverThemes()
 				}
 			}
 		} catch (const std::exception& e) {
-			logger::warn("Error discovering themes in {}: {}", searchPath.string(), e.what());
+			logger::warn("Error discovering themes in {}: {}", Util::PathHelpers::ToUtf8(searchPath), e.what());
 		}
 	}
 
