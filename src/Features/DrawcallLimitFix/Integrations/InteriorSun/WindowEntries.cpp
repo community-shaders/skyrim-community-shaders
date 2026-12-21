@@ -157,6 +157,29 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			}
 		}
 
+		// Render thread. The panes' texcoords by material (a key) as the last commit drew them, and as this one does.
+		ankerl::unordered_dense::map<const RE::BSShaderMaterial*, std::array<float, 4>> lastTexcoords, texcoords;
+
+		/**
+		 * @brief a_material's texcoords (offset in xy, scale in zw) for this commit: the last commit's while a writer holds the record.
+		 * Null when it has them, else why not.
+		 */
+		const char* TexcoordsOf(const RE::BSShaderMaterial* a_material, std::array<float, 4>& a_out)
+		{
+			// Texcoord buffer 0, which InteriorSunWindows.cpp reads too: its panes do not follow the engine's flips.
+			const auto read = WriterPublish::TryTexcoordsAt(a_material, 0, FrameGlobals::Current().material.vanilla.textureFlips, a_out);
+			if (read == WriterPublish::TexcoordRead::NotHeld)
+				return "its material has no texcoord record";
+			if (read == WriterPublish::TexcoordRead::Busy) {
+				const auto last = lastTexcoords.find(a_material);
+				if (last == lastTexcoords.end())
+					return "its material's first texcoords are being written";
+				a_out = last->second;
+			}
+			texcoords.insert_or_assign(a_material, a_out);
+			return nullptr;
+		}
+
 		/** @brief The pane's draw values from the adopted tables. Null when made, else why it cannot draw. */
 		const char* MakePane(const SceneTables& a_tables, std::uint32_t a_object, std::uint32_t a_placements, Pane& a_out, std::vector<std::shared_ptr<const void>>& a_owners)
 		{
@@ -197,10 +220,9 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 			// The engine's alpha test reference where the pane has one, else half way (WindowShadow.hlsl's PaneConstants).
 			block.alphaReference = (object.flags & kObjectAlphaTest) ? static_cast<float>((object.flags >> kObjectAlphaThresholdShift) & 0xFFu) / 255.0f : 0.5f;
 			block.transmitOnly = rule ? (rule->transmitOnly ? 1u : 0u) : 0u;
-			// Texcoord buffer 0, which InteriorSunWindows.cpp reads too: its panes do not follow the engine's flips.
-			std::array<float, 4> texcoord;  // offset in xy, scale in zw
-			if (!WriterPublish::TexcoordsAt(a_tables.materialSlotKey[object.materialIndex].first, 0, FrameGlobals::Current().material.vanilla.textureFlips, texcoord))
-				return "its material has no texcoord record";
+			std::array<float, 4> texcoord;
+			if (const char* why = TexcoordsOf(a_tables.materialSlotKey[object.materialIndex].first, texcoord))
+				return why;
 			block.uvTransform[0] = texcoord[2];
 			block.uvTransform[1] = texcoord[3];
 			block.uvTransform[2] = texcoord[0];
@@ -278,6 +300,8 @@ namespace DCLF::Integrations::InteriorSun::WindowEntries
 				else
 					data->panes.push_back(pane);
 			}
+			lastTexcoords.swap(texcoords);
+			texcoords.clear();
 			const auto IsCopyOf = [&](const Draws::PendingView& a_view, std::uint32_t a_cascade) {
 				return a_view.sunView && a_view.casterClass && data->cascades[a_cascade].valid && a_view.slice == a_cascade;
 			};
