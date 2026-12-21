@@ -114,13 +114,36 @@ public:
 			headIdx = 0;
 	}
 
+	/** @brief Empties the buffer without changing its size: every slot back to T{}. */
+	void Clear()
+	{
+		std::fill(data.begin(), data.end(), T{});
+		headIdx = 0;
+	}
+
 	std::span<const T> GetData() const { return { data }; }
 	size_t GetHeadIdx() const { return headIdx; }
+};
+
+/**
+ * @brief Visual layout of the performance overlay window. Every style reads the same metrics; only the presentation differs.
+ * Stored as an int in the settings, so the order is part of the saved format: append new styles before Count.
+ */
+enum class PerfOverlayStyle : int
+{
+	Classic = 0,  ///< The original layout: FPS table, draw call table, render pass graph, VRAM bar
+	OSD,          ///< On-screen display: coloured labels, aligned values with units, a spike-style frametime graph
+	CompactBar,   ///< A single line of key numbers with a small sparkline
+	Analysis,     ///< Now / Avg / Min / Max table with a framed graph and a target frametime line
+	Minimal,      ///< One large FPS number with frametime and 1% low beneath
+	Count
 };
 
 struct PerformanceOverlay : OverlayFeature
 {
 	static constexpr std::string_view kWindowId = "###PerformanceOverlay";
+	/// Window of the non-Classic styles: they auto-size to their content, so they don't share the Classic window's size.
+	static constexpr std::string_view kStyledWindowId = "###PerformanceOverlayStyled";
 
 	// ============================================================================
 	// VIRTUAL OVERRIDES (Feature.h interface)
@@ -188,6 +211,18 @@ struct PerformanceOverlay : OverlayFeature
 	void DrawPostFGFrameTimeGraph();
 
 	// ============================================================================
+	// STYLED LAYOUTS (PerformanceOverlay/OverlayStyles.cpp)
+	// ============================================================================
+	/** @brief Draws the overlay window in one of the non-Classic styles. */
+	void DrawStyledOverlay();
+	void DrawOSDStyle();
+	void DrawCompactBarStyle();
+	void DrawAnalysisStyle();
+	void DrawMinimalStyle();
+	/** @brief The style the settings select, clamped to a valid value. */
+	PerfOverlayStyle GetStyle() const;
+
+	// ============================================================================
 	// A/B TESTING FUNCTIONS
 	// ============================================================================
 	void DrawABTestSection(const std::vector<DrawCallRow>& allRows);
@@ -235,6 +270,7 @@ struct PerformanceOverlay : OverlayFeature
 
 		// State flags
 		bool isFrameGenerationActive = false;
+		uint32_t lastGraphFrame = UINT32_MAX;  // Frame UpdateGraphValues last ran; it doesn't run while the overlay is hidden
 
 		// Performance counters
 		int64_t frequency = 0;
@@ -264,6 +300,8 @@ struct PerformanceOverlay : OverlayFeature
 		uint32_t lastStatsFrame = UINT32_MAX;
 		float avgFps = 0.0f;
 		float onePercentLowFps = 0.0f;
+		float windowMinFrameTimeMs = 0.0f;  // Fastest frame in the rolling window
+		float windowMaxFrameTimeMs = 0.0f;  // Slowest frame in the rolling window
 
 		// Update timing using QueryPerformanceCounter
 		float updateTimer = 0.0f;
@@ -308,6 +346,9 @@ struct PerformanceOverlay : OverlayFeature
 		static constexpr float kMinStatsRefreshSeconds = 0.25f;      // seconds - Fastest Avg / 1% low refresh
 		static constexpr int kMinFrameHistorySize = 120;             // 2s @ 60fps, 0.5s @ 240fps
 		static constexpr int kMaxFrameHistorySize = 1800;            // 30s @ 60fps, 7.5s @ 240fps
+		static constexpr float kMinTargetFPS = 30.0f;                // Target FPS slider range
+		static constexpr float kMaxTargetFPS = 360.0f;
+		static constexpr float kStutterRatio = 2.0f;  // A frame this many times the smoothed frametime counts as a stutter
 
 		bool ShowWeatherPicker = false;  // standalone weather picker window, independent of the overlay
 		bool ShowDrawCalls = true;
@@ -324,6 +365,12 @@ struct PerformanceOverlay : OverlayFeature
 		bool ShowBorder = true;
 		ImVec2 Position = ImVec2(10.f, 10.f);
 		bool PositionSet = false;
+
+		// Visual style (PerfOverlayStyle) and the options the non-Classic styles share
+		int Style = static_cast<int>(PerfOverlayStyle::Classic);
+		float TargetFPS = 60.0f;        // Colours readouts and places the graph's target line
+		bool ColorCodeValues = true;    // FPS and frametime coloured by how they compare to the target
+		bool HighlightStutters = true;  // Graph columns with a stutter are drawn in the error colour
 
 		// Profiler groups (a feature's short name, or another timer prefix) left out of the render pass graph.
 		// A list of hidden groups, so a feature that starts reporting later shows up by default.
