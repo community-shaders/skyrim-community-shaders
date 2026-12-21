@@ -198,10 +198,10 @@
     "accepted": "2026-11-26"
   },
   "guest+menu-scenes/inventory-item": {
-    "sha256": "7ee0378d4456978b1bf6294376eca79cb8292bd3ad05d3a4827639b22a89e803",
+    "sha256": "aecf0a44f39b6824d1b2c38b90ba9fdce50eca022c63fc41b0ab135db4e64f45",
     "size": "1920x1080",
-    "run": "1201-041813-coldstart-guest-menu-scenes-acc",
-    "accepted": "2026-12-01"
+    "run": "1221-022357-haze-guest-menu-scenes-fixg2",
+    "accepted": "2026-12-21"
   },
   "guest+menu-scenes/journal": {
     "sha256": "54ea040e3623eb0ef354599d32d8a83a63595382e83ae9612cc18dbe96e85983",
@@ -540,16 +540,16 @@
     "accepted": "2026-11-26"
   },
   "native-vulkan+menu-items/inventory-enchanted-armour": {
-    "sha256": "243161f1f7d9b2b753d59210bc1d3dd60380758d5f14f7e50aa2f27a43af316f",
+    "sha256": "70584f42cdb86502dda94e4b7cf3bc1101f31394400b8ec10d374b014d6c4ce1",
     "size": "1920x1080",
-    "run": "1201-042554-coldstart-native-vulkan-menu-items-acc",
-    "accepted": "2026-12-01"
+    "run": "1220-215411-calm-native-vulkan-menu-items",
+    "accepted": "2026-12-21"
   },
   "native-vulkan+menu-items/inventory-enchanted-weapon": {
-    "sha256": "5b978f8c1f0d3de1066aebdc63e2a3894361cea1c31f05200a91f702931e4078",
+    "sha256": "d7cdfbf6b14eb9019d646461493dfda8611bbc2b97a6eea4bc06b7e289b1de9e",
     "size": "1920x1080",
-    "run": "1201-042554-coldstart-native-vulkan-menu-items-acc",
-    "accepted": "2026-12-01"
+    "run": "1220-215411-calm-native-vulkan-menu-items",
+    "accepted": "2026-12-21"
   },
   "native-vulkan+menu-loading/loading-model": {
     "sha256": "bbac1b8ec7c0921ef40ba9c0b753037d4e9b63edbc7e1ce3333101ebe4229fe5",
@@ -570,10 +570,10 @@
     "accepted": "2026-11-26"
   },
   "native-vulkan+menu-scenes/inventory-item": {
-    "sha256": "dc180d33e5e6b3a7116055fe2555f3b69c6781e4b80b5140521f03821fd4a41c",
+    "sha256": "93f982c5489d27064e682f5b26c3be8fb896a141b820e167491960754aebba51",
     "size": "1920x1080",
-    "run": "1201-042604-coldstart-native-vulkan-menu-scenes-acc",
-    "accepted": "2026-12-01"
+    "run": "1221-021450-haze-native-vulkan-menu-scenes-fix3",
+    "accepted": "2026-12-21"
   },
   "native-vulkan+menu-scenes/journal": {
     "sha256": "720e3a0e8598626f756ef16330dde597a0def5fa581866a484152a6e2d36b597",
