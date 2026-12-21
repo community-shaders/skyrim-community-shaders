@@ -264,6 +264,9 @@ Known gaps in the ORG ports of Community Shaders features.
     always null in native. Its rooms there gave the same ambient light in both, so no picture that differs is known yet.
     **Next:** find one in a cell whose rooms' templates differ from the cell's (Bleak Falls Barrow, Honningbrew Meadery's
     lower level), then answer that one call with the camera's room from DCLF's own portal walk (`PortalViews`).
+-   **Native Vulkan draws a black world with fog when every feature except Drawcall Limit Fix is off.** It needs no plugin
+    and no special scene. Other native modes were not tried. **Next:** turn features back on by halves to find which one the
+    world's lighting depends on, then make DCLF or the native frame do that work itself.
 
 ## Crashes and hangs
 
