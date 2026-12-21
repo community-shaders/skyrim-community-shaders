@@ -423,6 +423,32 @@ target_sources(
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/cmake/FeatureVersions.h
 )
 
+# Shipped shader hashes, compiled in and checked at startup (src/Integrity.cpp)
+file(
+    GLOB_RECURSE CS_MANIFEST_SHADERS
+    LIST_DIRECTORIES false
+    CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/package/Shaders/*.hlsl"
+    "${CMAKE_SOURCE_DIR}/package/Shaders/*.hlsli"
+    "${CMAKE_SOURCE_DIR}/features/*.hlsl"
+    "${CMAKE_SOURCE_DIR}/features/*.hlsli"
+)
+set(CS_SHADER_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/cmake/ShaderManifest.cpp")
+add_custom_command(
+    OUTPUT "${CS_SHADER_MANIFEST}"
+    COMMAND
+        ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DOUTPUT=${CS_SHADER_MANIFEST} -P
+        "${CMAKE_SOURCE_DIR}/cmake/GenerateShaderManifest.cmake"
+    DEPENDS
+        ${CS_MANIFEST_SHADERS}
+        ${FEATURE_CONFIG_FILES}
+        "${CMAKE_SOURCE_DIR}/cmake/GenerateShaderManifest.cmake"
+    COMMENT "Hashing shipped shaders"
+    VERBATIM
+)
+target_sources(${PROJECT_NAME} PRIVATE "${CS_SHADER_MANIFEST}")
+
 # #######################################################################################################################
 # # Theme presets
 # #######################################################################################################################

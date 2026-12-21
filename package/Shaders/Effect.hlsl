@@ -984,57 +984,70 @@ PS_OUTPUT main(PS_INPUT input)
 	} else
 #	endif
 	{
+#	if defined(DEFERRED) && defined(MEMBRANE) && !defined(ADDBLEND)
+		// ISSAOComposite fogs deferred output only while PostWaterComposite is off. With it on, Lighting
+		// applies the view medium itself and nothing fogs Effect output, so the membrane keeps its own fog.
+		// With it off, fogging each overlapping membrane on top of the composite compounds the fog into
+		// bright streaks.
+		const bool applyFog = SharedData::PostWaterComposite != 0;
+		if (!applyFog)
+			fogMul.xyz = 1.0;
+#	else
+		const bool applyFog = true;
+#	endif
 #	if !defined(MOTIONVECTORS_NORMALS)
-		float fogFactor = input.FogParam.w;
-		float3 fogColor = input.FogParam.xyz;
+		if (applyFog) {
+			float fogFactor = input.FogParam.w;
+			float3 fogColor = input.FogParam.xyz;
 #		if defined(IBL)
-		if (SharedData::iblSettings.EnableIBL) {
-			fogColor = ImageBasedLighting::GetFogIBLColor(fogColor, input.WorldPosition.xyz);
-		}
+			if (SharedData::iblSettings.EnableIBL) {
+				fogColor = ImageBasedLighting::GetFogIBLColor(fogColor, input.WorldPosition.xyz);
+			}
 #		endif
 #		if defined(EXP_HEIGHT_FOG)
-		float vanillaFogFactor = fogFactor;
-		float3 vanillaFogColor = fogColor;
-		float expFogFactor = 0;
-		if (SharedData::exponentialHeightFogSettings.enabled) {
-			float4 exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFog(input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz, fogColor, float4(input.Position.xy * FrameBuffer::DynamicResolutionParams2.xy, input.Position.z, 1));
-			expFogFactor = exponentialHeightFog.w;
+			float vanillaFogFactor = fogFactor;
+			float3 vanillaFogColor = fogColor;
+			float expFogFactor = 0;
+			if (SharedData::exponentialHeightFogSettings.enabled) {
+				float4 exponentialHeightFog = ExponentialHeightFog::GetExponentialHeightFog(input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz, fogColor, float4(input.Position.xy * FrameBuffer::DynamicResolutionParams2.xy, input.Position.z, 1));
+				expFogFactor = exponentialHeightFog.w;
 #			if defined(ADDBLEND) || defined(MULTBLEND) || defined(MULTBLEND_DECAL)
-			fogColor = exponentialHeightFog.xyz;
-			fogFactor = exponentialHeightFog.w;
+				fogColor = exponentialHeightFog.xyz;
+				fogFactor = exponentialHeightFog.w;
 #			else
-			fogColor = exponentialHeightFog.xyz;
-			fogFactor = exponentialHeightFog.w;
-			alpha *= 1 - exponentialHeightFog.w;
+				fogColor = exponentialHeightFog.xyz;
+				fogFactor = exponentialHeightFog.w;
+				alpha *= 1 - exponentialHeightFog.w;
 #			endif
-			if (ExponentialHeightFog::ShouldDisableVanillaFog()) {
-				vanillaFogColor = lightColor;
-				vanillaFogFactor = 0;
+				if (ExponentialHeightFog::ShouldDisableVanillaFog()) {
+					vanillaFogColor = lightColor;
+					vanillaFogFactor = 0;
+				}
 			}
-		}
 #		endif
 #		if defined(ADDBLEND)
 #			if defined(EXP_HEIGHT_FOG)
-		blendedColor = lightColor * (1 - vanillaFogFactor) * (1 - expFogFactor);
+			blendedColor = lightColor * (1 - vanillaFogFactor) * (1 - expFogFactor);
 #			else
-		blendedColor = lightColor * (1 - fogFactor);
+			blendedColor = lightColor * (1 - fogFactor);
 #			endif
-		blendedColor = Color::AdditiveEffect(blendedColor, isFire, isLightSprite);
+			blendedColor = Color::AdditiveEffect(blendedColor, isFire, isLightSprite);
 #		elif defined(MULTBLEND) || defined(MULTBLEND_DECAL)
 #			if defined(EXP_HEIGHT_FOG)
-		blendedColor = lerp(lightColor, 1.0.xxx, saturate(1.5 * vanillaFogFactor).xxx);
-		blendedColor = lerp(blendedColor, 1.0.xxx, saturate(1.5 * expFogFactor).xxx);
+			blendedColor = lerp(lightColor, 1.0.xxx, saturate(1.5 * vanillaFogFactor).xxx);
+			blendedColor = lerp(blendedColor, 1.0.xxx, saturate(1.5 * expFogFactor).xxx);
 #			else
-		blendedColor = lerp(lightColor, 1.0.xxx, saturate(1.5 * fogFactor).xxx);
+			blendedColor = lerp(lightColor, 1.0.xxx, saturate(1.5 * fogFactor).xxx);
 #			endif
 #		else
 #			if defined(EXP_HEIGHT_FOG)
-		blendedColor = lerp(lightColor, vanillaFogColor, vanillaFogFactor.xxx);
-		blendedColor = lerp(blendedColor, fogColor, expFogFactor.xxx);
+			blendedColor = lerp(lightColor, vanillaFogColor, vanillaFogFactor.xxx);
+			blendedColor = lerp(blendedColor, fogColor, expFogFactor.xxx);
 #			else
-		blendedColor = lerp(lightColor, fogColor, fogFactor.xxx);
+			blendedColor = lerp(lightColor, fogColor, fogFactor.xxx);
 #			endif
 #		endif
+		}
 #	else
 		blendedColor = lightColor.xyz;
 #	endif

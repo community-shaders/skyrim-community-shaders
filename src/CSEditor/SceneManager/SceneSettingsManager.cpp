@@ -1029,6 +1029,8 @@ void SceneSettingsManager::SuspendSceneLayer()
 		return;
 
 	resolverSuspended = true;
+	if (globals::state && globals::state->isMapMenuOpen)
+		mapHeldSettings = appliedSettings;
 	// The caller reads or writes the base, so a feature backing off its restore must still be tried now.
 	restoreRetryAfter.clear();
 	RestoreAppliedSettings();
@@ -1048,6 +1050,16 @@ void SceneSettingsManager::ResumeSceneLayer()
 	InvalidateFeatureSnapshot();
 	resolverSuspended = false;
 	resolverDirty = true;
+	if (!mapHeldSettings.empty()) {
+		// The suspend's restore dropped these baselines; recapture them while the live values are still base.
+		std::vector<SettingAddress> heldAddresses;
+		heldAddresses.reserve(mapHeldSettings.size());
+		for (const auto& [address, _] : mapHeldSettings)
+			heldAddresses.push_back(address);
+		EnsureBaselines(heldAddresses);
+		ApplyResolvedSettings(std::exchange(mapHeldSettings, {}), true);
+		return;
+	}
 	ResolveAndApply(true);
 }
 

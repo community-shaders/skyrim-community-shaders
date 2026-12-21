@@ -266,6 +266,8 @@ struct PhysicalGlare : public PostProcessFeature
 
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;
+	virtual void ReleaseIdleResources() override;
+	uint32_t idleFrames = 0;
 	void CompileComputeShaders();
 	void CreateFFTTextures(uint resolution);
 	void ReleaseFFTTextures();

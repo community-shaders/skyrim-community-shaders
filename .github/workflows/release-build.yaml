@@ -46,6 +46,10 @@ jobs:
             run-cpp: ${{ github.event_name != 'workflow_dispatch' || inputs.build-cpp == true }}
             run-shader-validation: ${{ github.event_name != 'workflow_dispatch' || inputs.validate-shaders == true }}
             cache-key-suffix: ${{ inputs.cache-key-suffix || '' }}
+            sign: ${{ github.repository == 'community-shaders/skyrim-community-shaders' }}
+        secrets:
+            CS_SIGNING_PFX_BASE64: ${{ secrets.CS_SIGNING_PFX_BASE64 }}
+            CS_SIGNING_PFX_PASSWORD: ${{ secrets.CS_SIGNING_PFX_PASSWORD }}
 
     feature-audit:
         name: Feature Version Audit (Release)
@@ -155,22 +159,46 @@ jobs:
                       exit 1
                     fi
                   fi
+                  # Web-edited bodies come back CRLF, which defeats the anchored heading/separator matches below.
+                  sed -i 's/\r$//' auto-release-notes.md
 
-                  if [ -f feature-version-audit-latest.md ]; then
-                    # Strip any prior audit section so re-runs don't duplicate
-                    # it. Find the first "# Feature Version Audit" heading and
-                    # drop everything from the preceding "---" separator
-                    # onward.
-                    audit_line=$(grep -nx '# Feature Version Audit' auto-release-notes.md | head -1 | cut -d: -f1 || true)
-                    if [ -n "${audit_line:-}" ]; then
-                      sep_line=$(awk -v target="$audit_line" 'NR < target && /^---$/ { last = NR } END { print last }' auto-release-notes.md)
-                      if [ -n "${sep_line:-}" ]; then
-                        head -n $((sep_line - 1)) auto-release-notes.md > auto-release-notes.tmp
-                        mv auto-release-notes.tmp auto-release-notes.md
+                  # Build verification is written by the signed build only.
+                  sections=()
+                  for section in dist/build-verification.md feature-version-audit-latest.md; do
+                    if [ -f "$section" ]; then sections+=("$section"); fi
+                  done
+                  if [ ${#sections[@]} -gt 0 ]; then
+                    # Markers bound the generated block so re-runs replace it in place, keeping maintainer text around it.
+                    start_marker='<!-- generated-sections:start -->'
+                    end_marker='<!-- generated-sections:end -->'
+                    {
+                      echo "$start_marker"
+                      echo -e "\n---\n"
+                      for section in "${sections[@]}"; do
+                        cat "$section"
+                        echo
+                      done
+                      echo "$end_marker"
+                    } > generated-sections.md
+                    if grep -qxF "$start_marker" auto-release-notes.md && grep -qxF "$end_marker" auto-release-notes.md; then
+                      awk -v start="$start_marker" -v end="$end_marker" -v block=generated-sections.md '
+                        $0 == start { while ((getline line < block) > 0) print line; skip = 1; next }
+                        skip { if ($0 == end) skip = 0; next }
+                        { print }' auto-release-notes.md > auto-release-notes.tmp
+                      mv auto-release-notes.tmp auto-release-notes.md
+                    else
+                      # Unmarked legacy body: drop from the "---" preceding the first generated heading onward.
+                      generated_line=$(grep -nxE '# (Build Verification|Feature Version Audit)' auto-release-notes.md | head -1 | cut -d: -f1 || true)
+                      if [ -n "${generated_line:-}" ]; then
+                        sep_line=$(awk -v target="$generated_line" 'NR < target && /^---$/ { last = NR } END { print last }' auto-release-notes.md)
+                        if [ -n "${sep_line:-}" ]; then
+                          head -n $((sep_line - 1)) auto-release-notes.md > auto-release-notes.tmp
+                          mv auto-release-notes.tmp auto-release-notes.md
+                        fi
                       fi
+                      echo >> auto-release-notes.md
+                      cat generated-sections.md >> auto-release-notes.md
                     fi
-                    echo -e "\n---\n\n" >> auto-release-notes.md
-                    cat feature-version-audit-latest.md >> auto-release-notes.md
                   fi
                   echo "body_file=auto-release-notes.md" >> $GITHUB_OUTPUT
                   echo "release_tag=$RELEASE_TAG" >> $GITHUB_OUTPUT
