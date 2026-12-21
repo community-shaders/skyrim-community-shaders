@@ -1,4 +1,5 @@
 #include "I18n/I18n.h"
+#include "../Runtime/Paint.h"
 #include "Presets.h"
 #include "Session.h"
 #include <RE/M/Misc.h>
@@ -6,6 +7,11 @@
 
 namespace SkinPaint
 {
+	bool IsSupported()
+	{
+		return !REL::Module::IsVR() && GetModuleHandleW(L"skee64.dll") && !GetModuleHandleW(L"PBRMakeup.dll");
+	}
+
 	namespace Picker
 	{
 		std::atomic_bool open{}, attached{}, pending{};

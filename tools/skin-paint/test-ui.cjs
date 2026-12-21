@@ -72,7 +72,7 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  assert.equal(key('right'),'native');
  for(let i=0;i<4;i++)key('down');key('right');assert.equal(p.row0.num.text,'0.51');
  key('down');key('end');assert.equal(p.row1.num.text,'1.00');key('down');assert.equal(p.sel,2);key('down');assert.equal(f._currentSlider,0);
- let hit=p.row0.hit;hit._xmouse=34.5;hit.onPress();assert.equal(p.row0.num.text,'0.25');hit._xmouse=13.8;p.onEnterFrame();hit.onReleaseOutside();
+ let hit=p.row0.hit;hit._xmouse=34.5;hit.onPress();assert.equal(p.row0.num.text,'0.25');hit._xmouse=13.8;f.pmTimer.onEnterFrame();hit.onReleaseOutside();
  assert.equal(p.row0.num.text,'0.10');f.onAccept();assert.equal(saved[id],1110);
  assert.equal(f._y,372.45);assert.equal(f.buttonPanel._y,96);assert.equal(f.presetPanel._y,124);
  m.ShowColorField(true,{entry:{tintType:t,tintIndex:2}});key('up');key('up');key('home');assert.equal(p.row1.num.text,'0.00');f.onCancel();
@@ -89,7 +89,7 @@ for (let file of [__dirname+'/scripts/frame_1/DoAction.as',...process.argv.slice
  m.ShowColorField(false);assert.equal(log.at(-1),'cancel');
  mapping=false;
  m.ShowColorField(true,{entry:{tintType:7,tintIndex:4}});
- const tick=n=>{for(let i=0;i<n;i++)p.onEnterFrame()};
+ const tick=n=>{for(let i=0;i<n;i++)f.pmTimer.onEnterFrame()};
  tick(120);assert.equal(p.active,false);mapping=true;tick(6);
  assert.equal(p.active,true);assert.equal(id,'7-4');
  editing=false;tick(6);assert.equal(p.active,true);assert.equal(editing,true);f.onCancel();

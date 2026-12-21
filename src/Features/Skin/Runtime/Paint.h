@@ -2,6 +2,8 @@
 #include "../Paint/LayerID.h"
 namespace SkinPaint
 {
+	/// Check the runtime and loaded plugins at PostPostLoad, before shader cache validation.
+	bool IsSupported();
 	/// Register the optional RaceMenu bridge and co-save handler once SKSE plugins are loaded.
 	void Install();
 	/// Discard texture references and any queued work from the previous world.

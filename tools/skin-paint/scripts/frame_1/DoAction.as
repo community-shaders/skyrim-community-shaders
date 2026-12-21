@@ -135,7 +135,13 @@ if (f != undefined && menu.pmBridge != undefined && f.pmRows == undefined) {
     p.readMouse = function() {
         if (this.drag >= 0) this.set(this.drag,this["row"+this.drag].hit._xmouse*100/138);
     };
-    p.onEnterFrame = function() {
+    // Keep the retry timer outside the hidden material panel. Scaleform can
+    // skip frame events on invisible clips while the mapping is pending.
+    var timer = f.createEmptyMovieClip("pmTimer",f.getNextHighestDepth());
+    timer.onEnterFrame = function() {
+        this._parent.pmRows.tick();
+    };
+    p.tick = function() {
         if (this.active && this.drag >= 0) this.readMouse();
         if (this.waiting == undefined && (!this.active || !this.isTint)) return;
         this.frames = this.frames + 1;

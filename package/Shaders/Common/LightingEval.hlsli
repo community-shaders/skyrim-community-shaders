@@ -237,7 +237,7 @@ float GetSkinScatteringMask(float amount, MaterialProperties material)
 	return amount < 6.103515625e-5 ? 0.0 : saturate(amount);
 }
 
-void ApplyEnvironmentMask(inout IndirectLobeWeights weights, float3 mask)
+void ApplyEnvironmentMask(inout IndirectLobeWeights weights, float mask)
 {
 	weights.specular *= mask;
 #if defined(CS_PAINT_AMBIENT)
@@ -245,15 +245,13 @@ void ApplyEnvironmentMask(inout IndirectLobeWeights weights, float3 mask)
 #endif
 }
 
+#if defined(CS_PAINT_AMBIENT)
 float3 GetAmbientSpecular(IndirectLobeWeights weights, float3 diffuseAmbient, float3 irradiance)
 {
-#if defined(CS_PAINT_AMBIENT)
 	// The paint lobe reflects incident light even when metal has zero diffuse albedo.
 	return (weights.specular - weights.paintSpecular) * diffuseAmbient + weights.paintSpecular * irradiance;
-#else
-	return weights.specular * diffuseAmbient;
-#endif
 }
+#endif
 
 float GetMaterialSpecularScale(MaterialProperties material, float scale)
 {
