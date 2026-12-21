@@ -32,6 +32,20 @@
                 "tbb",
                 "zlib"
             ]
+        },
+        "runtime-lod-gpu": {
+            "description": "CS-LOD's GPU path: textures, billboards and occlusion on the GPU (needs the Vulkan SDK to build)",
+            "dependencies": [
+                "boost-container-hash",
+                "directx-dxc",
+                {
+                    "name": "directx12-agility",
+                    "platform": "windows"
+                },
+                "flecs",
+                "fmt",
+                "spdlog"
+            ]
         }
     },
     "default-features": ["commonlibsse-ng"],

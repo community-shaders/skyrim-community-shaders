@@ -79,7 +79,10 @@ struct RuntimeDynamicLOD : Feature
 		int NearGrid = 11;  ///< dynamic LOD's near grid, odd
 		int FarGrid = 21;   ///< dynamic LOD's far grid, odd, at least the near one
 
-		int Threads = 0;  ///< 0 for every core
+		int Threads = 0;                                ///< 0 for every core
+		bool OutputToMod = false;                       ///< LOD goes into a mod folder of its own instead of Data
+		std::string OutputMod = "Runtime Dynamic LOD";  ///< That mod's folder name
+		std::string ModsFolder;                         ///< The mod manager's mods folder; empty for the one found
 	} settings;
 
 private:
@@ -107,6 +110,8 @@ private:
 	void DrawGeneral();
 	/** @brief How the feature works alongside DynDOLOD, Oculory and xLODGen. */
 	void DrawOtherLODTools();
+	/** @brief Where the LOD goes: Data, or a mod folder of its own. */
+	void DrawOutput();
 
 	/** @brief What this launch did; written before the menu can be opened, and not after. */
 	struct Status
@@ -116,6 +121,8 @@ private:
 		std::string problem;               ///< Why there's no dynamic LOD, or only the last launch's
 		std::vector<std::string> plugins;  ///< LOD plugins the game loads, in order
 		std::optional<bool> largeReferences;
+		bool hidden = false;    ///< The output mod's LOD isn't in Data: the mod isn't active in the mod manager
+		bool shadowed = false;  ///< Other LOD in Data, such as an older run's in MO2's overwrite, wins over the output mod's
 	} status;
 
 	bool remakeQueued = false;

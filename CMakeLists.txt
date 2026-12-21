@@ -27,8 +27,22 @@ option(
     "Make LOD at the game's start (requires the extern/CS-LOD submodule and its own)"
     ${_cslod_present}
 )
+# CS-LOD's GPU path, several times faster than its CPU one; building it needs the Vulkan SDK.
+if(DEFINED ENV{VULKAN_SDK})
+    set(_cslod_gpu ON)
+else()
+    set(_cslod_gpu OFF)
+endif()
+option(
+    RUNTIME_LOD_GPU
+    "Make Runtime LOD's textures, billboards and occlusion on the GPU (needs the Vulkan SDK)"
+    ${_cslod_gpu}
+)
 if(RUNTIME_LOD)
     list(APPEND VCPKG_MANIFEST_FEATURES "runtime-lod")
+    if(RUNTIME_LOD_GPU)
+        list(APPEND VCPKG_MANIFEST_FEATURES "runtime-lod-gpu")
+    endif()
     list(
         APPEND
         VCPKG_OVERLAY_PORTS
@@ -93,7 +107,7 @@ message("\tZip to dist: ${ZIP_TO_DIST}")
 message("\tAIO Zip to dist: ${AIO_ZIP_TO_DIST}")
 message("\tTracy profiler: ${TRACY_SUPPORT}")
 message("\tNsight Perf: ${NVPERF_SUPPORT}")
-message("\tRuntime LOD: ${RUNTIME_LOD}")
+message("\tRuntime LOD: ${RUNTIME_LOD} (GPU: ${RUNTIME_LOD_GPU})")
 
 # #######################################################################################################################
 # # Build version info from git
@@ -255,7 +269,33 @@ endif()
 
 if(RUNTIME_LOD)
     set(CSLOD_BUILD_INGAME ON CACHE BOOL "" FORCE)
+    set(CSLOD_GPU ${RUNTIME_LOD_GPU} CACHE BOOL "" FORCE)
+    # CS links the compiled spdlog: BasicRHI and OpenRenderGraph must too. A normal variable, as tesworld forces the
+    # cache entry to the header-only one.
+    set(BASICRHI_SPDLOG_TARGET spdlog::spdlog)
     add_subdirectory(extern/CS-LOD EXCLUDE_FROM_ALL)
+    if(RUNTIME_LOD_GPU)
+        # BasicRHI needs the DirectX headers' 1.722 preview (extern/CS-LOD/ports/directx-headers), which CS's own D3D12
+        # code doesn't build with: only BasicRHI and what links it get them, ahead of vcpkg's.
+        include(FetchContent)
+        FetchContent_Declare(
+            cslod_directx_headers
+            URL
+                https://github.com/Microsoft/DirectX-Headers/archive/v1.722.0-preview.tar.gz
+            URL_HASH
+                SHA512=12fef7c1980846fcef8d26f64620ec7435be22551fb3705e8f0b8996ff7373327b7b6cf4b2198d97b7e9622111f96ebf43a278602dd6b544334e263e88cb87dd
+            SOURCE_SUBDIR
+            headers-only
+        )
+        FetchContent_MakeAvailable(cslod_directx_headers)
+        target_include_directories(
+            BasicRHI
+            BEFORE
+            PUBLIC
+                "$<BUILD_INTERFACE:${cslod_directx_headers_SOURCE_DIR}/include>"
+                "$<BUILD_INTERFACE:${cslod_directx_headers_SOURCE_DIR}/include/directx>"
+        )
+    endif()
     target_link_libraries(${PROJECT_NAME} PRIVATE cslod::ingame)
     target_compile_definitions(${PROJECT_NAME} PRIVATE RUNTIME_LOD)
 endif()

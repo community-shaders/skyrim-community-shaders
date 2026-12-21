@@ -57,7 +57,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	OcclusionQuality,
 	NearGrid,
 	FarGrid,
-	Threads)
+	Threads,
+	OutputToMod,
+	OutputMod,
+	ModsFolder)
 
 namespace
 {
@@ -101,7 +104,10 @@ namespace
 		RESTART_FIELD(OcclusionQuality, "Occlusion Quality"),
 		RESTART_FIELD(NearGrid, "Near Grid"),
 		RESTART_FIELD(FarGrid, "Far Grid"),
-		RESTART_FIELD(Threads, "Threads")
+		RESTART_FIELD(Threads, "Threads"),
+		RESTART_FIELD(OutputToMod, "Save LOD as a Mod"),
+		RESTART_FIELD(OutputMod, "Mod Name"),
+		RESTART_FIELD(ModsFolder, "Mods Folder")
 	};
 #undef RESTART_FIELD
 
@@ -112,6 +118,54 @@ namespace
 	std::filesystem::path StatePath()
 	{
 		return Util::PathHelpers::GetCommunityShaderPath() / "RuntimeDynamicLOD.state.json";
+	}
+
+	/**
+	 * @brief The mod manager's mods folder that this DLL is installed in, such as MO2's mods.
+	 * The real path of the DLL's file, which MO2's virtual file system shows in Data, is <mods>/<mod>/SKSE/Plugins/<dll>;
+	 * the mod is taken for MO2's when it has a meta.ini.
+	 */
+	std::optional<std::filesystem::path> FindModsFolder()
+	{
+		static const auto found = []() -> std::optional<std::filesystem::path> {
+			HMODULE module = nullptr;
+			if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&kRequestFileName), &module))
+				return std::nullopt;
+			std::wstring name(32768, L'\0');
+			name.resize(GetModuleFileNameW(module, name.data(), static_cast<DWORD>(name.size())));
+			const auto file = CreateFileW(name.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+			if (file == INVALID_HANDLE_VALUE)
+				return std::nullopt;
+			std::wstring real(32768, L'\0');
+			real.resize(GetFinalPathNameByHandleW(file, real.data(), static_cast<DWORD>(real.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS));
+			CloseHandle(file);
+			if (real.starts_with(L"\\\\?\\UNC\\"))
+				real = L"\\\\" + real.substr(8);
+			else if (real.starts_with(L"\\\\?\\"))
+				real = real.substr(4);
+			const auto mod = std::filesystem::path(real).parent_path().parent_path().parent_path();
+			std::error_code error;
+			if (real.empty() || !std::filesystem::is_regular_file(mod / "meta.ini", error))
+				return std::nullopt;
+			return mod.parent_path();
+		}();
+		return found;
+	}
+
+	/** @brief The folder LOD goes into, or empty for Data. Throws when the mods folder isn't known. */
+	std::filesystem::path OutputFolder(const RuntimeDynamicLOD::Settings& a_settings)
+	{
+		if (!a_settings.OutputToMod)
+			return {};
+		std::string name = a_settings.OutputMod;
+		std::erase_if(name, [](char c) { return std::string_view("<>:\"/\\|?*").contains(c) || static_cast<unsigned char>(c) < 32; });
+		name = pystring::strip(name, " .");
+		if (name.empty())
+			throw std::runtime_error("the output mod has no name");
+		const auto mods = a_settings.ModsFolder.empty() ? FindModsFolder() : std::optional(std::filesystem::u8path(a_settings.ModsFolder));
+		if (!mods)
+			throw std::runtime_error("no mods folder was found; choose MO2's mods folder in the settings");
+		return *mods / std::filesystem::u8path(name);
 	}
 
 #ifdef RUNTIME_LOD
@@ -291,6 +345,22 @@ namespace
 		};
 	}
 
+	/** @brief Makes the output mod's folder, with a meta.ini so that MO2 lists it as a mod. */
+	void MakeModFolder(const std::filesystem::path& a_folder)
+	{
+		std::filesystem::create_directories(a_folder);
+		if (std::filesystem::exists(a_folder / "meta.ini"))
+			return;
+		std::ofstream meta(a_folder / "meta.ini", std::ios::binary);
+		meta << "[General]\r\nmodid=0\r\nversion=\r\ncomments=Made by Community Shaders' Runtime Dynamic LOD\r\n";
+	}
+
+	std::string ReadAll(const std::filesystem::path& a_path)
+	{
+		std::ifstream file(a_path, std::ios::binary);
+		return { std::istreambuf_iterator<char>(file), {} };
+	}
+
 	void LogLine(std::string_view a_level, std::string_view a_message)
 	{
 		if (a_level == "error")
@@ -358,7 +428,14 @@ void RuntimeDynamicLOD::MakeLOD()
 	}
 
 	try {
-		const auto paths = GetPaths();
+		auto paths = GetPaths();
+		paths.output = OutputFolder(settings);
+		if (!paths.output.empty()) {
+			MakeModFolder(paths.output);
+			// Each output keeps its own record of what it was made from, so switching remakes it.
+			paths.state = paths.output / StatePath().filename();
+			logger::info("[Runtime Dynamic LOD] LOD goes into {}", paths.output.string());
+		}
 		const cslod::ingame::Options options{ .settings = MakeRequest(settings), .dynamic = settings.DynamicLOD };
 		cslod::ingame::ProgressWindow window(LogLine, { .title = L"Community Shaders",
 														  .message = Wide(T(TKEY("window_message"), "Making distant LOD for your load order. Skyrim starts when it's done.")),
@@ -371,6 +448,19 @@ void RuntimeDynamicLOD::MakeLOD()
 		                                                                               Outcome::UpToDate;
 		status.detail = prepared.other;
 		status.problem = prepared.problem;
+		if (!paths.output.empty()) {
+			// The virtual file system shows a mod folder in Data only when it's active at launch.
+			const auto list = ReadAll(paths.output / "oculory-lod.json");
+			const auto seen = ReadAll(paths.data / "oculory-lod.json");
+			status.hidden = !list.empty() && seen.empty();
+			status.shadowed = !list.empty() && !seen.empty() && seen != list;
+			if (status.hidden)
+				logger::warn("[Runtime Dynamic LOD] {} isn't in Data: activate it in the mod manager and restart", paths.output.filename().string());
+			if (status.shadowed)
+				logger::warn("[Runtime Dynamic LOD] Other LOD in Data, such as in MO2's overwrite, wins over {}", paths.output.filename().string());
+			if (status.hidden || std::ranges::any_of(prepared.plugins, [&](const std::string& a_name) { return !std::filesystem::exists(paths.data / a_name); }))
+				return;
+		}
 		if (prepared.plugins.empty())
 			return;
 		if (!LoadLast(prepared.plugins))
@@ -517,6 +607,10 @@ void RuntimeDynamicLOD::DrawStatusCard()
 		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_dynamic"), "Dynamic LOD wasn't made:"));
 		ImGui::TextWrapped("%s", status.problem.c_str());
 	}
+	if (status.hidden)
+		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_hidden"), "The LOD mod isn't active: activate it in your mod manager and restart the game."));
+	if (status.shadowed)
+		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_shadowed"), "Other LOD wins over the LOD mod's: delete the old LOD in MO2's overwrite folder, or move that mod below it."));
 	if (status.largeReferences == false)
 		ImGui::TextColored(palette.Warning, "%s", T(TKEY("status_large_references"), "Large references aren't fixed: this version of the game, or another mod, has different code."));
 
@@ -533,10 +627,16 @@ void RuntimeDynamicLOD::DrawStatusCard()
 	ImGui::BeginDisabled(remakeQueued || !settings.MakeLOD);
 	if (Util::LabeledButton("##RuntimeLODRemake", Icons::TI(ICON_TI_REFRESH), T(TKEY("remake"), "Remake LOD at the Next Launch"))) {
 		std::error_code error;
-		std::filesystem::remove(StatePath(), error);
+		std::filesystem::path state = StatePath();
+		try {
+			if (const auto output = OutputFolder(settings); !output.empty())
+				state = output / state.filename();
+		} catch (const std::exception&) {
+		}
+		std::filesystem::remove(state, error);
 		remakeQueued = !error;
 		if (error)
-			logger::error("[Runtime Dynamic LOD] Can't remove {}: {}", StatePath().string(), error.message());
+			logger::error("[Runtime Dynamic LOD] Can't remove {}: {}", state.string(), error.message());
 	}
 	ImGui::EndDisabled();
 	Tooltip(T(TKEY("remake_tooltip"), "Makes all the LOD again at the next start, even if nothing changed.\nUse it if distant LOD looks wrong after changing mods by hand."));
@@ -865,6 +965,56 @@ void RuntimeDynamicLOD::DrawOtherLODTools()
 		T(TKEY("other_tools_xlodgen_text"), "Terrain and object LOD made here replace theirs where both exist. Turn off Terrain or Objects to keep theirs."));
 }
 
+void RuntimeDynamicLOD::DrawOutput()
+{
+	Util::SectionCard card("##RuntimeLODOutput", ICON_TI_FOLDER_OPEN, T(TKEY("output"), "Where LOD Goes"));
+	const auto& palette = globals::menu->GetTheme().StatusPalette;
+	Option(T(TKEY("output_to_mod"), "Save LOD as a Mod"), settings.OutputToMod,
+		T(TKEY("output_to_mod_hint"), "A mod of its own in MO2's mods folder, instead of overwrite or Data."),
+		T(TKEY("output_to_mod_tooltip"),
+			"Writes the LOD into a mod folder of its own, which your mod manager lists like any other mod.\n"
+			"Off writes into Data: MO2 puts it in overwrite, Vortex and manual installs in the game's Data folder.\n"
+			"The mod only shows in the game while it's active, and MO2 picks up a new mod at its next launch:\n"
+			"the first time, the LOD is made, then you activate the mod in MO2 and start the game again."));
+	if (!settings.OutputToMod)
+		return;
+
+	const auto& found = FindModsFolder();
+	{
+		Util::SettingColumns columns("##RuntimeLODOutputColumns", 2, 16.0f);
+		Util::FitNextItemWithLabel(T(TKEY("output_mod"), "Mod Name"));
+		ImGui::InputText(T(TKEY("output_mod"), "Mod Name"), &settings.OutputMod);
+		Tooltip(T(TKEY("output_mod_tooltip"), "The mod's folder name, as your mod manager lists it."));
+		columns.Next();
+		const auto hint = found ? found->u8string() : std::u8string(u8"");
+		Util::FitNextItemWithLabel(T(TKEY("mods_folder"), "Mods Folder"));
+		ImGui::InputTextWithHint(T(TKEY("mods_folder"), "Mods Folder"), found ? reinterpret_cast<const char*>(hint.c_str()) : T(TKEY("mods_folder_none"), "Not found: choose one"), &settings.ModsFolder);
+		Tooltip(T(TKEY("mods_folder_tooltip"), "Your mod manager's mods folder. Empty for the one Community Shaders is installed in, which MO2's is found as."));
+		if (Util::LabeledButton("##RuntimeLODChooseMods", Icons::TI(ICON_TI_FOLDER_OPEN), T(TKEY("mods_folder_choose"), "Choose"))) {
+			std::array<wchar_t, MAX_PATH> buffer{};
+			const auto title = stl::utf8_to_utf16(T(TKEY("mods_folder_title"), "Choose your mod manager's mods folder")).value_or(L"");
+			BROWSEINFOW dialog{ .hwndOwner = GetActiveWindow(), .pszDisplayName = buffer.data(), .lpszTitle = title.c_str(), .ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE };
+			if (const auto item = SHBrowseForFolderW(&dialog)) {
+				if (SHGetPathFromIDListW(item, buffer.data()))
+					settings.ModsFolder = reinterpret_cast<const char*>(std::filesystem::path(buffer.data()).u8string().c_str());
+				CoTaskMemFree(item);
+			}
+		}
+	}
+	try {
+		const auto folder = OutputFolder(settings);
+		ImGui::TextUnformatted(T(TKEY("output_folder"), "LOD goes into:"));
+		ImGui::SameLine();
+		ImGui::TextColored(palette.InfoColor, "%s", reinterpret_cast<const char*>(folder.u8string().c_str()));
+	} catch (const std::exception& error) {
+		ImGui::TextColored(palette.Warning, "%s", error.what());
+	}
+	Util::SettingHint(T(TKEY("output_steps"),
+						  "After the LOD is made the first time: activate the mod in MO2's left pane, then start the game again. "
+						  "Remove old LOD from MO2's overwrite folder (meshes, textures, CS-LOD.esp, oculory-lod.json), or it wins over the mod."),
+		false);
+}
+
 void RuntimeDynamicLOD::DrawSettings()
 {
 	DrawStatusCard();
@@ -881,6 +1031,7 @@ void RuntimeDynamicLOD::DrawSettings()
 			DrawLayers();
 		}
 		DrawGeneral();
+		DrawOutput();
 	}
 
 	DrawOtherLODTools();
