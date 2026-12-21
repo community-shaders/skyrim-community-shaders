@@ -22,8 +22,8 @@ namespace Hair
 	// Scales the roughness the player's Glossiness setting gives. Marschner keeps to its own 0.01 minimum.
 	float ScaleGlossiness(float glossiness, float roughnessScale)
 	{
-		const float roughness = 1.0 - saturate(glossiness * 0.01);
-		const float marschner = 100.0 * (1.0 - clamp(roughness * roughnessScale, min(roughness, 0.01), 1.0));
+		const float roughness = max(1.0 - saturate(glossiness * 0.01), 0.01);
+		const float marschner = 100.0 * (1.0 - clamp(roughness * roughnessScale, 0.01, 1.0));
 		const float kajiyaKay = glossiness / (roughnessScale * roughnessScale);
 		return SharedData::hairSpecularSettings.HairMode == 1 ? marschner : kajiyaKay;
 	}
