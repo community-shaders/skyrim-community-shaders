@@ -1,5 +1,5 @@
-#include "I18n/I18n.h"
 #include "../Runtime/Paint.h"
+#include "I18n/I18n.h"
 #include "Presets.h"
 #include "Session.h"
 #include <RE/M/Misc.h>
@@ -17,6 +17,21 @@ namespace SkinPaint
 		std::atomic_bool open{}, attached{}, pending{};
 		std::atomic_uint generation{}, attempts{};
 		constexpr const char* panelsPath = "_root.RaceSexMenuBaseInstance.RaceSexPanelsInstance";
+
+		// The UI can accept between two collections. Check the player's array
+		// on the game thread, even if skin rendering has since been disabled.
+		void ConfirmTint()
+		{
+			std::unique_lock lock(guard);
+			if (!edit.awaitingTint())
+				return;
+			const bool applied = edit.confirmTint(ReadTintSlots());
+			dirty = true;
+			lock.unlock();
+			if (!applied)
+				RE::DebugMessageBox(T("feature.skin.paint_tint_changed", "The tint layer changed. Reopen the color picker and try again."));
+		}
+
 		class Bridge final : public RE::GFxFunctionHandler
 		{
 		public:
@@ -30,9 +45,8 @@ namespace SkinPaint
 				std::scoped_lock lock(guard);
 				if (!open || generation != epoch)
 					return false;
-				edit.finish(false);
+				edit.invalidate();
 				edit.saved.swap(values);
-				edit.setMasks({});
 				dirty = true;
 				return true;
 			}
@@ -51,7 +65,14 @@ namespace SkinPaint
 						saving = cmd == "prepareSave";
 						Materials values;
 						if (saving) {
-							std::scoped_lock lock(guard);
+							std::unique_lock lock(guard);
+							if (edit.awaitingTint()) {
+								lock.unlock();
+								SKSE::GetTaskInterface()->AddTask([] {
+									RE::DebugMessageBox(T("feature.skin.paint_pending", "A tint change is still being checked. Please save the preset again."));
+								});
+								return;
+							}
 							values = edit.saved;
 						}
 						transaction = std::make_unique<Presets::Transaction>(a.args[1].GetString(), saving ? &values : nullptr);
@@ -120,7 +141,7 @@ namespace SkinPaint
 					x = int(m);
 					y = int(n);
 				}
-				std::scoped_lock lock(guard);
+				std::unique_lock lock(guard);
 				if (!open || generation != epoch)
 					return;
 				if (cmd == "editing") {
@@ -137,7 +158,11 @@ namespace SkinPaint
 				} else if (cmd == "preview") {
 					edit.update(x, y);
 				} else if (cmd == "accept" || cmd == "cancel") {
-					edit.finish(cmd == "accept");
+					if (edit.finish(cmd == "accept")) {
+						lock.unlock();
+						SKSE::GetTaskInterface()->AddTask([] { ConfirmTint(); });
+						return;
+					}
 				}
 				dirty = true;
 			}
@@ -220,13 +245,15 @@ namespace SkinPaint
 			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* e, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 			{
 				if (e && e->menuName == RE::RaceSexMenu::MENU_NAME) {
+					std::scoped_lock lock(guard);
 					++generation;
 					attempts = 0;
 					attached = false;
 					open = e->opening;
-					std::scoped_lock lock(guard);
-					edit.finish(false);
-					edit.setMasks({});
+					if (e->opening)
+						edit.invalidate();
+					else
+						edit.finish(false);  // An accepted tint can still be awaiting validation.
 					dirty = true;
 				}
 				return RE::BSEventNotifyControl::kContinue;

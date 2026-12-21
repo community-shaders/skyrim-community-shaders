@@ -17,7 +17,11 @@ int main(int argc, char** argv)
 	assert(!editor.setMasks({ { { 7, 0 }, tint } }));
 	assert(editor.begin(7, 0) == 5050);
 	editor.update(24, 100);
-	editor.finish(true);
+	assert(editor.finish(true));
+	assert(editor.saved.empty() && editor.awaitingTint());
+	assert(editor.begin(7, 0) == EditSession::mappingPending);
+	assert(editor.confirmTint({ { { 7, 0 }, tint } }));
+	assert(!editor.awaitingTint());
 	assert(editor.begin(7, 0) == 2524);
 	editor.update(100, 0);
 	editor.finish(false);
@@ -35,10 +39,40 @@ int main(int argc, char** argv)
 	assert(editor.saved.at(tint).roughness == 24 && !editor.saved.contains(other));
 	assert(editor.begin(7, 0) == 5050);
 	editor.update(35, 76);
-	editor.finish(true);
+	assert(editor.finish(true));
+	assert(editor.confirmTint({ { { 7, 0 }, other } }));
+	const auto original = editor.saved;
+
+	// Accept before the next collector tick. Neither the old nor the new
+	// destination may be touched if the selected key moved or disappeared.
+	for (bool reset : { false, true }) {
+		for (bool missing : { false, true }) {
+			editor.setMasks({ { { 7, 0 }, other } });
+			assert(editor.begin(7, 0) == 35 * 101 + 76);
+			if (reset)
+				editor.resetMaterial();
+			else
+				editor.update(15, 91);
+			assert(editor.finish(true));
+			assert(editor.saved == original);
+			assert(!editor.confirmTint(missing ? TintSlots{} : TintSlots{ { { 7, 0 }, tint } }));
+			assert(!editor.awaitingTint() && editor.saved == original);
+		}
+	}
+	editor.setMasks({ { { 7, 0 }, other } });
 	editor.begin(7, 0);
 	editor.resetMaterial();
-	editor.finish(true);
+	assert(editor.finish(true));
+	editor.invalidate();
+	assert(!editor.confirmTint({ { { 7, 0 }, other } }) && editor.saved == original);
+	editor.setMasks({ { { 7, 0 }, other } });
+	editor.begin(7, 0);
+	editor.resetMaterial();
+	assert(editor.finish(true));
+	assert(editor.begin(256, 0) == 5050);
+	assert(editor.confirmTint({ { { 7, 0 }, other }, { { 8, 0 }, tint } }));
+	assert(editor.id && editor.id->part == Part::Body);
+	editor.finish(false);
 	assert(!editor.saved.contains(other) && editor.saved.contains(tint));
 	editor.begin(256, 0);
 	editor.resetMaterial();

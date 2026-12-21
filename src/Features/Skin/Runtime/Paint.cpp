@@ -25,6 +25,35 @@ namespace SkinPaint
 		std::atomic_uint world{};
 		Masks::SRV* mask = nullptr;
 
+		auto PlayerTints(RE::PlayerCharacter* pc)
+		{
+			auto& runtime = pc->GetPlayerRuntimeData();
+			auto* list = runtime.overlayTintMasks;
+			if (!list || list->empty())
+				list = &runtime.tintMasks;
+			return list;
+		}
+
+		constexpr size_t tintTypeCount = 256;
+		TintSlots MapTints(const auto* list)
+		{
+			TintSlots lookup;
+			if (list && list->size() <= 4096) {
+				std::array<int, tintTypeCount> counts{};
+				for (unsigned i = 0; i < list->size(); ++i) {
+					auto* tint = (*list)[i];
+					if (!tint)
+						continue;
+					auto type = static_cast<unsigned>(tint->type.underlying());
+					if (type >= counts.size())
+						continue;
+					LayerID id{ Part::Tint, i };
+					lookup[{ int(type), counts[type]++ }] = id;
+				}
+			}
+			return lookup;
+		}
+
 		void Collect(unsigned epoch)
 		{
 			if (epoch != world)
@@ -40,24 +69,17 @@ namespace SkinPaint
 				data.settings = edit.effective();
 				data.hasConfiguredTints = HasConfiguredTints(data.settings);
 			}
-			TintSlots lookup;
-			auto& runtime = pc->GetPlayerRuntimeData();
-			auto* list = runtime.overlayTintMasks;
-			if (!list || list->empty())
-				list = &runtime.tintMasks;
-			if (list && list->size() <= 4096) {
-				std::array<int, 256> counts{};
-				for (unsigned i = 0; i < list->size(); ++i) {
-					auto* tint = (*list)[i];
-					if (!tint)
-						continue;
-					auto type = static_cast<unsigned>(tint->type.underlying());
-					if (type >= counts.size())
-						continue;
-					LayerID id{ Part::Tint, i };
-					lookup[{ int(type), counts[type]++ }] = id;
-					auto value = data.settings.find(id);
-					if (value == data.settings.end() || !tint->texture || !std::isfinite(tint->alpha) || tint->alpha <= 0)
+			auto* list = PlayerTints(pc);
+			auto lookup = MapTints(list);
+			if (data.hasConfiguredTints && !lookup.empty()) {
+				auto value = data.settings.lower_bound({ Part::Tint, 0 });
+				for (; value != data.settings.end() && value->first.part == Part::Tint; ++value) {
+					const auto slot = value->first.slot;
+					if (slot >= list->size())
+						break;
+					auto* tint = (*list)[slot];
+					if (!tint || static_cast<unsigned>(tint->type.underlying()) >= tintTypeCount ||
+						!tint->texture || !std::isfinite(tint->alpha) || tint->alpha <= 0)
 						continue;
 					const auto* textureName = tint->texture->textureName.c_str();
 					if (!textureName)
@@ -94,6 +116,11 @@ namespace SkinPaint
 			changed = true;
 		}
 	}
+	TintSlots ReadTintSlots()
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		return pc ? MapTints(PlayerTints(pc)) : TintSlots{};
+	}
 	void Install()
 	{
 		if (!installed) {
@@ -124,8 +151,7 @@ namespace SkinPaint
 	{
 		std::scoped_lock lock(guard);
 		ReleaseSnapshots();
-		edit.finish(false);
-		edit.setMasks({});
+		edit.invalidate();
 	}
 	void Prepass(bool a_enabled)
 	{

@@ -30,6 +30,13 @@ namespace SkinPaint
 		static constexpr int mappingPending = -2;
 
 	private:
+		struct TintCommit
+		{
+			TintKey key;
+			LayerID expected;
+			std::optional<Material> value;  // Empty for Reset Material.
+		};
+		std::optional<TintCommit> pending;
 		std::optional<TintKey> selectedTint;
 		TintSlots masks;
 
@@ -64,6 +71,8 @@ namespace SkinPaint
 			finish(false);
 			if (slot < 0 || slot > 4095)
 				return unsupported;
+			if (pending && type >= 0 && type <= 14)
+				return mappingPending;
 			id = resolve(type, slot);
 			if (!id)
 				return type >= 0 && type <= 14 ? mappingPending : unsupported;
@@ -94,14 +103,42 @@ namespace SkinPaint
 			else if (preview)
 				target[*id] = *preview;
 		}
-		void finish(bool accept)
+		// Only a fresh game-thread lookup can authorize a tint write.
+		// Return true when the caller needs to schedule that lookup.
+		bool finish(bool accept)
 		{
-			if (accept)
+			const bool verify = accept && selectedTint && id && (preview || removing);
+			if (verify)
+				pending = TintCommit{ *selectedTint, *id, preview };
+			else if (accept && !selectedTint)
 				apply(saved);
 			selectedTint.reset();
 			id.reset();
 			preview.reset();
 			removing = false;
+			return verify;
+		}
+		bool awaitingTint() const { return pending.has_value(); }
+		bool confirmTint(TintSlots live)
+		{
+			if (!pending)
+				return false;
+			const auto change = *pending;
+			pending.reset();
+			setMasks(std::move(live));
+			if (resolve(change.key.first, change.key.second) != change.expected)
+				return false;
+			if (change.value)
+				saved[change.expected] = *change.value;
+			else
+				saved.erase(change.expected);
+			return true;
+		}
+		void invalidate()
+		{
+			finish(false);
+			pending.reset();
+			masks.clear();
 		}
 		Materials effective() const
 		{

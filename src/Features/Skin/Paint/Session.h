@@ -11,6 +11,8 @@ namespace SkinPaint
 	inline EditSession edit;
 	inline std::atomic_bool dirty{};
 	bool RegisterRecords();
+	// Read only from a game-thread task.
+	TintSlots ReadTintSlots();
 	namespace Picker
 	{
 		bool Install();
