@@ -1,0 +1,10 @@
+# The smoke check must be able to fail: its empty instance is put where the check expects the full one, so the check has to say FAIL.
+# Compose it: native-vulkan+ray-scene-smoke-flip, native-d3d12+ray-scene-smoke-flip.
+extends = ["ray-scene"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_SMOKE_FLIP = "1"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL smoke"]
+no_log = ["[RayScene] VERIFY PASS"]

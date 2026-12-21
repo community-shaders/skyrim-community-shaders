@@ -1,0 +1,38 @@
+# Vulkan's core validation, or D3D12's debug layer, over a ray scene config: any error of either fails the run. Pipeline precompile
+# is off, since the layers make it take minutes. Compose it last: native-vulkan+ray-scene+ray-scene-validation,
+# native-d3d12+ray-scene+ray-scene-validation. With ray-scene-off in place of ray-scene it shows what the layers say without the
+# ray scene.
+extends = ["base"]
+
+[run]
+timeout_s = 1500
+
+[timeouts]
+compile = 600
+load = 900
+step_wait = 900
+
+[env]
+VK_KHRONOS_VALIDATION_VALIDATE_CORE = "1"
+VK_KHRONOS_VALIDATION_STATELESS_PARAM = "1"
+VK_KHRONOS_VALIDATION_OBJECT_LIFETIME = "1"
+VK_KHRONOS_VALIDATION_VALIDATE_SYNC = "0"
+VK_KHRONOS_VALIDATION_GPUAV_ENABLE = "0"
+VK_KHRONOS_VALIDATION_THREAD_SAFETY = "0"
+VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT = "400"
+
+[org]
+validation = true
+
+# Not "hang": every queue writes the crash markers' buffer, which D3D12's layer reports.
+[dxvk]
+debug = "validation"
+
+[cs]
+hang_watchdog = 150
+
+[dclf]
+pipeline_precompile = false
+
+[expect]
+no_log = ["[RayScene] VERIFY FAIL", "[GPULEDGER] ending the process", "[E] Vulkan validation:", "err:   VUID-", "err:   UNASSIGNED-", "D3D12 validation: severity=0", "D3D12 validation: severity=1"]

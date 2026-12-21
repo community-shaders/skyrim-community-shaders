@@ -110,6 +110,13 @@ The shipped configs:
 | `ragdoll-cost` | the Havok step's and the ragdoll loop's cost: the guard fight with twenty bandits placed, a mark (`fight`) ten seconds in, `killall` and a mark (`ragdoll`); the `[Physics]` and `[PhysicsCost]` segment tables time the step, its psi steps and the ragdoll loop; set `cs.havok_timing=true` or a Havok cost switch; timing run; compose it, `native-vulkan+ragdoll-cost` |
 | `ragdolls` | Havok-heavy: the save's guard fight with AI and combat on for ten seconds, then `killall`, a shot 300 frames later; the engine job counts check every list; compose it, `d3d11+ragdolls`, `native-vulkan+ragdolls` |
 | `ledger-selftest` | `quick`, with one of each GPU memory mistake made at start: the run fails if the GPU memory ledger misses a kind; lab builds only; compose it, `native-vulkan+ledger-selftest` |
+| `ray-scene` | the ray scene on with its checks (`CS_DCLF_RAY_SCENE`, `CS_DCLF_RAY_SCENE_VERIFY`) and the GPU memory ledger at level 2: a small acceleration structure built and traced on the device (`VERIFY PASS smoke`), twice, and the census of the scene's triangles; compose it, `native-vulkan+ray-scene`, `native-d3d12+ray-scene` |
+| `ray-scene-validation` | Vulkan's core validation or D3D12's debug layer, any error of which fails the run; compose it last, `native-vulkan+ray-scene+ray-scene-validation`, or with `ray-scene-off` for what the layers say without the ray scene |
+| `ray-scene-smoke-flip` | `ray-scene` with the smoke check given a wrong scene, which it must report (`VERIFY FAIL smoke`) |
+| `ray-scene-off` | `ray-scene`'s run with the ray scene off: any pass, resource or line of it fails the run |
+| `ray-scene-unavailable` | the ray scene asked for where it can't run: one line says why, and nothing of it is made; compose it, `guest+ray-scene-unavailable` |
+| `ray-scene-census` | the ray scene's census in the autoloaded save, Whiterun (outskirts and city), Riverwood and Dragonsreach: counts, triangles and the driver's size estimates |
+| `amd-igpu` | any run on the lab PC's AMD integrated GPU (`CS_TEST_ADAPTER`), at 1280x720 with time limits for a slow GPU; compose it last, `native-vulkan+ray-scene+amd-igpu` |
 | `guest-quick`, `native-quick`, `native-d3d12-quick` || a mode with `quick`'s steps ||
 | `agility-whiterun` | native D3D12's Agility SDK route: DLSS on, a coc into Whiterun, two shots; `native-d3d12+agility-whiterun --set env.CS_ORG_D3D12_SIMULATE=win10` makes the device with the shipped SDK as on Windows 10, `win10-old` checks the fallback to native Vulkan |
 | `boot` | exits at pipelines-ready: shaders compiled, DCLF's startup pipelines built and saved (`--set build.shader_cache=cold` for a cold compile) |

@@ -1,0 +1,49 @@
+# ray-scene's run with the ray scene off: no line, pass or resource of it may appear. The pass and memory lists are written as
+# ray-scene writes them, so the two runs' frame and memory figures compare. Compose it: native-vulkan+ray-scene-off,
+# native-d3d12+ray-scene-off.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[env]
+ORG_GPU_LEDGER = "2"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "profiler"
+arg = "on"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "profiler"
+arg = "dump"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start"]
+log = ["[TEST] profiler pass 'DrawcallLimitFix::Z-prepass / cs.dclf."]
+no_log = ["[RayScene]", "RayScene::", "cs.dclf.ray-scene", "[GPULEDGER] ending the process"]
