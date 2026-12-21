@@ -539,6 +539,16 @@ namespace SceneRenderer
 					if (const std::uint32_t object = objects[lane]; object < sourceRows)
 						sortRows[object] = Direct::ForwardSortRowOf(source[object]);
 			}
+		// A view set with a forward part (first person) lists it among its other lanes.
+		for (std::uint32_t v = 0; v < Extensions::ViewSetCount(); ++v) {
+			const auto view = Api::ViewSetAt(v);
+			if (!Extensions::ViewEntryOf(view).shape.forwardPart)
+				continue;
+			for (const auto& batch : set->List(Direct::ViewTypeOfSet(view)))
+				for (std::uint32_t lane = 0; lane < batch.count; ++lane)
+					if (const std::uint32_t object = batch.object[lane]; (!batch.flags || (batch.flags[lane] & Direct::kLaneForward)) && object < sourceRows)
+						sortRows[object] = Direct::ForwardSortRowOf(source[object]);
+		}
 		target->filled.store(true, std::memory_order_release);
 	}
 

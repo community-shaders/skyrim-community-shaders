@@ -9,7 +9,6 @@
 
 // Main/Resources.h goes first because volk must come before every Vulkan header.
 #include "SceneRenderer/Render/Main/Resources.h"
-#include "Utils/ThreadSide.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "SceneRenderer/Render/Direct/SiteFrame.h"
@@ -130,18 +129,6 @@ namespace SceneRenderer::Direct::detail
 			if (!a_slot.viewState)
 				a_slot.viewState = std::make_shared<ViewFrameState>();
 			return *static_cast<ViewFrameState*>(a_slot.viewState.get());
-		}
-
-		/**
-		 * @brief First person's forward sort rows per frame slot, for its sort on the CS thread. Grown, never shrunk,
-		 * and rewritten only once the slot's last frame retired.
-		 */
-		std::vector<ForwardSortRow>& FirstPersonRowsOf(const FrameSlot& a_slot)
-		{
-			static std::vector<std::vector<ForwardSortRow>> rows;
-			if (rows.size() <= a_slot.index)
-				rows.resize(a_slot.index + 1);
-			return rows[a_slot.index];
 		}
 
 		/**
@@ -463,7 +450,7 @@ namespace SceneRenderer::Direct::detail
 
 	void RecordFirstPersonSite(SiteOut& a_out, SiteRun& a_run)
 	{
-		const auto* run = static_cast<const FirstPersonRun*>(a_run.viewState.get());
+		auto* run = static_cast<FirstPersonRun*>(a_run.viewState.get());
 		if (!run || !run->view || !run->view->valid)
 			return;
 		auto& slot = *a_run.slot;
@@ -515,6 +502,7 @@ namespace SceneRenderer::Direct::detail
 		begin.colors = { colours.data(), main.count };
 		begin.debugName = "DCLF direct first-person forward";
 		list.BeginPass(begin);
+		TakeSortRows(slot, run->forward);
 		RecordContext forward{ list, *slot.set, run->view->type, 0, Site::FirstPerson, false, run->forward, &slot.counters };
 		if (BeginList(forward))
 			RecordForward(forward, batches);
@@ -568,32 +556,11 @@ namespace SceneRenderer::Direct
 		state->forward = face.bindings;
 		state->forward.main = &view->shape->indirect;
 		state->forward.viewProj = face.view.viewProj;
-		bool rowsDone = true;
-		if (!slot->ownsEpochs || !view->shape->forwardRanges.empty()) {
-			// A frame whose producer is not done waits here, and the wait is counted.
-			const auto* rows = FrameValues::Get().RowsIfDone();
-			if (!rows) {
-				++s.window.rowWaits;
-				ThreadSide::RefuseRenderWait("the frame values, for the first-person forward sort");
-				rows = FrameValues::Get().RowsIfDone(true);
-			}
-			rowsDone = rows != nullptr;
-			if (rows) {
-				auto& kept = FirstPersonRowsOf(*slot);
-				if (kept.size() < rows->size())
-					kept.resize(rows->size());
-				for (const auto& batch : slot->set->List(view->type))
-					for (std::uint32_t lane = 0; lane < batch.count; ++lane)
-						if (const std::uint32_t object = batch.object[lane]; (!batch.flags || (batch.flags[lane] & kLaneForward)) && object < rows->size())
-							kept[object] = ForwardSortRowOf((*rows)[object]);
-				state->forward.sortRows = kept;
-			}
-		}
 		// Its view is the depth site's, for the drawn counts and the callback's drain.
 		run.views.push_back(face.site);
 		run.viewState = std::move(state);
 		if (!slot->ownsEpochs)
-			return rowsDone && HandOffRun(run);
+			return HandOffRun(run);
 		SetPending(run);
 		return true;
 	}
