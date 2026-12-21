@@ -114,6 +114,16 @@
 			"description": "Vulkan: 0 makes the device without the driver's device memory report, on by default where the device has it"
 		},
 		{
+			"name": "BASICRHI_DX12_BACKGROUND_WORK",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "basicrhi",
+			"description": "0, D3D12: the driver neither profiles pipelines nor recompiles them on idle CPU cores (Windows developer mode only), to tell whether a fault that needs a quiet CPU comes from that"
+		},
+		{
 			"name": "BASICRHI_DX12_FULL_BARRIERS",
 			"key": "",
 			"type": "string",
@@ -122,6 +132,16 @@
 			"kind": "diagnostic",
 			"family": "basicrhi",
 			"description": "1, D3D12: every barrier waits for and blocks all work, so a missing or too narrow sync scope shows as a change in what the frame draws"
+		},
+		{
+			"name": "BASICRHI_DX12_SPLIT_CALLS",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "basicrhi",
+			"description": "D3D12: 1 begins a new ExecuteCommandLists call at each kept list that follows another list than the last time, 0 never does. Unset: on NVIDIA only, whose driver stops the queue otherwise"
 		},
 		{
 			"name": "BASICRHI_DX12_SUBMIT_LOG",
