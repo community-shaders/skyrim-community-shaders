@@ -1,0 +1,16 @@
+{
+  "run_id": "never-launched",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "never-launched",
+  "reason": "no SkyrimSE.exe process within 60 s",
+  "outcome_by": "harness",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": null,
+  "first_error": "",
+  "fault": {},
+  "errors": 0,
+  "warnings": 0,
+  "summary": ""
+}

@@ -1,0 +1,3 @@
+[12:00:01.000] [info] [Testing] world-ready
+[12:00:20.000] [critical] [HANG] no Present for 15 s; writing every thread's stack to CommunityShaders-Hang-20261220-120020.txt
+[12:00:30.000] [info] [Testing] exit: passed

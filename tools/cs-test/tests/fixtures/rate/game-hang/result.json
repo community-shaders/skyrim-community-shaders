@@ -1,0 +1,16 @@
+{
+  "run_id": "game-hang",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "hang",
+  "reason": "the render thread did not present for 15.0 s",
+  "outcome_by": "game",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": 312,
+  "first_error": "",
+  "fault": {},
+  "errors": 0,
+  "warnings": 0,
+  "summary": ""
+}

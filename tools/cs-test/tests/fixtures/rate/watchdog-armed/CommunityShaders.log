@@ -1,0 +1,3 @@
+[12:00:00.500] [I] [HANG] the render thread watchdog reports a Present stall of 15 s or more
+[12:00:01.000] [info] [Testing] world-ready
+[12:00:09.000] [info] [Testing] exit: passed

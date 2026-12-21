@@ -1,0 +1,18 @@
+{
+  "run_id": "device-lost",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "device-lost",
+  "reason": "the GPU device was lost (Present), fault invalid read at 0x1f0380000",
+  "outcome_by": "game",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": null,
+  "first_error": "",
+  "fault": {
+    "address": "0x1f0380000"
+  },
+  "errors": 0,
+  "warnings": 0,
+  "summary": ""
+}

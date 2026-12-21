@@ -1,0 +1,12 @@
+# The GPU memory ledger's self-test (ORG's docs/gpu-memory-ledger.md), then quick: at start it makes one of each memory mistake on
+# a small heap of its own, and the run fails if the ledger missed a kind. The findings in the run's summary are the self-test's,
+# and any beyond them are the game's. Needs a build with CS_GPU_LEDGER, as lab builds are. Compose it: native-vulkan+ledger-selftest,
+# native-d3d12+ledger-selftest.
+extends = ["quick"]
+
+[env]
+ORG_GPU_LEDGER = "2"
+ORG_GPU_LEDGER_SELFTEST = "1"
+
+[expect]
+no_log = ["kinds of mistakes; missed", "the self-test needs", "the self-test could not"]

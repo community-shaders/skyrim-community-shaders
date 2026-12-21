@@ -572,6 +572,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         if background:
             contract["env"].setdefault("CS_UPSCALE_UNFOCUSED", "1")
             contract["env"].setdefault("CS_WINDOW_BACKGROUND", "1")
+        # Lab runs check GPU memory use: ORG's ledger checks every use (level 2) and the run's result counts its findings. It is off
+        # by default, so timing runs do not pay for it, and only builds with CS_GPU_LEDGER have it. A config sets either; ORG_GPU_LEDGER_STRICT_CREATE=1 makes a resource
+        # created over bytes still in flight end the run.
+        if not harness["timing"]:
+            contract["env"].setdefault("ORG_GPU_LEDGER", "2")
         manifest = load_manifest(paths, stage)
         (run_dir / "resolved.json").write_text(json.dumps({**contract, "harness": harness, "stage": manifest, "lab": lab_info}, indent=2), encoding="utf-8")
         active = lab_mod.write_active(paths, run_id, harness["label"], slot, claim.numbers)
@@ -716,6 +721,12 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         line += f" ({capturecutout.text(cutout)})"
     if holders_mod.text(held):
         line += f" ({holders_mod.text(held)})"
+    asked = str(contract["env"].get("ORG_GPU_LEDGER", "0")) != "0"
+    # A run that ends before the game has a device (list-switches) logs nothing about the ledger, whatever the build.
+    had_device = {"main-menu", "world-ready"} & set((status or {}).get("milestones") or {})
+    ledger = collect.gpu_ledger(run_dir / LOG_FILE, expected=bool(asked and had_device and final.outcome == "passed"))
+    if collect.gpu_ledger_text(ledger):
+        line += f" ({collect.gpu_ledger_text(ledger)})"
     if cpuload.text(cpu):
         line += f"; {cpuload.text(cpu)}"
     if sched_mod.text(sched):
@@ -748,6 +759,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "cursor": cursor,
         "holders": held,
         "detectors": detected,
+        "gpu_ledger": ledger,
         "first_error": scan["first_error"] or (status or {}).get("last_error", ""),
         "fault": (status or {}).get("fault") or ({"address": fault} if fault else {}),
         "errors": scan["errors"],

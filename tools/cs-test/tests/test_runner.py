@@ -129,7 +129,7 @@ def test_run_passed_in_a_slot(fake, game):
     assert saved["lab"]["slot"] == 0 and saved["lab"]["game_pids"] == [111] and not saved["lab"]["killed"]
     assert not saved["live_image"]["checked"]
     assert (run_dir / "resolved.json").exists() and (run_dir / "CommunityShaders.log").exists()
-    assert result["summary"] == "native-vulkan+quick [t]: passed; shots: start"
+    assert result["summary"] == "native-vulkan+quick [t]: passed; shots: start (no GPU ledger in this build (CS_GPU_LEDGER is off))"
 
 
 def test_named_save_turns_the_autoload_mod_off(fake, game):

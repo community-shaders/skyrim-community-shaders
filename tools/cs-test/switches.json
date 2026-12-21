@@ -2377,6 +2377,16 @@
 			"description": "DXVK's own (CS's build): 1 remembers freed views, so the hang report names the views freed while a stuck thread's registers point into them"
 		},
 		{
+			"name": "ORG_ALIAS_CLASS_HEAPS",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "1: every alias block (frame placement, frame alias arena, graph alias pool) is a heap of its own holding one memory class, also on D3D12 resource heap tier 2, where a block is otherwise a range of a heap the allocator shares with buffers"
+		},
+		{
 			"name": "ORG_BLOCK_REPORT",
 			"key": "org.block_report",
 			"type": "int",
@@ -2397,6 +2407,36 @@
 			"description": "false: each graph packs its own transients, instead of ORG placing them across the whole frame"
 		},
 		{
+			"name": "ORG_FRAME_PLACEMENT_EXCLUDE",
+			"key": "",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "<mask>: leave out of the frame placement memory class bits 2 buffers, 4 render-target/depth textures, 8 other textures, 16 versioned resources, 32 resources several epochs use; the log names each resource left out"
+		},
+		{
+			"name": "ORG_FRAME_PLACEMENT_EXCLUDE_MODE",
+			"key": "",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "0: resources the exclusion switches leave out go to their graph's alias pools; 1: each takes an alias pool of its own, so exactly one resource moves"
+		},
+		{
+			"name": "ORG_FRAME_PLACEMENT_EXCLUDE_NAMES",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "<a,b>: leave out of the frame placement the resources whose names contain one of these; the log names each resource left out"
+		},
+		{
 			"name": "ORG_FRAME_PLACEMENT_LOG",
 			"key": "org.frame_placement_log",
 			"type": "bool",
@@ -2405,6 +2445,66 @@
 			"kind": "other",
 			"family": "org",
 			"description": "true: log every frame-placement resource and slot"
+		},
+		{
+			"name": "ORG_FRAME_PLACEMENT_PAD",
+			"key": "",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "<KiB>, rounded up to 64: every frame placement block is this much larger and its resources start this far in, so the layout changes while the set of resources stays the same"
+		},
+		{
+			"name": "ORG_GPU_LEDGER",
+			"key": "",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "builds with CS_GPU_LEDGER (lab, Dev-Fast, debug). 0 (default): no GPU memory ledger. 1: the ledger records every resource's memory range and what each submission touches, and writes GpuLedger-<n>.json beside the log on a device loss or a GPU stall. 2 (cs-test's default except in timing runs): adds every barrier and target use and checks them for memory reused or freed while the GPU may still use it; findings are logged as [GPULEDGER]"
+		},
+		{
+			"name": "ORG_GPU_LEDGER_FATAL",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "true: the first ledger finding writes a report and ends the process"
+		},
+		{
+			"name": "ORG_GPU_LEDGER_HISTORY",
+			"key": "",
+			"type": "int",
+			"default": "64",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "<n>: how many submissions per queue the ledger keeps for its report (4 to 4096)"
+		},
+		{
+			"name": "ORG_GPU_LEDGER_SELFTEST",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "org",
+			"description": "builds with CS_GPU_LEDGER, with ORG_GPU_LEDGER=2: true: at start, makes one of each mistake the ledger checks for on a small heap of its own, and logs how many kinds it found as \"[GPULEDGER] the self-test found\""
+		},
+		{
+			"name": "ORG_GPU_LEDGER_STRICT_CREATE",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "true: a resource made over memory the GPU may still be using writes a report and ends the process"
 		},
 		{
 			"name": "ORG_GRAPH_REPLAY_OUTPUT",

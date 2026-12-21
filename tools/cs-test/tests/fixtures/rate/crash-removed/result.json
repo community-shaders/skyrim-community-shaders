@@ -1,0 +1,16 @@
+{
+  "run_id": "crash-removed",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "crashed",
+  "reason": "the game ended without an outcome at phase world, last milestone world-ready",
+  "outcome_by": "harness",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": null,
+  "first_error": "",
+  "fault": {},
+  "errors": 0,
+  "warnings": 0,
+  "summary": ""
+}

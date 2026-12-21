@@ -1,0 +1,16 @@
+{
+  "run_id": "inconclusive",
+  "name": "native-vulkan+quick",
+  "label": "rate-01-cond",
+  "outcome": "inconclusive",
+  "reason": "census CPU-load limits while other processes saturated the CPUs",
+  "outcome_by": "harness",
+  "seconds": 80,
+  "milestones": {},
+  "frames_after_world_ready": null,
+  "first_error": "",
+  "fault": {},
+  "errors": 0,
+  "warnings": 0,
+  "summary": ""
+}

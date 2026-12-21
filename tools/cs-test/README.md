@@ -21,6 +21,7 @@ python tools/cs-test/cs_test.py <command> ...
 stage <worktree|aio folder> --name p35 [--preset Dev-Fast] [--base-aio DIR] [--pad N] [--pdb] [--wait S] [--no-address-audit]
 run <config>[+<config>...] [--stage p35] [--set key=value]... [--label x] [--dry-run] [--wait S] [--slots N] [--hold-owner NAME] [--no-hold]
 sweep <config> --base "features.*=false" --vary features.Skylighting,features.ScreenSpaceGI [--mode on-one|off-one] [run options]
+rate <config> --condition "ORG_FRAME_PLACEMENT_PAD=64" [--control ""] [-n 10] [--first condition|control] [--outcome hang|fail|line:<regex>] [--stop-at-p P] [run options]
 compare <run A> <run B> [--no-shots] [--no-memory]
 ref accept <run> [--shot NAME]... | ref check <run|png> [--against <png|run|key>] | ref list
 status
@@ -43,6 +44,24 @@ check-schema [<CommunityShaders-Switches.json>]
   - `--dry-run` prints the resolved JSON and touches nothing.
   - The exit code is 0 only for `passed`.
 - **sweep** runs the base, then one run per varied key: on (`on-one`) or off (`off-one`). It prints an outcome table.
+- **rate** measures how often an outcome happens with a condition and without it. It makes `-n` runs per side, alternating
+  condition and control so drift hits both alike.
+  - `--condition` and `--control` are assignments, comma- or space-separated. An UPPER_CASE name is a switch: its typed key
+    when it has one (`ORG_FRAME_PLACEMENT=0` becomes `org.frame_placement=false`), else `env.NAME`. Other keys are `--set` values.
+    A piece without `=` continues the value before it, so `NAMES=LensFlare,Bloom` is one assignment.
+  - `--outcome hang` (the default) counts `hang` and `device-lost` outcomes, a crash or failure whose reason or log names a lost
+    device (`887A0006`, `DXGI_ERROR_DEVICE_HUNG`, `VK_ERROR_DEVICE_LOST`), and a run with a hang watchdog report
+    (`CommunityShaders-Hang-*.txt`), also one that recovered and passed. `[HANG]` log lines are not counted: the watchdog
+    logs one at startup. A hang run whose CPUs other processes saturated for `--busy-s` seconds or more (default 0.5,
+    from result.json `cpu_load.saturated_s`) is busy: the D3D12 hang reproduces only on a quiet machine, so it is left out of
+    both sides, shown separately, and its side runs again (at most `-n` extra runs). A negative `--busy-s` counts every run. `fail` counts every outcome but `passed`. `line:<regex>` counts runs whose
+    `CommunityShaders.log` has a matching line.
+  - Runs that say nothing about the build are void and left out: `never-launched`, `not-run`, `config-error`, `interrupted`,
+    and `inconclusive` for `fail`. A `config-error`, `not-run` or `interrupted` run, or three void runs in a row, stops the rate.
+  - After each run it prints the counts and Fisher's exact p (two-sided). At the end it prints the rates, p, and about how many
+    runs per side would bring p under 0.01 if the rates held. `--stop-at-p` stops early, after two counted runs per side.
+  - It writes `<root>\runs\rate-<label or time>.json`: each run's side, folder, outcome and score, and the totals.
+  - `--dry-run` resolves both sides, prints how they differ and the planned runs, and launches nothing.
 - **compare** shows two runs' outcomes, config differences, milestone times and error kinds. It diffs their common shots (`shotdiff.py`) and memory (`compare.py`, when both runs have `CS-AB-memory.csv`). Both also run alone: `python tools/cs-test/shotdiff.py a.png b.png [diff.png]`, `python tools/cs-test/compare.py <run>...`.
 - **Memory.** `CS_AB_PROBE=1` (the `flight-mem*` configs) writes `CS-AB-memory.csv` beside the log: a row a second and one at
   each `mark` step, with local and non-local GPU use, the local budget, private bytes, working set and peak working set
@@ -89,6 +108,7 @@ The shipped configs:
 | `compat-menus` | mod compatibility (menus, scripts, threading): its mods on, bandits fighting while the inventory, magic, map, journal and console menus open and close, a coc into Dragonsreach and the wait menu; compose it with a mode, and with the lane, publication and Havok split switches |
 | `ragdoll-cost` | the Havok step's and the ragdoll loop's cost: the guard fight with twenty bandits placed, a mark (`fight`) ten seconds in, `killall` and a mark (`ragdoll`); the `[Physics]` and `[PhysicsCost]` segment tables time the step, its psi steps and the ragdoll loop; set `cs.havok_timing=true` or a Havok cost switch; timing run; compose it, `native-vulkan+ragdoll-cost` |
 | `ragdolls` | Havok-heavy: the save's guard fight with AI and combat on for ten seconds, then `killall`, a shot 300 frames later; the engine job counts check every list; compose it, `d3d11+ragdolls`, `native-vulkan+ragdolls` |
+| `ledger-selftest` | `quick`, with one of each GPU memory mistake made at start: the run fails if the GPU memory ledger misses a kind; lab builds only; compose it, `native-vulkan+ledger-selftest` |
 | `guest-quick`, `native-quick`, `native-d3d12-quick` || a mode with `quick`'s steps ||
 | `agility-whiterun` | native D3D12's Agility SDK route: DLSS on, a coc into Whiterun, two shots; `native-d3d12+agility-whiterun --set env.CS_ORG_D3D12_SIMULATE=win10` makes the device with the shipped SDK as on Windows 10, `win10-old` checks the fallback to native Vulkan |
 | `boot` | exits at pipelines-ready: shaders compiled, DCLF's startup pipelines built and saved (`--set build.shader_cache=cold` for a cold compile) |

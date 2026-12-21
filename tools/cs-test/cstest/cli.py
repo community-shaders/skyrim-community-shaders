@@ -46,6 +46,22 @@ def build_parser():
     p.add_argument("--mode", choices=["on-one", "off-one"], default="on-one", help="on-one: each run turns one key on; off-one: one key off")
     _common(p)
 
+    p = sub.add_parser("rate", help="how often an outcome happens with a condition and without: alternating runs, Fisher's exact p")
+    p.add_argument("config")
+    p.add_argument("--condition", required=True, metavar="ASSIGNMENTS",
+                   help="assignments for the condition's runs, comma- or space-separated: an UPPER_CASE switch "
+                        "(ORG_FRAME_PLACEMENT_PAD=64) or a config key (org.frame_placement=false)")
+    p.add_argument("--control", default="", metavar="ASSIGNMENTS", help="assignments for the control's runs (default: none)")
+    p.add_argument("-n", type=int, default=10, help="runs per side (default 10): 2n in all")
+    p.add_argument("--first", choices=["condition", "control"], default="condition", help="the side of the first run (default condition)")
+    p.add_argument("--outcome", default="hang", help="what a run is scored for: hang (default), fail (any outcome but passed) "
+                                                     "or line:<regex> (a line of the run's CommunityShaders.log)")
+    p.add_argument("--stop-at-p", type=float, metavar="P", help="stop once p < P, with at least 2 counted runs per side")
+    p.add_argument("--busy-s", type=float, default=0.5, metavar="S",
+                   help="hang outcome: a run whose CPUs other processes saturated for S seconds or more is left out and run again "
+                        "(default 0.5; a negative value counts every run)")
+    _common(p)
+
     p = sub.add_parser("compare", help="two runs: outcome, config, milestones, error kinds, shots, memory")
     p.add_argument("a")
     p.add_argument("b")
@@ -127,6 +143,12 @@ def main(argv=None):
             rows = commands.sweep(paths, args.config, args.base, args.vary, args.mode, args.sets, args.label, args.stage, args.dry_run, args.wait, args.slots,
                                   hold_owner=args.hold_owner, use_hold=not args.no_hold)
             return 0 if all(r.get("outcome") in ("passed", "dry-run") for _, r in rows) else 1
+        if args.command == "rate":
+            summary = commands.rate(paths, args.config, args.condition, args.control, args.n, args.outcome, args.first, args.stop_at_p,
+                                    args.sets, args.label, args.stage, args.dry_run, args.wait, args.slots,
+                                    hold_owner=args.hold_owner, use_hold=not args.no_hold,
+                                    busy_s=None if args.busy_s < 0 else args.busy_s)
+            return 0 if summary.get("dry_run") or not summary.get("stopped", "").startswith("run ") else 1
         if args.command == "compare":
             commands.compare(paths, args.a, args.b, shots=not args.no_shots, memory=not args.no_memory)
             return 0
