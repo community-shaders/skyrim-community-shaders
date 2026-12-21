@@ -45,7 +45,7 @@ public:
 	{
 		bool LocalContactEnable = true;           ///< On by default; Quality sets the cost.
 		int LocalContactQuality = 1;              ///< 0 Low (8 steps), 1 Medium (12), 2 High (20).
-		float LocalContactLengthScale = 1.0f;     ///< Multiplies the light-radius-derived trace length.
+		float LocalContactLengthScale = 1.0f;     ///< Multiplies the trace length, which is the light radius at 1.
 		float LocalContactThicknessScale = 1.0f;  ///< Multiplies the depth-derived occluder thickness.
 		float LocalContactStrength = 1.0f;
 		float LocalContactTemporalBlend = 0.85f;

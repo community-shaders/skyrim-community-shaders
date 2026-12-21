@@ -3980,7 +3980,7 @@
     "feature.screen_space_shadows.local_contact_enable_tooltip": "Traces the depth buffer toward one randomly chosen nearby light per pixel (weighted by its contribution) at half resolution, with temporal accumulation, to darken nearby lights with small contact detail. Cost does not grow with the light count. Needs Light Limit Fix. Costs GPU time.",
     "feature.screen_space_shadows.local_contact_header": "Local Light Contact Shadows",
     "feature.screen_space_shadows.local_contact_length": "Trace Length Scale",
-    "feature.screen_space_shadows.local_contact_length_tooltip": "Scales how far each ray travels toward the light. The base is a fraction of the light's radius, so large lights reach farther.",
+    "feature.screen_space_shadows.local_contact_length_tooltip": "Scales how far each ray travels toward the light. The base is the light's radius, so large lights reach farther; rays always stop short of the light.",
     "feature.screen_space_shadows.local_contact_quality": "Quality",
     "feature.screen_space_shadows.local_contact_quality_high": "High",
     "feature.screen_space_shadows.local_contact_quality_low": "Low",

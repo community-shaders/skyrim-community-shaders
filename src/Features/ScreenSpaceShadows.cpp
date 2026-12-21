@@ -66,7 +66,7 @@ void ScreenSpaceShadows::DrawSettings()
 			ImGui::Text("%s", T(TKEY("local_contact_quality_tooltip"), "Number of depth samples along each ray: 8, 12 or 20."));
 		ImGui::SliderFloat(T(TKEY("local_contact_length"), "Trace Length Scale"), &localContact.LocalContactLengthScale, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_length_tooltip"), "Scales how far each ray travels toward the light. The base is a fraction of the light's radius, so large lights reach farther."));
+			ImGui::Text("%s", T(TKEY("local_contact_length_tooltip"), "Scales how far each ray travels toward the light. The base is the light's radius, so large lights reach farther; rays always stop short of the light."));
 		ImGui::SliderFloat(T(TKEY("local_contact_thickness"), "Thickness Scale"), &localContact.LocalContactThicknessScale, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_thickness_tooltip"), "Scales the assumed occluder thickness. The base grows with distance from the camera, since depth precision drops with range. Lower values let rays pass behind thin objects."));

@@ -95,14 +95,18 @@ float TraceLight(float3 origin, float3 target, float lightRadius, float noise)
 {
 	float3 toTarget = target - origin;
 	float distanceToTarget = length(toTarget);
-	// A quarter of the light radius reaches real contact detail without tracing across the whole lit area.
-	float rayLength = min(distanceToTarget, 0.25 * lightRadius * LengthScale);
+	// Trace most of the way to the light so occluders between the two are reached; stop short of the light itself,
+	// whose own fixture (fire pit, lantern) would otherwise shadow everything it lights.
+	float rayLength = min(0.9 * distanceToTarget, lightRadius * LengthScale);
 	float3 rayEnd = origin + toTarget * (rayLength / max(distanceToTarget, 1e-4));
 
 	// Clip space is linear in position, so the ray is projected once and samples are interpolated.
 	float4 clipStart = mul(FrameBuffer::CameraViewProj, float4(origin, 1.0));
 	float4 clipEnd = mul(FrameBuffer::CameraViewProj, float4(rayEnd, 1.0));
 
+	// The origin is in front of the receiver, which is the surface under it.
+	float previousDelta = -1.0;
+	float previousSceneZ = clipStart.w;
 	[loop] for (uint i = 0; i < StepCount; i++)
 	{
 		float t = (float(i) + noise) / float(StepCount);
@@ -120,6 +124,12 @@ float TraceLight(float3 origin, float3 target, float lightRadius, float noise)
 		float thickness = clamp(0.125 * clip.w, 8.0, 256.0) * ThicknessScale * (0.5 + t);
 		if (delta > minGap && delta < thickness)
 			return 1.0;
+		// Passed from in front of a surface to deep behind it between two samples: a hit when the surface is continuous
+		// there (a solid wall thicker than the tolerance), not when the depth jumps (the ray slipped behind an edge).
+		if (previousDelta <= minGap && delta >= thickness && abs(sceneZ - previousSceneZ) < 0.1 * sceneZ + 8.0)
+			return 1.0;
+		previousDelta = delta;
+		previousSceneZ = sceneZ;
 	}
 	return 0.0;
 }
