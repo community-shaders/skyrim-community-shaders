@@ -1,7 +1,8 @@
 # Interior Sun's mapped windows in Dragonsreach: a test plugin (data/isw-dragonsreach) gives the cell the sky lighting and
 # sunlight shadow flags Interior Sun needs, and a test rule there maps Whiterun's window texture to a lattice mask, so the sun
 # reaches the hall only through those panes. Time stopped at 13:00 in clear weather, shots of the hall
-# and of the wall the sun reaches, each with its shadow mask, then a coc out, where
+# and of the wall the sun reaches, each with its shadow mask and the
+# volumetric lighting (which the panes clip through its own copy of the shadow maps), then a coc out, where
 # the window entry maps are released. The run fails when the window maps never drew (expect.graph_frames). Compose it with a
 # mode, `native-vulkan+interior-sun-windows`, `native-d3d12+interior-sun-windows`, `guest+interior-sun-windows`,
 # `d3d11+interior-sun-windows` (the reference, which draws them on D3D11 and skips the graph check).
@@ -14,7 +15,7 @@ timeout_s = 420
 
 [expect]
 reach = "world-ready"
-shots = ["isw-hall", "isw-hall-mask", "isw-patch", "isw-patch-mask", "isw-hall-back", "isw-outside"]
+shots = ["isw-hall", "isw-hall-mask", "isw-hall-vl", "isw-patch", "isw-patch-mask", "isw-patch-vl", "isw-hall-back", "isw-hall-back-mask", "isw-outside"]
 
 [expect.graph_frames]
 min = { "cs.interior-sun.window-entries" = 200 }
@@ -81,6 +82,12 @@ frames = 30
 do = "shot"
 arg = "isw-hall-mask@shadowmask"
 
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "isw-hall-vl@vl"
+
 # Towards the wall the sun lights through the lattice.
 [[steps]]
 at = "previous"
@@ -108,6 +115,12 @@ arg = "isw-patch-mask@shadowmask"
 
 [[steps]]
 at = "previous"
+frames = 30
+do = "shot"
+arg = "isw-patch-vl@vl"
+
+[[steps]]
+at = "previous"
 frames = 1
 do = "console"
 arg = "player.setangle x 0"
@@ -124,6 +137,12 @@ at = "previous"
 frames = 200
 do = "shot"
 arg = "isw-hall-back"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "isw-hall-back-mask@shadowmask"
 
 [[steps]]
 at = "previous"
