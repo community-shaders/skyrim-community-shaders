@@ -50,15 +50,25 @@ struct RuntimeDynamicLOD : Feature
 		std::string Worldspaces;  ///< EditorIDs separated by commas; empty for every worldspace that has LOD
 		bool FixLargeReferences = true;
 
-		int Quality = 1;  ///< Low, Medium, High, Ultra: texture sizes and mesh detail
 		bool SeasonWinter = false;
 		bool SeasonSpring = false;
 		bool SeasonSummer = false;
 		bool SeasonAutumn = false;
 
 		bool StochasticTerrain = true;
-		float TerrainBrightness = 2.15f;  ///< terrain.diffuseGain
-		float UnderwaterDepth = 64.0f;    ///< terrain.waterDelta
+		float TerrainBrightness = 2.15f;                              ///< terrain.diffuseGain
+		float UnderwaterDepth = 64.0f;                                ///< terrain.waterDelta
+		float TerrainBias = -0.04f;                                   ///< terrain.diffuseBias
+		std::array<int, 4> TerrainDiffuseSize{ 512, 256, 256, 128 };  ///< per terrain level: LOD4, 8, 16, 32
+		std::array<int, 4> TerrainNormalSize{ 512, 256, 256, 128 };
+		float TerrainMeshError = 1.0f;  ///< times CS-LOD's height errors
+		float TerrainSkirt = 256.0f;
+		bool ProtectCellBorders = true;
+		bool TerrainVertexColors = true;
+		int TerrainFormat = 0;  ///< textureFormat: bc7, bc3, bc1, rgba8
+
+		int ObjectAtlasSize = 1024;  ///< objects.lodTileSize
+		int BillboardSize = 256;     ///< trees.billboardSize
 
 		bool SimplifyMissing = true;    ///< objects.generateMissing
 		bool PreferPluginLOD = false;   ///< objects.preferRecordLod

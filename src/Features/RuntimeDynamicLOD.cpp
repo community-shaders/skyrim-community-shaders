@@ -35,7 +35,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	LargeTrees,
 	Worldspaces,
 	FixLargeReferences,
-	Quality,
 	SeasonWinter,
 	SeasonSpring,
 	SeasonSummer,
@@ -43,6 +42,16 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	StochasticTerrain,
 	TerrainBrightness,
 	UnderwaterDepth,
+	TerrainBias,
+	TerrainDiffuseSize,
+	TerrainNormalSize,
+	TerrainMeshError,
+	TerrainSkirt,
+	ProtectCellBorders,
+	TerrainVertexColors,
+	TerrainFormat,
+	ObjectAtlasSize,
+	BillboardSize,
 	SimplifyMissing,
 	PreferPluginLOD,
 	RemoveHiddenFaces,
@@ -82,7 +91,6 @@ namespace
 		RESTART_FIELD(FakeLights, "Fake Lights"),
 		RESTART_FIELD(LargeTrees, "Full Trees in the Distance"),
 		RESTART_FIELD(FixLargeReferences, "Fix Large References"),
-		RESTART_FIELD(Quality, "LOD Quality"),
 		RESTART_FIELD(SeasonWinter, "Winter"),
 		RESTART_FIELD(SeasonSpring, "Spring"),
 		RESTART_FIELD(SeasonSummer, "Summer"),
@@ -90,6 +98,16 @@ namespace
 		RESTART_FIELD(StochasticTerrain, "Blend Terrain Textures"),
 		RESTART_FIELD(TerrainBrightness, "Terrain Brightness"),
 		RESTART_FIELD(UnderwaterDepth, "Lower Terrain Under Water"),
+		RESTART_FIELD(TerrainBias, "Terrain Offset"),
+		RESTART_FIELD(TerrainDiffuseSize, "Terrain Diffuse Size"),
+		RESTART_FIELD(TerrainNormalSize, "Terrain Normal Size"),
+		RESTART_FIELD(TerrainMeshError, "Terrain Mesh Error"),
+		RESTART_FIELD(TerrainSkirt, "Terrain Skirt"),
+		RESTART_FIELD(ProtectCellBorders, "Protect Cell Borders"),
+		RESTART_FIELD(TerrainVertexColors, "Vertex Colours"),
+		RESTART_FIELD(TerrainFormat, "Texture Format"),
+		RESTART_FIELD(ObjectAtlasSize, "Object Atlas Size"),
+		RESTART_FIELD(BillboardSize, "Billboard Size"),
 		RESTART_FIELD(SimplifyMissing, "Simplify Models Without LOD"),
 		RESTART_FIELD(PreferPluginLOD, "Prefer Plugins' LOD Models"),
 		RESTART_FIELD(RemoveHiddenFaces, "Remove Faces Under the Terrain"),
@@ -214,20 +232,13 @@ namespace
 		return names;
 	}
 
-	/** @brief Texture sizes and mesh detail of a LOD Quality level, over CS-LOD's defaults (Medium). */
-	struct QualityLevel
+	constexpr std::array kTextureFormats{ "bc7", "bc3", "bc1", "rgba8" };
+
+	/** @brief A texture size as a power of two the game reads, 32 to 4096. */
+	int TextureSize(int a_size)
 	{
-		std::array<int, 4> terrainTextures;  ///< per terrain level: LOD4, 8, 16, 32
-		float terrainError;                  ///< times CS-LOD's height errors
-		int objectTile;
-		int billboard;
-	};
-	constexpr std::array<QualityLevel, 4> kQualityLevels{ {
-		{ { 256, 128, 128, 64 }, 1.5f, 512, 128 },
-		{ { 512, 256, 256, 128 }, 1.0f, 1024, 256 },
-		{ { 512, 256, 256, 512 }, 0.75f, 1024, 512 },  // Dragonborn's Fate's xLODGen terrain sizes
-		{ { 2048, 1024, 512, 512 }, 0.5f, 2048, 512 },
-	} };
+		return static_cast<int>(std::bit_floor(static_cast<unsigned>(std::clamp(a_size, 32, 4096))));
+	}
 
 	constexpr std::array kAverageColors{ "off", "create", "force" };
 	constexpr std::array kTreeBillboards{ "missing", "always", "never" };
@@ -246,20 +257,28 @@ namespace
 
 	std::string MakeRequest(const Settings& a_settings)
 	{
-		const auto& quality = Pick(kQualityLevels, a_settings.Quality);
 		json request;
 		auto& terrain = request["terrain"];
 		terrain["enabled"] = a_settings.Terrain;
-		terrain["diffuseSize"] = quality.terrainTextures;
-		terrain["normalSize"] = quality.terrainTextures;
-		terrain["maxError"] = { 64.0f * quality.terrainError, 128.0f * quality.terrainError, 256.0f * quality.terrainError, 512.0f * quality.terrainError };
+		std::array<int, 4> diffuse{}, normal{};
+		std::ranges::transform(a_settings.TerrainDiffuseSize, diffuse.begin(), TextureSize);
+		std::ranges::transform(a_settings.TerrainNormalSize, normal.begin(), TextureSize);
+		terrain["diffuseSize"] = diffuse;
+		terrain["normalSize"] = normal;
+		const float error = std::clamp(a_settings.TerrainMeshError, 0.1f, 4.0f);
+		terrain["maxError"] = { 64.0f * error, 128.0f * error, 256.0f * error, 512.0f * error };
+		terrain["skirt"] = std::clamp(a_settings.TerrainSkirt, 0.0f, 1024.0f);
+		terrain["protectCellBorders"] = a_settings.ProtectCellBorders;
+		terrain["vertexColors"] = a_settings.TerrainVertexColors;
+		terrain["diffuseBias"] = std::clamp(a_settings.TerrainBias, -0.5f, 0.5f);
+		request["textureFormat"] = Pick(kTextureFormats, a_settings.TerrainFormat);
 		terrain["stochastic"] = a_settings.StochasticTerrain;
 		terrain["diffuseGain"] = std::clamp(a_settings.TerrainBrightness, 0.5f, 4.0f);
 		terrain["waterDelta"] = std::clamp(a_settings.UnderwaterDepth, 0.0f, 512.0f);
 
 		auto& objects = request["objects"];
 		objects["enabled"] = a_settings.Objects;
-		objects["lodTileSize"] = quality.objectTile;
+		objects["lodTileSize"] = TextureSize(a_settings.ObjectAtlasSize);
 		objects["generateMissing"] = a_settings.SimplifyMissing;
 		objects["preferRecordLod"] = a_settings.PreferPluginLOD;
 		objects["hiddenFaceLevels"] = a_settings.RemoveHiddenFaces ? std::vector<int>{ 4, 8, 16 } : std::vector<int>{};
@@ -272,7 +291,7 @@ namespace
 
 		auto& trees = request["trees"];
 		trees["enabled"] = a_settings.Trees;
-		trees["billboardSize"] = quality.billboard;
+		trees["billboardSize"] = TextureSize(a_settings.BillboardSize);
 		trees["billboards"] = Pick(kTreeBillboards, a_settings.TreeBillboards);
 		trees["models"] = Pick(kTreeModels, a_settings.TreeModels);
 		trees["crownBrightness"] = std::clamp(a_settings.TreeCrownBrightness, 0.1f, 3.0f);
@@ -541,6 +560,22 @@ namespace
 		Tooltip(a_tooltip);
 	}
 
+	constexpr std::array kTextureSizes{ 64, 128, 256, 512, 1024, 2048, 4096 };
+	constexpr std::array kTextureSizeNames{ "64", "128", "256", "512", "1024", "2048", "4096" };
+
+	/** @brief A combo over power-of-two texture sizes; a_label may be "##id" for a table cell. */
+	void SizeChoice(const char* a_label, int& a_value, const char* a_tooltip)
+	{
+		int index = static_cast<int>(std::ranges::find(kTextureSizes, TextureSize(a_value)) - kTextureSizes.begin());
+		if (a_label[0] == '#')
+			ImGui::SetNextItemWidth(-FLT_MIN);
+		else
+			Util::FitNextItemWithLabel(a_label);
+		if (ImGui::Combo(a_label, &index, kTextureSizeNames.data(), static_cast<int>(kTextureSizeNames.size())))
+			a_value = kTextureSizes[static_cast<std::size_t>(index)];
+		Tooltip(a_tooltip);
+	}
+
 	/** @brief An odd-only grid size slider, as DynDOLOD's grids are. */
 	void GridSlider(const char* a_label, int& a_value, int a_min, int a_max, const char* a_tooltip)
 	{
@@ -664,19 +699,29 @@ void RuntimeDynamicLOD::DrawPresets()
 {
 	struct Preset
 	{
-		int quality;
+		std::array<int, 4> terrainTextures;
+		float meshError;
+		int objectAtlas, billboard;
 		bool ultraTrees, extras, occlusion;
 	};
-	constexpr std::array<Preset, 3> kPresets{ { { 0, false, false, true }, { 1, false, false, false }, { 2, true, true, true } } };
 	// Each sets what a typical DynDOLOD setup picks; worldspaces, seasons, grass and the engine fix stay the user's own.
+	constexpr std::array<Preset, 3> kPresets{ {
+		{ { 256, 128, 128, 64 }, 1.5f, 512, 128, false, false, true },
+		{ { 512, 256, 256, 128 }, 1.0f, 1024, 256, false, false, false },
+		{ { 512, 256, 256, 512 }, 0.75f, 1024, 512, true, true, true },  // Dragonborn's Fate's xLODGen terrain sizes
+	} };
 	const auto matches = [&](const Preset& a_preset) {
-		return settings.Quality == a_preset.quality && settings.Terrain && settings.Objects && settings.Trees && settings.DynamicLOD &&
-		       (settings.TreeModels == 1) == a_preset.ultraTrees && settings.TreeBillboards == 0 && settings.GlowingWindows == a_preset.extras &&
-		       settings.FakeLights == a_preset.extras && !settings.LargeTrees && settings.Occlusion == a_preset.occlusion &&
-		       settings.OcclusionQuality == 2 && settings.NearGrid == 11 && settings.FarGrid == 21;
+		return settings.TerrainDiffuseSize == a_preset.terrainTextures && settings.TerrainNormalSize == a_preset.terrainTextures &&
+		       settings.TerrainMeshError == a_preset.meshError && settings.ObjectAtlasSize == a_preset.objectAtlas && settings.BillboardSize == a_preset.billboard &&
+		       settings.Terrain && settings.Objects && settings.Trees && settings.DynamicLOD && (settings.TreeModels == 1) == a_preset.ultraTrees &&
+		       settings.TreeBillboards == 0 && settings.GlowingWindows == a_preset.extras && settings.FakeLights == a_preset.extras && !settings.LargeTrees &&
+		       settings.Occlusion == a_preset.occlusion && settings.OcclusionQuality == 2 && settings.NearGrid == 11 && settings.FarGrid == 21;
 	};
 	const auto apply = [&](const Preset& a_preset) {
-		settings.Quality = a_preset.quality;
+		settings.TerrainDiffuseSize = settings.TerrainNormalSize = a_preset.terrainTextures;
+		settings.TerrainMeshError = a_preset.meshError;
+		settings.ObjectAtlasSize = a_preset.objectAtlas;
+		settings.BillboardSize = a_preset.billboard;
 		settings.Terrain = settings.Objects = settings.Trees = settings.DynamicLOD = true;
 		settings.TreeModels = a_preset.ultraTrees ? 1 : 0;
 		settings.TreeBillboards = 0;
@@ -688,33 +733,18 @@ void RuntimeDynamicLOD::DrawPresets()
 		settings.FarGrid = 21;
 	};
 
-	const auto& palette = globals::menu->GetTheme().StatusPalette;
-	std::array<Util::OptionCardContent, 3> cards{};
-	cards[0] = { .icon = ICON_TI_GAUGE,
-		.title = T(TKEY("preset_performance"), "Performance"),
-		.status = T(TKEY("preset_performance_status"), "Low, billboard trees, occlusion"),
-		.statusColor = palette.Disable };
-	cards[1] = { .icon = ICON_TI_ADJUSTMENTS_HORIZONTAL,
-		.title = T(TKEY("preset_balanced"), "Balanced"),
-		.status = T(TKEY("preset_balanced_status"), "Medium, billboard trees"),
-		.statusColor = palette.Disable };
-	cards[2] = { .icon = ICON_TI_SPARKLES,
-		.title = T(TKEY("preset_quality"), "Quality"),
-		.status = T(TKEY("preset_quality_status"), "High, 3D trees, glow, occlusion"),
-		.statusColor = palette.Disable };
-	int selected = -1;
+	const std::array<Util::Segment, 4> segments{ {
+		{ .label = T(TKEY("preset_performance"), "Performance"), .icon = Icons::TI(ICON_TI_GAUGE), .tooltip = T(TKEY("preset_performance_tooltip"), "Small textures, billboard trees, occlusion. For under 6 GB of VRAM.") },
+		{ .label = T(TKEY("preset_balanced"), "Balanced"), .icon = Icons::TI(ICON_TI_ADJUSTMENTS_HORIZONTAL), .tooltip = T(TKEY("preset_balanced_tooltip"), "The defaults and the quickest first run.") },
+		{ .label = T(TKEY("preset_quality"), "Quality"), .icon = Icons::TI(ICON_TI_SPARKLES), .tooltip = T(TKEY("preset_quality_tooltip"), "Dragonborn's Fate's DynDOLOD setup: sharper terrain, 3D trees, glow, occlusion. 3D trees use more VRAM.") },
+		{ .label = T(TKEY("preset_custom"), "Custom"), .icon = Icons::TI(ICON_TI_SETTINGS), .disabled = true, .tooltip = T(TKEY("preset_custom_tooltip"), "Settings changed from a preset.") },
+	} };
+	int selected = 3;
 	for (int i = 0; i < static_cast<int>(kPresets.size()); ++i)
-		if (matches(kPresets[i]))
+		if (matches(kPresets[static_cast<std::size_t>(i)]))
 			selected = i;
-
-	Util::OptionCardClick click;
-	if (const int clicked = CardRow("##RuntimeLODPresets", cards, selected, click); clicked >= 0)
-		apply(kPresets[clicked]);
-	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-		Tooltip(T(TKEY("presets_tooltip"),
-			"Performance: smallest LOD; occlusion skips LOD hidden behind hills. For under 6 GB of VRAM.\n"
-			"Balanced: the defaults and the quickest first run.\n"
-			"Quality: Dragonborn's Fate's DynDOLOD setup. 3D trees use noticeably more VRAM."));
+	if (const int clicked = Util::SegmentedControl("##RuntimeLODPresets", segments, selected); clicked >= 0 && clicked < static_cast<int>(kPresets.size()))
+		apply(kPresets[static_cast<std::size_t>(clicked)]);
 }
 
 void RuntimeDynamicLOD::DrawLayers()
@@ -791,15 +821,57 @@ void RuntimeDynamicLOD::DrawLayers()
 
 void RuntimeDynamicLOD::DrawTerrain()
 {
-	Util::SettingColumns columns("##RuntimeLODTerrain", 3, 12.0f);
-	Checkbox(T(TKEY("stochastic"), "Blend Textures"), settings.StochasticTerrain,
-		T(TKEY("stochastic_tooltip"), "Bakes landscape textures with stochastic tiling, so distant ground doesn't show a repeating pattern."));
-	columns.Next();
-	SliderFloat(T(TKEY("terrain_brightness"), "Brightness"), settings.TerrainBrightness, 0.5f, 4.0f, "%.2f",
-		T(TKEY("terrain_brightness_tooltip"), "Brightness of baked terrain textures. Raise it if distant ground is darker than near ground. Default 2.15."));
-	columns.Next();
-	SliderFloat(T(TKEY("underwater_depth"), "Underwater Drop"), settings.UnderwaterDepth, 0.0f, 512.0f, "%.0f",
-		T(TKEY("underwater_depth_tooltip"), "Lowers terrain under water by this many units, so it doesn't poke through distant water. Default 64."));
+	{
+		Util::SettingColumns columns("##RuntimeLODTerrain", 3, 12.0f);
+		Checkbox(T(TKEY("stochastic"), "Blend Textures"), settings.StochasticTerrain,
+			T(TKEY("stochastic_tooltip"), "Bakes landscape textures with stochastic tiling, so distant ground doesn't show a repeating pattern."));
+		Checkbox(T(TKEY("vertex_colors"), "Vertex Colours"), settings.TerrainVertexColors,
+			T(TKEY("vertex_colors_tooltip"), "Bakes the landscape's vertex colours into the textures, as the game tints near ground. xLODGen's Vertex color."));
+		Checkbox(T(TKEY("protect_borders"), "Protect Cell Borders"), settings.ProtectCellBorders,
+			T(TKEY("protect_borders_tooltip"), "Keeps every vertex on cell edges, so LOD meets loaded cells without gaps. xLODGen's Protect borders."));
+		columns.Next();
+		SliderFloat(T(TKEY("terrain_brightness"), "Brightness"), settings.TerrainBrightness, 0.5f, 4.0f, "%.2f",
+			T(TKEY("terrain_brightness_tooltip"), "Multiplies baked terrain colour. Raise it if distant ground is darker than near ground. Default 2.15."));
+		SliderFloat(T(TKEY("terrain_bias"), "Offset"), settings.TerrainBias, -0.5f, 0.5f, "%.2f",
+			T(TKEY("terrain_bias_tooltip"), "Added to baked terrain colour after Brightness. Lower it for more contrast. Default -0.04."));
+		SliderFloat(T(TKEY("underwater_depth"), "Underwater Drop"), settings.UnderwaterDepth, 0.0f, 512.0f, "%.0f",
+			T(TKEY("underwater_depth_tooltip"), "Lowers terrain under water by this many units, so it doesn't poke through distant water. Default 64."));
+		columns.Next();
+		SliderFloat(T(TKEY("mesh_error"), "Mesh Error"), settings.TerrainMeshError, 0.25f, 2.0f, "%.2fx",
+			T(TKEY("mesh_error_tooltip"),
+				"How far simplified terrain may stray from the real heights, times 64 units at LOD4 (doubling per level).\n"
+				"Lower keeps more detail and makes bigger meshes. xLODGen's Quality."));
+		SliderFloat(T(TKEY("skirt"), "Skirt"), settings.TerrainSkirt, 0.0f, 1024.0f, "%.0f",
+			T(TKEY("skirt_tooltip"), "Depth of the strip hung from each block's edges to hide cracks between LOD levels. Default 256."));
+		Choice(T(TKEY("texture_format"), "Format"), settings.TerrainFormat, { "BC7", "BC3", "BC1", T(TKEY("texture_format_rgba8"), "Uncompressed") },
+			T(TKEY("texture_format_tooltip"),
+				"Compression of terrain LOD textures. BC7: best quality. BC3 and BC1: smaller and quicker, blockier.\n"
+				"Uncompressed: largest; only for testing."));
+	}
+	if (!ImGui::BeginTable("##RuntimeLODTerrainSizes", 5, ImGuiTableFlags_SizingStretchSame))
+		return;
+	ImGui::TableSetupColumn(T(TKEY("texture_size"), "Texture Size"));
+	for (const char* level : { "LOD4", "LOD8", "LOD16", "LOD32" })  // i18n-ignore: LOD level names
+		ImGui::TableSetupColumn(level);
+	ImGui::TableHeadersRow();
+	for (const auto& [label, tooltip, sizes] : { std::tuple{ T(TKEY("diffuse"), "Diffuse"), T(TKEY("diffuse_size_tooltip"), "Colour texture size per LOD level. LOD32 is also the world map."),
+													 &settings.TerrainDiffuseSize },
+			 std::tuple{ T(TKEY("normal"), "Normal"), T(TKEY("normal_size_tooltip"), "Normal map size per LOD level."), &settings.TerrainNormalSize } }) {
+		ImGui::TableNextRow();
+		ImGui::TableNextColumn();
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(label);
+		Tooltip(tooltip);
+		for (std::size_t level = 0; level < sizes->size(); ++level) {
+			ImGui::TableNextColumn();
+			ImGui::PushID(static_cast<int>(level));
+			ImGui::PushID(label);
+			SizeChoice("##Size", (*sizes)[level], tooltip);
+			ImGui::PopID();
+			ImGui::PopID();
+		}
+	}
+	ImGui::EndTable();
 }
 
 void RuntimeDynamicLOD::DrawObjects()
@@ -816,6 +888,10 @@ void RuntimeDynamicLOD::DrawObjects()
 		Checkbox(T(TKEY("prefer_plugin_lod"), "Prefer Plugin LOD Models"), settings.PreferPluginLOD,
 			T(TKEY("prefer_plugin_lod_tooltip"), "Uses the LOD models named in plugin records over those found by file name in meshes\\lod.\nOff lets LOD model mods win, as DynDOLOD does by default."));
 	}
+	Util::SettingColumns columns("##RuntimeLODObjectSizes", 2, 14.0f);
+	SizeChoice(T(TKEY("object_atlas_size"), "Atlas Size"), settings.ObjectAtlasSize,
+		T(TKEY("object_atlas_size_tooltip"), "Size of each object texture in the LOD atlas. Larger is sharper and uses more VRAM. Default 1024."));
+	columns.Next();
 	Choice(T(TKEY("transparent_edges"), "Cut-out Edges"), settings.TransparentEdges,
 		{ T(TKEY("transparent_edges_off"), "Unchanged"), T(TKEY("transparent_edges_create"), "Fill When Missing"), T(TKEY("transparent_edges_force"), "Always Fill") },
 		T(TKEY("transparent_edges_tooltip"),
@@ -840,6 +916,8 @@ void RuntimeDynamicLOD::DrawTrees()
 				"Render Missing: only trees whose mod has none. Render All: re-renders every tree to match your tree mods.\n"
 				"Never: trees without a billboard get no LOD."));
 		columns.Next();
+		SizeChoice(T(TKEY("billboard_size"), "Billboard Size"), settings.BillboardSize,
+			T(TKEY("billboard_size_tooltip"), "Size of rendered tree billboards. Larger is sharper and uses more VRAM. Default 256."));
 		SliderFloat(T(TKEY("crown_brightness"), "Leaf Brightness"), settings.TreeCrownBrightness, 0.1f, 3.0f, "%.2f",
 			T(TKEY("crown_brightness_tooltip"), "Lower it if distant forests look lighter than near ones."));
 		SliderFloat(T(TKEY("trunk_brightness"), "Trunk Brightness"), settings.TreeTrunkBrightness, 0.1f, 3.0f, "%.2f",
@@ -903,16 +981,7 @@ void RuntimeDynamicLOD::DrawGeneral()
 {
 	Util::SectionCard card("##RuntimeLODGeneral", ICON_TI_SETTINGS, T(TKEY("general_card"), "General"));
 	{
-		Util::SettingColumns columns("##RuntimeLODGeneralColumns", 3, 12.0f);
-		Choice(T(TKEY("quality"), "Quality"), settings.Quality,
-			{ T(TKEY("quality_low"), "Low"), T(TKEY("quality_medium"), "Medium"), T(TKEY("quality_high"), "High"), T(TKEY("quality_ultra"), "Ultra") },
-			T(TKEY("quality_tooltip"),
-				"Texture sizes and mesh detail.\n"
-				"Low: least VRAM, blurrier.\n"
-				"Medium: default, for 1080p and 1440p.\n"
-				"High: sharper terrain, billboards and world map, per Dragonborn's Fate's guide.\n"
-				"Ultra: for 4K. More VRAM, disk and build time."));
-		columns.Next();
+		Util::SettingColumns columns("##RuntimeLODGeneralColumns", 2, 12.0f);
 		Util::FitNextItemWithLabel(T(TKEY("worldspaces"), "Worldspaces"));
 		ImGui::InputTextWithHint(T(TKEY("worldspaces"), "Worldspaces"), T(TKEY("worldspaces_all"), "All"), &settings.Worldspaces);
 		Tooltip(T(TKEY("worldspaces_tooltip"), "Comma-separated EditorIDs, such as Tamriel, DLC2SolstheimWorld. Empty builds every worldspace with LOD."));
