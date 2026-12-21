@@ -28,6 +28,9 @@ namespace Simulation::Lane
 	/** @brief Main thread: this pass runs no lane step (no frame jobs). */
 	bool MainOnlyPass() noexcept;
 
+	/** @brief Main thread: the engine chose an unpaused pass, and its frame-job wait has not returned. */
+	bool InPass() noexcept;
+
 	/**
 	* @brief Main thread: no frame job polls input in this pass, so the main thread does (a main-only pass, or a lane pass whose step
 	* overlaps the passes after it: its Poll controls job is skipped).

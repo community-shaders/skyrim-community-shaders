@@ -256,7 +256,8 @@ namespace Snapshot::PresentationClock
 		if (state.lastEnabled.exchange(enabled ? 1 : 0, std::memory_order_relaxed) != (enabled ? 1 : 0))
 			logger::info("[PresClock] presentation interpolation {} ({})", enabled ? "on" : "off",
 				!Available() ? "native renderer only" : Overridden() ? "CS_MOTION_INTERP" : "the Motion Interpolation setting");
-		const bool world = a_snapshot.kind == FrameKind::World && !a_snapshot.menus.paused && GameCameraAccess::Sample(a_snapshot).valid;
+		// An update that closed a pausing menu holds the paused camera. Fed as the first sample, it would stay on screen for the whole delay.
+		const bool world = a_snapshot.kind == FrameKind::World && a_snapshot.gameRan && GameCameraAccess::Sample(a_snapshot).valid;
 		if (!enabled || !world || a_historyBreak) {
 			// One reset for a run of inactive renders.
 			if (!state.inactive) {

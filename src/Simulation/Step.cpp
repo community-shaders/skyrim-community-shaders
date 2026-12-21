@@ -104,6 +104,11 @@ namespace Simulation
 		return detail::g_delta ? *detail::g_delta : 0.0f;
 	}
 
+	bool InUnpausedPass() noexcept
+	{
+		return g_running == Variant::Lane ? Lane::InPass() : detail::UpdateStepping();
+	}
+
 	std::uint64_t TextureFlips() noexcept
 	{
 		return g_textureFlips.load(std::memory_order_acquire);

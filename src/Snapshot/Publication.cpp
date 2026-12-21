@@ -305,7 +305,8 @@ namespace Snapshot
 			sample.id = a_snapshot.id;
 			sample.timeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 			sample.view = main;
-			const CameraSample* before = a_previous ? &GameCameraAccess::Sample(*a_previous) : nullptr;
+			// A paused update's camera stands elsewhere than the running game's, so it is not blended with.
+			const CameraSample* before = a_previous && a_previous->gameRan ? &GameCameraAccess::Sample(*a_previous) : nullptr;
 			GameCameraAccess::PreviousSampleForCapture(a_snapshot) = before && before->valid && before->id != a_snapshot.id ? *before : CameraSample{};
 			auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::PlayerCamera::GetSingleton());
 			if (!main.valid || !camera || !camera->currentState)
@@ -343,7 +344,8 @@ namespace Snapshot
 		{
 			a_snapshot.menus = CaptureMenus(true);
 			const auto& menus = a_snapshot.menus;
-			a_snapshot.gameDelta = menus.paused ? 0.0f : CS_ENGINE_READ(Timer, CapturePoint, Simulation::FrameSeconds());
+			a_snapshot.gameRan = !menus.paused && Simulation::InUnpausedPass();
+			a_snapshot.gameDelta = !a_snapshot.gameRan ? 0.0f : CS_ENGINE_READ(Timer, CapturePoint, Simulation::FrameSeconds());
 			a_snapshot.gameTime = (a_previous ? a_previous->gameTime : 0.0) + a_snapshot.gameDelta;
 			if (const auto* calendar = CS_ENGINE_READ(Calendar, CapturePoint, RE::Calendar::GetSingleton()))
 				a_snapshot.gameDaysPassed = calendar->GetDaysPassed();
@@ -765,6 +767,7 @@ namespace Snapshot
 		fresh->events.gameUpdates = 0;
 		fresh->loadEpoch = LoadEpoch();
 		fresh->menus = CaptureMenus(a_source == FrameSource::MainThread);
+		fresh->gameRan = fresh->gameRan && !fresh->menus.paused;
 		fresh->motionInterp = PresentationClock::LatchCapture();
 		switch (a_source) {
 		case FrameSource::MainThread:

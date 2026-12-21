@@ -257,6 +257,10 @@ namespace Snapshot
 		std::uint32_t sub = 0;        // 0 for a game update's snapshot; 1, 2, ... for the frame-only snapshots published since it
 		double gameTime = 0.0;        // game seconds since the session started, not advancing while paused
 		float gameDelta = 0.0f;       // this update's game seconds (RE::GetSecondsSinceLastFrame); 0 while paused
+		// The game ran in this update: it was not paused when the update began, nor at the capture. False in the update that closes a
+		// pausing menu, whose camera is still the paused one: in third person it can stand elsewhere than the running game's.
+		// A frame-only snapshot keeps the last update's, as it keeps its camera, unless a menu pauses by then.
+		bool gameRan = false;
 		float gameDaysPassed = 0.0f;  // the calendar's days passed (time of day in the fraction), 0 without a calendar
 		FrameKind kind = FrameKind::MainMenu;
 		std::uint64_t loadEpoch = 0;  // loading screens begun this session
@@ -291,7 +295,7 @@ namespace Snapshot
 		// Snapshot/GameCamera.h.
 		Cameras cameras{};
 		CameraSample camera{};          // the main camera's sample at this capture (its view is cameras.Current(Main))
-		CameraSample previousCamera{};  // the previous published game update's sample: the camera blend's pair (invalid for the first)
+		CameraSample previousCamera{};  // the previous game update's sample: the camera blend's pair (invalid if the game did not run in it)
 	};
 
 	/**
