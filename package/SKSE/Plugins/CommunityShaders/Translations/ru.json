@@ -1596,7 +1596,7 @@
     "feature.light_editor.base_object": "Базовый объект: 0x%08X | %s",
     "feature.light_editor.bulb_type": "Тип лампы",
     "feature.light_editor.cancel": "Отмена",
-    "feature.light_editor.cell": "Ячейка: %s",
+    "feature.light_editor.cell": "Ячейка: 0x%08X | %s",
     "feature.light_editor.choose_attach_type": "Выберите тип привязки (Модель, ID формы или ID редактора).",
     "feature.light_editor.choose_light_record": "Выберите запись света.",
     "feature.light_editor.choose_target_json": "Выберите целевой JSON.",

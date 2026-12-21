@@ -15,6 +15,144 @@ namespace
 		static const std::regex pattern(R"(^[a-zA-Z]{2,3}(_[a-zA-Z]{2,4})?$)");
 		return std::regex_match(locale, pattern);
 	}
+
+	/**
+	 * The arguments a printf-style string reads, in order, one token per argument: the length modifier that
+	 * changes what is read, then i (integer), f (floating point), s (narrow string), p (pointer) or n.
+	 * Conversions that read the same argument share a token: d/i/o/u/x/X/c all read an int, h and hh read an
+	 * int-promoted value, and %f equals %lf. Anything else stays distinct, so %ls, %hs, %lld or %I64d never
+	 * match %s or %d. MSVC's %S and %C read wide characters and map to the l forms.
+	 * With @p spaceFlag, a space after % is a flag as printf reads it ("% d" reads an int). It is off for text
+	 * that is not a printf format, where "100% de" is prose.
+	 */
+	std::vector<std::string> PrintfArguments(std::string_view text, bool spaceFlag)
+	{
+		const std::string_view flags = spaceFlag ? "-+#0 " : "-+#0";
+		constexpr std::string_view lengths = "hljztLIw";
+		constexpr std::string_view digits = "0123456789";
+		std::vector<std::string> arguments;
+		for (size_t i = 0; i + 1 < text.size(); ++i) {
+			if (text[i] != '%')
+				continue;
+			size_t j = i + 1;
+			if (text[j] == '%') {
+				i = j;
+				continue;
+			}
+			std::vector<std::string> pending;
+			while (j < text.size() && flags.find(text[j]) != std::string_view::npos)
+				++j;
+			if (j < text.size() && text[j] == '*') {
+				pending.emplace_back("i");
+				++j;
+			}
+			while (j < text.size() && digits.find(text[j]) != std::string_view::npos)
+				++j;
+			if (j < text.size() && text[j] == '.') {
+				++j;
+				if (j < text.size() && text[j] == '*') {
+					pending.emplace_back("i");
+					++j;
+				}
+				while (j < text.size() && digits.find(text[j]) != std::string_view::npos)
+					++j;
+			}
+			const size_t lengthStart = j;
+			while (j < text.size() && lengths.find(text[j]) != std::string_view::npos) {
+				const bool sized = text[j] == 'I';
+				++j;
+				while (sized && j < text.size() && digits.find(text[j]) != std::string_view::npos)
+					++j;
+			}
+			if (j >= text.size())
+				break;
+			std::string length(text.substr(lengthStart, j - lengthStart));
+			std::string token;
+			switch (text[j]) {
+			case 'd':
+			case 'i':
+			case 'o':
+			case 'u':
+			case 'x':
+			case 'X':
+			case 'c':
+				if (length == "h" || length == "hh")
+					length.clear();
+				token = length + 'i';
+				break;
+			case 'C':
+				token = "li";
+				break;
+			case 'e':
+			case 'E':
+			case 'f':
+			case 'F':
+			case 'g':
+			case 'G':
+			case 'a':
+			case 'A':
+				if (length == "l")
+					length.clear();
+				token = length + 'f';
+				break;
+			case 's':
+				token = length + 's';
+				break;
+			case 'S':
+				token = "ls";
+				break;
+			case 'p':
+				token = "p";
+				break;
+			case 'n':
+				token = "n";
+				break;
+			default:
+				break;
+			}
+			if (!token.empty()) {
+				arguments.insert(arguments.end(), pending.begin(), pending.end());
+				arguments.push_back(std::move(token));
+				i = j;
+			}
+		}
+		return arguments;
+	}
+
+	/** Whether a translation reads only arguments the English text passes, in the same order and types. */
+	bool ReadsSubsetOf(const std::vector<std::string>& translation, const std::vector<std::string>& english)
+	{
+		return translation.size() <= english.size() && std::equal(translation.begin(), translation.end(), english.begin());
+	}
+
+	/**
+	 * Whether a translation reads only printf arguments its English source passes. English that reads
+	 * arguments is a printf format, so its translation is parsed with the space flag as printf would;
+	 * otherwise "% d" in a translation is treated as prose, as it is in most text with a percent sign.
+	 */
+	bool IsSafeTranslation(std::string_view translation, std::string_view english)
+	{
+		const bool isFormat = !PrintfArguments(english, false).empty();
+		return ReadsSubsetOf(PrintfArguments(translation, isFormat), PrintfArguments(english, isFormat));
+	}
+
+	/** Drops translations that would read printf arguments the English text does not pass, so they fall back to English. */
+	void DropUnsafeFormats(std::unordered_map<std::string, std::string>& strings, const std::unordered_map<std::string, std::string>& english, const std::string& locale)
+	{
+		size_t dropped = 0;
+		for (auto it = strings.begin(); it != strings.end();) {
+			const auto source = english.find(it->first);
+			if (source != english.end() && !IsSafeTranslation(it->second, source->second)) {
+				if (dropped++ < 8)
+					logger::warn("[I18n] '{}' in locale '{}' has format specifiers that differ from English, using English", it->first, locale);
+				it = strings.erase(it);
+			} else {
+				++it;
+			}
+		}
+		if (dropped)
+			logger::warn("[I18n] Locale '{}': {} translation(s) replaced by English for unsafe format specifiers", locale, dropped);
+	}
 }
 
 void I18n::Init()
@@ -37,6 +175,7 @@ void I18n::Init()
 	if (currentLocale_ != "en") {
 		std::unordered_map<std::string, std::string> loaded;
 		if (LoadLocaleInto(currentLocale_, loaded)) {
+			DropUnsafeFormats(loaded, fallback_, currentLocale_);
 			strings_ = std::move(loaded);
 		} else {
 			logger::warn("[I18n] Could not load locale '{}', falling back to English.",
@@ -140,6 +279,7 @@ void I18n::SetLocale(const std::string& locale)
 
 	std::unordered_map<std::string, std::string> loaded;
 	if (LoadLocaleInto(locale, loaded)) {
+		DropUnsafeFormats(loaded, fallback_, locale);
 		strings_ = std::move(loaded);
 		defaultCache_.clear();
 		defaultStorage_.clear();
@@ -187,6 +327,7 @@ void I18n::Reload()
 	if (currentLocale_ != "en") {
 		std::unordered_map<std::string, std::string> loaded;
 		if (LoadLocaleInto(currentLocale_, loaded)) {
+			DropUnsafeFormats(loaded, fallback_, currentLocale_);
 			strings_ = std::move(loaded);
 		} else {
 			logger::warn(
