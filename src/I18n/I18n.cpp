@@ -22,10 +22,12 @@ namespace
 	 * Conversions that read the same argument share a token: d/i/o/u/x/X/c all read an int, h and hh read an
 	 * int-promoted value, and %f equals %lf. Anything else stays distinct, so %ls, %hs, %lld or %I64d never
 	 * match %s or %d. MSVC's %S and %C read wide characters and map to the l forms.
+	 * With @p spaceFlag, a space after % is a flag as printf reads it ("% d" reads an int). It is off for text
+	 * that is not a printf format, where "100% de" is prose.
 	 */
-	std::vector<std::string> PrintfArguments(std::string_view text)
+	std::vector<std::string> PrintfArguments(std::string_view text, bool spaceFlag)
 	{
-		constexpr std::string_view flags = "-+#0";
+		const std::string_view flags = spaceFlag ? "-+#0 " : "-+#0";
 		constexpr std::string_view lengths = "hljztLIw";
 		constexpr std::string_view digits = "0123456789";
 		std::vector<std::string> arguments;
@@ -123,13 +125,24 @@ namespace
 		return translation.size() <= english.size() && std::equal(translation.begin(), translation.end(), english.begin());
 	}
 
+	/**
+	 * Whether a translation reads only printf arguments its English source passes. English that reads
+	 * arguments is a printf format, so its translation is parsed with the space flag as printf would;
+	 * otherwise "% d" in a translation is treated as prose, as it is in most text with a percent sign.
+	 */
+	bool IsSafeTranslation(std::string_view translation, std::string_view english)
+	{
+		const bool isFormat = !PrintfArguments(english, false).empty();
+		return ReadsSubsetOf(PrintfArguments(translation, isFormat), PrintfArguments(english, isFormat));
+	}
+
 	/** Drops translations that would read printf arguments the English text does not pass, so they fall back to English. */
 	void DropUnsafeFormats(std::unordered_map<std::string, std::string>& strings, const std::unordered_map<std::string, std::string>& english, const std::string& locale)
 	{
 		size_t dropped = 0;
 		for (auto it = strings.begin(); it != strings.end();) {
 			const auto source = english.find(it->first);
-			if (source != english.end() && !ReadsSubsetOf(PrintfArguments(it->second), PrintfArguments(source->second))) {
+			if (source != english.end() && !IsSafeTranslation(it->second, source->second)) {
 				if (dropped++ < 8)
 					logger::warn("[I18n] '{}' in locale '{}' has format specifiers that differ from English, using English", it->first, locale);
 				it = strings.erase(it);
