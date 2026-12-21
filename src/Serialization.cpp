@@ -4,6 +4,8 @@ namespace Serialization
 {
 	namespace
 	{
+		// "CSHD" identifies Community Shaders across all features and save versions.
+		constexpr uint32_t pluginID = 0x43534844;
 		std::map<uint32_t, Handler> handlers;
 		void Revert(Interface*)
 		{
@@ -21,13 +23,10 @@ namespace Serialization
 	{
 		if (handlers.empty())
 			return;
-		// Keep the standalone co-save namespace for migration. Never claim it
-		// alongside the standalone plugin, even if another feature registers.
-		constexpr uint32_t legacyID = 0x504D4B31;
 		auto* serialization = SKSE::GetSerializationInterface();
-		if (!serialization || GetModuleHandleW(L"PBRMakeup.dll"))
+		if (!serialization)
 			return;
-		serialization->SetUniqueID(legacyID);
+		serialization->SetUniqueID(pluginID);
 		serialization->SetRevertCallback(Revert);
 		serialization->SetSaveCallback([](Interface* stream) {
 			for (const auto& entry : handlers)

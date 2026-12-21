@@ -13,12 +13,13 @@ namespace SkinPaint
 {
 	enum class Part : uint8_t
 	{
-		Body,
-		Hands,
-		Feet,
-		Face,
-		Hair,
-		Tint
+		// Stable values in the skin paint co-save record.
+		Body = 0,
+		Hands = 1,
+		Feet = 2,
+		Face = 3,
+		Hair = 4,
+		Tint = 5
 	};
 	constexpr std::array<std::string_view, 5> parts{ "Body", "Hands", "Feet", "Face", "Hair" };
 	struct LayerID
@@ -29,7 +30,7 @@ namespace SkinPaint
 		auto operator<=>(const LayerID&) const = default;
 
 		// Geometry classification also covers hair and slots outside the picker range.
-		bool editable() const { return part != Part::Hair && slot <= 4095; }
+		bool editable() const { return slot <= 4095 && (part <= Part::Face || (part == Part::Tint && !spell)); }
 
 		std::string name() const
 		{

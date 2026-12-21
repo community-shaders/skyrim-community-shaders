@@ -19,8 +19,7 @@ namespace SkinPaint
 		return first != settings.end() && first->first.part == Part::Tint;
 	}
 
-	// Keep the same identifiers as standalone PBR Makeup co-saves. The menu supplies an index
-	// relative to one type, while the player stores all tints in one array.
+	// The menu indexes tints by type. The player stores all tints in one array.
 	struct EditSession
 	{
 		Materials saved;

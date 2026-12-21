@@ -1,6 +1,8 @@
 # RaceMenu paint controls
 
-Advanced Skin loads `Interface/CSPaint.swf` when the player opens RaceMenu on SE or AE with skee64 installed. Disable the standalone PBR Makeup plugin before testing. Both implementations use the same SKSE serialization ID. A RaceMenu preset stores accepted per-slot settings in `pbrMakeup.layers`. Loading a preset without that key clears overrides.
+Advanced Skin loads `Interface/CSPaint.swf` when the player opens RaceMenu on SE or AE with skee64 installed. The paint bridge stays disabled when PBRMakeup.dll is present. Other CS serialization handlers remain available.
+
+Community Shaders owns the SKSE co-save ID **CSHD**. Advanced Skin uses **SPNT** version 1 with a six-byte payload per accepted override. Builds that used the prototype PMK1 ID do not transfer paint through game saves. To keep test settings, export a RaceMenu .jslot with the earlier build, disable the standalone plugin and import the preset with this build. The existing pbrMakeup.layers preset format is unchanged. Loading a preset without that key clears overrides.
 
 Select **Reset Material** with the mouse or highlight it and press Left or Right. The two values show dashes while previewing the original material. Accept removes just the selected record. Cancel restores the previous settings. Moving a slider after reset starts a new override.
 
@@ -15,6 +17,8 @@ From the repository root, run `python tools/skin-paint/build.py path/to/ffdec.ja
 Run `node tools/skin-paint/test-ui.cjs` to simulate picker navigation and CharGen events. To check the generated movie as well, export its scripts with FFDec and pass the exported frame 1 DoAction.as path as an additional argument.
 
 Compile `test-layers.cpp` with MSVC, C++23, assertions enabled and the nlohmann/json include path. Run it with optional paths to existing .jslot files. The tests read those files and exercise the JSON codec in memory.
+
+Compile test-records.cpp as a standalone test with MSVC, C++23, /DNOMINMAX, /Isrc and assertions enabled. It uses the production record codec and dispatcher with a simulated SKSE stream.
 
 Compile test-publish.cpp together with src/Features/Skin/Paint/Presets.cpp using the same settings and /DNOMINMAX. It stages a disposable game directory under the Windows temp folder and tests shared read locks, concurrent creation and replacement, cancellation, size boundaries, numeric precision and round trips.
 
