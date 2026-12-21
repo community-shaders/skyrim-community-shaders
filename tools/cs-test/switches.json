@@ -1297,16 +1297,6 @@
 			"description": "<frames>: a world's end holds back what it lets go of on the frame lane, and the scene it took from the post, for that many render frames, so the late orders the holder table's settle check guards happen every run (src/Snapshot/Holders.h)"
 		},
 		{
-			"name": "CS_INPUT_NO_CLIP",
-			"key": "",
-			"type": "bool",
-			"default": "",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "1: the input thread never confines the cursor to the game's window (background test runs)"
-		},
-		{
 			"name": "CS_MIRROR_OBSERVE_LIVE",
 			"key": "cs.mirror_observe_live",
 			"type": "bool",
@@ -2255,6 +2245,16 @@
 			"kind": "other",
 			"family": "cs",
 			"description": "1: the VRAM attribution's debug mode: creation call sites and ORG's allocation ledger"
+		},
+		{
+			"name": "CS_WINDOW_BACKGROUND",
+			"key": "",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "1: the game's window opens behind the others without taking the focus, and stays there until it is clicked or chosen in the task bar or with Alt+Tab (background test runs; src/Input/CursorGate.h)"
 		},
 		{
 			"name": "DXVK_CONFIG",
