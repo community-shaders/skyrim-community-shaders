@@ -20,6 +20,7 @@ RWTexture3D<float> DensityRW : register(u0);
 #	include "Common/SharedData.hlsli"
 
 #	include "Common/ShadowSampling.hlsli"
+#	include "Common/WindowShadow.hlsli"
 
 #	if defined(PHYSICAL_SKY)
 #		include "PhysicalSky/Common.hlsli"
@@ -89,6 +90,10 @@ cbuffer PerTechnique : register(b0)
 			float shadowMapVLValue = ShadowmapVLTex.SampleLevel(ShadowmapVLSampler, float3(positionLS.xy, cascadeIndex), 0);
 			noShadow = noShadow & shadowMapVLValue >= positionLS.z - shadowMapThreshold;
 		}
+
+		// Interior Sun clips casters sunward of a window pane, so only air past the pane may be lit
+		if (SharedData::InInterior && WindowShadow::AnyActive())
+			noShadow = noShadow & WindowShadow::ActiveVisibility(cascadeIndex, positionLS, false) > 0;
 	}
 
 	float3 noiseUv = 0.0125 * (InverseDensityScale * (positionWS.xyz + WindInput));

@@ -600,6 +600,11 @@ void PhysicalSky::SaveSettings(json& o_json)
 	o_json = settings;
 }
 
+json PhysicalSky::GetSettingMapEntrySchemas() const
+{
+	return { { "worldspaceWhitelist", WorldspaceInfo{} } };
+}
+
 Aerosol::Optics PhysicalSky::Settings::GetAerosolOptics() const
 {
 	if (aerosolType > Aerosol::Type::Custom && aerosolType < Aerosol::Type::Count)
@@ -1922,6 +1927,8 @@ void PhysicalSky::UpdateShaders()
 		atmosphereLutCache.Invalidate();
 	}
 	shaders.Publish();
+	if (shaders.Pending())
+		atmosphereLutCache.Invalidate();
 	if (!baseShadersQueued) {
 		CompileShaders();
 		baseShadersQueued = true;
@@ -2008,7 +2015,12 @@ void PhysicalSky::Reset()
 	}
 	UpdateCloudWind();
 	UpdateCloudStorm(worldspaceID);
-	const bool volumetricCloudsActive = IsActive() && VolumetricCloudsEnabled() && EnsureVolumetricScreenResources();
+	const bool volumetricCloudsWanted = IsActive() && VolumetricCloudsEnabled();
+	if (volumetricCloudsWanted)
+		volumetricIdleFrames = 0;
+	else if (texVolTr && ++volumetricIdleFrames > kVolumetricIdleReleaseFrames)
+		ReleaseVolumetricScreenResources();
+	const bool volumetricCloudsActive = volumetricCloudsWanted && EnsureVolumetricScreenResources();
 	voxelCloudManager.Update(settings.voxelClouds, worldspaceID, volumetricCloudsActive);
 	if (volumetricCloudsActive)
 		localNdfManager.Update(settings.cloudMap, ndfTexManager, worldspaceID);

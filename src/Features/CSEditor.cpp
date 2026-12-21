@@ -59,7 +59,7 @@ bool CSEditor::HasWidgetJsonFiles()
 			// A missing folder is the normal case (the user simply has no saved
 			// widgets for this category), so don't treat it as a warning.
 			if (ec != std::errc::no_such_file_or_directory)
-				logger::warn("[CSEditor] Failed to inspect widget settings path '{}': {}", widgetSettingsPath.string(), ec.message());
+				logger::warn("[CSEditor] Failed to inspect widget settings path '{}': {}", Util::PathHelpers::ToUtf8(widgetSettingsPath), ec.message());
 			continue;
 		}
 		if (!isDirectory)
@@ -69,18 +69,18 @@ bool CSEditor::HasWidgetJsonFiles()
 			std::error_code entryEc;
 			const bool isRegularFile = it->is_regular_file(entryEc);
 			if (entryEc) {
-				logger::warn("[CSEditor] Failed to inspect widget settings file '{}': {}", it->path().string(), entryEc.message());
+				logger::warn("[CSEditor] Failed to inspect widget settings file '{}': {}", Util::PathHelpers::ToUtf8(it->path()), entryEc.message());
 				continue;
 			}
-			if (isRegularFile && _stricmp(it->path().extension().string().c_str(), kJsonExtension) == 0) {
-				logger::info("[CSEditor] Detected widget settings in '{}'", widgetSettingsPath.string());
+			if (isRegularFile && _stricmp(Util::PathHelpers::ToUtf8(it->path().extension()).c_str(), kJsonExtension) == 0) {
+				logger::info("[CSEditor] Detected widget settings in '{}'", Util::PathHelpers::ToUtf8(widgetSettingsPath));
 				s_hasWidgetJsonFiles = true;
 				s_checkedWidgetJsonFiles = true;
 				return true;
 			}
 		}
 		if (ec) {
-			logger::warn("[CSEditor] Failed to scan widget settings path '{}': {}", widgetSettingsPath.string(), ec.message());
+			logger::warn("[CSEditor] Failed to scan widget settings path '{}': {}", Util::PathHelpers::ToUtf8(widgetSettingsPath), ec.message());
 			continue;
 		}
 	}

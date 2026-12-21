@@ -118,10 +118,6 @@ void CalculateGI(
 	const float3 pixCenterPos = ScreenToViewPosition(normalizedScreenPos, viewspaceZ);
 	const float3 viewVec = normalize(-pixCenterPos);
 
-	// flip foliage normal
-	if (dot(viewVec, pixCenterPos) > 0)
-		viewspaceNormal = -viewspaceNormal;
-
 	float visibility = 0;
 	float visibilitySpecular = 0;
 	float4 radianceY = 0;

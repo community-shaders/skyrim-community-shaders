@@ -87,7 +87,7 @@ void SceneSettingsManager::ResolveAndApply(bool force, bool allowLocationTransit
 		return;
 	}
 
-	// The map has no weather of its own: keep the pre-map scene settings applied while it is open.
+	// The map may swap in its own weather (WorldMapWeather): keep the pre-map scene settings applied while it is open.
 	if (globals::state && globals::state->isMapMenuOpen)
 		return;
 
@@ -183,7 +183,7 @@ float SceneSettingsManager::GetPauseAwareTime() const
 	return globals::state ? globals::state->timer : 0.0f;
 }
 
-float SceneSettingsManager::EaseLocationTransition(const LocationTransition& transition, float now) const
+json SceneSettingsManager::EaseLocationTransition(const LocationTransition& transition, float now) const
 {
 	const auto linear = transition.duration > 0.0f ?
 	                        std::clamp((now - transition.startTime) / transition.duration, 0.0f, 1.0f) :
@@ -191,7 +191,7 @@ float SceneSettingsManager::EaseLocationTransition(const LocationTransition& tra
 	// start + (target - start) can miss target by an ulp, which would leave the setting reading as edited.
 	if (linear >= 1.0f)
 		return transition.targetValue;
-	return transition.startValue + (transition.targetValue - transition.startValue) * EaseTransition(linear);
+	return SceneBlend::Interpolate(transition.startValue, transition.targetValue, EaseTransition(linear));
 }
 
 bool SceneSettingsManager::IsLocationTransitionFinished(const LocationTransition& transition, float now)
@@ -199,9 +199,14 @@ bool SceneSettingsManager::IsLocationTransitionFinished(const LocationTransition
 	return transition.duration <= 0.0f || now - transition.startTime >= transition.duration;
 }
 
-bool SceneSettingsManager::IsWithinTransitionTolerance(float lhs, float rhs)
+bool SceneSettingsManager::IsWithinTransitionTolerance(const json& lhs, const json& rhs)
 {
-	return std::abs(lhs - rhs) <= kBlendEpsilon * std::max(std::abs(lhs), std::abs(rhs));
+	if (lhs.is_number() && rhs.is_number()) {
+		const float a = lhs.get<float>();
+		const float b = rhs.get<float>();
+		return std::abs(a - b) <= kBlendEpsilon * std::max(std::abs(a), std::abs(b));
+	}
+	return lhs == rhs;
 }
 
 void SceneSettingsManager::StartLocationTransitions(
@@ -210,7 +215,7 @@ void SceneSettingsManager::StartLocationTransitions(
 	ResolvedSettingMap nextOverrideValues;
 	for (const auto& [address, _] : pendingLocationTransitionDurations) {
 		if (auto resolvedIt = resolved.find(address);
-			resolvedIt != resolved.end() && IsNumericValue(resolvedIt->second))
+			resolvedIt != resolved.end() && SceneBlend::IsBlendable(resolvedIt->second))
 			nextOverrideValues.emplace(address, resolvedIt->second);
 	}
 
@@ -247,35 +252,34 @@ void SceneSettingsManager::StartLocationTransitions(
 		}
 
 		auto baselineIt = baselineSettings.find(address);
-		if (baselineIt == baselineSettings.end() || !IsNumericValue(baselineIt->second))
+		if (baselineIt == baselineSettings.end() || !SceneBlend::IsBlendable(baselineIt->second))
 			continue;
 
 		// Retarget from wherever the value currently sits so a reversal never snaps.
-		float startValue = baselineIt->second.get<float>();
+		json startValue = baselineIt->second;
 		if (auto activeIt = activeLocationTransitions.find(address); activeIt != activeLocationTransitions.end())
 			startValue = EaseLocationTransition(activeIt->second, now);
 		else if (auto appliedIt = appliedSettings.find(address);
-			appliedIt != appliedSettings.end() && IsNumericValue(appliedIt->second))
-			startValue = appliedIt->second.get<float>();
+			appliedIt != appliedSettings.end() && SceneBlend::IsBlendable(appliedIt->second))
+			startValue = appliedIt->second;
 
 		const auto resolvedIt = resolved.find(address);
 		const bool restoreAtEnd = nextIt == nextOverrideValues.end() && resolvedIt == resolved.end();
 		const auto& targetJson = nextIt != nextOverrideValues.end() ? nextIt->second :
 		                         resolvedIt != resolved.end()       ? resolvedIt->second :
 		                                                              baselineIt->second;
-		if (!IsNumericValue(targetJson))
+		if (!SceneBlend::IsBlendable(targetJson))
 			continue;
-		const auto targetValue = targetJson.get<float>();
-		if (!std::isfinite(startValue) || !std::isfinite(targetValue))
+		if (startValue.is_number() != targetJson.is_number())
 			continue;
-		if (duration <= 0.0f || IsWithinTransitionTolerance(targetValue, startValue)) {
+		if (duration <= 0.0f || IsWithinTransitionTolerance(targetJson, startValue)) {
 			if (activeLocationTransitions.erase(address) != 0)
 				locationTransitionBatchesDirty = true;
 			continue;
 		}
 		activeLocationTransitions.insert_or_assign(address, LocationTransition{
-																.startValue = startValue,
-																.targetValue = targetValue,
+																.startValue = std::move(startValue),
+																.targetValue = targetJson,
 																.startTime = now,
 																.duration = duration,
 																.restoreAtEnd = restoreAtEnd,
@@ -293,12 +297,12 @@ void SceneSettingsManager::RefreshLocationTransitionEndpoints(const ResolvedSett
 		if (transition.restoreAtEnd)
 			continue;
 		const auto resolvedIt = resolved.find(address);
-		if (resolvedIt == resolved.end() || !IsNumericValue(resolvedIt->second))
+		if (resolvedIt == resolved.end() || !SceneBlend::IsBlendable(resolvedIt->second) ||
+			resolvedIt->second.is_number() != transition.targetValue.is_number())
 			continue;
 		// Only the endpoint moves: the eased output stays a continuous function of it, so retargeting
 		// mid-flight cannot snap, and the transition still lands exactly on the live value.
-		if (const auto targetValue = resolvedIt->second.get<float>(); std::isfinite(targetValue))
-			transition.targetValue = targetValue;
+		transition.targetValue = resolvedIt->second;
 	}
 }
 
@@ -326,11 +330,11 @@ bool SceneSettingsManager::AdvanceLocationTransitions(float now)
 			const bool finished = IsLocationTransitionFinished(transition, now);
 			const auto appliedIt = appliedSettings.find(batch.addresses[index]);
 			valuesMoved = valuesMoved || finished || appliedIt == appliedSettings.end() ||
-			              !AppliedValuesEqual(appliedIt->second, json(eased));
+			              !AppliedValuesEqual(appliedIt->second, eased);
 			// A restore lands on the baseline itself, which a float round trip of it need not equal.
 			const auto baselineIt = finished && transition.restoreAtEnd ? baselineSettings.find(batch.addresses[index]) :
 			                                                              baselineSettings.end();
-			batch.updates[index].value = baselineIt != baselineSettings.end() ? baselineIt->second : json(eased);
+			batch.updates[index].value = baselineIt != baselineSettings.end() ? baselineIt->second : eased;
 		}
 		if (!valuesMoved)
 			continue;
@@ -403,8 +407,8 @@ void SceneSettingsManager::RetireFinishedLocationTransitions(float now)
 		const auto& [address, transition] = *transitionIt;
 		auto appliedIt = appliedSettings.find(address);
 		if (!IsLocationTransitionFinished(transition, now) || appliedIt == appliedSettings.end() ||
-			!IsNumericValue(appliedIt->second) ||
-			!IsWithinTransitionTolerance(appliedIt->second.get<float>(), transition.targetValue)) {
+			!SceneBlend::IsBlendable(appliedIt->second) ||
+			!IsWithinTransitionTolerance(appliedIt->second, transition.targetValue)) {
 			++transitionIt;
 			continue;
 		}
@@ -437,8 +441,9 @@ void SceneSettingsManager::RebuildLocationTransitionBatches()
 		for (const auto& segment : address.settingPath)
 			CombineHash(batch.signature, std::hash<std::string_view>{}(segment));
 		CombineHash(batch.signature, std::hash<std::string_view>{}(address.settingKey));
-		for (const auto value : { transition.startValue, transition.targetValue, transition.duration })
-			HashSceneSettingValue(batch.signature, value);
+		HashSceneSettingValue(batch.signature, transition.startValue);
+		HashSceneSettingValue(batch.signature, transition.targetValue);
+		HashSceneSettingValue(batch.signature, transition.duration);
 		CombineHash(batch.signature, static_cast<size_t>(transition.restoreAtEnd));
 	}
 	std::erase_if(transitionApplyFailures,
@@ -898,10 +903,22 @@ void SceneSettingsManager::ResolveLocationSettings(ResolvedSettingMap& resolved,
 	const std::vector<LocationTarget>& locationTargets, bool collectTransitionDurations)
 {
 	auto* transitionDurations = collectTransitionDurations ? &pendingLocationTransitionDurations : nullptr;
+	const bool interior = Util::IsInterior();
+	const auto interiorScoped = [](const SettingEntry& entry) {
+		return IsInteriorScopedSetting(entry.featureShortName, entry.settingPath, entry.settingKey);
+	};
+	std::vector<SettingEntry> outdoorEntries;
 	for (const auto& target : locationTargets) {
-		if (const auto* config = FindLocationConfig(target.type, target.formKey))
-			ResolveLocationLink(config->entries, config->timeOfDayEnabled, resolved, periodValues,
-				transitionDurations);
+		const auto* config = FindLocationConfig(target.type, target.formKey);
+		if (!config)
+			continue;
+		const auto* linkEntries = &config->entries;
+		if (!interior && std::ranges::any_of(*linkEntries, interiorScoped)) {
+			outdoorEntries = *linkEntries;
+			std::erase_if(outdoorEntries, interiorScoped);
+			linkEntries = &outdoorEntries;
+		}
+		ResolveLocationLink(*linkEntries, config->timeOfDayEnabled, resolved, periodValues, transitionDurations);
 	}
 }
 
@@ -961,7 +978,7 @@ void SceneSettingsManager::RecordLocationTransitionDuration(const SettingEntry& 
 		transitionDurations.erase(address);
 		return;
 	}
-	if (!IsNumericValue(entry.value))
+	if (!SceneBlend::IsBlendable(entry.value))
 		return;
 	const auto globalSeconds = GetTransitionControl(TransitionControl::LocationSeconds);
 	const auto duration = entry.transitionSeconds.value_or(globalSeconds);

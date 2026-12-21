@@ -38,21 +38,27 @@ bool Effect::Load()
 
 	// Build a normalized lookup from INI keys to handle whitespace differences
 	// around dots (D3DPreprocess vs ENB's #x produce different spacing).
-	std::unordered_map<std::string, std::string> normalizedIniKeys;
+	std::unordered_multimap<std::string, std::string> normalizedIniKeys;
+	bool keyListComplete = false;
 	{
 		std::vector<char> keysBuf(65536);
 		DWORD keysLen = GetPrivateProfileStringA(section.c_str(), nullptr, "", keysBuf.data(), static_cast<DWORD>(keysBuf.size()), iniPath.string().c_str());
+		keyListComplete = keysLen > 0 && keysLen < keysBuf.size() - 2;
 		const char* p = keysBuf.data();
 		while (p < keysBuf.data() + keysLen && *p) {
 			std::string iniKey(p);
-			normalizedIniKeys[NormalizeIniKey(iniKey)] = iniKey;
+			normalizedIniKeys.emplace(NormalizeIniKey(iniKey), iniKey);
 			p += iniKey.size() + 1;
 		}
 	}
 
-	auto findIniKey = [&](const std::string& key) -> const std::string* {
-		auto it = normalizedIniKeys.find(key);
-		return (it != normalizedIniKeys.end()) ? &it->second : nullptr;
+	auto findIniKey = [&](const std::string& key) -> const std::string& {
+		// Save writes the literal key. Only fall back to a different dot spacing when that key is absent.
+		auto [first, last] = normalizedIniKeys.equal_range(NormalizeIniKey(key));
+		for (auto it = first; it != last; ++it)
+			if (_stricmp(it->second.c_str(), key.c_str()) == 0)
+				return key;
+		return first != last ? first->second : key;
 	};
 
 	for (auto& uiVar : uiVariables) {
@@ -68,13 +74,15 @@ bool Effect::Load()
 		if (isPerComponent) {
 			int numComponents = (uiVar.type == UIVariableType::Float2) ? 2 : (uiVar.type == UIVariableType::Float3) ? 3 :
 			                                                                                                          4;
+			const auto& alias = uiVar.hasRootAlias ? uiVar.displayName : uiVar.componentAlias;
 			for (int i = 0; i < numComponents; ++i) {
-				std::string compKey = iniKey + kComponentSuffixes[i];
-				auto* realKey = findIniKey(compKey);
-				if (!realKey)
-					realKey = &compKey;
+				std::string compKey = (uiVar.useLegacyKey[i] ? uiVar.legacyKey : iniKey) + kComponentSuffixes[i];
+				// Older saves can leave one component at the root. An empty grouped key still takes precedence.
+				if (!alias.empty() && keyListComplete && !normalizedIniKeys.contains(NormalizeIniKey(compKey)))
+					compKey = alias + kComponentSuffixes[i];
+				const auto& realKey = findIniKey(compKey);
 				std::vector<char> valueBuffer(1024);
-				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey->c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
+				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 				if (result > 0) {
 					try {
 						uiVar.vectorValue[i] = std::stof(std::string(valueBuffer.data()));
@@ -84,11 +92,9 @@ bool Effect::Load()
 			if (uiVar.effectVariable)
 				uiVar.effectVariable->AsVector()->SetFloatVector(uiVar.vectorValue);
 		} else {
-			auto* realKey = findIniKey(iniKey);
-			if (!realKey)
-				realKey = &iniKey;
+			const auto& realKey = findIniKey(uiVar.useLegacyKey[0] ? uiVar.legacyKey : iniKey);
 			std::vector<char> valueBuffer(1024);
-			DWORD result = GetPrivateProfileStringA(section.c_str(), realKey->c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
+			DWORD result = GetPrivateProfileStringA(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 			if (result > 0) {
 				std::string value(valueBuffer.data());
 				LoadVariableFromString(uiVar, value);
@@ -190,6 +196,8 @@ std::vector<std::pair<std::string, std::string>> Effect::SerializeValues() const
 		if (iniKey.empty())
 			continue;
 
+		if (!IsPerComponentVector(uiVar) && uiVar.useLegacyKey[0])
+			iniKey = uiVar.legacyKey;
 		const bool useBase = IsWeatherSeparated(uiVar);
 		const float* vectorValue = useBase ? uiVar.baseVectorValue : uiVar.vectorValue;
 
@@ -210,7 +218,7 @@ std::vector<std::pair<std::string, std::string>> Effect::SerializeValues() const
 				const int numComponents = GetComponentCount(uiVar.type);
 				if (IsPerComponentVector(uiVar)) {
 					for (int i = 0; i < numComponents; ++i)
-						add(iniKey + kComponentSuffixes[i], Effects11Util::Ini::FormatFloat(vectorValue[i]));
+						add((uiVar.useLegacyKey[i] ? uiVar.legacyKey : iniKey) + kComponentSuffixes[i], Effects11Util::Ini::FormatFloat(vectorValue[i]));
 				} else {
 					add(std::move(iniKey), Effects11Util::Ini::FormatFloatList({ vectorValue, static_cast<size_t>(numComponents) }));
 				}
@@ -311,6 +319,7 @@ void Effect::Unload()
 	separators.clear();
 	externBindings.clear();
 	effectTextureCache.clear();
+	passInputCopy = {};
 	uiTechniques.clear();
 	selectedTechniqueIndex = 0;
 	groupMeta.clear();
@@ -519,14 +528,12 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 	auto* cachedVar = GetCachedVariable("TextureColor");
 	auto sourceTexture = cachedVar ? cachedVar->AsShaderResource() : nullptr;
 
-	uint32_t swapCounter = 0;
 	uint32_t passOffset = 0;
 	bool wroteChain = false;
 	bool targetInOutput = false;
 	bool targetInTemp = false;
 
-	ID3D11ShaderResourceView* inputSRV = nullptr;
-	ID3D11RenderTargetView* outputRTV = nullptr;
+	auto* inputSRV = a_input;
 
 	for (size_t i = 0; i < sequence.size(); ++i) {
 		auto& techniqueInfo = sequence[i];
@@ -537,38 +544,28 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 		if (!IsTechniqueEnabled(techniqueInfo))
 			continue;
 
-		if (sequence.size() == 1 || swapCounter == 0) {
-			inputSRV = a_input;
-			outputRTV = a_output.rtv.get();
-		} else {
-			bool useTemp = (swapCounter & 1) == 0;
-			if (useTemp) {
-				inputSRV = a_temp.srv.get();
-				outputRTV = a_output.rtv.get();
-			} else {
-				inputSRV = a_output.srv.get();
-				outputRTV = a_temp.rtv.get();
-			}
+		auto* target = targetInOutput ? &a_temp : &a_output;
+		if (!techniqueInfo.renderTargetName.empty())
+			target = GetRenderTarget(techniqueInfo.renderTargetName, target);
+
+		if (sourceTexture && sourceTexture->IsValid()) {
+			// A named target can select the previous pass's output again. D3D11 unbinds overlapping inputs.
+			if (inputSRV && inputSRV == target->srv.get())
+				inputSRV = CopyPassInput(*target);
+			sourceTexture->SetResource(inputSRV);
 		}
 
-		if (!techniqueInfo.renderTargetName.empty()) {
-			outputRTV = GetRenderTargetView(techniqueInfo.renderTargetName, outputRTV);
-		} else {
-			swapCounter++;
-		}
-
-		if (sourceTexture && sourceTexture->IsValid())
-			sourceTexture->AsShaderResource()->SetResource(inputSRV);
-
-		RenderPasses(techniqueInfo.technique.get(), outputRTV, passOffset);
+		const bool rendered = RenderPasses(techniqueInfo.technique.get(), target->rtv.get(), passOffset);
 		passOffset += techniqueInfo.passCount;
+		if (!rendered)
+			continue;
 
-		// A technique with a RenderTarget annotation writes a side target and leaves the chain result
-		// where it was. Callers swap textures on this result, so report only chain writes.
-		if (outputRTV == a_output.rtv.get() || outputRTV == a_temp.rtv.get()) {
+		// An unresolved RenderTarget falls back to the regular output.
+		if (target == &a_output || target == &a_temp) {
 			wroteChain = true;
-			targetInOutput = (outputRTV == a_output.rtv.get());
+			targetInOutput = (target == &a_output);
 			targetInTemp = !targetInOutput;
+			inputSRV = target->srv.get();
 		}
 	}
 
@@ -584,8 +581,7 @@ bool Effect::ExecuteTechnique(const std::string& techniqueName, TextureManager::
 	if (!technique || !technique->IsValid())
 		return false;
 
-	RenderPasses(technique, output.rtv.get());
-	return true;
+	return RenderPasses(technique, output.rtv.get());
 }
 
 void Effect::SetupCustomTextures()
@@ -763,20 +759,28 @@ void Effect::LoadUITechniques()
 		selectedTechniqueIndex = defaultIndex;
 }
 
-ID3D11RenderTargetView* Effect::GetRenderTargetView(const std::string& renderTargetName, ID3D11RenderTargetView* fallback)
+TextureManager::Texture* Effect::GetRenderTarget(const std::string& renderTargetName, TextureManager::Texture* fallback)
 {
-	if (renderTargetName.empty())
-		return fallback;
-
 	auto it = effectTextureCache.find(renderTargetName);
 	if (it != effectTextureCache.end() && it->second.rtv)
-		return it->second.rtv.get();
+		return &it->second;
 
 	auto* texture = GetCachedCommonTexture(renderTargetName);
-	if (texture && texture->rtv)
-		return texture->rtv.get();
+	return texture && texture->rtv ? texture : fallback;
+}
 
-	return fallback;
+ID3D11ShaderResourceView* Effect::CopyPassInput(const TextureManager::Texture& input)
+{
+	// Keep both named targets intact. Other passes can sample either one explicitly.
+	D3D11_TEXTURE2D_DESC src{}, dst{};
+	input.texture->GetDesc(&src);
+	if (passInputCopy.texture)
+		passInputCopy.texture->GetDesc(&dst);
+	if (src.Width != dst.Width || src.Height != dst.Height || src.Format != dst.Format)
+		passInputCopy = TextureManager::CreateTexture(src.Width, src.Height, src.Format, "Effects11::PassInput");
+
+	globals::d3d::context->CopyResource(passInputCopy.texture.get(), input.texture.get());
+	return passInputCopy.srv.get();
 }
 
 void Effect::LoadUIVariables()
@@ -956,7 +960,7 @@ std::string Effect::NormalizeIniKey(std::string_view key)
 			++i;
 			continue;
 		}
-		normalized += key[i];
+		normalized += static_cast<char>(std::toupper(static_cast<unsigned char>(key[i])));
 	}
 	return normalized;
 }
@@ -1219,10 +1223,14 @@ void Effect::UpdateExternBindings()
 	}
 }
 
-void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset)
+bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset)
 {
 	if (!technique || !outputRTV || !effect)
-		return;
+		return false;
+
+	D3DX11_TECHNIQUE_DESC techDesc;
+	if (FAILED(technique->GetDesc(&techDesc)) || !techDesc.Passes)
+		return false;
 
 	auto context = globals::d3d::context;
 
@@ -1251,7 +1259,7 @@ void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 	}
 
 	if (outputWidth == 0 || outputHeight == 0)
-		return;
+		return false;
 
 	float aspect = static_cast<float>(outputWidth) / static_cast<float>(outputHeight);
 	float screenSize[4] = { static_cast<float>(outputWidth), 1.0f / outputWidth, aspect, 1.0f / aspect };
@@ -1263,15 +1271,17 @@ void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 	viewport.MaxDepth = 1.0f;
 	context->RSSetViewports(1, &viewport);
 
-	D3DX11_TECHNIQUE_DESC techDesc;
-	technique->GetDesc(&techDesc);
-
+	bool rendered = false;
 	for (UINT p = 0; p < techDesc.Passes; p++) {
 		if (profiler)
 			profiler->BeginPass(std::format("Effects11::{} Pass {}", GetName(), passOffset + p));
-		technique->GetPassByIndex(p)->Apply(0, context);
-		context->Draw(4, 0);
+		auto* pass = technique->GetPassByIndex(p);
+		if (pass && pass->IsValid() && SUCCEEDED(pass->Apply(0, context))) {
+			context->Draw(4, 0);
+			rendered = true;
+		}
 		if (profiler)
 			profiler->EndPass();
 	}
+	return rendered;
 }

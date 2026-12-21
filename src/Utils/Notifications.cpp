@@ -37,7 +37,7 @@ namespace Util::Notifications
 		Notification notif;
 		notif.message = message;
 		notif.color = color;
-		notif.startTime = static_cast<float>(ImGui::GetTime());
+		notif.startTime = -1.0f;  // Stamped when first drawn, so a card queued during startup is not already expired
 		notif.duration = duration;
 		notifications.push_back(notif);
 	}
@@ -69,6 +69,10 @@ namespace Util::Notifications
 		using Constants = ThemeManager::Constants;
 		const float currentTime = static_cast<float>(ImGui::GetTime());
 		const float scale = Util::GetUIScale();
+
+		for (auto& notif : notifications)
+			if (notif.startTime < 0.0f)
+				notif.startTime = currentTime;
 
 		notifications.erase(
 			std::remove_if(notifications.begin(), notifications.end(),

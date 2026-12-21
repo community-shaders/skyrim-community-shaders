@@ -3,6 +3,10 @@
 #include "PostProcessFeature.h"
 
 #include "Buffer.h"
+#include "Utils/SceneBlend.h"
+
+#include <unordered_map>
+#include <vector>
 
 struct ColorGrading : public PostProcessFeature
 {
@@ -21,6 +25,88 @@ struct ColorGrading : public PostProcessFeature
 	}
 
 	const std::string outputPath = "SKSE\\Plugins\\CommunityShaders\\PostProcessing\\ColorGrading";
+	static constexpr int kMaxExternalLuts = 4;
+
+	enum class DisplayLutLogMode : int
+	{
+		None = 0,
+		ACEScct = 1,
+		ARRIlogC4 = 2,
+		SonySLog3 = 3
+	};
+
+	struct DisplayTransformLutState
+	{
+		bool enabled = false;
+		std::string path;
+		int inputColorSpace = 0;   // Index into getAvailableColorSpaces()
+		int outputColorSpace = 0;  // Index into getAvailableColorSpaces()
+		int logMode = 0;           // DisplayLutLogMode
+		bool supportsHDR = false;
+	};
+
+	struct FinishingLutState
+	{
+		bool enabled = false;
+		std::string path;
+		float strength = 1.0f;
+	};
+
+	struct CachedLutTexture
+	{
+		eastl::unique_ptr<Texture3D> texture;
+		uint32_t width = 0;
+		uint32_t height = 0;
+		uint32_t depth = 0;
+		bool from2D = false;
+		bool attempted = false;
+		bool attemptedExists = false;
+		std::string error;
+		std::filesystem::path resolvedPath;
+		std::filesystem::file_time_type lastWriteTime{};
+		std::string attemptedPackId;
+		std::vector<std::string> attemptedScenePackIds;
+		uint64_t resourceVersion = 0;
+	};
+
+	struct ResolvedDisplayLutSlot
+	{
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		uint32_t width = 0;
+		uint32_t height = 0;
+		uint32_t depth = 0;
+		float weight = 0.0f;
+		int inputColorSpace = 0;
+		int outputColorSpace = 0;
+		int logMode = 0;
+		bool supportsHDR = false;
+		uint64_t resourceVersion = 0;
+	};
+
+	struct ResolvedFinishingLutSlot
+	{
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		uint32_t width = 0;
+		uint32_t height = 0;
+		uint32_t depth = 0;
+		float effectiveWeight = 0.0f;
+		uint64_t resourceVersion = 0;
+	};
+
+	struct alignas(16) DisplayTransformLutSlotCB
+	{
+		float4 inputMatrix[3];
+		float4 outputMatrix[3];
+		float4 dimsAndWeight;
+		uint logMode;
+		uint supportsHDR;
+		uint pad[2];
+	};
+
+	struct alignas(16) FinishingLutSlotCB
+	{
+		float4 dimsAndWeight;
+	};
 
 	struct Settings
 	{
@@ -79,6 +165,9 @@ struct ColorGrading : public PostProcessFeature
 		/// When HDR Display is on and the selected tonemapper is SDR-only, expand via Pumbo AutoHDR.
 		bool enableAutoHDR = true;
 		int processColorSpace = 5;
+
+		SceneBlend displayTransformLut;
+		SceneBlend finishingLut;
 
 		OpenDRTSettings odrtConfig;
 	} settings;
@@ -144,6 +233,13 @@ struct ColorGrading : public PostProcessFeature
 		float hdrPaperWhiteNits;  // Reference white brightness in nits for HDR
 
 		OpenDRTSettings odrtConfig;
+
+		float builtinGradingWeight;
+		uint displayLutCount;
+		float finishingIdentityWeight;
+		uint finishingLutCount;
+		DisplayTransformLutSlotCB displayLuts[kMaxExternalLuts];
+		FinishingLutSlotCB finishingLuts[kMaxExternalLuts];
 	};
 	std::unique_ptr<ConstantBuffer> colorCB = nullptr;
 
@@ -205,7 +301,30 @@ struct ColorGrading : public PostProcessFeature
 	std::array<char, sizeof(ColorCB)> prevCurveCB = {};
 	// Inputs of the last LUT generation, so an unchanged LUT is not regenerated every frame.
 	std::array<char, sizeof(ColorCB)> lutKey = {};
+	std::array<uint64_t, kMaxExternalLuts * 2> lutExternalVersions = {};
 	ID3D11ComputeShader* lutShader = nullptr;
 	uint64_t lutGeneration = 0;
 	bool lutValid = false;
+
+	std::unordered_map<std::string, CachedLutTexture> lutCache;
+	uint64_t nextLutResourceVersion = 1;
+	std::vector<std::string> discoveredLutPaths;
+	bool lutListDirty = true;
+	std::string displayLutFilter;
+	std::string finishingLutFilter;
+	std::string displayLutPickerError;
+	std::string finishingLutPickerError;
+
+	// Resolved active external LUT slots for the current frame.
+	float activeBuiltinGradingWeight = 1.0f;
+	float activeFinishingIdentityWeight = 1.0f;
+	std::vector<ResolvedDisplayLutSlot> activeDisplayLuts;
+	std::vector<ResolvedFinishingLutSlot> activeFinishingLuts;
+
+	const CachedLutTexture* EnsureLutLoaded(const std::string& relativePath);
+	void RefreshDiscoveredLuts();
+	void ResolveActiveExternalLuts();
+	void DrawDisplayTransformLutSection();
+	void DrawFinishingLutSection();
+	bool DrawLutFilePicker(const char* popupId, std::string& path, std::string& filter, std::string& pickerError, bool editable);
 };

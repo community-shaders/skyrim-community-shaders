@@ -207,20 +207,25 @@ void ExtendedEffect::LoadWeatherData()
 			if (iniKey.empty())
 				continue;
 
-			if (IsPerComponentVector(uiVar)) {
-				int comps = GetComponentCount(uiVar.type);
-				for (int c = 0; c < comps; ++c) {
-					std::string compKey = iniKey + kComponentSuffixes[c];
-					char buffer[256];
-					DWORD result = GetPrivateProfileStringA(section.c_str(), compKey.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str());
-					if (result > 0)
-						values[compKey] = buffer;
-				}
-			} else {
+			const auto& alias = uiVar.hasRootAlias ? uiVar.displayName : uiVar.legacyKey;
+			auto readValue = [&](const std::string& suffix) {
+				const auto key = iniKey + suffix;
 				char buffer[1024];
-				DWORD result = GetPrivateProfileStringA(section.c_str(), iniKey.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str());
-				if (result > 0)
-					values[iniKey] = buffer;
+				auto read = [&](const std::string& address, const char* fallback) {
+					return GetPrivateProfileStringA(section.c_str(), address.c_str(), fallback, buffer, sizeof(buffer), filePathStr.c_str());
+				};
+				if (!read(key, "")) {
+					// Only a missing key returns the non-empty default. An empty override blocks the alias.
+					if (alias.empty() || !read(key, "1") || !read(alias + suffix, ""))
+						return;
+				}
+				values[key] = buffer;
+			};
+			if (IsPerComponentVector(uiVar)) {
+				for (int c = 0; c < GetComponentCount(uiVar.type); ++c)
+					readValue(kComponentSuffixes[c]);
+			} else {
+				readValue("");
 			}
 		}
 

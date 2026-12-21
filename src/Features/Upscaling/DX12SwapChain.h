@@ -72,6 +72,8 @@ public:
 
 	WrappedResource* swapChainBufferWrapped;
 	WrappedResource* uiBufferWrapped;
+	/** @brief The last real Present showed the loading screen without a world frame; the next world frame may still hold the departing cell. */
+	bool lastPresentWasLoadingScreen = false;
 
 	// D3D12 interop resources for frame generation
 	WrappedResource* depthBufferShared12 = nullptr;

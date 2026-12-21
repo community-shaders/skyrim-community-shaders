@@ -286,10 +286,8 @@ namespace SIE
 		void Clear();
 		/** @brief Formats a millisecond duration into a human-readable time string. */
 		static std::string GetHumanTime(double a_totalMs);
-		/** @brief Estimates remaining compilation time based on completed task throughput. */
-		double GetEta();
-		/** @brief Returns a formatted summary of compilation progress and timing. */
-		std::string GetStatsString(bool a_timeOnly = false, bool a_elapsedOnly = false);
+		/** @brief Returns elapsed time alone or with the compilation statistics. */
+		std::string GetStatsString(bool a_timeOnly = false);
 		std::atomic<uint64_t> completedTasks = 0;
 		std::atomic<uint64_t> totalTasks = 0;
 		std::atomic<uint64_t> failedTasks = 0;
@@ -298,13 +296,8 @@ namespace SIE
 		std::atomic<uint64_t> diskHitTasks = 0;             // tasks resolved from disk cache rather than compiled
 		std::atomic<uint64_t> contentDedupeTasks = 0;       // compiles skipped because identical preprocessed code had already compiled this session
 		std::atomic<uint64_t> contentStoreHitTasks = 0;     // compiles skipped because the persistent shader store held an identical blob
-		std::atomic<uint64_t> diskHitPriorityWeight = 0;    // cumulative priority weight of disk-hit tasks
-		LARGE_INTEGER compilationPhaseStart = { 0 };        // time of first non-disk-hit task dispatch
-		std::atomic<bool> compilationPhaseStarted = false;  // set when first actual compilation begins
 		std::atomic<uint64_t> slowTasks = 0;                // shaders taking >= 2s
 		std::atomic<uint64_t> verySlowTasks = 0;            // shaders taking >= 8s
-		std::atomic<uint64_t> totalPriorityWeight = 0;      // sum of (GetPriority()+1) for all queued tasks
-		std::atomic<uint64_t> completedPriorityWeight = 0;  // sum of (GetPriority()+1) for completed/failed tasks
 		std::atomic<uint32_t> heavyTasksInFlight = 0;       // number of dispatched heavy (>= kHeavyPriorityThreshold) tasks still running
 		std::mutex compilationMutex;
 
@@ -530,7 +523,12 @@ namespace SIE
 		*/
 		bool Clear(const std::string& a_path);
 
-		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false);
+		/**
+		 * @brief Publishes a compile result and wakes threads waiting on its key.
+		 * @param a_key The key ClaimCompilation was given; empty recomputes it from the current defines, which a
+		 *        runtime define change since the claim would make differ and leave the claimed key Pending.
+		 */
+		bool AddCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, winrt::com_ptr<ID3DBlob> a_blob, bool fromDisk = false, const std::string& a_key = {});
 
 		enum class ClaimResult
 		{
@@ -546,7 +544,7 @@ namespace SIE
 		winrt::com_ptr<ID3DBlob> GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor);
 		bool IsShaderLoadedFromDisk(const std::string& a_key);
 		ShaderCompilationTask::Status GetShaderStatus(const std::string& a_key);
-		std::string GetShaderStatsString(bool a_timeOnly = false, bool a_elapsedOnly = false);
+		std::string GetShaderStatsString(bool a_timeOnly = false);
 
 		/** @brief Requests a vertex shader; startup precompiles (a_precompile) are skipped in background mode. */
 		RE::BSGraphics::VertexShader* GetVertexShader(const RE::BSShader& shader, uint32_t descriptor, bool a_precompile = false);
@@ -617,6 +615,8 @@ namespace SIE
 			uint32_t descriptor);
 
 		static std::string GetDefinesString(const RE::BSShader& shader, uint32_t descriptor);
+		/** @brief Returns the engine and feature defines for compiling a matching shader technique. */
+		static std::vector<std::pair<const char*, const char*>> GetTechniqueDefines(const RE::BSShader& shader, uint32_t descriptor);
 
 		uint64_t GetCachedHitTasks();
 		uint64_t GetCompletedTasks();
@@ -752,7 +752,7 @@ namespace SIE
 			// Community Shaders start
 			TruePbr = 1 << 3,
 			Deferred = 1 << 4,
-			LandscapeSeams = 1 << 5,
+			LandscapeSeams = 1 << 5,  // Runtime pixel bit: stripped from lookups, read by Lighting.hlsl
 			// Community Shaders end
 			Specular = 1 << 9,
 			SoftLighting = 1 << 10,
@@ -977,6 +977,11 @@ namespace SIE
 		ShaderMapArray<RE::BSGraphics::VertexShader, SShaderCache::VertexShaderDeleter> vertexShaders;
 		ShaderMapArray<RE::BSGraphics::PixelShader> pixelShaders;
 		ShaderMapArray<RE::BSGraphics::ComputeShader> computeShaders;
+		/// Bumped per type by Clear: a compile that started before a clear and whose defines changed since drops its
+		/// result instead of inserting a shader built with the old defines.
+		std::array<std::atomic<uint32_t>, RE::BSShader::Type::Total> clearGenerations{};
+		/** @brief True when a compile that recorded `generation` and claimed `compiledKey` must not be inserted. */
+		bool IsStaleCompile(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, uint32_t generation, const std::string& compiledKey) const;
 
 		bool isEnabled = true;
 		bool isDiskCache = true;

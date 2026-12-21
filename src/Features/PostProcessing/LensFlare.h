@@ -102,7 +102,8 @@ struct LensFlare : public PostProcessFeature
 
 		uint ActiveGhostMask;  // bitmask of enabled ghosts for current pass
 		float ApertureSize;    // 1.0 / FStop
-		float pad0[2]{};
+		uint DisableThreshold;
+		float pad0{};
 
 		// Ghost colors as float4[8] = 128 bytes, matches HLSL float4 array
 		float GhostColors[NUM_GHOSTS * 4];
@@ -158,8 +159,16 @@ struct LensFlare : public PostProcessFeature
 
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;
+	virtual void ReleaseIdleResources() override;
 	void CompileComputeShaders();
 	void CreateFFTTextures(uint resolution);
+	/** @brief Creates the working textures on first use; false while creation is failing. */
+	bool EnsureTextures();
+	void ReleaseTextures();
+	uint32_t idleFrames = 0;
+	uint32_t textureFailFrame = 0u - kTextureRetryFrames;
+	static constexpr uint32_t kIdleReleaseFrames = 600;
+	static constexpr uint32_t kTextureRetryFrames = 300;
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;

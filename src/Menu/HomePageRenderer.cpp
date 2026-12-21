@@ -20,6 +20,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "IconsTabler.h"
+#include "Integrity.h"
 #include "Menu.h"
 #include "Menu/AdvancedSettingsRenderer.h"
 #include "Menu/FeatureListRenderer.h"
@@ -31,6 +32,7 @@
 #include "Menu/MenuLinks.h"
 #include "Menu/MenuShortcuts.h"
 #include "Menu/PresetsPageRenderer.h"
+#include "Menu/SettingsTabRenderer.h"
 #include "Menu/ShaderCacheStatusWidget.h"
 #include "Menu/ThemeManager.h"
 #include "Presets/UnifiedPresetCatalog.h"
@@ -273,8 +275,8 @@ namespace
 				globals::menu->SelectFeatureMenu(std::string(MenuPageIds::kPresets));
 			if (Action("##HomeDisablePreset", Icons::TI(ICON_TI_CIRCLE_X), T("menu.presets.disable", "Disable Preset"), false))
 				catalog.DisableActivePack();
-			Util::AddTooltip(T("menu.presets.disable_tooltip",
-				"Turns this preset off. Scene settings and form edits fall back to your own, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
+			Util::AddTooltip(T("menu.presets.disable_stacked_tooltip",
+				"Turns this preset off. Its scene settings and form edits are removed, leaving your own and those of the other enabled presets, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
 		}
 	}
 
@@ -361,7 +363,7 @@ namespace
 			Util::Text::Disabled("%s", T("menu.home.shaders_none", "No shaders compiled yet"));
 		} else {
 			ImGui::TextUnformatted(i18n->Format("menu.home.shaders_build_time",
-										   { { "time", shaderCache->GetShaderStatsString(true, true) } }, "Last build: {time}")
+										   { { "time", shaderCache->GetShaderStatsString(true) } }, "Last build: {time}")
 					.c_str());
 		}
 		DrawClearCacheButton();
@@ -387,22 +389,44 @@ namespace
 		}
 	}
 
+	/** @brief The first INTEGRITY_TOOLTIP_MAX_FILES paths one per line, then how many more there are. */
+	std::string ListPaths(const std::vector<std::string>& paths)
+	{
+		const size_t shown = std::min(paths.size(), Constants::INTEGRITY_TOOLTIP_MAX_FILES);
+		std::string text = paths | std::views::take(shown) | std::views::join_with('\n') | std::ranges::to<std::string>();
+		if (paths.size() > shown)
+			text += "\n" + I18n::GetSingleton()->Format("menu.home.integrity_more_files", { { "count", std::to_string(paths.size() - shown) } }, "and {count} more");
+		return text;
+	}
+
+	/** @brief Needs Attention entry for shaders that differ from the ones this DLL was built with. */
+	void RenderModifiedShadersEntry(const std::vector<std::string>& modifiedShaders)
+	{
+		IconLine(Util::Colors::GetError(), Icons::TI(MenuIcons::kIssues),
+			I18n::GetSingleton()->Format("menu.home.integrity_shaders", { { "count", std::to_string(modifiedShaders.size()) } }, "{count} shader files differ from this version").c_str());
+		std::string tooltip = T("menu.home.integrity_shaders_tooltip",
+			"Another mod overwrites these Community Shaders files, or they were edited. Reinstall Community Shaders or remove the mod that overwrites them.");
+		tooltip += "\n\n" + ListPaths(modifiedShaders);
+		Util::AddTooltip(tooltip.c_str());
+	}
+
 	/**
-	 * @brief Everything that needs a look: feature issues with their details and actions, the settings other features
-	 * constrain, and features waiting on a restart. A compact all-clear when there is none.
+	 * @brief Everything that needs a look: feature issues with their details and actions, integrity findings, the settings
+	 * other features constrain, and features waiting on a restart. A compact all-clear when there is none.
 	 */
 	void RenderAttentionCard()
 	{
 		const size_t issueCount = IssuesPageRenderer::GetFeatureIssueCount();
+		const size_t integrityCount = IssuesPageRenderer::GetIntegrityIssueCount();
 		const size_t constraintCount = IssuesPageRenderer::GetConstraintCount();
 		const auto restartPending = GetRestartPendingFeatures();
 		const bool unsaved = globals::state->HasUnsavedChanges();
-		const bool allClear = !unsaved && issueCount == 0 && constraintCount == 0 && restartPending.empty();
+		const bool allClear = !unsaved && issueCount == 0 && integrityCount == 0 && constraintCount == 0 && restartPending.empty();
 
 		const ImVec4 warning = Util::Colors::GetWarning();
 		const ImVec4 error = Util::Colors::GetError();
 		const ImVec4 unsavedColor = Util::Colors::GetUnsaved();
-		const ImVec4 border = issueCount > 0 ? error : (restartPending.empty() && constraintCount == 0 ? unsavedColor : warning);
+		const ImVec4 border = issueCount + integrityCount > 0 ? error : (restartPending.empty() && constraintCount == 0 ? unsavedColor : warning);
 		Card card("##HomeAttention", Icons::TI(MenuIcons::kIssues), T("menu.home.attention_title", "Needs Attention"),
 			allClear ? nullptr : &border);
 
@@ -424,6 +448,11 @@ namespace
 		if (unsaved) {
 			entryGap();
 			IconLine(unsavedColor, Icons::TI(MenuIcons::kSave), T("menu.home.unsaved_text", "You have unsaved changes."));
+		}
+
+		if (integrityCount > 0) {
+			entryGap();
+			RenderModifiedShadersEntry(Integrity::GetReport()->modifiedShaders);
 		}
 
 		// Feature issues: the rejected, obsolete or mismatched feature files and failed Baselines, with their actions
@@ -723,7 +752,9 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 	const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
 	ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSizeConstraints(ImVec2(DIALOG_MIN_WIDTH * uiScale, 0), ImVec2(DIALOG_MAX_WIDTH * uiScale, FLT_MAX));
-	ImGui::SetNextWindowFocus();
+	// Keep the dialog on top, but not while a popup (the language combo) is open: focusing the parent closes it
+	if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		ImGui::SetNextWindowFocus();
 
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, DIALOG_CORNER_ROUNDING * uiScale);
 
@@ -779,6 +810,16 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 	ImGui::SetCursorPosY(ImGui::GetCursorPosY() - DIALOG_LINE_TIGHTEN * uiScale);
 	centerText(versionLine2);
 	ImGui::Text("%s", versionLine2);
+
+	ImGui::Spacing();
+
+	// Language first, so the rest of the dialog is read in the chosen language
+	ImGui::SetNextItemWidth(LANGUAGE_COMBO_WIDTH * uiScale);
+	centerWidth(LANGUAGE_COMBO_WIDTH * uiScale);
+	SettingsTabRenderer::RenderLanguageCombo("##SetupLanguage");
+	// An open combo owns the arrow keys, so a running hotkey capture would take the next one as the hotkey
+	if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		menu->settingToggleKey = false;
 
 	ImGui::Spacing();
 
@@ -880,9 +921,13 @@ void HomePageRenderer::MarkFirstTimeSetupComplete()
 	menu->GetSettings().FirstTimeSetupCompleted = true;
 	menu->settingToggleKey = false;  // never leave a hotkey capture running behind the closed dialog
 
-	// Saved at once so the welcome screen cannot return, with the hotkeys it sets
-	constexpr std::array<std::string_view, 3> setupSettings{ "/Menu/FirstTimeSetupCompleted", "/Menu/ToggleKey", "/Menu/CSEditorToggleKey" };
-	globals::state->SaveCoreSettings(setupSettings);
+	// Saved at once so the welcome screen cannot return, with the hotkeys and language it sets.
+	// Forced: the user confirmed each value here, even one equal to the loaded (e.g. auto-detected) value
+	constexpr std::array<std::string_view, 4> setupSettings{ "/Menu/FirstTimeSetupCompleted", "/Menu/ToggleKey", "/Menu/CSEditorToggleKey", "/General/Language" };
+	if (!globals::state->SaveCoreSettings(setupSettings, true)) {
+		logger::warn("First-time setup: could not save the setup settings; they stay unsaved until the next settings save");
+		globals::state->CheckCoreSettingsChanged();  // flags them as unsaved so a manual save retries
+	}
 
 	isFirstTimeSetupShown = true;
 }

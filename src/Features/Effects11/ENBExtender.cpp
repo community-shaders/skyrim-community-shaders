@@ -1418,21 +1418,6 @@ namespace ENBExtender
 			logger::warn("[ENBEXTENDER] Could not hook MessageBoxW ({}); KiLoader will still prompt about ENBHelperSE.dll", result);
 	}
 
-	/** @brief Drops spaces around '.' so "Group . Name" and "Group.Name" compare equal. */
-	static std::string NormalizeIniKey(std::string_view key)
-	{
-		std::string normalized;
-		normalized.reserve(key.size());
-		for (size_t i = 0; i < key.size(); ++i) {
-			if (key[i] == ' ' && i + 1 < key.size() && key[i + 1] == '.')
-				continue;
-			normalized += key[i];
-			if (key[i] == '.' && i + 1 < key.size() && key[i + 1] == ' ')
-				++i;
-		}
-		return normalized;
-	}
-
 	/** @brief Collects the normalized keys of one ini section (case-insensitive section match). */
 	static std::unordered_set<std::string> ReadIniSectionKeys(const std::filesystem::path& iniPath, const std::string& section)
 	{
@@ -1455,7 +1440,7 @@ namespace ENBExtender
 			std::string key = line.substr(0, equals);
 			Trim(key);
 			if (!key.empty())
-				keys.insert(NormalizeIniKey(key));
+				keys.insert(Effect::NormalizeIniKey(key));
 		}
 		return keys;
 	}
@@ -1494,13 +1479,131 @@ namespace ENBExtender
 		return scopes;
 	}
 
-	void ResolveCompiledGroups(Effect& effect, const std::filesystem::path& iniPath)
+	static bool HasStoredValue(const Effect::UIVariable& field, const std::string& key, const std::unordered_set<std::string>& keys)
 	{
-		auto keys = ReadIniSectionKeys(iniPath, effect.GetName());
-		auto scopes = CollectGroupScopes(effect);
-		if (keys.empty() || scopes.size() < 2)
-			return;
+		if (!Effect::IsPerComponentVector(field))
+			return keys.contains(key);
+		for (int c = 0; c < Effect::GetComponentCount(field.type); ++c)
+			if (keys.contains(key + Effect::kComponentSuffixes[c]))
+				return true;
+		return false;
+	}
 
+	// Ki may include UIGroup in UIName, or return a qualified UIName alone.
+	static void ResolveQualifiedNames(Effect& effect, const std::unordered_set<std::string>& keys)
+	{
+		auto visitKeys = [](const Effect::UIVariable& field, const std::string& key, auto visit) {
+			visit(key);
+			if (Effect::IsPerComponentVector(field))
+				for (int c = 0; c < Effect::GetComponentCount(field.type); ++c)
+					visit(key + Effect::kComponentSuffixes[c]);
+		};
+		std::unordered_map<std::string, size_t> occupied;
+		auto reserve = [&](const std::string& key) { ++occupied[key]; };
+		auto unique = [&](const Effect::UIVariable& field, const std::string& key) {
+			bool result = true;
+			visitKeys(field, key, [&](const std::string& address) {
+				if (occupied.at(address) != 1)
+					result = false;
+			});
+			return result;
+		};
+		auto candidate = [&](const Effect::UIVariable& field) {
+			if (field.group.empty() || field.hasRootAlias || field.isDefine || !field.uniqueName.empty() ||
+				!field.displayName.starts_with(field.group + ".") || field.displayName.size() == field.group.size() + 1)
+				return false;
+			return HasStoredValue(field, Effect::NormalizeIniKey(field.displayName), keys) ||
+			       HasStoredValue(field, Effect::NormalizeIniKey(Effect::GetVariableIniKey(field)), keys);
+		};
+		// Count original and proposed addresses before changing any names.
+		std::vector<Effect::UIVariable*> candidates, aliases;
+		for (auto& field : effect.uiVariables) {
+			if (field.isLabel || (!field.effectVariable && !field.isDefine))
+				continue;
+			const auto key = Effect::NormalizeIniKey(Effect::GetVariableIniKey(field));
+			visitKeys(field, key, reserve);
+			if (field.hasRootAlias)
+				aliases.push_back(&field);
+			else if (candidate(field))
+				candidates.push_back(&field);
+		}
+
+		for (const auto* field : candidates)
+			visitKeys(*field, Effect::NormalizeIniKey(field->displayName), reserve);
+		for (auto* field : candidates) {
+			const auto previous = Effect::GetVariableIniKey(*field);
+			const auto key = Effect::NormalizeIniKey(previous);
+			if (!unique(*field, Effect::NormalizeIniKey(field->displayName)) || !unique(*field, key))
+				continue;
+			field->legacyKey = previous;
+			field->displayName.erase(0, field->group.size() + 1);
+			// Existing edits stay at the address older builds wrote. New edits use the single prefix.
+			if (Effect::IsPerComponentVector(*field)) {
+				for (int c = 0; c < Effect::GetComponentCount(field->type); ++c)
+					field->useLegacyKey[c] = keys.contains(key + Effect::kComponentSuffixes[c]);
+			} else {
+				field->useLegacyKey[0] = keys.contains(key);
+			}
+		}
+
+		for (const auto* field : aliases)
+			visitKeys(*field, Effect::NormalizeIniKey(field->displayName), reserve);
+		for (auto* field : aliases)
+			field->hasRootAlias = unique(*field, Effect::NormalizeIniKey(field->displayName));
+
+		// Only resolved, distinct sibling addresses provide evidence for a flat vector.
+		std::unordered_map<std::string, size_t> owners, stored;
+		std::unordered_set<std::string> siblings;
+		for (const auto& field : effect.uiVariables) {
+			if (field.isLabel || (!field.effectVariable && !field.isDefine))
+				continue;
+			const auto key = Effect::NormalizeIniKey(Effect::GetVariableIniKey(field));
+			const auto dot = key.rfind('.');
+			if (dot == std::string::npos)
+				continue;
+			const auto leaf = key.substr(dot + 1);
+			++owners[leaf];
+			if (!field.isDefine && field.uniqueName.empty() && keys.contains(key) && siblings.insert(key).second)
+				++stored[leaf];
+		}
+
+		for (auto& field : effect.uiVariables) {
+			if (field.isLabel || field.isDefine || !field.effectVariable || !field.uniqueName.empty())
+				continue;
+			if (!Effect::IsPerComponentVector(field) || field.isTopLevel || (!field.group.empty() && field.legacyKey.empty()))
+				continue;
+			const auto key = Effect::NormalizeIniKey(Effect::GetVariableIniKey(field));
+			const auto dot = key.rfind('.');
+			if (dot == std::string::npos || dot == 0 || dot + 1 == key.size())
+				continue;
+			const auto leaf = key.substr(dot + 1);
+			bool grouped = false, missing = false;
+			bool blocked = occupied.contains(leaf) || owners.at(leaf) != 1;
+			for (int c = 0; c < Effect::GetComponentCount(field.type); ++c) {
+				const auto suffix = Effect::kComponentSuffixes[c];
+				const bool present = keys.contains(key + suffix);
+				grouped |= present;
+				missing |= !present && keys.contains(leaf + suffix);
+				blocked |= occupied.contains(leaf + suffix);
+			}
+			if (!grouped || !missing || blocked)
+				continue;
+
+			// Dots can be literal. Without UIGroup require a sibling stored
+			// under two distinct prefixes, such as A.Level and B.Level.
+			const auto prefix = key.substr(0, dot + 1);
+			if (!field.legacyKey.empty() || std::ranges::any_of(siblings, [&](const auto& sibling) {
+					if (!sibling.starts_with(prefix))
+						return false;
+					const auto it = stored.find(sibling.substr(prefix.size()));
+					return it != stored.end() && it->second > 1;
+				}))
+				field.componentAlias = leaf;
+		}
+	}
+
+	static void RecoverScopes(Effect& effect, const std::vector<std::string>& scopes, const std::unordered_set<std::string>& keys, const std::filesystem::path& iniPath)
+	{
 		std::vector<Effect::UIVariable*> vars;
 		for (auto& uiVar : effect.uiVariables)
 			if (!uiVar.isLabel && !uiVar.isDefine && !uiVar.isTopLevel && uiVar.group.empty() && uiVar.uniqueName.empty() && uiVar.effectVariable)
@@ -1523,27 +1626,58 @@ namespace ENBExtender
 		const size_t varCount = vars.size(), scopeCount = scopes.size(), uniqueCount = uniqueScopes.size();
 		std::vector<uint8_t> cost(varCount * uniqueCount);
 		for (size_t var = 0; var < varCount; ++var) {
+			const auto& field = *vars[var];
 			for (size_t unique = 0; unique < uniqueCount; ++unique) {
 				const auto& scope = *uniqueScopes[unique];
-				auto key = NormalizeIniKey(scope.empty() ? vars[var]->displayName : scope + "." + vars[var]->displayName);
-				bool found = keys.contains(key) || keys.contains(key + "X");
+				auto key = Effect::NormalizeIniKey(scope.empty() ? field.displayName : scope + "." + field.displayName);
+				const bool found = HasStoredValue(field, key, keys);
 				cost[var * uniqueCount + unique] = found ? (scope.empty() ? rootHitCost : scopedHitCost) : missCost;
 			}
 		}
 
+		// A leftover root key does not break a tie between equally good group matches.
+		std::vector<size_t> preferred(varCount, uniqueCount);
+		std::unordered_map<std::string, std::vector<size_t>> occurrences;
+		for (size_t var = 0; var < varCount; ++var)
+			occurrences[Effect::NormalizeIniKey(vars[var]->displayName)].push_back(var);
+		for (const auto& [label, rows] : occurrences) {
+			if (rows.size() < 2)
+				continue;
+			const auto first = cost.begin() + rows.front() * uniqueCount;
+			if (!std::ranges::all_of(rows, [&](size_t row) {
+					return std::equal(first, first + uniqueCount, cost.begin() + row * uniqueCount);
+				}))
+				continue;
+			std::vector<size_t> hits;
+			for (size_t unique = 0; unique < uniqueCount; ++unique)
+				if (first[unique] == scopedHitCost)
+					hits.push_back(unique);
+			if (hits.size() == rows.size())
+				for (size_t i = 0; i < rows.size(); ++i)
+					preferred[rows[i]] = hits[i];
+		}
+
+		// All preferences together must cost less than one point in the original search.
+		auto score = [&](size_t var, size_t scope) {
+			const auto id = scopeIdOf[scope];
+			const bool penalty = preferred[var] != uniqueCount && preferred[var] != id;
+			return cost[var * uniqueCount + id] * (varCount + 1) + penalty;
+		};
+
 		// Variables and group markers share declaration order, so pick the cheapest non-decreasing scope sequence
-		std::vector<uint32_t> total(scopeCount), next(scopeCount);
+		std::vector<size_t> total(scopeCount), next(scopeCount);
 		std::vector<uint32_t> from(varCount * scopeCount);
 		for (size_t scope = 0; scope < scopeCount; ++scope)
-			total[scope] = cost[scopeIdOf[scope]];
+			total[scope] = score(0, scope);
 		for (size_t var = 1; var < varCount; ++var) {
-			uint32_t best = UINT32_MAX, bestScope = 0;
+			size_t best = SIZE_MAX;
+			uint32_t bestScope = 0;
 			for (size_t scope = 0; scope < scopeCount; ++scope) {
 				if (total[scope] < best) {
 					best = total[scope];
 					bestScope = static_cast<uint32_t>(scope);
 				}
-				next[scope] = best + cost[var * uniqueCount + scopeIdOf[scope]];
+				next[scope] = best + score(var, scope);
 				from[var * scopeCount + scope] = bestScope;
 			}
 			std::swap(total, next);
@@ -1552,12 +1686,30 @@ namespace ENBExtender
 		size_t scope = std::min_element(total.begin(), total.end()) - total.begin();
 		size_t matched = 0;
 		for (size_t var = varCount; var-- > 0;) {
-			vars[var]->group = scopes[scope];
-			if (cost[var * uniqueCount + scopeIdOf[scope]] < missCost)
+			auto& field = *vars[var];
+			const bool hit = cost[var * uniqueCount + scopeIdOf[scope]] < missCost;
+			// Neighbouring markers can force a qualified label into an unrelated scope.
+			const bool qualified = cost[var * uniqueCount] == rootHitCost && field.displayName.find('.') != std::string::npos;
+			if (hit || !qualified)
+				field.group = scopes[scope];
+			// A repeated prefix needs the same per-component handling as an explicit UIGroup.
+			field.hasRootAlias = !field.group.empty() && !(qualified && field.displayName.starts_with(field.group + "."));
+			if (hit || qualified)
 				++matched;
 			scope = from[var * scopeCount + scope];
 		}
 
 		logger::info("[ENBEXTENDER] Recovered groups for encrypted '{}': {}/{} parameters matched '{}'", effect.GetName(), matched, varCount, iniPath.filename().string());
+	}
+
+	void ResolveCompiledGroups(Effect& effect, const std::filesystem::path& iniPath)
+	{
+		auto keys = ReadIniSectionKeys(iniPath, effect.GetName());
+		auto scopes = CollectGroupScopes(effect);
+		if (keys.empty())
+			return;
+		if (scopes.size() >= 2)
+			RecoverScopes(effect, scopes, keys, iniPath);
+		ResolveQualifiedNames(effect, keys);
 	}
 }
