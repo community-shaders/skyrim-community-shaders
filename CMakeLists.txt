@@ -314,15 +314,27 @@ foreach(FEATURE_PATH ${FEATURE_CONFIG_FILES})
     file(READ "${FEATURE_PATH}" CONFIG_VALUE)
     string(STRIP "${CONFIG_VALUE}" CONFIG_VALUE)
     if(CONFIG_VALUE)
-        string(
-            REGEX MATCH "[Vv]ersion[ \t]*=[ \t]*([0-9]+)-([0-9]+)-([0-9]+)"
-            _VERSION_MATCH
-            "${CONFIG_VALUE}"
-        )
+        # Match the runtime's [Info] lookup, ignoring comments and other sections.
+        file(STRINGS "${FEATURE_PATH}" _INI_LINES ENCODING UTF-8)
+        set(_IN_INFO FALSE)
+        set(_VERSION_MATCH "")
+        foreach(_LINE IN LISTS _INI_LINES)
+            string(TOLOWER "${_LINE}" _LINE)
+            if(_LINE MATCHES "^[ \t]*\\[([^]]+)\\]")
+                if(CMAKE_MATCH_1 STREQUAL "info")
+                    set(_IN_INFO TRUE)
+                else()
+                    set(_IN_INFO FALSE)
+                endif()
+            elseif(_IN_INFO AND _LINE MATCHES "^[ \t]*version[ \t]*=[ \t]*([0-9]+)-([0-9]+)-([0-9]+)")
+                set(ver_major ${CMAKE_MATCH_1})
+                set(ver_minor ${CMAKE_MATCH_2})
+                set(ver_patch ${CMAKE_MATCH_3})
+                set(_VERSION_MATCH TRUE)
+                break()
+            endif()
+        endforeach()
         if(_VERSION_MATCH)
-            set(ver_major ${CMAKE_MATCH_1})
-            set(ver_minor ${CMAKE_MATCH_2})
-            set(ver_patch ${CMAKE_MATCH_3})
             list(
                 APPEND FEATURE_VERSIONS
                 "\t\t{\"${FEATURE}\"sv, {${ver_major},${ver_minor},${ver_patch}}}"
@@ -340,50 +352,32 @@ foreach(FEATURE_PATH ${FEATURE_CONFIG_FILES})
         )
     endif()
 
-    # Detect release stage from Alpha/Beta flags. Alpha takes precedence when
-    # both are set. A truthy value is required; absent or non-truthy means the
-    # feature is a full Release.
-    # Anchor to a line start ((^|[\r\n]); CMake regex has no multiline mode) so a
-    # settings key ending in "alpha"/"beta" (e.g. WaterAlpha = 1) is not mistaken
-    # for a stage flag. Keep in sync with the line-anchored match in
-    # tools/feature_version_audit.py.
-    # NOTE: guard on the match-result variable because CMAKE_MATCH_2 (the value)
-    # retains its prior value (the version major, above) when a REGEX MATCH misses.
+    # Only [Info] declares release flags. Other sections may contain settings
+    # with the same names. Keep in sync with tools/feature_version_audit.py.
+    file(STRINGS "${FEATURE_PATH}" _STAGE_LINES ENCODING UTF-8)
     set(_STAGE_ALPHA "")
     set(_STAGE_BETA "")
-    string(
-        REGEX MATCH "(^|[\r\n])[ \t]*[Aa]lpha[ \t]*=[ \t]*([A-Za-z0-9]+)"
-        _STAGE_ALPHA_MATCH
-        "${CONFIG_VALUE}"
-    )
-    if(_STAGE_ALPHA_MATCH)
-        string(TOLOWER "${CMAKE_MATCH_2}" _STAGE_ALPHA)
-    endif()
-    string(
-        REGEX MATCH "(^|[\r\n])[ \t]*[Bb]eta[ \t]*=[ \t]*([A-Za-z0-9]+)"
-        _STAGE_BETA_MATCH
-        "${CONFIG_VALUE}"
-    )
-    if(_STAGE_BETA_MATCH)
-        string(TOLOWER "${CMAKE_MATCH_2}" _STAGE_BETA)
-    endif()
+    set(_STAGE_UNRELEASED "")
+    set(_IN_INFO FALSE)
+    foreach(_LINE IN LISTS _STAGE_LINES)
+        string(TOLOWER "${_LINE}" _LINE)
+        if(_LINE MATCHES "^[ \t]*\\[([^]]+)\\]")
+            if(CMAKE_MATCH_1 STREQUAL "info")
+                set(_IN_INFO TRUE)
+            else()
+                set(_IN_INFO FALSE)
+            endif()
+        elseif(_IN_INFO AND _LINE MATCHES "^[ \t]*(alpha|beta|unreleased)[ \t]*=[ \t]*([a-z0-9]+)[ \t]*([;#].*)?$")
+            string(TOUPPER "${CMAKE_MATCH_1}" _STAGE_KEY)
+            set(_STAGE_${_STAGE_KEY} "${CMAKE_MATCH_2}")
+        endif()
+    endforeach()
     if(_STAGE_ALPHA MATCHES "^(true|1|yes|on)$")
         list(APPEND FEATURE_ALPHA_NAMES "\t\t\"${FEATURE}\"sv")
     elseif(_STAGE_BETA MATCHES "^(true|1|yes|on)$")
         list(APPEND FEATURE_BETA_NAMES "\t\t\"${FEATURE}\"sv")
     endif()
 
-    # Detect the Unreleased flag, which gates UI visibility independently of the
-    # release stage above. Same line anchoring and CMAKE_MATCH_2 guard.
-    set(_STAGE_UNRELEASED "")
-    string(
-        REGEX MATCH "(^|[\r\n])[ \t]*[Uu]nreleased[ \t]*=[ \t]*([A-Za-z0-9]+)"
-        _STAGE_UNRELEASED_MATCH
-        "${CONFIG_VALUE}"
-    )
-    if(_STAGE_UNRELEASED_MATCH)
-        string(TOLOWER "${CMAKE_MATCH_2}" _STAGE_UNRELEASED)
-    endif()
     if(_STAGE_UNRELEASED MATCHES "^(true|1|yes|on)$")
         list(APPEND FEATURE_UNRELEASED_NAMES "\t\t\"${FEATURE}\"sv")
     endif()
