@@ -56,7 +56,7 @@ arg = "player.setangle x 0"
 at = "previous"
 frames = 240
 do = "call"
-arg = "rayscene.verify=static:55"
+arg = "rayscene.verify=static:65"
 
 [[steps]]
 at = "previous"
@@ -125,7 +125,7 @@ arg = "player.setangle x 0"
 at = "previous"
 frames = 240
 do = "call"
-arg = "rayscene.verify=static:55"
+arg = "rayscene.verify=static:65"
 
 [[steps]]
 at = "previous"

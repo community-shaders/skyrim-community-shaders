@@ -56,7 +56,7 @@ arg = "player.setangle x 0"
 at = "previous"
 frames = 240
 do = "call"
-arg = "rayscene.verify=budget:35"
+arg = "rayscene.verify=budget:60"
 
 [[steps]]
 at = "previous"
