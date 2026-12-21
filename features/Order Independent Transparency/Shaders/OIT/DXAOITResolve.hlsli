@@ -13,7 +13,7 @@
 #define OIT_RESOLVE_FUNC AOITResolve
 #endif
 
-void AOITDebug(uint2 screenAddress, float waterDepth, out float4 color, out float4 wcolor
+void AOITDebug(uint2 screenAddress, float waterDepth, out float4 ocolor, out float4 owcolor
 #if OIT_WRITE_DEPTH
 	, out float odepth
 #endif
@@ -43,11 +43,17 @@ void AOITDebug(uint2 screenAddress, float waterDepth, out float4 color, out floa
 	for (uint nodeOffset = firstNodeOffset; nodeOffset; nodeOffset = node.next)
 	{
 		node = FL_GetNode(nodeOffset);
+
+		float depth; uint flags;
+		FL_UnpackDepthAndFlags(node.packedDepthAndFlags, depth, flags);
+#if OIT_WRITE_DEPTH
+		if (flags & OIT_FLAGS_DEPTH_WRITE) odepth = min(odepth, depth);
+#endif
 		count++;
 	}
 	count = min(count, 8);
-	color = count > 0 ? float4(colors[count - 1], 1) : float4(0, 0, 0, 1);
-	wcolor = float4(0, 0, 0, 1);
+	ocolor = count > 0 ? float4(colors[count - 1], 1) : float4(0, 0, 0, 1);
+	owcolor = ocolor;
 }
 
 void AOITResolve(uint2 screenAddress, float waterDepth, out float4 ocolor, out float4 owcolor

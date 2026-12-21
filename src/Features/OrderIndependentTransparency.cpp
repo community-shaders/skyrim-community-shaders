@@ -13,7 +13,6 @@
 namespace
 {
 	constexpr uint OITCaptureMultiplicativeFlag = 1U << 0;
-	constexpr uint OITUnderwaterFlag = 1U << 1;
 }
 
 NLOHMANN_JSON_SERIALIZE_ENUM(OrderIndependentTransparency::Method,
@@ -313,7 +312,7 @@ void OrderIndependentTransparency::DrawSettings()
 	if (ImGui::TreeNodeEx(T(TKEY("compatibility"), "Compatibility"), ImGuiTreeNodeFlags_DefaultOpen)) {
 		if (ImGui::Checkbox(T(TKEY("multiplicative_blend_support"), "Multiplicative Blend Support"), &settings.CaptureMultiplicativeLayer))
 		{
-			featureCB.Flags = (featureCB.Flags & OITUnderwaterFlag) | (settings.CaptureMultiplicativeLayer ? OITCaptureMultiplicativeFlag : 0);
+			featureCB.Flags = settings.CaptureMultiplicativeLayer ? OITCaptureMultiplicativeFlag : 0;
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("multiplicative_blend_support_tooltip"),
@@ -415,7 +414,7 @@ void OrderIndependentTransparency::UpdateShaderConstantBuffer()
 {
 	featureCB.AlphaThreshold = settings.AlphaThreshold;
 	featureCB.DepthThreshold = settings.DepthThreshold;
-	featureCB.Flags = (featureCB.Flags & OITUnderwaterFlag) | (settings.CaptureMultiplicativeLayer ? OITCaptureMultiplicativeFlag : 0);
+	featureCB.Flags = settings.CaptureMultiplicativeLayer ? OITCaptureMultiplicativeFlag : 0;
 	featureCB.WBOITAdditiveAlphaScale = settings.WBOITAdditiveAlphaScale;
 	featureCB.WBOITMinProjectedDistance = settings.WBOITMinProjectedDistance;
 	featureCB.WBOITWeightMin = settings.WBOITWeightMin;
@@ -966,14 +965,23 @@ void OrderIndependentTransparency::RestoreGeometry(RE::BSShader* , RE::BSRenderP
 	drawWriteDepth = false;
 }
 
+enum class CameraInWaterState : std::uint32_t
+{
+	kAboveWater = 0,
+	kPartiallyAboveWater = 1,
+	kPartiallyUnderWater = 2,
+	kUnderWater = 3
+};
+
 void OrderIndependentTransparency::BeginAlphaGroup()
 {
 	EndWater();
 
+	// When player is swimming or underwater, water renders after the OIT pass
 	const auto* waterSystem = RE::TESWaterSystem::GetSingleton();
-	featureCB.Flags = (settings.CaptureMultiplicativeLayer ? OITCaptureMultiplicativeFlag : 0) |
-	                  (waterSystem && waterSystem->playerUnderwater ? OITUnderwaterFlag : 0);
-	globals::state->UpdateSharedData(true, false);
+	[[maybe_unused]] const bool playerUnderwater = waterSystem && waterSystem->playerUnderwater;
+	const auto& shaderManagerState = RE::BSShaderManager::State::GetSingleton();
+	bool cameraUnderWater = shaderManagerState.cameraInWaterState >= std::to_underlying(CameraInWaterState::kPartiallyUnderWater) || shaderManagerState.waterIntersect > 0;
 
 	cameraPos = Util::GetEyePosition();
 	auto cameraWorld = RE::PlayerCamera::GetSingleton()->cameraRoot->world;
@@ -981,7 +989,7 @@ void OrderIndependentTransparency::BeginAlphaGroup()
 	inAlphaPass = true;
 	calls = 0;
 	// don't need distance gating for blended OIT, whos cost does not scale with layers in the pixel
-	closeEnough = settings.Method == Method::OIT_BLENDED ||
+	closeEnough = settings.Method == Method::OIT_BLENDED || cameraUnderWater ||
 	              settings.DistanceThreshold + 1.f >= Settings::InfDistanceThreshold;
 
 	logger::debug("Beginning OIT alpha group camera pos = {}, camera world position = {}", cameraPos, cameraWorld.translate);
