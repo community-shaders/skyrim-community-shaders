@@ -711,6 +711,8 @@ namespace SceneRenderer
 		// Batches submitted from here wait for the frame's values. The upload job always signals.
 		host->SetFrameWaitValue(seq);
 		s.kicked = true;
+		// From here the job is certain to run, since its dispatch cannot fail quietly.
+		job.cullPromise = Direct::TakeCullPromise();
 		auto upload = std::make_shared<Impl::Job>(std::move(job));
 		s.chain.PushUpload(a_ticketSample, [&s, upload](std::uint64_t a_chain) {
 			upload->chain = a_chain;

@@ -1192,8 +1192,8 @@ namespace SceneRenderer::Direct::detail
 	bool HandOffRun(SiteRun& a_run, bool a_rowsDone)
 	{
 		auto& s = S();
-		const auto frame = LatestCullFrame();
-		if (!a_rowsDone || !frame || frame->sceneFrame != a_run.slot->sceneFrame) {
+		// The run's culls start when the frame's CullFrame is published. Without an upload job that publishes it they never would.
+		if (!a_rowsDone || !CullFramePromised(a_run.slot->sceneFrame)) {
 			++s.window.forwardSkipped;
 			return false;
 		}
@@ -1852,17 +1852,12 @@ namespace SceneRenderer::Direct
 		{
 			if (!a_set || (a_frame && a_frame->set == a_set))
 				return a_frame;
-			const std::uint64_t seq = LiveSpheresSeq(*a_set);
-			auto plain = std::make_shared<CullFrame>();
-			plain->spheresUnknown = seq == 0;
+			auto plain = PlainCullFrame(a_set);
 			if (a_frame) {
 				plain->sceneFrame = a_frame->sceneFrame;
 				plain->stamp = a_frame->stamp;
 				plain->previousStamp = a_frame->previousStamp;
 			}
-			plain->frameValuesSeq = seq;
-			plain->set = a_set;
-			plain->reportsVisibility = false;
 			return plain;
 		}
 

@@ -255,6 +255,8 @@ namespace DCLF::Features::Fades
 				::DCLF::Portals::UseDrawnPrograms(input->programs);
 			}
 			input->tables = std::move(tables);
+			// CpuStatesSample publishes this input's CullFrame.
+			Direct::OfferCullFrame(input->sceneFrame, input->set);
 			return { std::move(input) };
 		}
 

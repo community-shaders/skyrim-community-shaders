@@ -770,6 +770,8 @@ namespace SceneRenderer
 			FrameValuesScatter::Layout layout, overflowLayout;
 			std::size_t overflowSlot = 0;  // the slot of the lent overflow region
 			bool lastScattered = false;
+			// An upload's: the CullFrame the render thread told its sites this job publishes.
+			Direct::CullPromise cullPromise;
 			struct RegisteredPart
 			{
 				std::shared_ptr<const void> input;
