@@ -755,7 +755,7 @@ namespace SIE
 			VC = 1 << 0,
 			Skinned = 1 << 1,
 			ModelSpaceNormals = 1 << 2,
-			// flags 3 to 8 are unused by vanilla
+			// Bits 3-8 hold light counts in raw techniques and are free in vanilla shader descriptors.
 			// Community Shaders start
 			TruePbr = 1 << 3,
 			Deferred = 1 << 4,

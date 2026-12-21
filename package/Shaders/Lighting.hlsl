@@ -2190,6 +2190,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	ProjectedLayer projection = (ProjectedLayer)0;
 	projection.normal = worldNormal;
 	float3 baseWorldNormal = worldNormal;
+	// Terrain replaces part of the base layer; the projection keeps the mesh tint and vertex AO.
+	const float3 projectedVertexColor = input.Color.rgb;
 #	endif
 
 	float projWeight = 0;
@@ -2341,7 +2343,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 					baseColor.rgb = lerp(baseColor.rgb, Color::Albedo(TerrainVT::DecodeAlbedo(ground.albedo.rgb / ground.albedo.a)), baseBlend);
 					// The page albedo carries the land's vertex tint in place of the object's.
-					input.Color.rgb = lerp(input.Color.rgb, 1.0, blend);
+					input.Color.rgb = lerp(input.Color.rgb, 1.0, baseBlend);
 					// The page normal is tangent space on the land's basis (tangent +x, bitangent +y), rebuilt around the ground normal.
 					const float3 groundTangent = normalize(float3(1.0, 0.0, 0.0) - groundNormal * groundNormal.x);
 					const float2 detailXY = ground.normalGloss.xy * 2.0 - 1.0;
@@ -3038,7 +3040,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(PBR_MATO)
 	[branch] if (projection.weight > 0)
 	{
-		projection.material.BaseColor = Color::LinearToPBRMaterial(Color::PBRMaterialToLinear(projection.material.BaseColor) * GetPBRVertexColor(input.Color.xyz));
+		projection.material.BaseColor = Color::LinearToPBRMaterial(Color::PBRMaterialToLinear(projection.material.BaseColor) * GetPBRVertexColor(projectedVertexColor));
 		projection.material.Roughness = clamp(ProjectedRoughness, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness);
 		projection.material.F0 = ProjectedSpecularLevel.xxx;
 		projection.material.AO = 1;
@@ -3645,10 +3647,17 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 projectedAmbient = GetAmbientLighting(projection.normal, input.WorldPosition.xyz, inWorld, inReflection) * projectedLobes.diffuse;
 		float3 projectedColor = (projection.diffuse * projection.material.BaseColor + projectedAmbient) * Color::PBRLightingScale;
 		projectedAmbient *= Color::PBRLightingScale;
-#		if defined(SKYLIGHTING)
-		float projectedVertexAO = lerp(1, vertexAO, SharedData::truePBRSettings.VertexAOStrength);
+#		if defined(EM_TERRAIN_VT_OBJECTS) || defined(SKYLIGHTING)
+#			if defined(EM_TERRAIN_VT_OBJECTS)
+		float projectedVertexAO = ColorManagement::SRGBToWorking(max3(projectedVertexColor));
+#			else
+		float projectedVertexAO = vertexAO;
+#			endif
+#			if defined(SKYLIGHTING)
+		projectedVertexAO = lerp(1, projectedVertexAO, SharedData::truePBRSettings.VertexAOStrength);
 		float projectedVisibility = Skylighting::GetSkylightingDiffuse(skylightingSH, input.WorldPosition.xyz, projection.normal, projectedVertexAO);
 		Skylighting::ApplySkylighting(projectedColor, projectedAmbient, projectedLobes.diffuse, projectedVisibility);
+#			endif
 		vertexAO = lerp(vertexAO, projectedVertexAO, projection.weight);
 #		endif
 #		if defined(DEFERRED)

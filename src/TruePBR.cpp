@@ -585,10 +585,14 @@ bool TruePBR::IsPBRTextureSet(const RE::TESForm* textureSet)
 
 namespace
 {
-	// Raw passes reserve bit 4 from the light count. Move it to a pixel-only bit before
-	// ModifyShaderLookup chooses forward/deferred; SetupGeometry restores the real light count.
-	constexpr auto RawPbrMato = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Deferred);
+	// GetRenderPasses reserves bit 4 for batching. Only the pixel descriptor uses it for deferred rendering.
+	constexpr auto PassPbrMato = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Deferred);
 	constexpr auto ProjectedUVFlag = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV);
+
+	constexpr bool IsHybridPass(uint32_t technique)
+	{
+		return (technique & (ProjectedUVFlag | PassPbrMato)) == (ProjectedUVFlag | PassPbrMato);
+	}
 
 	const RE::BSFixedString& MaterialObjectKey()
 	{
@@ -1017,7 +1021,7 @@ struct BSLightingShaderProperty_GetRenderPasses
 				auto lightingTechnique = currentPass->passEnum - SIE::ShaderCache::LightingTechniqueStart;
 				auto lightingFlags = lightingTechnique & ~(~0u << 24);
 				auto lightingType = SIE::ShaderCache::GetLightingPassTechnique(currentPass->passEnum);
-				lightingFlags &= ~(static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr) | static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Deferred));
+				lightingFlags &= ~(static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr) | PassPbrMato);
 				if (isPbr && PBRMaterialMatchesTechnique(lightingType, isPbrLandscape)) {
 					lightingFlags |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr);
 					lightingFlags &= ~static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Specular);
@@ -1037,7 +1041,7 @@ struct BSLightingShaderProperty_GetRenderPasses
 					// Parallax and multilayer techniques use the projection texture slots themselves.
 					if (lightingType == None || lightingType == Glowmap || lightingType == Envmap || lightingType == TreeAnim ||
 						lightingType == LODObjects || lightingType == LODObjectHD)
-						lightingFlags |= RawPbrMato;
+						lightingFlags |= PassPbrMato;
 				}
 
 				if (issEnabledAndInteriorWithSun)
@@ -1394,6 +1398,14 @@ bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::B
 
 struct BSLightingShader_SetupGeometry
 {
+	// Vanilla needs the point-light count in bits 3-5. Pixel lookups during setup need the pass flags there.
+	struct Technique
+	{
+		uint32_t withLightCount;
+		uint32_t original;
+	};
+	static inline thread_local Technique activeTechnique{};
+
 	static void thunk(RE::BSLightingShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
 	{
 		const auto originalTechnique = shader->currentRawTechnique;
@@ -1404,12 +1416,13 @@ struct BSLightingShader_SetupGeometry
 		}
 
 		shader->currentRawTechnique &= ~0b111000u;
-		shader->currentRawTechnique |= (std::min((pass->numLights - 1), 7) << 3);
+		shader->currentRawTechnique |= (std::clamp(pass->numLights - 1, 0, 7) << 3);
 
+		const auto previous = std::exchange(activeTechnique, Technique{ shader->currentRawTechnique, originalTechnique });
 		func(shader, pass, renderFlags);
-
+		activeTechnique = previous;
 		shader->currentRawTechnique = originalTechnique;
-		if ((originalTechnique & (ProjectedUVFlag | RawPbrMato)) == (ProjectedUVFlag | RawPbrMato)) {
+		if (IsHybridPass(originalTechnique)) {
 			auto* buffer = GetHybridMaterialBuffer(pass->geometry);
 			globals::d3d::context->PSSetConstantBuffers(8, 1, &buffer);
 		}
@@ -1421,11 +1434,12 @@ struct BSLightingShader_GetPixelTechnique
 {
 	static uint32_t thunk(uint32_t rawTechnique)
 	{
-		uint32_t pixelTechnique = rawTechnique;
+		const auto& active = BSLightingShader_SetupGeometry::activeTechnique;
+		const auto passTechnique = rawTechnique == active.withLightCount ? active.original : rawTechnique;
 
-		pixelTechnique &= ~0b111000000u;
-		if ((rawTechnique & (ProjectedUVFlag | RawPbrMato)) == (ProjectedUVFlag | RawPbrMato)) {
-			pixelTechnique &= ~RawPbrMato;
+		uint32_t pixelTechnique = passTechnique & ~0b111000000u;
+		if (IsHybridPass(passTechnique)) {
+			pixelTechnique &= ~PassPbrMato;
 			pixelTechnique |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::PbrMato);
 		}
 		if ((pixelTechnique & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ModelSpaceNormals)) == 0) {
