@@ -19,7 +19,7 @@ def test_no_record_is_said_not_failed(tmp_path):
 
 def test_a_quiet_run_passes(tmp_path):
     write(tmp_path, {"api": "SetWindowPos", "focus": False, "effect": "no foreground change"}, {"api": "ClipCursor", "focus": False, "effect": "release"},
-          {"api": "ShowCursor", "focus": False, "effect": "show"}, {"api": "ClipCursor", "focus": True, "effect": "confine"}, tail='{"api": "Clip')
+          {"api": "ShowCursor", "focus": False, "effect": "raise"}, {"api": "ShowCursor", "focus": False, "effect": "show"}, {"api": "ClipCursor", "focus": True, "effect": "confine"}, tail='{"api": "Clip')
     found = check(tmp_path)
     assert found["checked"] and found["failures"] == [] and found["took_focus"] == found["touched_unfocused"] == 0
 
