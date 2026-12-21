@@ -17,7 +17,7 @@ frames = 30
 do = "menu"
 arg = "Tutorial Menu=hide"
 
-# The save's guards are fighting the player and would follow through the coc: nobody talks to a player in combat.
+# Nobody nearby to follow through the coc: nobody talks to a player in combat.
 [[steps]]
 at = "previous"
 frames = 10

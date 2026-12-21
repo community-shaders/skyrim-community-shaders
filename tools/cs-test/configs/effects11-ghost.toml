@@ -15,7 +15,7 @@ Effects11 = true
 [saved_settings.General]
 "Post Processing Mode" = "Effects11"
 
-# killall ends the save's fight, so no blood on the camera covers the view.
+# killall leaves nobody to fight, so no blood on the camera covers the view.
 [[steps]]
 at = "world-ready"
 frames = 30

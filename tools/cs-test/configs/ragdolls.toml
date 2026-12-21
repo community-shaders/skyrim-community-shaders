@@ -6,6 +6,10 @@ extends = ["base"]
 [run]
 timeout_s = 300
 
+# Save95, the guard fight outside Honningbrew Meadery: the fight is what this run needs, and the autoloaded save is calm.
+[game]
+save = "Save95_00000000_0_507269736F6E6572_Tamriel_000034_20261126040359_1_1"
+
 [[steps]]
 at = "world-ready"
 frames = 0

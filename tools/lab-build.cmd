@@ -7,6 +7,9 @@ rem
 rem The build dir defaults to build\Opt and N to 4 (three leads share 16 cores with the game). --configure first runs the Dev-Fast preset into the build dir
 rem (optimized, the libraries in extern\ too, no Aftermath, no Tracy). From bash: cmd //c "tools\lab-build.cmd C:\path\to\worktree".
 rem A build dir configured here sees its worktree as W:\ (build-root.py), so seed-build.py can copy it to another worktree.
+rem One build at a time in a build dir: a second one waits and says who it waits for. Killing this script does not stop its build,
+rem which keeps the build dir until it ends; stop the build's lab-build.py process to stop all of it. Before building, a damaged
+rem .ninja_deps is repaired. This script sets up the environment; lab-build.py does the rest and describes it.
 rem Run it from the main checkout (cs-org-dxvk\tools\lab-build.cmd) for any worktree: the hold is read by the cs-test beside
 rem this script, and the hold file is the lab's (<CS-AB root>\lab\hold.json), the same from every worktree.
 rem CS_TEST_MAIN names another checkout whose cs-test to use.
@@ -52,9 +55,9 @@ if not exist "%WORKTREE%\CMakeLists.txt" (
     echo lab-build: %WORKTREE% is not a Community Shaders worktree
     exit /b 2
 )
+rem A trailing backslash would escape the closing quote below.
+if "%WORKTREE:~-1%"=="\" set "WORKTREE=%WORKTREE:~0,-1%"
 if not defined BUILDDIR set "BUILDDIR=build\Opt"
-
-for %%W in ("%WORKTREE%") do set "WAITER=%%~nxW"
 
 rem The cs-test beside this script: run it from the main checkout, so every worktree uses the same one.
 if not defined CS_TEST_MAIN for %%M in ("%SCRIPTDIR%..") do set "CS_TEST_MAIN=%%~fM"
@@ -68,14 +71,15 @@ rem Visual Studio's x64 environment, unless it is already set up.
 where cl >nul 2>&1
 if not errorlevel 1 goto :haveenv
 set "VSINSTALL="
+set "VSLIST=%TEMP%\lab_build_vs_%RANDOM%%RANDOM%.txt"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (
     echo lab-build: vswhere.exe not found
     exit /b 2
 )
-"%VSWHERE%" -latest -products * -property installationPath > "%TEMP%\lab_build_vs_%WAITER%.txt"
-set /p VSINSTALL=<"%TEMP%\lab_build_vs_%WAITER%.txt"
-del "%TEMP%\lab_build_vs_%WAITER%.txt" >nul 2>&1
+"%VSWHERE%" -latest -products * -property installationPath > "%VSLIST%"
+set /p VSINSTALL=<"%VSLIST%"
+del "%VSLIST%" >nul 2>&1
 call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
 where cl >nul 2>&1
 if errorlevel 1 (
@@ -84,32 +88,7 @@ if errorlevel 1 (
 )
 :haveenv
 
-pushd "%WORKTREE%"
-
-rem Wait while a timing run holds the lab.
-python "%CSTEST%" hold wait --owner "%WAITER%" --why build
-if errorlevel 1 (
-    echo lab-build: hold wait failed
-    popd
-    exit /b 2
-)
-
-if defined CONFIGURE (
-    echo lab-build: configuring %BUILDDIR%
-    rem --fresh: a build dir made with another compiler keeps it otherwise.
-    start "" /belownormal /wait /b python "%SCRIPTDIR%build-root.py" "%WORKTREE%" cmake --fresh --preset=Dev-Fast -B "%BUILDDIR%" -DSC_DEVFAST_OPTS=OFF "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob3 /DNDEBUG" -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF
-    if errorlevel 1 (
-        echo lab-build: configure failed
-        popd
-        exit /b 1
-    )
-)
-
-echo lab-build: building %WORKTREE%\%BUILDDIR% with %JOBS% jobs at below-normal priority
-rem An older build dir was configured at its real path and only builds there.
-set "ROOT="
-findstr /b /i /c:"CMAKE_HOME_DIRECTORY:INTERNAL=W:" "%BUILDDIR%\CMakeCache.txt" >nul 2>&1 && set ROOT=python "%SCRIPTDIR%build-root.py" "%WORKTREE%"
-start "" /belownormal /wait /b %ROOT% cmake --build "%BUILDDIR%" -j %JOBS% -- -k 0
-set "CODE=%ERRORLEVEL%"
-popd
-exit /b %CODE%
+set "CONFIGUREARG="
+if defined CONFIGURE set "CONFIGUREARG=--configure"
+start "" /belownormal /wait /b python "%SCRIPTDIR%lab-build.py" "%WORKTREE%" --build-dir "%BUILDDIR%" --jobs %JOBS% %CONFIGUREARG% --cs-test "%CSTEST%"
+exit /b %ERRORLEVEL%
