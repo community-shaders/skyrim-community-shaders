@@ -7,6 +7,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
+#include "Features/DrawcallLimitFix/Integrations/InteriorSun/WindowEntries.h"
 #include "Utils/Zones.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
@@ -540,6 +541,18 @@ namespace DCLF::Features::ShadowMask::Native
 				} else if (slot != Family::SlotResult::Ok) {
 					a_why = std::format("a texture it samples could not be imported: {}", GpuTextures::DescribeFailure(view, t, failure));
 					return PassResult::Failed;
+				}
+			}
+			// t1, t3 and t7: Interior Sun's window entry maps of the sun's three cascades, read by published id where the shadow epoch
+			// drew them this frame (Common/WindowShadow.hlsli, UTILITY_ORG). Otherwise they keep their null views, which read as none.
+			if (a_light.kind == LightKind::Directional && Integrations::InteriorSun::WindowEntries::DrewThisFrame()) {
+				constexpr std::array<std::uint32_t, Integrations::InteriorSun::WindowEntries::kCascades> kEntrySlots{ 1, 3, 7 };
+				for (std::uint32_t e = 0; e < kEntrySlots.size(); ++e) {
+					const auto id = Integrations::InteriorSun::WindowEntries::kEntryIds[e];
+					if (const auto result = ShadowMaskDraws::ReadPublished(a_frame.view, id, c.textures[kEntrySlots[e]]); result != Family::InputResult::Graph) {
+						a_why = std::format("t{} holds '{}': {}", kEntrySlots[e], id, Family::ReasonOf(result));
+						return PassResult::Failed;
+					}
 				}
 			}
 			// t5: the main depth's stencil, which holds each focus target's index + 1 where its marks were drawn. It is read through the

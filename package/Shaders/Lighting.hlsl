@@ -1900,6 +1900,10 @@ bool UseSkylightingShadowVisibility()
 #	define LinearSampler SampColorSampler
 
 #	include "Common/ShadowSampling.hlsli"
+#	if defined(DCLF_BINDLESS)
+// DCLF Lighting reads the window entry maps as frame textures (t32-t34).
+#		define WINDOW_SHADOW_FRAME_TEXTURES
+#	endif
 #	include "Common/WindowShadow.hlsli"
 
 #	if defined(IBL)
@@ -3700,34 +3704,36 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// rasterized into the window entry map of its cascade.
 	float windowVisibility = 1.0;
 	const bool hasWindowShadows = SharedData::InInterior && SharedData::HasDirectionalShadows && WindowShadow::AnyActive();
-	// Bindless builds have no window entry maps (WindowShadow.hlsli stubs them). They also leave the block out, because DXC's
-	// DXIL lowering crashes copying the whole sun record out of the latched DirectionalShadowLights array.
-#	if !defined(CS_ORG_BINDLESS) && !defined(DCLF_BINDLESS)
+	// Builds without window entry maps (WindowShadow.hlsli) leave the block out. The sun record's fields are read one at a time:
+	// DXC's DXIL lowering crashes copying the whole record out of the latched DirectionalShadowLights array.
+#	if defined(WINDOW_SHADOW_RECEIVERS)
 	if (hasWindowShadows) {
-		DirectionalShadowLightData sun = DirectionalShadowLights[0];
+		const float2 endSplits = DirectionalShadowLights[0].EndSplitDistances;
+		const float overlapStart = DirectionalShadowLights[0].StartSplitDistances.y;
 		float depth = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(input.WorldPosition.xyz));
 		float4 positionAbsWS = float4(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, 1);
 		windowVisibility = 0.0;
-		[branch] if (depth < sun.EndSplitDistances.y)
+		[branch] if (depth < endSplits.y)
 		{
-			uint cascade = uint(depth >= sun.EndSplitDistances.x);
-			bool overlap = cascade == 0 && depth > sun.StartSplitDistances.y;
+			uint cascade = uint(depth >= endSplits.x);
+			bool overlap = cascade == 0 && depth > overlapStart;
 			// In the overlap a cascade without window entries yields to the other one.
 			if (overlap && !WindowShadow::Active(0))
 				cascade = 1;
-			windowVisibility = WindowShadow::ActiveVisibility(cascade, mul(sun.ShadowProj[cascade], positionAbsWS).xyz);
+			const float4x4 cascadeProj = cascade == 0 ? DirectionalShadowLights[0].ShadowProj[0] : DirectionalShadowLights[0].ShadowProj[1];
+			windowVisibility = WindowShadow::ActiveVisibility(cascade, mul(cascadeProj, positionAbsWS).xyz);
 			// Blend over the cascade overlap so the lattice does not jump as the camera moves.
 			[branch] if (overlap && cascade == 0 && WindowShadow::Active(1))
 			{
-				float farVisibility = WindowShadow::Visibility(1, mul(sun.ShadowProj[1], positionAbsWS).xyz);
-				float blend = smoothstep(sun.StartSplitDistances.y, sun.EndSplitDistances.x, depth);
+				float farVisibility = WindowShadow::Visibility(1, mul(DirectionalShadowLights[0].ShadowProj[1], positionAbsWS).xyz);
+				float blend = smoothstep(overlapStart, endSplits.x, depth);
 				windowVisibility = lerp(windowVisibility, farVisibility, blend);
 			}
 		}
-		else if (depth <= sun.DistantEndSplit)
-			windowVisibility = WindowShadow::ActiveVisibility(2, mul(sun.DistantShadowProj, positionAbsWS).xyz);
+		else if (depth <= DirectionalShadowLights[0].DistantEndSplit)
+			windowVisibility = WindowShadow::ActiveVisibility(2, mul(DirectionalShadowLights[0].DistantShadowProj, positionAbsWS).xyz);
 	}
-#	endif  // !CS_ORG_BINDLESS && !DCLF_BINDLESS
+#	endif  // WINDOW_SHADOW_RECEIVERS
 
 	// The window weights track which shadow terms still lack windowVisibility: the
 	// engine shadowmask already includes it, the VSM and probe terms do not.

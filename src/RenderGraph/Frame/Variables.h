@@ -193,6 +193,7 @@ namespace RenderGraph::Frame::Vars
 		Detail::Row<ImageSpaceShape>{ "EngineImageSpace" },
 		Detail::Row<FrameGen::PresentationConfig>{ "PresentationConfig" },
 		Detail::Row<bool>{ "Interior" },
+		Detail::Row<bool>{ "InteriorSunWindows" },
 		// Sizes nothing: a reload changes pipelines only.
 		Detail::Row<std::uint64_t>{ "ShaderGeneration", false },
 		// Every engine target's recorded shape, at the display size. The engine target set writes it at each set.
@@ -297,6 +298,8 @@ namespace RenderGraph::Frame::Vars
 	constexpr Var<FrameGen::PresentationConfig> PresentationConfig() { return Detail::TableVar<FrameGen::PresentationConfig>("PresentationConfig"); }
 	/** @brief Whether the player is in an interior cell. The frame driver's engine sampler writes it at each Begin. */
 	constexpr Var<bool> Interior() { return Detail::TableVar<bool>("Interior"); }
+	/** @brief Whether the cell is an interior with the sun and mapped window panes: Interior Sun's window entry maps exist only then. */
+	constexpr Var<bool> InteriorSunWindows() { return Detail::TableVar<bool>("InteriorSunWindows"); }
 	/**
 	* @brief The pipeline registry generation of a shader reload's new versions. The revision that carries a new value is adopted
 	* once every graph is built with them, and each drawing fragment source's fragment is recorded on its rebuilt graphs
