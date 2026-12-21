@@ -255,7 +255,22 @@ public:
 		float specularLevel = 1.f;
 
 		GlintParameters glintParameters;
+		int32_t bindingIndex = 0;  // Runtime-only index for vanilla meshes with a configured PBR projection.
 	};
+
+	std::vector<std::unique_ptr<ConstantBuffer>> hybridMaterialBuffers;
+
+	// GetRenderPasses reserves bit 4 for batching. Only the pixel descriptor uses it for deferred rendering.
+	static constexpr uint32_t PassPbrMato = 1u << 4;
+
+	/** @brief Checks whether a raw lighting pass projects a PBR material onto a vanilla mesh. */
+	bool IsHybridPass(uint32_t technique) const;
+	/** @brief Returns the geometry extra-data key for the projected material's binding index. */
+	const RE::BSFixedString& GetMaterialObjectKey() const;
+	/** @brief Returns the projection buffer for this geometry, or null if no binding is ready. */
+	ID3D11Buffer* GetHybridMaterialBuffer(const RE::BSGeometry* geometry) const;
+	/** @brief Upload projection constants, keeping the last successful binding on failure. */
+	void UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data);
 
 	/** @brief Loads all PBR material object configurations from JSON files in Data/PBRMaterialObjects. */
 	void SetupMaterialObjectData();

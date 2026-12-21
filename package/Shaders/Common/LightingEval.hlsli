@@ -6,7 +6,7 @@
 #include "Common/ColorManagement.hlsli"
 #include "Common/LightDisk.hlsli"
 #include "Common/Math.hlsli"
-#if defined(TRUE_PBR)
+#if defined(TRUE_PBR) || defined(PBR_MATO)
 #	include "Common/PBR.hlsli"
 #elif defined(GRASS_LIGHTING)
 #	include "Common/PBRMath.hlsli"
@@ -232,30 +232,64 @@ float3 GetWetnessIndirectLobeWeights(inout IndirectLobeWeights lobeWeights, floa
 }
 #endif
 
+#if defined(PBR_MATO)
+// Reuse light attenuation, disk and shadowing. The base light color has vanilla normalization.
+void AccumulateProjectedLight(inout ProjectedLayer layer, DirectContext context, float3x3 tbnTr, float2 uv)
+{
+	[branch] if (layer.weight > 0)
+	{
+		context.worldNormal = layer.normal;
+		DirectContext pbrContext = context;
+		pbrContext.lightColor *= Color::PBRLightingCompensation;
+
+		DirectLightingOutput lighting;
+		PBR::GetDirectLightInput(lighting, pbrContext, layer.material, tbnTr, uv);
+		lighting.specular *= Color::PBRLightingScale;
+
+#	if defined(WETNESS_EFFECTS)
+		// The non-TRUE_PBR wetness evaluator compensates the film's light color itself.
+		if (layer.wetRoughness < 1)
+			EvaluateWetnessLighting(layer.wetNormal, context, layer.wetRoughness, lighting);
+#	endif
+
+		layer.diffuse += lighting.diffuse;
+		layer.specular += lighting.specular;
+	}
+}
+#endif
+
+#if defined(LIGHTING)
+float3 GetAmbientLighting(float3 normal, float3 position, bool inWorld, bool inReflection)
+{
+	float3 ambient = Color::Ambient(max(0, mul(DirectionalAmbient, float4(normal, 1.0))));
+
+#	if defined(IBL)
+	if (SharedData::iblSettings.EnableIBL) {
+		if (SharedData::iblSettings.UseStaticIBL && !inWorld && !inReflection)
+			ambient = ImageBasedLighting::GetStaticDiffuseIBL(normal, SampColorSampler);
+		else
+			ambient = ImageBasedLighting::GetDiffuseIBL(ambient, -normal, position);
+	}
+#	endif
+
+	return ambient;
+}
+#endif
+
 // Only PBR materials and grass have thin surfaces.
 #if defined(TRUE_PBR) || defined(GRASS_LIGHTING)
 // Foliage uses its own opacity as a canopy proxy. An opacity of 1 treats occluders as opaque.
 float3 GetThinSurfaceTransmissionLighting(float3 ambientColor, float3 transmissionWeight, float3 transmissionNormal,
 	float3 worldPosition, float vertexAO, float skyOccluderOpacity
-#	if defined(IBL) && defined(LIGHTING)
-	,
-	SamplerState iblSampler, bool useStaticIBL
-#	endif
 #	if defined(SKYLIGHTING)
 	,
 	sh2 skylightingSH
 #	endif
 )
 {
-#	if defined(IBL)
-	if (SharedData::iblSettings.EnableIBL) {
-#		if defined(LIGHTING)
-		if (useStaticIBL)
-			ambientColor = ImageBasedLighting::GetStaticDiffuseIBL(transmissionNormal, iblSampler);
-		else
-#		endif
-			ambientColor = ImageBasedLighting::GetDiffuseIBL(ambientColor, -transmissionNormal, worldPosition);
-	}
+#	if defined(IBL) && defined(GRASS_LIGHTING)
+	if (SharedData::iblSettings.EnableIBL)
+		ambientColor = ImageBasedLighting::GetDiffuseIBL(ambientColor, -transmissionNormal, worldPosition);
 #	endif
 	float3 transmittedAmbientColor = transmissionWeight * ambientColor;
 #	if defined(SKYLIGHTING)
