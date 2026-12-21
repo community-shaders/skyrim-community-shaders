@@ -10,7 +10,11 @@
 #include "SceneRenderer/Extensions/RootStates.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Fatal.h"
+#include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
+#include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
+
+#include <ankerl/unordered_dense.h>
 
 #include <algorithm>
 #include <atomic>
@@ -39,6 +43,37 @@ namespace DCLF::Features::Fades
 		std::mutex recheckMutex;
 		std::vector<const void*> rechecked;
 		std::atomic<std::uint32_t> recheckPending{ 0 };
+
+		// The roots DCLF writes whose fade was stored straight. The update that stores them runs on the simulation lane, before the
+		// main thread's next step begins with the write-back.
+		RenderGraph::Frame::EventQueue<const void*> storedFadeEvents;
+		// Main thread only: the generation seeded since, 0 for none yet. An entry goes with the first report of that state.
+		ankerl::unordered_dense::map<const void*, std::uint32_t> storedFades;
+
+		void TakeStoredFades()
+		{
+			storedFadeEvents.Drain([](const void* a_node) { storedFades.insert_or_assign(a_node, 0u); });
+		}
+
+		/**
+		 * @brief A fade stored straight on the node and reported (NotifyWritten). The GPU's state would step on from its own value, so
+		 * the root is seeded from the node again, as after a placement snap.
+		 */
+		void OnFadeWritten(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			const auto& written = *reinterpret_cast<const SWF_WrittenEvent*>(a_event);
+			// A material is no NiObject, and is reported without this field.
+			if (!written.object || !(written.fields & SWF_FIELD_FADE))
+				return;
+			auto* object = netimmerse_cast<RE::NiAVObject*>(static_cast<RE::NiObject*>(written.object));  // lifetime-ok: the writer reports it while it holds it
+			auto* node = object ? object->AsFadeNode() : nullptr;
+			if (!node)
+				return;
+			if (FadeWrittenByDclf(node))
+				storedFadeEvents.Push(node);
+			ChangeOrder::Push([&] { Extensions::PushNodeUpdate(node, Scene::kFadeStatics | Scene::kFadeState | Api::kNodeFieldFadeAmount); }, [&] { fadeSnapEvents.Push(node); });
+			Extensions::WakeChannel(Scene::FadeSnapsChannelId());
+		}
 
 		// The cell attach writes the fade statics before calling the snap, so this update carries them too.
 		void OnFadeSnap(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
@@ -73,6 +108,25 @@ namespace DCLF::Features::Fades
 				},
 				[&] { fadeAmountEvents.Push(a_key); });
 		}
+	}
+
+	bool FadeStoredSince(const void* a_node, std::uint32_t a_generation)
+	{
+		TakeStoredFades();
+		const auto it = storedFades.find(a_node);
+		if (it == storedFades.end())
+			return false;
+		if (it->second == 0 || a_generation < it->second)
+			return true;
+		storedFades.erase(it);
+		return false;
+	}
+
+	void NoteFadeSeeded(const void* a_node, std::uint32_t a_generation)
+	{
+		TakeStoredFades();
+		if (const auto it = storedFades.find(a_node); it != storedFades.end())
+			it->second = a_generation;
 	}
 
 	void RecheckFadeAmount(RE::NiAVObject* a_node)
@@ -121,6 +175,7 @@ namespace DCLF::Features::Fades
 	{
 		// The entry ownership will not install without NoteRootStatesInstalled.
 		SceneWriter::FollowCall(SWF_HOOK_FADE_SNAP, &OnFadeSnap, SWF_PHASE_POST);
+		SceneWriter::Follow(SWF_EVENT_WRITTEN, &OnFadeWritten);
 		Extensions::NoteRootStatesInstalled();
 	}
 }

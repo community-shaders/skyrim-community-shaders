@@ -499,19 +499,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     distances, perhaps the outdoor weather's, and not at colour grading alone. **Next:** the same steps without CS; if
     it is clean there, turn features off by halves (those that read the sky or the weather first), and log the fog
     constants and the sky's weather and transition each frame from the load on.
--   **LOD stays drawn in loaded cells, over the full objects.** At several points in a flight, distant LOD is still drawn
-    after its cell has attached and its full objects are drawn, so both show. Trees show it most; object LOD does it too.
-    Seen in native flight runs (`cpuperf-fly`) and present for a long time. Not known: whether the engine never hides this
-    LOD, or hides it and DCLF misses the event. One lead for trees is DCLF's own rule for `allVisible` ("Tree LOD instances
-    the engine leaves hidden after `allVisible`" below): it shows instances the engine leaves hidden. **Next:** fly the same
-    path in d3d11 (CS on, DCLF and the render graph off) and without CS, and at one overlap compare the engine's hide state
-    with DCLF's. If the engine never hides it, decide whether CS should hide LOD for attached cells itself.
--   **Terrain LOD sometimes unloads before its replacement is ready.** The ground then has a gap until the finer LOD or
-    the loaded terrain is drawn. Seen in the flight runs (`cpuperf-fly`) and present for a long time. Not known: whether the
-    engine drops the old block early, or DCLF draws the replacement later than the engine does, since a new object waits
-    for its geometry, textures and pipelines before it joins the scene. **Next:** at one gap, log when the old block leaves
-    and when its replacement attaches in the engine and is first drawn by DCLF, and fly the same path in d3d11. The old
-    block has to stay until the replacement's first draw.
 
 ## Timing windows
 
@@ -653,7 +640,8 @@ no longer needs per-instance hiding (its flags' bit 14 clear), then calls the bl
 refills only the groups whose `shaderPropertyUpToDate` (`+0x24`) is clear, and nothing cleared it. So the engine keeps
 drawing the records it packed before: every instance that was hidden (scale 0) stays hidden, although `allVisible` says
 every instance should show. DCLF draws by the intended rule: when the update finds `allVisible` set, DCLF repacks those
-groups with every instance shown.
+groups with every instance shown. It draws them at full alpha, since each record's alpha is also left from
+while its full tree faded.
 
 **Measured** (teleport route, three runs). 10-52 shapes differed in the reports after each load, and none once the camera
 had stayed at one place.

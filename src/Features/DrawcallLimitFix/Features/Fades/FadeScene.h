@@ -73,6 +73,7 @@ namespace DCLF::Features::Fades
 			struct Store
 			{
 				void* node = nullptr;
+				std::uint32_t generation = 0;
 				std::uint32_t flags = 0;  // fade bits only (kFadeFlagMask)
 				float fade = 0.0f;
 				float amountFade = 1.0f;

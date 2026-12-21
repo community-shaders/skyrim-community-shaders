@@ -1377,6 +1377,16 @@
 			"description": "1: Interior Sun's sun through mapped windows (InteriorSunWindows.json) and through detected openings (Detect Physical Openings). Off by default in every mode, and the interior sun ignores both"
 		},
 		{
+			"name": "CS_LOD_COVERAGE",
+			"key": "cs.lod_coverage",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: lod-coverage.csv in the run folder, a row for a cell near the player whenever its load state or the LOD over it changed; tools/cs-test/lodcoverage.py reads it (Testing/LodCoverage.h)"
+		},
+		{
 			"name": "CS_MIRROR_OBSERVE_LIVE",
 			"key": "cs.mirror_observe_live",
 			"type": "bool",
