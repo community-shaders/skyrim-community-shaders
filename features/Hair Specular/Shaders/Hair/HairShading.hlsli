@@ -12,6 +12,22 @@
 // Needs no Lighting.hlsl types, so any lighting pass can use it.
 namespace Hair
 {
+	// Roughness a mesh asks for in Lighting Effect 2, as a percent of the player's: 50 to 200. Other values,
+	// the usual 2 among them, change nothing.
+	float GetMeshRoughnessScale(float lightingEffect2)
+	{
+		return lightingEffect2 >= 50.0 && lightingEffect2 <= 200.0 ? lightingEffect2 * 0.01 : 1.0;
+	}
+
+	// Scales the roughness the player's Glossiness setting gives. Marschner keeps to its own 0.01 minimum.
+	float ScaleGlossiness(float glossiness, float roughnessScale)
+	{
+		const float roughness = 1.0 - saturate(glossiness * 0.01);
+		const float marschner = 100.0 * (1.0 - clamp(roughness * roughnessScale, min(roughness, 0.01), 1.0));
+		const float kajiyaKay = glossiness / (roughnessScale * roughnessScale);
+		return SharedData::hairSpecularSettings.HairMode == 1 ? marschner : kajiyaKay;
+	}
+
 	float3 ReorientTangent(float3 T, float3 N)
 	{
 		// Reorient tangent to be orthogonal to normal
