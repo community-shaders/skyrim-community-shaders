@@ -11,7 +11,7 @@ timeout_s = 400
 [env]
 CS_VK_DRIVER_TRACE = "1"
 
-# The autoload save is a guard fight that can open the Health Low tutorial, which pauses the game and keeps frame
+# A hurt player opens the Health Low tutorial, which pauses the game and keeps frame
 # generation off: god mode, AI and combat off, health back, the tutorial closed before the first shot.
 [[steps]]
 at = "world-ready"

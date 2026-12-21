@@ -36,7 +36,7 @@ frames = 30
 do = "menu"
 arg = "Tutorial Menu=hide"
 
-# The save's guard fight stops (tcai, then killall) so nothing stands in front of the player for the equipment shots; combat AI is
+# Combat AI off and everyone nearby killed (tcai, then killall), so nothing stands in front of the player for the equipment shots; combat AI is
 # back on before the bandits.
 [[steps]]
 at = "previous"

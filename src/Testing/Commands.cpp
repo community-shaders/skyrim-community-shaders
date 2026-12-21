@@ -412,10 +412,22 @@ namespace Testing
 				return false;
 			}
 			AddTask([a_line] {
+				// "<form id, 8 hex digits>.<command>" runs the command on that reference: outside the console menu the script compiler takes
+				// no form id before the dot, and there is no selected reference.
+				RE::TESObjectREFR* target = nullptr;
+				std::string line = a_line;
+				if (line.size() > 9 && line[8] == '.' && line.find_first_not_of("0123456789abcdefABCDEF") == 8) {
+					target = RE::TESForm::LookupByID<RE::TESObjectREFR>(static_cast<RE::FormID>(std::strtoul(line.c_str(), nullptr, 16)));
+					if (!target) {
+						logger::warn("[TEST] console: no reference {}", line.substr(0, 8));
+						return;
+					}
+					line.erase(0, 9);
+				}
 				const auto factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::Script>();
 				if (auto* script = factory ? static_cast<RE::Script*>(factory->Create()) : nullptr) {
-					script->SetCommand(a_line);
-					script->CompileAndRun(nullptr);
+					script->SetCommand(line);
+					script->CompileAndRun(target);
 					delete script;
 				}
 			});
@@ -1201,6 +1213,30 @@ namespace Testing
 					StallProbe::SetWatchedNpc(actor->GetFormID());
 					logger::info("[TEST] watch: {} ({:08X}) at {:.0f} units{}{}", actor->GetDisplayFullName(), actor->GetFormID(), away,
 						speed > 0.0f ? fmt::format(", speed {:.0f}", speed) : std::string{}, object ? fmt::format(", equipped {:08X}", item) : std::string{});
+				});
+				return true;
+			});
+			// "combat": logs whether the player is in combat, then each actor within 8192 units, nearest first, with its form id and
+			// whether it is dead, bleeding out, disabled, in combat or hostile to the player. A run checks with it that a save starts
+			// calm, and the form ids name the actors a console command acts on.
+			RegisterCommand("combat", [](const std::string&, std::string&) {
+				AddTask([] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* tes = CS_ENGINE_READ(Scene, Other, RE::TES::GetSingleton());
+					if (!player || !tes)
+						return;
+					logger::info("[TEST] combat: player {}", player->IsInCombat() ? "in combat" : "not in combat");
+					std::vector<std::pair<float, RE::Actor*>> actors;
+					tes->ForEachReferenceInRange(player, 8192.0f, [&](RE::TESObjectREFR* a_reference) {
+						if (auto* actor = a_reference ? a_reference->As<RE::Actor>() : nullptr; actor && actor != player)
+							actors.emplace_back(actor->GetPosition().GetDistance(player->GetPosition()), actor);
+						return RE::BSContainer::ForEachResult::kContinue;
+					});
+					std::sort(actors.begin(), actors.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+					for (const auto& [away, actor] : actors)
+						logger::info("[TEST] combat: {} ({:08X}) at {:.0f} units{}{}{}{}{}", actor->GetDisplayFullName(), actor->GetFormID(), away,
+							actor->IsDead() ? ", dead" : "", actor->AsActorState()->IsBleedingOut() ? ", bleeding out" : "", actor->IsDisabled() ? ", disabled" : "",
+							actor->IsInCombat() ? ", in combat" : "", actor->IsHostileToActor(player) ? ", hostile" : "");
 				});
 				return true;
 			});

@@ -72,12 +72,13 @@ The shipped configs:
 
 | Config | What |
 |---|---|
-| `base` | what every run shares: autoload save (`game.autoload_mod`, turned off when `game.save` names a save; `game.autoload_save` pins it to Save95's guard fight), Telemetry off, `DXVK_DEBUG=hang`, Nsight layer off, the live-image check, off (`expect.live_frames = 0`; its D3D11 fallback shots read black in guest) |
+| `base` | what every run shares: autoload save (`game.autoload_mod`, turned off when `game.save` names a save; `game.autoload_save` pins it to CSLabCalm, outside Honningbrew Meadery with no fight; `make-calm-save` makes it from Save95's guard fight), god mode, Telemetry off, `DXVK_DEBUG=hang`, Nsight layer off, the live-image check, off (`expect.live_frames = 0`; its D3D11 fallback shots read black in guest) |
+| `make-calm-save` | makes base's autoload save, CSLabCalm, from Save95: the Whiterun bounty paid, the guards' alarm stopped, the player put back at the pinned position, a save once nobody fights (`combat` logs who is in combat or hostile); copy CSLabCalm.ess and .skse from the slot's Saves into the instance's; `native-vulkan+make-calm-save` |
 | `guest`, `native-vulkan`, `native-d3d12` | the three modes; guest and native run every port |
 | `native-vulkan-lockstep`, `native-d3d12-lockstep` | native with "Multithreaded engine" off (`org.lockstep`): no render thread, input, update and render in order on the main thread; compose them like the modes, `native-vulkan-lockstep+quick` |
 | `compat-foreigndepth` | a foreign full-screen draw on the side device that samples the engine's depth and main colour (`foreigndepth <updates>`, made through stubs outside CS so Tripwire routes it as another plugin's), a present shot of the overlay, and `foreigndepth check`, which fails the run when native made no engine texture mirror; compose it, `native-vulkan-lockstep+compat-foreigndepth` |
 | `d3d11` | plain D3D11 mode, the render graph off (`CS_ORG=0`); compose it, `d3d11+quick` |
-| `quick` | god mode, the guard fight stopped (`tai`, `tcai`) and time held, a shot 6 s after world-ready (past the fade-in), then exit; compose it, `native-vulkan+quick`, `d3d11+quick` |
+| `quick` | god mode, AI and combat off (`tai`, `tcai`) and time held, a shot 6 s after world-ready (past the fade-in), then exit; compose it, `native-vulkan+quick`, `d3d11+quick` |
 | `compat-render` | mod compatibility (rendering and HUD; `docs/development/mod-compatibility.md`): its mods on (`game.mods_on`), bandits placed, an iron sword swung, a bow drawn, aimed and shot (`attack` steps), a coc into Dragonsreach; compose it with a mode, `guest+compat-render`; `--set build.cs_off=true` for the load check without CS |
 | `hdt-smp` | HDT-SMP on the player (hair, cloak, wig, a helmet over the hair) and on two NPCs; needs the `Compat - ` mods it names in `game.mods_on`. Compare its shots with `d3d11+hdt-smp` at the same update rate: HDT-SMP's wind lifts cloth further at 60 updates a second than at 100 |
 | `mod-repro` | another plugin's behaviour in graph modes: one load, shots before and after two cocs (Whiterun, Riverwood, Whiterun), then exit; name the plugin's lab mod with `game.mods_on`, `native-vulkan+mod-repro --set 'game.mods_on=["Compat - Hitch Hunter"]'` (lab folders `Compat - Hitch Hunter`, `Compat - Bobbing Framework`, `Compat - CinematicDoF Standalone`) |
@@ -246,8 +247,8 @@ world-ready step, so no run's player is hurt. A config that sends `tgm` itself k
 mode off. A config with steps but none at world-ready gets none: a step waiting for a milestone that never comes would fail
 the run.
 
-**Pinned scenes.** The autoloaded save is a guard fight, so unpinned shots depend on timing. The suite configs pin the scene
-before their shots (`update-cap30.toml` and `first-person-switch.toml` show the steps): god mode (`tgm`), AI and combat off (`tai`,
+**Pinned scenes.** The autoloaded save (CSLabCalm) has no fight, but its guards and animals still move and its clock and weather
+run, so unpinned shots depend on timing. The suite configs pin the scene before their shots (`update-cap30.toml` and `first-person-switch.toml` show the steps): god mode (`tgm`), AI and combat off (`tai`,
 `tcai`), the player back at the save's position and heading, health restored and the Health Low tutorial closed, 13:00 with
 timescale 0, and the weather locked (rain, cloud-shadows, sky-native and screen-blood keep their own weather, hours or fight). Two
 native runs then agree closely enough for reference shots. A new config with shots should pin its scene the same way.

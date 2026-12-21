@@ -116,7 +116,7 @@ def test_run_passed_in_a_slot(fake, game):
     assert "SKSE/Plugins/!CSTestLab.dll" in game.seen_data and "TerrainHelper.esp" in game.seen_data
     assert "bAlwaysActive=1" in game.seen_ini
     # The save base.toml pins, not the newest.
-    assert len(game.seen_saves) == 1 and game.seen_saves[0].startswith("Save95_")
+    assert len(game.seen_saves) == 1 and game.seen_saves[0] == "CSLabCalm.ess"
     assert "*StartOnSave.esp" in game.seen_plugins  # autoload: Start On Save stays on
     # MO2 and Documents unchanged; the slot is free again.
     assert fake.modlist.read_text() == before
