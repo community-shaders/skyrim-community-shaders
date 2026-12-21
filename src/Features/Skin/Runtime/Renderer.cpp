@@ -39,7 +39,8 @@ void Skin::SetupResources()
 
 void Skin::DataLoaded()
 {
-	SkinPaint::Install();
+	if (paintSupported)
+		SkinPaint::Install();
 	std::lock_guard lock(mutex);
 	SkinCharacters::Reload();
 	Invalidate(true);
@@ -87,6 +88,8 @@ void Skin::GameReset()
 
 void Skin::PostPostLoad()
 {
+	// SKSE has loaded all plugins. The define is part of both shader cache keys.
+	paintSupported = !REL::Module::IsVR() && GetModuleHandleW(L"skee64.dll") && !GetModuleHandleW(L"PBRMakeup.dll");
 	stl::write_vfunc<0x6, Hooks::SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
 	stl::write_vfunc<0x7, Hooks::RestoreGeometry>(RE::VTABLE_BSLightingShader[0]);
 }

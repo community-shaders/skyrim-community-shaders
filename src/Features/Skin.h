@@ -25,6 +25,8 @@ struct Skin : Feature
 	// The shader must not read the tail of b7 when compiled by a pre-paint DLL.
 	std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override
 	{
+		if (!paintSupported)
+			return {};
 		return { { "CS_SKIN_PAINT", "1" } };
 	}
 	std::string_view GetCategory() const override { return FeatureCategories::kCharacters; }
@@ -207,6 +209,7 @@ private:
 	winrt::com_ptr<ID3D11SamplerState> savedSampler;
 	bool samplerBound = false;
 	bool paintMaskBound = false;
+	bool paintSupported = false;
 	eastl::unique_ptr<ConstantBuffer> PerGeometryCB;
 	PerGeometryData uploadedPerGeometryData{};
 	bool perGeometryUploaded = false;

@@ -207,12 +207,7 @@ void EvaluateLighting(DirectContext context, MaterialProperties material,
 #endif
 }
 
-void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context,
-#if defined(CS_PAINT_SHADING)
-	inout
-#endif
-		MaterialProperties material,
-	float2 uv)
+void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext context, MaterialProperties material, float2 uv)
 {
 #if defined(CS_PAINT_SHADING)
 	lobeWeights = (IndirectLobeWeights)0;
@@ -221,6 +216,42 @@ void GetIndirectLobeWeights(out IndirectLobeWeights lobeWeights, IndirectContext
 		GetBaseIndirectLobeWeights(lobeWeights, context, material, uv);
 #if defined(CS_PAINT_SHADING)
 	Skin::ApplyPaintIndirect(lobeWeights, context, material);
+#endif
+}
+
+float GetEffectiveRoughness(MaterialProperties material)
+{
+#if defined(CS_PAINT_SHADING)
+	return lerp(material.Roughness, material.Paint.x, material.Paint.z);
+#else
+	return material.Roughness;
+#endif
+}
+
+float GetSkinScatteringMask(float amount, MaterialProperties material)
+{
+#if defined(CS_PAINT_SHADING)
+	amount *= 1.0 - material.Paint.z;
+#endif
+	// Smallest normal R11G11B10_FLOAT value.
+	return amount < 6.103515625e-5 ? 0.0 : saturate(amount);
+}
+
+void ApplyEnvironmentMask(inout IndirectLobeWeights weights, float3 mask)
+{
+	weights.specular *= mask;
+#if defined(CS_PAINT_AMBIENT)
+	weights.paintSpecular *= mask;
+#endif
+}
+
+float3 GetAmbientSpecular(IndirectLobeWeights weights, float3 diffuseAmbient, float3 irradiance)
+{
+#if defined(CS_PAINT_AMBIENT)
+	// The paint lobe reflects incident light even when metal has zero diffuse albedo.
+	return (weights.specular - weights.paintSpecular) * diffuseAmbient + weights.paintSpecular * irradiance;
+#else
+	return weights.specular * diffuseAmbient;
 #endif
 }
 
@@ -235,7 +266,17 @@ float GetMaterialSpecularScale(MaterialProperties material, float scale)
 }
 
 #if defined(WETNESS_EFFECTS)
-void EvaluateWetnessLighting(float3 wetnessNormal, DirectContext context, float roughness, inout DirectLightingOutput lightingOutput)
+float GetWetnessSpecularScale(MaterialProperties material)
+{
+#	if defined(CS_PAINT_SHADING)
+	// Water is added after paint. Only compensate when the final fade was moved into the base lobe.
+	return material.Paint.z > 0.0 ? material.BaseSpecularScale : 1.0;
+#	else
+	return 1.0;
+#	endif
+}
+
+void EvaluateWetnessLighting(float3 wetnessNormal, DirectContext context, float roughness, MaterialProperties material, inout DirectLightingOutput lightingOutput)
 {
 #	if defined(TRUE_PBR)
 	const float3 viewDir = context.coatViewDir;
@@ -257,7 +298,7 @@ void EvaluateWetnessLighting(float3 wetnessNormal, DirectContext context, float 
 	if (PBR::IsThinSurfaceMaterial(PBRFlags))
 		lightingOutput.transmission *= wetnessThroughput;
 #	endif
-	lightingOutput.specular += wetnessSpecular;
+	lightingOutput.specular += wetnessSpecular * GetWetnessSpecularScale(material);
 }
 
 float3 GetWetnessIndirectLobeWeights(inout IndirectLobeWeights lobeWeights, float3 wetnessNormal, float roughness, IndirectContext context)

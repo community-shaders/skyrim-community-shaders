@@ -106,7 +106,7 @@ namespace Skin
 		result.transmission *= 1 - paint.z;
 	}
 
-	void ApplyPaintIndirect(inout IndirectLobeWeights result, IndirectContext light, inout MaterialProperties material)
+	void ApplyPaintIndirect(inout IndirectLobeWeights result, IndirectContext light, MaterialProperties material)
 	{
 		const float3 paint = material.Paint;
 		if (paint.z <= 0)
@@ -119,8 +119,11 @@ namespace Skin
 		const float3 diffuse = material.BaseColor * (1 - paint.y) * DiffuseAO(material);
 		result.diffuse = lerp(result.diffuse, diffuse, paint.z);
 		result.specular = BlendPaintSpecular(result.specular, spec, material);
-		material.Roughness = lerp(material.Roughness, paint.x, paint.z);
+#		if defined(CS_PAINT_AMBIENT)
+		result.paintSpecular = spec * paint.z;
+#		endif
 	}
+
 #	endif
 
 	SamplerState DetailSampler : register(s15);

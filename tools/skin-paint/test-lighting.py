@@ -14,6 +14,7 @@ PROBE = """#define PSHADER
 #define SPECULAR
 #define CS_SKIN
 #define CS_SKIN_PAINT 1
+#define WETNESS_EFFECTS
 #include "Lighting.hlsl"
 
 float4 TestPaint() : SV_Target
@@ -39,7 +40,15 @@ float4 TestPaint() : SV_Target
 \tDirectLightingOutput direct = (DirectLightingOutput)0;
 \tdirect.specular = 0.5;
 \tSkin::ApplyPaintDirect(direct, light, material);
+#if defined(TEST_SURFACE)
+\tDirectLightingOutput film = (DirectLightingOutput)0;
+\tEvaluateWetnessLighting(light.worldNormal, light, 0.5, material, film);
+\tfloat3 ambient = GetAmbientSpecular(weights, weights.diffuse, 1.0);
+\tmaterial.Paint.x = 0.25;
+\treturn float4(film.specular.x * scale, GetSkinScatteringMask(0.8, material), ambient.x, GetEffectiveRoughness(material));
+#else
 \treturn float4(weights.diffuse.x, weights.specular.x * scale, direct.specular.x * scale, material.Roughness);
+#endif
 }
 """
 
@@ -55,10 +64,10 @@ def main():
         src.write_text(PROBE, encoding="utf-8")
         asm = src.with_suffix(".txt")
 
-        def sample(metal, coverage, ao, scale):
+        def sample(metal, coverage, ao, scale, surface=False):
             subprocess.run(
                 [
-                    args.fxc, "/nologo", "/I", str(args.shaders.resolve()),
+                    args.fxc, "/nologo", *(["/DTEST_SURFACE"] if surface else []), "/I", str(args.shaders.resolve()),
                     "/T", "ps_5_0", "/E", "TestPaint", f"/DAO_INPUT={ao}",
                     f"/DSCALE_INPUT={scale}", f"/DCOVERAGE={coverage}", f"/DMETAL={metal}",
                     "/Fo", str(src.with_suffix(".cso")), "/Fc", str(asm), str(src),
@@ -82,7 +91,17 @@ def main():
                 edge = sample(metal, 0.5, 1, scale)
                 for a, b, c in zip(base, edge, full):
                     assert isclose(b, (a + c) / 2, abs_tol=2e-6), (base, edge, full)
-    print("Paint lighting checks passed")
+        reference = sample(1, 0, 1, 1, True)[0]
+        assert reference > 0
+        for coverage in (0, 0.0001, 0.5, 1):
+            for scale in (0, 0.2, 1):
+                wet, sss, ambient, roughness = sample(1, coverage, 1, scale, True)
+                assert isclose(wet, reference * scale, abs_tol=1e-6)
+                assert isclose(sss, 0.8 * (1 - coverage), abs_tol=1e-6)
+                assert isclose(roughness, 0.5 - 0.25 * coverage, abs_tol=1e-6)
+                if coverage == 1:
+                    assert ambient > 0
+    print("Paint lighting, wetness, scattering, fallback and roughness checks passed")
 
 
 if __name__ == "__main__":

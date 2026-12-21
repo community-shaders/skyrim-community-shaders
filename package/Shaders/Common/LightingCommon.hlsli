@@ -5,6 +5,9 @@
 #	define CS_SKIN_SHADING
 #	if defined(CS_SKIN_PAINT)
 #		define CS_PAINT_SHADING
+#		if !defined(DEFERRED) && !defined(DYNAMIC_CUBEMAPS)
+#			define CS_PAINT_AMBIENT
+#		endif
 #	endif
 #endif
 
@@ -55,6 +58,9 @@ struct DirectLightingOutput
 
 struct IndirectLobeWeights
 {
+#if defined(CS_PAINT_AMBIENT)
+	float3 paintSpecular;
+#endif
 	float3 diffuse;
 	float3 specular;
 #if defined(TRUE_PBR)
