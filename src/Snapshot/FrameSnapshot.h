@@ -204,6 +204,7 @@ namespace Snapshot
 		ExtendedHorizon,       // Features/ExtendedHorizon.h, ExtendedHorizon::Block
 		CloudShadows,          // Features/CloudShadows.h, CloudShadows::Block
 		TerrainShadows,        // Features/TerrainShadows.h, TerrainShadows::Block
+		ExtendedMaterials,     // Features/ExtendedMaterials.h, ExtendedMaterials::Block
 		InteriorSun,           // Features/InteriorSun.h, InteriorSun::Block
 		VolumetricLighting,    // Features/VolumetricLighting.h, VolumetricLighting::Block
 		WetnessEffects,        // Features/WetnessEffects.h, WetnessEffects::Block

@@ -1267,19 +1267,23 @@ namespace SceneRenderer
 		} else {
 			if (!shape.width || !shape.height || view.targets.colour == DXGI_FORMAT_UNKNOWN || view.targets.depth == DXGI_FORMAT_UNKNOWN)
 				return false;
-			org::TextureDescription desc{};
-			desc.contentLifetime = rhi::ContentLifetime::Persistent;
-			desc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
-			desc.arraySize = traits.faces;
-			desc.isArray = traits.faces > 1;
-			desc.format = rhi::helpers::ToRHI(view.targets.colour);
-			desc.channels = 4;
-			desc.hasRTV = true;
-			desc.rtvFormat = desc.format;
-			desc.hasSRV = true;
-			desc.srvFormat = desc.format;
-			r.target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
-			r.target->SetName(fmt::format("{}.{}", traits.prefix, traits.target));
+			if (view.ownedTarget) {
+				r.target = view.ownedTarget;
+			} else {
+				org::TextureDescription desc{};
+				desc.contentLifetime = rhi::ContentLifetime::Persistent;
+				desc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });
+				desc.arraySize = traits.faces;
+				desc.isArray = traits.faces > 1;
+				desc.format = rhi::helpers::ToRHI(view.targets.colour);
+				desc.channels = 4;
+				desc.hasRTV = true;
+				desc.rtvFormat = desc.format;
+				desc.hasSRV = true;
+				desc.srvFormat = desc.format;
+				r.target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
+				r.target->SetName(fmt::format("{}.{}", traits.prefix, traits.target));
+			}
 			org::TextureDescription depthDesc{};
 			depthDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 			depthDesc.imageDimensions.push_back({ shape.width, shape.height, 0, 0 });

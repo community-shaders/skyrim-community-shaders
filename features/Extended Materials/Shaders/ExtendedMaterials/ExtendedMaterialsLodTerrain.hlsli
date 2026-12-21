@@ -12,8 +12,24 @@
 #define EM_LOD_TERRAIN_QUAD_UNITS 2048.0
 #define EM_LOD_TERRAIN_VERTEX_UNITS 128.0
 
-Texture2D<uint4> LodTerrainData : register(t27);
+#include "Common/OrgResources.hlsli"
 
+ORG_HEADER_SRV(Texture2D<uint4>, LodTerrainData, 27)
+
+#if defined(DCLF_BINDLESS) || defined(CS_ORG_BINDLESS)
+// Bindless builds read the constants from a buffer of float4 rows (t33), the same bytes as the cbuffer below: Drawcall Limit
+// Fix's draws keep b13 for their frame block. Rows, not one structure: a structure this size is over D3D's 2048-byte stride limit.
+ORG_HEADER_SRV(StructuredBuffer<float4>, LodTerrainConstants, 33)
+#	define LodTerrainWindow LodTerrainConstants[0]
+#	define LodTerrainCell asint(LodTerrainConstants[1])
+#	if !defined(LodBakeRect)
+#		define LodBakeRect LodTerrainConstants[2]
+#	endif
+#	define VTBakeRect LodTerrainConstants[3]
+#	define LodTerrainEye LodTerrainConstants[4]
+#	define EM_LOD_TERRAIN_SPEC_POWER_ROW 5
+#	define EM_LOD_TERRAIN_PBR_ROW 37
+#else
 cbuffer LodTerrain : register(b13)
 {
 	float4 LodTerrainWindow;         // xy: window corner (absolute world units), z: 1 when the window holds data, w: 1 to height-blend
@@ -24,6 +40,27 @@ cbuffer LodTerrain : register(b13)
 	float4 LodTerrainSpecPower[32];  // specular power of palette slice p in [p / 4][p % 4]
 	float4 LodTerrainPbr[128];       // TruePBR palette slice p: RMAOS as loaded TruePBR land scales it (map mean); 0 for a legacy set
 };
+#endif
+
+/// Specular power of palette slice p.
+float LodTerrainSpecPowerOf(uint p)
+{
+#if defined(DCLF_BINDLESS) || defined(CS_ORG_BINDLESS)
+	return LodTerrainConstants[EM_LOD_TERRAIN_SPEC_POWER_ROW + (p >> 2)][p & 3];
+#else
+	return LodTerrainSpecPower[p >> 2][p & 3];
+#endif
+}
+
+/// TruePBR RMAOS of palette slice p; 0 for a legacy set.
+float4 LodTerrainPbrOf(uint p)
+{
+#if defined(DCLF_BINDLESS) || defined(CS_ORG_BINDLESS)
+	return LodTerrainConstants[EM_LOD_TERRAIN_PBR_ROW + p];
+#else
+	return LodTerrainPbr[p];
+#endif
+}
 
 /// Data texel of vertex `v` (0-16) of absolute quad `quad`, and the quad's layer slices; false when its cell is not loaded.
 bool LodTerrainQuad(int2 quad, uint2 v, out int2 vertexTexel, out uint2 slices)

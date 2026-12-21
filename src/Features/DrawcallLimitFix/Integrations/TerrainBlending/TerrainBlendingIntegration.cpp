@@ -23,8 +23,7 @@ namespace DCLF::Integrations::TerrainBlending
 		bool DefersTerrain()
 		{
 			// The test Terrain Blending's own depth pass and replay make: the adopted Enabled the frame follows, without the terrain
-			// virtual texture. While DCLF draws the world its depth pass leaves the virtual texture off (DCLF's land and objects never
-			// read it), so this follows the adopted Enabled.
+			// virtual texture. With the texture on the terrain draws opaque with the rest, and objects fade into it instead.
 			return globals::features::terrainBlending.BlendsDepth();
 		}
 

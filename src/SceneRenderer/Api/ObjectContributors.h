@@ -491,8 +491,9 @@ namespace SceneRenderer::Api
 	};
 
 	/**
-	 * @brief The 3 spare bits of a Lighting key, which give the object a pipeline of its own. One feature may claim them.
-	 * permutation maps those bits to the permutation's extraFeatureDescriptor.
+	 * @brief The 3 spare bits of a Lighting key, which give the object a pipeline of its own. Claimants share their eight values:
+	 * keyBits returns the object's value or 0, and the first claimant registered with one sets the key. permutation maps a key's
+	 * value, any claimant's, to the claimant's own bits of the permutation's extraFeatureDescriptor. Values must not overlap.
 	 */
 	struct LightingKeyBits
 	{

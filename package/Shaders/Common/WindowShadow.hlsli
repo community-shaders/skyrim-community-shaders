@@ -4,7 +4,7 @@
 // The window entry maps' declarations, by build:
 // - D3D11: the receivers on t75, t104 and t107 and the caster entries on t108. Slots no other shader declares: the receiver entries
 //   stay bound to PS and CS from the end of the shadow maps until the next frame's shadow maps.
-// - Drawcall Limit Fix's Lighting (the includer defines WINDOW_SHADOW_FRAME_TEXTURES): its frame textures t32-t34
+// - Drawcall Limit Fix's Lighting (the includer defines WINDOW_SHADOW_FRAME_TEXTURES): its frame textures t34, t40 and t41
 //   (DCLF::Integrations::InteriorSun).
 // - The native shadow mask (UTILITY_ORG): heap indices of its draw's spare texture slots t1, t3 and t7.
 // - The native volumetric lighting (ISVolumetricLightingGenerateCS): its own resources.
@@ -26,9 +26,9 @@ namespace WindowShadow
 #	define WINDOW_SHADOW_RECEIVERS
 namespace WindowShadow
 {
-	Texture2D<float> NearEntry : register(t32);
-	Texture2D<float> FarEntry : register(t33);
-	Texture2D<float> DistantEntry : register(t34);
+	Texture2D<float> NearEntry : register(t34);
+	Texture2D<float> FarEntry : register(t40);
+	Texture2D<float> DistantEntry : register(t41);
 }
 #elif defined(UTILITY_ORG) && !defined(UTILITY_ORG_SCENE) && defined(PSHADER)
 #	define WINDOW_SHADOW_RECEIVERS

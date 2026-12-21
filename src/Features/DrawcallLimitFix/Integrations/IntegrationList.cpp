@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Integrations/CloudShadows/CloudShadows.h"
 #include "Features/DrawcallLimitFix/Integrations/DynamicCubemaps/DynamicCubemaps.h"
 #include "Features/DrawcallLimitFix/Integrations/ExponentialHeightFog/ExponentialHeightFog.h"
+#include "Features/DrawcallLimitFix/Integrations/ExtendedMaterials/ExtendedMaterials.h"
 #include "Features/DrawcallLimitFix/Integrations/ExtendedTranslucency/ExtendedTranslucency.h"
 #include "Features/DrawcallLimitFix/Integrations/IBL/IBL.h"
 #include "Features/DrawcallLimitFix/Integrations/ImprovedCamera/ImprovedCamera.h"
@@ -28,6 +29,9 @@
 
 namespace DCLF::Integrations
 {
+	// Both share the Lighting key's spare bits.
+	static_assert(ExtendedMaterials::kNoBlendKeyValue < ExtendedTranslucency::kFirstKeyValue);
+
 	std::span<const Api::Feature> List()
 	{
 		static const std::array kIntegrations{
@@ -38,6 +42,7 @@ namespace DCLF::Integrations
 			LinearLighting::Integration(),
 			SubsurfaceScattering::Integration(),
 			ExtendedTranslucency::Integration(),
+			ExtendedMaterials::Integration(),
 			VolumetricShadows::Integration(),
 			ExponentialHeightFog::Integration(),
 			ViewAtmosphere::Integration(),

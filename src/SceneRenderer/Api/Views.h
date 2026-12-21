@@ -18,7 +18,10 @@ namespace SceneRenderer::Api
 	class ViewCoverage;
 	class ViewRootCapture;
 
-	/** @brief How many view sets an install may register. Per-set arrays in Core hold this many. */
+	/**
+	 * @brief How many view sets an install may register. Per-set arrays in Core hold this many. The features register three: the
+	 * reflection cube, first person and the terrain virtual texture's bake.
+	 */
 	inline constexpr std::size_t kMaxViewSets = 4;
 	/**
 	 * @brief The most faces a view set's shape may have. Per-face arrays in Core hold this many, and a set's buffers are made for its own
@@ -79,6 +82,9 @@ namespace SceneRenderer::Api
 		std::uint32_t keyFlags = 0;
 		// Cube faces mirror the image, so they cull front faces instead of back faces.
 		bool cullBackFaces = false;
+		// A define for the view's Lighting pixel stages beside their descriptor's, for a view that writes something other than shaded
+		// colour. Empty for none. Draw families' stages do not take it.
+		std::string_view pixelDefine;
 	};
 	/**
 	 * @brief How a view set's faces are culled and drawn. Core derives the set's stages from it (ViewPipelineStages).
@@ -171,7 +177,8 @@ namespace SceneRenderer::Api
 		ColourWithOwnDepth,  // an engine colour target the feature hands to ImportViewTarget, with Core's depth
 		DepthTarget,         // the main depth copy, drawn with the main colour targets (depth Main)
 		// A colour array and a depth Core makes from the set's target formats (SetViewTargets) and its shape's size. Each face clears
-		// and draws its own layer. Later passes read it as the graph resource "<prefix>.<target>".
+		// and draws its own layer. Later passes read it as the graph resource "<prefix>.<target>". A feature whose own passes read it
+		// may make the array itself instead (IndirectDraws::SetViewOwnedTarget).
 		Owned,
 		// Depth only (depth Own, colour None): a depth array Core makes in the main depth's format and the shape's size, with no
 		// colour. Each face clears and draws its own layer with the main depth pipelines, which leave out the pixel stage of opaque

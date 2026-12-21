@@ -512,6 +512,9 @@ namespace SceneRenderer
 			// A colour stage of a pipeline that writes depth and may drop fragments keeps the late depth test (ShaderStageSpec::lateDepth).
 			if (a_pixel && !a_depthOnly && a_stage.lateDepth)
 				request.defines.push_back({ L"DCLF_LATE_DEPTH", L"1" });
+			// The view set's own build of the pixel stage (ViewKeyRule::pixelDefine).
+			if (a_pixel && a_stage.pixelView)
+				request.defines.push_back({ Widen(Extensions::ViewEntryOf(Api::ViewSetAt(a_stage.pixelView - 1u)).pixelDefine), L"1" });
 			// On D3D12, a pulled build also reads the pass's bindings itself, rewritten by DxilStages before it compiles.
 			// Other builds keep their registers.
 			const bool utility = a_sourceName == kUtilitySourcePath;
@@ -581,7 +584,7 @@ namespace SceneRenderer
 				DumpStageLine(line);
 				DCLF::ReplayCapture::NoteStageLine(DCLF::ReplayCapture::StageKey(a_pixel, a_depthOnly, a_pulled, a_family, a_descriptor, a_pulled ? a_stage.literals : std::uint8_t(0),
 												 a_stage.runtimeVertex, a_stage.runtimePixel, a_pulled && a_stage.depthTex, a_pixel && !a_depthOnly && a_stage.lateDepth,
-												 a_pulled && a_stage.depthAlpha),
+												 a_pulled && a_stage.depthAlpha, a_pixel ? a_stage.pixelView : std::uint8_t(0)),
 					std::move(line));
 			}
 			return request;
@@ -634,7 +637,8 @@ namespace SceneRenderer
 			return { a_stage.descriptor | (std::uint64_t(a_stage.pixel) << 32) | (std::uint64_t(a_stage.depth) << 33) | (std::uint64_t(utility) << 34) |
 						 (std::uint64_t(a_pulled) << 35) | DrawStageKeyBitOf(drawFamily) | StageKeyBitOf(family) | (std::uint64_t(literals) << 40) |
 						 (std::uint64_t(a_pulled && a_stage.depthTex) << 48) | (std::uint64_t(a_pulled && a_stage.depthAlpha) << 49) |
-						 (std::uint64_t(a_stage.pixel && !a_stage.depth && a_stage.lateDepth) << 50),
+						 (std::uint64_t(a_stage.pixel && !a_stage.depth && a_stage.lateDepth) << 50) |
+						 (std::uint64_t(a_stage.pixel ? a_stage.pixelView : 0u) << 51),
 				runtime };
 		}
 
@@ -684,7 +688,7 @@ namespace SceneRenderer
 			// pipeline writes depth (BuildForward), so a pixel stage that can discard keeps the late depth test.
 			return { ShaderStageSpec{ false, a_descriptors.vertex, false, true },
 				ShaderStageSpec{ true, a_descriptors.pixel, false, true, kLiteralBoth, a_descriptors.runtimeVertex, a_descriptors.runtimePixel, false,
-					ShaderPrograms::LightingPixelDiscards(a_descriptors.pixel) } };
+					ShaderPrograms::LightingPixelDiscards(a_descriptors.pixel), false, static_cast<std::uint8_t>(a_descriptors.pixelView) } };
 		}
 		std::array<ShaderStageSpec, 2> DrawFamilyForwardStages(Api::DrawFamily a_family)
 		{

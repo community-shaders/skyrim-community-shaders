@@ -146,11 +146,9 @@ ID3D11DeviceChild* TerrainVTBake::GetBakeShader(std::unordered_map<uint32_t, Sha
 	return it->second.get();
 }
 
-void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
+std::vector<std::pair<int32_t, int32_t>> TerrainVTBake::LoadedLandCells()
 {
-	std::unordered_set<uint32_t> current;
 	std::vector<std::pair<int32_t, int32_t>> cells;
-
 	const auto tes = globals::game::tes;
 	if (tes && tes->gridCells) {
 		const auto& gridCells = tes->gridCells;
@@ -168,13 +166,20 @@ void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT)
 				} else {
 					cell = gridCells->GetCell(x, y);
 				}
-				if (cell && cell->IsAttached() && cell->GetRuntimeData().cellLand) {
-					current.insert(CellKey(x + offsetX, y + offsetY));
+				if (cell && cell->IsAttached() && cell->GetRuntimeData().cellLand)
 					cells.emplace_back(x + offsetX, y + offsetY);
-				}
 			}
 		}
 	}
+	return cells;
+}
+
+void TerrainVTBake::TrackLoadedCells(TerrainVT& terrainVT, const std::vector<std::pair<int32_t, int32_t>>& a_cells)
+{
+	std::unordered_set<uint32_t> current;
+	for (const auto& [x, y] : a_cells)
+		current.insert(CellKey(x, y));
+	const auto& cells = a_cells;
 
 	const auto evict = [&](uint32_t key) {
 		++terrainVT.counters.cellChanges;
@@ -296,7 +301,7 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 	if (!terrainVT.Enabled() || !depthState || lodTerrain.Failed())
 		return;
 
-	TrackLoadedCells(terrainVT);
+	TrackLoadedCells(terrainVT, LoadedLandCells());
 	if (contentKey != bakedContentKey) {
 		bakedContentKey = contentKey;
 		terrainVT.InvalidateAll();
@@ -343,6 +348,62 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 		logger::error("[Extended Materials] Terrain virtual texture page bake failed: {}", e.what());
 	}
 	EndBake();
+}
+
+std::vector<TerrainVT::Page> TerrainVTBake::TakeGraphPages(TerrainVT& terrainVT, const std::vector<std::pair<int32_t, int32_t>>& landCells,
+	uint64_t contentKey)
+{
+	if (!terrainVT.Enabled())
+		return {};
+	TrackLoadedCells(terrainVT, landCells);
+	if (contentKey != bakedContentKey) {
+		bakedContentKey = contentKey;
+		terrainVT.InvalidateAll();
+	}
+	return terrainVT.TakeBakes([&](const TerrainVT::Page& page) { return GraphBakeOf(terrainVT, page, true) != GraphBake::Wait; });
+}
+
+void TerrainVTBake::SetGraphQuads(TerrainVT& terrainVT, const std::vector<GraphQuad>& a_quads)
+{
+	std::unordered_map<uint32_t, uint64_t> current;
+	for (const auto& quad : a_quads) {
+		const auto x = static_cast<int32_t>(std::floor(quad.x / kQuadUnits));
+		const auto y = static_cast<int32_t>(std::floor(quad.y / kQuadUnits));
+		current[CellKey(x, y)] += quad.version;
+	}
+	for (const auto& quad : a_quads) {
+		const auto x = static_cast<int32_t>(std::floor(quad.x / kQuadUnits));
+		const auto y = static_cast<int32_t>(std::floor(quad.y / kQuadUnits));
+		const uint32_t key = CellKey(x, y);
+		const auto last = graphQuads.find(key);
+		if (last == graphQuads.end() || last->second == current[key])
+			continue;
+		constexpr auto kSide = static_cast<float>(kQuadUnits);
+		terrainVT.InvalidateWorldRect(x * kSide, y * kSide, (x + 1) * kSide, (y + 1) * kSide);
+		graphQuads.erase(last);
+	}
+	graphQuadKeys.clear();
+	for (const auto& [key, version] : current)
+		graphQuadKeys.insert(key);
+	graphQuads = std::move(current);
+}
+
+bool TerrainVTBake::GraphQuadsUnder(const TerrainVT::Page& page) const
+{
+	const auto rect = page.RectWithBorder();
+	for (auto y = static_cast<int32_t>(std::floor(rect.minY / kQuadUnits)); y * kQuadUnits < rect.maxY; ++y)
+		for (auto x = static_cast<int32_t>(std::floor(rect.minX / kQuadUnits)); x * kQuadUnits < rect.maxX; ++x)
+			if (graphQuadKeys.contains(CellKey(x, y)))
+				return true;
+	return false;
+}
+
+TerrainVTBake::GraphBake TerrainVTBake::GraphBakeOf(TerrainVT& terrainVT, const TerrainVT::Page& page, bool a_landDrawn) const
+{
+	static const std::unordered_set<uint32_t> kNone;
+	if (PassesCoverPage(page, a_landDrawn ? graphQuadKeys : kNone))
+		return GraphBake::Complete;
+	return page.mip > kStrictMips && !terrainVT.Published(page) ? GraphBake::Incomplete : GraphBake::Wait;
 }
 
 void TerrainVTBake::ShaderHacks()

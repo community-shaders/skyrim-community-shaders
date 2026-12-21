@@ -1,5 +1,6 @@
 #include "TerrainVT.h"
 #include "LodTerrain.h"
+#include "ORGTerrainVT.h"
 
 #include <algorithm>
 #include <bit>
@@ -148,6 +149,18 @@ void TerrainVT::SetupResources()
 	enabled = true;
 }
 
+void TerrainVT::SetupGraph()
+{
+	graph = true;
+	tiles.assign(kTileCount, Tile{});
+	resident.clear();
+	pending.clear();
+	cpuTable.fill(0);
+	// The graph's page table is born zero.
+	dirtyMips = 0;
+	enabled = true;
+}
+
 void TerrainVT::ClearShaderCache()
 {
 	if (feedbackCS.valid()) {
@@ -191,9 +204,12 @@ void TerrainVT::Update()
 		// Feedback still in flight names the previous world's pages.
 		for (auto& slot : slots)
 			slot.submitted = false;
+		if (graph)
+			ORGTerrainVT::Get().DropFeedback();
 	}
 
-	compress.Poll();
+	if (!graph)
+		compress.Poll();
 	ReadbackFeedback();
 
 	++counters.frames;
@@ -212,8 +228,8 @@ void TerrainVT::Update()
 
 void TerrainVT::DispatchFeedback(ID3D11ShaderResourceView* depth)
 {
-	// No land to page in an interior or outside the world.
-	if (!enabled || !depth || !lastWorldSpace || !FeedbackShaderReady())
+	// No land to page in an interior or outside the world. The graph's feedback is ORGTerrainVT's.
+	if (graph || !enabled || !depth || !lastWorldSpace || !FeedbackShaderReady())
 		return;
 
 	winrt::com_ptr<ID3D11Resource> resource;
@@ -283,6 +299,12 @@ void TerrainVT::DispatchFeedback(ID3D11ShaderResourceView* depth)
 
 void TerrainVT::ReadbackFeedback()
 {
+	if (graph) {
+		const auto words = ORGTerrainVT::Get().TakeFeedback();
+		if (words.size() >= kRequestUints)
+			DecodeRequests(words.data());
+		return;
+	}
 	auto* context = globals::d3d::context;
 	const uint32_t frame = globals::state->frameCount;
 
@@ -312,7 +334,11 @@ void TerrainVT::ReadbackFeedback()
 	std::vector<uint32_t> data(kRequestUints);
 	std::memcpy(data.data(), mapped.pData, kRequestUints * sizeof(uint32_t));
 	context->Unmap(readback[best]->resource.get(), 0);
+	DecodeRequests(data.data());
+}
 
+void TerrainVT::DecodeRequests(const uint32_t* data)
+{
 	++readbackSerial;
 	++counters.readbacks;
 	counters.requestedPerMip = {};
@@ -467,10 +493,13 @@ void TerrainVT::FinishPage(const Page& page, bool complete)
 	if (!tile.used || tile.page.mip != page.mip || tile.page.x != page.x || tile.page.y != page.y)
 		return;
 
-	// The scratch tile is read as a shader resource, so it cannot stay bound as a render target.
-	globals::d3d::context->OMSetRenderTargets(0, nullptr, nullptr);
-	if (!compress.Compress(scratch->srv.get(), pool->resource.get(), page.tileX, page.tileY))
-		return;
+	// The graph encodes and copies the tile in the run that uploads this entry (ORGTerrainVT).
+	if (!graph) {
+		// The scratch tile is read as a shader resource, so it cannot stay bound as a render target.
+		globals::d3d::context->OMSetRenderTargets(0, nullptr, nullptr);
+		if (!compress.Compress(scratch->srv.get(), pool->resource.get(), page.tileX, page.tileY))
+			return;
+	}
 
 	tile.ready = complete;
 	++(complete ? counters.finished : counters.incomplete);
@@ -533,6 +562,11 @@ void TerrainVT::UploadPageTable()
 	for (uint32_t mip = 0; mip < kMips; ++mip) {
 		if (!(dirtyMips & (1u << mip)))
 			continue;
+		// Each mip of the virtual texture is a slice of the table.
+		if (graph) {
+			ORGTerrainVT::Get().WriteTexture(ORGTerrainVT::Target::PageTable, 0, mip, nullptr, &cpuTable[mip * kTableEntries], kTableSize * sizeof(uint32_t));
+			continue;
+		}
 		context->UpdateSubresource(pageTable->resource.get(), D3D11CalcSubresource(0, mip, 1), nullptr,
 			&cpuTable[mip * kTableEntries], kTableSize * sizeof(uint32_t), 0);
 	}
@@ -541,6 +575,9 @@ void TerrainVT::UploadPageTable()
 
 void TerrainVT::Bind(ID3D11DeviceContext* context)
 {
+	// Nothing D3D11 draws reads the graph's texture.
+	if (graph)
+		return;
 	if (!Enabled()) {
 		ID3D11ShaderResourceView* none = nullptr;
 		ID3D11SamplerState* noSampler = nullptr;

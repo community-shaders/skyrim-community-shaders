@@ -30,10 +30,11 @@ namespace DCLF::ReplayCapture
 	}
 
 	std::string StageKey(bool a_pixel, bool a_depth, bool a_pulled, bool a_family, std::uint32_t a_descriptor, std::uint8_t a_literals, std::uint32_t a_runtimeVertex,
-		std::uint32_t a_runtimePixel, bool a_depthTex, bool a_lateDepth, bool a_depthAlpha)
+		std::uint32_t a_runtimePixel, bool a_depthTex, bool a_lateDepth, bool a_depthAlpha, std::uint8_t a_pixelView)
 	{
 		const std::string key =
-			fmt::format("{:d}{:d}{:d}{:d}{}{}{}.{:08X}", a_pixel, a_depth, a_pulled, a_family, a_depthTex ? "t" : "", a_lateDepth ? "l" : "", a_depthAlpha ? "a" : "",
+			fmt::format("{:d}{:d}{:d}{:d}{}{}{}{}.{:08X}", a_pixel, a_depth, a_pulled, a_family, a_depthTex ? "t" : "", a_lateDepth ? "l" : "", a_depthAlpha ? "a" : "",
+				a_pixelView ? fmt::format("v{}", a_pixelView) : std::string(),
 				a_descriptor);
 		if (!a_literals)
 			return key;

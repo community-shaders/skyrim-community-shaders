@@ -137,6 +137,13 @@ namespace DCLF::Schedule
 			"view.direct",
 		};
 
+		// Extended Materials' terrain bake: the frame's virtual texture pages, a face each, drawn with the loaded land.
+		constexpr std::string_view kTerrainBake[] = {
+			"view.latched-copies",
+			"view.build-draws",
+			"view.faces",
+		};
+
 		// In revision slot order, where an epoch's index is its row. The frame runs them in kFrameOrder.
 		// The main epochs decide the frame's claims, and the forward epoch too while its class is on, because only it draws its members.
 		constexpr Api::EpochDef kEpochs[] = {
@@ -150,6 +157,9 @@ namespace DCLF::Schedule
 			// That saves an epoch per first-person frame. Its colour epoch keeps sharing its shape.
 			{ .id = "fp.depth", .label = "first-person depth", .trigger = "depth.committed", .segment = SegmentOf(Segment::ZPrepass), .shape = Api::EpochShape::View, .viewSet = "first-person", .hostedBy = "main.depth" },
 			{ .id = "fp.colour", .label = "first-person colour", .trigger = "fp.colour-render", .segment = SegmentOf(Segment::FirstPerson), .shape = Api::EpochShape::View, .viewSet = "first-person", .sharesWith = "fp.depth", .passes = kFirstPersonColour },
+			// The terrain virtual texture's land. An epoch of its own: hosted by the depth epoch, it would double that epoch's recordings,
+			// and most frames bake no page. It reads the frame values the depth epoch uploads, and the Prepass anchor encodes what it draws.
+			{ .id = "terrain-vt", .label = "terrain bake", .trigger = "depth.committed", .segment = SegmentOf(Segment::TerrainBake), .shape = Api::EpochShape::View, .viewSet = "terrain-vt", .passes = kTerrainBake },
 			// The water's mask and surface. They draw what the colour commit culled, and only they draw their members, so they decide
 			// the frame's claims too. Without water their passes do nothing.
 			{ .id = "water.mask", .label = "water mask", .trigger = "water.mask-batch", .segment = SegmentOf(Segment::WaterMask), .shape = Api::EpochShape::Main, .shapeIndex = MainOf(Api::MainShape::Colour), .sharesWith = "main.colour", .claims = true, .passes = kWaterMask },
@@ -166,12 +176,14 @@ namespace DCLF::Schedule
 		static_assert(std::string_view(kTriggers[3].id) == "water.mask-batch" && std::string_view(kTriggers[4].id) == "water.surface-batch", "the water triggers' rows");
 
 		// The order a frame runs them, and the host's async ticket loop's: shadows at AfterShadowMaps, the Z-prepass at the depth pass,
+		// the terrain bake right after it,
 		// colour where the opaque batches end, the water mask and surface at their batches, forward at the blended draw after the
 		// composite, then first person's colour. Under water the blended draw comes before the water surface; the order stays this one.
 		// Hosted epochs are not in it.
 		constexpr std::string_view kFrameOrder[] = {
 			"shadow",
 			"main.depth",
+			"terrain-vt",
 			"main.colour",
 			"water.mask",
 			"water.surface",
@@ -181,6 +193,7 @@ namespace DCLF::Schedule
 		constexpr std::string_view kFrameOrderWithoutWater[] = {
 			"shadow",
 			"main.depth",
+			"terrain-vt",
 			"main.colour",
 			"forward",
 			"fp.colour",

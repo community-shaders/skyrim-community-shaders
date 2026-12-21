@@ -2,7 +2,7 @@
 // cache shared by loaded and LOD terrain (C++: TerrainVT). Mip m texel = EM_VT_TEXEL0 * 2^m absolute world units.
 // TerrainVTPageTable (t23), 64 x 64 x mips, toroidal at (p & 63, m): [0..7] tile x, [8..15] tile y,
 //   [16..22] tag x = (p.x >> 6) & 0x7F, [23..29] tag y, [31] valid; a stale entry's tag misses.
-// TerrainVTPool (t105): bordered tiles, slices 0 albedo (display gamma) + coverage, 1 normal xy, specular
+// TerrainVTPool (t32): bordered tiles, slices 0 albedo (display gamma) + coverage, 1 normal xy, specular
 //   power (EncodeSpecPower, 0 on TruePBR land), gloss, 2 RMAOS, 3 height in alpha (EncodeHeight). Sample takes gradients of absolute world xy; MipLevel is shared with
 //   TerrainVTFeedback.cs.hlsl.
 
@@ -20,9 +20,18 @@
 // Texels of anisotropy the border can absorb on the major axis.
 #define EM_VT_MAX_ANISO 8.0
 
-Texture2DArray<uint> TerrainVTPageTable : register(t23);
-Texture2DArray<float4> TerrainVTPool : register(t105);
-SamplerState TerrainVTSampler : register(s7);
+#include "Common/OrgResources.hlsli"
+
+ORG_HEADER_SRV(Texture2DArray<uint>, TerrainVTPageTable, 23)
+ORG_HEADER_SRV(Texture2DArray<float4>, TerrainVTPool, 32)
+#if defined(DCLF_BINDLESS)
+// Drawcall Limit Fix's draws take their samplers from the material, which gives no s7. Any linear sampler filters the pool
+// the same: PoolGradients caps the footprint at EM_VT_MAX_ANISO texels, inside the tile's border, so neither the sampler's
+// anisotropy nor its address mode reaches another tile. Every Lighting material gives s0.
+#	define TerrainVTSampler SampColorSampler
+#else
+ORG_HEADER_SAMPLER(SamplerState, TerrainVTSampler, 7)
+#endif
 
 namespace TerrainVT
 {
