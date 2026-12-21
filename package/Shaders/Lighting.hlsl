@@ -3029,6 +3029,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	const bool localShadowSkinned = false;
 #			endif
 
+#			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
+	const float localContactVisibility = numClusteredLights > 0 ? ScreenSpaceShadows::GetLocalContactShadow(input.Position.xy) : 1.0;
+#			endif
+
 	[loop] for (uint lightIndex = 0; lightIndex < totalLightCount; lightIndex++)
 	{
 		LightLimitFix::Light light;
@@ -3042,7 +3046,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			if (LightLimitFix::IsLightIgnored(light))
 				continue;
 #			if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
-			localContactShadow = ScreenSpaceShadows::GetLocalContactShadow(input.Position.xy, clusteredLightIndex);
+			localContactShadow = localContactVisibility;
 #			endif
 		}
 

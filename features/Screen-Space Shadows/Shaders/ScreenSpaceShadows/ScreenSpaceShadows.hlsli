@@ -3,26 +3,23 @@ namespace ScreenSpaceShadows
 {
 	Texture2D<unorm float2> ScreenSpaceShadowsTexture : register(t45);
 
-	// Half-resolution local-light contact shadows (LocalContactCS.hlsl): r/g = visibility, b/a = light index + 1.
-	Texture2D<float4> LocalContactShadowTexture : register(t46);
+	// Half-resolution local-light contact visibility (LocalContactCS.hlsl): the contribution-weighted mean over
+	// the clustered lights at the pixel, so it applies to every clustered light alike.
+	Texture2D<float> LocalContactShadowTexture : register(t46);
 
-	// Bilinear over the four nearest half-res texels; a texel that traced another light counts as lit.
+	// Bilinear over the four nearest half-res texels.
 	// shortcut: not depth-aware, so shadow can bleed about two pixels over silhouettes; add a bilateral weight if that shows.
-	float GetLocalContactShadow(float2 screenPosition, uint lightIndex)
+	float GetLocalContactShadow(float2 screenPosition)
 	{
 		float2 p = screenPosition * 0.5 - 0.5;
 		int2 base = int2(floor(p));
 		float2 f = p - float2(base);
-		float sum = 0.0;
-		[unroll] for (int i = 0; i < 4; i++)
-		{
-			int2 o = int2(i & 1, i >> 1);
-			float4 t = LocalContactShadowTexture.Load(int3(max(base + o, 0), 0));
-			uint2 ids = uint2(round(t.zw * 65535.0));
-			float visibility = ids.x == lightIndex + 1 ? t.x : (ids.y == lightIndex + 1 ? t.y : 1.0);
-			sum += visibility * (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y);
-		}
-		return sum;
+		float4 v = float4(
+			LocalContactShadowTexture.Load(int3(max(base, 0), 0)),
+			LocalContactShadowTexture.Load(int3(max(base + int2(1, 0), 0), 0)),
+			LocalContactShadowTexture.Load(int3(max(base + int2(0, 1), 0), 0)),
+			LocalContactShadowTexture.Load(int3(max(base + int2(1, 1), 0), 0)));
+		return lerp(lerp(v.x, v.y, f.x), lerp(v.z, v.w, f.x), f.y);
 	}
 
 	float2 GetScreenSpaceShadows(float3 screenPosition, float2 uv, float noise)

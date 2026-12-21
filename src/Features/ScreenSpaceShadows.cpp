@@ -57,7 +57,7 @@ void ScreenSpaceShadows::DrawSettings()
 	ImGui::SeparatorText(T(TKEY("local_contact_header"), "Local Light Contact Shadows"));
 	ImGui::Checkbox(T(TKEY("local_contact_enable"), "Enable Local Light Contact Shadows"), &localContact.LocalContactEnable);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Traces the depth buffer toward the two strongest nearby lights per pixel at half resolution, with temporal accumulation, to darken their direct light with small contact detail. Needs Light Limit Fix. Costs GPU time."));
+		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Traces the depth buffer toward one randomly chosen nearby light per pixel (weighted by its contribution) at half resolution, with temporal accumulation, to darken nearby lights with small contact detail. Cost does not grow with the light count. Needs Light Limit Fix. Costs GPU time."));
 	{
 		Util::DisableGuard disable(!localContact.LocalContactEnable);
 		const char* qualities[] = { T(TKEY("local_contact_quality_low"), "Low"), T(TKEY("local_contact_quality_medium"), "Medium"), T(TKEY("local_contact_quality_high"), "High") };
@@ -397,8 +397,7 @@ void ScreenSpaceShadows::PostPrepass()
 	if (localContact.LocalContactEnable)
 		DrawLocalContactShadows();
 	else if (!localContactCleared) {
-		// Light index 0 means "no light", so a cleared texture reads as fully lit.
-		float clear[4] = { 1, 1, 0, 0 };
+		float clear[4] = { 1, 1, 1, 1 };
 		for (auto* texture : localContactTextures)
 			context->ClearUnorderedAccessViewFloat(texture->uav.get(), clear);
 		localContactHistoryValid = false;
@@ -481,15 +480,15 @@ void ScreenSpaceShadows::SetupResources()
 		screenSpaceShadowsTexture->CreateSRV(srvDesc);
 		screenSpaceShadowsTexture->CreateUAV(uavDesc);
 
-		// Half-resolution local-light result: shadows in r/g, light index + 1 in b/a (see LocalContactCS.hlsl).
+		// Half-resolution local-light visibility (see LocalContactCS.hlsl).
 		localContactSize[0] = (texDesc.Width + 1) / 2;
 		localContactSize[1] = (texDesc.Height + 1) / 2;
 		texDesc.Width = localContactSize[0];
 		texDesc.Height = localContactSize[1];
-		texDesc.Format = DXGI_FORMAT_R16G16B16A16_UNORM;
+		texDesc.Format = DXGI_FORMAT_R16_UNORM;
 		srvDesc.Format = texDesc.Format;
 		uavDesc.Format = texDesc.Format;
-		const float clear[4] = { 1, 1, 0, 0 };
+		const float clear[4] = { 1, 1, 1, 1 };
 		for (int i = 0; i < 2; i++) {
 			localContactTextures[i] = new Texture2D(texDesc, i == 0 ? "SSS::LocalContact A" : "SSS::LocalContact B");
 			localContactTextures[i]->CreateSRV(srvDesc);

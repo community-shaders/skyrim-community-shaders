@@ -1,6 +1,9 @@
-// Half-resolution screen-space contact shadows for the two strongest clustered local lights per pixel.
-// Output (RGBA16_UNORM): r/g = visibility of the first/second light, b/a = (light index + 1) / 65535, 0 = none.
-// The sun is not traced here: Bend (RaymarchCS) already covers it at full resolution.
+// Half-resolution screen-space contact shadows for clustered local lights.
+// Each texel picks ONE light per frame with probability proportional to its contribution (single-pass weighted
+// reservoir) and traces only that light, so cost does not grow with the light count. The occlusion of the sampled
+// light is an unbiased estimate of the contribution-weighted mean occlusion at the pixel; temporal accumulation
+// per pixel averages it over the light set. Output (R16_UNORM) = weighted-mean visibility, applied to all
+// clustered local light by Lighting.hlsl. The sun is not traced here: Bend (RaymarchCS) covers it.
 
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Random.hlsli"
@@ -12,8 +15,8 @@ Texture2D<float> DepthTexture : register(t0);
 #else
 Texture2D<unorm float> DepthTexture : register(t0);
 #endif
-Texture2D<float4> History : register(t1);
-RWTexture2D<unorm float4> Output : register(u0);
+Texture2D<float> History : register(t1);
+RWTexture2D<unorm float> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
 {
@@ -26,14 +29,6 @@ cbuffer LocalContactCB : register(b1)
 	float TemporalBlend;
 	uint HistoryValid;  // 0 on the first frame and after a resize
 	uint2 pad;
-};
-
-static const float INV_ID_SCALE = 65535.0;
-
-struct Pick
-{
-	uint index;
-	float score;
 };
 
 float TraceLight(float3 position, float3 lightPosition, float noise)
@@ -71,7 +66,8 @@ float TraceLight(float3 position, float3 lightPosition, float noise)
 	uint2 corner = uint2(SharedData::FrameCount & 1u, (SharedData::FrameCount >> 1) & 1u);
 	int2 pixel = int2(id * 2 + corner);
 	float depth = DepthTexture.Load(int3(pixel, 0));
-	float4 result = float4(1, 1, 0, 0);
+	float visibility = 1.0;
+	bool traced = false;
 
 	float2 uv = (float2(pixel) + 0.5) / (FullSize * FrameBuffer::DynamicResolutionParams1.xy);
 	// Sky and far geometry have no useful contact detail.
@@ -86,8 +82,8 @@ float TraceLight(float3 position, float3 lightPosition, float noise)
 		[branch] if (LightLimitFix::GetClusterIndex(uv, viewZ, clusterIndex))
 		{
 			LightLimitFix::LightGrid grid = LightLimitFix::lightGrid[clusterIndex];
-			Pick best = { 0xFFFFFFFFu, 0.0 };
-			Pick second = { 0xFFFFFFFFu, 0.0 };
+			float total = 0.0;
+			uint picked = 0xFFFFFFFFu;
 			[loop] for (uint l = 0; l < grid.lightCount; l++)
 			{
 				uint lightIndex = LightLimitFix::lightList[grid.offset + l];
@@ -96,32 +92,24 @@ float TraceLight(float3 position, float3 lightPosition, float noise)
 					continue;
 				float score = dot(light.color, float3(0.2126, 0.7152, 0.0722)) * light.fade *
 				              LightLimitFix::GetAttenuation(length(light.positionWS.xyz - position), light);
-				if (score > best.score) {
-					second = best;
-					best.index = lightIndex;
-					best.score = score;
-				} else if (score > second.score) {
-					second.index = lightIndex;
-					second.score = score;
-				}
+				if (score <= 0.0)
+					continue;
+				total += score;
+				// Weighted reservoir: replace the pick with probability score / running total.
+				float r = Random::InterleavedGradientNoise(float2(id) + float(lightIndex) * 5.588, SharedData::FrameCount);
+				if (r * total < score)
+					picked = lightIndex;
 			}
 
-			float noise = Random::InterleavedGradientNoise(float2(id), SharedData::FrameCount);
-			float2 shadow = 1.0;
-			uint2 ids = 0;
-			[branch] if (best.index != 0xFFFFFFFFu)
+			[branch] if (picked != 0xFFFFFFFFu)
 			{
-				shadow.x = 1.0 - Strength * TraceLight(position, LightLimitFix::lights[best.index].positionWS.xyz, noise);
-				ids.x = best.index + 1;
-			}
-			[branch] if (second.index != 0xFFFFFFFFu)
-			{
-				shadow.y = 1.0 - Strength * TraceLight(position, LightLimitFix::lights[second.index].positionWS.xyz, frac(noise + 0.5));
-				ids.y = second.index + 1;
+				float noise = Random::InterleavedGradientNoise(float2(id), SharedData::FrameCount + 7u);
+				visibility = 1.0 - Strength * TraceLight(position, LightLimitFix::lights[picked].positionWS.xyz, noise);
+				traced = true;
 			}
 
-			// Reproject the previous frame's result; a slot is reused only when it traced the same light.
-			[branch] if (HistoryValid != 0)
+			// Reproject the previous frame's per-pixel estimate.
+			[branch] if (traced && HistoryValid != 0)
 			{
 				float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered,
 					float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
@@ -129,23 +117,11 @@ float TraceLight(float3 position, float3 lightPosition, float noise)
 				[branch] if (previousClip.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
 				{
 					float2 previousHalf = previousUV * (FullSize * FrameBuffer::DynamicResolutionParams1.zw) * 0.5;
-					float4 h = History.Load(int3(min(uint2(previousHalf), uint2(HalfSize) - 1u), 0));
-					uint2 hIds = uint2(round(h.zw * INV_ID_SCALE));
-					[unroll] for (uint s = 0; s < 2; s++)
-					{
-						[unroll] for (uint k = 0; k < 2; k++)
-						{
-							if (ids[s] != 0 && ids[s] == hIds[k]) {
-								shadow[s] = lerp(shadow[s], h[k], TemporalBlend);
-								break;
-							}
-						}
-					}
+					visibility = lerp(visibility, History.Load(int3(min(uint2(previousHalf), uint2(HalfSize) - 1u), 0)), TemporalBlend);
 				}
 			}
-			result = float4(shadow, float2(ids) / INV_ID_SCALE);
 		}
 	}
 
-	Output[id] = result;
+	Output[id] = visibility;
 }

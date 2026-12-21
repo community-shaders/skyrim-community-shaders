@@ -40,7 +40,7 @@ public:
 
 	BendSettings bendSettings;
 
-	/** @brief Half-resolution contact shadows for the two strongest clustered local lights per pixel (the sun stays on Bend). */
+	/** @brief Half-resolution contact shadows for clustered local lights, one importance-sampled light per pixel per frame (the sun stays on Bend). */
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = false;  ///< Off by default: GPU-heavy.

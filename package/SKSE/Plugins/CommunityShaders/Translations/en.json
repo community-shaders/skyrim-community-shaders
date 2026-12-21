@@ -3977,7 +3977,7 @@
     "feature.screen_space_shadows.key_feature_4": "Fine-scale shadow effects",
     "feature.screen_space_shadows.key_feature_5": "Configurable shadow contrast",
     "feature.screen_space_shadows.local_contact_enable": "Enable Local Light Contact Shadows",
-    "feature.screen_space_shadows.local_contact_enable_tooltip": "Traces the depth buffer toward the two strongest nearby lights per pixel at half resolution, with temporal accumulation, to darken their direct light with small contact detail. Needs Light Limit Fix. Costs GPU time.",
+    "feature.screen_space_shadows.local_contact_enable_tooltip": "Traces the depth buffer toward one randomly chosen nearby light per pixel (weighted by its contribution) at half resolution, with temporal accumulation, to darken nearby lights with small contact detail. Cost does not grow with the light count. Needs Light Limit Fix. Costs GPU time.",
     "feature.screen_space_shadows.local_contact_header": "Local Light Contact Shadows",
     "feature.screen_space_shadows.local_contact_length": "Trace Length",
     "feature.screen_space_shadows.local_contact_length_tooltip": "How far each ray travels toward the light, in game units.",
