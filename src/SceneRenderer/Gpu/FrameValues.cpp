@@ -2,6 +2,7 @@
 
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
 #include "Snapshot/Holders.h"
+#include "Utils/ThreadSide.h"
 
 namespace SceneRenderer
 {
@@ -181,7 +182,11 @@ namespace SceneRenderer
 	void FrameValues::Impl::WaitTurn(std::uint64_t a_chain)
 	{
 		// One job at a time, in kick order. Each builds on the rows the previous one left, and upload signals rise monotonically.
-		for (auto finished = chainDone.load(std::memory_order_acquire); finished + 1 < a_chain; finished = chainDone.load(std::memory_order_acquire))
+		auto finished = chainDone.load(std::memory_order_acquire);
+		if (finished + 1 >= a_chain)
+			return;
+		ThreadSide::RefuseRenderWait("the frame values jobs kicked before");
+		for (; finished + 1 < a_chain; finished = chainDone.load(std::memory_order_acquire))
 			chainDone.wait(finished, std::memory_order_acquire);
 	}
 

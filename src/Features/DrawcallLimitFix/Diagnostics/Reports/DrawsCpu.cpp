@@ -4,6 +4,7 @@
 #include "SceneRenderer/Render/Direct/Sites.h"
 #include "SceneRenderer/Render/Snapshot/ViewBatches.h"
 #include "SceneRenderer/Settings/Toggles.h"
+#include "Utils/ThreadSide.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 // The CPU-driven pipeline's report line ([CPU]).
@@ -13,6 +14,7 @@ namespace DCLF::Reports
 	std::string CpuPipelineLine()
 	{
 		const auto w = Direct::TakeWindowCounters();
+		const std::uint32_t renderWaits = ThreadSide::TakeRenderWaits();
 		if (!w.frames)
 			return {};
 		const double n = static_cast<double>(w.frames);
@@ -43,6 +45,7 @@ namespace DCLF::Reports
 			sites.empty() ? "none" : sites, calls, w.sum.waits, w.slotWaits, w.slotWaitMs, w.rowWaits,
 			w.sum.staleGeometry / n,
 			(w.forwardSkipped ? fmt::format(", {} forward epochs without a cull frame <- FORWARD SKIPPED", w.forwardSkipped) : std::string()) +
+				(renderWaits ? fmt::format(", {} waits on the render thread for frame jobs <- RENDER THREAD WAITED", renderWaits) : std::string()) +
 				(w.focusMarkFrames ? fmt::format(", focus marks in {} frames ({:.1f} targets a frame, {} GPU-driven frames without a cull frame{})", w.focusMarkFrames,
 										 static_cast<double>(w.focusMarkViews) / w.focusMarkFrames, w.focusMarksSkipped, w.focusMarksSkipped ? " <- FOCUS MARKS SKIPPED" : "") :
 									 std::string()) +

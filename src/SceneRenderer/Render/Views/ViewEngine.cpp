@@ -12,6 +12,7 @@
 #include "SceneRenderer/Extensions/FrameBindings.h"
 #include "SceneRenderer/Extensions/Registry.h"
 #include "SceneRenderer/Settings/Toggles.h"
+#include "Utils/ThreadSide.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 
@@ -168,8 +169,10 @@ namespace SceneRenderer
 			if (const auto known = a_seen.bounds.find(a_input.objectIndex); known != a_seen.bounds.end() && known->second.geometry == geometry && known->second.vertices == vertices)
 				bound.value = known->second.value;
 			else {
-				if (!rows)
+				if (!rows) {
+					ThreadSide::RefuseRenderWait("the frame values, for a view's drawn bounds");
 					rows = FrameValues::Get().RowsIfDone(true);
+				}
 				if (!rows || a_input.objectIndex >= rows->size()) {
 					missing = true;
 					return;

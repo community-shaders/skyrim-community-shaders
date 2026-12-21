@@ -9,6 +9,7 @@
 
 // Main/Resources.h goes first because volk must come before every Vulkan header.
 #include "SceneRenderer/Render/Main/Resources.h"
+#include "Utils/ThreadSide.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "SceneRenderer/Render/Direct/SiteFrame.h"
@@ -573,6 +574,7 @@ namespace SceneRenderer::Direct
 			const auto* rows = FrameValues::Get().RowsIfDone();
 			if (!rows) {
 				++s.window.rowWaits;
+				ThreadSide::RefuseRenderWait("the frame values, for the first-person forward sort");
 				rows = FrameValues::Get().RowsIfDone(true);
 			}
 			rowsDone = rows != nullptr;

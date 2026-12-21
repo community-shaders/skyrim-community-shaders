@@ -53,6 +53,7 @@
 #include "State.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
 #include "Utils/Logging.h"
+#include "Utils/ThreadSide.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
@@ -309,7 +310,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		{
 			const auto& tables = Scene::FrameView::Get().GetTables();
 			const auto slot = ObjectSlotOf(tables, a_copy.geometry.get());
-			const auto* rows = FrameValues::Get().RowsIfDone(true);
+			const auto* rows = FrameValues::Get().RowsIfDone();
+			if (!rows) {
+				ThreadSide::RefuseRenderWait("the frame values, for a world membrane");
+				rows = FrameValues::Get().RowsIfDone(true);
+			}
 			if (slot == ~0u || !rows || slot >= rows->size())
 				return kNotDrawn;
 			const BindlessPlacement& row = (*rows)[slot];

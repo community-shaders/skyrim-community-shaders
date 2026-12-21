@@ -5,6 +5,7 @@
 #include "SceneRenderer/Render/Main/Resources.h"
 #include "Render/Runtime/LateRecordingThread.h"
 #include "RenderGraph/BufferRefs.h"
+#include "Utils/ThreadSide.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "SceneRenderer/Render/Direct/IndexContents.h"
@@ -385,6 +386,7 @@ namespace SceneRenderer::Direct::detail
 		{
 			if (a_view.staged.load(std::memory_order_acquire))
 				return;
+			ThreadSide::RefuseRenderWait("the pool's sort of a forward view");
 			DCLF_ZONE("CS.DCLF.Cpu.AwaitForwardSort");
 			while (!a_view.staged.load(std::memory_order_acquire))
 				std::this_thread::yield();
@@ -480,6 +482,7 @@ namespace SceneRenderer::Direct::detail
 		if (const auto* batch = DrainView(a_view, a_index))
 			return *batch;
 		Add(a_run.slot->waits, 1u);
+		ThreadSide::RefuseRenderWait("a view's cull");
 		// One zone per stretch the CS thread waits on the workers.
 		DCLF_ZONE("CS.DCLF.Cpu.AwaitBatch");
 		for (;;) {
@@ -1062,6 +1065,8 @@ namespace SceneRenderer::Direct::detail
 		// Nothing of the frame still runs on the pool, and a continuation not started yet will do nothing.
 		a_slot.generation.fetch_add(1, std::memory_order_seq_cst);
 		if (a_slot.outstanding.load(std::memory_order_seq_cst)) {
+			if (!a_slot.ownsEpochs)
+				ThreadSide::RefuseRenderWait("a forward slot's jobs");
 			DCLF_ZONE("CS.DCLF.Cpu.ReleaseWait");
 			while (a_slot.outstanding.load(std::memory_order_seq_cst))
 				std::this_thread::yield();
@@ -2055,6 +2060,7 @@ namespace SceneRenderer::Direct
 		if (!rows) {
 			DCLF_ZONE("CS.DCLF.Cpu.RowsWait");
 			++s.window.rowWaits;
+			ThreadSide::RefuseRenderWait("the frame values, for the forward sort");
 			rows = FrameValues::Get().RowsIfDone(true);
 		}
 		// The producer filled the slot's sort rows. A frame it did not fill them for sorts without them.
