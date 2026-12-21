@@ -770,6 +770,8 @@ namespace SceneRenderer
 			FrameValuesScatter::Layout layout, overflowLayout;
 			std::size_t overflowSlot = 0;  // the slot of the lent overflow region
 			bool lastScattered = false;
+			// An upload's: the CullFrame the render thread told its sites this job publishes.
+			Direct::CullPromise cullPromise;
 			struct RegisteredPart
 			{
 				std::shared_ptr<const void> input;
@@ -781,7 +783,7 @@ namespace SceneRenderer
 			// By class index - 1.
 			std::array<Api::PaletteRowsInput, Api::kPaletteRowsClasses> paletteInputs{};
 			std::shared_ptr<const Direct::ViewBatchSet> viewBatches;
-			std::vector<Direct::ForwardSortRow>* forwardRows = nullptr;  // the frame slot's, which no one else touches until done
+			std::shared_ptr<Direct::ForwardRows> forwardRows;  // the frame slot's, let go of once filled
 			std::shared_ptr<const LatePoses::FramePlan> latePlan;
 		};
 		// The late copies' rows and the ranges they overrode in the last send. The next build marks those ranges changed.
@@ -956,10 +958,7 @@ namespace SceneRenderer
 		void MeasureSkinSeams(const std::vector<PaletteRow>& a_palettes) const;
 		/** @brief The capture's poses (PoseCapture): each recorded skin's block as this upload draws it, with its blend's samples. */
 		void CapturePoses(const Job& a_job);
-		void StoreForwardRows(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
-		// The forward rows the last producer filled, read by the render thread once done reaches forwardRowsSeq.
-		const std::vector<Direct::ForwardSortRow>* forwardRowsTarget = nullptr;
-		std::uint64_t forwardRowsSeq = 0;
+		void StoreForwardRows(Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		void MarkMover(std::uint32_t a_mover);
 		void MarkRoot(std::uint32_t a_root);
 		void MarkDue(const Job& a_job);

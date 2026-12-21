@@ -42,6 +42,18 @@ namespace SceneRenderer::Direct
 		float bound[4];        // BindlessPlacement::bound
 	};
 
+	/**
+	 * @brief A frame's forward sort rows by object, filled by its upload job for the objects of the forward lists. The frame slot and
+	 * the job share it, so neither waits for the other to let go.
+	 */
+	struct ForwardRows
+	{
+		std::vector<ForwardSortRow> rows;
+		// Stored by the job after the rows. The frame's culls start later in the same job, so a sort that follows its culls finds it set,
+		// unless the job failed.
+		std::atomic<bool> filled{ false };
+	};
+
 	/** @brief a_row's sort fields. */
 	ForwardSortRow ForwardSortRowOf(const BindlessPlacement& a_row);
 

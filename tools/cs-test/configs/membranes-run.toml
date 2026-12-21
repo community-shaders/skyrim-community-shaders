@@ -1,0 +1,140 @@
+# World membranes on a moving body: a burning effect on the player while it runs west through the pines in third person. With
+# updates capped at 30 most renders blend two snapshots, so the glow and the body under it must take the same blended pose: glow that
+# is off its body fails the depth test and shows as holes or flicker. Bursts of the run with the shader on, all frames kept. Compose
+# it: native-vulkan+membranes-run+cap30, native-d3d12+membranes-run+cap30.
+extends = ["base"]
+
+[game]
+# Parts of Improved Camera's first-person body flicker in native (known-mod-issues.md): off in every mode.
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+
+# interp-walk's scene: god mode, 13:00 with time stopped, the weather locked, the Health Low tutorial closed, judder-walk's place,
+# then facing west.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22997"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -27309"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -1276"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 296"
+
+# The cells around the new place load, then the shader goes on the player, standing and running.
+[[steps]]
+at = "previous"
+frames = 300
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.pms 1b212"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "standing"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "route"
+arg = "1:18800,-25000"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "burst"
+arg = "run:60"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "burst"
+arg = "run-late:60"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 180
+do = "console"
+arg = "player.sms 1b212"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["standing"]
+
+# The whole view moves with the run.
+[expect.flicker]
+max_spike = 1000
+max_tiles = 10000

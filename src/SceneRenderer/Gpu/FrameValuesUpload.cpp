@@ -93,6 +93,8 @@ namespace SceneRenderer
 			if (failures++ == 0)
 				logger::error("[DCLF] frame values {} failed: {}; the frame draws the rows its buffers held", a_job.seq, e.what());
 		}
+		// A failed job may not have published the frame's CullFrame. Recorders of its forward draws wait for the culls it starts.
+		Direct::SettleCullFrame(a_job.cullPromise);
 		// Always signal, from the CPU: the frame's scatters wait for it. A failed job's header still says nothing to copy.
 		if (!a_job.timeline || !*a_job.timeline || (*a_job.timeline)->HostSignal(a_job.seq) != rhi::Result::Ok)
 			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("frame values {} could not signal the frame's wait; the GPU would wait for it forever", a_job.seq));

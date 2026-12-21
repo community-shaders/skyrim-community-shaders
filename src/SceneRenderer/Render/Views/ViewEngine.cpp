@@ -168,8 +168,7 @@ namespace SceneRenderer
 			if (const auto known = a_seen.bounds.find(a_input.objectIndex); known != a_seen.bounds.end() && known->second.geometry == geometry && known->second.vertices == vertices)
 				bound.value = known->second.value;
 			else {
-				if (!rows)
-					rows = FrameValues::Get().RowsIfDone(true);
+				// Without rows yet the visit is Unknown, and the caller asks again. Bounds already seen are kept.
 				if (!rows || a_input.objectIndex >= rows->size()) {
 					missing = true;
 					return;

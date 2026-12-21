@@ -5,6 +5,7 @@
 #include "SceneRenderer/Render/Main/Resources.h"
 #include "Render/Runtime/LateRecordingThread.h"
 #include "RenderGraph/BufferRefs.h"
+#include "Utils/ThreadSide.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/Render/Internal.h"
 #include "SceneRenderer/Render/Direct/IndexContents.h"
@@ -344,24 +345,29 @@ namespace SceneRenderer::Direct::detail
 	}
 
 
+	void TakeSortRows(FrameSlot& a_slot, RecordBindings& a_bindings)
+	{
+		a_bindings.sortRows = {};
+		if (a_slot.forwardRows && a_slot.forwardRows->filled.load(std::memory_order_acquire))
+			a_bindings.sortRows = a_slot.forwardRows->rows;
+		else
+			Add(a_slot.unsortedForward, 1u);
+	}
+
 	/** @brief Pool. Sorts a staged view's draws (StageForward) once its culls are done. */
 	void StageView(FrameSlot& a_slot, SiteRun& a_run, SiteView& a_view)
 	{
 		DCLF_ZONE("CS.DCLF.Cpu.ForwardSort");
 		const auto batches = AwaitAll(a_run, a_view);
+		TakeSortRows(a_slot, *a_view.stageBindings);
 		StageForward(*a_slot.set, *a_view.stageBindings, batches, a_view.stagedDraws);
 		a_view.staged.store(true, std::memory_order_release);
 		a_view.drawable->Arrive();
 	}
 
-	void ArriveStage(FrameSlot& a_slot, SiteRun& a_run, SiteView& a_view, bool a_inline)
+	/** @brief Any thread. Sorts a staged view with nothing to cull on the pool, so its drawable latch opens as any other's. */
+	void DispatchStage(FrameSlot& a_slot, SiteRun& a_run, SiteView& a_view)
 	{
-		if (!a_view.stageBindings || a_view.stageGate.fetch_sub(1, std::memory_order_acq_rel) != 1)
-			return;
-		if (a_inline) {
-			StageView(a_slot, a_run, a_view);
-			return;
-		}
 		a_slot.outstanding.fetch_add(1, std::memory_order_acq_rel);
 		if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "dclf cpu forward sort",
 				[slot = &a_slot, run = &a_run, view = &a_view](const auto&) {
@@ -373,11 +379,11 @@ namespace SceneRenderer::Direct::detail
 
 	namespace
 	{
-		/** @brief Render thread, before the view's culls are dispatched. Its draws are sorted once the culls and the rows are in. */
-		void ArmStage(SiteView& a_view, const RecordBindings& a_bindings)
+		/** @brief Render thread, before the view's culls are dispatched. The last cull sorts its draws, by its own camera. */
+		void ArmStage(SiteView& a_view, RecordBindings& a_bindings)
 		{
+			a_bindings.viewProj = a_view.view.viewProj;
 			a_view.stageBindings = &a_bindings;
-			a_view.stageGate.store(2, std::memory_order_release);
 		}
 
 		/** @brief Recording thread. Waits for the pool's sort of the view's draws. */
@@ -385,6 +391,7 @@ namespace SceneRenderer::Direct::detail
 		{
 			if (a_view.staged.load(std::memory_order_acquire))
 				return;
+			ThreadSide::RefuseRenderWait("the pool's sort of a forward view");
 			DCLF_ZONE("CS.DCLF.Cpu.AwaitForwardSort");
 			while (!a_view.staged.load(std::memory_order_acquire))
 				std::this_thread::yield();
@@ -403,7 +410,7 @@ namespace SceneRenderer::Direct::detail
 		a_view.cullJobs.store(static_cast<std::uint32_t>((count + jobBatches - 1) / jobBatches), std::memory_order_release);
 		if (!count) {
 			if (a_view.stageBindings)
-				ArriveStage(a_slot, a_run, a_view, false);
+				DispatchStage(a_slot, a_run, a_view);
 			else
 				a_view.drawable->Arrive();
 		}
@@ -413,11 +420,11 @@ namespace SceneRenderer::Direct::detail
 			if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "dclf cpu cull",
 					[slot = &a_slot, run = &a_run, view = &a_view, frame = a_frame, first, end](const auto&) {
 						CullJob(*slot, *run, *view, *frame, first, end);
-						// The last cull job of a staged view sorts it here, on this worker, once the rows are in too. Any other
-						// view is drawable once its batches are all queued.
+						// The last cull job of a staged view sorts it here, on this worker: the frame's sort rows were filled before
+						// its culls began. Any other view is drawable once its batches are all queued.
 						if (view->cullJobs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
 							if (view->stageBindings)
-								ArriveStage(*slot, *run, *view, true);
+								StageView(*slot, *run, *view);
 							else
 								view->drawable->Arrive();
 						}
@@ -480,6 +487,7 @@ namespace SceneRenderer::Direct::detail
 		if (const auto* batch = DrainView(a_view, a_index))
 			return *batch;
 		Add(a_run.slot->waits, 1u);
+		ThreadSide::RefuseRenderWait("a view's cull");
 		// One zone per stretch the CS thread waits on the workers.
 		DCLF_ZONE("CS.DCLF.Cpu.AwaitBatch");
 		for (;;) {
@@ -1061,7 +1069,8 @@ namespace SceneRenderer::Direct::detail
 			SiteStats::Collect((*timeline)->GetCompletedValue());
 		// Nothing of the frame still runs on the pool, and a continuation not started yet will do nothing.
 		a_slot.generation.fetch_add(1, std::memory_order_seq_cst);
-		if (a_slot.outstanding.load(std::memory_order_seq_cst)) {
+		// A forward slot is released only once its jobs are done (ReleaseForwardSlots).
+		if (a_slot.ownsEpochs && a_slot.outstanding.load(std::memory_order_seq_cst)) {
 			DCLF_ZONE("CS.DCLF.Cpu.ReleaseWait");
 			while (a_slot.outstanding.load(std::memory_order_seq_cst))
 				std::this_thread::yield();
@@ -1090,6 +1099,7 @@ namespace SceneRenderer::Direct::detail
 		}
 		window.sum.waits += a_slot.waits;
 		window.sum.staleGeometry += c.staleGeometry;
+		window.unsortedForward += std::exchange(a_slot.unsortedForward, 0u);
 		window.sum.binds += c.binds;
 		window.sum.sameBinds += c.sameBinds;
 		window.sum.pushes += c.pushes;
@@ -1122,6 +1132,7 @@ namespace SceneRenderer::Direct::detail
 		a_slot.signal = 0;
 		a_slot.retirePoint = 0;
 		a_slot.retireNoted = false;
+		a_slot.closed = false;
 		a_slot.used = false;
 	}
 
@@ -1149,6 +1160,22 @@ namespace SceneRenderer::Direct::detail
 			return slot;
 		}
 
+		/**
+		 * @brief Render thread. The slot's sort rows for a new frame, emptied. A frame whose upload job still holds its rows leaves them
+		 * to that job, and the slot gets others.
+		 */
+		std::shared_ptr<ForwardRows> NewForwardRows(FrameSlot& a_slot)
+		{
+			if (a_slot.forwardRows && a_slot.forwardRows.use_count() == 1) {
+				// Pairs with the release of the job's reference, whose writes this frame's job overwrites.
+				std::atomic_thread_fence(std::memory_order_acquire);
+				a_slot.forwardRows->filled.store(false, std::memory_order_relaxed);
+			} else {
+				a_slot.forwardRows = std::make_shared<ForwardRows>();
+			}
+			return a_slot.forwardRows;
+		}
+
 		/** @brief Render thread. Ends a forward slot's frame. What it drew retires with everything submitted so far. */
 		void CloseForwardSlot(FrameSlot& a_slot)
 		{
@@ -1158,14 +1185,22 @@ namespace SceneRenderer::Direct::detail
 				Draws::BindViewBatches(*a_slot.set, a_slot.retirePoint);
 		}
 
-		/** @brief Render thread. Releases forward slots whose GPU work is done, without waiting. */
+		/**
+		 * @brief Render thread. Releases forward slots whose GPU work and pool jobs are done, without waiting. A slot with jobs left, as
+		 * when its frame's draws were never recorded, stays taken until a later frame, which takes another slot.
+		 */
 		void ReleaseForwardSlots()
 		{
 			auto& s = S();
 			const std::uint64_t completed = ::RenderGraph::Frame::Retirement::Clock()->Completed();
 			for (auto& slot : s.forwardSlots)
-				if (slot->used && slot->retireNoted && completed >= slot->retirePoint)
-					Release(*slot);
+				if (slot->used && slot->retireNoted && completed >= slot->retirePoint) {
+					// A continuation that starts after this does nothing, so once no job is left none will touch the slot.
+					if (!std::exchange(slot->closed, true))
+						slot->generation.fetch_add(1, std::memory_order_seq_cst);
+					if (!slot->outstanding.load(std::memory_order_seq_cst))
+						Release(*slot);
+				}
 		}
 
 		/**
@@ -1184,11 +1219,11 @@ namespace SceneRenderer::Direct::detail
 		}
 	}
 
-	bool HandOffRun(SiteRun& a_run, bool a_rowsDone)
+	bool HandOffRun(SiteRun& a_run)
 	{
 		auto& s = S();
-		const auto frame = LatestCullFrame();
-		if (!a_rowsDone || !frame || frame->sceneFrame != a_run.slot->sceneFrame) {
+		// The run's culls start when the frame's CullFrame is published. Without an upload job that publishes it they never would.
+		if (!CullFramePromised(a_run.slot->sceneFrame)) {
 			++s.window.forwardSkipped;
 			return false;
 		}
@@ -1581,7 +1616,7 @@ namespace SceneRenderer::Direct
 			}
 			{
 				DCLF_ZONE("CS.DCLF.Cpu.FrameStart.SetViewBatches");
-				FrameValues::Get().SetViewBatches(forward, forward ? &s.current->forwardRows : nullptr);
+				FrameValues::Get().SetViewBatches(forward, forward ? NewForwardRows(*s.current) : nullptr);
 			}
 			{
 				DCLF_ZONE("CS.DCLF.Cpu.FrameStart.PublishViewBatches");
@@ -1612,7 +1647,7 @@ namespace SceneRenderer::Direct
 		// Latch regions go in an external run of the host's, retired after this frame's signal.
 		(void)host->BeginExternalRun(s.timeline, s.signalled + 1);
 		// These must run in this order, before FrameValues::Kick.
-		FrameValues::Get().SetViewBatches(a_set, &slot.forwardRows);
+		FrameValues::Get().SetViewBatches(a_set, NewForwardRows(slot));
 		Draws::PublishViewBatches(a_set.get());
 		KickCpuFrameState(std::move(a_set));
 	}
@@ -1847,17 +1882,12 @@ namespace SceneRenderer::Direct
 		{
 			if (!a_set || (a_frame && a_frame->set == a_set))
 				return a_frame;
-			const std::uint64_t seq = LiveSpheresSeq(*a_set);
-			auto plain = std::make_shared<CullFrame>();
-			plain->spheresUnknown = seq == 0;
+			auto plain = PlainCullFrame(a_set);
 			if (a_frame) {
 				plain->sceneFrame = a_frame->sceneFrame;
 				plain->stamp = a_frame->stamp;
 				plain->previousStamp = a_frame->previousStamp;
 			}
-			plain->frameValuesSeq = seq;
-			plain->set = a_set;
-			plain->reportsVisibility = false;
 			return plain;
 		}
 
@@ -2050,30 +2080,14 @@ namespace SceneRenderer::Direct
 		auto* run = slot ? std::exchange(slot->forwardRun, nullptr) : nullptr;
 		if (!run)
 			return false;
-		// Rows for the forward sort on the CS thread. A frame whose producer is not done waits here.
-		const auto* rows = FrameValues::Get().RowsIfDone();
-		if (!rows) {
-			DCLF_ZONE("CS.DCLF.Cpu.RowsWait");
-			++s.window.rowWaits;
-			rows = FrameValues::Get().RowsIfDone(true);
-		}
-		// The producer filled the slot's sort rows. A frame it did not fill them for sorts without them.
-		if (rows && FrameValues::Get().ForwardRowsFilled(&slot->forwardRows)) {
-			run->bindings.sortRows = slot->forwardRows;
-			run->refractionBindings.sortRows = slot->forwardRows;
-		}
-		run->bindings.viewProj = run->forward->view.viewProj;
-		run->refractionBindings.viewProj = run->refractionView->view.viewProj;
 		run->refraction = a_refraction;
 		DCLF_ZONE("CS.DCLF.Cpu.ForwardHandOff");
-		// The rows are in: the forward sorts may start once their culls are done.
-		ArriveStage(*slot, *run, *run->forward, false);
-		ArriveStage(*slot, *run, *run->refractionView, false);
+		// The upload job may still run. The pool sorts the forward draws after their culls, and the recording waits for that.
 		if (slot->ownsEpochs) {
 			s.pending = run;
 			return true;
 		}
-		return HandOffRun(*run, rows != nullptr);
+		return HandOffRun(*run);
 	}
 
 	void* TakeWaterRun(std::uint32_t a_range, std::uint32_t a_variant)

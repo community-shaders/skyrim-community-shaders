@@ -671,6 +671,57 @@ namespace SceneRenderer::Direct
 			DiffVisibility(*a_frame);
 	}
 
+	namespace
+	{
+		CullPromise offered;               // render thread: made by the CPU stage's kick, taken as its job is queued
+		std::uint32_t promisedFrame = 0;  // render thread: the scene frame of the last promise taken
+		bool everPromised = false;
+	}
+
+	void OfferCullFrame(std::uint32_t a_sceneFrame, std::shared_ptr<const ViewBatchSet> a_set)
+	{
+		offered = { a_sceneFrame, std::move(a_set) };
+	}
+
+	CullPromise TakeCullPromise()
+	{
+		if (offered.set) {
+			promisedFrame = offered.sceneFrame;
+			everPromised = true;
+		}
+		return std::exchange(offered, {});
+	}
+
+	bool CullFramePromised(std::uint32_t a_sceneFrame)
+	{
+		return everPromised && promisedFrame == a_sceneFrame;
+	}
+
+	void SettleCullFrame(const CullPromise& a_promise)
+	{
+		if (!a_promise.set)
+			return;
+		const auto newest = LatestCullFrame();
+		if (newest && newest->sceneFrame == a_promise.sceneFrame && newest->set == a_promise.set)
+			return;
+		auto plain = PlainCullFrame(a_promise.set);
+		plain->sceneFrame = a_promise.sceneFrame;
+		plain->stamp = a_promise.sceneFrame & kStampMask;
+		if (newest)
+			plain->previousStamp = newest->stamp;
+		PublishCullFrame(std::move(plain));
+	}
+
+	std::shared_ptr<CullFrame> PlainCullFrame(std::shared_ptr<const ViewBatchSet> a_set)
+	{
+		auto plain = std::make_shared<CullFrame>();
+		plain->frameValuesSeq = LiveSpheresSeq(*a_set);
+		plain->spheresUnknown = plain->frameValuesSeq == 0;
+		plain->set = std::move(a_set);
+		plain->reportsVisibility = false;
+		return plain;
+	}
+
 	void DropCullFrame()
 	{
 		latest.Publish(nullptr);

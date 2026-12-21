@@ -2,6 +2,7 @@
 
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
 #include "Snapshot/Holders.h"
+#include "Utils/ThreadSide.h"
 
 namespace SceneRenderer
 {
@@ -181,7 +182,11 @@ namespace SceneRenderer
 	void FrameValues::Impl::WaitTurn(std::uint64_t a_chain)
 	{
 		// One job at a time, in kick order. Each builds on the rows the previous one left, and upload signals rise monotonically.
-		for (auto finished = chainDone.load(std::memory_order_acquire); finished + 1 < a_chain; finished = chainDone.load(std::memory_order_acquire))
+		auto finished = chainDone.load(std::memory_order_acquire);
+		if (finished + 1 >= a_chain)
+			return;
+		ThreadSide::RefuseRenderWait("the frame values jobs kicked before");
+		for (; finished + 1 < a_chain; finished = chainDone.load(std::memory_order_acquire))
 			chainDone.wait(finished, std::memory_order_acquire);
 	}
 
@@ -706,6 +711,8 @@ namespace SceneRenderer
 		// Batches submitted from here wait for the frame's values. The upload job always signals.
 		host->SetFrameWaitValue(seq);
 		s.kicked = true;
+		// From here the job is certain to run, since its dispatch cannot fail quietly.
+		job.cullPromise = Direct::TakeCullPromise();
 		auto upload = std::make_shared<Impl::Job>(std::move(job));
 		s.chain.PushUpload(a_ticketSample, [&s, upload](std::uint64_t a_chain) {
 			upload->chain = a_chain;
@@ -782,6 +789,12 @@ namespace SceneRenderer
 	void FrameValues::DeclareReads(org::RenderPassBuilder& a_builder, std::uint32_t a_sets)
 	{
 		DeclareReadsExcept(a_builder, a_sets, ~std::size_t(0));
+	}
+
+	void FrameValues::DeclareReadsBySlot(org::RenderPassBuilder& a_builder)
+	{
+		if (const auto wait = FrameWaitBuffer())
+			(void)a_builder.ShaderResource(*wait, std::span<const org::SrvView>{});
 	}
 
 	void FrameValues::DeclareRowSetWrite(org::RenderPassBuilder& a_builder, Api::FrameRowSetId a_pool, std::uint32_t a_sets, RenderGraph::DeclaredRefs& a_out)
@@ -865,15 +878,10 @@ namespace SceneRenderer
 		s.RetireFieldOwners();
 	}
 
-	const org::async::KeptChunks<BindlessPlacement>* FrameValues::RowsIfDone(bool a_wait) const
+	const org::async::KeptChunks<BindlessPlacement>* FrameValues::RowsIfDone() const
 	{
 		auto& s = *impl;
-		if (!s.seq)
-			return nullptr;
-		if (a_wait)
-			for (auto finished = s.done.load(std::memory_order_acquire); finished < s.seq; finished = s.done.load(std::memory_order_acquire))
-				s.done.wait(finished, std::memory_order_acquire);
-		if (s.done.load(std::memory_order_acquire) < s.seq)
+		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq)
 			return nullptr;
 		return s.renderRows.get();
 	}
@@ -890,35 +898,18 @@ namespace SceneRenderer
 		return it != s.renderNewest->worlds.end() ? it->second.data() : nullptr;
 	}
 
-	bool FrameValues::ForwardRowsFilled(const std::vector<Direct::ForwardSortRow>* a_target) const
-	{
-		const auto& s = *impl;
-		// The producer wrote them before it stored done.
-		return a_target && s.seq && s.done.load(std::memory_order_acquire) >= s.seq && s.forwardRowsSeq == s.seq && s.forwardRowsTarget == a_target;
-	}
-
-	const org::async::KeptChunks<FrameValues::PaletteRow>* FrameValues::PalettesIfDone(bool a_wait) const
+	const org::async::KeptChunks<FrameValues::PaletteRow>* FrameValues::PalettesIfDone() const
 	{
 		auto& s = *impl;
-		if (!s.seq)
-			return nullptr;
-		if (a_wait)
-			for (auto finished = s.done.load(std::memory_order_acquire); finished < s.seq; finished = s.done.load(std::memory_order_acquire))
-				s.done.wait(finished, std::memory_order_acquire);
-		if (s.done.load(std::memory_order_acquire) < s.seq)
+		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq)
 			return nullptr;
 		return s.renderPalettes.get();
 	}
 
-	const org::async::KeptChunks<BindlessShading>* FrameValues::ShadingIfDone(bool a_wait) const
+	const org::async::KeptChunks<BindlessShading>* FrameValues::ShadingIfDone() const
 	{
 		auto& s = *impl;
-		if (!s.seq)
-			return nullptr;
-		if (a_wait)
-			for (auto finished = s.done.load(std::memory_order_acquire); finished < s.seq; finished = s.done.load(std::memory_order_acquire))
-				s.done.wait(finished, std::memory_order_acquire);
-		if (s.done.load(std::memory_order_acquire) < s.seq)
+		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq)
 			return nullptr;
 		return s.renderShading.get();
 	}

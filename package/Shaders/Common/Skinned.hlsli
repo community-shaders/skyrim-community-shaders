@@ -49,8 +49,9 @@ namespace Skinned
 	}
 #endif  // ORG_LATCHED_BONES
 
-#if defined(DCLF_BINDLESS)
-	// The same sums over rows fetched from DCLFPalettes at a per-object base. The rows are the engine's palette as it is, in absolute
+#if defined(DCLF_BINDLESS) || defined(SKINNED_OBJECT_PALETTES)
+	// The same sums over rows fetched from DCLFPalettes at a per-object base (SKINNED_OBJECT_PALETTES: the including shader declares
+	// DCLFPalettes). The rows are the engine's palette as it is, in absolute
 	// world space, so the pivot (the drawing camera's posAdjust) comes off each bone before the blend, as GetBoneTransformMatrix
 	// does.
 	// A bone index reads three rows, so it stays within the object's rows (DCLFBoneRows): a vertex never reads another block's rows.
@@ -82,7 +83,7 @@ namespace Skinned
 		}
 		return result;
 	}
-#endif  // DCLF_BINDLESS
+#endif  // DCLF_BINDLESS || SKINNED_OBJECT_PALETTES
 
 	float3x4 GetBoneTransformMatrix(float4 bonePositions[240], int4 boneIndices, float3 pivot, float4 boneWeights)
 	{

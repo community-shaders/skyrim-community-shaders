@@ -14,6 +14,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "SceneRenderer/EngineAccess/Family/FamilyClient.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
 
 #include "Globals.h"
 #include "EnginePorts/Buffers/EngineBuffers.h"
@@ -45,6 +46,8 @@
 #include <atomic>
 #include <cstring>
 #include <format>
+#include <memory>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -82,6 +85,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			// One per instance, so that a later menu scene of the frame keeps what the earlier ones committed.
 			std::array<Family::RunDraws<Run>, kMenuScenePlaces> draws;
 			std::uint32_t instances = 1;
+			bool objectRows = false;  // its draws may read scene objects by slot (ReadsObjectRows)
 			// A committed run drew into the back buffer. Its first execution is logged once.
 			std::atomic<bool> backBufferCommitted{ false };
 			std::atomic<bool> backBufferLogged{ false };
@@ -152,6 +156,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				bindings.inputs = client->inputs.Declare(a_builder);
 				// A geometry's buffer may be a chunk of the engine's dynamic ring.
 				::RenderGraph::Engine::Buffers::DeclareRingRead(a_builder);
+				if (client->objectRows)
+					FrameValues::Get().DeclareReadsBySlot(a_builder);
 				return bindings;
 			}
 
@@ -260,6 +266,14 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			return {};
 		}
 
+		/** @brief ProgramKey::variant's defines for Effect: EFFECT_ORG_OBJECT_ROWS for kEffectObjectRowsVariant. */
+		Family::Defines EffectVariantDefines(std::uint32_t a_variant)
+		{
+			if (a_variant == kEffectObjectRowsVariant)
+				return { { L"EFFECT_ORG_OBJECT_ROWS", L"" } };
+			return {};
+		}
+
 		/** @brief Render-thread state. */
 		struct DrawsState
 		{
@@ -277,7 +291,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			Family::EngineDrawPrograms effect{ "menu scenes (Effect)", { .source = "Effect.hlsl",
 																		   .languageVersion = L"2018",
 																		   .constantWords = ShaderBindings::Words<UtilityBlock>(),
-																		   .shaderType = static_cast<std::uint32_t>(RE::BSShader::Type::Effect) } };
+																		   .shaderType = static_cast<std::uint32_t>(RE::BSShader::Type::Effect),
+																		   .variantDefines = &EffectVariantDefines } };
 			// The local map's water (technique LOD), with the menu scenes' push block (WATER_ORG_SCENE).
 			Family::EngineDrawPrograms water{ "menu scenes (Water)", { .source = "Water.hlsl",
 																		 .constantWords = ShaderBindings::Words<UtilityBlock>(),
@@ -335,6 +350,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 			auto client = std::make_shared<Client>();
 			client->view = a_view;
 			client->instances = a_view == View::MenuColour ? kMenuScenePlaces : 1;
+			client->objectRows = ReadsObjectRows(a_view);
 			client->id = std::string("cs.menu-scenes.") + NameOf(a_view);
 			// The world's membranes draw into the world's targets. Every other view is in the UI stage, after the upscale, where kMAIN and
 			// its depth are the display pair's.
@@ -567,6 +583,11 @@ namespace DCLF::Features::MenuViews::Scenes
 		if (a_view == View::WorldMembrane)
 			return kWorldTargets;
 		return kMenuTargets;
+	}
+
+	bool ReadsObjectRows(View a_view)
+	{
+		return a_view == View::WorldMembrane;
 	}
 
 	std::uint32_t SegmentOf(View a_view)
