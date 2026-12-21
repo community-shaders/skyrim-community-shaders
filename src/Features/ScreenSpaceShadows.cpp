@@ -64,10 +64,10 @@ void ScreenSpaceShadows::DrawSettings()
 		ImGui::Combo(T(TKEY("local_contact_quality"), "Quality"), &localContact.LocalContactQuality, qualities, 3);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_quality_tooltip"), "Number of depth samples along each ray: 8, 12 or 20."));
-		ImGui::SliderFloat(T(TKEY("local_contact_length"), "Trace Length"), &localContact.LocalContactLength, 8.0f, 128.0f, "%.0f");
+		ImGui::SliderFloat(T(TKEY("local_contact_length"), "Trace Length"), &localContact.LocalContactLength, 8.0f, 512.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_length_tooltip"), "How far each ray travels toward the light, in game units."));
-		ImGui::SliderFloat(T(TKEY("local_contact_thickness"), "Thickness"), &localContact.LocalContactThickness, 2.0f, 64.0f, "%.0f");
+		ImGui::SliderFloat(T(TKEY("local_contact_thickness"), "Thickness"), &localContact.LocalContactThickness, 2.0f, 256.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_thickness_tooltip"), "Assumed thickness of occluders, in game units. Thinner values let rays pass behind thin objects."));
 		ImGui::SliderFloat(T(TKEY("local_contact_strength"), "Strength"), &localContact.LocalContactStrength, 0.0f, 1.0f);
