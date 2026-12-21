@@ -16,9 +16,16 @@ at = "previous"
 frames = 60
 do = "lockpick"
 
+# Out of combat the game opens its Lockpicking tutorial over the lock.
 [[steps]]
 at = "previous"
 frames = 150
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
 do = "shot"
 arg = "lockpick"
 
