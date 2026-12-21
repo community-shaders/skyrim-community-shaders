@@ -158,10 +158,12 @@ void DoF::DrawSettings()
 		ImGui::TextUnformatted(T("feature.post_processing.do_f.auto_focus_desc", "Focus on whatever is under the focus point. When off, Manual Focus sets the distance."));
 
 	if (settings.AutoFocus) {
-		const SceneWidgetInterceptor::ProxyScope proxy(&settings.FocusCoord, 1.0f);
-		ImGui::SliderFloat2(T("feature.post_processing.do_f.focus_point", "Focus Point"), autoFocusCoord, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T("feature.post_processing.do_f.focus_point_desc", "Screen position auto focus measures, from the top-left (0, 0) to the bottom-right (1, 1)."));
+		{
+			const SceneWidgetInterceptor::ProxyScope proxy(&settings.FocusCoord, 1.0f);
+			ImGui::SliderFloat2(T("feature.post_processing.do_f.focus_point", "Focus Point"), autoFocusCoord, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted(T("feature.post_processing.do_f.focus_point_desc", "Screen position auto focus measures, from the top-left (0, 0) to the bottom-right (1, 1)."));
+		}
 		ImGui::Checkbox(T("feature.post_processing.do_f.gameplay_focus", "Gameplay Focus"), &settings.GameplayFocus);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted(T("feature.post_processing.do_f.gameplay_focus_desc", "Focus on what fills most of an area around the focus point, so a branch or a passing object cannot grab the focus. Not used by Target Focus or the Cinematic Camera."));
@@ -336,7 +338,7 @@ void DoF::DrawDebugSection()
 		Util::DrawDebugValueRows("##DoFFocusRows", {
 													   { T("feature.post_processing.do_f.debug_distance", "Distance"), Util::DebugNum(debugDistance) },
 													   { T("feature.post_processing.do_f.debug_focus_plane", "Focus Plane"), Util::DebugNum(debugFocusPlane) },
-													   { T("feature.post_processing.do_f.debug_player_distance", "Player Distance"), Util::DebugNum(debugPlayerDistance) },
+													   { T("feature.post_processing.do_f.debug_player_distance", "Player Distance"), debugPlayerDistance ? Util::DebugNum(*debugPlayerDistance) : std::string("-") },
 												   });
 	}
 
@@ -741,6 +743,7 @@ bool DoF::EnsurePostSmoothingTargets(const D3D11_TEXTURE2D_DESC& colorDesc)
 
 void DoF::Draw(TextureInfo& inout_tex)
 {
+	debugPlayerDistance.reset();
 	if (!owner)
 		return;
 
@@ -901,9 +904,10 @@ void DoF::Draw(TextureInfo& inout_tex)
 
 	PlayerCapsule playerCapsule;
 	if (gameplayFocus) {
-		if (renderSettings.IgnorePlayer && IsFollowCamera())
+		if (renderSettings.IgnorePlayer && IsFollowCamera()) {
 			playerCapsule = GetPlayerCapsule();
-		debugPlayerDistance = Util::Units::GameUnitsToMeters(playerCapsule.base.z);
+			debugPlayerDistance = Util::Units::GameUnitsToMeters(playerCapsule.base.z);
+		}
 		if (transitionSpeed < 1.0f) {
 			const float frameSeconds = std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, kMaxFocusFrameSeconds);
 			transitionSpeed = 1.0f - std::pow(1.0f - transitionSpeed, frameSeconds * kFocusReferenceFPS);

@@ -4,6 +4,7 @@
 #include "PostProcessFeature.h"
 
 #include <array>
+#include <optional>
 #include <chrono>
 
 struct DoF : public PostProcessFeature
@@ -166,7 +167,7 @@ struct DoF : public PostProcessFeature
 	unsigned focusFrame = ~0u;
 	float debugDistance = 0.0f;
 	float debugFocusPlane = 0.0f;
-	float debugPlayerDistance = 0.0f;
+	std::optional<float> debugPlayerDistance;  ///< Set only on frames that measured the player.
 	uint currentRef = 0;
 
 private:

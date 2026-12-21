@@ -376,7 +376,11 @@ float4 PerformFullFragmentGaussianBlur(Texture2D source, float2 texcoord, uint2 
 
 static const uint FOCUS_GRID = 9;
 static const uint FOCUS_SAMPLES = FOCUS_GRID * FOCUS_GRID;
-// Share of the focus area a new surface must cover before it takes the focus.
+// The focus is pulled to the middle band of distances in the area: between the distance with
+// FOCUS_TAKEOVER of the area at or beyond it and the one with 1 - FOCUS_TAKEOVER, onto the edge
+// closer to the current focus. A surface filling more than FOCUS_TAKEOVER always takes the focus; a
+// smaller one only when it sits in the middle of the distances in view. Shares are of the area
+// outside the player, so the player standing in the area cannot stop the focus from moving.
 static const float FOCUS_TAKEOVER = 0.55f;
 // Share of the focus area that must be free of the player for its distance to be trusted.
 static const float FOCUS_MIN_FREE = 0.1f;
@@ -408,8 +412,8 @@ bool IsPlayer(float2 uv, float depthKM)
 }
 
 // Finds the distance that covers most of a round area, as 1 / km so near and far blur weigh alike.
-// A surface has to cover FOCUS_TAKEOVER of the area to replace the one in focus, so thin or passing
-// objects do not. Returns false when the player covers nearly all of it.
+// Thin or passing objects at the near or far end of the view cannot pull the focus (see FOCUS_TAKEOVER).
+// Returns false when the player covers nearly all of it.
 bool MeasureFocusArea(float radius, float previous, out float result)
 {
 	float values[FOCUS_SAMPLES];
