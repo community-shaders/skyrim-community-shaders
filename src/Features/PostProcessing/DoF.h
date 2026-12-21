@@ -18,6 +18,9 @@ struct DoF : public PostProcessFeature
 		bool AutoFocus = true;
 		float TransitionSpeed = 0.5f;
 		float2 FocusCoord = float2(0.5f, 0.5f);
+		bool GameplayFocus = false;
+		float FocusAreaSize = 0.2f;  // radius as a fraction of the screen height
+		bool IgnorePlayer = true;
 		float ManualFocusPlane = 0.4f;
 		float FocalLength = 50.0f;
 		float FNumber = 5.6f;
@@ -79,8 +82,14 @@ struct DoF : public PostProcessFeature
 		float BokehBladeRoundness;
 		float ProceduralBokehAreaScale;
 		float SensorWidthMM;
+		float3 PlayerBase;
+		float PlayerRadius;
+		float3 PlayerTop;
+		float FocusAreaSize;
+		float2 ViewTan;
+		float2 pad;
 	};
-	static_assert(sizeof(DoFCB) == 128, "DoFCB must match the cbuffer layout in dof.cs.hlsl");
+	static_assert(sizeof(DoFCB) == 176, "DoFCB must match the cbuffer layout in dof.cs.hlsl");
 
 	eastl::unique_ptr<ConstantBuffer> dofCB = nullptr;
 	eastl::unique_ptr<StructuredBuffer> proceduralBokehSamples = nullptr;
@@ -157,6 +166,7 @@ struct DoF : public PostProcessFeature
 	unsigned focusFrame = ~0u;
 	float debugDistance = 0.0f;
 	float debugFocusPlane = 0.0f;
+	float debugPlayerDistance = 0.0f;
 	uint currentRef = 0;
 
 private:
