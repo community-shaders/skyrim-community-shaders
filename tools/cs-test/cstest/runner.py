@@ -10,7 +10,7 @@ import signal
 import time
 from pathlib import Path
 
-from . import capturecutout, capturedrawn, collect, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
+from . import capturecutout, capturedrawn, collect, cursor as cursor_mod, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
 from .paths import CONFIG_DIR, DATA_DIR, DXVK_LOG_FILES, LOG_FILE, STATUS_FILE
@@ -264,11 +264,12 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
             return final, status
 
 
-def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None, cutout=None):
+def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None, cutout=None, cursor=None):
     """The harness's own checks, after a passed run: the CPUs CS's scheduler sized itself for (cpus: the run's affinity, else
     the machine's), shots on disk, forbidden log lines, the milestone reached, the graph frames, the reference shots (refs,
     from shotref.check_run), the bursts (from flicker.check_run), the capture's drawn objects (drawn, from
-    capturedrawn.check_run), the capture's alpha-tested objects (cutout, from capturecutout.check_run) and the census's limits (sched, from sched.evaluate:
+    capturedrawn.check_run), the capture's alpha-tested objects (cutout, from capturecutout.check_run), the cursor and
+    the focus (cursor, from cursor.check_run) and the census's limits (sched, from sched.evaluate:
     inconclusive when only CPU-load limits broke while other processes saturated the CPUs)."""
     if final.outcome != "passed":
         return final
@@ -303,6 +304,8 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
         return Final("failed", "; ".join(drawn["failures"]) + " (harness)", "harness")
     if cutout and cutout.get("failures"):
         return Final("failed", "; ".join(cutout["failures"]) + " (harness)", "harness")
+    if cursor and cursor.get("failures"):
+        return Final("failed", "; ".join(cursor["failures"]) + " (harness)", "harness")
     if held and held.get("failures"):
         return Final("failed", "; ".join(held["failures"]) + " (harness)", "harness")
     if sched and sched.get("failures"):
@@ -565,11 +568,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         contract["env"] = {k: v.replace("<root>", str(paths.root)) if isinstance(v, str) else v for k, v in contract["env"].items()}
         # Frame generation and HDR's composite stop while another process has the foreground (Upscaling::IsWindowUnusable). A
         # background run never takes the foreground, so this switch keeps them. Configs that test the unfocused window set it to 0.
-        # A background run leaves the mouse to the person at the machine: the input thread never confines the cursor to the game's
-        # window, even when the new window takes the foreground.
+        # A background run leaves the focus and the mouse to the person at the machine: the game's window opens behind the others and
+        # stays there until it is clicked. cursor.check_run fails a run that did otherwise.
         if background:
             contract["env"].setdefault("CS_UPSCALE_UNFOCUSED", "1")
-            contract["env"].setdefault("CS_INPUT_NO_CLIP", "1")
+            contract["env"].setdefault("CS_WINDOW_BACKGROUND", "1")
         manifest = load_manifest(paths, stage)
         (run_dir / "resolved.json").write_text(json.dumps({**contract, "harness": harness, "stage": manifest, "lab": lab_info}, indent=2), encoding="utf-8")
         active = lab_mod.write_active(paths, run_id, harness["label"], slot, claim.numbers)
@@ -678,11 +681,17 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     drawn = capturedrawn.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     held = holders_mod.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     cutout = capturecutout.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
+    # Whatever the outcome: a run that crashed can have taken the focus too.
+    cursor = cursor_mod.check_run(contract, harness, run_dir, background)
+    for failure in cursor["failures"]:
+        log(failure)
+    if not cursor["checked"]:
+        log(f"cursor: {cursor['reason']}")
     cpu = watch.cpu.result() if watch.cpu else None
     sched = census_result(run_dir, harness, cpu, log) if watch.census else None
     watch.census = None
     if not harness.get("cs_off"):
-        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes, drawn, held, cutout)
+        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes, drawn, held, cutout, cursor)
     scan = collect.scan_log(run_dir / LOG_FILE)
     fault = ((status or {}).get("fault") or {}).get("address") or scan["fault_address"]
     shots = collect.shots_in(run_dir)
@@ -737,6 +746,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "flicker_scope": scopes,
         "capture_drawn": drawn,
         "capture_cutout": cutout,
+        "cursor": cursor,
         "holders": held,
         "detectors": detected,
         "first_error": scan["first_error"] or (status or {}).get("last_error", ""),

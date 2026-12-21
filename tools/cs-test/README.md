@@ -745,6 +745,7 @@ goes into every slot's `SKSE\Plugins`. It loads first, since SKSE loads plugins 
   files, and the other plugins' logs stay in the slot. SKSE's own `skse64.log` and `skse64_loader.log` are opened before any plugin
   loads, so they still go to the user's Documents.
 - Without `CS_TEST_LAB_HOME` it stops the game and writes `CSTestLab-error.txt` beside itself; the run's reason quotes it.
+- It records what the game does to the cursor and the focus (see "The cursor and the focus").
 - It writes `home\cs-test-lab.json` when it loads, at kPostLoad and at kDataLoaded.
 
 It is not part of Community Shaders: a run may stage another branch or an old revision, and those would lack it.
@@ -756,6 +757,14 @@ so no other game runs beside it: `run.exclusive = true` (the perf and VRAM confi
 `lab\frame-gen.lock`, so only one goes at a time: two games that present generated frames at once hang each other in AMD's driver. A guest run takes
 `lab\guest.lock` in the same way, as two guest games side by side can hang the GPU too; a guest run beside a native or D3D11 one is fine.
 Only an exclusive run focuses its game, and not with `CS_TEST_BACKGROUND=1`.
+
+**The cursor and the focus.** The machine's user keeps both while a background run plays. The game itself sees to it
+(`src/Input/CursorGate.h`, in normal play too): it acts on the cursor and reads the keyboard and mouse only while its window has the focus. Steps that inject input work all the same. The lab helper records each
+kind of call that confines, moves, hides or captures the cursor, or changes the focus, with the module and offset that made it, in the
+run folder's `CSTestLab-cursor.jsonl`. It sees what gets through to Windows, not what the game held back (the log's `[Cursor]` lines).
+A background run fails when its window became the foreground window without the user's click or key, or when it touched the cursor
+or acquired the keyboard or mouse while unfocused (it would act on what the user types elsewhere); the reason names the caller. `result.json`'s `cursor` has the counts. Runs with CS off, with
+`CS_WINDOW_BACKGROUND=0` or with a `window foreground` step are recorded but not failed. A stage built without the gate fails.
 
 **Power.** A run keeps the system awake but lets the displays sleep: perf-taa runs at the same frame rate with the monitors
 off. Community Shaders asks for the display while its window has focus; the lab helper drops that request.
@@ -853,7 +862,8 @@ the same ones: `hold.json` (the hold and the queue, written with a temporary fil
 4. Waits for the launch lock, then starts `skse64_loader.exe` in the slot with `CS_TEST_LAB_HOME` and `SteamAppId`. Steam must be
    running. It keeps the system awake (see Power). It sets `CS_UPSCALE_UNFOCUSED=1` unless the config sets it, except for a focused exclusive
    run: frame generation and HDR's composite stop while another process has the foreground. `tabout` sets it to 0 to test the
-   unfocused window. On the same runs it sets `CS_INPUT_NO_CLIP=1`, so the game never confines the cursor to its window.
+   unfocused window. On the same runs it sets `CS_WINDOW_BACKGROUND=1`: the game's window opens behind the others without taking
+   the focus, until you click it or choose it in the task bar. See "The cursor and the focus".
 5. Watches the slot's `CommunityShaders-Test.status.json` and the slot's game, found by its image path, until an outcome: the
    game's own, or `never-launched`, `crashed`, `never-loaded`, `hang` (a stalled status file) or `timeout`. The launch lock goes
    at the helper's kPostLoad. The game reports `no-progress` for a native run with a `mark` step whose render thread never ran

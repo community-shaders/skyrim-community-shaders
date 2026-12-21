@@ -8,11 +8,14 @@
 //   INIs, plugins.txt, saves and the plugins' logs then stay in the slot.
 // - Community Shaders keeps the display on while its window has focus, for players with a controller. Nobody watches a lab
 //   game, so SetThreadExecutionState drops the display part of every request. CS_TEST_KEEP_DISPLAY_ON=1 lets it through.
+// - It records what the process does to the mouse cursor and the window focus (CursorWatch.h), which cs-test checks after the run.
 // - It writes <home>\cs-test-lab.json when it has loaded, at kPostLoad and at kDataLoaded. cs-test starts the next game only
 //   after that, because CommonLib's shared Address Library table fails when two games fill it at once.
 //
 // Plain Win32 and Detours, no CommonLib: it must not use the shared table itself, and it must load before every other
 // plugin ("!" sorts first; SKSE loads plugins in directory order).
+
+#include "CursorWatch.h"
 
 #include <Windows.h>
 #include <ShlObj.h>
@@ -150,7 +153,7 @@ namespace
 		std::string hooks;
 		for (const auto& name : g_hooked)
 			hooks += (hooks.empty() ? "\"" : ", \"") + name + "\"";
-		char text[2048];
+		char text[4096];
 		std::snprintf(text, sizeof(text), "{\"pid\": %lu, \"phase\": \"%s\", \"home\": \"%s\", \"hooks\": [%s], \"answered\": %ld}\n", GetCurrentProcessId(), a_phase,
 			JsonText(g_home).c_str(), hooks.c_str(), g_answered.load());
 		const std::wstring path = g_home + L"\\cs-test-lab.json";
@@ -326,6 +329,17 @@ namespace
 		g_hooked.emplace_back(a_name);
 	}
 
+	// CursorWatch's detours. A null module means a_real already holds the function.
+	void AttachAny(void** a_real, void* a_hook, const wchar_t* a_module, const char* a_name)
+	{
+		if (a_module)
+			*a_real = Resolve<void*>(a_module, a_name);
+		const LONG error = DetourAttach(a_real, a_hook);
+		if (error != NO_ERROR)
+			Fatal(std::string("DetourAttach(") + a_name + ") failed: " + std::to_string(error));
+		g_hooked.emplace_back(a_name);
+	}
+
 	std::wstring Environment(const wchar_t* a_name)
 	{
 		const DWORD size = GetEnvironmentVariableW(a_name, nullptr, 0);
@@ -351,6 +365,7 @@ namespace
 		Attach(g_getSpecialFolderPathW, &SHGetSpecialFolderPathWHook, L"shell32.dll", "SHGetSpecialFolderPathW");
 		if (Environment(L"CS_TEST_KEEP_DISPLAY_ON") != L"1")
 			Attach(g_setThreadExecutionState, &SetThreadExecutionStateHook, L"kernel32.dll", "SetThreadExecutionState");
+		CursorWatch::Attach(g_logPath.substr(0, g_logPath.find_last_of(L'\\') + 1) + L"CSTestLab-cursor.jsonl", &AttachAny);
 		const LONG error = DetourTransactionCommit();
 		if (error != NO_ERROR)
 			Fatal("DetourTransactionCommit failed: " + std::to_string(error));
@@ -436,6 +451,7 @@ extern "C"
 		}
 		g_logPath = skse + L"\\CSTestLab.log";
 		InstallHooks();
+		CursorWatch::Start();
 		std::string hooks;
 		for (const auto& name : g_hooked)
 			hooks += (hooks.empty() ? "" : ", ") + name;
