@@ -316,8 +316,8 @@ namespace SceneRenderer
 							latch.minCasterRadius = radius;
 						}
 					latch.viewBits = ShadowViewBits(view.modeIndex, view.sunView);
-					// The cascades drop the casters the frame's hooks excluded. The volumetric copy draws only its own class.
-					if (view.sunView && !view.casterClass)
+					// The cascades and their volumetric copies drop the casters the frame's hooks excluded.
+					if (view.sunView)
 						latch.viewExcludedFeatureBits = Extensions::FrameSunCasterExclusions();
 					// A focus view draws only its target's members. The latch stores root + 1, and an unlisted target draws nothing.
 					if (view.focus) {
