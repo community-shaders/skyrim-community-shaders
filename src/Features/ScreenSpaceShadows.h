@@ -43,7 +43,7 @@ public:
 	/** @brief Half-resolution contact shadows for clustered local lights, one importance-sampled light per pixel per frame (the sun stays on Bend). */
 	struct LocalContactSettings
 	{
-		bool LocalContactEnable = false;  ///< Off by default: GPU-heavy.
+		bool LocalContactEnable = true;  ///< Scales with quality; Low is the cheap setting.
 		int LocalContactQuality = 1;      ///< 0 Low (8 steps), 1 Medium (12), 2 High (20).
 		float LocalContactLength = 48.0f;
 		float LocalContactThickness = 20.0f;
