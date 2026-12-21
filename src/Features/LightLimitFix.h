@@ -74,10 +74,10 @@ public:
 		PortalStrict = (1 << 0),
 		Shadow = (1 << 1), /**< Has an engine shadow mask channel (shadowMaskIndex). */
 		Simple = (1 << 2),
-		ShadowCaster = (1 << 3), /**< Is a BSShadowLight, whether or not it has shadow data this frame. */
-		LocalShadow = (1 << 4),  /**< Has a cached local shadow slice (localShadowIndex). */
-		Lightning = (1 << 5),    /**< Current-frame source; excluded from fog's light history. */
-		NoWater = (1 << 6),      /**< BSLight::affectWater is off, so water skips it. */
+		ShadowCaster = (1 << 3),   /**< Is a BSShadowLight, whether or not it has shadow data this frame. */
+		LocalShadow = (1 << 4),    /**< Has a cached local shadow slice (localShadowIndex). */
+		Lightning = (1 << 5),      /**< Current-frame source; excluded from fog's light history. */
+		NoWater = (1 << 6),        /**< BSLight::affectWater is off, so water skips it. */
 		PlayerAttached = (1 << 7), /**< Under the player's 3D (a held torch); contact shadows ignore the player's body for it. */
 
 		Initialised = (1 << 8),
