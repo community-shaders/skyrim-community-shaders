@@ -1,21 +1,13 @@
 // Screen-space contact shadows for clustered local lights. Shadow-mapped lights are traced only a short
 // way (SHADOW_MAPPED_REACH), which closes the gap their depth bias leaves at contact points (chair legs on a floor).
-// main: each texel draws a fixed number of candidate lights from its cluster, picks one in proportion to its
-// contribution (resampled importance sampling over a weighted reservoir) and traces only that light, so the cost
-// does not grow with the light count. The picked light's occlusion estimates the contribution-weighted mean
-// occlusion; aiming at a random point on the light gives soft edges.
-// Temporal: accumulates main's estimate over frames, after clamping the reprojected history to the current
-// neighbourhood so shadows of moving actors do not leave trails on the static surfaces under them.
-// Blur: filters the accumulated result for lighting; the history stays unblurred.
-// DETERMINISTIC (Medium and High quality) replaces the random estimate and Temporal: main traces every light with a
-// meaningful share of the contribution, and takes its penumbra and step offsets from a 4x4 pattern fixed to the
-// screen. Blur averages exactly one period of that pattern, so the result is clean within a single frame.
-// FULL_RES (High, with DETERMINISTIC) runs at full instead of half resolution.
-// Output (R16G16B16A16_FLOAT, DETERMINISTIC R16G16_FLOAT): r = occlusion, g = linear view depth (0 = sky), b = history length in frames (0 from main).
+// main: traces every light with a meaningful share of the pixel's local lighting and stores the contribution-weighted
+// mean occlusion. Penumbra and step offsets come from a 4x4 pattern fixed to the screen.
+// Blur: averages exactly one period of that pattern, so the result is clean within a single frame, without history.
+// FULL_RES (High quality) runs at full instead of half resolution; Low shortens the step count and raises the share.
+// Output (R16G16_FLOAT): r = occlusion, g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
 
 #include "Common/FrameBuffer.hlsli"
-#include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 #include "LightLimitFix/LightLimitFix.hlsli"
 #include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
@@ -25,9 +17,8 @@ Texture2D<float> DepthTexture : register(t0);
 #else
 Texture2D<unorm float> DepthTexture : register(t0);
 #endif
-Texture2D<float4> History : register(t1);  // Temporal: previous accumulated result
-Texture2D<float4> Input : register(t2);    // Temporal: main's estimate; Blur: this frame's accumulated result
-RWTexture2D<float4> Output : register(u0);
+Texture2D<float2> Input : register(t1);  // Blur: main's result
+RWTexture2D<float2> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
 {
@@ -37,12 +28,12 @@ cbuffer LocalContactCB : register(b1)
 	float LengthScale;     // Multiplies the light-radius-based trace length
 	float ThicknessScale;  // Multiplies the depth-based occluder thickness
 	float Strength;
-	float TemporalBlend;  // Upper bound on the history weight
-	uint HistoryValid;    // 0 when the pass did not run last frame
-	uint2 pad;
+	// A light is traced only above this share of the summed contribution, which bounds the rays per pixel. Its occlusion
+	// fades in up to twice the share so a light crossing the bound does not pop.
+	float TraceShareMin;
+	uint3 pad;
 };
 
-static const uint CANDIDATE_COUNT = 8;  // lights scored per texel; a cluster at or below this is scored in full
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
 static const float MAX_DISTANCE = 4096.0;
 static const float FADE_START = 3072.0;
@@ -50,10 +41,6 @@ static const float FADE_START = 3072.0;
 // depth bias grow with that distance, and at least a few units.
 static const float SHADOW_MAPPED_REACH = 0.1;
 static const float SHADOW_MAPPED_REACH_MIN = 16.0;
-// DETERMINISTIC traces a light only above this share of the summed contribution, which bounds the rays per pixel. Its
-// occlusion fades in up to the second value so a light crossing the bound does not pop.
-static const float TRACE_SHARE_MIN = 0.05;
-static const float TRACE_SHARE_FULL = 0.1;
 
 float2 RenderSize()
 {
@@ -63,11 +50,6 @@ float2 RenderSize()
 float2 ClipToUV(float4 clip)
 {
 	return float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
-}
-
-float Random01(inout uint state)
-{
-	return float(Random::pcg(state) >> 8) * (1.0 / 16777216.0);
 }
 
 // 4x4 Bayer index, 0-15.
@@ -133,12 +115,10 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	float previousDelta = -1.0;
 	float previousSceneZ = clipStart.w;
 	uint steps = StepCount;
-#if defined(DETERMINISTIC)
 	// The widest t^2 step covers about 2 / steps of the ray, so more steps than twice its length in pixels would
 	// only read the same depth texels again.
 	if (clipEnd.w > 0.0)
 		steps = clamp(uint(2.0 * min(length((ClipToUV(clipEnd) - ClipToUV(clipStart)) * RenderSize()), 1024.0)) + 1u, 4u, StepCount);
-#endif
 	[loop] for (uint i = 0; i < steps; i++)
 	{
 		float t = (float(i) + noise) / float(steps);
@@ -204,13 +184,8 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 
 #if defined(FULL_RES)
 	int2 pixel = int2(id);
-#elif defined(DETERMINISTIC)
-	int2 pixel = int2(id * 2);
 #else
-	// Full-resolution pixel under this half texel; the 2x2 quad is sampled in a rotating corner for temporal coverage.
-	uint2 corner = uint2(SharedData::FrameCount & 1u, (SharedData::FrameCount >> 1) & 1u);
-	int2 pixel = int2(id * 2 + corner);
-	uint rng = Random::pcg3d(uint3(id, SharedData::FrameCount)).x;
+	int2 pixel = int2(id * 2);
 #endif
 	float depth = DepthTexture.Load(int3(pixel, 0));
 	float occlusion = 0.0;
@@ -229,7 +204,6 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 			LightLimitFix::LightGrid grid = LightLimitFix::lightGrid[clusterIndex];
 			float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START));
 			float total = 0.0;
-#if defined(DETERMINISTIC)
 			[loop] for (uint s = 0; s < grid.lightCount; s++)
 				total += ScoreLight(LightLimitFix::lights[LightLimitFix::lightList[grid.offset + s]], position, normal);
 
@@ -240,124 +214,25 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 			{
 				LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[grid.offset + c]];
 				float share = ScoreLight(light, position, normal) / max(total, 1e-20);
-				[branch] if (share > TRACE_SHARE_MIN)
-					occlusion += share * saturate((share - TRACE_SHARE_MIN) / (TRACE_SHARE_FULL - TRACE_SHARE_MIN)) * TraceLightDisc(light, position, normal, viewZ, disc, noise);
+				[branch] if (share > TraceShareMin)
+					occlusion += share * saturate(share / TraceShareMin - 1.0) * TraceLightDisc(light, position, normal, viewZ, disc, noise);
 			}
 			occlusion *= Strength * fade;
-#else
-			// Weighted reservoir over the candidates: each replaces the pick with probability weight / running total.
-			// Candidates are drawn uniformly, so equal weights per candidate keep the pick proportional to the score.
-			const bool scoreAll = grid.lightCount <= CANDIDATE_COUNT;
-			const uint candidates = scoreAll ? grid.lightCount : CANDIDATE_COUNT;
-			uint picked = 0xFFFFFFFFu;
-			[loop] for (uint c = 0; c < candidates; c++)
-			{
-				uint slot = scoreAll ? c : min(uint(Random01(rng) * grid.lightCount), grid.lightCount - 1);
-				uint lightIndex = LightLimitFix::lightList[grid.offset + slot];
-				float score = ScoreLight(LightLimitFix::lights[lightIndex], position, normal);
-				if (score <= 0.0)
-					continue;
-				total += score;
-				if (Random01(rng) * total < score)
-					picked = lightIndex;
-			}
-
-			[branch] if (picked != 0xFFFFFFFFu)
-			{
-				float2 disc = float2(Random01(rng), Random01(rng));
-				occlusion = Strength * fade * TraceLightDisc(LightLimitFix::lights[picked], position, normal, viewZ, disc, Random01(rng));
-			}
-#endif
 		}
 	}
 
-	Output[id] = float4(occlusion, storedDepth, 0.0, 0.0);
+	Output[id] = float2(occlusion, storedDepth);
 }
 
-// History is clipped to mean +- HISTORY_CLIP_SIGMA standard deviations of main's estimate over a 5x5 neighbourhood
-// at matching depth. A neighbourhood that is fully lit (or fully shadowed) this frame has no spread, so a shadow that
-// moved away is dropped at once; noisy penumbrae have a wide spread and keep their history.
-static const int CLIP_RADIUS = 2;
-static const float HISTORY_CLIP_SIGMA = 1.5;
-
-[numthreads(8, 8, 1)] void Temporal(uint2 id : SV_DispatchThreadID) {
-	if (any(float2(id) >= OutputSize))
-		return;
-	float4 center = Input.Load(int3(id, 0));
-	float occlusion = center.x;
-	float historyLength = 0.0;
-
-	[branch] if (center.y > 0.0 && HistoryValid != 0)
-	{
-		float2 moments = 0.0;
-		float weight = 0.0;
-		[unroll] for (int y = -CLIP_RADIUS; y <= CLIP_RADIUS; y++)
-		{
-			[unroll] for (int x = -CLIP_RADIUS; x <= CLIP_RADIUS; x++)
-			{
-				float4 value = Input.Load(int3(clamp(int2(id) + int2(x, y), 0, int2(OutputSize) - 1), 0));
-				float w = ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y);
-				moments += float2(value.x, value.x * value.x) * w;
-				weight += w;
-			}
-		}
-		moments /= weight;  // the centre always has weight 1
-		float spread = HISTORY_CLIP_SIGMA * sqrt(max(moments.y - moments.x * moments.x, 0.0));
-
-		// Same full-resolution pixel main traced this frame.
-		uint2 corner = uint2(SharedData::FrameCount & 1u, (SharedData::FrameCount >> 1) & 1u);
-		int2 pixel = int2(id * 2 + corner);
-		float4 world = mul(FrameBuffer::CameraViewProjInverse, PixelToNDC(pixel, DepthTexture.Load(int3(pixel, 0))));
-		float3 position = world.xyz / world.w;
-
-		// Reproject the previous frame's estimate: bilinear over the four nearest history texels, each kept only where
-		// its depth matches (disocclusion, moving actors). The history weight ramps up with the surviving history
-		// length, so newly revealed areas converge quickly instead of waiting on a fixed blend.
-		float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered,
-			float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
-		float2 previousUV = ClipToUV(previousClip);
-		[branch] if (previousClip.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
-		{
-			float2 p = previousUV * (FullSize * FrameBuffer::DynamicResolutionParams1.zw) * 0.5 - 0.5;
-			int2 base = int2(floor(p));
-			float2 f = p - float2(base);
-			float3 sum = 0.0;  // occlusion, history length, weight
-			[unroll] for (int i = 0; i < 4; i++)
-			{
-				int2 o = int2(i & 1, i >> 1);
-				float4 h = History.Load(int3(clamp(base + o, 0, int2(OutputSize) - 1), 0));
-				float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * ScreenSpaceShadows::LocalContactDepthWeight(h.y, previousClip.w);
-				sum += float3(h.x, h.z, 1.0) * w;
-			}
-			[branch] if (sum.z > 0.25)
-			{
-				float previousLength = sum.y / sum.z;
-				float history = clamp(sum.x / sum.z, moments.x - spread, moments.x + spread);
-				float blend = min(TemporalBlend, previousLength / (previousLength + 1.0));
-				occlusion = lerp(occlusion, history, blend);
-				historyLength = min(previousLength + 1.0, 32.0);
-			}
-		}
-	}
-
-	Output[id] = float4(occlusion, center.y, historyLength, 0.0);
-}
-
-// Depth-aware blur of the result for lighting. Low quality: 3x3, as one ray per texel is noisy even after
-// accumulation. DETERMINISTIC: 5x5 with half-weight borders, so each axis sums 4 texels and every value of the 4x4
-// pattern counts equally.
-#if defined(DETERMINISTIC)
+// Depth-aware blur of the result for lighting: 5x5 with half-weight borders, so each axis sums 4 texels and every value
+// of the 4x4 pattern counts equally.
 static const int BLUR_RADIUS = 2;
 static const float BLUR_WEIGHTS[BLUR_RADIUS + 1] = { 1.0, 1.0, 0.5 };
-#else
-static const int BLUR_RADIUS = 1;
-static const float BLUR_WEIGHTS[BLUR_RADIUS + 1] = { 1.414214, 0.707107 };
-#endif
 
 [numthreads(8, 8, 1)] void Blur(uint2 id : SV_DispatchThreadID) {
 	if (any(float2(id) >= OutputSize))
 		return;
-	float4 center = Input.Load(int3(id, 0));
+	float2 center = Input.Load(int3(id, 0));
 	float sum = 0.0;
 	float weight = 0.0;
 	[branch] if (center.y > 0.0)
@@ -367,12 +242,12 @@ static const float BLUR_WEIGHTS[BLUR_RADIUS + 1] = { 1.414214, 0.707107 };
 			[unroll] for (int x = -BLUR_RADIUS; x <= BLUR_RADIUS; x++)
 			{
 				int2 tap = clamp(int2(id) + int2(x, y), 0, int2(OutputSize) - 1);
-				float4 value = Input.Load(int3(tap, 0));
+				float2 value = Input.Load(int3(tap, 0));
 				float w = BLUR_WEIGHTS[abs(x)] * BLUR_WEIGHTS[abs(y)] * ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y);
 				sum += value.x * w;
 				weight += w;
 			}
 		}
 	}
-	Output[id] = float4(weight > 0.0 ? sum / weight : 0.0, center.yzw);
+	Output[id] = float2(weight > 0.0 ? sum / weight : 0.0, center.y);
 }
