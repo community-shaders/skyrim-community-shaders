@@ -1,6 +1,7 @@
 // Registers object and terrain LOD under TES::lodLandRoot, the LOD gates and object LOD's segment events.
 
 #include "Features/DrawcallLimitFix/Features/Lod/Lod.h"
+#include "Features/DrawcallLimitFix/Features/Lod/LodCoverComponent.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGateComponent.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegmentEvents.h"
@@ -60,6 +61,7 @@ namespace DCLF::Features::Lod
 			// The gates register first, so their component runs before the segments' and every later feature's.
 			Gates::RegisterGates(a_context);
 			RegisterSegmentChannel(a_context);
+			Covers::Register(a_context);
 		}
 	}
 

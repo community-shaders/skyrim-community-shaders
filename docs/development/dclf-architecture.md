@@ -2195,6 +2195,8 @@ milestones are written back onto them (`Features/Fades/FadeRecords.h`, `FadeScen
 -   `WriteFadeStores` makes the stores on the main thread at `Main::Update`'s entry: the fade, the flags' fade bits
     (`kFadeFlagMask`, atomically), and for leaf and tree roots the blend and levels (`+0x14C`, `+0x152`, `+0x153`). It pushes a
     mirror update, not a fade event. With DCLF off the stores are dropped.
+-   **A fade stored on the CPU** and reported (`SWF_EVENT_WRITTEN` with `SWF_FIELD_FADE`) seeds the root's GPU state again, in a new
+    generation. Milestones of the older generation may still be on their way, so the stores drop them (`FadeStoredSince`).
 -   **The LOD metric** (`+0x144`) changes with every step of the camera, so it is no event. Its one reader left in the engine,
     `BSPSysLODModifier::Update`, scales a particle system's emission and sizes by it: the modifier's hook (`Features/Fades/FadeWriters.cpp`)
     stores the metric for the last frame start's main camera on the node first (`FadeState::MetricNow`). Left stale, a system whose node
@@ -2844,7 +2846,30 @@ the incoming blocks for the frames before DCLF claims them, undrawn meanwhile.
     `LodGates::Flip` (incoming shown, outgoing hidden) in the frame whose claims are post-swap; outcomes (`LodGates::DrainOutcomes`)
     retire gates, and the next LOD drain releases the outgoing through the engine's own functions. A reattached held block posts a
     `kept` notice (`ApplyGateKept`). Initial loads outside a load screen are gated like swaps.
+-   **A block that stayed attached.** A quadtree node keeps a second handle to the block of its map level, and a released block that this
+    handle still holds stays attached, hidden by its flip. When the engine later swaps it back in, it joins that swap's gate like a new
+    block (`OnAttach`), so the finer blocks wait for it.
 -   Lock-free: one atomic per gate, compare-exchange between the swapping thread and `Flip`. Forced releases keep the claims.
+
+#### LOD covers: loaded cells over LOD
+
+A cover is what stands in for a cell's LOD: the attached cell's references, its large references, or its land. LOD goes when its cover is
+drawn and comes back before the cover detaches (`Features/Lod/LodCovers.{h,cpp}`, `LodCoverComponent.{h,cpp}`).
+-   **What the engine does.** `BGSTerrainNode::UpdateObjectSegments` hides a cell's object LOD 1.2 s after the cell's last reference
+    loaded (`TESObjectCELL::IsLODHideTimeReached`, `BGSLargeRefData::IsCellLoaded`), at the manager's next round-robin visit. The full
+    objects fade in over the LOD, both drawn. It lowers terrain LOD under the whole loaded grid, also under cells whose land is not there.
+-   **Drawn.** The attach hands the cover's geometry to the scene lane (`Extensions::PushStacked`). When every part is claimed, the commit
+    settles the cover and its delta carries the token. The frame that adopts the publication notes the token (`NoteDrawn`), one atomic per
+    cover. A cover waits for all of its cell's references, trees too.
+-   **The swap** is made in the next terrain manager update. The references' fade-in ends there (`EndFadeIn`) and the cell's segments and
+    tree billboards hide in the same update, so one publication carries both.
+-   **The land.** The rectangle in which terrain LOD is lowered (`HighDetailRect`) holds only cells whose land is drawn.
+-   **Detach.** `TESObjectCELL::Detach`'s hook closes the cell's covers and shows its LOD before the engine takes the cell apart.
+-   **Visibility from a cell.** The engine drops LOD blocks that its precomputed data says cannot be seen from the player's cell
+    (`BGSTerrainNode::IsVisibleFromCell`), and loads them again later. That data is for a camera near the ground, so from the air the ground
+    had holes for seconds. The hook answers yes, so every block in range stays loaded and culling decides what is drawn.
+-   `CS_LOD_COVERAGE=1` records what covers each cell on every terrain update (`src/Testing/LodCoverage.cpp`), in every mode.
+    `tools/cs-test/lodcoverage.py` counts the cells drawn twice and the ones drawn by nothing.
 
 ## Views
 
