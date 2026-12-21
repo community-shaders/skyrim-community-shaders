@@ -739,8 +739,13 @@ namespace DCLF::Features::Lod::LodGates
 			}
 			auto& side = Side();
 			const auto it = side.held.find(a_block);
-			if (it == side.held.end())
+			if (it == side.held.end()) {
+				// A node also keeps a handle to its map level's block, so a block that a flip hid can stay attached
+				// after its gate let go of it. It is still hidden, so it joins this swap like a new one.
+				if (nodes[0] && IsHidden(nodes[0]) && !side.pending.contains(a_block))
+					b.incoming.push_back(incoming);
 				return;
+			}
 			const auto [gate, token] = it->second;
 			const auto word = gate->word.load(std::memory_order_acquire);
 			if (word != Word(token, kOpen) && word != Word(token, kFlipping) && word != Word(token, kFlipped))
