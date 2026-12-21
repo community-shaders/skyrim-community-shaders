@@ -86,7 +86,7 @@ arg = "isw-hall-mask@shadowmask"
 at = "previous"
 frames = 30
 do = "shot"
-arg = "isw-hall-vl@vl"
+arg = "isw-hall-vl@43"
 
 # Towards the wall the sun lights through the lattice.
 [[steps]]
@@ -117,7 +117,7 @@ arg = "isw-patch-mask@shadowmask"
 at = "previous"
 frames = 30
 do = "shot"
-arg = "isw-patch-vl@vl"
+arg = "isw-patch-vl@43"
 
 [[steps]]
 at = "previous"
