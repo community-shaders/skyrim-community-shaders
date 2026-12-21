@@ -94,6 +94,20 @@
 #define ICON_TI_RESTORE "\xef\xab\xbd"	// U+fafd
 #define ICON_TI_LOCK_OPEN_2 "\xef\xba\xa8"	// U+fea8
 #define ICON_TI_MOOD_SPARK "\xef\xbe\xb2"	// U+ffb2
+#define ICON_TI_MOUNTAIN "\xee\xbe\x97"	// U+ef97
+#define ICON_TI_TREES "\xee\xb0\x90"	// U+ec10
+#define ICON_TI_BUILDING_CASTLE "\xee\xb6\x88"	// U+ed88
+#define ICON_TI_PLANT_2 "\xee\xb5\xbe"	// U+ed7e
+#define ICON_TI_WINDMILL "\xee\xb6\x85"	// U+ed85
+#define ICON_TI_EYE_OFF "\xee\xb3\xb0"	// U+ecf0
+#define ICON_TI_CPU "\xee\xbe\x8e"	// U+ef8e
+#define ICON_TI_GAUGE "\xee\xaa\xb1"	// U+eab1
+#define ICON_TI_CIRCLE_CHECK "\xee\xa9\xa7"	// U+ea67
+#define ICON_TI_INFO_CIRCLE "\xee\xab\x85"	// U+eac5
+#define ICON_TI_MAP_2 "\xee\xab\xa7"	// U+eae7
+#define ICON_TI_WORLD "\xee\xad\x94"	// U+eb54
+#define ICON_TI_LEAF "\xee\xb5\x8f"	// U+ed4f
+#define ICON_TI_STACK_3 "\xee\xbe\x9d"	// U+ef9d
 
 // Inclusive [min,max] pairs for ImFontAtlas::AddFontFromFileTTF glyphRanges (0-terminated).
 inline constexpr unsigned short ICON_TI_GLYPH_RANGES[] = {
@@ -107,6 +121,7 @@ inline constexpr unsigned short ICON_TI_GLYPH_RANGES[] = {
 	0xea60, 0xea60,
 	0xea61, 0xea61,
 	0xea62, 0xea62,
+	0xea67, 0xea67,
 	0xea6a, 0xea6a,
 	0xea70, 0xea70,
 	0xea72, 0xea72,
@@ -118,10 +133,13 @@ inline constexpr unsigned short ICON_TI_GLYPH_RANGES[] = {
 	0xea99, 0xea99,
 	0xea9a, 0xea9a,
 	0xeaa2, 0xeaa2,
+	0xeab1, 0xeab1,
 	0xeabf, 0xeabf,
 	0xeac1, 0xeac1,
+	0xeac5, 0xeac5,
 	0xead4, 0xead4,
 	0xeae2, 0xeae2,
+	0xeae7, 0xeae7,
 	0xeae8, 0xeae8,
 	0xeb01, 0xeb01,
 	0xeb04, 0xeb04,
@@ -134,6 +152,7 @@ inline constexpr unsigned short ICON_TI_GLYPH_RANGES[] = {
 	0xeb30, 0xeb30,
 	0xeb41, 0xeb41,
 	0xeb4d, 0xeb4d,
+	0xeb54, 0xeb54,
 	0xeb55, 0xeb55,
 	0xeb58, 0xeb58,
 	0xeb62, 0xeb62,
@@ -144,6 +163,7 @@ inline constexpr unsigned short ICON_TI_GLYPH_RANGES[] = {
 	0xebca, 0xebca,
 	0xebd2, 0xebd2,
 	0xec0b, 0xec0b,
+	0xec10, 0xec10,
 	0xec38, 0xec38,
 	0xec3e, 0xec3e,
 	0xec42, 0xec42,
@@ -152,13 +172,21 @@ inline constexpr unsigned short ICON_TI_GLYPH_RANGES[] = {
 	0xec9c, 0xec9c,
 	0xecd9, 0xecd9,
 	0xece6, 0xece6,
+	0xecf0, 0xecf0,
 	0xed44, 0xed44,
 	0xed45, 0xed45,
 	0xed46, 0xed46,
+	0xed4f, 0xed4f,
 	0xed5f, 0xed5f,
+	0xed7e, 0xed7e,
+	0xed85, 0xed85,
+	0xed88, 0xed88,
 	0xede9, 0xede9,
 	0xeef7, 0xeef7,
 	0xef18, 0xef18,
+	0xef8e, 0xef8e,
+	0xef97, 0xef97,
+	0xef9d, 0xef9d,
 	0xf004, 0xf004,
 	0xf005, 0xf005,
 	0xf00b, 0xf00b,

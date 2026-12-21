@@ -94,9 +94,17 @@ private:
 
 	/** @brief Makes the LOD, or finds it up to date, and has the game load its plugins. */
 	void MakeLOD();
-	void DrawStatus();
+	void DrawStatusCard();
 	void DrawPresets();
-	void DrawAdvanced();
+	/** @brief The LOD layers as cards with power toggles, and the selected one's options. */
+	void DrawLayers();
+	void DrawTerrain();
+	void DrawObjects();
+	void DrawTrees();
+	void DrawGrass();
+	void DrawDynamic();
+	void DrawOcclusion();
+	void DrawGeneral();
 	/** @brief How the feature works alongside DynDOLOD, Oculory and xLODGen. */
 	void DrawOtherLODTools();
 
@@ -111,4 +119,5 @@ private:
 	} status;
 
 	bool remakeQueued = false;
+	int selectedLayer = 0;  ///< the layer card whose options show
 };
