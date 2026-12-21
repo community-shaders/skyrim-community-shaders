@@ -2,6 +2,7 @@
 
 #include <array>
 
+#include "Features/AtmosphericOptics.h"
 #include "Features/CloudShadows.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
@@ -34,6 +35,7 @@ std::pair<unsigned char*, size_t> _GetFeatureBufferData(Ts... feat_datas)
 	// The packed size is a compile-time constant, so reuse one aligned, thread-local buffer
 	// instead of allocating/freeing every UpdateSharedData call. The returned pointer is
 	// non-owning and must NOT be deleted by the caller.
+	static_assert(((sizeof(Ts) % 16 == 0) && ...));
 	constexpr size_t totalSize = (... + sizeof(Ts));
 	alignas(16) static thread_local std::array<unsigned char, totalSize> storage;
 	size_t offset = 0;
@@ -74,5 +76,6 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::rainRefraction.GetCommonBufferData(),
 		globals::features::viewAtmosphere.settings,
 		globals::features::proceduralSun.GetCommonBufferData(),
-		globals::features::proceduralAurora.GetCommonBufferData());
+		globals::features::proceduralAurora.GetCommonBufferData(),
+		globals::features::atmosphericOptics.GetCommonBufferData());
 }
