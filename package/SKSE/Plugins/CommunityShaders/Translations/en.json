@@ -6207,6 +6207,7 @@
     "overlay.compiling_feature_shaders": "Compiling Feature Shaders",
     "overlay.compiling_shaders": "Compiling Shaders: {stats}",
     "overlay.compiling_shaders_background": "Background Compiling Shaders: {stats}",
+    "overlay.dclf_pipeline_shaders": "Preparing shaders for DCLF pipelines: {done} / {total}",
     "overlay.dclf_pipelines": "Building DCLF pipelines: {done} / {total}",
     "overlay.dclf_pipelines_skip_load": "Loading a game waits for them. Press {key} to load without waiting: objects they draw appear when their pipeline is ready.",
     "overlay.dclf_play_pipelines": "Compiling DCLF pipelines: {done} / {total}",

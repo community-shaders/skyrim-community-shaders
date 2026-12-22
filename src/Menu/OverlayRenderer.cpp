@@ -562,13 +562,25 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 		}
 	}
 
+	const auto drawPreparing = [&] {
+		const auto stagesTitle = I18n::GetSingleton()->Format("overlay.dclf_pipeline_shaders",
+			{ { "done", std::to_string(pipelines.stagesFinished) }, { "total", std::to_string(pipelines.stages) } }, "Preparing shaders for DCLF pipelines: {done} / {total}");
+		ImGui::TextUnformatted(stagesTitle.c_str());
+		DrawCompileProgressBar(pipelines.stagesFinished, pipelines.stages);
+	};
+
 	if (pipelines.pending) {
-		const auto pipelinesTitle = I18n::GetSingleton()->Format("overlay.dclf_pipelines",
-			{ { "done", std::to_string(pipelines.finished) }, { "total", std::to_string(pipelines.total) } }, "Building DCLF pipelines: {done} / {total}");
-		const float pipelinesPercent = pipelines.total ? static_cast<float>(pipelines.finished) / static_cast<float>(pipelines.total) : 0.0f;
-		const auto pipelinesOverlay = fmt::format("{}/{} ({:2.1f}%)", pipelines.finished, pipelines.total, 100 * pipelinesPercent);
-		ImGui::TextUnformatted(pipelinesTitle.c_str());
-		ImGui::ProgressBar(pipelinesPercent, ImVec2(0.0f, 0.0f), pipelinesOverlay.c_str());
+		// No pipeline builds before its shaders are ready, so until the first one is done their progress is the one that moves.
+		if (pipelines.preparing) {
+			drawPreparing();
+		} else {
+			const auto pipelinesTitle = I18n::GetSingleton()->Format("overlay.dclf_pipelines",
+				{ { "done", std::to_string(pipelines.finished) }, { "total", std::to_string(pipelines.total) } }, "Building DCLF pipelines: {done} / {total}");
+			const float pipelinesPercent = pipelines.total ? static_cast<float>(pipelines.finished) / static_cast<float>(pipelines.total) : 0.0f;
+			const auto pipelinesOverlay = fmt::format("{}/{} ({:2.1f}%)", pipelines.finished, pipelines.total, 100 * pipelinesPercent);
+			ImGui::TextUnformatted(pipelinesTitle.c_str());
+			ImGui::ProgressBar(pipelinesPercent, ImVec2(0.0f, 0.0f), pipelinesOverlay.c_str());
+		}
 		// The shader compile's card above already names the skip key while it runs.
 		if (!compiling && !shaderCache->backgroundCompilation && shaderCache->menuLoaded) {
 			// The main menu does not wait for them; a load holds its world until they are built (DCLF's load hold).
@@ -579,7 +591,9 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 		}
 	}
 
-	if (showPlayPipelines) {
+	if (showPlayPipelines && pipelines.preparing) {
+		drawPreparing();
+	} else if (showPlayPipelines) {
 		const auto playTitle = I18n::GetSingleton()->Format("overlay.dclf_play_pipelines",
 			{ { "done", std::to_string(playPipelines.finished) }, { "total", std::to_string(playPipelines.total) } },
 			"Compiling DCLF pipelines: {done} / {total}");

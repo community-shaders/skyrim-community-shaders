@@ -173,6 +173,12 @@ void DrawcallLimitFix::GameReset()
 		SceneRenderer::FrameDriver::Get().LeaveWorld();
 }
 
+void DrawcallLimitFix::PreparePipelineStages()
+{
+	if (installed && RenderGraphRuntime::Get().IsActive())
+		SceneRenderer::DrawPipelines::Get().PrepareStages();
+}
+
 void DrawcallLimitFix::StartPipelinePrecompile()
 {
 	if (!installed || !RenderGraphRuntime::Get().IsActive())
@@ -188,7 +194,7 @@ DrawcallLimitFix::PipelinePrecompileProgress DrawcallLimitFix::GetPipelinePrecom
 	if (!installed)
 		return {};
 	const auto progress = SceneRenderer::DrawPipelines::Get().GetPrecompileProgress();
-	return { progress.pending, progress.total, progress.finished, progress.failed };
+	return { progress.pending, progress.total, progress.finished, progress.failed, progress.preparing, progress.stages, progress.stagesFinished };
 }
 
 DrawcallLimitFix::PlayPipelineProgress DrawcallLimitFix::GetPlayPipelineProgress() const

@@ -603,13 +603,17 @@ namespace SceneRenderer
 			(void)a_compiler.CompileAsync(std::move(a_request), std::move(a_done));
 		}
 
+		std::atomic<std::uint32_t> stagesRequested{ 0 }, stagesFinished{ 0 };
+
 		void RequestStage(org::services::ShaderCompiler& a_compiler, const StagePtr& a_stage, org::services::ShaderCompileRequest a_request)
 		{
+			stagesRequested.fetch_add(1, std::memory_order_relaxed);
 			// The future is not kept. The stage holds the artifact.
 			CompileStage(a_compiler, std::move(a_request), [a_stage](const org::services::ShaderArtifact& a_artifact) {
 				a_stage->artifact = std::make_shared<const org::services::ShaderArtifact>(a_artifact);
 				a_stage->done.store(true, std::memory_order_release);
 				a_stage->done.notify_all();
+				stagesFinished.fetch_add(1, std::memory_order_release);
 				// A stage two kinds share is waited on by both, and UpdateLane tells each.
 				StageCompletions().Push(a_stage->key);
 				WakePipelineLane();
@@ -857,6 +861,7 @@ namespace SceneRenderer
 	{
 		// The engine shader per program family, as NoteFamilyShader last saw it (FamilyShader).
 		std::array<std::atomic<const RE::BSShader*>, Extensions::kProgramFamilies> precompileFamilyShaders{};
+		std::atomic<const RE::BSShader*> loadedLightingShader{ nullptr };
 	}
 
 	const RE::BSShader* ShaderPrograms::FamilyShader(Api::ProgramFamily a_family)
@@ -865,8 +870,36 @@ namespace SceneRenderer
 		return f < precompileFamilyShaders.size() ? precompileFamilyShaders[f].load(std::memory_order_acquire) : nullptr;
 	}
 
+	const RE::BSShader* ShaderPrograms::LoadedLightingShader()
+	{
+		return loadedLightingShader.load(std::memory_order_acquire);
+	}
+
+	bool ShaderPrograms::CanPrepareStages()
+	{
+		std::lock_guard lock(stages->mutex);
+		return stages->started && stages->derivedUtility;
+	}
+
+	void ShaderPrograms::PrepareStages(const PipelineKey& a_key, Api::ProgramFamily a_family, const RE::BSShader& a_shader)
+	{
+		if (a_family == Api::ProgramFamily::Count)
+			(void)stages->RequestAll(*this, a_shader, LightingStages(a_key), nullptr);
+		else
+			(void)stages->RequestAll(*this, a_shader, FamilyStages(a_key), nullptr);
+	}
+
+	ShaderPrograms::StageCounts ShaderPrograms::CountStages()
+	{
+		// The finished ones first, so they never pass the requested ones.
+		const auto finished = stagesFinished.load(std::memory_order_acquire);
+		return { stagesRequested.load(std::memory_order_relaxed), finished };
+	}
+
 	void ShaderPrograms::NoteFamilyShader(const RE::BSShader& a_shader)
 	{
+		if (a_shader.shaderType.get() == RE::BSShader::Type::Lighting)
+			loadedLightingShader.store(&a_shader, std::memory_order_release);
 		if (const auto family = Extensions::FamilyOfShader(static_cast<std::uint8_t>(a_shader.shaderType.get())); family != Api::ProgramFamily::Count)
 			precompileFamilyShaders[static_cast<std::size_t>(family)].store(&a_shader, std::memory_order_release);
 	}

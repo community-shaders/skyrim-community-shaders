@@ -3824,6 +3824,8 @@ namespace SIE
 		if (shouldLogCompletion) {
 			logger::info("Compilation completed in {}: {} built or loaded, {} failed", GetHumanTime(completionTimeMs), completedCount, failedCount);
 			Util::FinishShaderStoreBatch("shader compilation");
+			// The workers are free from here until the game's data has loaded.
+			globals::features::drawcallLimitFix.PreparePipelineStages();
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			// A compilation batch finished (initial build OR a hot-reload recompile).
