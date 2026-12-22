@@ -12,6 +12,7 @@ from pathlib import Path
 from .flicker import check_expect
 from .flickerscope import check_expect as check_scope_expect
 from .capturecutout import check_expect as check_cutout_expect
+from .shotpairs import check_expect as check_pairs_expect
 from .capturedrawn import check_expect as check_capture_expect
 from .capturesections import check_expect as check_sections_expect, check_files_expect
 from .capturetrace import check_expect as check_trace_expect
@@ -63,7 +64,7 @@ FIXED = {
     # must not (runner.py).
     # All the harness's, not the game's.
     "expect": {"reach": str, "shots": list, "no_log": list, "log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,
-               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "capture_sections": dict, "capture_files": dict, "capture_trace": dict, "holders": dict, "streaming": dict},
+               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "shot_pairs": dict, "capture_sections": dict, "capture_files": dict, "capture_trace": dict, "holders": dict, "streaming": dict},
     # fg.presentmon: the game's presents per second from the PresentMon service, next to the [FGTEST] lines (presentmon.py).
     "fg": {"presentmon": bool},
     # profile: CPU profiles of a window after the step "mark <profile.mark>", profile.seconds long, reduced to the render thread
@@ -214,6 +215,7 @@ def check_fixed(merged):
     flicker_error = (check_expect(merged.get("expect", {}).get("flicker", {})) or check_scope_expect(merged.get("expect", {}).get("flicker_scope", {}))
                      or check_capture_expect(merged.get("expect", {}).get("capture_drawn", {}))
                      or check_cutout_expect(merged.get("expect", {}).get("capture_cutout", {}))
+                     or check_pairs_expect(merged.get("expect", {}).get("shot_pairs", {}))
                      or check_sections_expect(merged.get("expect", {}).get("capture_sections", {}))
                      or check_files_expect(merged.get("expect", {}).get("capture_files", {}))
                      or check_trace_expect(merged.get("expect", {}).get("capture_trace", {}))
@@ -530,6 +532,7 @@ def flatten(merged, schema, name):
         "flicker_scope": dict(expect.get("flicker_scope", {})),
         "capture_drawn": dict(expect.get("capture_drawn", {})),
         "capture_cutout": dict(expect.get("capture_cutout", {})),
+        "shot_pairs": dict(expect.get("shot_pairs", {})),
         "capture_sections": dict(expect.get("capture_sections", {})),
         "capture_files": dict(expect.get("capture_files", {})),
         "capture_trace": dict(expect.get("capture_trace", {})),
