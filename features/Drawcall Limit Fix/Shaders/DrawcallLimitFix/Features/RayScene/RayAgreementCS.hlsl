@@ -162,7 +162,8 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 	if ((flags & kRaySceneObjectLod) && t <= raster + tolerance)
 		InterlockedAdd(results[kLodPixels], 1);
 	const bool skin = (flags & kRaySceneObjectDeformed) != 0;
-	if (skin && t <= raster + tolerance)
+	// One that fades in is blended over what the depth has, which says nothing about its pose.
+	if (skin && t <= raster + tolerance && !((flags & kRaySceneObjectFading) && t < raster - tolerance))
 		InterlockedAdd(results[kSkinPixels], 1);
 	if (hit && !sky && abs(t - raster) <= tolerance) {
 		InterlockedAdd(results[kMatch], 1);

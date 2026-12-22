@@ -125,8 +125,9 @@ A structure must be whole before its first refit. So every run builds a new one 
 did. A run that is dropped leaves nothing to clean up.
 
 One run takes up to 4 million triangles: those without a structure first, then the nearest. The rest keep their last pose and are counted as late.
-Deformed objects have their own pages, up to a quarter of the budget. The rest of the budget is smaller by what they take, and by at least 128 MB (or a
-quarter of a small budget).
+Deformed objects have their own pages, up to half of the budget. The rest of the budget is smaller by what they take, and by at least 128 MB (less with a
+small budget). Pages that are there stay, so many actors who come late can take the whole over the budget. When their half is full, the farthest give way
+to nearer ones that wait. Only one that would take half of it alone is left out.
 
 **The pose is as fresh as the palette.** The engine animates the actors that DCLF's views see, so an actor that none of them sees can be in an old pose, in
 the ray scene as in the frame values.
@@ -223,7 +224,7 @@ LOD in view, shapes with several ranges, and ranges that changed since the world
 structure. Its limit for `alphaEdge` is 4%, because at that distance a tree's needles are smaller than a pixel. The match share says little there
 (terrain LOD and swaying trees are left out): what fails with stale ranges is `bvhFront`.
 `rayscene.verify=skins:<percent>:<frames>` checks that many frames after each other, without a gap, and prints the worst: of the pixels where a ray hits a
-deformed object, with nothing of the raster in front, the share must match. It also fails when an object has an old pose or no structure. The share of
+deformed object, with nothing of the raster in front, the share must match. `fading` pixels don't count. It also fails when an object has an old pose or no structure. The share of
 every frame is logged.
 `rayscene.verify=budget:<percent>` is for runs with a small budget: it expects structures to be left out and checks the match within
 1024 units of the eye instead.

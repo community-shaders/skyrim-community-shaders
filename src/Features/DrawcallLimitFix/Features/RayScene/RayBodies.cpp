@@ -79,6 +79,31 @@ namespace DCLF::Features::RayScene
 			body.distance = a_distanceOf(index);
 	}
 
+	bool Bodies::MakeRoom(std::vector<Structure>& a_structures, std::vector<Arena::Range>& a_positions, std::map<std::uint32_t, std::uint64_t>& a_addresses)
+	{
+		if (!waiting)
+			return false;
+		std::vector<std::pair<const std::uint32_t, Body>*> farther;
+		for (auto& item : bodies)
+			if (item.second.structure.place && item.second.distance > waiting->distance)
+				farther.push_back(&item);
+		std::sort(farther.begin(), farther.end(), [](const auto* a_left, const auto* a_right) { return a_left->second.distance > a_right->second.distance; });
+		// The driver's sizes go with the triangles.
+		std::uint64_t indices = 0;
+		for (auto* item : farther) {
+			if (indices >= waiting->skin->indexCount)
+				break;
+			auto& body = item->second;
+			indices += body.skin->indexCount;
+			a_structures.push_back(std::exchange(body.structure, {}));
+			a_positions.push_back(std::exchange(body.positions, {}));
+			body.evidence.reset();
+			body.proven = false;
+			a_addresses[item->first] = 0;
+		}
+		return indices != 0;
+	}
+
 	bool Bodies::Make(const BodyFrame& a_frame, Body& a_body)
 	{
 		using namespace BodyBuilds;
@@ -100,8 +125,13 @@ namespace DCLF::Features::RayScene
 		const std::uint64_t alignment = a_frame.resources.scratchAlignment;
 		a_body.buildScratch = (sizes.scratchDataSizeInBytes + alignment - 1) & ~(alignment - 1);
 		a_body.updateScratch = (sizes.updateScratchDataSizeInBytes + alignment - 1) & ~(alignment - 1);
-		if (!sized || std::max(a_body.buildScratch, a_body.updateScratch) > kScratchBytes) {
+		const bool built = sized && std::max(a_body.buildScratch, a_body.updateScratch) <= kScratchBytes;
+		// One that takes most of a small budget would send all others away.
+		if (!built || sizes.resultDataMaxSizeInBytes + a_body.positions.bytes > limit / 2) {
 			a_body.refused = true;
+			positions.Free(std::exchange(a_body.positions, {}));
+			if (built)
+				return false;
 			logger::error("[RayScene] refused build: a deformed object of {} vertices and {} indices, {}", a_body.skin->vertexCount, a_body.skin->indexCount,
 				sized ? "larger than the scratch memory" : "for which the driver gives no size");
 			return false;
@@ -132,6 +162,7 @@ namespace DCLF::Features::RayScene
 	{
 		using namespace BodyBuilds;
 		census = {};
+		waiting = nullptr;
 		census.objects = static_cast<std::uint32_t>(bodies.size());
 		std::vector<std::pair<const std::uint32_t, Body>*> order;
 		// A refit keeps the tree of the pose it was built in, which serves another pose worse. So each run builds one anew, in turn.
@@ -177,7 +208,10 @@ namespace DCLF::Features::RayScene
 				++census.late;
 				continue;
 			}
-			if (!Make(a_frame, body)) {
+			// What is left of the room is kept for the nearest one that found too little.
+			if ((waiting && !body.structure.place) || !Make(a_frame, body)) {
+				if (!waiting && !body.refused)
+					waiting = &body;
 				++census.noRoom;
 				continue;
 			}

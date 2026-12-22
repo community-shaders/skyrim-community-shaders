@@ -52,8 +52,14 @@ namespace DCLF::Features::RayScene
 		/** @brief Gives a_run its dispatches and builds, those without a structure first, then the nearest, and a_addresses the new addresses. */
 		void Plan(const BodyFrame& a_frame, const std::shared_ptr<Run>& a_run, std::map<std::uint32_t, std::uint64_t>& a_addresses);
 
-		/** @brief Whether the last run left some in an older pose. */
-		bool Late() const { return census.late != 0; }
+		/**
+		 * @brief Takes the farthest structures away for the nearest object that found no room in the last Plan. Hands them over like Remove. Only
+		 * a nearer object replaces one, and none farther than the one that waits gets room before it, so this comes to an end.
+		 */
+		bool MakeRoom(std::vector<Structure>& a_structures, std::vector<Arena::Range>& a_positions, std::map<std::uint32_t, std::uint64_t>& a_addresses);
+
+		/** @brief Whether the distances matter: the last run left some in an older pose, or without a structure. */
+		bool Late() const { return census.late || census.noRoom; }
 		std::uint64_t PageBytes() const { return structures.Bytes() + positions.Bytes(); }
 		BodyCensus TakeCensus() const;
 
@@ -69,7 +75,7 @@ namespace DCLF::Features::RayScene
 			std::vector<PartRow> parts;           // as they were last sent
 			std::shared_ptr<const Run> evidence;  // the run whose build is waited for
 			bool proven = false;                  // one was finished
-			bool refused = false;                 // the driver gives no size for it, or it does not fit the scratch memory
+			bool refused = false;                 // the driver gives no size for it, or it does not fit the scratch memory or the pages
 			std::uint32_t built = 0;              // the last run that built it anew
 			float distance = FLT_MAX;
 		};
@@ -81,6 +87,7 @@ namespace DCLF::Features::RayScene
 		std::uint64_t limit = 0;
 		Arena structures, positions;
 		std::map<std::uint32_t, Body> bodies;  // by geometry index
+		const Body* waiting = nullptr;         // the nearest one the last Plan found no room for
 		BodyCensus census;                     // of the last Plan
 	};
 }

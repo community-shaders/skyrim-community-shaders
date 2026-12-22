@@ -102,15 +102,11 @@ namespace DCLF::Features::RayScene
 			std::vector<Item> compactions;
 		};
 
-		/** @brief What the deformed objects' pages may take at most, and what is kept for them. */
-		std::uint64_t BodyLimit() { return BudgetBytes() / 4; }
-		std::uint64_t BodyReserve() { return std::min<std::uint64_t>(BodyLimit(), 128ull << 20); }
-
 		/** @brief What one world's structures are. Runs keep it, so it goes once the GPU is done with the last of them. */
 		struct World
 		{
 			explicit World(const Resources& a_resources, std::uint64_t a_arenaLimit) :
-				limit(a_arenaLimit), buildArena(a_resources.buildPage), fullSize(kPageBytes, 0, PagesOf("RayScene::FullSizeArena", true)), arena(kPageBytes, a_arenaLimit, PagesOf("RayScene::BlasArena", true)), bodies(BodyLimit())
+				limit(a_arenaLimit), buildArena(a_resources.buildPage), fullSize(kPageBytes, 0, PagesOf("RayScene::FullSizeArena", true)), arena(kPageBytes, a_arenaLimit, PagesOf("RayScene::BlasArena", true)), bodies(a_arenaLimit / 2)
 			{}
 
 			/** @brief A place for a structure as it is built. a_grow: beside the build page there may be pages for more. */
@@ -157,6 +153,7 @@ namespace DCLF::Features::RayScene
 			RE::NiPoint3 measuredFrom;                     // the eye, at the last answer
 			std::shared_ptr<const Scene> measuredScene;    // the scene, then
 			std::uint32_t evicted = 0;                     // the last run that took structures away to make room
+			std::uint32_t bodiesEvicted = 0;               // likewise, of deformed objects
 			bool overBudget = false;
 			bool started = false;  // the last commit started a batch
 			// For the log: how long meshes have waited to be built, and what held the runs back.
@@ -284,6 +281,8 @@ namespace DCLF::Features::RayScene
 		/** @brief Where structures are built: a share of the budget, and room for the largest meshes. */
 		std::uint64_t BuildPageBytes() { return std::clamp<std::uint64_t>(BudgetBytes() / 4, 8ull << 20, 32ull << 20); }
 		std::uint64_t ArenaLimit() { return BudgetBytes() > BuildPageBytes() ? BudgetBytes() - BuildPageBytes() : 0; }
+		/** @brief What is kept for the deformed objects' pages. They may take more, up to half. */
+		std::uint64_t BodyReserve() { return std::min<std::uint64_t>(ArenaLimit() / 4, 128ull << 20); }
 
 		rhi::AccelerationStructurePrebuildInfo TopSizes(rhi::Device a_device, rhi::ResourceHandle a_instances, std::uint32_t a_count)
 		{
@@ -1010,6 +1009,14 @@ namespace DCLF::Features::RayScene
 			std::copy_n(fadeEye, 4, run->fadeEye.begin());
 			world.limit = ArenaLimit() - std::min(ArenaLimit(), std::max(world.bodies.PageBytes(), BodyReserve()));
 			world.bodies.Plan({ .device = resources->device, .resources = *resources, .commit = a_commit, .scene = *world.scene, .completed = g.completed->load(std::memory_order_acquire), .latePalettes = SwitchEnabled(lateSkinsSwitch), .dropEvery = DropEvery(), .eye = { eye.x, eye.y, eye.z } }, run, world.addressWrites);
+			// The room of the last ones is there once the GPU is done with them.
+			if (Completed(world.bodiesEvicted)) {
+				World::Release release{ .stamp = g.stamp };
+				if (world.bodies.MakeRoom(release.structures, release.positions, world.addressWrites)) {
+					world.releases.push_back(std::move(release));
+					world.bodiesEvicted = g.stamp;
+				}
+			}
 			std::optional<Batch> batch;
 			Pick(a_commit, *resources, world, *run, execution->inputs, batch);
 			SendAddresses(a_commit, *resources, world);
