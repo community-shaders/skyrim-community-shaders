@@ -13,6 +13,7 @@
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Extensions/SceneResources.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Gpu/GpuResources.h"
 #include "SceneRenderer/Render/Direct/Direct.h"
 #include "SceneRenderer/Render/Payload/Uploads.h"
 #include "SceneRenderer/Render/Resources/SceneBufferSet.h"
@@ -46,6 +47,8 @@ namespace DCLF::Features::RayScene
 		constexpr std::uint32_t kInitialSlots = 65'536;
 		constexpr std::uint64_t kPageBytes = 64ull << 20;
 		constexpr float kAnchorCell = 4096.0f;
+		// How far the eye goes before the meshes are measured again, while there is no room for all of them.
+		constexpr float kMeasureStep = 1024.0f;
 		constexpr auto kBottomFlags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowCompaction | rhi::RTASBuild_PreferFastTrace);
 
 		Api::SceneResourcesId resourcesId;            // install
@@ -71,11 +74,12 @@ namespace DCLF::Features::RayScene
 		struct Entry
 		{
 			std::shared_ptr<const Geometry> geometry;      // null for a free index
-			std::shared_ptr<const GeometryInputs> inputs;  // until it is built
+			std::shared_ptr<const GeometryInputs> inputs;  // until it is built. One whose structure was taken away gets them again in Pick.
 			State state = State::Pending;
 			Structure current, next;  // next: the compacted one, while Compacting
 			std::uint64_t builtBytes = 0, compactedBytes = 0;
-			float distance = FLT_MAX;  // from the eye to the nearest object with it
+			float distance = FLT_MAX;  // from the eye to the nearest object with it, as last measured
+			std::uint32_t slot = 0;    // that object's
 		};
 
 		struct Batch
@@ -119,6 +123,9 @@ namespace DCLF::Features::RayScene
 			};
 			std::deque<Release> releases;
 			std::uint64_t measureAsked = 0, measured = 0;  // questions for the objects' bounds
+			RE::NiPoint3 measuredFrom;                     // the eye, at the last answer
+			std::shared_ptr<const Scene> measuredScene;    // the scene, then
+			std::uint32_t evicted = 0;                     // the last run that took structures away to make room
 			bool overBudget = false;
 			bool started = false;  // the last commit started a batch
 		};
@@ -337,6 +344,19 @@ namespace DCLF::Features::RayScene
 			FrameValues::Get().RequestRaySceneSpheres();
 		}
 
+		/** @brief Clears the addresses of a_indices, which are in ascending order. */
+		void ClearAddresses(const Api::CommitContext& a_commit, const Resources& a_resources, const std::vector<std::uint32_t>& a_indices)
+		{
+			static const std::vector<std::uint64_t> kZeros(kMaxGeometries, 0);
+			// Exact runs: an address between two cleared ones is a live structure's.
+			for (std::size_t i = 0; i < a_indices.size();) {
+				const std::size_t first = i++;
+				while (i < a_indices.size() && a_indices[i] == a_indices[i - 1] + 1)
+					++i;
+				a_commit.uploads(a_resources.addresses, kZeros.data(), (i - first) * kAddressBytes, std::uint64_t(a_indices[first]) * kAddressBytes);
+			}
+		}
+
 		/** @brief Follows the adopted scene: new geometries wait for a build, and those that left are released once this run replaced them. */
 		void TakeScene(const Api::CommitContext& a_commit, const Resources& a_resources, World& a_world)
 		{
@@ -378,19 +398,12 @@ namespace DCLF::Features::RayScene
 				std::sort(a_world.pending.begin(), a_world.pending.end());
 				a_world.pending.erase(std::unique(a_world.pending.begin(), a_world.pending.end()), a_world.pending.end());
 				std::erase_if(a_world.uncompacted, [&](std::uint32_t a_index) { return a_world.entries[a_index].state != State::Built; });
-				static const std::vector<std::uint64_t> kZeros(kMaxGeometries, 0);
-				// Exact runs: an address between two cleared ones is a live structure's.
-				for (std::size_t i = 0; i < cleared.size();) {
-					const std::size_t first = i++;
-					while (i < cleared.size() && cleared[i] == cleared[i - 1] + 1)
-						++i;
-					a_commit.uploads(a_resources.addresses, kZeros.data(), (i - first) * kAddressBytes, std::uint64_t(cleared[first]) * kAddressBytes);
-				}
+				ClearAddresses(a_commit, a_resources, cleared);
 			}
 			if (!release.structures.empty())
 				a_world.releases.push_back(std::move(release));
-			// Pending is in index order after a removal, and what came is at its end.
-			if (came || (left && !a_world.pending.empty()))
+			// Objects that came or went change how near a mesh is, even one that was there before.
+			if (came || !a_world.pending.empty())
 				AskMeasure(a_world);
 		}
 
@@ -471,42 +484,123 @@ namespace DCLF::Features::RayScene
 			}
 		}
 
-		/** @brief Sorts the waiting geometries by how near the eye their nearest object is, once the bounds asked for are here. */
-		void Measure(World& a_world, const RE::NiPoint3& a_eye)
+		void SortByDistance(const World& a_world, std::vector<std::uint32_t>& a_indices)
 		{
-			if (a_world.pending.empty() || a_world.measured == a_world.measureAsked)
-				return;
-			const auto spheres = FrameValues::Get().TakeRaySceneSpheres();
-			if (!spheres)
-				return;
-			a_world.measured = a_world.measureAsked;
-			for (const std::uint32_t index : a_world.pending)
-				a_world.entries[index].distance = FLT_MAX;
-			const auto& rows = a_world.scene->rows;
-			for (std::size_t slot = 0; slot < std::min(rows.size(), spheres->sphere.size()); ++slot) {
-				const std::uint32_t held = rows[slot] & kRowGeometryMask;
-				if (!held || a_world.entries[held - 1].state != State::Pending)
-					continue;
-				const auto& sphere = spheres->sphere[slot];
-				const float dx = sphere[0] - a_eye.x, dy = sphere[1] - a_eye.y, dz = sphere[2] - a_eye.z;
-				auto& distance = a_world.entries[held - 1].distance;
-				distance = std::min(distance, std::max(0.0f, std::sqrt(dx * dx + dy * dy + dz * dz) - std::fabs(sphere[3])));
-			}
-			std::sort(a_world.pending.begin(), a_world.pending.end(), [&](std::uint32_t a_left, std::uint32_t a_right) {
+			std::sort(a_indices.begin(), a_indices.end(), [&](std::uint32_t a_left, std::uint32_t a_right) {
 				const float left = a_world.entries[a_left].distance, right = a_world.entries[a_right].distance;
 				return left != right ? left < right : a_left < a_right;
 			});
 		}
 
-		/** @brief Gives a_run the compactions and builds that fit its limits. */
-		void Pick(const Resources& a_resources, World& a_world, Run& a_run, std::vector<std::shared_ptr<const GeometryInputs>>& a_inputs, std::optional<Batch>& a_batch)
+		/** @brief Finds how near the eye every geometry's nearest object is, once the bounds asked for are here, and sorts the waiting ones by it. */
+		void Measure(World& a_world, const RE::NiPoint3& a_eye)
 		{
-			a_world.overBudget = false;
+			if (a_world.measured == a_world.measureAsked) {
+				if (a_world.overBudget && a_eye.GetDistance(a_world.measuredFrom) > kMeasureStep)
+					AskMeasure(a_world);
+				return;
+			}
+			const auto spheres = FrameValues::Get().TakeRaySceneSpheres();
+			if (!spheres)
+				return;
+			a_world.measured = a_world.measureAsked;
+			a_world.measuredFrom = a_eye;
+			a_world.measuredScene = a_world.scene;
+			for (auto& entry : a_world.entries)
+				entry.distance = FLT_MAX;
+			const auto& rows = a_world.scene->rows;
+			for (std::size_t slot = 0; slot < rows.size(); ++slot) {
+				const std::uint32_t held = rows[slot] & kRowGeometryMask;
+				if (!held)
+					continue;
+				auto& entry = a_world.entries[held - 1];
+				float distance = FLT_MAX;
+				if (slot < spheres->sphere.size()) {
+					const auto& sphere = spheres->sphere[slot];
+					const float dx = sphere[0] - a_eye.x, dy = sphere[1] - a_eye.y, dz = sphere[2] - a_eye.z;
+					distance = std::max(0.0f, std::sqrt(dx * dx + dy * dy + dz * dz) - std::fabs(sphere[3]));
+				}
+				if (distance <= entry.distance) {
+					entry.distance = distance;
+					entry.slot = static_cast<std::uint32_t>(slot);
+				}
+			}
+			SortByDistance(a_world, a_world.pending);
+		}
+
+		/**
+		 * @brief Takes structures away for nearer geometries, when the budget has no room left. a_unfit are the built ones without a place in
+		 * the arena, nearest first. Each may have the room of compacted ones farther than itself. The ones that get none stay in the build
+		 * page, where they make room for nearer geometries that wait. Only a nearer geometry replaces one, so this comes to an end.
+		 */
+		void MakeRoom(const Api::CommitContext& a_commit, const Resources& a_resources, World& a_world, const std::vector<std::uint32_t>& a_unfit, bool a_buildPageFull)
+		{
+			// The room of the last ones is there once the GPU is done with them.
+			if (a_unfit.empty() || a_world.measured != a_world.measureAsked || !Completed(a_world.evicted))
+				return;
+			if (a_world.measuredScene != a_world.scene) {
+				AskMeasure(a_world);
+				return;
+			}
+			std::vector<std::uint32_t> evicted;
+			std::vector<std::uint32_t> compacted;  // nearest first, like the others
+			for (std::uint32_t i = 0; i < a_world.entries.size(); ++i)
+				if (const auto& entry = a_world.entries[i]; entry.state == State::Ready && entry.distance > a_world.entries[a_unfit.front()].distance)
+					compacted.push_back(i);
+			SortByDistance(a_world, compacted);
+			std::size_t served = 0;
+			for (; served < a_unfit.size(); ++served) {
+				const auto& entry = a_world.entries[a_unfit[served]];
+				std::uint64_t room = 0;
+				while (room < entry.compactedBytes && !compacted.empty() && a_world.entries[compacted.back()].distance > entry.distance) {
+					room += a_world.entries[compacted.back()].current.place.bytes;
+					evicted.push_back(compacted.back());
+					compacted.pop_back();
+				}
+				if (room < entry.compactedBytes)
+					break;
+			}
+			std::size_t last = a_unfit.size();
+			for (const std::uint32_t index : a_world.pending) {
+				if (!a_buildPageFull || last == served || a_world.entries[a_unfit[last - 1]].distance <= a_world.entries[index].distance)
+					break;
+				evicted.push_back(a_unfit[--last]);
+			}
+			if (evicted.empty())
+				return;
+			std::sort(evicted.begin(), evicted.end());
+			World::Release release{ .stamp = g.stamp };
+			for (const std::uint32_t index : evicted) {
+				auto& entry = a_world.entries[index];
+				release.structures.push_back(std::exchange(entry.current, {}));
+				entry.state = State::Pending;
+				a_world.pending.push_back(index);
+			}
+			std::erase_if(a_world.uncompacted, [&](std::uint32_t a_index) { return a_world.entries[a_index].state != State::Built; });
+			SortByDistance(a_world, a_world.pending);
+			ClearAddresses(a_commit, a_resources, evicted);
+			a_world.releases.push_back(std::move(release));
+			a_world.evicted = g.stamp;
+		}
+
+		/** @brief The ranges of a geometry whose structure was taken away, from the nearest object that has it. */
+		std::shared_ptr<const GeometryInputs> InputsOf(const SceneTables& a_tables, const Entry& a_entry)
+		{
+			if (a_entry.slot >= a_tables.objects.size() || !IsLive(a_tables, a_entry.slot) || KeyOf(a_tables, a_entry.slot) != a_entry.geometry->key)
+				return nullptr;
+			const auto& import = a_tables.geometryImports[a_tables.objects[a_entry.slot].geometryIndex];
+			return std::make_shared<const GeometryInputs>(GpuResources::RangeOf(import.vertexOwner), GpuResources::RangeOf(import.indexOwner));
+		}
+
+		/** @brief Gives a_run the compactions and builds that fit its limits. */
+		void Pick(const Api::CommitContext& a_commit, const Resources& a_resources, World& a_world, Run& a_run, std::vector<std::shared_ptr<const GeometryInputs>>& a_inputs, std::optional<Batch>& a_batch)
+		{
 			a_world.started = false;
 			const auto free = std::find_if(a_world.batches.begin(), a_world.batches.end(), [](const auto& a_out) { return !a_out; });
 			// The last world's structures are in the build page until the GPU is done with them.
 			if (free == a_world.batches.end() || !g.ended.expired())
 				return;
+			a_world.overBudget = false;
 			auto device = a_resources.device;
 			Batch batch;
 			std::vector<std::uint64_t> addresses;
@@ -515,13 +609,18 @@ namespace DCLF::Features::RayScene
 				a_run.addressIndices.push_back(a_index);
 				addresses.push_back(dropEvery && a_index % dropEvery == 0 ? 0 : a_address);
 			};
+			// Nearest first, and none passes one that has no room: it would take what is being freed for the nearer one.
+			SortByDistance(a_world, a_world.uncompacted);
+			std::vector<std::uint32_t> unfit;
 			std::erase_if(a_world.uncompacted, [&](std::uint32_t a_index) {
 				auto& entry = a_world.entries[a_index];
 				if (batch.compactions.size() >= kMaxCompactions)
 					return false;
-				entry.next.place = a_world.arena.Allocate(entry.compactedBytes);
+				if (unfit.empty())
+					entry.next.place = a_world.arena.Allocate(entry.compactedBytes);
 				if (!entry.next.place) {
 					a_world.overBudget = true;
+					unfit.push_back(a_index);
 					return false;
 				}
 				if (!MakeStructure(device, entry.next, entry.compactedBytes, "RayScene::Blas"))
@@ -542,6 +641,10 @@ namespace DCLF::Features::RayScene
 					const auto& key = entry.geometry->key;
 					if (triangles && triangles + key.indexCount / 3 > kBatchTriangles)
 						break;
+					if (!entry.inputs && !(entry.inputs = InputsOf(a_commit.tables, entry))) {
+						Refuse(entry, "its inputs are gone");
+						continue;
+					}
 					if (key.vertexStride < 12 || key.vertexStride % 4) {
 						Refuse(entry, "its stride cannot hold positions");
 						continue;
@@ -574,6 +677,7 @@ namespace DCLF::Features::RayScene
 					triangles += key.indexCount / 3;
 				}
 			a_world.pending.erase(a_world.pending.begin(), a_world.pending.begin() + static_cast<std::ptrdiff_t>(taken));
+			MakeRoom(a_commit, a_resources, a_world, unfit, batch.builds.empty());
 			if (a_run.addressIndices.empty())
 				return;
 			a_world.started = true;
@@ -724,7 +828,7 @@ namespace DCLF::Features::RayScene
 			run->topIndex = g.top->view.Index();
 			run->topScratchBytes = g.top->scratchBytes;
 			std::optional<Batch> batch;
-			Pick(*resources, world, *run, execution->inputs, batch);
+			Pick(a_commit, *resources, world, *run, execution->inputs, batch);
 			if (batch) {
 				batch->run = run;
 				world.batches[run->region] = std::move(batch);
@@ -855,7 +959,7 @@ namespace DCLF::Features::RayScene
 		for (const auto& release : world.releases)
 			census.releasing += static_cast<std::uint32_t>(release.structures.size());
 		const bool out = std::any_of(world.batches.begin(), world.batches.end(), [](const auto& a_batch) { return a_batch.has_value(); });
-		census.settled = world.scene == g.adopted && world.scene && !out && !world.started && (world.pending.empty() || world.measured == world.measureAsked) && !census.releasing &&
+		census.settled = world.scene == g.adopted && world.scene && !out && !world.started && world.measured == world.measureAsked && !census.releasing &&
 		                 g.ended.expired() && (census.overBudget || (!census.pending && !census.built));
 		return census;
 	}

@@ -38,13 +38,15 @@ share a mesh share a structure, and the pool may move the ranges.
 
 - **Build.** A structure is built in the build page, a fixed buffer of a quarter of the budget (8 to 32 MB). One commit takes up to
   512 meshes, 400,000 triangles and 32 MB of scratch memory, nearest first. The distances come from the frame values' placements,
-  asked for whenever meshes arrive.
+  asked for whenever the scene changes while meshes wait.
 - **Compaction.** The build reports its compacted size. Once that is back, a later commit copies the structure into the arena's 64 MB
   pages and frees its place in the build page. Until then rays use the uncompacted one.
+- **Eviction.** When the budget is full, a nearer mesh takes a farther one's place (see Budget). The farther one goes back to `Pending`.
 - **Release.** A mesh that no object uses any more leaves the registry. Its structure is freed when the first run without it is
   done on the GPU.
 
-The mesh's vertex and index ranges are held only until its build has run, so the pool can compact its pages later.
+The mesh's vertex and index ranges are held only until its build has run, so the pool can compact its pages later. A mesh that was
+evicted gets them again from the tables, through the nearest object that uses it.
 
 **An address exists only if its structure does.** The commands that build or compact a structure also write its address into
 `RayScene::Addresses`, by mesh index. The instance shader goes slot → row → address, and a zero address makes the instance inactive.
@@ -68,9 +70,20 @@ object slots, like the other scene buffers. The driver decides how large the las
 
 ### Budget
 
-`CS_DCLF_RAY_SCENE_BUDGET_MB` (default 512) covers the build page and the arena. When a compacted structure does not fit, new builds
-stop as the build page fills up. What is missing is then the far field. Nothing is evicted: room comes back when meshes leave the
-scene.
+`CS_DCLF_RAY_SCENE_BUDGET_MB` (default 512) covers the build page and the arena. When not every structure fits, the nearest meshes are
+held and the far field is missing.
+
+Meshes don't arrive nearest first: a cell's meshes stream in over many frames, and on a slow machine the ones around the player can be the
+last. The player also moves. So the order in which meshes wait is not enough, and what is held changes too (`MakeRoom` in
+`RayStructures.cpp`):
+
+- Built structures are compacted nearest first. One that has no room in the arena takes the room of compacted structures that are farther
+  away. Those are freed when the first run without them is done on the GPU.
+- Structures that find no room that way stay in the build page and are traced there. When the build page is full too, a waiting mesh
+  replaces a farther one of them.
+- The distances are measured again when the scene changes, and when the eye has moved 1024 units.
+
+A structure is only ever replaced by a nearer one, so with the eye at rest this ends, and then nothing is built or freed any more.
 
 ### The end of a world
 
