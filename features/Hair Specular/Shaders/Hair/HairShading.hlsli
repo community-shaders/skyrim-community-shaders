@@ -66,7 +66,9 @@ namespace Hair
 
 		float cosThetaL = sqrt(max(0, 1 - NdotL * NdotL));
 		float cosThetaV = sqrt(max(0, 1 - NdotV * NdotV));
-		float cosThetaD = sqrt((1 + cosThetaL * cosThetaV + NdotV * NdotL) / 2.0);
+		// Zero when the strand points at the viewer and the light shines straight along it from behind; the lobes divide
+		// by it.
+		float cosThetaD = max(sqrt(saturate((1 + cosThetaL * cosThetaV + NdotV * NdotL) * 0.5)), 0.01);
 
 		const float3 Lp = L - NdotL * N;
 		const float3 Vp = V - NdotV * N;
@@ -120,15 +122,14 @@ namespace Hair
 		return max(R + TT + TRT, 0);
 	}
 
-	// Faces the viewer and lies perpendicular to the strand. Seen straight along the strand, every perpendicular
-	// direction faces the viewer equally, so a fixed one stands in instead of normalising zero.
+	// Faces the viewer and lies perpendicular to the strand; T and V are unit vectors. Seen straight along the strand,
+	// every perpendicular direction faces the viewer equally, so a fixed one stands in instead of normalising zero.
 	float3 GetHairFacingNormal(float3 T, float3 V)
 	{
 		const float3 facing = V - T * dot(V, T);
 		const float lengthSq = dot(facing, facing);
-		if (lengthSq > EPSILON_DIVISION)
-			return facing * rsqrt(lengthSq);
-		return normalize(cross(T, abs(T.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
+		const float3 anyPerpendicular = normalize(cross(T, abs(T.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
+		return lengthSq > EPSILON_DIVISION ? facing * rsqrt(lengthSq) : anyPerpendicular;
 	}
 
 	float3 GetHairDiffuseAttenuationKajiyaKay(float3 N, float3 V, float3 L, float shadow, float3 baseColor, float2 disk = float2(0.0, 1.0))
