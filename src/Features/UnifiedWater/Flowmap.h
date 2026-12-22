@@ -30,16 +30,14 @@ public:
 
 	/**
 	 * @brief Loads an existing flowmap from disk, or generates and loads one if none exists.
-	 * @param useMips Whether to generate mipmaps for the flowmap texture.
 	 * @return True if the flowmap was successfully loaded or generated.
 	 */
-	bool LoadOrGenerateFlowmap(bool useMips = true);
+	bool LoadOrGenerateFlowmap();
 	/**
 	 * @brief Loads a validated replacement before discarding the previous flowmap.
-	 * @param useMips Whether to generate mipmaps for the flowmap texture.
-	 * @return True if the replacement is live; it persists across launches only when UWFlowmap.json was saved.
+	 * @return True if the replacement is live; it persists across launches only when UWFlowcells.json was saved.
 	 */
-	bool RegenerateAndLoadFlowmap(bool useMips = true);
+	bool RegenerateAndLoadFlowmap();
 
 private:
 	const uint64_t cacheIdentity;
@@ -55,5 +53,7 @@ private:
 	bool LoadFlowmap();
 	bool LoadFlowmap(const std::filesystem::path& file);
 	static bool FindFlowmaps(std::vector<std::filesystem::path>& paths);
-	static bool GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath);
+	/** @brief The flowmaps with a tile for every cell of the world, which this version doesn't read. */
+	static void FindUnpackedFlowmaps(std::vector<std::filesystem::path>& paths);
+	static bool GenerateFlowmap(std::filesystem::path& generatedPath);
 };

@@ -1223,6 +1223,31 @@ struct FlowmapData
 };
 
 /**
+ * The flowmap's texel at a_uv, wrapped, unfiltered: the engine samples the map with a point filter.
+ *
+ * Unified Water packs its map of the world (WaterFlowmapLayout::Packing): the rows after the first hold one texel per cell, which
+ * names the cell's 64x64 tile. a_cells is the world map's size in cells. Water it does not rewrite the UVs of has no cell in the
+ * packed map, so it has no flow; the signature in the first texel tells that map from the engine's own.
+ */
+float4 FlowmapTexel(float2 a_uv, float2 a_cells)
+{
+#				if defined(UNIFIED_WATER)
+	if (useFlowmapAtlas) {
+		const uint2 cells = uint2(round(a_cells));
+		const uint2 texel = min(uint2(frac(a_uv) * a_cells * 64.0), cells * 64 - 1);
+		const float4 tile = FlowMapTex.Load(int3(texel / 64 + uint2(0, 1), 0));
+		if (tile.w == 0)
+			return 0;
+		const uint firstTile = (cells.y + 1 + 63) / 64 * 64;
+		return FlowMapTex.Load(int3(uint2(round(tile.xy * 255.0)) * 64 + texel % 64 + uint2(0, firstTile), 0));
+	}
+	if (all(uint4(round(FlowMapTex.Load(int3(0, 0, 0)) * 255.0)) == uint4(0x4F, 0x4C, 0x46, 0x57)))
+		return 0;
+#				endif
+	return FlowMapTex.SampleLevel(FlowMapSampler, a_uv, 0);
+}
+
+/**
  * Gets raw flowmap data before UV-space coordinate transformation
  *
  * @param input Pixel shader input containing texture coordinates
@@ -1245,7 +1270,7 @@ struct FlowmapData
 FlowmapData GetFlowmapDataTextureSpace(PS_INPUT input, float2 uvShift)
 {
 	FlowmapData data;
-	data.color = FlowMapTex.SampleLevel(FlowMapSampler, input.TexCoord2.zw + uvShift, 0);
+	data.color = FlowmapTexel(input.TexCoord2.zw + uvShift, input.TexCoord4.xy);
 	data.flowVector = (64 * input.TexCoord3.xy) * sqrt(1.01 - data.color.z);
 	// NOTE: flowVector is NOT transformed yet - this is the raw vector before rotation matrix
 	return data;
