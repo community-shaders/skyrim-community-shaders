@@ -469,7 +469,7 @@ it too (`rhi::notes::Opaque`, `org::capture::NoteOpaque`). Each BasicRHI backend
 queue; a submission outside `Queue::Submit` needs a name there. One without a name is counted in `dropped.unknownSubmissions`, and
 `summary` reports it. The cs-test configs are `frame-capture` (the same scene in each native mode,
 for `diff`), `frame-capture-old-size` (a pass that keeps an old size, which `summary` must name) and `frame-capture-tour` (the logs' memory
-after several cells). `ORG_RECORDING_LOG=0` leaves the logs out, to measure what they cost.
+after several cells).
 
 #### The passes' contents
 
