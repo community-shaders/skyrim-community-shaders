@@ -57,7 +57,8 @@ Ask about each engine hook you install: **does the function I hook still run?** 
 
 ### 1. See it work in D3D11
 
-Run your feature in the `d3d11` mode and take pictures in the places where it matters. This is your reference. Every later question ("is it too
+Before you change anything, run your feature in the `d3d11` mode, take pictures in the places where it matters, and keep them. The port removes your D3D11 code, so
+you can't take them later from the same build. They are your reference. Every later question ("is it too
 dark?") is answered by comparing with it, not from memory.
 
 ### 2. Make it cleanly off in the graph modes
@@ -73,11 +74,13 @@ This gives you a build that works at every step, and lets you port part by part.
 
 ### 3. Port the shaders
 
-Keep one `.hlsl` file for both paths. List its resources once with `Common/OrgResources.hlsli`; the body stays as it is. Then check it:
+Replace the `register(...)` declarations with one resource list from `Common/OrgResources.hlsli`; the shader's body stays as it is. Then check it:
 
 ```bash
 python tools/check-dual-target-shaders.py "features/My Feature/Shaders/MyFeature/MyCS.hlsl"
 ```
+
+The check also builds the shader with FXC. That rule holds for every shader until the D3D11 mode is gone, and it is not a reason to keep D3D11 code in C++.
 
 Points that come up in nearly every port:
 
@@ -111,21 +114,28 @@ A per-frame value in the key rebuilds the graph every frame. Look for `built` in
 
 ### 5. Hand the feature over to the port
 
-`Prepass()` and the other callbacks still run in a graph mode, just before their anchor, on the thread that renders. `IBL.cpp` shows the usual form:
+`SetupResources` now only sets up the port:
 
 ```cpp
 void MyFeature::SetupResources()
 {
-	// In graph mode the port owns the textures.
-	if (!ORGMyFeature::Get().Setup())
-		CreateD3D11Textures();
+	ORGMyFeature::Get().Setup();
 }
 ```
 
-Give the output one accessor that returns the port's view when there is one, so no other code asks which path is running.
+`Prepass()` and the other callbacks still run in a graph mode, just before their anchor, on the thread that renders. Most ports don't need them: the
+client's `commit` does the per-frame work. Remove a callback that has nothing left to do.
 
-**Should the D3D11 path stay?** Keep it, unchanged, if the feature also lives in upstream `dev`: it keeps later merges small, and gives you the reference
-picture. A feature that exists only here doesn't need one. Either way, never use it as a fallback for a graph mode.
+**Delete the D3D11 code.** Community Shaders is moving to ORG completely, so a port replaces the D3D11 path and doesn't sit beside it. This also holds for a feature that
+still has a D3D11 version in upstream `dev`. In the same pull request, remove:
+
+- the D3D11 textures, buffers, samplers, states and views;
+- the `Dispatch` and `Draw` calls, and the binds around them;
+- the `Util::CompileShader` calls, and the feature's entries in `.github/configs/runtime-shader-variants.json`;
+- hooks that only served that path, and every `if (GraphMode())` whose other branch is now empty.
+
+In the `d3d11` mode the feature then does nothing, which is intended. Keep the old code in your branch while you read from it, and delete it before you ask for a
+review. Some older ports still have both paths. Copy their graph side only.
 
 ### 6. Move the engine reads
 
@@ -148,8 +158,9 @@ Writing to the engine goes through `GameThread::Write`. This includes your menu 
 
 Skip this step if nothing in `Lighting.hlsl`, `Effect.hlsl`, `Water.hlsl`, `RunGrass.hlsl` or `Particle.hlsl` uses your feature.
 
-**These shaders have several builds.** `Lighting.hlsl` is compiled for D3D11, for the scene renderer (`DCLF_BINDLESS`), and for models drawn in menus
-(`CS_ORG_BINDLESS` without `DCLF_BINDLESS`), where the world's features are off. Check your code in each one. An edit to one of these files, or to a header
+**These shaders have several builds.** `Lighting.hlsl` is compiled for the scene renderer (`DCLF_BINDLESS`) and for models drawn in menus
+(`CS_ORG_BINDLESS` without `DCLF_BINDLESS`), where the world's features are off. The engine's shaders also still have an FXC build for the D3D11 mode, which must
+keep compiling. Check your code in each one. An edit to one of these files, or to a header
 they share, recompiles every shader that includes it, which can take minutes. Collect such edits and test them together.
 
 **A texture for every pixel** is a frame texture:
@@ -203,7 +214,7 @@ Most of these come from ports that looked finished.
 | Wrong only when the frame rate is above the update rate | A repeated snapshot counted as a new frame, so a history advanced twice or a "current" test failed |
 | The effect resets again and again during a weather change | The history restarts on every rebuild or parameter change. Restart it only on a real break |
 | It trails the camera when you turn | It culls or projects with the captured camera and not the drawn one |
-| A layer covers the whole screen | The graph texture took the scene's format, which has no alpha. Copy the format from your D3D11 description |
+| A layer covers the whole screen | The graph texture took the scene's format, which has no alpha. Use the format your D3D11 texture had |
 | Highlights clip in HDR | The same, with an 8-bit format |
 | Random noise at the edges or in the first frame | Texels that were never written, or a transient read before its first write |
 | Right in the world, wrong in the inventory or on the map | The menu build of the shader, or its per-draw bits, was not changed |
@@ -218,7 +229,8 @@ You don't have to port everything at once. A part that is missing must be *off*,
 the scene renderer can only supply an approximation (a default value where the engine had one per object), say so in the menu and in a comment, and
 give the shader a value that is correct on its own, not an empty one.
 
-When upstream changes a feature that has a port, the merge applies cleanly to the D3D11 code, and nothing tells you that the port is behind. After each
+Upstream still changes the D3D11 versions of features that have a port here. In a merge, keep our removal of that code and make the same change in the port.
+Where an older port still has its D3D11 code, the merge applies cleanly and nothing tells you that the port is behind. So after each
 merge, look at the upstream changes to every feature with an `ORG*.cpp` file or an integration, and make the same change there. Look for moved
 calls, new formats, new history rules, extra passes and grown structs, and not only for shader edits.
 
@@ -228,7 +240,7 @@ The checklists in [the feature template](../new-feature-template/NewFeatureReadm
 [org-passes.md](./org-passes.md#15-checklist-for-a-new-pass) apply. For a port, also:
 
 - [ ] It matches the D3D11 pictures in `native-vulkan`, `native-d3d12` and `guest`, or you can explain each difference.
-- [ ] No D3D11 draw, dispatch or resource of yours is used in a graph mode. The log has no `[ORG native]` line that names your code.
+- [ ] Your D3D11 code is gone: no draw, dispatch, resource or fallback is left. The log has no `[ORG native]` line that names your code.
 - [ ] Nothing on the render thread waits, takes a lock another thread holds for long, or reads engine memory.
 - [ ] No picture changes when the frame rate is far above or far below the update rate.
 - [ ] Settings and presets from the D3D11 version still load.
