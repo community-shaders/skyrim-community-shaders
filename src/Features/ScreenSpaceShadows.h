@@ -45,7 +45,7 @@ public:
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;           ///< On by default; Quality sets the cost.
-		int LocalContactQuality = 1;              ///< 0 Low (fewest samples, strongest lights only), 1 Medium, 2 High (full resolution).
+		int LocalContactQuality = 1;              ///< 0 Low (fewest samples, strongest lights only), 1 Medium, 2 High (most samples).
 		float LocalContactLengthScale = 1.0f;     ///< Multiplies the trace length, which is the light radius at 1.
 		float LocalContactThicknessScale = 2.0f;  ///< Multiplies the depth-derived occluder thickness.
 		float LocalContactStrength = 1.0f;
@@ -64,25 +64,24 @@ public:
 		float TraceShareMin;
 		uint32_t SegmentSteps;
 		uint32_t NearestDepthMips;
-		uint32_t pad;
+		uint32_t ExtraRays;
 	};
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
 	ConstantBuffer* localContactCB = nullptr;
-	std::unique_ptr<Texture2D> localContactTrace;    ///< Unblurred trace result.
+	std::unique_ptr<Texture2D> localContactRefined;  ///< Trace result with soft edges refined.
 	std::unique_ptr<Texture2D> localContactBlurred;  ///< Blurred result read by lighting at t46.
 	HiZPyramid nearestDepth{ true };                 ///< Lets the trace skip empty space without missing thin occluders.
-	bool localContactFullRes = false;                ///< Resolution the textures and shaders were created for.
-	uint32_t localContactSize[2] = {};
 	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
+	winrt::com_ptr<ID3D11ComputeShader> localContactRefineShader;
 	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
 	Util::AsyncShaderSet pendingLocalContactShader;
 	std::atomic_bool localContactInvalidateRequested{ false };
 	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
 
-	/** @brief Creates the local contact textures for localContactFullRes, replacing any others. */
+	/** @brief Creates the half-resolution local contact textures. */
 	void CreateLocalContactTextures();
-	/** @brief True once the trace and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
+	/** @brief True once the trace, refine and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
 	bool LocalContactShadersReady();
 	/**
 	 * @brief Traces and blurs local-light contact shadows. Needs Light Limit Fix.

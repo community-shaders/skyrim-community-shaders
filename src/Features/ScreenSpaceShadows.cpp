@@ -62,7 +62,7 @@ void ScreenSpaceShadows::DrawSettings()
 		const char* qualities[] = { T(TKEY("local_contact_quality_low"), "Low"), T(TKEY("local_contact_quality_medium"), "Medium"), T(TKEY("local_contact_quality_high"), "High") };
 		ImGui::Combo(T(TKEY("local_contact_quality"), "Quality"), &localContact.LocalContactQuality, qualities, 3);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_quality_tooltip"), "Low and Medium run at half resolution. Low takes fewer depth samples per ray and traces only the strongest lights at each pixel. High runs at full resolution for sharper shadows, at a much higher GPU cost."));
+			ImGui::Text("%s", T(TKEY("local_contact_quality_tooltip"), "Low takes fewer depth samples per ray and traces only the strongest lights at each pixel. High takes more samples for thin objects and smoother soft edges."));
 		ImGui::SliderFloat(T(TKEY("local_contact_length"), "Trace Length Scale"), &localContact.LocalContactLengthScale, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_length_tooltip"), "Scales how far each ray travels toward the light. The base is the light's radius, so large lights reach farther; rays always stop short of the light."));
@@ -87,15 +87,10 @@ void ScreenSpaceShadows::ClearShaderCache()
 
 bool ScreenSpaceShadows::LocalContactShadersReady()
 {
-	const bool fullRes = localContact.LocalContactQuality >= 2;
-	const bool resolutionChanged = fullRes != localContactFullRes;
-	if (resolutionChanged || !localContactBlurred) {
-		localContactFullRes = fullRes;
-		CreateLocalContactTextures();
-	}
-	if (localContactInvalidateRequested.exchange(false) || resolutionChanged) {
+	if (localContactInvalidateRequested.exchange(false)) {
 		pendingLocalContactShader.Cancel();
 		localContactShader = nullptr;
+		localContactRefineShader = nullptr;
 		localContactBlurShader = nullptr;
 		nearestDepth.ClearShaderCache();
 		localContactFailureGeneration = UINT64_MAX;
@@ -103,7 +98,7 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 	pendingLocalContactShader.Publish();
 	if (pendingLocalContactShader.Pending())
 		return false;
-	if (localContactShader && localContactBlurShader)
+	if (localContactShader && localContactRefineShader && localContactBlurShader)
 		return true;
 
 	// Nothing queued and a shader missing: first use, an invalidation, or a failed compile. Retry a failure only
@@ -115,10 +110,9 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 		// TERRAIN_BLENDING switches DepthTexture to R32_FLOAT, as in GetComputeRaymarch.
 		if (globals::features::terrainBlending.loaded)
 			defines.push_back({ "TERRAIN_BLENDING", "" });
-		if (localContactFullRes)
-			defines.push_back({ "FULL_RES", "" });
 		static constexpr auto path = L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl";
 		pendingLocalContactShader.Add(localContactShader, path, defines);
+		pendingLocalContactShader.Add(localContactRefineShader, path, defines, "Refine");
 		pendingLocalContactShader.Add(localContactBlurShader, path, std::move(defines), "Blur");
 	}
 	return false;
@@ -137,12 +131,12 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 		return false;
 
 	float2 renderSize = Util::ConvertToDynamic(float2{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight });
-	const uint32_t divisor = localContactFullRes ? 1u : 2u;
-	const uint32_t sizeX = std::min(((uint32_t)renderSize.x + divisor - 1u) / divisor, localContactSize[0]);
-	const uint32_t sizeY = std::min(((uint32_t)renderSize.y + divisor - 1u) / divisor, localContactSize[1]);
+	const uint32_t sizeX = std::min(((uint32_t)renderSize.x + 1u) / 2u, localContactBlurred->desc.Width);
+	const uint32_t sizeY = std::min(((uint32_t)renderSize.y + 1u) / 2u, localContactBlurred->desc.Height);
 
 	static constexpr uint32_t segments[3] = { 6, 8, 12 };
-	static constexpr uint32_t segmentSteps[3] = { 4, 8, 8 };
+	static constexpr uint32_t segmentSteps[3] = { 8, 8, 8 };
+	static constexpr uint32_t extraRays[3] = { 3, 3, 7 };
 	static constexpr float traceShareMin[3] = { 0.15f, 0.05f, 0.05f };
 	const int quality = std::clamp(localContact.LocalContactQuality, 0, 2);
 	LocalContactCB data{};
@@ -153,6 +147,7 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	data.SegmentCount = segments[quality];
 	data.SegmentSteps = segmentSteps[quality];
 	data.NearestDepthMips = nearestDepth.GetMipCount();
+	data.ExtraRays = extraRays[quality];
 	data.LengthScale = localContact.LocalContactLengthScale;
 	data.ThicknessScale = localContact.LocalContactThicknessScale;
 	data.Strength = localContact.LocalContactStrength;
@@ -178,15 +173,23 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	context->CSSetShaderResources(2, 1, &nearestSRV);
 	ID3D11ShaderResourceView* lightViews[3]{ llf.lights->srv.get(), llf.lightIndexList->srv.get(), llf.lightGrid->srv.get() };
 	context->CSSetShaderResources(35, 3, lightViews);
-	auto* traceUAV = localContactTrace->uav.get();
-	context->CSSetUnorderedAccessViews(0, 1, &traceUAV, nullptr);
-	context->CSSetShader(localContactShader.get(), nullptr, 0);
-	context->Dispatch(groupsX, groupsY, 1);
-	context->CSSetShaderResources(35, 3, nullViews);
-
+	// The blurred texture holds the first trace until the blur overwrites it.
 	auto* blurredUAV = localContactBlurred->uav.get();
 	context->CSSetUnorderedAccessViews(0, 1, &blurredUAV, nullptr);
-	ID3D11ShaderResourceView* blurViews[2]{ nullptr, localContactTrace->srv.get() };
+	context->CSSetShader(localContactShader.get(), nullptr, 0);
+	context->Dispatch(groupsX, groupsY, 1);
+
+	auto* refinedUAV = localContactRefined->uav.get();
+	context->CSSetUnorderedAccessViews(0, 1, &refinedUAV, nullptr);
+	auto* traceSRV = localContactBlurred->srv.get();
+	context->CSSetShaderResources(1, 1, &traceSRV);
+	context->CSSetShader(localContactRefineShader.get(), nullptr, 0);
+	context->Dispatch(groupsX, groupsY, 1);
+	context->CSSetShaderResources(35, 3, nullViews);
+	context->CSSetShaderResources(1, 1, nullViews);
+
+	context->CSSetUnorderedAccessViews(0, 1, &blurredUAV, nullptr);
+	ID3D11ShaderResourceView* blurViews[2]{ nullptr, localContactRefined->srv.get() };
 	context->CSSetShaderResources(0, 2, blurViews);
 	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
 	context->Dispatch(groupsX, groupsY, 1);
@@ -207,10 +210,9 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 void ScreenSpaceShadows::CreateLocalContactTextures()
 {
 	// Occlusion and view depth (see LocalContactCS.hlsl).
-	const uint32_t divisor = localContactFullRes ? 1u : 2u;
 	D3D11_TEXTURE2D_DESC texDesc = screenSpaceShadowsTexture->desc;
-	texDesc.Width = localContactSize[0] = (texDesc.Width + divisor - 1u) / divisor;
-	texDesc.Height = localContactSize[1] = (texDesc.Height + divisor - 1u) / divisor;
+	texDesc.Width = (texDesc.Width + 1u) / 2u;
+	texDesc.Height = (texDesc.Height + 1u) / 2u;
 	texDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{ .Format = texDesc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D };
 	srvDesc.Texture2D.MipLevels = 1;
@@ -222,7 +224,7 @@ void ScreenSpaceShadows::CreateLocalContactTextures()
 		texture->CreateUAV(uavDesc);
 		return texture;
 	};
-	localContactTrace = create("SSS::LocalContact Trace");
+	localContactRefined = create("SSS::LocalContact Refined");
 	localContactBlurred = create("SSS::LocalContact Blurred");
 }
 
@@ -514,6 +516,7 @@ void ScreenSpaceShadows::SetupResources()
 		screenSpaceShadowsTexture = new Texture2D(texDesc, "SSS::ShadowTexture");
 		screenSpaceShadowsTexture->CreateSRV(srvDesc);
 		screenSpaceShadowsTexture->CreateUAV(uavDesc);
+		CreateLocalContactTextures();
 	}
 }
 #undef I18N_KEY_PREFIX

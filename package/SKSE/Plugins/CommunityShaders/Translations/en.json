@@ -3985,7 +3985,7 @@
     "feature.screen_space_shadows.local_contact_quality_high": "High",
     "feature.screen_space_shadows.local_contact_quality_low": "Low",
     "feature.screen_space_shadows.local_contact_quality_medium": "Medium",
-    "feature.screen_space_shadows.local_contact_quality_tooltip": "Low and Medium run at half resolution. Low takes fewer depth samples per ray and traces only the strongest lights at each pixel. High runs at full resolution for sharper shadows, at a much higher GPU cost.",
+    "feature.screen_space_shadows.local_contact_quality_tooltip": "Low takes fewer depth samples per ray and traces only the strongest lights at each pixel. High takes more samples for thin objects and smoother soft edges.",
     "feature.screen_space_shadows.local_contact_strength": "Strength",
     "feature.screen_space_shadows.local_contact_thickness": "Thickness Scale",
     "feature.screen_space_shadows.local_contact_thickness_tooltip": "Scales the assumed occluder thickness. The base grows with distance from the camera, since depth precision drops with range. Lower values let rays pass behind thin objects.",

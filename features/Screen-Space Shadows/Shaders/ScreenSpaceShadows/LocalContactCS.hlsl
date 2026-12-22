@@ -2,8 +2,9 @@
 // way (SHADOW_MAPPED_REACH), which closes the gap their depth bias leaves at contact points (chair legs on a floor).
 // main: traces every light with a meaningful share of the pixel's local lighting and stores the contribution-weighted
 // mean occlusion. Penumbra and step offsets come from a 4x4 pattern fixed to the screen.
+// Refine: traces more rays only inside soft shadow edges.
 // Blur: averages exactly one period of that pattern, so the result is clean within a single frame, without history.
-// FULL_RES (High quality) runs at full instead of half resolution; Low takes fewer samples and raises the share.
+// All run at half resolution. Quality sets the samples, the extra rays and the share.
 // Rays skip empty stretches with a nearest-depth pyramid and are sampled finely only where something may block them.
 // Output (R16G16_FLOAT): r = occlusion (-1 = no light reaches the surface), g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
@@ -19,13 +20,13 @@ Texture2D<float> DepthTexture : register(t0);
 Texture2D<unorm float> DepthTexture : register(t0);
 #endif
 Texture2D<float> NearestDepth : register(t2);  // main: HiZPyramid of the nearest depth, mip 0 = 4x4 pixels
-Texture2D<float2> Input : register(t1);        // Blur: main's result
+Texture2D<float2> Input : register(t1);        // Refine: main's result; Blur: Refine's
 RWTexture2D<float2> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
 {
 	float2 FullSize;       // Screen size in pixels, before dynamic resolution
-	float2 OutputSize;     // Dispatched extent: half the render size, or all of it with FULL_RES
+	float2 OutputSize;     // Dispatched extent: half the render size
 	uint SegmentCount;     // Upper bound on the ray segments tested against NearestDepth
 	float LengthScale;     // Multiplies the light-radius-based trace length
 	float ThicknessScale;  // Multiplies the depth-based occluder thickness
@@ -35,7 +36,7 @@ cbuffer LocalContactCB : register(b1)
 	float TraceShareMin;
 	uint SegmentSteps;      // Upper bound on the depth samples in a segment that may be blocked
 	uint NearestDepthMips;  // Mip count of NearestDepth
-	uint pad;
+	uint ExtraRays;         // Rays per light Refine adds in soft edges
 };
 
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
@@ -235,52 +236,85 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 	return TraceLight(origin, target, light.radius, (light.lightFlags & LightLimitFix::LightFlags::ShadowMapped) != 0, noise);
 }
 
-[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
-	if (any(float2(id) >= OutputSize))
-		return;
-
-#if defined(FULL_RES)
-	int2 pixel = int2(id);
-#else
+// Occlusion (r) and depth (g) as described for Output, averaged over rays firstRay to firstRay + rayCount - 1 per light.
+// Ray 0 of a 4x4 block covers the light's disc with 16 points; each further ray adds 16 more between them.
+float2 TraceTexel(uint2 id, uint firstRay, uint rayCount)
+{
 	int2 pixel = int2(id * 2);
-#endif
 	float depth = DepthTexture.Load(int3(pixel, 0));
+	if (depth >= 1.0)  // sky
+		return 0.0;
+
+	float viewZ = SharedData::GetScreenDepth(depth);
+	float storedDepth = min(viewZ, 60000.0);  // half-float range; farther pixels fail the depth weights and read as lit
+	uint clusterIndex;
+	if (viewZ >= MAX_DISTANCE || !LightLimitFix::GetClusterIndex((float2(pixel) + 0.5) / RenderSize(), viewZ, clusterIndex))
+		return float2(0.0, storedDepth);
+
+	float3 position, normal;
+	ReconstructSurface(pixel, depth, position, normal);
+	LightLimitFix::LightGrid grid = LightLimitFix::lightGrid[clusterIndex];
+	float total = 0.0;
+	[loop] for (uint s = 0; s < grid.lightCount; s++)
+		total += ScoreLight(LightLimitFix::lights[LightLimitFix::lightList[grid.offset + s]], position, normal);
+	// Facing away from every light: not an estimate, so the blur and upsample skip it. Counted as unoccluded it would
+	// leave a lit rim on the shadowed floor around an object.
+	if (total <= 0.0)
+		return float2(-1.0, storedDepth);
+
+	uint pattern = BayerIndex(id);
 	float occlusion = 0.0;
-	float storedDepth = 0.0;
-
-	[branch] if (depth < 1.0)  // not sky
+	[loop] for (uint c = 0; c < grid.lightCount; c++)
 	{
-		float viewZ = SharedData::GetScreenDepth(depth);
-		storedDepth = min(viewZ, 60000.0);  // half-float range; farther pixels fail the depth weights and read as lit
-		float3 position, normal;
-		ReconstructSurface(pixel, depth, position, normal);
-
-		uint clusterIndex;
-		[branch] if (viewZ < MAX_DISTANCE && LightLimitFix::GetClusterIndex((float2(pixel) + 0.5) / RenderSize(), viewZ, clusterIndex))
+		LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[grid.offset + c]];
+		float share = ScoreLight(light, position, normal) / total;
+		[branch] if (share > TraceShareMin)
 		{
-			LightLimitFix::LightGrid grid = LightLimitFix::lightGrid[clusterIndex];
-			float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START));
-			float total = 0.0;
-			[loop] for (uint s = 0; s < grid.lightCount; s++)
-				total += ScoreLight(LightLimitFix::lights[LightLimitFix::lightList[grid.offset + s]], position, normal);
-
-			uint pattern = BayerIndex(id);
-			float2 disc = float2((pattern + 0.5) / 16.0, frac(pattern * 0.618034));  // golden-angle spiral
-			float noise = (((pattern + 3u) & 15u) + 0.5) / 16.0;                     // same 16 values, other order
-			[loop] for (uint c = 0; c < grid.lightCount; c++)
+			float blocked = 0.0;
+			[loop] for (uint ray = firstRay; ray < firstRay + rayCount; ray++)
 			{
-				LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[grid.offset + c]];
-				float share = ScoreLight(light, position, normal) / max(total, 1e-20);
-				[branch] if (share > TraceShareMin)
-					occlusion += share * saturate(share / TraceShareMin - 1.0) * TraceLightDisc(light, position, normal, viewZ, disc, noise);
+				// Golden-angle spiral; the step offset takes the same 16 values in another order.
+				float2 disc = float2((pattern + frac(0.5 + ray * 0.618034)) / 16.0, frac(pattern * 0.618034 + ray * 0.25));
+				float noise = frac((((pattern + 3u) & 15u) + 0.5) / 16.0 + ray * 0.618034);
+				blocked += TraceLightDisc(light, position, normal, viewZ, disc, noise);
 			}
-			// Facing away from every light: not an estimate, so the blur and upsample skip it. Counted as unoccluded it
-			// would leave a lit rim on the shadowed floor around an object.
-			occlusion = total > 0.0 ? occlusion * Strength * fade : -1.0;
+			occlusion += share * saturate(share / TraceShareMin - 1.0) * blocked / rayCount;
 		}
 	}
+	float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START));
+	return float2(occlusion * Strength * fade, storedDepth);
+}
 
-	Output[id] = float2(occlusion, storedDepth);
+[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
+	if (all(float2(id) < OutputSize))
+		Output[id] = TraceTexel(id, 0, 1);
+}
+
+	// 16 light samples per block leave visible stair steps in a soft edge, so texels whose block (one pattern period around
+	// them) is neither fully lit nor evenly shadowed trace more.
+	[numthreads(8, 8, 1)] void Refine(uint2 id : SV_DispatchThreadID)
+{
+	if (any(float2(id) >= OutputSize))
+		return;
+	float2 center = Input.Load(int3(id, 0));
+	if (center.y > 0.0 && center.x >= 0.0) {
+		float low = center.x;
+		float high = center.x;
+		[unroll] for (int y = -1; y <= 2; y++)
+		{
+			[unroll] for (int x = -1; x <= 2; x++)
+			{
+				float2 value = Input.Load(int3(clamp(int2(id) + int2(x, y), 0, int2(OutputSize) - 1), 0));
+				if (value.x >= 0.0 && ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y) > 0.0) {
+					low = min(low, value.x);
+					high = max(high, value.x);
+				}
+			}
+		}
+		[branch] if (high - low > 0.05)
+			center.x = (center.x + TraceTexel(id, 1, ExtraRays).x * ExtraRays) / (1.0 + ExtraRays);
+	}
+	Output[id] = center;
 }
 
 // Depth-aware blur of the result for lighting: 5x5 with half-weight borders, so each axis sums 4 texels and every value

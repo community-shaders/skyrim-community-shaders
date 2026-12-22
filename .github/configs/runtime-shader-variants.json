@@ -26,8 +26,8 @@
         "ScreenSpaceShadows/LocalContactCS.hlsl": [
             { "defines": [] },
             { "defines": ["TERRAIN_BLENDING"] },
-            { "defines": ["FULL_RES"] },
-            { "defines": ["FULL_RES", "TERRAIN_BLENDING"] },
+            { "entry": "Refine", "defines": [] },
+            { "entry": "Refine", "defines": ["TERRAIN_BLENDING"] },
             { "entry": "Blur", "defines": [] },
             { "entry": "Blur", "defines": ["TERRAIN_BLENDING"] }
         ],

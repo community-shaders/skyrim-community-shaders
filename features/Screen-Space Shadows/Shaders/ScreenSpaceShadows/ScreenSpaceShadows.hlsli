@@ -3,7 +3,7 @@ namespace ScreenSpaceShadows
 {
 	Texture2D<unorm float2> ScreenSpaceShadowsTexture : register(t45);
 
-	// Half- or full-resolution (High quality) local-light contact shadows (LocalContactCS.hlsl): r = contribution-weighted mean occlusion
+	// Half-resolution local-light contact shadows (LocalContactCS.hlsl): r = contribution-weighted mean occlusion
 	// of the clustered lights not in LightFlags::ContactShadowExcluded, g = linear view depth; r is -1 where no light
 	// reaches the surface. Apply it to those lights only.
 	// Nothing is bound while the pass is off, which GetDimensions reports as 0.
@@ -15,7 +15,7 @@ namespace ScreenSpaceShadows
 		return saturate(1.0 - abs(sampleZ - centerZ) / (0.05 * centerZ + 1.0));
 	}
 
-	/** @brief Visibility for clustered local lights not excluded from contact shadows; 1 while the pass is off. Depth-aware bilinear upsample; at full resolution only the pixel's own texel has weight. */
+	/** @brief Visibility for clustered local lights not excluded from contact shadows; 1 while the pass is off. Depth-aware bilinear upsample. */
 	float GetLocalContactShadow(float2 screenPosition, float viewZ)
 	{
 		uint width, height;
@@ -23,7 +23,7 @@ namespace ScreenSpaceShadows
 		float visibility = 1.0;
 		[branch] if (width > 0)
 		{
-			float2 p = screenPosition * (width < uint(SharedData::BufferDim.x) ? 0.5 : 1.0) - 0.5;
+			float2 p = screenPosition * 0.5 - 0.5;
 			int2 base = int2(floor(p));
 			float2 f = p - float2(base);
 			float sum = 0.0;
