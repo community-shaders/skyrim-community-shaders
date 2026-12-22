@@ -138,8 +138,9 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	if (shadowMapped)
 		rayLength = min(rayLength, max(SHADOW_MAPPED_REACH * distanceToTarget, SHADOW_MAPPED_REACH_MIN));
 	// What stands this close to a light is taken for its fixture (a chandelier), which would shadow the ceiling it hangs from.
+	// Half as far below it, where shelves and tables stand: a flickering light must not move them in and out of range.
 	// Shadow-mapped lights are traced too short a way to need this.
-	float fixtureRadius = shadowMapped ? 0.0 : min(0.33 * lightRadius, 80.0);
+	float fixtureRadius = shadowMapped ? 0.0 : min(0.4 * lightRadius, 80.0);
 	float3 rayEnd = origin + toTarget * (rayLength / max(distanceToTarget, 1e-4));
 
 	// Clip space is linear in position, so the ray is projected once and samples are interpolated.
@@ -216,7 +217,8 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 			[branch] if ((delta > minGap && delta < thickness) || crossed)
 			{
 				float4 occluder = mul(FrameBuffer::CameraViewProjInverse, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0));
-				if (distance(occluder.xyz / occluder.w, target) > fixtureRadius)
+				float3 fromLight = occluder.xyz / occluder.w - target;
+				if (length(fromLight) > (fromLight.z < 0.0 ? 0.5 : 1.0) * fixtureRadius)
 					return 1.0;
 			}
 			previousDelta = delta;
