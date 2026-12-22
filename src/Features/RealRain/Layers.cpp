@@ -2,6 +2,7 @@
 
 #include "Features/ExponentialHeightFog.h"
 #include "Features/PhysicalSky.h"
+#include "Features/RealRain/ORGRealRain.h"
 #include "Features/Skylighting.h"
 #include "State.h"
 #include "Utils/D3D.h"
@@ -11,6 +12,16 @@
 void RealRain::ClearShaderCache()
 {
 	layerRecompileRequested = true;
+}
+
+void RealRain::Prepass()
+{
+	if (!ORGRealRain::On())
+		return;
+	auto& port = ORGRealRain::Get();
+	if (layerRecompileRequested.exchange(false))
+		port.ClearShaderCache();
+	port.Prepass();
 }
 
 void RealRain::UpdateLayerShaders(bool a_shells, bool a_curtains)
@@ -408,6 +419,12 @@ void RealRain::UpdateDriftTable(const PerFrame& a_data)
 		const float2 slope = (driftSince(tau + kSlopeWindow) - driftSince(tau - kSlopeWindow)) / (2.0f * kSlopeWindow);
 		driftTableUpload[j] = float4{ path.x, path.y, slope.x, slope.y };
 	}
+}
+
+std::span<const float4> RealRain::BuildDriftTable()
+{
+	UpdateDriftTable(perFrameCache);
+	return driftTableUpload;
 }
 
 bool RealRain::PrepareDriftTable()

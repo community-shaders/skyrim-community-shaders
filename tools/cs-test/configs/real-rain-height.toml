@@ -1,0 +1,148 @@
+# Real Rain's drops while the camera tilts with time all but stopped: the drops keep their places in the world, so each one stays in
+# front of the same leaf from shot to shot, as a tilt moves everything over the screen alike.
+# Compose it: native-vulkan+real-rain-height, d3d11+real-rain-height.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[saved_settings."Real Rain"]
+Enable = true
+Layers = false
+Curtains = false
+DropDensity = 1
+RainRate = 25.0
+RainVisibility = 256.0
+RainVisibilityFactor = 16.0
+RainContrast = 3.0
+MotionStretch = 1.0
+Gusts = true
+WindSensitivity = 0.25
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.unequipall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+# The player held above the roofs over where the save has it, looking across the valley.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -3700"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 140"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "weather"
+arg = "000C8220"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "console"
+arg = "sgtm 0.0001"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "still"
+
+# Three degrees down.
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.setangle x -22"
+
+[[steps]]
+at = "previous"
+frames = 25
+do = "shot"
+arg = "tilted"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "sgtm 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["still", "tilted"]

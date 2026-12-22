@@ -96,9 +96,9 @@ namespace DCLF::Features::OcclusionMaps
 
 	void PrecipitationCamera(Api::OcclusionCamera& a_camera)
 	{
-		// The capture's mask camera.
+		// Placed for the drawn camera, as the rain and snow are.
 		if (const auto* block = Snapshot::PrecipitationOcclusion::Current())
-			FromValues(block->mask, a_camera);
+			FromValues(Snapshot::PrecipitationOcclusion::DrawnMask(*block), a_camera);
 	}
 
 	void SkyCamera(Api::OcclusionCamera& a_camera)

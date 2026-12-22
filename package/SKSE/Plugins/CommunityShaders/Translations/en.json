@@ -3953,7 +3953,6 @@
     "feature.real_rain.shell_quality_tooltip": "How many streaks the rain shells draw in each pixel before the rest blend into an even haze.\nLower is faster, with fewer distinct streaks and more haze.",
     "feature.real_rain.shell_visibility": "Shell Visibility",
     "feature.real_rain.shell_visibility_tooltip": "How visible each streak in the rain shells is. 1 is physical.\nLike Rain Visibility, it wants more by day than at night: set it per time of day in Scene Manager.",
-    "feature.real_rain.unavailable_mode": "Real Rain is not available in this rendering mode yet. The game's own rain is drawn, and these settings are kept.",
     "feature.real_rain.wind_gusts": "Gust Strength",
     "feature.real_rain.wind_gusts_tooltip": "How strongly the gusts gather and drive the rain. The weather's wind scales it.",
     "feature.real_rain.wind_sensitivity": "Wind Sensitivity",

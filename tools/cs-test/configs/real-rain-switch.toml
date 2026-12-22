@@ -1,0 +1,276 @@
+# Real Rain while things change under it: a dry start, rain that starts during play, its parts switched one by one, a smaller window
+# and back, a menu that pauses the game, a load into an interior and back out, and the rain ending. Bursts lie over the changes, and
+# the stall probe times every update and Present, so a rebuild that held a frame shows. Compose it: native-vulkan+real-rain-switch.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[env]
+CS_STALL_PROBE = "1"
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[saved_settings."Real Rain"]
+Enable = true
+Layers = true
+Gusts = true
+Curtains = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.unequipall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+# The player held above the roofs over where the save has it, looking across the valley.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -3700"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 20"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "dry"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+# The rain starts.
+[[steps]]
+at = "previous"
+frames = 60
+do = "weather"
+arg = "000C8220"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "start:300:grid"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "rain"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "RealRain.Layers=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "RealRain.Curtains=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "RealRain.Layers=true"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "RealRain.Curtains=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "small"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "full"
+
+# The menu pauses the game: the rain stands still, and goes on from there.
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "unpause:40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 240
+do = "shot"
+arg = "interior"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "burst"
+arg = "after-load:40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "dry-again"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["dry", "rain", "small", "full", "interior", "dry-again"]
+
+[expect.flicker]
+max_spike = 255  # lightning
+max_tiles = 1296
+keep_pngs = true
