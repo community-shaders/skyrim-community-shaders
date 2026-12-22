@@ -6,6 +6,7 @@ import pathlib
 import struct
 import sys
 import zipfile
+import zlib
 
 import pytest
 
@@ -13,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import capture as cli
 import checks
+import renderdoc_contents
 import report
 from frame import Capture, CaptureError, Extent
 
@@ -228,3 +230,56 @@ def test_diff(made):
 def test_other_format_is_refused(made):
     path = made(lambda d: d["frame"].__setitem__("formatVersion", 9))
     assert cli.main(["summary", str(path)]) == 2
+
+
+def with_contents(data, folder):
+    """Two passes: one that ran and wrote a 2x2 texture, and one that was skipped."""
+    cells = struct.pack("<16e", 0, 0, 0, 1, 0.5, 0, 0, 1, 1, 0, 0, 1, float("nan"), 0, 0, 1)
+    rows = [{"kind": "epoch", "epoch": 7, "name": "deferred", "run": {}},
+        {"kind": "pass", "epoch": 7, "batch": 0, "pass": 0, "name": "cs.light", "ran": True, "left": [["Volume", "a volume"]]},
+        {"kind": "copy", "epoch": 7, "batch": 0, "pass": 0, "what": "reduced", "name": "Light", "format": "R16_Float", "width": 4, "height": 4, "mip": 0, "slice": 0,
+            "gridWidth": 2, "gridHeight": 2, "min": [0, 0, 0, 1], "max": [1, 0, 0, 1], "nan": 4, "inf": 0, "texels": 16, "offset": 16, "bytes": len(cells)},
+        {"kind": "copy", "epoch": 7, "batch": 0, "pass": 0, "what": "buffer", "name": "Counts", "sourceBytes": 64, "offset": 0, "bytes": 16},
+        {"kind": "pass", "epoch": 7, "batch": 0, "pass": 1, "name": "cs.gate", "ran": False}]
+    path = write(folder, data)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("CS-Capture-1/frame/contents.jsonl", "\n".join(json.dumps(row) for row in rows))
+        archive.writestr("CS-Capture-1/frame/contents.bin", bytes(16) + cells)
+    return path
+
+
+def test_contents(tmp_path):
+    text = report.contents(Capture.open(with_contents(GOOD, tmp_path)))
+    assert text[0] == "deferred: cs.light"
+    assert "Volume is left out: a volume" in text[1]
+    assert "Light R16_Float 4x4, min 0 0 0 1, max 1 0 0 1, 4 NaN of 16 texels" in text[2]
+    assert "Counts buffer, 16 of 64 bytes" in text[3]
+    assert text[4] == "deferred: cs.gate (skipped this run)"
+    assert report.contents(Capture.open(with_contents(GOOD, tmp_path)), "cs.gate") == [text[4]]
+
+
+def test_contents_pictures(tmp_path):
+    path, = report.pictures(Capture.open(with_contents(GOOD, tmp_path)), tmp_path / "pictures")
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", data[16:24]) == (2, 2)
+    pixels = zlib.decompress(data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8])
+    assert pixels == bytes([0, 0, 0, 0, 127, 0, 0, 0, 255, 0, 0, 255, 0, 0])
+
+
+def test_no_contents_says_why(made):
+    with pytest.raises(CaptureError, match="CS_CAPTURE_CONTENTS"):
+        report.contents(Capture.open(made()))
+
+
+def test_ranges_against_texels():
+    texels = struct.pack("<4e", 0.25, 2, -1, float("nan"))
+    row = {"format": "R16_Float", "min": [-1, 0, 0, 1], "max": [2, 0, 0, 1], "nan": 1, "inf": 0}
+    assert renderdoc_contents.check_range(row, texels) == []
+    assert "max" in renderdoc_contents.check_range({**row, "max": [3, 0, 0, 1]}, texels)[0]
+    assert "NaN" in renderdoc_contents.check_range({**row, "nan": 0}, texels)[0]
+    assert renderdoc_contents.check_range({**row, "format": "BC7"}, texels) is None
+
+
+def test_small_floats():
+    one = 15 << 6 | (15 << 6) << 11 | (15 << 5) << 22
+    assert [float(c[0]) for c in renderdoc_contents.channels_of("R11G11B10_Float", struct.pack("<I", one))] == [1, 1, 1]

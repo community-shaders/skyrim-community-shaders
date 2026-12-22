@@ -1,7 +1,10 @@
-"""passes, pass, resource and diff: a frame as text."""
+"""passes, pass, resource, diff and contents: a frame as text."""
 
 import difflib
+import pathlib
 import re
+import struct
+import zlib
 
 from frame import WORK, CaptureError, matches, natural, shape
 
@@ -336,3 +339,77 @@ def diff(a, b, state=False, known=()):
             lines += ["", f"{stage} runs its passes in another order, from {name(keys[at])} on"]
     lines += ["", f"{len(shared)} passes in both, {len(shared) - len(changed)} with the same commands."]
     return different, lines
+
+
+def contents(capture, name=None):
+    """What the passes of the copied epochs wrote (frame/contents.jsonl), pass by pass."""
+    rows = capture.lines("frame/contents.jsonl")
+    if not rows:
+        why = capture.manifest.get("sections", {}).get("frame/contents", "it was not asked for: CS_CAPTURE_CONTENTS names the epochs")
+        raise CaptureError(f"{capture.path} has no frame/contents ({why})")
+    lines, epochs, shown = [], {}, False
+    for row in rows:
+        if row["kind"] == "epoch":
+            epochs[row["epoch"]] = row["name"]
+            if row.get("failed"):
+                lines.append(f"{row['name']}: no copies, {row['failed']}")
+        elif row["kind"] == "pass":
+            shown = not name or matches(name, row["name"])
+            if shown:
+                lines.append(f"{epochs[row['epoch']]}: {row['name']}" + ("" if row["ran"] else " (skipped this run)"))
+                lines += [f"  {left} is left out: {why}" for left, why in row.get("left", [])]
+        elif shown:
+            if row["what"] == "buffer":
+                lines.append(f"  {row['name']} buffer, {row['bytes']} of {row['sourceBytes']} bytes")
+                continue
+            line = f"  {row['name']} {row['format']} {row['width']}x{row['height']}"
+            if row["mip"] or row["slice"] or row.get("writtenMips") or row.get("writtenSlices"):
+                line += f" mip {row['mip']} slice {row['slice']} (writes {row.get('writtenMips', 1)} mips, {row.get('writtenSlices', 1)} slices)"
+            if row["what"] == "full":
+                lines.append(line + ", whole")
+                continue
+            line += "".join(f", {end} {_values(row[end])}" for end in ("min", "max"))
+            line += "".join(f", {row[count]} {text} of {row['texels']} texels" for count, text in (("nan", "NaN"), ("inf", "infinite")) if row[count])
+            lines.append(line)
+    return lines
+
+
+def _values(values):
+    return " ".join("-" if v is None else f"{v:.6g}" for v in values)
+
+
+def pictures(capture, folder, name=None):
+    """Writes the reduced pictures as PNG files, each channel scaled to its range. Returns their paths."""
+    folder = pathlib.Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    data, passes, paths = None, {}, []
+    for row in capture.lines("frame/contents.jsonl"):
+        if row["kind"] == "pass":
+            passes[row["epoch"], row["batch"], row["pass"]] = row["name"]
+        if row["kind"] != "copy" or row["what"] != "reduced":
+            continue
+        label = passes[row["epoch"], row["batch"], row["pass"]]
+        if name and not matches(name, label):
+            continue
+        data = data or capture.bytes("frame/contents.bin")
+        width, height = row["gridWidth"], row["gridHeight"]
+        cells = struct.unpack_from(f"<{width * height * 4}{'H' if row.get('integer') else 'e'}", data, row["offset"])
+        least = [v or 0.0 for v in row["min"]]
+        # A channel with one value is black.
+        spans = [(most or 0.0) - low or 1.0 for most, low in zip(row["max"], least)]
+        out = bytearray()
+        for y in range(height):
+            out.append(0)
+            for x in range(width):
+                at = (y * width + x) * 4
+                for c in range(3):
+                    v = cells[at + c]
+                    out.append(255 if v != v else max(0, min(255, int((v - least[c]) / spans[c] * 255))))
+
+        def chunk(kind, body):
+            return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+        path = folder / re.sub(r"[^\w.-]+", "_", f"{len(paths):03}-{label}-{row['name']}.png")
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(out), 6)) + chunk(b"IEND", b""))
+        paths.append(path)
+    return paths

@@ -1,0 +1,39 @@
+# frame-contents with the API's validation: the Vulkan validation layer, or the D3D12 debug layer. Synchronization validation checks the
+# copies' barriers too; it does not see what shaders read through descriptor heaps.
+# Compose it: native-vulkan+frame-contents-validation, native-d3d12+frame-contents-validation.
+extends = ["frame-contents"]
+
+[run]
+timeout_s = 1500
+
+[timeouts]
+compile = 600
+load = 900
+step_wait = 900
+
+[env]
+VK_KHRONOS_VALIDATION_VALIDATE_CORE = "1"
+VK_KHRONOS_VALIDATION_STATELESS_PARAM = "1"
+VK_KHRONOS_VALIDATION_OBJECT_LIFETIME = "1"
+VK_KHRONOS_VALIDATION_VALIDATE_SYNC = "1"
+VK_KHRONOS_VALIDATION_GPUAV_ENABLE = "0"
+VK_KHRONOS_VALIDATION_THREAD_SAFETY = "0"
+VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT = "400"
+
+[org]
+validation = true
+
+# Not "hang": every queue writes the crash markers' buffer, which D3D12's layer reports.
+[dxvk]
+debug = "validation"
+
+[cs]
+hang_watchdog = 150
+
+[dclf]
+pipeline_precompile = false
+
+# With and without copies, loading makes the swap chain's own errors, and D3D12 refuses a pipeline library kept without the layer
+# (category 5). Only what a copy could cause ends the run as failed.
+[expect]
+no_log = ["[GPULEDGER] ending the process", "[E] Vulkan validation: vkCmd", "org.capture.contents", "to be in layout", "D3D12 validation: severity=0", "D3D12 validation: severity=1 category=6", "D3D12 validation: severity=1 category=9"]

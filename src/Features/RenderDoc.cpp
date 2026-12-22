@@ -753,6 +753,21 @@ void RenderDoc::TriggerMultiFrameCapture(uint32_t a_frameCount)
 	InvalidateCaptureCache();
 }
 
+void RenderDoc::BeginSpan()
+{
+	if (renderDocApi)
+		renderDocApi->StartFrameCapture(nullptr, nullptr);
+}
+
+void RenderDoc::EndSpan()
+{
+	if (!renderDocApi)
+		return;
+	const bool written = renderDocApi->EndFrameCapture(nullptr, nullptr) == 1;
+	logger::info("[RenderDoc] The capture {}", written ? "is written" : "failed");
+	InvalidateCaptureCache();
+}
+
 bool RenderDoc::TriggerConfiguredCapture(bool a_checkDiskSpace)
 {
 	if (!renderDocApi) {
