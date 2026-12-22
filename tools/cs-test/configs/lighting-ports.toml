@@ -67,13 +67,26 @@ frames = 1
 do = "console"
 arg = "player.unequipall"
 
+# The free camera with the world paused, so the camera, the flames and the people are the same in the three shots.
+[[steps]]
+at = "previous"
+frames = 240
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc 1"
+
 [[steps]]
 at = "previous"
 frames = 1
 do = "shot"
 arg = "contact-on"
 wait = "elapsed"
-wait_s = 8
+wait_s = 3
 
 [[steps]]
 at = "previous"
@@ -98,6 +111,18 @@ at = "previous"
 frames = 60
 do = "shot"
 arg = "contact-again"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
 
 [[steps]]
 at = "previous"
