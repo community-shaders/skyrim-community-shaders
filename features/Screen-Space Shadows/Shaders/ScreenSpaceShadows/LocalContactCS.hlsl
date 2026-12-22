@@ -4,7 +4,7 @@
 // mean occlusion. Penumbra and step offsets come from a 4x4 pattern fixed to the screen.
 // Blur: averages exactly one period of that pattern, so the result is clean within a single frame, without history.
 // FULL_RES (High quality) runs at full instead of half resolution; Low shortens the step count and raises the share.
-// Output (R16G16_FLOAT): r = occlusion, g = linear view depth (0 = sky).
+// Output (R16G16_FLOAT): r = occlusion (-1 = no light reaches the surface), g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
 
 #include "Common/FrameBuffer.hlsli"
@@ -77,20 +77,18 @@ void ReconstructSurface(int2 pixel, float depth, out float3 position, out float3
 	float4 columnZ = float4(m[0][2], m[1][2], m[2][2], m[3][2]);
 	position = center.xyz / center.w;
 
-	float4 h;
-	h = center + columnX + columnZ * (DepthTexture.Load(int3(pixel + int2(1, 0), 0)) - depth);
-	float3 px = h.xyz / h.w;
-	h = center - columnX + columnZ * (DepthTexture.Load(int3(pixel - int2(1, 0), 0)) - depth);
-	float3 nx = h.xyz / h.w;
-	h = center + columnY + columnZ * (DepthTexture.Load(int3(pixel + int2(0, 1), 0)) - depth);
-	float3 py = h.xyz / h.w;
-	h = center - columnY + columnZ * (DepthTexture.Load(int3(pixel - int2(0, 1), 0)) - depth);
-	float3 ny = h.xyz / h.w;
-
-	// Per axis, take the neighbour closer to the camera distance of the centre so silhouettes do not bend the normal.
-	float d = length(position);
-	float3 dx = abs(length(px) - d) < abs(length(nx) - d) ? px - position : position - nx;
-	float3 dy = abs(length(py) - d) < abs(length(ny) - d) ? py - position : position - ny;
+	// Device depth is linear in screen space on a plane, so per axis take the side whose two texels extrapolate to the
+	// centre's depth: where an object stands on a floor, the other side belongs to the other surface.
+	float4 h1 = float4(DepthTexture.Load(int3(pixel + int2(1, 0), 0)), DepthTexture.Load(int3(pixel - int2(1, 0), 0)),
+		DepthTexture.Load(int3(pixel + int2(0, 1), 0)), DepthTexture.Load(int3(pixel - int2(0, 1), 0)));
+	float4 h2 = float4(DepthTexture.Load(int3(pixel + int2(2, 0), 0)), DepthTexture.Load(int3(pixel - int2(2, 0), 0)),
+		DepthTexture.Load(int3(pixel + int2(0, 2), 0)), DepthTexture.Load(int3(pixel - int2(0, 2), 0)));
+	float4 error = abs(2.0 * h1 - h2 - depth);
+	float2 side = float2(error.x < error.y ? 1.0 : -1.0, error.z < error.w ? 1.0 : -1.0);
+	float4 h = center + columnX * side.x + columnZ * ((side.x > 0.0 ? h1.x : h1.y) - depth);
+	float4 v = center + columnY * side.y + columnZ * ((side.y > 0.0 ? h1.z : h1.w) - depth);
+	float3 dx = (h.xyz / h.w - position) * side.x;
+	float3 dy = (v.xyz / v.w - position) * side.y;
 	normal = normalize(cross(dx, dy));
 	normal = dot(normal, position) > 0.0 ? -normal : normal;  // face the camera
 }
@@ -219,7 +217,9 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 				[branch] if (share > TraceShareMin)
 					occlusion += share * saturate(share / TraceShareMin - 1.0) * TraceLightDisc(light, position, normal, viewZ, disc, noise);
 			}
-			occlusion *= Strength * fade;
+			// Facing away from every light: not an estimate, so the blur and upsample skip it. Counted as unoccluded it
+			// would leave a lit rim on the shadowed floor around an object.
+			occlusion = total > 0.0 ? occlusion * Strength * fade : -1.0;
 		}
 	}
 
@@ -237,7 +237,7 @@ static const float BLUR_WEIGHTS[BLUR_RADIUS + 1] = { 1.0, 1.0, 0.5 };
 	float2 center = Input.Load(int3(id, 0));
 	float sum = 0.0;
 	float weight = 0.0;
-	[branch] if (center.y > 0.0)
+	[branch] if (center.y > 0.0 && center.x >= 0.0)
 	{
 		[unroll] for (int y = -BLUR_RADIUS; y <= BLUR_RADIUS; y++)
 		{
@@ -245,11 +245,11 @@ static const float BLUR_WEIGHTS[BLUR_RADIUS + 1] = { 1.0, 1.0, 0.5 };
 			{
 				int2 tap = clamp(int2(id) + int2(x, y), 0, int2(OutputSize) - 1);
 				float2 value = Input.Load(int3(tap, 0));
-				float w = BLUR_WEIGHTS[abs(x)] * BLUR_WEIGHTS[abs(y)] * ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y);
+				float w = BLUR_WEIGHTS[abs(x)] * BLUR_WEIGHTS[abs(y)] * ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y) * (value.x >= 0.0);
 				sum += value.x * w;
 				weight += w;
 			}
 		}
 	}
-	Output[id] = float2(weight > 0.0 ? sum / weight : 0.0, center.y);
+	Output[id] = float2(weight > 0.0 ? sum / weight : center.x, center.y);
 }

@@ -4,7 +4,8 @@ namespace ScreenSpaceShadows
 	Texture2D<unorm float2> ScreenSpaceShadowsTexture : register(t45);
 
 	// Half- or full-resolution (High quality) local-light contact shadows (LocalContactCS.hlsl): r = contribution-weighted mean occlusion
-	// of the clustered lights not in LightFlags::ContactShadowExcluded, g = linear view depth. Apply it to those lights only.
+	// of the clustered lights not in LightFlags::ContactShadowExcluded, g = linear view depth; r is -1 where no light
+	// reaches the surface. Apply it to those lights only.
 	// Nothing is bound while the pass is off, which GetDimensions reports as 0.
 	Texture2D<float2> LocalContactShadowTexture : register(t46);
 
@@ -31,7 +32,7 @@ namespace ScreenSpaceShadows
 			{
 				int2 o = int2(i & 1, i >> 1);
 				float2 t = LocalContactShadowTexture.Load(int3(clamp(base + o, 0, int2(width, height) - 1), 0));
-				float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * LocalContactDepthWeight(t.y, viewZ);
+				float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * LocalContactDepthWeight(t.y, viewZ) * (t.x >= 0.0);
 				sum += t.x * w;
 				weight += w;
 			}
