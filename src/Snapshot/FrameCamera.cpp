@@ -158,8 +158,8 @@ namespace Snapshot::FrameCamera
 			transposed(16, a_previous->viewProjUnjittered);
 		else
 			std::memset(a_out + 16 * 4, 0, 4 * 4 * sizeof(float));
-		// c20 is the unjittered projection's inverse and c24 the unjittered projection: the reverse of FrameBuffer.hlsli's names, as
-		// the engine writes them. c36 is the jittered projection's inverse.
+		// The engine writes the unjittered projection's inverse (c20) before the projection (c24). c36 is the jittered
+		// projection's inverse.
 		transposed(20, Inverse(a_proj));
 		transposed(24, a_proj);
 		transposed(28, Inverse(a_view));
