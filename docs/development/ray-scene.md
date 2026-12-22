@@ -63,7 +63,7 @@ Rays judge front and back in the mesh's own space, the rasterizer on the screen,
 opposite winding flag. Two-sided objects switch culling off.
 
 The rows, the instances, the top level structure's memory and its build's scratch memory are versioned buffers that grow with the
-object slots, like the other scene buffers. The driver decides how large the last two are: 16 MB together on NVIDIA for 65,536 slots, over
+object slots, like the other scene buffers. The driver decides how large the last two are: 32 MB together on NVIDIA for 65,536 slots, over
 100 MB in AMD's D3D12 driver.
 
 ### Budget
