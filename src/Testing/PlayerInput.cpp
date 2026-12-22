@@ -289,6 +289,8 @@ namespace Testing
 			std::vector<std::pair<float, float>> points;
 			std::string signal;       // given at the last point, or once the segment's length is flown
 			std::string startSignal;  // given when the player starts moving (after a segment's warp and settle); empty for none
+			std::vector<std::pair<float, std::string>> marks;  // signals to give on the way, by the distance they are given at, in order
+			std::size_t nextMark = 0;
 			float speed = 0.0f;       // game units a second
 			float height = 0.0f;      // above the ground or water
 			std::size_t next = 0;
@@ -368,7 +370,8 @@ namespace Testing
 		 * The flight time is the distance along the planned path over the speed. Options: from=<s> warps the player to the path's point
 		 * at that flight time, holds it there until its cell is attached with land and then settle=<s> seconds more (default 10), and
 		 * flies on from there; for=<s> ends the flight (and gives the signal) after that much flight time; start=<signal> is given when
-		 * the player starts moving. A random path comes from the player's position when the step runs, so a segment of a config's
+		 * the player starts moving; marks=<signal>@<s>,<signal>@<s>,... gives each signal once the player has flown that many seconds of
+		 * the segment, so that steps can depend on the place and not on the machine's pace. A random path comes from the player's position when the step runs, so a segment of a config's
 		 * flight follows the full flight's path.
 		 */
 		bool StartFly(const std::string& a_arg, std::string& a_error)
@@ -392,6 +395,7 @@ namespace Testing
 			// Options are the trailing :key=value parts.
 			float from = 0.0f, length = 0.0f, settle = 10.0f;
 			std::string startSignal;
+			std::vector<std::pair<float, std::string>> marks;
 			while (true) {
 				const auto colon = rest.rfind(':');
 				if (colon == std::string::npos || rest.find('=', colon) == std::string::npos)
@@ -405,11 +409,24 @@ namespace Testing
 				const bool numeric = end && *end == '\0' && !value.empty() && number >= 0.0f;
 				if (key == "start" && !value.empty())
 					startSignal = value;
+				else if (key == "marks") {
+					std::stringstream list(value);
+					for (std::string mark; std::getline(list, mark, ',');) {
+						char name[64]{};
+						float at = 0.0f;
+						if (std::sscanf(mark.c_str(), "%63[^@]@%f", name, &at) != 2 || at < 0.0f) {
+							a_error = fmt::format("'{}' is not <signal>@<s>", mark);
+							return false;
+						}
+						marks.emplace_back(at, name);
+					}
+					std::ranges::stable_sort(marks, {}, &std::pair<float, std::string>::first);
+				}
 				else if ((key == "from" || key == "for" || key == "settle") && numeric)
 					(key == "from" ? from : key == "for" ? length :
 														   settle) = number;
 				else {
-					a_error = fmt::format("'{}' is not from=<s>, for=<s>, settle=<s> or start=<signal>", option);
+					a_error = fmt::format("'{}' is not from=<s>, for=<s>, settle=<s>, start=<signal> or marks=<signal>@<s>,...", option);
 					return false;
 				}
 			}
@@ -441,7 +458,7 @@ namespace Testing
 					return false;
 				}
 			}
-			AddTask([points = std::move(points), signal = std::string(signal), startSignal = std::move(startSignal), speed, height, random, seed, legs, from, length,
+			AddTask([points = std::move(points), signal = std::string(signal), startSignal = std::move(startSignal), marks = std::move(marks), speed, height, random, seed, legs, from, length,
 						settle]() mutable {
 				auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
 				if (!player)
@@ -475,6 +492,10 @@ namespace Testing
 				run.points = std::move(points);
 				run.signal = std::move(signal);
 				run.startSignal = std::move(startSignal);
+				run.marks = std::move(marks);
+				for (auto& mark : run.marks)
+					mark.first = (from + mark.first) * speed;
+				run.nextMark = 0;
 				run.speed = speed;
 				run.height = height;
 				run.z = position.z;
@@ -736,6 +757,8 @@ namespace Testing
 				logger::info("[Testing] fly: at ({:.0f}, {:.0f}, {:.0f}), cell ({}, {}), point {} of {}, {:.0f} units, {} cells in {:.0f} s", position.x, position.y,
 					position.z, fly.cellX, fly.cellY, fly.next + 1, fly.points.size(), fly.distance, fly.cells, seconds);
 			}
+			for (; fly.nextMark < fly.marks.size() && fly.distance >= fly.marks[fly.nextMark].first; ++fly.nextMark)
+				give(fly.marks[fly.nextMark].second);
 			if (fly.distance >= fly.endDistance) {
 				logger::info("[Testing] fly: segment ends at {:.1f} s of flight, at ({:.0f}, {:.0f}, {:.0f}), {} cells in {:.0f} s", fly.distance / fly.speed, position.x,
 					position.y, position.z, fly.cells, seconds);

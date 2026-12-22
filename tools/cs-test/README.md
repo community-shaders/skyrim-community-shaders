@@ -362,7 +362,8 @@ A step after a coc or a `load` is anchored at that load's `world-ready` instead 
 `:from=<s>` warps to the path's point at that flight time, holds there until the cell is attached with land and `settle=<s>`
 seconds more (default 10), then flies on; `:for=<s>` ends the flight (and gives the signal) after that much flight time;
 `:start=<signal>` is given when the player starts moving, so a step can wait for it (`wait = "signal:2"`, with `wait_s` long
-enough for the warp). A random path comes from the player's position when the step runs, so a segment follows the full flight.
+enough for the warp); `:marks=<signal>@<s>,<signal>@<s>` gives each signal once the player has flown that many seconds of the
+segment, so steps can depend on the place and not on the machine's pace. A random path comes from the player's position when the step runs, so a segment follows the full flight.
 
 From the command line, the `[fly]` table adds the options to the config's fly step: `--set fly.segment=N` flies seconds
 `N * segment_s` to `(N + 1) * segment_s` (`fly.segment_s`, default 20); `fly.from_s` and `fly.for_s` give them directly;

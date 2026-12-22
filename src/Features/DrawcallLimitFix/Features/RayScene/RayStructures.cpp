@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -119,6 +120,9 @@ namespace DCLF::Features::RayScene
 				})
 			{}
 
+			/** @brief The video memory of the pages. */
+			std::uint64_t PageBytes() const { return arena.Bytes() + buildArena.Bytes(); }
+
 			std::shared_ptr<org::Buffer> buildBuffer;
 			Arena buildArena, arena;
 			std::vector<Entry> entries;              // by geometry index
@@ -138,6 +142,15 @@ namespace DCLF::Features::RayScene
 			std::uint32_t evicted = 0;                     // the last run that took structures away to make room
 			bool overBudget = false;
 			bool started = false;  // the last commit started a batch
+			// For the log: how long meshes have waited to be built, and what held the runs back.
+			struct Backlog
+			{
+				std::chrono::steady_clock::time_point since;
+				std::uint32_t firstRun = 0, most = 0, built = 0;
+				std::uint32_t noRegion = 0, noRoom = 0, runLimit = 0;  // runs that stopped for it
+				std::uint64_t peakBytes = 0;
+			};
+			std::optional<Backlog> backlog;
 		};
 
 		/** @brief The top level structure over one version of its storage. */
@@ -649,6 +662,9 @@ namespace DCLF::Features::RayScene
 		{
 			a_world.started = false;
 			const auto free = std::find_if(a_world.batches.begin(), a_world.batches.end(), [](const auto& a_out) { return !a_out; });
+			auto* const backlog = a_world.backlog ? &*a_world.backlog : nullptr;
+			if (backlog && free == a_world.batches.end())
+				++backlog->noRegion;
 			// The last world's structures are in the build page until the GPU is done with them.
 			if (free == a_world.batches.end() || !g.ended.expired())
 				return;
@@ -687,7 +703,7 @@ namespace DCLF::Features::RayScene
 			std::uint64_t scratch = 0;
 			std::uint32_t triangles = 0;
 			std::size_t taken = 0;
-			bool demoted = false;
+			bool demoted = false, limited = false;
 			// Without the distances only those that replace a stand-in go. They are first, and their object is there already.
 			const bool measured = a_world.measured == a_world.measureAsked;
 			for (; taken < a_world.pending.size() && batch.builds.size() < kMaxBuilds; ++taken) {
@@ -697,8 +713,10 @@ namespace DCLF::Features::RayScene
 				const auto& ranges = entry.geometry->ranges;
 				if (!measured && !entry.replacing)
 					break;
-				if (triangles && triangles + key.indexCount / 3 > kBatchTriangles)
+				if (triangles && triangles + key.indexCount / 3 > kBatchTriangles) {
+					limited = true;
 					break;
+				}
 				if (ranges.size() > 1 && rangeStarts.size() + ranges.size() > kMaxBatchRanges)
 					break;
 				if (!entry.inputs && !(entry.inputs = InputsOf(a_commit.tables, entry))) {
@@ -722,6 +740,9 @@ namespace DCLF::Features::RayScene
 				if (!entry.current.place) {
 					a_run.geometries.resize(firstGeometry);
 					if (fits) {
+						limited = !room;
+						if (backlog && room)
+							++backlog->noRoom;
 						// The build page empties by itself while what is built finds a place in the arena, so the mesh is the next one to go. Without
 						// one it would hold up nearer ones that have nothing, which may be given room. Its object has the stand-in.
 						if (!unfit.empty())
@@ -751,6 +772,10 @@ namespace DCLF::Features::RayScene
 			a_world.pending.erase(a_world.pending.begin(), a_world.pending.begin() + static_cast<std::ptrdiff_t>(taken));
 			if (demoted)
 				SortPending(a_world);
+			if (backlog) {
+				backlog->built += static_cast<std::uint32_t>(batch.builds.size());
+				backlog->runLimit += limited || batch.builds.size() >= kMaxBuilds ? 1 : 0;
+			}
 			MakeRoom(a_commit, a_resources, a_world, unfit, batch.builds.empty());
 			if (a_run.addressIndices.empty())
 				return;
@@ -768,6 +793,28 @@ namespace DCLF::Features::RayScene
 				std::memcpy(static_cast<std::byte*>(mapped) + offset + kUploadRangesAt, rangeStarts.data(), rangeStarts.size() * 4);
 			upload.Unmap(offset, kUploadRegionBytes);
 			a_batch = std::move(batch);
+		}
+
+		/** @brief Logs how long a wait for structures took, once nothing waits any more. For the checks. */
+		void NoteBacklog(World& a_world)
+		{
+			if (!Verifying())
+				return;
+			auto& backlog = a_world.backlog;
+			if (a_world.pending.empty()) {
+				if (!backlog)
+					return;
+				const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - backlog->since).count();
+				if (seconds >= 1.0)
+					logger::info("[RayScene] caught up: at most {} meshes waited, and {} were built in {} runs and {:.1f} s; {} runs had no free batch, {} no room, {} reached a run's limits; at most {:.1f} MB of pages",
+						backlog->most, backlog->built, g.stamp - backlog->firstRun, seconds, backlog->noRegion, backlog->noRoom, backlog->runLimit, backlog->peakBytes / 1048576.0);
+				backlog.reset();
+				return;
+			}
+			if (!backlog)
+				backlog = World::Backlog{ .since = std::chrono::steady_clock::now(), .firstRun = g.stamp };
+			backlog->most = std::max(backlog->most, static_cast<std::uint32_t>(a_world.pending.size()));
+			backlog->peakBytes = std::max(backlog->peakBytes, a_world.PageBytes());
 		}
 
 		/** @brief Sends the rows of a_now that a_buffer does not hold. a_before is what it holds, null for nothing. */
@@ -955,6 +1002,7 @@ namespace DCLF::Features::RayScene
 			std::copy_n(fadeEye, 4, run->fadeEye.begin());
 			std::optional<Batch> batch;
 			Pick(a_commit, *resources, world, *run, execution->inputs, batch);
+			NoteBacklog(world);
 			UploadRows(a_commit, *resources, world, slots);
 			if (batch) {
 				batch->run = run;
