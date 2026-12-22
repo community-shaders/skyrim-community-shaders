@@ -8,6 +8,7 @@
 
 #include "../I18n/I18n.h"
 #include "Deferred.h"
+#include "Diagnostics/Capture/Helpers.h"
 #include "DxvkLoader.h"
 #include "Features/Effects11/D3D11StateBackup.h"
 #include "HDRDisplay.h"
@@ -478,8 +479,45 @@ struct BSImageSpace_Init_FXAA
 	static inline REL::Relocation<decltype(thunk)> func;
 };
 
+std::string Upscaling::DescribeState() const
+{
+	static constexpr std::array kNames{ "none", "TAA", "FSR", "DLSS", "XeSS" };
+	const auto name = [](auto a_method) { return static_cast<std::size_t>(a_method) < kNames.size() ? kNames[static_cast<std::size_t>(a_method)] : "unknown"; };
+	const auto* streamline = Streamline::GetSingleton();
+	const auto display = Util::DisplaySize();
+	const auto render = Util::RenderSize();
+	json j;
+	// Chosen in the menu, what the hardware leaves of it, and what the frame runs.
+	j["methodSetting"] = name(settings.upscaleMethod.Get());
+	j["methodResolved"] = name(GetUpscaleMethod());
+	j["methodThisFrame"] = name(FrameUpscaleMethod());
+	j["qualityThisFrame"] = FrameQualityMode();
+	j["supported"] = { { "resolved", streamline->IsFeatureSupportResolved() }, { "dlss", streamline->IsDLSSSupported() }, { "fsr", streamline->IsFSRSupported() },
+		{ "xess", streamline->IsXeSSSupported() } };
+	j["suspended"] = IsUpscalerSuspended();
+	j["window"] = { { "unusable", IsWindowUnusable() }, { "unfocused", s_windowUnfocused.load() }, { "modifying", s_windowModifying.load() },
+		{ "displayOff", s_displayOff.load() } };
+	j["frameRendersWorld"] = FrameRendersWorld();
+	j["displaySize"] = { display.x, display.y };
+	j["renderSize"] = { render.x, render.y };
+	j["resolutionScale"] = { resolutionScale.x, resolutionScale.y };
+	j["jitter"] = { jitter.x, jitter.y };
+	j["targetFrameRate"] = GetTargetFrameRate();
+	j["renderedFrameRateLimit"] = GetRenderedFrameRateLimit();
+	const auto frame = RenderGraph::Frame::Driver::Current().frame;
+	auto& last = j["lastFrames"] = json::array();
+	for (std::uint64_t i = std::min<std::uint64_t>(frame, 8); i > 0; --i)
+		last.push_back(ORGUpscaling::DescribeFrame(frame - i));
+	return j.dump(1);
+}
+
 void Upscaling::PostPostLoad()
 {
+	Diagnostics::Capture::RegisterSnapshot("upscaling.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::upscaling.DescribeState(); });
+	Diagnostics::Capture::RegisterSnapshot("frame-generation.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return FrameGen::Controller::GetSingleton()->DescribeState(); });
+
 	// The frame anchors run it after every late epoch: the upscaler, frame generation or the present may follow one directly.
 	FrameAnchors::SetLateEpochHook([] { globals::features::upscaling.SeparateFromGraphEpochs(); });
 

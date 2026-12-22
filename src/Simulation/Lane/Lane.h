@@ -95,6 +95,9 @@ namespace Simulation::Lane
 	/** @brief At kDataLoaded: the shader timers' callback. */
 	void OnDataLoaded();
 
+	/** @brief The rate, this pass and the counters as JSON, for a diagnostic capture. Main thread. */
+	std::string DescribeState();
+
 	/** @brief The counters, as a log line. Any thread. */
 	std::string StatsLine();
 }

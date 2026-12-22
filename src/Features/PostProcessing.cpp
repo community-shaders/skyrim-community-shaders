@@ -4,6 +4,7 @@
 
 #include "CSEditor/EditorWindow.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
+#include "Diagnostics/Capture/Helpers.h"
 #include "Features/CSEditor.h"
 #include "IconsTabler.h"
 #include "Menu/Icons/helpers/IconFonts.h"
@@ -1145,8 +1146,39 @@ void PostProcessing::Capture(Snapshot::Builder& a_builder)
 	a_builder.Set(block);
 }
 
+std::string PostProcessing::DescribeState() const
+{
+	static constexpr std::array kOwners{ "vanilla", "Post Processing", "Effects11", "Post Processing fallback" };
+	const auto owner = static_cast<std::size_t>(globals::state->PeekTonemapOwner());
+	json j;
+	j["bypass"] = bypass;
+	j["tonemapOwner"] = owner < kOwners.size() ? kOwners[owner] : "unknown";
+	j["fallback"] = globals::state->IsPostProcessingFallback();
+	j["mainOrLoadingMenu"] = globals::state->IsMainOrLoadingMenuOpen();
+	j["linearLighting"] = globals::features::linearLighting.IsLinearLightingActive();
+	j["onGraph"] = ORGPostProcessing::Get().IsActive();
+	j["chainRan"] = ORGPostProcessing::Get().IsActive() && ORGPostProcessing::Get().Ran();
+	auto& effects = j["effects"] = json::array();
+	for (const auto& effect : pipeline)
+		if (effect)
+			effects.push_back({ { "name", effect->GetType() }, { "enabled", effect->enabled.Get() }, { "active", effect->IsActive() } });
+	auto& chain = j["chain"] = json::array();
+	for (const auto index : ChainOrder())
+		chain.push_back(pipeline[static_cast<std::size_t>(index)]->GetType());
+	if (const auto* block = Snapshot::CurrentBlock<Block>()) {
+		const auto target = [](const Block::Target& a_target) {
+			return json{ { "found", a_target.found }, { "projected", a_target.projected }, { "distance", a_target.distance } };
+		};
+		j["cinematicCamera"] = block->cameraValid;
+		j["focus"] = { { "dof", target(block->dofTarget) }, { "player", target(block->player) }, { "raceMenu", block->raceMenu } };
+	}
+	return j.dump(1);
+}
+
 void PostProcessing::PostPostLoad()
 {
+	Diagnostics::Capture::RegisterSnapshot("post-processing.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::postProcessing.DescribeState(); });
 	Snapshot::RegisterCapture(&PostProcessing::Capture);
 	logger::info("Hooking preprocess passes");
 	stl::write_vfunc<0x6, VanillaDoF_IsActive>(RE::VTABLE_ImageSpaceEffectDepthOfField[0]);

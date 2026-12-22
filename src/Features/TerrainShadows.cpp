@@ -6,6 +6,7 @@
 #include <cctype>
 #include <ranges>
 
+#include "Diagnostics/Capture/Helpers.h"
 #include "I18n/I18n.h"
 #include "EnginePorts/Engine.h"
 #include "State.h"
@@ -180,8 +181,31 @@ void TerrainShadows::Capture(Snapshot::Builder& a_builder)
 void TerrainShadows::PostPostLoad()
 {
 	Snapshot::RegisterCapture(&TerrainShadows::Capture);
+	Diagnostics::Capture::RegisterSnapshot("terrain-shadows.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::terrainShadows.DescribeState(); });
 	ConsoleCommandHook::Install();
 	PapyrusSetGlobalValueHook::Install();
+}
+
+std::string TerrainShadows::DescribeState() const
+{
+	const auto& heightMap = *globals::terrainHeightMap;
+	const auto* cached = heightMap.GetCached();
+	const auto* frame = Snapshot::CurrentBlock<Block>();
+	json j;
+	j["enabled"] = settings.EnableTerrainShadow.Get();
+	j["worldspace"] = frame ? frame->landWorldspace : "";
+	j["sunLight"] = frame && frame->sunLight;
+	if (frame)
+		j["sunLightDirection"] = { frame->sunLightDirection.x, frame->sunLightDirection.y, frame->sunLightDirection.z };
+	j["heightmap"] = { { "anyFound", !heightMap.Empty() }, { "foundForWorldspace", frame && heightMap.Contains(frame->landWorldspace) }, { "ready", heightMap.IsReady() },
+		{ "cachedFor", cached ? cached->worldspace : "" }, { "loadFailed", cached && cached->loadFailed }, { "size", { heightMap.GetWidth(), heightMap.GetHeight() } },
+		{ "loads", heightMap.GetLoadGeneration() } };
+	j["needsPrecompute"] = needPrecompute;
+	j["needsFullRefresh"] = ORGTerrainShadows::Get().NeedsRefresh();
+	j["nextStripe"] = shadowUpdateIdx;
+	j["timeJump"] = { { "handled", handledTimeJumpRefreshGeneration }, { "asked", Util::GetCompletedCelestialTransitionGeneration() } };
+	return j.dump(1);
 }
 
 void TerrainShadows::DataLoaded()

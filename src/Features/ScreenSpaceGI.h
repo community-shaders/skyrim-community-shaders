@@ -56,6 +56,8 @@ public:
 	/** @brief Whether this frame's composite takes the specular GI texture: the adopted value on the graph path, else the setting. */
 	bool FrameSpecularGI() const;
 
+	/** @brief What the feature decided and from what, for a diagnostic capture. Render thread. */
+	std::string DescribeState() const;
 	/** @brief Registers the loading screen listener that resets the temporal history. */
 	virtual void PostPostLoad() override;
 	virtual void DataLoaded() override;

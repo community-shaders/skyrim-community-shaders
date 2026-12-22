@@ -89,6 +89,8 @@ public:
 	 */
 	void MergeSceneDepthIntoBlend();
 
+	/** @brief What the feature decided and from what, for a diagnostic capture. Render thread. */
+	std::string DescribeState() const;
 	/** @brief Installs rendering hooks for depth and batch rendering after plugin load. */
 	virtual void PostPostLoad() override;
 	/** @brief Disables the vanilla land fade INI setting after game data is loaded. */

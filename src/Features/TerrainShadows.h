@@ -111,6 +111,8 @@ public:
 
 	/** @brief Loads heightmaps, precomputes shadow textures, and updates shadows in the early prepass. */
 	virtual void EarlyPrepass() override;
+	/** @brief What the feature decided and from what, for a diagnostic capture. Render thread. */
+	std::string DescribeState() const;
 	/** @brief Installs event-driven time-change hooks. */
 	virtual void PostPostLoad() override;
 	/** @brief Registers engine time-change and player-cell event handlers. */

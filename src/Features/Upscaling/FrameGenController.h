@@ -38,6 +38,9 @@ namespace FrameGen
 		/** @brief The presentation this frame wants with a_method: its colour space, vsync and present mode. */
 		static PresentationConfig Presentation(Method a_method);
 
+		/** @brief The method that presents, the one wanted, and what a switch waits for, for a diagnostic capture. Render thread. */
+		std::string DescribeState() const;
+
 	private:
 		Controller() = default;
 

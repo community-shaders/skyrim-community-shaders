@@ -223,6 +223,8 @@ struct PostProcessing : Feature
 	virtual void Reset() override;
 
 	virtual void PostPostLoad() override;
+	/** @brief What the feature decided and from what, for a diagnostic capture. Render thread. */
+	std::string DescribeState() const;
 	virtual void Prepass() override;
 
 	/**

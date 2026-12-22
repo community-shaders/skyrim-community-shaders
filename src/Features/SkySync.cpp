@@ -1,5 +1,6 @@
 #include "SkySync.h"
 #include "Compat/Compat.h"
+#include "Diagnostics/Capture/Helpers.h"
 #include "../I18n/I18n.h"
 #include "RE/B/BSVolumetricLightingRenderData.h"
 #include "Snapshot/EngineReads.h"
@@ -205,6 +206,8 @@ void SkySync::PostPostLoad()
 	stl::detour_thunk<Sky_Update>(REL::RelocationID(25682, 26229));
 	Util::SetCelestialTransitionHandlerAvailable(true);
 	Snapshot::RegisterCapture(&SkySync::Capture);
+	Diagnostics::Capture::RegisterSnapshot("skysync.json", Diagnostics::Capture::Thread::Game, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::skySync.DescribeState(); });
 
 	gSunPosition = reinterpret_cast<RE::NiPoint3*>(REL::RelocationID(527924, 414871).address());
 
@@ -232,6 +235,36 @@ void SkySync::DataLoaded()
 		"fVolumetricLightingRangeFactor:Display" };
 	for (std::size_t i = 0; i < names.size(); ++i)
 		gDefaultVolumetricLighting[i] = CS_ENGINE_READ(Ini, Other, RE::GetINISetting(names[i]));
+}
+
+std::string SkySync::DescribeState() const
+{
+	static constexpr std::array kNames{ "Sun", "Masser", "Secunda", "Zenith" };
+	const auto name = [](Caster a_caster) { return kNames[static_cast<std::size_t>(a_caster)]; };
+	const auto vector = [](const RE::NiPoint3& a_value) { return json{ a_value.x, a_value.y, a_value.z }; };
+	json j;
+	j["enabled"] = settings.Enabled.Adopted();
+	j["steersLight"] = active;
+	j["interiorCell"] = currentCellInterior;
+	j["worldspaceDisabled"] = worldspaceDisabled;
+	j["interiorCelestialsRequested"] = interiorCelestialsRequested.load();
+	j["gameHour"] = lastGameHour;
+	auto& fader = j["shadowCaster"];
+	fader["source"] = name(shadowFader.source);
+	fader["target"] = name(shadowFader.target);
+	fader["transitioning"] = shadowFader.transitioning;
+	fader["progress"] = shadowFader.Progress(settings.ShadowTransitionDuration.Adopted());
+	fader["direction"] = vector(shadowFader.currentDir);
+	fader["intensity"] = shadowFader.intensityFactor;
+	fader["casterFade"] = shadowFader.casterFade;
+	fader["immediateTransitionReady"] = immediateTransitionReady;
+	for (std::size_t i = 0; i < BodyCount; ++i)
+		j["bodies"][kNames[i]] = { { "direction", vector(rawDirections[i]) }, { "color", { colors[i].x, colors[i].y, colors[i].z, colors[i].w } } };
+	j["horizonDim"] = currentDim;
+	j["sunBelowHorizon"] = sunBelowHorizon;
+	j["moonlightFade"] = moonlightFade;
+	j["skyRotation"] = { { "applied", skyRotationApplied }, { "current", currentSkyRotation }, { "cellNorth", cellNorthRotation } };
+	return j.dump(1);
 }
 
 void SkySync::Capture(Snapshot::Builder& a_builder)
