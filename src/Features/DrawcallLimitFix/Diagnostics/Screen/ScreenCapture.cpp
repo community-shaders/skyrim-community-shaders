@@ -352,7 +352,7 @@ namespace DCLF::Screen
 			};
 
 			// The last copy of each texture, and those around the composite.
-			std::map<std::string_view, const Contents::Copy*> lastReduced, lastFull;
+			std::map<std::string_view, const Contents::Copy*> lastReduced, lastFull, latest;
 			for (const auto& copy : a_contents.index) {
 				if (copy.input || copy.what == What::Buffer || !screen(copy))
 					continue;
@@ -363,12 +363,24 @@ namespace DCLF::Screen
 				if (copy.what == What::Buffer || !screen(copy))
 					continue;
 				if (copy.what == What::Reduced) {
+					latest[copy.name] = &copy;
 					if (copy.kept)
 						add(a_r.before, copies.Reduced(copy));
 					else if (!copy.input && (copy.pass == kComposite || lastReduced[copy.name] == &copy))
 						add(a_r.used, copies.Reduced(copy));
-				} else if (copy.input && copy.pass == kComposite)
-					add(a_r.used, copies.Full(copy, kWidth, kHeight, whole));
+				} else if (copy.input && copy.pass == kComposite) {
+					if (copy.columns == copy.width && copy.rows == copy.height) {
+						add(a_r.used, copies.Full(copy, kWidth, kHeight, whole));
+					} else if (const auto writer = latest.find(copy.name); writer != latest.end()) {
+						// The copy has the middle alone. What the last pass left there is what the composite reads.
+						auto picture = copies.Reduced(*writer->second);
+						if (picture) {
+							picture->pass = copy.pass;
+							picture->before = true;
+						}
+						add(a_r.used, std::move(picture));
+					}
+				}
 			}
 
 			// A grid's worth of display pixels at the middle of the screen.

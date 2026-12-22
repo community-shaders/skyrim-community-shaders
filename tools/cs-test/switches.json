@@ -472,7 +472,7 @@
 			"name": "CS_CAPTURE_BUDGET_MB",
 			"key": "",
 			"type": "string",
-			"default": "1024",
+			"default": "512",
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",

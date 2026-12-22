@@ -362,7 +362,7 @@ namespace DCLF::Diagnostics::ObjectPicture
 			desc.hasRTV = true;
 			desc.rtvFormat = desc.format;
 			shared->target = org::PixelBuffer::CreateShared(desc);
-			shared->target->SetName("cs.dclf.object-picture");
+			shared->target->SetName(::Diagnostics::Anchor::kObjectPicture);
 			shared->arguments = CreateWords(std::uint64_t(shared->slots) * kArgumentWords, true, "cs.dclf.object-picture.arguments");
 		} catch (const std::exception& e) {
 			a_why = fmt::format("its buffers could not be made: {}", e.what());

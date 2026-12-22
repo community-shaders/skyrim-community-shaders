@@ -383,7 +383,7 @@ def pictures(capture, folder, name=None):
     """Writes the reduced pictures as PNG files, each channel scaled to its range. Returns their paths."""
     folder = pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    data, passes, paths = None, {}, []
+    passes, paths = {}, []
     for row in capture.lines("frame/contents.jsonl"):
         if row["kind"] == "pass":
             passes[row["epoch"], row["batch"], row["pass"]] = row["name"]
@@ -392,9 +392,8 @@ def pictures(capture, folder, name=None):
         label = passes[row["epoch"], row["batch"], row["pass"]]
         if name and not matches(name, label):
             continue
-        data = data or capture.bytes("frame/contents.bin")
         width, height = row["gridWidth"], row["gridHeight"]
-        cells = struct.unpack_from(f"<{width * height * 4}{'H' if row.get('integer') else 'e'}", data, row["offset"])
+        cells = struct.unpack_from(f"<{width * height * 4}{'H' if row.get('integer') else 'e'}", capture.copied(row))
         least = [v or 0.0 for v in row["min"]]
         # A channel with one value is black.
         spans = [(most or 0.0) - low or 1.0 for most, low in zip(row["max"], least)]
