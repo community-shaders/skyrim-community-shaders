@@ -87,7 +87,7 @@ Each compares a live path with a reference built from scratch and flags every mi
 | `CS_DCLF_RELEASE_GUARD` | `1`: the engine objects' last releases on DCLF's threads (the scene lane, the pool), counted and named by class (`NiRefObject::DeleteThis` patched). |
 | `CS_DCLF_MESH_DAMAGE` | `index`\|`vertex` (`dclf.mesh_damage`): a capture shuffles the index pool range or the vertices of the object LOD mesh with the most pixels before it checks the meshes, to show that the [mesh check](#the-captures-mesh-folder) finds it. `mesh/damage` in `manifest.json` is `ok` when it did (cs-test config `mesh-capture-damage`). The damage stays until the mesh is loaded again. |
 | `CS_CAPTURE_CONTENTS` | Which passes' writes a capture [copies from its anchor frame](#the-passes-contents). Empty: every epoch's. `0`: no anchor frame, so no `frame/b/`, `frame/contents.*`, `mesh/` or pictures in `screen/`. Else epoch names separated by `;`, as `frame/schedule` has them (`CS DCLF: Z-prepass;CS stage: deferred+water`). `full:<part of a name>` also copies those textures in full, `full:*` every aliased transient. |
-| `CS_CAPTURE_BUDGET_MB` | Default 1024. The host memory for those copies. What has no room is left out and listed in `manifest.json`. |
+| `CS_CAPTURE_BUDGET_MB` | Default 512. The host memory for those copies. More than the default also takes the textures around the composite whole, not only the middle of the screen, and with `1024` nearly every later picture has room. What has no room is left out and listed in `manifest.json`. |
 | `CS_TEST_PASS_FAULT` | Test only. A wrong constant for one pass, which `capture.py trace` must reach from the screenshot: `vignette-nan` (cs-test config `frame-fault`) or `ssgi-constant` (`frame-fault-constant`). |
 | `CS_TEST_CONTENTS_RENDERDOC` | Test only. `1`: RenderDoc, when it is loaded, captures the frame in which the copies are taken, and the game keeps the shipping shaders. |
 | `CS_CAPTURE_POSES` | Default on. `0`: captures leave out the [poses folder](#the-captures-poses-folder). |
@@ -489,9 +489,14 @@ those of the frame without them. The recording is compared with the one it stand
 used when its backings or batches differ. When every epoch has one, the next frame submits them, and later frames go on with their own. No
 thread waits: each Present looks whether the recordings are there, and then whether the GPU is done.
 
-The host memory for the copies is given out before the frame (`CS_CAPTURE_BUDGET_MB`): indirect arguments and counts, the screenshot's texture
-and `screen/surface`, each pass's first picture, buffers' first parts, the other whole textures, then the rest of the pictures. A pass
-that did not run in the first frame comes after all others. `contents.overBudget` in `manifest.json` lists what had no room.
+The host memory for the copies is given out before the frame (`CS_CAPTURE_BUDGET_MB`): indirect arguments and counts, the
+textures of `screen/surface`, each pass's first picture, the middle of the screen of what feeds the composite, pictures of what
+an epoch leaves in each texture or finds there, buffers' first parts, the other whole textures, then the rest of the pictures.
+A pass that did not run in the first frame comes after all others. `contents.overBudget` in `manifest.json` lists what had no room.
+
+`contents.bin` is laid out for the zip. Copies with the same bytes share one place. A row with `packed` (the bytes of a row and of a texel) has
+each byte as the difference to the byte a row above, and then all texels' first bytes, their second bytes and so on; a last row that is
+cut short follows as it is. `Capture.copied` in `tools/capture/frame.py` puts them back.
 
 | Row | What it holds |
 |---|---|
@@ -500,6 +505,7 @@ that did not run in the first frame comes after all others. `contents.overBudget
 | `copy`, `reduced` | A texture on a grid of at most 480 by 270 cells (the average of each cell, four half floats), with the smallest and largest value of each channel and the texels with NaN or infinity, over the whole texture. |
 | `copy`, `full` | A texture as it is, or a part of it (`x`, `y`, `columns`, `rows`), with its row pitch. |
 | `copy`, `buffer` | A buffer the GPU wrote: whole up to 4 MB, else its first MB. |
+| `elsewhere` | A copy that `file` holds: the textures of `screen/surface` and the object picture. |
 
 A copy with `input` is of what the pass was about to read; with `kept` too, of what an earlier frame left. A copy has the lowest mip the pass
 writes, and up to six slices have a picture each. A volume's picture is over its whole depth. Left out are multisampled textures, acceleration structures, textures
@@ -547,7 +553,7 @@ is a hint and no failure, since some of the game's meshes do.
 | `meshes.tsv` | Each mesh's checks, places, counts and layout. |
 | `history.txt` | Per mesh: when its buffers were made and moved, its index pool ranges, and when object LOD's drawn ranges changed. |
 | `pools.txt` | Both pools' counters, and what recording the history costs. |
-| `bytes/` | The bytes of suspect meshes, up to 192 MB, and of the most visible object LOD, up to 24 MB: the GPU's, and where they differ the index pool's and the engine's own copy. |
+| `bytes/` | The bytes of suspect meshes, up to 192 MB, and of the most visible object LOD, up to 4 MB: the GPU's, and where they differ the index pool's and the engine's own copy. |
 
 The picture has what the GPU-driven Z-prepass draws. It leaves out grass and tree LOD, first person, decals, water, and blended and effect
 draws. Cells the CPU-driven pipeline draws (interiors) have no picture: there the meshes of every object in a draw set are checked, seen or

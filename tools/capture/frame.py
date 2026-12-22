@@ -88,6 +88,30 @@ class Capture:
             raise CaptureError(f"{self.path} has no {name}")
         return self._read(self._root + name)
 
+    @functools.cached_property
+    def _contents(self):
+        return self.bytes("frame/contents.bin")
+
+    def copied(self, row):
+        """The bytes of a copy: a row of frame/contents.jsonl with an offset. A packed one is put back as the GPU wrote it."""
+        data = self._contents[row["offset"]:row["offset"] + row["bytes"]]
+        if "packed" not in row:
+            return data
+        # The bytes of all texels' first byte, then of their second, each the difference to the same byte a row above.
+        size, texel = row["packed"]
+        whole = len(data) // size * size
+        texels, out = whole // texel, bytearray(data)
+        for place in range(texel):
+            out[place:whole:texel] = data[place * texels:(place + 1) * texels]
+        # A row's sums at once, as one number: the low seven bits of every byte added, then the highest bit without its carry.
+        low, high = int.from_bytes(b"\x7f" * size, "little"), int.from_bytes(b"\x80" * size, "little")
+        above = 0
+        for at in range(0, whole, size):
+            line = int.from_bytes(out[at:at + size], "little")
+            above = ((above & low) + (line & low)) ^ ((above ^ line) & high)
+            out[at:at + size] = above.to_bytes(size, "little")
+        return bytes(out)
+
     def json(self, name, default=None):
         if name not in self.names and default is not None:
             return default

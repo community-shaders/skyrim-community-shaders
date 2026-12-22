@@ -224,7 +224,7 @@ structure. Its limit for `alphaEdge` is 4%, because at that distance a tree's ne
 (terrain LOD and swaying trees are left out): what fails with stale ranges is `bvhFront`.
 `rayscene.verify=skins:<percent>:<frames>` checks that many frames after each other, without a gap, and prints the worst: of the pixels where a ray hits a
 deformed object, with nothing of the raster in front, the share must match. `fading` pixels don't count. It also fails when an object has an old pose or no structure. The share of
-every frame is logged.
+every frame is logged. A frame that never reached the GPU has no picture to compare; the log counts them, and more than one in ten fail the check.
 `rayscene.verify=budget:<percent>` is for runs with a small budget: it expects structures to be left out and checks the match within
 1024 units of the eye instead.
 

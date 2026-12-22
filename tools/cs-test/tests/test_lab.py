@@ -400,3 +400,25 @@ def test_cs_off_run_keeps_the_stage_plugin_only(fake):
 def _write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+
+
+def test_mirror_ignores_a_file_gone_since_the_listing(tmp_path, monkeypatch):
+    source, target = tmp_path / "source", tmp_path / "target"
+    source.mkdir(), target.mkdir()
+    (target / "pack.bin.tmp").write_text("x")
+    unlink = lab_mod.os.unlink
+
+    def gone(path):
+        unlink(path)
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(lab_mod.os, "unlink", gone)
+    assert lab_mod.mirror(source, target, exact=True) == (0, 1)
+
+    def held(path):
+        raise PermissionError(path)
+
+    (target / "pack.bin.tmp").write_text("x")
+    monkeypatch.setattr(lab_mod.os, "unlink", held)
+    with pytest.raises(lab_mod.LabError):
+        lab_mod.mirror(source, target, exact=True)
