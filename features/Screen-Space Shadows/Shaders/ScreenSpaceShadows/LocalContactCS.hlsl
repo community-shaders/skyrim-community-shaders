@@ -4,7 +4,7 @@
 // mean occlusion. Penumbra and step offsets come from a 4x4 pattern fixed to the screen.
 // Refine: traces more rays only inside soft shadow edges.
 // Blur: averages exactly one period of that pattern, so the result is clean within a single frame, without history.
-// All run at half resolution. Quality sets the samples, the extra rays and the share.
+// All run at half resolution.
 // Rays skip empty stretches with a nearest-depth pyramid and are sampled finely only where something may block them.
 // Output (R16G16_FLOAT): r = occlusion (-1 = no light reaches the surface), g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
@@ -27,16 +27,10 @@ cbuffer LocalContactCB : register(b1)
 {
 	float2 FullSize;       // Screen size in pixels, before dynamic resolution
 	float2 OutputSize;     // Dispatched extent: half the render size
-	uint SegmentCount;     // Upper bound on the ray segments tested against NearestDepth
 	float LengthScale;     // Multiplies the light-radius-based trace length
 	float ThicknessScale;  // Multiplies the depth-based occluder thickness
 	float Strength;
-	// A light is traced only above this share of the summed contribution, which bounds the rays per pixel. Its occlusion
-	// fades in up to twice the share so a light crossing the bound does not pop.
-	float TraceShareMin;
-	uint SegmentSteps;      // Upper bound on the depth samples in a segment that may be blocked
 	uint NearestDepthMips;  // Mip count of NearestDepth
-	uint ExtraRays;         // Rays per light Refine adds in soft edges
 };
 
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
@@ -47,6 +41,12 @@ static const float FADE_START = 3072.0;
 static const float SHADOW_MAPPED_REACH = 0.1;
 static const float SHADOW_MAPPED_REACH_MIN = 16.0;
 static const float PYRAMID_TEXEL = 4.0;  // Pixels per NearestDepth mip 0 texel; matches HiZPyramid::kDownsampleFactor
+static const uint SEGMENTS = 6;          // Upper bound on the ray segments tested against NearestDepth
+static const uint SEGMENT_STEPS = 12;    // Upper bound on the depth samples in a segment that may be blocked
+static const uint EXTRA_RAYS = 3;        // Rays per light that Refine adds in soft edges; more are not visibly smoother
+// A light is traced only above this share of the summed contribution, which bounds the rays per pixel. Its occlusion
+// fades in up to twice the share so a light crossing the bound does not pop.
+static const float TRACE_SHARE_MIN = 0.1;
 
 float2 RenderSize()
 {
@@ -133,10 +133,10 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	float4 clipStart = mul(FrameBuffer::CameraViewProj, float4(origin, 1.0));
 	float4 clipEnd = mul(FrameBuffer::CameraViewProj, float4(rayEnd, 1.0));
 
-	uint segments = SegmentCount;
+	uint segments = SEGMENTS;
 	// Segments shorter than a pyramid texel would only read the same texels again.
 	if (clipEnd.w > 0.0)
-		segments = clamp(uint(min(length((ClipToUV(clipEnd) - ClipToUV(clipStart)) * RenderSize()), 4096.0) / PYRAMID_TEXEL) + 1u, 2u, SegmentCount);
+		segments = clamp(uint(min(length((ClipToUV(clipEnd) - ClipToUV(clipStart)) * RenderSize()), 4096.0) / PYRAMID_TEXEL) + 1u, 2u, SEGMENTS);
 
 	// The origin is in front of the receiver, which is the surface under it.
 	float previousDelta = -1.0;
@@ -176,7 +176,7 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 			skipped = false;
 		}
 
-		uint steps = clamp(uint(min(extentPixels, 256.0)) + 1u, 1u, SegmentSteps);
+		uint steps = clamp(uint(min(extentPixels, 256.0)) + 1u, 1u, SEGMENT_STEPS);
 		[loop] for (uint k = 0; k < steps; k++)
 		{
 			float t = (float(i) + (float(k) + noise) / float(steps)) / float(segments);
@@ -268,7 +268,7 @@ float2 TraceTexel(uint2 id, uint firstRay, uint rayCount)
 	{
 		LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[grid.offset + c]];
 		float share = ScoreLight(light, position, normal) / total;
-		[branch] if (share > TraceShareMin)
+		[branch] if (share > TRACE_SHARE_MIN)
 		{
 			float blocked = 0.0;
 			[loop] for (uint ray = firstRay; ray < firstRay + rayCount; ray++)
@@ -278,7 +278,7 @@ float2 TraceTexel(uint2 id, uint firstRay, uint rayCount)
 				float noise = frac((((pattern + 3u) & 15u) + 0.5) / 16.0 + ray * 0.618034);
 				blocked += TraceLightDisc(light, position, normal, viewZ, disc, noise);
 			}
-			occlusion += share * saturate(share / TraceShareMin - 1.0) * blocked / rayCount;
+			occlusion += share * saturate(share / TRACE_SHARE_MIN - 1.0) * blocked / rayCount;
 		}
 	}
 	float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START));
@@ -311,8 +311,8 @@ float2 TraceTexel(uint2 id, uint firstRay, uint rayCount)
 				}
 			}
 		}
-		[branch] if (high - low > 0.05)
-			center.x = (center.x + TraceTexel(id, 1, ExtraRays).x * ExtraRays) / (1.0 + ExtraRays);
+		[branch] if (high - low > 0.1)
+			center.x = (center.x + TraceTexel(id, 1, EXTRA_RAYS).x * EXTRA_RAYS) / (1.0 + EXTRA_RAYS);
 	}
 	Output[id] = center;
 }

@@ -26,7 +26,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ScreenSpaceShadows::LocalContactSettings,
 	LocalContactEnable,
-	LocalContactQuality,
 	LocalContactLengthScale,
 	LocalContactThicknessScale,
 	LocalContactStrength)
@@ -59,10 +58,6 @@ void ScreenSpaceShadows::DrawSettings()
 		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Traces the depth buffer toward nearby lights to darken them with small contact detail. Needs Light Limit Fix. Costs GPU time."));
 	{
 		Util::DisableGuard disable(!localContact.LocalContactEnable);
-		const char* qualities[] = { T(TKEY("local_contact_quality_low"), "Low"), T(TKEY("local_contact_quality_medium"), "Medium"), T(TKEY("local_contact_quality_high"), "High") };
-		ImGui::Combo(T(TKEY("local_contact_quality"), "Quality"), &localContact.LocalContactQuality, qualities, 3);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_quality_tooltip"), "Low takes fewer depth samples per ray and traces only the strongest lights at each pixel. High takes more samples for thin objects and smoother soft edges."));
 		ImGui::SliderFloat(T(TKEY("local_contact_length"), "Trace Length Scale"), &localContact.LocalContactLengthScale, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("local_contact_length_tooltip"), "Scales how far each ray travels toward the light. The base is the light's radius, so large lights reach farther; rays always stop short of the light."));
@@ -134,24 +129,15 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	const uint32_t sizeX = std::min(((uint32_t)renderSize.x + 1u) / 2u, localContactBlurred->desc.Width);
 	const uint32_t sizeY = std::min(((uint32_t)renderSize.y + 1u) / 2u, localContactBlurred->desc.Height);
 
-	static constexpr uint32_t segments[3] = { 6, 8, 12 };
-	static constexpr uint32_t segmentSteps[3] = { 8, 8, 8 };
-	static constexpr uint32_t extraRays[3] = { 3, 3, 7 };
-	static constexpr float traceShareMin[3] = { 0.15f, 0.05f, 0.05f };
-	const int quality = std::clamp(localContact.LocalContactQuality, 0, 2);
 	LocalContactCB data{};
 	data.FullSize[0] = (float)globals::game::graphicsState->screenWidth;
 	data.FullSize[1] = (float)globals::game::graphicsState->screenHeight;
 	data.OutputSize[0] = (float)sizeX;
 	data.OutputSize[1] = (float)sizeY;
-	data.SegmentCount = segments[quality];
-	data.SegmentSteps = segmentSteps[quality];
 	data.NearestDepthMips = nearestDepth.GetMipCount();
-	data.ExtraRays = extraRays[quality];
 	data.LengthScale = localContact.LocalContactLengthScale;
 	data.ThicknessScale = localContact.LocalContactThicknessScale;
 	data.Strength = localContact.LocalContactStrength;
-	data.TraceShareMin = traceShareMin[quality];
 	localContactCB->Update(data);
 
 	globals::profiler->BeginPass("ScreenSpaceShadows::LocalContact");
@@ -443,7 +429,6 @@ void ScreenSpaceShadows::LoadSettings(json& o_json)
 	bendSettings = o_json;
 	localContact = o_json;
 	// Malformed or hand-edited values: keep every setting in its slider range.
-	localContact.LocalContactQuality = std::clamp(localContact.LocalContactQuality, 0, 2);
 	localContact.LocalContactLengthScale = std::clamp(localContact.LocalContactLengthScale, 0.1f, 4.0f);
 	localContact.LocalContactThicknessScale = std::clamp(localContact.LocalContactThicknessScale, 0.1f, 4.0f);
 	localContact.LocalContactStrength = std::clamp(localContact.LocalContactStrength, 0.0f, 1.0f);
