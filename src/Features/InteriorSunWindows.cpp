@@ -72,7 +72,8 @@ namespace
 		winrt::com_ptr<ID3D11ShaderResourceView> srv;
 		UINT width{}, height{};
 		bool written{};
-		bool held{};  // the entries match the depth the shadow map slice currently holds
+		bool held{};           // the entries match the depth the shadow map slice currently holds
+		uint32_t drawCount{};  // the shadow map draw the entries were made for
 		bool detectOpenings{};
 		InteriorSunOpenings::Projection openings;
 	};
@@ -810,8 +811,9 @@ void InteriorSun::PostShadowMaps()
 	auto* preview = windows.preview.get();
 	for (size_t i = 0; i < kCascadeCount; ++i) {
 		auto& cascade = windows.cascades[i];
-		// A reused cascade is not drawn, so its entries and preview stay valid along with its depth.
-		cascade.held = cascade.held && windows.shadowPhase && !cascade.written && ShadowCascadeCacheFix::IsReused(i);
+		// A reused cascade's entries and preview stay valid with its depth, unless it was drawn while shaders were off.
+		cascade.held = cascade.held && windows.shadowPhase && !cascade.written && ShadowCascadeCacheFix::IsReused(i) &&
+		               cascade.drawCount == ShadowCascadeCacheFix::DrawCount(i);
 		if (preview && !cascade.held)
 			preview->cascades[i].drawn = false;
 	}
@@ -857,6 +859,7 @@ void InteriorSun::PostShadowMaps()
 			if (preview && !cascade.detectOpenings)
 				preview->Draw(i, cascade.openings, cascade.srv.get(), windows.pipeline.fullscreenVS.get(), windows.pipeline.raster.get());
 			cascade.held = true;
+			cascade.drawCount = ShadowCascadeCacheFix::DrawCount(i);
 		}
 		if (cascade.held) {
 			entries[i] = cascade.srv.get();
@@ -868,6 +871,10 @@ void InteriorSun::PostShadowMaps()
 
 void InteriorSun::OnSceneTransitionReset(bool)
 {
+	// The shadow maps still hold the previous cell, which a load that opens and closes between frames hides from the cache.
+	for (auto& cascade : windows.cascades)
+		cascade.held = false;
+	ShadowCascadeCacheFix::Invalidate();
 	windows.preview.reset();
 	windows.cell = nullptr;
 	windows.references.clear();
@@ -894,8 +901,11 @@ void InteriorSun::DrawDebugSection()
 		return;
 	section.Hint(T(TKEY("shadow_map_legend"), "Gray shows shadow depth. Orange marks detected openings and open parts of mapped windows."));
 	if (windows.receiverBound) {
-		if (!windows.preview)
+		if (!windows.preview) {
 			windows.preview = std::make_unique<InteriorSunOpenings::ShadowMapPreview>(kCascadeCount);
+			// Previews need the depth from before openings close it, so reused cascades must be drawn again.
+			ShadowCascadeCacheFix::Invalidate();
+		}
 		auto& preview = *windows.preview;
 		preview.visibleThisFrame = true;
 		const auto count = std::ranges::count(preview.cascades, true, &InteriorSunOpenings::ShadowMapPreview::Cascade::drawn);

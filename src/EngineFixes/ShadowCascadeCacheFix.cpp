@@ -237,8 +237,11 @@ bool ShadowCascadeCacheFix::TrySkipCascade(const RE::BSShadowDirectionalLight* l
 
 void ShadowCascadeCacheFix::CascadeDrawn(const RE::BSShadowDirectionalLight* light, const RE::BSShadowLight::ShadowmapDescriptor& desc)
 {
-	if (light == sunLight && desc.shadowmapIndex < kMaxCascades)
-		cascades[desc.shadowmapIndex].lightTransform = desc.lightTransform;
+	if (light != sunLight || desc.shadowmapIndex >= kMaxCascades)
+		return;
+	auto& state = cascades[desc.shadowmapIndex];
+	state.lightTransform = desc.lightTransform;
+	++state.drawCount;
 }
 
 bool ShadowCascadeCacheFix::SkipsTerrain(const RE::BSShaderAccumulator* accumulator)
