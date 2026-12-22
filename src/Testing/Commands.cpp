@@ -50,7 +50,8 @@
 #	include "Vram/SpillLab.h"
 #	include "Vram/VramLedger.h"
 
-#	include "Features/DrawcallLimitFix/Diagnostics/Capture/Capture.h"
+#	include "Menu/FeatureListRenderer.h"
+#	include "Testing/CaptureTest.h"
 #	include "Features/DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
 
 #	include <atomic>
@@ -1516,7 +1517,7 @@ namespace Testing
 				globals::features::screenshotFeature.captureRequested = true;
 				return true;
 			});
-			// "cs-menu": open|close, Community Shaders' own menu. font=<px> sets a fixed font size (a font reload) and font=saved puts the
+			// "cs-menu": open|close, Community Shaders' own menu. section=<SettingsSectionIds value> shows that section of its Settings page. font=<px> sets a fixed font size (a font reload) and font=saved puts the
 			// saved size back, so closing the menu saves the user's settings unchanged. Each acts at the next ImGui frame's start, as
 			// the menu's own input does.
 			RegisterCommand("cs-menu", [](const std::string& a_arg, std::string& a_error) {
@@ -1524,6 +1525,11 @@ namespace Testing
 				auto* menu = Menu::GetSingleton();
 				if (a_arg == "open" || a_arg == "close") {
 					menu->RequestOpen(a_arg == "open");
+				} else if (a_arg.starts_with("section=")) {
+					menu->PostUiTask([menu, section = a_arg.substr(8)] {
+						menu->GetSettings().LastSettingsSection = section;
+						menu->SelectFeatureMenu(std::string(MenuPageIds::kSettings));
+					});
 				} else if (a_arg == "font=saved") {
 					menu->PostUiTask([menu] {
 						if (savedFont)
@@ -1538,7 +1544,7 @@ namespace Testing
 						settings.Theme.FontSize = size;
 					});
 				} else {
-					a_error = "cs-menu takes open, close, font=<px> or font=saved";
+					a_error = "cs-menu takes open, close, section=<id>, font=<px> or font=saved";
 					return false;
 				}
 				return true;
@@ -2227,9 +2233,13 @@ namespace Testing
 			});
 			// "capture": [<seconds>], the menu's diagnostic capture. "telemetry": <label>|off, a BasicTelemetry session for this phase.
 			RegisterCommand("capture", [](const std::string& a_arg, std::string&) {
-				DCLF::Capture::Request(a_arg.empty() ? 10.0f : std::strtof(a_arg.c_str(), nullptr), true);
+				Testing::CaptureTest::Request(a_arg.empty() ? 10.0f : std::strtof(a_arg.c_str(), nullptr));
 				return true;
 			});
+			// "capture-cancel": <phase>[:<presents>] or section=<name>[:<presents>], a capture cancelled that long into the phase or the section. "capture-check", after the wait
+			// "capture-cancelled": fails when the cancel left something on (Testing/CaptureTest.h).
+			RegisterCommand("capture-cancel", [](const std::string& a_arg, std::string& a_error) { return Testing::CaptureTest::RequestCancelled(a_arg, a_error); });
+			RegisterCommand("capture-check", [](const std::string&, std::string& a_error) { return Testing::CaptureTest::CancelCheck(a_error); });
 			// "graph-trace": every epoch's schedule at the next frame, into graph-trace-<frame>/ in the log folder.
 			RegisterCommand("graph-trace", [](const std::string&, std::string&) {
 				RenderGraph::Frame::Recipes::RequestGraphTrace();
@@ -2287,7 +2297,8 @@ namespace Testing
 			});
 			// The settle check after the newest world end finished: every World-bound holder let go, or its deadline logged what held on.
 			RegisterWait("holders-released", [] { return Snapshot::Holders::Settled(Snapshot::Holders::Scope::World); });
-			RegisterWait("capture-done", [] { return DCLF::Capture::GetStatus().phase == DCLF::Capture::Phase::Idle; });
+			RegisterWait("capture-done", &Testing::CaptureTest::Done);
+			RegisterWait("capture-cancelled", &Testing::CaptureTest::CancelSettled);
 		}
 	}
 

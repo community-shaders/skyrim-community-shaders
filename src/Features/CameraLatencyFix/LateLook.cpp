@@ -1018,6 +1018,8 @@ namespace CameraLatency::LateLook
 		trace.on.store(true, std::memory_order_release);
 	}
 
+	bool Recording() { return Tracing().on.load(std::memory_order_acquire); }
+
 	Trace EndTrace()
 	{
 		auto& trace = Tracing();

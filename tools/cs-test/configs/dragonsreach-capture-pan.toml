@@ -1,6 +1,6 @@
 # Dragonsreach's diagnostic capture while the view pans: coc straight in, first person, then an 8 s capture with slow and fast
 # pans and a flick inside its window, so the zip's portals/ folder (walks.csv, views.csv, roots.txt, lights.csv, graph.txt) has
-# the frames where a room at the view's leading edge or a shadow light could drop. The zip is DCLF-Capture-*.zip in the log
+# the frames where a room at the view's leading edge or a shadow light could drop. The zip is CS-Capture-*.zip in the log
 # folder. Compose it with a mode: native-vulkan+dragonsreach-capture-pan, native-d3d12+dragonsreach-capture-pan.
 extends = ["base"]
 

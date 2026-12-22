@@ -243,7 +243,7 @@ namespace SceneRenderer::WriterPublish
 
 	/**
 	* @brief Calls a_visit once, under the index lock, with a_actor's skinned geometries whose bones are readable now
-	* (Lifetime::SkinBonesReadable). For the capture's poses (PoseCapture), at the snapshot's capture on the main thread.
+	* (Lifetime::SkinBonesReadable). At the snapshot's capture, on the main thread.
 	*/
 	void VisitReadableSkins(const RE::TESObjectREFR& a_actor, const std::function<void(std::span<const RE::BSGeometry* const>)>& a_visit);
 	/** @brief The sampling job: a listed geometry's row came from a record; its palette did, or was read live (a size change). */

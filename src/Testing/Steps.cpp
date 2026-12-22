@@ -6,6 +6,7 @@
 
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
+#	include "Testing/CaptureTest.h"
 #	include "Testing/ForeignCompute.h"
 #	include "Testing/ForeignDepth.h"
 #	include "Testing/ForeignScene.h"
@@ -453,6 +454,7 @@ namespace Testing
 		static const bool memProbeStarted = (MemProbe::Start(logger::log_directory().value_or(std::filesystem::path{})), true);
 		(void)memProbeStarted;
 		Vram::SpillLab::OnPresent();
+		CaptureTest::OnFrameEnd();
 
 		// The exit waits for the shots still being read back or encoded: a process ended mid-write leaves a broken PNG.
 		if (exitRequested && LiveProbeDone(present)) {

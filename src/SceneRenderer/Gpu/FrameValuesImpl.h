@@ -29,6 +29,7 @@
 #include "SceneRenderer/Gpu/Blend/Tracks.h"
 #include "SceneRenderer/Gpu/PlacementRows/BillboardRow.h"
 #include "SceneRenderer/Handoff/ShadowViews.h"
+#include "SceneRenderer/Observe/PoseEvents.h"
 #include "SceneRenderer/Render/Direct/Cull.h"
 #include "SceneRenderer/Render/Direct/Direct.h"
 #include "SceneRenderer/Render/Direct/Recorder.h"
@@ -1074,8 +1075,9 @@ namespace SceneRenderer
 		void MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes) const;
 		/** @brief The pose watch: how far apart the player's skins draw the bones they share (PoseWatch::OnSkinSeams). */
 		void MeasureSkinSeams(const std::vector<PaletteRow>& a_palettes) const;
-		/** @brief The capture's poses (PoseCapture): each recorded skin's block as this upload draws it, with its blend's samples. */
-		void CapturePoses(const Job& a_job);
+		/** @brief Announces the palettes this upload draws (Observe/PoseEvents.h), each read on demand with its blend's samples. */
+		void NotifyPalettesDrawn(const Job& a_job);
+		bool ReadDrawnPalette(const Job& a_job, std::uint32_t a_offset, std::uint32_t a_rows, ::DCLF::Diagnostics::DrawnPalette& a_out, std::vector<float>& a_scratch);
 		void StoreForwardRows(Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		void MarkMover(std::uint32_t a_mover);
 		void MarkRoot(std::uint32_t a_root);

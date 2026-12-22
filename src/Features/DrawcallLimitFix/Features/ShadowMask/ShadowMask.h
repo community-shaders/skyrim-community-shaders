@@ -157,9 +157,13 @@ namespace DCLF::Features::ShadowMask
 
 	/**
 	 * @brief Starts a capture's sun trace: sun.csv and one shot set into a_directory (made if missing). It replaces the switch's
-	 * trace until EndSunTrace. Nothing is written outside graph mode, where the world masks are not CS's. Render thread.
+	 * trace until EndSunTrace. Nothing is written outside graph mode, where the world masks are not CS's. a_keep is let go once
+	 * nothing writes into the folder. Render thread.
 	 */
-	void BeginSunTrace(const std::filesystem::path& a_directory);
+	void BeginSunTrace(const std::filesystem::path& a_directory, std::shared_ptr<const void> a_keep);
+
+	/** @brief Whether a capture's sun trace runs. Render thread. */
+	bool SunTraceRecording();
 
 	/** @brief Ends a capture's sun trace and closes its file. Render thread. */
 	void EndSunTrace();

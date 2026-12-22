@@ -133,7 +133,7 @@ namespace SceneRenderer
 			EndStep(Step::Blend);
 			TurnDrawn(a_job);
 			EndStep(Step::Billboards);
-			CapturePoses(a_job);
+			NotifyPalettesDrawn(a_job);
 			const auto& out = drawn.rows.Get();
 			if (StallProbe::On()) {
 				MeasureDrawnBodies(a_job.seq, drawn.palettes.Get());

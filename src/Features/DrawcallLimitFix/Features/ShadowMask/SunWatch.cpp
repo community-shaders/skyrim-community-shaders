@@ -405,6 +405,7 @@ namespace DCLF::Features::ShadowMask
 			bool capture = false;    // a capture's session: one shot set, files in its folder
 			bool switchOpened = false;
 			std::filesystem::path directory;
+			std::shared_ptr<const void> keep;  // of directory
 			std::uint64_t renders = 0, rows = 0, badRenders = 0, badStreak = 0;
 			bool lastBad = false;
 			std::uint32_t lines = 0;
@@ -480,7 +481,7 @@ namespace DCLF::Features::ShadowMask
 				static constexpr std::array<const char*, 3> kPart{ "low", "mid", "high" };
 				const auto name = state.capture ? std::format("mask-slots-{}.png", kPart[state.stage - 1]) : std::format("mask-{:05}-slots-{}.png", state.set, kPart[state.stage - 1]);
 				const auto path = state.directory / name;
-				screenshots.RequestCapture(path, 0, static_cast<std::int32_t>(kShadowMaskTarget));
+				screenshots.RequestCapture(path, 0, static_cast<std::int32_t>(kShadowMaskTarget), state.keep);
 				state.requested = true;
 				if (!state.capture) {
 					state.shots.push_back(path);
@@ -511,10 +512,13 @@ namespace DCLF::Features::ShadowMask
 		return SunTraceImpl::state.stage != 0;
 	}
 
-	void BeginSunTrace(const std::filesystem::path& a_directory)
+	void BeginSunTrace(const std::filesystem::path& a_directory, std::shared_ptr<const void> a_keep)
 	{
 		SunTraceImpl::Open(a_directory / "sun.csv", a_directory, true);
+		SunTraceImpl::state.keep = std::move(a_keep);
 	}
+
+	bool SunTraceRecording() { return SunTraceImpl::state.capture; }
 
 	void EndSunTrace()
 	{

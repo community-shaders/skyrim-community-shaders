@@ -16,8 +16,11 @@
 
 namespace DCLF::Diagnostics::MeshCapture
 {
-	/** @brief Render thread, when a capture starts. a_dir exists. */
-	void Begin(std::filesystem::path a_dir);
+	/** @brief Render thread, when a capture starts. a_dir exists. a_keep is let go once nothing writes into it. */
+	void Begin(std::filesystem::path a_dir, std::shared_ptr<const void> a_keep);
+
+	/** @brief Whether one runs: from Begin until TakeNotes or Cancel. Render thread. */
+	bool Active();
 
 	/**
 	 * @brief Render thread, every Present after Begin, until it returns true: the folder is written. It waits for the GPU and reads

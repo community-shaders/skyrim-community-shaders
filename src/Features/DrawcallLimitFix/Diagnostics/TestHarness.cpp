@@ -19,7 +19,6 @@
 #include "SceneRenderer/Scene/Coordinator/Coordinator.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Capture/Capture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
 #include "Features/DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/TelemetryProfile.h"

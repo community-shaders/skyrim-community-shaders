@@ -308,11 +308,22 @@ the measurement and what would remove each; this list says how each shows in the
 
 ### The diagnostic capture
 
-The player's report of a problem (`Diagnostics/Capture/`). The menu's "Create diagnostic capture" arms it, and it starts two seconds
-after the menu closes, so the menu is in neither the screenshot nor the timings. `capture[=<seconds>]` (a test step) starts it at the next
-Present. It records for the slider's time (10 s by default), then a worker writes `DCLF-Capture-<time>.zip` beside the log with
+The player's report of a problem. The menu's "Create diagnostic capture" (Settings, Diagnostic Capture) arms it, and it starts two seconds
+after the menu closes, so the menu is in neither the screenshot nor the timings. The diagnostic capture key and `capture[=<seconds>]` (a
+test step) start it at the next Present. It records for the slider's time (10 s by default), then a worker writes `CS-Capture-<time>.zip` beside the log with
 Windows' `tar.exe`. If the zip fails, the folder is kept. It runs with DCLF off, not installed or unavailable too. The parts that
 need DCLF's scene work say "skipped" in the manifest. Everything in it works in Release builds.
+
+The capture is made of sections. `src/Diagnostics/Capture/` is the core: the phases, the sections' order, deadlines and size limits,
+the manifest, the redaction and the zip. It includes nothing of the game or a feature (`tools/layer-rules.txt` checks that). The general
+sections (logs, memory, frame timings, environment, traces, the AMD GPU capture) are in `src/Diagnostics/Sections/`, DCLF's in
+`Features/DrawcallLimitFix/Diagnostics/Capture/CaptureSections.cpp`. To put something new into the zip, register a contributor at
+install. `Section.h` has the interface and its rules, `Helpers.h` the short forms for a file at the start or the end, a recorder that is
+on for the window, and a ring of rows.
+
+A section that throws, misses its deadline or passes its size limit is noted in the manifest under its name, and the others go on. A
+cancel, in any phase, turns off everything the sections turned on and deletes the capture's files. The cs-test configs `capture-cancel` and
+`capture-faults` check both in the game, and `tests/DiagnosticCapture` checks the core alone.
 
 Before the window starts, the capture turns on what it times:
 

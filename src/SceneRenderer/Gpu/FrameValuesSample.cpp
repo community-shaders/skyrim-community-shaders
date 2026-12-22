@@ -1,8 +1,8 @@
 // The frame values' sampling job: the rows, palettes and shading values it reads from the engine on the preparation pool.
 
-#include "Features/DrawcallLimitFix/Diagnostics/Capture/PoseCapture.h"
 #include "PoseWatch.h"
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
+#include "SceneRenderer/Observe/PoseEvents.h"
 #include "Utils/Hash.h"
 
 namespace SceneRenderer
@@ -1254,10 +1254,8 @@ namespace SceneRenderer
 			previous = current;
 		const auto updated = parts ? StallProbe::ClockNs() : 0;
 		++a_mine.skins;
-		// The capture's poses: which recorded skin the block holds.
-		if (PoseCapture::Recording())
-			PoseCapture::OnBlock(clock != kNoClock && a_record ? a_record->actor : nullptr, &geometry, a_published ? a_published->skinPartition : item.skinPartition,
-				item.boneOffset, item.boneRows);
+		::DCLF::Diagnostics::Notify(::DCLF::Diagnostics::PaletteBlockSampled{ clock != kNoClock && a_record ? a_record->actor : nullptr, &geometry,
+			a_published ? a_published->skinPartition : item.skinPartition, item.boneOffset, item.boneRows });
 		PoseWatch::OnPaletteSampled(geometry, current, item.boneRows);
 		PoseWatch::OnItem(&geometry, PoseWatch::ItemStep::Sampled);
 		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_own, a_continued, clock, current, previous, a_mine.blocks,

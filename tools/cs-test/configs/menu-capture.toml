@@ -1,6 +1,6 @@
 # The diagnostic capture taken with menus open, for its ui/ folder (the UI trace: every menu draw, what its textures resolved
 # to, the glyph caches' dumps). A capture in the inventory (full of items), then one in the journal, each with a shot, then exit.
-# The zips are written to the log folder (DCLF-Capture-*.zip). Compose it: native-vulkan+menu-capture, native-d3d12+menu-capture.
+# The zips are written to the log folder (CS-Capture-*.zip). Compose it: native-vulkan+menu-capture, native-d3d12+menu-capture.
 extends = ["base"]
 
 [run]

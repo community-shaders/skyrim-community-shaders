@@ -1,6 +1,6 @@
 # The diagnostic capture's water/ folder at Riverwood's river: a capture with the water moving, whose water/summary.txt must have no
 # finding about the clock, the timer or the rows, then one with the water system toggled off (tws), which must say that the water
-# clock stood. The zips are DCLF-Capture-*.zip in the log folder. Compose it: native-vulkan+water-capture, native-d3d12+water-capture.
+# clock stood. The zips are CS-Capture-*.zip in the log folder. Compose it: native-vulkan+water-capture, native-d3d12+water-capture.
 extends = ["base"]
 
 [run]

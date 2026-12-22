@@ -1,7 +1,6 @@
 #include "Snapshot/Publication.h"
 #include "Snapshot/Holders.h"
 
-#include "Features/DrawcallLimitFix/Diagnostics/Capture/PoseCapture.h"
 #include "Snapshot/CopyGroup.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
@@ -710,8 +709,6 @@ namespace Snapshot
 				const StallProbe::SlowScope slow("capture: core fields");
 				FillCore(*fresh, previous, game);
 			}
-			// The capture's poses: every recorded actor's pose after all of the update's writers.
-			PoseCapture::OnCapture(fresh->id);
 			// The stall probe's latency chain: the update's camera is taken.
 			if (StallProbe::On())
 				StallProbe::OnCapture(fresh->id, GameCameraAccess::Main(*fresh).rotation);

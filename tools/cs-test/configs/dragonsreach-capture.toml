@@ -1,5 +1,5 @@
 # Dragonsreach's diagnostic capture: coc straight in, one shot toward the throne, then a 5 s capture whose zip holds
-# portals.txt (one portal dump with every root's line, and the cell's room placements). The zip is DCLF-Capture-*.zip in the
+# portals.txt (one portal dump with every root's line, and the cell's room placements). The zip is CS-Capture-*.zip in the
 # log folder. Compose it: guest+dragonsreach-capture, native-vulkan+dragonsreach-capture.
 extends = ["base"]
 

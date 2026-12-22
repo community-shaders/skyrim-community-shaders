@@ -87,9 +87,10 @@ reference and plugin.
 ## The diagnostic capture
 
 When something looks wrong (slow frames, characters you can see through, objects in the wrong place), press "Create diagnostic
-capture" on DCLF's menu page while the problem is visible, then close the menu. Two seconds later DCLF turns on its GPU timings,
+capture" while the problem is visible, then close the menu. The button is under Settings, Diagnostic Capture; the button on DCLF's
+page opens it. Two seconds later Community Shaders turns on its GPU timings,
 which can take a moment, and then records what it is doing for the time the slider sets (10 s by default). Then it writes
-`DCLF-Capture-<date>-<time>.zip` next to the log. Explorer opens with the file selected, and the file is on the clipboard, so you
+`CS-Capture-<date>-<time>.zip` next to the log. Explorer opens with the file selected, and the file is on the clipboard, so you
 can paste it into a message.
 
 The zip holds DCLF's state at the start and the end, what it did during the recording, the time each GPU pass took, how much video
@@ -114,8 +115,8 @@ maps, not a new problem.
 
 For a menu problem (text or icons missing, white boxes where text or images should be), take the capture with that menu open:
 open the game menu (inventory, journal, map, ...) and leave it on the part that shows the problem, press the Community Shaders
-menu key (End by default) on top of it, press "Create diagnostic capture" on DCLF's page, then close only the Community Shaders
-menu. The game menu stays open behind it; keep it there, without scrolling, until the "DCLF capture written" message (about 15
+menu key (End by default) on top of it, press "Create diagnostic capture" under Settings, Diagnostic Capture, then close only the Community Shaders
+menu. The game menu stays open behind it; keep it there, without scrolling, until the "Diagnostic capture written" message (about 15
 seconds with the default length). In the native renderers the zip then has a `ui` folder: every menu draw of the first frames,
 which texture each one read and whether it reached the GPU, and pictures of the menu's font and image textures. Its
 `README.txt` explains the files.

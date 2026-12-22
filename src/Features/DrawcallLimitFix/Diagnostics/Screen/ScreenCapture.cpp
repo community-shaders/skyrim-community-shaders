@@ -353,6 +353,8 @@ namespace DCLF::Screen
 		return std::exchange(recording, nullptr);
 	}
 
+	bool Active() { return recording != nullptr; }
+
 	void Cancel()
 	{
 		if (!recording)

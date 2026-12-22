@@ -3,8 +3,7 @@
 
 #include "RadeonPanel.h"
 
-#include "CaptureInternal.h"
-
+#include "Diagnostics/Capture/Section.h"
 #include "DxvkLoader.h"
 #include "Features/GraphicsAPI.h"
 #include "I18n/I18n.h"
@@ -12,7 +11,6 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Switches.h"
 #include "Utils/UI.h"
-#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <imgui.h>
 
@@ -26,9 +24,9 @@
 #include <optional>
 #include <thread>
 
-#define I18N_KEY_PREFIX "feature.dclf.capture.amd."
+#define I18N_KEY_PREFIX "menu.capture.amd."
 
-namespace DCLF::Capture::Radeon
+namespace Diagnostics::Sections::Radeon
 {
 	namespace
 	{
@@ -71,7 +69,7 @@ namespace DCLF::Capture::Radeon
 			std::mutex mutex;
 			std::condition_variable changed;
 			State state = State::Off;
-			std::string detail;  // the connected process, or why it failed
+			std::string detail;             // the connected process, or why it failed
 			std::uint32_t connections = 0;  // the process's connections: more than one restarts a memory trace
 			std::uint32_t exitCode = 0;
 			std::vector<Result> results;  // capture replies, in order
@@ -508,22 +506,21 @@ namespace DCLF::Capture::Radeon
 		}
 
 		/** @brief Copies a_from into a_to (made when missing), or names it in the manifest when it is too large for the zip. Worker. */
-		void AddFile(Session& a_session, const std::filesystem::path& a_from, const std::filesystem::path& a_to, const std::string& a_section)
+		void AddFile(Capture::Writer& a_writer, const std::filesystem::path& a_from, const std::filesystem::path& a_to, const std::string& a_section)
 		{
 			std::error_code error;
 			const auto size = std::filesystem::file_size(a_from, error);
 			if (error) {
-				a_session.Note(a_section, fmt::format("failed: {}", error.message()));
+				a_writer.Note(a_section, fmt::format("failed: {}", error.message()));
 				return;
 			}
 			if (size > kZipLimit) {
-				a_session.Note(a_section, fmt::format("left out of the zip ({} MB, over {} MB): it is at {}", size >> 20, kZipLimit >> 20,
-											  Redact(Util::PathHelpers::ToUtf8(a_from))));
+				a_writer.Note(a_section, fmt::format("left out of the zip ({} MB, over {} MB): it is at {}", size >> 20, kZipLimit >> 20, Util::PathHelpers::ToUtf8(a_from)));
 				return;
 			}
 			std::filesystem::create_directories(a_to, error);
 			std::filesystem::copy_file(a_from, a_to / a_from.filename(), std::filesystem::copy_options::overwrite_existing, error);
-			a_session.Note(a_section, error ? fmt::format("failed: {}", error.message()) : fmt::format("ok, {:.1f} MB", size / 1048576.0));
+			a_writer.Note(a_section, error ? fmt::format("failed: {}", error.message()) : fmt::format("ok, {:.1f} MB", size / 1048576.0));
 		}
 
 		/** @brief a_path when it exists, else the newest file with extension a_extension in a_dir (the path printed may not convert). */
@@ -547,7 +544,7 @@ namespace DCLF::Capture::Radeon
 		}
 
 		/** @brief Adds a_from's crash dumps and their summaries under amd/a_label. Returns how many. Worker. */
-		std::size_t AddCrashFiles(Session& a_session, const std::filesystem::path& a_from, std::string_view a_label)
+		std::size_t AddCrashFiles(Capture::Writer& a_writer, const std::filesystem::path& a_from, std::string_view a_label)
 		{
 			if (a_from.empty())
 				return 0;
@@ -562,7 +559,7 @@ namespace DCLF::Capture::Radeon
 					continue;
 				if (_wcsicmp(extension.c_str(), L".rgd") != 0 && _wcsicmp(extension.c_str(), L".txt") != 0 && _wcsicmp(extension.c_str(), L".json") != 0)
 					continue;
-				AddFile(a_session, entry.path(), a_session.dir / "amd" / a_label, fmt::format("amd/{}/{}", a_label, Util::PathHelpers::ToUtf8(entry.path().filename())));
+				AddFile(a_writer, entry.path(), a_writer.Folder() / "amd" / a_label, fmt::format("amd/{}/{}", a_label, Util::PathHelpers::ToUtf8(entry.path().filename())));
 				++added;
 			}
 			return added;
@@ -684,113 +681,126 @@ namespace DCLF::Capture::Radeon
 			logger::info("[AMD capture] the tool is {}; its files go to {}", StateText(tool.state, tool.detail, tool.exitCode), Util::PathHelpers::ToUtf8(dir));
 	}
 
-	void OnWindowStart(const std::shared_ptr<Session>& a_session)
+	namespace
 	{
-		if (g_session == Mode::Off || g_session == Mode::Crash || !a_session)
-			return;
-		auto& tool = Get();
+		/** @brief amd/: marks the window for a memory trace, takes the profile in its middle, and adds the tool's files. */
+		class Section final : public Capture::Contributor
 		{
-			std::lock_guard lock(tool.mutex);
-			if (tool.state != State::Starting && tool.state != State::Listening && tool.state != State::Connected)
-				return;
-			tool.captureId = a_session->id;
-			tool.requested = false;
-		}
-		tool.changed.notify_all();
-		if (g_session == Mode::Memory) {
-			Send("s dclf-capture-start");
-			return;
-		}
-		// The profile: one frame in the middle of the window. A cancelled capture has released its session by then.
-		const std::weak_ptr<Session> weak = a_session;
-		const auto id = a_session->id;
-		const auto delay = std::chrono::milliseconds(static_cast<std::int64_t>(a_session->seconds * 500.0f));
-		std::thread([weak, id, delay] {
-			auto& waiting = Get();
+		public:
+			void Begin(Capture::Context& a_context) override
 			{
-				std::unique_lock lock(waiting.mutex);
-				if (waiting.changed.wait_for(lock, delay, [&] { return waiting.captureId != id || waiting.requested; }))
+				half = false;
+				middle = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<std::int64_t>(a_context.Seconds() * 500.0f));
+				if (g_session == Mode::Off || g_session == Mode::Crash)
 					return;
+				Tell(a_context, [](std::uint32_t a_id) {
+					auto& tool = Get();
+					{
+						std::lock_guard lock(tool.mutex);
+						if (tool.state != State::Starting && tool.state != State::Listening && tool.state != State::Connected)
+							return;
+						tool.captureId = a_id;
+						tool.requested = false;
+					}
+					if (g_session == Mode::Memory)
+						Send("s dclf-capture-start");
+				});
 			}
-			if (!weak.expired())
-				RequestCapture(id);
-		}).detach();
+
+			void Sample(Capture::Context& a_context) override
+			{
+				if (!IsProfile(g_session) || half || std::chrono::steady_clock::now() < middle)
+					return;
+				half = true;
+				Tell(a_context, &RequestCapture);
+			}
+
+			void End(Capture::Context& a_context) override
+			{
+				if (g_session == Mode::Off || g_session == Mode::Crash)
+					return;
+				// The memory trace is written now. RequestCapture does nothing when the profile was taken.
+				Tell(a_context, [](std::uint32_t a_id) {
+					{
+						auto& tool = Get();
+						std::lock_guard lock(tool.mutex);
+						if (tool.captureId != a_id)
+							return;
+					}
+					if (g_session == Mode::Memory)
+						Send("s dclf-capture-end");
+					RequestCapture(a_id);
+				});
+			}
+
+			void Write(Capture::Writer& a_writer) override
+			{
+				if (g_session == Mode::Off) {
+					a_writer.Note("amd", "skipped: the AMD GPU capture setting is off");
+					return;
+				}
+				auto& tool = Get();
+				std::optional<Result> result;
+				bool requested = false;
+				std::filesystem::path dir, previousDir;
+				{
+					std::unique_lock lock(tool.mutex);
+					requested = tool.captureId == a_writer.Id() && tool.requested;
+					// The tool's reply: the file it saved, or why not.
+					if (requested)
+						tool.changed.wait_for(lock, kResultTimeout, [&] { return tool.results.size() > tool.resultsBefore || tool.state == State::Exited; });
+					if (requested && tool.results.size() > tool.resultsBefore)
+						result = tool.results[tool.resultsBefore];
+					a_writer.Note("amd", fmt::format("{} mode; the tool is {}", Key(g_session), StateText(tool.state, tool.detail, tool.exitCode)));
+					dir = tool.dir;
+					previousDir = tool.previousDir;
+				}
+				if (dir.empty())
+					return;
+				const auto out = a_writer.Folder() / "amd";
+				if (g_session == Mode::Crash) {
+					const auto added = AddCrashFiles(a_writer, dir, "this-session") + AddCrashFiles(a_writer, previousDir, "previous-session");
+					if (!added)
+						a_writer.Note("amd/crash", "ok: no crash dumps in this session or the one before");
+				} else {
+					const auto section = IsProfile(g_session) ? std::string("amd/profile.rgp") : std::string("amd/memory.rmv");
+					const wchar_t* extension = IsProfile(g_session) ? L".rgp" : L".rmv";
+					if (!requested)
+						a_writer.Note(section, "skipped: the tool was not running when the window started");
+					else if (!result) {
+						// No reply: the newest file of the kind may still be this capture's.
+						if (const auto file = Resolve({}, dir, extension); !file.empty())
+							AddFile(a_writer, file, out, section + " (unconfirmed: the tool did not say it saved it)");
+						else
+							a_writer.Note(section, "failed: the tool did not answer the capture command in time, or exited");
+					} else if (result->path.empty())
+						a_writer.Note(section, "failed: " + result->line);
+					else if (const auto file = Resolve(result->path, dir, extension); !file.empty())
+						AddFile(a_writer, file, out, section);
+					else
+						a_writer.Note(section, "failed: the tool said it saved the file, but it is not there: " + result->line);
+				}
+				std::string output;
+				{
+					std::lock_guard lock(tool.mutex);
+					output = tool.output;
+				}
+				a_writer.Text("amd/cli.log", std::move(output));
+			}
+
+		private:
+			/** @brief Talks to the tool on a worker: its input is a pipe. */
+			static void Tell(Capture::Context& a_context, std::function<void(std::uint32_t)> a_talk)
+			{
+				a_context.RunOn(Capture::Thread::Worker, "amd", [id = a_context.Id(), talk = std::move(a_talk)](Capture::Answer&) { talk(id); });
+			}
+
+			bool half = false;
+			std::chrono::steady_clock::time_point middle;
+		};
 	}
 
-	void OnWindowEnd(Session& a_session)
-	{
-		if (g_session == Mode::Off || g_session == Mode::Crash)
-			return;
-		{
-			auto& tool = Get();
-			std::lock_guard lock(tool.mutex);
-			if (tool.captureId != a_session.id)
-				return;
-		}
-		if (g_session == Mode::Memory)
-			Send("s dclf-capture-end");
-		// The memory trace is written now; a profile not taken yet (a window shorter than its timer) is taken now.
-		RequestCapture(a_session.id);
-	}
-
-	void Package(Session& a_session)
-	{
-		if (g_session == Mode::Off) {
-			a_session.Note("amd", "skipped: the AMD GPU capture setting is off");
-			return;
-		}
-		auto& tool = Get();
-		std::optional<Result> result;
-		bool requested = false;
-		std::filesystem::path dir, previousDir;
-		{
-			std::unique_lock lock(tool.mutex);
-			requested = tool.captureId == a_session.id && tool.requested;
-			// The tool's reply: the file it saved, or why not.
-			if (requested)
-				tool.changed.wait_for(lock, kResultTimeout, [&] { return tool.results.size() > tool.resultsBefore || tool.state == State::Exited; });
-			if (requested && tool.results.size() > tool.resultsBefore)
-				result = tool.results[tool.resultsBefore];
-			a_session.Note("amd", fmt::format("{} mode; the tool is {}", Key(g_session), StateText(tool.state, tool.detail, tool.exitCode)));
-			dir = tool.dir;
-			previousDir = tool.previousDir;
-		}
-		if (dir.empty())
-			return;
-		const auto out = a_session.dir / "amd";
-		if (g_session == Mode::Crash) {
-			const auto added = AddCrashFiles(a_session, dir, "this-session") + AddCrashFiles(a_session, previousDir, "previous-session");
-			if (!added)
-				a_session.Note("amd/crash", "ok: no crash dumps in this session or the one before");
-		} else {
-			const auto section = IsProfile(g_session) ? std::string("amd/profile.rgp") : std::string("amd/memory.rmv");
-			const wchar_t* extension = IsProfile(g_session) ? L".rgp" : L".rmv";
-			if (!requested)
-				a_session.Note(section, "skipped: the tool was not running when the window started");
-			else if (!result) {
-				// No reply: the newest file of the kind may still be this capture's.
-				if (const auto file = Resolve({}, dir, extension); !file.empty())
-					AddFile(a_session, file, out, section + " (unconfirmed: the tool did not say it saved it)");
-				else
-					a_session.Note(section, "failed: the tool did not answer the capture command in time, or exited");
-			}
-			else if (result->path.empty())
-				a_session.Note(section, "failed: " + result->line);
-			else if (const auto file = Resolve(result->path, dir, extension); !file.empty())
-				AddFile(a_session, file, out, section);
-			else
-				a_session.Note(section, "failed: the tool said it saved the file, but it is not there: " + Redact(result->line));
-		}
-		std::string output;
-		{
-			std::lock_guard lock(tool.mutex);
-			output = tool.output;
-		}
-		std::error_code error;
-		std::filesystem::create_directories(out, error);
-		const bool written = Util::FileHelpers::WriteFileAtomically(out / "cli.log", Redact(std::move(output)), "DCLF capture");
-		a_session.Note("amd/cli.log", written ? "ok" : "failed: could not write the file");
-	}
+	void Register() { Capture::Register({ .name = "amd" }, std::make_unique<Section>()); }
 
 	void DrawControls()
 	{
@@ -810,7 +820,7 @@ namespace DCLF::Capture::Radeon
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
 		int index = static_cast<int>(g_selected);
-		if (ImGui::Combo("##DclfAmdGpuCapture", &index, labels.data(), static_cast<int>(labels.size())) && index != static_cast<int>(g_selected)) {
+		if (ImGui::Combo("##AmdGpuCapture", &index, labels.data(), static_cast<int>(labels.size())) && index != static_cast<int>(g_selected)) {
 			g_selected = static_cast<Mode>(index);
 			SaveSetting(g_selected);
 		}

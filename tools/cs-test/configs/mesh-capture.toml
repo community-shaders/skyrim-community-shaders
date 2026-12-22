@@ -1,5 +1,5 @@
 # A diagnostic capture outdoors with object LOD in view, for its mesh/ folder (the object picture and the mesh check). The zip is
-# DCLF-Capture-*.zip in the log folder. Compose it: native-vulkan+mesh-capture, guest+mesh-capture. With dclf.mesh_damage=index or
+# CS-Capture-*.zip in the log folder. Compose it: native-vulkan+mesh-capture, guest+mesh-capture. With dclf.mesh_damage=index or
 # vertex the capture damages one object LOD mesh first and must name it; without, it must find no failed mesh.
 extends = ["base"]
 

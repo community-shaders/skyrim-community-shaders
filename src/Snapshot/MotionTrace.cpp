@@ -113,6 +113,8 @@ namespace Snapshot::MotionTrace
 		state.on.store(true, std::memory_order_release);
 	}
 
+	bool Recording() { return Get().on.load(std::memory_order_acquire); }
+
 	Trace End()
 	{
 		auto& state = Get();
