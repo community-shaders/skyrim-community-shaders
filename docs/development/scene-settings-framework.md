@@ -404,7 +404,7 @@ are **blocked** rather than clobbering it, and unknown fields on an entry are pr
     - `ScreenSpaceGI`'s `ResolutionMode`, `EnableGI`, `EnableTemporalDenoiser` and
       `EnableExperimentalSpecularGI`: each is a shader define, so a change recompiles every SSGI compute
       shader on the render thread and a location transition would hitch.
-- `kLocationFeatureWhitelist` (10) and `kTimeOfDayFeatureWhitelist` (13): which features those scene types
+- `kLocationFeatureWhitelist` (10) and `kTimeOfDayFeatureWhitelist` (14): which features those scene types
   may target. Weather pages use the time-of-day list.
 - `kInteriorFeatureWhitelist`: settings interior and location scenes may set, but a location value applies
   only while the player is indoors (Sky Sync's sun path, which outdoors would jump the sun at a boundary).

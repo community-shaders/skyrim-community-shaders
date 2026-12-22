@@ -7,6 +7,7 @@
 #include <ranges>
 
 #include "Diagnostics/Capture/Helpers.h"
+#include "EngineFixes/ShadowCascadeCacheFix.h"
 #include "I18n/I18n.h"
 #include "EnginePorts/Engine.h"
 #include "State.h"
@@ -14,6 +15,7 @@
 #include "TerrainShadows/ORGTerrainShadows.h"
 #include "Util.h"
 #include "Utils/DebugSection.h"
+#include "Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.terrain_shadows."
 
@@ -152,7 +154,8 @@ namespace
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	TerrainShadows::Settings,
-	EnableTerrainShadow)
+	EnableTerrainShadow,
+	ReplaceFarCascadeTerrain)
 
 TerrainShadows::TerrainShadows()
 {
@@ -248,6 +251,17 @@ void TerrainShadows::SaveSettings(json& o_json)
 void TerrainShadows::DrawSettings()
 {
 	Util::Checkbox(T(TKEY("enable_terrain_shadow"), "Enable Terrain Shadow"), settings.EnableTerrainShadow);
+	{
+		// Only the cached cascades of the D3D11 mode leave the terrain out.
+		const bool graph = RenderGraph::Engine::GraphMode();
+		Util::DisableGuard disable(graph);
+		if (ImGui::Checkbox(T(TKEY("replace_far_cascade_terrain"), "Replace Far Cascade Terrain"), &settings.ReplaceFarCascadeTerrain))
+			ShadowCascadeCacheFix::Invalidate();
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("replace_far_cascade_terrain_tooltip"), "Stops drawing terrain into the farthest sun shadow cascade and relies on terrain shadows there instead. Saves some shadow rendering, but ridges lower than a few metres no longer cast shadows at that distance."));
+	}
+	if (RenderGraph::Engine::GraphMode())
+		Util::Text::WrappedDisabled("%s", T(TKEY("replace_far_cascade_terrain_unavailable"), "Replace Far Cascade Terrain is not available in this rendering mode yet."));
 }
 
 void TerrainShadows::DrawDebugSection()

@@ -1,5 +1,47 @@
 {
     "variants": {
+        "RealRain/Curtains.hlsl": [
+            { "profile": "vs_5_0", "entry": "main", "defines": [] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["CURTAINS_TRACE"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["CURTAINS_COMPOSITE"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["PHYSICAL_SKY"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "CURTAINS_TRACE"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "CURTAINS_COMPOSITE"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG", "CURTAINS_TRACE"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG", "CURTAINS_COMPOSITE"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG", "CURTAINS_TRACE"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG", "CURTAINS_COMPOSITE"] }
+        ],
+        "RealRain/DropSkyLight.hlsl": [
+            { "profile": "vs_5_0", "entry": "main", "defines": [] },
+            { "profile": "ps_5_0", "entry": "main", "defines": [] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["PHYSICAL_SKY"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG"] }
+        ],
+        "RealRain/Layers.hlsl": [
+            { "profile": "vs_5_0", "entry": "main", "defines": [] },
+            { "profile": "ps_5_0", "entry": "main", "defines": [] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["SHELL_FIELDS"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["SHELL_FIELDS"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["PHYSICAL_SKY"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "SHELL_FIELDS"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "SHELL_FIELDS"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG", "SHELL_FIELDS"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["EXP_HEIGHT_FOG", "SHELL_FIELDS"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG"] },
+            { "profile": "vs_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG", "SHELL_FIELDS"] },
+            { "profile": "ps_5_0", "entry": "main", "defines": ["PHYSICAL_SKY", "EXP_HEIGHT_FOG", "SHELL_FIELDS"] }
+        ],
         "ExtendedMaterials/HeightPyramid.cs.hlsl": [
             { "defines": ["PASS=0"] },
             { "defines": ["PASS=1"] },
@@ -162,6 +204,16 @@
             { "defines": ["SAMPLE_COUNT=64", "TERRAIN_BLENDING"] },
             { "defines": ["SAMPLE_COUNT=184"] },
             { "defines": ["SAMPLE_COUNT=184", "TERRAIN_BLENDING"] }
+        ],
+        "Common/HiZ/GrassHiZCS.hlsl": [{ "defines": [] }, { "defines": ["NEAREST_DEPTH"] }],
+        "Common/HiZ/SPD.hlsl": [{ "defines": [] }, { "defines": ["NEAREST_DEPTH"] }],
+        "ScreenSpaceShadows/LocalContactCS.hlsl": [
+            { "defines": [] },
+            { "defines": ["TERRAIN_BLENDING"] },
+            { "entry": "Fill", "defines": [] },
+            { "entry": "Fill", "defines": ["TERRAIN_BLENDING"] },
+            { "entry": "Blur", "defines": [] },
+            { "entry": "Blur", "defines": ["TERRAIN_BLENDING"] }
         ],
         "DeferredCompositeCS.hlsl": [
             { "defines": [] },

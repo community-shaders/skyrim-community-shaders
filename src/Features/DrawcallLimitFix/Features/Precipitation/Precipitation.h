@@ -12,6 +12,7 @@
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
+#include "Features/DrawcallLimitFix/Integrations/PhysicalSky/PhysicalSky.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <d3d11.h>
@@ -29,7 +30,7 @@ namespace DCLF::Features::Precipitation
 {
 	/** @brief Whether a particle technique is EnvCubeSnow or EnvCubeRain. */
 	inline constexpr bool PrecipitationTechnique(std::uint32_t a_descriptor) { return a_descriptor == 4 || a_descriptor == 5; }
-	/** @brief EnvCubeRain: the technique Rain Refraction draws its refractive rain with. */
+	/** @brief EnvCubeRain. */
 	inline constexpr std::uint32_t kRainTechnique = 5;
 
 	/**
@@ -43,34 +44,29 @@ namespace DCLF::Features::Precipitation
 	/** @brief Whether a draw samples slot a_slot. The ENVCUBE techniques read all but the grayscale (t1). */
 	constexpr bool SlotRead(std::uint32_t a_slot) { return a_slot != 1; }
 
-	/** @brief Rain Refraction's raindrop normals (Particle.hlsl's t80), for refractive rain. */
-	inline constexpr std::uint32_t kRaindropRegister = 80;
-
 	/** @brief The rows of each of Particle.hlsl's constant groups: VS b0 (ScaleAdjust), VS b2 (ENVCUBE's 23), PS b2 (2). */
 	inline constexpr std::uint32_t kVSTechniqueRows = 1, kVSGeometryRows = 23, kPSGeometryRows = 2;
 
-	/** @brief ParticleOrgDraw in Particle.hlsl, 592 bytes. */
+	/** @brief ParticleOrgDraw in Particle.hlsl, 512 bytes. */
 	struct DrawConstants
 	{
 		float vsTechnique[kVSTechniqueRows][4];
 		float vsGeometry[kVSGeometryRows][4];
 		float psGeometry[kPSGeometryRows][4];
-		float projection[4];         // FrameBuffer: CameraProj[0][0], CameraProj[1][1]; LegacyRenderScale::Addressing ratios
-		float bufferDim[4];          // SharedData::BufferDim
-		float rainRefraction[3][4];  // FeatureData: RainRefractionSettings
 		std::uint32_t descriptors[4];  // CS's permutation block: vertex, pixel, extra, extra feature
 		float effectRadius;
 		std::uint32_t vertexStride;
 		std::uint32_t firstIndex;
-		std::uint32_t raindropNormals;  // t80's heap index
+		std::uint32_t padding0;
 		std::uint32_t textures[kMaterialSlots];
 		std::uint32_t samplers[kMaterialSlots];
 		RenderGraph::BufferRef vertexRef;  // the vertex buffer view ref the vertex stage pulls through
 		RenderGraph::BufferRef indexRef;   // the index buffer's
 		std::uint32_t vertexLayout[2];  // the draw's VertexDesc
 		std::uint32_t padding[2];
+		Integrations::PhysicalSky::OrgHandles physSky;  // the same for every draw of a run
 	};
-	static_assert(sizeof(DrawConstants) == 592, "ParticleOrgDraw's layout");
+	static_assert(sizeof(DrawConstants) == 608, "ParticleOrgDraw's layout");
 
 	/** @brief One draw's latch region: values, strict lights, then the directional shadow record, as the water's. */
 	struct DrawLatch
@@ -101,8 +97,8 @@ namespace DCLF::Features::Precipitation
 		Family::Owners owners;
 	};
 
-	/** @brief Resolves a run's headers and t80 into a_run and a_constants. False, reported, when one cannot be read. Render thread. */
-	bool ResolveRunHeaders(Run& a_run, DrawConstants& a_constants);
+	/** @brief Resolves a run's headers into a_run. False, reported, when one cannot be read. Render thread. */
+	bool ResolveRunHeaders(Run& a_run);
 
 	Api::Feature Feature();
 

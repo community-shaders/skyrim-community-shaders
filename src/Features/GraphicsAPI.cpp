@@ -363,10 +363,10 @@ void GraphicsAPI::DrawSettings()
 {
 	const auto& theme = Menu::GetSingleton()->GetTheme();
 	const std::array<const char*, static_cast<size_t>(Mode::Count)> labels = {
-		T(TKEY("mode_dxvk"), "DXVK guest (legacy)"),
-		T(TKEY("mode_vulkan"), "Vulkan"),
-		T(TKEY("mode_d3d12"), "DirectX 12"),
-		T(TKEY("mode_d3d11"), "Direct3D 11 (testing)"),
+		T(TKEY("mode_dxvk"), "DXVK Vulkan"),
+		T(TKEY("mode_vulkan"), "Native Vulkan (experimental)"),
+		T(TKEY("mode_d3d12"), "Native Direct3D 12 (experimental)"),
+		T(TKEY("mode_d3d11"), "System Direct3D 11 (legacy)"),
 	};
 	const std::array<const char*, static_cast<size_t>(Mode::Count)> tooltips = {
 		T(TKEY("mode_dxvk_tooltip"), "DXVK translates the game's Direct3D 11 to Vulkan and Community Shaders draws beside it. Kept for comparison; turn Multithreaded engine off on Vulkan or DirectX 12 for compatibility instead."),

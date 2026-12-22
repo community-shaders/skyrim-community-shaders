@@ -21,7 +21,7 @@ struct LODBlending;
 struct InteriorSun;
 struct PhysicalSky;
 struct ProceduralSun;
-struct RainRefraction;
+struct RealRain;
 struct ScreenSpaceGI;
 struct ScreenSpaceShadows;
 struct Skylighting;
@@ -127,7 +127,7 @@ namespace globals
 		extern InteriorSun interiorSun;
 		extern PhysicalSky physicalSky;
 		extern ProceduralSun proceduralSun;
-		extern RainRefraction rainRefraction;
+		extern RealRain realRain;
 		extern ScreenSpaceGI screenSpaceGI;
 		extern ScreenSpaceShadows screenSpaceShadows;
 		extern Skylighting skylighting;

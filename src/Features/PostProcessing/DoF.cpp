@@ -803,7 +803,7 @@ DoF::Frame DoF::PrepareFrame(float a_width, float a_height)
 		.FNumber = fNumber,
 		.FarPlaneMaxBlur = renderSettings.FarPlaneMaxBlur,
 		.NearPlaneMaxBlur = nearBlur,
-		.BlurQuality = renderSettings.BlurQuality,
+		.BlurQuality = std::clamp(renderSettings.BlurQuality, 2.0f, 30.0f),
 		.NearFarDistanceCompensation = renderSettings.NearFarDistanceCompensation,
 		.BokehBusyFactor = renderSettings.BokehBusyFactor,
 		.HighlightBoost = renderSettings.HighlightBoost,

@@ -209,8 +209,9 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			using Colour = RE::RENDER_TARGET;
 			using Depth = RE::RENDER_TARGET_DEPTHSTENCIL;
 			a_inputs.Add(Family::RegisteredIdsAt(Water::kHeaderRegisters));
-			const std::array<std::uint32_t, 1> raindrop{ kRaindropRegister };
-			a_inputs.Add(Family::RegisteredIdsAt(raindrop));
+			// The clouds' shade on the sun's light reads Physical Sky's shadow volume.
+			a_inputs.Add(Family::RegisteredIdsAt(Integrations::PhysicalSky::kOrgTextureRegisters));
+			a_inputs.Add(Integrations::PhysicalSky::OrgMediumIds());
 			for (const auto depth : { Depth::kPOST_ZPREPASS_COPY, Depth::kMAIN_COPY, Depth::kPRECIPITATION_OCCLUSION_MAP })
 				a_inputs.AddEngine(depth);
 			a_inputs.AddEngine(Colour::kUNDERWATER_MASK);

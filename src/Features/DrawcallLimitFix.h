@@ -41,7 +41,15 @@ struct DrawcallLimitFix : Feature
 		std::uint32_t total = 0;
 		std::uint32_t finished = 0;
 		std::uint32_t failed = 0;
+		bool preparing = false;  // the pipelines' shader stages are being read or compiled, and none of the pipelines has finished
+		std::uint32_t stages = 0;
+		std::uint32_t stagesFinished = 0;
 	};
+	/**
+	 * @brief Any thread, when a batch of Community Shaders' startup compile ends. Starts on the shader stages the listed pipelines
+	 * need (DrawPipelines::PrepareStages). Does nothing when DCLF is not installed.
+	 */
+	void PreparePipelineStages();
 	/**
 	 * @brief SKSE kDataLoaded, main thread, once Community Shaders' startup compile is done or skipped. Queues every pipeline the
 	 * pipeline manifests list, so no DCLF pipeline builds in play. Does nothing when DCLF is not installed.

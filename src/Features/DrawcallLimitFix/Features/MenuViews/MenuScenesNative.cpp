@@ -37,6 +37,7 @@
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "EnginePorts/Textures/GpuTextures.h"
 #include "Features/LightLimitFix.h"
+#include "Features/HairSpecular.h"
 #include "Features/LinearLighting.h"
 #include "Globals.h"
 #include "EnginePorts/ImageSpace/ImageSpace.h"
@@ -529,7 +530,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			Permutation out;
 			// The per-draw bits are this draw's; the rest is the frame's.
 			out.extra = globals::state->permutationData.ExtraShaderDescriptor &
-			            ~(static_cast<std::uint32_t>(Extra::InWorld) | static_cast<std::uint32_t>(Extra::SourceAlphaBlend) | static_cast<std::uint32_t>(Extra::ProjectedTextureIsSRGB));
+			            ~(static_cast<std::uint32_t>(Extra::InWorld) | static_cast<std::uint32_t>(Extra::SourceAlphaBlend) | static_cast<std::uint32_t>(Extra::ProjectedTextureIsSRGB) | static_cast<std::uint32_t>(Extra::HairNormalFlow));
+			if (!a_effect && HairSpecular::HasNormalFlow(a_geometry.GetGeometryRuntimeData().shaderProperty.get()))
+				out.extra |= static_cast<std::uint32_t>(Extra::HairNormalFlow);
 			auto& linear = globals::features::linearLighting;
 			if (!linear.loaded || !linear.IsLinearLightingActive())
 				return out;
@@ -907,7 +910,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			using Extra = State::ExtraShaderDescriptors;
 			Permutation out;
 			out.extra = globals::state->permutationData.ExtraShaderDescriptor &
-			            ~(static_cast<std::uint32_t>(Extra::InWorld) | static_cast<std::uint32_t>(Extra::SourceAlphaBlend) | static_cast<std::uint32_t>(Extra::ProjectedTextureIsSRGB));
+			            ~(static_cast<std::uint32_t>(Extra::InWorld) | static_cast<std::uint32_t>(Extra::SourceAlphaBlend) | static_cast<std::uint32_t>(Extra::ProjectedTextureIsSRGB) | static_cast<std::uint32_t>(Extra::HairNormalFlow));
 			auto& linear = globals::features::linearLighting;
 			if (!linear.loaded || !linear.IsLinearLightingActive())
 				return out;

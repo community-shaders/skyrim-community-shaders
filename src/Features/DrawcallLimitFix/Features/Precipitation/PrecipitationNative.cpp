@@ -23,7 +23,6 @@
 
 #include "Deferred.h"
 #include "Features/LightLimitFix.h"
-#include "Features/RainRefraction.h"
 #include "Features/WindFeature.h"
 #include "Globals.h"
 #include "RenderGraph/Native/WorldPass.h"
@@ -291,7 +290,7 @@ namespace DCLF::Features::Precipitation
 			ID3D11ShaderResourceView* underwaterMask = nullptr;
 			std::array<std::byte, Water::kStrictLightBytes> strictLights{};
 			Deferred::DirectionalShadowLightData directionalShadow{};
-			RainRefraction::PerFrame rainRefraction{};
+			Integrations::PhysicalSky::OrgHandles physSky;
 		};
 
 		/** @brief SetupGeometry's constants for layer a_layer of a_fall, with a_scaleAdjust and a_vParams the ticket's globals. */
@@ -381,40 +380,14 @@ namespace DCLF::Features::Precipitation
 			if (globals::deferred)
 				globals::deferred->GetDirectionalShadowLightData(a_frame.directionalShadow);
 			static_assert(sizeof(a_frame.directionalShadow) == Water::kDirectionalShadowBytes, "t98's record");
-			a_frame.rainRefraction = globals::features::rainRefraction.GetCommonBufferData();
-			static_assert(sizeof(a_frame.rainRefraction) == sizeof(DrawConstants::rainRefraction), "RainRefractionSettings' layout");
 			return nullptr;
 		}
 
-		/**
-		 * @brief Refractive rain's raindrop texture (t80), from Rain Refraction. Its ModifyParticle binds it at the engine's rain setup,
-		 * which CS's frame does not make, so ResolveRunHeaders found t80 empty. False, logged, when it cannot be read.
-		 */
-		bool ResolveRaindrops(const Frame& a_frame, Run& a_run, DrawConstants& a_constants)
-		{
-			if (!a_frame.rainRefraction.Enable)
-				return true;
-			Family::Header header;
-			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
-			auto* view = globals::features::rainRefraction.GetRaindropSRV();
-			if (Family::ResolveHeaderView(view, Kind::Texture2D, GpuTextures::Tag(GpuTextures::Source::FamilyHeader, static_cast<std::uint32_t>(Water::kHeaderRegisters.size())),
-					header, a_run.owners, &failure) != Family::HeaderResult::Ok ||
-				!header.publishedId.empty()) {
-				NativeRefusals().Report("the raindrop texture could not be imported", GpuTextures::DescribeFailure(view, kRaindropRegister, failure));
-				return false;
-			}
-			a_constants.raindropNormals = header.index;
-			return true;
-		}
-
 		/** @brief Layer a_layer of a captured fall as a Draw, or why not (with a_detail when there is more to say). The run's headers are resolved already. */
-		const char* BuildDraw(const Fall& a_fall, std::uint32_t a_layer, const Captured& a_captured, const Frame& a_frame, std::uint32_t a_raindrop, Draw& a_draw,
+		const char* BuildDraw(const Fall& a_fall, std::uint32_t a_layer, const Captured& a_captured, const Frame& a_frame, Draw& a_draw,
 			Family::Owners& a_owners, std::string& a_detail)
 		{
-			// Refractive rain takes Rain Refraction's alpha blending in place of SetupGeometry's additive mode.
-			ID3D11BlendState* blend = globals::features::rainRefraction.RefractiveRainBlendStateFor(a_fall.technique, a_frame.rainRefraction);
-			if (!blend)
-				blend = Pipeline::EngineBlendState(kBlendMode, 0, kWriteMode, kBlendExtra);
+			ID3D11BlendState* blend = Pipeline::EngineBlendState(kBlendMode, 0, kWriteMode, kBlendExtra);
 			const std::uint32_t stencilMode = a_frame.underwater ? kUnderwaterStencilMode : 0u;
 			if (!Family::DescribeStates(a_draw.key, blend, Pipeline::EngineDepthStencilState(a_fall.depthMode, stencilMode),
 					Pipeline::EngineRasterState(0, kCull, kDepthBias, 0)))
@@ -433,26 +406,13 @@ namespace DCLF::Features::Precipitation
 			ComputeRows(a_fall, a_layer, a_captured.scaleAdjust, a_captured.vParams, a_frame, c);
 			std::memcpy(a_draw.latch.strictLights, a_frame.strictLights.data(), a_frame.strictLights.size());
 			std::memcpy(a_draw.latch.directionalShadow, &a_frame.directionalShadow, Water::kDirectionalShadowBytes);
-			const auto& frame = Snapshot::FrameCamera::Main().data;
-			c.projection[0] = frame.CameraProj.m[0][0];
-			c.projection[1] = frame.CameraProj.m[1][1];
-			// The world's part of the screen targets: 1 in native, the upscaler's ratios in guest.
-			const auto ratios = LegacyRenderScale::Addressing().ratios;
-			c.projection[2] = ratios.width;
-			c.projection[3] = ratios.height;
-			const auto& bufferDim = globals::state->lastSharedData.BufferDim;
-			c.bufferDim[0] = bufferDim.x;
-			c.bufferDim[1] = bufferDim.y;
-			c.bufferDim[2] = bufferDim.z;
-			c.bufferDim[3] = bufferDim.w;
-			std::memcpy(c.rainRefraction, &a_frame.rainRefraction, sizeof(c.rainRefraction));
 			const auto& permutation = globals::state->permutationData;
 			c.descriptors[0] = a_fall.technique;
 			c.descriptors[1] = 0;
 			c.descriptors[2] = permutation.ExtraShaderDescriptor & ~static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SourceAlphaBlend);
 			c.descriptors[3] = permutation.ExtraFeatureDescriptor;
 			c.effectRadius = a_fall.radius;
-			c.raindropNormals = a_raindrop;
+			c.physSky = a_frame.physSky;
 
 			// The programs take their defines from the shader type alone, so the shader is not read.
 			const auto* shader = Global<const RE::BSShader*>(Address::kParticleShader);
@@ -522,8 +482,17 @@ namespace DCLF::Features::Precipitation
 			return;
 		}
 		auto run = std::make_shared<Run>();
-		DrawConstants headerConstants{};
-		if (!ResolveRunHeaders(*run, headerConstants) || !ResolveRaindrops(frame, *run, headerConstants)) {
+		if (!ResolveRunHeaders(*run)) {
+			PrecipitationDraws::Keep(std::move(run->owners));
+			return;
+		}
+		const auto readPhysSky = [](std::string_view a_id, std::uint32_t& a_index, std::string& a_why) {
+			const auto result = PrecipitationDraws::ReadPublished(a_id, a_index);
+			a_why = Family::ReasonOf(result);
+			return result == Family::InputResult::Graph;
+		};
+		if (std::string why; !Integrations::PhysicalSky::ResolveOrgHandles(frame.physSky, run->owners, readPhysSky, why)) {
+			NativeRefusals().Report("a run's Physical Sky resources", why);
 			PrecipitationDraws::Keep(std::move(run->owners));
 			return;
 		}
@@ -537,7 +506,7 @@ namespace DCLF::Features::Precipitation
 				Draw draw{};
 				Family::Owners owners;
 				std::string detail;
-				if (const char* reason = BuildDraw(fall, layer, *captured, frame, headerConstants.raindropNormals, draw, owners, detail)) {
+				if (const char* reason = BuildDraw(fall, layer, *captured, frame, draw, owners, detail)) {
 					NativeRefusals().Report(std::format("technique {}: {}", fall.technique, reason), detail);
 					PrecipitationDraws::Keep(std::move(owners));
 					continue;

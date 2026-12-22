@@ -555,7 +555,19 @@ namespace SceneRenderer
 			std::uint32_t total = 0;
 			std::uint32_t finished = 0;  // built, failed or left for play
 			std::uint32_t failed = 0;
+			// The listed pipelines' shader stages are being read or compiled, and no pipeline of the step has finished yet.
+			bool preparing = false;
+			std::uint32_t stages = 0;
+			std::uint32_t stagesFinished = 0;
 		};
+		/**
+		 * @brief Any thread, when a batch of Community Shaders' startup compile ends. Requests the shader stages of every main and
+		 * deferred range pipeline the key sources list, on a background job, so they compile while the game loads its data and
+		 * StartPrecompile finds them ready. The startup compile cannot ask for all of them: a pulled pixel stage depends on its
+		 * pipeline's runtime descriptors, which only the lists know. Does nothing until the engine loaded the shaders it needs, and
+		 * after it started once.
+		 */
+		void PrepareStages();
 		/**
 		 * @brief Main thread at kDataLoaded, after Community Shaders' startup compile and before any world frame. The startup pipeline
 		 * step: reads the key sources (PipelineKeySource.h), primes the inputs a frame would post, and queues every key on the pipeline

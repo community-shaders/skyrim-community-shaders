@@ -14,8 +14,8 @@ on:
             # The tests read the catalog floors from it.
             - "CMakeLists.txt"
             - "tests/**"
+            - "tools/*.py"
             - "tools/re/address_audit.py"
-            - "tools/check-commonlib-prebuilt.py"
             - ".github/workflows/pr-python-tests.yaml"
 
 permissions:
@@ -43,12 +43,5 @@ jobs:
             # form tools/re/address_audit.py reads. The ids themselves are checked
             # where the libraries are (CS_ADDRESS_LIBRARY; cs-test stage), since
             # they are not in the repo; that test skips here.
-            # Named explicitly rather than discovered: `tests/` has no
-            # `__init__.py`, so `unittest discover` cannot import it.
             - name: Run unit tests
-              run: |
-                  python -m unittest \
-                      tests.test_check_commonlib_prebuilt \
-                      tests.test_scene_settings_catalog_generator \
-                      tests.test_scene_settings_policy \
-                      tests.test_address_audit
+              run: python -m unittest discover -s tests

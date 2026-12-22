@@ -37,6 +37,8 @@ public:
 	struct Settings
 	{
 		CS::Setting<bool> EnableTerrainShadow = true;
+		/** Leave loaded terrain out of the farthest sun shadow cascade and let the heightmap shadow it instead. */
+		bool ReplaceFarCascadeTerrain = false;
 	} settings;
 
 	bool needPrecompute = false;

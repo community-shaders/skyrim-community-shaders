@@ -8,8 +8,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <map>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -205,7 +205,7 @@ namespace ImGuiUtils
 
 		void RenderGraph(ImDrawList* drawList, ImVec2 graphPos, ImVec2 graphSize, size_t frameIndexOffset, float maxFrameTime, float uiScale)
 		{
-			Rect(drawList, graphPos, ImVec2(graphPos.x + graphSize.x, graphPos.y + graphSize.y), 0xffffffff, false);
+			drawList->AddRect(graphPos, ImVec2(graphPos.x + graphSize.x, graphPos.y + graphSize.y), ImGui::GetColorU32(ImGuiCol_Border));
 			const float scaledFrameWidth = std::max(1.0f, static_cast<float>(frameWidth) * uiScale);
 			const float scaledFrameSpacing = std::max(1.0f, static_cast<float>(frameSpacing) * uiScale);
 			const float heightThreshold = uiScale;
@@ -227,23 +227,32 @@ namespace ImGuiUtils
 			}
 		}
 
+		/**
+		 * @brief Draws the legend: a connector from each task's slice of the bar to a row with its time and name.
+		 * Rows, the time column and the gap before the name are measured from the current font, so text never
+		 * overlaps at any text size. Times are right-aligned so their decimal points line up.
+		 */
 		void RenderLegend(ImDrawList* drawList, ImVec2 legendPos, ImVec2 legendSize, size_t frameIndexOffset, float maxFrameTime, float uiScale)
 		{
-			float markerLeftRectMargin = 3.0f * uiScale;
-			float markerLeftRectWidth = 5.0f * uiScale;
-			float markerMidWidth = 30.0f * uiScale;
-			float markerRightRectWidth = 10.0f * uiScale;
-			float markerRigthRectMargin = 3.0f * uiScale;
-			float markerRightRectHeight = 10.0f * uiScale;
-			float markerRightRectSpacing = 4.0f * uiScale;
-			float nameOffset = 30.0f * uiScale;
-			ImVec2 textMargin = ImVec2(5.0f * uiScale, -3.0f * uiScale);
+			const float markerLeftRectMargin = 3.0f * uiScale;
+			const float markerLeftRectWidth = 5.0f * uiScale;
+			const float markerMidWidth = 24.0f * uiScale;
+			const float rowSpacing = 2.0f * uiScale;
+			const float lineHeight = ImGui::GetTextLineHeight();
+			const float rowHeight = std::max(10.0f * uiScale, lineHeight);
+			const float rowStep = rowHeight + rowSpacing;
+			const float swatchSize = std::min(10.0f * uiScale, lineHeight * 0.8f);
+			const float textGap = 5.0f * uiScale;
+			const float timeColumnWidth = ImGui::CalcTextSize("00.00 ms").x;
 
 			auto& currFrame = frames[GetCurrFrameIndex(frameIndexOffset)];
-			size_t maxTasksCount = size_t(legendSize.y / (markerRightRectHeight + markerRightRectSpacing));
+			size_t maxTasksCount = rowStep > 0.0f ? size_t(legendSize.y / rowStep) : 0;
 
 			for (auto& taskStat : taskStats)
 				taskStat.onScreenIndex = size_t(-1);
+
+			const ImVec2 legendMax(legendPos.x + legendSize.x, legendPos.y + legendSize.y);
+			drawList->PushClipRect(legendPos, legendMax, true);
 
 			size_t tasksToShow = std::min<size_t>(taskStats.size(), maxTasksCount);
 			size_t tasksShownCount = 0;
@@ -262,25 +271,30 @@ namespace ImGuiUtils
 				float taskStartHeight = (float(task.startTime) / maxFrameTime) * legendSize.y;
 				float taskEndHeight = (float(task.endTime) / maxFrameTime) * legendSize.y;
 
-				ImVec2 markerLeftRectMin = ImVec2(legendPos.x + markerLeftRectMargin, legendPos.y + legendSize.y);
+				ImVec2 markerLeftRectMin = ImVec2(legendPos.x + markerLeftRectMargin, legendMax.y);
 				ImVec2 markerLeftRectMax = ImVec2(markerLeftRectMin.x + markerLeftRectWidth, markerLeftRectMin.y);
 				markerLeftRectMin.y -= taskStartHeight;
 				markerLeftRectMax.y -= taskEndHeight;
 
-				ImVec2 markerRightRectMin = ImVec2(legendPos.x + markerLeftRectMargin + markerLeftRectWidth + markerMidWidth, legendPos.y + legendSize.y - markerRigthRectMargin - (markerRightRectHeight + markerRightRectSpacing) * float(stat.onScreenIndex));
-				ImVec2 markerRightRectMax = ImVec2(markerRightRectMin.x + markerRightRectWidth, markerRightRectMin.y - markerRightRectHeight);
+				// Rows stack upwards from the bottom; the swatch is centred on its row
+				const float rowBottom = legendMax.y - rowSpacing - rowStep * float(stat.onScreenIndex);
+				const float rowCentre = rowBottom - rowHeight * 0.5f;
+				ImVec2 markerRightRectMin = ImVec2(legendPos.x + markerLeftRectMargin + markerLeftRectWidth + markerMidWidth, rowCentre + swatchSize * 0.5f);
+				ImVec2 markerRightRectMax = ImVec2(markerRightRectMin.x + swatchSize, rowCentre - swatchSize * 0.5f);
 				RenderTaskMarker(drawList, markerLeftRectMin, markerLeftRectMax, markerRightRectMin, markerRightRectMax, task.color);
 
-				uint32_t textColor = useColoredLegendText ? task.color : legit::Colors::imguiText;
+				const uint32_t textColor = useColoredLegendText ? task.color : legit::Colors::imguiText;
+				const float textY = rowCentre - lineHeight * 0.5f;
+				const float timeLeft = markerRightRectMax.x + textGap;
 
-				float taskTimeMs = float(task.endTime - task.startTime);
-				std::ostringstream timeText;
-				timeText.precision(2);
-				timeText << std::fixed << std::string("[") << (taskTimeMs * 1000.0f);
-
-				Text(drawList, ImVec2(markerRightRectMax.x + textMargin.x, markerRightRectMax.y + textMargin.y), textColor, timeText.str().c_str());
-				Text(drawList, ImVec2(markerRightRectMax.x + textMargin.x + nameOffset, markerRightRectMax.y + textMargin.y), textColor, (std::string("ms] ") + task.name).c_str());
+				char timeText[32];
+				snprintf(timeText, sizeof(timeText), "%.2f ms", float(task.endTime - task.startTime) * 1000.0f);
+				const float timeWidth = ImGui::CalcTextSize(timeText).x;
+				drawList->AddText(ImVec2(timeLeft + std::max(0.0f, timeColumnWidth - timeWidth), textY), ImGui::GetColorU32(ImGuiCol_TextDisabled), timeText);
+				Text(drawList, ImVec2(timeLeft + std::max(timeColumnWidth, timeWidth) + textGap, textY), textColor, task.name.c_str());
 			}
+
+			drawList->PopClipRect();
 		}
 
 		static void Rect(ImDrawList* drawList, ImVec2 minPoint, ImVec2 maxPoint, uint32_t col, bool filled = true)

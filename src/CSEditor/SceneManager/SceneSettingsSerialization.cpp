@@ -313,7 +313,7 @@ static bool LoadEntryFromJson(const nlohmann::json& item, SceneSettingsManager::
 		return false;
 	}
 
-	entry.featureShortName = item["feature"].get<std::string>();
+	entry.featureShortName = Feature::CurrentShortName(item["feature"].get<std::string>());
 	entry.settingPath.clear();
 	if (auto it = item.find("path"); it != item.end()) {
 		if (!it->is_array()) {

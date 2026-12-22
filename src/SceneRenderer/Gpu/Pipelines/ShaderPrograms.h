@@ -335,6 +335,22 @@ namespace SceneRenderer
 		 * calls it for every shader, so a family's pipelines do not wait for a compile task that a warm cache never makes.
 		 */
 		static void NoteFamilyShader(const RE::BSShader& a_shader);
+		/** @brief Any thread. The engine's Lighting shader, once the engine's shader load handed it over (NoteFamilyShader). Null before. */
+		static const RE::BSShader* LoadedLightingShader();
+		/** @brief Any thread. Whether PrepareStages can request: the render graph compiles stages and the Utility shader is loaded. */
+		bool CanPrepareStages();
+		/**
+		 * @brief Any thread. Requests the stages of a_key's program, as the lane's Find or FindFamily will, and waits for none. Count
+		 * as a_family for a Lighting key.
+		 */
+		void PrepareStages(const PipelineKey& a_key, Api::ProgramFamily a_family, const RE::BSShader& a_shader);
+		/** @brief Stages requested and finished since the start. */
+		struct StageCounts
+		{
+			std::uint32_t requested = 0, finished = 0;
+		};
+		/** @brief Any thread. */
+		static StageCounts CountStages();
 		void StartPrecompile();
 		/**
 		 * @brief Any thread. Precompile as Community Shaders' compile jobs, for a descriptor no Community Shaders compile task will hand
