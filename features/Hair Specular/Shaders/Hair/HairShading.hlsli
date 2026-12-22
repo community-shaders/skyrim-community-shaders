@@ -67,8 +67,9 @@ namespace Hair
 		float cosThetaL = sqrt(max(0, 1 - NdotL * NdotL));
 		float cosThetaV = sqrt(max(0, 1 - NdotV * NdotV));
 		// Zero when the strand points at the viewer and the light shines straight along it from behind; the lobes divide
-		// by it.
-		float cosThetaD = max(sqrt(saturate((1 + cosThetaL * cosThetaV + NdotV * NdotL) * 0.5)), 0.01);
+		// by it. At 0.05 the TRT exponent stays at most 16, so pow() stays finite up to the Hair Base Color Multiplier
+		// slider's maximum of 10 (a base colour of 100 in Marschner).
+		float cosThetaD = max(sqrt(saturate((1 + cosThetaL * cosThetaV + NdotV * NdotL) * 0.5)), 0.05);
 
 		const float3 Lp = L - NdotL * N;
 		const float3 Vp = V - NdotV * N;
