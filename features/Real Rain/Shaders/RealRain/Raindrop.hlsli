@@ -313,7 +313,7 @@ namespace Raindrop
 			const float footShare = 1.0 / (1.0 + 1.1 * foot);
 			// Spread over the ray stretch's crossing of the sheet, and at least the pixel's width. Widening a Gaussian
 			// and lowering its peak by the same ratio keeps its integral
-			const float crossing = any(rayDirection != 0.0) ? blur * abs(dot(rayDirection, along)) / max(length(rayDirection), 1e-6) : blur;
+			const float crossing = any(rayDirection != 0.0) ? blur * abs(dot(rayDirection, along)) / max(length(rayDirection), 1e-18) : blur;
 			const float spread = sqrt(crossing * crossing + footprint * footprint);
 			const float thickness = sqrt(sharpThickness * sharpThickness + spread * spread);
 			float profile = exp(-depth * depth / (thickness * thickness)) * sharpThickness / thickness;
