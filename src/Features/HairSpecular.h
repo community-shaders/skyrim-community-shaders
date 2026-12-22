@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Utils/ShaderDescriptor.h"
+
 struct HairSpecular : Feature
 {
 private:
@@ -44,12 +46,12 @@ public:
 	 * @brief Runtime flag a marked hair property carries. The engine reads Weapon_Blood only on weapons, so it means
 	 * nothing on worn hair. Clones of the property (the player's hair, for one) copy it with the other flags.
 	 */
-	static constexpr auto NormalFlowFlag = RE::BSShaderProperty::EShaderPropertyFlag::kWeaponBlood;
+	static constexpr auto NormalFlowFlag = Util::ShaderDescriptor::kHairNormalFlowFlag;
 
 	/** @brief True for a hair-technique property marked as having a normal-flow map. */
 	static bool HasNormalFlow(const RE::BSShaderProperty* a_property)
 	{
-		return a_property && a_property->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kHairTint, NormalFlowFlag);
+		return a_property && Util::ShaderDescriptor::HasHairNormalFlow(a_property->flags.underlying());
 	}
 
 	struct Hooks

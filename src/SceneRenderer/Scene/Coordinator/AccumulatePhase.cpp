@@ -14,6 +14,7 @@
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "SceneRenderer/Shading/EngineShaders.h"
 #include "SceneRenderer/Shading/MembershipPass.h"
+#include "Utils/ShaderDescriptor.h"
 #include "Utils/Zones.h"
 #include "Features/LinearLighting.h"
 #include "Internal.h"
@@ -510,9 +511,11 @@ namespace SceneRenderer::Scene
 			permutation.extraShaderDescriptor = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::InWorld);
 			permutation.extraFeatureDescriptor = 0u;
 		}
-		// Only ENABLE_LL shaders read it.
+		// One key bit with two meanings: only ENABLE_LL's Effect and particle shaders read the first, only Lighting's hair the second.
 		if (key.rasterFlags & kRasterSourceAlphaBlend)
-			permutation.extraShaderDescriptor |= static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SourceAlphaBlend);
+			permutation.extraShaderDescriptor |= static_cast<std::uint32_t>((key.rasterFlags & (kRasterEffect | kRasterParticleShader)) ?
+			                                                                    State::ExtraShaderDescriptors::SourceAlphaBlend :
+			                                                                    State::ExtraShaderDescriptors::HairNormalFlow);
 		tables.permutations[slot] = permutation;
 		tables.pipelineBindingVersion[slot] = tables.NextVersion();
 		// A slot keyed again may keep its used bit, so mark its mask for lookup.
@@ -1051,6 +1054,8 @@ namespace SceneRenderer::Scene
 			rasterFlags |= (descriptors.familyKeyBits & kProgramFamilySpareBits) << family.spareShift;
 		if ((family.keyBit & (kRasterEffect | kRasterParticleShader)) && alpha && LinearLighting::DecodesSourceAlpha(a_property.flags, alpha->flags))
 			rasterFlags |= kRasterSourceAlphaBlend;
+		if (!descriptors.port && !descriptors.refraction && Util::ShaderDescriptor::HasHairNormalFlow(a_property.flags))
+			rasterFlags |= kRasterHairNormalFlow;
 		// The runtime descriptors are the permutation block's, as MakeJoinPipeline writes it.
 		r.key = PipelineKey{ descriptors.vertex, descriptors.pixel, rasterFlags, descriptors.pass,
 			VertexLayoutOf(tables.geometries[r.geometrySlot].vertexDesc), descriptors.rawVertex, descriptors.rawPixel & ~descriptors.pixel };
