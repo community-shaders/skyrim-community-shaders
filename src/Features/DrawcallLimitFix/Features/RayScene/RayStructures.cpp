@@ -45,6 +45,7 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <functional>
 
 namespace DCLF::Features::RayScene
 {
@@ -74,7 +75,7 @@ namespace DCLF::Features::RayScene
 		{
 			Pending,     // waits for a batch
 			Building,    // in a batch that is out
-			Built,       // traced from the build page. Its compacted size is known.
+			Built,       // traced at its full size. The compacted one is known.
 			Compacting,  // in a batch that is out
 			Ready,       // traced from the arena
 			Refused      // the driver gives no size for it, or it fits no page
@@ -106,25 +107,54 @@ namespace DCLF::Features::RayScene
 			std::vector<Item> compactions;
 		};
 
+		std::shared_ptr<org::Buffer> MakeBuffer(const char* a_name, std::uint64_t a_bytes, rhi::HeapType a_heap, bool a_written, bool a_structures = false)
+		{
+			auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, a_heap, a_bytes, a_written);
+			buffer->SetAllowAlias(false);
+			buffer->SetAccelerationStructureStorage(a_structures);
+			buffer->SetName(a_name);
+			buffer->Materialize();
+			return buffer;
+		}
+
 		/** @brief What one world's structures are. Runs keep it, so it goes once the GPU is done with the last of them. */
 		struct World
 		{
 			explicit World(const Resources& a_resources, std::uint64_t a_arenaLimit) :
-				buildBuffer(a_resources.buildPage), buildArena(a_resources.buildPage), arena(kPageBytes, a_arenaLimit, [](std::uint64_t a_bytes) {
-					auto page = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, a_bytes, true);
-					page->SetAllowAlias(false);
-					page->SetAccelerationStructureStorage(true);
-					page->SetName("RayScene::BlasArena");
-					page->Materialize();
-					return page;
-				})
+				limit(a_arenaLimit), buildArena(a_resources.buildPage), fullSize(kPageBytes, 0, Pages("RayScene::FullSizeArena")), arena(kPageBytes, a_arenaLimit, Pages("RayScene::BlasArena"))
 			{}
 
-			/** @brief The video memory of the pages. */
-			std::uint64_t PageBytes() const { return arena.Bytes() + buildArena.Bytes(); }
+			static std::function<std::shared_ptr<org::Buffer>(std::uint64_t)> Pages(const char* a_name)
+			{
+				return [a_name](std::uint64_t a_bytes) { return MakeBuffer(a_name, a_bytes, rhi::HeapType::DeviceLocal, true, true); };
+			}
 
-			std::shared_ptr<org::Buffer> buildBuffer;
-			Arena buildArena, arena;
+			/** @brief A place for a structure as it is built. a_grow: beside the build page there may be pages for more. */
+			Arena::Range BuildPlace(std::uint64_t a_bytes, bool a_grow)
+			{
+				auto place = buildArena.Allocate(a_bytes);
+				if (place || !a_grow)
+					return place;
+				// A compacted structure is never larger than what it is made from. So with as much left as these pages take, all in them finds a place.
+				const std::uint64_t left = limit - std::min(limit, arena.Bytes());
+				// Only whole pages: what a tight budget has left is for compacted structures.
+				fullSize.SetLimit(left / 2 >= fullSize.Bytes() + kPageBytes ? left / 2 : 0);
+				return fullSize.Allocate(a_bytes);
+			}
+			Arena::Range CompactedPlace(std::uint64_t a_bytes)
+			{
+				arena.SetLimit(limit - std::min(limit, fullSize.Bytes()));
+				return arena.Allocate(a_bytes);
+			}
+
+			/** @brief The video memory of the pages. */
+			std::uint64_t PageBytes() const { return arena.Bytes() + fullSize.Bytes() + buildArena.Bytes(); }
+
+			std::uint64_t limit = 0;  // for the pages beside the build page
+			// Structures are built in the build page, and in pages of their own while the budget has room: a place comes back only two trips to
+			// the GPU later, so one page would tie the meshes a second to the frame time. Compacted ones never share a page with them, so these
+			// pages empty and go.
+			Arena buildArena, fullSize, arena;
 			std::vector<Entry> entries;              // by geometry index
 			std::shared_ptr<const Scene> scene;      // the one entries follow
 			std::vector<std::uint32_t> pending;      // nearest first, once measured
@@ -262,16 +292,6 @@ namespace DCLF::Features::RayScene
 			return every;
 		}
 
-		std::shared_ptr<org::Buffer> MakeBuffer(const char* a_name, std::uint64_t a_bytes, rhi::HeapType a_heap, bool a_written, bool a_structures = false)
-		{
-			auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, a_heap, a_bytes, a_written);
-			buffer->SetAllowAlias(false);
-			buffer->SetAccelerationStructureStorage(a_structures);
-			buffer->SetName(a_name);
-			buffer->Materialize();
-			return buffer;
-		}
-
 		/** @brief Where structures are built: a share of the budget, and room for the largest meshes. */
 		std::uint64_t BuildPageBytes() { return std::clamp<std::uint64_t>(BudgetBytes() / 4, 8ull << 20, 32ull << 20); }
 		std::uint64_t ArenaLimit() { return BudgetBytes() > BuildPageBytes() ? BudgetBytes() - BuildPageBytes() : 0; }
@@ -328,7 +348,7 @@ namespace DCLF::Features::RayScene
 				made->agreement = a_setup.StructuredBuffer(kAgreementWords, 4, "RayScene::Agreement", true);
 				made->agreementReadback = org::RunReadback::CreateRegions("RayScene::AgreementReadback", kAgreementWords * 4, 1, ::RenderGraph::FatalHandler(kOwner));
 			}
-			logger::info("[RayScene] made for {} object slots: {:.1f} MB of top level structure and {:.1f} MB of its scratch memory, a {} MB build page and up to {} MB of compacted structures", slots,
+			logger::info("[RayScene] made for {} object slots: {:.1f} MB of top level structure and {:.1f} MB of its scratch memory, a {} MB build page and up to {} MB of other pages", slots,
 				made->top->Current()->buffer->GetSize() / 1048576.0, made->topScratch->Current()->buffer->GetSize() / 1048576.0, BuildPageBytes() >> 20, ArenaLimit() >> 20);
 			return made;
 		}
@@ -472,12 +492,12 @@ namespace DCLF::Features::RayScene
 				AskMeasure(a_world);
 		}
 
-		void FreeStructure(World& a_world, Structure& a_structure)
+		void FreeStructure(Structure& a_structure)
 		{
 			if (!a_structure.place)
 				return;
 			a_structure.structure.Reset();
-			(a_structure.place.page->buffer == a_world.buildBuffer ? a_world.buildArena : a_world.arena).Free(a_structure.place);
+			a_structure.place.arena->Free(a_structure.place);
 			a_structure = {};
 		}
 
@@ -510,7 +530,7 @@ namespace DCLF::Features::RayScene
 					if (!entry)
 						continue;
 					if (!ran) {
-						FreeStructure(a_world, entry->current);
+						FreeStructure(entry->current);
 						entry->state = State::Pending;
 						entry->geometry->available.store(false, std::memory_order_release);
 						a_world.pending.push_back(batch->builds[i].index);
@@ -529,13 +549,13 @@ namespace DCLF::Features::RayScene
 					if (!entry)
 						continue;
 					if (!ran) {
-						FreeStructure(a_world, entry->next);
+						FreeStructure(entry->next);
 						entry->state = State::Built;
 						a_world.uncompacted.push_back(item.index);
 						continue;
 					}
 					// This run's top level structure names the compacted one, and the GPU is done with every run before it.
-					FreeStructure(a_world, entry->current);
+					FreeStructure(entry->current);
 					entry->current = std::exchange(entry->next, {});
 					entry->state = State::Ready;
 				}
@@ -545,7 +565,7 @@ namespace DCLF::Features::RayScene
 			}
 			while (!a_world.releases.empty() && Completed(a_world.releases.front().stamp)) {
 				for (auto& structure : a_world.releases.front().structures)
-					FreeStructure(a_world, structure);
+					FreeStructure(structure);
 				a_world.releases.pop_front();
 			}
 		}
@@ -588,8 +608,8 @@ namespace DCLF::Features::RayScene
 
 		/**
 		 * @brief Takes structures away for nearer geometries, when the budget has no room left. a_unfit are the built ones without a place in
-		 * the arena, nearest first. Each may have the room of compacted ones farther than itself. The ones that get none stay in the build
-		 * page, where they make room for nearer geometries that wait. Only a nearer geometry replaces one, so this comes to an end.
+		 * the arena, nearest first. Each may have the room of compacted ones farther than itself. The ones that get none stay where they were
+		 * built, where they make room for nearer geometries that wait. Only a nearer geometry replaces one, so this comes to an end.
 		 */
 		void MakeRoom(const Api::CommitContext& a_commit, const Resources& a_resources, World& a_world, const std::vector<std::uint32_t>& a_unfit, bool a_buildPageFull)
 		{
@@ -686,7 +706,7 @@ namespace DCLF::Features::RayScene
 				if (batch.compactions.size() >= kMaxCompactions)
 					return false;
 				if (unfit.empty())
-					entry.next.place = a_world.arena.Allocate(entry.compactedBytes);
+					entry.next.place = a_world.CompactedPlace(entry.compactedBytes);
 				if (!entry.next.place) {
 					a_world.overBudget = true;
 					unfit.push_back(a_index);
@@ -736,7 +756,7 @@ namespace DCLF::Features::RayScene
 				const std::uint64_t scratchBytes = (sizes.scratchDataSizeInBytes + a_resources.scratchAlignment - 1) & ~(a_resources.scratchAlignment - 1);
 				const bool room = fits && scratch + scratchBytes <= kScratchBytes;
 				if (room)
-					entry.current.place = a_world.buildArena.Allocate(sizes.resultDataMaxSizeInBytes);
+					entry.current.place = a_world.BuildPlace(sizes.resultDataMaxSizeInBytes, unfit.empty());
 				if (!entry.current.place) {
 					a_run.geometries.resize(firstGeometry);
 					if (fits) {
@@ -1064,7 +1084,7 @@ namespace DCLF::Features::RayScene
 																	 const auto census = TakeCensus();
 																	 return H::Count{ .items = census.arenaBytes ? (census.arenaBytes + kPageBytes - 1) / kPageBytes : 0, .bytes = census.arenaBytes };
 																 },
-			.holds = "a page of compacted acceleration structures",
+			.holds = "a page of acceleration structures",
 			.end = &EndWorld,
 			.endSide = H::Side::Render,
 			.order = H::EndOrder::IndirectDraws });
@@ -1160,8 +1180,8 @@ namespace DCLF::Features::RayScene
 		census.standInFrames = g.standInFrames;
 		census.uncoveredFrames = g.uncoveredFrames;
 		census.overBudget = world.overBudget;
-		census.arenaUsed = world.arena.Used();
-		census.arenaBytes = world.arena.Bytes();
+		census.arenaUsed = world.arena.Used() + world.fullSize.Used();
+		census.arenaBytes = world.arena.Bytes() + world.fullSize.Bytes();
 		census.buildUsed = world.buildArena.Used();
 		for (const auto& release : world.releases)
 			census.releasing += static_cast<std::uint32_t>(release.structures.size());

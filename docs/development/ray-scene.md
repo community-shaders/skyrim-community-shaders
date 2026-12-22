@@ -68,11 +68,13 @@ share a mesh share a structure, and the pool may move the ranges.
 
 `Pending` → `Building` → `Built` → `Compacting` → `Ready`.
 
-- **Build.** A structure is built in the build page, a fixed buffer of a quarter of the budget (8 to 32 MB). One commit takes up to
+- **Build.** A structure is built at its full size in the build page, a fixed buffer of a quarter of the budget (8 to 32 MB), and beside it
+  in 64 MB pages for full-size structures, while the budget leaves as much room again for what they compact to. One commit takes up to
   512 meshes, 400,000 triangles and 32 MB of scratch memory, nearest first. The distances come from the frame values' placements,
-  asked for whenever the scene changes while meshes wait.
+  asked for whenever the scene changes while meshes wait. A place comes back only after two trips to the GPU (the size, then the
+  compaction), so with the build page alone a slow frame rate would limit how many meshes are built a second.
 - **Compaction.** The build reports its compacted size. Once that is back, a later commit copies the structure into the arena's 64 MB
-  pages and frees its place in the build page. Until then rays use the uncompacted one.
+  pages and frees its first place. The two kinds never share a page: the full-size pages empty and go, and leave no holes. Until then rays use the uncompacted one.
 - **Eviction.** When the budget is full, a nearer mesh takes a farther one's place (see Budget). The farther one goes back to `Pending`.
 - **Release.** A mesh that no object uses any more leaves the registry. Its structure is freed when the first run without it is
   done on the GPU.
@@ -119,7 +121,7 @@ object slots, like the other scene buffers. The driver decides how large the las
 
 ### Budget
 
-`CS_DCLF_RAY_SCENE_BUDGET_MB` (default 2048) covers the build page and the arena. The default is more than any place tested
+`CS_DCLF_RAY_SCENE_BUDGET_MB` (default 2048) covers the build page, the full-size pages and the arena. The default is more than any place tested
 needs. When not every structure fits, the nearest meshes are held and the far field is missing.
 
 Meshes don't arrive nearest first: a cell's meshes stream in over many frames, and on a slow machine the ones around the player can be the
@@ -128,7 +130,7 @@ last. The player also moves. So the order in which meshes wait is not enough, an
 
 - Built structures are compacted nearest first. One that has no room in the arena takes the room of compacted structures that are farther
   away. Those are freed when the first run without them is done on the GPU.
-- Structures that find no room that way stay in the build page and are traced there. When the build page is full too, a waiting mesh
+- Structures that find no room that way stay where they were built and are traced there, and no full-size page is added meanwhile. When the build page is full too, a waiting mesh
   replaces a farther one of them.
 - The distances are measured again when the scene changes, and when the eye has moved 1024 units.
 

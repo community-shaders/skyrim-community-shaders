@@ -29,6 +29,7 @@ namespace DCLF::Features::RayScene
 		{
 			std::shared_ptr<Page> page;
 			std::uint64_t offset = 0, bytes = 0;
+			Arena* arena = nullptr;
 			explicit operator bool() const { return page != nullptr; }
 		};
 
@@ -37,10 +38,13 @@ namespace DCLF::Features::RayScene
 
 		/** @brief An arena that makes pages with a_make while they fit a_limit. Empty pages go. */
 		Arena(std::uint64_t a_pageBytes, std::uint64_t a_limit, std::function<std::shared_ptr<org::Buffer>(std::uint64_t)> a_make) :
-			pageBytes(std::min(a_pageBytes, a_limit)), limit(a_limit), make(std::move(a_make)) {}
+			pageBytes(a_pageBytes), limit(a_limit), make(std::move(a_make)) {}
 		/** @brief An arena over one buffer that is there already. */
 		explicit Arena(std::shared_ptr<org::Buffer> a_buffer) :
 			pageBytes(a_buffer->GetSize()), limit(pageBytes) { AddPage(std::move(a_buffer), pageBytes); }
+
+		/** @brief What new pages have to fit. Pages that are there stay. */
+		void SetLimit(std::uint64_t a_limit) { limit = a_limit; }
 
 		/** @brief Empty when neither a hole nor a new page has the room. */
 		Range Allocate(std::uint64_t a_bytes)
@@ -95,10 +99,9 @@ namespace DCLF::Features::RayScene
 				used += page->used;
 			return used;
 		}
-		std::uint64_t Limit() const { return limit; }
 
 	private:
-		static Range Take(const std::shared_ptr<Page>& a_page, std::uint64_t a_bytes)
+		Range Take(const std::shared_ptr<Page>& a_page, std::uint64_t a_bytes)
 		{
 			for (auto hole = a_page->holes.begin(); hole != a_page->holes.end(); ++hole) {
 				if (hole->second < a_bytes)
@@ -108,7 +111,7 @@ namespace DCLF::Features::RayScene
 				if (size > a_bytes)
 					a_page->holes.emplace(offset + a_bytes, size - a_bytes);
 				a_page->used += a_bytes;
-				return { a_page, offset, a_bytes };
+				return { a_page, offset, a_bytes, this };
 			}
 			return {};
 		}
