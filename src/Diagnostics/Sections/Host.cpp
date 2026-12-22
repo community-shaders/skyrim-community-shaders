@@ -2,6 +2,7 @@
 
 #include "SectionsInternal.h"
 
+#include "IntelPanel.h"
 #include "RadeonPanel.h"
 #include "Recovery.h"
 
@@ -112,6 +113,7 @@ namespace Diagnostics::Sections
 		RegisterMemory();
 		RegisterEnvironment();
 		Radeon::Register();
+		Intel::Register();
 		RegisterLogs();
 		History::Register();
 	}

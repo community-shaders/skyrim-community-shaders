@@ -1,6 +1,7 @@
 #include "CaptureControls.h"
 
 #include "Diagnostics/Capture/Capture.h"
+#include "Diagnostics/Sections/IntelPanel.h"
 #include "Diagnostics/Sections/RadeonPanel.h"
 #include "Diagnostics/Sections/Recovery.h"
 #include "FeatureListRenderer.h"
@@ -113,6 +114,8 @@ namespace CaptureControls
 			ImGui::TextWrapped("%s", status.lastError.c_str());
 		// The AMD GPU capture's setting and its tool's status.
 		Diagnostics::Sections::Radeon::DrawControls();
+		// The Intel GPU capture's setting and whether its counters are available.
+		Diagnostics::Sections::Intel::DrawControls();
 	}
 
 	void DrawLink()

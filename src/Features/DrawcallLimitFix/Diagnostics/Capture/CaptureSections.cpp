@@ -4,6 +4,7 @@
 
 #include "Diagnostics/Capture/Helpers.h"
 #include "Diagnostics/Sections/Anchor.h"
+#include "Diagnostics/Sections/IntelPanel.h"
 #include "Diagnostics/Sections/Sections.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/CullHistory.h"
@@ -33,6 +34,7 @@
 #include "SceneRenderer/EngineAccess/RenderThreadBudget.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "SceneRenderer/Gpu/Pipelines/PipelineCensus.h"
+#include "SceneRenderer/Gpu/Pipelines/ProgramFamilySlots.h"
 #include "SceneRenderer/Observe/Hooks.h"
 #include "SceneRenderer/Observe/Observation.h"
 #include "SceneRenderer/Observe/ReportSchedule.h"
@@ -568,6 +570,88 @@ namespace DCLF::CaptureSections
 			}
 		};
 
+		/**
+		 * @brief intel/isa/: the machine code of the lighting pipelines that the most objects use, for the Intel GPU capture. Intel's driver
+		 * reports no internal representations, so each pipeline is built again for its cache data, which holds the code.
+		 */
+		class IntelCode final : public Contributor
+		{
+		public:
+			std::string Unavailable() const override
+			{
+				if (!::Diagnostics::Sections::Intel::Active())
+					return "skipped: the Intel GPU capture setting is off";
+				return Installed() ? std::string{} : "DCLF is not installed";
+			}
+			void Begin(Context&) override
+			{
+				request.reset();
+				objects.clear();
+			}
+			bool Poll(Context& a_context) override
+			{
+				// The compiler's load would slow the GPU the counters measure: they share a power budget on integrated graphics.
+				if (!request && !::Diagnostics::Sections::Intel::Measuring())
+					Request();
+				if (request && request->Done())
+					return true;
+				if (!a_context.LastPoll())
+					return false;
+				a_context.Note("intel/isa", "failed: the pipelines were not built again in time");
+				request.reset();
+				return true;
+			}
+			void Cancel() override { request.reset(); }
+			bool Armed() const override { return request != nullptr; }
+			void Write(Writer& a_writer) override
+			{
+				if (!request)
+					return;
+				std::string index = "file,objects,pipeline\n";
+				std::size_t files = 0;
+				for (std::size_t i = 0; i < request->items.size(); ++i)
+					for (const auto& code : request->items[i].codes) {
+						const std::string file = fmt::format("{:02}.bin", files++);
+						a_writer.Binary("intel/isa/" + file, { reinterpret_cast<const char*>(code.data.data()), code.data.size() }, "intel/isa");
+						index += fmt::format("{},{},\"{}\"\n", file, objects[i], code.name);
+					}
+				a_writer.Text("intel/isa/index.csv", std::move(index), "intel/isa");
+				if (!files)
+					a_writer.Note("intel/isa", "failed: no pipeline gave its code");
+				request.reset();
+			}
+
+		private:
+			static constexpr std::size_t kPipelines = 4;
+
+			void Request()
+			{
+				std::vector<PipelineCodeRequest::Item> items;
+				if (const auto tables = Scene::FrameView::Get().AcceptedTables()) {
+					std::vector<std::pair<std::uint32_t, std::uint32_t>> uses(tables->pipelines.size());  // objects, pipeline
+					for (std::uint32_t p = 0; p < uses.size(); ++p)
+						uses[p].second = p;
+					for (const auto& object : tables->objects)
+						if (object.pipelineIndex < uses.size())
+							++uses[object.pipelineIndex].first;
+					std::ranges::sort(uses, std::greater{});
+					for (const auto& [count, pipeline] : uses) {
+						if (!count || items.size() == kPipelines)
+							break;
+						if (KeyFamily(tables->pipelines[pipeline].rasterFlags) != Api::ProgramFamily::Count)
+							continue;  // an effect, not a lighting shader
+						items.push_back({ tables->pipelines[pipeline], {} });
+						objects.push_back(count);
+					}
+				}
+				request = std::make_shared<PipelineCodeRequest>(std::move(items));
+				DrawPipelines::Get().RequestCode(request);
+			}
+
+			std::shared_ptr<PipelineCodeRequest> request;
+			std::vector<std::uint32_t> objects;  // per item, how many use its pipeline
+		};
+
 		// ---- The shared files. ----
 
 		std::string ToggleText(const ToggleSet& a_set)
@@ -676,6 +760,8 @@ namespace DCLF::CaptureSections
 		Capture::Register({ .name = "portals.txt" }, std::make_unique<PortalDump>());
 		Capture::Register({ .name = "portals/" }, std::make_unique<PortalRows>());
 		Capture::Register({ .name = "shadows", .perturbs = Perturbs::Yes }, std::make_unique<Shadows>());
+		// After the counters' section, whose measurement it waits for.
+		Capture::Register({ .name = "intel/isa", .stage = Stage::Finish, .deadline = std::chrono::minutes(4), .order = 10 }, std::make_unique<IntelCode>());
 		Capture::Register({ .name = "pipelines, compatibility", .stage = Stage::Finish }, std::make_unique<SessionReports>());
 	}
 }

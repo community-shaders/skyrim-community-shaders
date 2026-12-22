@@ -446,6 +446,7 @@ namespace SceneRenderer
 			l.dirty = true;  // the catalog names the shadow format and the forward targets
 		}
 		TakeUsedKeys();
+		TakeCodeRequests();
 		completions->shadowRequests.Drain([&](ShadowRequest&& a_request) {
 			if (s.asked.try_emplace(a_request.viewKey, a_request).second) {
 				TryRequestShadow(a_request.viewKey);

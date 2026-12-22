@@ -2,6 +2,7 @@
 // swap chain entry, the device handle's IDXGIDevice1, the queue lock, and the device's lifetime (g_device, Shutdown).
 
 #include "RenderGraph/Native/NativeDeviceInternal.h"
+#include "Features/RemoteControl/GpuCounters.h"
 #include "RenderGraph/DeviceFeatures.h"
 #include "RenderGraph/OrgSwitches.h"
 #include "RenderGraph/Validation/Memcheck.h"
@@ -132,6 +133,7 @@ namespace RenderGraph::Engine::Native
 			VkPhysicalDeviceRobustness2FeaturesEXT robustness2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT };
 			VkPhysicalDeviceDeviceGeneratedCommandsFeaturesEXT generatedCommands{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_GENERATED_COMMANDS_FEATURES_EXT };
 			VkPhysicalDeviceDepthClipEnableFeaturesEXT depthClip{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT };
+			VkPhysicalDevicePerformanceQueryFeaturesKHR performanceQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_QUERY_FEATURES_KHR };
 			std::vector<const char*> extensions;
 			std::string summary;
 
@@ -253,6 +255,19 @@ namespace RenderGraph::Engine::Native
 						chainGenerated->dynamicGeneratedPipelineLayout |= supportedGenerated.dynamicGeneratedPipelineLayout;
 						addExtension(VK_EXT_DEVICE_GENERATED_COMMANDS_EXTENSION_NAME);
 						generated = true;
+					}
+				}
+				// The Intel GPU capture's counters. Only for a session that asks for them, so that others run the driver as shipped.
+				if (GpuCounters::DriverCountersRequested() && has(VK_KHR_PERFORMANCE_QUERY_EXTENSION_NAME)) {
+					VkPhysicalDevicePerformanceQueryFeaturesKHR supportedQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_QUERY_FEATURES_KHR };
+					VkPhysicalDeviceFeatures2 query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+					query.pNext = &supportedQuery;
+					getFeatures2(physical, &query);
+					if (supportedQuery.performanceCounterQueryPools) {
+						self->performanceQuery.performanceCounterQueryPools = VK_TRUE;
+						self->performanceQuery.pNext = const_cast<void*>(info->pNext);
+						info->pNext = &self->performanceQuery;
+						addExtension(VK_KHR_PERFORMANCE_QUERY_EXTENSION_NAME);
 					}
 				}
 				// What other plugins' D3D11 device needs (ForeignDraws' side device, DXVK on this device): depth clip control and LOAD_OP_NONE.

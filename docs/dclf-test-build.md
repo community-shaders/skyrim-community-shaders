@@ -188,6 +188,21 @@ The tool's files go to `Documents\My Games\Skyrim Special Edition\SKSE\AmdGpuCap
 `cli.log`); the four newest sessions are kept. The capture copies them into its `amd\` folder. The tool stops with the game.
 In crash mode it keeps running after a crash so it can finish the dump, and the next launch stops it.
 
+## Intel GPU capture
+
+On an Intel graphics card in the native Vulkan mode, the "Intel GPU capture" setting under the capture button adds the graphics
+driver's own counters to the capture. Nothing needs to be installed. Leave it off unless the developer asks for it:
+
+1. Turn it on, then restart the game. The first start with it on compiles every shader pipeline again, which can take several
+   minutes.
+2. Load a save where the game runs badly and wait until the picture is complete.
+3. Take a diagnostic capture as above. After the recording the game may stutter for some seconds while the counters are read.
+   Stay in the game, out of menus, until the "Diagnostic capture written" message.
+4. Send the zip, then turn the setting off again.
+
+The zip's `intel` folder has one row per rendering pass (how long it took, how busy the shader cores were, what they waited for),
+and the log says how the driver compiled each shader.
+
 ## What to send
 
 For anything you can see while the game runs, a diagnostic capture is the one file to send. Otherwise, send these files from
