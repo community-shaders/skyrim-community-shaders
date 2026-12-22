@@ -47,15 +47,15 @@ struct RaySceneFrame
 struct RaySceneObject
 {
 	uint2 Vertices, Indices;  // refs (Common/DeviceRef.hlsli). The indices are 16-bit, from the object's first,
-	                          // or from the index buffer's start with several ranges.
+							  // or from the index buffer's start with several ranges.
 	uint Layout;              // bytes: the vertex stride, the texture coordinates' offset, the colour's offset. 0xFF: it has none.
 	uint Flags;               // kRaySceneObject*
 	uint Texture, Sampler;    // of the colour texture, in the descriptor heaps
 	float4 Texcoord;          // offset, scale
 	float AlphaRef;
-	uint Geometry;            // objects with the same number share a mesh
-	uint Material;            // DCLF's material slot
-	uint Ranges;              // where the frame's Ranges have this object's, plus one. 0: its triangles are one range.
+	uint Geometry;  // objects with the same number share a mesh
+	uint Material;  // DCLF's material slot
+	uint Ranges;    // where the frame's Ranges have this object's, plus one. 0: its triangles are one range.
 };
 static const uint kRaySceneObjectCutout = 1u << 0;
 static const uint kRaySceneObjectVertexAlpha = 1u << 1;
@@ -124,7 +124,8 @@ RaySceneTriangle RayScene_FetchTriangle(RaySceneFrame a_scene, RaySceneObject a_
 	}
 	const uint stride = a_object.Layout & 0xFF, uvAt = (a_object.Layout >> 8) & 0xFF, colourAt = (a_object.Layout >> 16) & 0xFF;
 	RaySceneTriangle triangle_;
-	[unroll] for (uint i = 0; i < 3; ++i) {
+	[unroll] for (uint i = 0; i < 3; ++i)
+	{
 		const uint at = a_object.Indices.y + (first + i) * 2;
 		const uint pair = DeviceLoad(uint, uint2(a_object.Indices.x, at & ~3u));
 		const uint index = (at & 2) ? pair >> 16 : pair & 0xFFFF;

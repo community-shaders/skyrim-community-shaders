@@ -32,14 +32,14 @@ cbuffer InstanceConstants : register(b0)
 	uint2 MaterialRows;    // refs: the installed material rows, and the frame's copy of the animated ones
 	uint2 AnimatedRows;
 	uint AnimatedCount;
-	uint TlasIndex;     // for the frame row
-	uint ObjectsIndex;  // likewise: the objects' SRV
-	uint TestFlags;     // kTest*
+	uint TlasIndex;        // for the frame row
+	uint ObjectsIndex;     // likewise: the objects' SRV
+	uint TestFlags;        // kTest*
 	uint FadeRootsIndex;   // StructuredBuffer<FadeRootStatic>, or 0
 	uint FadeStatesIndex;  // StructuredBuffer<FadeNodeState>, by root: as the last frame left them. Or 0.
 	uint RangesIndex;      // for the frame row
 	uint Padding;
-	float4 FadeEye;        // the camera fades are measured from, and its LOD factor. 0: none was seen yet.
+	float4 FadeEye;  // the camera fades are measured from, and its LOD factor. 0: none was seen yet.
 }
 
 // Must match SlotRow in RayRegistry.h.
@@ -117,9 +117,9 @@ static const uint kMissingInstancesWord = 6;
 static const uint kWaitingInstancesWord = 7;
 static const uint kMovingInstancesWord = 10;
 
-static const uint kTestSkipAlpha = 1u << 0;  // cutouts are solid
+static const uint kTestSkipAlpha = 1u << 0;   // cutouts are solid
 static const uint kTestLateMovers = 1u << 1;  // moving objects are where they were a frame ago
-static const uint kTestSkipFades = 1u << 2;  // objects that faded out stay
+static const uint kTestSkipFades = 1u << 2;   // objects that faded out stay
 
 static const uint kMaterialRowBytes = 1024;
 static const uint kMaterialRowTexcoord = 32;
@@ -217,7 +217,8 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		if (shown && !waiting && any(structure)) {
 			const bool late = moving && (TestFlags & kTestLateMovers);
 			float4 world[3];
-			[unroll] for (uint i = 0; i < 3; ++i) {
+			[unroll] for (uint i = 0; i < 3; ++i)
+			{
 				world[i] = late ? placement.PreviousWorld[i] : placement.World[i];
 				instance.Transform[i] = float4(world[i].xyz, world[i].w - InstanceAnchor[i]);
 			}

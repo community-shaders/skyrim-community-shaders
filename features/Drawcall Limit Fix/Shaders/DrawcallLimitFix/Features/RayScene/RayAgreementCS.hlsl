@@ -18,15 +18,15 @@
 // Must match AgreementConstants in RayAgreement.cpp.
 cbuffer AgreementConstants : register(b0)
 {
-	float4 ClipToEye[4];  // by rows: clip space to world space around the eye
-	float3 Eye;           // relative to the anchor
+	float4 ClipToEye[4];   // by rows: clip space to world space around the eye
+	float3 Eye;            // relative to the anchor
 	uint PlacementsIndex;  // StructuredBuffer<DCLFPlacement>, by object slot
 	uint2 Size;
 	uint DepthIndex;    // Texture2D<float>
 	uint ResultsIndex;  // RWStructuredBuffer<uint>
 	uint Stamp;
 	float NearDistance;
-	uint Begin;  // 1: clear the results, 0: trace
+	uint Begin;       // 1: clear the results, 0: trace
 	uint FrameIndex;  // RayScene::Frame
 }
 
@@ -87,7 +87,8 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 	const float2 size = RayScene_TextureSize(object);
 	const float lod = RayScene_Lod(triangle_, toWorld, size, a_width);
 	float least = 1.0f, most = -1.0f;
-	[loop] for (int i = 0; i < 27; ++i) {
+	[loop] for (int i = 0; i < 27; ++i)
+	{
 		const float mip = max(0.0f, lod + i / 9 - 1);
 		const float2 texel = exp2(ceil(mip)) / size;
 		const float margin = RayScene_AlphaMargin(object, triangle_, a_hit.Bary, mip, float2(i % 3 - 1, i / 3 % 3 - 1) * texel);
@@ -183,7 +184,8 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 		InterlockedAdd(results[cutout ? kAlphaEdge : kRasterOnly], 1);
 		return;
 	}
-	[loop] for (int i = 0; i < 9; ++i) {
+	[loop] for (int i = 0; i < 9; ++i)
+	{
 		const int2 offset = int2(i % 3 - 1, i / 3 - 1);
 		const int2 neighbour = int2(a_pixel) + offset;
 		// A read outside the texture gives 0, and the test leaves it out.
