@@ -270,7 +270,7 @@ namespace Simulation::Lane
 			{
 				LanePass,  // the next lane pass's start
 				Done,      // a pass's start found the tail done
-				Special,   // a pass that needs the engine to itself: a save, a load, a queued move, a pause
+				Special,   // work that needs the engine to itself: a save, a load, a queued move, a pause, the game's reset or end
 				Idle,      // a tick whose idle callbacks were skipped too long, or that found the tail done
 				Other      // a test command, a mounted player
 			};
