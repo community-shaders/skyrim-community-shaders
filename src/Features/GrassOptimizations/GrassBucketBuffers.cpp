@@ -123,6 +123,11 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 			return lod ? lod->canopyHeight : canopyHeight;
 		};
 
+		const auto lodPinBase = [bucket, &draw](size_t tier) {
+			const auto* lod = bucket->lodMeshes[tier];
+			return (lod ? lod->pinBase : draw.pinBase) ? 1.0f : 0.0f;
+		};
+
 		const CullBucketCB cull{
 			.groupCount = bucket->groupCount,
 			.sliceTableOffset = bucket->sliceTableOffset,
@@ -149,7 +154,7 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		};
 
 		data.cull = cull;
-		data.pinBase = draw.pinBase ? 1.0f : 0.0f;
+		data.pinBase = { draw.pinBase ? 1.0f : 0.0f, lodPinBase(0), lodPinBase(1) };
 		const float2 stormTimers = grassWind.GetStormTimers(timeBase, prevTimeBase, draw.wavePeriod);
 		cullEntries.push_back({ .cull = cull, .stormTimer = stormTimers.x, .stormPrevTimer = stormTimers.y, .windClass = static_cast<uint32_t>(draw.windClass) });
 		++slot;

@@ -216,9 +216,9 @@ private:
 	struct CullBucketSlot
 	{
 		CullBucketCB cull;
-		// Read only by RunGrass (GrassPinBase, c6): 1 = cap sway by height so a base with vertex alpha stays planted.
-		float pinBase;
-		float drawPad[3];
+		// Read only by RunGrass (GrassPinBase, c6), per LOD tier: 1 = cap sway by height so a base with vertex alpha stays planted.
+		std::array<float, kTierCount> pinBase;
+		float drawPad;
 		std::array<std::byte, 256 - sizeof(CullBucketCB) - 16> cullPadding;
 		TruePBR::GrassPBRConstants material;
 		std::array<std::byte, 256 - sizeof(TruePBR::GrassPBRConstants)> materialPadding;
@@ -407,7 +407,7 @@ private:
 	uint32_t cullBucketCBSlots = 0;
 	inline static constexpr uint32_t kSlotBytes = sizeof(CullBucketSlot);
 	inline static constexpr uint32_t kSlotMaterialOffset = offsetof(CullBucketSlot, material);
-	static_assert(sizeof(CullBucketSlot) == 768 && offsetof(CullBucketSlot, cull) == 0 &&
+	static_assert(sizeof(CullBucketSlot) == 768 && offsetof(CullBucketSlot, cull) == 0 && offsetof(CullBucketSlot, pinBase) == 96 &&
 				  kSlotMaterialOffset == 256 && offsetof(CullBucketSlot, geometry) == 512);
 
 	std::unique_ptr<ConstantBuffer> vanillaDrawCB;

@@ -45,6 +45,7 @@ public:
 		float boundExtent = 0.0f;
 		float canopyHeight = 1.0f;
 		float occlusionRadius = 0.0f;
+		bool pinBase = true;
 		// The LOD .nif is authored separately, so its vertex format need not match the source mesh's.
 		uint32_t vertexStride = 0;
 		uint64_t vertexDesc = 0;
@@ -73,6 +74,8 @@ public:
 	void ReleaseDrawResources(const GrassDrawResources& asset);
 	/** @brief Captures the material inputs shared by an optimized draw. */
 	static GrassMaterialKey CaptureMaterial(RE::BSShaderMaterial* material, bool pbr);
+	/** @brief True when vertices near the ground have alpha, so wind would slide the base unless sway is capped by height. */
+	static bool NeedsBasePin(RE::BSTriShape* shape);
 	/** @brief Returns cached texture classification, or nullptr while it is unavailable. */
 	ID3D11ShaderResourceView* GetTextureClassification(RE::NiSourceTexture* texture, ID3D11DeviceContext* context);
 	/** @brief Releases the classification shader and allows a failed compile to retry. */
