@@ -168,7 +168,11 @@ The shipped configs:
 | `window-minimize` | the window minimized for 2 s and restored by the game (`window minimize:<ms>`), twice, shots before and after: native presents wait while the window is iconic; compose it, `native-vulkan+window-minimize`, `guest+window-minimize` |
 | `window-tiny` | the client resized to 1280x2, 2x720 and back, a shot after each: one-row targets and the ImageSpace shape; compose it, `native-vulkan+window-tiny`, `guest+window-tiny`, `native-d3d12+window-tiny` |
 | `dragonsreach-portals` | `coc WhiterunDragonsreach` straight after the load, one shot toward the throne, exit after a portal dump: walls under portal shared nodes and in the always-render list; repeat in native (load order varies), add `--set env.CS_DCLF_PORTAL_DUMP=2` for every root's room; `guest+dragonsreach-portals`, `native-vulkan+dragonsreach-portals` |
-| `dragonsreach-capture` | `dragonsreach-portals`' coc and shot, then a 5 s diagnostic capture: the zip (`DCLF-Capture-*.zip` in the log folder) holds `portals.txt` with one portal dump, every root's line and the cell's room placements; `guest+dragonsreach-capture`, `native-vulkan+dragonsreach-capture` |
+| `capture-cancel` | the diagnostic capture cancelled in every phase (armed, priming, recording, finishing, packaging): nothing may stay armed, right after the cancel and once the capture's folder is gone, and a whole capture must still come out after them. With `--set 'env.CS_TEST_CAPTURE_SECTIONS="leak"'` it must fail; compose it, `native-vulkan+capture-cancel`, `d3d11+capture-cancel` |
+| `capture-cancel-contents` | the same while each section that changes the frame is at work (`screen/`, `mesh/`, `pass-stats.csv`, `gpu timing`); graph modes only, `native-vulkan+capture-cancel-contents` |
+| `capture-page` | the menu on its Diagnostic Capture section, before a capture and with its result; compose it, `native-vulkan+capture-page` |
+| `capture-faults` | a diagnostic capture with sections that throw, never finish or pass their size limit: each is noted in the manifest and the zip is written with the others (`expect.capture_sections`); compose it, `native-vulkan+capture-faults`, `d3d11+capture-faults` |
+| `dragonsreach-capture` | `dragonsreach-portals`' coc and shot, then a 5 s diagnostic capture: the zip (`CS-Capture-*.zip` in the log folder) holds `portals.txt` with one portal dump, every root's line and the cell's room placements; `guest+dragonsreach-capture`, `native-vulkan+dragonsreach-capture` |
 | `dragonsreach-capture-pan` | coc into Dragonsreach, first person, then an 8 s diagnostic capture with slow and fast pans and a flick in its window: the zip's `portals/` folder has a row per frame (walks, drawn views, roots culled in the drawn view, shadow light candidates and their rooms); `native-vulkan+dragonsreach-capture-pan`, `native-d3d12+dragonsreach-capture-pan` |
 | `bink` | BGS_Logo.bik played through the `bink` step in SDR, then again with HDR on: Bink's client declared on its targets' variables; compose it, `native-vulkan+bink` |
 
@@ -435,7 +439,7 @@ The thresholds come from 741 good pairs and 525 quarter-frame pairs.
 
 ### Objects in a capture
 
-`expect.capture_drawn` fails a passed run whose newest DCLF capture shows objects in view that the GPU-driven depth pass never
+`expect.capture_drawn` fails a passed run whose newest capture shows objects in view that the GPU-driven depth pass never
 drew (`cstest/capturedrawn.py`). The run needs a `capture` step.
 
 ```toml
@@ -453,7 +457,7 @@ min_open = 50           # the fewest in view, so a camera looking elsewhere fail
 
 ### Cut-out objects in a capture
 
-`expect.capture_cutout` fails a passed run whose newest DCLF capture shows alpha-tested objects drawn as solid cards in the
+`expect.capture_cutout` fails a passed run whose newest capture shows alpha-tested objects drawn as solid cards in the
 GPU-driven depth pass (`cstest/capturecutout.py`). The run needs a `capture` step.
 
 ```toml
@@ -467,6 +471,15 @@ min_objects = 3      # the fewest objects judged, so a camera looking elsewhere 
 - Cut-out leaves leave holes and ragged edges, so their interior share stays low (0.1 to 0.5 at nwl-leaves' spot); a card
   whose alpha test was lost covers whole triangles and measures over 0.9.
 - The summary adds `cut-out: <solid> of <judged> solid, worst interior <share>`.
+
+`expect.capture_sections` fails a passed run whose newest capture's `manifest.json` says something else of a section
+(`cstest/capturesections.py`). Each value is the text the section's state starts with. An empty one means the section must not be there.
+
+```toml
+[expect.capture_sections]
+"frames.csv" = "ok"
+"test never" = "timed out"
+```
 
 ### Bursts and flicker
 

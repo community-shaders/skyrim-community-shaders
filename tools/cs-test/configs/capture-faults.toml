@@ -1,0 +1,55 @@
+# Sections of the diagnostic capture that fail (Testing/CaptureTest.h): each fault is noted under its section's name, and the zip is
+# still written with the others in it. Compose it: native-vulkan+capture-faults, d3d11+capture-faults.
+extends = ["base"]
+
+[env]
+CS_TEST_CAPTURE_SECTIONS = "throw-begin,throw-poll,throw-sample,throw-end,throw-write,never,large"
+
+[run]
+timeout_s = 240
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc Whiterun"
+
+# The coc's world-ready.
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "capture"
+arg = "2"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "capture-done"
+wait_s = 120
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+[expect.capture_sections]
+"test throw-begin" = "failed in Begin: the test's fault"
+"test throw-poll" = "failed in Poll: the test's fault"
+"test throw-sample" = "failed in Sample: the test's fault"
+"test throw-end" = "failed in End: the test's fault"
+"test throw-write" = "failed in Write: the test's fault"
+"test never" = "timed out"
+"test-large.bin" = "left out"
+"frames.csv" = "ok"
+"capture.log" = "ok"
