@@ -1829,7 +1829,7 @@ void PhysicalSky::SetupResources()
 			texDirLightTr = eastl::make_unique<Texture2D>(dirLightTrDesc, "PhysicalSky::DirLightTr");
 			texDirLightTr->CreateSRV(srvDesc);
 			texDirLightTr->CreateUAV(uavDesc);
-			
+
 			constexpr float kOne[4] = { 1.f, 1.f, 1.f, 1.f };
 			globals::d3d::context->ClearUnorderedAccessViewFloat(texDirLightTr->uav.get(), kOne);
 		}

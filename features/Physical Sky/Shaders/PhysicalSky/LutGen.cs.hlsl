@@ -319,7 +319,7 @@ groupshared float3 ApTransmission[128];
 			const float3 bodyDir = dot(data.dirLightBodyDir, data.dirLightBodyDir) > 1e-6 ? data.dirLightBodyDir : normalize(SharedData::DirLightDirection.xyz);
 			dirLightTr = lerp(1.0, SampleAtmosphereLightTr(TexTrLut, SampTr, float3(0, 0, max(data.zCameraPlanet, data.rPlanet)), bodyDir, data.diskAngularRadius.w), data.trMix);
 		}
-		
+
 		RWTexDirLightTr[uint2(0, 0)] = float4(dirLightTr, 1.0);
 	}
 #	endif
