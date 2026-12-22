@@ -2403,7 +2403,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 hairT = 0;
 	// A flow texel of exactly (0.5, 0.5), which filtering can produce, has no direction; the mesh's own stands in.
 	const float3 flowDirection = mul(tbn, sampledHairFlow);
-	hairT = useHairFlowMap && dot(flowDirection, flowDirection) > EPSILON_DIVISION ? normalize(flowDirection) : Bitangent;
+	hairT = useHairFlowMap && dot(flowDirection, flowDirection) > EPSILON_LENGTH_SQ ? normalize(flowDirection) : Bitangent;
 	hairT = Hair::ReorientTangent(hairT, worldNormal);
 
 	if (SharedData::hairSpecularSettings.Enabled) {

@@ -19,7 +19,7 @@ namespace Hair
 		const float3 onSurface = T - N * dot(T, N);
 		const float lengthSq = dot(onSurface, onSurface);
 		const float3 anySurfaceDirection = normalize(cross(N, abs(N.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
-		return lengthSq > EPSILON_DIVISION ? onSurface * rsqrt(lengthSq) : anySurfaceDirection;
+		return lengthSq > EPSILON_LENGTH_SQ ? onSurface * rsqrt(lengthSq) : anySurfaceDirection;
 	}
 
 	// [Kajiya et al. 1989, "Rendering fur with three dimensional textures."]
