@@ -273,6 +273,8 @@ namespace RenderGraph::Frame::Recipes::Table
 			.names = { "CS stage: sun", "CS stage: sun inputs", "FrameSegments::Sun / " },
 			.steps = { {
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.precipitation" } },
+				// Real Rain's curtains and shells, the rain beyond the engine's volume.
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.real-rain" } },
 				{ .anchor = Anchor::EngineCopy, .clients = { "cs.engine.skeleton.main-copy" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.water.surface" } },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.skeleton.frame@image-space", "cs.engine.imagespace.world.water" } },

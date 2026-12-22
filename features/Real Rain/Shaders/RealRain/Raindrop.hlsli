@@ -418,7 +418,7 @@ namespace Raindrop
 		return Math::PI * radius * radius / max(width * (length + width), 1e-12);
 	}
 
-#if defined(PSHADER)
+#if defined(PSHADER) || defined(CSHADER)
 	static const float GroundAlbedo = 0.2;        // Typical grass, soil and rock
 	static const float HorizonBlend = 0.1;        // sin(elevation) over which the view through a drop turns from ground to sky
 	static const float GroundViewHeight = 128.0;  // Eye height over the ground, game units (~1.8 m)

@@ -7,6 +7,7 @@
 #include "Effects11/EffectManager.h"
 #include "Effects11/SettingManager.h"
 #include "LinearLighting.h"
+#include "RealRain/ORGRealRain.h"
 
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -300,8 +301,10 @@ void RealRain::SetupResources()
 	}
 	Util::SetResourceName(alphaBlendState.get(), "RealRain::AlphaBlendState");
 	// The rest is the D3D11 path's: the graph modes draw the shells and curtains with their own resources
-	if (RenderGraph::Engine::GraphMode())
+	if (ORGRealRain::On()) {
+		ORGRealRain::Get().Setup();
 		return;
+	}
 
 	// The copy flag never changes; without the buffer only the engine's own drops are drawn
 	const uint32_t dropCopyFlag[4]{ 1, 0, 0, 0 };
@@ -598,6 +601,7 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	// precipitation density scales the rate, and thunder switches drop sizes to a thunderstorm's
 	const FrameInputs inputs = RenderGraph::Engine::GraphMode() ? SnapshotInputs() : EngineInputs();
 	const WeatherRain& weather = weatherRain = inputs.weather;
+	frameSeconds = inputs.realSeconds;
 	// Gusts scale with the weather's wind. Without Gusts the rain still drifts with the steady wind, at no cost
 	const float gustiness = !settings.Gusts ? 0.0f : settings.WindGusts * std::clamp((weather.wind - kCalmWind) / (kGustyWind - kCalmWind), 0.0f, 1.0f);
 	const Wind wind = GetWind(inputs, gustiness);

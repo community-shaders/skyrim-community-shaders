@@ -283,6 +283,8 @@ struct RealRain : Feature
 	/** @brief Loads the bundled default raindrop texture. */
 	virtual void SetupResources() override;
 	virtual void PostPostLoad() override;
+	/** @brief Graph modes: notes what the shells and curtains need for their next frame revision. */
+	virtual void Prepass() override;
 	/** @brief Fills Block from the game. Game thread. */
 	static void Capture(Snapshot::Builder& a_builder);
 
@@ -290,6 +292,10 @@ struct RealRain : Feature
 	PerFrame GetCommonBufferData();
 	/** @brief The last feature buffer GetCommonBufferData made. Render thread. */
 	const PerFrame& GetFrame() const { return perFrameCache; }
+	/** @brief Real seconds the last drawn frame's rain moved by; 0 while the game stands still. Render thread. */
+	float GetFrameSeconds() const { return frameSeconds; }
+	/** @brief The shells' drift table for this frame, valid until the next call. Render thread. */
+	std::span<const float4> BuildDriftTable();
 	/** @brief How many times the near rain volume is drawn for DropDensity at the rain rate, the engine's own included. */
 	std::uint32_t GetDropCopies() const;
 	/** @brief The refractive drops' alpha blending. Null if it failed to create. */
@@ -499,6 +505,7 @@ private:
 	float rainCubeSize = 0.0f;    ///< Rain volume size, game units; 0 until measured
 	Util::FrameChecker dropVelocityChecker;
 	double lastGameTime = -1.0;         ///< Presented game time of the last drawn frame; negative before the first
+	float frameSeconds = 0.0f;          ///< Real seconds the last drawn frame moved by
 	float gameRate = 1.0f;              ///< Game seconds per real second while the game last ran
 	RE::NiPoint3 lastCameraPosition{};  ///< Camera position the shaders saw last frame
 	float2 cameraVelocity{};            ///< Horizontal camera velocity eased over kCameraVelocityResponse, game units per real second

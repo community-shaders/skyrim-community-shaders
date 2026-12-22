@@ -26,6 +26,7 @@
 #include "Deferred.h"
 #include "Features/LightLimitFix.h"
 #include "Features/RealRain.h"
+#include "Features/RealRain/ORGRealRain.h"
 #include "Features/WindFeature.h"
 #include "Globals.h"
 #include "RenderGraph/Native/WorldPass.h"
@@ -587,6 +588,7 @@ namespace DCLF::Features::Precipitation
 		for (const auto& fall : captured->falls)
 			if (fall.technique == kRainTechnique && (!densest || fall.density > densest->density))
 				densest = &fall;
+		bool rainDrawn = false;
 		// GetRenderPasses' order: each geometry's layers, from the first.
 		for (const auto& taken : captured->falls) {
 			// The shared wind's gusts and shifts, as Hooks.cpp adds them to the engine's draws.
@@ -608,6 +610,7 @@ namespace DCLF::Features::Precipitation
 					if (owner)
 						run->owners.push_back(std::move(owner));
 				run->draws.push_back(std::move(draw));
+				rainDrawn |= &taken == densest;
 			}
 		}
 		if (run->draws.empty()) {
@@ -617,6 +620,9 @@ namespace DCLF::Features::Precipitation
 		static bool logged = false;
 		if (!std::exchange(logged, true))
 			logger::info("[DCLF] precipitation: the first precipitation run ({} draws, from the frame ticket)", run->draws.size());
-		PrecipitationDraws::Submit(std::move(run));
+		const bool drawn = PrecipitationDraws::Submit(std::move(run));
+		// The rain beyond the engine's volume goes over its drops, as D3D11 draws it.
+		if (drawn && rainDrawn && frame.rain.enable)
+			ORGRealRain::Get().Draw({ .occlusion = frame.occlusionValid ? frame.occlusion : densest->occlusionProjection, .occlusionSize = kOcclusionMapSize, .cubeSize = densest->cubeSize });
 	}
 }
