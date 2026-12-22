@@ -29,7 +29,7 @@ namespace FrameGen
 		 */
 		void RequestConfig(const PresentationConfig& a_config, const char* a_reason) override;
 		/** @brief Stores the torn-down step, and turns DLSS-G's mode off before every swap chain change from now on. */
-		void SetTornDown(std::function<bool()> a_tornDown) override;
+		void SetTornDown(TornDownStep a_tornDown) override;
 
 		void BeginFrame() override {}
 		/** @brief The adopted swap chain's presentation layer paces the presents. */
@@ -52,6 +52,8 @@ namespace FrameGen
 		uint64_t Replace(const PresentationConfig& a_config, const char* a_reason) override;
 		/** @brief A presentation layer bakes its colour space in. */
 		bool LayerRemadeForColourSpace() const override { return true; }
+		/** @brief Adopt asks for the whole configuration, not the colour space alone. */
+		bool ReplacesAtAdoption() const override { return true; }
 
 	private:
 		NativePresenter() = default;

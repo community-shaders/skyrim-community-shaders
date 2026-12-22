@@ -162,6 +162,8 @@ public:
 	std::string DescribeState() const;
 	virtual void PostPostLoad() override;
 	virtual void SetupResources() override;
+	/** @brief Asks for frame generation's presentation once HDR Display has written the colour space. */
+	virtual void PostSetupResources() override;
 
 	/** @brief The method the settings choose, after falling back for missing SDK support. What the next frame revision carries. */
 	UpscaleMethod GetUpscaleMethod() const;

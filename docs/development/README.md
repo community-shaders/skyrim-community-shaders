@@ -15,6 +15,7 @@
 | You want to | Read |
 | --- | --- |
 | Add a feature | [Feature template](../new-feature-template/NewFeatureReadme.md), then [Writing ORG passes](./org-passes.md) |
+| Port a feature written for D3D11 | [Porting a feature](./porting-features.md) |
 | Write or change a shader | [Shader rules](./shader-rules.md), [Shader workflow](./shader-workflow.md) |
 | Draw scene objects from your own cameras | [View sets](./view-sets.md) |
 | Use game data in a pass | [Writing ORG passes](./org-passes.md#game-data-for-a-pass), [Engine mirror rule](./engine-mirror.md) |
@@ -33,6 +34,7 @@
 - **[Debugging](./debugging.md)** - Start here when something looks wrong, is slow or crashes: the workflow, which tool to use, and setting up automated game runs
 - **[Shader Workflow](./shader-workflow.md)** - Fast shader iteration and deployment
 - **[Writing ORG passes](./org-passes.md)** - How to write and schedule render-graph passes in CS: the pass contract, scheduling, recording ahead and on workers, resources, readback, synchronization rules, worked examples
+- **[Porting a feature from D3D11](./porting-features.md)** - For a feature that works in D3D11: what changes, the order of work, reaching the scene shaders, and what usually goes wrong
 - **[View sets](./view-sets.md)** - Drawing every scene object in a set of view bits from your own cameras: registering a set, its pipeline rule, targets, face culls and scheduling
 - **[Ray scene](./ray-scene.md)** - The acceleration structure of the static world: what it holds, how it is built within a budget, and how it is checked
 - **[Shader rules](./shader-rules.md)** - Correctness and performance rules for native-path shaders, per GPU generation: early exits, helper lanes, early depth, constants, descriptor indexing, unwritten reads, waves, precision

@@ -171,12 +171,13 @@ namespace FrameGen
 		// The swap chain made after this has every request made so far.
 		const uint64_t serial = presenter.RequestedSerial();
 		const auto step = presenter.TornDown();
-		const bool done = !step || step();
+		// DXVK makes the swap chain later, from whatever was asked for last, so no single request names its method.
+		const bool done = !step || step(std::nullopt);
 		presenter.NoteAdopted(serial);
 		return done;
 	}
 
-	void DxvkPresenter::SetTornDown(std::function<bool()> a_tornDown)
+	void DxvkPresenter::SetTornDown(TornDownStep a_tornDown)
 	{
 		StoreTornDown(std::move(a_tornDown));
 		// Streamline features may only be loaded or unloaded while no swap chain exists.

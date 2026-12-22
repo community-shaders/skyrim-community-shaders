@@ -16,6 +16,12 @@ struct IDXGISwapChain;
 // mode. FrameGen::Controller and the present hook drive either one the same way.
 namespace FrameGen
 {
+	/**
+	 * @brief Runs between a swap chain's destruction and the next one's creation. Takes the method the next swap chain is made for, or
+	 * nothing when the backend does not know it. Returns whether it succeeded.
+	 */
+	using TornDownStep = std::function<bool(std::optional<Method> a_madeFor)>;
+
 	// What the present writes into for this frame.
 	struct SurfaceState
 	{
@@ -53,7 +59,7 @@ namespace FrameGen
 		virtual void RequestConfig(const PresentationConfig&, const char* a_reason) = 0;  // replace at the next present boundary
 		virtual uint64_t AdoptedSerial() const = 0;                                       // last config the swap chain has
 		virtual uint64_t RequestedSerial() const = 0;                                     // last config asked for
-		virtual void SetTornDown(std::function<bool()>) = 0;                              // runs between destroy and create
+		virtual void SetTornDown(TornDownStep) = 0;                                       // runs between destroy and create
 
 		// The controller adopted a method as the present owner after a replacement. A backend may relax what it held for the switch.
 		virtual void Settled(Method) {}
@@ -108,24 +114,26 @@ namespace FrameGen
 		/** @brief The latest request. Any thread. */
 		uint64_t RequestedSerial() const final { return requested.load(std::memory_order_acquire); }
 		/** @brief The torn-down step stored last, or none. A replacement runs it between the destroy and the create. Any thread. */
-		std::function<bool()> TornDown() const;
+		TornDownStep TornDown() const;
 
 	protected:
 		/** @brief Asks for a replacement with a_config for Prepare. Returns the request's serial. */
 		virtual uint64_t Replace(const PresentationConfig& a_config, const char* a_reason) = 0;
 		/** @brief Whether a colour space change needs a new swap chain while a presentation layer presents. */
 		virtual bool LayerRemadeForColourSpace() const = 0;
+		/** @brief Whether Adopt can make any change between two presentations without a presentation layer, not only the colour space. */
+		virtual bool ReplacesAtAdoption() const { return false; }
 
 		/** @brief Takes the next request serial. Any thread. */
 		uint64_t NextRequest() { return requested.fetch_add(1, std::memory_order_acq_rel) + 1; }
 		/** @brief The swap chain made now has every request up to a_serial. Never moves back. Any thread. */
 		void NoteAdopted(uint64_t a_serial);
 		/** @brief Stores the torn-down step a replacement runs. Any thread. */
-		void StoreTornDown(std::function<bool()> a_tornDown);
+		void StoreTornDown(TornDownStep a_tornDown);
 
 	private:
 		mutable std::mutex lock;
-		std::function<bool()> tornDown;
+		TornDownStep tornDown;
 		std::atomic<uint64_t> requested{ 0 };
 		std::atomic<uint64_t> adopted{ 0 };
 	};
