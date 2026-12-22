@@ -29,9 +29,32 @@
 #	include "Common/PhysicalSkyOrgHandles.hlsli"
 
 // A draw's latched values, as the engine's SetupTechnique and SetupGeometry wrote its constant buffers (c rows in the D3D11 shaders'
-// layout). Matrices are rows: a latch is loaded with Load<T>, which does not keep row_major. 608 bytes.
+// layout). Matrices are rows: a latch is loaded with Load<T>, which does not keep row_major. 736 bytes.
 // The vertex stage takes no shared view: DXC 1.9's SPIR-V for a stage that pulls its vertices (raw buffer loads) and reads one (a static
 // ConstantBuffer) fails validation. What it needs of the shared constants belongs in this struct.
+// Real Rain's part, 128 bytes: SharedData::realRainSettings' values the vertex stage reads under the same names, and what it derives from
+// the frame's constants. Zero for snow.
+struct ParticleOrgRain
+{
+	float4 TextureBounds;
+	float4 DropVelocity;
+	float4 GustPush;
+	float4 CameraVelocity;
+	float2 TextureRadiusScale;
+	float2 ProjectionScale;  // CameraProj's x and y scale
+	float2 RenderSize;       // the world's part of the screen targets, in pixels
+	float FallPhase;
+	float MotionStretch;
+	float RainVisibility;
+	float RainRate;
+	float Storminess;
+	uint Enable;
+	uint CopyIndexCount;  // the volume's index count: the draw repeats it once per copy
+	uint RaindropNormals;  // heap index
+	float EyeHeight;       // the drawn camera's world height
+	uint RainPadding;
+};
+
 struct ParticleOrgDraw
 {
 	float4 VSTechnique[1];  // VS b0: ScaleAdjust
@@ -49,6 +72,7 @@ struct ParticleOrgDraw
 	uint2 VertexLayout;  // an ENVCUBE draw's VertexDesc
 	uint2 Padding;
 	PhysSkyOrgHandles PhysSky;  // Physical Sky's resources and samplers, the same for every draw of a run
+	ParticleOrgRain Rain;
 };
 
 #	define PARTICLE_ORG_RESOURCES(X)                                                      \
@@ -96,6 +120,9 @@ PHYS_SKY_ORG_HANDLES(ParticleDraw.PhysSky)
 #endif
 
 #if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
+#	if defined(PARTICLE_ORG) && defined(VSHADER)
+#		define REAL_RAIN_SIZE_SETTINGS ParticleDraw.Rain
+#	endif
 #	include "RealRain/Raindrop.hlsli"
 
 namespace Raindrop
@@ -287,6 +314,22 @@ cbuffer PerGeometry : register(b2)
 }
 #	endif
 
+#	if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
+// The vertex stage's view of Real Rain's settings and the frame's constants, which the ORG build has in the draw's latch
+#		if defined(PARTICLE_ORG)
+#			define RAIN_SETTINGS ParticleDraw.Rain
+static uint IsDropCopy = 0;
+float2 RainProjectionScale() { return ParticleDraw.Rain.ProjectionScale; }
+float2 RainRenderSize() { return ParticleDraw.Rain.RenderSize; }
+float RainEyeHeight() { return ParticleDraw.Rain.EyeHeight; }
+#		else
+#			define RAIN_SETTINGS SharedData::realRainSettings
+float2 RainProjectionScale() { return float2(FrameBuffer::CameraProj[0][0], FrameBuffer::CameraProj[1][1]); }
+float2 RainRenderSize() { return SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy; }
+float RainEyeHeight() { return FrameBuffer::CameraPosAdjust.z; }
+#		endif
+#	endif
+
 float2x2 GetRotationMatrix(float angle)
 {
 	float sine, cosine;
@@ -314,21 +357,23 @@ VS_OUTPUT main(VS_INPUT input)
 	float3 dropOffset = 0.0;
 #		if defined(RAIN) && defined(REAL_RAIN)
 	// Each copy of the rain volume adds drops the engine leaves out, shifted by a fixed random offset per instance
-	if (SharedData::realRainSettings.Enable && IsDropCopy)
+	if (RAIN_SETTINGS.Enable && IsDropCopy)
 		dropOffset = ((Random::pcg3d(uint3(input.InstanceID + 1, 0x5241u, 0x494Eu)) >> 8) / 16777216.0) * fVars2.x;
 	const Raindrop::Variant variant = Raindrop::GetVariant(input.Position.xyz + dropOffset);
-	// Each drop falls at its own terminal velocity: replace the engine's vertical offset with this drop's share of the fall phase
-	if (SharedData::realRainSettings.Enable) {
-		dropOffset.z += variant.speedScale * SharedData::realRainSettings.FallPhase - fVars0.z;
+	// Each drop falls at its own terminal velocity: replace the engine's vertical offset with this drop's share of the fall phase.
+	// The volume is placed at the camera plus its forward offset (fVars1): both come off here, so a drop keeps its height in the
+	// world as the camera rises, falls or tilts
+	if (RAIN_SETTINGS.Enable) {
+		dropOffset.z += variant.speedScale * RAIN_SETTINGS.FallPhase - RainEyeHeight() - fVars1.z - fVars0.z;
 		// Wind drift beyond the engine's, plus gust push
-		dropOffset.xy += SharedData::realRainSettings.GustPush.xy;
+		dropOffset.xy += RAIN_SETTINGS.GustPush.xy;
 	}
 #		endif
 	float3 normalizedPosition = (fVars0.xyz + dropOffset + input.Position.xyz) / fVars2.xxx;
 	bool plainWrap = false;
 #		if defined(RAIN) && defined(REAL_RAIN)
 	// Plain wrap: the fall phase runs negative, and the engine's mirrored wrap would put those drops under the ground
-	plainWrap = SharedData::realRainSettings.Enable;
+	plainWrap = RAIN_SETTINGS.Enable;
 #		endif
 	if (plainWrap)
 		normalizedPosition = frac(normalizedPosition);
@@ -342,24 +387,25 @@ VS_OUTPUT main(VS_INPUT input)
 
 #		if defined(RAIN) && defined(REAL_RAIN)
 	vsout.RaindropData.z = 1.0;
-	if (SharedData::realRainSettings.Enable) {
+	if (RAIN_SETTINGS.Enable) {
 		// Physically sized drop, centered on the vanilla streak and stretched along its motion
 		float2 corner = sign(input.TexCoord1.xy);
 		// Streak along the measured motion once it exists; the engine's Velocity is a fixed vector
-		const float4 dropVelocity = SharedData::realRainSettings.DropVelocity;
-		const float2 relativeDrift = dropVelocity.xy + SharedData::realRainSettings.GustPush.zw - Raindrop::CameraStreakShare * SharedData::realRainSettings.CameraVelocity.xy;
+		const float4 dropVelocity = RAIN_SETTINGS.DropVelocity;
+		const float2 relativeDrift = dropVelocity.xy + RAIN_SETTINGS.GustPush.zw - Raindrop::CameraStreakShare * RAIN_SETTINGS.CameraVelocity.xy;
 		const float3 velocity = float3(relativeDrift, dropVelocity.z * variant.speedScale);
-		float3 motion = dropVelocity.w > 0.0 ? velocity * Raindrop::ShutterTime * SharedData::realRainSettings.MotionStretch :
-		                                       Velocity.xyz * abs(input.TexCoord1.y) * SharedData::realRainSettings.MotionStretch;
+		float3 motion = dropVelocity.w > 0.0 ? velocity * Raindrop::ShutterTime * RAIN_SETTINGS.MotionStretch :
+		                                       Velocity.xyz * abs(input.TexCoord1.y) * RAIN_SETTINGS.MotionStretch;
 		// The streak trails behind the drop
 		float4 center = msPosition - float4(motion * 0.5, 0);
 		float4 leading = mul(WorldViewProj, center + float4(motion * 0.5, 0));
 		float4 trailing = mul(WorldViewProj, center - float4(motion * 0.5, 0));
 		float4 dropPosition = lerp(trailing, leading, corner.y * 0.5 + 0.5);
 
-		float2 renderSize = SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy;
+		const float2 renderSize = RainRenderSize();
+		const float2 projectionScale = abs(RainProjectionScale());
 		const float dropRadius = variant.radius;
-		float2 radiusClip = dropRadius * SharedData::realRainSettings.TextureRadiusScale * abs(float2(FrameBuffer::CameraProj[0][0], FrameBuffer::CameraProj[1][1]));
+		float2 radiusClip = dropRadius * RAIN_SETTINGS.TextureRadiusScale * projectionScale;
 		float2 radiusPixels = radiusClip * renderSize * 0.5 / max(abs(dropPosition.w), EPSILON_DIVISION);
 		float rasterScale = max(1.0, Raindrop::MinimumRadiusPixels / max(min(radiusPixels.x, radiusPixels.y), EPSILON_DIVISION));
 		float2 motionPixels = (leading.xy / max(abs(leading.w), EPSILON_DIVISION) - trailing.xy / max(abs(trailing.w), EPSILON_DIVISION)) * renderSize * 0.5;
@@ -367,10 +413,10 @@ VS_OUTPUT main(VS_INPUT input)
 		// The drop covers its own area once per exposure, spread over its streak at the width the eye resolves. Drawn at
 		// least a pixel wide with that coverage, times Rain Visibility (1 is physical)
 		float radius = sqrt(radiusPixels.x * radiusPixels.y);
-		float eyeRadius = max(radius, 0.25 * Raindrop::EyeAcuity * abs(FrameBuffer::CameraProj[1][1]) * renderSize.y);
+		float eyeRadius = max(radius, 0.25 * Raindrop::EyeAcuity * projectionScale.y * renderSize.y);
 		float motionLength = length(motionPixels);
 		float eyeArea = Math::PI * eyeRadius * eyeRadius + 2.0 * eyeRadius * motionLength;
-		vsout.RaindropData.z = saturate(SharedData::realRainSettings.RainVisibility * Math::PI * radius * radius / max(eyeArea, EPSILON_DIVISION));
+		vsout.RaindropData.z = saturate(RAIN_SETTINGS.RainVisibility * Math::PI * radius * radius / max(eyeArea, EPSILON_DIVISION));
 
 		vsout.Position = dropPosition;
 		vsout.Position.xy += corner * radiusClip * rasterScale;
@@ -477,7 +523,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 #	if defined(ENVCUBE) && defined(RAIN) && defined(REAL_RAIN)
 	// Corner offsets are +-particle size; their sign picks the corner of the drop's covered area in the raindrop texture, so one drop fills each particle
-	vsout.RaindropData.xy = lerp(SharedData::realRainSettings.TextureBounds.xy, SharedData::realRainSettings.TextureBounds.zw, step(0, input.TexCoord1.xy));
+	vsout.RaindropData.xy = lerp(RAIN_SETTINGS.TextureBounds.xy, RAIN_SETTINGS.TextureBounds.zw, step(0, input.TexCoord1.xy));
 #	endif
 
 	return vsout;
@@ -508,7 +554,17 @@ VS_INPUT ParticlePullVertex(uint a_vertexID)
 
 VS_OUTPUT main(uint a_vertexID: SV_VertexID)
 {
+#		if defined(RAIN) && defined(REAL_RAIN)
+	// The draw repeats the rain volume's indices once per copy; the first is the engine's own
+	const uint volume = max(ParticleDraw.Rain.CopyIndexCount, 1u);
+	const uint copy = a_vertexID / volume;
+	VS_INPUT input = ParticlePullVertex(a_vertexID - copy * volume);
+	IsDropCopy = copy;
+	input.InstanceID = max(copy, 1u) - 1u;
+	return ParticleVertex(input);
+#		else
 	return ParticleVertex(ParticlePullVertex(a_vertexID));
+#		endif
 }
 #	elif defined(DCLF_BINDLESS)
 /**
@@ -607,6 +663,9 @@ static Texture2D<float4> TexGrayscaleTexture = ResourceDescriptorHeap[ParticleDr
 static Texture2D<float4> TexPrecipitationOcclusionTexture = ResourceDescriptorHeap[ParticleDraw.Textures.z];
 static Texture2D<float4> TexUnderwaterMask = ResourceDescriptorHeap[ParticleDraw.Textures.w];
 #		endif
+#		if defined(RAIN) && defined(REAL_RAIN)
+static Texture2D<float4> TexRaindropNormals = ResourceDescriptorHeap[ParticleDraw.Rain.RaindropNormals];
+#		endif
 
 static float ColorScale = ParticleDraw.PSGeometry[0].x;
 static float3 TextureSize = ParticleDraw.PSGeometry[1].xyz;
@@ -673,6 +732,9 @@ void ParticleOrgPermutation()
 #		include "Common/LightDisk.hlsli"
 #		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
 #			if defined(EXP_HEIGHT_FOG)
+#				if !defined(SampColorSampler)
+#					define SampColorSampler SampSourceTexture
+#				endif
 #				include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #			endif
 #			include "Common/ViewMedium.hlsli"

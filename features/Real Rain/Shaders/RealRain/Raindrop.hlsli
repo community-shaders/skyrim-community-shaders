@@ -8,6 +8,11 @@
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 
+// Where the drop sizes read the rain rate and storminess from. A stage that takes no shared view names its own values
+#ifndef REAL_RAIN_SIZE_SETTINGS
+#	define REAL_RAIN_SIZE_SETTINGS SharedData::realRainSettings
+#endif
+
 /**
  * Rain model shared by the near drops (Particle.hlsl), the shells (Layers.hlsl) and the curtains (Curtains.hlsl): drop
  * sizes, fall speeds, drop counts, light blocked, and the gust field.
@@ -32,13 +37,13 @@ namespace Raindrop
 
 	float RainRate()
 	{
-		return max(SharedData::realRainSettings.RainRate, 0.1);
+		return max(REAL_RAIN_SIZE_SETTINGS.RainRate, 0.1);
 	}
 
 	/** @brief Lambda in 1/mm at the current rain rate, blended from steady to storm by storminess. */
 	float DiameterRate()
 	{
-		return lerp(SteadySlope, StormSlope, saturate(SharedData::realRainSettings.Storminess)) * pow(RainRate(), -0.21);
+		return lerp(SteadySlope, StormSlope, saturate(REAL_RAIN_SIZE_SETTINGS.Storminess)) * pow(RainRate(), -0.21);
 	}
 
 	/**
@@ -413,7 +418,7 @@ namespace Raindrop
 		return Math::PI * radius * radius / max(width * (length + width), 1e-12);
 	}
 
-#if defined(PSHADER)
+#if defined(PSHADER) || defined(CSHADER)
 	static const float GroundAlbedo = 0.2;        // Typical grass, soil and rock
 	static const float HorizonBlend = 0.1;        // sin(elevation) over which the view through a drop turns from ground to sky
 	static const float GroundViewHeight = 128.0;  // Eye height over the ground, game units (~1.8 m)

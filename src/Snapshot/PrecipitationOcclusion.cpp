@@ -178,9 +178,25 @@ namespace Snapshot::PrecipitationOcclusion
 		return { a_view.position, { r[0][0], r[1][0], r[2][0] } };
 	}
 
+	MapCamera DrawnMask(const Block& a_block)
+	{
+		const auto& view = FrameCamera::View();
+		if (!a_block.mask.valid || !view.valid)
+			return a_block.mask;
+		auto eye = EyeOf(view);
+		eye.position = FrameCamera::DrawnEye();
+		return Compute({ a_block.direction, a_block.cubeSize, a_block.previousForward, eye, a_block.fixed });
+	}
+
 	std::array<float, 16> DrawnProjection(const Block& a_block)
 	{
-		return Projection(a_block.mask, FrameCamera::DrawnEye());
+		return Projection(DrawnMask(a_block), FrameCamera::DrawnEye());
+	}
+
+	RE::BSGeometry* FadingFall(const RE::Precipitation& a_precipitation)
+	{
+		const auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton());
+		return tes && tes->interiorCell ? nullptr : a_precipitation.lastPrecip.get();
 	}
 
 	void Capture(Builder& a_builder)
@@ -212,13 +228,12 @@ namespace Snapshot::PrecipitationOcclusion
 				block.fixed.maxFarNearRatio = data.maxFarNearRatio;
 				static const auto& direction = *reinterpret_cast<const RE::NiPoint3*>(REL::RelocationID(515509, 401648).address());
 				static const auto& cubeSize = *reinterpret_cast<const float*>(REL::RelocationID(515451, 401590).address());
-				// The engine centres the box half a cube ahead of its camera. The render side draws with its own camera (late look,
-				// the presentation blend), and the engine's particle setup reads this box's projection, so it is placed on the game
-				// side. It is centred on the eye with no forward, so every direction the drawn camera turns to has the same cover.
-				// The projection takes positions relative to this eye; the render side moves it to the drawn eye (DrawnShift).
-				WorldEye eye = EyeOf(main);
-				eye.forward = {};
-				const ProjectionInputs inputs{ direction, cubeSize, game.previousForward, eye, block.fixed };
+				// The render side draws with its own camera (late look, the presentation blend) and places its own box for it
+				// (DrawnMask). This one is what the engine's particle setup reads.
+				const ProjectionInputs inputs{ direction, cubeSize, game.previousForward, EyeOf(main), block.fixed };
+				block.direction = inputs.direction;
+				block.cubeSize = inputs.cubeSize;
+				block.previousForward = inputs.previousForward;
 				block.mask = Compute(inputs);
 				block.maskProjection = Projection(block.mask, inputs.eye.position);
 				// The next update's call starts from this camera's forward, as the engine's camera kept it.

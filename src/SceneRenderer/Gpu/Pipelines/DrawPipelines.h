@@ -389,6 +389,30 @@ namespace SceneRenderer
 	};
 
 	/**
+	 * @brief A diagnostic's request for the driver's machine code of some main pipelines (DrawPipelines::RequestCode). Each is built
+	 * again on the build pool, so nothing the frame uses changes.
+	 */
+	struct PipelineCodeRequest
+	{
+		struct Code
+		{
+			std::string name;             // as in pipelines.csv and on the PipelineStats lines
+			std::vector<std::byte> data;  // the pipeline's own VkPipelineCache data
+		};
+		struct Item
+		{
+			PipelineKey key;
+			std::vector<Code> codes;  // written by the item's build; empty when the key has no build to repeat, or it failed
+		};
+		explicit PipelineCodeRequest(std::vector<Item> a_items) : items(std::move(a_items)), left(static_cast<std::uint32_t>(items.size())) {}
+		/** @brief Any thread. Once true, the items are read only. */
+		bool Done() const { return left.load(std::memory_order_acquire) == 0; }
+
+		std::vector<Item> items;
+		std::atomic<std::uint32_t> left;
+	};
+
+	/**
 	 * @brief The graphics pipelines for DCLF's indirect draws and the execution sets the draws select them from.
 	 *
 	 * Main pipelines share one layout and are built asynchronously from a key and its SPIR-V program. Only the keys the scene uses stay
@@ -476,6 +500,8 @@ namespace SceneRenderer
 		 * step's builds, the pipeline is dropped unless the scene uses the key by the time it is built.
 		 */
 		void WarmLighting(const PipelineKey& a_key);
+		/** @brief Any thread. Answered only for keys built while CS_INTEL_GPU_CAPTURE was on, which keeps what their builds need. */
+		void RequestCode(std::shared_ptr<PipelineCodeRequest> a_request);
 		/** @brief Scene lane only. The newest catalog since the last call, or null if none is newer. */
 		std::shared_ptr<const PipelineCatalog> TakeCatalog();
 		/**

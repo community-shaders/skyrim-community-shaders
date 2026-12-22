@@ -214,6 +214,7 @@ const char* RenderGraphRuntime::Impl::PassFeature(std::string_view a_pass)
 		{ "cs.dclf", "DrawcallLimitFix" },
 		{ "cs.water", "DrawcallLimitFix" },
 		{ "cs.precipitation", "DrawcallLimitFix" },
+		{ "cs.real-rain", "RealRain" },
 		{ "cs.decals", "DrawcallLimitFix" },
 		{ "cs.blood-splatter", "DrawcallLimitFix" },
 		{ "cs.shadow-mask", "DrawcallLimitFix" },

@@ -740,6 +740,7 @@ namespace SceneRenderer
 			RenderGraph::Frame::EventQueue<RefractionDone, 16> refraction;
 			// Requests to the lane, and the lane's engine-state requests back to the render thread.
 			RenderGraph::Frame::EventQueue<PipelineKey, 256> warmRequests;
+			RenderGraph::Frame::EventQueue<std::shared_ptr<PipelineCodeRequest>, 8> codeRequests;
 			RenderGraph::Frame::EventQueue<ShadowRequest, 1024> shadowRequests;
 			RenderGraph::Frame::EventQueue<ForwardPipelineKey, 256> forwardRequests;
 			std::array<std::atomic<bool>, kDrawFamilyLanes> familyRequest{};
@@ -1018,6 +1019,8 @@ namespace SceneRenderer
 		{
 			std::shared_ptr<const FrameInput> input;
 			ankerl::unordered_dense::set<std::uint32_t> statesAsked;
+			// Each main key's build, kept for RequestCode while CS_INTEL_GPU_CAPTURE is on.
+			ankerl::unordered_dense::map<PipelineKey, std::function<org::services::PipelinePayload()>, PipelineKeyHash> codeBuilds;
 			ankerl::unordered_dense::set<std::uint64_t> deferredStatesAsked;
 			ShaderPrograms::Finished finishedPrograms;
 			Versions<SetVersion> versions;
@@ -1341,6 +1344,8 @@ namespace SceneRenderer
 		 * longer names.
 		 */
 		void TakeUsedKeys();
+		/** @brief Pipeline lane. Starts the builds RequestCode asked for. */
+		void TakeCodeRequests();
 		/**
 		 * @brief The key's last scene user left. It leaves the lane: an admitted pipeline gives up its set index, class position and Z
 		 * group membership, and the next set version and catalog leave it out. Older versions keep it until their holders retire.
@@ -1381,6 +1386,8 @@ namespace SceneRenderer
 		bool CreateDrawSignatures();
 
 		/** @brief A triangle-list pipeline description with no vertex input. Create throws on failure. */
+		// The build thread's code request, while it repeats a build for one: Create adds each colour pipeline's code.
+		static inline thread_local std::vector<PipelineCodeRequest::Code>* t_codes = nullptr;
 		struct PipelineDesc
 		{
 			PipelineDesc(rhi::PipelineLayoutHandle a_layout, std::span<const std::byte> a_vertex, std::span<const std::byte> a_pixel, DXGI_FORMAT a_depthFormat) :
@@ -1449,7 +1456,16 @@ namespace SceneRenderer
 				// DXVK_PIPELINE_STATS logs statistics under this name.
 				const std::string label = fmt::format("DCLF {}", a_what);
 				rhi::vulkan::set_pipeline_statistics_label(label.c_str());
+				PipelineCodeRequest::Code code{ label, {} };
+				const bool wantsCode = t_codes && a_what.ends_with("color");
+				if (wantsCode)
+					rhi::vulkan::set_pipeline_cache_data_sink(&code.data);
 				const auto result = a_device.CreatePipeline(items, static_cast<std::uint32_t>(std::size(items)) - (hasPixel ? 0u : 1u), a_out);
+				if (wantsCode) {
+					rhi::vulkan::set_pipeline_cache_data_sink(nullptr);
+					if (!code.data.empty())
+						t_codes->push_back(std::move(code));
+				}
 				rhi::vulkan::set_pipeline_statistics_label(nullptr);
 				// The capture's pipelines.csv, and the check of the fragment stage against the depth state.
 				{

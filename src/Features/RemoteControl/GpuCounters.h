@@ -25,7 +25,7 @@ namespace org
  * many passes as the chip's counters allow per pass, so a sample takes several frames. A capture collects one or more
  * samples, then publishes a CaptureResult (and appends it to a CSV next to the log).
  *
- * One front end, four backends, chosen once by the API (system D3D11, or DXVK's Vulkan device once the render graph
+ * One front end, five backends, chosen once by the API (system D3D11, or DXVK's Vulkan device once the render graph
  * adopted it: RegisterVulkanDevice) and the GPU's vendor:
  * - NVIDIA, Nsight Perf (NVPERF_ENABLED, CMake NVPERF_SUPPORT): NVPW's D3D11 range profiler on the game's immediate
  *   context; OpenRenderGraph's Telemetry/NvPerfCapture on DXVK's graphics queue. nvperf_grfx_host.dll is delay-loaded from
@@ -34,6 +34,9 @@ namespace org
  *   library on DXVK's device, samples recorded in DXVK's and the graph's command buffers. GPUPerfAPI<API>-x64.dll loads
  *   from CommunityShaders/bin (or CS_GPA_DIR). It must be initialized before the device exists (BeforeDeviceCreation),
  *   so it is only available when asked for at startup: CS_GPA=1, or a headless capture or trace switch.
+ * - Intel, the driver's own counters (always built; no library): VK_KHR_performance_query on the native Vulkan device, enabled
+ *   when the device is created, so it is only available when asked for at startup: CS_INTEL_GPU_CAPTURE=1 (the Intel GPU capture
+ *   setting), or a headless capture or trace switch.
  * Under DXVK a D3D11 profiler cannot work, so it is never chosen there. A missing library disables profiling without
  * failing the plugin load.
  *
@@ -62,6 +65,12 @@ namespace GpuCounters
 		// Selected ranges nested this deep are measured; each level adds passes. D3D11 only: the Vulkan backend measures
 		// one level (OpenRenderGraph's profiler configures one), and refuses more.
 		std::uint16_t nestingLevels = 1;
+	};
+
+	/// A counter the GPU has, as its driver describes it.
+	struct CounterInfo
+	{
+		std::string name, category, description;
 	};
 
 	/// One measured range of one sample; values follow CaptureResult::metrics.
@@ -155,6 +164,8 @@ namespace GpuCounters
 	bool Probe();
 	DeviceInfo GetDeviceInfo();
 
+	/// Every counter the GPU has, when the backend can list them (Intel). Empty before Probe.
+	std::vector<CounterInfo> Counters();
 	/// The chosen backend's defaults. Nsight Perf: time, throughput of the main units, the instruction mix and the warp stall
 	/// reasons. GPUPerfAPI: time, the stages' and units' busy shares, instruction counts, cache hit rates and stalls.
 	std::vector<MetricRequest> DefaultMetrics();
@@ -181,6 +192,9 @@ namespace GpuCounters
 	/// startup, so the engine's perf events are turned on before it (most engine passes are only hooked with Frame
 	/// Annotations on at startup).
 	bool EnvironmentRequested();
+	/// Whether the native Vulkan device should be made with the driver's own counters (Intel): the Intel GPU capture is on, or a
+	/// headless run is requested. Read when the device is created.
+	bool DriverCountersRequested();
 
 	/// Queues a capture; it starts at the next Present. Fails while another is pending or running.
 	bool RequestCapture(const CaptureConfiguration& configuration, std::uint64_t& captureId, std::string& error);
@@ -224,6 +238,7 @@ namespace GpuCounters
 {
 	inline bool Probe() { return false; }
 	inline DeviceInfo GetDeviceInfo() { return {}; }
+	inline std::vector<CounterInfo> Counters() { return {}; }
 	inline std::vector<MetricRequest> DefaultMetrics() { return {}; }
 	inline void BeforeDeviceCreation() {}
 	inline bool ParseMetric(std::string_view, MetricRequest&, std::string& error)
@@ -235,6 +250,7 @@ namespace GpuCounters
 	inline std::string MetricLabel(const MetricRequest& metric) { return metric.name; }
 	inline void RegisterVulkanDevice(const DxvkOrgInteropDeviceInfo&, void*, org::GraphHost&) {}
 	inline bool EnvironmentRequested() { return false; }
+	inline bool DriverCountersRequested() { return false; }
 	inline bool RequestCapture(const CaptureConfiguration&, std::uint64_t&, std::string& error)
 	{
 		error = "GPU counters are not in Release builds";

@@ -10,6 +10,7 @@
 #include "Features/RenderDoc.h"
 #include "Features/Upscaling.h"
 #include "Features/RemoteControl/GpuCountersTrace.h"
+#include "Diagnostics/Sections/IntelPanel.h"
 #include "EngineZones.h"
 #include "FrameAnnotations.h"
 #include "Globals.h"
@@ -113,6 +114,8 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	RenderGraph::Engine::Native::ApplySwitches();
 	// The AMD GPU capture's tool listens before the device exists, and its profile mode sets the debug label switches.
 	Diagnostics::Sections::Radeon::Launch();
+	// The Intel GPU capture's counters and pipeline statistics are enabled when the device is created.
+	Diagnostics::Sections::Intel::Launch();
 	SKSE::Init(a_skse);
 	// SKSE::Init replaced the log with CommonLib's; its sinks go behind the fan-out sink, so a diagnostic capture can copy the lines
 	// it logs (Utils/LogTee.h).

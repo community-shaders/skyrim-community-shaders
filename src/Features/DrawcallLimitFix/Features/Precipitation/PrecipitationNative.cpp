@@ -20,9 +20,13 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/PrecipitationOcclusion.h"
+#include "Snapshot/PresentationClock.h"
+#include "Snapshot/Publication.h"
 
 #include "Deferred.h"
 #include "Features/LightLimitFix.h"
+#include "Features/RealRain.h"
+#include "Features/RealRain/ORGRealRain.h"
 #include "Features/WindFeature.h"
 #include "Globals.h"
 #include "RenderGraph/Native/WorldPass.h"
@@ -125,7 +129,8 @@ namespace DCLF::Features::Precipitation
 			winrt::com_ptr<ID3D11ShaderResourceView> source;
 			// BSParticleShaderCubeEmitter's values, as Precipitation::Update left them.
 			std::array<float, 16> occlusionProjection{};
-			RE::NiPoint3 cameraOffset, compositeOffset, frameVelocity, windVelocity;
+			// offset is the volume's drift in the world, velocity what moves it, per game second.
+			RE::NiPoint3 cameraOffset, compositeOffset, offset, velocity, frameVelocity, windVelocity;
 			float rotation = 0.0f, cubeSize = 0.0f, density = 0.0f;
 			std::array<RE::NiPoint3, kMaxLayers> instanceOffsets{};
 			float radius = 0.0f;  // the geometry's world bound radius: CS's permutation block's EffectRadius
@@ -207,6 +212,8 @@ namespace DCLF::Features::Precipitation
 			std::memcpy(a_out.occlusionProjection.data(), &emitter->occlusionProjection, sizeof(a_out.occlusionProjection));
 			a_out.cameraOffset = emitter->cameraOffsetVector;
 			a_out.compositeOffset = emitter->compositeOffsetVector;
+			a_out.offset = emitter->offsetVector;
+			a_out.velocity = emitter->windVelocity + emitter->gravityVelocity;
 			a_out.frameVelocity = emitter->frameVelocityVector;
 			a_out.windVelocity = emitter->windVelocity;
 			a_out.rotation = emitter->rotation;
@@ -238,7 +245,7 @@ namespace DCLF::Features::Precipitation
 			CS_ENGINE_READ_MARK(Scene, CapturePoint);
 			auto out = std::make_shared<Captured>();
 			// The one going out first, then the one coming in. Both blend additively, so the order shows only in the TAA mask.
-			for (const auto* geometry : { precip->lastPrecip.get(), precip->currentPrecip.get() }) {
+			for (const auto* geometry : { Snapshot::PrecipitationOcclusion::FadingFall(*precip), precip->currentPrecip.get() }) {
 				if (!geometry || !Shown(geometry))
 					continue;
 				Fall fall;
@@ -291,7 +298,72 @@ namespace DCLF::Features::Precipitation
 			std::array<std::byte, Water::kStrictLightBytes> strictLights{};
 			Deferred::DirectionalShadowLightData directionalShadow{};
 			Integrations::PhysicalSky::OrgHandles physSky;
+			RainConstants rain{};                    // but its index count
+			ID3D11BlendState* rainBlend = nullptr;  // Real Rain's, or null for the engine's
+			double behind = 0.0;                     // game seconds the drawn frame is behind the ticket
 		};
+
+		/**
+		 * @brief Places a_fall's volume for the drawn frame, as Precipitation::Update does for the game's camera: the drift at the
+		 * presented time, the drawn eye, and the volume half a cube ahead of it.
+		 */
+		void PlaceFall(Fall& a_fall, const Frame& a_frame)
+		{
+			const auto& view = Snapshot::FrameCamera::View();
+			const float cube = a_fall.cubeSize;
+			if (!view.valid || !(cube > 0.0f))
+				return;
+			const auto behind = static_cast<float>(a_frame.behind);
+			const RE::NiPoint3 offset = a_fall.offset - a_fall.velocity * behind - Snapshot::FrameCamera::DrawnEye();
+			a_fall.compositeOffset = { std::fmod(offset.x, cube), std::fmod(offset.y, cube), std::fmod(offset.z, cube) };
+			const auto& r = view.rotation.entry;
+			a_fall.cameraOffset = RE::NiPoint3{ r[0][0], r[1][0], r[2][0] } * (cube * 0.5f);
+		}
+
+		/** @brief Real Rain's values for the frame's rain draws. */
+		void ReadRain(Frame& a_frame)
+		{
+			const auto& realRain = globals::features::realRain;
+			const auto& values = realRain.GetFrame();
+			if (!realRain.loaded || !values.Enable)
+				return;
+			auto& rain = a_frame.rain;
+			rain.textureBounds = values.TextureBounds;
+			rain.dropVelocity = values.DropVelocity;
+			rain.gustPush = values.GustPush;
+			rain.cameraVelocity = values.CameraVelocity;
+			rain.textureRadiusScale = values.TextureRadiusScale;
+			const auto& camera = Snapshot::FrameCamera::Main().data;
+			rain.projectionScale[0] = camera.CameraProj.m[0][0];
+			rain.projectionScale[1] = camera.CameraProj.m[1][1];
+			const auto ratios = LegacyRenderScale::Addressing().ratios;
+			const auto& bufferDim = globals::state->lastSharedData.BufferDim;
+			rain.renderSize[0] = bufferDim.x * ratios.width;
+			rain.renderSize[1] = bufferDim.y * ratios.height;
+			rain.fallPhase = values.FallPhase;
+			rain.motionStretch = values.MotionStretch;
+			rain.rainVisibility = values.RainVisibility;
+			rain.rainRate = values.RainRate;
+			rain.storminess = values.Storminess;
+			rain.eyeHeight = Snapshot::FrameCamera::DrawnEye().z;
+			rain.enable = 1;
+			a_frame.rainBlend = realRain.GetBlendState();
+		}
+
+		/** @brief The raindrop texture's index into a_frame, a null view while Real Rain is off. False, logged, when it cannot be read. */
+		bool ResolveRaindrops(Frame& a_frame, Family::Owners& a_owners)
+		{
+			auto* view = a_frame.rain.enable ? globals::features::realRain.GetRaindropSRV() : nullptr;
+			const auto tag = GpuTextures::Tag(GpuTextures::Source::FamilyHeader, static_cast<std::uint32_t>(Water::kHeaderRegisters.size()));
+			Family::Header header;
+			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+			if (Family::ResolveHeaderView(view, Kind::Texture2D, tag, header, a_owners, &failure) != Family::HeaderResult::Ok || !header.publishedId.empty()) {
+				NativeRefusals().Report("the raindrop texture could not be imported", GpuTextures::DescribeFailure(view, RealRain::kRaindropTextureSlot, failure));
+				return false;
+			}
+			a_frame.rain.raindropNormals = header.index;
+			return true;
+		}
 
 		/** @brief SetupGeometry's constants for layer a_layer of a_fall, with a_scaleAdjust and a_vParams the ticket's globals. */
 		void ComputeRows(const Fall& a_fall, std::uint32_t a_layer, const float* a_scaleAdjust, float a_vParams, const Frame& a_frame, DrawConstants& a_out)
@@ -373,6 +445,9 @@ namespace DCLF::Features::Precipitation
 				a_frame.occlusion = Snapshot::PrecipitationOcclusion::DrawnProjection(*occlusion);
 				a_frame.occlusionValid = true;
 			}
+			if (const auto& snapshot = Snapshot::Current())
+				a_frame.behind = std::clamp(snapshot->gameTime - Snapshot::PresentationClock::GameTime(*snapshot), 0.0, 1.0);
+			ReadRain(a_frame);
 			MainInverseSize(a_frame);
 			a_frame.underwater = WorldPass::Underwater() == kUnderwaterCamera;
 			if (globals::features::lightLimitFix.loaded)
@@ -383,11 +458,16 @@ namespace DCLF::Features::Precipitation
 			return nullptr;
 		}
 
-		/** @brief Layer a_layer of a captured fall as a Draw, or why not (with a_detail when there is more to say). The run's headers are resolved already. */
-		const char* BuildDraw(const Fall& a_fall, std::uint32_t a_layer, const Captured& a_captured, const Frame& a_frame, Draw& a_draw,
+		/**
+		 * @brief Layer a_layer of a captured fall as a Draw, or why not (with a_detail when there is more to say). The run's headers are
+		 * resolved already. a_copies: how many times the draw repeats the volume, for Real Rain's drop density.
+		 */
+		const char* BuildDraw(const Fall& a_fall, std::uint32_t a_layer, std::uint32_t a_copies, const Captured& a_captured, const Frame& a_frame, Draw& a_draw,
 			Family::Owners& a_owners, std::string& a_detail)
 		{
-			ID3D11BlendState* blend = Pipeline::EngineBlendState(kBlendMode, 0, kWriteMode, kBlendExtra);
+			const bool rain = a_fall.technique == kRainTechnique;
+			// Refractive drops cover what is behind them, where the engine's rain adds to it.
+			ID3D11BlendState* blend = rain && a_frame.rainBlend ? a_frame.rainBlend : Pipeline::EngineBlendState(kBlendMode, 0, kWriteMode, kBlendExtra);
 			const std::uint32_t stencilMode = a_frame.underwater ? kUnderwaterStencilMode : 0u;
 			if (!Family::DescribeStates(a_draw.key, blend, Pipeline::EngineDepthStencilState(a_fall.depthMode, stencilMode),
 					Pipeline::EngineRasterState(0, kCull, kDepthBias, 0)))
@@ -413,6 +493,8 @@ namespace DCLF::Features::Precipitation
 			c.descriptors[3] = permutation.ExtraFeatureDescriptor;
 			c.effectRadius = a_fall.radius;
 			c.physSky = a_frame.physSky;
+			if (rain)
+				c.rain = a_frame.rain;
 
 			// The programs take their defines from the shader type alone, so the shader is not read.
 			const auto* shader = Global<const RE::BSShader*>(Address::kParticleShader);
@@ -434,7 +516,9 @@ namespace DCLF::Features::Precipitation
 			c.vertexLayout[1] = static_cast<std::uint32_t>(geometry.layout >> 32);
 			c.vertexStride = geometry.stride;
 			c.firstIndex = geometry.firstIndex;
-			a_draw.indexCount = geometry.indexCount;
+			a_draw.indexCount = geometry.indexCount * a_copies;
+			if (rain)
+				c.rain.copyIndexCount = geometry.indexCount;
 
 			// t0 the source texture, t2 the occlusion map, t3 the underwater mask; t1 is not read. A graph-written target is read by its
 			// published id, so the graph orders its write before the draw.
@@ -491,22 +575,34 @@ namespace DCLF::Features::Precipitation
 			a_why = Family::ReasonOf(result);
 			return result == Family::InputResult::Graph;
 		};
-		if (std::string why; !Integrations::PhysicalSky::ResolveOrgHandles(frame.physSky, run->owners, readPhysSky, why)) {
+		if (std::string why; !Integrations::PhysicalSky::ResolveOrgHandles(frame.physSky, run->owners, readPhysSky, why, false, true)) {
 			NativeRefusals().Report("a run's Physical Sky resources", why);
 			PrecipitationDraws::Keep(std::move(run->owners));
 			return;
 		}
+		if (!ResolveRaindrops(frame, run->owners)) {
+			PrecipitationDraws::Keep(std::move(run->owners));
+			return;
+		}
+		// The drop copies belong to one volume: the denser rain's, while one weather's rain gives way to another's.
+		const Fall* densest = nullptr;
+		for (const auto& fall : captured->falls)
+			if (fall.technique == kRainTechnique && (!densest || fall.density > densest->density))
+				densest = &fall;
+		bool rainDrawn = false;
 		// GetRenderPasses' order: each geometry's layers, from the first.
 		for (const auto& taken : captured->falls) {
 			// The shared wind's gusts and shifts, as Hooks.cpp adds them to the engine's draws.
 			Fall fall = taken;
+			PlaceFall(fall, frame);
 			if (auto& wind = globals::features::wind; wind.DriftsPrecipitation())
 				wind.DriftPrecipitation(fall.technique == kRainTechnique, fall.windVelocity, fall.cubeSize, fall.compositeOffset, fall.frameVelocity);
 			for (std::uint32_t layer = 0; layer < fall.layers; ++layer) {
+				const std::uint32_t copies = &taken == densest && layer == 0 && frame.rain.enable ? globals::features::realRain.GetDropCopies() : 1u;
 				Draw draw{};
 				Family::Owners owners;
 				std::string detail;
-				if (const char* reason = BuildDraw(fall, layer, *captured, frame, draw, owners, detail)) {
+				if (const char* reason = BuildDraw(fall, layer, copies, *captured, frame, draw, owners, detail)) {
 					NativeRefusals().Report(std::format("technique {}: {}", fall.technique, reason), detail);
 					PrecipitationDraws::Keep(std::move(owners));
 					continue;
@@ -515,6 +611,7 @@ namespace DCLF::Features::Precipitation
 					if (owner)
 						run->owners.push_back(std::move(owner));
 				run->draws.push_back(std::move(draw));
+				rainDrawn |= &taken == densest;
 			}
 		}
 		if (run->draws.empty()) {
@@ -524,6 +621,9 @@ namespace DCLF::Features::Precipitation
 		static bool logged = false;
 		if (!std::exchange(logged, true))
 			logger::info("[DCLF] precipitation: the first precipitation run ({} draws, from the frame ticket)", run->draws.size());
-		PrecipitationDraws::Submit(std::move(run));
+		const bool drawn = PrecipitationDraws::Submit(std::move(run));
+		// The rain beyond the engine's volume goes over its drops, as D3D11 draws it.
+		if (drawn && rainDrawn && frame.rain.enable)
+			ORGRealRain::Get().Draw({ .occlusion = frame.occlusionValid ? frame.occlusion : densest->occlusionProjection, .occlusionSize = kOcclusionMapSize, .cubeSize = densest->cubeSize });
 	}
 }

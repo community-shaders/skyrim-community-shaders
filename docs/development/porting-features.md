@@ -213,6 +213,7 @@ Most of these come from ports that looked finished.
 | A lookup table or a first fill stays empty | It ran before its source was ready, or in a run that was never submitted. Open its gate until `executed` says it ran |
 | Wrong only when the frame rate is above the update rate | A repeated snapshot counted as a new frame, so a history advanced twice or a "current" test failed |
 | The effect resets again and again during a weather change | The history restarts on every rebuild or parameter change. Restart it only on a real break |
+| A hitch when the weather or the place changes | That state is in the client's key, so each change builds the graphs again. Keep only settings in the key. Open and shut gates for the rest, and give a texture its size only while it is needed |
 | It trails the camera when you turn | It culls or projects with the captured camera and not the drawn one |
 | A layer covers the whole screen | The graph texture took the scene's format, which has no alpha. Use the format your D3D11 texture had |
 | Highlights clip in HDR | The same, with an 8-bit format |

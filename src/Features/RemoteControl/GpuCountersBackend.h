@@ -12,7 +12,7 @@
 /**
  * @brief Internal to GpuCounters: the capture in flight as the front end (GpuCounters.cpp) tracks it, and the interface of
  * the profiler backends that take it: NVIDIA's Nsight Perf (NvPerfD3D11.cpp, NvPerfVulkan.cpp) and AMD's GPUPerfAPI
- * (GpaD3D11.cpp, GpaVulkan.cpp).
+ * (GpaD3D11.cpp, GpaVulkan.cpp), and Intel's driver counters (IntelVulkan.cpp).
  *
  * The front end owns everything the backends share: requests, status, the delay before the first pass, the result's
  * summary, log and CSV, the completion callback. A backend owns its profiler: configuring a capture, its passes, the
@@ -75,13 +75,15 @@ namespace GpuCounters::detail
 
 		/// "D3D11" or "Vulkan".
 		virtual const char* Name() const noexcept = 0;
-		/// The profiler: "Nsight Perf" or "GPUPerfAPI".
+		/// The profiler: "Nsight Perf", "GPUPerfAPI" or "Intel driver counters".
 		virtual const char* Profiler() const noexcept = 0;
 		/// The metrics a request naming none measures.
 		virtual std::vector<MetricRequest> DefaultMetrics() const = 0;
 		/// Loads the library and identifies the device into a_device; sets a_device.probed once the answer is final. The
 		/// front end's mutex is held.
 		virtual bool Probe(DeviceInfo& a_device) = 0;
+		/// Every counter the GPU has, once probed, for the backends that can list them.
+		virtual std::vector<CounterInfo> Counters() const { return {}; }
 		/// Why the backend cannot take this request (empty: it can).
 		virtual std::string Validate(const CaptureConfiguration&) const { return {}; }
 
@@ -115,6 +117,8 @@ namespace GpuCounters::detail
 	std::unique_ptr<Backend> MakeGpaD3D11Backend();
 	/// GPUPerfAPI's Vulkan backend on DXVK's device (AMD GPUs; with the render graph), or null.
 	std::unique_ptr<Backend> MakeGpaVulkanBackend(const DxvkOrgInteropDeviceInfo& a_info, void* a_dxvkModule, org::GraphHost& a_host);
+	/// Intel's driver counters (VK_KHR_performance_query) on the native Vulkan device.
+	std::unique_ptr<Backend> MakeIntelVulkanBackend(const DxvkOrgInteropDeviceInfo& a_info, void* a_dxvkModule, org::GraphHost& a_host);
 	/// DXVK's physical device's PCI vendor (0: unknown).
 	std::uint32_t VulkanVendor(const DxvkOrgInteropDeviceInfo& a_info);
 	/// Before the game creates its D3D11 device (InstallEarlyHooks, after DXVK loaded): GPUPerfAPI must be initialized before

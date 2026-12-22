@@ -199,7 +199,9 @@ script that steers the game from outside races the frames.
 4. **CPU:** `[profile]` runs Tracy or AMD uProf over a marked window ([Profiling](../../tools/cs-test/README.md#profiling)).
    `--set cs.stall_probe=true` with `stall-walk` and `stall.py` finds single long frames.
 5. **GPU:** [Nsight Perf](./nsight-perf.md) for counters per pass on NVIDIA. On AMD take an RGP profile and read it with
-   [tools/rgp](../../tools/rgp/README.md).
+   [tools/rgp](../../tools/rgp/README.md). On Intel, turn on the "Intel GPU capture" setting (or `CS_INTEL_GPU_CAPTURE=1`): a
+   diagnostic capture's `intel/passes.csv` then has the driver's counters per pass, and the log each pipeline's SIMD width and
+   scratch memory.
 6. **Uneven motion at a good frame rate:** `smooth.py`, `judder.py` and [tools/pacing](../../tools/pacing/README.md).
    From a user, a diagnostic capture's `motion/` folder ([the bundle](./diagnostic-capture.md#the-bundle)).
 

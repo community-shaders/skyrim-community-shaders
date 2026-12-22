@@ -161,7 +161,7 @@ namespace GpuCounters
 
 		bool IsTimeMetric(const MetricRequest& a_metric)
 		{
-			return a_metric.name == "gpu__time_duration" || a_metric.name == "GPUTime";
+			return a_metric.name == "gpu__time_duration" || a_metric.name == "GPUTime" || a_metric.name == "GpuTime";
 		}
 
 		bool NameMatches(std::string_view a_filter, std::string_view a_name)
@@ -375,7 +375,7 @@ namespace GpuCounters
 			return Switches::Value(("CS_NVPERF_" + suffix).c_str());
 		}
 
-		constexpr std::uint32_t kVendorAmd = 0x1002, kVendorNvidia = 0x10DE;
+		constexpr std::uint32_t kVendorAmd = 0x1002, kVendorNvidia = 0x10DE, kVendorIntel = 0x8086;
 
 		// The D3D11 device's adapter vendor (0: unknown).
 		std::uint32_t D3D11Vendor()
@@ -687,6 +687,12 @@ namespace GpuCounters
 		return NvPerfDefaultMetrics();
 	}
 
+	std::vector<CounterInfo> Counters()
+	{
+		const auto* backend = g_backend.load(std::memory_order_acquire);
+		return backend ? backend->Counters() : std::vector<CounterInfo>{};
+	}
+
 	void BeforeDeviceCreation()
 	{
 		GpaBeforeDeviceCreation(DxvkLoader::IsLoaded() ? ::GetModuleHandleW(L"dxvk_d3d11.dll") : nullptr);
@@ -717,9 +723,11 @@ namespace GpuCounters
 
 	void RegisterVulkanDevice(const DxvkOrgInteropDeviceInfo& a_info, void* a_dxvkModule, org::GraphHost& a_host)
 	{
-		// Nsight Perf on NVIDIA, GPUPerfAPI on AMD, by DXVK's physical device.
+		// Nsight Perf on NVIDIA, GPUPerfAPI on AMD, the driver's counters on Intel, by the physical device.
 		const std::uint32_t vendor = VulkanVendor(a_info);
-		auto backend = vendor == kVendorAmd ? MakeGpaVulkanBackend(a_info, a_dxvkModule, a_host) : MakeNvPerfVulkanBackend(a_info, a_dxvkModule, a_host);
+		auto backend = vendor == kVendorAmd   ? MakeGpaVulkanBackend(a_info, a_dxvkModule, a_host) :
+		               vendor == kVendorIntel ? MakeIntelVulkanBackend(a_info, a_dxvkModule, a_host) :
+		                                        MakeNvPerfVulkanBackend(a_info, a_dxvkModule, a_host);
 		if (!backend)
 			return;
 		auto& profiler = Get();
@@ -737,6 +745,11 @@ namespace GpuCounters
 	{
 		static const bool requested = !Split(Switch("RANGES")).empty() || Trace::EnvironmentRequested();
 		return requested;
+	}
+
+	bool DriverCountersRequested()
+	{
+		return Switches::On("CS_INTEL_GPU_CAPTURE") || EnvironmentRequested();
 	}
 
 	bool RequestCapture(const CaptureConfiguration& a_configuration, std::uint64_t& a_captureId, std::string& a_error)

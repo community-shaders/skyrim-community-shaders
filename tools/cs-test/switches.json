@@ -1527,6 +1527,16 @@
 			"description": "<frames>: a world's end holds back what it lets go of on the frame lane, and the scene it took from the post, for that many render frames, so the late orders the holder table's settle check guards happen every run (src/Snapshot/Holders.h)"
 		},
 		{
+			"name": "CS_INTEL_GPU_CAPTURE",
+			"key": "",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1 or 0, over the menu's Intel GPU capture setting: the native Vulkan device is made with the Intel driver's performance counters, each pipeline's SIMD width and scratch memory go to the log, and a diagnostic capture gets every pass's counters in intel/ (Diagnostics/Sections/IntelPanel.h)"
+		},
+		{
 			"name": "CS_INTERIOR_SUN_WINDOWS",
 			"key": "",
 			"type": "bool",
