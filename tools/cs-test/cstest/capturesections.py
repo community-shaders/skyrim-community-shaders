@@ -41,9 +41,12 @@ def check_run(harness, run_dir):
     capture = newest_capture(run_dir)
     if not capture:
         return {"checked": True, "failures": ["capture_sections: the run kept no capture"]}
-    with zipfile.ZipFile(capture) as archive:
-        manifests = [n for n in archive.namelist() if n.endswith("/manifest.json") and n.count("/") == 1]
-        if not manifests:
-            return {"checked": True, "capture": capture.name, "failures": [f"capture_sections: {capture.name} has no manifest"]}
-        sections = json.loads(archive.read(manifests[0])).get("sections", {})
+    try:
+        with zipfile.ZipFile(capture) as archive:
+            manifests = [n for n in archive.namelist() if n.endswith("/manifest.json") and n.count("/") == 1]
+            if not manifests:
+                return {"checked": True, "capture": capture.name, "failures": [f"capture_sections: {capture.name} has no manifest"]}
+            sections = json.loads(archive.read(manifests[0])).get("sections", {})
+    except zipfile.BadZipFile:
+        return {"checked": True, "capture": capture.name, "failures": [f"capture_sections: {capture.name} is not whole: the game ended before it was written"]}
     return {"checked": True, "capture": capture.name, "failures": failures_of(expect, sections)}

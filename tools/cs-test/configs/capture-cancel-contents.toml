@@ -54,7 +54,7 @@ do = "capture-check"
 at = "previous"
 frames = 10
 do = "capture-cancel"
-arg = "section=screen/"
+arg = "section=frame/contents"
 
 [[steps]]
 at = "previous"
@@ -67,7 +67,7 @@ do = "capture-check"
 at = "previous"
 frames = 10
 do = "capture-cancel"
-arg = "section=screen/:15"
+arg = "section=frame/contents:60"
 
 [[steps]]
 at = "previous"

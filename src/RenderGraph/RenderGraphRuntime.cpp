@@ -18,7 +18,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Frame/FrameDriver.h"
-#include "RenderGraph/PassSizes.h"
+#include "RenderGraph/Frame/SizeHistory.h"
 #include "RenderGraph/ShaderHazards.h"
 
 namespace
@@ -308,8 +308,6 @@ bool RenderGraphRuntime::Initialize()
 	attempted = true;
 	// OMS's programs read CS's shader folder, backend, compiler and defines through it, before any program loads.
 	RenderGraph::Programs::InstallEnvironment();
-	// A kept recording tells its sizes only while it is made.
-	RenderGraph::PassSizes::Install();
 	org::capture::SetLogging(true);
 	org::capture::SetStampSource([]() noexcept {
 		const auto render = RenderGraph::Frame::SizeHistory::Render(), display = RenderGraph::Frame::SizeHistory::Display();

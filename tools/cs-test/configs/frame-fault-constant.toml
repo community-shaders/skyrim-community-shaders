@@ -1,0 +1,10 @@
+# frame-fault with a wrong constant: SSGI's ambient occlusion has the exponent 64 (CS_TEST_PASS_FAULT). No value gives it away, so the
+# trace of the screenshot's middle pixel must only pass through SSGI, with the values there.
+# Compose it: native-vulkan+frame-fault-constant, native-d3d12+frame-fault-constant.
+extends = ["surface-capture"]
+
+[env]
+CS_TEST_PASS_FAULT = "ssgi-constant"
+
+[expect.capture_trace]
+through = "cs.ssgi.*"

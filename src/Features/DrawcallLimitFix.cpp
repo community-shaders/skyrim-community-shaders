@@ -77,7 +77,6 @@
 #include "SceneRenderer/Handoff/ShadowViews.h"
 #include "SceneRenderer/Settings/Toggles.h"
 #include "SceneRenderer/Render/Snapshot/ViewBatches.h"
-#include "DrawcallLimitFix/Diagnostics/ReplayCapture/ReplayCapture.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
 #include "SceneRenderer/Scene/Coordinator/Coordinator.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
@@ -369,8 +368,6 @@ void DrawcallLimitFix::Reset()
 	// Every Present, menus included. The coordinator's queues hold references to attached subtrees and must not grow while the world is not rendered.
 	if (!installed)
 		return;
-	// A pass capture's dump, before the frame's end retires what it drew with (CS_DCLF_CAPTURE).
-	DCLF::ReplayCapture::OnFrameEnd();
 	{
 		SceneRenderer::RenderThreadBudget::Hook budget(SceneRenderer::RenderThreadBudget::Site::Present);
 		SceneRenderer::FrameDriver::Get().EndFrame();

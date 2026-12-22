@@ -90,7 +90,9 @@ arg = "1"
 
 [[steps]]
 at = "previous"
-frames = 200
+frames = 10
+wait = "capture-done"
+wait_s = 120
 do = "exit"
 
 [expect]

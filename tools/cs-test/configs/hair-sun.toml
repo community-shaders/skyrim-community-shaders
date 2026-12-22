@@ -119,7 +119,7 @@ arg = "3"
 # The capture writes its folders on a worker after its three seconds, and packaging takes a while.
 [[steps]]
 at = "previous"
-frames = 1
+frames = 10
+wait = "capture-done"
+wait_s = 120
 do = "exit"
-wait = "elapsed"
-wait_s = 40
