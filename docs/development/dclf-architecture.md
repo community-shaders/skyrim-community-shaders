@@ -1926,7 +1926,7 @@ the draw's object index):
 
 Records are absolute: `Lighting.hlsl` and `Utility.hlsl` subtract the drawing view's `CameraPosAdjust` (c40) and
 `CameraPreviousPosAdjust` (c41) as `BonesPivot`/`PreviousBonesPivot`, `precise`. That is why one set of rows serves every view, and
-why no build reads the eye. Palettes are eye-relative like World, so the shader pivot is zero.
+why no build reads the eye. Palettes are absolute too, so the pivot comes off each bone before the blend.
 
 **Main pass** (`SceneRenderer/Gpu/Pipelines/DrawPipelines.h`, `kDrawPush*`):
 -   **per draw:** twenty-four push words (`kDrawPushWords`, all of them the Constant argument: the sequence's bytes 4-99): the
@@ -2605,7 +2605,7 @@ Any `NiSkinInstance`'s geometry - creatures, effects, LOD trees, the first-perso
 Core keeps the path.
 -   **DCLF runs no skeleton.** The engine's `NiSkinInstance::boneMatrices` palette (three float4 rows a bone, world space, refreshed
     once a frame by `FUN_140e4ff90`, the previous palette beside it) is sampled by FrameValues into the frame's palettes (t122,
-    `SceneRenderer/EngineAccess/SkinPalettes.h`), eye-relative. The record carries `boneOffset` / `previousBoneOffset` / `boneRows`
+    `SceneRenderer/EngineAccess/SkinPalettes.h`), as it is: absolute. The record carries `boneOffset` / `previousBoneOffset` / `boneRows`
     (`kObjectPaletteBlock`).
 -   A skinned draw binds the partition's own TriShape (`partition->buffData`), not `geometry->rendererData`.
 -   Partitions by LOD level: [Skin LOD partitions](#skin-lod-partitions).
