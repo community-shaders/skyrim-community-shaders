@@ -693,6 +693,7 @@ namespace SceneRenderer
 		job.viewBatches = viewBatches;
 		job.forwardRows = std::exchange(forwardRows, nullptr);
 		job.lastScattered = lastScattered;
+		job.changesReady = s.changesReady = s.changesWanted ? std::make_shared<OnceGate>() : nullptr;
 		// The adopted set's versions, which the frame's draws read and the job writes. Adoption came at the frame's Begin.
 		s.targets.assign(kFrameValueBuffers + s.registeredCount, {});
 		IndirectDraws::Get().AdoptedFrameValues(s.targets);
@@ -898,6 +899,7 @@ namespace SceneRenderer
 			s.renderPalettes.reset();
 			s.renderShading.reset();
 			s.renderNewest.reset();
+			s.drawnChanges.rows = nullptr;
 		}
 		s.RetireFieldOwners();
 	}

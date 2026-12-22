@@ -90,6 +90,7 @@ namespace SceneRenderer
 		renderPalettes.reset();
 		renderShading.reset();
 		renderNewest.reset();
+		drawnChanges.rows = nullptr;
 		const std::uint64_t copiedBefore = probedAt ? CopiedBytes(drawn.rows, drawn.palettes, drawn.shading) : 0;
 		const std::uint64_t runsBefore = runs.load(std::memory_order_relaxed), bytesBefore = bytes.load(std::memory_order_relaxed);
 		// It reads only sampled rows and render-side state, never the engine.
@@ -161,6 +162,8 @@ namespace SceneRenderer
 			if (a_job.latePlan)
 				BuildLateRows(a_job);
 			EndStep(Step::Late);
+			// Before the rows are sent: what waits for this goes on while they are, and the GPU waits for them anyway.
+			FollowChanges(a_job);
 			Upload(a_job);
 			if (heldFields.empty())
 				settledSample.store(drawn.applied, std::memory_order_release);
@@ -169,6 +172,7 @@ namespace SceneRenderer
 		} catch (const std::exception& e) {
 			if (failures++ == 0)
 				logger::error("[DCLF] frame values {} failed: {}; the frame draws the rows its buffers held", a_job.seq, e.what());
+			LoseChanges(a_job);
 		}
 		// A failed job may not have published the frame's CullFrame. Recorders of its forward draws wait for the culls it starts.
 		Direct::SettleCullFrame(a_job.cullPromise);

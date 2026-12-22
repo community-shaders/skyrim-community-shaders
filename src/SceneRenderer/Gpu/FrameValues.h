@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <optional>
@@ -33,6 +34,7 @@ namespace RenderGraph
 
 namespace SceneRenderer
 {
+	class DrawnChanges;
 	struct FrameGlobals;
 	struct BindlessPlacement;
 
@@ -272,6 +274,11 @@ namespace SceneRenderer
 		const org::async::KeptChunks<PaletteRow>* PalettesIfDone() const;
 		/** @brief Render thread. The shading rows, likewise. */
 		const org::async::KeptChunks<BindlessShading>* ShadingIfDone() const;
+		/**
+		 * @brief Render thread, after Kick. Runs a_then once the render's rows are final, with which of them changed: at once, or on the
+		 * upload job's thread before it sends them, so a_then has to be short. The calls come in the order of the uploads. Nothing waits.
+		 */
+		void AfterValues(std::function<void(const DrawnChanges&)> a_then);
 		/**
 		 * @brief Diagnostics, render thread, once RowsIfDone gave rows. A slot the render's upload drew blended (presentation interpolation):
 		 * its newest sample's world (3x4, row-major), which is what the engine holds; null for a slot drawn as sampled. The first call asks
