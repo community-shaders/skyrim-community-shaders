@@ -9,6 +9,7 @@
 #include "SceneRenderer/Api/Feature.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -49,6 +50,11 @@ namespace DCLF::Features::FirstPerson
 	void DepthDrawPoint(bool a_controlDriven);
 	void ExecuteDepth(const Api::ViewPointContext& a_context);
 	void ExecuteColour();
+	/**
+	 * @brief Render thread, after ExecuteDepth. The camera this frame's first-person depth was drawn with: the view projection by rows, with the
+	 * frame's jitter, around the eye. a_depthRange: the largest depth of its viewport. False when the frame drew none.
+	 */
+	bool DrawnCamera(std::array<float, 16>& a_viewProj, RE::NiPoint3& a_eye, float& a_depthRange);
 	/**
 	 * @brief Main::RenderFirstPersonView's draw point (its first-person accumulator render): the colour epoch. The
 	 * driver's RenderFirstPersonView calls it. Render thread.

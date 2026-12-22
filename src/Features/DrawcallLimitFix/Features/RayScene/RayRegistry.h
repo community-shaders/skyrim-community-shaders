@@ -58,8 +58,12 @@ namespace DCLF::Features::RayScene
 		std::uint32_t streamFirst = 0;                  // its vertices in the second vertex stream
 		std::uint32_t streamCount = 0;                  // 0: the positions are in the vertex buffers
 		std::uint32_t vertexCount = 0, indexCount = 0;  // of all buffers, and of all parts
+		bool sways = false;                             // the wind moves its vertices (RayDeformCS.hlsl)
+		bool lowers = false;                            // LOD land: it is lowered around the loaded cells
 		std::vector<SkinVertices> vertices;
 		std::vector<SkinPart> parts;
+		/** @brief Whether only the wind moves it. Past the wind's reach the mesh it shares with others is exact, and it needs no structure. */
+		bool OnlySways() const { return sways && !boneRows && !streamCount; }
 		bool operator==(const Skin&) const = default;
 	};
 
@@ -86,10 +90,17 @@ namespace DCLF::Features::RayScene
 		std::uint32_t material = 0;    // DCLF's material slot, kMaterial* flags, and the alpha threshold in the top byte
 		std::uint32_t fadeRoot = ~0u;  // the object's root in the fade rows, ~0u for none
 		float fadeDistance = 0.0f;     // where the object is gone (SceneTables::fadeDistance), 0 for nowhere
+		std::uint32_t swaying = 0;     // the geometry's index plus one of a rigid tree's own structure, for while it has one. Or 0.
 		bool operator==(const SlotRow&) const = default;
 	};
-	static_assert(sizeof(SlotRow) == 16);
-	inline constexpr std::uint32_t kRowGeometryMask = 0x00FFFFFFu;
+	static_assert(sizeof(SlotRow) == 20);
+	inline constexpr std::uint32_t kRowGeometryMask = 0x000FFFFFu;
+	inline constexpr std::uint32_t kRowSurfaceShift = 20, kRowSurfaceMask = 7u << kRowSurfaceShift;  // Surface
+	inline constexpr std::uint32_t kRowEffect = 1u << 23;                                            // its material row is laid out as an effect's
+	inline constexpr std::uint32_t kRowSeeThrough = 1u << 24;                                        // blended
+	inline constexpr std::uint32_t kRowAdds = 1u << 25;                                              // blended, and it only adds light
+	inline constexpr std::uint32_t kRowLodLand = 1u << 26;
+	inline constexpr std::uint32_t kRowSways = 1u << 27;
 	inline constexpr std::uint32_t kRowObjectLod = 1u << 28;
 	inline constexpr std::uint32_t kRowFading = 1u << 29;  // drawn blended while it fades
 	inline constexpr std::uint32_t kRowCutout = 1u << 30;
@@ -102,7 +113,7 @@ namespace DCLF::Features::RayScene
 	struct MeshRow
 	{
 		RenderGraph::BufferRef vertices, indices;  // of the first index, or of the whole index buffer when there are several ranges
-		std::uint32_t layout = 0;                  // bytes: the vertex stride, the texture coordinates' offset, the colour's offset, or kNoAttribute
+		std::uint32_t layout = 0;                  // bytes: the vertex stride, the texture coordinates' offset, the colour's offset, or kNoAttribute. Then kLayoutNormalShift.
 		std::uint32_t ranges = 0;                  // Geometry::rangeTable
 		std::uint32_t pad[2] = {};
 		bool operator==(const MeshRow&) const = default;
@@ -110,6 +121,8 @@ namespace DCLF::Features::RayScene
 	static_assert(sizeof(MeshRow) == 32);
 	inline constexpr std::uint32_t kNoAttribute = 0xFF;
 	inline constexpr std::uint32_t kMeshDeformed = 1u << 24;  // in layout: the buffers and the positions are in RayScene::Parts
+	inline constexpr std::uint32_t kLayoutNormalShift = 25;   // in layout: the normal's offset in 32-bit words, or 0 for none
+	inline constexpr std::uint32_t kLayoutNormalMask = 0x1Fu << kLayoutNormalShift;
 	/** @brief MeshRow::layout of a vertex buffer. */
 	std::uint32_t VertexLayoutOf(std::uint64_t a_vertexDesc, std::uint32_t a_stride);
 
@@ -125,6 +138,7 @@ namespace DCLF::Features::RayScene
 	static_assert(sizeof(PartRow) == 32);
 	/** @brief The most distinct geometries. The address table is made for this many. */
 	inline constexpr std::uint32_t kMaxGeometries = 1u << 17;
+	static_assert(kMaxGeometries <= kRowGeometryMask && static_cast<std::uint32_t>(Surface::Count) <= 8);
 	/** @brief The most ranges of all geometries that have several, and of one. */
 	inline constexpr std::uint32_t kMaxRanges = 1u << 16, kMaxGeometryRanges = 1u << 14;
 	/** @brief The most partitions of all deformed objects. */

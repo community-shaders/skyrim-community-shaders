@@ -1,0 +1,163 @@
+# Trees and LOD land in the ray scene. A forest beside Riverwood in the wind: in every one of 60 frames after each other, rays must find leaves where
+# the raster drew them. Then a view from high above it, over the ground of cells that are not loaded.
+# Compose it: native-vulkan+ray-scene-trees, native-d3d12+ray-scene-trees.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "call"
+arg = "rayscene.verify=sway:66:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "forest"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 9000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 330"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "call"
+arg = "rayscene.verify=land:99.4"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "land"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["forest", "land"]
+log = ["[RayScene] VERIFY PASS sway", "[RayScene] VERIFY PASS land"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

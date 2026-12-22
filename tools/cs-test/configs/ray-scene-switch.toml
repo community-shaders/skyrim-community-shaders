@@ -107,7 +107,7 @@ arg = "player.setangle z 0"
 at = "previous"
 frames = 300
 do = "call"
-arg = "rayscene.verify=static:50"
+arg = "rayscene.verify=static:80"
 
 [[steps]]
 at = "previous"
@@ -126,7 +126,7 @@ arg = "000D9A27"
 at = "previous"
 frames = 150
 do = "call"
-arg = "rayscene.verify=static:50"
+arg = "rayscene.verify=static:80"
 
 [[steps]]
 at = "previous"
@@ -170,7 +170,7 @@ arg = "player.setangle z 0"
 at = "previous"
 frames = 300
 do = "call"
-arg = "rayscene.verify=static:50"
+arg = "rayscene.verify=static:80"
 
 [[steps]]
 at = "previous"
@@ -189,7 +189,7 @@ arg = "000EC855"
 at = "previous"
 frames = 150
 do = "call"
-arg = "rayscene.verify=static:50"
+arg = "rayscene.verify=static:80"
 
 [[steps]]
 at = "previous"
@@ -233,7 +233,7 @@ arg = "player.setangle z 0"
 at = "previous"
 frames = 300
 do = "call"
-arg = "rayscene.verify=static:50"
+arg = "rayscene.verify=static:80"
 
 [[steps]]
 at = "previous"
@@ -252,7 +252,7 @@ arg = "000EC857"
 at = "previous"
 frames = 150
 do = "call"
-arg = "rayscene.verify=static:50"
+arg = "rayscene.verify=static:80"
 
 [[steps]]
 at = "previous"
@@ -271,7 +271,7 @@ arg = "player.setangle x 0"
 at = "previous"
 frames = 120
 do = "call"
-arg = "rayscene.verify=static:20"
+arg = "rayscene.verify=static:75"
 
 [[steps]]
 at = "previous"

@@ -56,7 +56,7 @@ arg = "player.setangle x 25"
 at = "previous"
 frames = 240
 do = "call"
-arg = "rayscene.verify=static:65"
+arg = "rayscene.verify=static:95"
 
 [[steps]]
 at = "previous"
@@ -69,21 +69,21 @@ arg = "player.placeatme 12eb6 40 250 0"
 at = "previous"
 frames = 20
 do = "call"
-arg = "rayscene.verify=movers:60"
+arg = "rayscene.verify=movers:95"
 
 [[steps]]
 at = "previous"
 frames = 1
 wait = "rayscene"
 do = "call"
-arg = "rayscene.verify=movers:60"
+arg = "rayscene.verify=movers:95"
 
 [[steps]]
 at = "previous"
 frames = 1
 wait = "rayscene"
 do = "call"
-arg = "rayscene.verify=movers:60"
+arg = "rayscene.verify=movers:95"
 
 [[steps]]
 at = "previous"

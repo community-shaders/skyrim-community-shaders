@@ -1,7 +1,7 @@
 # The ray scene
 
-The ray scene is a ray tracing acceleration structure of the opaque world that DCLF draws: one bottom level structure per distinct
-mesh and per deformed object (a skin or a face), and one top level structure with an instance per object slot. Passes inside and outside DCLF can trace it (see Tracing it). It exists only on the native path, on devices with acceleration
+The ray scene is a ray tracing acceleration structure of the world that DCLF draws: one bottom level structure per distinct
+mesh and per deformed object (a skin, a face, a tree in the wind, LOD land), and one top level structure with an instance per object slot. Passes inside and outside DCLF can trace it (see Tracing it). It exists only on the native path, on devices with acceleration
 structures and ray queries, and only when switched on (`CS_DCLF_RAY_SCENE`). It lives in
 `src/Features/DrawcallLimitFix/Features/RayScene/`, with its shaders in the matching folder of the feature's shaders.
 
@@ -10,12 +10,31 @@ scene in exactly the state DCLF draws it in.
 
 ## What is in it
 
-`RayEligibility.cpp` decides from the tables alone. An object is held when the main view draws it as an opaque mesh: no
-decals, blended surfaces or water, no particles, swaying trees or LOD land (their vertex shaders move the
-vertices), and only meshes in the geometry pool. The first rule that refuses an
-object names the reason, which `ray-scene-census` counts.
+`RayEligibility.cpp` decides from the tables alone, and only takes meshes in the geometry pool. It says which kind of surface an object is
+(`Surface`). Each kind has its own bits in the instance mask, so a ray says what it looks for:
 
-Water is left out for the same reason as blended surfaces: it shows what is behind it, and the depth pass does not draw it.
+| Kind | Mask | What it is |
+| --- | --- | --- |
+| solid | `0x01`, with holes `0x02` | what the opaque depth pass draws. `kRaySceneAll` is both, and the default. |
+| effects | `0x04` | effects that are blended or alpha tested: glows, light beams, webs, mist |
+| blended | `0x08` | Lighting surfaces that blend or refract: glass, ice, ghosts, hair |
+| water | `0x10` | water planes, flat: the waves are only in its normals |
+| shadow-only | `0x20` | what no camera draws: the player's body in first person, with its textures, and casters that are only in shadow maps, without any |
+| first person | `0x40` | the arms and what they hold. They are placed for the first-person camera, whose field of view is another. |
+| grass | `0x80` | only with `CS_DCLF_RAY_SCENE_GRASS`. See Grass below. |
+
+A ray that names none of the later kinds finds exactly the solid ones. The agreement check fails when a default ray hits anything else.
+
+A blended surface or an effect is hit wherever its opacity is above 1/255, or above its own alpha reference if it has one. The opacity is the texture's alpha times the
+material's and, where the material uses it, the vertices'. To look through it, a consumer blends what `RayScene_SurfaceAt` gives and traces on from there.
+
+**What is left out**, and what a consumer loses. The first rule that refuses an object names the reason, which `ray-scene-census` counts:
+
+- **Decals.** They lie on another surface at the same depth, so a ray would hit one or the other by chance. A hit's colour therefore lacks what the raster lays over
+  the surface: rugs, blood, roads, moss.
+- **Particles.** Fire, smoke and falling snow are missing in reflections. A particle system is one object whose quads turn to the camera, and a busy place has up
+  to about 300. Holding them would need quads turned towards the ray, made again every frame.
+- **Blended parts of the first person**, such as spells in the hands, and shadow-only casters with holes.
 
 **Switch nodes** need nothing of their own either. The CPU decides: a child under a switch node is a member of the scene only while every
 switch above it selects it (`Coordinator::SwitchSelects`), so the child that is switched off has no slot.
@@ -23,8 +42,9 @@ switch above it selects it (`Coordinator::SwitchSelects`), so the child that is 
 **Fades.** The instance shader makes the depth pass's decision (`FadedOut` in `RayInstancesCS.hlsl`, `StampFrustum` in `BuildDrawsCS.hlsl`):
 
 1. A fade root that was in view last frame has a verdict from `FadeStateCS`. The object is in the ray scene if the root is drawn.
+   A root that came into view this frame has the verdict of its seed, as in the depth pass.
 2. Out of view nothing steps a root, so its verdict says nothing. A root whose fade amount is 0 is hidden at any distance (object LOD that
-   loaded cells cover). Otherwise the object is in the ray scene up to its own fade-out distance from the main camera.
+   loaded cells cover, references that wait for their LOD to go). Otherwise the object is in the ray scene up to its own fade-out distance from the main camera.
 
 An object that is partly faded is there whole, because a ray has no partial cover. DCLF gives such an object a blended pipeline while it
 fades, so the registry tells it from a blended surface by a feature bit (`kFeatureFading`). The raster draws it after the opaque depth,
@@ -42,10 +62,15 @@ door or a dropped shield is where the raster has it.
 hit on it is only a candidate, and has mask bit `0x02` where solid objects have `0x01`. The tracing shader looks up the alpha
 (`Common/RayScene.hlsli`). It does the raster's test in a shorter form: the engine scales the alpha reference by the same material alpha
 and fade that the pixel shader multiplies in, so both cancel and the texture's alpha, times the vertices' where the material uses it, is
-compared with the material's threshold. Effects with an alpha test are left out, because their shader mixes the alpha from more than
-the texture. A cutout whose texture is not loaded has an inactive instance and is counted as waiting.
+compared with the material's threshold. A tree's vertex alpha is how far the wind moves it, so it is left out. A cutout whose texture is not loaded has an inactive instance and is counted as waiting.
 
-**Deformed objects** are skins, and faces and other dynamic shapes whose positions DCLF uploads to its second vertex stream. Each has a
+**Trees and plants** sway. The deform pass moves their vertices as their vertex shader does, with this frame's wind (`TreeWind`). A rigid one has a structure of its own only
+while the wind reaches it. Farther out the wind moves nothing, and its instance uses the mesh that all trees of the kind share.
+
+**LOD land** is lowered around the loaded cells, so that it does not show through them. The deform pass does the same, and poses it again only when the loaded cells
+change.
+
+**Deformed objects** are these, and skins, and faces and other dynamic shapes whose positions DCLF uploads to its second vertex stream. Each has a
 structure of its own. See Deformed objects below. The mesh's own vertices still give the texture coordinates, so skinned cutouts work like others.
 A dynamic shape that DCLF does not upload is refused as `second vertex stream`.
 
@@ -124,17 +149,38 @@ and `RayScene_FetchTriangle` reads it.
 A structure must be whole before its first refit. So every run builds a new one again, and sends its address again, until the GPU finished a run that
 did. A run that is dropped leaves nothing to clean up.
 
-One run takes up to 4 million triangles: those without a structure first, then the nearest. The rest keep their last pose and are counted as late.
+One run takes up to 4 million triangles: those without a structure first, then the nearest. The rest keep their last pose and are counted as late. A dense forest
+has more than that, because every skinned tree is refit too, but what is late there is far away.
 Deformed objects have their own pages. A quarter of the budget is kept for them, and they get up to half where the other structures leave room. When their
 pages are full, the farthest give way to nearer ones that wait. Only one that would take a quarter of the budget alone is left out.
 
 **The pose is as fresh as the palette.** The engine animates the actors that DCLF's views see, so an actor that none of them sees can be in an old pose, in
 the ray scene as in the frame values.
 
+### Grass
+
+`CS_DCLF_RAY_SCENE_GRASS=<radius>` puts the grass around the eye into the ray scene (`RayGrass.cpp`). It is off by default. Grass is not in the object slots: `ray-scene.grass` goes over
+the instances of the grass draw family's tables on the GPU, after `ray-scene.instances`, and appends one instance per cluster within the radius. `CS_DCLF_RAY_SCENE_GRASS_MOST` (32,768) limits
+them. When there are more, whole rings are left out, the farthest first, so the choice does not flicker.
+
+There is one structure per grass mesh, a few hundred kilobytes in all. A cluster's instance names a `RaySceneObject` that its bucket shares, past the object slots, so
+`RaySceneHit::Object` is no object slot there. Check the kind before looking one up.
+
+Grass is approximate. It stands as planted: wind and Grass Collision are left out, and so is the thinning with distance. The full mesh is used at every distance.
+
+### Tree LOD
+
+The game's tree LOD is crossed planes that stand in for the trees of cells that are not loaded. A LOD generator can put those trees into the object LOD instead, and then there is
+nothing here. `ray-scene.tree-lod` (`RayTreeLod.cpp`) works like the grass pass: a structure per mesh (`MeshSet`, which both use), and an instance for each tree the engine shows,
+from the tables the tree LOD draws read. All of them are in the scene, at any distance.
+
+The raster writes their depth like any cutout, so a default ray finds them, with `kRaySceneObjectTreeLod` in the object's flags. `RaySceneHit::Object` is a row that the trees
+of a mesh share. They stand where the raster has them, but Tree Wind does not bend them. Their light is baked into the texture, and their normals say nothing about the tree.
+
 ### Instances and the top level structure
 
 Every frame rewrites all instances from the same placements the depth pass draws with, relative to an anchor (the eye's 4096-unit
-cell), and builds the top level structure from scratch. Instance `i` is object slot `i`. Rays must be given relative to
+cell), and builds the top level structure from scratch. Instance `i` is object slot `i`, and has it as its instance ID. Rays must be given relative to
 `FrameRow::anchor`.
 
 The same dispatch writes `RayScene::Objects`: per object slot, all a hit needs (`ObjectRow`): where the triangles are, their layout, the
@@ -192,10 +238,20 @@ In the shader (DXC only, `CS_ORG_BINDLESS`), `Common/RayScene.hlsli` has:
 | --- | --- |
 | `RayScene_Load(index)` | the frame's anchor and indices |
 | `RayScene_ToAnchor(scene, world)` | a world position as rays need it |
-| `RayScene_Trace(scene, ray, flags, spread, hit)` | the nearest hit, with the alpha test |
-| `RayScene_Occluded(scene, ray, flags, spread)` | whether anything is in the way, with the alpha test. It stops at the first hit. |
+| `RayScene_Trace(scene, ray, flags, [mask,] spread, hit)` | the nearest hit, with the alpha test |
+| `RayScene_Occluded(scene, ray, flags, [mask,] spread)` | whether anything is in the way, with the alpha test. It stops at the first hit. |
 | `RayScene_TraceOpaque(scene, ray, flags, mask, hit)` | the nearest hit without texture lookups. The mask leaves cutouts out or takes them as solid. |
-| `RayScene_Object`, `RayScene_FetchTriangle`, `RayScene_Interpolate` | what was hit: positions, texture coordinates, material. A triangle is named by the hit's range and primitive. |
+| `RayScene_SurfaceAt(scene, ray, hit, width)` | what was hit: its kind, flags, colour, opacity, normal, texture coordinates and material slot |
+| `RayScene_Object`, `RayScene_FetchTriangle`, `RayScene_Interpolate` | the parts of that. A triangle is named by the hit's range and primitive. |
+
+A mask is any of `kRaySceneAll`, `kRaySceneEffects`, `kRaySceneBlended`, `kRaySceneWater`, `kRaySceneShadowOnly`, `kRaySceneFirstPerson` and `kRaySceneGrass`.
+
+`RayScene_SurfaceAt` does not know everything:
+
+- The normal is the vertices', or the triangle's where they have none. A skin has only the triangle's, because nothing keeps its turned normals. The normal map is named in
+  `RaySceneObject` but not applied.
+- The colour is the colour texture as stored. The other layers of a landscape, vertex colours, tints, and decals are not in it.
+- An effect's shader changes the opacity further (falloff, soft edges, its palette), which only its material knows.
 
 `spread` is the ray's width per unit of distance. The alpha test picks the mip whose texels are that wide at the hit. **A ray asks texture
 streaming for nothing**: a surface that only rays see keeps the mips it has, and its cutout edges are as coarse as those.
@@ -210,9 +266,9 @@ every pixel of one frame's finished opaque depth and prints one `[RayScene] VERI
   object that should have been left out. The limit is 200 pixels at 1080p. The first eight are logged with their object slot.
 - **edge**: like bvhFront, but a neighbouring pixel has that surface, so the two only disagree about a silhouette.
 - **alphaEdge**: the two disagree at a cutout, and its alpha within a texel or a mip of there is on both sides of the reference. At most 2% of
-  the surface pixels may be like that.
+  the surface pixels may be like that, and 5% of those of trees on top.
 - **fading**: the ray hit an object that is fading, in front of what the raster drew. The raster blends it in later, so its pixels say nothing.
-- **rasterOnly**: the raster has something the ray scene leaves out, such as trees, terrain LOD and blended hair.
+- **rasterOnly**: the raster has something a default ray does not find, such as grass, the first person's arms and the core of blended hair.
 - **skinEdge**: the edge pixels whose ray hit a deformed object.
 
 It also fails when any shown instance has no structure (`missing`), and when any structure is not built or not compacted.
@@ -220,11 +276,17 @@ It also fails when any shown instance has no structure (`missing`), and when any
 a ray hits one, with nothing of the raster in front, must match.
 `rayscene.verify=walk:<percent>` also runs in the next frame, and is for a camera that moves through changing object LOD. It needs object
 LOD in view, shapes with several ranges, and ranges that changed since the world began, and it fails if a change left an object without any
-structure. Its limit for `alphaEdge` is 4%, because at that distance a tree's needles are smaller than a pixel. The match share says little there
-(terrain LOD and swaying trees are left out): what fails with stale ranges is `bvhFront`.
+structure. Its limit for `alphaEdge` is 4%, because at that distance a tree's needles are smaller than a pixel. What fails with stale ranges is `bvhFront`.
 `rayscene.verify=skins:<percent>:<frames>` checks that many frames after each other, without a gap, and prints the worst: of the pixels where a ray hits a
 deformed object, with nothing of the raster in front, the share must match. `fading` pixels don't count. It also fails when an object has an old pose or no structure. The share of
 every frame is logged. A frame that never reached the GPU has no picture to compare; the log counts them, and more than one in ten fail the check.
+`rayscene.verify=sway:<percent>:<frames>` does the same for trees and plants. An old pose does not fail it, because a forest can have more triangles than a run takes: the share says
+what that does. It is well under 100% in a forest, where most tree pixels are edges of leaves smaller than a pixel.
+`rayscene.verify=land:<percent>` needs LOD land in at least 5% of the picture, and judges the share of its pixels that match.
+`rayscene.verify=tree-lod:<percent>` needs tree LOD in at least 0.5% of the picture, and judges its pixels likewise. Its trees are a few pixels wide, so most of what does not match is an edge. Every check allows 10% of them in front of the raster, on their own count.
+`rayscene.verify=<kind>:<percent>` with `blended`, `effects`, `water`, `shadow-only`, `first-person` or `grass` sends a second ray through every pixel that looks for that kind alone. The kind must cover
+that share of the picture, and 99.9% of its hits must be where the object's placement puts the triangle that was hit. The opaque depth has the first person's arms, so 99% of
+their hits must also be at that depth, from the first-person camera. Grass must be within 24 units of the depth in 65% of its pixels: the wind moves it in the raster.
 `rayscene.verify=budget:<percent>` is for runs with a small budget: it expects structures to be left out and checks the match within
 1024 units of the eye instead.
 
@@ -239,6 +301,10 @@ for the same tiles, within 2%.
 | `ray-scene-alpha` | plants close to the camera | `ray-scene-skip-alpha` |
 | `ray-scene-movers` | shields that fall and roll | `ray-scene-late-movers` |
 | `ray-scene-skins` | a fight, 60 frames after each other | `ray-scene-late-skins` |
+| `ray-scene-trees` | a forest in the wind, 60 frames after each other, then LOD land from above | `ray-scene-other-wind`, `ray-scene-high-land` |
+| `ray-scene-surfaces` | water, effects, blended surfaces, the first person's arms and hidden body | `ray-scene-solid-surfaces`, `ray-scene-shifted-surfaces` |
+| `ray-scene-grass` | a meadow | `ray-scene-shifted` |
+| `ray-scene-tree-lod` | the game's far trees, from above | `ray-scene-shifted` |
 | `ray-scene-lod` | a flight over cells that load, so the object LOD's ranges change | `ray-scene-keep-ranges` |
 | `ray-scene-switch` | plants before and after they are harvested | |
 | `ray-scene-fades` | a city with short fade-out distances, where half of the objects are gone | `ray-scene-skip-fades` |

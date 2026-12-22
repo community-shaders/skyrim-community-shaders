@@ -1,5 +1,6 @@
 #include "Features/DrawcallLimitFix/Features/RayScene/RayRegistry.h"
 
+#include "Features/DrawcallLimitFix/Features/Effects/EffectConstants.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "SceneRenderer/Extensions/PayloadProducts.h"
 #include "SceneRenderer/Extensions/RootStates.h"
@@ -27,7 +28,7 @@ namespace DCLF::Features::RayScene
 		/** @brief How a_slot's vertices are made. Its partitions of the same vertex buffer share the positions. */
 		Skin SkinOf(const SceneTables& a_tables, std::uint32_t a_slot)
 		{
-			Skin skin{ .slot = a_slot };
+			Skin skin{ .slot = a_slot, .sways = Sways(a_tables, a_slot), .lowers = IsLodLand(a_tables, a_slot) };
 			if (BlendsBones(a_tables, a_slot)) {
 				skin.boneOffset = a_tables.boneOffset[a_slot];
 				skin.boneRows = a_tables.boneRows[a_slot];
@@ -77,13 +78,19 @@ namespace DCLF::Features::RayScene
 		{
 			using Technique = SIE::ShaderCache::LightingShaderTechniques;
 			const auto& object = a_tables.objects[a_slot];
+			if (object.flags & kObjectNoBindings)
+				return 0;
 			const auto& pipeline = a_tables.pipelines[object.pipelineIndex];
-			std::uint32_t material = (object.materialIndex & kMaterialSlotMask) | (((object.flags >> kObjectAlphaThresholdShift) & 0xFFu) << kMaterialThresholdShift);
-			// As Lighting.hlsl's TestedAlpha: the object LOD's colour is no opacity.
+			// A blended surface without a threshold is there where it is not invisible.
+			const std::uint32_t threshold = SeeThrough(a_tables, a_slot) && !(object.flags & kObjectAlphaTest) ? 1u : (object.flags >> kObjectAlphaThresholdShift) & 0xFFu;
+			std::uint32_t material = (object.materialIndex & kMaterialSlotMask) | (threshold << kMaterialThresholdShift);
+			if ((pipeline.rasterFlags & kRasterEffect) && (pipeline.vertexDescriptor & Effects::EffectFlag::Vc))
+				material |= kMaterialVertexAlpha;
+			// As Lighting.hlsl's TestedAlpha: the vertices of the object LOD have no opacity, and a tree's say how far the wind moves them.
 			const auto technique = static_cast<Technique>((pipeline.vertexDescriptor >> 24) & 0x3F);
 			const bool lighting = !(pipeline.rasterFlags & (kRasterEffect | kRasterParticleShader));
 			if (lighting && (pipeline.vertexDescriptor & static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC)) && technique != Technique::LODObjects &&
-				technique != Technique::LODObjectHD)
+				technique != Technique::LODObjectHD && technique != Technique::TreeAnim)
 				material |= kMaterialVertexAlpha;
 			return material;
 		}
@@ -147,11 +154,11 @@ namespace DCLF::Features::RayScene
 			std::vector<IndexRange> ranges;  // KeyOf's, reused
 			bool changed = false;            // since the last scene
 
-			/** @brief The index of a_slot's geometry, with a_slot as a user. None when there is no number or no place for its ranges. */
-			std::optional<std::uint32_t> Acquire(const SceneTables& a_tables, std::uint32_t a_slot)
+			/** @brief The index of a_slot's geometry, with a_slot as a user. None when there is no number or no place for its ranges. a_own: one that no other object shares. */
+			std::optional<std::uint32_t> Acquire(const SceneTables& a_tables, std::uint32_t a_slot, bool a_own = false)
 			{
-				const auto key = KeyOf(a_tables, a_slot, ranges);
-				if (SwitchEnabled(keepRangesSwitch))
+				const auto key = a_own ? OwnKeyOf(a_tables, a_slot, ranges) : KeyOf(a_tables, a_slot, ranges);
+				if (!a_own && SwitchEnabled(keepRangesSwitch))
 					if (const std::uint32_t held = rows[a_slot].geometry & kRowGeometryMask; held && geometries[held - 1]->key.SameBuffers(key)) {
 						rangeChanges += geometries[held - 1]->key != key ? 1 : 0;
 						++users[held - 1];
@@ -290,8 +297,21 @@ namespace DCLF::Features::RayScene
 					if (index) {
 						const auto& object = a_tables.objects[a_slot];
 						row.geometry = *index + 1;
-						if (a_tables.pipelines[object.pipelineIndex].rasterFlags & kRasterTwoSided)
-							row.geometry |= kRowTwoSided;
+						row.geometry |= static_cast<std::uint32_t>(SurfaceOf(a_tables, a_slot)) << kRowSurfaceShift;
+						if (object.flags & kObjectNoBindings) {
+							if (object.flags & kObjectTwoSided)
+								row.geometry |= kRowTwoSided;
+						} else {
+							const auto& pipeline = a_tables.pipelines[object.pipelineIndex];
+							if (pipeline.rasterFlags & kRasterTwoSided)
+								row.geometry |= kRowTwoSided;
+							if (pipeline.rasterFlags & kRasterEffect)
+								row.geometry |= kRowEffect;
+							if (SeeThrough(a_tables, a_slot))
+								row.geometry |= kRowSeeThrough;
+							if ((pipeline.rasterFlags & kRasterEffect) && (pipeline.pixelDescriptor & Effects::EffectFlag::AddBlend))
+								row.geometry |= kRowAdds;
+						}
 						if (object.flags & kObjectAlphaTest)
 							row.geometry |= kRowCutout;
 						row.material = MaterialOf(a_tables, a_slot);
@@ -299,6 +319,10 @@ namespace DCLF::Features::RayScene
 							row.geometry |= kRowFading;
 						if (IsObjectLod(a_tables, a_slot))
 							row.geometry |= kRowObjectLod;
+						if (IsLodLand(a_tables, a_slot))
+							row.geometry |= kRowLodLand;
+						if (Sways(a_tables, a_slot))
+							row.geometry |= kRowSways;
 						row.fadeRoot = a_slot < a_objectRoots.size() ? a_objectRoots[a_slot] : ~0u;
 						if ((object.flags & kObjectFadeTest) && a_tables.hasFadeNode[a_slot])
 							row.fadeDistance = a_tables.fadeDistance[a_slot];
@@ -310,6 +334,12 @@ namespace DCLF::Features::RayScene
 						place(*index);
 						if (geometries[*index]->deformed)
 							FollowSkin(a_tables, a_slot, *index);
+						else if (Sways(a_tables, a_slot))
+							if (const auto own = Acquire(a_tables, a_slot, true)) {
+								row.swaying = *own + 1;
+								place(*own);
+								FollowSkin(a_tables, a_slot, *own);
+							}
 						// The pool moves a stand-in's buffers with the object's: they are the same.
 						if (const auto at = standIns.find(a_slot); at != standIns.end() && geometries[at->second]->key.SameBuffers(geometries[*index]->key))
 							place(at->second);
@@ -318,6 +348,8 @@ namespace DCLF::Features::RayScene
 				SetVerdict(a_slot, verdict);
 				const SlotRow before = std::exchange(rows[a_slot], row);
 				Replace(a_slot, before, row);
+				if (before.swaying)
+					Release(before.swaying - 1);
 				changed |= before != row;
 			}
 
@@ -325,7 +357,10 @@ namespace DCLF::Features::RayScene
 			{
 				for (std::size_t slot = a_slots; slot < rows.size(); ++slot) {
 					SetVerdict(static_cast<std::uint32_t>(slot), kFreeSlot);
-					Replace(static_cast<std::uint32_t>(slot), std::exchange(rows[slot], {}), {});
+					const SlotRow before = std::exchange(rows[slot], {});
+					Replace(static_cast<std::uint32_t>(slot), before, {});
+					if (before.swaying)
+						Release(before.swaying - 1);
 				}
 				changed |= rows.size() != a_slots;
 				rows.resize(a_slots);
@@ -412,8 +447,9 @@ namespace DCLF::Features::RayScene
 		const auto offsetOf = [&](std::uint32_t a_attribute) {
 			return (a_vertexDesc >> (44 + a_attribute)) & 1 ? static_cast<std::uint32_t>((a_vertexDesc >> (4 * a_attribute + 4)) & 0xF) * 4 : kNoAttribute;
 		};
-		constexpr std::uint32_t kTexcoord = 1, kColour = 5;
-		return (a_stride & 0xFF) | (offsetOf(kTexcoord) << 8) | (offsetOf(kColour) << 16);
+		constexpr std::uint32_t kTexcoord = 1, kNormal = 3, kColour = 5;
+		const std::uint32_t normal = offsetOf(kNormal);
+		return (a_stride & 0xFF) | (offsetOf(kTexcoord) << 8) | (offsetOf(kColour) << 16) | (normal != kNoAttribute ? normal / 4 << kLayoutNormalShift : 0u);
 	}
 
 	void RegisterRegistry(Api::InstallContext& a_context, void (*a_install)(std::shared_ptr<const void> a_scene))

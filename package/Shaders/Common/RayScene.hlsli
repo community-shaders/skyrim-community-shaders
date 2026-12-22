@@ -17,6 +17,10 @@
 // The mip follows from the ray's width at the hit (RayScene_Lod), and the sampler keeps it within the mips the texture has loaded.
 // A ray never asks texture streaming for more: a surface only rays see keeps the mips it has.
 //
+// A ray finds solid surfaces, with or without holes, unless it asks for others by their mask: blended surfaces, effects, water, what only
+// shadow maps draw, and the first person's arms. A blended surface or an effect is hit where its opacity is above nothing, and
+// RayScene_SurfaceAt gives the opacity there. To see through it, trace on from the hit. RaySceneObject::Flags says which kind an object is.
+//
 // Only the native path has ray queries, so this file builds with DXC alone.
 
 #if defined(CS_ORG_BINDLESS)
@@ -26,7 +30,46 @@
 // Instance masks.
 static const uint kRaySceneOpaque = 0x01;
 static const uint kRaySceneCutout = 0x02;
-static const uint kRaySceneAll = kRaySceneOpaque | kRaySceneCutout;
+static const uint kRaySceneAll = kRaySceneOpaque | kRaySceneCutout;  // of the solid surfaces
+static const uint kRaySceneEffects = 0x04;
+static const uint kRaySceneBlended = 0x08;
+static const uint kRaySceneWater = 0x10;
+static const uint kRaySceneShadowOnly = 0x20;   // the player's body in first person
+static const uint kRaySceneFirstPerson = 0x40;  // placed for the first-person camera, whose field of view is another
+static const uint kRaySceneGrass = 0x80;        // around the eye, as planted: the wind does not move it here. Only with CS_DCLF_RAY_SCENE_GRASS.
+
+// The kinds of surface: Surface in RayEligibility.h.
+static const uint kRaySceneSurfaceSolid = 0;
+static const uint kRaySceneSurfaceBlended = 1;
+static const uint kRaySceneSurfaceEffect = 2;
+static const uint kRaySceneSurfaceWater = 3;
+static const uint kRaySceneSurfaceShadowOnly = 4;
+static const uint kRaySceneSurfaceFirstPerson = 5;
+static const uint kRaySceneSurfaceGrass = 6;
+
+// RaySceneObject::Geometry of grass and of tree LOD: this, and the mesh's slot.
+static const uint kRaySceneGrassGeometry = 0x100000, kRaySceneTreeLodGeometry = 0x200000;
+
+// The instance mask that finds a kind of surface.
+uint RayScene_MaskOf(uint a_surface)
+{
+	switch (a_surface) {
+	case kRaySceneSurfaceBlended:
+		return kRaySceneBlended;
+	case kRaySceneSurfaceEffect:
+		return kRaySceneEffects;
+	case kRaySceneSurfaceWater:
+		return kRaySceneWater;
+	case kRaySceneSurfaceShadowOnly:
+		return kRaySceneShadowOnly;
+	case kRaySceneSurfaceFirstPerson:
+		return kRaySceneFirstPerson;
+	case kRaySceneSurfaceGrass:
+		return kRaySceneGrass;
+	default:
+		return kRaySceneAll;
+	}
+}
 
 // The first words of RayScene::Frame. Must match FrameRow in RayStructures.h.
 struct RaySceneFrame
@@ -50,6 +93,7 @@ struct RaySceneObject
 	uint2 Vertices, Indices;  // refs (Common/DeviceRef.hlsli). The indices are 16-bit, from the object's first,
 							  // or from the index buffer's start with several ranges.
 	uint Layout;              // bytes: the vertex stride, the texture coordinates' offset, the colour's offset. 0xFF: it has none.
+							  // Bits 25-29: the normal's offset in 32-bit words, or 0.
 							  // With kRaySceneLayoutDeformed the refs and the bytes are in the object's parts instead.
 	uint Flags;               // kRaySceneObject*
 	uint Texture, Sampler;    // of the colour texture, in the descriptor heaps
@@ -59,6 +103,9 @@ struct RaySceneObject
 	uint Material;  // DCLF's material slot
 	uint Ranges;    // where the frame's Ranges have this object's, plus one. 0: its triangles are one range.
 					// Of a deformed object, where the frame's Parts have its partitions, plus one.
+	float Opacity;                // of the material. 1 for a surface that is not blended
+	uint Normal, NormalSampler;  // of the normal map, or 0: effects, water and shadow casters have none here
+	uint Padding;
 };
 static const uint kRaySceneLayoutDeformed = 1u << 24;
 
@@ -75,16 +122,24 @@ static const uint kRaySceneObjectVertexAlpha = 1u << 1;
 static const uint kRaySceneObjectMoving = 1u << 2;
 static const uint kRaySceneObjectFading = 1u << 3;    // the raster draws it blended while it fades. A ray sees it whole.
 static const uint kRaySceneObjectLod = 1u << 4;       // a shape of the object LOD, which stands in for cells that are not loaded
-static const uint kRaySceneObjectDeformed = 1u << 5;  // a skin or a face, with a pose of its own
+static const uint kRaySceneObjectDeformed = 1u << 5;  // its positions are its own: a skin, a face, a tree in the wind, or LOD land
+static const uint kRaySceneObjectSways = 1u << 6;     // a tree or a plant
+static const uint kRaySceneObjectLodLand = 1u << 7;   // the ground of cells that are not loaded
+static const uint kRaySceneObjectSurfaceShift = 8;      // 3 bits: kRaySceneSurface*
+static const uint kRaySceneObjectSeeThrough = 1u << 11;  // blended over what is behind it
+static const uint kRaySceneObjectAdds = 1u << 12;        // blended, and it only adds light
+static const uint kRaySceneObjectTreeLod = 1u << 13;     // crossed planes of the tree LOD, for the trees of cells that are not loaded. No wind moves them here.
+uint RayScene_SurfaceKind(RaySceneObject a_object) { return (a_object.Flags >> kRaySceneObjectSurfaceShift) & 7; }
 
 struct RaySceneHit
 {
-	uint Object;     // slot
+	uint Object;     // slot. Of grass and tree LOD, a row that many share, past the object slots (RaySceneFrame::ObjectCount).
 	uint Range;      // of the object's index ranges
 	uint Primitive;  // triangle of that range
 	float2 Bary;     // weights of the triangle's second and third vertex
 	float T;
 	bool FrontFace;
+	float3x4 ToWorld;  // from the mesh's space to the rays'
 };
 
 struct RaySceneTriangle
@@ -92,6 +147,7 @@ struct RaySceneTriangle
 	float3 Position[3];  // in the mesh's space
 	float2 Uv[3];        // as the colour texture is sampled
 	float Alpha[3];      // of the vertices, 1 where the material does not use it
+	float3 Normal[3];    // in the mesh's space. 0 where the mesh has none, and for a skin, whose bones turn them
 };
 
 RaySceneFrame RayScene_Load(uint a_frameIndex)
@@ -146,6 +202,7 @@ RaySceneTriangle RayScene_FetchTriangle(RaySceneFrame a_scene, RaySceneObject a_
 		StructuredBuffer<uint> ranges = ResourceDescriptorHeap[a_scene.Ranges];
 		first += ranges[a_object.Ranges - 1 + a_range];
 	}
+	const uint normalAt = ((a_object.Layout >> 25) & 0x1F) * 4;
 	const uint stride = a_object.Layout & 0xFF, uvAt = (a_object.Layout >> 8) & 0xFF, colourAt = (a_object.Layout >> 16) & 0xFF;
 	RaySceneTriangle triangle_;
 	[unroll] for (uint i = 0; i < 3; ++i)
@@ -164,6 +221,11 @@ RaySceneTriangle RayScene_FetchTriangle(RaySceneFrame a_scene, RaySceneObject a_
 			uv = float2(f16tof32(packed & 0xFFFF), f16tof32(packed >> 16));
 		}
 		triangle_.Uv[i] = uv * a_object.Texcoord.zw + a_object.Texcoord.xy;
+		triangle_.Normal[i] = 0.0f;
+		if (normalAt != 0) {
+			const uint packed = DeviceLoad(uint, DeviceRefAdd(vertex_, normalAt));
+			triangle_.Normal[i] = float3(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF) / 255.0f * 2.0f - 1.0f;
+		}
 		triangle_.Alpha[i] = 1.0f;
 		if ((a_object.Flags & kRaySceneObjectVertexAlpha) && colourAt != 0xFF)
 			triangle_.Alpha[i] = (DeviceLoad(uint, DeviceRefAdd(vertex_, colourAt)) >> 24) / 255.0f;
@@ -210,27 +272,29 @@ bool RayScene_Covers(RaySceneFrame a_scene, uint a_slot, uint a_range, uint a_pr
 	return RayScene_AlphaMargin(object, triangle_, a_bary, lod, 0.0f) >= 0.0f;
 }
 
-// The nearest hit. a_flags takes the culling flags; objects drawn two-sided are never culled. a_spread is the ray's width per unit of
-// distance: a pixel's angle for a camera's ray, more for a rough reflection or a diffuse bounce.
-bool RayScene_Trace(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, float a_spread, out RaySceneHit a_hit)
+// The nearest hit. a_flags takes the culling flags; objects drawn two-sided are never culled. a_mask is what the ray looks for: any of
+// kRaySceneAll, kRaySceneEffects and so on. a_spread is the ray's width per unit of distance: a pixel's angle for a camera's ray, more
+// for a rough reflection or a diffuse bounce.
+bool RayScene_Trace(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, uint a_mask, float a_spread, out RaySceneHit a_hit)
 {
 	RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[a_scene.Tlas];
 	RayQuery<RAY_FLAG_NONE> query;
-	query.TraceRayInline(tlas, a_flags, kRaySceneAll, a_ray);
+	query.TraceRayInline(tlas, a_flags, a_mask, a_ray);
 	while (query.Proceed())
 		if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-			RayScene_Covers(a_scene, query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
+			RayScene_Covers(a_scene, query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
 				a_spread * query.CandidateTriangleRayT()))
 			query.CommitNonOpaqueTriangleHit();
 	a_hit = (RaySceneHit)0;
 	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 		return false;
-	a_hit.Object = query.CommittedInstanceIndex();
+	a_hit.Object = query.CommittedInstanceID();
 	a_hit.Range = query.CommittedGeometryIndex();
 	a_hit.Primitive = query.CommittedPrimitiveIndex();
 	a_hit.Bary = query.CommittedTriangleBarycentrics();
 	a_hit.T = query.CommittedRayT();
 	a_hit.FrontFace = query.CommittedTriangleFrontFace();
+	a_hit.ToWorld = query.CommittedObjectToWorld3x4();
 	return true;
 }
 
@@ -245,27 +309,77 @@ bool RayScene_TraceOpaque(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, ui
 	a_hit = (RaySceneHit)0;
 	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 		return false;
-	a_hit.Object = query.CommittedInstanceIndex();
+	a_hit.Object = query.CommittedInstanceID();
 	a_hit.Range = query.CommittedGeometryIndex();
 	a_hit.Primitive = query.CommittedPrimitiveIndex();
 	a_hit.Bary = query.CommittedTriangleBarycentrics();
 	a_hit.T = query.CommittedRayT();
 	a_hit.FrontFace = query.CommittedTriangleFrontFace();
+	a_hit.ToWorld = query.CommittedObjectToWorld3x4();
 	return true;
 }
 
-// Whether anything is in the way. It stops at the first hit, so it is cheaper than RayScene_Trace.
-bool RayScene_Occluded(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, float a_spread)
+// Whether anything a_mask names is in the way. It stops at the first hit, so it is cheaper than RayScene_Trace.
+bool RayScene_Occluded(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, uint a_mask, float a_spread)
 {
 	RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[a_scene.Tlas];
 	RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-	query.TraceRayInline(tlas, a_flags, kRaySceneAll, a_ray);
+	query.TraceRayInline(tlas, a_flags, a_mask, a_ray);
 	while (query.Proceed())
 		if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-			RayScene_Covers(a_scene, query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
+			RayScene_Covers(a_scene, query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
 				a_spread * query.CandidateTriangleRayT()))
 			query.CommitNonOpaqueTriangleHit();
 	return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
+// Both, for solid surfaces.
+bool RayScene_Trace(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, float a_spread, out RaySceneHit a_hit) { return RayScene_Trace(a_scene, a_ray, a_flags, kRaySceneAll, a_spread, a_hit); }
+bool RayScene_Occluded(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, float a_spread) { return RayScene_Occluded(a_scene, a_ray, a_flags, kRaySceneAll, a_spread); }
+
+// What a hit's surface is like, as far as the ray scene knows. The rest of the material is in DCLF's row of RaySceneObject::Material.
+struct RaySceneSurface
+{
+	uint Kind;               // kRaySceneSurface*
+	uint Flags;              // kRaySceneObject*
+	uint Material;           // DCLF's material slot
+	float3 Colour;           // the colour texture's, as stored. 1 without one. A landscape's other layers are not in it.
+	float Opacity;           // 1 where it hides what is behind it. An effect's shader may change it further.
+	float3 Normal;           // of the vertices, or of the triangle where they have none. On the side the ray came from. No normal map.
+	float3 TriangleNormal;   // likewise
+	float2 Uv;
+	float Lod;               // the mip Colour is from
+};
+
+// a_width is the ray's width at the hit: its spread times the distance.
+RaySceneSurface RayScene_SurfaceAt(RaySceneFrame a_scene, RayDesc a_ray, RaySceneHit a_hit, float a_width)
+{
+	const RaySceneObject object = RayScene_Object(a_scene, a_hit.Object);
+	const RaySceneTriangle triangle_ = RayScene_FetchTriangle(a_scene, object, a_hit.Range, a_hit.Primitive);
+	RaySceneSurface surface = (RaySceneSurface)0;
+	surface.Kind = RayScene_SurfaceKind(object);
+	surface.Flags = object.Flags;
+	surface.Material = object.Material;
+	surface.Uv = RayScene_Interpolate(triangle_.Uv, a_hit.Bary);
+	surface.Colour = 1.0f;
+	surface.Opacity = object.Opacity;
+	if (object.Texture != 0) {
+		surface.Lod = RayScene_Lod(triangle_, a_hit.ToWorld, RayScene_TextureSize(object), a_width);
+		Texture2D<float4> colour = ResourceDescriptorHeap[NonUniformResourceIndex(object.Texture)];
+		SamplerState sampler_ = SamplerDescriptorHeap[NonUniformResourceIndex(object.Sampler)];
+		const float4 texel = colour.SampleLevel(sampler_, surface.Uv, surface.Lod);
+		surface.Colour = texel.xyz;
+		if (object.Flags & kRaySceneObjectSeeThrough)
+			surface.Opacity *= texel.w * RayScene_Interpolate(triangle_.Alpha, a_hit.Bary);
+	}
+	const float3 a = mul((float3x3)a_hit.ToWorld, triangle_.Position[1] - triangle_.Position[0]);
+	const float3 b = mul((float3x3)a_hit.ToWorld, triangle_.Position[2] - triangle_.Position[0]);
+	const float3 across = cross(a, b);
+	surface.TriangleNormal = across / max(length(across), 1.0e-20f) * (dot(across, a_ray.Direction) > 0.0f ? -1.0f : 1.0f);
+	const float3 smooth = mul((float3x3)a_hit.ToWorld, triangle_.Normal[0] * (1.0f - a_hit.Bary.x - a_hit.Bary.y) + triangle_.Normal[1] * a_hit.Bary.x + triangle_.Normal[2] * a_hit.Bary.y);
+	const float size = length(smooth);
+	surface.Normal = size > 1.0e-6f ? smooth / size * (a_hit.FrontFace ? 1.0f : -1.0f) : surface.TriangleNormal;
+	return surface;
 }
 
 #endif  // CS_ORG_BINDLESS

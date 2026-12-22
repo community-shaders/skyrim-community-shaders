@@ -79,6 +79,18 @@ namespace DCLF::Features::FirstPerson
 			draws.SetViewDepthRange(gView, *REL::Relocation<float*>{ REL::Offset(a_controlDriven ? kFarDepthRangeControlDriven : kFarDepthRange) });
 	}
 
+	bool DrawnCamera(std::array<float, 16>& a_viewProj, RE::NiPoint3& a_eye, float& a_depthRange)
+	{
+		const auto& f = FrameState();
+		if (f.depthFrame != Scene::FrameView::Get().SceneStep())
+			return false;
+		// ViewProj of VS_PerFrame.
+		std::memcpy(a_viewProj.data(), f.perFrame.data() + 8 * 16, sizeof(a_viewProj));
+		a_eye = f.eye;
+		a_depthRange = IndirectDraws::Get().ViewDepthRange(gView);
+		return true;
+	}
+
 	void ExecuteDepth(const Api::ViewPointContext&)
 	{
 		DCLF_ZONE("CS.DCLF.ExecuteFirstPersonDepth");
