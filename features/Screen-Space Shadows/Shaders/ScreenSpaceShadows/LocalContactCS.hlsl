@@ -110,18 +110,10 @@ float4 RayPoint(float4 clipStart, float4 clipEnd, float t)
 	return lerp(clipStart, clipEnd, t * (0.5 + 0.5 * t));
 }
 
-// Nearest view depth on screen around the centre, covering at least half the extent to every side.
-float NearestSceneZ(float2 center, float extent)
+// Nearest view depth in the pyramid texel over a pixel.
+float NearestSceneZ(float2 pixel, uint level)
 {
-	// 2x2 texels at least as wide as the extent
-	uint level = min(uint(ceil(log2(max(extent / PYRAMID_TEXEL, 1.0)))), NearestDepthMips - 1u);
-	int2 base = int2(floor(center / (PYRAMID_TEXEL * float(1u << level)) - 0.5));
-	int2 last = int2((uint2(RenderSize()) - 1u) / (uint(PYRAMID_TEXEL) << level));
-	int2 a = clamp(base, 0, last);
-	int2 b = clamp(base + 1, 0, last);
-	float2 nearest = min(float2(NearestDepth.Load(int3(a, level)), NearestDepth.Load(int3(b, level))),
-		float2(NearestDepth.Load(int3(a.x, b.y, level)), NearestDepth.Load(int3(b.x, a.y, level))));
-	return SharedData::GetScreenDepth(min(nearest.x, nearest.y));
+	return SharedData::GetScreenDepth(NearestDepth.Load(int3(uint2(clamp(pixel, 0.0, RenderSize() - 1.0)) / (uint(PYRAMID_TEXEL) << level), level)));
 }
 
 // Returns 1 when the ray from origin (already off the surface) to target is blocked.
@@ -149,6 +141,8 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	float previousDelta = -1.0;
 	float previousSceneZ = clipStart.w;
 	bool skipped = false;
+	uint previousLevel = 0xFFFFFFFFu;
+	float previousNearestZ = 0.0;
 	float4 segmentStart = clipStart;
 	[loop] for (uint i = 0; i < segments; i++)
 	{
@@ -162,7 +156,15 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 		float extentPixels = max(extent.x, extent.y);
 
 		// Skip segments that stay in front of everything they cross on screen, so thin occluders cannot fall between samples.
-		if (max(segmentStart.w, segmentEnd.w) - NearestSceneZ(0.5 * (startPixel + endPixel), extentPixels) <= MinGap(segmentEnd.w)) {
+		// The texels under both ends are at least as wide as the segment, so they cover it but for a cut corner.
+		uint level = min(uint(ceil(log2(max(extentPixels / PYRAMID_TEXEL, 1.0)))), NearestDepthMips - 1u);
+		if (level != previousLevel)
+			previousNearestZ = NearestSceneZ(startPixel, level);
+		float nearestZ = NearestSceneZ(endPixel, level);
+		bool clear = max(segmentStart.w, segmentEnd.w) - min(previousNearestZ, nearestZ) <= MinGap(segmentEnd.w);
+		previousLevel = level;
+		previousNearestZ = nearestZ;
+		if (clear) {
 			skipped = true;
 			segmentStart = segmentEnd;
 			continue;
