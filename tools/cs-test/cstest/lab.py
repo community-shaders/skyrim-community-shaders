@@ -199,6 +199,8 @@ def mirror(src_root, dst_root, exclude=excluded, log=print, exact=False, on_chan
         for path in old:
             try:
                 os.unlink(path)
+            except FileNotFoundError:
+                pass  # another process's temporary file, gone since the listing
             except OSError as error:
                 raise LabError(f"cannot delete {path} ({error}): a running game has it open") from error
 
