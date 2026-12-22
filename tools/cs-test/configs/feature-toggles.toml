@@ -1,0 +1,630 @@
+# Every feature with an on/off setting, turned on, off and on again in one session as the menu's widgets write it (cs-ui setting,
+# the CS menu open), one after the other. What a feature makes again on its second start must reach the frame as its first did:
+# an import that changes outside the frame's adoption point is fatal. The shot shows the world with all of them on.
+# Compose it: native-vulkan+feature-toggles, native-d3d12+feature-toggles. feature-toggles-post does Post Processing's effects.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "cs-menu"
+arg = "open"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting PhysicalSky.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting PhysicalSky.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ProceduralSun.enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ProceduralSun.enabled=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ProceduralSun.enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ProceduralAurora.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ProceduralAurora.Enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ProceduralAurora.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting AtmosphericOptics.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting AtmosphericOptics.Enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting AtmosphericOptics.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ViewAtmosphere.enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ViewAtmosphere.enabled=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ViewAtmosphere.enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedHorizon.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedHorizon.Enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedHorizon.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExponentialHeightFog.enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExponentialHeightFog.enabled=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExponentialHeightFog.enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExponentialHeightFog.volumetricFogEnabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExponentialHeightFog.volumetricFogEnabled=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExponentialHeightFog.volumetricFogEnabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ImageBasedLighting.EnableIBL=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ImageBasedLighting.EnableIBL=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ImageBasedLighting.EnableIBL=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LinearLighting.enableACEScg=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LinearLighting.enableACEScg=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LinearLighting.enableACEScg=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.Enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableGI=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableGI=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableGI=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableTemporalDenoiser=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableTemporalDenoiser=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableTemporalDenoiser=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceShadows.Enable=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceShadows.Enable=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ScreenSpaceShadows.Enable=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting VolumetricLighting.ExteriorEnabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting VolumetricLighting.ExteriorEnabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting VolumetricLighting.ExteriorEnabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting SkySync.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting SkySync.Enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting SkySync.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainBlending.Enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainBlending.Enabled=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainBlending.Enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainShadows.EnableTerrainShadow=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainShadows.EnableTerrainShadow=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainShadows.EnableTerrainShadow=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting DynamicCubemaps.EnabledSSR=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting DynamicCubemaps.EnabledSSR=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting DynamicCubemaps.EnabledSSR=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting SubsurfaceScattering.EnableCharacterLighting=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting SubsurfaceScattering.EnableCharacterLighting=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting SubsurfaceScattering.EnableCharacterLighting=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting Skin.EnableSkin=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting Skin.EnableSkin=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting Skin.EnableSkin=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting HairSpecular.Enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting HairSpecular.Enabled=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting HairSpecular.Enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting WetnessEffects.EnableWetnessEffects=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting WetnessEffects.EnableWetnessEffects=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting WetnessEffects.EnableWetnessEffects=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting GrassCollision.EnableGrassCollision=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting GrassCollision.EnableGrassCollision=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting GrassCollision.EnableGrassCollision=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting GrassOptimizations.EnableOcclusionCulling=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting GrassOptimizations.EnableOcclusionCulling=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting GrassOptimizations.EnableOcclusionCulling=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TreeWind.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TreeWind.Enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TreeWind.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting Wind.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting Wind.Enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting Wind.Enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LightLimitFix.EnableParticleLights=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LightLimitFix.EnableParticleLights=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LightLimitFix.EnableParticleLights=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LightLimitFix.EnableLightsVisualisation=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LightLimitFix.EnableLightsVisualisation=false"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting LightLimitFix.EnableLightsVisualisation=true"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedMaterials.EnableParallax=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedMaterials.EnableParallax=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedMaterials.EnableParallax=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedMaterials.EnableTerrain=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedMaterials.EnableTerrain=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting ExtendedMaterials.EnableTerrain=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainVariation.enableMeshSupport=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainVariation.enableMeshSupport=0"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-ui"
+arg = "setting TerrainVariation.enableMeshSupport=1"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "cs-menu"
+arg = "close"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["after"]
+no_log = ["has no setting '", ", not a ", "no feature '"]   # a key that the settings do not have
