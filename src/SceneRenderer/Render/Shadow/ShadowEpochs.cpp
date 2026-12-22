@@ -18,6 +18,7 @@
 #include "SceneRenderer/Render/Resources/FrameRecords.h"
 #include "SceneRenderer/Shading/FrameGlobals.h"
 #include "SceneRenderer/Observe/DrawEvents.h"
+#include "Diagnostics/History/History.h"
 #include "Utils/Zones.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
@@ -664,6 +665,8 @@ namespace SceneRenderer
 		const auto start = std::chrono::steady_clock::now();
 		auto notReady = [&](ShadowNotReady a_reason) {
 			shadowStats.notReady += static_cast<std::uint32_t>(pending.size());
+			if (!pending.empty())
+				Diagnostics::History::Note(Diagnostics::History::Kind::Skipped, "scene shadow views", fmt::format("{} views: {}", pending.size(), kShadowNotReadyNames[static_cast<std::size_t>(a_reason)]));
 			shadowStats.notReadyReasons[static_cast<std::size_t>(a_reason)] += static_cast<std::uint32_t>(pending.size());
 			pending.clear();
 			return mapsNotDrawn(0);

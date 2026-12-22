@@ -1,5 +1,6 @@
 #include "RenderGraph/Frame/SizeHistory.h"
 
+#include "Diagnostics/History/History.h"
 #include "Globals.h"
 #include "State.h"
 
@@ -45,6 +46,7 @@ namespace RenderGraph::Frame::SizeHistory
 
 	void Note(std::string_view a_variable, std::string a_change, std::string_view a_writer)
 	{
+		Diagnostics::History::Note(Diagnostics::History::Kind::Size, a_variable, fmt::format("{} ({})", a_change, a_writer));
 		const auto now = std::chrono::steady_clock::now();
 		const auto frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
 		auto& state = Get();

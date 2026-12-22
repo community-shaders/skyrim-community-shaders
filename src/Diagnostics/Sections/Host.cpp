@@ -5,6 +5,7 @@
 #include "RadeonPanel.h"
 
 #include "Diagnostics/Capture/Capture.h"
+#include "Diagnostics/History/History.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -94,6 +95,7 @@ namespace Diagnostics::Sections
 	void OnPresent()
 	{
 		++presents;
+		History::OnPresent();
 		Capture::OnPresent();
 		ReleaseFrameCapture();
 	}
@@ -109,5 +111,6 @@ namespace Diagnostics::Sections
 		RegisterEnvironment();
 		Radeon::Register();
 		RegisterLogs();
+		History::Register();
 	}
 }

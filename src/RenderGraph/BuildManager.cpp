@@ -1,5 +1,6 @@
 #include "RenderGraph/BuildManager.h"
 
+#include "Diagnostics/History/History.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/CensusWindow.h"
 #include "RenderGraph/Frame/BoundaryCheck.h"
@@ -26,11 +27,16 @@ namespace RenderGraph
 				a_body(a_context);
 			}
 
-			void Attached(std::string_view a_epoch) override { Frame::Boundary::NoteAttach(a_epoch); }
+			void Attached(std::string_view a_epoch) override
+			{
+				Frame::Boundary::NoteAttach(a_epoch);
+				Diagnostics::History::Note(Diagnostics::History::Kind::Build, "attached", a_epoch);
+			}
 
 			void Refused(org::services::BuildRefusalSite a_site, std::string_view a_reason) override
 			{
 				Frame::Boundary::NoteRefusal(SiteName(a_site), a_reason);
+				Diagnostics::History::Note(Diagnostics::History::Kind::Build, "refused", fmt::format("{}: {}", SiteName(a_site), a_reason));
 			}
 
 		private:
@@ -79,6 +85,8 @@ namespace RenderGraph
 		a_desc.steadyStateName = "first world frame";
 		a_desc.observer = &Observer();
 		a_desc.log = [](org::services::BuildLogLevel a_level, std::string_view a_line) {
+			if (a_level != org::services::BuildLogLevel::Info)
+				Diagnostics::History::Note(Diagnostics::History::Kind::Build, a_level == org::services::BuildLogLevel::Error ? "error" : "warning", a_line);
 			switch (a_level) {
 			case org::services::BuildLogLevel::Info:
 				logger::info("{}", a_line);
@@ -129,6 +137,13 @@ namespace RenderGraph
 
 		void Ask(Wanted a_wanted, std::string_view a_why, const std::source_location& a_where)
 		{
+			std::string wanted = "every epoch";
+			if (!a_wanted.all) {
+				wanted = fmt::format("the users of {} resources", a_wanted.ids.size());
+				for (const auto epoch : a_wanted.epochs)
+					wanted += fmt::format(", epoch {}", epoch);
+			}
+			Diagnostics::History::Note(Diagnostics::History::Kind::Build, "asked", fmt::format("{}: {}", a_why, wanted));
 			Requests().Ask(std::move(a_wanted), a_why, a_where);
 		}
 

@@ -2,6 +2,7 @@
 // a main epoch's shape such as Forward's, each epoch's commit of the installed payload, and the frame blocks.
 
 #include "SceneRenderer/Render/Internal.h"
+#include "Diagnostics/History/History.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/Render/Epochs/GraphConditions.h"
 #include "SceneRenderer/Render/Direct/Sites.h"
@@ -176,6 +177,16 @@ namespace SceneRenderer
 		return out;
 	}
 
+	namespace
+	{
+		/** @brief Counts an epoch that draws nothing this frame, and notes why. */
+		void Skipped(IndirectDrawStats& a_stats, std::string_view a_why)
+		{
+			++a_stats.notReady;
+			Diagnostics::History::Note(Diagnostics::History::Kind::Skipped, "scene main pass", a_why);
+		}
+	}
+
 	void IndirectDraws::RunEpoch(bool a_depthOnly)
 	{
 		const auto segment = a_depthOnly ? RenderGraphRuntime::Segment::ZPrepass : RenderGraphRuntime::Segment::MainOpaque;
@@ -206,7 +217,7 @@ namespace SceneRenderer
 		}
 		if (!ready) {
 			capture.Release();
-			++stats.notReady;
+			Skipped(stats, "its resources, targets or pipelines were not ready");
 			return;
 		}
 
@@ -284,7 +295,7 @@ namespace SceneRenderer
 		auto owners = ExecutionOwners::Make();
 		if (!owners) {
 			capture.Release();
-			++stats.notReady;
+			Skipped(stats, "no execution owners");
 			return;
 		}
 		const bool ok = Direct::ExecuteEpoch(segment, [&] {
