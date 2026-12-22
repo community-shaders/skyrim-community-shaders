@@ -174,8 +174,10 @@ bool IsCellHidden(ViewAtmosphere::Grid grid, uint3 coord, uint margin)
 	const int2 hi = min(int2(footprintMax) >> mip, lastTexel);
 	const float farthest = max(max(FarthestDepth.Load(int3(lo, mip)), FarthestDepth.Load(int3(hi.x, lo.y, mip))),
 		max(FarthestDepth.Load(int3(lo.x, hi.y, mip)), FarthestDepth.Load(int3(hi, mip))));
-	const float3 nearFace = ViewAtmosphere::Position(grid, uint3(coord.xy, coord.z - margin), float3(0.5, 0.5, 0.0));
-	return farthest < 1.0 && abs(mul(FrameBuffer::CameraView, float4(nearFace, 1)).z) > SharedData::GetScreenDepth(farthest);
+	// Slices are radial, so the footprint corner farthest from the screen center has the least camera depth.
+	const float2 outerCorner = coord.xy * 2u + 1u > grid.size.xy ? 1.0 + margin : -float(margin);
+	const float3 nearest = ViewAtmosphere::Position(grid, uint3(coord.xy, coord.z - margin), float3(outerCorner, 0.0));
+	return farthest < 1.0 && abs(mul(FrameBuffer::CameraView, float4(nearest, 1)).z) > SharedData::GetScreenDepth(farthest);
 }
 
 /** @brief Frames between lighting updates: 1 where visible surfaces can sample the cell, 2 beside those cells, 4 deeper behind geometry. */
