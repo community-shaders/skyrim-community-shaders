@@ -14,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import capture as cli
 import checks
+import contents as texels
 import renderdoc_contents
 import report
 from frame import Capture, CaptureError, Extent
@@ -283,3 +284,190 @@ def test_ranges_against_texels():
 def test_small_floats():
     one = 15 << 6 | (15 << 6) << 11 | (15 << 5) << 22
     assert [float(c[0]) for c in renderdoc_contents.channels_of("R11G11B10_Float", struct.pack("<I", one))] == [1, 1, 1]
+
+
+NAN = float("nan")
+
+
+def anchor(tmp_path, noise=NAN, light=(NAN, 1.0), push=(), square=False, block=()):
+    """An anchor frame of 2x1 textures: cs.noise writes Noise, cs.light reads it and writes Light, cs.blit reads that and writes Final, cs.gate did not run,
+    cs.sprite writes Final and changes nothing, and the screenshot copies it. Everything is copied in full. square: Noise is 2x2, no picture of the
+    screen, and has a reduced copy with its NaN in the last cell. block: the words of a host-written block named like cs.light."""
+    names = ["Noise", "Light", "Final"]
+    passes = [("cs.noise", [], [0]), ("cs.light", [0], [1]), ("cs.blit", [1], [2]), ("cs.gate", [1], [2]), ("cs.sprite", [], [2]), ("cs.screenshot.copy", [2], [])]
+    data = copy.deepcopy(GOOD)
+    data["resources"] = [{"id": f"{i}:1", "name": name, "type": "texture2d", "format": "R32_Float", "width": 2, "height": 1, "depthOrLayers": 1, "mips": 1, "memory": "device"}
+        for i, name in enumerate(names)]
+    if square:
+        data["resources"][0]["height"] = 2
+    data["recordings"] = [recording(11, [(name, [{"op": "push", "set": 0, "binding": 0, "offset": 0, "words": list(push) if name == "cs.noise" else []}, dispatch(1, 1)])
+        for name, _, _ in passes])]
+    data["submissions"] = [data["submissions"][0], submit(2, 11, 40)]
+    data["schedule"]["schedules"] = [{"executables": [{"label": "", "resources": [], "passes": [
+        {"name": name, "batch": 0, "position": i, "accesses": [{"resource": r, "write": r in writes} for r in [*reads, *writes]]} for i, (name, reads, writes) in enumerate(passes)]}]}]
+    data["schedule"]["executions"] = [{"ticket": 1, "schedule": 0, "resources": [{"resource": f"{i}:1"} for i in range(3)]}]
+    path = write(tmp_path, data)
+    rows, blob = [{"kind": "epoch", "epoch": 7, "name": "deferred"}], b""
+    # The final image has no NaN: its format cannot hold one, as a screenshot's.
+    for index, pass_name, resource, values in ((0, "cs.noise", 0, (noise, 0.25)), (1, "cs.light", 1, light), (2, "cs.blit", 2, (0.0, 1.0)), (3, "cs.gate", None, ()),
+            (4, "cs.sprite", 2, (0.0, 1.0)), (5, "cs.screenshot.copy", None, ())):
+        rows.append({"kind": "pass", "epoch": 7, "batch": 0, "pass": index, "name": pass_name, "ran": pass_name != "cs.gate"})
+        if values:
+            rows.append({"kind": "copy", "epoch": 7, "batch": 0, "pass": index, "what": "full", "resource": f"{resource}:1", "name": names[resource], "format": "R32_Float",
+                "width": 2, "height": 1, "mip": 0, "slice": 0, "rowPitch": 8, "rows": 1, "offset": len(blob), "bytes": 8})
+            blob += struct.pack("<2f", *values)
+        if square and resource == 0:
+            rows[-1] = {**rows[-1], "what": "reduced", "height": 2, "gridWidth": 2, "gridHeight": 2, "min": [0, 0, 0, 1], "max": [1, 0, 0, 1], "nan": 1, "inf": 0, "texels": 4,
+                "offset": len(blob), "bytes": 32}
+            blob += struct.pack("<16e", *[0] * 12, noise, 0, 0, 1)
+    with zipfile.ZipFile(path, "a") as archive:
+        for name in [n for n in archive.namelist() if "/frame/" in n]:
+            text = archive.read(name)
+            if block and name.endswith("values.jsonl"):
+                text = json.dumps({"ticket": 1, "epoch": 7, "block": "cs.light.latch", "stride": 256, "at": 0, "bytes": 4 * len(block)}).encode()
+            if block and name.endswith("values.bin"):
+                text = struct.pack(f"<{len(block)}I", *block)
+            archive.writestr(name.replace("/frame/", "/frame/b/"), text)
+        archive.writestr("CS-Capture-1/frame/contents.jsonl", "\n".join(json.dumps(row) for row in rows))
+        archive.writestr("CS-Capture-1/frame/contents.bin", blob)
+        picture = {"width": 4, "height": 2, "drawnWidth": 1, "drawnHeight": 1}
+        archive.writestr("CS-Capture-1/mesh/frame.json", json.dumps({"picture": picture, "screenshot": {"file": "screenshot.png"}}))
+        archive.writestr("CS-Capture-1/mesh/screenshot.png", bytes(16) + struct.pack(">II", 2, 1))
+        archive.writestr("CS-Capture-1/mesh/object-picture.bin", struct.pack("<8I", 5, *[texels.NO_DRAW] * 7) + struct.pack("<8I", 3, *[0] * 7) + struct.pack("<8f", 0.5, *[0] * 7))
+        archive.writestr("CS-Capture-1/mesh/draws.csv", "draw,phase,object,mesh,pixels,index count,first index\n5,1,61,50,9,36,100\n")
+        archive.writestr("CS-Capture-1/mesh/objects.tsv", "object\tmeshes\towner\tname < parents\tmaterial\n61\t50\tREFR 000D91C3\t'Wall:0' < 'Wall'\t7: lighting, wall.dds\n")
+        archive.writestr("CS-Capture-1/mesh/meshes.tsv", "mesh\tresult\tstep\tdetail\n50\tgood\t-\t\n")
+    return path
+
+
+def traced(path, name, x):
+    contents = texels.Contents(Capture.open(path))
+    found = texels.trace(contents, texels.find(contents, name), x, 0)
+    return found.origins, found.lines
+
+
+def test_trace_goes_past_a_format_without_nan(tmp_path):
+    path = anchor(tmp_path)
+    origins, lines = traced(path, "Final", 0)
+    assert [(o.step.name, o.resource, o.nan) for o in origins] == [("cs.noise", "Noise", True)]
+    text = "\n".join(lines)
+    assert "[0] Final at 0,0: 0\n      written by cs.blit" in text and "1 later passes left the texel as it was" in text
+    assert "cs.gate" not in text
+    assert cli.main(["trace", str(path), "Final", "0", "0"]) == 1
+
+
+def test_trace_ends_where_the_inputs_are_good(tmp_path):
+    origins, _ = traced(anchor(tmp_path, noise=0.5), "Final", 0)
+    assert [o.step.name for o in origins] == ["cs.light"]
+
+
+def test_trace_names_the_processor(tmp_path):
+    origins, _ = traced(anchor(tmp_path, push=[0x7FC00000]), "Final", 0)
+    assert origins[0].cpu == ["push constant word 0"]
+
+
+def test_trace_follows_a_nan_through_another_shape(tmp_path):
+    origins, lines = traced(anchor(tmp_path, square=True), "Final", 0)
+    assert [o.step.name for o in origins] == ["cs.noise"]
+    assert any("reads Noise at 1,1: nan" in line for line in lines)
+
+
+def test_a_block_of_the_family_is_blamed_only_without_another_origin(tmp_path):
+    nan = [0, 0x7FC00000]
+    for name, options, expected in (("a", {}, "cs.noise"), ("b", {"square": True}, "cs.noise"), ("c", {"noise": 0.5}, "cs.light")):
+        (tmp_path / name).mkdir()
+        origins, lines = traced(anchor(tmp_path / name, block=nan, **options), "Final", 0)
+        assert [o.step.name for o in origins] == [expected]
+        assert any("the processor gave it NaN: cs.light.latch word 1" in line for line in lines)
+
+
+def test_trace_of_a_good_texel_lists_its_values(tmp_path):
+    path = anchor(tmp_path, noise=0.5, light=(0.125, 1.0))
+    origins, lines = traced(path, "Final", 1)
+    assert not origins
+    assert any("Noise at 1,0: 0.25" in line for line in lines) and any("Light at 1,0: 1" in line for line in lines)
+    assert cli.main(["trace", str(path), "Final", "1", "0"]) == 0
+    assert cli.main(["trace", str(path), "Final", "9", "0"]) == 2
+    assert cli.main(["trace", str(path), "None", "0", "0"]) == 2
+
+
+def test_infinity_is_no_finding(tmp_path):
+    path = anchor(tmp_path, noise=float("inf"), light=(1.0, 1.0))
+    origins, lines = traced(path, "Final", 0)
+    assert [o.nan for o in origins] == [False] and any(line.startswith("Infinity starts in") for line in lines)
+    assert cli.main(["trace", str(path), "Final", "0", "0"]) == 0
+
+
+def test_pixel(tmp_path):
+    capture = Capture.open(anchor(tmp_path))
+    found = texels.pixel(capture, 0, 0)
+    origins, lines = found.origins, found.lines
+    assert found.passes == ["cs.blit", "cs.light", "cs.noise"]
+    assert "object 61: 'Wall:0' < 'Wall', REFR 000D91C3, depth 0.5" in lines and "mesh 50: good" in lines
+    assert "draw 5: 36 indices from 100, triangle 3" in lines and "material 7: lighting, wall.dds" in lines
+    assert "The colour, back from Final:" in lines and origins[0].step.name == "cs.noise"
+    with pytest.raises(CaptureError, match="screenshot is 2x1"):
+        texels.drawn_at(capture, 2, 0)
+
+
+def test_pixel_without_an_object(tmp_path):
+    path = anchor(tmp_path)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("CS-Capture-1/mesh/object-picture.bin", struct.pack("<24I", *[texels.NO_DRAW] * 24))
+    assert any(line.startswith("object: none") for line in texels.pixel(Capture.open(path), 0, 0).lines)
+
+
+def test_reduced_cells():
+    # The reduce shader's cell i of n has the texels from i * size / n to (i + 1) * size / n.
+    width, across = 1129, 480
+    row = {"what": "reduced", "slice": 0, "mip": 0, "width": width, "height": 1, "gridWidth": across, "gridHeight": 1, "offset": 0}
+    cells = b"".join(struct.pack("<4e", i, 0, 0, 0) for i in range(across))
+    taken = texels.Copy(None, row)
+    taken.data = cells
+    for x in range(width):
+        cell = int(taken.at(x, 0).channels[0])
+        assert cell * width // across <= x < max((cell + 1) * width // across, cell * width // across + 1)
+
+
+def test_packed_bytes_come_back(tmp_path):
+    noise = bytes((i * i * 31 + (i >> 3)) & 0xFF for i in range(5 * 24 + 7))
+    for size, texel, length in ((24, 8, 120), (24, 4, 120), (24, 2, 48), (24, 4, 127), (24, 1, 24)):
+        data, rows, texels_of = noise[:length], length // size, size // texel
+        packed = bytes((data[y * size + x * texel + place] - (data[(y - 1) * size + x * texel + place] if y else 0)) & 0xFF
+            for place in range(texel) for y in range(rows) for x in range(texels_of)) + data[rows * size:]
+        path = tmp_path / f"CS-Capture-{texel}-{length}.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("CS-Capture-1/manifest.json", "{}")
+            archive.writestr("CS-Capture-1/frame/contents.bin", b"head" + packed)
+        row = {"offset": 4, "bytes": length, "packed": [size, texel]}
+        assert Capture.open(path).copied(row) == data
+        assert Capture.open(path).copied({"offset": 4, "bytes": length}) == packed
+
+
+def test_a_copy_in_another_file_is_named(tmp_path):
+    path = anchor(tmp_path)
+    with zipfile.ZipFile(path) as archive:
+        kept = {name: archive.read(name) for name in archive.namelist()}
+    rows = [json.loads(line) for line in kept["CS-Capture-1/frame/contents.jsonl"].decode().splitlines()]
+    rows = [{**row, "kind": "elsewhere", "file": "screen/surface"} if row["kind"] == "copy" and row["name"] == "Light" else row for row in rows]
+    kept["CS-Capture-1/frame/contents.jsonl"] = "\n".join(json.dumps(row) for row in rows).encode()
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in kept.items():
+            archive.writestr(name, data)
+    _, lines = traced(path, "Final", 0)
+    assert any("Light at 0,0: no copy has it: whole in screen/surface" in line for line in lines)
+
+
+def test_diff_of_the_two_stages(tmp_path):
+    assert cli.main(["diff", str(anchor(tmp_path))]) == 0
+
+
+def test_summary_of_contents():
+    rows = [{"kind": "epoch", "epoch": 1, "name": "sun", "otherLists": 1, "commands": {"lists": 4, "words": 9, "otherWords": 2, "changedPasses": ["cs.draw.1", "cs.draw.2"]}},
+        {"kind": "epoch", "epoch": 2, "name": "sky", "failed": "it had no run in the frame"},
+        {"kind": "pass", "epoch": 1, "batch": 0, "pass": 0, "name": "cs.sun"},
+        {"kind": "copy", "epoch": 1, "batch": 0, "pass": 0, "name": "Sun", "nan": 3, "texels": 8}]
+    findings, notes, about = [], [], []
+    checks.contents_summary(rows, findings, notes, about)
+    assert [line for _, lines in findings for line in lines] == ["  sky: it had no run in the frame", "  sun: 1 of 4 lists"]
+    assert notes[0][1] == ["  sun: 2 of 9 words"] and "  sun: cs.draw.*  (x2)" in notes[1][1] and "first in cs.sun, 3 of 8 texels" in notes[2][1][0]

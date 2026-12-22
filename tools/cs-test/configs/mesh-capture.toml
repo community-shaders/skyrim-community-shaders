@@ -1,6 +1,6 @@
 # A diagnostic capture outdoors with object LOD in view, for its mesh/ folder (the object picture and the mesh check). The zip is
-# CS-Capture-*.zip in the log folder. Compose it: native-vulkan+mesh-capture, guest+mesh-capture. With dclf.mesh_damage=index or
-# vertex the capture damages one object LOD mesh first and must name it; without, it must find no failed mesh.
+# CS-Capture-*.zip in the log folder. Compose it: native-vulkan+mesh-capture, native-d3d12+mesh-capture. No mesh may fail;
+# mesh-capture-damage damages one, which the check must find.
 extends = ["base"]
 
 [[steps]]
@@ -47,7 +47,9 @@ arg = "5"
 
 [[steps]]
 at = "previous"
-frames = 2400
+frames = 10
+wait = "capture-done"
+wait_s = 120
 do = "exit"
 
 [run]
@@ -56,3 +58,10 @@ timeout_s = 420
 [expect]
 reach = "world-ready"
 shots = ["lod"]
+
+[expect.capture_sections]
+"frame/" = "ok"
+"frame/contents" = "ok"
+"frame/contents files" = "ok"
+"mesh/meshes.tsv" = "ok: 0 failed of"
+"mesh/object-picture.bin" = "ok"

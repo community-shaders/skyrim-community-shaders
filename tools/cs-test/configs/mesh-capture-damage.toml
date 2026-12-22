@@ -1,0 +1,10 @@
+# mesh-capture with one object LOD mesh's indices shuffled on purpose (CS_DCLF_MESH_DAMAGE): the mesh check must find it.
+# Compose it: native-vulkan+mesh-capture-damage, native-d3d12+mesh-capture-damage.
+extends = ["mesh-capture"]
+
+[env]
+CS_DCLF_MESH_DAMAGE = "index"
+
+[expect.capture_sections]
+"mesh/meshes.tsv" = "ok"
+"mesh/damage" = "ok"

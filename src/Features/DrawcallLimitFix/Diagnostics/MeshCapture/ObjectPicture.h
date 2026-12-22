@@ -1,14 +1,19 @@
 #pragma once
 
-// The capture's object picture: which draw, and which of its triangles, the Z-prepass left at each pixel. For one frame the depth
-// epoch draws its sequences once more, each by itself, over the finished depth. Covers the GPU-driven Z-prepass's bucket draws.
+// The capture's object picture: which draw, and which of its triangles, the Z-prepass left at each pixel. The depth epoch draws its
+// sequences once more, each by itself, over the finished depth. The capture's copies of what the anchor frame's passes write
+// (Diagnostics/Sections/Anchor.h) bring it to the host. Covers the GPU-driven Z-prepass's bucket draws.
 
 #include "SceneRenderer/Scene/Model/Records.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
+#include <OpenRenderGraph/Capture.h>
+
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SceneRenderer::Api
@@ -39,8 +44,22 @@ namespace DCLF::Diagnostics::ObjectPicture
 	State Poll();
 	const std::string& Why();
 
-	/** @brief Render thread, with the GPU idle. Marks the host's copy empty, so that Read knows whether a frame filled it since. */
-	void Clear();
+	/** @brief What the capture copies of its passes. The render graph's host thread. */
+	std::optional<org::capture::CopyChoice> Choose(const org::capture::WriteInfo& a_info);
+	bool WantsInputs(std::string_view a_pass);
+
+	/** @brief What reading a frame's picture needs besides the copies. */
+	struct Shot
+	{
+		std::uint32_t width = 0, height = 0;
+		std::uint32_t slots = 0, phaseTwoBase = 0;
+		bool tooSmall = false;
+		std::uint32_t pipelines = 0, pipelinesFailed = 0, pipelinesMissing = 0;
+		std::uint64_t stageBytes = 0;
+		double pipelineMs = 0.0;
+	};
+	/** @brief Render thread, at the Present that ends the frame, before End. */
+	Shot Take();
 
 	struct Draw
 	{
@@ -49,20 +68,16 @@ namespace DCLF::Diagnostics::ObjectPicture
 		DrawSequence sequence{};
 		std::uint32_t pixels = 0;
 	};
-	struct Picture
+	struct Picture : Shot
 	{
-		std::uint32_t width = 0, height = 0;
 		std::vector<std::uint32_t> draw;      // per pixel the draw's slot, kNone without one
 		std::vector<std::uint32_t> triangle;  // within the draw
 		std::vector<std::uint32_t> depth;     // the depth's bits
 		std::vector<Draw> draws;              // every draw the GPU made, by slot
-		std::uint32_t pipelines = 0, pipelinesFailed = 0, pipelinesMissing = 0;
-		std::uint64_t stageBytes = 0;
-		double pipelineMs = 0.0;
 	};
 	inline constexpr std::uint32_t kNone = ~0u;
-	/** @brief Render thread, with the GPU idle. False, with the reason, when no frame took one since Clear. */
-	bool Read(Picture& a_picture, std::string& a_why);
+	/** @brief Any thread. False, with the reason, when the copies do not have it. */
+	bool Read(const Shot& a_shot, const org::capture::ContentsRecord& a_contents, Picture& a_picture, std::string& a_why);
 
 	/** @brief Render thread. Ends the request. The next graph has no picture. */
 	void End();

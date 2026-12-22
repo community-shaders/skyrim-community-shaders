@@ -20,33 +20,31 @@ namespace DCLF::Screen
 {
 	namespace
 	{
-		namespace Sizes = ::RenderGraph::PassSizes;
-		namespace Taps = ::RenderGraph::ScreenTaps;
-		using Kind = Sizes::Command::Kind;
+		using Kind = Command::Kind;
 
 		const char* const kReadme =
 			"The capture's screen folder: which screen buffer has the wrong size, and which pass made it, and what the lighting was made\n"
 			"from at the middle of the screen. Start with summary.txt. Its findings come first.\n"
 			"\n"
 			"summary.txt       The findings, the sizes of the session and what the section could not take.\n"
-			"passes.csv        Every pass of the frame in order.\n"
-			"                  recorded: 'did not run', 'frame' for a pass recorded for each frame, else the frame its kept recording was made in, with\n"
-			"                  the render size then. A revision records ahead of its switch, so that can be the size before.\n"
+			"passes.csv        Every pass of the played frame (frame/) in order.\n"
+			"                  recorded: 'did not run', 'frame' for a pass recorded for that frame, else the frame its kept recording was made in,\n"
+			"                  with the render size then. A revision records ahead of its switch, so that can be the size before.\n"
 			"                  given: what the recording holds. Areas, viewports and scissors are width x height (+x+y when not at the\n"
 			"                  corner), groups are dispatch groups. A gate is counts the frame wrote for the recording to read, closed\n"
 			"                  when it had no work.\n"
 			"                  fits: the size a command matches (1/8: an eighth of it, as groups of 8x8 give).\n"
-			"                  verdict: OLD SIZE, or 'mixed' when the pass has recordings for both sizes and the one in use is not known.\n"
+			"                  verdict: OLD SIZE, or 'mixed' when the pass also has commands for a present size.\n"
 			"                  constants: the sizes and ratios found in its push constants.\n"
 			"buffers.csv       Every screen-sized texture: shape, format, the pass that wrote it last and the counts it wrote it with, its\n"
 			"                  pictures, the value each picture shows as white, and the edge check.\n"
 			"constants.csv     Sizes and ratios found by value in the blocks the frame wrote for its passes.\n"
 			"size-history.csv  The session's changes of render size, ratios, upscaler, quality, display size and frame generation.\n"
-			"before/           Pictures of the buffers that outlive the frame, at its end. Every other stage ran the recordings it had when\n"
-			"                  the capture was asked for, so a value kept in a recording still shows here.\n"
+			"The pictures are of the anchor frame (frame/b/), whose passes were recorded again to copy what they write.\n"
+			"before/           What earlier frames left in the buffers that outlive one, before the first pass that reads it. Those frames ran\n"
+			"                  the recordings they had, so a value kept in a recording still shows here.\n"
 			"used/             Pictures of every buffer after its last write, and of the deferred composite's inputs and targets right\n"
-			"                  before it (@cs.deferred.composite) and after it (@after-...). Taken where the buffer is used, since short-lived buffers share memory.\n"
-			"                  The stages were built again for them, which cures a value kept in a recording.\n"
+			"                  before it (@cs.deferred.composite) and after it (@after-...).\n"
 			"detail/           What the deferred composite lights with, every texel of a crop at the middle of the screen, as PNG: its inputs\n"
 			"                  and targets as in used/, and what the passes that wrote its inputs read, two passes back (the shadow mask and\n"
 			"                  its screen-space shadows and depth, the ambient occlusion, the normals). The crop is 480x270 display pixels;\n"
@@ -63,8 +61,7 @@ namespace DCLF::Screen
 			"listed in buffers.csv, since a wall or the horizon can do that. The water buffers keep old pixels where the frame draws no water, so an old edge in\n"
 			"them need not be on the screen.\n"
 			"\n"
-			"Not covered: buffers inside DLSS, FSR and the driver; what Drawcall Limit Fix records in secondary lists; pictures of\n"
-			"integer, multisampled, array and volume textures; a kept size in any other form than a size, its inverse or its ratio to the\n"
+			"Not covered: buffers inside DLSS, FSR and the driver; pictures of integer, multisampled, array and volume textures; a kept size in any other form than a size, its inverse or its ratio to the\n"
 			"display.\n";
 
 		std::string Text(Size a_size) { return fmt::format("{}x{}", a_size.width, a_size.height); }
@@ -197,25 +194,21 @@ namespace DCLF::Screen
 		}
 
 		/** @brief An indirect command's counts as the frame wrote them, or nothing when no captured block holds them. */
-		std::optional<std::array<std::uint32_t, 3>> CountsOf(const Recording& a_r, const Sizes::Command& a_command)
+		std::optional<std::array<std::uint32_t, 3>> CountsOf(const Recording& a_r, const Note& a_note, const Command& a_command)
 		{
 			const auto found = a_r.blocks.find(a_command.block);
 			if (a_command.block.empty() || found == a_r.blocks.end())
 				return std::nullopt;
-			std::array<std::uint32_t, 3> best{};
-			std::uint64_t most = 0;
-			for (const auto& region : found->second) {
-				std::array<std::uint32_t, 3> counts{};
-				if (region.size() < a_command.offset + sizeof(counts))
+			for (const auto& block : found->second) {
+				if (block.ticket != a_note.ticket)
 					continue;
-				std::memcpy(counts.data(), region.data() + a_command.offset, sizeof(counts));
-				const auto work = std::uint64_t{ counts[0] } * counts[1] * (a_command.draw ? 1u : counts[2]);
-				if (work > most) {
-					most = work;
-					best = counts;
-				}
+				// The block ends after the last word the frame wrote. What follows is zero.
+				std::array<std::uint32_t, 3> counts{};
+				if (a_command.offset < block.bytes.size())
+					std::memcpy(counts.data(), block.bytes.data() + a_command.offset, std::min(sizeof(counts), block.bytes.size() - a_command.offset));
+				return counts;
 			}
-			return best;
+			return std::nullopt;
 		}
 
 		/** @brief One recording of a pass, read. */
@@ -227,7 +220,7 @@ namespace DCLF::Screen
 			bool old = false, present = false;  // it has a command at an earlier size, at a present one
 		};
 
-		Given Read(const Recording& a_r, const SizeSet& a_sizes, const Sizes::Note& a_note)
+		Given Read(const Recording& a_r, const SizeSet& a_sizes, const Note& a_note)
 		{
 			Given given;
 			std::vector<std::string> parts;
@@ -253,7 +246,7 @@ namespace DCLF::Screen
 				case Kind::Indirect:
 					{
 						x = y = 0;
-						const auto counts = CountsOf(a_r, command);
+						const auto counts = CountsOf(a_r, a_note, command);
 						if (!counts)
 							// A block nothing wrote this frame reads as zeros.
 							parts.push_back(command.block.empty() ? "counts on the GPU" : fmt::format("gate closed ({})", command.block));
@@ -285,16 +278,16 @@ namespace DCLF::Screen
 		}
 
 		/** @brief Whether a recording had work: a command the GPU counts, or one with counts of its own or a frame's that were not zero. */
-		bool HasWork(const Recording& a_r, const Sizes::Note& a_note)
+		bool HasWork(const Recording& a_r, const Note& a_note)
 		{
-			return a_note.commands.empty() || std::ranges::any_of(a_note.commands, [&](const Sizes::Command& a_command) {
+			return a_note.commands.empty() || std::ranges::any_of(a_note.commands, [&](const Command& a_command) {
 				if (a_command.kind != Kind::Indirect)
 					// A pass's area, viewport and scissor are work only when nothing else says more.
 					return a_command.kind == Kind::Dispatch || a_command.kind == Kind::Copy ||
-					       std::ranges::none_of(a_note.commands, [](const Sizes::Command& a_other) { return a_other.kind == Kind::Indirect; });
+					       std::ranges::none_of(a_note.commands, [](const Command& a_other) { return a_other.kind == Kind::Indirect; });
 				if (a_command.block.empty())
 					return true;
-				const auto counts = CountsOf(a_r, a_command);
+				const auto counts = CountsOf(a_r, a_note, a_command);
 				return counts && (*counts)[0] && (*counts)[1];
 			});
 		}
@@ -303,31 +296,28 @@ namespace DCLF::Screen
 		struct PassRow
 		{
 			const FramePass* pass = nullptr;
-			const Sizes::Note* note = nullptr;  // the newest recording; null when none was seen
+			const Note* note = nullptr;  // its last run; null when it had none
 			Given given;
 			std::string verdict;
 			std::vector<Constant> constants;
-			std::size_t variants = 0;
+			std::size_t variants = 0;  // its runs
 
 			std::string Name() const { return fmt::format("{} ({})", pass->name, pass->stage); }
 		};
 
 		std::vector<PassRow> ReadRows(const Recording& a_r, const SizeSet& a_sizes)
 		{
-			std::map<std::string_view, std::vector<const Sizes::Note*>> notes;
+			std::map<std::string_view, std::vector<const Note*>> notes;
 			for (const auto& note : a_r.notes)
-				if (note.ran)
-					notes[note.pass].push_back(&note);
+				notes[note.pass].push_back(&note);
 			std::vector<PassRow> rows;
 			for (const auto& pass : a_r.passes) {
 				auto& row = rows.emplace_back(PassRow{ .pass = &pass });
-				if (!pass.stageRan)
-					continue;
 				const auto found = notes.find(pass.name);
 				if (found == notes.end())
 					continue;
 				const auto& variants = found->second;
-				row.note = variants.front();
+				row.note = variants.back();
 				row.variants = variants.size();
 				row.given = Read(a_r, a_sizes, *row.note);
 				bool old = false, present = false;
@@ -336,9 +326,8 @@ namespace DCLF::Screen
 					old = old || given.old;
 					present = present || given.present;
 				}
-				// A recording made for one frame ran. A kept one may be another size's, waiting for it to come back.
 				if (old)
-					row.verdict = !row.note->kept || !present ? "OLD SIZE" : "mixed";
+					row.verdict = present ? "mixed" : "OLD SIZE";
 				for (const auto& push : row.note->constants)
 					for (auto& constant : FindSizes(push, a_sizes))
 						row.constants.push_back(std::move(constant));
@@ -361,18 +350,18 @@ namespace DCLF::Screen
 		* @brief Where in the frame a picture is from, empty after the texture's last write: passes also write what a later one finishes.
 		* a_set: the pictures it was taken with.
 		*/
-		std::string At(const std::vector<Taps::Picture>& a_set, const Taps::Picture& a_picture)
+		std::string At(const std::vector<Picture>& a_set, const Picture& a_picture)
 		{
 			if (a_picture.before)
 				return "@" + a_picture.pass;
-			const bool again = std::ranges::any_of(a_set, [&](const Taps::Picture& a_other) { return &a_other != &a_picture && !a_other.before && a_other.texture == a_picture.texture; });
+			const bool again = std::ranges::any_of(a_set, [&](const Picture& a_other) { return &a_other != &a_picture && !a_other.before && a_other.texture == a_picture.texture; });
 			return again && a_picture.pass == kComposite ? fmt::format("@after-{}", a_picture.pass) : std::string{};
 		}
 
 		/** @brief One picture, read. */
 		struct Shown
 		{
-			const Taps::Picture* picture = nullptr;
+			const Picture* picture = nullptr;
 			bool before = false;  // of the before/ set
 			std::string file;
 			float white = 0.0f;
@@ -469,7 +458,7 @@ namespace DCLF::Screen
 						continue;
 					a_files.emplace_back(file, std::move(bytes));
 					surface["pictures"].push_back({ { "file", file }, { "buffer", picture.texture }, { "before", picture.pass }, { "format", picture.shape.format }, { "width", picture.width },
-						{ "height", picture.height }, { "whiteIs", white }, { "nonFinite", nonFinite }, { "frame", picture.frame } });
+						{ "height", picture.height }, { "whiteIs", white }, { "nonFinite", nonFinite }, { "frame", r.pictureFrame } });
 				}
 				if (!surface.empty()) {
 					for (const auto& camera : r.cameras)
@@ -512,10 +501,12 @@ namespace DCLF::Screen
 			{
 				constexpr std::size_t kMost = 40;
 				std::set<std::string> found;
+				// Past this a block holds geometry, whose numbers only look like sizes.
+				constexpr std::size_t kMostBytes = 64 * 1024;
 				for (const auto& [name, regions] : r.blocks)
 					for (std::size_t region = 0; region < regions.size(); ++region) {
-						std::vector<std::uint32_t> words(regions[region].size() / 4);
-						std::memcpy(words.data(), regions[region].data(), words.size() * 4);
+						std::vector<std::uint32_t> words(std::min(regions[region].bytes.size(), kMostBytes) / 4);
+						std::memcpy(words.data(), regions[region].bytes.data(), words.size() * 4);
 						for (const auto& constant : FindSizes(words, sizes)) {
 							constantsCsv += fmt::format("{},{},{},{},{},{},{}\n", Quoted(name), region, constant.word * 4, constant.form, Quoted(constant.value), Text(constant.size),
 								constant.old ? "EARLIER" : "");
@@ -547,8 +538,8 @@ namespace DCLF::Screen
 								still = still || (!other->before && other->Has(edge.size));
 							}
 							if (again)
-								also = still ? " It is still there after the stages were built again." :
-								               " It was gone once the stages were built again, so a recording or a pass's prepared values held the old size.";
+								also = still ? " It is still there after the last write of the anchor frame." :
+								               " It is gone after the last write of the anchor frame, whose passes were recorded again, so a kept recording held the old size.";
 						}
 						const auto writer = writers.find(name);
 						findings.push_back(fmt::format("BUFFER {} has a straight edge at {}, a render size in use until frame {} ({}). Last written by {}.{}", name, Text(edge.size),
@@ -569,11 +560,11 @@ namespace DCLF::Screen
 					text += "The session had no earlier render size but the display's, so nothing could keep a smaller one.\n";
 				else if (!std::ranges::any_of(sizes.earlier, [&](Size a_size) { return a_size.width < sizes.render.width && a_size.height < sizes.render.height; }))
 					text += "No earlier render size is smaller than the present one, so the pictures cannot show an old one's edge.\n";
-				text += fmt::format("Passes: {} in the frame, {} ran, {} with kept recordings for an earlier size beside the present one's (passes.csv, mixed).\n",
+				text += fmt::format("Passes: {} in the frame, {} ran, {} with commands for an earlier size beside a present one (passes.csv, mixed).\n",
 					rows.size(), std::ranges::count_if(rows, [](const PassRow& a_row) { return a_row.note != nullptr; }),
 					std::ranges::count(rows, std::string("mixed"), &PassRow::verdict));
-				text += fmt::format("Pictures: {} in before/, {} in used/, {} in detail/, {} in surface/. Taken from frame {} on (the sizes at frame {}), in {:.0f} ms over {} presents, {} mode.\n",
-					r.before.size(), r.used.size(), r.detail.size(), r.surface.size(), r.firstFrame, r.sizesFrame, r.milliseconds, r.presents, r.mode);
+				text += fmt::format("Pictures: {} in before/, {} in used/, {} in detail/, {} in surface/. Taken in frame {}, the passes' sizes in frame {}, over {} presents in {:.0f} ms.\n",
+					r.before.size(), r.used.size(), r.detail.size(), r.surface.size(), r.pictureFrame, r.playedFrame, r.presents, r.milliseconds);
 				if (!r.left.empty()) {
 					text += "\nNot taken:\n";
 					for (const auto& line : r.left)
@@ -599,7 +590,7 @@ namespace DCLF::Screen
 					if (row.note)
 						recorded = !row.note->kept ? "frame" : fmt::format("{} at {}", row.note->frame, Text(row.note->render));
 					if (row.variants > 1)
-						recorded += fmt::format(" ({} kinds)", row.variants);
+						recorded += fmt::format(" ({} runs)", row.variants);
 					csv += fmt::format("{},{},{},{},{},{},{},{}\n", Quoted(row.pass->name), Quoted(row.pass->stage), recorded, Quoted(row.given.text), Quoted(Join(row.given.fits)),
 						row.verdict, Quoted(Join(constants)), Quoted(Join(written)));
 				}
@@ -625,8 +616,8 @@ namespace DCLF::Screen
 					}
 					std::string why;
 					if (pictures.empty())
-						why = !texture.shape.unreadable.empty() ? texture.shape.unreadable : writer ? "no pass a tap can follow uses it" :
-						                                                                              "not written this frame";
+						why = !texture.noPicture.empty() ? texture.noPicture : writer ? "no copy of it in frame/contents.jsonl" :
+						                                                                "not written this frame";
 					csv += fmt::format("{},{},{},{},{},{},{},{},{},{},{},{},{}\n", Quoted(name), texture.shape.width, texture.shape.height, texture.shape.format,
 						texture.acrossFrames ? "yes" : "no", Quoted(writer ? writer->pass->name : ""), Quoted(writer ? writer->pass->stage : ""), Quoted(writer ? writer->given.text : ""),
 						Quoted(writer ? Join(writer->given.fits) : ""), Quoted(Join(pictures)), Quoted(Join(whites)), Quoted(Join(edges)), Quoted(why));
@@ -650,12 +641,12 @@ namespace DCLF::Screen
 	{
 		std::set<std::string, std::less<>> names;
 		for (const auto& note : a_recording.notes)
-			if (note.ran && HasWork(a_recording, note))
+			if (HasWork(a_recording, note))
 				names.insert(note.pass);
 		return names;
 	}
 
-	bool IsScreenSized(const Recording& a_recording, const Taps::Shape& a_shape)
+	bool IsScreenSized(const Recording& a_recording, const Shape& a_shape)
 	{
 		const auto fits = [&](Size a_size) {
 			for (std::uint32_t k = 1; a_size && k <= 8; k *= 2)
@@ -666,10 +657,11 @@ namespace DCLF::Screen
 		return fits(a_recording.history.display) || std::ranges::any_of(a_recording.history.renderSizes, fits);
 	}
 
-	std::vector<File> Files(Recording& a_recording)
+	std::vector<File> Files(const ::Diagnostics::Anchor::Result& a_anchor, ::RenderGraph::Frame::SizeHistory::History a_history)
 	{
+		const auto recording = Read(a_anchor, std::move(a_history));
 		std::vector<File> files;
-		Report report(a_recording);
+		Report report(recording);
 		report.Show(files);
 		// The passes first: they name the cause.
 		report.PassFindings();

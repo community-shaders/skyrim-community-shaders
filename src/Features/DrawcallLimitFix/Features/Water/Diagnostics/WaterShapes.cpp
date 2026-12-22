@@ -2,19 +2,19 @@
 
 #include "Features/DrawcallLimitFix/Features/Water/Diagnostics/WaterShapes.h"
 
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsState.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
+#include "Features/DrawcallLimitFix/Features/Lod/LodGateTrace.h"
+#include "RenderGraph/HostCopy.h"
 #include "SceneRenderer/Api/CoordinatorComponents.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Render/Main/Resources.h"
 #include "SceneRenderer/Render/Resources/GpuLayouts.h"
 #include "SceneRenderer/Shading/LightingConstants.h"
 #include "SceneRenderer/Shading/LightingDescriptors.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsState.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
-#include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCheck.h"
-#include "Features/DrawcallLimitFix/Features/Lod/LodGateTrace.h"
 
-#include "RenderGraph/RenderGraphRuntime.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "RenderGraph/RenderGraphRuntime.h"
 
 #include <algorithm>
 #include <array>
@@ -155,13 +155,15 @@ namespace DCLF::Features::Water::Shapes
 		struct Gpu
 		{
 			std::string note;  // why there are no words, empty when there are
+			std::shared_ptr<::RenderGraph::HostCopy> copy;
 			std::vector<std::uint32_t> words;
 			::SceneRenderer::Draws::BuildDrawsLatch latch{};
 			bool haveLatch = false;
 			org::async::KeptElements<BindlessPlacement> rows;
 		};
 
-		Gpu ReadGpu(std::uint32_t a_maxSlot)
+		/** @brief Submits the copy of the visibility words, and takes the CPU's side of the same frame. */
+		Gpu StartGpu(std::uint32_t a_maxSlot)
 		{
 			Gpu out;
 			const auto* draws = ::DCLF::Diagnostics::DrawsView::Find();
@@ -174,25 +176,29 @@ namespace DCLF::Features::Water::Shapes
 				return out;
 			}
 			try {
-				::DCLF::Diagnostics::MeshCapture::WaitForGpu("the capture's water shapes");
 				const auto buffer = ::SceneRenderer::Draws::Target(draws->resources->visibility);
 				if (!buffer) {
 					out.note = "skipped: no visibility buffer";
 					return out;
 				}
 				const std::uint64_t bytes = std::min<std::uint64_t>(buffer->GetSize(), (std::uint64_t(a_maxSlot) + 1) * 4);
-				const auto raw = ::DCLF::Diagnostics::MeshCapture::ReadBuffer(buffer, 0, bytes);
-				out.words.resize(raw.size() / 4);
-				std::memcpy(out.words.data(), raw.data(), out.words.size() * 4);
+				out.copy = ::RenderGraph::HostCopy::Submit("cs.dclf.water-shapes", { { buffer, 0, bytes } });
 			} catch (const std::exception& e) {
 				out.note = fmt::format("failed: {}", e.what());
-				out.words.clear();
 			}
 			out.latch = ::DCLF::Diagnostics::DrawsState::Get().sunUpload;
 			out.haveLatch = out.latch.visibilityStamp != 0;
 			out.rows = FrameValues::Get().SharedRowsIfDone();
 			return out;
 		}
+
+		// Between End and Files. Render thread.
+		struct Ended
+		{
+			std::string gates;
+			Gpu gpu;
+		};
+		std::optional<Ended> ended;
 
 		std::string GateText(std::uint64_t a_token)
 		{
@@ -223,7 +229,7 @@ namespace DCLF::Features::Water::Shapes
 				if (s.gate && s.gateIncoming)
 					return set("hidden by a LOD gate", fmt::format("{} is app-culled: {} holds the block it came with", where, GateText(s.gate)));
 				return set("hidden", fmt::format("{} is app-culled, so the engine shows none of it{}", where,
-										  s.gate ? fmt::format(" ({}, outgoing side)", GateText(s.gate)) : std::string()));
+										 s.gate ? fmt::format(" ({}, outgoing side)", GateText(s.gate)) : std::string()));
 			}
 			if (s.veto == Api::kVetoHold)
 				return set("held out", s.gate ? fmt::format("held out of DCLF's set by {}", GateText(s.gate)) : std::string("held out of DCLF's set"));
@@ -332,33 +338,53 @@ namespace DCLF::Features::Water::Shapes
 	{
 		if (Detail::recording.exchange(false, std::memory_order_acq_rel))
 			(void)Lod::Gates::Trace::End();
+		ended.reset();
 	}
 
-	std::vector<std::pair<std::string, std::string>> End()
+	void End()
 	{
 		auto& state = Get();
+		ended.reset();
 		if (!Detail::recording.exchange(false, std::memory_order_acq_rel))
-			return {};
-		const std::string gates = Lod::Gates::Trace::End();
-		// The scene lane may still finish a walk it started before the flag fell; it takes the lock, and the records are read under it.
-		std::unique_lock lock(state.mutex);
-		std::uint64_t walks = state.walks;
+			return;
+		ended.emplace();
+		ended->gates = Lod::Gates::Trace::End();
 		std::uint32_t maxSlot = 0;
 		bool anySlot = false;
-		for (const auto& [geometry, record] : state.shapes)
-			for (const std::uint32_t slot : { record.last.slot, record.last.layerSlot })
-				if (slot != kNoSlot && record.lastWalk == walks) {
-					maxSlot = std::max(maxSlot, slot);
-					anySlot = true;
-				}
-		lock.unlock();
-		Gpu gpu;
+		{
+			// The scene lane may still finish a walk it started before the flag fell; it takes the lock, and the records are read under it.
+			std::scoped_lock lock(state.mutex);
+			for (const auto& [geometry, record] : state.shapes)
+				for (const std::uint32_t slot : { record.last.slot, record.last.layerSlot })
+					if (slot != kNoSlot && record.lastWalk == state.walks) {
+						maxSlot = std::max(maxSlot, slot);
+						anySlot = true;
+					}
+		}
 		if (anySlot)
-			gpu = ReadGpu(maxSlot);
+			ended->gpu = StartGpu(maxSlot);
 		else
-			gpu.note = "skipped: no tracked water shape has a slot";
-		lock.lock();
-		walks = state.walks;
+			ended->gpu.note = "skipped: no tracked water shape has a slot";
+	}
+
+	bool Read() { return !ended || !ended->gpu.copy || ended->gpu.copy->Done(); }
+
+	std::vector<std::pair<std::string, std::string>> Files()
+	{
+		auto& state = Get();
+		if (!ended)
+			return {};
+		const auto gates = std::move(ended->gates);
+		auto gpu = std::move(ended->gpu);
+		ended.reset();
+		if (gpu.copy && gpu.copy->Done()) {
+			const auto bytes = gpu.copy->Bytes(0);
+			gpu.words.resize(bytes.size() / 4);
+			std::memcpy(gpu.words.data(), bytes.data(), gpu.words.size() * 4);
+		} else if (gpu.copy)
+			gpu.note = "failed: the GPU's words did not come in time";
+		std::unique_lock lock(state.mutex);
+		const std::uint64_t walks = state.walks;
 
 		std::vector<Row> rows;
 		rows.reserve(state.shapes.size());
@@ -416,7 +442,9 @@ namespace DCLF::Features::Water::Shapes
 				s.reason < kIneligibleNames.size() ? kIneligibleNames[s.reason] : "?");
 			const auto slotText = [](std::uint32_t a_slot) { return a_slot == kNoSlot ? std::string() : std::to_string(a_slot); };
 			csv += fmt::format("{},{},{},{},{},{:d},{:d},{},{},{},{},{},{},{},{},{},{}\n", slotText(s.slot), slotText(s.layerSlot),
-				s.veto == Api::kVetoHold ? "hold" : s.veto == Api::kVetoObserve ? "observe" : "", s.waitCause, s.waitWhy, s.resident, s.classified, Quoted(r.hidden),
+				s.veto == Api::kVetoHold ? "hold" : s.veto == Api::kVetoObserve ? "observe" :
+																				  "",
+				s.waitCause, s.waitWhy, s.resident, s.classified, Quoted(r.hidden),
 				r.hidden.empty() ? std::string() : std::to_string(s.hiddenDepth), s.gate ? std::to_string(s.gate) : std::string(),
 				s.gate ? (s.gateIncoming ? "incoming" : "outgoing") : "", r.walks, r.hiddenWalks, r.heldWalks, Quoted(r.parent), Quoted(r.reference), Quoted(r.chain));
 			if (row.drawn || !row.present)

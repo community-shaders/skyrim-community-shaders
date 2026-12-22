@@ -423,8 +423,8 @@ and pick their material through the pipeline rule.
   raw descriptor indices no pass declared.
 - **The schedule.** The schedule window and the `graph-trace` step show each epoch's passes, barriers and waits
   ([render-graph-schedule.md](./render-graph-schedule.md)).
-- **Intermediate targets.** A cs-test `shot` with `@<target>` captures a target mid-frame. `RenderGraph::ScreenTaps`
-  (`src/RenderGraph/ScreenTaps.h`) takes reduced pictures of transient textures right after a named pass.
+- **Intermediate targets.** A cs-test `shot` with `@<target>` captures a target mid-frame. A diagnostic
+  capture has pictures of what every pass of one frame wrote, transients too (`tools/capture/capture.py contents <zip> <pass> --pictures <dir>`).
 - **RenderDoc.** A `call` step with `arg = "renderdoc.capture"`. Resource and pass names come from rule 5.
 - **Timing.** `CS_GPU_TIMERS=graph` times every pass from the graph's own queries. Tracy zones (`ZoneScopedN("CS.<area>.<step>")`)
   mark CPU work on the render thread; the stage code uses them.

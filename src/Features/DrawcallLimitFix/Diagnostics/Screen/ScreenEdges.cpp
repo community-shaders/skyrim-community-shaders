@@ -14,11 +14,9 @@ namespace DCLF::Screen
 {
 	namespace
 	{
-		namespace Taps = ::RenderGraph::ScreenTaps;
+		constexpr int kW = static_cast<int>(kWidth), kH = static_cast<int>(kHeight);
 
-		constexpr int kW = Taps::kWidth, kH = Taps::kHeight;
-
-		float Texel(const Taps::Picture& a_picture, std::size_t a_index, std::size_t a_channel)
+		float Texel(const Picture& a_picture, std::size_t a_index, std::size_t a_channel)
 		{
 			const auto half = a_picture.texels[a_index * 4 + a_channel];
 			// Infinite and not-a-number, by the bits: the build's fast float model folds isfinite away.
@@ -36,7 +34,7 @@ namespace DCLF::Screen
 		}
 
 		/** @brief One channel, squeezed so that a step in the dark counts as one in the light does. */
-		std::vector<float> Plane(const Taps::Picture& a_picture, std::size_t a_channel)
+		std::vector<float> Plane(const Picture& a_picture, std::size_t a_channel)
 		{
 			std::vector<float> plane(std::size_t(kW) * kH), sample;
 			for (std::size_t i = 0; i < plane.size(); ++i) {
@@ -103,7 +101,7 @@ namespace DCLF::Screen
 		}
 	}
 
-	std::vector<Edge> FindEdges(const Taps::Picture& a_picture, Size a_render, Size a_display, const std::vector<Size>& a_earlier)
+	std::vector<Edge> FindEdges(const Picture& a_picture, Size a_render, Size a_display, const std::vector<Size>& a_earlier)
 	{
 		std::vector<Edge> edges;
 		if (!a_display)
@@ -130,7 +128,7 @@ namespace DCLF::Screen
 		return edges;
 	}
 
-	std::string Encode(const Taps::Picture& a_picture, float& a_white, bool a_lossless)
+	std::string Encode(const Picture& a_picture, float& a_white, bool a_lossless)
 	{
 		std::vector<float> sample;
 		bool grey = true;
@@ -161,22 +159,21 @@ namespace DCLF::Screen
 		return { reinterpret_cast<const char*>(blob.GetBufferPointer()), blob.GetBufferSize() };
 	}
 
-	std::string EncodeValues(const Taps::Picture& a_picture, float& a_white, std::size_t& a_nonFinite)
+	std::string EncodeValues(const Picture& a_picture, float& a_white, std::size_t& a_nonFinite)
 	{
 		const std::size_t width = a_picture.width, height = a_picture.height;
 		a_white = 1.0f;
 		a_nonFinite = 0;
 		for (std::size_t i = 0; i < width * height; ++i)
 			for (std::size_t c = 0; c < 3; ++c) {
-				const float value = Texel(a_picture, i, c);
-				if (std::isfinite(value))
-					a_white = std::max(a_white, value);
-				else
-					++a_nonFinite;
+				a_nonFinite += (a_picture.texels[i * 4 + c] & 0x7C00) == 0x7C00 ? 1u : 0u;
+				a_white = std::max(a_white, Texel(a_picture, i, c));  // zero for one that is not finite
 			}
-		// An infinity shows as white, and a value that is no number as black, as max and min treat it in this order.
-		const auto encoded = [&](float a_value) {
-			return static_cast<std::uint16_t>(std::lround(std::min(std::max(0.0f, a_value) / a_white, 1.0f) * 65535.0f));
+		// An infinity shows as white. A value that is no number, or below zero, shows as black.
+		const auto encoded = [&](std::size_t a_index, std::size_t a_channel) {
+			if (a_picture.texels[a_index * 4 + a_channel] == 0x7C00)
+				return std::uint16_t(65535);
+			return static_cast<std::uint16_t>(std::lround(std::max(0.0f, Texel(a_picture, a_index, a_channel)) / a_white * 65535.0f));
 		};
 		DirectX::ScratchImage image;
 		if (FAILED(image.Initialize2D(DXGI_FORMAT_R16G16B16A16_UNORM, width, height, 1, 1)))
@@ -186,7 +183,7 @@ namespace DCLF::Screen
 			auto* row = reinterpret_cast<std::uint16_t*>(target->pixels + y * target->rowPitch);
 			for (std::size_t x = 0; x < width; ++x) {
 				for (std::size_t c = 0; c < 3; ++c)
-					row[x * 4 + c] = encoded(Texel(a_picture, y * width + x, c));
+					row[x * 4 + c] = encoded(y * width + x, c);
 				row[x * 4 + 3] = 65535;
 			}
 		}

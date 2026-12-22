@@ -1,366 +1,440 @@
+// What the screen/ folder's report is made from, read out of the capture's own records: the played frame's commands and values, and the
+// copies of what the anchor frame's passes wrote. Packaging worker.
+
 #include "Features/DrawcallLimitFix/Diagnostics/Screen/ScreenCapture.h"
 
 #include "Features/DrawcallLimitFix/Diagnostics/Screen/ScreenRecording.h"
-#include "Globals.h"
-#include "RenderGraph/Native/Native.h"
-#include "RenderGraph/Frame/Recipe.h"
-#include "RenderGraph/Frame/Transients.h"
-#include "RenderGraph/GraphResources.h"
-#include "RenderGraph/RenderGraphRuntime.h"
-#include "Snapshot/FrameCamera.h"
-#include "State.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
-#include <Render/LatchBlock.h>
-#include <Render/RenderGraph/ScheduleTrace.h>
+#include <DirectXPackedVector.h>
 
 #include <algorithm>
-#include <chrono>
-#include <set>
+#include <cmath>
+#include <cstring>
+#include <optional>
 #include <tuple>
+#include <unordered_map>
 
 namespace DCLF::Screen
 {
 	namespace
 	{
-		namespace Recipes = ::RenderGraph::Frame::Recipes;
-		namespace Taps = ::RenderGraph::ScreenTaps;
-		namespace Sizes = ::RenderGraph::PassSizes;
+		using Contents = org::capture::ContentsRecord;
+		using org::capture::FrameRecord;
 
-		// Enough frames for every frame slot and both of the engine's alternating targets.
-		constexpr std::uint32_t kWatchedPresents = 8;
-		constexpr std::size_t kMaxBlockBytes = 64 * 1024;
-		// The surface set's: the lit colour, the G-buffer's normals (Deferred.h, NORMALROUGHNESS) and the ambient occlusion.
-		constexpr std::array<std::string_view, 3> kSurface{ "Engine::kMAIN", "Engine::kRAWINDIRECT_DOWNSCALED", "SSGI::AO" };
-
-		enum class Step : std::uint8_t
+		const std::string* FileOf(const std::vector<FrameRecord::File>& a_files, std::string_view a_name)
 		{
-			Sizes,
-			Before,
-			Used,
-			Detail,
-			Surface,
-			Done,
+			const auto found = std::ranges::find(a_files, a_name, &FrameRecord::File::name);
+			return found == a_files.end() ? nullptr : &found->bytes;
+		}
+
+		/** @brief Calls a_read with each object of a .jsonl file. */
+		template <class F>
+		void Lines(const std::vector<FrameRecord::File>& a_files, std::string_view a_name, F&& a_read)
+		{
+			const auto* text = FileOf(a_files, a_name);
+			if (!text)
+				return;
+			for (std::size_t at = 0; at < text->size();) {
+				const auto end = (std::min)(text->find('\n', at), text->size());
+				if (end > at)
+					a_read(json::parse(text->begin() + static_cast<std::ptrdiff_t>(at), text->begin() + static_cast<std::ptrdiff_t>(end)));
+				at = end + 1;
+			}
+		}
+
+		// ---- The played frame. ----
+
+		void ReadCommands(const json& a_commands, Note& a_note)
+		{
+			using Kind = Command::Kind;
+			std::optional<Command> counts;
+			// A viewport may hold a value that is no number.
+			const auto whole = [](const json& a_value) { return a_value.is_number() ? static_cast<std::int32_t>(std::lround(a_value.get<double>())) : 0; };
+			const auto area = [&](Kind a_kind, const json& a_x, const json& a_y, const json& a_width, const json& a_height) {
+				a_note.commands.push_back({ .kind = a_kind, .x = whole(a_x), .y = whole(a_y), .a = static_cast<std::uint32_t>(whole(a_width)), .b = static_cast<std::uint32_t>(whole(a_height)) });
+			};
+			for (const auto& command : a_commands) {
+				const auto& op = command.at("op").get_ref<const std::string&>();
+				if (op == "targets")
+					area(Kind::Area, command.at("x"), command.at("y"), command.at("width"), command.at("height"));
+				else if (op == "viewports" || op == "scissors") {
+					for (const auto& each : command.at("areas"))
+						area(op == "viewports" ? Kind::Viewport : Kind::Scissor, each.at(0), each.at(1), each.at(2), each.at(3));
+				} else if (op == "dispatch")
+					a_note.commands.push_back({ .kind = Kind::Dispatch, .a = command.at("x"), .b = command.at("y"), .c = command.at("z") });
+				else if (op == "copy-size")
+					a_note.commands.push_back({ .kind = Kind::Copy, .a = command.at("width"), .b = command.at("height") });
+				else if (op == "counts-from")
+					counts = Command{ .kind = Kind::Indirect, .draw = command.at("draw"), .offset = command.at("offset"), .block = command.at("block") };
+				else if (op == "execute-indirect") {
+					a_note.commands.push_back(counts.value_or(Command{ .kind = Kind::Indirect }));
+					counts.reset();
+				} else if (op == "push")
+					a_note.constants.push_back(command.at("words").get<std::vector<std::uint32_t>>());
+			}
+		}
+
+		void ReadFrame(Recording& a_r, const FrameRecord& a_frame)
+		{
+			if (const auto* info = FileOf(a_frame.files, "frame.json"))
+				a_r.playedFrame = json::parse(*info).value("renderFrame", std::uint64_t(0));
+			Lines(a_frame.files, "resources.jsonl", [&](const json& a_resource) {
+				if (a_resource.value("type", "") != "texture2d")
+					return;
+				// Textures of one name (a pool's copies) have one shape.
+				auto& texture = a_r.textures[a_resource.value("name", "")];
+				texture.shape = { a_resource.value("width", 0u), a_resource.value("height", 0u), a_resource.value("format", "") };
+				texture.known = true;
+			});
+
+			std::unordered_map<std::uint64_t, json> recordings;
+			Lines(a_frame.files, "recordings.jsonl", [&](json a_recording) {
+				const auto id = a_recording.at("id").get<std::uint64_t>();
+				recordings.emplace(id, std::move(a_recording));
+			});
+			std::set<std::string> schedules;
+			std::set<std::string> used;
+			Lines(a_frame.files, "submissions.jsonl", [&](const json& a_event) {
+				if (a_event.at("kind") == "ticket") {
+					const auto file = a_event.value("schedule", "");
+					const auto* text = schedules.insert(file).second ? FileOf(a_frame.files, file) : nullptr;
+					if (!text)
+						return;
+					const auto schedule = json::parse(*text);
+					const auto& executions = schedule.at("executions");
+					const std::size_t which = executions.empty() ? 0 : executions.back().value("schedule", std::size_t(0));
+					if (which >= schedule.at("schedules").size())
+						return;
+					for (const auto& executable : schedule.at("schedules")[which].at("executables")) {
+						const auto& resources = executable.at("resources");
+						std::vector<const json*> ordered;
+						for (const auto& pass : executable.at("passes"))
+							ordered.push_back(&pass);
+						const auto place = [](const json* a_pass) { return std::pair(a_pass->at("batch").get<std::uint32_t>(), a_pass->at("position").get<std::uint32_t>()); };
+						std::ranges::stable_sort(ordered, {}, place);
+						for (const auto* pass : ordered) {
+							FramePass entry{ .name = pass->at("name"), .stage = a_event.at("name") };
+							for (const auto& access : pass->at("accesses")) {
+								const auto& resource = resources.at(access.at("resource").get<std::size_t>());
+								if (!resource.at("hasLayout").get<bool>())
+									continue;
+								const auto& name = resource.at("name").get_ref<const std::string&>();
+								auto& list = access.at("write").get<bool>() ? entry.writes : entry.reads;
+								if (std::ranges::find(list, name) == list.end())
+									list.push_back(name);
+								used.insert(name);
+								a_r.textures[name].acrossFrames |= resource.value("acrossFrames", false);
+							}
+							a_r.passes.push_back(std::move(entry));
+						}
+					}
+					return;
+				}
+				if (a_event.at("kind") != "submit")
+					return;
+				for (const auto& list : a_event.at("lists")) {
+					const auto found = recordings.find(list.value("recording", std::uint64_t(0)));
+					if (found == recordings.end())
+						continue;
+					const auto& recording = found->second;
+					for (const auto& entry : recording.at("entries")) {
+						if (!entry.at("pass").is_string() || entry.value("skipped", false))
+							continue;
+						auto& note = a_r.notes.emplace_back(Note{ .pass = entry.at("pass"), .ticket = list.value("ticket", a_event.value("ticket", std::uint64_t(0))), .kept = recording.value("kept", false), .frame = recording.value("madeFrame", std::uint64_t(0)), .cut = recording.value("cut", false) });
+						if (const auto size = recording.find("render"); size != recording.end() && size->size() == 2)
+							note.render = { size->at(0), size->at(1) };
+						ReadCommands(entry.at("commands"), note);
+					}
+				}
+			});
+			std::erase_if(a_r.textures, [&](const auto& a_texture) { return !used.contains(a_texture.first); });
+
+			if (const auto* values = FileOf(a_frame.files, "values.bin"))
+				Lines(a_frame.files, "values.jsonl", [&](const json& a_block) {
+					const auto at = a_block.at("at").get<std::size_t>(), size = a_block.at("bytes").get<std::size_t>();
+					if (at + size > values->size())
+						return;
+					const auto* bytes = reinterpret_cast<const std::byte*>(values->data()) + at;
+					a_r.blocks[a_block.at("block")].push_back({ .ticket = a_block.at("ticket"), .bytes = { bytes, bytes + size } });
+				});
+		}
+
+		// ---- The copies of the anchor frame. ----
+
+		using Rgba = std::array<float, 4>;
+
+		template <class T>
+		T Load(const char* a_at)
+		{
+			T value;
+			std::memcpy(&value, a_at, sizeof(T));
+			return value;
+		}
+
+		struct Reader
+		{
+			std::uint32_t bytes = 0;  // of a texel
+			Rgba (*read)(const char*) = nullptr;
 		};
 
-		// Render thread.
-		std::shared_ptr<Recording> recording;
-		Step step = Step::Done;
-		std::chrono::steady_clock::time_point started;
-
-		std::uint64_t FrameNow() { return globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0; }
-
-		void ReadPasses(Recording& a_r)
+		/** @brief How a full copy's texels are read, by the format's meaning. Nothing for one no picture is made of. */
+		Reader ReaderOf(rhi::Format a_format)
 		{
-			for (const auto& stage : Recipes::StageTraces()) {
-				if (stage.stage == Recipes::StageId::Ui)
-					a_r.uiEpoch = stage.epoch;
-				if (!stage.trace)
-					continue;
-				const bool ran = RenderGraphRuntime::Get().SubmittedSince(stage.epoch, a_r.firstFrame);
-				std::vector<const org::ScheduleTrace::Pass*> ordered;
-				for (const auto& pass : stage.trace->passes)
-					ordered.push_back(&pass);
-				std::ranges::stable_sort(ordered, [](const auto* a_left, const auto* a_right) { return std::tie(a_left->batch, a_left->position) < std::tie(a_right->batch, a_right->position); });
-				for (const auto* pass : ordered) {
-					FramePass entry{ .name = pass->name, .stage = Recipes::StageName(stage.stage), .epoch = stage.epoch, .cs = stage.owner == Recipes::Owner::Cs, .stageRan = ran };
-					for (const auto& access : pass->accesses) {
-						if (access.resource >= stage.trace->resources.size())
-							continue;
-						const auto& resource = stage.trace->resources[access.resource];
-						if (!resource.hasLayout)
-							continue;
-						auto& list = access.write ? entry.writes : entry.reads;
-						if (std::ranges::find(list, resource.name) == list.end())
-							list.push_back(resource.name);
-						a_r.textures[resource.name].acrossFrames |= resource.acrossFrames;
-					}
-					a_r.passes.push_back(std::move(entry));
-				}
+			using namespace DirectX;
+			using enum rhi::Format;
+			switch (a_format) {
+			case R32G32B32A32_Float:
+			case R32G32B32A32_Typeless:
+				return { 16, [](const char* a_at) { return Load<Rgba>(a_at); } };
+			case R16G16B16A16_Float:
+			case R16G16B16A16_Typeless:
+				return { 8, [](const char* a_at) {
+							const auto h = Load<std::array<std::uint16_t, 4>>(a_at);
+							return Rgba{ PackedVector::XMConvertHalfToFloat(h[0]), PackedVector::XMConvertHalfToFloat(h[1]), PackedVector::XMConvertHalfToFloat(h[2]), PackedVector::XMConvertHalfToFloat(h[3]) };
+						} };
+			case R16G16B16A16_UNorm:
+				return { 8, [](const char* a_at) {
+							const auto v = Load<std::array<std::uint16_t, 4>>(a_at);
+							return Rgba{ v[0] / 65535.0f, v[1] / 65535.0f, v[2] / 65535.0f, v[3] / 65535.0f };
+						} };
+			case R11G11B10_Float:
+				return { 4, [](const char* a_at) {
+							const auto packed = Load<PackedVector::XMFLOAT3PK>(a_at);
+							XMFLOAT3 v;
+							XMStoreFloat3(&v, PackedVector::XMLoadFloat3PK(&packed));
+							return Rgba{ v.x, v.y, v.z, 1.0f };
+						} };
+			case R10G10B10A2_UNorm:
+			case R10G10B10A2_Typeless:
+				return { 4, [](const char* a_at) {
+							const auto v = Load<std::uint32_t>(a_at);
+							return Rgba{ (v & 1023) / 1023.0f, ((v >> 10) & 1023) / 1023.0f, ((v >> 20) & 1023) / 1023.0f, (v >> 30) / 3.0f };
+						} };
+			case R8G8B8A8_UNorm:
+			case R8G8B8A8_UNorm_sRGB:
+			case R8G8B8A8_Typeless:
+				return { 4, [](const char* a_at) {
+							const auto v = Load<std::array<std::uint8_t, 4>>(a_at);
+							return Rgba{ v[0] / 255.0f, v[1] / 255.0f, v[2] / 255.0f, v[3] / 255.0f };
+						} };
+			case B8G8R8A8_UNorm:
+			case B8G8R8A8_UNorm_sRGB:
+			case B8G8R8A8_Typeless:
+				return { 4, [](const char* a_at) {
+							const auto v = Load<std::array<std::uint8_t, 4>>(a_at);
+							return Rgba{ v[2] / 255.0f, v[1] / 255.0f, v[0] / 255.0f, v[3] / 255.0f };
+						} };
+			case R32G32_Float:
+			case R32G32_Typeless:
+				return { 8, [](const char* a_at) {
+							const auto v = Load<std::array<float, 2>>(a_at);
+							return Rgba{ v[0], v[1], 0.0f, 1.0f };
+						} };
+			case R16G16_Float:
+			case R16G16_Typeless:
+				return { 4, [](const char* a_at) {
+							const auto h = Load<std::array<std::uint16_t, 2>>(a_at);
+							return Rgba{ PackedVector::XMConvertHalfToFloat(h[0]), PackedVector::XMConvertHalfToFloat(h[1]), 0.0f, 1.0f };
+						} };
+			case R16G16_UNorm:
+				return { 4, [](const char* a_at) {
+							const auto v = Load<std::array<std::uint16_t, 2>>(a_at);
+							return Rgba{ v[0] / 65535.0f, v[1] / 65535.0f, 0.0f, 1.0f };
+						} };
+			case R8G8_UNorm:
+			case R8G8_Typeless:
+				return { 2, [](const char* a_at) {
+							const auto v = Load<std::array<std::uint8_t, 2>>(a_at);
+							return Rgba{ v[0] / 255.0f, v[1] / 255.0f, 0.0f, 1.0f };
+						} };
+			case R32_Float:
+			case R32_Typeless:
+			case D32_Float:
+			case R32G8X24_Typeless:
+			case D32_Float_S8X24_UInt:
+				return { 4, [](const char* a_at) { return Rgba{ Load<float>(a_at), 0.0f, 0.0f, 1.0f }; } };
+			case R24G8_Typeless:
+			case D24_UNorm_S8_UInt:
+				return { 4, [](const char* a_at) { return Rgba{ (Load<std::uint32_t>(a_at) & 0xFFFFFF) / 16777215.0f, 0.0f, 0.0f, 1.0f }; } };
+			case R16_Float:
+				return { 2, [](const char* a_at) { return Rgba{ PackedVector::XMConvertHalfToFloat(Load<std::uint16_t>(a_at)), 0.0f, 0.0f, 1.0f }; } };
+			case R16_UNorm:
+			case R16_Typeless:
+			case D16_UNorm:
+				return { 2, [](const char* a_at) { return Rgba{ Load<std::uint16_t>(a_at) / 65535.0f, 0.0f, 0.0f, 1.0f }; } };
+			case R8_UNorm:
+			case R8_Typeless:
+				return { 1, [](const char* a_at) { return Rgba{ static_cast<std::uint8_t>(*a_at) / 255.0f, 0.0f, 0.0f, 1.0f }; } };
+			default:
+				return {};
 			}
 		}
 
-		void ReadBlocks(Recording& a_r)
+		void PutTexel(Picture& a_picture, std::size_t a_index, const Rgba& a_texel)
 		{
-			const auto read = [&](bool a_all) {
-				org::LatchBlock::VisitStableRuns([&](const org::LatchBlock& a_block, std::uint32_t, std::span<const std::byte> a_bytes) {
-					const auto bytes = a_bytes.first(std::min(a_bytes.size(), kMaxBlockBytes));
-					a_r.blocks[a_block.Name()].emplace_back(bytes.begin(), bytes.end());
-				},
-					a_all);
+			for (std::size_t c = 0; c < 4; ++c)
+				a_picture.texels[a_index * 4 + c] = DirectX::PackedVector::XMConvertFloatToHalf(a_texel[c]);
+		}
+
+		struct Copies
+		{
+			const std::string& bytes;
+
+			Picture Start(const Contents::Copy& a_copy) const
+			{
+				return { .texture = a_copy.name, .pass = a_copy.pass, .before = a_copy.input, .shape = { a_copy.width, a_copy.height, {} } };
+			}
+
+			/** @brief The reduced picture on the pictures' grid. */
+			std::optional<Picture> Reduced(const Contents::Copy& a_copy) const
+			{
+				if (a_copy.integer || a_copy.depth > 1 || !a_copy.gridWidth || !a_copy.gridHeight || a_copy.bytes < std::uint64_t(a_copy.gridWidth) * a_copy.gridHeight * 8)
+					return std::nullopt;
+				auto picture = Start(a_copy);
+				picture.texels.resize(std::size_t(kWidth) * kHeight * 4);
+				const auto* from = bytes.data() + a_copy.offset;
+				for (std::uint32_t y = 0; y < kHeight; ++y)
+					for (std::uint32_t x = 0; x < kWidth; ++x)
+						std::memcpy(&picture.texels[(std::size_t(y) * kWidth + x) * 4],
+							from + (std::size_t(y * a_copy.gridHeight / kHeight) * a_copy.gridWidth + x * a_copy.gridWidth / kWidth) * 8, 8);
+				return picture;
+			}
+
+			/** @brief A grid of a_width by a_height texels over a_region of the texture, from a full copy. Nothing when the copy has not all of it. */
+			std::optional<Picture> Full(const Contents::Copy& a_copy, std::uint32_t a_width, std::uint32_t a_height, Region a_region) const
+			{
+				const auto reader = ReaderOf(a_copy.format);
+				if (!reader.read)
+					return std::nullopt;
+				auto picture = Start(a_copy);
+				picture.region = a_region;
+				picture.width = a_width;
+				picture.height = a_height;
+				picture.texels.resize(std::size_t(a_width) * a_height * 4);
+				const auto at = [](std::uint32_t a_index, std::uint32_t a_count, float a_from, float a_share, std::uint32_t a_size) {
+					return (std::min)(static_cast<std::uint32_t>((a_from + (a_index + 0.5) / a_count * a_share) * a_size), a_size - 1);
+				};
+				for (std::uint32_t y = 0; y < a_height; ++y) {
+					// The part was cut on whole texels, so a texel at its edge may lie just outside.
+					const auto row = std::clamp(at(y, a_height, a_region.top, a_region.height, a_copy.height), a_copy.y, a_copy.y + a_copy.rows - 1) - a_copy.y;
+					for (std::uint32_t x = 0; x < a_width; ++x) {
+						const auto column = std::clamp(at(x, a_width, a_region.left, a_region.width, a_copy.width), a_copy.x, a_copy.x + a_copy.columns - 1) - a_copy.x;
+						const auto offset = row * a_copy.rowPitch + std::uint64_t(column) * reader.bytes;
+						if (offset + reader.bytes > a_copy.bytes)
+							return std::nullopt;
+						PutTexel(picture, std::size_t(y) * a_width + x, reader.read(bytes.data() + a_copy.offset + offset));
+					}
+				}
+				return picture;
+			}
+		};
+
+		void ReadPictures(Recording& a_r, const Contents& a_contents)
+		{
+			using What = Contents::What;
+			const auto* bytes = FileOf(a_contents.files, "contents.bin");
+			if (!bytes) {
+				a_r.left.push_back("the pictures: the frame's copies have no bytes");
+				return;
+			}
+			const Copies copies{ *bytes };
+			const auto screen = [&](const Contents::Copy& a_copy) {
+				const auto found = a_r.textures.find(a_copy.name);
+				return !a_copy.mip && !a_copy.slice && found != a_r.textures.end() && IsScreenSized(a_r, { a_copy.width, a_copy.height, {} });
 			};
-			// The stages gather a frame's values in plain memory first. Without that, the GPU-visible copies are read.
-			read(false);
-			if (a_r.blocks.empty())
-				read(true);
-		}
+			const auto add = [&](std::vector<Picture>& a_set, std::optional<Picture> a_picture) {
+				if (!a_picture)
+					return;
+				// The frame's resources name the format.
+				a_picture->shape.format = a_r.textures[a_picture->texture].shape.format;
+				a_set.push_back(std::move(*a_picture));
+			};
 
-		const Taps::Shape* Readable(const Recording& a_r, const std::string& a_name)
-		{
-			const auto found = a_r.textures.find(a_name);
-			if (found == a_r.textures.end() || !found->second.known || !found->second.shape.unreadable.empty() || !IsScreenSized(a_r, found->second.shape))
-				return nullptr;
-			return &found->second.shape;
-		}
-
-		/** @brief What still holds its contents at the frame's end, all read there: only the UI stage is built again. */
-		std::vector<Taps::Want> BeforeWants(const Recording& a_r)
-		{
-			Taps::Want want{ .epoch = a_r.uiEpoch, .pass = std::string(Taps::kEnd) };
-			for (const auto& [name, texture] : a_r.textures)
-				if (Readable(a_r, name) && texture.acrossFrames && !GraphResources::IsTransientName(name) && !::RenderGraph::Frame::Transients::FrameTransientOf(name))
-					want.textures.push_back(name);
-			if (want.textures.empty())
-				return {};
-			return { std::move(want) };
-		}
-
-		/**
-		* @brief Every texture after its last write in the frame, and what the deferred composite reads and lights right before it and lit
-		* right after. a_only: just these textures. a_region: the part of each texture taken.
-		*/
-		std::vector<Taps::Want> UsedWants(const Recording& a_r, const std::set<std::string>* a_only = nullptr, Taps::Region a_region = {})
-		{
-			const auto wanted = [&](const std::string& a_name) { return Readable(a_r, a_name) && (!a_only || a_only->contains(a_name)); };
-			std::map<std::tuple<std::uint32_t, std::string, bool>, std::set<std::string>> wants;
-			std::map<std::string, std::size_t> lastWrite;
-			const auto working = PassesWithWork(a_r);
-			for (std::size_t i = 0; i < a_r.passes.size(); ++i) {
-				const auto& pass = a_r.passes[i];
-				if (pass.epoch == a_r.uiEpoch || !pass.stageRan || !working.contains(pass.name))
+			// The last copy of each texture, and those around the composite.
+			std::map<std::string_view, const Contents::Copy*> lastReduced, lastFull, latest;
+			for (const auto& copy : a_contents.index) {
+				if (copy.input || copy.what == What::Buffer || !screen(copy))
 					continue;
-				for (const auto& name : pass.writes)
-					lastWrite[name] = i;
-				if (pass.cs && pass.name == kComposite) {
-					for (const auto* list : { &pass.reads, &pass.writes })
-						for (const auto& name : *list)
-							if (wanted(name))
-								wants[{ pass.epoch, pass.name, true }].insert(name);
-					for (const auto& name : pass.writes)
-						if (wanted(name))
-							wants[{ pass.epoch, pass.name, false }].insert(name);
-				}
+				(copy.what == What::Reduced ? lastReduced : lastFull)[copy.name] = &copy;
 			}
-			for (const auto& [name, index] : lastWrite) {
-				if (!wanted(name))
+			const Region whole;
+			for (const auto& copy : a_contents.index) {
+				if (copy.what == What::Buffer || !screen(copy))
 					continue;
-				const auto& writer = a_r.passes[index];
-				if (writer.cs) {
-					wants[{ writer.epoch, writer.name, false }].insert(name);
-					continue;
-				}
-				// Drawcall Limit Fix's own graphs take no taps: the first CS pass that reads it shows it.
-				for (std::size_t i = index + 1; i < a_r.passes.size(); ++i) {
-					const auto& reader = a_r.passes[i];
-					if (reader.cs && reader.stageRan && reader.epoch != a_r.uiEpoch && std::ranges::find(reader.reads, name) != reader.reads.end()) {
-						wants[{ reader.epoch, reader.name, true }].insert(name);
-						break;
-					}
-				}
-			}
-			std::vector<Taps::Want> out;
-			for (auto& [key, names] : wants)
-				out.push_back({ .epoch = std::get<0>(key), .pass = std::get<1>(key), .before = std::get<2>(key), .textures = { names.begin(), names.end() }, .region = a_region });
-			return out;
-		}
-
-		/**
-		* @brief What the deferred composite reads and writes, and what the passes that wrote those read, two writers back. A shading
-		* pattern starts in one of them: the shadow mask, its screen-space shadows and depth, the ambient occlusion, the normals.
-		*/
-		std::set<std::string> CompositeFeeds(const Recording& a_r)
-		{
-			const auto working = PassesWithWork(a_r);
-			const auto ran = [&](const FramePass& a_pass) { return a_pass.epoch != a_r.uiEpoch && a_pass.stageRan && working.contains(a_pass.name); };
-			const auto composite = std::ranges::find_if(a_r.passes, [&](const FramePass& a_pass) { return a_pass.cs && a_pass.name == kComposite && ran(a_pass); });
-			if (composite == a_r.passes.end())
-				return {};
-			std::set<std::string> feeds(composite->reads.begin(), composite->reads.end());
-			feeds.insert(composite->writes.begin(), composite->writes.end());
-			std::set<std::string> frontier(composite->reads.begin(), composite->reads.end());
-			for (int level = 0; level < 2; ++level) {
-				std::set<std::string> next;
-				for (const auto& name : frontier)
-					// The texture's last writer ahead of the composite.
-					for (auto pass = std::make_reverse_iterator(composite); pass != a_r.passes.rend(); ++pass)
-						if (ran(*pass) && std::ranges::find(pass->writes, name) != pass->writes.end()) {
-							for (const auto& read : pass->reads)
-								if (feeds.insert(read).second)
-									next.insert(read);
-							break;
+				if (copy.what == What::Reduced) {
+					latest[copy.name] = &copy;
+					if (copy.kept)
+						add(a_r.before, copies.Reduced(copy));
+					else if (!copy.input && (copy.pass == kComposite || lastReduced[copy.name] == &copy))
+						add(a_r.used, copies.Reduced(copy));
+				} else if (copy.input && copy.pass == kComposite) {
+					if (copy.columns == copy.width && copy.rows == copy.height) {
+						add(a_r.used, copies.Full(copy, kWidth, kHeight, whole));
+					} else if (const auto writer = latest.find(copy.name); writer != latest.end()) {
+						// The copy has the middle alone. What the last pass left there is what the composite reads.
+						auto picture = copies.Reduced(*writer->second);
+						if (picture) {
+							picture->pass = copy.pass;
+							picture->before = true;
 						}
-				frontier = std::move(next);
-			}
-			return feeds;
-		}
-
-		/** @brief A grid's worth of display pixels at the middle of the screen, as shares of a screen-sized texture. */
-		Taps::Region MiddleCrop(const Recording& a_r)
-		{
-			const auto display = a_r.history.display;
-			if (!display)
-				return {};
-			const float width = std::min(1.0f, float(Taps::kWidth) / float(display.width)), height = std::min(1.0f, float(Taps::kHeight) / float(display.height));
-			return { .left = 0.5f - width * 0.5f, .top = 0.5f - height * 0.5f, .width = width, .height = height };
-		}
-
-		/** @brief What tells a pattern in a surface's normals from one in its light or its ambient occlusion, right before the composite. */
-		std::vector<Taps::Want> SurfaceWants(const Recording& a_r)
-		{
-			const auto composite = std::ranges::find_if(a_r.passes, [&](const FramePass& a_pass) { return a_pass.cs && a_pass.stageRan && a_pass.name == kComposite; });
-			if (composite == a_r.passes.end())
-				return {};
-			Taps::Want want{ .epoch = composite->epoch, .pass = composite->name, .before = true, .everyTexel = true };
-			for (const auto name : kSurface)
-				if (Readable(a_r, std::string(name)))
-					want.textures.emplace_back(name);
-			if (want.textures.empty())
-				return {};
-			return { std::move(want) };
-		}
-
-		/** @brief Keeps the frame's camera. */
-		void NoteCamera(Recording& a_r)
-		{
-			const auto& camera = Snapshot::FrameCamera::Main();
-			const auto& eye = camera.GetCameraPosAdjust();
-			const auto now = std::chrono::steady_clock::now().time_since_epoch();
-			const auto rows = [](const DirectX::SimpleMath::Matrix& a_matrix) {
-				std::array<float, 16> out;
-				std::memcpy(out.data(), &a_matrix, sizeof(out));
-				return out;
-			};
-			a_r.cameras.push_back({ .frame = FrameNow(),
-				.ns = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()),
-				.eye = { eye.x, eye.y, eye.z },
-				.view = rows(camera.GetCameraView()),
-				.viewProjection = rows(camera.GetCameraViewProj()) });
-		}
-
-		/** @brief Starts a set of pictures. False, with the reason kept, when it cannot. */
-		bool StartPictures(Recording& a_r, std::vector<Taps::Want> a_wants, const char* a_set)
-		{
-			if (a_wants.empty()) {
-				a_r.left.push_back(fmt::format("{}: no screen texture to read", a_set));
-				return false;
-			}
-			const Taps::Textures textures;
-			if (auto refused = Taps::Start(std::move(a_wants), textures); !refused.empty()) {
-				a_r.left.push_back(fmt::format("{}: {}", a_set, refused));
-				return false;
-			}
-			return true;
-		}
-
-		void Finish(Recording& a_r)
-		{
-			a_r.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-			step = Step::Done;
-			logger::info("[DCLF] capture: the screen buffers took {:.0f} ms over {} presents: {} passes, {} textures, {} + {} + {} + {} pictures", a_r.milliseconds, a_r.presents,
-				a_r.passes.size(), a_r.textures.size(), a_r.before.size(), a_r.used.size(), a_r.detail.size(), a_r.surface.size());
-		}
-	}
-
-	std::string Begin()
-	{
-		Cancel();
-		if (!RenderGraphRuntime::Get().IsActive())
-			return "the render graph is not running, so no pass tells its sizes";
-		recording = std::make_shared<Recording>();
-		recording->mode = ::RenderGraph::Engine::Native::Active() ? "native" : "guest";
-		recording->firstFrame = FrameNow();
-		started = std::chrono::steady_clock::now();
-		step = Step::Sizes;
-		Sizes::Watch(true);
-		return {};
-	}
-
-	bool Poll()
-	{
-		if (!recording || step == Step::Done)
-			return true;
-		auto& r = *recording;
-		++r.presents;
-		switch (step) {
-		case Step::Sizes:
-			if (r.presents < kWatchedPresents)
-				return false;
-			{
-				r.sizesFrame = FrameNow();
-				r.history = ::RenderGraph::Frame::SizeHistory::Take();
-				r.notes = Sizes::Take();
-				Sizes::Watch(false);
-				ReadBlocks(r);
-				ReadPasses(r);
-				const Taps::Textures textures;
-				for (auto& [name, texture] : r.textures)
-					if (const auto* shape = textures.Find(name)) {
-						texture.shape = *shape;
-						texture.known = true;
+						add(a_r.used, std::move(picture));
 					}
+				}
 			}
-			step = Step::Before;
-			if (StartPictures(r, BeforeWants(r), "before"))
-				return false;
-			[[fallthrough]];
-		case Step::Before:
-			if (!Taps::Poll())
-				return false;
-			r.before = Taps::Take(r.left);
-			step = Step::Used;
-			if (StartPictures(r, UsedWants(r), "used"))
-				return false;
-			[[fallthrough]];
-		case Step::Used:
-			if (!Taps::Poll())
-				return false;
-			r.used = Taps::Take(r.left);
-			step = Step::Detail;
-			{
-				const auto feeds = CompositeFeeds(r);
-				if (feeds.empty())
-					r.left.push_back("detail: the deferred composite did not run");
-				else if (StartPictures(r, UsedWants(r, &feeds, MiddleCrop(r)), "detail"))
-					return false;
+
+			// A grid's worth of display pixels at the middle of the screen.
+			const auto display = a_r.history.display;
+			if (!display) {
+				a_r.left.push_back("detail: the display's size is not known");
+				return;
 			}
-			[[fallthrough]];
-		case Step::Detail:
-			// Nothing to take when the set did not start.
-			if (!Taps::Poll())
-				return false;
-			r.detail = Taps::Take(r.left);
-			step = Step::Surface;
-			if (StartPictures(r, SurfaceWants(r), "surface"))
-				return false;
-			[[fallthrough]];
-		case Step::Surface:
-			NoteCamera(r);
-			if (!Taps::Poll())
-				return false;
-			r.surface = Taps::Take(r.left);
-			Finish(r);
-			break;
-		case Step::Done:
-			break;
+			const float width = (std::min)(1.0f, float(kWidth) / float(display.width)), height = (std::min)(1.0f, float(kHeight) / float(display.height));
+			const Region middle{ .left = 0.5f - width * 0.5f, .top = 0.5f - height * 0.5f, .width = width, .height = height };
+			bool composite = false;
+			for (const auto& copy : a_contents.index) {
+				composite = composite || copy.pass == kComposite;
+				if (copy.what != What::Full || !screen(copy))
+					continue;
+				if (copy.pass == kComposite || (!copy.input && lastFull[copy.name] == &copy))
+					add(a_r.detail, copies.Full(copy, kWidth, kHeight, middle));
+				if (copy.pass == kComposite && copy.input && std::ranges::find(::Diagnostics::Anchor::kSurface, copy.name) != ::Diagnostics::Anchor::kSurface.end())
+					add(a_r.surface, copies.Full(copy, copy.width, copy.height, whole));
+			}
+			if (!composite)
+				a_r.left.push_back("detail and surface: the deferred composite did not run");
+
+			// Why a texture has none.
+			Lines(a_contents.files, "contents.jsonl", [&](const json& a_line) {
+				if (a_line.value("kind", "") != "pass" || !a_line.contains("left"))
+					return;
+				for (const auto& left : a_line.at("left"))
+					if (const auto texture = a_r.textures.find(left.at(0).get_ref<const std::string&>()); texture != a_r.textures.end())
+						texture->second.noPicture = left.at(1);
+			});
+			for (const auto& each : a_contents.failed)
+				a_r.left.push_back("the pictures of " + each);
+			if (!a_contents.overBudget.empty())
+				a_r.left.push_back(fmt::format("{} copies the capture's budget had no room for (manifest.json, contents)", a_contents.overBudget.size()));
 		}
-		return true;
 	}
 
-	std::shared_ptr<Recording> Take()
+	Recording Read(const ::Diagnostics::Anchor::Result& a_anchor, ::RenderGraph::Frame::SizeHistory::History a_history)
 	{
-		Sizes::Watch(false);
-		step = Step::Done;
-		return std::exchange(recording, nullptr);
-	}
-
-	bool Active() { return recording != nullptr; }
-
-	void Cancel()
-	{
-		if (!recording)
-			return;
-		std::vector<std::string> left;
-		(void)Taps::Take(left);
-		(void)Take();
+		Recording r;
+		r.history = std::move(a_history);
+		r.pictureFrame = a_anchor.anchorFrame;
+		r.milliseconds = a_anchor.milliseconds;
+		r.presents = a_anchor.presents;
+		r.cameras = a_anchor.cameras;
+		if (a_anchor.played)
+			ReadFrame(r, *a_anchor.played);
+		else
+			r.left.push_back("the passes: the capture has no frame/");
+		if (a_anchor.contents)
+			ReadPictures(r, *a_anchor.contents);
+		else
+			r.left.push_back("the pictures: " + a_anchor.noContents);
+		return r;
 	}
 }

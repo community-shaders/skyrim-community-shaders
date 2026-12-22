@@ -160,16 +160,6 @@ def run_hidden(command, environment):
         user.CloseDesktop(desktop)
 
 
-def small_float(bits, mantissa):
-    """An unsigned float of 5 exponent bits, as R11G11B10_Float has."""
-    exponent, fraction = bits >> mantissa, bits & ((1 << mantissa) - 1)
-    if exponent == 31:
-        return float("nan") if fraction else float("inf")
-    if exponent == 0:
-        return fraction / (1 << mantissa) * 2.0**-14
-    return (1 + fraction / (1 << mantissa)) * 2.0 ** (exponent - 15)
-
-
 def channels_of(layout, data):
     """The channels of tightly packed texels, as numpy arrays of floats. None for a format this tool can't read."""
     import numpy as np
@@ -177,6 +167,8 @@ def channels_of(layout, data):
     kinds = {"Float": {16: "<f2", 32: "<f4"}, "UNorm": {8: "u1", 16: "<u2"}}
     if layout == "R11G11B10_Float":
         words = np.frombuffer(data, "<u4")
+        from contents import small_float  # qrenderdoc runs this file without its neighbours
+
         table11 = np.array([small_float(i, 6) for i in range(2048)])
         table10 = np.array([small_float(i, 5) for i in range(1024)])
         return [table11[words & 2047], table11[(words >> 11) & 2047], table10[words >> 22]]
@@ -225,11 +217,11 @@ def different_bytes(ours, theirs):
     return f"{len(at)} of {len(theirs)} bytes, the first at {at[0]}"
 
 
-def tight(row, blob):
+def tight(row, data):
     """A full copy's rows without the padding between them."""
     texel = row["bytesPerTexel"]
-    line, starts = row["width"] * texel, (row["offset"] + y * row["rowPitch"] for y in range(row["rows"]))
-    return b"".join(blob[at:at + line] for at in starts)
+    line, starts = row["width"] * texel, (y * row["rowPitch"] for y in range(row["rows"]))
+    return b"".join(data[at:at + line] for at in starts)
 
 
 def main():
@@ -247,7 +239,6 @@ def main():
     try:
         capture = Capture.open(args.capture)
         rows = [r for r in capture.lines("frame/contents.jsonl") if r["kind"] == "copy"]
-        blob = capture.bytes("frame/contents.bin")
     except CaptureError as error:
         print(error, file=sys.stderr)
         return 2
@@ -282,7 +273,7 @@ def main():
             continue
         theirs_bytes = (work / theirs["file"]).read_bytes()
         row["bytesPerTexel"] = max(1, len(theirs_bytes) // (row["width"] * row["height"]))
-        ours = tight(row, blob)
+        ours = tight(row, capture.copied(row))
         name = f"{row['name']} {row['format']} {row['width']}x{row['height']} after event {theirs['after']}"
         aliased += bool(row.get("aliasBytes"))
         if not theirs["exact"]:

@@ -743,6 +743,8 @@ struct IDXGISwapChain_Present
 			// itself.
 			if (holdsPresent) {
 				presenter.HoldPresent();
+				// Driver memory waits for a present to be freed, and frames go on without one.
+				RenderGraph::Engine::Native::FreeSlice::AfterPresent(!RenderGraph::Engine::Native::RenderThread::InRoutedRender());
 				return S_OK;
 			}
 			// kFRAMEBUFFER is a CS slot: guest copies its current version into DXVK's back buffer (lane P), native's present copies it.

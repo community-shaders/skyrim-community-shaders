@@ -1,0 +1,11 @@
+# The capture's reader on a fault put into one pass on purpose: the vignette's power is NaN (CS_TEST_PASS_FAULT). The final image's format
+# holds no NaN, and the trace of the screenshot's middle pixel must end in that pass and nowhere else.
+# Compose it: native-vulkan+frame-fault, native-d3d12+frame-fault.
+extends = ["surface-capture"]
+
+[env]
+CS_TEST_PASS_FAULT = "vignette-nan"
+
+[expect.capture_trace]
+through = "cs.pp.vignette.*"
+starts_in = "cs.pp.vignette.*"

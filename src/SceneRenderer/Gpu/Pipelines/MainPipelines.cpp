@@ -7,7 +7,6 @@
 #include "Utils/Zones.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
-#include "SceneRenderer/Observe/ReplayNotes.h"
 #include "SceneRenderer/Gpu/Pipelines/EngineStates.h"
 #include "SceneRenderer/Extensions/DeferredRanges.h"
 #include "SceneRenderer/Extensions/DrawFamilies.h"
@@ -53,13 +52,6 @@ namespace SceneRenderer
 	{
 		// The focus mark pipelines' constant depth bias toward the camera, in the depth format's smallest steps.
 		constexpr float kFocusMarkDepthBias = 8.0f;
-
-		/** @brief A pulled Lighting stage's key in the replay capture, as ShaderPrograms names its stage line. */
-		std::string ReplayStageKey(const ShaderStageSpec& a_stage)
-		{
-			return DCLF::ReplayCapture::StageKey(a_stage.pixel, a_stage.depth, true, false, a_stage.descriptor, a_stage.literals, a_stage.runtimeVertex, a_stage.runtimePixel,
-				a_stage.depthTex, a_stage.pixel && !a_stage.depth && a_stage.lateDepth, a_stage.depthAlpha, a_stage.pixelView);
-		}
 
 		/** @brief A key's variable names: its family's material space, else Lighting's. */
 		std::span<const std::string_view> VariableNames(const PipelineKey& a_key, bool a_pixel)
@@ -977,15 +969,11 @@ namespace SceneRenderer
 			if (!depthOnly) {
 				BuildPulledColour(a_device, a_zLayout, a_program->pulledVertex, a_program->pulledPixel, desc,
 					fmt::format("{} {}", forward ? "Lighting forward" : terrainGroup ? "Lighting terrain" : RasterDecalGroup(a_key.rasterFlags) ? "Lighting decal" : "Lighting main", keyName), *built);
-				if (built->pulledColour && DCLF::ReplayCapture::Enabled())
-					DCLF::ReplayCapture::NotePipeline(built->pulledColour->GetHandle(), { keyName, ReplayStageKey(ShaderPrograms::LightingStages(a_key)[3]),
-						ReplayStageKey(ShaderPrograms::LightingStages(a_key)[5]) });
 				continue;
 			}
 			// The Z-prepass plain-draw pipeline. Without a pixel stage it uses the depth-only vertex build. An alpha-tested one uses the
 			// full stage's build that passes its pixel stage the texture indices (ShaderStageSpec::depthTex).
 			const auto& zVertex = pulledPixel ? a_program->pulledDepthTexVertex : (!a_program->pulledDepthVertex.empty() ? a_program->pulledDepthVertex : a_program->pulledVertex);
-			const std::size_t zVertexStage = pulledPixel ? 7 : (&zVertex != &a_program->pulledVertex ? 6 : 3);
 			if (&zVertex != &a_program->pulledVertex)
 				CheckPulledBindings(Parse<1>({ zVertex })[0], false);
 			auto& zKey = built->zKey;
@@ -1023,10 +1011,6 @@ namespace SceneRenderer
 			mark.depth.ds.back = mark.depth.ds.front;
 			mark.raster.rs.depthBias -= kFocusMarkDepthBias;
 			mark.Create(a_device, built->pulledMark, fmt::format("{} pulled focus mark", keyName));
-			if (built->pulledDepth && DCLF::ReplayCapture::Enabled())
-				DCLF::ReplayCapture::NotePipeline(built->pulledDepth->GetHandle(), { keyName + " depth",
-					ReplayStageKey(ShaderPrograms::LightingStages(a_key)[zVertexStage]),
-					pulledPixel ? ReplayStageKey(ShaderPrograms::LightingStages(a_key)[4]) : std::string{} });
 		}
 		return built;
 	}

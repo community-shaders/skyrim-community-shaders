@@ -88,6 +88,30 @@ class Capture:
             raise CaptureError(f"{self.path} has no {name}")
         return self._read(self._root + name)
 
+    @functools.cached_property
+    def _contents(self):
+        return self.bytes("frame/contents.bin")
+
+    def copied(self, row):
+        """The bytes of a copy: a row of frame/contents.jsonl with an offset. A packed one is put back as the GPU wrote it."""
+        data = self._contents[row["offset"]:row["offset"] + row["bytes"]]
+        if "packed" not in row:
+            return data
+        # The bytes of all texels' first byte, then of their second, each the difference to the same byte a row above.
+        size, texel = row["packed"]
+        whole = len(data) // size * size
+        texels, out = whole // texel, bytearray(data)
+        for place in range(texel):
+            out[place:whole:texel] = data[place * texels:(place + 1) * texels]
+        # A row's sums at once, as one number: the low seven bits of every byte added, then the highest bit without its carry.
+        low, high = int.from_bytes(b"\x7f" * size, "little"), int.from_bytes(b"\x80" * size, "little")
+        above = 0
+        for at in range(0, whole, size):
+            line = int.from_bytes(out[at:at + size], "little")
+            above = ((above & low) + (line & low)) ^ ((above ^ line) & high)
+            out[at:at + size] = above.to_bytes(size, "little")
+        return bytes(out)
+
     def json(self, name, default=None):
         if name not in self.names and default is not None:
             return default
@@ -113,42 +137,49 @@ class Capture:
         """The frame of frame/, or None when the capture has none."""
         return Frame(self) if "frame/frame.json" in self else None
 
-    def need_frame(self):
-        if not self.frame:
-            why = self.manifest.get("sections", {}).get("frame/", "it is from a version without one, or was cut short")
-            raise CaptureError(f"{self.path} has no frame/ ({why})")
-        return self.frame
+    @functools.cached_property
+    def anchor(self):
+        """The anchor frame, whose passes' writes frame/contents.jsonl has, or None."""
+        return Frame(self, "frame/b/") if "frame/b/frame.json" in self else None
+
+    def need_frame(self, anchor=False):
+        frame, root = (self.anchor, "frame/b/") if anchor else (self.frame, "frame/")
+        if not frame:
+            why = self.manifest.get("sections", {}).get(root, "it is from a version without one, or was cut short")
+            raise CaptureError(f"{self.path} has no {root} ({why})")
+        return frame
 
 
 class Frame:
-    """frame/: one frame's submissions, recordings, schedules and objects."""
+    """One frame's submissions, recordings, schedules and objects: frame/ as the game was playing, or frame/b/, the anchor frame."""
 
-    def __init__(self, capture):
+    def __init__(self, capture, root="frame/"):
         self.capture = capture
-        self.info = capture.json("frame/frame.json")
+        self.root = root
+        self.info = capture.json(root + "frame.json")
         if self.info.get("formatVersion") != FORMAT_VERSION:
-            raise CaptureError(f"{capture.path}: frame/ is of format {self.info.get('formatVersion')}, and this tool reads {FORMAT_VERSION}")
-        self.sizes = capture.json("frame/sizes.json", {})
+            raise CaptureError(f"{capture.path}: {root} is of format {self.info.get('formatVersion')}, and this tool reads {FORMAT_VERSION}")
+        self.sizes = capture.json(root + "sizes.json", {})
 
     @functools.cached_property
     def events(self):
-        return self.capture.lines("frame/submissions.jsonl")
+        return self.capture.lines(self.root + "submissions.jsonl")
 
     @functools.cached_property
     def recordings(self):
-        return {r["id"]: r for r in self.capture.lines("frame/recordings.jsonl")}
+        return {r["id"]: r for r in self.capture.lines(self.root + "recordings.jsonl")}
 
     @functools.cached_property
     def resources(self):
-        return {r["id"]: r for r in self.capture.lines("frame/resources.jsonl") if r["type"] != "acceleration-structure"}
+        return {r["id"]: r for r in self.capture.lines(self.root + "resources.jsonl") if r["type"] != "acceleration-structure"}
 
     @functools.cached_property
     def pipelines(self):
-        return {p["id"]: p for p in self.capture.lines("frame/pipelines.jsonl")}
+        return {p["id"]: p for p in self.capture.lines(self.root + "pipelines.jsonl")}
 
     @functools.cached_property
     def descriptors(self):
-        return self.capture.csv("frame/descriptors.csv")
+        return self.capture.csv(self.root + "descriptors.csv")
 
     @functools.cached_property
     def tickets(self):
@@ -159,8 +190,8 @@ class Frame:
         """Per epoch number: its schedules and the executions of them."""
         out = {}
         for ticket in self.tickets.values():
-            if ticket["epoch"] not in out and "frame/" + ticket["schedule"] in self.capture:
-                out[ticket["epoch"]] = self.capture.json("frame/" + ticket["schedule"])
+            if ticket["epoch"] not in out and self.root + ticket["schedule"] in self.capture:
+                out[ticket["epoch"]] = self.capture.json(self.root + ticket["schedule"])
         return out
 
     def name(self, resource):
@@ -198,9 +229,9 @@ class Frame:
     @functools.cached_property
     def _values(self):
         blocks = {}
-        for block in self.capture.lines("frame/values.jsonl"):
+        for block in self.capture.lines(self.root + "values.jsonl"):
             blocks[block["ticket"], block["block"]] = block
-        data = self.capture.bytes("frame/values.bin") if "frame/values.bin" in self.capture else b""
+        data = self.capture.bytes(self.root + "values.bin") if self.root + "values.bin" in self.capture else b""
         return blocks, data
 
     def values(self, ticket):

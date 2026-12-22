@@ -3,6 +3,7 @@
 #include "PoseCapture.h"
 
 #include "Diagnostics/Capture/Helpers.h"
+#include "Diagnostics/Sections/Anchor.h"
 #include "Diagnostics/Sections/Sections.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/CullHistory.h"
@@ -25,6 +26,7 @@
 #include "Globals.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/Frame/SizeHistory.h"
 #include "RenderGraph/Native/Native.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "SceneRenderer/EngineAccess/Capture/SkinPartitionWatch.h"
@@ -218,40 +220,33 @@ namespace DCLF::CaptureSections
 		public:
 			void Begin(Context& a_context) override
 			{
-				taken.reset();
-				if (const auto refused = Screen::Begin(); !refused.empty())
-					a_context.Note("screen/", "skipped: " + refused);
+				anchor = ::Diagnostics::Anchor::Last();
+				if (anchor)
+					history = ::RenderGraph::Frame::SizeHistory::Take();
+				else
+					a_context.Note("screen/", "skipped: no anchor frame was taken");
 			}
-			bool Poll(Context&) override
-			{
-				if (!Screen::Poll())
-					return false;
-				if (auto recording = Screen::Take())
-					taken = std::move(recording);
-				return true;
-			}
-			void Cancel() override
-			{
-				Screen::Cancel();
-				taken.reset();
-			}
-			bool Armed() const override { return Screen::Active(); }
+			void Cancel() override { anchor.reset(); }
 			void Write(Writer& a_writer) override
 			{
-				const auto recording = std::exchange(taken, nullptr);
-				if (!recording)
+				const auto taken = std::exchange(anchor, nullptr);
+				if (!taken)
 					return;
-				for (const auto& [name, bytes] : Screen::Files(*recording)) {
+				for (const auto& [name, bytes] : Screen::Files(*taken, std::move(history))) {
 					const bool picture = name.ends_with(".png") || name.ends_with(".jpg");
 					picture ? a_writer.Binary("screen/" + name, bytes) : a_writer.Text("screen/" + name, bytes);
+					// Its first line is the number of findings.
+					if (name == "summary.txt")
+						a_writer.Note("screen/findings", "ok: " + bytes.substr(0, bytes.find('\n')));
 				}
 			}
 
 		private:
-			std::shared_ptr<Screen::Recording> taken;
+			std::shared_ptr<const ::Diagnostics::Anchor::Result> anchor;
+			::RenderGraph::Frame::SizeHistory::History history;
 		};
 
-		/** @brief mesh/: what the frame's meshes were drawn from against what the engine gave (Diagnostics/MeshCapture/MeshCapture.h). */
+		/** @brief mesh/: what the anchor frame's meshes were drawn from against what the engine gave (Diagnostics/MeshCapture/MeshCapture.h). */
 		class Meshes final : public Contributor
 		{
 		public:
@@ -259,7 +254,12 @@ namespace DCLF::CaptureSections
 			{
 				return RenderGraphRuntime::Get().IsActive() && Runs() ? std::string{} : "DCLF is not running its scene work on the render graph this session";
 			}
-			void Begin(Context& a_context) override { Diagnostics::MeshCapture::Begin(a_context.Folder("mesh"), a_context.Hold()); }
+			void Begin(Context& a_context) override
+			{
+				std::string why;
+				if (!Diagnostics::MeshCapture::Begin(::Diagnostics::Anchor::Last().get(), why))
+					a_context.Note("mesh/", "skipped: " + why);
+			}
 			bool Poll(Context& a_context) override
 			{
 				if (!Diagnostics::MeshCapture::OnPresent())
@@ -496,20 +496,49 @@ namespace DCLF::CaptureSections
 		};
 
 		/** @brief water/: what moves the water's surface, and every tracked water shape with why one was not drawn. */
-		Files EndWater(Context&)
+		class Water final : public Contributor
 		{
-			Files files;
-			AddFiles(files, "water/", Features::Water::Trace::End());
-			AddFiles(files, "water/", Features::Water::Shapes::End());
-			return files;
-		}
+		public:
+			std::string Unavailable() const override { return Installed() ? std::string{} : "DCLF is not installed"; }
+			void Begin(Context&) override
+			{
+				files.clear();
+				reading = false;
+				Features::Water::Trace::Begin();
+				Features::Water::Shapes::Begin();
+			}
+			void End(Context&) override
+			{
+				AddFiles(files, "water/", Features::Water::Trace::End());
+				Features::Water::Shapes::End();
+				reading = true;
+			}
+			bool Poll(Context& a_context) override
+			{
+				// Within the window there is nothing to wait for.
+				if (!reading)
+					return true;
+				if (!Features::Water::Shapes::Read() && !a_context.LastPoll())
+					return false;
+				AddFiles(files, "water/", Features::Water::Shapes::Files());
+				reading = false;
+				return true;
+			}
+			void Cancel() override
+			{
+				if (Features::Water::Trace::Active())
+					(void)Features::Water::Trace::End();
+				Features::Water::Shapes::Cancel();
+				reading = false;
+				files.clear();
+			}
+			bool Armed() const override { return reading || Features::Water::Trace::Active() || Features::Water::Shapes::Active(); }
+			void Write(Writer& a_writer) override { Capture::WriteFiles(a_writer, std::exchange(files, {})); }
 
-		void CancelWater()
-		{
-			if (Features::Water::Trace::Active())
-				(void)Features::Water::Trace::End();
-			Features::Water::Shapes::Cancel();
-		}
+		private:
+			Files files;
+			bool reading = false;  // the GPU's words are on their way
+		};
 
 		/**
 		 * @brief pipelines.csv, which names the shaders a GPU profile shows with the check of each fragment stage against its depth state, and
@@ -625,7 +654,7 @@ namespace DCLF::CaptureSections
 		PoseCapture::Install();
 		RegisterColumns();
 
-		// The surface pictures of screen/ are read against the poses of their frame.
+		// The surface pictures of screen/ are read against the poses of the anchor frame.
 		Capture::Register({ .name = "poses/poses.bin", .stage = Stage::AsPlayed }, std::make_unique<Poses>());
 		// It reaches back before the capture's start.
 		Capture::RegisterRing({ .name = "cull/" }, [](const Capture::Keys& a_start, const Capture::Keys& a_end) {
@@ -634,25 +663,16 @@ namespace DCLF::CaptureSections
 			return files;
 		});
 
-		// The switches of the pass statistics and the GPU timings record every pass again, which cures a pass that kept an old size: the screen
-		// buffers come first.
-		Capture::Register({ .name = "screen/", .stage = Stage::Contents, .perturbs = Perturbs::Yes, .deadline = 60s, .order = 0 }, std::make_unique<ScreenBuffers>());
+		// The mesh check adds the object picture to the anchor frame, which frame/contents takes before these begin.
+		Diagnostics::MeshCapture::Install(&Runs);
+		Capture::Register({ .name = "screen/", .stage = Stage::Contents, .order = 0 }, std::make_unique<ScreenBuffers>());
 		Capture::Register({ .name = "mesh/", .stage = Stage::Contents, .perturbs = Perturbs::Yes, .deadline = 60s, .order = 10 }, std::make_unique<Meshes>());
 		Capture::Register({ .name = "pass-stats.csv", .stage = Stage::Contents, .perturbs = Perturbs::Yes, .order = 20 }, std::make_unique<PassStatistics>());
 
 		Capture::Register({ .name = "reports", .order = -100 }, std::make_unique<ReportWindow>());
 		Capture::Register({ .name = "telemetry", .order = -90 }, std::make_unique<Telemetry>());
 		Capture::Register({ .name = "scene" }, std::make_unique<SceneState>());
-		Capture::RegisterRecorder({ .name = "water/" },
-			{ .unavailable = [] { return Installed() ? std::string{} : "DCLF is not installed"; },
-				.begin =
-					[](Context&) {
-						Features::Water::Trace::Begin();
-						Features::Water::Shapes::Begin();
-					},
-				.end = &EndWater,
-				.cancel = &CancelWater,
-				.armed = [] { return Features::Water::Trace::Active() || Features::Water::Shapes::Active(); } });
+		Capture::Register({ .name = "water/" }, std::make_unique<Water>());
 		Capture::Register({ .name = "portals.txt" }, std::make_unique<PortalDump>());
 		Capture::Register({ .name = "portals/" }, std::make_unique<PortalRows>());
 		Capture::Register({ .name = "shadows", .perturbs = Perturbs::Yes }, std::make_unique<Shadows>());
