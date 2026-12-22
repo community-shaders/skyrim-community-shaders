@@ -422,6 +422,8 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     copies left out, and with the held references' first frame fixed. **Next:** colour the land by object slot in
     Lighting.hlsl and repeat the segment until it shows: a second land over the first points at `LodCovers.cpp`
     (`Kind::Land`), the same slot at the land's material rows.
+-   **Native: tree trunks near the camera lose the sun for one render** on a flight (`flickerscope-cellfly`, segments 7, 8 and 11).
+    Seen at eb5f949941, and not among the worst events of later builds. **Next:** none until a run shows it again.
 -   **FlickerScope** (`src/FlickerScope/`, steps `flicker-scope`/`flicker-scope-stop`, `cstest.flickerscope`). Injector
     recall: static scene 0.968 (0 false events), camera sweep 0.935, cellfly flight 0.834. The flight misses its blip
     target: 35 of 96 8x8-pixel blips are found, 37 never pass the GPU threshold at analysis scale 0.5, and the CPU gates
