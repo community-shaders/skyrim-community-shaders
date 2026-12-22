@@ -426,6 +426,8 @@ namespace DCLF::Features::ShadowMask
 		constexpr std::uint32_t kMaxLogLines = 300;
 		constexpr std::size_t kKeptShots = 60;      // the switch's trace keeps its newest 20 sets
 		constexpr std::chrono::seconds kSetPeriod{ 5 };
+		constexpr std::uint32_t kMapWatchStage = 4;  // the shot stage while the map watch is on: whole slots, no shots
+		std::atomic<bool> mapWatch = false;
 		// The rows of PS b0 and PS b2 the cascaded mask reads (ShadowMaskNative.cpp).
 		constexpr std::uint32_t kEndSplitsRow = 2, kStartSplitsRow = 3, kShadowMapProjRow = 16;
 
@@ -468,6 +470,12 @@ namespace DCLF::Features::ShadowMask
 			auto& screenshots = globals::features::screenshotFeature;
 			if (state.directory.empty())
 				return {};
+			if (MapWatchOn() || state.stage == kMapWatchStage) {
+				state.stage = MapWatchOn() ? kMapWatchStage : 0;
+				state.requested = false;
+				SceneRenderer::IndirectDraws::SetShadowTraceBits(state.stage);
+				return {};
+			}
 			if (state.stage == 0) {
 				// The next set starts once no other scripted shot waits (a capture's own screenshot comes first).
 				if (state.setsDone || screenshots.ScriptedCapturesPending() || std::chrono::steady_clock::now() < state.nextSet)
@@ -506,6 +514,10 @@ namespace DCLF::Features::ShadowMask
 			return {};
 		}
 	}
+
+	void SetMapWatch(bool a_on) { SunTraceImpl::mapWatch.store(a_on, std::memory_order_relaxed); }
+
+	bool MapWatchOn() { return SunTraceImpl::mapWatch.load(std::memory_order_relaxed); }
 
 	bool SunTraceDebugChannels()
 	{

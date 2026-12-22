@@ -445,7 +445,7 @@ namespace SceneRenderer::Direct
 			}
 			if (!a_inFrustum)
 				return false;
-			if (a_view.type == ViewType::Refraction && a_lane.root != kNoRoot) {
+			if ((a_view.type == ViewType::Forward || a_view.type == ViewType::Refraction) && a_lane.root != kNoRoot) {
 				const std::uint32_t rootWord = RootWordOf(a_frame, a_lane.root);
 				if ((rootWord & kRootServiced) && !(rootWord & kRootDrawn))
 					return false;

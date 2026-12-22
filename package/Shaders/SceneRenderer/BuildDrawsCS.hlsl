@@ -161,6 +161,29 @@ FadeNodeState RootState(uint a_root, FadeRootStatic a_row)
 	return SeedState(a_root, a_row);
 }
 
+// Whether a fade root decides on its members' draws, and whether it drops them. FadeStateCS's verdict when it has updated the root,
+// else the one its seed carries. Without either, a root at fade 0 or fadeAmount 0 draws nothing, whatever its distance: OnVisible stops
+// at it. A root of another class, or of LOD type 6, ignores fadeAmount.
+bool RootDecides(uint a_root, out bool a_hidden)
+{
+	a_hidden = false;
+	if (min(~a_root, FadeRootsIndex) == 0u)
+		return false;
+	StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
+	const FadeRootStatic row = fadeRoots[a_root];
+	if (row.Generation == 0)
+		return false;
+	const FadeNodeState state = RootState(a_root, row);
+	if ((state.Verdict & kFadeVerdictServiced) != 0) {
+		a_hidden = (state.Verdict & kFadeVerdictDrawn) == 0;
+		return true;
+	}
+	const bool unstepped = state.Frame == 0;
+	const bool takesAmount = (row.Bits & 3u) != 3u && ((state.Levels >> 8) & 0xFu) != 6u;
+	a_hidden = (unstepped && !(state.CurrentFade > 0.0)) || (takesAmount && row.FadeAmount == 0.0);
+	return a_hidden;
+}
+
 // Whether a fade root slot is not fully faded in. ~0u means no root.
 bool RootFading(uint a_root)
 {
@@ -1071,17 +1094,9 @@ bool StampFrustum(ByteAddressBuffer a_inputs, uint a_inputOffset, uint a_flags, 
 	const uint fadeRoot = a_inputs.Load(a_inputOffset + 48);
 	bool serviced = false;
 	// Without a state binding there is no verdict, so the distance test below decides.
-	if (fadeRoot != 0xFFFFFFFFu && min(FadeRootsIndex, FadeStatesIndex) != 0) {
-		StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
-		const FadeRootStatic rootRow = fadeRoots[fadeRoot];
-		StructuredBuffer<FadeNodeState> fadeStates = ResourceDescriptorHeap[FadeStatesIndex];
-		const FadeNodeState fadeState = fadeStates[fadeRoot];
-		serviced = fadeState.Generation == rootRow.Generation && (fadeState.Verdict & kFadeVerdictServiced) != 0;
-		// A listing FadeStateCS has not stepped whose seed or row reads as faded out (SeedState) is hidden.
-		const bool unreached = !serviced && rootRow.Generation != 0 && fadeState.Generation != rootRow.Generation && !(SeedState(fadeRoot, rootRow).CurrentFade > 0.0);
-		serviced = serviced || unreached;
+	if (min(~fadeRoot, min(FadeRootsIndex, FadeStatesIndex)) != 0) {
+		serviced = RootDecides(fadeRoot, fadeHidden);
 		if (serviced) {
-			fadeHidden = unreached || (fadeState.Verdict & kFadeVerdictDrawn) == 0;
 			if (a_count) {
 				count.InterlockedAdd(kCountFadeTested, 1, scratch);
 				if (fadeHidden)
@@ -1457,19 +1472,11 @@ void BuildInput(uint draw, DrawInputWords a_words)
 				}
 			}
 		}
-		// Refraction normals take no root fade, but nothing is drawn under a root whose OnVisible stopped, as the engine registers nothing there.
-		if (refractionInput && !forwardCulled && FadeRootsIndex != 0 && FadeStatesIndex != 0) {
-			const uint refractionRoot = a_words.words[3].x;
-			if (refractionRoot != 0xFFFFFFFFu) {
-				StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
-				StructuredBuffer<FadeNodeState> fadeStates = ResourceDescriptorHeap[FadeStatesIndex];
-				const FadeRootStatic rootRow = fadeRoots[refractionRoot];
-				const FadeNodeState rootState = fadeStates[refractionRoot];
-				if (rootState.Generation == rootRow.Generation && (rootState.Verdict & kFadeVerdictServiced) != 0 && (rootState.Verdict & kFadeVerdictDrawn) == 0) {
-					forwardCulled = true;
-					count.InterlockedAdd(kCountRefractionOccluded, 1, scratch);
-				}
-			}
+		// Nothing is drawn under a root whose OnVisible stopped, as the engine registers nothing there.
+		bool rootHidden = false;
+		if (!forwardCulled && FadeStatesIndex != 0 && RootDecides(a_words.words[3].x, rootHidden) && rootHidden) {
+			forwardCulled = true;
+			count.InterlockedAdd(refractionInput ? kCountRefractionOccluded : kCountForwardOccluded, 1, scratch);
 		}
 		visibility.Store(objectIndex * 4, (VisibilityStamp << kVisibilityStampShift) | (forwardCulled ? kVisibilityRejectedFinal : (kVisibilityVisible | kVisibilityColourDrawn)));
 		if (forwardCulled)

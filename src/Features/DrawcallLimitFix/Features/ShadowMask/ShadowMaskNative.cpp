@@ -444,7 +444,7 @@ namespace DCLF::Features::ShadowMask::Native
 			// tells Utility.hlsl to put what each pixel read of its map into the channels the sun does not own. Other readers of the
 			// mask take those channels for their own lights, so the picture is wrong on those renders.
 			if ((technique & 0x200000u) && SunTraceDebugChannels()) {
-				c.psGeometry[0][0] = -1.0f;
+				c.psGeometry[0][0] = MapWatchOn() ? -2.0f : -1.0f;
 				a_modes.write = 1;
 			}
 			// SetupTechnique turns the alpha test off.

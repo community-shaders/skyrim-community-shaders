@@ -349,6 +349,7 @@ chased unless one recurs with a DCLF or CS frame on the stack:
       world-ready, while a second game ran beside it. No error line, no crash log, no Windows event (Windows logs none for
       this game). Cause unknown. 21 repeats of that start under a debugger flew on. Four other starts ended while loading with
       exit code 0x80000003, which may be the debugger's own breakpoints. **Next:** let cs-test log the game's exit code.
+    - And on an RTX 5080, native Vulkan with those layers off, at the loading screen of a flight segment, 178 frames in.
 -   **Constant geometry moves fill video memory during a long loading screen.** Only when every object moves each frame (a stress build). With D3D12
     validation on, the loading screen waits about 50 s for pipelines, and the places meshes left aren't let go meanwhile: 496
     pages (7.9 GB) for 116 MB of meshes, still so 18 s after world-ready. Without validation the pool stays at 13 to 17 pages.
@@ -408,6 +409,19 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     a rock without its snow was first seen: the fixes for the large shadow and snow flickers (tree sway read only from
     tree forms, root rows uploaded before the shadows, reused palette blocks restarted) were confirmed on an RX 7800 XT
     only. The tree sway flicker depended on the heap's contents, so compare runs of the same lab slot.
+-   **Native: a distant sunlit area dark for one render** (far roofs and treetops near Whiterun). Two old builds showed it; 16
+    loads on six later runs of the same places did not. In those captures, shadowed pixels below a world height become lit
+    and nothing above it gets sun, with a ramp of about 20 units; it held for 144 frames, then changed with every render. The
+    affected set follows the receiver's shape and pipeline, and no dumped engine target matches it. Ruled out: a missing or
+    false caster, a swapped cascade bias or cascade, objects missing from the mask's depth, a race with the depth draws, the
+    mask's frame placement, the skylighting volume. A fix since then (the first cascade face keeps its clear) may have ended
+    it. **Next:** on a repeat, turn on `dclf:shadow-map-watch=1` with `CS_DCLF_SHADOW_TRACE=1`, burst `kSHADOW_MASK`, and
+    name the caster slots with `dclf:slot-table=<name>`.
+-   **Native: a land quad with other layers for one render** at a grid move on a flight (`flickerscope-cellfly`, segment 11
+    at eye 40957, 37737; segment 0 at eye y about 28700 in about one run in four). It stays with the material rows' animated
+    copies left out, and with the held references' first frame fixed. **Next:** colour the land by object slot in
+    Lighting.hlsl and repeat the segment until it shows: a second land over the first points at `LodCovers.cpp`
+    (`Kind::Land`), the same slot at the land's material rows.
 -   **FlickerScope** (`src/FlickerScope/`, steps `flicker-scope`/`flicker-scope-stop`, `cstest.flickerscope`). Injector
     recall: static scene 0.968 (0 false events), camera sweep 0.935, cellfly flight 0.834. The flight misses its blip
     target: 35 of 96 8x8-pixel blips are found, 37 never pass the GPU threshold at analysis scale 0.5, and the CPU gates
@@ -593,7 +607,7 @@ above 0, and 1,291 of them snapped out on that frame, each a one-frame draw unde
 
 **Not covered here.** A root listed or reseeded is not drawn with a stale fade: its seed carries what the engine's OnVisible does
 before the first draw (a jump for a node last visible more than a frame ago, one step for a leaf or tree node;
-`FadeState::FirstUpdate`), and a row without a seed reads a fade of 1 without the faded-in or settled flag as faded out
+`FadeState::FirstUpdate`) and whether that OnVisible drew the node (a node at `fadeAmount` 0 is not), and a row without a seed reads a fade of 1 without the faded-in or settled flag as faded out
 (BuildDrawsCS's `SeedState`). That case entered by distance in mid-screen,
 where the reason below does not hold.
 

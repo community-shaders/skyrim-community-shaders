@@ -348,6 +348,15 @@ namespace DCLF::Features::Fades
 				word |= (a_state.verdict & kFadeVerdictInView) ? Direct::kRootInView : 0u;
 				word |= a_state.frame == a_sceneFrame ? Direct::kRootUpdated : 0u;
 			}
+			// A root no update has decided on: its seed's verdict, or nothing drawn at fade 0 or fadeAmount 0. Same rule as BuildDrawsCS's
+			// RootDecides.
+			if (!(word & Direct::kRootServiced)) {
+				const bool takesAmount = (a_row.bits & kFadeRootPlanMask) != kFadeRootOther && ((a_effective.levels >> 8) & 0xFu) != 6u;
+				if (a_effective.verdict & kFadeVerdictServiced)
+					word |= Direct::kRootServiced | ((a_effective.verdict & kFadeVerdictDrawn) ? Direct::kRootDrawn : 0u);
+				else if ((a_effective.frame == 0 && !(a_effective.currentFade > 0.0f)) || (takesAmount && a_row.fadeAmount == 0.0f))
+					word |= Direct::kRootServiced;
+			}
 			const std::uint32_t level = std::min(a_effective.levels & 0xFu, 3u);
 			word |= level << Direct::kRootLodShift;
 			if (((a_effective.levels >> 8) & 0x70u) != 0x20u && level < 3 && static_cast<int>(a_effective.blend * 31.0f) > 0)

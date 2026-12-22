@@ -20,6 +20,7 @@
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Scene/FrameAudit.h"
 #include "Features/DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
 #include "CSEditor/EditorWindow.h"
 #include "Features/HDRDisplay.h"
@@ -35,6 +36,7 @@
 #include "ShaderCache.h"
 #include "State.h"
 #include "Vram/VramLedger.h"
+#include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "Features/DrawcallLimitFix/Features/TextureStreaming/TextureStreaming.h"
 #include "TextureStreaming/Census.h"
 #include "EnginePorts/Textures/TextureFeedback.h"
@@ -304,6 +306,18 @@ namespace DCLF
 						});
 						logger::info("[DCLF] player dump {}: {} geometries", label, count);
 					});
+				return true;
+			}
+			// "dclf:shadow-map-watch=0|1" turns the sun maps' watch on or off (Features/ShadowMask, SetMapWatch).
+			if (command.rfind("dclf:shadow-map-watch=", 0) == 0) {
+				Features::ShadowMask::SetMapWatch(command.substr(22) != "0");
+				return true;
+			}
+			// "dclf:slot-table=<name>" writes the object slots by name into the run folder, as a capture's slots.txt.
+			if (command.rfind("dclf:slot-table=", 0) == 0) {
+				const auto path = ::Testing::RunDirectory() / (command.substr(16) + ".txt");
+				if (!Diagnostics::WriteSlotTable(path))
+					a_error = fmt::format("{}: could not write {}", command, path.string());
 				return true;
 			}
 			// "dclf:shadow-min-texels=<texels>" sets the sun cascades' size cull, 0 for off.
