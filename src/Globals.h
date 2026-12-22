@@ -176,8 +176,8 @@ namespace globals
 		Matrix CameraViewProj;
 		Matrix CameraViewProjUnjittered;
 		Matrix CameraPreviousViewProjUnjittered;
+		Matrix CameraProjUnjitteredInverse;  // the engine writes the inverse first
 		Matrix CameraProjUnjittered;
-		Matrix CameraProjUnjitteredInverse;
 		Matrix CameraViewInverse;
 		Matrix CameraViewProjInverse;
 		Matrix CameraProjInverse;

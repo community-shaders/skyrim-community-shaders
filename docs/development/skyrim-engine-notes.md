@@ -1439,7 +1439,7 @@ Decompiled 2026-10-01 for moving the fade and LOD state machine to the GPU.
     `0x14315b880`) and `0x140520854` (the sky). It renders 2 faces an update (6 under a menu, `0x140fa37b0`), the last
     with clearRoots.
 -   **A face's VS_PerFrame** (measured, 2026-10-09): the camera's matrices without jitter; c20 holds the projection's
-    inverse and c24 the projection (FrameBuffer.hlsli's names are the other way round); c16
+    inverse and c24 the projection; c16
     (CameraPreviousViewProjUnjittered) and c41 (CameraPreviousPosAdjust, fDRClampOffset in w) are zero; c42-c44 the
     frame's (FrameParams, the dynamic resolution ratios).
 -   CS Dynamic Cubemaps draws no geometry: it is a compute pass over the main colour and depth.
