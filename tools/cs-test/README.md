@@ -119,7 +119,7 @@ The shipped configs:
 | `ray-scene-whiterun`, `ray-scene-dragonsreach` | the ray scene's structures in Whiterun's city and in Dragonsreach: everything eligible is built and compacted, and a ray through every pixel agrees with the depth pass (`rayscene.verify=static`) |
 | `ray-scene-drop`, `ray-scene-shift` | compose after one of those two: every seventh structure left out, or the instances misplaced, which the check must report (`VERIFY FAIL static`) |
 | `ray-scene-trip` | the same check in Whiterun, Riverwood and Whiterun again |
-| `ray-scene-budget` | a 16 MB budget in Whiterun: meshes wait for room, and the near field still agrees (`rayscene.verify=budget`). AMD's structures are 2.4 times as large, so there use `--set env.CS_DCLF_RAY_SCENE_BUDGET_MB=40` |
+| `ray-scene-budget` | a 16 MB budget in Whiterun: meshes wait for room, and the near field still agrees (`rayscene.verify=budget`). |
 | `ray-scene-menu` | `vram-menu-return` with the ray scene on: its holder rows must be zero at the main menu |
 | `amd-igpu` | any run on the lab PC's AMD integrated GPU (`CS_TEST_ADAPTER`), at 1280x720 with time limits for a slow GPU; compose it last, `native-vulkan+ray-scene+amd-igpu` |
 | `guest-quick`, `native-quick`, `native-d3d12-quick` || a mode with `quick`'s steps ||
