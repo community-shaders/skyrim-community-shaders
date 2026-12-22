@@ -111,6 +111,7 @@
                 "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "OFF",
                 "CS_GPU_LEDGER": "ON",
                 "SC_DEVFAST_OPTS": "ON",
+                "CS_SHADER_CHECK": "ON",
                 "SC_UNITY_BUILD": "ON",
                 "CMAKE_CXX_FLAGS_RELEASE": "/Od /Ob1 /DNDEBUG",
                 "CMAKE_SHARED_LINKER_FLAGS_RELEASE": ""

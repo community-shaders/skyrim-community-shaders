@@ -129,7 +129,7 @@ Known gaps in the ORG ports of Community Shaders features.
     375-400 D3D12 allocators are live (an AMD card removes the device near 2048). **Next:** kept shards hold only about 4
     lists each (kept groups split across shards), and idle allocators are not retired.
 -   **Every engine mesh buffer takes its own buffer view ref pair.** In graph mode each static engine vertex or index
-    buffer is its own ORG buffer (`Engine/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the
+    buffer is its own ORG buffer (`EnginePorts/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the
     buffer. Pairs take slots from ORG's 1,000,000-slot heap like any other descriptor, so descriptor use grows with the
     number of loaded meshes, two slots per buffer. BasicRenderer avoids this by suballocating geometry from a few large
     buffers (`PagePool`). **Next:** suballocate static engine geometry from a few large ORG arena buffers, so a mesh's ref

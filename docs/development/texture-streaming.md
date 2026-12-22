@@ -88,9 +88,6 @@ chunks of about 256, 64 at most, each with its box and its UV density. Each tick
 chunk's distance and density, and the finest wins. Inside a box the surface counts as half the box's thinnest side away. Skinned and dynamic
 shapes, and meshes whose chunks are not made yet, keep the sphere.
 
-With `CS_DCLF_FIRST_PERSON=0` first person is drawn by the engine, so the arms and weapon cannot report. Native binds are then their only on-screen
-demand, which is why that rule's wait is short. Their distance demand exists, but it is the third-person body's and proves nothing about what the view shows.
-
 The finest of the two wins, after the budget's pull-back. The render thread's only part is a position, a direction and two ratios per frame, in a
 commit hook.
 

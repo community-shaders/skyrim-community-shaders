@@ -103,6 +103,7 @@ namespace Diagnostics::Sections
 		InstallHost();
 		RegisterTraces();
 		RegisterFrameCapture();
+		RegisterFrameContents();
 		RegisterFrames();
 		RegisterMemory();
 		RegisterEnvironment();

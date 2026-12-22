@@ -310,7 +310,7 @@ bool RenderGraphRuntime::Initialize()
 	RenderGraph::Programs::InstallEnvironment();
 	// A kept recording tells its sizes only while it is made.
 	RenderGraph::PassSizes::Install();
-	org::capture::SetLogging(!Switches::Off("ORG_RECORDING_LOG"));
+	org::capture::SetLogging(true);
 	org::capture::SetStampSource([]() noexcept {
 		const auto render = RenderGraph::Frame::SizeHistory::Render(), display = RenderGraph::Frame::SizeHistory::Display();
 		return org::capture::Stamp{ globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0, render.width, render.height, display.width, display.height };
@@ -885,7 +885,7 @@ void RenderGraphRuntime::StartShaderCompiler(HMODULE d3d11)
 	impl->shaderCompiler->Configure([](org::services::ServiceTask a_task) {
 		return RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Background, "ORG shader compile", std::move(a_task));
 	});
-#	if defined(CS_SHADER_DEBUG_BUILD)
+#	if defined(CS_SHADER_CHECK)
 	RenderGraph::InstallShaderHazardCheck(*impl->shaderCompiler);
 #	endif
 	// A reload means files may have changed, so the store must read them again. This listener also runs after a publish, which changes no files.

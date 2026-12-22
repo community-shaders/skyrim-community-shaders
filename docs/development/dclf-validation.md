@@ -86,6 +86,8 @@ Each compares a live path with a reference built from scratch and flags every mi
 | `CS_DCLF_SHADOW_SKIN_AUDIT` | `1`: every shadow epoch checks each skinned caster input against the key slot table its latch holds, as the pulled vertex stage reads it. It logs `[DCLF] shadow skin audit` warnings for a slot whose technique lacks SKINNED (drawn unskinned), a slot past the table (decoded by the bucket's layout), a slot layout other than the geometry's, or an input geometry other than the object's, plus totals every 600 frames. |
 | `CS_DCLF_RELEASE_GUARD` | `1`: the engine objects' last releases on DCLF's threads (the scene lane, the pool), counted and named by class (`NiRefObject::DeleteThis` patched). |
 | `CS_DCLF_MESH_DAMAGE` | `index`\|`vertex` (`dclf.mesh_damage`): a capture first shuffles the index pool range or the vertices of the object LOD mesh with the most pixels, then takes its picture, to show that the [mesh check](#the-captures-mesh-folder) finds it. The damage stays until the mesh is loaded again. |
+| `CS_CAPTURE_CONTENTS` | Epoch names separated by `;`, as `frame/schedule` has them (`CS DCLF: Z-prepass;CS stage: deferred+water`): captures take [copies of what their passes write](#the-passes-contents). `full:<part of a name>` also copies those textures in full, `full:*` every aliased transient. |
+| `CS_TEST_CONTENTS_RENDERDOC` | Test only. `1`: RenderDoc, when it is loaded, captures the frame in which the copies are taken, and the game keeps the shipping shaders. |
 | `CS_CAPTURE_POSES` | Default on. `0`: captures leave out the [poses folder](#the-captures-poses-folder). |
 | `CS_CAPTURE_BONE_WATCH` | `1`, or up to four bone names separated by commas: while a capture records, hardware watchpoints on the player's bones (`1`: `NPC R Finger21 [RF21]` and `NPC R Hand [RHnd]`; world translation, then local while debug registers last) log every write's thread and module offsets into the poses folder. Refused when `CS_SIM_LANE_WATCH` is on: both use the debug registers. |
 | `CS_CAPTURE_POSE_FAULT` | Test only. `bone`: 120 updates into a capture, the player's `NPC R Finger21 [RF21]` moves 10 units along x before the writer records it. `palette`: at the same point one render draws the player's hand skin with the rows it drew 30 renders before. `tools/dclf-capture-poses.py` must report both. |
@@ -436,7 +438,7 @@ Reading a capture:
 (`OpenRenderGraph/Capture.h`), and `src/Diagnostics/Sections/FrameCapture.cpp` drives that. Kept recordings are not made again for it: every kept
 recording has a compact log of its commands from when it was made (`Render/Capture/CommandLog.h`), in every build. The recordings made for
 one frame are logged only while a capture takes it. The notes come from BasicRHI's front end (`rhi_notes.h`), so both backends give the
-same ones. It holds no contents of textures or GPU-written buffers.
+same ones. What passes wrote on the GPU is in [the passes' contents](#the-passes-contents), when it is asked for.
 
 | File | What it holds |
 |---|---|
@@ -456,6 +458,7 @@ python tools/capture/capture.py passes <zip>           every pass, with its work
 python tools/capture/capture.py pass <zip> <name>      one pass: commands, inputs and outputs
 python tools/capture/capture.py resource <zip> <name>  one resource: memory, views and users
 python tools/capture/capture.py diff <zip> <zip>       what two frames do not share, such as one from each backend
+python tools/capture/capture.py contents <zip> [name]  what passes wrote (--pictures DIR: as images too)
 ```
 
 `summary` finds a pass that keeps an earlier render size by its areas, groups and push constants. The session must have used that size before,
@@ -466,7 +469,33 @@ it too (`rhi::notes::Opaque`, `org::capture::NoteOpaque`). Each BasicRHI backend
 queue; a submission outside `Queue::Submit` needs a name there. One without a name is counted in `dropped.unknownSubmissions`, and
 `summary` reports it. The cs-test configs are `frame-capture` (the same scene in each native mode,
 for `diff`), `frame-capture-old-size` (a pass that keeps an old size, which `summary` must name) and `frame-capture-tour` (the logs' memory
-after several cells). `ORG_RECORDING_LOG=0` leaves the logs out, to measure what they cost.
+after several cells).
+
+#### The passes' contents
+
+With `CS_CAPTURE_CONTENTS`, `frame/contents.jsonl` and `contents.bin` hold what the passes of the named epochs wrote in one run. That run is a
+later one than the frame of the other files. The host's thread records the epoch's current recording once more, with a copy between each
+pass's commands and the barriers after it (`Render/Capture/Contents.h`). An aliased transient still owns its memory there. The copies are not
+passes: nothing is built, and the schedule, batches and memory are those of the run without them. The recording is compared with the one it
+stands in for, by backing, batch and command, and is not used when they differ. One run submits it, and later runs go on with
+their own. No thread waits: each Present looks whether the GPU is done.
+
+| Row | What it holds |
+|---|---|
+| `epoch` | The run, how it compared with the recording without copies, the memory and the time to record it, or why it has no copies (`failed`). `notCompared`: batches recorded only when they are submitted. |
+| `pass` | Whether it ran. A pass that skips the run takes no copies. `left`: what it wrote that has no copy, with the reason. |
+| `copy`, `reduced` | A texture on a grid of at most 480 by 270 cells (the average of each cell, four half floats), with the smallest and largest value of each channel and the texels with NaN or infinity, over the whole texture. |
+| `copy`, `full` | A texture as it is, with its row pitch. |
+| `copy`, `buffer` | A buffer the GPU wrote, up to its first MB. |
+
+A copy has the lowest mip and first slice the pass writes. Left out are volumes, multisampled textures, acceleration structures, textures
+written on a copy queue and formats no shader reads. A pass may declare a write it does not make. Its copy then shows
+what the memory held before, which for an aliased transient is another texture's bytes, often with NaN.
+
+The cs-test config `frame-contents` takes it, and `frame-contents-validation` takes it under the API's validation. To check the copies against
+RenderDoc, run `native-d3d12+frame-contents-renderdoc` and then `tools/capture/renderdoc_contents.py <zip> <rdc>`: it replays the capture
+on a desktop of its own and compares the texels after each pass. On Vulkan RenderDoc replays other texels than the game had, so there
+the script can only show that the copies hold what the replay's textures do (exit code 3).
 
 #### The capture's mesh folder
 

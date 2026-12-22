@@ -1,7 +1,34 @@
 # Development Documentation
 
-## Getting Started
+## Your first day
 
+1. **Build.** The [README](../../README.md) lists what to install. Then run `./BuildDev.bat` once: it makes the DLL and the full mod folder. After
+   that, `./BuildDevFast.bat` builds the DLL alone and is the fastest.
+2. **Read [Engine rules](./engine-rules.md).** One page: the threads, what may wait, how data crosses threads, and which helper to use.
+3. **Set up cs-test** ([Debugging](./debugging.md#set-up-cs-test-once)) and run `native-vulkan+quick`. It starts the game in a private copy, takes
+   pictures and reports a result.
+4. **Copy [the feature template](../new-feature-template/NewFeatureReadme.md)**, register it, and see it change the picture.
+5. **Read [Writing ORG passes](./org-passes.md)** while you turn the template into your own feature.
+
+## What to read for a task
+
+| You want to | Read |
+| --- | --- |
+| Add a feature | [Feature template](../new-feature-template/NewFeatureReadme.md), then [Writing ORG passes](./org-passes.md) |
+| Write or change a shader | [Shader rules](./shader-rules.md), [Shader workflow](./shader-workflow.md) |
+| Draw scene objects from your own cameras | [View sets](./view-sets.md) |
+| Use game data in a pass | [Writing ORG passes](./org-passes.md#game-data-for-a-pass), [Engine mirror rule](./engine-mirror.md) |
+| Hold a pointer to an engine object | [Lifetimes](./lifetimes.md) |
+| Change threading, snapshots or interpolation | [Native render thread](./render-thread.md) |
+| Change the scene renderer | [DCLF architecture](./dclf-architecture.md), [DCLF layout](./dclf-layout.md) |
+| Fix a flicker, crash or slow frame | [Debugging](./debugging.md), [Testing](./testing.md) |
+| Support another mod | [Mod compatibility](./mod-compatibility.md), [Known mod issues](./known-mod-issues.md) |
+
+## All pages
+
+- **[Engine rules](./engine-rules.md)** - The rules every change to the renderer follows, the threads, and which helper to use
+- **[Lifetimes](./lifetimes.md)** - Who may hold engine objects, and where they are released
+- **[Known mod issues](./known-mod-issues.md)** - Defects that come from other mods
 - **[VSCode Setup](./vscode-setup.md)** - IDE configuration, extensions, and auto-deploy
 - **[Debugging](./debugging.md)** - Start here when something looks wrong, is slow or crashes: the workflow, which tool to use, and setting up automated game runs
 - **[Shader Workflow](./shader-workflow.md)** - Fast shader iteration and deployment
@@ -11,7 +38,7 @@
 - **[Shader rules](./shader-rules.md)** - Correctness and performance rules for native-path shaders, per GPU generation: early exits, helper lanes, early depth, constants, descriptor indexing, unwritten reads, waves, precision
 - **[Build speed](./build-speed.md)** - Why incremental builds are fast (unity batches, the render-graph PCH, narrow headers) and the rules that keep them fast
 - **[Nsight Perf](./nsight-perf.md)** - GPU hardware counters per render pass, D3D11 and DXVK/Vulkan backends (Developer Tools, `NVPERF_SUPPORT`, `CS_NVPERF_*`)
-- **[OpenRenderGraph on DXVK](./render-graph.md)** - How features run render-graph work on DXVK's Vulkan device
+- **[OpenRenderGraph in Community Shaders](./render-graph.md)** - The reference for how the graph runs: anchors, imports, publishing, native mode, switches
 - **[Render graph schedule](./render-graph-schedule.md)** - The persistent schedule inspector window and the `communityshaders.schedule` DevBench tool: batches per queue, barriers, cross-queue waits and their causes
 - **[DCLF architecture](./dclf-architecture.md)** - Drawcall Limit Fix's design: the frame by thread, the scene from engine events to GPU draws, ownership, shading, fades, object classes and views
 - **[DCLF layout](./dclf-layout.md)** - DCLF's code layout: the folders, the extension points, the view and schedule contracts, and the rules `tools/dclf-layout-check.py` enforces
@@ -24,7 +51,7 @@
 - **[ORG extension API notes](./org-extension-api-notes.md)** - What external mods will need from an ORG extension API, collected while porting
 - **[CS plugins API needs](./cs-plugins-api.md)** - What a CS plugins API needs, built on ORG's contributor ABI and SWF: the consumers per mode, the capabilities, the constraints, the `src/Compat` workarounds it would remove, open questions
 - **[Skyrim engine notes](./skyrim-engine-notes.md)** - What the decompiled game binary does, where features depend on it
-- **[Engine ports](./engine/)** - The engine subsystems the render graph took over (Scaleform, ImageSpace, menus, sky, water, Bink, loading screen, shadow mask, the guest context, buffers and textures): the RE behind each and how the code drives it
+- **[Engine ports](./engine/README.md)** - The engine subsystems the render graph took over (Scaleform, ImageSpace, menus, sky, water, Bink, loading screen, shadow mask, the guest context, buffers and textures): the RE behind each and how the code drives it
 - **[Native render thread](./render-thread.md)** - Native mode's render thread: frame snapshots, the game and render halves, where each part lives, the rules that keep it correct, how to test it, and what is open
 - **[Testing](./testing.md)** - How CS is tested: cs-test, the lab slots, configs and what a run checks
 - **[DCLF hot reload](./dclf-hot-reload.md)** - How a shader edit reaches the render graph's live pipelines without a restart

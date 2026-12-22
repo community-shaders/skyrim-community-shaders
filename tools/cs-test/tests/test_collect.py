@@ -44,6 +44,18 @@ def test_collect_filters_by_start_time(tmp_path):
     assert "CommunityShaders.log" in got["logs"]
 
 
+def test_collect_moves_renderdoc_captures(tmp_path):
+    skse, run, captures = tmp_path / "SKSE", tmp_path / "run", tmp_path / "game/Data/SKSE/Plugins/CommunityShaders/Captures"
+    skse.mkdir()
+    captures.mkdir(parents=True)
+    (captures / "old.rdc").write_text("stale")
+    os.utime(captures / "old.rdc", (time.time() - 3600, time.time() - 3600))
+    (captures / "new.rdc").write_text("new")
+    got = collect.collect(skse, run, time.time() - 60, game_dir=tmp_path / "game", log=lambda *_: None)
+    assert got["files"] == ["new.rdc"] and (run / "new.rdc").exists() and not (captures / "new.rdc").exists()
+    assert not (run / "old.rdc").exists()
+
+
 def test_scan_log_counts_kinds(tmp_path):
     log = tmp_path / "CommunityShaders.log"
     log.write_text(

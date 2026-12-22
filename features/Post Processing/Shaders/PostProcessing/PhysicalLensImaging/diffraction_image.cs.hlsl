@@ -1,3 +1,4 @@
+// Unused by the plugin: no C++ code or shader loads this file.
 // Offline application harness for a compact core and finite-source tails.
 #include "PostProcessing/PhysicalLensImaging/diffraction_sampling.hlsli"
 Texture2D<float4> Scene : register(t0);

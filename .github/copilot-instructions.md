@@ -7,13 +7,14 @@
 **For comprehensive development guidance, architecture details, and complete build instructions, see:**
 
 - **`.claude/CLAUDE.md`** - Concise guide to build tooling, project conventions, and release rules
-- **`AI-INSTRUCTIONS.md`** - Quick reference that also points to .claude/CLAUDE.md
+- **`docs/development/engine-rules.md`** - The rules for code that runs in a frame: threads, waiting, lock-free hand-offs, which helper to use
+- **`AGENTS.md`** - Quick reference that also points to `.claude/CLAUDE.md`
 
 This file provides Copilot-specific guidance while avoiding duplication of the comprehensive documentation above.
 
 ## Project Overview
 
-SKSE64 plugin providing modular DirectX 11 graphics enhancements for Skyrim SE/AE. Features runtime shader compilation, 25+ graphics features, and cross-platform Skyrim variant support.
+SKSE64 plugin providing modular graphics enhancements for Skyrim SE/AE. It draws the game through OpenRenderGraph (ORG); native Vulkan is the default mode, without a D3D11 device. Features runtime shader compilation, 25+ graphics features, and cross-platform Skyrim variant support.
 
 ## Environment and Build Essentials
 
@@ -49,7 +50,7 @@ git submodule update --init --recursive  # If not cloned with --recursive
 
 **Graphics programming and Skyrim modding expert** with deep knowledge of:
 
-- DirectX 11/12 rendering pipelines and performance optimization
+- Render graphs, Vulkan and Direct3D 12, and performance optimization
 - SKSE plugin development and CommonLibSSE-NG runtime targeting
 - HLSL shader development and GPU compute programming
 - ImGui interface design and Skyrim engine integration
@@ -61,14 +62,14 @@ git submodule update --init --recursive  # If not cloned with --recursive
 - **Performance Impact**: Graphics features affect rendering performance - suggest user toggles
 - **Runtime Compatibility**: Warn about SE/AE compatibility issues, suggest `REL::RelocateMember()` patterns
 - **Buffer Conflicts**: Highlight GPU register conflicts, recommend hlslkit buffer scanning
-- **Security Risks**: Validate user input, prevent DirectX crashes from malformed configurations
+- **Security Risks**: Validate user input, prevent crashes from malformed configurations
 
 ### Code Quality Standards
 
 - **Complete Solutions**: No TODO/FIXME placeholders - provide fully functional code
 - **Performance Conscious**: Always consider GPU workload and user experience
 - **Cross-Platform**: Ensure changes work across SE/AE variants using runtime detection
-- **Error Handling**: Include proper resource management and graceful degradation
+- **Error Handling**: In a graph mode, a setup or shader failure is fatal with the port's name. Don't add fallback paths
 
 ## Architecture Quick Reference
 
@@ -84,16 +85,17 @@ globals::features::volumetricLighting
 // Core systems
 globals::state         // Feature lifecycle management
 globals::shaderCache   // Runtime shader compilation
-globals::d3d::*       // DirectX 11 device/context access
+globals::d3d::*       // The D3D11 device and context. Not for new code: native mode has no D3D11 device
 ```
 
 ### Feature Development Pattern
 
 1. Inherit from `Feature` class (`src/Feature.h`)
 2. Implement `DrawSettings()`, `LoadSettings()`, `SaveSettings()`
-3. Add shaders to `features/YourFeature/Shaders/`
-4. Register in `globals::features` namespace
-5. Use template in `docs/new-feature-template/` as starting point
+3. Do the GPU work in a render graph port (`RenderGraph::Port<T>`), never in D3D11 calls
+4. Add shaders to `features/YourFeature/Shaders/`
+5. Register in `globals::features` and name the client in `src/RenderGraph/Frame/RecipeTable.h`
+6. Start from the working example in `docs/new-feature-template/`; its readme lists every step
 
 ### Common Development Commands
 
@@ -116,7 +118,7 @@ This file focuses on Copilot-specific guidance while `.claude/CLAUDE.md` provide
 
 - Build wrappers and shader refactor verification (`tools/verify-shader-refactor.ps1`)
 - Feature release stages (Alpha / Beta / Unreleased) and versioning rules
-- D3D11 resource naming, UI constant, and i18n conventions
+- Resource naming, UI constant, and i18n conventions
 - Commit types and release branch rules
 
 Refer to `.claude/CLAUDE.md` for project rules not covered in this Copilot-specific summary.

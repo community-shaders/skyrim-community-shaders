@@ -29,6 +29,7 @@ namespace Diagnostics::Sections
 	void InstallHost();
 	void RegisterEnvironment();
 	void RegisterFrameCapture();
+	void RegisterFrameContents();
 	void RegisterFrames();
 	void RegisterLogs();
 	void RegisterMemory();

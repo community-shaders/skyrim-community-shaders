@@ -329,6 +329,14 @@ def collect(skse, run_dir, start_ts, game_dir=None, log=print):
                 collected["files"].append(dump.name)
             except OSError as error:
                 log(f"Could not move {dump}: {error}")
+        # RenderDoc's captures: the next run on the slot deletes what is left.
+        for entry in sorted((Path(game_dir) / "Data/SKSE/Plugins/CommunityShaders/Captures").glob("*.rdc")):
+            if new_since(entry, start_ts):
+                try:
+                    shutil.move(str(entry), str(run_dir / entry.name))
+                    collected["files"].append(entry.name)
+                except OSError as error:
+                    log(f"Could not move {entry}: {error}")
     return collected
 
 

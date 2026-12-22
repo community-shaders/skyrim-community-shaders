@@ -4,8 +4,7 @@ What other SKSE plugins will need from CS once the renderer runs through OpenRen
 collection of requirements, not a design: each port adds what it finds here,
 and the API is designed from this list later.
 
-Until that API exists, the DXVK build stays the default, and plugins that call D3D11 keep working there. In the
-DXVK-free build, a plugin that calls D3D11 reaches a tripwire handle, which names the plugin's module in the log
+Until that API exists, plugins that call D3D11 keep working in DXVK Vulkan mode. In native mode, the default, a plugin that calls D3D11 reaches a tripwire handle, which names the plugin's module in the log
 (plan task P4.1). Each one found that way gets an entry below.
 
 For what DCLF needs from mods that write engine objects directly (a different problem: scene state, not GPU calls), see

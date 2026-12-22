@@ -469,6 +469,16 @@
 			"description": "1, or a comma list of up to four bone names: while a diagnostic capture records, hardware data breakpoints on the player's named bones (world translation, then local while slots last) log every write with the writer's code address and callers into poses/poses.bin; 1 watches NPC R Finger21 [RF21] and NPC R Hand [RHnd] (PoseCapture.h)"
 		},
 		{
+			"name": "CS_CAPTURE_CONTENTS",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "names of render graph epochs, with ; between (as a capture's frame/ names them): a diagnostic capture copies what their passes write in one run of each, into frame/contents.*; full:<part of a texture's name> copies those textures whole, full:* every aliased transient"
+		},
+		{
 			"name": "CS_CAPTURE_POSES",
 			"key": "",
 			"type": "bool",
@@ -2263,6 +2273,16 @@
 			"description": "1: test hooks written before CS's own, which must call through or skip them: Main::Update's stage reset and temp effects calls (simulation lane), the fade update call, BSBatchRenderer::RegisterPass's slot, BSFadeNode::OnVisible's entry (DCLF), Main::DrawFrame's RenderScene call (native), the JobThread init and Submit's dispatch calls (engine jobs); their call counts in the exit report (not in Release)"
 		},
 		{
+			"name": "CS_TEST_CONTENTS_RENDERDOC",
+			"key": "",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "1: RenderDoc, when it is loaded, captures the frames in which a diagnostic capture takes its frame/contents copies, and the game keeps the shipping shaders (not in Release)"
+		},
+		{
 			"name": "CS_TEST_CRASH",
 			"key": "",
 			"type": "string",
@@ -2859,16 +2879,6 @@
 			"kind": "diagnostic",
 			"family": "org",
 			"description": "true: writes by command lists that declare nothing are memcheck errors, not warnings"
-		},
-		{
-			"name": "ORG_RECORDING_LOG",
-			"key": "org.recording_log",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "test",
-			"family": "org",
-			"description": "false: kept recordings are made without a log of their commands, to measure what the log costs; a diagnostic capture's frame/ then lacks their commands"
 		},
 		{
 			"name": "ORG_RELOCATION_OVERLAP_CHECK",

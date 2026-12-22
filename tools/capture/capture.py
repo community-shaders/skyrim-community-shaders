@@ -5,6 +5,7 @@
     python tools/capture/capture.py passes <zip>            every pass of the frame, in the GPU's order
     python tools/capture/capture.py pass <zip> <name>       one pass: its commands and what it reads and writes
     python tools/capture/capture.py resource <zip> <name>   one resource: its memory, its views and who uses it
+    python tools/capture/capture.py contents <zip> [name]   what passes wrote: ranges and NaN counts, with --pictures DIR as images too
     python tools/capture/capture.py diff <zip> <zip>        the passes and work commands two frames do not share
 
 A name is a whole name, a pattern with * or ?, or a part of one. summary and diff end with 1 when they have findings, and any command
@@ -39,6 +40,9 @@ def main(argv=None):
     sub.add_argument("--most", type=int, default=200, metavar="N", help="commands shown a run (default 200)")
     sub = command("resource", "one resource and who uses it", resource)
     sub.add_argument("name")
+    sub = command("contents", "what the passes of the copied epochs wrote", contents)
+    sub.add_argument("name", nargs="?", help="only passes of this name")
+    sub.add_argument("--pictures", metavar="DIR", help="also write the reduced pictures there, as PNG files")
     sub = command("diff", "what two frames do not share", diff)
     sub.add_argument("other", metavar="zip2")
     sub.add_argument("--state", action="store_true", help="also compare areas, viewports, scissors and pipelines")
@@ -69,6 +73,14 @@ def one_pass(args):
 
 def resource(args):
     print("\n".join(report.resource(Capture.open(args.capture).need_frame(), args.name)))
+    return 0
+
+
+def contents(args):
+    capture = Capture.open(args.capture)
+    print("\n".join(report.contents(capture, args.name)))
+    if args.pictures:
+        print(f"{len(report.pictures(capture, args.pictures, args.name))} pictures in {args.pictures}")
     return 0
 
 

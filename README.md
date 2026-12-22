@@ -133,7 +133,7 @@ cmake --build ./build/ALL --config Release --target Package-Core
 cmake --build ./build/ALL --config Release --target Package-GrassLighting
 ```
 
-For more details about packaging targets, options, and the difference between automated and manual packaging, see the "Manual packaging targets (detailed)" section in `.claude/CLAUDE.md`.
+`AIO_ZIP_PACKAGE` runs as part of the build when `AIO_ZIP_TO_DIST` is on; `Package-AIO-Manual` only runs when you build it.
 
 #### CMAKE Options (optional)
 

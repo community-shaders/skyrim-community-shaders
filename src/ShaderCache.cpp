@@ -22,6 +22,7 @@
 #include "Utils/Logging.h"
 #include "Utils/ShaderCompileFlags.h"
 #include "Utils/SharedShaderStore.h"
+#include "Utils/Switches.h"
 
 #include <ORGModuleServices/ShaderStore.h>
 
@@ -2606,7 +2607,9 @@ namespace SIE
 
 	bool ShaderCache::IsDebugCompile()
 	{
-		return globals::state->IsDeveloperMode() || RenderDoc::IsLoaded();
+		// A RenderDoc check of the shipping shaders keeps them, and their cache.
+		static const bool shipping = Switches::On("CS_TEST_CONTENTS_RENDERDOC");
+		return globals::state->IsDeveloperMode() || (RenderDoc::IsLoaded() && !shipping);
 	}
 
 	void ShaderCache::SetBackgroundCompilation(bool value)

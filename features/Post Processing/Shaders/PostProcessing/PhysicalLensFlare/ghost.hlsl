@@ -1,3 +1,4 @@
+// Unused: no C++ code or shader loads this file.
 #include "PostProcessing/PhysicalLensFlare/optics.hlsli"
 StructuredBuffer<float4> Rays : register(t0);
 StructuredBuffer<Source> Sources : register(t1);

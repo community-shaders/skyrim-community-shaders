@@ -6,11 +6,20 @@ This file provides guidance for AI assistants working with the Skyrim Community 
 
 **For development guidance, see `.claude/CLAUDE.md`** which covers:
 
+- The render engine's rules in short, and what to read for each task
 - Build wrappers and shader validation
 - Feature layout and SE/AE runtime targeting (CommonLibSSE-NG)
 - Feature release stages (Alpha / Beta / Unreleased) and versioning
-- Project conventions (D3D11 resource naming, UI constants, i18n)
+- Project conventions (resource naming, UI constants, i18n)
 - Commit and branch rules
+
+**Before changing code that runs in a frame**, read `docs/development/engine-rules.md`: the threads, what may wait (the render thread
+waits only for the GPU), lock-free hand-offs, and which helper to use.
+
+**To add a feature or a pass**, start with `docs/new-feature-template/NewFeatureReadme.md` and `docs/development/org-passes.md`. For its
+shaders, `docs/development/shader-rules.md`. To draw scene objects from your own cameras, `docs/development/view-sets.md`.
+
+**To read or hold engine objects**, `docs/development/engine-mirror.md` and `docs/development/lifetimes.md`.
 
 **For debugging and testing in game** (wrong pictures, flicker, crashes, lost devices, performance, memory), start with
 `docs/development/debugging.md`. It picks the tool, gives the first command, and covers setting up the automated test runs (cs-test).
@@ -22,10 +31,10 @@ with `docs/development/render-thread.md`.
 
 ### Project Type
 
-SKSE plugin providing advanced graphics modifications for Skyrim SE/AE. The game draws through D3D11; Community Shaders runs it
-through DXVK and renders through OpenRenderGraph (ORG) on Vulkan or D3D12. In native mode ORG draws the frame itself, on a
-render thread of its own or, with "Multithreaded engine" off, in step with the game's update. The plain D3D11 path (no DXVK, no
-render graph) is also selectable.
+SKSE plugin providing advanced graphics modifications for Skyrim SE/AE, rendering through OpenRenderGraph (ORG). In native mode, the
+default, ORG draws the whole frame on Vulkan or D3D12, on a render thread of its own or, with "Multithreaded engine" off, in step
+with the game's update. The DXVK mode runs ORG on DXVK's Vulkan device. The plain D3D11 path (no DXVK, no render graph) is still selectable
+but is going away: write nothing new for it.
 
 ### Essential Commands
 
