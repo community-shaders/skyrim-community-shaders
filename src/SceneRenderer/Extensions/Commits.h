@@ -4,9 +4,11 @@
 
 #include "RenderGraph/BufferRef.h"
 #include "SceneRenderer/Api/Commits.h"
+#include "SceneRenderer/Api/VertexStreams.h"
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace org::services
@@ -48,6 +50,7 @@ namespace SceneRenderer::Api
 		// Owns every texture and sampler the material rows name. A hook whose results outlive this commit's execution keeps it
 		// with them. Null for the shadow commit.
 		std::shared_ptr<const void> payload;
+		std::span<const Api::VertexStreamRow> streamRows;  // that payload's, which the commit uploaded as far as the version holds them
 	};
 }
 

@@ -1,0 +1,10 @@
+# The poses check must be able to fail. The ray scene poses every deformed object in every run, moved or not. Compose it over the poses:
+# native-vulkan+ray-scene-poses+ray-scene-pose-all.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_POSE_ALL = "1"
+
+[expect]
+log = ["still objects were posed"]
+no_log = ["[RayScene] VERIFY PASS poses"]

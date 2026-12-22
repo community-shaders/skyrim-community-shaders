@@ -133,14 +133,32 @@ it with the sizes. A batch counts only when its own stamp comes back. Nothing wa
 
 ### Deformed objects
 
-`RayBodies.cpp` keeps them. Every frame, before the other builds:
+`RayBodies.cpp` keeps them, and `RayPoses.cpp` chooses which ones a run poses: those whose pose changed since the one their positions have. Every frame, before the other builds:
 
 1. `ray-scene.deform` (`RayDeformCS.hlsl`) writes the object's positions into its range of the `RayScene::Deformed` pages. It uses the rows and the
    blend the vertex shaders use: this frame's palette, the bones taken around the drawing camera (bone weights don't always sum to one, so
    the origin of the blend counts), or the uploaded positions of a face. The positions are in the space of the object's placement, so the
    instance is like any other, and an old pose still goes where the object goes.
 2. `ray-scene.refit` refits the structures in place, which are built for updates and never compacted. A refit keeps the tree of the
-   pose it was built in, so each run also builds one of them anew, in turn.
+   pose it was built in, so each run also builds one of them anew, in turn, until none was refit since it was built.
+
+**What counts as changed** comes from what writes a pose, so no pose is compared with another:
+
+- **Bones and placement**: the rows that the frame's upload sends to the GPU (`DrawnChanges.h`). It sends rows by a journal of what every writer marked, so a row
+  that is not in it is not another one on the GPU either.
+- **Faces**: the generation of their rows in the second vertex stream.
+- **Wind**: a count of the renders whose wind rows can differ (`TreeWind::Wind`). Past the wind's reach a tree is posed once more, at rest. A tree whose clock nothing
+  advances, because its reference is no tree form, changes only with its distance in the band where the wind fades.
+- **The eye**: bones are blended around it, and a vertex whose weights do not sum to one goes a little with it. Halves miss one by up to 0.0004. The deform pass measures how far
+  each object's weights miss it, once (`PoseRun::weighings`), and the object is posed again when the eye's way times that is over a ten thousandth of its distance.
+  Until the answer is back, it is posed whenever the eye moves. The same measurement finds trees with no vertex that takes any wind.
+- **The object itself**: its mesh, partitions and vertex buffers, and the loaded cells for LOD land.
+
+A pose is compared with the one the positions really have. An object that was late, or whose run was dropped or not recorded, stays due. A new structure or a new place for the positions has no pose yet.
+
+**The choice is made after the commit.** The upload job computes the frame's rows after the commit, on a worker. So the commit lists the candidates, and the choice runs on the
+upload job's thread once it knows the changes, or in the commit when it knows them already (`FrameValues::AfterValues`). The two passes are recorded when it is made, as the draws are that
+wait for the same job's culls. Nothing waits for it on the render thread. When the upload fails, everything counts as changed.
 
 A structure has one geometry per partition, for the partitions of every LOD level: which level the raster draws is decided on the GPU. When the set of
 partitions changes, the object gets a new structure in the same frame. `RayScene::Parts` says where each partition's vertices, indices and positions are,
@@ -149,8 +167,7 @@ and `RayScene_FetchTriangle` reads it.
 A structure must be whole before its first refit. So every run builds a new one again, and sends its address again, until the GPU finished a run that
 did. A run that is dropped leaves nothing to clean up.
 
-One run takes up to 4 million triangles: those without a structure first, then the nearest. The rest keep their last pose and are counted as late. A dense forest
-has more than that, because every skinned tree is refit too, but what is late there is far away.
+One run takes up to 4 million triangles: those without a structure first, then the nearest that changed. The rest keep their last pose and are counted as late.
 Deformed objects have their own pages. A quarter of the budget is kept for them, and they get up to half where the other structures leave room. When their
 pages are full, the farthest give way to nearer ones that wait. Only one that would take a quarter of the budget alone is left out.
 
@@ -280,8 +297,11 @@ structure. Its limit for `alphaEdge` is 4%, because at that distance a tree's ne
 `rayscene.verify=skins:<percent>:<frames>` checks that many frames after each other, without a gap, and prints the worst: of the pixels where a ray hits a
 deformed object, with nothing of the raster in front, the share must match. `fading` pixels don't count. It also fails when an object has an old pose or no structure. The share of
 every frame is logged. A frame that never reached the GPU has no picture to compare; the log counts them, and more than one in ten fail the check.
-`rayscene.verify=sway:<percent>:<frames>` does the same for trees and plants. An old pose does not fail it, because a forest can have more triangles than a run takes: the share says
+`rayscene.verify=sway:<percent>:<frames>` does the same for trees and plants. An old pose does not fail it, because more trees can change than a run takes: the share says
 what that does. It is well under 100% in a forest, where most tree pixels are edges of leaves smaller than a pixel.
+`rayscene.verify=poses:<percent>:<frames>` compares poses, not pictures. In every run the GPU makes the pose of every deformed object that had one, and compares it with the positions
+the object has, before the run poses any. It fails when an object that is left alone is off by more than its distance allows ("a changed object was left out"), and when more than the percentage of the posed
+triangles had their pose already ("still objects were posed"). The log has the worst object of every kind.
 `rayscene.verify=land:<percent>` needs LOD land in at least 5% of the picture, and judges the share of its pixels that match.
 `rayscene.verify=tree-lod:<percent>` needs tree LOD in at least 0.5% of the picture, and judges its pixels likewise. Its trees are a few pixels wide, so most of what does not match is an edge. Every check allows 10% of them in front of the raster, on their own count.
 `rayscene.verify=<kind>:<percent>` with `blended`, `effects`, `water`, `shadow-only`, `first-person` or `grass` sends a second ray through every pixel that looks for that kind alone. The kind must cover
@@ -302,6 +322,7 @@ for the same tiles, within 2%.
 | `ray-scene-movers` | shields that fall and roll | `ray-scene-late-movers` |
 | `ray-scene-skins` | a fight, 60 frames after each other | `ray-scene-late-skins` |
 | `ray-scene-trees` | a forest in the wind, 60 frames after each other, then LOD land from above | `ray-scene-other-wind`, `ray-scene-high-land` |
+| `ray-scene-poses`, `ray-scene-poses-flight` | which deformed objects are posed: a fight, a hall, a forest, the same with the game's time held, and a flight | `ray-scene-keep-poses`, `ray-scene-pose-all` |
 | `ray-scene-surfaces` | water, effects, blended surfaces, the first person's arms and hidden body | `ray-scene-solid-surfaces`, `ray-scene-shifted-surfaces` |
 | `ray-scene-grass` | a meadow | `ray-scene-shifted` |
 | `ray-scene-tree-lod` | the game's far trees, from above | `ray-scene-shifted` |

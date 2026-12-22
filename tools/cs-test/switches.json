@@ -837,6 +837,16 @@
 			"description": "1: the ray scene does not lower LOD land around the loaded cells, so its land check must fail"
 		},
 		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_KEEP_POSES",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene never poses a deformed object again once it has a pose, so its poses check must fail"
+		},
+		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_KEEP_RANGES",
 			"key": "",
 			"type": "bool",
@@ -875,6 +885,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "1: the ray scene has trees where the wind has them at another moment, so its sway check must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_POSE_ALL",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene poses every deformed object in every run, moved or not, so its poses check must fail"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR",

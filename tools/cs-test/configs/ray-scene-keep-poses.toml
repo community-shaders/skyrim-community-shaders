@@ -1,0 +1,10 @@
+# The poses check must be able to fail. The ray scene never poses a deformed object again once it has a pose, so changed ones are left out. Compose it
+# over the poses: native-vulkan+ray-scene-poses+ray-scene-keep-poses.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_KEEP_POSES = "1"
+
+[expect]
+log = ["a changed object was left out"]
+no_log = ["[RayScene] VERIFY PASS poses"]

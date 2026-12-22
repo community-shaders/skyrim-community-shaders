@@ -5,6 +5,7 @@
 // Main/Resources.h first, because volk must precede every Vulkan header.
 #include "SceneRenderer/Render/Main/Resources.h"
 
+#include "Features/DrawcallLimitFix/Features/RayScene/RayPoses.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
 #include "SceneRenderer/Extensions/CullInputs.h"
@@ -91,11 +92,36 @@ namespace DCLF::Features::RayScene
 			std::shared_ptr<const State> state;
 		};
 
+		/** @brief The poses of the run a_recording is of, or null when it has none. */
+		PoseRun* PosesOf(const Frame& a_frame, const org::PassRecordContext& a_recording)
+		{
+			const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
+			return run ? run->poses.get() : nullptr;
+		}
+
+		/** @brief The poses whose choice is made. The passes that record them wait for it (WhenRecordable). */
+		const PoseRun* ChosenPosesOf(const Frame& a_frame, const org::PassRecordContext& a_recording)
+		{
+			const auto* poses = PosesOf(a_frame, a_recording);
+			if (poses && !poses->chosen.IsOpen())
+				::RenderGraph::Fatal("DCLF ray scene", "a pass was recorded before the poses of its run were chosen");
+			return poses;
+		}
+
+		/** @brief Opens once the run's poses are chosen. The scene's draws in the same epoch wait for the same job's rows. */
+		void WhenChosen(const Frame& a_frame, const org::PassRecordContext& a_recording, std::function<void()> a_ready)
+		{
+			if (auto* poses = PosesOf(a_frame, a_recording))
+				poses->chosen.Then(std::move(a_ready));
+			else
+				a_ready();
+		}
+
 		struct DeformBindings
 		{};
 
 		/**
-		 * @brief Writes this frame's positions of the deformed objects. Their pages are not declared, like the structures': the barriers
+		 * @brief Writes the positions of the deformed objects whose pose changed. Their pages are not declared, like the structures': the barriers
 		 * order them. The scratch buffer it declares keeps the pass before the builds that read them.
 		 */
 		class DeformPass final : public RunPass<DeformPass, DeformBindings, false>
@@ -109,26 +135,38 @@ namespace DCLF::Features::RayScene
 				if (state->vertexStream)
 					(void)a_builder.ShaderResource(*state->vertexStream, std::span<const org::SrvView>{});  // read through a ref
 				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadPalettes | FrameValues::kReadShading);
+				(void)a_builder.UnorderedAccess(state->resources->weights);
+				if (state->resources->poseCheck)
+					(void)a_builder.UnorderedAccess(state->resources->poseCheck);
 				return {};
 			}
-			static bool SkipsAtExecution(const DeformBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording) { return !HasBodies(a_frame, a_recording); }
+			static bool SkipsAtExecution(const DeformBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording) { return !PosesOf(a_frame, a_recording); }
+			static void WhenRecordable(const DeformBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording, std::function<void()> a_ready) { WhenChosen(a_frame, a_recording, std::move(a_ready)); }
 
 			static void Record(const DeformBindings&, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
-				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
-				if (!run)
+				const auto* poses = ChosenPosesOf(a_frame, a_recording);
+				if (!poses || (poses->deforms.empty() && poses->checkRegion == ~0u && poses->weighings.empty()))
 					return;
+				const auto dispatch = [&](const DeformJob& a_job) { Draws::RecordDispatch(a_recording, *a_frame.state->deform, a_job, (a_job.vertexCount + kInstanceGroup - 1) / kInstanceGroup); };
 				// The last frame's traces read what this one writes.
 				Barrier(a_recording.Commands());
-				for (const auto& job : run->deforms)
-					Draws::RecordDispatch(a_recording, *a_frame.state->deform, job, (job.vertexCount + kInstanceGroup - 1) / kInstanceGroup);
+				if (!poses->weighings.empty()) {
+					dispatch({ .vertexCount = kWeightRows, .flags = kDeformClear, .results = poses->weighings.front().results });
+					Barrier(a_recording.Commands());
+					for (const auto& job : poses->weighings)
+						dispatch(job);
+				}
+				if (poses->checkRegion != ~0u) {
+					dispatch({ .vertexCount = kPoseCheckRows, .flags = kDeformClear, .results = poses->checkIndex });
+					Barrier(a_recording.Commands());
+					for (const auto& job : poses->comparisons)
+						dispatch(job);
+					Barrier(a_recording.Commands());
+				}
+				for (const auto& job : poses->deforms)
+					dispatch(job);
 				Barrier(a_recording.Commands());
-			}
-
-			static bool HasBodies(const Frame& a_frame, const org::PassRecordContext& a_recording)
-			{
-				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
-				return run && !run->bodies.empty();
 			}
 		};
 
@@ -148,32 +186,47 @@ namespace DCLF::Features::RayScene
 				a_builder.AccelerationStructureBuild(state->resources->buildPage);
 				return { a_builder.AccelerationStructureBuildOutput(state->resources->scratch).Resource() };
 			}
-			static bool SkipsAtExecution(const RefitBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording) { return !DeformPass::HasBodies(a_frame, a_recording); }
+			static bool SkipsAtExecution(const RefitBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
+			{
+				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
+				return !run || (!run->poses && run->meshes.empty());
+			}
+			static void WhenRecordable(const RefitBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording, std::function<void()> a_ready) { WhenChosen(a_frame, a_recording, std::move(a_ready)); }
 
 			static void Record(const RefitBindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
 				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
 				if (!run)
 					return;
-				auto& commands = a_recording.Commands();
+				const auto* poses = ChosenPosesOf(a_frame, a_recording);
 				const auto scratch = a_recording.Resolve(a_bindings.scratch).GetHandle();
+				if (poses)
+					RecordBuilds(a_recording.Commands(), poses->builds, poses->geometries, scratch);
+				RecordBuilds(a_recording.Commands(), run->meshes, run->meshGeometries, scratch);
+			}
+
+		private:
+			static void RecordBuilds(rhi::CommandList& a_commands, const std::vector<BodyBuild>& a_builds, const std::vector<rhi::RayTracingGeometryDesc>& a_geometries, rhi::ResourceHandle a_scratch)
+			{
+				if (a_builds.empty())
+					return;
 				std::vector<rhi::AccelerationStructureBuildDesc> builds;
-				Barrier(commands);
-				for (std::size_t i = 0; i < run->bodies.size();) {
-					const std::uint32_t wave = run->bodies[i].wave;
+				Barrier(a_commands);
+				for (std::size_t i = 0; i < a_builds.size();) {
+					const std::uint32_t wave = a_builds[i].wave;
 					builds.clear();
-					for (; i < run->bodies.size() && run->bodies[i].wave == wave; ++i) {
-						const auto& body = run->bodies[i];
+					for (; i < a_builds.size() && a_builds[i].wave == wave; ++i) {
+						const auto& body = a_builds[i];
 						auto& build = builds.emplace_back();
 						build.mode = body.update ? rhi::RayTracingAccelerationStructureBuildMode::Update : rhi::RayTracingAccelerationStructureBuildMode::Build;
 						build.destination = body.structure;
 						if (body.update)
 							build.source = body.structure;
-						build.inputs = BodyInputs({ run->bodyGeometries.data() + body.firstGeometry, body.geometryCount });
-						build.scratch = { scratch, body.scratchOffset, body.scratchBytes };
+						build.inputs = BodyInputs({ a_geometries.data() + body.firstGeometry, body.geometryCount });
+						build.scratch = { a_scratch, body.scratchOffset, body.scratchBytes };
 					}
-					commands.BuildAccelerationStructures(builds.data(), static_cast<std::uint32_t>(builds.size()));
-					Barrier(commands);
+					a_commands.BuildAccelerationStructures(builds.data(), static_cast<std::uint32_t>(builds.size()));
+					Barrier(a_commands);
 				}
 			}
 		};
@@ -387,6 +440,37 @@ namespace DCLF::Features::RayScene
 			}
 		};
 
+		struct ResultsBindings
+		{
+			org::ResourceBindingToken results;
+		};
+		/** @brief Copies what a kind of the deform pass's measurements found: the buffer, its readback, its rows, and the run's region of the readback. */
+		template <std::shared_ptr<org::Buffer> Resources::* kBuffer, std::shared_ptr<org::RunReadback> Resources::* kReadback, std::uint32_t kRows, std::uint32_t PoseRun::* kRegion>
+		class ResultsPass final : public RunPass<ResultsPass<kBuffer, kReadback, kRows, kRegion>, ResultsBindings, false>
+		{
+			using Base = RunPass<ResultsPass, ResultsBindings, false>;
+
+		public:
+			using Base::Base;
+			ResultsBindings Declare(org::PassBuilder& a_builder)
+			{
+				a_builder.PreferQueue(org::QueueKind::Graphics);
+				return { a_builder.CopySource((*this->state->resources).*kBuffer) };
+			}
+			static bool SkipsAtExecution(const ResultsBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
+			{
+				const auto* poses = PosesOf(a_frame, a_recording);
+				return !poses || poses->*kRegion == ~0u;
+			}
+			static void Record(const ResultsBindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
+			{
+				if (const auto* poses = PosesOf(a_frame, a_recording); poses && poses->*kRegion != ~0u)
+					((*a_frame.state->resources).*kReadback)->RecordCopy(a_recording.Commands(), poses->*kRegion, 0, a_recording.Resolve(a_bindings.results).GetHandle(), 0, std::uint64_t(kRows) * 4);
+			}
+		};
+		using WeightsPass = ResultsPass<&Resources::weights, &Resources::weightsReadback, kWeightRows, &PoseRun::weightsRegion>;
+		using PoseCheckPass = ResultsPass<&Resources::poseCheck, &Resources::poseCheckReadback, kPoseCheckRows, &PoseRun::checkRegion>;
+
 		std::shared_ptr<const void> Setup(const Api::PassSetup& a_setup)
 		{
 			auto resources = ResourcesOf(a_setup.scene);
@@ -409,9 +493,9 @@ namespace DCLF::Features::RayScene
 		}
 
 		template <class Pass>
-		void RegisterPass(Api::InstallContext& a_context, std::string_view a_key, std::string_view a_name, Api::PassKind a_kind)
+		void RegisterPass(Api::InstallContext& a_context, std::string_view a_key, std::string_view a_name, Api::PassKind a_kind, bool (*a_present)() = &Wanted)
 		{
-			a_context.RegisterPass({ .key = a_key, .passName = a_name, .kind = a_kind, .make = &Make<Pass>, .setup = Wanted() ? &Setup : nullptr, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true, .present = &Wanted });
+			a_context.RegisterPass({ .key = a_key, .passName = a_name, .kind = a_kind, .make = &Make<Pass>, .setup = a_present() ? &Setup : nullptr, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true, .present = a_present });
 		}
 	}
 
@@ -423,5 +507,7 @@ namespace DCLF::Features::RayScene
 		Passes::RegisterPass<Passes::InstancePass>(a_context, "ray-scene.instances", "cs.dclf.ray-scene.instances", Api::PassKind::Compute);
 		Passes::RegisterPass<Passes::TopPass>(a_context, "ray-scene.top", "cs.dclf.ray-scene.top", Api::PassKind::Compute);
 		Passes::RegisterPass<Passes::ReadbackPass>(a_context, "ray-scene.readback", "cs.dclf.ray-scene.readback", Api::PassKind::Copy);
+		Passes::RegisterPass<Passes::WeightsPass>(a_context, "ray-scene.weights-readback", "cs.dclf.ray-scene.weights-readback", Api::PassKind::Copy);
+		Passes::RegisterPass<Passes::PoseCheckPass>(a_context, "ray-scene.pose-check-readback", "cs.dclf.ray-scene.pose-check-readback", Api::PassKind::Copy, &Verifying);
 	}
 }

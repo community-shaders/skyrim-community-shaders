@@ -189,6 +189,47 @@ namespace DCLF::Features::TreeWind
 			return a_scene.clocksCarry.version ? a_scene.clocksCarry.srvIndex : 0u;
 		}
 
+		/** @brief Whether rows made from a_now differ from the ones made before it from a_before. */
+		bool WindChanges(const TreeWindFrame& a_now, const TreeWindFrame& a_before)
+		{
+			// Without a gust speed the amplitude stays, and without a magnitude the clock does not show in the vertices.
+			const bool still = a_now.deltaTime == 0.0f || (a_now.windSpeed == 0.0f && a_now.windMagnitude == 0.0f);
+			auto before = a_before;
+			before.deltaTime = a_now.deltaTime;
+			return !still || std::memcmp(&a_now, &before, sizeof(a_now)) != 0;
+		}
+
+		/** @brief Likewise for the rows of the trees whose clocks stand. */
+		bool FadeChanges(const TreeWindFrame& a_now, const TreeWindFrame& a_before)
+		{
+			auto before = a_before;
+			before.deltaTime = a_now.deltaTime;
+			before.windSpeed = a_now.windSpeed;
+			before.maxDistance2 = a_now.maxDistance2;
+			return std::memcmp(&a_now, &before, sizeof(a_now)) != 0;
+		}
+
+		/** @brief At the commit whose pass writes the wind rows: what the rows of the last render, which this one reads, are. */
+		void FollowWind(TreeWindScene& a_scene, const TreeTables& a_tables, std::uint64_t a_render)
+		{
+			auto& read = a_scene.windRead;
+			if (read.render == a_render)
+				return;
+			// After a render that wrote none, the rows are older ones.
+			const bool follows = read.render + 1 == a_render;
+			read.readInputs = follows ? read.inputs : TreeWindFrame{};
+			read.readListings = follows ? read.listings : 0u;
+			read.readChanges = follows ? read.changes : ++read.changes;
+			read.readFades = follows ? read.fades : ++read.fades;
+			if (!follows || FadeChanges(a_scene.treeInputs, read.inputs))
+				++read.fades;
+			if (!follows || WindChanges(a_scene.treeInputs, read.inputs))
+				++read.changes;
+			read.render = a_render;
+			read.inputs = a_scene.treeInputs;
+			read.listings = a_scene.treeCount ? a_tables.treeGenerations : 0u;
+		}
+
 		/** @brief Uploads a commit's tree rows into the versions a_sealed names. a_frameRow also uploads the frame row. */
 		void UploadTrees(const Draws::NamedVersions& a_sealed, const TreeTables& a_tables, std::uint32_t a_frame, TreeWindScene& a_scene, Draws::CommitUploads& a_uploads,
 			bool a_frameRow)
@@ -213,6 +254,7 @@ namespace DCLF::Features::TreeWind
 			if (a_frameRow && a_scene.treeFrameBuffer) {
 				const std::uint64_t render = Scene::FrameView::Get().RenderSerial();
 				const std::uint32_t carry = CarryClocks(a_sealed, a_scene, render);
+				FollowWind(a_scene, a_tables, render);
 				const TreeWindFrameRow row{ a_scene.treeCount, static_cast<std::uint32_t>(render & 1), a_scene.treeFrame, SeedsIndex(), a_scene.treeInputs, carry, 0 };
 				a_uploads(a_scene.treeFrameBuffer, &row, sizeof(row), 0);
 			}
@@ -257,7 +299,9 @@ namespace DCLF::Features::TreeWind
 			return {};
 		const auto render = Scene::FrameView::Get().RenderSerial();
 		const auto carry = scene->WindReadCarry(a_commit.adopted, render);
-		return { carry ? carry : a_commit.adopted.Of(scene->WindReadBuffer(render)).srvIndex, scene->treeInputs.fadeEnd, &family->objectRow, &family->rowTag };
+		const auto& read = scene->windRead;
+		return { carry ? carry : a_commit.adopted.Of(scene->WindReadBuffer(render)).srvIndex, scene->treeInputs.fadeEnd, &family->objectRow, &family->rowTag,
+			read.readChanges, read.readFades, read.readListings, { read.readInputs.camera[0], read.readInputs.camera[1], read.readInputs.camera[2] }, read.readInputs.fadeStart };
 	}
 
 	void RegisterScene(Api::InstallContext& a_context)

@@ -26,43 +26,39 @@ namespace DCLF::Features::RayScene
 		constexpr std::uint64_t kStructurePage = 16ull << 20, kPositionPage = 8ull << 20;
 		constexpr auto kFlags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowUpdate | rhi::RTASBuild_PreferFastBuild);
 
-		/** @brief Appends a geometry per partition of a_skin, over the positions at a_positions. */
-		void AppendParts(std::vector<rhi::RayTracingGeometryDesc>& a_out, const Skin& a_skin, const Arena::Range& a_positions)
-		{
-			for (const auto& part : a_skin.parts) {
-				const auto& vertices = a_skin.vertices[part.vertices];
-				auto& geometry = a_out.emplace_back();
-				geometry.type = rhi::RayTracingGeometryType::Triangles;
-				geometry.flags = rhi::RTGeometry_Opaque;
-				auto& triangles = geometry.triangles;
-				triangles.vertexBuffer = { a_positions.page->buffer->GetAPIResource().GetHandle(), a_positions.offset + std::uint64_t(vertices.first) * kPositionBytes,
-					std::uint64_t(vertices.count) * kPositionBytes };
-				triangles.vertexStride = kPositionBytes;
-				triangles.vertexFormat = rhi::Format::R32G32B32_Float;
-				triangles.vertexCount = vertices.count;
-				triangles.indexBuffer = { part.range->Resource()->GetAPIResource().GetHandle(), part.range->Offset() + std::uint64_t(part.firstIndex) * 2, std::uint64_t(part.indexCount) * 2 };
-				triangles.indexFormat = rhi::Format::R16_UInt;
-				triangles.indexCount = part.indexCount;
-			}
-		}
-	}
-
-	namespace BodyBuilds
-	{
-		/** @brief The wind that moves a_job's object, as the draws find it (DCLFObjects.hlsli, DCLFTreeWindEntry). */
-		void Sway(const BodyFrame& a_frame, DeformJob& a_job)
+		/** @brief The wind that moves a_job's object, as the draws find it (DCLFObjects.hlsli, DCLFTreeWindEntry), and which one it is. */
+		void Sway(const BodyFrame& a_frame, DeformJob& a_job, PoseKey& a_key)
 		{
 			const auto& wind = a_frame.wind;
 			a_job.shading = FrameValues::Get().ShadingIndex();
 			a_job.flags |= a_frame.otherWind ? kDeformOtherWind : 0;
 			const std::uint32_t tree = wind.objects && a_job.slot < wind.objects->size() ? (*wind.objects)[a_job.slot] : TreeWind::kNoTree;
-			if (!wind.rows || tree == TreeWind::kNoTree)
+			if (!wind.rows || tree == TreeWind::kNoTree) {
+				a_key.wind = PoseKey::kShadingRow;
 				return;
+			}
 			const bool nodeless = tree == TreeWind::kNodelessTree;
 			a_job.wind = wind.rows;
 			a_job.tree = nodeless ? 0 : tree + 1;
 			a_job.generation = nodeless ? TreeWind::kNodelessTree : tree < wind.listings->size() ? (*wind.listings)[tree] :
 			                                                                                       0;
+			a_key.listing = a_job.generation;
+			// A tree without a node has no clock. One that was listed since the rows were written sways by its shading row until they have it.
+			if (nodeless)
+				a_key.wind = PoseKey::kConstant;
+			else if (!a_job.generation || a_job.generation > wind.newestListing)
+				a_key.wind = PoseKey::kUnknown;
+			else
+				a_key.wind = PoseKey::kCounts + wind.changes;  // ChoosePoses knows whether it reaches the tree
+		}
+
+		/** @brief The generation of a_skin's rows in the second vertex stream, as the commit's uploads left them. 0 when they are not there. */
+		std::uint64_t StreamOf(const BodyFrame& a_frame, const Skin& a_skin)
+		{
+			const auto& tables = a_frame.commit.tables;
+			const std::uint32_t row = a_skin.slot < tables.streamRow.size() ? tables.streamRow[a_skin.slot] : ~0u;
+			const auto rows = a_frame.commit.streamRows;
+			return row < rows.size() && rows[row].object == a_skin.slot && rows[row].first == a_skin.streamFirst && rows[row].count >= a_skin.streamCount ? rows[row].generation : 0;
 		}
 	}
 
@@ -85,11 +81,19 @@ namespace DCLF::Features::RayScene
 		const auto at = bodies.find(a_index);
 		if (at == bodies.end())
 			return;
-		if (at->second.structure.place)
-			a_structures.push_back(std::move(at->second.structure));
-		if (at->second.positions)
-			a_positions.push_back(std::move(at->second.positions));
+		Release(at->second, a_structures, a_positions);
 		bodies.erase(at);
+	}
+
+	void Bodies::Release(Body& a_body, std::vector<Structure>& a_structures, std::vector<Arena::Range>& a_positions)
+	{
+		if (a_body.structure.place)
+			a_structures.push_back(std::exchange(a_body.structure, {}));
+		if (a_body.positions)
+			a_positions.push_back(std::exchange(a_body.positions, {}));
+		a_body.pose.reset();
+		a_body.evidence.reset();
+		a_body.proven = false;
 	}
 
 	void Bodies::SetDistances(const std::function<float(std::uint32_t)>& a_distanceOf)
@@ -111,10 +115,7 @@ namespace DCLF::Features::RayScene
 			body.resting = body.distance > a_reach * (body.structure.place ? kRestBeyond : 1.0f);
 			if (!body.resting || !body.structure.place)
 				continue;
-			a_structures.push_back(std::exchange(body.structure, {}));
-			a_positions.push_back(std::exchange(body.positions, {}));
-			body.evidence.reset();
-			body.proven = false;
+			Release(body, a_structures, a_positions);
 			a_addresses[index] = 0;
 			any = true;
 		}
@@ -137,10 +138,7 @@ namespace DCLF::Features::RayScene
 				break;
 			auto& body = item->second;
 			indices += body.skin->indexCount;
-			a_structures.push_back(std::exchange(body.structure, {}));
-			a_positions.push_back(std::exchange(body.positions, {}));
-			body.evidence.reset();
-			body.proven = false;
+			Release(body, a_structures, a_positions);
 			a_addresses[item->first] = 0;
 		}
 		return indices != 0;
@@ -160,7 +158,7 @@ namespace DCLF::Features::RayScene
 			a_body.positionsRef = RenderGraph::MakeBufferRef(a_frame.device, a_body.positions.page->buffer->GetAPIResource().GetHandle(), a_body.positions.offset, std::source_location::current());
 		}
 		std::vector<rhi::RayTracingGeometryDesc> geometries;
-		AppendParts(geometries, *a_body.skin, a_body.positions);
+		AppendBodyParts(geometries, *a_body.skin, a_body.positions.page->buffer->GetAPIResource().GetHandle(), a_body.positions.offset);
 		rhi::AccelerationStructurePrebuildInfo sizes{};
 		const bool sized = rhi::IsOk(a_frame.device.GetAccelerationStructurePrebuildInfo(BodyInputs({ geometries.data(), static_cast<std::uint32_t>(geometries.size()) }), sizes)) &&
 		                   sizes.resultDataMaxSizeInBytes;
@@ -184,6 +182,7 @@ namespace DCLF::Features::RayScene
 			return false;
 		if (!MakeStructure(a_frame.device, a_body.structure, sizes.resultDataMaxSizeInBytes, kFlags, "RayScene::Blas (deformed)"))
 			::RenderGraph::Fatal("DCLF ray scene", "a deformed object's structure could not be made");
+		a_body.pose = std::make_shared<BodyPose>();
 		return true;
 	}
 
@@ -204,17 +203,6 @@ namespace DCLF::Features::RayScene
 
 	void Bodies::Follow(const BodyFrame& a_frame, Body& a_body)
 	{
-		if (a_body.skin->lowers) {
-			if (a_body.lowered != a_frame.lowered) {
-				a_body.lowered = a_frame.lowered;
-				a_body.still = false;
-				a_body.stillAfter.reset();
-			}
-			if (a_body.stillAfter && a_body.stillAfter->recorded.load(std::memory_order_acquire) && a_frame.completed >= a_body.stillAfter->stamp)
-				a_body.still = true;
-			if (a_body.still || (a_body.stillAfter && a_body.stillAfter->dropped.load(std::memory_order_acquire)))
-				a_body.stillAfter.reset();
-		}
 		if (a_body.evidence) {
 			if (a_body.evidence->recorded.load(std::memory_order_acquire) && a_frame.completed >= a_body.evidence->stamp) {
 				a_body.proven = true;
@@ -224,15 +212,51 @@ namespace DCLF::Features::RayScene
 		}
 	}
 
+	PoseCandidate Bodies::CandidateOf(const BodyFrame& a_frame, const Body& a_body, const Run& a_run, RenderGraph::BufferRef a_stream)
+	{
+		using namespace BodyBuilds;
+		const auto& skin = *a_body.skin;
+		PoseCandidate candidate{ .pose = a_body.pose, .structure = a_body.structure.structure->GetHandle(), .positions = a_body.positionsRef, .positionsBuffer = a_body.positions.page->buffer->GetAPIResource().GetHandle(), .positionsOffset = a_body.positions.offset, .buildScratch = a_body.buildScratch, .updateScratch = a_body.updateScratch, .distance = a_body.distance, .proven = a_body.proven };
+		auto& key = candidate.key;
+		auto& job = candidate.job;
+		key.skin = a_body.skin;
+		job.slot = skin.slot;
+		if (skin.streamCount) {
+			job.stream = a_stream + std::uint64_t(skin.streamFirst) * kStreamVertexBytes;
+			key.stream = StreamOf(a_frame, skin);
+		}
+		const auto rows = PaletteRowsOf(skin.boneOffset, skin.boneRows);
+		job.palettes = FrameValues::Get().PalettesIndex();
+		job.boneFirst = a_frame.latePalettes ? rows.previous : rows.current;
+		job.boneRows = skin.boneRows;
+		job.placements = a_run.placementsIndex;
+		std::copy_n(a_frame.eye.data(), 3, job.eye);
+		if (skin.sways)
+			Sway(a_frame, job, key);
+		if (skin.lowers) {
+			job.flags |= kDeformLowers;
+			std::copy_n(a_frame.lowered.data(), 4, job.lowered);
+			key.lowered = a_frame.lowered;
+		}
+		key.flags = job.flags;
+		return candidate;
+	}
+
+	bool Bodies::Late() const
+	{
+		if (poses && poses->chosen.IsOpen())
+			late = poses->census.late != 0;
+		return late;
+	}
+
 	void Bodies::Plan(const BodyFrame& a_frame, const std::shared_ptr<Run>& a_run, std::map<std::uint32_t, std::uint64_t>& a_addresses)
 	{
 		using namespace BodyBuilds;
+		(void)Late();
 		census = {};
 		waiting = nullptr;
 		census.objects = static_cast<std::uint32_t>(bodies.size());
 		std::vector<std::pair<const std::uint32_t, Body>*> order;
-		// A refit keeps the tree of the pose it was built in, which serves another pose worse. So each run builds one anew, in turn.
-		std::pair<const std::uint32_t, Body>* oldest = nullptr;
 		for (auto& item : bodies) {
 			auto& body = item.second;
 			body.skin = a_frame.scene.skins[item.first];
@@ -247,8 +271,6 @@ namespace DCLF::Features::RayScene
 				continue;
 			}
 			order.push_back(&item);
-			if (body.proven && !body.still && (!oldest || body.built < oldest->second.built))
-				oldest = &item;
 		}
 		std::sort(order.begin(), order.end(), [](const auto* a_left, const auto* a_right) {
 			const auto& left = a_left->second;
@@ -259,22 +281,27 @@ namespace DCLF::Features::RayScene
 		const auto& stream = a_frame.commit.scene.vertexStream;
 		const std::uint64_t streamVertices = stream ? a_frame.commit.adopted.Of(stream).bytes / kStreamVertexBytes : 0;
 		const auto streamRef = stream ? RenderGraph::DeclaredRefOf(a_frame.device, *a_frame.commit.adopted.Of(stream).version->buffer) : RenderGraph::BufferRef{};
-		std::uint64_t scratch = 0;
-		std::uint32_t wave = 0;
+		auto run = std::make_shared<PoseRun>();
+		run->eye = a_frame.eye;
+		run->windEye = a_frame.wind.eye;
+		run->windReach = a_frame.wind.reach;
+		run->windFadeStart = a_frame.wind.fadeStart;
+		run->windFades = a_frame.wind.fades;
+		run->stamp = a_run->stamp;
+		// The bones of the last frame are a new pose in the frame after they moved too.
+		run->poseAll = a_frame.poseAll || a_frame.latePalettes;
+		run->keepAll = a_frame.keepPoses;
+		run->candidates.reserve(order.size());
+		std::uint64_t triangles = 0;  // of those that have to be built
 		for (auto* item : order) {
 			auto& [index, body] = *item;
 			const auto& skin = *body.skin;
-			if (body.still && body.proven) {
-				SendParts(a_frame, body);
-				++census.posed;
-				continue;
-			}
 			// Rows past the adopted version wait for the next one, as the draws do.
 			if (skin.streamCount && std::uint64_t(skin.streamFirst) + skin.streamCount > streamVertices) {
 				++census.late;
 				continue;
 			}
-			if (census.triangles && census.triangles + skin.indexCount / 3 > kBodyTriangles) {
+			if (!body.proven && triangles && triangles + skin.indexCount / 3 > kBodyTriangles) {
 				++census.late;
 				continue;
 			}
@@ -286,50 +313,67 @@ namespace DCLF::Features::RayScene
 				continue;
 			}
 			SendParts(a_frame, body);
-			for (const auto& vertices : skin.vertices) {
-				DeformJob job{ .vertices = vertices.vertices, .positions = body.positionsRef + std::uint64_t(vertices.first) * kPositionBytes, .stride = vertices.stride, .vertexCount = vertices.count, .slot = skin.slot };
-				if (skin.streamCount)
-					job.stream = streamRef + std::uint64_t(skin.streamFirst) * kStreamVertexBytes;
-				job.layout[0] = static_cast<std::uint32_t>(vertices.vertexDesc);
-				job.layout[1] = static_cast<std::uint32_t>(vertices.vertexDesc >> 32);
-				const auto rows = PaletteRowsOf(skin.boneOffset, skin.boneRows);
-				job.palettes = FrameValues::Get().PalettesIndex();
-				job.boneFirst = a_frame.latePalettes ? rows.previous : rows.current;
-				job.boneRows = skin.boneRows;
-				job.placements = a_run->placementsIndex;
-				std::copy_n(a_frame.eye.data(), 3, job.eye);
-				if (skin.sways)
-					Sway(a_frame, job);
-				if (skin.lowers) {
-					job.flags |= kDeformLowers;
-					std::copy_n(a_frame.lowered.data(), 4, job.lowered);
-				}
-				a_run->deforms.push_back(job);
-			}
-			const bool update = body.proven && item != oldest;
-			const std::uint64_t bytes = update ? body.updateScratch : body.buildScratch;
-			if (scratch + bytes > kScratchBytes) {
-				++wave;
-				scratch = 0;
-			}
-			const auto first = static_cast<std::uint32_t>(a_run->bodyGeometries.size());
-			AppendParts(a_run->bodyGeometries, skin, body.positions);
-			a_run->bodies.push_back({ body.structure.structure->GetHandle(), first, static_cast<std::uint32_t>(a_run->bodyGeometries.size()) - first, scratch, bytes, wave, update });
-			scratch += bytes;
-			if (!update)
-				body.built = a_run->stamp;
+			run->candidates.push_back(CandidateOf(a_frame, body, *a_run, streamRef));
 			if (!body.proven) {
+				triangles += skin.indexCount / 3;
 				a_addresses[index] = a_frame.dropEvery && index % a_frame.dropEvery == 0 ? 0 : body.structure.address;
 				if (!body.evidence)
 					body.evidence = a_run;
 			}
-			if (skin.lowers && !body.stillAfter)
-				body.stillAfter = a_run;
-			++census.posed;
 			census.swaying += skin.OnlySways() ? 1 : 0;
-			census.vertices += skin.vertexCount;
-			census.triangles += skin.indexCount / 3;
 		}
+		run->census = census;
+		poses = run;
+		if (!run->candidates.empty()) {
+			a_run->poses = std::move(run);
+			Weigh(a_frame, a_run);
+		} else
+			run->chosen.Open();
+	}
+
+	void Bodies::Weigh(const BodyFrame& a_frame, const std::shared_ptr<Run>& a_run)
+	{
+		const auto& readback = *a_frame.resources.weightsReadback;
+		while (!weighing.empty()) {
+			const auto& run = *weighing.front();
+			const bool dropped = run.dropped.load(std::memory_order_acquire);
+			if (!dropped && !(run.recorded.load(std::memory_order_acquire) && a_frame.completed >= run.stamp))
+				break;
+			if (!dropped)
+				readback.ReadRegion(run.poses->weightsRegion, [&](const std::byte* a_bytes) {
+					for (std::size_t row = 0; row < run.poses->weighed.size(); ++row) {
+						std::array<float, kWeightValues> found{};
+						std::memcpy(found.data(), a_bytes + row * sizeof(found), sizeof(found));
+						run.poses->weighed[row]->weightError.store(found[0], std::memory_order_relaxed);
+						run.poses->weighed[row]->swayWeight.store(found[1], std::memory_order_relaxed);
+					}
+				});
+			weighing.pop_front();
+		}
+		std::uint32_t region = 0;
+		while (std::ranges::any_of(weighing, [&](const auto& a_out) { return a_out->poses->weightsRegion == region; }))
+			++region;
+		if (region >= kWeightRegions)
+			return;
+		auto& poses = *a_run->poses;
+		const std::uint32_t results = a_frame.resources.weights->GetUAVShaderVisibleInfo(0).slot.index;
+		for (const auto& body : poses.candidates) {
+			if (!(body.key.skin->boneRows || body.key.skin->sways) || body.pose->weightError.load(std::memory_order_relaxed) >= 0.0f || std::ranges::any_of(weighing, [&](const auto& a_out) { return std::ranges::find(a_out->poses->weighed, body.pose) != a_out->poses->weighed.end(); }))
+				continue;
+			const auto first = poses.weighings.size();
+			AppendJobs(poses.weighings, body);
+			for (auto i = first; i < poses.weighings.size(); ++i) {
+				poses.weighings[i].results = results;
+				poses.weighings[i].flags = kDeformWeigh | static_cast<std::uint32_t>(poses.weighed.size() * kWeightValues) << kDeformRowShift;
+			}
+			poses.weighed.push_back(body.pose);
+			if (poses.weighed.size() == kWeightObjects)
+				break;
+		}
+		if (poses.weighed.empty())
+			return;
+		poses.weightsRegion = region;
+		weighing.push_back(a_run);
 	}
 
 	BodyCensus Bodies::TakeCensus() const
@@ -340,5 +384,17 @@ namespace DCLF::Features::RayScene
 		taken.positionBytes = positions.Used();
 		taken.pageBytes = PageBytes();
 		return taken;
+	}
+
+	BodyCensus WithPoses(const BodyCensus& a_planned, const Run& a_run)
+	{
+		if (!a_run.poses || !a_run.poses->chosen.IsOpen())
+			return a_planned;
+		auto census = a_run.poses->census;
+		census.proven = a_planned.proven;
+		census.structureBytes = a_planned.structureBytes;
+		census.positionBytes = a_planned.positionBytes;
+		census.pageBytes = a_planned.pageBytes;
+		return census;
 	}
 }
