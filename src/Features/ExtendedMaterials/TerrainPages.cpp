@@ -1,7 +1,6 @@
 #include "Features/ExtendedMaterials/TerrainPages.h"
 
 #include "RenderGraph/Fatal.h"
-#include "SceneRenderer/Scene/Model/Records.h"
 #include "Snapshot/Holders.h"
 #include "Utils/Zones.h"
 
@@ -75,10 +74,10 @@ const TerrainPages::Plan* TerrainPages::LandToDraw() const
 	return plan && plan->world == world && std::ranges::any_of(plan->pages, &PlannedPage::land) ? plan.get() : nullptr;
 }
 
-void TerrainPages::SeeDraws(LandDraws a_draws)
+void TerrainPages::SeeLand(LandQuads a_land)
 {
 	g_scenes.fetch_add(1, std::memory_order_relaxed);
-	events.Push(std::move(a_draws));
+	events.Push(std::move(a_land));
 }
 
 const TerrainVT::Counters& TerrainPages::Shown()
@@ -121,12 +120,10 @@ ORGTerrainVT::Work TerrainPages::TakeWork()
 	return work;
 }
 
-void TerrainPages::ScanDraws(const LandDraws& a_draws)
+void TerrainPages::ScanLand(const LandQuads& a_land)
 {
 	quads.clear();
-	SceneRenderer::IndirectDraws::VisitViewDraws(*a_draws, SceneRenderer::kObjectLandBlend, bounds, [&](const SceneRenderer::IndirectDraws::ViewDraw& a_draw) {
-		quads.push_back({ a_draw.bound[0], a_draw.bound[1], a_draw.materialVersion });
-	});
+	a_land(quads);
 	bake.SetGraphQuads(residency, quads);
 }
 
@@ -149,15 +146,15 @@ void TerrainPages::Run()
 	if (states.TakeInto(state))
 		seen = true;
 	// Only the newest scene ahead of a report matters to it.
-	LandDraws newest;
+	LandQuads newest;
 	const auto scan = [&] {
 		if (newest)
-			ScanDraws(newest);
-		newest.reset();
+			ScanLand(newest);
+		newest = nullptr;
 	};
 	events.Drain([&](Event&& a_event) {
-		if (auto* draws = std::get_if<LandDraws>(&a_event)) {
-			newest = std::move(*draws);
+		if (auto* land = std::get_if<LandQuads>(&a_event)) {
+			newest = std::move(*land);
 			g_scenes.fetch_sub(1, std::memory_order_relaxed);
 		} else if (const auto* done = std::get_if<Done>(&a_event)) {
 			scan();

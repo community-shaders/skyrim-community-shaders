@@ -55,6 +55,8 @@ namespace DCLF::Integrations::ExtendedMaterials
 		struct BakeState
 		{
 			IndirectDraws::ViewDrawsSeen seen;
+			// The page lane's: read and written only by the land it was told of (TerrainPages::SeeLand), one scene at a time.
+			std::shared_ptr<IndirectDraws::ViewBounds> bounds = std::make_shared<IndirectDraws::ViewBounds>();
 			// Since the last report.
 			std::uint32_t slots = 0, ready = 0, epochs = 0, pages = 0, scenes = 0;
 			std::array<std::uint32_t, kSkips> skipped{};
@@ -154,7 +156,11 @@ namespace DCLF::Integrations::ExtendedMaterials
 			// The scene first, also in a frame without pages: a quad whose textures sharpened makes its pages stale.
 			if (auto scene = draws.CaptureViewDraws(gView, 0, state.seen)) {
 				++state.scenes;
-				feature.terrainPages->SeeDraws(std::move(scene));
+				feature.terrainPages->SeeLand([scene = std::move(scene), bounds = state.bounds](std::vector<TerrainVTBake::GraphQuad>& a_quads) {
+					IndirectDraws::VisitViewDraws(*scene, kObjectLandBlend, *bounds, [&](const IndirectDraws::ViewDraw& a_draw) {
+						a_quads.push_back({ a_draw.bound[0], a_draw.bound[1], a_draw.materialVersion });
+					});
+				});
 			}
 			const auto* plan = feature.terrainPages->LandToDraw();
 			if (!plan)

@@ -7,12 +7,12 @@
 #include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Async/LatestSlot.h"
-#include "SceneRenderer/Render/IndirectDraws.h"
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -61,8 +61,10 @@ public:
 	const Plan* LandToDraw() const;
 	void LandDrawn() { landDrawn = true; }
 
-	/** @brief Render thread: the scene the land draws use from now on, before they draw. */
-	void SeeDraws(std::shared_ptr<const SceneRenderer::IndirectDraws::ViewDrawsCapture> a_draws);
+	/** @brief Adds the loaded land quads of one scene. Holds the scene. The lane calls it at most once, and drops it. */
+	using LandQuads = std::function<void(std::vector<TerrainVTBake::GraphQuad>&)>;
+	/** @brief Render thread: the land of the scene the land draws use from now on, before they draw. */
+	void SeeLand(LandQuads a_land);
 
 	/** @brief Any thread. Every page bakes again, as after a shader reload. */
 	void Reset() { resets.fetch_add(1, std::memory_order_relaxed); }
@@ -98,14 +100,13 @@ private:
 	{
 		std::uint32_t baked = 0;
 	};
-	using LandDraws = std::shared_ptr<const SceneRenderer::IndirectDraws::ViewDrawsCapture>;
-	using Event = std::variant<std::monostate, Done, LandDraws>;
+	using Event = std::variant<std::monostate, Done, LandQuads>;
 
 	/** @brief ORGTerrainVT's work source. */
 	ORGTerrainVT::Work TakeWork();
 
 	void Run();
-	void ScanDraws(const LandDraws& a_draws);
+	void ScanLand(const LandQuads& a_land);
 	void Finish(const Done& a_done);
 	void Report();
 
@@ -141,7 +142,6 @@ private:
 	bool outstanding = false;  // the last plan's report has not come
 	std::vector<PlannedPage> planned;
 	std::uint64_t laneWorld = 0;
-	SceneRenderer::IndirectDraws::ViewBounds bounds;
 	std::vector<TerrainVTBake::GraphQuad> quads;
 	std::chrono::steady_clock::time_point windowStart{};
 };
