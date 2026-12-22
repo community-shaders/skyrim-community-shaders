@@ -548,7 +548,7 @@ namespace SceneRenderer::Extensions
 		{
 			auto& rules = a_lists.lightingJoinRules;
 			auto& masks = rules.passMasks;
-			const bool empty = !a_rules.pixelKeep && !a_rules.rawWhen && !a_rules.rawSet && !a_rules.rawFlip && !a_rules.derivePass;
+			const bool empty = !a_rules.pixelKeep && !a_rules.pixelMoveFrom && !a_rules.rawWhen && !a_rules.rawSet && !a_rules.rawFlip && !a_rules.derivePass;
 			if (empty || (a_rules.pixelKeep & ~kLightingPixelSplitBits) || ((a_rules.rawSet || a_rules.rawFlip) && !a_rules.rawWhen))
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered incomplete Lighting pass rules", a_who));
 			// SetupGeometry's raw technique takes only one rule.
@@ -558,7 +558,13 @@ namespace SceneRenderer::Extensions
 				::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s Lighting pass rules' derivePass is one past kLightingPassDeriveSlots: grow it first", a_who));
 			masks.pixelKeep |= a_rules.pixelKeep;
 			if (a_rules.rawWhen)
-				masks = { masks.pixelKeep, a_rules.rawWhen, a_rules.rawSet, a_rules.rawFlip };
+				masks.rawWhen = a_rules.rawWhen, masks.rawSet = a_rules.rawSet, masks.rawFlip = a_rules.rawFlip;
+			if (a_rules.pixelMoveFrom) {
+				if (masks.pixelMoveFrom || !std::has_single_bit(a_rules.pixelMoveFrom) || !std::has_single_bit(a_rules.pixelMoveTo))
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s Lighting pass rules move a pixel bit twice, or not one bit to one bit", a_who));
+				masks.pixelMoveFrom = a_rules.pixelMoveFrom;
+				masks.pixelMoveTo = a_rules.pixelMoveTo;
+			}
 			if (a_rules.derivePass)
 				rules.derives[rules.deriveCount++] = a_rules.derivePass;
 		}
@@ -1229,14 +1235,26 @@ namespace SceneRenderer::Extensions
 			void RegisterMaterialContributor(const Api::MaterialContributor& a_contributor) override { AddMaterialContributor(lists, feature, a_contributor); }
 			Api::ReferenceFactId RegisterReferenceFact(const Api::ReferenceFact& a_fact) override { return AddReferenceFact(lists, feature, a_fact); }
 
-			void DeclareGeometryExtra(std::string_view a_extraName) override
+			Api::GeometryExtraId DeclareGeometryExtra(std::string_view a_extraName) override
 			{
+				auto& rules = lists.lightingJoinRules;
 				if (a_extraName.empty())
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} declared a geometry extra without a name", feature));
-				auto& declared = lists.lightingJoinRules.geometryExtra;
-				if (!declared.empty())
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} declared geometry extra {}, but {} is declared", feature, a_extraName, declared));
-				declared = std::string(a_extraName);
+				for (std::uint32_t e = 0; e < rules.geometryExtraCount; ++e)
+					if (rules.geometryExtras[e] == a_extraName)
+						::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} declared geometry extra {}, which is declared", feature, a_extraName));
+				if (rules.geometryExtraCount >= rules.geometryExtras.size())
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{}'s geometry extra {} is one past kGeometryExtraSlots: grow it first", feature, a_extraName));
+				rules.geometryExtras[rules.geometryExtraCount] = std::string(a_extraName);
+				return { rules.geometryExtraCount++ };
+			}
+
+			void RegisterProjectedValue(float (*a_value)(const Api::LightingJoinView& a_view)) override
+			{
+				auto& value = lists.lightingJoinRules.projectedValue;
+				if (!a_value || value)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered a second projected value, or none", feature));
+				value = a_value;
 			}
 
 			void RegisterPropertyBits(const Api::PropertyBits& a_bits) override { AddPropertyBits(lists, feature, a_bits); }

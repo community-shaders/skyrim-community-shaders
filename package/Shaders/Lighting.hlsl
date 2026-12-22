@@ -916,8 +916,9 @@ struct PS_OUTPUT
 
 #ifdef PSHADER
 
-// The graph renderer binds no inner layer beside the projected textures, so it keeps the layer without a projection.
-#	if defined(EXTENDED_MATERIALS) && defined(MULTI_LAYER_PARALLAX) && defined(PROJECTED_UV) && !defined(DCLF_BINDLESS) && !defined(CS_ORG_BINDLESS)
+// The menus' models bind no inner layer beside the projected textures, so they keep the layer without a projection. In the world a
+// material object's projection is a placed static's.
+#	if defined(EXTENDED_MATERIALS) && defined(MULTI_LAYER_PARALLAX) && defined(PROJECTED_UV) && !defined(LIGHTING_ORG)
 #		define PROJECTED_MLP
 #	endif
 
@@ -1288,7 +1289,7 @@ Texture2D<float4> TexRMAOSSampler : register(t5);
 Texture2D<float4> TexGlowSampler : register(t6);
 
 #		if defined(PROJECTED_MLP)
-Texture2D<float4> TexLayerSampler : register(t7);  // ExtendedMaterials::SetupMaterial
+Texture2D<float4> TexLayerSampler : register(t7);  // ExtendedMaterials::SetupMaterial, Integrations/ExtendedMaterials/ProjectedMultilayer.cpp
 Texture2D<float4> TexProjNormalSampler : register(t8);
 #		elif defined(MULTI_LAYER_PARALLAX)
 Texture2D<float4> TexLayerSampler : register(t8);
@@ -1445,7 +1446,26 @@ cbuffer PerMaterial : register(b1)
 	float4 MaterialObjectRGBScale : packoffset(c17);  // projected material RGB scale, fuzz roughness (negative uses base roughness)
 };
 
-#	if defined(PBR_MATO)
+#	if defined(PBR_MATO) && defined(DCLF_BINDLESS)
+// The draw's material object, a row of Drawcall Limit Fix's table (Integrations/TruePBR/MaterialObjects.cpp), which its projected
+// colour row's w names. Read where used: a pulled draw's object index is set by its main.
+struct DCLFMaterialObject
+{
+	float3 ColorScale;
+	float Roughness;
+	float SpecularLevel;
+	uint GlintEnabled;
+	uint2 Padding;
+	float4 GlintParameters;
+};
+StructuredBuffer<DCLFMaterialObject> DCLFMaterialObjects : register(t28);
+#		define DCLF_MATERIAL_OBJECT DCLFMaterialObjects[uint(ProjectedUVParams2.w)]
+#		define ProjectedColorScale DCLF_MATERIAL_OBJECT.ColorScale
+#		define ProjectedRoughness DCLF_MATERIAL_OBJECT.Roughness
+#		define ProjectedSpecularLevel DCLF_MATERIAL_OBJECT.SpecularLevel
+#		define ProjectedGlintEnabled DCLF_MATERIAL_OBJECT.GlintEnabled
+#		define ProjectedGlintParameters DCLF_MATERIAL_OBJECT.GlintParameters
+#	elif defined(PBR_MATO)
 cbuffer MaterialObject : register(b8)
 {
 	float3 ProjectedColorScale;

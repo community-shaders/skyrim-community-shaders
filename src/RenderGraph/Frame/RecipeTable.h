@@ -25,8 +25,8 @@ namespace RenderGraph::Frame::Recipes::Table
 	using Anchor = FrameAnchors::Anchor;
 	using Segment = RenderGraphRuntime::Segment;
 
-	// Prepass holds twelve.
-	inline constexpr std::size_t kMaxNames = 12;
+	// Prepass holds thirteen.
+	inline constexpr std::size_t kMaxNames = 13;
 	inline constexpr std::size_t kMaxSteps = 36;
 	inline constexpr std::size_t kMaxEpochs = 10;
 	inline constexpr std::size_t kMaxCommitBefore = 20;
@@ -177,7 +177,8 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.engine.skeleton.frame@engine-draws", "cs.shadow-mask.world" } },
 				{ .anchor = Anchor::Prepass,
 					.clients = { "cs.deferred.clears", "cs.emat.terrain-vt", "cs.engine.skeleton.frame@prepass", "cs.exp-height-fog", "cs.ibl", "cs.llf.light-culling", "cs.physical-sky",
-						"cs.physical-sky.cloud-maps", "cs.physical-sky.clouds", "cs.screen-space-shadows", "cs.skylighting", "cs.view-atmosphere" },
+						"cs.physical-sky.cloud-maps", "cs.physical-sky.clouds", "cs.screen-space-shadows", "cs.screen-space-shadows.local-contact",
+						"cs.skylighting", "cs.view-atmosphere" },
 					.whole = true },
 				{ .anchor = Anchor::Sky, .clients = { "cs.sky.main" }, .whole = true },
 				{ .point = true },

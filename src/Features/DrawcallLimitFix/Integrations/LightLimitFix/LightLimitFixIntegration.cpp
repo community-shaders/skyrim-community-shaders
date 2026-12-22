@@ -87,6 +87,7 @@ namespace DCLF::Integrations::LightLimitFix
 				.graphResources = { ORGLocalShadows::kDataId } });
 			a_context.RegisterFrameTexture({ .name = "light limit fix local shadow maps", .textureRegister = kLocalShadowMapsRegister,
 				.graphResources = { ORGLocalShadows::kCacheId } });
+			::LightLimitFix::FollowAttachedFixtures();
 			// StrictLightData, bound per draw, so frame blocks leave PS b3 out.
 			a_context.DeclarePerDrawBuffer({ .name = "StrictLightData", .stage = Api::ShaderStage::Pixel, .constantRegister = kStrictLightDataRegister });
 		}

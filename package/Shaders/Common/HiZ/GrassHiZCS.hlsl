@@ -1,3 +1,6 @@
+// Dual-target (Common/OrgResources.hlsli).
+#include "Common/OrgResources.hlsli"
+
 // Reduce 4x4 blocks to the farthest depth, or the nearest with NEAREST_DEPTH (0 near, 1 far).
 #if defined(NEAREST_DEPTH)
 #	define REDUCE min
@@ -7,21 +10,24 @@
 #	define REDUCE_IDENTITY 0.0
 #endif
 
-Texture2D<unorm float> SrcDepth : register(t0);
-
-RWTexture2D<float> HiZ : register(u0);
-
-// Must match HiZPyramid::kDownsampleFactor.
-#define HIZ_DOWNSAMPLE_FACTOR 4
-
-cbuffer HiZParams : register(b0)
+struct HiZParameters
 {
 	uint2 SrcSize;
 	uint2 DstSize;
 };
 
+#define HIZ_RESOURCES(X)                       \
+	X(SRV, Texture2D<unorm float>, SrcDepth, 0) \
+	X(UAV, RWTexture2D<float>, HiZ, 0)          \
+	X(LATCH, HiZParameters, HiZParams, 0)
+ORG_PUSH_BLOCK(HIZ_RESOURCES(ORG_HANDLE))
+HIZ_RESOURCES(ORG_RESOURCE)
+
+// Must match HiZPyramid::kDownsampleFactor.
+#define HIZ_DOWNSAMPLE_FACTOR 4
+
 [numthreads(8, 8, 1)] void main(uint3 tid : SV_DispatchThreadID) {
-	if (any(tid.xy >= DstSize))
+	if (any(tid.xy >= HiZParams.DstSize))
 		return;
 
 	const int2 sourceOrigin = int2(tid.xy) * HIZ_DOWNSAMPLE_FACTOR;
@@ -33,7 +39,7 @@ cbuffer HiZParams : register(b0)
 		[unroll] for (int x = 0; x < HIZ_DOWNSAMPLE_FACTOR; ++x)
 		{
 			const int2 sourcePixel = sourceOrigin + int2(x, y);
-			reduced = REDUCE(reduced, all(sourcePixel < int2(SrcSize)) ? SrcDepth.Load(int3(sourcePixel, 0)) : 1.0);
+			reduced = REDUCE(reduced, all(sourcePixel < int2(HiZParams.SrcSize)) ? SrcDepth.Load(int3(sourcePixel, 0)) : 1.0);
 		}
 	}
 

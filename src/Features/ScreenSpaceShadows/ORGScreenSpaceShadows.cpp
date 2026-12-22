@@ -6,9 +6,11 @@
 #include "RenderGraph/Fatal.h"
 
 #include "Features/ScreenSpaceShadows.h"
+#include "Features/ScreenSpaceShadows/PrepassDepth.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainBlending/ORGTerrainBlending.h"
 #include "Globals.h"
+#include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -17,9 +19,8 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
-#include "Utils/Switches.h"
-#include "RenderGraph/AnchorPasses.h"
 #include "Utils/Game.h"
+#include "Utils/Switches.h"
 #if defined(ORG_MODULE_SERVICES_HAS_DXC)
 #	include "RenderGraph/ProgramBuild.h"
 #endif
@@ -46,6 +47,10 @@ namespace
 	constexpr std::uint32_t kMaxDispatches = ScreenSpaceShadows::Dispatches::kMax;
 	// After the dispatches' entries. Every commit opens it, as the D3D11 path clears on every run.
 	constexpr std::uint32_t kClearEntry = kMaxDispatches;
+
+	using ScreenSpaceShadowsDetail::DepthFor;
+	using ScreenSpaceShadowsDetail::DepthLabel;
+	using ScreenSpaceShadowsDetail::DepthSource;
 
 	// Three handles, then PerFrame's latch region.
 	struct RaymarchBlock
@@ -110,42 +115,10 @@ namespace
 			float2{ static_cast<float>(render.width), static_cast<float>(render.height) });
 	}
 
-	/** @brief The z-prepass copy, or Terrain Blending's published blended depth. */
-	struct DepthSource
-	{
-		FrameAnchors::Texture resource;
-		std::string_view published;
-
-		explicit operator bool() const { return resource || !published.empty(); }
-		bool operator==(const DepthSource&) const = default;
-	};
-
-	/** @brief Whether Terrain Blending is loaded: it publishes its blended depth at setup, for the session. */
-	bool TerrainBlendingGraph()
-	{
-		return globals::features::terrainBlending.loaded;
-	}
-
 	/** @brief The z-prepass copy's slot, stable for the session. */
 	FrameAnchors::Texture PrepassCopy()
 	{
 		return FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY));
-	}
-
-	/**
-	* @brief Terrain Blending's published blended depth while its graph path blends in the revision, else the z-prepass copy,
-	* since a D3D11 import is not ordered after its writer. Terrain Blending's Enabled switches its blend and this in one revision.
-	*/
-	DepthSource DepthFor(const RenderGraph::Frame::Inputs& a_in)
-	{
-		if (TerrainBlendingGraph() && a_in.Get(globals::features::terrainBlending.settings.Enabled))
-			return { nullptr, ORGTerrainBlending::kBlendedDepthId };
-		return { PrepassCopy(), {} };
-	}
-
-	const char* DepthLabel(const DepthSource& a_depth)
-	{
-		return a_depth.published.empty() ? "the z-prepass copy" : "Terrain Blending's graph texture";
 	}
 
 	/** @brief What the client is made for. A disabled feature keeps the clear, since readers Load t45 by pixel. */
@@ -270,6 +243,23 @@ namespace
 		logger::info("[ORG] Screen Space Shadows: a client for the next revision ({}, depth from {})",
 			a_shape.program ? fmt::format("{} samples", a_shape.program->sampleCount) : std::string("off, clear only"), DepthLabel(a_shape.depth));
 		return true;
+	}
+}
+
+namespace ScreenSpaceShadowsDetail
+{
+	DepthSource DepthFor(const RenderGraph::Frame::Inputs& a_in)
+	{
+		// Terrain Blending publishes its blended depth at setup, for the session.
+		const auto& terrainBlending = globals::features::terrainBlending;
+		if (terrainBlending.loaded && a_in.Get(terrainBlending.settings.Enabled))
+			return { nullptr, ORGTerrainBlending::kBlendedDepthId };
+		return { PrepassCopy(), {} };
+	}
+
+	const char* DepthLabel(const DepthSource& a_depth)
+	{
+		return a_depth.published.empty() ? "the z-prepass copy" : "Terrain Blending's graph texture";
 	}
 }
 

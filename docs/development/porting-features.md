@@ -179,7 +179,7 @@ value comes from, and use the matching registration in `src/SceneRenderer/Api/Fe
 | The value comes from | Use |
 |---|---|
 | The material | `RegisterMaterialContributor` |
-| The mesh's extra data | `DeclareGeometryExtra` |
+| The mesh's extra data | `DeclareGeometryExtra`, read in the join rules with `LightingJoinView::Extra` |
 | A flag that picks a shader branch | `RegisterLightingKeyBits`; the key has few spare bits, so look at who holds them |
 | Something that changes per object during play | `RegisterShadingField` |
 

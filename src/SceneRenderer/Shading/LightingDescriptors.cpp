@@ -65,7 +65,10 @@ namespace SceneRenderer
 		// The pixel split drops bits 3-8 except what the pass rules keep. TruePBR keeps bits 3-5, so only the shadow light count is dropped.
 		std::uint32_t PixelDescriptorFromPass(std::uint32_t d)
 		{
-			std::uint32_t p = d & ~Extensions::LightingPixelDropped();
+			const auto& rules = Extensions::LightingPassRule();
+			std::uint32_t p = d & ~(Extensions::LightingPixelDropped() | rules.pixelMoveFrom);
+			if (d & rules.pixelMoveFrom)
+				p |= rules.pixelMoveTo;
 			if ((p & 0x4u) == 0)  // Skinned is kept only with ModelSpaceNormals
 				p &= ~0x2u;
 			return p | 1u;  // VC is always set
@@ -421,8 +424,7 @@ namespace SceneRenderer
 				d |= Bit(LightingFlag::CharacterLight);
 
 			// The pass rules' GetRenderPasses hooks, such as TruePBR swapping Specular for TruePbr.
-			const Api::LightingJoinView view{ a_property, a_leaf, a_leaf.geometry ? a_leaf.geometry->extraValue : SceneCapture::GeometryRecord::kNoExtra,
-				a_leaf.node ? a_leaf.node->facts : Extensions::ReferenceFactsNone(), a_property.contributorBits };
+			const Api::LightingJoinView view{ a_property, a_leaf, a_leaf.node ? a_leaf.node->facts : Extensions::ReferenceFactsNone(), a_property.contributorBits };
 			d = Extensions::DeriveLightingPass(d, view);
 			a_derived = d;
 			return Ineligible::None;

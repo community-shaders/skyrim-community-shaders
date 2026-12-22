@@ -23,5 +23,8 @@ namespace DCLF::Integrations::ExtendedMaterials
 	// The Lighting key value of an object that does not fade into the ground, below Extended Translucency's.
 	inline constexpr std::uint32_t kNoBlendKeyValue = 1;
 
+	/** @brief Registers the material contributor of multilayer parallax under a projected material (ProjectedMultilayer.cpp). */
+	void InstallProjectedMultilayer(Api::InstallContext& a_context);
+
 	Api::Feature Integration();
 }

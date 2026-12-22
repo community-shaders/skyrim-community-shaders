@@ -1,0 +1,280 @@
+# The local lights' contact shadows on and off in the Bannered Mare, then projected snow near Winterhold's coast: rocks whose snow is a
+# PBR material object on a mesh that is not PBR (A Cathedralist's PBR Landscape), and a placed glacier and iceberg whose
+# multilayer parallax ice keeps its inner layer under the snow. Compose it with a mode: native-vulkan+lighting-ports, d3d11+lighting-ports.
+# snow-far is the view without them. --set 'game.data_files=["mato-red"]' turns the snow of the PBR material objects red.
+extends = ["base"]
+
+[run]
+timeout_s = 360
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunBanneredMare"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.unequipall"
+
+# The cell has several arrival points.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 342"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -407"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 68"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 262"
+
+# The free camera with the world paused, so the camera, the flames and the people are the same in the three shots.
+[[steps]]
+at = "previous"
+frames = 240
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "contact-on"
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "setting"
+arg = "ScreenSpaceShadows.LocalContactEnable=false"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "contact-off"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "setting"
+arg = "ScreenSpaceShadows.LocalContactEnable=true"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "contact-again"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "cow Tamriel 31 6"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 128069"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 25790"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -13400"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "snow-rocks"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -13050"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 8"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "snow-far"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "tfc"
+
+# A glacier wall and an iceberg, both with ice faces under their snow.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.placeatme 0201381a 1 5000 0"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.placeatme 0201381b 1 2500 0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "snow-ice"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["contact-on", "contact-off", "contact-again", "snow-rocks", "snow-far", "snow-ice"]

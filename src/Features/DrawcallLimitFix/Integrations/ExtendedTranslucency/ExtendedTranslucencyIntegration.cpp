@@ -15,6 +15,9 @@ namespace DCLF::Integrations::ExtendedTranslucency
 	{
 		using Model = ::ExtendedTranslucency::MaterialModel;
 
+		// Set at install, before any join.
+		Api::GeometryExtraId materialExtra;
+
 		/** @brief ExtendedTranslucency::MaterialModelOf, from the records. */
 		std::uint32_t TranslucencyModelOf(const Api::LightingJoinView& a_view)
 		{
@@ -24,7 +27,7 @@ namespace DCLF::Integrations::ExtendedTranslucency
 			// Only blended geometry: an alpha property that blends, or a Lighting property's alpha below one.
 			if (!(light && light->alpha < 0.999f) && (!alpha || !(alpha->flags & 1u)))
 				return Model::DescriptorDisabled;
-			const auto value = a_view.geometryExtra;
+			const auto value = a_view.Extra(materialExtra);
 			if (value == SceneCapture::GeometryRecord::kNoExtra) {
 				const auto& feature = globals::features::extendedTranslucency;
 				return !feature.settings.SkinnedOnly || a_view.Skinned() ? Model::DescriptorUseDefault : Model::DescriptorDisabled;
@@ -53,7 +56,7 @@ namespace DCLF::Integrations::ExtendedTranslucency
 
 		void Install(Api::InstallContext& a_context)
 		{
-			a_context.DeclareGeometryExtra("AnisotropicAlphaMaterial");
+			materialExtra = a_context.DeclareGeometryExtra("AnisotropicAlphaMaterial");
 			a_context.RegisterLightingKeyBits({ .keyBits = &KeyBits, .permutation = &Permutation });
 		}
 	}

@@ -2004,7 +2004,8 @@ producer's state at resolve time: a commit resolves after the capture, and by th
     one texture (Cloud Shadows' t25 and t26).
 -   **No view.** A register DCLF reads only as the captured view (Screen Space Shadows' t45, Light Limit Fix's t102 and t103,
     Terrain Blending's scene depth at t17, Cloud Shadows' self-shadowing input at t26) registers without a `view`. The colour
-    commit reads the captured view, which on the producer's ORG path is its export.
+    commit reads the captured view, which on the producer's ORG path is its export. The local contact shadows at t21 have no
+    export: their registration names its id (`graphId`), and the faces read null.
 -   **The log.** Each change of path is logged once per reader and register: `[DCLF] frame texture <name> (t<n>) reads the graph
     resource '<id>' (descriptor <i>)` or `... reads its D3D11 view`; the faces' lines start `[DCLF] the faces' frame texture`, and
     grass's `[DCLF] grass collision`. A colour commit that imports a published export logs `[DCLF] t<n> reads the D3D11 export of
@@ -2725,6 +2726,14 @@ from the shape (Features/Faces).
     -   Terrain Blending itself is unchanged. DCLF derives write mode 11 for the blended decals.
 -   **ProjectedUV**: TextureProj and ProjectedUVParams are extras rows, completed in the shader from the
     placement row.
+    -   **A PBR material object on a mesh that is not PBR** (`Integrations/TruePBR/MaterialObjects.cpp`): TruePBR marks the geometry
+        with an integer extra data as it clones the model, before the 3D is attached, and the capture keeps it (`DeclareGeometryExtra`).
+        A marked object's pass descriptor carries `PassPbrMato`, which becomes the shader's `PbrMato` bit, so only marked objects use
+        the larger shader. Its values are a row of the table at t28, whose index is in the otherwise unused w of ProjectedUVParams2
+        (`RegisterProjectedValue`).
+    -   **Multilayer parallax under a projected material** (`Integrations/ExtendedMaterials/ProjectedMultilayer.cpp`): the engine
+        binds the inner layer and the projected normal at t8. The material contributor moves the layer to t7 and takes the
+        material's texture out of t8, so the row holds the projected normal there.
 
 ### LOD
 

@@ -9,30 +9,64 @@
 // Output (R16G16_FLOAT): r = occlusion (-1 = no light reaches the surface), g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
 
-#include "Common/FrameBuffer.hlsli"
-#include "Common/SharedData.hlsli"
-#include "LightLimitFix/LightLimitFix.hlsli"
-#include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
+// Dual-target (Common/OrgResources.hlsli). Under ORG the shared constant buffers and Light Limit Fix's light lists are heap reads.
+// Its strict lights and shadow maps and SharedData's depth are never read here.
+#define ORG_SHARED_CONSTANTS
+#define ORG_HEADER_RESOURCES
+#include "Common/OrgResources.hlsli"
 
-#if defined(TERRAIN_BLENDING)
-Texture2D<float> DepthTexture : register(t0);
-#else
-Texture2D<unorm float> DepthTexture : register(t0);
-#endif
-Texture2D<float> NearestDepth : register(t2);  // main: HiZPyramid of the nearest depth, mip 0 = 4x4 pixels
-Texture2D<float2> Input : register(t1);        // Fill: main's result; Blur: Fill's
-// Per light: camera-relative bounding sphere of the object it belongs to (chandelier, brazier), radius 0 = none.
-StructuredBuffer<float4> LightFixtures : register(t3);
-RWTexture2D<float2> Output : register(u0);
-
-cbuffer LocalContactCB : register(b1)
+// Mirrors ScreenSpaceShadows::LocalContactCB.
+struct LocalContactConstants
 {
-	float2 FullSize;    // Screen size in pixels, before dynamic resolution
+	float2 FullSize;    // Screen size in pixels before dynamic resolution; under ORG the render size
 	float2 OutputSize;  // Dispatched extent: half the render size
 	float Strength;
 	uint NearestDepthMips;  // Mip count of NearestDepth
 	uint2 pad;
 };
+
+#if defined(TERRAIN_BLENDING)
+#	define SCENE_DEPTH_TYPE Texture2D<float>
+#else
+#	define SCENE_DEPTH_TYPE Texture2D<unorm float>
+#endif
+
+// SceneDepth: full resolution. NearestDepth: read by main and Fill, a pyramid of the nearest depth whose mip 0 texels cover 4x4 pixels.
+// Input: main's result for Fill, Fill's for Blur. LightFixtures: per light, the camera-relative bounding sphere of the object it
+// belongs to (chandelier, brazier), radius 0 = none.
+#define LOCAL_CONTACT_RESOURCES(X)                              \
+	X(SHARED, ConstantBuffer, Shared, 0)                        \
+	X(LATCH, LocalContactConstants, LocalContact, 1)            \
+	X(EXTERN_LATCH, float4, LightFixtures, 3)                   \
+	X(SRV, SCENE_DEPTH_TYPE, SceneDepth, 0)                     \
+	X(SRV, Texture2D<float2>, Input, 1)                         \
+	X(SRV, Texture2D<float>, NearestDepth, 2)                   \
+	X(UAV, RWTexture2D<float2>, Output, 0)                      \
+	X(EXTERN, StructuredBuffer<Light>, lights, 35)              \
+	X(EXTERN, StructuredBuffer<uint>, lightList, 36)            \
+	X(EXTERN, StructuredBuffer<LightGrid>, lightGrid, 37)       \
+	X(UNREAD, Texture2D<float4>, DepthTexture, 17)              \
+	X(UNREAD, StructuredBuffer<LocalShadowData>, LocalShadows, 102) \
+	X(UNREAD, Texture2DArray<float>, LocalShadowMaps, 103)      \
+	X(UNREAD_LATCH, StrictLightDataValues, StrictLightData, 3)
+ORG_PUSH_BLOCK(LOCAL_CONTACT_RESOURCES(ORG_HANDLE))
+LOCAL_CONTACT_RESOURCES(ORG_RESOURCE)
+
+#include "Common/FrameBuffer.hlsli"
+#include "Common/SharedData.hlsli"
+#include "LightLimitFix/LightLimitFix.hlsli"
+#include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
+
+#if defined(CS_ORG_BINDLESS)
+float4 FixtureOf(uint lightIndex)
+{
+	ByteAddressBuffer fixtures = ResourceDescriptorHeap[OrgHandle_LightFixtures];
+	return asfloat(fixtures.Load4(OrgOffset_LightFixtures + lightIndex * 16u));
+}
+#else
+StructuredBuffer<float4> LightFixtures : register(t3);
+float4 FixtureOf(uint lightIndex) { return LightFixtures[lightIndex]; }
+#endif
 
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
 static const float MAX_DISTANCE = 4096.0;
@@ -45,7 +79,7 @@ static const float SHADOW_MAPPED_REACH_MIN = 16.0;
 // How far rays may leave the screen, as a fraction of its size. Out there the depth at the border stands in for what
 // is not rendered, with confidence falling to 0 at this distance.
 static const float OFF_SCREEN_REACH = 0.25;
-static const float PYRAMID_TEXEL = 4.0;  // Pixels per NearestDepth mip 0 texel; matches HiZPyramid::kDownsampleFactor
+static const float PYRAMID_TEXEL = 4.0;  // Pixels per NearestDepth mip 0 texel; matches HIZ_DOWNSAMPLE_FACTOR
 static const uint SEGMENTS = 6;          // Upper bound on the ray segments tested against NearestDepth
 static const uint SEGMENT_STEPS = 12;    // Upper bound on the depth samples in a segment that may be blocked
 static const uint EDGE_RAYS = 2;         // Rays per light in soft edges; more are barely smoother
@@ -55,12 +89,16 @@ static const float TRACE_SHARE_MIN = 0.1;
 
 float2 RenderSize()
 {
-	return FullSize * FrameBuffer::DynamicResolutionParams1.xy;
+#if defined(CS_ORG_BINDLESS)
+	return LocalContact.FullSize;
+#else
+	return LocalContact.FullSize * FrameBuffer::DynamicResolutionParams1.xy;
+#endif
 }
 
 uint2 SparseSize()
 {
-	return (uint2(OutputSize) + 1u) / 2u;
+	return (uint2(LocalContact.OutputSize) + 1u) / 2u;
 }
 
 float2 ClipToUV(float4 clip)
@@ -102,10 +140,10 @@ void ReconstructSurface(int2 pixel, float depth, out float3 position, out float3
 
 	// Device depth is linear in screen space on a plane, so per axis take the side whose two texels extrapolate to the
 	// centre's depth: where an object stands on a floor, the other side belongs to the other surface.
-	float4 h1 = float4(DepthTexture.Load(int3(pixel + int2(1, 0), 0)), DepthTexture.Load(int3(pixel - int2(1, 0), 0)),
-		DepthTexture.Load(int3(pixel + int2(0, 1), 0)), DepthTexture.Load(int3(pixel - int2(0, 1), 0)));
-	float4 h2 = float4(DepthTexture.Load(int3(pixel + int2(2, 0), 0)), DepthTexture.Load(int3(pixel - int2(2, 0), 0)),
-		DepthTexture.Load(int3(pixel + int2(0, 2), 0)), DepthTexture.Load(int3(pixel - int2(0, 2), 0)));
+	float4 h1 = float4(SceneDepth.Load(int3(pixel + int2(1, 0), 0)), SceneDepth.Load(int3(pixel - int2(1, 0), 0)),
+		SceneDepth.Load(int3(pixel + int2(0, 1), 0)), SceneDepth.Load(int3(pixel - int2(0, 1), 0)));
+	float4 h2 = float4(SceneDepth.Load(int3(pixel + int2(2, 0), 0)), SceneDepth.Load(int3(pixel - int2(2, 0), 0)),
+		SceneDepth.Load(int3(pixel + int2(0, 2), 0)), SceneDepth.Load(int3(pixel - int2(0, 2), 0)));
 	float4 error = abs(2.0 * h1 - h2 - depth);
 	float2 side = float2(error.x < error.y ? 1.0 : -1.0, error.z < error.w ? 1.0 : -1.0);
 	float4 h = center + columnX * side.x + columnZ * ((side.x > 0.0 ? h1.x : h1.y) - depth);
@@ -177,7 +215,7 @@ float TraceLight(float3 origin, float3 normal, float3 target, float lightRadius,
 
 		// Skip segments that stay in front of everything they cross on screen, so thin occluders cannot fall between samples.
 		// The texels under both ends are at least as wide as the segment, so they cover it but for a cut corner.
-		uint level = min(uint(ceil(log2(max(extentPixels / PYRAMID_TEXEL, 1.0)))), NearestDepthMips - 1u);
+		uint level = min(uint(ceil(log2(max(extentPixels / PYRAMID_TEXEL, 1.0)))), LocalContact.NearestDepthMips - 1u);
 		if (level != previousLevel)
 			previousNearestZ = NearestSceneZ(startPixel, level);
 		float nearestZ = NearestSceneZ(endPixel, level);
@@ -190,7 +228,7 @@ float TraceLight(float3 origin, float3 normal, float3 target, float lightRadius,
 			continue;
 		}
 		if (skipped) {
-			previousSceneZ = SharedData::GetScreenDepth(DepthTexture.Load(int3(startPixel, 0)));
+			previousSceneZ = SharedData::GetScreenDepth(SceneDepth.Load(int3(startPixel, 0)));
 			previousDelta = segmentStart.w - previousSceneZ;
 			skipped = false;
 		}
@@ -203,7 +241,7 @@ float TraceLight(float3 origin, float3 normal, float3 target, float lightRadius,
 			float2 uv = ClipToUV(clip);
 			float offScreen = OffScreenDistance(uv);
 			uv = clamp(uv, 0.0, 1.0 - 1.0 / RenderSize());
-			float depth = DepthTexture.Load(int3(uv * RenderSize(), 0));
+			float depth = SceneDepth.Load(int3(uv * RenderSize(), 0));
 			float sceneZ = SharedData::GetScreenDepth(depth);
 			float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
 			// Depth only shows an occluder's front. Assume it reaches back a fraction of the ray: more would shadow surfaces far
@@ -269,7 +307,7 @@ float TraceLightDisc(LightLimitFix::Light light, float4 fixture, float3 position
 // pattern: index in a 4x4 block of texels, which together cover the light's disc with 16 * rayCount points.
 float2 TracePixel(int2 pixel, uint pattern, uint rayCount)
 {
-	float depth = DepthTexture.Load(int3(pixel, 0));
+	float depth = SceneDepth.Load(int3(pixel, 0));
 	if (depth >= 1.0)  // sky
 		return 0.0;
 
@@ -305,13 +343,13 @@ float2 TracePixel(int2 pixel, uint pattern, uint rayCount)
 				// of the error of a straight shadow edge. The step offset takes the same 16 values in another order.
 				float2 disc = float2((pattern + (ray + 0.5) / rayCount) / 16.0, frac(pattern * 0.618034 + float(ray) / rayCount));
 				float noise = frac((((pattern + 3u) & 15u) + 0.5) / 16.0 + ray * 0.618034);
-				blocked += TraceLightDisc(light, LightFixtures[lightIndex], position, normal, viewZ, disc, noise);
+				blocked += TraceLightDisc(light, FixtureOf(lightIndex), position, normal, viewZ, disc, noise);
 			}
 			occlusion += share * saturate(share / TRACE_SHARE_MIN - 1.0) * blocked / rayCount;
 		}
 	}
 	float fade = saturate((MAX_DISTANCE - viewZ) / (MAX_DISTANCE - FADE_START));
-	return float2(occlusion * Strength * fade, storedDepth);
+	return float2(occlusion * LocalContact.Strength * fade, storedDepth);
 }
 
 // Sparse pass at a quarter of the render size: one ray per light.
@@ -325,10 +363,10 @@ float2 TracePixel(int2 pixel, uint pattern, uint rayCount)
 	// shadow edges, where 16 light samples per block would show as stair steps.
 	[numthreads(8, 8, 1)] void Fill(uint2 id : SV_DispatchThreadID)
 {
-	if (any(float2(id) >= OutputSize))
+	if (any(float2(id) >= LocalContact.OutputSize))
 		return;
 	int2 pixel = int2(id * 2);
-	float viewZ = min(SharedData::GetScreenDepth(DepthTexture.Load(int3(pixel, 0))), 60000.0);
+	float viewZ = min(SharedData::GetScreenDepth(SceneDepth.Load(int3(pixel, 0))), 60000.0);
 	float low = 1.0;
 	float high = -1.0;
 	float sum = 0.0;
@@ -358,7 +396,7 @@ static const int BLUR_RADIUS = 2;
 static const float BLUR_WEIGHTS[BLUR_RADIUS + 1] = { 1.0, 1.0, 0.5 };
 
 [numthreads(8, 8, 1)] void Blur(uint2 id : SV_DispatchThreadID) {
-	if (any(float2(id) >= OutputSize))
+	if (any(float2(id) >= LocalContact.OutputSize))
 		return;
 	float2 center = Input.Load(int3(id, 0));
 	float sum = 0.0;
@@ -369,7 +407,7 @@ static const float BLUR_WEIGHTS[BLUR_RADIUS + 1] = { 1.0, 1.0, 0.5 };
 		{
 			[unroll] for (int x = -BLUR_RADIUS; x <= BLUR_RADIUS; x++)
 			{
-				int2 tap = clamp(int2(id) + int2(x, y), 0, int2(OutputSize) - 1);
+				int2 tap = clamp(int2(id) + int2(x, y), 0, int2(LocalContact.OutputSize) - 1);
 				float2 value = Input.Load(int3(tap, 0));
 				float w = BLUR_WEIGHTS[abs(x)] * BLUR_WEIGHTS[abs(y)] * ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y) * (value.x >= 0.0);
 				sum += value.x * w;

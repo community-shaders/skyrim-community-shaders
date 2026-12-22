@@ -147,6 +147,8 @@ namespace SceneRenderer::Api
 		float* PSFloats();
 		void SetFilterMode(std::uint32_t a_slot, std::uint32_t a_mode);
 		void BindTexture(std::uint32_t a_slot, ID3D11ShaderResourceView* a_view, std::uint32_t a_addressMode);
+		/** @brief Takes the material's texture out of a slot, so a projected technique's own texture is read there. */
+		void ClearTexture(std::uint32_t a_slot);
 		void FeatureTexture(std::uint32_t a_local, ID3D11ShaderResourceView* a_view);
 
 	private:

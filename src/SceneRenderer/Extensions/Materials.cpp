@@ -201,6 +201,14 @@ namespace SceneRenderer::Api
 		out->textureWritten |= 1u << a_slot;
 	}
 
+	void MaterialContributorEvaluation::ClearTexture(std::uint32_t a_slot)
+	{
+		out->textures[a_slot] = nullptr;
+		out->addressModes[a_slot] = 0;
+		out->filterModes[a_slot] = kUnwrittenFilterMode;
+		out->textureWritten &= ~(1u << a_slot);
+	}
+
 	void MaterialContributorEvaluation::FeatureTexture(std::uint32_t a_local, ID3D11ShaderResourceView* a_view)
 	{
 		const auto& entry = Extensions::MaterialContributors().entries[contributor];

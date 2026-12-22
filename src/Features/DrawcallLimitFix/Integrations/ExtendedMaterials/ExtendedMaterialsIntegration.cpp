@@ -279,6 +279,7 @@ namespace DCLF::Integrations::ExtendedMaterials
 			movableFact = a_context.RegisterReferenceFact({ .name = "moves over the ground", .none = false, .sample = &MovesOverGround });
 			// After Extended Translucency in the list, whose blended objects keep their model.
 			a_context.RegisterLightingKeyBits({ .keyBits = &KeyBits, .permutation = &Permutation });
+			InstallProjectedMultilayer(a_context);
 		}
 	}
 

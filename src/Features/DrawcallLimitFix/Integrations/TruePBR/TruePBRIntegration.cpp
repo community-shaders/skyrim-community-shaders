@@ -51,7 +51,7 @@ namespace DCLF::Integrations::TruePBR
 			return true;
 		}
 
-		// CS's GetRenderPasses hook: PBR swaps Specular for TruePbr, and glint adds AnisoLighting.
+		// CS's GetRenderPasses hook: PBR swaps Specular for TruePbr, and glint adds AnisoLighting. A non-PBR mesh under a PBR material object is hybrid.
 		std::uint32_t DerivePass(std::uint32_t a_pass, const Api::LightingJoinView& a_view)
 		{
 			const bool landscape = (a_view.contributorBits & kPbrLandscape) != 0;
@@ -62,6 +62,12 @@ namespace DCLF::Integrations::TruePBR
 				d &= ~Bit(LightingFlag::Specular);
 				if (a_view.contributorBits & kGlints)
 					d |= Bit(LightingFlag::AnisoLighting);
+			} else if ((d & Bit(LightingFlag::ProjectedUV)) && !(a_view.contributorBits & (kPbrObject | kPbrLandscape)) && MaterialObjectOf(a_view) >= 0) {
+				// A non-PBR mesh under a PBR material object. Parallax and multilayer techniques use the projection's texture slots themselves.
+				using enum SIE::ShaderCache::LightingShaderTechniques;
+				const auto technique = static_cast<SIE::ShaderCache::LightingShaderTechniques>((a_pass >> 24) & 0x3f);
+				if (technique == None || technique == Glowmap || technique == Envmap || technique == TreeAnim || technique == LODObjects || technique == LODObjectHD)
+					d |= ::TruePBR::PassPbrMato;
 			}
 			return d;
 		}
@@ -91,11 +97,15 @@ namespace DCLF::Integrations::TruePBR
 				.capturedWhenNull = true, .graphResources = { ORGGlintsNoise::kNoiseId } });
 			// Its hooks' pass changes apply whether or not it is loaded, as their ports always did:
 			// the GetRenderPasses swap, the GetPixelTechnique split, and SetupGeometry's raw technique.
+			// GetPixelTechnique moves the hybrid bit: in a pixel descriptor its place is Deferred's.
 			a_context.RegisterLightingPassRules({ .pixelKeep = kPixelKeep,
+				.pixelMoveFrom = ::TruePBR::PassPbrMato,
+				.pixelMoveTo = Bit(LightingFlag::PbrMato),
 				.rawWhen = Bit(LightingFlag::TruePbr),
 				.rawSet = Bit(LightingFlag::AmbientSpecular),
 				.rawFlip = Bit(LightingFlag::AnisoLighting),
 				.derivePass = &DerivePass });
+			InstallMaterialObjects(a_context);
 		}
 	}
 
