@@ -1,6 +1,6 @@
 # Cutouts in the ray scene: the flower beds and the lavender beside the Talos shrine in Whiterun, close to the camera. Rays must go through their
 # holes and hit their leaves where the raster drew them. Compose it: native-vulkan+ray-scene-alpha, native-d3d12+ray-scene-alpha.
-# Without the cutouts the match would be about 73%.
+# Without the cutouts the match would be about 78%.
 extends = ["base"]
 
 [run]
@@ -57,7 +57,7 @@ arg = "player.setangle x 15"
 at = "previous"
 frames = 240
 do = "call"
-arg = "rayscene.verify=static:76"
+arg = "rayscene.verify=static:86"
 
 [[steps]]
 at = "previous"
