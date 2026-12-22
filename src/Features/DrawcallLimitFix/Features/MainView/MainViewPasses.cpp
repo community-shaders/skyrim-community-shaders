@@ -512,8 +512,10 @@ namespace SceneRenderer::Draws
 			a_builder.PreferQueue(org::QueueKind::Graphics);
 			const std::span<const org::SrvView> noViews{};  // Device-address reads need ordering, not a descriptor.
 			PassBindings bindings{};
-			for (std::uint32_t i = 0; i < resources->targetCount; ++i)
-				bindings.targets[i] = a_builder.RenderTarget(resources->native[i]).View();
+			// The depth shape attaches only depth.
+			if (!depth)
+				for (std::uint32_t i = 0; i < resources->targetCount; ++i)
+					bindings.targets[i] = a_builder.RenderTarget(resources->native[i]).View();
 			bindings.depth = a_builder.DepthReadWrite(resources->nativeDepth).View();
 			if (!depth && resources->shadowMask)
 				a_builder.ShaderResource(resources->shadowMask, noViews);
@@ -594,7 +596,6 @@ namespace SceneRenderer::Draws
 			const auto& frame = *a_prepared.frame;
 			auto& commands = a_recording.Commands();
 			commands.SetDescriptorHeaps(frame.resourceHeap, frame.samplerHeap);
-			auto colors = LoadedColours(a_recording, a_bindings.targets, a_prepared.targetCount);
 			const bool zPrepass = a_prepared.zPrepass;
 			if (a_prepared.phaseTwo && !zPrepass)
 				return;
@@ -620,6 +621,7 @@ namespace SceneRenderer::Draws
 				RecordDepthDraws(a_bindings, a_prepared, a_recording, pass);
 				return;
 			}
+			auto colors = LoadedColours(a_recording, a_bindings.targets, a_prepared.targetCount);
 			RecordColourDraws(a_bindings, a_prepared, a_recording, pass, colors);
 		}
 
