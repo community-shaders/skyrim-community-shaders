@@ -2871,7 +2871,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Filmiska kurva av Timothy Lottes, beskriven i hans GDC-föredrag ”Advanced Techniques and Optimization of HDR Color Pipelines”. Kallas även ”AMD-kurvan”.",
     "feature.post_processing.color_grading.tonemapper.melon.description": "Tonmappning utformad av TripleMelon för att åtgärda ACES-problemet med att starka färger förskjuts.",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Neutwo-tonmappning av Carlos Lopez från RenoDX.",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "PsychoV 30-tonmappning av Carlos Lopez från RenoDX.",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "PsychoV 35-tonmappning av Carlos Lopez från RenoDX.",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Mappning föreslagen i ”Photographic Tone Reproduction for Digital Images” av Reinhard med flera, 2002.",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Utökad mappning föreslagen i ”Photographic Tone Reproduction for Digital Images” av Reinhard med flera, 2002. En ytterligare användarparameter anger den minsta luminans som mappas till 1, vilket gör att höga luminanser kan bränna ut.",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Filmiska kurva av Hajime Uchimura, beskriven i hans CEDEC-föredrag ”HDR Theory and Practice”. Kännetecknas av sitt mellersta linjära avsnitt. Kallas även ”Gran Turismo-kurvan”.",

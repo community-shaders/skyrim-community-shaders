@@ -2871,7 +2871,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Courbe filmique de Timothy Lottes, décrite dans sa conférence GDC « Advanced Techniques and Optimization of HDR Color Pipelines ». Aussi connue sous le nom de « courbe AMD ».",
     "feature.post_processing.color_grading.tonemapper.melon.description": "Tonemapper conçu par TripleMelon pour corriger le problème d'ACES où les couleurs intenses sont décalées.",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Tonemapper Neutwo de Carlos Lopez, de RenoDX.",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "Tonemapper PsychoV 30 de Carlos Lopez, de RenoDX.",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "Tonemapper PsychoV 35 de Carlos Lopez, de RenoDX.",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Mapping proposé dans « Photographic Tone Reproduction for Digital Images » par Reinhard et al. 2002.",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Mapping étendu proposé dans « Photographic Tone Reproduction for Digital Images » par Reinhard et al. 2002. Un paramètre utilisateur supplémentaire définit la plus petite luminance mappée sur 1, ce qui permet aux luminances élevées de brûler.",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Courbe filmique de Hajime Uchimura, décrite dans sa conférence CEDEC « HDR Theory and Practice ». Caractérisée par sa section linéaire médiane. Aussi connue sous le nom de « courbe Gran Turismo ».",

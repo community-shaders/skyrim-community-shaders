@@ -2871,7 +2871,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Curva filmica de Timothy Lottes, descrita en su charla de GDC \"Advanced Techniques and Optimization of HDR Color Pipelines\". También conocida como la \"curva AMD\".",
     "feature.post_processing.color_grading.tonemapper.melon.description": "Tonemapper diseñado por TripleMelon para corregir el problema de ACES, en el que los colores intensos se desplazan.",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Tonemapper Neutwo de Carlos Lopez, de RenoDX.",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "Tonemapper PsychoV 30 de Carlos Lopez, de RenoDX.",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "Tonemapper PsychoV 35 de Carlos Lopez, de RenoDX.",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Mapeo propuesto en \"Photographic Tone Reproduction for Digital Images\" por Reinhard et al. 2002.",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Mapeo extendido propuesto en \"Photographic Tone Reproduction for Digital Images\" por Reinhard et al. 2002. Un parámetro adicional del usuario especifica la luminancia más pequeña que se asigna a 1, lo que permite que las luminancias altas se quemen.",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Curva filmica de Hajime Uchimura, descrita en su charla de CEDEC \"HDR Theory and Practice\". Se caracteriza por su sección lineal central. También conocida como la \"curva Gran Turismo\".",

@@ -2871,7 +2871,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Filmcurve van Timothy Lottes, beschreven in zijn GDC-lezing \"Advanced Techniques and Optimization of HDR Color Pipelines\". Ook bekend als de \"AMD-curve\".",
     "feature.post_processing.color_grading.tonemapper.melon.description": "Tonemapper ontworpen door TripleMelon om het ACES-probleem op te lossen waarbij intense kleuren verschuiven.",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Neutwo-tonemapper van Carlos Lopez, van RenoDX.",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "PsychoV 30-tonemapper van Carlos Lopez, van RenoDX.",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "PsychoV 35-tonemapper van Carlos Lopez, van RenoDX.",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Afbeelding voorgesteld in \"Photographic Tone Reproduction for Digital Images\" door Reinhard et al. 2002.",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Uitgebreide afbeelding voorgesteld in \"Photographic Tone Reproduction for Digital Images\" door Reinhard et al. 2002. Een extra gebruikersparameter bepaalt de kleinste luminantie die naar 1 wordt afgebeeld, waardoor hoge luminanties uitbranden.",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Filmcurve van Hajime Uchimura, beschreven in zijn CEDEC-lezing \"HDR Theory and Practice\". Kenmerkend is het middelste lineaire gedeelte. Ook bekend als de \"Gran Turismo-curve\".",
