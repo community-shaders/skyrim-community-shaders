@@ -33,7 +33,7 @@ namespace PoseCapture
 
 		std::atomic<bool> g_recording{ false };
 
-		// poses.bin: the header, then chunks of a tag byte, a u32 payload length and the payload. docs/development/dclf-validation.md
+		// poses.bin: the header, then chunks of a tag byte, a u32 payload length and the payload. docs/development/diagnostic-capture.md
 		// documents every tag.
 		constexpr char kMagic[8] = { 'C', 'S', 'P', 'O', 'S', 'E', 'S', '\0' };
 		constexpr std::uint32_t kVersion = 1;
