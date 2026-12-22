@@ -26,12 +26,12 @@ static const uint kNoIndices = 0xFFFFFFFFu;
 	const uint row = slot * kMeshRowBytes;
 	const uint count = meshes.Load(row + 24);
 	const uint first = meshes.Load(row + 32);
-	if (count == 0 || first == kNoIndices)
-		return;
+	// The range starts at an even index and holds an even count, so an odd mesh's last word fills the range's own padding.
+	// A row without a range gets no words, and no early exit tests the count: past `if (count == 0 || ...) return;` AMD's RDNA2 compiler
+	// reads the count as 0, which leaves the arena empty and all grass undrawn (docs/development/shader-rules.md).
+	const uint words = first != kNoIndices ? (count + 1) / 2 : 0u;
 	const DeviceRef source = meshes.Load2(row + 8);
 	RWByteAddressBuffer arena = ResourceDescriptorHeap[ArenaIndex];
-	// The range starts at an even index and holds an even count, so an odd mesh's last word fills the range's own padding.
-	const uint words = (count + 1) / 2;
 	[loop] for (uint word = thread; word < words; word += 64)
 		arena.Store(first * 2 + word * 4, DeviceLoad(uint, DeviceRefAdd(source, word * 4)));
 }
