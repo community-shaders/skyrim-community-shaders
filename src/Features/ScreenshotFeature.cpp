@@ -1001,6 +1001,7 @@ void ScreenshotFeature::ProcessCaptureRequest()
 	// A deferred capture keeps the path it was requested with.
 	if (!captureDeferred) {
 		captureOutputPath.clear();
+		captureKeep.reset();
 		captureEngineTarget = -1;
 		std::lock_guard lock(requestedPathsMutex);
 		// A burst takes the Presents from here until it has its frames. Later requests wait behind it.
@@ -1024,6 +1025,7 @@ void ScreenshotFeature::ProcessCaptureRequest()
 		if ((!activeBurst || watching) && !requestedPaths.empty() && !requestedPaths.front().burst &&
 			Snapshot::CurrentId() >= requestedPaths.front().minSnapshot) {
 			captureOutputPath = std::move(requestedPaths.front().path);
+			captureKeep = std::move(requestedPaths.front().keep);
 			captureEngineTarget = requestedPaths.front().engineTarget;
 			requestedPaths.pop();
 			captureRequested = true;
@@ -1317,6 +1319,7 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 	screenshot.outputPath = outputPath;
 	screenshot.copyToClipboard = copyToClipboard && captureOutputPath.empty() && !a_burst;
 	screenshot.notify = captureOutputPath.empty() && !a_burst;
+	screenshot.keep = a_burst ? nullptr : captureKeep;
 	screenshot.cubeFace = src.cubeFace;
 	if (a_burst) {
 		const auto& render = Snapshot::Render();
@@ -1416,10 +1419,10 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 	return true;
 }
 
-void ScreenshotFeature::RequestCapture(std::filesystem::path a_outputPath, std::uint64_t a_minSnapshot, std::int32_t a_engineTarget)
+void ScreenshotFeature::RequestCapture(std::filesystem::path a_outputPath, std::uint64_t a_minSnapshot, std::int32_t a_engineTarget, std::shared_ptr<const void> a_keep)
 {
 	std::lock_guard lock(requestedPathsMutex);
-	requestedPaths.push({ .path = std::move(a_outputPath), .minSnapshot = a_minSnapshot, .engineTarget = a_engineTarget });
+	requestedPaths.push({ .path = std::move(a_outputPath), .minSnapshot = a_minSnapshot, .engineTarget = a_engineTarget, .keep = std::move(a_keep) });
 	scriptedInFlight.fetch_add(1, std::memory_order_acq_rel);
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Feature.h"
+#include "SceneRenderer/Api/RayScene.h"
 
 /**
  * @brief Drawcall Limit Fix: draws what the engine would draw per object with GPU-driven indirect draws, run by the render graph.
@@ -76,10 +77,8 @@ struct DrawcallLimitFix : Feature
 	bool DrawsExteriorsOnGpu() const;
 	/** @brief XSE load, before Main's init: the actor, object and scene publishers' hooks on the game's writers. */
 	static void InstallPublishers();
-	/** @brief Boot, before the device exists: the AMD GPU capture's tool listener, whose profile mode sets the debug label switches. */
-	static void LaunchRadeonPanel();
-	/** @brief The diagnostic capture key: records a capture now. */
-	static void RequestCapture();
+	/** @brief PostPostLoad, whether or not the feature loaded: its sections of the diagnostic capture. */
+	static void InstallCaptureSections();
 	/** @brief Whether the load hold keeps Present from showing the world. */
 	static bool PresentsHeld();
 	/** @brief What the load hold waits for, for a screenshot's caption. */
@@ -208,6 +207,11 @@ struct DrawcallLimitFix : Feature
 	 * buffer (t16 and up). The mirror watches it from here, so it holds the buffer's first write. Immediate-context thread.
 	 */
 	static void MirrorFrameBuffer(ID3D11Buffer* a_buffer);
+	/**
+	 * @brief Render thread. The ray scene, for a pass outside DCLF that traces it (docs/development/ray-scene.md). Ask at setup whether
+	 * there is one, and in the pass's commit whether this frame has built it.
+	 */
+	static SceneRenderer::Api::RaySceneAccess GetRayScene();
 	/** @brief The feature's state for the diagnostic capture. */
 	struct CaptureInfo
 	{

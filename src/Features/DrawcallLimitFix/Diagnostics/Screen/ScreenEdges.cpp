@@ -160,4 +160,39 @@ namespace DCLF::Screen
 			return {};
 		return { reinterpret_cast<const char*>(blob.GetBufferPointer()), blob.GetBufferSize() };
 	}
+
+	std::string EncodeValues(const Taps::Picture& a_picture, float& a_white, std::size_t& a_nonFinite)
+	{
+		const std::size_t width = a_picture.width, height = a_picture.height;
+		a_white = 1.0f;
+		a_nonFinite = 0;
+		for (std::size_t i = 0; i < width * height; ++i)
+			for (std::size_t c = 0; c < 3; ++c) {
+				const float value = Texel(a_picture, i, c);
+				if (std::isfinite(value))
+					a_white = std::max(a_white, value);
+				else
+					++a_nonFinite;
+			}
+		// An infinity shows as white, and a value that is no number as black, as max and min treat it in this order.
+		const auto encoded = [&](float a_value) {
+			return static_cast<std::uint16_t>(std::lround(std::min(std::max(0.0f, a_value) / a_white, 1.0f) * 65535.0f));
+		};
+		DirectX::ScratchImage image;
+		if (FAILED(image.Initialize2D(DXGI_FORMAT_R16G16B16A16_UNORM, width, height, 1, 1)))
+			return {};
+		const auto* target = image.GetImage(0, 0, 0);
+		for (std::size_t y = 0; y < height; ++y) {
+			auto* row = reinterpret_cast<std::uint16_t*>(target->pixels + y * target->rowPitch);
+			for (std::size_t x = 0; x < width; ++x) {
+				for (std::size_t c = 0; c < 3; ++c)
+					row[x * 4 + c] = encoded(Texel(a_picture, y * width + x, c));
+				row[x * 4 + 3] = 65535;
+			}
+		}
+		DirectX::Blob blob;
+		if (FAILED(DirectX::SaveToWICMemory(*target, DirectX::WIC_FLAGS_NONE, DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), blob)))
+			return {};
+		return { reinterpret_cast<const char*>(blob.GetBufferPointer()), blob.GetBufferSize() };
+	}
 }

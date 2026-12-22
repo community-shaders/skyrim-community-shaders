@@ -12,7 +12,8 @@ namespace DCLF::Features::RayScene
 	std::string_view NameOf(Refusal a_refusal)
 	{
 		static constexpr std::array<std::string_view, static_cast<std::size_t>(Refusal::Count)> kNames{ "included", "not in the main view", "draws nothing", "blended",
-			"skinned or particles", "tree animation", "LOD land", "second vertex stream", "not in the geometry pool", "several LOD ranges", "alpha tested" };
+			"skinned or particles", "tree animation", "LOD land", "second vertex stream", "not in the geometry pool", "several LOD ranges", "alpha tested effect",
+			"too many geometries" };
 		return kNames[static_cast<std::size_t>(a_refusal)];
 	}
 
@@ -42,8 +43,11 @@ namespace DCLF::Features::RayScene
 		if (flags & TreeWind::kObjectTreeAnim)
 			return Refusal::TreeAnimation;
 		const auto& pipeline = a_tables.pipelines[object.pipelineIndex];
+		// The depth pass leaves water out, and it shows what is behind it.
+		if (pipeline.rasterFlags & kRasterWater)
+			return Refusal::Blended;
 		const auto technique = static_cast<Technique>((pipeline.pixelDescriptor >> 24) & 0x3F);
-		if (!(pipeline.rasterFlags & (kRasterEffect | kRasterWater | kRasterParticleShader)) &&
+		if (!(pipeline.rasterFlags & (kRasterEffect | kRasterParticleShader)) &&
 			(technique == Technique::LODLand || technique == Technique::LODLandNoise))
 			return Refusal::LodLand;
 		if (a_tables.streamRow[a_slot] != kNoStreamRow)
@@ -53,8 +57,8 @@ namespace DCLF::Features::RayScene
 			return Refusal::NotPooled;
 		if ((partitions & kPartitionChain) && (partitions & kPartitionChainCount) != 1)
 			return Refusal::LodRanges;
-		if (flags & kObjectAlphaTest)
-			return Refusal::AlphaTested;
+		if ((flags & kObjectAlphaTest) && (pipeline.rasterFlags & (kRasterEffect | kRasterParticleShader)))
+			return Refusal::EffectCutout;
 		return Refusal::None;
 	}
 

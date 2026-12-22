@@ -2,7 +2,10 @@
 
 #include "SceneRenderer/EngineAccess/Walkers.h"
 #include "SceneRenderer/Gpu/WriterPublish.h"
-#include "Utils/FileSystem.h"
+#include "SceneRenderer/Observe/Policy.h"
+#include "SceneRenderer/Observe/PoseEvents.h"
+#include "Snapshot/FrameSnapshot.h"
+#include "Snapshot/Publication.h"
 #include "Utils/Hash.h"
 #include "Utils/Switches.h"
 
@@ -23,14 +26,12 @@
 
 namespace PoseCapture
 {
-	namespace Detail
-	{
-		std::atomic<bool> g_recording{ false };
-	}
-
 	namespace
 	{
 		namespace WP = SceneRenderer::WriterPublish;
+		namespace Events = DCLF::Diagnostics;
+
+		std::atomic<bool> g_recording{ false };
 
 		// poses.bin: the header, then chunks of a tag byte, a u32 payload length and the payload. docs/development/dclf-validation.md
 		// documents every tag.
@@ -65,6 +66,27 @@ namespace PoseCapture
 		constexpr std::uint32_t kFaultAfterUpdates = 120;
 		constexpr std::uint32_t kRearmUpdates = 120;
 		constexpr std::size_t kStaleRenders = 30;
+
+		/** @brief A palette block of a recorded skin. */
+		struct Block
+		{
+			std::uint32_t offset = 0;
+			std::uint32_t rows = 0;
+			std::uint32_t skin = 0;
+		};
+
+		// A render's block's flags in the file.
+		enum BlockFlags : std::uint8_t
+		{
+			kBlending = 1 << 0,       // a presentation blend entry drew it
+			kFirstPerson = 1 << 1,    // a first-person member, placed by the render's eye
+			kTurned = 1 << 2,         // the player's body turned by the drawn camera
+			kMatchesLerp = 1 << 3,    // the uploaded rows are the blend of the two samples at alpha
+			kMatchesNewest = 1 << 4,  // the uploaded rows are the entry's newest sample
+			kRowsStored = 1 << 5,     // the rows follow
+			kFaulted = 1 << 6,        // the palette fault test changed these rows
+			kPivots = 1 << 7,         // the blend turned each bone's rows about the bone
+		};
 
 		struct Bone
 		{
@@ -157,7 +179,6 @@ namespace PoseCapture
 		struct State
 		{
 			std::mutex lock;
-			std::filesystem::path dir;
 			std::vector<std::byte> out;
 			bool full = false;
 			std::uint32_t update = 0;
@@ -175,9 +196,6 @@ namespace PoseCapture
 			RE::NiPoint3 focus{};  // the player's last recorded position
 			// The render being written, apart: other threads write their chunks meanwhile.
 			std::vector<std::byte> render;
-			bool rendering = false;
-			std::uint32_t renderBlocks = 0;
-			std::uint64_t renderStart = 0;
 			// Counts for the summary.
 			std::array<std::uint64_t, 5> samples{};
 			std::uint64_t renders = 0, renderBlocksTotal = 0, rowsStored = 0, missingVertices = 0;
@@ -187,6 +205,7 @@ namespace PoseCapture
 			std::uint32_t faultUpdate = 0;
 			bool faultDone = false;
 			std::uint32_t faultSkin = ~0u;
+			std::uint32_t faultOffset = ~0u;           // the block whose rows this render draws wrong
 			std::deque<std::vector<float>> faultRows;  // the fault skin's uploaded rows, newest last
 			// The hooks' cost.
 			std::atomic<std::uint64_t> recordNs{ 0 }, captureNs{ 0 }, blockNs{ 0 }, renderNs{ 0 }, recordMaxNs{ 0 }, captureMaxNs{ 0 }, renderMaxNs{ 0 };
@@ -766,9 +785,9 @@ namespace PoseCapture
 			a_s.samples = {};
 			a_s.renders = a_s.renderBlocksTotal = a_s.rowsStored = a_s.missingVertices = 0;
 			a_s.refused.clear();
-			a_s.rendering = false;
 			a_s.faultDone = false;
 			a_s.faultSkin = ~0u;
+			a_s.faultOffset = ~0u;
 			a_s.faultRows.clear();
 			for (auto* counter : { &a_s.recordNs, &a_s.captureNs, &a_s.blockNs, &a_s.renderNs, &a_s.recordMaxNs, &a_s.captureMaxNs, &a_s.renderMaxNs, &a_s.recordCalls, &a_s.renderCalls })
 				counter->store(0, std::memory_order_relaxed);
@@ -785,41 +804,328 @@ namespace PoseCapture
 				address.store(0, std::memory_order_relaxed);
 			RequestArm({});
 		}
-	}
 
-	std::uint64_t Hash(const void* a_data, std::size_t a_bytes) noexcept
-	{
-		Util::Fnv1a hash;
-		const auto* bytes = static_cast<const std::byte*>(a_data);
-		std::size_t i = 0;
-		for (; i + 8 <= a_bytes; i += 8) {
-			std::uint64_t word;
-			std::memcpy(&word, bytes + i, 8);
-			hash.Mix(word);
+		/** @brief The hash poses.bin keys palettes by: FNV-1a over 64-bit words. */
+		std::uint64_t Hash(const void* a_data, std::size_t a_bytes) noexcept
+		{
+			Util::Fnv1a hash;
+			const auto* bytes = static_cast<const std::byte*>(a_data);
+			std::size_t i = 0;
+			for (; i + 8 <= a_bytes; i += 8) {
+				std::uint64_t word;
+				std::memcpy(&word, bytes + i, 8);
+				hash.Mix(word);
+			}
+			for (; i < a_bytes; ++i)
+				hash.Mix(static_cast<std::uint64_t>(bytes[i]));
+			return hash.Value();
 		}
-		for (; i < a_bytes; ++i)
-			hash.Mix(static_cast<std::uint64_t>(bytes[i]));
-		return hash.Value();
+
+		/** @brief The bone fault test, before a record samples its bones. The writer's thread. */
+		void BeforeRecord(const RE::TESObjectREFR& a_actor)
+		{
+			if (!Recording() || a_actor.GetFormID() != kPlayer)
+				return;
+			auto& s = S();
+			std::scoped_lock lock(s.lock);
+			if (s.fault != Fault::Bone || s.faultDone || s.update < s.faultUpdate)
+				return;
+			const auto player = s.actors.find(&a_actor);
+			if (player == s.actors.end())
+				return;
+			auto& actor = player->second;
+			const auto it = actor.named.find("NPC R Finger21 [RF21]");
+			if (it == actor.named.end())
+				return;
+			// The writer's thread, in its publish: the engine has written this update's pose. The next world update overwrites the offset.
+			// Along x, which the bone watch watches, so a watched run names this function as the writer.
+			constexpr float kOffset = 10.0f;
+			auto* world = reinterpret_cast<RE::NiTransform*>(actor.bones[it->second].world);
+			world->translate.x += kOffset;
+			s.faultDone = true;
+			WriteFault(s, static_cast<std::uint8_t>(Fault::Bone), actor.id, it->second, kOffset);
+			logger::info("[PoseCapture] fault test: moved the player's NPC R Finger21 [RF21] {} units along x in update {}", kOffset, s.update);
+		}
+
+		/** @brief A record's pose. The writer's thread, under the record index's lock. */
+		void OnRecord(const Events::ActorPoseSampled& a_event)
+		{
+			const auto& a_actor = a_event.actor;
+			const auto& a_record = a_event.record;
+			auto& s = S();
+			const Timed timed{ s.recordNs, &s.recordMaxNs };
+			s.recordCalls.fetch_add(1, std::memory_order_relaxed);
+			std::scoped_lock lock(s.lock);
+			if (!Recording() || !Room(s))
+				return;
+			if (a_record.formID == kPlayer) {
+				s.focus = a_record.vitals.position;
+				s.haveFocus = true;
+			}
+			bool anyPalette = false;
+			for (const auto& geometry : a_record.geometries)
+				anyPalette |= geometry.paletteRows != 0;
+			if (!anyPalette)
+				return;
+			auto* actor = ActorOf(s, a_actor, a_record.vitals.position, true);
+			if (!actor)
+				return;
+			thread_local std::vector<SampledSkin> t_skins;
+			t_skins.clear();
+			for (const auto& geometry : a_record.geometries) {
+				if (!geometry.geometry || (!geometry.paletteRows && !geometry.bonesStale))
+					continue;
+				const auto* instance = geometry.geometry->GetGeometryRuntimeData().skinInstance.get();
+				if (geometry.bonesStale) {
+					// Its bones may be freed: no pose, only the mark, under the skin id its geometry had.
+					const auto known = s.skinByGeometry.find({ geometry.geometry, geometry.skinPartition });
+					if (known != s.skinByGeometry.end())
+						t_skins.push_back({ known->second, 1, 0, nullptr });
+					continue;
+				}
+				const auto skin = SkinOf(s, *actor, *geometry.geometry);
+				if (skin == ~0u)
+					continue;
+				const auto hash = Hash(a_record.palette.data() + geometry.paletteAt, std::size_t(geometry.paletteRows) * sizeof(a_record.palette[0]));
+				auto& recent = s.skins[skin].recent;
+				recent.push_back(hash);
+				if (recent.size() > kRecentHashes)
+					recent.pop_front();
+				t_skins.push_back({ skin, 0, hash, instance });
+			}
+			WriteSample(s, *actor, static_cast<std::uint8_t>(a_record.source), a_record.seq, static_cast<std::uint8_t>(a_record.clock), a_record.vitals.position, t_skins);
+		}
+
+		/** @brief At the snapshot's capture: the update's last pose of every recorded actor, the bone names, the watch. Main thread. */
+		void OnCapture(Snapshot::Builder& a_builder)
+		{
+			if (!Recording())
+				return;
+			auto& s = S();
+			const Timed timed{ s.captureNs, &s.captureMaxNs };
+			struct Named
+			{
+				const void* ref;
+				std::uint32_t formID;
+				bool pending;
+			};
+			std::vector<Named> actors;
+			{
+				std::scoped_lock lock(s.lock);
+				if (!Room(s))
+					return;
+				++s.update;
+				const auto at = Open(s.out, kUpdate);
+				Put(s.out, s.update);
+				Put(s.out, a_builder.Built().id);
+				Put(s.out, Now());
+				Close(s.out, at);
+				actors.reserve(s.actors.size());
+				for (const auto& [ref, actor] : s.actors)
+					actors.push_back({ ref, actor.formID, actor.pendingNames });
+			}
+			for (const auto& entry : actors) {
+				// A reference unloaded since is not looked at: its form id no longer names the same reference.
+				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(entry.formID);
+				if (!ref || static_cast<const void*>(ref) != entry.ref)
+					continue;
+				const auto position = ref->GetPosition();
+				WP::VisitReadableSkins(*ref, [&](std::span<const RE::BSGeometry* const> a_skins) {
+					std::scoped_lock lock(s.lock);
+					auto* actor = ActorOf(s, *ref, position, false);
+					if (!actor || !Room(s))
+						return;
+					thread_local std::vector<SampledSkin> t_skins;
+					t_skins.clear();
+					for (const auto* geometry : a_skins) {
+						const auto skin = SkinOf(s, *actor, *geometry);
+						if (skin != ~0u)
+							t_skins.push_back({ skin, 0, 0, geometry->GetGeometryRuntimeData().skinInstance.get() });
+					}
+					WriteSample(s, *actor, kStageCapture, 0, 0, position, t_skins);
+				});
+				if (!entry.pending)
+					continue;
+				ankerl::unordered_dense::map<std::uintptr_t, Found> found;
+				Walk(ref->Get3D(false), found);
+				if (const auto* firstPerson = ref->Get3D(true); firstPerson && firstPerson != ref->Get3D(false))
+					Walk(firstPerson, found);
+				std::scoped_lock lock(s.lock);
+				if (auto* actor = ActorOf(s, *ref, position, false))
+					NameBones(s, *actor, found);
+			}
+			std::scoped_lock lock(s.lock);
+			UpdateWatch(s);
+			// The palette fault's skin: the player's smallest skin with the right hand.
+			if (s.fault == Fault::Palette && s.faultSkin == ~0u) {
+				const auto player = std::ranges::find_if(s.actors, [](const auto& a_entry) { return a_entry.second.formID == kPlayer; });
+				if (player != s.actors.end())
+					if (const auto hand = player->second.named.find("NPC R Hand [RHnd]"); hand != player->second.named.end())
+						for (std::uint32_t id = 0; id < s.skins.size(); ++id) {
+							const auto& skin = s.skins[id];
+							if (skin.actor == player->second.id && std::ranges::contains(skin.bones, hand->second) &&
+								(s.faultSkin == ~0u || skin.bones.size() < s.skins[s.faultSkin].bones.size()))
+								s.faultSkin = id;
+						}
+			}
+		}
+
+		/** @brief Which recorded skin a palette block holds. Sampling jobs. */
+		void OnBlock(const Events::PaletteBlockSampled& a_event)
+		{
+			const auto offset = a_event.offset, rows = a_event.rows;
+			auto& s = S();
+			const Timed timed{ s.blockNs, nullptr };
+			std::scoped_lock lock(s.lock);
+			if (!Recording())
+				return;
+			const auto known = s.skinByGeometry.find({ a_event.geometry, a_event.skinPartition });
+			const bool ours = known != s.skinByGeometry.end() && s.actors.contains(a_event.actor);
+			const auto it = s.blocks.find(offset);
+			if (!ours) {
+				// Another skin took the block: it leaves the record.
+				if (it != s.blocks.end()) {
+					s.blocks.erase(it);
+					const auto at = Open(s.out, kBlock);
+					Put(s.out, s.update);
+					Put(s.out, offset);
+					Put(s.out, std::uint32_t{ 0 });
+					Put(s.out, ~0u);
+					Close(s.out, at);
+				}
+				return;
+			}
+			if (it != s.blocks.end() && it->second.skin == known->second && it->second.rows == rows)
+				return;
+			s.blocks[offset] = { offset, rows, known->second };
+			const auto at = Open(s.out, kBlock);
+			Put(s.out, s.update);
+			Put(s.out, offset);
+			Put(s.out, rows);
+			Put(s.out, known->second);
+			Close(s.out, at);
+		}
+
+		/** @brief What a render draws in the recorded skins' blocks. The upload's thread. */
+		void OnDrawn(const Events::PalettesDrawn& a_event)
+		{
+			auto& s = S();
+			const auto start = Now();
+			s.renderCalls.fetch_add(1, std::memory_order_relaxed);
+			std::scoped_lock lock(s.lock);
+			if (!Recording() || !Room(s))
+				return;
+			auto& out = s.render;
+			out.clear();
+			Put(out, a_event.render);
+			Put(out, s.update);
+			Put(out, start);
+			const auto countAt = out.size();
+			std::uint32_t count = 0;
+			Put(out, count);
+			for (const auto& [offset, block] : s.blocks) {
+				Events::DrawnPalette drawn;
+				if (!a_event.read(offset, block.rows, drawn))
+					continue;
+				const auto uploaded = Hash(drawn.rows.data(), drawn.rows.size_bytes());
+				const bool faulted = s.faultOffset == offset;
+				// The rows are kept when nothing else in the file gives them: neither the blend of its samples nor a record's palette.
+				const bool known = drawn.matchesBlend || drawn.matchesNewest || std::ranges::contains(s.skins[block.skin].recent, uploaded);
+				const bool stored = !known || faulted;
+				const std::uint8_t flags = (drawn.blending ? kBlending : 0) | (drawn.firstPerson ? kFirstPerson : 0) | (drawn.turned ? kTurned : 0) |
+				                           (drawn.matchesBlend ? kMatchesLerp : 0) | (drawn.matchesNewest ? kMatchesNewest : 0) | (stored ? kRowsStored : 0) |
+				                           (faulted ? kFaulted : 0) | (drawn.pivots ? kPivots : 0);
+				std::array<std::uint64_t, 2> samples{};
+				for (std::size_t i = 0; i < samples.size(); ++i)
+					if (!drawn.palette[i].empty())
+						samples[i] = Hash(drawn.palette[i].data(), drawn.palette[i].size_bytes());
+				Put(out, offset);
+				Put(out, block.skin);
+				Put(out, flags);
+				Put(out, drawn.samples);
+				Put(out, drawn.alpha);
+				Put(out, drawn.time);
+				Put(out, samples);
+				Put(out, uploaded);
+				Put(out, static_cast<std::uint32_t>(drawn.rows.size() / 4));
+				if (stored) {
+					Put(out, drawn.rows.data(), drawn.rows.size_bytes());
+					++s.rowsStored;
+				}
+				++count;
+				if (s.fault == Fault::Palette && block.skin == s.faultSkin && !s.faultDone) {
+					s.faultRows.emplace_back(drawn.rows.begin(), drawn.rows.end());
+					if (s.faultRows.size() > kStaleRenders)
+						s.faultRows.pop_front();
+				}
+			}
+			s.faultOffset = ~0u;
+			std::memcpy(out.data() + countAt, &count, sizeof(count));
+			const auto at = Open(s.out, kRender);
+			Put(s.out, out.data(), out.size());
+			Close(s.out, at);
+			const auto spent = Now() - start;
+			s.renderNs.fetch_add(spent, std::memory_order_relaxed);
+			NoteMax(s.renderMaxNs, spent);
+			++s.renders;
+			s.renderBlocksTotal += count;
+		}
+
+		/** @brief The palette fault test: the fault skin's block draws its rows of kStaleRenders renders ago, once. The upload's thread. */
+		bool StalePalette(std::uint32_t& a_offset, std::vector<float>& a_rows)
+		{
+			auto& s = S();
+			std::scoped_lock lock(s.lock);
+			if (!Recording() || s.faultDone || s.faultSkin == ~0u || s.update < s.faultUpdate || s.faultRows.size() < kStaleRenders)
+				return false;
+			const auto block = std::ranges::find_if(s.blocks, [&](const auto& a_entry) { return a_entry.second.skin == s.faultSkin; });
+			if (block == s.blocks.end() || s.faultRows.front().size() != std::size_t(block->second.rows) * 4)
+				return false;
+			a_offset = s.faultOffset = block->first;
+			a_rows = s.faultRows.front();
+			s.faultDone = true;
+			WriteFault(s, static_cast<std::uint8_t>(Fault::Palette), s.skins[s.faultSkin].actor, s.faultSkin, static_cast<float>(kStaleRenders));
+			logger::info("[PoseCapture] fault test: drew skin {}'s rows of {} renders ago in update {}", s.faultSkin, kStaleRenders, s.update);
+			return true;
+		}
+
+		/** @brief Turns the events on or off. */
+		void SetRecording(bool a_on)
+		{
+			g_recording.store(a_on, std::memory_order_release);
+			Events::SetRecording<Events::ActorPoseSampled>(a_on);
+			Events::SetRecording<Events::PaletteBlockSampled>(a_on);
+			Events::SetRecording<Events::PalettesDrawn>(a_on);
+		}
 	}
 
-	std::string Begin(const std::filesystem::path& a_dir)
+	bool Recording() noexcept { return g_recording.load(std::memory_order_relaxed); }
+
+	void Install()
 	{
-		if (Switches::Off("CS_CAPTURE_POSES"))
-			return "skipped: CS_CAPTURE_POSES=0";
+		Events::SubscribeRecorder<Events::ActorPoseSampled>(&OnRecord);
+		Events::SubscribeRecorder<Events::PaletteBlockSampled>(&OnBlock);
+		Events::SubscribeRecorder<Events::PalettesDrawn>(&OnDrawn);
+		Snapshot::RegisterCapture(&OnCapture);
+		const auto fault = Switches::Value("CS_CAPTURE_POSE_FAULT");
+		if (fault == "bone") {
+			S().fault = Fault::Bone;
+			SceneRenderer::Policy::poseFaults.beforeRecord = &BeforeRecord;
+		} else if (fault == "palette") {
+			S().fault = Fault::Palette;
+			SceneRenderer::Policy::poseFaults.palette = &StalePalette;
+		}
+	}
+
+	void Begin()
+	{
 		auto& s = S();
 		{
 			std::scoped_lock lock(s.lock);
 			Reset(s);
-			s.dir = a_dir;
 			Put(s.out, kMagic);
 			Put(s.out, kVersion);
 			Put(s.out, std::uint32_t{ 0 });
-			const auto fault = Switches::Value("CS_CAPTURE_POSE_FAULT");
-			s.fault = Fault::None;
-			if (fault == "bone")
-				s.fault = Fault::Bone;
-			else if (fault == "palette")
-				s.fault = Fault::Palette;
 			s.faultUpdate = kFaultAfterUpdates;
 		}
 		auto& w = W();
@@ -846,28 +1152,25 @@ namespace PoseCapture
 				w.armedUpdate = 0;
 			}
 		}
-		Detail::g_recording.store(true, std::memory_order_release);
-		return {};
+		SetRecording(true);
 	}
 
 	void Cancel()
 	{
-		Detail::g_recording.store(false, std::memory_order_release);
+		SetRecording(false);
 		StopWatch();
 		auto& s = S();
 		std::scoped_lock lock(s.lock);
 		Reset(s);
 	}
 
-	std::string End()
+	Result End()
 	{
-		if (!Detail::g_recording.exchange(false, std::memory_order_acq_rel))
-			return "skipped: not recording (CS_CAPTURE_POSES=0)";
+		SetRecording(false);
 		StopWatch();
 		auto& s = S();
 		auto& w = W();
 		std::vector<std::byte> out;
-		std::filesystem::path dir;
 		std::string summary;
 		{
 			std::scoped_lock lock(s.lock);
@@ -906,288 +1209,9 @@ namespace PoseCapture
 			PutString(s.out, summary);
 			Close(s.out, at);
 			out = std::move(s.out);
-			dir = s.dir;
 			Reset(s);
 		}
 		logger::info("[PoseCapture] {}", summary);
-		const std::string_view bytes(reinterpret_cast<const char*>(out.data()), out.size());
-		if (!Util::FileHelpers::WriteFileAtomically(dir / "poses.bin", bytes, "DCLF capture"))
-			return "failed: could not write poses.bin";
-		return "ok: " + summary;
-	}
-
-	void BeforeRecord(const RE::TESObjectREFR& a_actor)
-	{
-		if (!Recording() || a_actor.GetFormID() != kPlayer)
-			return;
-		auto& s = S();
-		std::scoped_lock lock(s.lock);
-		if (s.fault != Fault::Bone || s.faultDone || s.update < s.faultUpdate)
-			return;
-		const auto player = s.actors.find(&a_actor);
-		if (player == s.actors.end())
-			return;
-		auto& actor = player->second;
-		const auto it = actor.named.find("NPC R Finger21 [RF21]");
-		if (it == actor.named.end())
-			return;
-		// The writer's thread, in its publish: the engine has written this update's pose. The next world update overwrites the offset.
-		// Along x, which the bone watch watches, so a watched run names this function as the writer.
-		constexpr float kOffset = 10.0f;
-		auto* world = reinterpret_cast<RE::NiTransform*>(actor.bones[it->second].world);
-		world->translate.x += kOffset;
-		s.faultDone = true;
-		WriteFault(s, static_cast<std::uint8_t>(Fault::Bone), actor.id, it->second, kOffset);
-		logger::info("[PoseCapture] fault test: moved the player's NPC R Finger21 [RF21] {} units along x in update {}", kOffset, s.update);
-	}
-
-	void OnRecord(const RE::TESObjectREFR& a_actor, const WP::ActorRecord& a_record)
-	{
-		if (!Recording())
-			return;
-		auto& s = S();
-		const Timed timed{ s.recordNs, &s.recordMaxNs };
-		s.recordCalls.fetch_add(1, std::memory_order_relaxed);
-		std::scoped_lock lock(s.lock);
-		if (!Recording() || !Room(s))
-			return;
-		if (a_record.formID == kPlayer) {
-			s.focus = a_record.vitals.position;
-			s.haveFocus = true;
-		}
-		bool anyPalette = false;
-		for (const auto& geometry : a_record.geometries)
-			anyPalette |= geometry.paletteRows != 0;
-		if (!anyPalette)
-			return;
-		auto* actor = ActorOf(s, a_actor, a_record.vitals.position, true);
-		if (!actor)
-			return;
-		thread_local std::vector<SampledSkin> t_skins;
-		t_skins.clear();
-		for (const auto& geometry : a_record.geometries) {
-			if (!geometry.geometry || (!geometry.paletteRows && !geometry.bonesStale))
-				continue;
-			const auto* instance = geometry.geometry->GetGeometryRuntimeData().skinInstance.get();
-			if (geometry.bonesStale) {
-				// Its bones may be freed: no pose, only the mark, under the skin id its geometry had.
-				const auto known = s.skinByGeometry.find({ geometry.geometry, geometry.skinPartition });
-				if (known != s.skinByGeometry.end())
-					t_skins.push_back({ known->second, 1, 0, nullptr });
-				continue;
-			}
-			const auto skin = SkinOf(s, *actor, *geometry.geometry);
-			if (skin == ~0u)
-				continue;
-			const auto hash = Hash(a_record.palette.data() + geometry.paletteAt, std::size_t(geometry.paletteRows) * sizeof(a_record.palette[0]));
-			auto& recent = s.skins[skin].recent;
-			recent.push_back(hash);
-			if (recent.size() > kRecentHashes)
-				recent.pop_front();
-			t_skins.push_back({ skin, 0, hash, instance });
-		}
-		WriteSample(s, *actor, static_cast<std::uint8_t>(a_record.source), a_record.seq, static_cast<std::uint8_t>(a_record.clock), a_record.vitals.position, t_skins);
-	}
-
-	void OnCapture(std::uint64_t a_snapshot)
-	{
-		if (!Recording())
-			return;
-		auto& s = S();
-		const Timed timed{ s.captureNs, &s.captureMaxNs };
-		struct Named
-		{
-			const void* ref;
-			std::uint32_t formID;
-			bool pending;
-		};
-		std::vector<Named> actors;
-		{
-			std::scoped_lock lock(s.lock);
-			if (!Room(s))
-				return;
-			++s.update;
-			const auto at = Open(s.out, kUpdate);
-			Put(s.out, s.update);
-			Put(s.out, a_snapshot);
-			Put(s.out, Now());
-			Close(s.out, at);
-			actors.reserve(s.actors.size());
-			for (const auto& [ref, actor] : s.actors)
-				actors.push_back({ ref, actor.formID, actor.pendingNames });
-		}
-		for (const auto& entry : actors) {
-			// A reference unloaded since is not looked at: its form id no longer names the same reference.
-			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(entry.formID);
-			if (!ref || static_cast<const void*>(ref) != entry.ref)
-				continue;
-			const auto position = ref->GetPosition();
-			WP::VisitReadableSkins(*ref, [&](std::span<const RE::BSGeometry* const> a_skins) {
-				std::scoped_lock lock(s.lock);
-				auto* actor = ActorOf(s, *ref, position, false);
-				if (!actor || !Room(s))
-					return;
-				thread_local std::vector<SampledSkin> t_skins;
-				t_skins.clear();
-				for (const auto* geometry : a_skins) {
-					const auto skin = SkinOf(s, *actor, *geometry);
-					if (skin != ~0u)
-						t_skins.push_back({ skin, 0, 0, geometry->GetGeometryRuntimeData().skinInstance.get() });
-				}
-				WriteSample(s, *actor, kStageCapture, 0, 0, position, t_skins);
-			});
-			if (!entry.pending)
-				continue;
-			ankerl::unordered_dense::map<std::uintptr_t, Found> found;
-			Walk(ref->Get3D(false), found);
-			if (const auto* firstPerson = ref->Get3D(true); firstPerson && firstPerson != ref->Get3D(false))
-				Walk(firstPerson, found);
-			std::scoped_lock lock(s.lock);
-			if (auto* actor = ActorOf(s, *ref, position, false))
-				NameBones(s, *actor, found);
-		}
-		std::scoped_lock lock(s.lock);
-		UpdateWatch(s);
-		// The palette fault's skin: the player's smallest skin with the right hand.
-		if (s.fault == Fault::Palette && s.faultSkin == ~0u) {
-			const auto player = std::ranges::find_if(s.actors, [](const auto& a_entry) { return a_entry.second.formID == kPlayer; });
-			if (player != s.actors.end())
-				if (const auto hand = player->second.named.find("NPC R Hand [RHnd]"); hand != player->second.named.end())
-					for (std::uint32_t id = 0; id < s.skins.size(); ++id) {
-						const auto& skin = s.skins[id];
-						if (skin.actor == player->second.id && std::ranges::contains(skin.bones, hand->second) &&
-							(s.faultSkin == ~0u || skin.bones.size() < s.skins[s.faultSkin].bones.size()))
-							s.faultSkin = id;
-					}
-		}
-	}
-
-	void OnBlock(const void* a_actor, const RE::BSGeometry* a_geometry, const void* a_skinPartition, std::uint32_t a_offset, std::uint32_t a_rows)
-	{
-		if (!Recording())
-			return;
-		auto& s = S();
-		const Timed timed{ s.blockNs, nullptr };
-		std::scoped_lock lock(s.lock);
-		const auto known = s.skinByGeometry.find({ a_geometry, a_skinPartition });
-		const bool ours = known != s.skinByGeometry.end() && s.actors.contains(a_actor);
-		const auto it = s.blocks.find(a_offset);
-		if (!ours) {
-			// Another skin took the block: it leaves the record.
-			if (it != s.blocks.end()) {
-				s.blocks.erase(it);
-				const auto at = Open(s.out, kBlock);
-				Put(s.out, s.update);
-				Put(s.out, a_offset);
-				Put(s.out, std::uint32_t{ 0 });
-				Put(s.out, ~0u);
-				Close(s.out, at);
-			}
-			return;
-		}
-		if (it != s.blocks.end() && it->second.skin == known->second && it->second.rows == a_rows)
-			return;
-		s.blocks[a_offset] = { a_offset, a_rows, known->second };
-		const auto at = Open(s.out, kBlock);
-		Put(s.out, s.update);
-		Put(s.out, a_offset);
-		Put(s.out, a_rows);
-		Put(s.out, known->second);
-		Close(s.out, at);
-	}
-
-	std::vector<Block> Blocks()
-	{
-		auto& s = S();
-		std::scoped_lock lock(s.lock);
-		std::vector<Block> out;
-		out.reserve(s.blocks.size());
-		for (const auto& [offset, block] : s.blocks)
-			out.push_back(block);
-		return out;
-	}
-
-	void BeginRender(std::uint64_t a_render)
-	{
-		auto& s = S();
-		s.renderCalls.fetch_add(1, std::memory_order_relaxed);
-		std::scoped_lock lock(s.lock);
-		s.rendering = Recording() && Room(s);
-		if (!s.rendering)
-			return;
-		s.renderStart = Now();
-		s.render.clear();
-		Put(s.render, a_render);
-		Put(s.render, s.update);
-		Put(s.render, s.renderStart);
-		Put(s.render, std::uint32_t{ 0 });  // the block count, set by EndRender
-		s.renderBlocks = 0;
-	}
-
-	void OnRenderBlock(RenderBlock a_block, std::span<const float> a_rows)
-	{
-		auto& s = S();
-		std::scoped_lock lock(s.lock);
-		if (!s.rendering)
-			return;
-		const auto uploaded = Hash(a_rows.data(), a_rows.size_bytes());
-		// The rows are kept when nothing else in the file gives them: neither the blend of its samples nor a record's palette.
-		const auto& recent = s.skins[a_block.skin].recent;
-		const bool known = (a_block.flags & (RenderBlock::kMatchesLerp | RenderBlock::kMatchesNewest)) || std::ranges::contains(recent, uploaded);
-		if (!known || (a_block.flags & RenderBlock::kFault))
-			a_block.flags |= RenderBlock::kRowsStored;
-		auto& out = s.render;
-		Put(out, a_block.offset);
-		Put(out, a_block.skin);
-		Put(out, a_block.flags);
-		Put(out, a_block.count);
-		Put(out, a_block.alpha);
-		Put(out, a_block.time);
-		Put(out, a_block.sample);
-		Put(out, uploaded);
-		Put(out, static_cast<std::uint32_t>(a_rows.size() / 4));
-		if (a_block.flags & RenderBlock::kRowsStored) {
-			Put(out, a_rows.data(), a_rows.size_bytes());
-			++s.rowsStored;
-		}
-		++s.renderBlocks;
-		if (s.fault == Fault::Palette && a_block.skin == s.faultSkin && !s.faultDone) {
-			s.faultRows.emplace_back(a_rows.begin(), a_rows.end());
-			if (s.faultRows.size() > kStaleRenders)
-				s.faultRows.pop_front();
-		}
-	}
-
-	void EndRender()
-	{
-		auto& s = S();
-		std::scoped_lock lock(s.lock);
-		if (!std::exchange(s.rendering, false))
-			return;
-		std::memcpy(s.render.data() + sizeof(std::uint64_t) * 2 + sizeof(std::uint32_t), &s.renderBlocks, sizeof(s.renderBlocks));
-		const auto at = Open(s.out, kRender);
-		Put(s.out, s.render.data(), s.render.size());
-		Close(s.out, at);
-		const auto spent = Now() - s.renderStart;
-		s.renderNs.fetch_add(spent, std::memory_order_relaxed);
-		NoteMax(s.renderMaxNs, spent);
-		++s.renders;
-		s.renderBlocksTotal += s.renderBlocks;
-	}
-
-	bool FaultPalette(std::uint32_t a_skin, std::size_t a_floats, std::vector<float>& a_rows)
-	{
-		auto& s = S();
-		std::scoped_lock lock(s.lock);
-		if (s.fault != Fault::Palette || s.faultDone || a_skin != s.faultSkin || s.update < s.faultUpdate || s.faultRows.size() < kStaleRenders)
-			return false;
-		const auto& stale = s.faultRows.front();
-		if (stale.size() != a_floats)
-			return false;
-		a_rows = stale;
-		s.faultDone = true;
-		WriteFault(s, static_cast<std::uint8_t>(Fault::Palette), s.skins[a_skin].actor, a_skin, static_cast<float>(kStaleRenders));
-		logger::info("[PoseCapture] fault test: drew skin {}'s rows of {} renders ago in update {}", a_skin, kStaleRenders, s.update);
-		return true;
+		return { "ok: " + summary, std::move(out) };
 	}
 }

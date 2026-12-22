@@ -56,6 +56,7 @@ namespace Snapshot::Holders
 			std::uint64_t startTick = 0;
 			// The census's file; the settle check's bound and the record check's result.
 			std::filesystem::path file;
+			std::shared_ptr<const void> keep;  // RequestCensus's, until the file is written
 			Bound bound = Bound::World;
 			RecordCheck records;
 			bool recordsAnswered = false;
@@ -194,6 +195,7 @@ namespace Snapshot::Holders
 			if (!AllAnswered(a_request) && GetTickCount64() - a_request.startTick < kAnswerTimeoutMs)
 				return;
 			auto file = std::move(a_request.file);
+			const auto keep = std::move(a_request.keep);
 			auto answers = std::move(a_request.answers);
 			const auto sides = a_request.sideAnswered;
 			a_request.pending.store(0, std::memory_order_release);
@@ -203,7 +205,7 @@ namespace Snapshot::Holders
 		}
 
 		/** @brief Starts a count: Any rows now, the other sides at their safe points. Returns false while one is pending. */
-		bool Start(Request& a_request, bool a_settle, Bound a_bound, std::filesystem::path a_file)
+		bool Start(Request& a_request, bool a_settle, Bound a_bound, std::filesystem::path a_file, std::shared_ptr<const void> a_keep = {})
 		{
 			{
 				std::unique_lock held(a_request.lock);
@@ -211,6 +213,7 @@ namespace Snapshot::Holders
 					return false;
 				a_request.serial = g_serials.fetch_add(1, std::memory_order_relaxed) + 1;
 				a_request.file = std::move(a_file);
+				a_request.keep = std::move(a_keep);
 				a_request.bound = a_bound;
 				a_request.records = {};
 				a_request.recordsAnswered = false;
@@ -475,10 +478,10 @@ namespace Snapshot::Holders
 		g_recordChecks[Index(a_side)].store(a_check, std::memory_order_release);
 	}
 
-	void RequestCensus(std::filesystem::path a_file)
+	void RequestCensus(std::filesystem::path a_file, std::shared_ptr<const void> a_keep)
 	{
 		g_written.store(false, std::memory_order_release);
-		Start(Census(), false, Bound::World, std::move(a_file));
+		Start(Census(), false, Bound::World, std::move(a_file), std::move(a_keep));
 	}
 
 	bool CensusWritten()

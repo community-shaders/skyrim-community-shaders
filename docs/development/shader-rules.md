@@ -60,7 +60,25 @@ Where the uniform form of an algorithm is safe and the short-circuit form is not
 graph's program service defines it for every ORG program on an AMD adapter (`src/RenderGraph/ProgramService.cpp`).
 `features/Drawcall Limit Fix/Shaders/DrawcallLimitFix/PortalPrograms.hlsli` uses it to run the portal programs' uniform scan.
 
-**Check.** Rewrite any guard of this shape you find when you edit a shader. To confirm a suspected case, run on the RX 6600 with
+**What was measured.** On an RDNA2 GPU with driver 26.11.2, the failing form was narrower than the rule. A value is compared for
+equality with a constant as the first test of an `||`, DXC emits that test directly as the branch, and the value is used again
+past the exit. The exit is not needed: an `if`/`else` body and a `?:` failed too. An equality test after a relational one, a
+comparison with a variable, `&&`, and a bitwise `|` of the tests came out right there. That is one driver version, so write shaders
+by the rule, not by this list.
+
+**Check.** `shader-check` (`tools/shader-check`) finds the measured form in SPIR-V, and stores through a non-uniform descriptor in
+pixel stages (below). A finding means the code is risky for the driver's compiler. It does not prove a wrong result.
+
+- Development builds check every SPIR-V module the render graph compiles or reads from the shader store: Dev-Fast, Debug, and the
+  lab's optimized `build/Opt` (the CMake option `CS_SHADER_CHECK`). An error stops the game and names the shader, its entry point
+  and the line. Other builds do not contain the check.
+- `tools/check-dual-target-shaders.py` runs it when it is built, and says so when it is not.
+- To allow a line, write the reason on it or on the line above: `// shader-check: allow equality-guard: <reason>`, or
+  `// shader-check: allow nonuniform-store: <reason>`.
+- It reads only SPIR-V. A run on D3D12 compiles DXIL and checks nothing, so check with a Vulkan run or the script. Whether AMD's
+  D3D12 driver fails on the same form was not measured, so the rule holds there too. D3D11 (FXC) shaders are not checked either.
+
+Rewrite any guard of the rule's shape you find when you edit a shader, also where the tool says nothing. To confirm a suspected case, run on the RX 6600 with
 `BASICRHI_VK_DUMP_ISA=<folder>`. Each pipeline's ISA is written there, named after the pipeline. Look for a constant where a loaded
 value should be, for example a descriptor load from heap offset `null` (slot 0).
 
@@ -109,7 +127,8 @@ if ((held >> 16) != epoch || packed < held)
 `DCLFTextureFeedbackPixel` also excludes helper lanes (`package/Shaders/Common/DCLFTextureFeedback.hlsli`). When each lane
 really writes a different buffer, keep the write out of pixel stages, or make sure the stage has no early depth test.
 
-**Check.** A device loss on GCN shortly after a pixel stage gained a store or `[earlydepthstencil]`. The dumped ISA shows a
+**Check.** `shader-check` reports these stores ("Early exits" above): an error with early depth tests, a warning without. On a
+GPU, the sign is a device loss on GCN shortly after a pixel stage gained a store or `[earlydepthstencil]`. The dumped ISA shows a
 `readfirstlane` loop around the store.
 
 ## Early depth and stencil

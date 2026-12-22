@@ -2,6 +2,8 @@
 #include "Compat/ImprovedCamera.h"
 #include "Compat/SimpleDualSheath.h"
 #include "Deferred.h"
+#include "Diagnostics/Sections/RadeonPanel.h"
+#include "Diagnostics/Sections/Sections.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/GraphicsAPI.h"
 #include "Features/RenderDoc.h"
@@ -32,6 +34,7 @@
 #include "CrashDump.h"
 #include "HangWatchdog.h"
 #include "Scheduling/EngineJobs.h"
+#include "Testing/CaptureTest.h"
 #include "Testing/ChainHookTest.h"
 #include "Testing/MenuUnderlay.h"
 #include "Simulation/Lane/Lane.h"
@@ -106,7 +109,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	// The port switches native and guest mode turn on, before anything reads them.
 	RenderGraph::Engine::Native::ApplySwitches();
 	// The AMD GPU capture's tool listens before the device exists, and its profile mode sets the debug label switches.
-	DrawcallLimitFix::LaunchRadeonPanel();
+	Diagnostics::Sections::Radeon::Launch();
 	SKSE::Init(a_skse);
 	// SKSE::Init replaced the log with CommonLib's; its sinks go behind the fan-out sink, so a diagnostic capture can copy the lines
 	// it logs (Utils/LogTee.h).
@@ -189,6 +192,11 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				// The shared wind is a service, not a feature: its capture runs whatever features are loaded.
 				Snapshot::RegisterCapture(&Wind::Capture);
+
+				// The diagnostic capture, whatever features load: a capture of a session one could not start is the most useful.
+				Diagnostics::Sections::Install();
+				DrawcallLimitFix::InstallCaptureSections();
+				Testing::CaptureTest::Install();
 
 				// Run feature PostPostLoad() first so features can disable themselves if needed
 				Feature::ForEachLoadedFeature("PostPostLoad", [](Feature* feature) { feature->PostPostLoad(); });

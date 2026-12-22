@@ -31,6 +31,7 @@
 #include "Features/Upscaling.h"
 #include "I18n/I18n.h"
 #include "Menu/AdvancedSettingsRenderer.h"
+#include "Menu/CaptureControls.h"
 #include "Menu/CursorLoader.h"
 #include "Menu/FeatureListRenderer.h"
 #include "Menu/Fonts.h"
@@ -1276,7 +1277,7 @@ void Menu::ProcessInputEventQueue()
 						 }
 					 } },
 					// On press: the problem to record may be gone by the time the key is released.
-					{ settings.DclfCaptureKey, []() { DrawcallLimitFix::RequestCapture(); }, true },
+					{ settings.DclfCaptureKey, &CaptureControls::RequestNow, true },
 				};
 				// RenderDoc's capture key is a single, unmodified key; only consider it on key-up.
 				if (!keyDown && globals::features::renderDoc.HandleCaptureHotkey(key))

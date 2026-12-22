@@ -23,6 +23,7 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Deferred.h"
+#include "Diagnostics/Sections/Sections.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "EngineFixes/SunShadowMaskFix.h"
 #include "FeatureIssues.h"
@@ -67,6 +68,7 @@
 #include "RenderGraph/Port.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "ShaderCache.h"
+#include "Testing/RayProbe.h"
 #include "TruePBR.h"
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
@@ -462,6 +464,7 @@ void State::Reset()
 	// before the features' Reset reads them. D3D11 resolves at the frame's first engine draw (Draw).
 	if (globals::features::sceneManager.loaded && RenderGraph::Engine::GraphMode())
 		globals::features::sceneManager.Update();
+	Diagnostics::Sections::OnPresent();
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
 	// The graph modes make CS's per-update engine writes on the game side, after the capture (Snapshot/SideEffects).
 	const bool gameSideWrites = Snapshot::SideEffects::Installed();
@@ -551,6 +554,7 @@ void State::Setup()
 		globals::deferred->SetupResources();
 	}
 	Feature::ForEachLoadedFeature("PostSetupResources", [](Feature* feature) { feature->PostSetupResources(); });
+	Testing::RayProbe::Setup();
 	// The engine subsystems that read features' resources, then the setup's graph build: the primary-path clients join here.
 	RenderGraph::Engine::PostSetup();
 	PostProcessingMode::ApplyPending();

@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Reads a diagnostic capture (CS-Capture-*.zip, or its folder).
+
+    python tools/capture/capture.py summary <zip>           what is wrong or missing. Start here.
+    python tools/capture/capture.py passes <zip>            every pass of the frame, in the GPU's order
+    python tools/capture/capture.py pass <zip> <name>       one pass: its commands and what it reads and writes
+    python tools/capture/capture.py resource <zip> <name>   one resource: its memory, its views and who uses it
+    python tools/capture/capture.py contents <zip> [name]   what passes wrote: ranges and NaN counts, with --pictures DIR as images too
+    python tools/capture/capture.py diff <zip> <zip>        the passes and work commands two frames do not share
+
+A name is a whole name, a pattern with * or ?, or a part of one. summary and diff end with 1 when they have findings, and any command
+with 2 when it cannot read the capture. Needs Python 3.10 or later and nothing else.
+"""
+
+import argparse
+import sys
+
+import checks
+import report
+from frame import Capture, CaptureError
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="capture.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def command(name, text, run):
+        sub = commands.add_parser(name, help=text)
+        sub.add_argument("capture", metavar="zip")
+        sub.set_defaults(run=run)
+        return sub
+
+    command("summary", "what is wrong or missing", summary)
+    sub = command("passes", "every pass, in the GPU's order", passes)
+    sub.add_argument("name", nargs="?", help="only passes of this name")
+    sub.add_argument("--skipped", action="store_true", help="also those that skipped this frame")
+    sub = command("pass", "one pass in full", one_pass)
+    sub.add_argument("name")
+    sub.add_argument("--barriers", action="store_true", help="also the barriers")
+    sub.add_argument("--most", type=int, default=200, metavar="N", help="commands shown a run (default 200)")
+    sub = command("resource", "one resource and who uses it", resource)
+    sub.add_argument("name")
+    sub = command("contents", "what the passes of the copied epochs wrote", contents)
+    sub.add_argument("name", nargs="?", help="only passes of this name")
+    sub.add_argument("--pictures", metavar="DIR", help="also write the reduced pictures there, as PNG files")
+    sub = command("diff", "what two frames do not share", diff)
+    sub.add_argument("other", metavar="zip2")
+    sub.add_argument("--state", action="store_true", help="also compare areas, viewports, scissors and pipelines")
+    sub.add_argument("--known", metavar="FILE", help="patterns of passes to leave out, one a line, # for comments")
+    args = parser.parse_args(argv)
+    try:
+        return args.run(args)
+    except CaptureError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+def summary(args):
+    findings, lines = checks.summary(Capture.open(args.capture))
+    print("\n".join(lines))
+    return 1 if findings else 0
+
+
+def passes(args):
+    print("\n".join(report.passes(Capture.open(args.capture).need_frame(), args.name, args.skipped)))
+    return 0
+
+
+def one_pass(args):
+    print("\n".join(report.one_pass(Capture.open(args.capture).need_frame(), args.name, args.barriers, args.most)))
+    return 0
+
+
+def resource(args):
+    print("\n".join(report.resource(Capture.open(args.capture).need_frame(), args.name)))
+    return 0
+
+
+def contents(args):
+    capture = Capture.open(args.capture)
+    print("\n".join(report.contents(capture, args.name)))
+    if args.pictures:
+        print(f"{len(report.pictures(capture, args.pictures, args.name))} pictures in {args.pictures}")
+    return 0
+
+
+def diff(args):
+    known = []
+    if args.known:
+        with open(args.known, encoding="utf-8") as file:
+            known = [line.split("#", 1)[0].strip() for line in file]
+    different, lines = report.diff(Capture.open(args.capture).need_frame(), Capture.open(args.other).need_frame(), args.state, [k for k in known if k])
+    print("\n".join(lines))
+    return 1 if different else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

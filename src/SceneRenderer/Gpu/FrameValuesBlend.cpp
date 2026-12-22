@@ -1,8 +1,9 @@
 // The frame values' presentation blend: each upload's moving rows, palette blocks and billboard turns drawn between their samples at
 // the render's presentation time, by the CPU's widest kernels (Blend/Kernels.h).
 
-#include "Features/DrawcallLimitFix/Diagnostics/Capture/PoseCapture.h"
 #include "SceneRenderer/Gpu/FrameValuesImpl.h"
+#include "SceneRenderer/Observe/Policy.h"
+#include "SceneRenderer/Observe/PoseEvents.h"
 #include "SceneRenderer/Render/Direct/CullSimd.h"
 #include "Utils/Switches.h"
 
@@ -86,62 +87,58 @@ namespace SceneRenderer
 		heldUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 	}
 
-	// Native, after the blend: what each recorded skin's block draws, and whether it is its samples' blend.
-	void FrameValues::Impl::CapturePoses(const Job& a_job)
+	// Native, after the blend: what a render draws in a palette block, and whether it is its samples' blend.
+	bool FrameValues::Impl::ReadDrawnPalette(const Job& a_job, std::uint32_t a_offset, std::uint32_t a_rows, ::DCLF::Diagnostics::DrawnPalette& a_out, std::vector<float>& a_scratch)
 	{
-		if (!PoseCapture::Recording())
-			return;
-		const auto blocks = PoseCapture::Blocks();
-		PoseCapture::BeginRender(a_job.seq);
-		const auto& frame = a_job.present;
-		const bool bodyTurns = a_job.bodyTurn.valid && a_job.bodyTurn.yaw != 0.0f;
-		std::vector<float> expected;
-		for (const auto& block : blocks) {
-			const auto at = PaletteRowsOf(block.offset, block.rows);
-			if (std::size_t(at.previous) + block.rows > drawn.palettes.Size() || std::size_t(at.current) + block.rows > drawn.palettes.Size())
-				continue;
-			const std::size_t floats = std::size_t(block.rows) * 4;
-			PoseCapture::RenderBlock out;
-			out.offset = block.offset;
-			out.skin = block.skin;
-			if (PoseCapture::FaultPalette(block.skin, floats, expected)) {
-				std::memcpy(drawn.palettes.Mutable()[at.current].v, expected.data(), floats * sizeof(float));
-				drawn.palettes.MarkRange(at.current, block.rows);
-				out.flags |= PoseCapture::RenderBlock::kFault;
-			}
-			const float* uploaded = drawn.palettes.Get()[at.current].v;
-			// The track after BlendDrawn holds the pair this render drew between, oldest first (Snapshot::PairStart).
-			if (const auto* found = BlockTrackOf(block.offset, block.rows)) {
-				const auto& entry = *found;
-				out.flags |= PoseCapture::RenderBlock::kBlending;
-				if (entry.clock & kFirstPersonRow)
-					out.flags |= PoseCapture::RenderBlock::kFirstPerson;
-				if (bodyTurns && (entry.clock & kPlayerBody))
-					out.flags |= PoseCapture::RenderBlock::kTurned;
-				out.count = entry.count;
-				const std::size_t pair = std::min<std::size_t>(entry.count, 2);
-				for (std::size_t i = 0; i < pair; ++i) {
-					out.time[i] = entry.time[i];
-					out.sample[i] = PoseCapture::Hash(entry.sample[i].Palette(), floats * sizeof(float));
-				}
-				if (std::memcmp(uploaded, entry.Newest().Palette(), floats * sizeof(float)) == 0)
-					out.flags |= PoseCapture::RenderBlock::kMatchesNewest;
-				if (entry.count >= 2 && frame.active) {
-					const std::size_t clock = (entry.clock & kClockMask) - 1;
-					out.alpha = frame.Alpha(static_cast<Snapshot::PresentationClock::Clock>(clock), entry.time[0], entry.time[1]);
-					expected.resize(floats);
-					const auto* pivots = entry.pivots && entry.pivots->size() * 12 == floats ? entry.pivots->data() : nullptr;
-					if (pivots)
-						out.flags |= PoseCapture::RenderBlock::kPivots;
-					for (std::size_t m = 0; m < floats / 12; ++m)
-						Blend::LerpMatrix(entry.sample[0].Palette() + m * 12, entry.sample[1].Palette() + m * 12, out.alpha, expected.data() + m * 12, pivots ? pivots[m].data() : nullptr);
-					if (std::memcmp(uploaded, expected.data(), floats * sizeof(float)) == 0)
-						out.flags |= PoseCapture::RenderBlock::kMatchesLerp;
-				}
-			}
-			PoseCapture::OnRenderBlock(out, std::span<const float>(uploaded, floats));
+		const auto at = PaletteRowsOf(a_offset, a_rows);
+		if (std::size_t(at.previous) + a_rows > drawn.palettes.Size() || std::size_t(at.current) + a_rows > drawn.palettes.Size())
+			return false;
+		const std::size_t floats = std::size_t(a_rows) * 4;
+		const auto same = [&](const float* a_expected) { return std::memcmp(a_out.rows.data(), a_expected, floats * sizeof(float)) == 0; };
+		a_out = { .rows = { drawn.palettes.Get()[at.current].v, floats } };
+		const auto* entry = BlockTrackOf(a_offset, a_rows);
+		if (!entry)
+			return true;
+		a_out.blending = true;
+		a_out.firstPerson = (entry->clock & kFirstPersonRow) != 0;
+		a_out.turned = a_job.bodyTurn.valid && a_job.bodyTurn.yaw != 0.0f && (entry->clock & kPlayerBody);
+		a_out.samples = entry->count;
+		// The track after BlendDrawn holds the pair this render drew between, oldest first (Snapshot::PairStart).
+		for (std::size_t i = 0; i < std::min<std::size_t>(entry->count, 2); ++i) {
+			a_out.time[i] = entry->time[i];
+			a_out.palette[i] = { entry->sample[i].Palette(), floats };
 		}
-		PoseCapture::EndRender();
+		a_out.matchesNewest = same(entry->Newest().Palette());
+		const auto& frame = a_job.present;
+		if (entry->count < 2 || !frame.active)
+			return true;
+		a_out.alpha = frame.Alpha(static_cast<Snapshot::PresentationClock::Clock>((entry->clock & kClockMask) - 1), entry->time[0], entry->time[1]);
+		const auto* pivots = entry->pivots && entry->pivots->size() * 12 == floats ? entry->pivots->data() : nullptr;
+		a_out.pivots = pivots != nullptr;
+		a_scratch.resize(floats);
+		for (std::size_t m = 0; m < floats / 12; ++m)
+			Blend::LerpMatrix(entry->sample[0].Palette() + m * 12, entry->sample[1].Palette() + m * 12, a_out.alpha, a_scratch.data() + m * 12, pivots ? pivots[m].data() : nullptr);
+		a_out.matchesBlend = same(a_scratch.data());
+		return true;
+	}
+
+	// Native, after the blend: a test's wrong palette, then the event for a recorder.
+	void FrameValues::Impl::NotifyPalettesDrawn(const Job& a_job)
+	{
+		using ::DCLF::Diagnostics::PalettesDrawn;
+		if (!::DCLF::Diagnostics::Armed<PalettesDrawn>())
+			return;
+		std::vector<float> scratch;
+		if (std::uint32_t offset = 0; Policy::poseFaults.palette && Policy::poseFaults.palette(offset, scratch)) {
+			const auto rows = static_cast<std::uint32_t>(scratch.size() / 4);
+			if (const auto at = PaletteRowsOf(offset, rows); std::size_t(at.current) + rows <= drawn.palettes.Size()) {
+				std::memcpy(drawn.palettes.Mutable()[at.current].v, scratch.data(), scratch.size() * sizeof(float));
+				drawn.palettes.MarkRange(at.current, rows);
+			}
+		}
+		const std::function<bool(std::uint32_t, std::uint32_t, ::DCLF::Diagnostics::DrawnPalette&)> read =
+			[&](std::uint32_t a_offset, std::uint32_t a_rows, ::DCLF::Diagnostics::DrawnPalette& a_out) { return ReadDrawnPalette(a_job, a_offset, a_rows, a_out, scratch); };
+		::DCLF::Diagnostics::Notify(PalettesDrawn{ a_job.seq, read });
 	}
 
 	template <class S>

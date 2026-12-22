@@ -1,0 +1,285 @@
+"""The reader on a small made-up capture. Run: python -m pytest tools/capture/tests"""
+
+import copy
+import json
+import pathlib
+import struct
+import sys
+import zipfile
+import zlib
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+import capture as cli
+import checks
+import renderdoc_contents
+import report
+from frame import Capture, CaptureError, Extent
+
+
+def recording(number, passes, kept=True, frame=90, render=(1280, 720)):
+    return {"id": number, "what": "passes", "kept": kept, "fromStart": True, "madeAt": 0, "madeFrame": frame, "render": list(render), "display": [1920, 1080],
+        "run": {}, "entries": [{"pass": name, "index": i, "commands": commands} for i, (name, commands) in enumerate(passes)]}
+
+
+def dispatch(x, y):
+    return {"op": "dispatch", "x": x, "y": y, "z": 1}
+
+
+def submit(sequence, serial, value, ticket=1):
+    return {"kind": "submit", "sequence": sequence, "thread": 1, "us": sequence, "ticket": ticket, "queue": "graphics", "queueId": "0:1",
+        "lists": [{"list": f"{sequence}:1", "recording": serial, "what": "passes", "ticket": ticket, "batch": 0}], "waits": [], "signals": [{"timeline": "1:1", "name": "graphics", "value": value}]}
+
+
+GOOD = {
+    "manifest": {"seconds": 1.0, "frames": 60, "sections": {"frame/": "ok", "amd": "skipped: off"}},
+    "frame": {"formatVersion": 1, "backend": "vulkan", "renderFrame": 100, "counts": {"submissions": 2, "lists": 2, "passes": 3, "commands": 5, "opaque": 0},
+        "dropped": {"unloggedLists": 0, "cutRecordings": 0, "epochsWithoutValues": []}},
+    "sizes": {"render": [1280, 720], "display": [1920, 1080], "renderSizes": [[1129, 635], [1280, 720]], "changes": [], "dropped": 0},
+    "submissions": [{"kind": "ticket", "sequence": 1, "thread": 1, "us": 0, "epoch": 7, "name": "deferred", "run": {}, "hostFrame": 5, "schedule": "schedule/7.json"},
+        submit(2, 11, 40), submit(3, 12, 41), {"kind": "present", "sequence": 4, "thread": 1, "us": 9}],
+    "recordings": [
+        recording(11, [("cs.light", [{"op": "push", "set": 0, "binding": 0, "offset": 0, "words": [1280, 720, 5]}, dispatch(160, 90)]),
+            ("cs.gate", [{"op": "counts-from", "offset": 16, "draw": False, "block": "gate"},
+                {"op": "execute-indirect", "signature": {"id": "1:1", "stride": 16, "args": ["dispatch"]}, "arguments": {"buffer": "3:1", "offset": 0}, "count": None, "max": 1}])]),
+        recording(12, [("cs.blit", [{"op": "targets", "x": 0, "y": 0, "width": 1920, "height": 1080, "colors": [{"resource": "2:1", "format": "R8", "mip": 0, "slice": 0, "slices": 1, "load": "load", "store": "store"}]},
+            {"op": "draw", "vertices": 3, "instances": 1, "firstVertex": 0, "firstInstance": 0}])])],
+    "resources": [
+        {"id": "2:1", "name": "Main", "type": "texture2d", "format": "R8", "width": 1920, "height": 1080, "depthOrLayers": 1, "mips": 1, "memory": "device", "aliasPool": 1, "aliasOffset": 0, "aliasBytes": 100},
+        {"id": "3:1", "name": "Gate", "type": "buffer", "bytes": 256, "memory": "upload"},
+        {"id": "4:1", "name": "Other", "type": "buffer", "bytes": 64, "memory": "device", "aliasPool": 1, "aliasOffset": 50, "aliasBytes": 100}],
+    "schedule": {"epoch": 7, "name": "deferred",
+        "schedules": [{"executables": [{"label": "", "passes": [{"name": "cs.blit", "accesses": [{"resource": 0, "write": True, "accessName": "RenderTarget", "layoutName": "Color"}]}],
+            "resources": [{"name": "Main", "id": 1, "hasLayout": True}]}]}],
+        "executions": [{"ticket": 1, "schedule": 0, "resources": [{"resource": "2:1", "objectId": 1}]}]},
+    "values": struct.pack("<8I", 0, 0, 0, 0, 80, 45, 1, 0),
+}
+
+
+def write(folder, data):
+    root = folder / "CS-Capture-1"
+    path = folder / "CS-Capture-1.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        def put(name, text):
+            archive.writestr(f"{root.name}/{name}", text)
+        def lines(rows):
+            return "".join(json.dumps(row) + "\n" for row in rows)
+        put("manifest.json", json.dumps(data["manifest"]))
+        if "frame" in data:
+            put("frame/frame.json", json.dumps(data["frame"]))
+            put("frame/sizes.json", json.dumps(data["sizes"]))
+            put("frame/submissions.jsonl", lines(data["submissions"]))
+            put("frame/recordings.jsonl", lines(data["recordings"]))
+            put("frame/resources.jsonl", lines(data["resources"]))
+            put("frame/schedule/7.json", json.dumps(data["schedule"]))
+            put("frame/descriptors.csv", "heap,slot,type,dimension,format,resource,plane,a,b,c,d,state\n0:1,5,srv,2,R8,2:1,0,0,1,0,1,\n")
+            put("frame/values.jsonl", lines([{"ticket": 1, "epoch": 7, "block": "gate", "stride": 256, "at": 0, "bytes": len(data["values"])}]))
+            put("frame/values.bin", data["values"])
+        for name, value in data.get("more", {}).items():
+            put(name, json.dumps(value))
+    return path
+
+
+@pytest.fixture
+def made(tmp_path):
+    def make(change=None, name="a"):
+        data = copy.deepcopy(GOOD)
+        if change:
+            change(data)
+        folder = tmp_path / name
+        folder.mkdir()
+        return write(folder, data)
+    return make
+
+
+def findings(path):
+    found, lines = checks.summary(Capture.open(path))
+    return found, "\n".join(lines)
+
+
+def test_good_has_no_findings(made):
+    found, text = findings(made())
+    assert not found and "FINDINGS: none." in text and "amd: skipped" in text
+
+
+def test_folder_reads_like_the_zip(made, tmp_path):
+    path = made()
+    with zipfile.ZipFile(path) as archive:
+        archive.extractall(tmp_path / "out")
+    assert len(Capture.open(tmp_path / "out" / "CS-Capture-1").frame.runs) == 3
+
+
+def test_old_size_in_groups(made):
+    # 1129x635 in groups of 8x8.
+    found, text = findings(made(lambda d: d["recordings"][0]["entries"][0]["commands"].__setitem__(1, dispatch(142, 80))))
+    assert found and "cs.light in deferred: groups 142x80 is of 1129x635, recorded in frame 90" in text
+
+
+def test_old_size_in_indirect_counts(made):
+    found, text = findings(made(lambda d: d.__setitem__("values", struct.pack("<8I", 0, 0, 0, 0, 71, 40, 1, 0))))
+    assert found and "cs.gate in deferred: groups 71x40 is of 1129x635" in text
+
+
+@pytest.mark.parametrize("words", [struct.pack("<2I", 1129, 635), struct.pack("<2f", 1129, 635), struct.pack("<2f", 1 / 1129, 1 / 635)])
+def test_old_size_in_push_constants(made, words):
+    found, text = findings(made(lambda d: d["recordings"][0]["entries"][0]["commands"][0].__setitem__("words", [5, *struct.unpack("<2I", words)])))
+    assert found and "push constants at word 1" in text
+
+
+def test_sizes_that_fit_the_frame_too_are_no_findings():
+    assert checks.fits((1280, 720), Extent("area", 640, 360)) == 2
+    assert checks.fits((1280, 720), Extent("groups", 160, 90)) == 8
+    assert checks.fits((1280, 720), Extent("area", 640, 361)) == 0
+
+
+def test_a_fraction_of_the_frame_s_sizes_is_said_to_be_untellable(made):
+    found, text = findings(made(lambda d: d["sizes"].__setitem__("renderSizes", [[960, 540], [1280, 720]])))
+    assert not found and "960x540 is 1/2 of 1920x1080" in text
+
+
+def test_stale_recording_is_a_note(made):
+    found, text = findings(made(lambda d: d["recordings"][0].__setitem__("render", [1129, 635])))
+    assert not found and "cs.light: recorded in frame 90 at 1129x635" in text
+
+
+def test_wait_for_what_nothing_signals(made):
+    point = {"timeline": "1:1", "name": "graphics", "value": 41}
+    assert not findings(made(lambda d: d["submissions"][2]["waits"].append(point), "met"))[0]
+    found, text = findings(made(lambda d: d["submissions"][2]["waits"].append({**point, "value": 43}), "unmet"))
+    assert found and "graphics: event 3 waits for 43, and the last signal is 41" in text
+
+
+def test_signals_that_do_not_rise(made):
+    found, text = findings(made(lambda d: d["submissions"][2]["signals"][0].__setitem__("value", 39)))
+    assert found and "its signals do not rise" in text
+
+
+def test_submission_past_the_api(made):
+    own = {"kind": "backend", "sequence": 5, "thread": 1, "us": 9, "queue": "graphics", "what": "present relay"}
+    assert not findings(made(lambda d: d["submissions"].append(own), "own"))[0]
+    found, text = findings(made(lambda d: d["submissions"].append({**own, "what": ""}), "unknown"))
+    assert found and "1 submissions: they went to a queue past the API" in text
+
+
+def test_nan(made):
+    nan = 0x7FC00000
+    found, text = findings(made(lambda d: d["recordings"][0]["entries"][0]["commands"][0].__setitem__("words", [1, nan]), "push"))
+    assert found and "cs.light in deferred: word 1" in text
+    found, text = findings(made(lambda d: d.__setitem__("values", struct.pack("<8I", 0, nan, nan, 0, 80, 45, 1, 0)), "block"))
+    assert not found and "gate of deferred: words 1 to 2" in text
+
+
+def test_unlogged_list(made):
+    def change(d):
+        d["submissions"][2]["lists"][0]["recording"] = None
+        d["frame"]["dropped"]["unloggedLists"] = 1
+    found, text = findings(made(change))
+    assert found and "1 submitted lists have no log" in text
+
+
+def test_failed_part_and_nan(made):
+    def change(d):
+        d["manifest"]["sections"]["end/vram"] = "timed out"
+        d["more"] = {"screen/surface/surface.json": {"pictures": [{"buffer": "Main", "before": "x", "file": "f.png", "nonFinite": 3}]}}
+    found, text = findings(made(change))
+    assert found and "end/vram: timed out" in text and "Main before x: 3 texels" in text
+
+
+def test_no_frame_says_why(made):
+    def change(d):
+        del d["frame"]
+        d["manifest"]["sections"]["frame/"] = "skipped: the graphics mode is d3d11"
+    path = made(change)
+    assert "nothing is known of the frame's passes: skipped: the graphics mode is d3d11" in findings(path)[1]
+    with pytest.raises(CaptureError, match="d3d11"):
+        Capture.open(path).need_frame()
+    assert cli.main(["passes", str(path)]) == 2
+
+
+def test_passes_and_pass(made):
+    frame = Capture.open(made()).frame
+    text = "\n".join(report.passes(frame))
+    assert "cs.gate" in text and "groups 80x45" in text and text.index("cs.light") < text.index("cs.blit")
+    text = "\n".join(report.one_pass(frame, "cs.blit"))
+    assert "writes (RenderTarget, Color) Main" in text and "targets 1920x1080+0+0: Main (load, store)" in text
+    with pytest.raises(CaptureError, match="cs.blit"):
+        report.one_pass(frame, "cs.blot")
+
+
+def test_resource(made):
+    text = "\n".join(report.resource(Capture.open(made()).frame, "Main"))
+    assert "texture2d 1920x1080x1" in text and "shares it with Other" in text and "slot 5" in text
+    assert "deferred: cs.blit writes" in text and "deferred: cs.blit: targets" in text
+
+
+def test_diff(made):
+    base = made()
+    same = made(lambda d: d["recordings"][1]["entries"][0]["commands"].append({"op": "draw", "vertices": 6, "instances": 1, "firstVertex": 0, "firstInstance": 0}), "same")
+    assert cli.main(["diff", str(base), str(same)]) == 0  # how many draws a pass has follows the scene
+    other = made(lambda d: d["recordings"][0]["entries"][0]["commands"].__setitem__(1, dispatch(1, 1)), "other")
+    different, lines = report.diff(Capture.open(base).frame, Capture.open(other).frame)
+    assert different and "    -dispatch 160x90x1" in lines and "    +dispatch 1x1x1" in lines
+    less = made(lambda d: d["recordings"][0]["entries"].pop(), "less")
+    different, lines = report.diff(Capture.open(base).frame, Capture.open(less).frame)
+    assert different and any("cs.gate" in line for line in lines)
+    assert not report.diff(Capture.open(base).frame, Capture.open(less).frame, known=["cs.gate"])[0]
+
+
+def test_other_format_is_refused(made):
+    path = made(lambda d: d["frame"].__setitem__("formatVersion", 9))
+    assert cli.main(["summary", str(path)]) == 2
+
+
+def with_contents(data, folder):
+    """Two passes: one that ran and wrote a 2x2 texture, and one that was skipped."""
+    cells = struct.pack("<16e", 0, 0, 0, 1, 0.5, 0, 0, 1, 1, 0, 0, 1, float("nan"), 0, 0, 1)
+    rows = [{"kind": "epoch", "epoch": 7, "name": "deferred", "run": {}},
+        {"kind": "pass", "epoch": 7, "batch": 0, "pass": 0, "name": "cs.light", "ran": True, "left": [["Volume", "a volume"]]},
+        {"kind": "copy", "epoch": 7, "batch": 0, "pass": 0, "what": "reduced", "name": "Light", "format": "R16_Float", "width": 4, "height": 4, "mip": 0, "slice": 0,
+            "gridWidth": 2, "gridHeight": 2, "min": [0, 0, 0, 1], "max": [1, 0, 0, 1], "nan": 4, "inf": 0, "texels": 16, "offset": 16, "bytes": len(cells)},
+        {"kind": "copy", "epoch": 7, "batch": 0, "pass": 0, "what": "buffer", "name": "Counts", "sourceBytes": 64, "offset": 0, "bytes": 16},
+        {"kind": "pass", "epoch": 7, "batch": 0, "pass": 1, "name": "cs.gate", "ran": False}]
+    path = write(folder, data)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("CS-Capture-1/frame/contents.jsonl", "\n".join(json.dumps(row) for row in rows))
+        archive.writestr("CS-Capture-1/frame/contents.bin", bytes(16) + cells)
+    return path
+
+
+def test_contents(tmp_path):
+    text = report.contents(Capture.open(with_contents(GOOD, tmp_path)))
+    assert text[0] == "deferred: cs.light"
+    assert "Volume is left out: a volume" in text[1]
+    assert "Light R16_Float 4x4, min 0 0 0 1, max 1 0 0 1, 4 NaN of 16 texels" in text[2]
+    assert "Counts buffer, 16 of 64 bytes" in text[3]
+    assert text[4] == "deferred: cs.gate (skipped this run)"
+    assert report.contents(Capture.open(with_contents(GOOD, tmp_path)), "cs.gate") == [text[4]]
+
+
+def test_contents_pictures(tmp_path):
+    path, = report.pictures(Capture.open(with_contents(GOOD, tmp_path)), tmp_path / "pictures")
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", data[16:24]) == (2, 2)
+    pixels = zlib.decompress(data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8])
+    assert pixels == bytes([0, 0, 0, 0, 127, 0, 0, 0, 255, 0, 0, 255, 0, 0])
+
+
+def test_no_contents_says_why(made):
+    with pytest.raises(CaptureError, match="CS_CAPTURE_CONTENTS"):
+        report.contents(Capture.open(made()))
+
+
+def test_ranges_against_texels():
+    texels = struct.pack("<4e", 0.25, 2, -1, float("nan"))
+    row = {"format": "R16_Float", "min": [-1, 0, 0, 1], "max": [2, 0, 0, 1], "nan": 1, "inf": 0}
+    assert renderdoc_contents.check_range(row, texels) == []
+    assert "max" in renderdoc_contents.check_range({**row, "max": [3, 0, 0, 1]}, texels)[0]
+    assert "NaN" in renderdoc_contents.check_range({**row, "nan": 0}, texels)[0]
+    assert renderdoc_contents.check_range({**row, "format": "BC7"}, texels) is None
+
+
+def test_small_floats():
+    one = 15 << 6 | (15 << 6) << 11 | (15 << 5) << 22
+    assert [float(c[0]) for c in renderdoc_contents.channels_of("R11G11B10_Float", struct.pack("<I", one))] == [1, 1, 1]

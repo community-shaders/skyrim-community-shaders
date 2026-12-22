@@ -1,0 +1,10 @@
+# The probe's check must be able to fail. The probe forgets that rays are relative to the ray scene's anchor, so it hits nothing. Compose it
+# over the probe: native-vulkan+ray-scene-probe+ray-scene-probe-anchor.
+extends = ["base"]
+
+[env]
+CS_TEST_RAY_PROBE_SKIP_ANCHOR = "1"
+
+[expect]
+log = ["[RayProbe] VERIFY FAIL probe"]
+no_log = ["[RayProbe] VERIFY PASS"]

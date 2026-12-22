@@ -8,6 +8,7 @@
 #include <OpenRenderGraph/Host/HostFramePlacement.h>
 #include <OpenRenderGraph/Switches.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/Capture/CommandLog.h>
 #include <Render/RenderGraph/LateRecording.h>
 #include <Render/RenderGraph/RenderGraphTypes.h>
 
@@ -18,6 +19,7 @@
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/PassSizes.h"
+#include "RenderGraph/ShaderHazards.h"
 
 namespace
 {
@@ -308,6 +310,11 @@ bool RenderGraphRuntime::Initialize()
 	RenderGraph::Programs::InstallEnvironment();
 	// A kept recording tells its sizes only while it is made.
 	RenderGraph::PassSizes::Install();
+	org::capture::SetLogging(true);
+	org::capture::SetStampSource([]() noexcept {
+		const auto render = RenderGraph::Frame::SizeHistory::Render(), display = RenderGraph::Frame::SizeHistory::Display();
+		return org::capture::Stamp{ globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0, render.width, render.height, display.width, display.height };
+	});
 
 	auto disable = [&](std::string a_reason) {
 		disabledReason = std::move(a_reason);
@@ -878,6 +885,9 @@ void RenderGraphRuntime::StartShaderCompiler(HMODULE d3d11)
 	impl->shaderCompiler->Configure([](org::services::ServiceTask a_task) {
 		return RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Background, "ORG shader compile", std::move(a_task));
 	});
+#	if defined(CS_SHADER_CHECK)
+	RenderGraph::InstallShaderHazardCheck(*impl->shaderCompiler);
+#	endif
 	// A reload means files may have changed, so the store must read them again. This listener also runs after a publish, which changes no files.
 	PipelineRegistry()->AddListener([sourcesGeneration = PipelineRegistry()->SourcesGeneration()]() mutable {
 		const auto current = PipelineRegistry()->SourcesGeneration();

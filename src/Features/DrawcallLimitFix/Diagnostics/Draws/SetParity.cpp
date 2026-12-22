@@ -285,6 +285,7 @@ namespace DCLF::Diagnostics
 					else
 						fates[o] = depthDrawn || colourDrawn ? kFateOutsideDrawn : claimedMain ? kFateClaimedOutside : kFateOutside;
 				}
+				counts.judged += current && verdict != 3;
 				counts.depthDrawnTotal += depthDrawn;
 				counts.colourDrawnTotal += colourDrawn;
 				const char* kind = nullptr;
@@ -519,10 +520,13 @@ namespace DCLF::Diagnostics
 			++counts.frames;
 			counts.framesWithDamage += damaged;
 			if (counts.frames == 300) {
+				// No verdict at all: the CPU culls the view, or the frame wrote none to the buffer read here. Nothing below was tested then.
+				static constexpr const char* kNothingJudged = " <- NOTHING JUDGED: no GPU verdict was read";
 				logger::info("[DCLF] set parity over {} frames ({} with damage, {} unread): depth without colour {} ({} alpha tested), colour without depth {} ({} alpha tested, {} with no verdict), in the set and drawn by nobody {} ({} alpha tested); in the set and GPU-culled {}; drawn outside the set {}; records disagreeing with the set {}; per frame {:.0f} depth draws, {:.0f} colour draws{}",
 					counts.frames, counts.framesWithDamage, counts.skipped, counts.depthOnly, counts.alphaDepthOnly, counts.colourOnly, counts.alphaColourOnly,
 					counts.colourUnpublished, counts.memberUndrawn, counts.alphaMemberUndrawn, counts.memberCulled, counts.outsideDrawn, counts.recordDisagrees,
 					double(counts.depthDrawnTotal) / counts.frames, double(counts.colourDrawnTotal) / counts.frames,
+					!counts.judged ? kNothingJudged :
 					counts.depthOnly || counts.colourOnly || counts.memberUndrawn || counts.outsideDrawn || counts.recordDisagrees ? " <- SET PARITY" : " <- OK");
 				// Counted only are fade rejections and frustum rejections the CPU program also culls or reads from later flags.
 				// Flagged are frustum rejections the CPU has in view, and fade rejections the engine's own node contradicts.
@@ -531,7 +535,7 @@ namespace DCLF::Diagnostics
 							 "{} fade rejections the engine's node contradicts (the last at frame {}){}{}",
 					counts.frames, counts.rejectedInView, counts.programCulled, counts.programInView, counts.programInView ? " <- WRONG CULLS" : "",
 					counts.programPreprocessed, counts.programUnjudged, counts.fadeHiddenInView, counts.skinnedInView, counts.fadeContradicted,
-					counts.fadeContradictedLast, counts.fadeContradicted ? " <- FADE" : counts.programInView ? "" : " <- OK",
+					counts.fadeContradictedLast, !counts.judged ? kNothingJudged : counts.fadeContradicted ? " <- FADE" : counts.programInView ? "" : " <- OK",
 					counts.fadeContradictedFirst.empty() ? "" : "; first: " + counts.fadeContradictedFirst);
 				logger::info("[DCLF] set parity over {} frames: the main claims against the set: {} claimed outside it (drawn by nobody), {} members "
 							 "not claimed{}",

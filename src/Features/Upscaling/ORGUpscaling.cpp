@@ -538,7 +538,7 @@ namespace
 			std::string why;
 			const bool described = [&] {
 				ZoneScopedN("CS.Upscaling.DescribeForCommands");
-				return RenderGraph::Engine::Native::DescribeForCommands(a_recording.Commands(), images, nativeList, infos, views, why);
+				return RenderGraph::Engine::Native::DescribeForCommands(a_recording.Commands(), work->label, images, nativeList, infos, views, why);
 			}();
 			if (views)
 				a_recording.Retain(std::move(views));
@@ -630,7 +630,7 @@ namespace
 			std::vector<RenderGraph::Engine::Native::ExternalImageInfo> infos;
 			std::shared_ptr<const void> views;
 			std::string why;
-			const bool described = RenderGraph::Engine::Native::DescribeForCommands(a_recording.Commands(), images, nativeList, infos, views, why);
+			const bool described = RenderGraph::Engine::Native::DescribeForCommands(a_recording.Commands(), work->label, images, nativeList, infos, views, why);
 			if (views)
 				a_recording.Retain(std::move(views));
 			if (!described)

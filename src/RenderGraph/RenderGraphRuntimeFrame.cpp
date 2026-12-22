@@ -11,6 +11,7 @@
 
 #include <OpenRenderGraph/Host/GraphHostClass.h>
 #include <Render/FrameArena.h>
+#include <Render/Capture/CommandLog.h>
 #include <Render/RenderGraph/RenderGraphTypes.h>
 #include <Render/Runtime/IStatisticsService.h>
 #include <Render/Runtime/IUploadService.h>
@@ -266,8 +267,12 @@ void RenderGraphRuntime::SealPresented()
 				RenderGraph::Frame::Driver::RaiseViolationWarning("no upload queue for Drawcall Limit Fix");
 			}
 		}
-		if (++s_presents % 600 == 0)
+		if (++s_presents % 600 == 0) {
 			logger::info("[ORG native] host state after {} presents: {}", s_presents, impl->host->DescribeAsyncState());
+			const auto logs = org::capture::Statistics();
+			logger::info("[ORG native] recording logs: {} kept, {} KB; made {} of {} KB in all, {} over the limit", logs.logs, logs.bytes / 1024, logs.made,
+				logs.madeWords * 4 / 1024, logs.cut);
+		}
 	}
 	// The build point for frames DCLF does not run. Render owner only, since a loading screen's thread presents too.
 	// DCLF's finished builds are staged here like at any poll. They attach with a snapshot at a Begin.

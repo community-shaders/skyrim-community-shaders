@@ -1367,9 +1367,11 @@ void BuildInput(uint draw, DrawInputWords a_words)
 		// Blood decals copy their actor's dismember skin, so they take a slot per partition from their ordinal.
 		const uint decalPartitions = a_words.words[2].z;
 		const bool decalChain = (decalPartitions & kPartitionChain) != 0;
-		const uint decalSpan = decalChain                                                 ? (decalPartitions & kPartitionChainCount) :
-		                       (decalPartitions == 0 || decalPartitions == kNoPartitions) ? 1u :
-		                                                                                    firstbithigh(decalPartitions & (kNoPartitions - 1)) + 1;
+		// kNoPartitions is one bit above the partition bits, so clearing it makes both 0 and kNoPartitions 0. One compare: after an `||` of
+		// equalities AMD's RDNA2 compiler takes the mask for 0 and drops the firstbithigh.
+		const uint decalSpan = decalChain                               ? (decalPartitions & kPartitionChainCount) :
+		                       (decalPartitions & ~kNoPartitions) == 0u ? 1u :
+		                                                                  firstbithigh(decalPartitions & (kNoPartitions - 1)) + 1;
 		// Plain decal buckets. A drawn partition is appended to its bucket's staging half keyed by its slot's ordinal, with no fillers.
 		const bool decalBuckets = PlainBuckets(kDecalSection) != 0;
 		uint decalBucket = 0, decalCountWord = 0;

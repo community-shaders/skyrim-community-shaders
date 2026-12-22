@@ -50,6 +50,11 @@ option(
     OFF
 )
 option(
+    CS_SHADER_CHECK
+    "Check every SPIR-V module for code that is risky for a GPU driver's compiler, and stop the game on an error (tools/shader-check). The Dev-Fast preset turns it on, also for the optimized lab builds made from it. Debug builds always have it. Never for users' builds."
+    OFF
+)
+option(
     CS_DCLF_DIAGNOSTICS
     "Build DCLF's compatibility monitor and the diagnostic capture's motion record. OFF compiles both out. The Release preset turns it off."
     ON
@@ -301,6 +306,7 @@ target_compile_definitions(
     PRIVATE "$<$<NOT:$<BOOL:${CS_DCLF_DIAGNOSTICS}>>:CS_NO_DCLF_DIAGNOSTICS>"
     # Dev-Fast and Debug builds may compile shader stages with debug info (RenderGraph::ShaderDebugInfo). Release builds never do.
     PRIVATE "$<$<OR:$<BOOL:${SC_DEVFAST_OPTS}>,$<CONFIG:Debug>>:CS_SHADER_DEBUG_BUILD>"
+    PRIVATE "$<$<OR:$<BOOL:${CS_SHADER_CHECK}>,$<CONFIG:Debug>>:CS_SHADER_CHECK>"
     PRIVATE "$<$<BOOL:${ENABLE_ENB_EXTENDER}>:ENABLE_ENB_EXTENDER>"
 )
 

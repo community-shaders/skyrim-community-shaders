@@ -5,6 +5,7 @@
 
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include "SceneRenderer/Api/Feature.h"
+#include "SceneRenderer/Api/RayScene.h"
 
 #include <cstdint>
 #include <memory>
@@ -24,6 +25,12 @@ namespace DCLF::Features::RayScene
 	bool Verifying();
 	/** @brief CS_DCLF_RAY_SCENE_BUDGET_MB, the most memory the acceleration structures may take. */
 	std::uint64_t BudgetBytes();
+
+	/**
+	 * @brief Render thread. What passes outside DCLF trace the ray scene with (DrawcallLimitFix::GetRayScene). The first call must come
+	 * at CS's setup, before the first graph build, because it publishes the frame buffer.
+	 */
+	Api::RaySceneAccess Access();
 
 	/**
 	 * @brief Render thread, at the scene resources' setup. Whether the device and the mode can hold a ray scene. The first call logs

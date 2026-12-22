@@ -1,0 +1,18 @@
+# frame-contents under RenderDoc: its capture holds the run whose copies frame/contents has, for tools/capture/renderdoc_contents.py.
+# Compose it: native-d3d12+frame-contents-renderdoc, native-vulkan+frame-contents-renderdoc.
+extends = ["frame-contents"]
+
+[run]
+timeout_s = 600
+
+[env]
+# One epoch: RenderDoc captures the submission of its run alone. On D3D12 it crashes when it replays the
+# scene's indirect draws, so the depth stage (CS DCLF: Z-prepass) can only be checked on Vulkan.
+# More textures in full than frame-contents has: their reduced pictures are checked against RenderDoc's texels too.
+CS_CAPTURE_CONTENTS = "CS stage: deferred+water;full:*;full:SSGI;full:Engine::k;full:CubemapFlat"
+CS_TEST_CONTENTS_RENDERDOC = "1"
+# The names of Vulkan objects: the comparison finds the copies by them.
+CS_ORG_NATIVE_DEBUG_LABELS = "1"
+
+[saved_settings."Developer Tools".RenderDoc]
+"Enable RenderDoc Capture" = true
