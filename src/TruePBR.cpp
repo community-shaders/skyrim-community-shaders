@@ -1,6 +1,7 @@
 #include "TruePBR.h"
 #include "Snapshot/EngineReads.h"
 
+#include "EnginePorts/Engine.h"
 #include "Features/DrawcallLimitFix.h"
 
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
@@ -169,6 +170,9 @@ void TruePBR::DrawSettings()
 
 		ImGui::TreePop();
 	}
+
+	if (RenderGraph::Engine::GraphMode())
+		Util::Text::WrappedDisabled("%s", T(TKEY("hybrid_material_objects_unavailable"), "PBR material objects on non-PBR meshes are not available in this rendering mode yet. Those meshes keep the game's own projected material."));
 
 	if (ImGui::TreeNodeEx(T(TKEY("texture_set_settings"), "Texture Set Settings"), ImGuiTreeNodeFlags_DefaultOpen)) {
 		if (Util::SearchableCombo(T(TKEY("texture_set"), "Texture Set"), selectedPbrTextureSetName, pbrTextureSets)) {
@@ -647,6 +651,10 @@ ID3D11Buffer* TruePBR::GetHybridMaterialBuffer(const RE::BSGeometry* geometry) c
 
 void TruePBR::UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data)
 {
+	// The graph renderer has no hybrid shader. Without a buffer no pass is hybrid, so the engine's own projection is drawn.
+	if (RenderGraph::Engine::GraphMode())
+		return;
+
 	struct alignas(16) Constants
 	{
 		std::array<float, 3> colorScale;
@@ -775,7 +783,7 @@ namespace Permutations
 		std::unordered_set<uint32_t> result;
 		AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::None, defaultFlagValues, result);
 		AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::None, projectedUvFlagValues, result);
-		if (!globals::features::truePBR.pbrMaterialObjects.empty()) {
+		if (!globals::features::truePBR.pbrMaterialObjects.empty() && !RenderGraph::Engine::GraphMode()) {
 			const auto hybridFlags = GenerateFlagPermutations(std::array{ Deferred, DoAlphaTest, AnisoLighting },
 				static_cast<uint32_t>(PbrMato) | static_cast<uint32_t>(VC) | static_cast<uint32_t>(ProjectedUV));
 			AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::None, hybridFlags, result);

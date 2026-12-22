@@ -916,7 +916,8 @@ struct PS_OUTPUT
 
 #ifdef PSHADER
 
-#	if defined(EXTENDED_MATERIALS) && defined(MULTI_LAYER_PARALLAX) && defined(PROJECTED_UV)
+// The graph renderer binds no inner layer beside the projected textures, so it keeps the layer without a projection.
+#	if defined(EXTENDED_MATERIALS) && defined(MULTI_LAYER_PARALLAX) && defined(PROJECTED_UV) && !defined(DCLF_BINDLESS) && !defined(CS_ORG_BINDLESS)
 #		define PROJECTED_MLP
 #	endif
 

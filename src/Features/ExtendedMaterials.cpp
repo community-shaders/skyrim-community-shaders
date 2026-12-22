@@ -78,7 +78,7 @@ namespace
 
 void ExtendedMaterials::GenerateShaderPermutations(RE::BSShader* shader)
 {
-	if (shader->shaderType != RE::BSShader::Type::Lighting)
+	if (shader->shaderType != RE::BSShader::Type::Lighting || RenderGraph::Engine::GraphMode())
 		return;
 
 	// Single-pass MATO uses the projected-UV vertex layout, with or without vertex colors.
@@ -150,6 +150,9 @@ void ExtendedMaterials::DrawSettings()
 							  "Enables cheap soft shadows when using parallax. "
 							  "This applies to all directional and point lights. "));
 	}
+
+	if (RenderGraph::Engine::GraphMode())
+		Util::Text::WrappedDisabled("%s", T(TKEY("projected_multilayer_unavailable"), "Multilayer parallax under projected materials such as snow is not available in this rendering mode yet."));
 }
 
 void ExtendedMaterials::DrawDebugSection()
@@ -190,8 +193,11 @@ void ExtendedMaterials::RestoreDefaultSettings()
 
 void ExtendedMaterials::PostPostLoad()
 {
-	stl::write_vfunc<0x2, SetupTechnique>(RE::VTABLE_BSLightingShader[0]);
-	stl::write_vfunc<0x4, SetupMaterial>(RE::VTABLE_BSLightingShader[0]);
+	// Projected multilayer materials are combined only by the engine's own draws; the graph renderer keeps the layer alone.
+	if (!RenderGraph::Engine::GraphMode()) {
+		stl::write_vfunc<0x2, SetupTechnique>(RE::VTABLE_BSLightingShader[0]);
+		stl::write_vfunc<0x4, SetupMaterial>(RE::VTABLE_BSLightingShader[0]);
+	}
 
 	// The terrain virtual texture bakes from the terrain passes Terrain Blending's hooks collect.
 	TerrainBlending::Hooks::Install();
