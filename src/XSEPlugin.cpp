@@ -331,7 +331,8 @@ bool Load()
 		L"Data/SKSE/Plugins/DripSim.dll",
 		L"Data/SKSE/Plugins/DripSimRain.dll",
 		L"Data/SKSE/Plugins/FasterTextures.dll",
-		L"Data/SKSE/Plugins/TextureDownscaler.dll"
+		L"Data/SKSE/Plugins/TextureDownscaler.dll",
+		L"Data/SKSE/Plugins/FasterLighting.dll"
 	};
 
 	for (const auto dll : incompatibleDLLs) {

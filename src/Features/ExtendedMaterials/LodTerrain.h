@@ -38,7 +38,7 @@ public:
 	static constexpr uint32_t kCellUploadsPerFrame = 16;
 	static constexpr uint32_t kPaletteUploadsPerFrame = 1;
 	/// Camera distance in cells from the window centre that moves the window.
-	static constexpr int32_t kRecentreCells = 4;
+	static constexpr int32_t kRecentreCells = 4;  // With kCells, bounds EM_LOD_TERRAIN_SNAP_CELLS + EM_LOD_TERRAIN_SNAP_FADE_CELLS in ExtendedMaterialsLodTerrain.hlsli
 
 	~LodTerrain();
 

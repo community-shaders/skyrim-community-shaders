@@ -561,7 +561,7 @@ float3 PsychoVTonemap(float3 color)
 	// PsychoV expects scene-linear BT.709 input. The surrounding Color Grading
 	// pipeline converts into this native space before invoking the tonemapper.
 	const float linearGrey = 0.18f;
-	return renodx::tonemap::psychov::psychotm_test30(
+	return renodx::tonemap::psychov::psychotm_test35(
 		color,
 		enableHDR ? HDRPeakRatio() : 1.0f,
 		1.0f,                 // exposure, applied above
@@ -569,11 +569,17 @@ float3 PsychoVTonemap(float3 color)
 		tonemapParams[0].z,   // shadows
 		tonemapParams[0].w,   // contrast
 		tonemapParams[1].x,   // purity
+		1.0f,                 // bleaching, reserved
+		100.0f,               // clip point, reserved
+		1.0f,                 // hue restore, reserved
+		1.0f,                 // encoded response power, reserved
+		0,                    // white curve mode, reserved
 		tonemapParams[1].y,   // cone response
 		linearGrey,           // adaptation anchor
 		linearGrey,           // output background anchor
 		tonemapParams[1].z,   // gamut compression strength
 		enableHDR ? 1 : 0,    // target gamut: BT.2020 for HDR, BT.709 for SDR
+		1.0f,                 // adaptive normalization, reserved
 		tonemapParams[1].w);  // compression power, 0 = auto
 }
 

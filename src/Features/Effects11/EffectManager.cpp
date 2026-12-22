@@ -6,7 +6,7 @@
 #include "D3D11StateBackup.h"
 #include "Editor/Effects11Editor.h"
 #include "Features/Effects11.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Globals.h"
 #include "Menu.h"
 #include "Overlays/PresetOverlays.h"
@@ -167,8 +167,8 @@ void EffectManager::Apply()
 	// The ORG FX runtime reads these effects' variables; it builds again from the reloaded effects.
 	ORGFxRuntime::Get().Invalidate();
 
-	if (auto& rainRefraction = globals::features::rainRefraction; rainRefraction.loaded)
-		rainRefraction.LoadPresetRaindrops(PresetManager::GetSingleton().GetENBSeriesPath());
+	if (auto& realRain = globals::features::realRain; realRain.loaded)
+		realRain.LoadPresetRaindrops(PresetManager::GetSingleton().GetENBSeriesPath());
 
 	enbDepthOfField.Apply();
 	enbBloom.Apply();

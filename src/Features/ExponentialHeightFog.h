@@ -132,7 +132,8 @@ public:
 	 * Drawing only: the volumetric prepass keeps accumulating its temporal history, so the fog is
 	 * already converged when the map closes. CPU-side, so it is not part of the shader-visible Settings.
 	 */
-	bool disableInWorldMap = false;
+	static constexpr bool kDefaultDisableInWorldMap = true;  // Weather fog over map-camera distances hides the map.
+	bool disableInWorldMap = kDefaultDisableInWorldMap;
 
 	/** @brief The GPU block built from the settings, with the colours in the working space. */
 	GpuSettings GetCommonBufferData() const;

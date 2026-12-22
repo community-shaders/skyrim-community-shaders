@@ -25,12 +25,11 @@ namespace DCLF::Features::Precipitation
 		}
 	}
 
-	bool ResolveRunHeaders(Run& a_run, DrawConstants& a_constants)
+	bool ResolveRunHeaders(Run& a_run)
 	{
-		for (std::size_t h = 0; h <= Water::kHeaderRegisters.size(); ++h) {
-			const bool raindrop = h == Water::kHeaderRegisters.size();
-			const std::uint32_t reg = raindrop ? kRaindropRegister : Water::kHeaderRegisters[h];
-			const Kind kind = raindrop ? Kind::Texture2D : Water::kHeaderKinds[h];
+		for (std::size_t h = 0; h < Water::kHeaderRegisters.size(); ++h) {
+			const std::uint32_t reg = Water::kHeaderRegisters[h];
+			const Kind kind = Water::kHeaderKinds[h];
 			Family::Header header;
 			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
 			ID3D11ShaderResourceView* view = nullptr;
@@ -53,10 +52,7 @@ namespace DCLF::Features::Precipitation
 					return false;
 				}
 			}
-			if (raindrop)
-				a_constants.raindropNormals = index;
-			else
-				a_run.headerIndices[h] = index;
+			a_run.headerIndices[h] = index;
 		}
 		return true;
 	}

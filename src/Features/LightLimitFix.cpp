@@ -771,6 +771,14 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 	a_out.clear();
 	if (!a_node)
 		return;
+	// A held torch's light hangs under the player's third- or first-person 3D. Only the D3D11 mode's local contact shadows ask.
+	const RE::NiAVObject* playerRoots[2]{};
+	if (!a_capture) {
+		if (auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton())) {
+			playerRoots[0] = player->Get3D(false);
+			playerRoots[1] = player->Get3D(true);
+		}
+	}
 	auto add = [&](const RE::NiPointer<RE::BSLight>& e) {
 		auto* bsLight = e.get();
 		auto* niLight = bsLight ? bsLight->light.get() : nullptr;
@@ -812,6 +820,9 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 				}
 		light.lodFade = bsLight->lodFade;
 		light.affectWater = bsLight->affectWater;
+		if (!a_capture)
+			for (const RE::NiAVObject* parent = niLight->parent; parent && !light.playerAttached; parent = parent->parent)
+				light.playerAttached = parent == playerRoots[0] || parent == playerRoots[1];
 		light.global = IsGlobalLight(bsLight);
 		if (!light.global) {
 			for (const auto& roomPtr : bsLight->rooms)
@@ -932,7 +943,9 @@ void LightLimitFix::UpdateLights()
 	// Native: plain lights dim by their distance from the drawn eye. The engine's dimmer (BSLight::CullAndFade, AE 0x141508eb0) is
 	// written only for lights in the game camera's frustum, so a light late look turns into view would keep a stale value.
 	bool drawnDimmers = false;
-	if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid && prepared.pointLights) {
+	const auto& prepared = RenderGraph::Engine::Native::Scene::Current();
+	const bool captured = prepared.valid && prepared.pointLights;
+	if (captured) {
 		sceneLights = &prepared.pointLights->lights;
 		blendLights = SyncLightTrack(*prepared.pointLights);
 		drawnDimmers = true;
@@ -970,6 +983,7 @@ void LightLimitFix::UpdateLights()
 	static eastl::vector<LightData> lightsData;
 	lightsData.clear();
 	lightsData.reserve(MAX_LIGHTS);
+	this->sceneLights.clear();
 
 	// Process point lights
 
@@ -998,9 +1012,11 @@ void LightLimitFix::UpdateLights()
 			StallProbe::OnDrawnPoint(player ? StallProbe::WatchedPoint::PlayerLightNewest : StallProbe::WatchedPoint::NpcLightNewest, a_captured.position);
 		}
 
-		light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater);
+		light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater, LightFlags::PlayerAttached);
 		if (!a_captured.affectWater)
 			light.lightFlags.set(LightFlags::NoWater);
+		if (a_captured.playerAttached)
+			light.lightFlags.set(LightFlags::PlayerAttached);
 		// A shadow light's lodDimmer is zeroed past the shadow distance, which would drop demoted lights; use the light LOD fade instead.
 		if (a_captured.shadowLight && IsLocalShadowCacheActive()) {
 			const float radius = a_captured.lightRadius;
@@ -1062,6 +1078,8 @@ void LightLimitFix::UpdateLights()
 			for (auto* room : currentLightRooms)
 				lightRooms.push_back({ static_cast<uint32_t>(lightsData.size()), room });
 			lightsData.push_back(light);
+			if (!captured)
+				this->sceneLights.push_back(a_captured.light->light.get());
 		}
 	};
 

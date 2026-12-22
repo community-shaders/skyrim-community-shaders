@@ -206,6 +206,7 @@ namespace SceneSettingsOverwrites
 			if (lastUnderscore != std::string::npos)
 				featureShortName = stem.substr(lastUnderscore + 1);
 		}
+		featureShortName = Feature::CurrentShortName(featureShortName);
 
 		if (!Feature::FindFeatureByShortName(featureShortName)) {
 			logger::warn("[SceneSettings] Overwrite '{}' targets feature '{}', which is not loaded - skipping",

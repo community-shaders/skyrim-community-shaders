@@ -208,6 +208,8 @@ public:
 		static constexpr float BUTTON_SPACING = 8.0f;
 		static constexpr float INLINE_MARKER_GAP = 2.0f;  // Gap before a marker glyph after a value, such as the profiler's split asterisk (1080p baseline)
 		static constexpr float OVERLAY_WINDOW_POSITION = 10.0f;
+		static constexpr float OVERLAY_CHIP_PADDING_X = 10.0f;  // Padding inside a one-line overlay chip (1080p baseline)
+		static constexpr float OVERLAY_CHIP_PADDING_Y = 6.0f;
 		static constexpr float FONT_CACHE_EPSILON = 0.01f;
 		static constexpr float CURSOR_POSITION_PADDING = 14.0f;
 		static constexpr float SEPARATOR_THICKNESS = 3.0f;

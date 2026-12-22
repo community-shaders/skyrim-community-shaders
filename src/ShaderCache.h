@@ -287,10 +287,8 @@ namespace SIE
 		void Clear();
 		/** @brief Formats a millisecond duration into a human-readable time string. */
 		static std::string GetHumanTime(double a_totalMs);
-		/** @brief Estimates remaining compilation time based on completed task throughput. */
-		double GetEta();
-		/** @brief Returns a formatted summary of compilation progress and timing. */
-		std::string GetStatsString(bool a_timeOnly = false, bool a_elapsedOnly = false);
+		/** @brief Returns elapsed time alone or with the compilation statistics. */
+		std::string GetStatsString(bool a_timeOnly = false);
 		std::atomic<uint64_t> completedTasks = 0;
 		std::atomic<uint64_t> totalTasks = 0;
 		std::atomic<uint64_t> failedTasks = 0;
@@ -298,13 +296,8 @@ namespace SIE
 		uint32_t jobsNotStarted = 0;                        // of those, the ones queued; under compilationMutex
 		std::atomic<uint64_t> cacheHitTasks = 0;            // number of compiles of a previously seen shader combo
 		std::atomic<uint64_t> diskHitTasks = 0;             // tasks resolved from disk cache rather than compiled
-		std::atomic<uint64_t> diskHitPriorityWeight = 0;    // cumulative priority weight of disk-hit tasks
-		LARGE_INTEGER compilationPhaseStart = { 0 };        // time of first non-disk-hit task dispatch
-		std::atomic<bool> compilationPhaseStarted = false;  // set when first actual compilation begins
 		std::atomic<uint64_t> slowTasks = 0;                // shaders taking >= 2s
 		std::atomic<uint64_t> verySlowTasks = 0;            // shaders taking >= 8s
-		std::atomic<uint64_t> totalPriorityWeight = 0;      // sum of (GetPriority()+1) for all queued tasks
-		std::atomic<uint64_t> completedPriorityWeight = 0;  // sum of (GetPriority()+1) for completed/failed tasks
 		std::atomic<uint32_t> heavyTasksInFlight = 0;       // number of dispatched heavy (>= kHeavyPriorityThreshold) tasks still running
 		std::mutex compilationMutex;
 
@@ -539,7 +532,7 @@ namespace SIE
 		bool IsShaderCompleted(const SIE::ShaderCompilationTask& a_task);
 		bool IsShaderLoadedFromDisk(const std::string& a_key);
 		ShaderCompilationTask::Status GetShaderStatus(const std::string& a_key);
-		std::string GetShaderStatsString(bool a_timeOnly = false, bool a_elapsedOnly = false);
+		std::string GetShaderStatsString(bool a_timeOnly = false);
 
 		/** @brief Requests a vertex shader; startup precompiles (a_precompile) are skipped in background mode. */
 		RE::BSGraphics::VertexShader* GetVertexShader(const RE::BSShader& shader, uint32_t descriptor, bool a_precompile = false);
@@ -742,11 +735,12 @@ namespace SIE
 			VC = 1 << 0,
 			Skinned = 1 << 1,
 			ModelSpaceNormals = 1 << 2,
-			// flags 3 to 8 are unused by vanilla
+			// Bits 3-8 hold light counts in raw techniques and are free in vanilla shader descriptors.
 			// Community Shaders start
 			TruePbr = 1 << 3,
 			Deferred = 1 << 4,
 			LandscapeSeams = 1 << 5,  // Runtime pixel bit: stripped from lookups, read by Lighting.hlsl
+			PbrMato = 1 << 6,         // Pixel descriptor only; raw techniques carry a shadow light count here.
 			// Community Shaders end
 			Specular = 1 << 9,
 			SoftLighting = 1 << 10,

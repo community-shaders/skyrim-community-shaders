@@ -152,7 +152,7 @@ simple techniques with their flag sets, with and without every feature define), 
 (FXC, SPIR-V, DXIL, spirv-val, push block 112 bytes) for 82 Water permutations with every feature define (`CLOUD_SHADOWS
 DYNAMIC_CUBEMAPS ENABLESSR EXP_HEIGHT_FOG EXTENDED_HORIZON IBL LIGHT_LIMIT_FIX SCREEN_SPACE_SHADOWS SKYLIGHTING TERRAIN_SHADOWS
 UNIFIED_WATER VOLUMETRIC_SHADOWS WATER_EFFECTS WETNESS_EFFECTS TERRAIN_BLENDING EFFECTS11 ENABLE_LL ENABLE_ACESCG CS_GAME_GAMMA=2.2
-TRUE_PBR GRASS_LIGHTING EXTENDED_MATERIALS SSS SCREEN_SPACE_GI POSTPROCESS RAIN_REFRACTION LOD_BLENDING TERRAIN_VARIATION
+TRUE_PBR GRASS_LIGHTING EXTENDED_MATERIALS SSS SCREEN_SPACE_GI POSTPROCESS REAL_RAIN LOD_BLENDING TERRAIN_VARIATION
 TERRAIN_HELPER CS_SKIN CS_HAIR`), each with no binding outside the heap in its DXIL. SIMPLE with REFLECTIONS or FLOWMAP and the light
 techniques with REFRACTIONS fail on FXC before and after (the engine never builds them). The light techniques' pixel stage under
 LIGHT_LIMIT_FIX reads nothing (no push block). Sky's ORG build still passes (its fog volumes take a zero handle).

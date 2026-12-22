@@ -6,6 +6,7 @@
 
 #include "Buffer.h"
 #include "Snapshot/FrameSnapshot.h"
+#include "HiZPyramid.h"
 #include "Utils/AsyncShaderSet.h"
 #include "Utils/Setting.h"
 
@@ -60,6 +61,58 @@ public:
 
 	/** @brief The GPU block from the settings. */
 	GpuBendSettings GetGpuSettings() const;
+
+	/** @brief Contact shadows for clustered local lights (the sun stays on Bend), traced for every significant light without accumulation over frames. */
+	struct LocalContactSettings
+	{
+		bool LocalContactEnable = true;  ///< On by default.
+		float LocalContactStrength = 1.0f;
+	};
+
+	LocalContactSettings localContact;
+
+	struct alignas(16) LocalContactCB
+	{
+		float FullSize[2];
+		float OutputSize[2];
+		float Strength;
+		uint32_t NearestDepthMips;
+		uint32_t pad[2];
+	};
+	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
+
+	ConstantBuffer* localContactCB = nullptr;
+	std::unique_ptr<Texture2D> localContactFilled;   ///< Half-resolution result before the blur.
+	std::unique_ptr<Texture2D> localContactBlurred;  ///< Blurred result read by lighting at t46.
+	HiZPyramid nearestDepth{ true };                 ///< Lets the trace skip empty space without missing thin occluders.
+	/** @brief The object a light belongs to (chandelier, brazier), which must not shadow what the light reaches. */
+	struct LightFixture
+	{
+		RE::ObjectRefHandle ref;
+		uint32_t nextSearchFrame = 0;
+		uint32_t lastSeenFrame = 0;
+	};
+	std::unordered_map<RE::NiLight*, LightFixture> lightFixtures;
+	std::unique_ptr<Buffer> lightFixtureSpheres;  ///< Per Light Limit Fix light: camera-relative centre and radius, 0 = none.
+
+	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
+	winrt::com_ptr<ID3D11ComputeShader> localContactFillShader;
+	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
+	Util::AsyncShaderSet pendingLocalContactShader;
+	std::atomic_bool localContactInvalidateRequested{ false };
+	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
+
+	/** @brief Uploads the bounding sphere of every light's fixture, looking for missing fixtures about once a second. */
+	void UpdateLightFixtures();
+	/** @brief Creates the half-resolution local contact textures. */
+	void CreateLocalContactTextures();
+	/** @brief True once the trace, fill and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
+	bool LocalContactShadersReady();
+	/**
+	 * @brief Traces and blurs local-light contact shadows. Needs Light Limit Fix.
+	 * @return False when the pass could not run; the caller then leaves t46 unbound so lighting skips it.
+	 */
+	bool DrawLocalContactShadows();
 
 	struct alignas(16) RaymarchCB
 	{
