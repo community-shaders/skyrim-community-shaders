@@ -669,7 +669,6 @@ namespace WetnessEffects
 		}
 		else
 		{
-
 			float4 raindropInfo = float4(0, 0, 1, 0);
 			bool calculateRipples = enablePuddleEffects && SharedData::wetnessEffectsSettings.EnableRipples;
 			bool calculateSplashes = rainWetnessOverride < 0.0 && SharedData::wetnessEffectsSettings.EnableSplashes;
