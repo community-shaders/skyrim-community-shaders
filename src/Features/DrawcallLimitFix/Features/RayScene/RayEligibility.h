@@ -43,6 +43,7 @@ namespace DCLF::Features::RayScene
 		Water,
 		ShadowOnly,   // drawn only into shadow maps: the player's body in first person
 		FirstPerson,  // the arms and what they hold, which only the first-person camera draws
+		Grass,        // no object of the tables: RayGrass.h
 		Count
 	};
 	std::string_view NameOf(Surface a_surface);

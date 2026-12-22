@@ -84,9 +84,14 @@ static const uint kSurfaceOpacity = 37;
 static const uint kSurfaceRaster = 38;
 static const uint kSurfaceActive = 39;
 static const uint kSurfaceMissing = 40;
+static const uint kTreeLodPixels = 41;
+static const uint kTreeLodMatch = 42;
+static const uint kTreeLodActive = 43;
+static const uint kTreeLodFront = 44;
 static const uint kCounters = 48;
 static const uint kSampleCount = 8;
 static const uint kSampleWords = 5;
+static const float kGrassBound = 24.0f;
 
 // a_depth: as the depth buffer has it, between 0 and DepthRange.
 float3 EyeRelative(float2 a_ndc, float a_depth)
@@ -110,12 +115,9 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 	const RaySceneObject object = RayScene_Object(a_scene, a_hit.Object);
 	if (!(object.Flags & kRaySceneObjectCutout))
 		return false;
-	StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
-	const DCLFPlacement placement = placements[a_hit.Object];
-	const float3x4 toWorld = float3x4(placement.World[0], placement.World[1], placement.World[2]);
 	const RaySceneTriangle triangle_ = RayScene_FetchTriangle(a_scene, object, a_hit.Range, a_hit.Primitive);
 	const float2 size = RayScene_TextureSize(object);
-	const float lod = RayScene_Lod(triangle_, toWorld, size, a_width);
+	const float lod = RayScene_Lod(triangle_, a_hit.ToWorld, size, a_width);
 	float least = 1.0f, most = -1.0f;
 	[loop] for (int i = 0; i < 27; ++i)
 	{
@@ -134,7 +136,8 @@ void FollowSurface(RaySceneFrame a_scene, float2 a_ndc, float a_depth, RayDesc a
 {
 	const bool inRange = a_depth < 1.0f && (Surface != kRaySceneSurfaceFirstPerson || a_depth <= DepthRange);
 	const float raster = inRange ? dot(EyeRelative(a_ndc, a_depth), a_ray.Direction) : 1.0e30f;
-	const float tolerance = inRange ? 0.5f + 0.001f * raster : 0.0f;
+	// Grass stands as planted, and the raster has it in the wind.
+	const float tolerance = inRange ? 0.5f + 0.001f * raster + (Surface == kRaySceneSurfaceGrass ? kGrassBound : 0.0f) : 0.0f;
 	if (inRange)
 		InterlockedAdd(a_results[kSurfaceRaster], 1);
 	RaySceneHit found;
@@ -145,12 +148,15 @@ void FollowSurface(RaySceneFrame a_scene, float2 a_ndc, float a_depth, RayDesc a
 		InterlockedAdd(a_results[kSurfaceMatch], 1);
 	const RaySceneObject object = RayScene_Object(a_scene, found.Object);
 	const RaySceneTriangle triangle_ = RayScene_FetchTriangle(a_scene, object, found.Range, found.Primitive);
-	StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
-	const DCLFPlacement placement = placements[found.Object];
 	const float3 local = triangle_.Position[0] * (1.0f - found.Bary.x - found.Bary.y) + triangle_.Position[1] * found.Bary.x + triangle_.Position[2] * found.Bary.y;
-	float3 placed;
-	[unroll] for (uint i = 0; i < 3; ++i)
-		placed[i] = dot(placement.World[i].xyz, local) + (placement.World[i].w - a_scene.Anchor[i]);
+	float3 placed = mul(found.ToWorld, float4(local, 1.0f));
+	// Grass has no object slot, so its instance is all there is.
+	if (Surface != kRaySceneSurfaceGrass) {
+		StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
+		const DCLFPlacement placement = placements[found.Object];
+		[unroll] for (uint i = 0; i < 3; ++i)
+			placed[i] = dot(placement.World[i].xyz, local) + (placement.World[i].w - a_scene.Anchor[i]);
+	}
 	if (RayScene_SurfaceKind(object) == Surface && length(placed - (a_ray.Origin + a_ray.Direction * found.T)) <= 0.1f + 1.0e-4f * found.T)
 		InterlockedAdd(a_results[kSurfacePlaced], 1);
 	const RaySceneSurface surface = RayScene_SurfaceAt(a_scene, a_ray, found, a_spread * found.T);
@@ -177,6 +183,8 @@ void FollowSurface(RaySceneFrame a_scene, float2 a_ndc, float a_depth, RayDesc a
 		StructuredBuffer<uint> frameWords = ResourceDescriptorHeap[FrameIndex];
 		if (word == kSurfaceActive)
 			results[word] = frameWords[16 + Surface];
+		if (word == kTreeLodActive)
+			results[word] = frameWords[13];
 		if (word == kSurfaceMissing)
 			results[word] = frameWords[24 + Surface];
 		return;
@@ -241,9 +249,12 @@ void FollowSurface(RaySceneFrame a_scene, float2 a_ndc, float a_depth, RayDesc a
 	if ((flags & kRaySceneObjectLod) && t <= raster + tolerance)
 		InterlockedAdd(results[kLodPixels], 1);
 	const bool sways = (flags & kRaySceneObjectSways) != 0, land = (flags & kRaySceneObjectLodLand) != 0;
+	const bool treeLod = (flags & kRaySceneObjectTreeLod) != 0;
 	const bool skin = (flags & kRaySceneObjectDeformed) != 0 && !sways && !land;
 	if (sways && t <= raster + tolerance && !((flags & kRaySceneObjectFading) && t < raster - tolerance))
 		InterlockedAdd(results[kSwayPixels], 1);
+	if (treeLod && t <= raster + tolerance)
+		InterlockedAdd(results[kTreeLodPixels], 1);
 	if (land && t <= raster + tolerance)
 		InterlockedAdd(results[kLandPixels], 1);
 	// One that fades in is blended over what the depth has, which says nothing about its pose.
@@ -263,6 +274,8 @@ void FollowSurface(RaySceneFrame a_scene, float2 a_ndc, float a_depth, RayDesc a
 			InterlockedAdd(results[kSkinMatch], 1);
 		if (sways)
 			InterlockedAdd(results[kSwayMatch], 1);
+		if (treeLod)
+			InterlockedAdd(results[kTreeLodMatch], 1);
 		if (land)
 			InterlockedAdd(results[kLandMatch], 1);
 		if (hit && RayScene_Object(scene, found.Object).Ranges)
@@ -303,6 +316,10 @@ void FollowSurface(RaySceneFrame a_scene, float2 a_ndc, float a_depth, RayDesc a
 		InterlockedAdd(results[kAlphaEdge], 1);
 		if (sways)
 			InterlockedAdd(results[kSwayEdge], 1);
+		return;
+	}
+	if (treeLod) {
+		InterlockedAdd(results[kTreeLodFront], 1);
 		return;
 	}
 	InterlockedAdd(results[kFront], 1);

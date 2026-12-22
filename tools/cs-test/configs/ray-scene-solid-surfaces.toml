@@ -1,4 +1,5 @@
-# The checks of the surfaces a ray must ask for must be able to fail. Here every ray finds them. Compose it over the surfaces:
+# The checks of the surfaces a ray must ask for must be able to fail. Here every ray finds them (the first person's
+# check has no default ray). Compose it over the surfaces:
 # native-vulkan+ray-scene-surfaces+ray-scene-solid-surfaces.
 extends = ["base"]
 
@@ -6,5 +7,5 @@ extends = ["base"]
 CS_DCLF_RAY_SCENE_TEST_SOLID_SURFACES = "1"
 
 [expect]
-log = ["[RayScene] VERIFY FAIL water", "[RayScene] VERIFY FAIL first-person", "[RayScene] VERIFY FAIL shadow-only", "[RayScene] VERIFY FAIL effects", "[RayScene] VERIFY FAIL blended"]
-no_log = ["[RayScene] VERIFY PASS"]
+log = ["[RayScene] VERIFY FAIL water", "[RayScene] VERIFY FAIL shadow-only", "[RayScene] VERIFY FAIL effects", "[RayScene] VERIFY FAIL blended"]
+no_log = ["[RayScene] VERIFY PASS water", "[RayScene] VERIFY PASS shadow-only", "[RayScene] VERIFY PASS effects", "[RayScene] VERIFY PASS blended"]

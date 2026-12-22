@@ -73,6 +73,8 @@ namespace DCLF::Schedule
 			"ray-scene.refit",
 			"ray-scene.build",
 			"ray-scene.instances",
+			"ray-scene.grass",
+			"ray-scene.tree-lod",
 			"ray-scene.top",
 			"ray-scene.readback",
 			"main-view.z.depth",

@@ -797,6 +797,26 @@
 			"description": "the most video memory the acceleration structures may take, in MiB (default 2048)"
 		},
 		{
+			"name": "CS_DCLF_RAY_SCENE_GRASS",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "feature",
+			"family": "dclf",
+			"description": "how far from the eye the ray scene has grass, in world units (default 0: nowhere)"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_GRASS_MOST",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "other",
+			"family": "dclf",
+			"description": "the most clusters of grass in the ray scene, the nearest first (default 32768)"
+		},
+		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY",
 			"key": "",
 			"type": "string",
@@ -805,6 +825,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "N: the ray scene leaves out every Nth geometry's structure, so its agreement check must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_HIGH_LAND",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene does not lower LOD land around the loaded cells, so its land check must fail"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_KEEP_RANGES",
@@ -835,6 +865,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "1: the ray scene has skinned objects in the pose they had a frame ago, so its skins check must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_OTHER_WIND",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene has trees where the wind has them at another moment, so its sway check must fail"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR",
@@ -875,6 +915,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "1: the ray scene's smoke check gets its empty instance in the wrong place, so it must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_SOLID_SURFACES",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: every ray finds blended surfaces, effects, water and the like, so the ray scene's checks must fail"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_VERIFY",

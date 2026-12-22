@@ -22,7 +22,7 @@ namespace DCLF::Features::RayScene
 	std::string_view NameOf(Surface a_surface)
 	{
 		static constexpr std::array<std::string_view, static_cast<std::size_t>(Surface::Count)> kNames{ "solid", "blended", "effects", "water", "shadow-only",
-			"first-person" };
+			"first-person", "grass" };
 		return kNames[static_cast<std::size_t>(a_surface)];
 	}
 

@@ -3,7 +3,9 @@
 // The ray scene on the render thread: the memory of its acceleration structures, what each depth commit builds, and what the passes of
 // that commit's run record. Nothing here waits: a run's results are read once the GPU is done with the run.
 
+#include "Features/DrawcallLimitFix/Features/RayScene/RayGrass.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayRegistry.h"
+#include "Features/DrawcallLimitFix/Features/RayScene/RayTreeLod.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include "RenderGraph/BufferRef.h"
 #include "SceneRenderer/Api/SceneResources.h"
@@ -49,7 +51,8 @@ namespace DCLF::Features::RayScene
 		std::uint32_t movingInstances = 0;   // placed elsewhere than a frame ago
 		std::uint32_t rangesIndex = 0;       // RayScene::Ranges' descriptor
 		std::uint32_t partsIndex = 0;        // RayScene::Parts'
-		std::uint32_t pad[3] = {};
+		std::uint32_t treeLods = 0;          // of activeInstances
+		std::uint32_t pad[2] = {};
 		std::uint32_t surfacesActive[8] = {};  // of activeInstances and missingInstances, by Surface
 		std::uint32_t surfacesMissing[8] = {};
 	};
@@ -116,7 +119,7 @@ namespace DCLF::Features::RayScene
 	};
 	static_assert(sizeof(DeformJob) == 112);
 	inline constexpr std::uint32_t kDeformLowers = 1u << 0;
-	inline constexpr std::uint32_t kDeformLateSway = 1u << 1;  // a test's: the wind of a frame ago
+	inline constexpr std::uint32_t kDeformOtherWind = 1u << 1;  // a test's: the wind of another moment
 	/** @brief The build or the refit of a deformed object's structure. Those of one wave share the scratch memory. */
 	struct BodyBuild
 	{
@@ -159,6 +162,8 @@ namespace DCLF::Features::RayScene
 		std::vector<DeformJob> deforms;
 		std::vector<BodyBuild> bodies;  // by wave
 		std::vector<rhi::RayTracingGeometryDesc> bodyGeometries;
+		GrassRun grass;
+		TreeLodRun treeLod;
 		std::vector<std::uint32_t> addressIndices;  // the geometry each of the upload region's addresses is for
 
 		mutable std::atomic<bool> recorded{ false };  // the top level build was recorded, so the run's work is submitted whole
@@ -212,6 +217,9 @@ namespace DCLF::Features::RayScene
 		std::shared_ptr<org::Buffer> scratch;        // the bottom level builds'
 		std::shared_ptr<org::Buffer> buildPage;      // where structures are built, until they are compacted
 		std::shared_ptr<org::Buffer> sizes;          // the compacted sizes a batch's builds report
+		std::shared_ptr<org::Buffer> grassMeshes;    // MeshSetRow per grass mesh slot. Null without grass, like the next.
+		std::shared_ptr<org::Buffer> grassRings;     // what the grass pass counts
+		std::shared_ptr<org::Buffer> treeLodMeshes;  // MeshSetRow per tree LOD mesh slot
 		std::shared_ptr<org::Resource> frame;        // FrameRow. The published twin's (Access)
 		std::shared_ptr<org::Buffer> addressUpload;  // host memory, a region per batch
 		std::shared_ptr<org::RunReadback> readback;  // a region per batch: FrameRow, then the sizes
@@ -262,6 +270,7 @@ namespace DCLF::Features::RayScene
 		std::uint64_t uncoveredFrames = 0;                // likewise: ranges changed, and neither mesh had a structure
 		std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> verdicts{};
 		BodyCensus bodies;
+		MeshSetCensus grass, treeLod;
 	};
 	Census TakeCensus();
 

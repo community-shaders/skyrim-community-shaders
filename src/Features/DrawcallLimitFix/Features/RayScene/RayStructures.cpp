@@ -65,7 +65,7 @@ namespace DCLF::Features::RayScene
 		constexpr auto kBottomFlags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowCompaction | rhi::RTASBuild_PreferFastTrace);
 
 		Api::SceneResourcesId resourcesId;                                                                                 // install
-		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch, skipFadesSwitch, lateSkinsSwitch, lateSwaySwitch, highLandSwitch, solidSurfacesSwitch;  // install
+		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch, skipFadesSwitch, lateSkinsSwitch, otherWindSwitch, highLandSwitch, solidSurfacesSwitch;  // install
 		constexpr std::uint32_t kTestSkipAlpha = 1u << 0, kTestLateMovers = 1u << 1, kTestSkipFades = 1u << 2, kTestSolidSurfaces = 1u << 3;                                    // as RayInstancesCS.hlsl has them
 
 		enum class State : std::uint8_t
@@ -131,7 +131,7 @@ namespace DCLF::Features::RayScene
 			}
 
 			/** @brief The video memory of the pages. */
-			std::uint64_t PageBytes() const { return arena.Bytes() + fullSize.Bytes() + buildArena.Bytes() + bodies.PageBytes(); }
+			std::uint64_t PageBytes() const { return arena.Bytes() + fullSize.Bytes() + buildArena.Bytes() + bodies.PageBytes() + grass.PageBytes() + treeLod.PageBytes(); }
 
 			std::uint64_t limit = 0;  // for the pages beside the build page
 			// Structures are built in the build page, and in pages of their own while the budget has room: a place comes back only two trips to
@@ -140,6 +140,8 @@ namespace DCLF::Features::RayScene
 			Arena buildArena, fullSize, arena;
 			std::vector<Entry> entries;                            // by geometry index
 			Bodies bodies;                                         // the deformed objects among them
+			MeshSet grass{ "RayScene::Grass", kMaxGrassMeshes };
+			MeshSet treeLod{ "RayScene::TreeLod", kMaxTreeLodMeshes };
 			std::map<std::uint32_t, std::uint64_t> addressWrites;  // of this commit, by geometry index
 			std::shared_ptr<const Scene> scene;                    // the one entries follow
 			std::vector<std::uint32_t> pending;                    // nearest first, once measured
@@ -334,6 +336,11 @@ namespace DCLF::Features::RayScene
 			made->scratch = MakeBuffer("RayScene::Scratch", kScratchBytes, rhi::HeapType::DeviceLocal, true);
 			made->buildPage = MakeBuffer("RayScene::BuildPage", BuildPageBytes(), rhi::HeapType::DeviceLocal, true, true);
 			made->sizes = a_setup.StructuredBuffer(kMaxBuilds, kSizeBytes, "RayScene::Sizes", true);
+			made->treeLodMeshes = a_setup.StructuredBuffer(kMaxTreeLodMeshes, sizeof(MeshSetRow), "RayScene::TreeLodMeshes");
+			if (MostGrass()) {
+				made->grassMeshes = a_setup.StructuredBuffer(kMaxGrassMeshes, sizeof(MeshSetRow), "RayScene::GrassMeshes");
+				made->grassRings = a_setup.StructuredBuffer(kGrassRings, 4, "RayScene::GrassRings", true);
+			}
 			made->frame = FrameTwin().Graph();
 			made->addressUpload = MakeBuffer("RayScene::AddressUpload", std::uint64_t(kRegions) * kUploadRegionBytes, rhi::HeapType::Upload, false);
 			made->readback = org::RunReadback::CreateRegions("RayScene::Readback", kReadbackBytes, kRegions, ::RenderGraph::FatalHandler(kOwner));
@@ -349,7 +356,7 @@ namespace DCLF::Features::RayScene
 		void RegisterGraph(const Api::SceneResourcesGraph& a_graph)
 		{
 			const auto& made = a_graph.State<Resources>();
-			for (const auto& buffer : { made.addresses, made.meshes, made.ranges, made.parts, made.scratch, made.buildPage, made.sizes, made.addressUpload, made.agreement })
+			for (const auto& buffer : { made.addresses, made.meshes, made.ranges, made.parts, made.scratch, made.buildPage, made.sizes, made.addressUpload, made.treeLodMeshes, made.grassMeshes, made.grassRings, made.agreement })
 				if (buffer)
 					Draws::Register(a_graph.graph, org::ResourceIdentifier(buffer->GetName()), buffer);
 			Draws::Register(a_graph.graph, org::ResourceIdentifier(made.frame->GetName()), made.frame);
@@ -358,7 +365,7 @@ namespace DCLF::Features::RayScene
 		void Require(const Api::SceneResourcesRequirements& a_requirements)
 		{
 			const auto& made = a_requirements.State<Resources>();
-			Draws::UnitGroup{}.Add(made.rows).Add(made.objects).Add(made.instances).Add(made.top).Add(made.topScratch).Require(a_requirements.build, a_requirements.objectRows);
+			Draws::UnitGroup{}.Add(made.rows).Add(made.objects).Add(made.instances).Add(made.top).Add(made.topScratch).Require(a_requirements.build, a_requirements.objectRows + MostGrass() + TreeLodRoom());
 		}
 
 		/** @brief The object slots every buffer of the adopted set holds. */
@@ -1037,7 +1044,7 @@ namespace DCLF::Features::RayScene
 			// The distances are to the objects' bounds, and may be as old as the way to the next measurement.
 			if (World::Release release{ .stamp = g.stamp }; world.bodies.LetRest(*world.scene, wind.rows ? wind.reach + kMeasureStep : 0.0f, release.structures, release.positions, world.addressWrites))
 				world.releases.push_back(std::move(release));
-			world.bodies.Plan({ .device = resources->device, .resources = *resources, .commit = a_commit, .scene = *world.scene, .completed = g.completed->load(std::memory_order_acquire), .latePalettes = SwitchEnabled(lateSkinsSwitch), .dropEvery = DropEvery(), .eye = { eye.x, eye.y, eye.z }, .wind = wind, .lateSway = SwitchEnabled(lateSwaySwitch), .lowered = SwitchEnabled(highLandSwitch) ? std::array<float, 4>{} : FrameGlobals::Current().technique.highDetailRange }, run, world.addressWrites);
+			world.bodies.Plan({ .device = resources->device, .resources = *resources, .commit = a_commit, .scene = *world.scene, .completed = g.completed->load(std::memory_order_acquire), .latePalettes = SwitchEnabled(lateSkinsSwitch), .dropEvery = DropEvery(), .eye = { eye.x, eye.y, eye.z }, .wind = wind, .otherWind = SwitchEnabled(otherWindSwitch), .lowered = SwitchEnabled(highLandSwitch) ? std::array<float, 4>{} : FrameGlobals::Current().technique.highDetailRange }, run, world.addressWrites);
 			// The room of the last ones is there once the GPU is done with them.
 			if (Completed(world.bodiesEvicted)) {
 				World::Release release{ .stamp = g.stamp };
@@ -1045,6 +1052,18 @@ namespace DCLF::Features::RayScene
 					world.releases.push_back(std::move(release));
 					world.bodiesEvicted = g.stamp;
 				}
+			}
+			{
+				World::Release release{ .stamp = g.stamp };
+				const MeshSet::Planning planning{ a_commit, *resources, run, g.completed->load(std::memory_order_acquire), release.structures, execution->inputs };
+				std::uint32_t room = slots - std::min(slots, run->objectCount);
+				if (MostGrass()) {
+					PlanGrass(world.grass, planning, room);
+					room -= std::max(run->grass.most, run->grass.buckets);
+				}
+				PlanTreeLod(world.treeLod, planning, room);
+				if (!release.structures.empty())
+					world.releases.push_back(std::move(release));
 			}
 			world.limit = ArenaLimit() - std::max(world.bodies.PageBytes(), BodyReserve());
 			std::optional<Batch> batch;
@@ -1249,18 +1268,21 @@ namespace DCLF::Features::RayScene
 			census.rangeChanges = world.scene->rangeChanges;
 		}
 		census.bodies = world.bodies.TakeCensus();
+		census.grass = world.grass.TakeCensus();
+		census.treeLod = world.treeLod.TakeCensus();
 		census.standIns = g.rowsStandIns;
 		census.standInFrames = g.standInFrames;
 		census.uncoveredFrames = g.uncoveredFrames;
 		census.overBudget = world.overBudget;
-		census.arenaUsed = world.arena.Used() + world.fullSize.Used() + census.bodies.structureBytes + census.bodies.positionBytes;
-		census.arenaBytes = world.arena.Bytes() + world.fullSize.Bytes() + census.bodies.pageBytes;
+		census.arenaUsed = world.arena.Used() + world.fullSize.Used() + census.bodies.structureBytes + census.bodies.positionBytes + census.grass.bytes + census.treeLod.bytes;
+		census.arenaBytes = world.arena.Bytes() + world.fullSize.Bytes() + census.bodies.pageBytes + census.grass.pageBytes + census.treeLod.pageBytes;
 		census.buildUsed = world.buildArena.Used();
 		for (const auto& release : world.releases)
 			census.releasing += static_cast<std::uint32_t>(release.structures.size() + release.positions.size());
 		const bool out = std::any_of(world.batches.begin(), world.batches.end(), [](const auto& a_batch) { return a_batch.has_value(); });
 		census.settled = world.scene == g.adopted && world.scene && !out && !world.started && world.measured == world.measureAsked && !census.releasing &&
-		                 g.ended.expired() && census.bodies.proven + census.bodies.noRoom == census.bodies.objects && (census.overBudget || (!census.pending && !census.built));
+		                 g.ended.expired() && census.bodies.proven + census.bodies.noRoom == census.bodies.objects &&
+		                 census.grass.proven + census.grass.refused == census.grass.meshes && census.treeLod.proven + census.treeLod.refused == census.treeLod.meshes && (census.overBudget || (!census.pending && !census.built));
 		return census;
 	}
 
@@ -1324,8 +1346,8 @@ namespace DCLF::Features::RayScene
 		StructureSet::lateMoversSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has moving objects where they were a frame ago, so its movers check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SKIP_ALPHA" });
 		StructureSet::skipFadesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SKIP_FADES", .kind = Api::SwitchKind::Test, .description = "1: objects that faded out stay in the ray scene, so its agreement check must fail where there are some", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS" });
 		StructureSet::lateSkinsSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_LATE_SKINS", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has skinned objects in the pose they had a frame ago, so its skins check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SKIP_FADES" });
-		StructureSet::lateSwaySwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_LATE_SWAY", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has trees where the wind had them a frame ago, so its sway check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_SKINS" });
-		StructureSet::highLandSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_HIGH_LAND", .kind = Api::SwitchKind::Test, .description = "1: the ray scene does not lower LOD land around the loaded cells, so its land check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_SWAY" });
+		StructureSet::otherWindSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_OTHER_WIND", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has trees where the wind has them at another moment, so its sway check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_SKINS" });
+		StructureSet::highLandSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_HIGH_LAND", .kind = Api::SwitchKind::Test, .description = "1: the ray scene does not lower LOD land around the loaded cells, so its land check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_OTHER_WIND" });
 		StructureSet::solidSurfacesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SOLID_SURFACES", .kind = Api::SwitchKind::Test, .description = "1: every ray finds blended surfaces, effects, water and the like, so the ray scene's checks must fail", .after = "CS_DCLF_RAY_SCENE_TEST_HIGH_LAND" });
 		RegisterRegistry(a_context, &StructureSet::InstallScene);
 		if (!Wanted())

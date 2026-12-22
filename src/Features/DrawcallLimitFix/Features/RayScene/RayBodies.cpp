@@ -54,7 +54,7 @@ namespace DCLF::Features::RayScene
 		{
 			const auto& wind = a_frame.wind;
 			a_job.shading = FrameValues::Get().ShadingIndex();
-			a_job.flags |= a_frame.lateSway ? kDeformLateSway : 0;
+			a_job.flags |= a_frame.otherWind ? kDeformOtherWind : 0;
 			const std::uint32_t tree = wind.objects && a_job.slot < wind.objects->size() ? (*wind.objects)[a_job.slot] : TreeWind::kNoTree;
 			if (!wind.rows || tree == TreeWind::kNoTree)
 				return;

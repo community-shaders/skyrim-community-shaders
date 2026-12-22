@@ -6,4 +6,4 @@ CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR = "1"
 
 [expect]
 log = ["[RayScene] VERIFY FAIL water", "[RayScene] VERIFY FAIL first-person", "[RayScene] VERIFY FAIL shadow-only", "[RayScene] VERIFY FAIL effects", "[RayScene] VERIFY FAIL blended"]
-no_log = ["[RayScene] VERIFY PASS"]
+no_log = ["[RayScene] VERIFY PASS water", "[RayScene] VERIFY PASS first-person", "[RayScene] VERIFY PASS shadow-only", "[RayScene] VERIFY PASS effects", "[RayScene] VERIFY PASS blended"]

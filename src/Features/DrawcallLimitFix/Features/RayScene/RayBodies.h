@@ -35,7 +35,7 @@ namespace DCLF::Features::RayScene
 		std::uint32_t dropEvery = 0;  // likewise: the address of every Nth geometry stays 0
 		std::array<float, 3> eye{};
 		TreeWind::Wind wind;
-		bool lateSway = false;           // a test's: the wind of the last frame
+		bool otherWind = false;          // a test's: the wind of another moment
 		std::array<float, 4> lowered{};  // the loaded cells' centre and half extents, which LOD land is lowered in
 	};
 

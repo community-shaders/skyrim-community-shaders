@@ -118,7 +118,7 @@ namespace DCLF::Features::RayScene
 			for (std::size_t i = 1; i < counts.size(); ++i)
 				logger::info("[RayScene] census: refused, {}: {} ({} object LODs)", NameOf(static_cast<Refusal>(i)), counts[i], lodCounts[i]);
 			logger::info("[RayScene] census: {} deformed objects of {} partitions, {} triangles and {} vertices", deformed, deformedParts, deformedTriangles, deformedVertices);
-			for (std::size_t i = 0; i < shares.size(); ++i)
+			for (std::size_t i = 0; i < static_cast<std::size_t>(Surface::Grass); ++i)
 				logger::info("[RayScene] census: {}: {} objects, {} meshes of {} triangles and {:.1f} MB before compaction, {} deformed objects of {} triangles", NameOf(static_cast<Surface>(i)),
 					shares[i].objects, shares[i].keys.size(), shareTriangles[i], shareResult[i] / kMB, shares[i].deformed, shares[i].deformedTriangles);
 			logger::info("[RayScene] census: {} bottom level structures of {} triangles ({} over the instances); {} refused by the driver, {} with an unusable stride", keys.size(),

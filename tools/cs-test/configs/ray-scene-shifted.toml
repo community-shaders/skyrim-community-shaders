@@ -1,0 +1,10 @@
+# A check of the ray scene must be able to fail. The instances are placed one anchor cell off, and no check may pass. Compose it over a scene:
+# native-vulkan+ray-scene-grass+ray-scene-shifted, native-vulkan+ray-scene-tree-lod+ray-scene-shifted.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR = "1"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL"]
+no_log = ["[RayScene] VERIFY PASS"]

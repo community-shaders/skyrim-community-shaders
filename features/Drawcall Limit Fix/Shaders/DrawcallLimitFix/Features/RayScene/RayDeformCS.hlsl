@@ -39,7 +39,7 @@ cbuffer DeformJob : register(b0)
 }
 
 static const uint kDeformLowers = 1u << 0;
-static const uint kDeformLateSway = 1u << 1;
+static const uint kDeformOtherWind = 1u << 1;
 
 // Must match BindlessShading in LightingConstants.h.
 struct ShadingRow
@@ -70,8 +70,7 @@ float Sway(float3 a_position, float a_weight)
 			timers = wind[Tree * 3 + 1].xy;
 		}
 	}
-	const float timer = (Flags & kDeformLateSway) ? timers.y : timers.x;
-	const float2 turns = float2(0.1f, 0.25f) * (params.w * params.y * timer) + dot(a_position, 1.0f);
+	const float2 turns = float2(0.1f, 0.25f) * (params.w * params.y * timers.x) + dot(a_position, 1.0f) + ((Flags & kDeformOtherWind) ? 0.37f : 0.0f);
 	const float2 waves = abs(2.0f * frac(0.5f + turns) - 1.0f);
 	const float2 smoothed = waves * waves * (3.0f - 2.0f * waves);
 	return (smoothed.x + 0.1f * smoothed.y) * params.z * a_weight;

@@ -1,7 +1,7 @@
 // Drawcall Limit Fix. The ray scene's instances: one per object slot, from the rows this frame's depth pass draws with (RayPasses.cpp),
 // and the object's row for the shaders that trace (Common/RayScene.hlsli).
 //
-// Instance i is object slot i. A slot the ray scene does not hold, whose structure is not built yet, or that is hidden, gets no bottom
+// Instance i is object slot i, and names it. A slot the ray scene does not hold, whose structure is not built yet, or that is hidden, gets no bottom
 // level structure, which makes it inactive. So does one that faded out, and a cutout whose texture is not loaded, which the depth pass does not draw either.
 //
 // Fades follow the depth pass's cull (BuildDrawsCS.hlsl, StampFrustum). For a fade root that was in view last frame, FadeStateCS decided
@@ -207,9 +207,11 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		bool fading;
 		const bool fadedOut = FadedOut(row, placement.LodFadeNode.xyz, fading);
 		fading = fading && !fadedOut;
-		const bool shown = placement.Bound.w >= 0.0f && (!fadedOut || (TestFlags & kTestSkipFades));
+		// In first person the frame hides the player's body from every view (kHiddenBoundRadius), also from what decides fades.
+		const bool hidden = placement.Bound.w < 0.0f;
+		const bool shown = hidden || !fadedOut || (TestFlags & kTestSkipFades);
 		const bool cutout = (row.Geometry & kCutout) != 0, seeThrough = (row.Geometry & kSeeThrough) != 0;
-		const uint surface = (row.Geometry >> kSurfaceShift) & 7;
+		const uint kind = (row.Geometry >> kSurfaceShift) & 7, surface = hidden ? kRaySceneSurfaceShadowOnly : kind;
 
 		const Mesh mesh = meshes[geometry];
 		RaySceneObject object;
@@ -224,8 +226,8 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		object.Texcoord = float4(0.0f, 0.0f, 1.0f, 1.0f);
 		object.Texture = object.Sampler = object.Normal = object.NormalSampler = object.Padding = 0;
 		object.Opacity = 1.0f;
-		// A shadow caster has no material.
-		if (surface != kRaySceneSurfaceShadowOnly) {
+		// A shadow caster has no material. The player's hidden body has.
+		if (kind != kRaySceneSurfaceShadowOnly) {
 			DeviceRef material = DeviceRefAdd(MaterialRows, object.Material * kMaterialRowBytes);
 			const uint animated = DeviceLoadUniform(uint, DeviceRefAdd(material, kMaterialRowHeader));
 			if (animated < AnimatedCount)
@@ -233,9 +235,9 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 			object.Texture = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowTextures));
 			object.Sampler = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowSamplers));
 			// PerMaterial of Lighting.hlsl and of Effect.hlsl.
-			if (surface != kRaySceneSurfaceWater)
+			if (kind != kRaySceneSurfaceWater)
 				object.Texcoord = asfloat(DeviceLoad(uint4, DeviceRefAdd(material, (row.Geometry & kEffect) ? 0 : kMaterialRowTexcoord)));
-			if (!(row.Geometry & kEffect) && surface != kRaySceneSurfaceWater) {
+			if (!(row.Geometry & kEffect) && kind != kRaySceneSurfaceWater) {
 				object.Normal = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowTextures + 4));
 				object.NormalSampler = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowSamplers + 4));
 			}
@@ -278,7 +280,7 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 			uint mask = surface != kRaySceneSurfaceSolid ? RayScene_MaskOf(surface) : cutout ? kRaySceneCutout : kRaySceneOpaque;
 			if (TestFlags & kTestSolidSurfaces)
 				mask |= kRaySceneOpaque;
-			instance.IdAndMask = mask << 24;
+			instance.IdAndMask = a_slot | (mask << 24);
 			instance.ContributionAndFlags = flags << 24;
 			instance.Structure = structure;
 			InterlockedAdd(frame[kActiveInstancesWord], 1);

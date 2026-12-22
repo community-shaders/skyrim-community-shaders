@@ -350,7 +350,7 @@ namespace DCLF::Features::RayScene
 				rhi::RayTracingGeometryDesc geometry{};
 				rhi::AccelerationStructureBuildDesc build{};
 				build.destination = run->top;
-				build.inputs = TopInputs(geometry, a_recording.Resolve(a_bindings.instances).GetHandle(), std::max(run->objectCount, 1u));
+				build.inputs = TopInputs(geometry, a_recording.Resolve(a_bindings.instances).GetHandle(), std::max(run->objectCount + run->grass.most + run->treeLod.most, 1u));
 				build.scratch = { a_recording.Resolve(a_bindings.scratch).GetHandle(), 0, run->topScratchBytes };
 				a_recording.Commands().BuildAccelerationStructures(&build, 1);
 				Barrier(a_recording.Commands());

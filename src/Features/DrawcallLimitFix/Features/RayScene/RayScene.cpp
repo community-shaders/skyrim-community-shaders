@@ -66,6 +66,8 @@ namespace DCLF::Features::RayScene
 				a_context.RegisterFeatureObjectBit({ .bit = kFeatureObjectLod, .applies = &IsObjectLodShape });
 			}
 			RegisterSmoke(a_context);
+			RegisterGrass(a_context);
+			RegisterTreeLod(a_context);
 			RegisterStructures(a_context);
 			RegisterPasses(a_context);
 			RegisterAgreement(a_context);

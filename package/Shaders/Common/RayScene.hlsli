@@ -36,6 +36,7 @@ static const uint kRaySceneBlended = 0x08;
 static const uint kRaySceneWater = 0x10;
 static const uint kRaySceneShadowOnly = 0x20;   // the player's body in first person
 static const uint kRaySceneFirstPerson = 0x40;  // placed for the first-person camera, whose field of view is another
+static const uint kRaySceneGrass = 0x80;        // around the eye, as planted: the wind does not move it here. Only with CS_DCLF_RAY_SCENE_GRASS.
 
 // The kinds of surface: Surface in RayEligibility.h.
 static const uint kRaySceneSurfaceSolid = 0;
@@ -44,6 +45,10 @@ static const uint kRaySceneSurfaceEffect = 2;
 static const uint kRaySceneSurfaceWater = 3;
 static const uint kRaySceneSurfaceShadowOnly = 4;
 static const uint kRaySceneSurfaceFirstPerson = 5;
+static const uint kRaySceneSurfaceGrass = 6;
+
+// RaySceneObject::Geometry of grass and of tree LOD: this, and the mesh's slot.
+static const uint kRaySceneGrassGeometry = 0x100000, kRaySceneTreeLodGeometry = 0x200000;
 
 // The instance mask that finds a kind of surface.
 uint RayScene_MaskOf(uint a_surface)
@@ -59,6 +64,8 @@ uint RayScene_MaskOf(uint a_surface)
 		return kRaySceneShadowOnly;
 	case kRaySceneSurfaceFirstPerson:
 		return kRaySceneFirstPerson;
+	case kRaySceneSurfaceGrass:
+		return kRaySceneGrass;
 	default:
 		return kRaySceneAll;
 	}
@@ -121,11 +128,12 @@ static const uint kRaySceneObjectLodLand = 1u << 7;   // the ground of cells tha
 static const uint kRaySceneObjectSurfaceShift = 8;      // 3 bits: kRaySceneSurface*
 static const uint kRaySceneObjectSeeThrough = 1u << 11;  // blended over what is behind it
 static const uint kRaySceneObjectAdds = 1u << 12;        // blended, and it only adds light
+static const uint kRaySceneObjectTreeLod = 1u << 13;     // crossed planes of the tree LOD, for the trees of cells that are not loaded. No wind moves them here.
 uint RayScene_SurfaceKind(RaySceneObject a_object) { return (a_object.Flags >> kRaySceneObjectSurfaceShift) & 7; }
 
 struct RaySceneHit
 {
-	uint Object;     // slot
+	uint Object;     // slot. Of grass and tree LOD, a row that many share, past the object slots (RaySceneFrame::ObjectCount).
 	uint Range;      // of the object's index ranges
 	uint Primitive;  // triangle of that range
 	float2 Bary;     // weights of the triangle's second and third vertex
@@ -274,13 +282,13 @@ bool RayScene_Trace(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, uint a_m
 	query.TraceRayInline(tlas, a_flags, a_mask, a_ray);
 	while (query.Proceed())
 		if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-			RayScene_Covers(a_scene, query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
+			RayScene_Covers(a_scene, query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
 				a_spread * query.CandidateTriangleRayT()))
 			query.CommitNonOpaqueTriangleHit();
 	a_hit = (RaySceneHit)0;
 	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 		return false;
-	a_hit.Object = query.CommittedInstanceIndex();
+	a_hit.Object = query.CommittedInstanceID();
 	a_hit.Range = query.CommittedGeometryIndex();
 	a_hit.Primitive = query.CommittedPrimitiveIndex();
 	a_hit.Bary = query.CommittedTriangleBarycentrics();
@@ -301,7 +309,7 @@ bool RayScene_TraceOpaque(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, ui
 	a_hit = (RaySceneHit)0;
 	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 		return false;
-	a_hit.Object = query.CommittedInstanceIndex();
+	a_hit.Object = query.CommittedInstanceID();
 	a_hit.Range = query.CommittedGeometryIndex();
 	a_hit.Primitive = query.CommittedPrimitiveIndex();
 	a_hit.Bary = query.CommittedTriangleBarycentrics();
@@ -319,7 +327,7 @@ bool RayScene_Occluded(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, uint 
 	query.TraceRayInline(tlas, a_flags, a_mask, a_ray);
 	while (query.Proceed())
 		if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-			RayScene_Covers(a_scene, query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
+			RayScene_Covers(a_scene, query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
 				a_spread * query.CandidateTriangleRayT()))
 			query.CommitNonOpaqueTriangleHit();
 	return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
