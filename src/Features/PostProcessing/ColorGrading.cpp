@@ -1531,6 +1531,33 @@ void ColorGrading::OutputTextures(const Texture2D& colorOutput)
 	DX::ThrowIfFailed(SaveToDDSFile(colorImage.GetImages(), colorImage.GetImageCount(), colorImage.GetMetadata(), DirectX::DDS_FLAGS::DDS_FLAGS_NONE, colorPath.c_str()));
 }
 
+void ColorGrading::CollectPresetFiles(const json& a_settings, std::map<std::string, std::filesystem::path>& a_files) const
+{
+	const std::filesystem::path lutsDir = Util::PathHelpers::kLutsSubdir;
+	for (const auto* setting : { &kDisplayTransformLutSetting, &kFinishingLutSetting }) {
+		const auto value = a_settings.find(setting->settingKey);
+		if (value == a_settings.end() || !SceneBlend::IsValid(*value))
+			continue;
+		for (const auto& state : (*value)["states"]) {
+			const auto& lut = state["value"];
+			const auto it = lut.find("path");
+			if (it == lut.end() || !it->is_string())
+				continue;
+			const auto relative = NormalizeRelativeLutPath(it->get<std::string>());
+			if (relative.empty())
+				continue;
+			const auto source = ResolveLutFilePath(relative);
+			const auto dest = lutsDir / Util::PathHelpers::FromUtf8(relative);
+			std::error_code ec;
+			if (IsSupportedLutExtension(source) && std::filesystem::is_regular_file(source, ec) &&
+				Util::IsPathWithinDirectory(lutsDir, dest))
+				a_files.emplace(Util::PathHelpers::ToGenericUtf8(dest), source);
+			else
+				logger::warn("ColorGrading LUT '{}' cannot be added to a preset: no usable file in a LUTs folder", relative);
+		}
+	}
+}
+
 void ColorGrading::RefreshDiscoveredLuts()
 {
 	discoveredLutPaths.clear();

@@ -395,6 +395,9 @@ public:
 	/** @brief Linear progress in 0..1 eased toward smootherstep by the Ease control. */
 	float EaseTransition(float linear) const;
 
+	/// The period at the current game hour, independent of transition length.
+	static TimeOfDayPeriod GetClockPeriod();
+
 	/// Returns the period the time-of-day blend is in: mid-blend, the outgoing one.
 	static TimeOfDayPeriod GetCurrentPeriod();
 
