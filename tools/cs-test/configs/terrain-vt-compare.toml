@@ -1,0 +1,658 @@
+# Land drawn from Extended Materials' virtual texture must look like land that blends its own layers: every view is shot both ways
+# (the test command emat.terrain-pages switches in the running game) and the pairs are compared (expect.shot_pairs). The views are
+# near ground, ground seen flat to the distance, a slope and land from above, then again after a load of other cells and of another
+# worldspace, whose cells have the same coordinates as Tamriel's. Regions leave out the sky and the LOD land, which blends from its own diffuse
+# without pages. The first-person weapon is on the right. Grass, the relief
+# that only pages have (EnableTerrain, EnableParallax) and the objects' fade into pages (Terrain Blending) are off.
+# terrain-vt-compare-broken is the same with a wrong tile in every fourth page, and must fail.
+# Compose it: native-vulkan+terrain-vt-compare, native-d3d12+terrain-vt-compare.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_EMAT_TERRAIN_VT = "1"
+
+[features]
+ExtendedMaterials = true
+
+[saved_settings."Extended Materials"]
+EnableTerrain = 0
+EnableParallax = 0
+
+[expect]
+reach = "world-ready"
+shots = ["near-pages", "near-direct", "near-east-pages", "near-east-direct", "flat-pages", "flat-direct", "flat-south-pages", "flat-south-direct", "above-pages", "above-direct", "riverwood-near-pages", "riverwood-near-direct", "riverwood-flat-pages", "riverwood-flat-direct", "whiterun-near-pages", "whiterun-near-direct", "whiterun-flat-pages", "whiterun-flat-direct", "back-near-pages", "back-near-direct", "back-flat-pages", "back-flat-direct"]
+
+[expect.shot_pairs.near]
+a = "near-pages"
+b = "near-direct"
+region = [0.0, 0.12, 0.66, 1.0]
+
+[expect.shot_pairs.near-east]
+a = "near-east-pages"
+b = "near-east-direct"
+region = [0.0, 0.12, 0.66, 1.0]
+
+[expect.shot_pairs.flat]
+a = "flat-pages"
+b = "flat-direct"
+region = [0.0, 0.55, 0.66, 1.0]
+
+[expect.shot_pairs.flat-south]
+a = "flat-south-pages"
+b = "flat-south-direct"
+region = [0.0, 0.55, 0.66, 1.0]
+
+[expect.shot_pairs.above]
+a = "above-pages"
+b = "above-direct"
+region = [0.0, 0.12, 0.66, 1.0]
+
+[expect.shot_pairs.riverwood-near]
+a = "riverwood-near-pages"
+b = "riverwood-near-direct"
+region = [0.0, 0.12, 0.66, 1.0]
+
+[expect.shot_pairs.riverwood-flat]
+a = "riverwood-flat-pages"
+b = "riverwood-flat-direct"
+region = [0.0, 0.55, 0.66, 1.0]
+
+[expect.shot_pairs.whiterun-near]
+a = "whiterun-near-pages"
+b = "whiterun-near-direct"
+region = [0.0, 0.12, 0.66, 1.0]
+
+[expect.shot_pairs.whiterun-flat]
+a = "whiterun-flat-pages"
+b = "whiterun-flat-direct"
+region = [0.0, 0.55, 0.66, 1.0]
+
+[expect.shot_pairs.back-near]
+a = "back-near-pages"
+b = "back-near-direct"
+region = [0.0, 0.12, 0.66, 1.0]
+
+[expect.shot_pairs.back-flat]
+a = "back-flat-pages"
+b = "back-flat-direct"
+region = [0.0, 0.55, 0.66, 1.0]
+
+[[steps]]
+at = "world-ready"
+frames = 5
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tg"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "cs-ui"
+arg = "setting TerrainBlending.Enabled=0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "near-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "near-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 50"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "near-east-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "near-east-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "flat-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "flat-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "flat-south-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "flat-south-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.moveto player 0 0 2500"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 55"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "above-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "above-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "riverwood-near-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "riverwood-near-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "riverwood-flat-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "riverwood-flat-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "whiterun-near-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "whiterun-near-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "whiterun-flat-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "whiterun-flat-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "back-near-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "back-near-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "back-flat-pages"
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=direct"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "back-flat-direct"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "emat.terrain-pages=on"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"

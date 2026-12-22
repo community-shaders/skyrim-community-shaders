@@ -222,6 +222,9 @@ The shipped configs:
 | `gpu-block` | Exponential Height Fog's toggles, View Atmosphere's grid, Terrain Blending's Enabled and Screen Space Shadows' Enable changed mid-session (`setting` steps), a shot on the adopting frame (`await = "adopted"`) and one on the next: the GPU settings blocks read the adopted values, so constants and the frame's shape switch together and each pair of shots agrees; compose it, `native-vulkan+gpu-block` |
 | `volumetric-shadows` | coc into Dragonsreach and back out to Whiterun: Volumetric Shadows' client, registered once by a frame revision, stays as it is across the interior's shut gate; compose it, `native-vulkan+volumetric-shadows` |
 | `emat-terrain-vt` | Extended Materials' terrain virtual texture (`CS_EMAT_TERRAIN_VT=1`, off by default): from above, four headings and the ground at the player's feet, each requesting new pages; the port's health line every 600 frames with land logs an error when no feedback came back, no page baked, none baked with loaded land or no draw sampled the texture, which fails the run; compose it, `native-vulkan+emat-terrain-vt`, `native-d3d12+emat-terrain-vt`, `guest+emat-terrain-vt`, `d3d11+emat-terrain-vt` for the reference shots |
+| `terrain-vt-compare` | The same land drawn through the terrain virtual texture's pages and blended directly, near, flat, from above, after a load of other cells and in Whiterun's own worldspace: each pair must match (`expect.shot_pairs`); compose it, `native-vulkan+terrain-vt-compare` |
+| `terrain-vt-compare-broken` | The same with a wrong tile in every fourth page: it must fail |
+| `terrain-vt-cost` | What the terrain virtual texture costs: GPU timer windows and render-thread zones standing, from above and in a short flight; a timing run. Off: `--set 'env.CS_EMAT_TERRAIN_VT="0"'` |
 | `cloud-shadows` | Cloud Shadows under a forced storm, its opacity changed and back, then a coc into Dragonsreach and back: the occlusion copy's client, registered once by a frame revision, stays as it is; compose it, `native-vulkan+cloud-shadows` |
 | `sky-cold-programs` | the save outside Whiterun with `CS_DCLF_PROGRAM_MANIFEST=0`, so the sky's programs build at their first draws in the load's first world frames; the load hold waits for them, and there is no `frame tap error`; compose it, `native-vulkan+sky-cold-programs` |
 
@@ -490,6 +493,18 @@ min_open = 50           # the fewest in view, so a camera looking elsewhere fail
   up to five missing slots.
 
 ### Cut-out objects in a capture
+
+`expect.shot_pairs` fails a passed run when two of its shots that must show the same picture do not: one view drawn two ways,
+switched with a test command in between. The region is cut into 24-pixel cells, and the pair fails when more than `max_off`
+of them (default 0.02) moved by more than `cell_off` (default 12, of 255) in a channel's mean, or when the region's mean moved by
+more than `max_mean` (default 4). `min_off` turns it around, for a pair that must differ:
+
+```toml
+[expect.shot_pairs.near]
+a = "near-pages"
+b = "near-direct"
+region = [0.0, 0.5, 1.0, 1.0]  # left, top, right, bottom as shares of the picture
+```
 
 `expect.capture_cutout` fails a passed run whose newest capture shows alpha-tested objects drawn as solid cards in the
 GPU-driven depth pass (`cstest/capturecutout.py`). The run needs a `capture` step.
