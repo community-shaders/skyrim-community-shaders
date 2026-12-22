@@ -1,0 +1,5 @@
+# Real Rain on with its refractive drops, over another config's rain: native-vulkan+rain+real-rain, guest+rain+real-rain. The
+# shells, gusts and curtains stay off; real-rain-storm turns them on.
+
+[saved_settings."Real Rain"]
+Enable = true
