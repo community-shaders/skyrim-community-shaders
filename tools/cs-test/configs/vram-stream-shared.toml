@@ -1,0 +1,246 @@
+# Texture streaming while another program takes video memory and gives it back, with the driver's own budget: Whiterun at rest and
+# a sample (dclf:tex-stats) every ten seconds for two minutes. Start a program that holds memory after the mark "hold-now" and end
+# it a minute later. The samples and CS-AB-memory.csv (budgetMiB) show whether the target follows. Compose it with a mode:
+# native-vulkan+vram-stream-shared, native-d3d12+vram-stream-shared.
+extends = ["base"]
+
+[run]
+timeout_s = 480
+
+[env]
+CS_AB_PROBE = "1"
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=before"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "hold-now"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-6"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-7"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-9"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-10"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-11"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "rest-12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["before", "after"]

@@ -176,6 +176,8 @@ SKSE_FILES = [
     (re.compile(r"^CommunityShaders-VRAM-\d+\.json$"), "move"),
     # The holder table's census (holders-json), read by expect.holders (holders.py).
     (re.compile(r"^CommunityShaders-Holders-\d+\.json$"), "move"),
+    # The streamed textures' windows (dclf:tex-dump=<name>), read by expect.streaming (streaming.py).
+    (re.compile(r"^texture-[\w-]+\.tsv$"), "move"),
     (re.compile(r"^CommunityShaders-Hang-[\d-]+\.(txt|dmp)$"), "move"),
     # ORG's GPU memory ledger reports (device loss, GPU stall, a fatal finding).
     (re.compile(r"^GpuLedger-\d+\.json$"), "move"),

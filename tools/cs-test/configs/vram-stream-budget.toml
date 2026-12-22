@@ -1,0 +1,182 @@
+# Texture streaming when the video memory budget falls and comes back, as when another application takes memory: Whiterun at
+# rest with a 6 GB card's budget, then with the budget capped to 4608 MiB (vram-budget-limit), then without the cap. In each part
+# a sample (dclf:tex-stats) once use has settled, and one after 900 frames at rest. expect.streaming fails the run when use stays
+# over the target, windows are built at rest, the pull-back does not return, or a texture on screen stays coarser than asked for.
+# Compose it with a mode: native-vulkan+vram-stream-budget, native-d3d12+vram-stream-budget.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_AB_PROBE = "1"
+
+[cs]
+vram_debug = true
+vram_budget_mib = 5376
+
+[org]
+vram_source = "org"
+local_budget_mib = 5376
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=before"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "mark"
+arg = "before-rest"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-budget-limit"
+arg = "4608"
+
+[[steps]]
+at = "previous"
+frames = 1500
+wait = "vram-settled"
+do = "mark"
+arg = "capped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=capped"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "capped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "mark"
+arg = "capped-rest"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-budget-limit"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 1500
+wait = "vram-settled"
+do = "mark"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=after"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "mark"
+arg = "after-rest"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["before", "capped", "after"]
+
+[expect.streaming]
+settled = [1, 2, 5, 6]
+tight = [3, 4]                  # 4608 MiB is less than Whiterun needs beside its textures at an 80% target
+max_over = 64
+max_spilled = 32
+still = [[1, 2], [3, 4], [5, 6]]
+still_windows = 16
+returns = [[2, 6]]
+max_behind = 2                  # a character may have come into view

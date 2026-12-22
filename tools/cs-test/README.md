@@ -167,6 +167,11 @@ The shipped configs:
 | `quality-burst` | XeSS, then FSR, with the quality mode changed many times a few frames apart (new SDK contexts while frames are in flight); compose it, `native-d3d12+quality-burst` |
 | `upscale-quality` | DLSS, FSR and XeSS in turn, each with the quality mode changed through the `setting` step (some on consecutive frames) and shots at qualities 1, 4, 0 and 1 again, time stopped: a ratio change is constants and latched viewports, adopted with no build and no new version; compose it, `native-vulkan+upscale-quality`, `native-d3d12+upscale-quality`, `guest+upscale-quality` |
 | `upscale-quality-vram` | FSR at quality 4, then at 0, two VRAM dumps each (`vram-json`, ORG's allocator as the source): the VRAM cost of display-size render textures; run at a 3840x2160 display, compose it, `native-vulkan+upscale-quality-vram` |
+| `vram-floor` | the video memory a scene needs, by owner: Whiterun, Riverwood and Dragonsreach, a dump at each once use has settled; `python vramfloor.py <run>` prints the table; compose it, `native-vulkan+vram-floor` |
+| `vram-rest` | Whiterun, then Dragonsreach at once and 2400 frames later, dumps and the holder census: what an interior still holds of the land outside; compose it, `native-vulkan+vram-rest` |
+| `vram-stream-budget` | texture streaming on a 6 GB card's budget that falls to 4608 MiB and comes back (`expect.streaming`); compose it, `native-vulkan+vram-stream-budget`, `native-d3d12+vram-stream-budget` |
+| `vram-stream-trips` | texture streaming on a 6 GB card's budget over a flight, five loads and a trip to the main menu (`expect.streaming`); an 8 GB card with `--set org.local_budget_mib=7168 --set cs.vram_budget_mib=7168`; compose it, `native-vulkan+vram-stream-trips`, `native-d3d12+vram-stream-trips` |
+| `vram-stream-shared` | two minutes in Whiterun with a sample every ten seconds, for another program to take video memory by hand after the mark `hold-now`; compose it, `native-vulkan+vram-stream-shared` |
 | `hdr` | HDR Display turned on mid-session (the `hdr` step), shots in HDR with and without the CS menu, then off again; compose it, `native-d3d12+hdr`, `d3d11+hdr` |
 | `fg` | FSR frame generation switched on (the `fg` step), then the CS menu, the pause menu and a coc with it on, driver presents logged; compose it, `guest+fg`, `d3d11+fg` |
 | `native-fg` | `fg` on native Vulkan (`native-vulkan` + `fg`); with HDR, `native-fg+hdr` |
@@ -500,6 +505,20 @@ min_objects = 3      # the fewest objects judged, so a camera looking elsewhere 
 - Cut-out leaves leave holes and ragged edges, so their interior share stays low (0.1 to 0.5 at nwl-leaves' spot); a card
   whose alpha test was lost covers whole triangles and measures over 0.9.
 - The summary adds `cut-out: <solid> of <judged> solid, worst interior <share>`.
+
+`expect.streaming` checks the run's `dclf:tex-stats` samples, numbered from 1, and its `dclf:tex-dump=<name>` files (`cstest/streaming.py`):
+
+```toml
+[expect.streaming]
+settled = [1, 2, 5, 6]   # at most max_over MiB over the target and max_spilled MiB in system memory
+tight = [3, 4]           # the target is out of reach: within the budget itself
+max_over = 64
+max_spilled = 32
+still = [[1, 2]]         # at rest between the two: at most still_windows go up and as many down
+still_windows = 16
+returns = [[2, 6]]       # the later sample is as sharp as the first
+max_behind = 2           # textures on screen coarser than asked for, in every dump
+```
 
 `expect.capture_sections` fails a passed run whose newest capture's `manifest.json` says something else of a section
 (`cstest/capturesections.py`). Each value is the text the section's state starts with. An empty one means the section must not be there.
