@@ -107,7 +107,8 @@ bool PortalProgramRun(ByteAddressBuffer a_programs, uint4 a_entry, uint4 a_entry
 	[loop] for (uint i = 0; i < operators; ++i)
 	{
 		const uint4 record = a_programs.Load4(records + i * kPortalOpBytes);
-		if (record.x == 2u || record.x == 3u) {
+		// Ops 2 and 3 end the program. One compare: after an `||` of equalities AMD's RDNA2 compiler drops the plane test's own check of the op.
+		if ((record.x & ~1u) == 2u) {
 			accepted = accepted || (op == i && record.x == 2u);
 		} else {
 			const bool result = PortalPlaneSetTest(a_programs, sets + record.y * kPortalSetBytes, record.x, a_centre, a_radius);
