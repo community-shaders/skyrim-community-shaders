@@ -183,9 +183,11 @@ PSOut TerrainVTLodBakePS(VSOut input)
 		}
 		[branch] if (total > 0.0)
 		{
-			// As loaded terrain: the vertex colour normalized by its largest channel.
-			vertexColor /= max(max(max(vertexColor.x, vertexColor.y), vertexColor.z), 1e-6);
-			o.albedo = float4(TerrainVT::EncodeAlbedo(blended / total * ColorManagement::SRGBToWorking(vertexColor)), 1);
+			// As loaded terrain: tinted by the vertex colour normalized by its largest channel.
+			float3 albedo = blended / total;
+			if (!SharedData::lodBlendingSettings.DisableTerrainVertexColors)
+				albedo *= ColorManagement::SRGBToWorking(vertexColor / max(max(max(vertexColor.x, vertexColor.y), vertexColor.z), 1e-6));
+			o.albedo = float4(TerrainVT::EncodeAlbedo(albedo), 1);
 			// The layers' heights at HeightScale 1, as the loaded bake stores them (LandscapeHeightWeights).
 			o.height = TerrainVT::EncodeHeight(height / total);
 			// Toksvig, as TerrainVTBakePS: the averaged normal's shortening widens the highlight.
