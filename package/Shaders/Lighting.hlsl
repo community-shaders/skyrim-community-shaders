@@ -2516,7 +2516,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (SharedData::hairSpecularSettings.Enabled) {
 		material.Shininess = SharedData::hairSpecularSettings.HairGlossiness;
 		if (hairHasMeshOptions) {
-			const float roughnessScale = Hair::GetMeshRoughnessScale(LightingEffectParams.y) * (1.0 + 0.3 * hairStrandId);
+			const float roughnessScale = Hair::GetMeshRoughnessScale(SpecularColor.xyz, HasSpecular()) * (1.0 + 0.3 * hairStrandId);
 			if (roughnessScale != 1.0)
 				material.Shininess = Hair::ScaleGlossiness(material.Shininess, roughnessScale);
 		}
