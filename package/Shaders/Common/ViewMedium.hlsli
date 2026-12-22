@@ -47,7 +47,8 @@ namespace ViewMedium
 		ViewAtmosphere::Medium medium = SampleHeightMedium(position, screenUV, samplerState);
 
 #ifdef PHYSICAL_SKY
-		if (!SharedData::physSkyData.enabled || !SharedData::physSkyData.enableVolumetricClouds)
+		// One compare: after an `||` of the two flags AMD's RDNA2 compiler takes `enabled` for false in the rest of the shader.
+		if (min(uint(SharedData::physSkyData.enabled), uint(SharedData::physSkyData.enableVolumetricClouds)) == 0u)
 			return medium;
 		// In render-rectangle pixels, clamped inside it, then over the screen: the cloud targets are the screen's size, BufferDim.
 		const float2 render = SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy;
