@@ -43,7 +43,7 @@ arg = "third"
 at = "previous"
 frames = 120
 do = "call"
-arg = "rayscene.verify=poses:2:60"
+arg = "rayscene.verify=poses:3:60"
 
 [[steps]]
 at = "previous"

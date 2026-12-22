@@ -158,7 +158,7 @@ A pose is compared with the one the positions really have. An object that was la
 
 **The choice is made after the commit.** The upload job computes the frame's rows after the commit, on a worker. So the commit lists the candidates, and the choice runs on the
 upload job's thread once it knows the changes, or in the commit when it knows them already (`FrameValues::AfterValues`). The two passes are recorded when it is made, as the draws are that
-wait for the same job's culls. Nothing waits for it on the render thread. Most often the job knows the changes before the commit asks, so the choice (about 0.13 ms) is made there. It cannot
+wait for the same job's culls. Nothing waits for it on the render thread. Most often the job knows the changes before the commit asks, so the choice (about 0.1 ms in a crowded place) is made there. It cannot
 go to a worker: the next upload writes over the changes it reads, and nothing would hold that upload back. When the upload fails, everything counts as changed.
 
 A structure has one geometry per partition, for the partitions of every LOD level: which level the raster draws is decided on the GPU. When the set of
