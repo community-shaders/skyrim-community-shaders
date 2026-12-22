@@ -69,6 +69,10 @@ namespace DCLF::Schedule
 			"ray-scene.smoke-top",
 			"ray-scene.smoke-trace",
 			"ray-scene.smoke-readback",
+			"ray-scene.build",
+			"ray-scene.instances",
+			"ray-scene.top",
+			"ray-scene.readback",
 			"main-view.z.depth",
 			"reflection/view.build-draws",
 			"reflection/tree-lod.faces-cull",
@@ -97,7 +101,7 @@ namespace DCLF::Schedule
 			"core.z.direct",
 		};
 		// The colour epoch: the build, the sort by pipeline, the decal buckets' sort, the colour draws, then the copy of the texture
-		// feedback they wrote.
+		// feedback they wrote. The ray scene's check reads the depth they leave: a terrain group's blocks are in no depth pass.
 		constexpr std::string_view kMainColour[] = {
 			"core.latched-copies",
 			"core.build-draws",
@@ -109,6 +113,8 @@ namespace DCLF::Schedule
 			"diag.after-colour",
 			"core.direct",
 			"texture-streaming.feedback-readback",
+			"ray-scene.agreement",
+			"ray-scene.agreement-readback",
 		};
 		// The water epochs: the deferred ranges the colour segment culled. Range 0 is the water mask, range 1 the water surface.
 		constexpr std::string_view kWaterMask[] = {

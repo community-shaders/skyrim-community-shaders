@@ -116,6 +116,11 @@ The shipped configs:
 | `ray-scene-off` | `ray-scene`'s run with the ray scene off: any pass, resource or line of it fails the run |
 | `ray-scene-unavailable` | the ray scene asked for where it can't run: one line says why, and nothing of it is made; compose it, `guest+ray-scene-unavailable` |
 | `ray-scene-census` | the ray scene's census in the autoloaded save, Whiterun (outskirts and city), Riverwood and Dragonsreach: counts, triangles and the driver's size estimates |
+| `ray-scene-whiterun`, `ray-scene-dragonsreach` | the ray scene's structures in Whiterun's city and in Dragonsreach: everything eligible is built and compacted, and a ray through every pixel agrees with the depth pass (`rayscene.verify=static`) |
+| `ray-scene-drop`, `ray-scene-shift` | compose after one of those two: every seventh structure left out, or the instances misplaced, which the check must report (`VERIFY FAIL static`) |
+| `ray-scene-trip` | the same check in Whiterun, Riverwood and Whiterun again |
+| `ray-scene-budget` | a 16 MB budget in Whiterun, filled somewhere else first: meshes wait for room, and the near field still agrees (`rayscene.verify=budget`). |
+| `ray-scene-menu` | `vram-menu-return` with the ray scene on: its holder rows must be zero at the main menu |
 | `amd-igpu` | any run on the lab PC's AMD integrated GPU (`CS_TEST_ADAPTER`), at 1280x720 with time limits for a slow GPU; compose it last, `native-vulkan+ray-scene+amd-igpu` |
 | `guest-quick`, `native-quick`, `native-d3d12-quick` || a mode with `quick`'s steps ||
 | `agility-whiterun` | native D3D12's Agility SDK route: DLSS on, a coc into Whiterun, two shots; `native-d3d12+agility-whiterun --set env.CS_ORG_D3D12_SIMULATE=win10` makes the device with the shipped SDK as on Windows 10, `win10-old` checks the fallback to native Vulkan |
@@ -172,6 +177,9 @@ The shipped configs:
 | `capture-cancel-contents` | the same while each section that changes the frame is at work (`screen/`, `mesh/`, `pass-stats.csv`, `gpu timing`); graph modes only, `native-vulkan+capture-cancel-contents` |
 | `capture-page` | the menu on its Diagnostic Capture section, before a capture and with its result; compose it, `native-vulkan+capture-page` |
 | `capture-faults` | a diagnostic capture with sections that throw, never finish or pass their size limit: each is noted in the manifest and the zip is written with the others (`expect.capture_sections`); compose it, `native-vulkan+capture-faults`, `d3d11+capture-faults` |
+| `frame-capture` | one second of a diagnostic capture of a standing character in Whiterun with FSR: the zip's `frame/` for `tools/capture/capture.py`, whose `diff` compares the backends; `native-vulkan+frame-capture`, `native-d3d12+frame-capture` |
+| `frame-capture-old-size` | the same with the deferred composite keeping the size of an earlier upscaling quality: `capture.py summary` must name it; `native-vulkan+frame-capture-old-size` |
+| `frame-capture-tour` | five cells, then a diagnostic capture: `frame/frame.json`'s `logs` and the `[ORG native] recording logs` lines say how much memory the logs of kept recordings take |
 | `dragonsreach-capture` | `dragonsreach-portals`' coc and shot, then a 5 s diagnostic capture: the zip (`CS-Capture-*.zip` in the log folder) holds `portals.txt` with one portal dump, every root's line and the cell's room placements; `guest+dragonsreach-capture`, `native-vulkan+dragonsreach-capture` |
 | `dragonsreach-capture-pan` | coc into Dragonsreach, first person, then an 8 s diagnostic capture with slow and fast pans and a flick in its window: the zip's `portals/` folder has a row per frame (walks, drawn views, roots culled in the drawn view, shadow light candidates and their rooms); `native-vulkan+dragonsreach-capture-pan`, `native-d3d12+dragonsreach-capture-pan` |
 | `bink` | BGS_Logo.bik played through the `bink` step in SDR, then again with HDR on: Bink's client declared on its targets' variables; compose it, `native-vulkan+bink` |

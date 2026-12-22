@@ -475,6 +475,9 @@ namespace SceneRenderer
 			b.posted = {};
 			b.stage = SnapshotBuilder::Stage::Idle;
 			shadowEngine->aheadShadow = {};
+			// The next build starts its payload products without a previous one, so nothing they keep outlives the world.
+			mainRows.products.clear();
+			mainRows.productDirty.MarkEvery();
 			sourceKeepsLeft = true;
 		}
 		// The payload chains keep their last versions' sources, and those the world's draws. They let go once no build is in flight,

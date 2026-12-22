@@ -28,8 +28,12 @@ namespace Diagnostics::Sections
 
 	void InstallHost();
 	void RegisterEnvironment();
+	void RegisterFrameCapture();
 	void RegisterFrames();
 	void RegisterLogs();
 	void RegisterMemory();
 	void RegisterTraces();
+
+	/** @brief Lets go of what a cancelled frame/ still holds of the graphs, once that is safe. Render thread, every Present. */
+	void ReleaseFrameCapture();
 }

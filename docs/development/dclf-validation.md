@@ -358,6 +358,7 @@ The bundle:
 | `features.json` | Every CS feature (loaded, version, disabled) and each DCLF integration's status line. |
 | `settings.json` | The whole CS settings (`State::SaveToJson`). |
 | `loadorder.txt`, `location.json` | The plugins in order; the player's cell, worldspace and position (read on the main thread). |
+| `frame/` | Native only. One whole frame as the GPU got it: every submission, list, pass and command, and the objects they name. See [The capture's frame folder](#the-captures-frame-folder). |
 | `shadows/` | Native only. What the sun's shadows were made from: see [The capture's shadows folder](#the-captures-shadows-folder). |
 | `screen/` | Which screen buffer has the wrong size and which pass made it (`Diagnostics/Screen/`), with the findings first in `summary.txt`; the folder's `README.txt` describes each file. `passes.csv`: every pass of the frame, the areas, viewports, scissors and group counts it was given, and the size each fits. `buffers.csv`: every screen-sized texture, its last writer and its pictures. `before/`: what outlives the frame, with the recordings the player had. `used/`: every buffer after its last write and the composite's inputs, with the stages built again. `size-history.csv`: the session's changes of size and upscaler. Taken with the screenshot, before the timings. |
 | `portals.txt` | In a cell with a portal graph with rooms (interiors). One `CS_DCLF_PORTAL_DUMP` dump, whatever the switch is set to, taken at the window's first walk: `[walk]` holds the walk's lines (start rooms, each portal crossed and why, the occluders, every program against the engine's visibility map, the reached programs' streams, records and plane sets, the shared-node programs, the scene lists by room). `[roots]` holds the next full judge's lines: the summary, an `every root:` line per root, then the sample with chains and the engine's cull path. Each part keeps its first 20,000 (walk) or 40,000 (roots) lines and says how many it left out. `[room placements]` lists the player's cell's room placements from a ring of the last 2,048 placements in interiors with rooms, kept while SceneWriterFramework grants `cell-placement-calls` (the same fields as `CS_DCLF_PORTAL_DUMP=2`'s `room placement` lines, without the callers); it says when the ring is off or has wrapped. With no dump and no placements for the cell (an exterior), the file is left out and the manifest says why. The lines do not go to the log. |
@@ -387,6 +388,9 @@ The bundle:
 | `logs/` | `CommunityShaders.log` (its first 1 MB and last 32 MB), the DXVK logs and device fault dump, `CommunityShaders-DCLF.ini`, `CommunityShaders.env`, and the [hang reports](#hangs) (`.txt` only). |
 
 The text files have the user's profile path replaced with `%USERPROFILE%`.
+
+Start with `python tools/capture/capture.py summary <zip>`. It lists what the capture shows to be wrong and which parts were skipped or
+failed.
 
 Reading a capture:
 
@@ -425,6 +429,44 @@ Reading a capture:
   `lastWriter` (the path that last wrote its fade). `totals.refreshNoMirror` counts the fade refreshes dropped because the mirror
   had no record.
 
+
+#### The capture's frame folder
+
+`frame/` holds the first whole frame after the capture starts, before any other section disturbs one. OpenRenderGraph takes it
+(`OpenRenderGraph/Capture.h`), and `src/Diagnostics/Sections/FrameCapture.cpp` drives that. Kept recordings are not made again for it: every kept
+recording has a compact log of its commands from when it was made (`Render/Capture/CommandLog.h`), in every build. The recordings made for
+one frame are logged only while a capture takes it. The notes come from BasicRHI's front end (`rhi_notes.h`), so both backends give the
+same ones. It holds no contents of textures or GPU-written buffers.
+
+| File | What it holds |
+|---|---|
+| `frame.json` | The backend, the keys (`frame`, `renderFrame`, `snapshot`, `qpc`), the counts, what the record does not have (`dropped`), and how much the logs hold (`logs`). |
+| `sizes.json` | The frame's render and display size and the session's earlier ones. |
+| `submissions.jsonl` | What went to the queues, in order: tickets (a stage's run), submissions with their lists and timeline points, signals, waits, presents, submissions the backend makes by itself (`backend`), and work the log cannot see (`opaque`: vendor libraries). |
+| `recordings.jsonl` | The lists' commands by pass, with the frame and the sizes each recording was made at. A list without a log has `recording: null` in its submission, with the names of its passes when they are known. |
+| `schedule/<epoch>.json` | The stage's schedule (passes, batches, barriers, waits), and for each run the resource behind each of its entries. |
+| `resources.jsonl`, `pipelines.jsonl`, `descriptors.csv` | The objects by handle: names, shapes, memory placement, alias ranges, shader hashes, state, and what each descriptor slot views. A slot written after the frame is marked `rewritten`. |
+| `values.jsonl`, `values.bin` | What the CPU wrote for the stages' runs: latches and gates, with the indirect counts. |
+
+`tools/capture/capture.py` reads it:
+
+```
+python tools/capture/capture.py summary <zip>          what is wrong or missing
+python tools/capture/capture.py passes <zip>           every pass, with its work and the sizes it was given
+python tools/capture/capture.py pass <zip> <name>      one pass: commands, inputs and outputs
+python tools/capture/capture.py resource <zip> <name>  one resource: memory, views and users
+python tools/capture/capture.py diff <zip> <zip>       what two frames do not share, such as one from each backend
+```
+
+`summary` finds a pass that keeps an earlier render size by its areas, groups and push constants. The session must have used that size before,
+and it must not be a fraction of a present one (half the display's, for example).
+
+`NativeState::PresentLocked` and `DescribeForCommands` name the work of vendor libraries. New code that hands a list or a queue to one must name
+it too (`rhi::notes::Opaque`, `org::capture::NoteOpaque`). Each BasicRHI backend calls `rhi::notes::NativeSubmit` where it submits to a
+queue; a submission outside `Queue::Submit` needs a name there. One without a name is counted in `dropped.unknownSubmissions`, and
+`summary` reports it. The cs-test configs are `frame-capture` (the same scene in each native mode,
+for `diff`), `frame-capture-old-size` (a pass that keeps an old size, which `summary` must name) and `frame-capture-tour` (the logs' memory
+after several cells). `ORG_RECORDING_LOG=0` leaves the logs out, to measure what they cost.
 
 #### The capture's mesh folder
 
