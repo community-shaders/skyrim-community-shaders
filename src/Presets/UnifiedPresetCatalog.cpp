@@ -33,6 +33,7 @@
 #include <ranges>
 #include <span>
 #include <stb_image.h>
+#include <stop_token>
 #include <vector>
 
 using json = nlohmann::json;
@@ -704,7 +705,7 @@ void UnifiedPresetCatalog::WaitForConflictScan() const
 
 void UnifiedPresetCatalog::StopConflictScan()
 {
-	conflictScanStop.request_stop();
+	conflictScanWorker.request_stop();
 	WaitForConflictScan();
 }
 
@@ -722,8 +723,10 @@ void UnifiedPresetCatalog::StartConflictScan()
 	for (const auto& pack : packs)
 		if (pack.valid && pack.source == SourceKind::UnifiedPack && pack.HasReplaceablePayload())
 			sources.push_back({ pack.id, pack.rootPath, pack.IsPipelineNeutral() });
-	conflictScanStop = std::stop_source();
-	conflictScan = std::async(std::launch::async, ReadFootprints, std::move(sources), conflictScanStop.get_token()).share();
+	std::packaged_task<PresetActivation::PackFootprints(std::stop_token)> scan(
+		[sources = std::move(sources)](const std::stop_token& stop) { return ReadFootprints(sources, stop); });
+	conflictScan = scan.get_future().share();
+	conflictScanWorker = std::jthread(std::move(scan));
 }
 
 void UnifiedPresetCatalog::PruneEnabledScenePacks()

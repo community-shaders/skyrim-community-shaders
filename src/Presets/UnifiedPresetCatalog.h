@@ -5,8 +5,8 @@
 #include <future>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <stop_token>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 #include <winrt/base.h>
@@ -310,7 +310,8 @@ private:
 	/// Scene packs composed together: activePackId, which owns the pipeline, plus any pipeline-neutral packs.
 	std::vector<std::string> enabledScenePackIds;
 	std::shared_future<PresetActivation::PackFootprints> conflictScan;
-	std::stop_source conflictScanStop;
+	/// A thread rather than std::async, whose future waits forever at process exit once Windows has killed the worker.
+	std::jthread conflictScanWorker;
 	std::vector<std::string> baselinePackIds;
 	/// Default and Baseline-only packs seen before, so each is auto-enabled at most once.
 	std::vector<std::string> defaultPacksSeen;

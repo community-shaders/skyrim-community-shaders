@@ -784,10 +784,12 @@ void PresetsPageRenderer::RenderDetail()
 					Util::AddTooltip(T("menu.presets.nexus_link_tooltip", "Open this preset's Nexus Mods page."));
 				}
 				PresetCompatibility::DrawWarnings(pack->compat, false);
-				const bool conflictsKnown = catalog.IsConflictScanDone();
-				if (conflictsKnown && catalog.ConflictsWithActivePack(pack->id))
+				if (!catalog.IsConflictScanDone()) {
+					if (pack->valid)
+						Util::Text::WrappedSecondary("%s", T("menu.presets.conflict_checking", "Checking for conflicts..."));
+				} else if (catalog.ConflictsWithActivePack(pack->id))
 					Util::Text::WrappedWarning("%s", T("menu.presets.conflict_active", "Cannot be applied: it sets values the active preset sets differently."));
-				else if (conflictsKnown && !catalog.IsScenePackEnabled(pack->id) && !catalog.IsBaselineEnabled(pack->id)) {
+				else if (!catalog.IsScenePackEnabled(pack->id) && !catalog.IsBaselineEnabled(pack->id)) {
 					const auto conflicts = catalog.GetConflictingPacks(pack->id);
 					if (!conflicts.empty()) {
 						Util::Text::WrappedWarning("%s", T("menu.presets.conflict_disabled", "Enabling this preset will disable:"));
