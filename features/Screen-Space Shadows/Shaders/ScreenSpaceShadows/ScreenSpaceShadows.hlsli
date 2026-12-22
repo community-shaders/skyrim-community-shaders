@@ -41,6 +41,14 @@ namespace ScreenSpaceShadows
 		return visibility;
 	}
 
+	/** @brief Self-shadowing for the lights GetLocalContactShadow covers, whose trace has no result on faces turned away from them. Blocks the light a normal map would still catch there; the fade hides the facets of smooth-shaded meshes. 1 while the pass is off. */
+	float GetLocalContactFaceShadow(float3 faceNormal, float3 lightDirection)
+	{
+		uint width, height;
+		LocalContactShadowTexture.GetDimensions(width, height);
+		return width > 0 ? saturate(1.0 + 3.0 * dot(faceNormal, lightDirection)) : 1.0;
+	}
+
 	float2 GetScreenSpaceShadows(float3 screenPosition, float2 uv, float noise)
 	{
 		return ScreenSpaceShadowsTexture.Load(int3(int2(screenPosition.xy), 0)).xy;
