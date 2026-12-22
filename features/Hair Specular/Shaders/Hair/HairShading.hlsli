@@ -12,6 +12,24 @@
 // Needs no Lighting.hlsl types, so any lighting pass can use it.
 namespace Hair
 {
+	// Roughness scale a mesh asks for in Specular Strength, like True PBR's roughness scale: 1.0 is the player's
+	// roughness, 0.1 to 3. The shader gets the strength times the specular colour, which the mesh leaves white, and only
+	// while the Specular flag is on. The game drops that flag past the specular fade distance, and the hair then has
+	// the player's roughness.
+	float GetMeshRoughnessScale(float3 specularColor, bool hasSpecular)
+	{
+		return hasSpecular ? clamp(max(specularColor.x, max(specularColor.y, specularColor.z)), 0.1, 3.0) : 1.0;
+	}
+
+	// Scales the roughness the player's Glossiness setting gives. Marschner keeps to its own 0.01 minimum.
+	float ScaleGlossiness(float glossiness, float roughnessScale)
+	{
+		const float roughness = max(1.0 - saturate(glossiness * 0.01), 0.01);
+		const float marschner = 100.0 * (1.0 - clamp(roughness * roughnessScale, 0.01, 1.0));
+		const float kajiyaKay = glossiness / (roughnessScale * roughnessScale);
+		return SharedData::hairSpecularSettings.HairMode == 1 ? marschner : kajiyaKay;
+	}
+
 	float3 ReorientTangent(float3 T, float3 N)
 	{
 		// Reorient tangent to be orthogonal to normal
