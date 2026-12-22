@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Buffer.h"
+#include "ORGTerrainVT.h"
 #include "TerrainVTCompress.h"
 
 /**
@@ -25,9 +26,9 @@ public:
 	static constexpr uint32_t kBorder = 8;                              // EM_VT_BORDER: absorbs an 8x anisotropic footprint (EM_VT_MAX_ANISO)
 	static constexpr uint32_t kTileTexels = kPageTexels + 2 * kBorder;  // 144
 	static_assert(kTileTexels == TerrainVTCompress::kTileTexels);
-	// 4096 tiles: a 1440p view of open terrain requests about 3000 pages (9216^2 BC3 x 4 slices, 340 MB).
 	static constexpr uint32_t kTilesX = 64;  // EM_VT_TILES
-	static constexpr uint32_t kTilesY = 64;  // EM_VT_TILES
+	/// D3D11's rows, and the most the graph's pool has (ORGTerrainVT::TileRows). A 1440p view of open terrain requests about 3000 pages.
+	static constexpr uint32_t kTilesY = 64;
 	static constexpr uint32_t kTableSize = 64;
 	static constexpr uint32_t kSlices = TerrainVTCompress::kSlices;
 	/// Mip 0 texel, world units.
@@ -44,8 +45,8 @@ public:
 	static constexpr uint32_t kSamplerSlot = 7;
 	static constexpr uint32_t kFeedbackDownscale = 8;
 
-	/// Request buffer layout in uints: 4 header, kMips x 128 bitmap words, kMips x int2 window origins.
-	static constexpr uint32_t kHeaderUints = 4;
+	/// Request buffer layout in uints: 8 header, kMips x 128 bitmap words, kMips x int2 window origins.
+	static constexpr uint32_t kHeaderUints = 8;
 	static constexpr uint32_t kBitmapUints = kTableSize * kTableSize / 32;
 	static constexpr uint32_t kOriginsOffset = kHeaderUints + kMips * kBitmapUints;
 	static constexpr uint32_t kRequestUints = kOriginsOffset + kMips * 2;
@@ -90,10 +91,10 @@ public:
 	void SetupResources();
 
 	/**
-	 * @brief In graph mode, in place of SetupResources: keeps the residency here and leaves the GPU side to ORGTerrainVT, which
-	 * takes the page table rows, bakes the pages and returns the feedback. ORGTerrainVT must be set up.
+	 * @brief In graph mode, in place of SetupResources: keeps the residency here, for TerrainPages' lane, which owns it from then on. The page
+	 * table's changes go to a_writes.
 	 */
-	void SetupGraph();
+	void SetupGraph(ORGTerrainVT::Writes& a_writes, uint32_t a_tileRows);
 
 	/** @brief Drops the feedback shader (it recompiles in the background) and evicts every page. */
 	void ClearShaderCache();
@@ -106,7 +107,7 @@ public:
 
 	/**
 	 * @brief Reads back a finished feedback frame and updates residency and the bake queue.
-	 * @note Render thread, early in the frame, before TakeBakes. Evicts everything when the worldspace changes.
+	 * @note D3D11, early in the frame, before TakeBakes. Evicts everything when the worldspace changes.
 	 */
 	void Update();
 
@@ -123,7 +124,7 @@ public:
 	 * budget. Their tiles are reserved. A page `bakeable` refuses stays requested without taking budget or a
 	 * tile, and returns on a later frame; selection stops when no tile can be freed.
 	 */
-	std::vector<Page> TakeBakes(const std::function<bool(const Page&)>& bakeable);
+	std::vector<Page> TakeBakes(float2 eye, const std::function<bool(const Page&)>& bakeable);
 
 	/**
 	 * @brief Binds the scratch tile's render targets and a kTileTexels viewport.
@@ -139,10 +140,16 @@ public:
 	 */
 	void FinishPage(const Page& page, bool complete = true);
 
+	/** @brief `page`'s place in the page table: its slice is its mip. */
+	static uint32_t EntryX(const Page& page) { return static_cast<uint32_t>(page.x) & (kTableSize - 1); }
+	static uint32_t EntryY(const Page& page) { return static_cast<uint32_t>(page.y) & (kTableSize - 1); }
+	/** @brief The entry that shows `page` from its tile. */
+	static uint32_t Entry(const Page& page);
+
 	/** @brief True when `page` already shows from some tile, complete or not. */
 	bool Published(const Page& page);
 
-	/** @brief Sends the page-table changes on: to the GPU, or in graph mode to ORGTerrainVT's next upload. */
+	/** @brief Sends the page-table changes on: to the GPU, or in graph mode to the writes of SetupGraph. */
 	void FlushPageTable()
 	{
 		if (dirtyMips)
@@ -161,6 +168,15 @@ public:
 	/** @brief Evicts every resident page and drops the bake queue. */
 	void InvalidateAll();
 
+	/** @brief InvalidateAll, and sends the whole page table again: the GPU's no longer matches. */
+	void ResetTable();
+
+	/** @brief Replaces the request set with a readback's kRequestUints words. */
+	void DecodeRequests(const uint32_t* data);
+
+	/** @brief Starts a new window of the counters, with the last one in `shown`. */
+	void CloseWindow();
+
 	/** @brief Binds the page table, pool and sampler to the pixel shader; nulls when disabled. */
 	void Bind(ID3D11DeviceContext* context);
 
@@ -171,6 +187,11 @@ public:
 				 allEvicted = 0, entriesCleared = 0, finished = 0, incomplete = 0, skipped = 0, cellChanges = 0, lodUploads = 0;
 		uint32_t pending = 0, tilesUsed = 0, tilesReady = 0;  // at the end of the window
 		std::array<uint32_t, 12> requestedPerMip{};           // last readback, ready pages included
+		uint32_t firstShown = 0;                              // finished pages that showed nothing before
+		uint32_t blocks = 0, directBlocks = 0, coarseBlocks = 0;  // feedback blocks: all, without a page, with a coarser one
+		// At the end of the window, over its firstShown: from the first request to the bake, milliseconds. And the pool's size.
+		float delayMedian = 0.0f, delayP95 = 0.0f, delayMax = 0.0f;
+		uint32_t tileCount = 0;
 	} counters, shown;
 
 private:
@@ -185,17 +206,13 @@ private:
 	using ShaderFuture = std::shared_future<ID3D11DeviceChild*>;
 
 	static uint64_t Key(uint32_t mip, int32_t x, int32_t y);
-	static uint32_t Entry(const Page& page);
 	uint32_t* TableEntry(const Page& page);
 
 	/** @brief Starts the feedback compile; true once ready. Sets shaderFailed on failure. */
 	bool FeedbackShaderReady();
 
-	/** @brief Decodes the newest readable staging buffer, or ORGTerrainVT's newest readback, into the request set. */
+	/** @brief Decodes the newest readable staging buffer into the request set. */
 	void ReadbackFeedback();
-
-	/** @brief Replaces the request set with a readback's kRequestUints words. */
-	void DecodeRequests(const uint32_t* data);
 
 	/** @brief Frees a tile: clears its page-table entry when it still points there. */
 	void Evict(uint32_t tileIndex);
@@ -218,6 +235,7 @@ private:
 	ShaderFuture feedbackCS;
 	bool enabled = false;
 	bool graph = false;
+	ORGTerrainVT::Writes* writes = nullptr;  // graph mode
 	/** Written on the render thread, read by shader compile workers through Enabled(). */
 	std::atomic<bool> shaderFailed = false;
 
@@ -228,6 +246,8 @@ private:
 	std::unordered_map<uint64_t, uint32_t> resident;  // page key -> tile index
 	std::vector<Page> pending;                        // requested, not baked, from the latest readback
 	uint32_t readbackSerial = 0;
+	std::unordered_map<uint64_t, std::chrono::steady_clock::time_point> asked;  // pages without a published tile, and when first requested
+	std::vector<float> delays;                                                  // of the window's firstShown
 
 	struct ReadbackSlot
 	{

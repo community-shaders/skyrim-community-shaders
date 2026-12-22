@@ -103,6 +103,8 @@ namespace DCLF::Features
 			Integrations::ExtendedMaterials::kPageTableRegister,
 			Integrations::ExtendedMaterials::kLodDataRegister,
 			Integrations::ExtendedMaterials::kPoolRegister,
+			Integrations::ExtendedMaterials::kAlbedoRegister,
+			Integrations::ExtendedMaterials::kHeightRegister,
 			Integrations::ExtendedMaterials::kLodConstantsRegister,
 			Integrations::DynamicCubemaps::kReflectionsRegister,
 			Integrations::DynamicCubemaps::kEnvironmentRegister,

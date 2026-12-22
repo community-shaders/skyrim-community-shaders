@@ -2,22 +2,23 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <deque>
-#include <mutex>
+#include <functional>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
 #include <vector>
 
 #include "Buffer.h"
+#include "ORGTerrainVT.h"
+#include "RenderGraph/Async/EventQueue.h"
+#include "RenderGraph/Async/Lanes.h"
 
 /**
  * @brief LAND layers and heights of a toroidal window of cells around the camera, which the RVT bakes under LOD
- * land (TerrainVTLodBake.ps.hlsl) and objects blend into the ground by (ExtendedMaterialsLodTerrain.hlsli). A worker
- * reads LAND and decodes layers to 256^2; the render thread uploads.
+ * land (TerrainVTLodBake.ps.hlsl) and objects blend into the ground by (ExtendedMaterialsLodTerrain.hlsli). A lane on the
+ * blocking threads reads LAND and decodes layers to 256^2. Everything else is the owner's: the render thread on D3D11, TerrainPages' lane on the graph.
  */
 class LodTerrain
 {
@@ -29,30 +30,48 @@ public:
 	static constexpr uint32_t kPaletteSize = 128;
 	static constexpr uint32_t kPaletteResolution = 256;
 	static constexpr uint32_t kPaletteMips = 9;
+	/// BC3: the diffuse alpha is a height and the normal's a gloss, which both need its alpha block.
+	static constexpr DXGI_FORMAT kPaletteFormat = DXGI_FORMAT_BC3_UNORM;
 	/// Array slices per palette slice: the layer's diffuse, then its normal map.
 	static constexpr uint32_t kPaletteLayers = 2;
 	static constexpr uint32_t kDataSlot = 27;
 	static constexpr uint32_t kPaletteSlot = 28;
 	static constexpr uint32_t kConstantSlot = 13;
-	/// Finished worker jobs uploaded a frame: cells are 20 KB, palette slices 700 KB.
+	/// Finished jobs uploaded an update: cells are 20 KB, palette slices 175 KB.
 	static constexpr uint32_t kCellUploadsPerFrame = 16;
-	static constexpr uint32_t kPaletteUploadsPerFrame = 1;
+	static constexpr uint32_t kPaletteUploadsPerFrame = 2;
+	/// Cells the reading lane has at a time. The rest wait here, so other blocking work gets its turn and a window move drops them.
+	static constexpr uint32_t kLoadsInFlight = 8;
 	/// Camera distance in cells from the window centre that moves the window.
 	static constexpr int32_t kRecentreCells = 4;
 
-	~LodTerrain();
-
-	/** @brief Creates the data texture, the palette, the constant buffer, and starts the worker. */
+	/** @brief Creates the data texture, the palette, the constant buffer, and starts the reading lane. */
 	void SetupResources();
 
 	/**
-	 * @brief In graph mode, in place of SetupResources: starts the worker, and sends every write to ORGTerrainVT, which holds the
-	 * data, the palette and the constants. ORGTerrainVT must be set up.
+	 * @brief In graph mode, in place of SetupResources: starts the reading lane, and sends the data and the palette to
+	 * a_writes and the constants to a_constants. a_wake runs on that lane when
+	 * a result is in.
 	 */
-	void SetupGraph();
+	void SetupGraph(ORGTerrainVT::Writes& a_writes, ORGTerrainVT::Writes& a_constants, std::function<void()> a_wake);
 
-	/** @brief Moves the window with the camera, queues the cells it gains, uploads finished work. Render thread, once a frame. */
-	void Update();
+	/** @brief What the window follows. */
+	struct View
+	{
+		RE::TESWorldSpace* worldSpace = nullptr;  // CurrentLandWorldSpace()
+		uint64_t world = 0;                       // moves with every change of worldSpace, also when it comes back
+		float3 eye{};
+		bool heightBlending = false;
+	};
+
+	/** @brief The render thread's view now. a_world is the caller's count of worldspace changes. */
+	static View CurrentView(uint64_t a_world);
+
+	/** @brief Moves the window with the camera, queues the cells it gains, uploads finished work. The owner, once a frame. */
+	void Update(const View& a_view);
+
+	/** @brief Hands the reading lane its next cells and collects its results, without uploading them. The owner. */
+	void Pump();
 
 	/**
 	 * @brief The worldspace whose LAND the player's exterior cell uses (parents that share land data), or null indoors. In graph
@@ -120,7 +139,7 @@ private:
 	};
 	using Request = std::variant<LoadRequest, ReleaseRequest, ResetRequest>;
 
-	/// A palette slice to upload: per palette layer, kPaletteMips mips of RGBA8, largest first.
+	/// A palette slice to upload: per palette layer, kPaletteMips mips of kPaletteFormat blocks, largest first.
 	struct PaletteJob
 	{
 		uint32_t slice;
@@ -165,7 +184,7 @@ private:
 
 	enum class CellState
 	{
-		Requested,
+		Waiting,  // for the reading lane, or on it
 		Loaded,
 	};
 	struct CellEntry
@@ -174,7 +193,10 @@ private:
 		CellState state;
 	};
 
-	void WorkerLoop(std::stop_token stop);
+	/** @brief The reading lane's work on one request. */
+	void Run(Request& a_request);
+	void StartLane();
+	void Finish(Job a_job);
 	bool ReadLand(RE::TESWorldSpace* worldSpace, int32_t x, int32_t y, LandRecord& out);
 	uint8_t AcquireLayer(RE::FormID landTexture, std::vector<uint8_t>& acquired);
 	void Release(uint64_t id);
@@ -183,7 +205,7 @@ private:
 	void Post(Request request);
 	void Upload(PaletteJob& job);
 	void Upload(CellJob& job);
-	/** @brief Resets every data slot to unloaded: zero layer weights and the no-heights sentinel. */
+	/** @brief Makes every data slot unreadable: a key no cell has. */
 	void ClearData();
 	/** @brief Resets cell (x, y)'s data slot to unloaded. */
 	void ClearSlot(int32_t x, int32_t y);
@@ -198,8 +220,11 @@ private:
 	std::unique_ptr<ConstantBuffer> cb;
 	// Graph mode: ORGTerrainVT holds the GPU side.
 	bool graph = false;
+	ORGTerrainVT::Writes *writes = nullptr, *constantWrites = nullptr;
+	std::function<void()> wake;
 
-	// Render thread.
+	// The owner's.
+	uint64_t world = 0;
 	RE::TESWorldSpace* worldSpace = nullptr;
 	int32_t corner[2]{};
 	bool placed = false;
@@ -207,14 +232,14 @@ private:
 	std::unordered_map<uint32_t, CellEntry> cells;
 	std::vector<std::pair<int32_t, int32_t>> uploadedCells;
 	WindowCB cbData{};
+	std::deque<LoadRequest> waiting;  // cells to read, nearest first
+	std::deque<Job> ready;            // results to upload, in order
+	uint32_t inFlight = 0;
 
-	// Shared with the worker.
-	std::mutex mutex;
-	std::condition_variable_any wake;
-	std::deque<Request> requests;
-	std::deque<Job> jobs;
+	// From the reading lane to the owner. A cell's palette slices come before the cell.
+	RenderGraph::Frame::EventQueue<Job, 256> results;
 
-	// Worker only.
+	// The reading lane's.
 	RE::TESWorldSpace* workerWorldSpace = nullptr;
 	std::unordered_map<RE::TESFile*, RE::TESFile*> duplicates;
 	std::array<uint32_t, kPaletteSize> paletteRefs{};
@@ -224,5 +249,6 @@ private:
 
 	std::unordered_map<uint64_t, std::vector<uint8_t>> cellRefs;
 
-	std::jthread worker;
+	// Last: it stops before what it uses goes.
+	std::unique_ptr<RenderGraph::Frame::JobLane<Request>> lane;
 };

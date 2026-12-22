@@ -19,16 +19,21 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
 #include "Snapshot/Holders.h"
+#include "TruePBR.h"
 #include "Utils/Switches.h"
+#include "Utils/Zones.h"
 
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
 #include <Render/RunReadback.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 
+#include <DirectXTex.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <mutex>
@@ -50,6 +55,11 @@ namespace
 	constexpr std::uint32_t kBlocks = kTile / 4;
 	static_assert(kMaxBakes == TerrainVT::kMaxBakesPerFrame);
 	static_assert(kSlices == 4, "the bake draws one target per slice and the encoder reads four scratch textures");
+	// The pool: albedo as BC1, its alpha a layer's coverage, which is all or nothing. Normals and RMAOS as BC3 slices. Height as BC4.
+	// The encoder writes the BC3 blocks to one texture and the 8-byte ones to another, in these slices.
+	constexpr std::uint32_t kAlbedoSmallSlice = 0;
+	constexpr std::uint32_t kHeightSmallSlice = 1;
+	constexpr std::uint32_t kPoolSlices = 2;  // with TruePBR land, else only the normals
 
 	// The bake's gate: one draw entry per page, then the encoder.
 	constexpr std::uint32_t kEncodeEntry = kMaxBakes;
@@ -87,7 +97,7 @@ namespace
 	struct CompressBlock
 	{
 		ShaderBindings::Handle scratch[kSlices];
-		ShaderBindings::Handle blocks;
+		ShaderBindings::Handle blocks, smallBlocks;
 		ShaderBindings::Handle land;
 		ShaderBindings::Latch tiles;
 	};
@@ -108,27 +118,10 @@ namespace
 		ShaderBindings::Handle depth, requests, pageTable;
 	};
 
-	/** @brief One box of one subresource, tightly packed, for the next upload. */
-	struct PendingWrite
-	{
-		ORGTerrainVT::Target target;
-		std::uint32_t mip, slice, x, y, width, height, texelBytes;
-		std::vector<std::byte> bytes;
-	};
-
-	/** @brief A run's uploads: its staging region and where each write sits in it. */
+	/** @brief The uploads of a run, in order. */
 	struct UploadFrame
 	{
-		struct Copy
-		{
-			ORGTerrainVT::Target target;
-			std::uint32_t mip, slice, x, y, width, height, rowPitch;
-			std::uint64_t offset;
-		};
-		RenderGraph::Staging staging;
-		std::vector<Copy> copies;
-		std::uint64_t constantsOffset = 0;
-		std::uint32_t constantsBytes = 0;
+		std::vector<std::shared_ptr<const ORGTerrainVT::Upload>> uploads;
 	};
 
 	/** @brief A run's pool copies: the pages its encoder wrote, in tile order. */
@@ -144,7 +137,7 @@ struct ORGTerrainVT::Impl
 	RenderGraph::Programs::Fixed<ComputeProgram> compress, feedback, clearRequests;
 	org::OwnedDescriptorBinding bakeSampler;
 
-	std::unique_ptr<GraphResources::Texture2D> pool, pageTable, lodData, palette, blocks, land;
+	std::unique_ptr<GraphResources::Texture2D> poolAlbedo, pool, poolHeight, pageTable, lodData, palette, blocks, smallBlocks, land;
 	std::array<std::unique_ptr<GraphResources::Texture2D>, kSlices> scratch;
 	std::unique_ptr<GraphResources::StructuredBuffer> lodConstants, requests;
 
@@ -156,11 +149,8 @@ struct ORGTerrainVT::Impl
 
 	RenderGraph::Frame::DeclaredClient bakeClient, feedbackClient;
 
-	// Render thread: written between frames, taken by the commits.
-	std::vector<PendingWrite> writes;
-	std::vector<std::byte> constants;
-	bool constantsDirty = false;
-	std::vector<Bake> bakes;
+	// Render thread.
+	WorkSource source = nullptr;
 	bool feedbackOn = false;
 
 	// Render thread. Stamps of the runs whose feedback ran, and the first stamp a readback may come from.
@@ -194,12 +184,7 @@ namespace
 		.count = &GraphTextureCount,
 		.limit = "fixed",
 		.maxItems = 1,
-		.holds = "the terrain virtual texture's pool, page table and land target, and LOD terrain's data, palette and constants on the render graph" });
-
-	std::uint32_t TexelBytes(ORGTerrainVT::Target a_target)
-	{
-		return a_target == ORGTerrainVT::Target::LodData ? 16u : 4u;
-	}
+		.holds = "the terrain virtual texture's pools, page table and land target, and LOD terrain's data, palette and constants on the render graph" });
 
 	struct UploadBindings
 	{
@@ -237,14 +222,21 @@ namespace
 		static void Record(const UploadBindings& a_bindings, const UploadPassFrame& a_pass, org::PassRecordContext& a_recording)
 		{
 			const auto frame = a_pass.slots->Take(a_recording.Run());
-			if (!frame || !frame->staging)
+			if (!frame)
 				return;
-			// The staging region stays until this recording's GPU work retires.
+			// The staging regions stay until this recording's GPU work retires.
 			a_recording.Retain(frame);
+			for (const auto& upload : frame->uploads)
+				RecordUpload(a_bindings, *upload, a_recording);
+		}
+
+	private:
+		static void RecordUpload(const UploadBindings& a_bindings, const ORGTerrainVT::Upload& a_upload, org::PassRecordContext& a_recording)
+		{
 			auto& commands = a_recording.Commands();
-			const auto buffer = frame->staging->buffer->GetAPIResource().GetHandle();
-			const auto base = frame->staging->offset;
-			for (const auto& copy : frame->copies) {
+			const auto buffer = a_upload.staging->buffer->GetAPIResource().GetHandle();
+			const auto base = a_upload.staging->offset;
+			for (const auto& copy : a_upload.copies) {
 				const auto& token = copy.target == ORGTerrainVT::Target::PageTable ? a_bindings.pageTable :
 				                    copy.target == ORGTerrainVT::Target::LodData   ? a_bindings.lodData :
 				                                                                     a_bindings.palette;
@@ -258,23 +250,23 @@ namespace
 				footprint.footprint = { base + copy.offset, copy.rowPitch, copy.width, copy.height, 1 };
 				commands.CopyBufferToTexture(footprint);
 			}
-			if (frame->constantsBytes)
-				commands.CopyBufferRegion(a_recording.Resolve(a_bindings.lodConstants).GetHandle(), 0, buffer, base + frame->constantsOffset, frame->constantsBytes);
+			if (a_upload.constantsBytes)
+				commands.CopyBufferRegion(a_recording.Resolve(a_bindings.lodConstants).GetHandle(), 0, buffer, base + a_upload.constantsOffset, a_upload.constantsBytes);
 		}
 
-	private:
 		std::shared_ptr<org::Resource> pageTable, lodData, palette, lodConstants;
 		std::shared_ptr<const RenderGraph::RunSlots<UploadFrame>> slots;
 	};
 
 	struct PoolBindings
 	{
-		org::ResourceBindingToken blocks, pool;
+		org::ResourceBindingToken blocks, smallBlocks, albedo, pool, height;
 	};
 
 	struct PoolPassFrame
 	{
 		std::shared_ptr<const RenderGraph::RunSlots<PoolFrame>> slots;
+		std::uint32_t slices = 0;
 	};
 
 	/** @brief Copies each encoded page from the block row into its pool tile, one copy per slice. An empty slot copies nothing. */
@@ -282,17 +274,18 @@ namespace
 	{
 	public:
 		explicit PoolCopyPass(const Impl& a_impl) :
-			blocks(a_impl.blocks->Graph()), pool(a_impl.pool->Graph()), slots(a_impl.poolSlots) {}
+			blocks(a_impl.blocks->Graph()), smallBlocks(a_impl.smallBlocks->Graph()), albedo(a_impl.poolAlbedo->Graph()), pool(a_impl.pool->Graph()),
+			height(a_impl.poolHeight->Graph()), slots(a_impl.poolSlots), slices(a_impl.pool->Desc().ArraySize) {}
 
 		PoolBindings Declare(org::PassBuilder& a_builder)
 		{
 			a_builder.PreferQueue(org::QueueKind::Graphics);
-			return { a_builder.CopySource(blocks), a_builder.CopyDestination(pool) };
+			return { a_builder.CopySource(blocks), a_builder.CopySource(smallBlocks), a_builder.CopyDestination(albedo), a_builder.CopyDestination(pool), a_builder.CopyDestination(height) };
 		}
 
 		void Revision(std::vector<std::uint64_t>&) const {}
 
-		PoolPassFrame Prepare(const PoolBindings&, const org::PassPrepareContext&) const { return { slots }; }
+		PoolPassFrame Prepare(const PoolBindings&, const org::PassPrepareContext&) const { return { slots, slices }; }
 
 		static constexpr bool kRecordOnWorker = true;
 
@@ -303,73 +296,51 @@ namespace
 				return;
 			auto& commands = a_recording.Commands();
 			const auto source = a_recording.Resolve(a_bindings.blocks).GetHandle();
+			const auto smallSource = a_recording.Resolve(a_bindings.smallBlocks).GetHandle();
 			const auto target = a_recording.Resolve(a_bindings.pool).GetHandle();
+			const auto albedo = a_recording.Resolve(a_bindings.albedo).GetHandle();
+			const auto height = a_recording.Resolve(a_bindings.height).GetHandle();
 			for (const auto& bake : frame->bakes) {
-				for (std::uint32_t slice = 0; slice < kSlices; ++slice) {
-					// A block texel holds the 4x4 texels it encodes: the source box is in blocks, the destination in texels.
-					commands.CopyTextureRegion({ .texture = target, .mip = 0, .arraySlice = slice, .x = bake.tileX * kTile, .y = bake.tileY * kTile },
-						{ .texture = source, .mip = 0, .arraySlice = slice, .x = bake.scratch * kBlocks, .y = 0, .width = kBlocks, .height = kBlocks });
-				}
+				// A block texel holds the 4x4 texels it encodes: the source box is in blocks, the destination in texels.
+				const auto copy = [&](rhi::ResourceHandle a_to, std::uint32_t a_toSlice, rhi::ResourceHandle a_from, std::uint32_t a_fromSlice) {
+					commands.CopyTextureRegion({ .texture = a_to, .mip = 0, .arraySlice = a_toSlice, .x = bake.tileX * kTile, .y = bake.tileY * kTile },
+						{ .texture = a_from, .mip = 0, .arraySlice = a_fromSlice, .x = bake.scratch * kBlocks, .y = 0, .width = kBlocks, .height = kBlocks });
+				};
+				copy(albedo, 0, smallSource, kAlbedoSmallSlice);
+				copy(height, 0, smallSource, kHeightSmallSlice);
+				for (std::uint32_t slice = 0; slice < a_pass.slices; ++slice)
+					copy(target, slice, source, slice);
 			}
 		}
 
 	private:
-		std::shared_ptr<org::Resource> blocks, pool;
+		std::shared_ptr<org::Resource> blocks, smallBlocks, albedo, pool, height;
 		std::shared_ptr<const RenderGraph::RunSlots<PoolFrame>> slots;
+		std::uint32_t slices;
 	};
-
-	/** @brief Moves the pending writes and constants into a staging region for this run's upload pass. */
-	void StageUploads(Impl& a_impl, const org::RunRef& a_run)
-	{
-		if (a_impl.writes.empty() && !a_impl.constantsDirty) {
-			a_impl.uploadSlots->Store(a_run, nullptr);
-			return;
-		}
-		auto frame = std::make_shared<UploadFrame>();
-		std::uint64_t total = 0;
-		for (const auto& write : a_impl.writes) {
-			const auto rowPitch = static_cast<std::uint32_t>(Align(static_cast<std::uint64_t>(write.width) * write.texelBytes, kRowAlign));
-			total = Align(total, kOffsetAlign);
-			frame->copies.push_back({ write.target, write.mip, write.slice, write.x, write.y, write.width, write.height, rowPitch, total });
-			total += static_cast<std::uint64_t>(rowPitch) * write.height;
-		}
-		if (a_impl.constantsDirty) {
-			total = Align(total, kOffsetAlign);
-			frame->constantsOffset = total;
-			frame->constantsBytes = static_cast<std::uint32_t>(a_impl.constants.size());
-			total += a_impl.constants.size();
-		}
-		frame->staging = RenderGraph::AcquireStaging("Extended Materials terrain virtual texture", total);
-		std::byte* mapped = frame->staging->mapped;
-		for (std::size_t i = 0; i < a_impl.writes.size(); ++i) {
-			const auto& write = a_impl.writes[i];
-			const auto& copy = frame->copies[i];
-			const std::size_t row = static_cast<std::size_t>(write.width) * write.texelBytes;
-			for (std::uint32_t y = 0; y < write.height; ++y)
-				std::memcpy(mapped + copy.offset + static_cast<std::size_t>(copy.rowPitch) * y, write.bytes.data() + row * y, row);
-		}
-		if (a_impl.constantsDirty)
-			std::memcpy(mapped + frame->constantsOffset, a_impl.constants.data(), a_impl.constants.size());
-		a_impl.writes.clear();
-		a_impl.constantsDirty = false;
-		a_impl.uploadSlots->Store(a_run, std::move(frame));
-	}
 
 	/** @brief This run's uploads, its pages' latch regions and gate entries, and its pool copies. */
 	void CommitBakes(Impl& a_impl)
 	{
+		DCLF_ZONE("CS.TerrainVT.Commit");
 		const org::RunRef run = RenderGraph::RunGate::Current();
-		StageUploads(a_impl, run);
-		const auto count = static_cast<std::uint32_t>((std::min)(a_impl.bakes.size(), static_cast<std::size_t>(kMaxBakes)));
+		auto work = a_impl.source ? a_impl.source() : ORGTerrainVT::Work{};
+		a_impl.uploadSlots->Store(run, work.uploads.empty() ? nullptr : std::make_shared<UploadFrame>(std::move(work.uploads)));
+		const auto count = static_cast<std::uint32_t>(work.bakes.size());
+		if (count > kMaxBakes)
+			RenderGraph::Fatal(ORGTerrainVT::kName, std::format("a run bakes {} pages", count));
 		if (!count) {
 			a_impl.poolSlots->Store(run, nullptr);
 			return;
 		}
 		std::array<LodBakePage, kMaxBakes> pages{};
 		CompressTiles tiles;
-		std::uint32_t used = 0;
+		std::uint32_t used = 0, taken = 0;
 		for (std::uint32_t i = 0; i < count; ++i) {
-			const auto& bake = a_impl.bakes[i];
+			const auto& bake = work.bakes[i];
+			if (bake.scratch >= kMaxBakes || (taken >> bake.scratch) & 1)
+				RenderGraph::Fatal(ORGTerrainVT::kName, std::format("a page takes scratch tile {}, which is past the row or another page's", bake.scratch));
+			taken |= 1u << bake.scratch;
 			pages[bake.scratch] = { { bake.minX, bake.minY, bake.side, bake.side }, { static_cast<float>(bake.scratch * kTile), 0.0f, 0.0f, 0.0f } };
 			a_impl.bakeGate->OpenDraw(bake.scratch);
 			tiles.land |= bake.land ? 1u << bake.scratch : 0u;
@@ -382,10 +353,7 @@ namespace
 		a_impl.windowPages += count;
 		a_impl.totalPages += count;
 		a_impl.totalLandPages += std::popcount(tiles.land);
-		auto frame = std::make_shared<PoolFrame>();
-		frame->bakes.assign(a_impl.bakes.begin(), a_impl.bakes.begin() + count);
-		a_impl.poolSlots->Store(run, std::move(frame));
-		a_impl.bakes.clear();
+		a_impl.poolSlots->Store(run, std::make_shared<PoolFrame>(std::move(work.bakes)));
 	}
 
 	bool MakeBakeClient(Impl& a_impl, FrameAnchors::ClientDesc& a_client)
@@ -411,7 +379,7 @@ namespace
 		builder.Add(AnchorPasses::Dispatch{ .name = "encode",
 			.program = a_impl.compress.Get(),
 			.bindings = { Bind::Srv(*a_impl.scratch[0]), Bind::Srv(*a_impl.scratch[1]), Bind::Srv(*a_impl.scratch[2]), Bind::Srv(*a_impl.scratch[3]),
-				Bind::UavArray(AnchorPasses::TextureOf(*a_impl.blocks)), Bind::SrvArray(AnchorPasses::TextureOf(*a_impl.land)), Bind::Latch(kTilesOffset) },
+				Bind::UavArray(AnchorPasses::TextureOf(*a_impl.blocks)), Bind::UavArray(AnchorPasses::TextureOf(*a_impl.smallBlocks)), Bind::SrvArray(AnchorPasses::TextureOf(*a_impl.land)), Bind::Latch(kTilesOffset) },
 			.gate = kEncodeEntry });
 		builder.Add("pool", FrameAnchors::PassKind::Copy, [impl]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<PoolCopyPass>(*impl); }, true);
 
@@ -420,7 +388,8 @@ namespace
 		a_client.passes = builder.TakeOrFatal(ORGTerrainVT::kName);
 		a_client.gates = { a_impl.bakeGate };
 		a_client.registerResources = [impl](org::RenderGraph& a_graph) {
-			for (const auto* twin : { impl->pool.get(), impl->pageTable.get(), impl->lodData.get(), impl->palette.get(), impl->blocks.get(), impl->land.get() })
+			for (const auto* twin : { impl->poolAlbedo.get(), impl->pool.get(), impl->poolHeight.get(), impl->pageTable.get(), impl->lodData.get(), impl->palette.get(), impl->blocks.get(),
+					 impl->smallBlocks.get(), impl->land.get() })
 				twin->Register(a_graph);
 			for (const auto& twin : impl->scratch)
 				twin->Register(a_graph);
@@ -441,7 +410,7 @@ namespace
 			return false;
 		}
 		AnchorPasses::Builder builder(FrameAnchors::Anchor::DeferredPasses, kFeedbackClientId, kFeedbackOrder, a_impl.feedbackLatch, a_impl.feedbackGate);
-		const std::vector<Bind> bindings{ Bind::Shared(), Bind::Srv(depth), Bind::Uav(*a_impl.requests), Bind::Srv(*a_impl.pageTable) };
+		const std::vector<Bind> bindings{ Bind::Shared(), Bind::Srv(depth), Bind::Uav(*a_impl.requests), Bind::SrvArray(AnchorPasses::TextureOf(*a_impl.pageTable)) };
 		builder.Add(AnchorPasses::Dispatch{ .name = "clear", .program = a_impl.clearRequests.Get(), .bindings = bindings, .gate = kClearEntry });
 		builder.Add(AnchorPasses::Dispatch{ .name = "mark", .program = a_impl.feedback.Get(), .bindings = bindings, .gate = kMarkEntry });
 		a_impl.readback->Bind(a_impl.feedbackLatch, 0);
@@ -519,9 +488,14 @@ void ORGTerrainVT::Setup()
 	const D3D11_TEXTURE2D_DESC base{ .MipLevels = 1, .ArraySize = 1, .SampleDesc = { .Count = 1 }, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE };
 	auto desc = base;
 	desc.Width = TerrainVT::kTilesX * kTile;
-	desc.Height = TerrainVT::kTilesY * kTile;
-	desc.ArraySize = kSlices;
+	desc.Height = TileRows() * kTile;
+	desc.Format = DXGI_FORMAT_BC1_UNORM;
+	next->poolAlbedo = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Albedo", Lifetime::Persistent);
+	desc.Format = DXGI_FORMAT_BC4_UNORM;
+	next->poolHeight = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Height", Lifetime::Persistent);
 	desc.Format = DXGI_FORMAT_BC3_UNORM;
+	// Legacy land's RMAOS is the same everywhere, which the shaders know.
+	desc.ArraySize = globals::features::truePBR.pbrTextureSets.empty() ? 1 : kPoolSlices;
 	next->pool = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Pool", Lifetime::Persistent);
 
 	desc = base;
@@ -552,7 +526,7 @@ void ORGTerrainVT::Setup()
 	desc.Width = desc.Height = LodTerrain::kPaletteResolution;
 	desc.MipLevels = LodTerrain::kPaletteMips;
 	desc.ArraySize = LodTerrain::kPaletteSize * LodTerrain::kPaletteLayers;
-	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	desc.Format = LodTerrain::kPaletteFormat;
 	next->palette = MakeTexture(desc, "ExtendedMaterials::LodTerrain::Palette", Lifetime::Persistent);
 
 	// One row of tiles per slice: the bake draws each page into tile i at x = 144 i, the encoder reads them all at once.
@@ -568,10 +542,13 @@ void ORGTerrainVT::Setup()
 	desc = base;
 	desc.Width = kBlocks * kMaxBakes;
 	desc.Height = kBlocks;
-	desc.ArraySize = kSlices;
+	desc.ArraySize = kPoolSlices;
 	desc.Format = DXGI_FORMAT_R32G32B32A32_UINT;
 	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 	next->blocks = MakeTexture(desc, "ExtendedMaterials::TerrainVT::Blocks", Lifetime::Transient);
+	desc.ArraySize = 2;
+	desc.Format = DXGI_FORMAT_R32G32_UINT;
+	next->smallBlocks = MakeTexture(desc, "ExtendedMaterials::TerrainVT::SmallBlocks", Lifetime::Transient);
 
 	desc = base;
 	desc.Width = desc.Height = kTile;
@@ -585,14 +562,13 @@ void ORGTerrainVT::Setup()
 	next->requests = MakeBuffer(TerrainVT::kRequestUints, 4, D3D11_BIND_UNORDERED_ACCESS, "ExtendedMaterials::TerrainVT::Requests", Lifetime::Transient);
 
 	std::uint64_t bytes = 0;
-	for (const auto* twin : { next->pool.get(), next->pageTable.get(), next->lodData.get(), next->palette.get(), next->land.get() }) {
+	for (const auto* twin : { next->poolAlbedo.get(), next->pool.get(), next->poolHeight.get(), next->pageTable.get(), next->lodData.get(), next->palette.get(), next->land.get() }) {
 		const auto& d = twin->Desc();
-		std::uint64_t perSlice = 0;
 		for (UINT mip = 0; mip < d.MipLevels; ++mip) {
-			const std::uint64_t w = (std::max)(d.Width >> mip, 1u), h = (std::max)(d.Height >> mip, 1u);
-			perSlice += d.Format == DXGI_FORMAT_BC3_UNORM ? w * h : w * h * (d.Format == DXGI_FORMAT_R32G32B32A32_UINT ? 16 : 4);
+			std::size_t row = 0, slice = 0;
+			DirectX::ComputePitch(d.Format, (std::max)(d.Width >> mip, 1u), (std::max)(d.Height >> mip, 1u), row, slice);
+			bytes += slice * d.ArraySize;
 		}
-		bytes += perSlice * d.ArraySize;
 	}
 	g_graphBytes.store(bytes + sizeof(LodTerrain::WindowCB), std::memory_order_relaxed);
 
@@ -630,6 +606,8 @@ void ORGTerrainVT::Setup()
 	// Drawcall Limit Fix's land reads them by id, after the bake wrote them.
 	PublishedResources::Publish(kPageTableId, *next->pageTable);
 	PublishedResources::Publish(kPoolId, *next->pool);
+	PublishedResources::Publish(kAlbedoId, *next->poolAlbedo);
+	PublishedResources::Publish(kHeightId, *next->poolHeight);
 	PublishedResources::Publish(kLodDataId, *next->lodData);
 	PublishedResources::Publish(kLodConstantsId, *next->lodConstants);
 
@@ -649,55 +627,106 @@ void ORGTerrainVT::Setup()
 			return state && MakeFeedbackClient(*state, a_client);
 		});
 	impl = next;
-	logger::info("[ORG] {}: pages bake on the render graph ({} at Prepass, {} at DeferredPasses), up to {} a frame", kName, kBakeClientId,
-		kFeedbackClientId, kMaxBakes);
+	logger::info("[ORG] {}: pages bake on the render graph ({} at Prepass, {} at DeferredPasses), up to {} a frame, into {} tiles{}, {:.0f} MB in all", kName, kBakeClientId,
+		kFeedbackClientId, kMaxBakes, TerrainVT::kTilesX * TileRows(), next->pool->Desc().ArraySize == kPoolSlices ? " with RMAOS" : "", static_cast<double>(bytes) / 1048576.0);
 }
 
-void ORGTerrainVT::WriteTexture(Target a_target, std::uint32_t a_mip, std::uint32_t a_slice, const D3D11_BOX* a_box, const void* a_bytes, std::uint32_t a_rowPitch)
+std::uint32_t ORGTerrainVT::TileRows()
 {
-	if (!IsActive() || !a_bytes)
-		return;
-	const auto& twin = a_target == Target::PageTable ? *impl->pageTable : a_target == Target::LodData ? *impl->lodData : *impl->palette;
-	const auto& desc = twin.Desc();
-	if (a_mip >= desc.MipLevels || a_slice >= desc.ArraySize)
-		Fatal(std::format("a write names subresource mip {} slice {} of {}", a_mip, a_slice, desc.MipLevels * desc.ArraySize));
-	const std::uint32_t mipWidth = (std::max)(desc.Width >> a_mip, 1u), mipHeight = (std::max)(desc.Height >> a_mip, 1u);
-	PendingWrite write{ a_target, a_mip, a_slice, 0, 0, mipWidth, mipHeight, TexelBytes(a_target), {} };
+	static const std::uint32_t rows = [] {
+		// A view asks for about 1300 pages at 1920x1080, and for more with its pixels. The rest is room for pages the camera returns to.
+		const auto* graphics = RE::BSGraphics::State::GetSingleton();
+		const double pixels = static_cast<double>(graphics->screenWidth) * graphics->screenHeight / (1920.0 * 1080.0);
+		return std::clamp(static_cast<std::uint32_t>(std::ceil(pixels * 32.0 / 8.0)) * 8, TerrainVT::kTilesY / 2, TerrainVT::kTilesY);
+	}();
+	return rows;
+}
+
+std::uint32_t* ORGTerrainVT::Upload::TableEntry(std::uint32_t a_mip, std::uint32_t a_x, std::uint32_t a_y) const
+{
+	for (const auto& copy : copies)
+		if (copy.target == Target::PageTable && copy.slice == a_mip)
+			return reinterpret_cast<std::uint32_t*>(staging->mapped + copy.offset + static_cast<std::size_t>(copy.rowPitch) * a_y) + a_x;
+	return nullptr;
+}
+
+void ORGTerrainVT::Writes::WriteTexture(Target a_target, std::uint32_t a_mip, std::uint32_t a_slice, const D3D11_BOX* a_box, const void* a_bytes, std::uint32_t a_rowPitch)
+{
+	struct Shape
+	{
+		std::uint32_t width, height, slices, block, blockBytes;
+	};
+	const Shape shape = a_target == Target::PageTable ? Shape{ TerrainVT::kTableSize, TerrainVT::kTableSize, TerrainVT::kMips, 1, 4 } :
+	                    a_target == Target::LodData   ? Shape{ LodTerrain::kCells * LodTerrain::kSlotTexels, LodTerrain::kCells * LodTerrain::kSlotTexels + LodTerrain::kCells * 2, 1, 1, 16 } :
+	                                                    Shape{ LodTerrain::kPaletteResolution, LodTerrain::kPaletteResolution, LodTerrain::kPaletteSize * LodTerrain::kPaletteLayers, 4, 16 };
+	Pending write{ a_target, a_mip, a_slice, 0, 0, (std::max)(shape.width >> a_mip, 1u), (std::max)(shape.height >> a_mip, 1u), 0, 0, {} };
+	if (a_slice >= shape.slices)
+		RenderGraph::Fatal(kName, std::format("a write names slice {} of {}", a_slice, shape.slices));
 	if (a_box) {
-		if (a_box->right > mipWidth || a_box->bottom > mipHeight || a_box->left >= a_box->right || a_box->top >= a_box->bottom)
-			Fatal("a write's box is outside its subresource");
+		if (a_box->right > write.width || a_box->bottom > write.height || a_box->left >= a_box->right || a_box->top >= a_box->bottom)
+			RenderGraph::Fatal(kName, "a write's box is outside its subresource");
 		write.x = a_box->left;
 		write.y = a_box->top;
 		write.width = a_box->right - a_box->left;
 		write.height = a_box->bottom - a_box->top;
 	}
-	const std::size_t row = static_cast<std::size_t>(write.width) * write.texelBytes;
-	write.bytes.resize(row * write.height);
+	// A block-compressed mip below a block still copies a whole one.
+	write.width = (write.width + shape.block - 1) / shape.block * shape.block;
+	write.height = (write.height + shape.block - 1) / shape.block * shape.block;
+	write.rows = write.height / shape.block;
+	write.rowBytes = write.width / shape.block * shape.blockBytes;
+	write.bytes.resize(static_cast<std::size_t>(write.rowBytes) * write.rows);
 	const auto* source = static_cast<const std::byte*>(a_bytes);
-	for (std::uint32_t y = 0; y < write.height; ++y)
-		std::memcpy(write.bytes.data() + row * y, source + static_cast<std::size_t>(a_rowPitch) * y, row);
-	impl->writes.push_back(std::move(write));
+	for (std::uint32_t y = 0; y < write.rows; ++y)
+		std::memcpy(write.bytes.data() + static_cast<std::size_t>(write.rowBytes) * y, source + static_cast<std::size_t>(a_rowPitch) * y, write.rowBytes);
+	pending.push_back(std::move(write));
 }
 
-void ORGTerrainVT::WriteLodConstants(std::span<const std::byte> a_bytes)
+void ORGTerrainVT::Writes::WriteLodConstants(std::span<const std::byte> a_bytes)
 {
-	if (!IsActive())
+	if (std::ranges::equal(constants, a_bytes))
 		return;
-	impl->constants.assign(a_bytes.begin(), a_bytes.end());
-	impl->constantsDirty = true;
+	constants.assign(a_bytes.begin(), a_bytes.end());
+	constantsDirty = true;
 }
 
-void ORGTerrainVT::SetBakes(std::span<const Bake> a_bakes)
+std::shared_ptr<const ORGTerrainVT::Upload> ORGTerrainVT::Writes::Stage()
 {
-	if (!IsActive())
-		return;
-	std::uint32_t taken = 0;
-	for (const auto& bake : a_bakes) {
-		if (bake.scratch >= kMaxBakes || (taken >> bake.scratch) & 1)
-			Fatal(std::format("a page takes scratch tile {}, which is past the row or another page's", bake.scratch));
-		taken |= 1u << bake.scratch;
+	if (pending.empty() && !constantsDirty)
+		return nullptr;
+	auto upload = std::make_shared<Upload>();
+	std::uint64_t total = 0;
+	for (const auto& write : pending) {
+		const auto rowPitch = static_cast<std::uint32_t>(Align(write.rowBytes, kRowAlign));
+		total = Align(total, kOffsetAlign);
+		upload->copies.push_back({ write.target, write.mip, write.slice, write.x, write.y, write.width, write.height, rowPitch, total });
+		total += static_cast<std::uint64_t>(rowPitch) * write.rows;
 	}
-	impl->bakes.assign(a_bakes.begin(), a_bakes.end());
+	if (constantsDirty) {
+		total = Align(total, kOffsetAlign);
+		upload->constantsOffset = total;
+		upload->constantsBytes = static_cast<std::uint32_t>(constants.size());
+		total += constants.size();
+	}
+	upload->staging = RenderGraph::AcquireStaging("Extended Materials terrain virtual texture", total);
+	std::byte* mapped = upload->staging->mapped;
+	for (std::size_t i = 0; i < pending.size(); ++i) {
+		const auto& write = pending[i];
+		const auto& copy = upload->copies[i];
+		for (std::uint32_t y = 0; y < write.rows; ++y)
+			std::memcpy(mapped + copy.offset + static_cast<std::size_t>(copy.rowPitch) * y, write.bytes.data() + static_cast<std::size_t>(write.rowBytes) * y, write.rowBytes);
+	}
+	if (constantsDirty)
+		std::memcpy(mapped + upload->constantsOffset, constants.data(), constants.size());
+	pending.clear();
+	constantsDirty = false;
+	return upload;
+}
+
+void ORGTerrainVT::SetWorkSource(WorkSource a_source)
+{
+	if (IsActive())
+		impl->source = a_source;
 }
 
 const GraphResources::Texture2D* ORGTerrainVT::LandTarget() const

@@ -8,8 +8,10 @@
 #include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Extensions/Views.h"
 
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include "Features/ExtendedMaterials.h"
 #include "Features/ExtendedMaterials/ORGTerrainVT.h"
+#include "Features/ExtendedMaterials/TerrainPages.h"
 #include "Features/TerrainBlending.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
@@ -18,7 +20,6 @@
 #include "Snapshot/ShadowCameras.h"
 #include "State.h"
 #include "Utils/Zones.h"
-#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <algorithm>
 #include <array>
@@ -30,7 +31,6 @@ namespace DCLF::Integrations::ExtendedMaterials
 	namespace
 	{
 		using ViewSubmit = IndirectDraws::ViewSubmit;
-		using VisitResult = IndirectDraws::ViewDrawsVisited;
 
 		constexpr std::uint32_t kFaces = ::ORGTerrainVT::kMaxBakes;
 		constexpr std::uint32_t kTile = TerrainVT::kTileTexels;
@@ -44,11 +44,9 @@ namespace DCLF::Integrations::ExtendedMaterials
 
 		enum Skip : std::uint32_t
 		{
-			kUnknownLand,
 			kNotCovered,
 			kStaleInputs,
 			kNoResources,
-			kNoLand,
 			kFailed,
 			kSkips,
 		};
@@ -57,9 +55,8 @@ namespace DCLF::Integrations::ExtendedMaterials
 		struct BakeState
 		{
 			IndirectDraws::ViewDrawsSeen seen;
-			std::vector<TerrainVTBake::GraphQuad> quads;
 			// Since the last report.
-			std::uint32_t slots = 0, ready = 0, epochs = 0, pages = 0, visits = 0;
+			std::uint32_t slots = 0, ready = 0, epochs = 0, pages = 0, scenes = 0;
 			std::array<std::uint32_t, kSkips> skipped{};
 		};
 		BakeState& State()
@@ -151,34 +148,28 @@ namespace DCLF::Integrations::ExtendedMaterials
 		{
 			auto& feature = globals::features::extendedMaterials;
 			auto& draws = IndirectDraws::Get();
-			if (!feature.loaded || !feature.graphLand || !draws.ViewState(gView) || !feature.TerrainVTActive())
+			if (!feature.terrainPages || !draws.ViewState(gView) || !feature.TerrainVTActive())
 				return;
 			DCLF_ZONE("CS.DCLF.ExecuteTerrainBake");
 			auto& state = State();
-			// The quads first, also in a frame without pages: a quad whose textures sharpened makes its pages stale.
-			state.quads.clear();
-			const auto visited = draws.VisitViewDraws(gView, 0, kObjectLandBlend, state.seen, [&](const IndirectDraws::ViewDraw& a_draw) {
-				state.quads.push_back({ a_draw.bound[0], a_draw.bound[1], a_draw.materialVersion });
-			});
-			if (visited == VisitResult::Visited) {
-				++state.visits;
-				feature.terrainVTBake.SetGraphQuads(feature.terrainVT, state.quads);
+			// The scene first, also in a frame without pages: a quad whose textures sharpened makes its pages stale.
+			if (auto scene = draws.CaptureViewDraws(gView, 0, state.seen)) {
+				++state.scenes;
+				feature.terrainPages->SeeDraws(std::move(scene));
 			}
-			const auto& pages = feature.graphPages;
-			if (pages.empty())
+			const auto* plan = feature.terrainPages->LandToDraw();
+			if (!plan)
 				return;
 			auto skip = [&](Skip a_cause) { ++state.skipped[a_cause]; };
 			if (!draws.ViewCovered(gView))
 				return skip(kNotCovered);
-			if (visited == VisitResult::Unknown)
-				return skip(kUnknownLand);
 			static std::array<std::array<std::byte, Draws::kViewBlockBytes>, kFaces> blocks;
 			std::array<Draws::ViewFace, kFaces> faces{};
 			std::uint32_t count = 0;
-			for (std::uint32_t i = 0; i < std::min<std::size_t>(pages.size(), kFaces); ++i) {
-				if (!feature.terrainVTBake.GraphQuadsUnder(pages[i]))
+			for (std::uint32_t i = 0; i < std::min<std::size_t>(plan->pages.size(), kFaces); ++i) {
+				if (!plan->pages[i].land)
 					continue;
-				const auto camera = PageCamera(pages[i]);
+				const auto camera = PageCamera(plan->pages[i].page);
 				Draws::PerFrameBlock(camera, Draws::FrameBlockNow(), false, nullptr, blocks[i].data());
 				const auto* floats = reinterpret_cast<const float*>(blocks[i].data());
 				auto& face = faces[i];
@@ -187,11 +178,6 @@ namespace DCLF::Integrations::ExtendedMaterials
 				std::memcpy(face.viewProj.data(), floats + 32, sizeof(face.viewProj));
 				face.eye = { camera.eye[0], camera.eye[1], camera.eye[2] };
 				++count;
-			}
-			if (!count) {
-				// No loaded land under any page: the LOD background is all of them.
-				feature.graphLandDrawn = true;
-				return skip(kNoLand);
 			}
 			IndirectDraws::ViewListed listed;
 			if (draws.TakeViewInputs(gView, IndirectDraws::ViewInputsFrom::DepthThisFrame, listed) != IndirectDraws::ViewInputsTaken::Taken)
@@ -209,7 +195,7 @@ namespace DCLF::Integrations::ExtendedMaterials
 			case ViewSubmit::Submitted:
 				break;
 			}
-			feature.graphLandDrawn = true;
+			feature.terrainPages->LandDrawn();
 			++state.epochs;
 			state.pages += count;
 		}
@@ -220,11 +206,12 @@ namespace DCLF::Integrations::ExtendedMaterials
 				return;
 			auto& state = State();
 			const auto& s = state.skipped;
-			a_text += fmt::format("[DCLF] terrain bake: {} land pipeline slots, {} ready; {} quads, read {} times; {} epochs drew {} pages; not drawn: {} without the land's places, {} not covered, "
-								  "{} stale inputs, {} without resources, {} without loaded land, {} failed{}\n",
-				state.slots, state.ready, globals::features::extendedMaterials.terrainVTBake.GraphQuadCount(), state.visits, state.epochs, state.pages, s[kUnknownLand], s[kNotCovered], s[kStaleInputs],
-				s[kNoResources], s[kNoLand], s[kFailed], s[kFailed] ? " <- EPOCH FAILED" : "");
-			state.visits = state.epochs = state.pages = 0;
+			a_text += fmt::format(
+				"[DCLF] terrain bake: {} land pipeline slots, {} ready; {} scenes listed; {} epochs drew {} pages; not drawn: {} not covered, "
+				"{} stale inputs, {} without resources, {} failed{}\n",
+				state.slots, state.ready, state.scenes, state.epochs, state.pages, s[kNotCovered], s[kStaleInputs],
+				s[kNoResources], s[kFailed], s[kFailed] ? " <- EPOCH FAILED" : "");
+			state.scenes = state.epochs = state.pages = 0;
 			state.skipped = {};
 		}
 
@@ -280,6 +267,8 @@ namespace DCLF::Integrations::ExtendedMaterials
 			RegisterTexture<::ORGTerrainVT::kPageTableId>(a_context, "terrain virtual texture page table", kPageTableRegister);
 			RegisterTexture<::ORGTerrainVT::kLodDataId>(a_context, "LOD terrain data", kLodDataRegister);
 			RegisterTexture<::ORGTerrainVT::kPoolId>(a_context, "terrain virtual texture pool", kPoolRegister);
+			RegisterTexture<::ORGTerrainVT::kAlbedoId>(a_context, "terrain virtual texture albedo", kAlbedoRegister);
+			RegisterTexture<::ORGTerrainVT::kHeightId>(a_context, "terrain virtual texture height", kHeightRegister);
 			RegisterTexture<::ORGTerrainVT::kLodConstantsId>(a_context, "LOD terrain constants", kLodConstantsRegister);
 
 			movableFact = a_context.RegisterReferenceFact({ .name = "moves over the ground", .none = false, .sample = &MovesOverGround });

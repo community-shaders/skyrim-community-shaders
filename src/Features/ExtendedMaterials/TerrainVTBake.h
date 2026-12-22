@@ -79,11 +79,11 @@ public:
 	 * @param landCells The absolute cells of the TES grid that are attached and have land.
 	 * @param contentKey As Bake's.
 	 */
-	std::vector<TerrainVT::Page> TakeGraphPages(TerrainVT& terrainVT, const std::vector<std::pair<int32_t, int32_t>>& landCells, uint64_t contentKey);
+	std::vector<TerrainVT::Page> TakeGraphPages(TerrainVT& terrainVT, float2 eye, const std::vector<std::pair<int32_t, int32_t>>& landCells, uint64_t contentKey);
 
 	/**
-	 * @brief Graph mode: the loaded quads this frame's land draws hold, once they moved. A quad whose version changed, as when a
-	 * finer texture mip arrived, marks the pages over it stale.
+	 * @brief Graph mode: the loaded quads the installed land draws hold, once they moved. A quad that came or went, or whose version changed, as
+	 * when a finer texture mip arrived, marks the pages over it stale.
 	 */
 	void SetGraphQuads(TerrainVT& terrainVT, const std::vector<GraphQuad>& a_quads);
 

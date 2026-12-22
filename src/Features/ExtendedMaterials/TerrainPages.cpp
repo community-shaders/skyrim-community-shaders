@@ -1,0 +1,218 @@
+#include "Features/ExtendedMaterials/TerrainPages.h"
+
+#include "RenderGraph/Fatal.h"
+#include "SceneRenderer/Scene/Model/Records.h"
+#include "Snapshot/Holders.h"
+#include "Utils/Zones.h"
+
+#include <algorithm>
+#include <cstddef>
+
+namespace
+{
+	std::atomic<std::uint32_t> g_scenes{ 0 };  // captures queued for the lane or read by it
+
+	[[maybe_unused]] const bool g_sceneHolders = Snapshot::Holders::Register({ .name = "ExtendedMaterials.TerrainPages.Scenes",
+		.bound = Snapshot::Holders::Bound::Frame,
+		.side = Snapshot::Holders::Side::Any,
+		.count = [] { return Snapshot::Holders::Count{ .items = g_scenes.load(std::memory_order_relaxed) }; },
+		.holds = "a scene whose land draws the terrain pages' lane has yet to list. Its end is the snapshot builder's" });
+
+	TerrainPages* g_pages = nullptr;
+}
+
+void TerrainPages::Setup()
+{
+	auto& port = ORGTerrainVT::Get();
+	g_pages = this;
+	{
+		ORGTerrainVT::Writes writes;
+		const std::vector<std::uint32_t> zeros(TerrainVT::kTableSize * TerrainVT::kTableSize, 0u);
+		for (std::uint32_t mip = 0; mip < TerrainVT::kMips; ++mip)
+			writes.WriteTexture(ORGTerrainVT::Target::PageTable, 0, mip, nullptr, zeros.data(), TerrainVT::kTableSize * 4);
+		const LodTerrain::WindowCB window{};
+		writes.WriteLodConstants(std::as_bytes(std::span(&window, 1)));
+		emptyTable = writes.Stage();
+	}
+	lane = &RenderGraph::Frame::MakeLane({ .name = "ExtendedMaterials.TerrainPages" }, [this] { Run(); });
+	residency.SetupGraph(tableWrites, ORGTerrainVT::TileRows());
+	lod.SetupGraph(contentWrites, tableWrites, [this] { (void)lane->Notify(); });
+	port.SetWorkSource([] { return g_pages->TakeWork(); });
+}
+
+void TerrainPages::BeginFrame(const std::vector<std::pair<std::int32_t, std::int32_t>>& a_landCells, std::uint64_t a_contentKey, bool a_land)
+{
+	auto& port = ORGTerrainVT::Get();
+	landDrawn = false;
+	auto view = LodTerrain::CurrentView(world);
+	const auto wanted = testMode.load(std::memory_order_relaxed);
+	const bool changed = view.worldSpace != worldSpace || wanted != mode;
+	if (changed) {
+		worldSpace = view.worldSpace;
+		mode = wanted;
+		view.world = ++world;
+		tableStale = true;
+		// Feedback still in flight names the previous world's pages.
+		port.DropFeedback();
+	}
+	if (!plan)
+		plan = plans.Take();
+	port.SetFeedback(a_land);
+	if (auto words = port.TakeFeedback(); !words.empty())
+		feedbacks.Post(std::make_unique<Feedback>(world, std::move(words)));
+	// Without land there is nothing to page, and the lane has cleared its state once it saw the change.
+	if (!worldSpace && !changed)
+		return;
+	states.Post(std::make_unique<State>(view, a_landCells, a_contentKey * 31 + resets.load(std::memory_order_relaxed), mode != TestMode::Direct));
+	(void)lane->Notify();
+}
+
+const TerrainPages::Plan* TerrainPages::LandToDraw() const
+{
+	return plan && plan->world == world && std::ranges::any_of(plan->pages, &PlannedPage::land) ? plan.get() : nullptr;
+}
+
+void TerrainPages::SeeDraws(LandDraws a_draws)
+{
+	g_scenes.fetch_add(1, std::memory_order_relaxed);
+	events.Push(std::move(a_draws));
+}
+
+const TerrainVT::Counters& TerrainPages::Shown()
+{
+	windows.TakeInto(shown);
+	return shown;
+}
+
+ORGTerrainVT::Work TerrainPages::TakeWork()
+{
+	ORGTerrainVT::Work work;
+	const bool current = plan && plan->world == world;
+	if (tableStale && !current)
+		work.uploads.push_back(emptyTable);
+	// The first plan of a world sends the whole table.
+	tableStale = false;
+	if (!plan)
+		return work;
+	if (plan->content)
+		work.uploads.push_back(plan->content);
+	Done done;
+	if (current) {
+		for (std::uint32_t i = 0; i < plan->pages.size(); ++i) {
+			const auto& [page, land] = plan->pages[i];
+			if (land && !landDrawn)
+				continue;
+			auto* entry = plan->table ? plan->table->TableEntry(page.mip, TerrainVT::EntryX(page), TerrainVT::EntryY(page)) : nullptr;
+			if (!entry)
+				RenderGraph::Fatal(ORGTerrainVT::kName, "a planned page's table slice is not staged");
+			*entry = TerrainVT::Entry(page) ^ (mode == TestMode::Broken && ((page.x + page.y) & 3) == 0 ? 1u : 0u);
+			const auto rect = page.RectWithBorder();
+			work.bakes.push_back({ static_cast<float>(rect.minX), static_cast<float>(rect.minY), static_cast<float>(rect.maxX - rect.minX), page.tileX, page.tileY, i, land });
+			done.baked |= 1u << i;
+		}
+		if (plan->table)
+			work.uploads.push_back(plan->table);
+	}
+	plan.reset();
+	events.Push(done);
+	(void)lane->Notify();
+	return work;
+}
+
+void TerrainPages::ScanDraws(const LandDraws& a_draws)
+{
+	quads.clear();
+	SceneRenderer::IndirectDraws::VisitViewDraws(*a_draws, SceneRenderer::kObjectLandBlend, bounds, [&](const SceneRenderer::IndirectDraws::ViewDraw& a_draw) {
+		quads.push_back({ a_draw.bound[0], a_draw.bound[1], a_draw.materialVersion });
+	});
+	bake.SetGraphQuads(residency, quads);
+}
+
+void TerrainPages::Finish(const Done& a_done)
+{
+	outstanding = false;
+	for (std::uint32_t i = 0; i < planned.size(); ++i) {
+		const auto& [page, land] = planned[i];
+		if (!((a_done.baked >> i) & 1))
+			continue;
+		// The quads are now those of the scene that drew the land, so land that left it meanwhile makes the page incomplete.
+		residency.FinishPage(page, bake.GraphBakeOf(residency, page, true) == TerrainVTBake::GraphBake::Complete && land == bake.GraphQuadsUnder(page));
+	}
+	planned.clear();
+}
+
+void TerrainPages::Run()
+{
+	DCLF_ZONE("CS.TerrainVT.Lane");
+	if (states.TakeInto(state))
+		seen = true;
+	// Only the newest scene ahead of a report matters to it.
+	LandDraws newest;
+	const auto scan = [&] {
+		if (newest)
+			ScanDraws(newest);
+		newest.reset();
+	};
+	events.Drain([&](Event&& a_event) {
+		if (auto* draws = std::get_if<LandDraws>(&a_event)) {
+			newest = std::move(*draws);
+			g_scenes.fetch_sub(1, std::memory_order_relaxed);
+		} else if (const auto* done = std::get_if<Done>(&a_event)) {
+			scan();
+			Finish(*done);
+		}
+	});
+	scan();
+	lod.Pump();
+	if (!seen)
+		return;
+	if (state.view.world != laneWorld) {
+		laneWorld = state.view.world;
+		// The render thread has put the empty table and window in their place.
+		residency.ResetTable();
+		tableWrites.ForgetConstants();
+	}
+	Feedback feedback;
+	if (feedbacks.TakeInto(feedback) && feedback.world == laneWorld)
+		residency.DecodeRequests(feedback.words.data());
+	Report();
+	if (outstanding)
+		return;
+
+	lod.Update(state.view);
+	// A LOD cell that finished loading changes the LOD background of the pages over it.
+	for (const auto& [x, y] : lod.TakeUploadedCells()) {
+		constexpr float kCell = 4096.0f;
+		++residency.counters.lodUploads;
+		residency.InvalidateWorldRect(x * kCell, y * kCell, (x + 1) * kCell, (y + 1) * kCell);
+	}
+	auto next = std::make_unique<Plan>();
+	next->world = laneWorld;
+	if (state.pages && state.view.worldSpace)
+		for (const auto& page : bake.TakeGraphPages(residency, float2(state.view.eye.x, state.view.eye.y), state.landCells, state.contentKey))
+			next->pages.push_back({ page, bake.GraphQuadsUnder(page) });
+	residency.FlushPageTable();
+	next->content = contentWrites.Stage();
+	next->table = tableWrites.Stage();
+	if (!next->content && !next->table)
+		return;
+	planned = next->pages;
+	outstanding = true;
+	plans.Post(std::move(next));
+}
+
+void TerrainPages::Report()
+{
+	++residency.counters.frames;
+	const auto now = std::chrono::steady_clock::now();
+	if (now - windowStart < std::chrono::seconds(2))
+		return;
+	windowStart = now;
+	residency.CloseWindow();
+	const auto& k = residency.shown;
+	windows.Post(std::make_unique<TerrainVT::Counters>(k));
+	if (k.finished + k.incomplete)
+		logger::info("[Extended Materials] terrain pages: {} asked for now, {} waiting; {} baked, {} of them again, {} without all their land, over {} passes; first shown after {:.0f} ms (median), {:.0f} ms (95%), {:.0f} ms (longest); {} of {} tiles, {} not found; {:.2f}% of the view blends its layers itself, {:.1f}% shows a coarser page",
+			k.requested, k.pending, k.finished + k.incomplete, k.finished + k.incomplete - k.firstShown, k.incomplete, k.frames, k.delayMedian, k.delayP95, k.delayMax, k.tilesUsed, k.tileCount, k.allocFailed,
+			k.blocks ? 100.0 * k.directBlocks / k.blocks : 0.0, k.blocks ? 100.0 * k.coarseBlocks / k.blocks : 0.0);
+}

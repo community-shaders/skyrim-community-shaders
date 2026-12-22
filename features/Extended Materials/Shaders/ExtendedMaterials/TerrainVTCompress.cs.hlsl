@@ -1,6 +1,6 @@
-// BC3 encoder for the terrain RVT bake, one thread per 4x4 block, z = slice. Bounding-box fit (van Waveren,
+// Block encoder for the terrain RVT bake, one thread per 4x4 block, z = slice. Bounding-box fit (van Waveren,
 // "Real-Time DXT Compression"): endpoints are the inset min/max on the block's diagonal; alpha uses the 8-value mode.
-// Output: one block per uint4, alpha in xy, colour in zw.
+// BC3 output: one block per uint4, alpha in xy, colour in zw. The graph build stores albedo as BC1 and height as BC4, one block per uint2.
 
 #include "Common/OrgResources.hlsli"
 
@@ -8,7 +8,7 @@ static const uint kBlocks = 36;  // (144 / 4) blocks per side
 
 #if defined(CS_ORG_BINDLESS)
 // The graph build (C++: ORGTerrainVT) encodes a row of tiles at once: a texture per slice, tile t at x = 144 t, and
-// z = slice + 4 t. Tile t's blocks go to x = 36 t of the block texture's slice.
+// z = slice + 4 t. Tile t's blocks go to x = 36 t: the normals and RMAOS to Blocks' slices, albedo and height to SmallBlocks'.
 // Those textures hold the LOD land. The loaded land is layer t of Land, a slice per channel as RGBA8 (Lighting.hlsl,
 // DCLFTerrainBakePS), and covers the LOD land wherever it was drawn: where its albedo's alpha is set.
 struct CompressTiles
@@ -21,6 +21,7 @@ struct CompressTiles
 		X(SRV, Texture2D<float4>, Scratch2, 2)     \
 		X(SRV, Texture2D<float4>, Scratch3, 3)     \
 		X(UAV, RWTexture2DArray<uint4>, Blocks, 0) \
+		X(UAV, RWTexture2DArray<uint2>, SmallBlocks, 1) \
 		X(SRV, Texture2DArray<uint4>, Land, 4)     \
 		X(LATCH, CompressTiles, Tiles, 0)
 ORG_PUSH_BLOCK(COMPRESS_RESOURCES(ORG_HANDLE))
@@ -48,14 +49,28 @@ float4 LoadScratch(uint2 texel, uint z)
 	}
 }
 
-uint3 BlockOf(uint3 id) { return uint3(id.x + (id.z >> 2) * kBlocks, id.y, id.z & 3); }
+void Store(uint3 id, uint2 alphaBlock, uint2 colourBlock)
+{
+	const uint2 at = uint2(id.x + (id.z >> 2) * kBlocks, id.y);
+	switch (id.z & 3) {
+	case 0:
+		SmallBlocks[uint3(at, 0)] = colourBlock;
+		break;
+	case 3:
+		SmallBlocks[uint3(at, 1)] = alphaBlock;
+		break;
+	default:
+		Blocks[uint3(at, (id.z & 3) - 1)] = uint4(alphaBlock, colourBlock);
+		break;
+	}
+}
 #else
 Texture2DArray<float4> Scratch : register(t0);
 RWTexture2DArray<uint4> Blocks : register(u0);
 
 float4 LoadScratch(uint2 texel, uint z) { return Scratch.Load(int4(texel, z, 0)); }
 
-uint3 BlockOf(uint3 id) { return id; }
+void Store(uint3 id, uint2 alphaBlock, uint2 colourBlock) { Blocks[id] = uint4(alphaBlock, colourBlock); }
 #endif
 
 float3 Decode565(uint c)
@@ -141,5 +156,38 @@ uint Quantise565(float3 c)
 	uint2 alphaBlock;
 	alphaBlock.x = a0 | (a1 << 8) | ((alphaBits.x & 0xFFFFu) << 16);
 	alphaBlock.y = (alphaBits.x >> 16) | (alphaBits.y << 8);
-	Blocks[BlockOf(id)] = uint4(alphaBlock, c0 | (c1 << 16), colourBits);
+	uint2 colourBlock = uint2(c0 | (c1 << 16), colourBits);
+#if defined(CS_ORG_BINDLESS)
+	// Albedo with texels no layer covers. BC1 has one alpha bit, in the 3-colour mode (colour0 <= colour1): index 3 is transparent black,
+	// 0 and 1 the end colours, 2 their middle. The covered texels, which the uncovered ones' black must not pull, span the line.
+	[branch] if ((id.z & 3) == 0 && lo.a < 128.0)
+	{
+		float3 low = 255.0, high = 0.0;
+		[unroll] for (uint m = 0; m < 16; ++m)
+		{
+			if (texel[m].a >= 128.0) {
+				low = min(low, texel[m].rgb);
+				high = max(high, texel[m].rgb);
+			}
+		}
+		const uint e0 = Quantise565(min(low, high));
+		const uint e1 = Quantise565(high);
+		const float3 q0 = Decode565(e0);
+		const float3 line3 = Decode565(e1) - q0;
+		const float length2 = dot(line3, line3);
+		uint bits = 0;
+		[unroll] for (uint p = 0; p < 16; ++p)
+		{
+			uint index = 3;
+			if (texel[p].a >= 128.0) {
+				const float along = length2 > 0.0 ? saturate(dot(texel[p].rgb - q0, line3) / length2) : 0.0;
+				index = along < 0.25 ? 0 : (along > 0.75 ? 1 : 2);
+			}
+			bits |= index << (p * 2);
+		}
+		// Componentwise smaller, so e0 <= e1.
+		colourBlock = uint2(e0 | (e1 << 16), bits);
+	}
+#endif
+	Store(id, alphaBlock, colourBlock);
 }

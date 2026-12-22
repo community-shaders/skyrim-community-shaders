@@ -124,51 +124,74 @@ namespace SceneRenderer
 		impl->View(a_view).ownedTarget = a_target;
 	}
 
-	IndirectDraws::ViewDrawsVisited IndirectDraws::VisitViewDraws(Api::ViewSetId a_view, std::uint32_t a_epoch, std::uint32_t a_objectFlags,
-		ViewDrawsSeen& a_seen, const std::function<void(const ViewDraw&)>& a_visit) const
+	struct IndirectDraws::ViewDrawsCapture
+	{
+		std::shared_ptr<const Impl::SceneSnapshot> scene;
+		decltype(ViewFrame::map) map;
+		org::async::KeptElements<BindlessPlacement> rows;  // null before the frame's placements are in
+		std::uint32_t viewBits = 0;
+	};
+
+	std::shared_ptr<const IndirectDraws::ViewDrawsCapture> IndirectDraws::CaptureViewDraws(Api::ViewSetId a_view, std::uint32_t a_epoch, ViewDrawsSeen& a_seen) const
 	{
 		using R = Impl::SceneRevisions;
 		const std::uint32_t epoch = ViewEpochsOf(a_view).epochs[a_epoch];
 		const auto fragment = impl->revisions.active ? impl->revisions.active->Fragment(R::kShapeSlot + epoch) : nullptr;
-		const auto& draws = impl->installedDraws;
-		const auto* payload = draws ? draws->payloads[kAsyncZPrepass].get() : nullptr;
-		if (!impl->EpochCovered(epoch) || !fragment || !payload || !draws->tables)
-			return ViewDrawsVisited::Unknown;
+		const auto& scene = impl->adoptedSnapshot;
+		const auto draws = scene ? scene->draws : nullptr;
+		if (!impl->EpochCovered(epoch) || !fragment || !draws || !draws->payloads[kAsyncZPrepass] || !draws->tables)
+			return nullptr;
 		const auto map = fragment->Value<ViewFrame>()->map;
+		if (!map)
+			return nullptr;
 		const auto same = [](const std::weak_ptr<const void>& a_left, const std::shared_ptr<const void>& a_right) {
 			return !a_left.owner_before(a_right) && !a_right.owner_before(a_left);
 		};
-		if (same(a_seen.draws, draws) && same(a_seen.map, map))
-			return ViewDrawsVisited::Same;
-		if (!map)
-			return ViewDrawsVisited::Unknown;
+		if (a_seen.rows && same(a_seen.draws, draws) && same(a_seen.map, map))
+			return nullptr;
+		auto rows = FrameValues::Get().SharedRowsIfDone();
+		// Without placements a second capture of the same scene says nothing new.
+		if (!rows && same(a_seen.draws, draws) && same(a_seen.map, map))
+			return nullptr;
+		a_seen = { draws, map, static_cast<bool>(rows) };
+		// A scene ends on the builder, wherever the capture is dropped.
+		auto* owner = impl.get();
+		return { new ViewDrawsCapture{ scene, map, std::move(rows), TraitsOf(a_view).viewBits }, [owner](const ViewDrawsCapture* a_capture) {
+					owner->retiredSnapshots.Push(std::shared_ptr(a_capture->scene));
+					delete a_capture;
+					WakeSnapshotBuilder();
+				} };
+	}
+
+	bool IndirectDraws::VisitViewDraws(const ViewDrawsCapture& a_draws, std::uint32_t a_objectFlags, ViewBounds& a_bounds, const std::function<void(const ViewDraw&)>& a_visit)
+	{
 		DCLF_ZONE("CS.DCLF.View.VisitDraws");
-		const auto& tables = *draws->tables;
-		const std::uint32_t viewBits = TraitsOf(a_view).viewBits;
+		const auto& payload = *a_draws.scene->draws->payloads[kAsyncZPrepass];
+		const auto& tables = *a_draws.scene->draws->tables;
+		const auto& map = *a_draws.map;
 		const std::uint32_t flags = a_objectFlags | kInputDrawable;
-		const auto lookups = impl->adoptedSnapshot && impl->adoptedSnapshot->publication ? impl->adoptedSnapshot->publication->lookups : nullptr;
+		const auto lookups = a_draws.scene->publication ? a_draws.scene->publication->lookups : nullptr;
 		const auto versionOf = [&](std::uint32_t a_material) {
 			const std::uint64_t record = a_material < tables.materialVersion.size() ? tables.materialVersion[a_material] : 0u;
 			const std::uint64_t textures = lookups && a_material < lookups->materials.size() ? lookups->materials[a_material].version : 0u;
 			return textures << 32 | record;
 		};
-		const auto* rows = FrameValues::Get().RowsIfDone();
-		std::unordered_map<std::uint32_t, ViewDrawsSeen::Bound> bounds;
+		const auto* rows = a_draws.rows.get();
+		decltype(a_bounds.byObject) bounds;
 		bool missing = false;
 		const auto visit = [&](const DrawInput& a_input) {
-			if ((a_input.flags & flags) != flags || !(a_input.view.mask & viewBits) || a_input.objectIndex >= tables.objects.size())
+			if ((a_input.flags & flags) != flags || !(a_input.view.mask & a_draws.viewBits) || a_input.objectIndex >= tables.objects.size())
 				return;
 			// The map is by the tables' pipeline slot. The input's own index is the main set's.
 			const auto& object = tables.objects[a_input.objectIndex];
-			if (object.pipelineIndex >= map->size() || (*map)[object.pipelineIndex] == kNoBucket)
+			if (object.pipelineIndex >= map.size() || map[object.pipelineIndex] == kNoBucket)
 				return;
 			const void* geometry = a_input.objectIndex < tables.objectGeometry.size() ? tables.objectGeometry[a_input.objectIndex] : nullptr;
 			const std::uint64_t vertices = object.geometryIndex < tables.geometryImports.size() ? tables.geometryImports[object.geometryIndex].vertexGeneration : 0;
-			ViewDrawsSeen::Bound bound{ geometry, vertices };
-			if (const auto known = a_seen.bounds.find(a_input.objectIndex); known != a_seen.bounds.end() && known->second.geometry == geometry && known->second.vertices == vertices)
+			ViewBounds::Bound bound{ geometry, vertices };
+			if (const auto known = a_bounds.byObject.find(a_input.objectIndex); known != a_bounds.byObject.end() && known->second.geometry == geometry && known->second.vertices == vertices)
 				bound.value = known->second.value;
 			else {
-				// Without rows yet the visit is Unknown, and the caller asks again. Bounds already seen are kept.
 				if (!rows || a_input.objectIndex >= rows->size()) {
 					missing = true;
 					return;
@@ -179,19 +202,15 @@ namespace SceneRenderer
 			bounds.insert_or_assign(a_input.objectIndex, bound);
 			a_visit({ a_input.objectIndex, versionOf(object.materialIndex), bound.value });
 		};
-		if (payload->resident.elements)
-			payload->resident.elements->ForEachSpan(0, payload->resident.Count(), [&](const DrawInput* a_data, std::size_t a_count, std::size_t) {
+		if (payload.resident.elements)
+			payload.resident.elements->ForEachSpan(0, payload.resident.Count(), [&](const DrawInput* a_data, std::size_t a_count, std::size_t) {
 				for (std::size_t i = 0; i < a_count; ++i)
 					visit(a_data[i]);
 			});
-		for (const auto& input : payload->body->inputList)
+		for (const auto& input : payload.body->inputList)
 			visit(input);
-		a_seen.bounds = std::move(bounds);
-		if (missing)
-			return ViewDrawsVisited::Unknown;
-		a_seen.draws = draws;
-		a_seen.map = map;
-		return ViewDrawsVisited::Visited;
+		a_bounds.byObject = std::move(bounds);
+		return !missing;
 	}
 
 	IndirectDraws::ViewInputsTaken IndirectDraws::TakeViewInputs(Api::ViewSetId a_view, ViewInputsFrom a_from, ViewListed& a_listed)
