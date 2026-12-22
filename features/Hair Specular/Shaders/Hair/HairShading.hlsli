@@ -12,11 +12,13 @@
 // Needs no Lighting.hlsl types, so any lighting pass can use it.
 namespace Hair
 {
-	// Roughness a mesh asks for in Lighting Effect 2, as a percent of the player's: 50 to 200. Other values,
-	// the usual 2 among them, change nothing.
-	float GetMeshRoughnessScale(float lightingEffect2)
+	// Roughness scale a mesh asks for in Specular Strength, like True PBR's roughness scale: 1.0 is the player's
+	// roughness, 0.1 to 3. The shader gets the strength times the specular colour, which the mesh leaves white, and only
+	// while the Specular flag is on. The game drops that flag past the specular fade distance, and the hair then has
+	// the player's roughness.
+	float GetMeshRoughnessScale(float3 specularColor, bool hasSpecular)
 	{
-		return lightingEffect2 >= 50.0 && lightingEffect2 <= 200.0 ? lightingEffect2 * 0.01 : 1.0;
+		return hasSpecular ? clamp(max(specularColor.x, max(specularColor.y, specularColor.z)), 0.1, 3.0) : 1.0;
 	}
 
 	// Scales the roughness the player's Glossiness setting gives. Marschner keeps to its own 0.01 minimum.
