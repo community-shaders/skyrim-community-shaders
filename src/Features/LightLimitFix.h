@@ -303,6 +303,8 @@ public:
 	eastl::unique_ptr<Buffer> lightGrid = nullptr;
 
 	std::uint32_t lightCount = 0;
+	/** @brief Scene lights at the start of the lights buffer, in its order. The entries after them have no NiLight. Valid within the frame. */
+	std::vector<RE::NiLight*> sceneLights;
 	std::uint32_t particleLightCount = 0;
 	float lightsNear = 1;
 	float lightsFar = 16384;

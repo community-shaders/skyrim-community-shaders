@@ -21,6 +21,8 @@ Texture2D<unorm float> DepthTexture : register(t0);
 #endif
 Texture2D<float> NearestDepth : register(t2);  // main: HiZPyramid of the nearest depth, mip 0 = 4x4 pixels
 Texture2D<float2> Input : register(t1);        // Fill: main's result; Blur: Fill's
+// Per light: camera-relative bounding sphere of the object it belongs to (chandelier, brazier), radius 0 = none.
+StructuredBuffer<float4> LightFixtures : register(t3);
 RWTexture2D<float2> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
@@ -127,8 +129,8 @@ float NearestSceneZ(float2 pixel, uint level)
 	return SharedData::GetScreenDepth(NearestDepth.Load(int3(uint2(clamp(pixel, 0.0, RenderSize() - 1.0)) / (uint(PYRAMID_TEXEL) << level), level)));
 }
 
-// Returns 1 when the ray from origin (already off the surface) to target is blocked.
-float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMapped, float noise)
+// Returns 1 when the ray from origin (already off the surface) to target is blocked by something other than the fixture.
+float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMapped, float4 fixture, float noise)
 {
 	float3 toTarget = target - origin;
 	float distanceToTarget = length(toTarget);
@@ -137,10 +139,6 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	float rayLength = min(0.9 * distanceToTarget, lightRadius * REACH);
 	if (shadowMapped)
 		rayLength = min(rayLength, max(SHADOW_MAPPED_REACH * distanceToTarget, SHADOW_MAPPED_REACH_MIN));
-	// What stands this close to a light is taken for its fixture (a chandelier), which would shadow the ceiling it hangs from.
-	// Half as far below it, where shelves and tables stand: a flickering light must not move them in and out of range.
-	// Shadow-mapped lights are traced too short a way to need this.
-	float fixtureRadius = shadowMapped ? 0.0 : min(0.4 * lightRadius, 80.0);
 	float3 rayEnd = origin + toTarget * (rayLength / max(distanceToTarget, 1e-4));
 
 	// Clip space is linear in position, so the ray is projected once and samples are interpolated.
@@ -217,8 +215,7 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 			[branch] if ((delta > minGap && delta < thickness) || crossed)
 			{
 				float4 occluder = mul(FrameBuffer::CameraViewProjInverse, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0));
-				float3 fromLight = occluder.xyz / occluder.w - target;
-				if (length(fromLight) > (fromLight.z < 0.0 ? 0.5 : 1.0) * fixtureRadius)
+				if (distance(occluder.xyz / occluder.w, fixture.xyz) > fixture.w)
 					return 1.0;
 			}
 			previousDelta = delta;
@@ -248,7 +245,7 @@ float ScoreLight(LightLimitFix::Light light, float3 position, float3 normal)
 // Traces the light toward a point on a disc facing the receiver; averaged over many disc points this gives a penumbra
 // that widens with the source size. sqrt(sizeBias) is the length that softens the light's inverse-square falloff.
 // disc: x = squared radius fraction, y = turns.
-float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal, float viewZ, float2 disc, float noise)
+float TraceLightDisc(LightLimitFix::Light light, float4 fixture, float3 position, float3 normal, float viewZ, float2 disc, float noise)
 {
 	float3 toLight = normalize(light.positionWS.xyz - position);
 	float3 tangent = normalize(abs(toLight.z) < 0.99 ? cross(toLight, float3(0, 0, 1)) : cross(toLight, float3(1, 0, 0)));
@@ -258,7 +255,9 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 	float3 target = light.positionWS.xyz + (tangent * cos(angle) + bitangent * sin(angle)) * radius;
 
 	float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
-	return TraceLight(origin, target, light.radius, (light.lightFlags & LightLimitFix::LightFlags::ShadowMapped) != 0, noise);
+	bool shadowMapped = (light.lightFlags & LightLimitFix::LightFlags::ShadowMapped) != 0;
+	// A shadow-mapped light's rays are too short to hit its fixture wrongly, and its fixture's contact is wanted.
+	return TraceLight(origin, target, light.radius, shadowMapped, shadowMapped ? 0.0 : fixture, noise);
 }
 
 // Occlusion (r) and depth (g) of a pixel as described for Output, averaged over rayCount rays per light.
@@ -289,7 +288,8 @@ float2 TracePixel(int2 pixel, uint pattern, uint rayCount)
 	float occlusion = 0.0;
 	[loop] for (uint c = 0; c < grid.lightCount; c++)
 	{
-		LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[grid.offset + c]];
+		uint lightIndex = LightLimitFix::lightList[grid.offset + c];
+		LightLimitFix::Light light = LightLimitFix::lights[lightIndex];
 		float share = ScoreLight(light, position, normal) / total;
 		[branch] if (share > TRACE_SHARE_MIN)
 		{
@@ -300,7 +300,7 @@ float2 TracePixel(int2 pixel, uint pattern, uint rayCount)
 				// of the error of a straight shadow edge. The step offset takes the same 16 values in another order.
 				float2 disc = float2((pattern + (ray + 0.5) / rayCount) / 16.0, frac(pattern * 0.618034 + float(ray) / rayCount));
 				float noise = frac((((pattern + 3u) & 15u) + 0.5) / 16.0 + ray * 0.618034);
-				blocked += TraceLightDisc(light, position, normal, viewZ, disc, noise);
+				blocked += TraceLightDisc(light, LightFixtures[lightIndex], position, normal, viewZ, disc, noise);
 			}
 			occlusion += share * saturate(share / TRACE_SHARE_MIN - 1.0) * blocked / rayCount;
 		}

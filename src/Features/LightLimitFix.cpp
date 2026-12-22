@@ -655,6 +655,7 @@ void LightLimitFix::UpdateLights()
 	static eastl::vector<LightData> lightsData;
 	lightsData.clear();
 	lightsData.reserve(MAX_LIGHTS);
+	sceneLights.clear();
 
 	// Process point lights
 
@@ -740,6 +741,7 @@ void LightLimitFix::UpdateLights()
 
 					if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
 						lightsData.push_back(light);
+						sceneLights.push_back(niLight);
 					}
 				}
 			}

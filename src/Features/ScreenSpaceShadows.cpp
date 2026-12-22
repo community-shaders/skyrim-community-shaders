@@ -1,6 +1,7 @@
 #include "ScreenSpaceShadows.h"
 
 #include "Features/LightLimitFix.h"
+#include "Features/LightLimitFix/Common.h"
 #include "Features/TerrainBlending.h"
 #include "I18n/I18n.h"
 #include "State.h"
@@ -105,6 +106,87 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 	return false;
 }
 
+/** @brief Bounding sphere of an object that is small next to a light's reach, unlike the room around it. */
+static const RE::NiBound* GetFixtureBound(RE::TESObjectREFR* a_ref, float a_lightRadius)
+{
+	auto* root = a_ref ? a_ref->Get3D() : nullptr;
+	return root && root->worldBound.radius > 0.0f && root->worldBound.radius < 0.5f * a_lightRadius ? &root->worldBound : nullptr;
+}
+
+/** @brief Finds the largest object whose bounding box contains the light. Most lights are separate references, so nothing else links them. */
+static RE::ObjectRefHandle FindLightFixture(const RE::NiPoint3& a_position, float a_lightRadius)
+{
+	auto* tes = RE::TES::GetSingleton();
+	// shortcut: searches only the light's own cell, extend to its neighbours if fixtures on exterior cell borders matter
+	auto* cell = !tes ? nullptr : tes->interiorCell ? tes->interiorCell :
+	                                                  tes->GetCell(a_position);
+	if (!cell)
+		return {};
+
+	RE::NiPointer<RE::TESObjectREFR> fixture;
+	float fixtureRadius = 0.0f;
+	cell->ForEachReferenceInRange(a_position, a_lightRadius, [&](RE::TESObjectREFR* a_ref) {
+		const auto* bound = GetFixtureBound(a_ref, a_lightRadius);
+		if (!bound || bound->radius <= fixtureRadius || a_position.GetDistance(bound->center) > bound->radius)
+			return RE::BSContainer::ForEachResult::kContinue;
+		auto* base = a_ref->GetObjectReference();
+		const auto* model = base ? base->As<RE::TESModel>() : nullptr;
+		// Flames, glows and mist enclose lights too but cast no shadow.
+		if (!model || !model->GetModel() || _strnicmp(model->GetModel(), "effects\\", 8) == 0)
+			return RE::BSContainer::ForEachResult::kContinue;
+
+		const auto local = a_ref->Get3D()->world.Invert() * a_position;
+		const auto& [min, max] = base->boundData;
+		if (local.x >= min.x && local.x <= max.x && local.y >= min.y && local.y <= max.y && local.z >= min.z && local.z <= max.z) {
+			fixture.reset(a_ref);
+			fixtureRadius = bound->radius;
+		}
+		return RE::BSContainer::ForEachResult::kContinue;
+	});
+	return fixture ? fixture->GetHandle() : RE::ObjectRefHandle{};
+}
+
+void ScreenSpaceShadows::UpdateLightFixtures()
+{
+	static constexpr uint32_t kSearchInterval = 60;  // frames
+	const auto& llf = globals::features::lightLimitFix;
+	const uint32_t frame = globals::state->frameCount;
+	const size_t count = std::min<size_t>(llf.sceneLights.size(), LightLimitFix::MAX_LIGHTS);
+
+	static std::vector<float4> spheres;
+	spheres.assign(LightLimitFix::MAX_LIGHTS, float4{});
+	for (size_t i = 0; i < count; i++) {
+		auto* niLight = llf.sceneLights[i];
+		const auto& position = niLight->world.translate;
+		const float lightRadius = LLFCommon::RuntimeLightDataExt::Get(niLight)->radius;
+		auto& entry = lightFixtures[niLight];
+		entry.lastSeenFrame = frame;
+
+		// A known fixture stays while the light is within its sphere, so flicker cannot switch it.
+		const auto getBound = [&]() -> const RE::NiBound* {
+			const auto* bound = GetFixtureBound(entry.ref.get().get(), lightRadius);
+			return bound && position.GetDistance(bound->center) <= bound->radius ? bound : nullptr;
+		};
+		const auto* bound = getBound();
+		if (!bound && frame >= entry.nextSearchFrame) {
+			entry.ref = FindLightFixture(position, lightRadius);
+			entry.nextSearchFrame = frame + kSearchInterval + static_cast<uint32_t>(i % kSearchInterval);  // spread over frames
+			bound = getBound();
+		}
+		if (bound) {
+			const auto center = bound->center - llf.eyePositionCached;
+			spheres[i] = { center.x, center.y, center.z, bound->radius };
+		}
+	}
+	std::erase_if(lightFixtures, [&](const auto& a_item) { return a_item.second.lastSeenFrame != frame; });
+
+	auto* context = globals::d3d::context;
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	DX::ThrowIfFailed(context->Map(lightFixtureSpheres->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
+	memcpy(mapped.pData, spheres.data(), spheres.size() * sizeof(float4));
+	context->Unmap(lightFixtureSpheres->resource.get(), 0);
+}
+
 bool ScreenSpaceShadows::DrawLocalContactShadows()
 {
 	ZoneScopedS(8);
@@ -129,6 +211,7 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	data.NearestDepthMips = nearestDepth.GetMipCount();
 	data.Strength = localContact.LocalContactStrength;
 	localContactCB->Update(data);
+	UpdateLightFixtures();
 
 	globals::profiler->BeginPass("ScreenSpaceShadows::LocalContact");
 	if (globals::state->frameAnnotations)
@@ -147,6 +230,8 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	context->CSSetShaderResources(0, 1, &depthSRV);
 	auto* nearestSRV = nearestDepth.GetSRV();
 	context->CSSetShaderResources(2, 1, &nearestSRV);
+	auto* fixtureSRV = lightFixtureSpheres->srv.get();
+	context->CSSetShaderResources(3, 1, &fixtureSRV);
 	ID3D11ShaderResourceView* lightViews[3]{ llf.lights->srv.get(), llf.lightIndexList->srv.get(), llf.lightGrid->srv.get() };
 	context->CSSetShaderResources(35, 3, lightViews);
 	// The sparse trace covers every other texel per axis, packed in the corner of the blurred texture until the blur
@@ -170,7 +255,7 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	context->CSSetShaderResources(0, 2, blurViews);
 	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
 	context->Dispatch(groupsX, groupsY, 1);
-	context->CSSetShaderResources(1, 2, nullViews);
+	context->CSSetShaderResources(1, 3, nullViews);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
 	context->CSSetShader(nullptr, nullptr, 0);
@@ -445,6 +530,23 @@ void ScreenSpaceShadows::SetupResources()
 	raymarchCB = new ConstantBuffer(ConstantBufferDesc<RaymarchCB>(), "SSS::RaymarchCB");
 	nearestDepth.SetupResources();
 	localContactCB = new ConstantBuffer(ConstantBufferDesc<LocalContactCB>(), "SSS::LocalContactCB");
+
+	{
+		D3D11_BUFFER_DESC desc{};
+		desc.Usage = D3D11_USAGE_DYNAMIC;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+		desc.StructureByteStride = sizeof(float4);
+		desc.ByteWidth = sizeof(float4) * LightLimitFix::MAX_LIGHTS;
+		lightFixtureSpheres = std::make_unique<Buffer>(desc, nullptr, "SSS::LightFixtureSpheres");
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		srvDesc.Buffer.NumElements = LightLimitFix::MAX_LIGHTS;
+		lightFixtureSpheres->CreateSRV(srvDesc);
+	}
 
 	{
 		auto device = globals::d3d::device;
