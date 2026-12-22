@@ -68,6 +68,7 @@
 #include "RenderGraph/Port.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "ShaderCache.h"
+#include "Testing/RayProbe.h"
 #include "TruePBR.h"
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
@@ -553,6 +554,7 @@ void State::Setup()
 		globals::deferred->SetupResources();
 	}
 	Feature::ForEachLoadedFeature("PostSetupResources", [](Feature* feature) { feature->PostSetupResources(); });
+	Testing::RayProbe::Setup();
 	// The engine subsystems that read features' resources, then the setup's graph build: the primary-path clients join here.
 	RenderGraph::Engine::PostSetup();
 	PostProcessingMode::ApplyPending();

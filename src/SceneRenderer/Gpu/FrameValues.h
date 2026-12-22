@@ -169,6 +169,10 @@ namespace SceneRenderer
 		void RequestStreamingSpheres();
 		/** @brief The newest streaming bounds since the last take, or null. */
 		std::unique_ptr<Direct::SnapshotSpheres> TakeStreamingSpheres();
+		/** @brief Any thread. Like RequestStreamingSpheres, in its own slot for the ray scene. Only the sphere column is filled. */
+		void RequestRaySceneSpheres();
+		/** @brief The newest ray scene bounds since the last take, or null. */
+		std::unique_ptr<Direct::SnapshotSpheres> TakeRaySceneSpheres();
 		/**
 		 * @brief First-person particle writes since the last call. The farthest distance from the first-person eye flags a snapshot taken
 		 * while the skeleton was in its root's space.

@@ -52,6 +52,7 @@ namespace DCLF::Features::RayScene
 			using Technique = SIE::ShaderCache::LightingShaderTechniques;
 			std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> counts{};
 			ankerl::unordered_dense::map<GeometryKey, std::uint32_t, GeometryKeyHash> keys;  // and an object that has it
+			ankerl::unordered_dense::set<GeometryKey, GeometryKeyHash> cutouts, lods;        // those a cutout has, and those an object LOD has
 			std::uint32_t live = 0, objectLods = 0, includedLods = 0;
 			std::uint64_t instanceTriangles = 0;
 			for (std::uint32_t slot = 0; slot < a_tables.objects.size(); ++slot) {
@@ -68,10 +69,14 @@ namespace DCLF::Features::RayScene
 					continue;
 				const auto key = KeyOf(a_tables, slot);
 				keys.try_emplace(key, slot);
+				if (a_tables.objects[slot].flags & kObjectAlphaTest)
+					cutouts.insert(key);
+				if (objectLod)
+					lods.insert(key);
 				instanceTriangles += key.indexCount / 3;
 				includedLods += objectLod;
 			}
-			std::uint64_t triangles = 0, result = 0, scratchMax = 0, largest = 0;
+			std::uint64_t triangles = 0, result = 0, scratchMax = 0, largest = 0, cutoutTriangles = 0, cutoutResult = 0, lodCutoutResult = 0;
 			std::uint32_t refused = 0, floatless = 0;
 			for (const auto& [key, slot] : keys) {
 				triangles += key.indexCount / 3;
@@ -82,6 +87,11 @@ namespace DCLF::Features::RayScene
 					continue;
 				}
 				result += sizes.resultDataMaxSizeInBytes;
+				if (cutouts.contains(key)) {
+					cutoutTriangles += key.indexCount / 3;
+					cutoutResult += sizes.resultDataMaxSizeInBytes;
+					lodCutoutResult += lods.contains(key) ? sizes.resultDataMaxSizeInBytes : 0;
+				}
 				largest = std::max(largest, sizes.resultDataMaxSizeInBytes);
 				scratchMax = std::max(scratchMax, sizes.scratchDataSizeInBytes);
 			}
@@ -91,6 +101,7 @@ namespace DCLF::Features::RayScene
 				logger::info("[RayScene] census: refused, {}: {}", NameOf(static_cast<Refusal>(i)), counts[i]);
 			logger::info("[RayScene] census: {} bottom level structures of {} triangles ({} over the instances); {} refused by the driver, {} with an unusable stride", keys.size(),
 				triangles, instanceTriangles, refused, floatless);
+			logger::info("[RayScene] census: cutouts have {} of them, of {} triangles and {:.1f} MB before compaction ({:.1f} MB of them object LODs)", cutouts.size(), cutoutTriangles, cutoutResult / kMB, lodCutoutResult / kMB);
 			logger::info("[RayScene] census: {:.1f} MB before compaction (largest {:.2f} MB, largest scratch {:.2f} MB), {} the budget of {} MB", result / kMB, largest / kMB,
 				scratchMax / kMB, result <= BudgetBytes() ? "within" : "over", BudgetBytes() >> 20);
 		}

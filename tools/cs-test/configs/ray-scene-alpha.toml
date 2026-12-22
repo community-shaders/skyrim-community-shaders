@@ -1,0 +1,78 @@
+# Cutouts in the ray scene: the flower beds and the lavender beside the Talos shrine in Whiterun, close to the camera. Rays must go through their
+# holes and hit their leaves where the raster drew them. Compose it: native-vulkan+ray-scene-alpha, native-d3d12+ray-scene-alpha.
+# Without the cutouts the match would be about 73%.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "cow Tamriel 5 -1"
+
+# The arrival point varies, so the player is put in one place, with nobody walking through the view.
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22790"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -3849"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -2972"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 15"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "call"
+arg = "rayscene.verify=static:76"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "plants"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["plants"]
+log = ["[RayScene] VERIFY PASS static"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

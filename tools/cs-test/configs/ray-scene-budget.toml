@@ -1,0 +1,117 @@
+# A budget far below what the city of Whiterun needs: the nearest meshes are held, wherever the player
+# comes from, the rest waits, and near pixels still agree.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+CS_DCLF_RAY_SCENE_BUDGET_MB = "16"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "cow Tamriel 5 -1"
+
+# The arrival point varies, so the player is put in one place, with nobody walking through the view.
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+# First the budget fills up some way off, over the south of the city, so the near field of the second place has to replace what is held.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22790"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -9849"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -2600"
+
+# Any share passes here: this waits until nothing more can be built.
+[[steps]]
+at = "previous"
+frames = 240
+do = "call"
+arg = "rayscene.verify=budget:0"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22790"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -3849"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -2972"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "call"
+arg = "rayscene.verify=budget:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "city"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["city"]
+log = ["[RayScene] VERIFY PASS budget"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

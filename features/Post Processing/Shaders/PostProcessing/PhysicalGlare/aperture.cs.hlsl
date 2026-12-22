@@ -165,7 +165,9 @@ float2 ParticlePosition(uint index, float diskRadius)
 			float subR = length(subPos);
 			float subValue = 0.0;
 
-			if (Glare.ApertureMode == 1 || Glare.ApertureBlades <= 2) {
+			// Mode 1 is a circle, and so are too few blades. One compare: after an `||` that starts with the mode's equality, AMD's RDNA2
+			// compiler takes the mode for 1 and drops the blade roughness.
+			if ((Glare.ApertureMode == 1 ? 0 : Glare.ApertureBlades) <= 2) {
 				subValue = 1.0 - smoothstep(radius - edgeW, radius + edgeW, subR);
 			} else {
 				float sectorAngle = 2.0 * PI / float(Glare.ApertureBlades);

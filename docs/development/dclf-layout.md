@@ -45,7 +45,7 @@ src/Features/DrawcallLimitFix/          the ports built on the scene renderer (n
                                         them name the renderer's names without qualification)
   Features/       one folder per engine feature DCLF ports (MainView, Forward, FirstPerson, Reflection, OcclusionMaps,
                   Shadows/{Engine,Sun,Local}, Portals, GpuOcclusion, LocalLights, Skins, Actors, Faces, Particles, Billboards,
-                  Decals, Effects, Landscape, Fades, Lod, TreeLod, Grass, TreeWind, TextureTransforms, HiddenNodes, SwitchNodes),
+                  Decals, Effects, Landscape, Fades, Lod, TreeLod, Grass, TreeWind, TextureTransforms, HiddenNodes, SwitchNodes, RayScene),
                   each with its own Diagnostics/ where it has parity checks; FeatureList.cpp (the install order) and
                   Manifest.cpp (the shared shader constants' overlap check)
   Integrations/   one folder per CS feature DCLF supports, written against Api/ (AdvancedSkin, TerrainBlending,
@@ -62,7 +62,7 @@ src/Features/DrawcallLimitFix/          the ports built on the scene renderer (n
 ```
 
 A feature's shaders are under `features/Drawcall Limit Fix/Shaders/DrawcallLimitFix/Features/<X>/` (Fades, GpuOcclusion,
-Grass, TextureTransforms, TreeLod, TreeWind), the portal programs and the object picture beside that folder. The renderer's
+Grass, RayScene, TextureTransforms, TreeLod, TreeWind), the portal programs and the object picture beside that folder. The renderer's
 (BuildDrawsCS, VisibilityEventsCS, the sorts, the index pool, the frame values scatter, the cull eye) are in
 `package/Shaders/SceneRenderer/`.
 

@@ -1,0 +1,104 @@
+# Rigid movers in the ray scene: shields dropped in front of the player in Whiterun fall and push each other apart, and three agreement checks
+# while they move find them where the raster drew them. Compose it: native-vulkan+ray-scene-movers, native-d3d12+ray-scene-movers.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "console"
+arg = "cow Tamriel 5 -1"
+
+# The arrival point varies, so the player is put in one place, with nobody walking through the view.
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22790"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -3849"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -2972"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 25"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "call"
+arg = "rayscene.verify=static:65"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "console"
+arg = "player.placeatme 12eb6 40 250 0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "call"
+arg = "rayscene.verify=movers:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "call"
+arg = "rayscene.verify=movers:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "call"
+arg = "rayscene.verify=movers:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "moving"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["moving"]
+log = ["[RayScene] VERIFY PASS movers"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

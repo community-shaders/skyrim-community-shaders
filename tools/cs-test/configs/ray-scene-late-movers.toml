@@ -1,0 +1,10 @@
+# The movers check must be able to fail. The ray scene has moving objects where they were a frame ago. Compose it over the movers:
+# native-vulkan+ray-scene-movers+ray-scene-late-movers.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS = "1"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL movers"]
+no_log = ["[RayScene] VERIFY PASS movers"]
