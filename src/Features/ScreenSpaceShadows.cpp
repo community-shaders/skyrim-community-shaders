@@ -26,8 +26,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ScreenSpaceShadows::LocalContactSettings,
 	LocalContactEnable,
-	LocalContactLengthScale,
-	LocalContactThicknessScale,
 	LocalContactStrength)
 
 void ScreenSpaceShadows::DrawSettings()
@@ -58,12 +56,6 @@ void ScreenSpaceShadows::DrawSettings()
 		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Traces the depth buffer toward nearby lights to darken them with small contact detail. Needs Light Limit Fix. Costs GPU time."));
 	{
 		Util::DisableGuard disable(!localContact.LocalContactEnable);
-		ImGui::SliderFloat(T(TKEY("local_contact_length"), "Trace Length Scale"), &localContact.LocalContactLengthScale, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_length_tooltip"), "Scales how far each ray travels toward the light. The base is the light's radius, so large lights reach farther; rays always stop short of the light."));
-		ImGui::SliderFloat(T(TKEY("local_contact_thickness"), "Thickness Scale"), &localContact.LocalContactThicknessScale, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T(TKEY("local_contact_thickness_tooltip"), "Scales the assumed occluder thickness. The base grows with distance from the camera, since depth precision drops with range. Lower values let rays pass behind thin objects."));
 		ImGui::SliderFloat(T(TKEY("local_contact_strength"), "Strength"), &localContact.LocalContactStrength, 0.0f, 1.0f);
 	}
 }
@@ -135,8 +127,6 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	data.OutputSize[0] = (float)sizeX;
 	data.OutputSize[1] = (float)sizeY;
 	data.NearestDepthMips = nearestDepth.GetMipCount();
-	data.LengthScale = localContact.LocalContactLengthScale;
-	data.ThicknessScale = localContact.LocalContactThicknessScale;
 	data.Strength = localContact.LocalContactStrength;
 	localContactCB->Update(data);
 
@@ -430,8 +420,6 @@ void ScreenSpaceShadows::LoadSettings(json& o_json)
 	bendSettings = o_json;
 	localContact = o_json;
 	// Malformed or hand-edited values: keep every setting in its slider range.
-	localContact.LocalContactLengthScale = std::clamp(localContact.LocalContactLengthScale, 0.1f, 4.0f);
-	localContact.LocalContactThicknessScale = std::clamp(localContact.LocalContactThicknessScale, 0.1f, 4.0f);
 	localContact.LocalContactStrength = std::clamp(localContact.LocalContactStrength, 0.0f, 1.0f);
 }
 

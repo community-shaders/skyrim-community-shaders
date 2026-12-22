@@ -44,9 +44,7 @@ public:
 	/** @brief Contact shadows for clustered local lights (the sun stays on Bend), traced for every significant light without accumulation over frames. */
 	struct LocalContactSettings
 	{
-		bool LocalContactEnable = true;           ///< On by default.
-		float LocalContactLengthScale = 1.0f;     ///< Multiplies the trace length, which is the light radius at 1.
-		float LocalContactThicknessScale = 2.0f;  ///< Multiplies the depth-derived occluder thickness.
+		bool LocalContactEnable = true;  ///< On by default.
 		float LocalContactStrength = 1.0f;
 	};
 
@@ -56,10 +54,9 @@ public:
 	{
 		float FullSize[2];
 		float OutputSize[2];
-		float LengthScale;
-		float ThicknessScale;
 		float Strength;
 		uint32_t NearestDepthMips;
+		uint32_t pad[2];
 	};
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 

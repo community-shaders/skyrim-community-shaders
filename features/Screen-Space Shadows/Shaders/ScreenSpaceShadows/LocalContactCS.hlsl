@@ -25,17 +25,17 @@ RWTexture2D<float2> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
 {
-	float2 FullSize;       // Screen size in pixels, before dynamic resolution
-	float2 OutputSize;     // Dispatched extent: half the render size
-	float LengthScale;     // Multiplies the light-radius-based trace length
-	float ThicknessScale;  // Multiplies the depth-based occluder thickness
+	float2 FullSize;    // Screen size in pixels, before dynamic resolution
+	float2 OutputSize;  // Dispatched extent: half the render size
 	float Strength;
 	uint NearestDepthMips;  // Mip count of NearestDepth
+	uint2 pad;
 };
 
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
 static const float MAX_DISTANCE = 4096.0;
 static const float FADE_START = 3072.0;
+static const float REACH = 0.2;  // Trace length as a fraction of the light radius
 // Reach of a shadow-mapped light's trace: a fraction of the distance to the light, as its shadow map's texels and
 // depth bias grow with that distance, and at least a few units.
 static const float SHADOW_MAPPED_REACH = 0.1;
@@ -132,9 +132,9 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 {
 	float3 toTarget = target - origin;
 	float distanceToTarget = length(toTarget);
-	// Trace most of the way to the light so occluders between the two are reached; stop short of the light itself,
+	// Contact range only: long rays find false occluders in the depth buffer. Always stop short of the light itself,
 	// whose own fixture (fire pit, lantern) would otherwise shadow everything it lights.
-	float rayLength = min(0.9 * distanceToTarget, lightRadius * LengthScale);
+	float rayLength = min(0.9 * distanceToTarget, lightRadius * REACH);
 	if (shadowMapped)
 		rayLength = min(rayLength, max(SHADOW_MAPPED_REACH * distanceToTarget, SHADOW_MAPPED_REACH_MIN));
 	float3 rayEnd = origin + toTarget * (rayLength / max(distanceToTarget, 1e-4));
@@ -201,9 +201,9 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 			}
 			float sceneZ = SharedData::GetScreenDepth(DepthTexture.Load(int3(uv * RenderSize(), 0)));
 			float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
-			// Occluder thickness grows with view depth, as depth precision drops (64 units at 512), and along the ray, which
+			// Occluder thickness grows with view depth, as depth precision drops (128 units at 512), and along the ray, which
 			// keeps samples near the receiver strict.
-			float thickness = clamp(0.125 * clip.w, 8.0, 256.0) * ThicknessScale * (0.5 + t);
+			float thickness = clamp(0.25 * clip.w, 16.0, 512.0) * (0.5 + t);
 			float minGap = MinGap(clip.w);
 			if (delta > minGap && delta < thickness)
 				return 1.0;
