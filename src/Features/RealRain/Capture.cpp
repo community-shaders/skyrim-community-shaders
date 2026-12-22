@@ -9,6 +9,7 @@
 #include "SceneRenderer/Gpu/ScenePublish.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/PrecipitationOcclusion.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/PresentationTrack.h"
 #include "Snapshot/Publication.h"
@@ -84,7 +85,7 @@ namespace
 		const auto* precipitation = a_sky ? a_sky->precip : nullptr;
 		if (!precipitation)
 			return nullptr;
-		for (const auto* geometry : { precipitation->currentPrecip.get(), precipitation->lastPrecip.get() }) {
+		for (const auto* geometry : { precipitation->currentPrecip.get(), Snapshot::PrecipitationOcclusion::FadingFall(*precipitation) }) {
 			if (!geometry || !geometry->parent)
 				continue;
 			const auto* property = netimmerse_cast<RE::BSParticleShaderProperty*>(geometry->GetGeometryRuntimeData().shaderProperty.get());

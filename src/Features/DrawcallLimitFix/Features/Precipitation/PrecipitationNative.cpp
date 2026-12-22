@@ -245,7 +245,7 @@ namespace DCLF::Features::Precipitation
 			CS_ENGINE_READ_MARK(Scene, CapturePoint);
 			auto out = std::make_shared<Captured>();
 			// The one going out first, then the one coming in. Both blend additively, so the order shows only in the TAA mask.
-			for (const auto* geometry : { precip->lastPrecip.get(), precip->currentPrecip.get() }) {
+			for (const auto* geometry : { Snapshot::PrecipitationOcclusion::FadingFall(*precip), precip->currentPrecip.get() }) {
 				if (!geometry || !Shown(geometry))
 					continue;
 				Fall fall;

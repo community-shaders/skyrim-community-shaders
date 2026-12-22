@@ -66,7 +66,10 @@ namespace Snapshot::PrecipitationOcclusion
 		bool engineMask = false;     // Main::Precipitation::RenderOcclusion's test: the occlusion map is on, and rain or snow falls
 		bool rainEmitter = false;    // the geometry's particle property has an emitter, which holds the mask's projection
 		MapCameraFixed fixed{};
-		MapCamera mask{};                        // the precipitation mask's camera
+		RE::NiPoint3 direction{};                // ComputeProjection's inputs, for DrawnMask
+		float cubeSize = 0.0f;
+		RE::NiPoint3 previousForward{};
+		MapCamera mask{};                        // the precipitation mask's camera on the game side
 		std::array<float, 16> maskProjection{};  // its occlusion projection from the game camera's eye, which the rain emitter holds
 		bool operator==(const Block&) const = default;
 	};
@@ -84,10 +87,19 @@ namespace Snapshot::PrecipitationOcclusion
 	WorldEye EyeOf(const CameraView& a_view);
 
 	/**
-	* @brief The mask's occlusion projection for the render frame: from the drawn eye (FrameCamera::DrawnEye()), which render-side
-	* positions are relative to. The block's maskProjection is from the capture's eye. Render owner.
+	* @brief The mask's camera for the render frame: ComputeProjection for the drawn camera, half a cube ahead of it as the drawn
+	* rain and snow are, so the map covers the whole volume. The mask is drawn with it and read through DrawnProjection. Render owner.
 	*/
+	MapCamera DrawnMask(const Block& a_block);
+
+	/** @brief DrawnMask's occlusion projection, from the drawn eye (FrameCamera::DrawnEye()), which render-side positions are relative to. Render owner. */
 	std::array<float, 16> DrawnProjection(const Block& a_block);
+
+	/**
+	* @brief The rain or snow that is fading out, or null. An interior has none: what falls outside does not come in with the player,
+	* and an interior's roof has no upper side the mask could hide it with. Game thread, in a capture.
+	*/
+	RE::BSGeometry* FadingFall(const RE::Precipitation& a_precipitation);
 
 	/** @brief Fills the block. Registered by Snapshot::InstallHooks. Game thread. */
 	void Capture(Builder& a_builder);

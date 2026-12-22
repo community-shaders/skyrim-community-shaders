@@ -3080,9 +3080,9 @@ engine's precipitation occlusion mask with or without it.
     frame's shadow epoch; if so DCLF's view is set up (`OcclusionView`); `AfterShadowMaps`
     draws the maps taken with the shadow views. A map it cannot draw is held during a load's hold, and else is a tap error that names
     what is missing. At the engine's occlusion point (`Skylighting::RenderOcclusion`) a map the shadow epoch did not draw
-    (`OcclusionDrawn`) holds no occluders. No engine call and no engine state is involved in guest or native: the mask's camera
-    and the rain emitter's projection come from the capture (`Snapshot::PrecipitationOcclusion`), and Skylighting computes the sky
-    map's camera from the same block at the drawn eye. The mask's pass clears its target; the graph clears the sky map after the probe
+    (`OcclusionDrawn`) holds no occluders. No engine call and no engine state is involved in guest or native: the capture
+    (`Snapshot::PrecipitationOcclusion`) holds the inputs, and the mask's camera (`DrawnMask`) and Skylighting's sky map camera are
+    computed from them for the drawn camera. The mask's pass clears its target; the graph clears the sky map after the probe
     update read it (`ORGSkylighting`). The engine's `SetupMask` and `RenderMask` run only on D3D11. The sky direction and the
     reset are chosen once a frame, wherever the frame's first map is set up (`BeginOcclusionFrame`).
 -   **Why the shadow maps' point is safe.** Main::Draw runs `RenderShadowMaps` (+0x2EC), `RenderDepth` (+0x395), the precipitation
