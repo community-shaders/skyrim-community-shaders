@@ -1,6 +1,7 @@
-# The ray scene while the object LOD changes: a part of cellfly's flight towards the mountains south of Whiterun, whose object LOD
-# is in view and gives way to the cells that load. Grass is off: the ray scene has none. Agreement checks all along it find in the rays what the raster drew. Once the flight is over, the settled scene is
-# checked and counted, for what the object LOD takes. Compose it: native-vulkan+ray-scene-lod, native-d3d12+ray-scene-lod.
+# The ray scene while the object LOD changes: a part of cellfly's flight towards the mountains south of Whiterun, whose object
+# LOD is in view and gives way to the cells that load. Grass is off: the ray scene has none. Agreement checks all along it find in
+# the rays what the raster drew. Once the flight is over, the settled scene is checked and counted, for what the object LOD takes.
+# Compose it: native-vulkan+ray-scene-lod, native-d3d12+ray-scene-lod.
 extends = ["base"]
 
 [run]

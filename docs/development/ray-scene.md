@@ -30,9 +30,10 @@ An object that is partly faded is there whole, because a ray has no partial cove
 fades, so the registry tells it from a blended surface by a feature bit (`kFeatureFading`). The raster draws it after the opaque depth,
 without writing depth, so the agreement check counts its pixels apart.
 
-**Object LOD** (every `BSSubIndexTriShape`, bit `kFeatureObjectLod`) shapes draw the runs of their index list whose segments are shown. Such a shape has one bottom level structure with one geometry
-per run. The key of a mesh includes its runs, so when a cell loads and a segment goes, the object gets another mesh. See "When an object's
-ranges change". Trees among them sway a little in the raster and stand still in the ray scene.
+**Object LOD** shapes (every `BSSubIndexTriShape`, bit `kFeatureObjectLod`) draw the runs of their index list whose segments are shown.
+Such a shape has one bottom level structure with one geometry per run. The key of a mesh includes its runs, so when a cell loads and a
+segment goes, the object gets another mesh. See "When an object's ranges change". Trees among them sway a little in the raster and stand
+still in the ray scene.
 
 **Moving objects** need nothing of their own: the instances are written each frame from the placements the depth pass draws with, so a
 door or a dropped shield is where the raster has it.
@@ -118,8 +119,7 @@ object slots, like the other scene buffers. The driver decides how large the las
 ### Budget
 
 `CS_DCLF_RAY_SCENE_BUDGET_MB` (default 2048) covers the build page and the arena. The default is more than any place tested
-needs. When not every structure fits, the nearest meshes are
-held and the far field is missing.
+needs. When not every structure fits, the nearest meshes are held and the far field is missing.
 
 Meshes don't arrive nearest first: a cell's meshes stream in over many frames, and on a slow machine the ones around the player can be the
 last. The player also moves. So the order in which meshes wait is not enough, and what is held changes too (`MakeRoom` in
