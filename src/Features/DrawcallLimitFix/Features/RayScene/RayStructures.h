@@ -28,6 +28,11 @@ namespace SceneRenderer::Api
 	class CommitContext;
 }
 
+namespace SceneRenderer::Draws
+{
+	struct SceneBuffers;
+}
+
 namespace DCLF::Features::RayScene
 {
 	/** @brief RayScene::Frame, as the shaders read it (Common/RayScene.hlsli). RayInstancesCS.hlsl writes it with the instances. */
