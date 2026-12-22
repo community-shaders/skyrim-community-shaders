@@ -12,6 +12,7 @@
 #include "SceneRenderer/EngineAccess/Family/EngineDrawFamily.h"
 #include "SceneRenderer/EngineAccess/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
+#include "Features/DrawcallLimitFix/Integrations/PhysicalSky/PhysicalSky.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <d3d11.h>
@@ -63,8 +64,9 @@ namespace DCLF::Features::Precipitation
 		RenderGraph::BufferRef indexRef;   // the index buffer's
 		std::uint32_t vertexLayout[2];  // the draw's VertexDesc
 		std::uint32_t padding[2];
+		Integrations::PhysicalSky::OrgHandles physSky;  // the same for every draw of a run
 	};
-	static_assert(sizeof(DrawConstants) == 512, "ParticleOrgDraw's layout");
+	static_assert(sizeof(DrawConstants) == 608, "ParticleOrgDraw's layout");
 
 	/** @brief One draw's latch region: values, strict lights, then the directional shadow record, as the water's. */
 	struct DrawLatch

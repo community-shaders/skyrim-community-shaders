@@ -26,9 +26,10 @@
 #	define DCLF_PULLED_ROWS
 #	define SKYLIGHTING_PROBE_REGISTER t50
 #	include "Common/OrgResources.hlsli"
+#	include "Common/PhysicalSkyOrgHandles.hlsli"
 
 // A draw's latched values, as the engine's SetupTechnique and SetupGeometry wrote its constant buffers (c rows in the D3D11 shaders'
-// layout). Matrices are rows: a latch is loaded with Load<T>, which does not keep row_major. 512 bytes.
+// layout). Matrices are rows: a latch is loaded with Load<T>, which does not keep row_major. 608 bytes.
 // The vertex stage takes no shared view: DXC 1.9's SPIR-V for a stage that pulls its vertices (raw buffer loads) and reads one (a static
 // ConstantBuffer) fails validation. What it needs of the shared constants belongs in this struct.
 struct ParticleOrgDraw
@@ -47,6 +48,7 @@ struct ParticleOrgDraw
 	uint2 IndexAddress;
 	uint2 VertexLayout;  // an ENVCUBE draw's VertexDesc
 	uint2 Padding;
+	PhysSkyOrgHandles PhysSky;  // Physical Sky's resources and samplers, the same for every draw of a run
 };
 
 #	define PARTICLE_ORG_RESOURCES(X)                                                      \
@@ -74,6 +76,8 @@ struct ParticleOrgDraw
 		X(EXTERN, Texture2DArray<float>, LocalShadowMaps, 103)
 ORG_PUSH_BLOCK(PARTICLE_ORG_RESOURCES(ORG_HANDLE))
 PARTICLE_ORG_RESOURCES(ORG_RESOURCE)
+// Physical Sky's header reads its resources through these.
+PHYS_SKY_ORG_HANDLES(ParticleDraw.PhysSky)
 #endif
 
 #include "Common/ColorManagement.hlsli"

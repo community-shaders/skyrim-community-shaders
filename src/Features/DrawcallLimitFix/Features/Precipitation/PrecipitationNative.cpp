@@ -290,6 +290,7 @@ namespace DCLF::Features::Precipitation
 			ID3D11ShaderResourceView* underwaterMask = nullptr;
 			std::array<std::byte, Water::kStrictLightBytes> strictLights{};
 			Deferred::DirectionalShadowLightData directionalShadow{};
+			Integrations::PhysicalSky::OrgHandles physSky;
 		};
 
 		/** @brief SetupGeometry's constants for layer a_layer of a_fall, with a_scaleAdjust and a_vParams the ticket's globals. */
@@ -411,6 +412,7 @@ namespace DCLF::Features::Precipitation
 			c.descriptors[2] = permutation.ExtraShaderDescriptor & ~static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SourceAlphaBlend);
 			c.descriptors[3] = permutation.ExtraFeatureDescriptor;
 			c.effectRadius = a_fall.radius;
+			c.physSky = a_frame.physSky;
 
 			// The programs take their defines from the shader type alone, so the shader is not read.
 			const auto* shader = Global<const RE::BSShader*>(Address::kParticleShader);
@@ -481,6 +483,16 @@ namespace DCLF::Features::Precipitation
 		}
 		auto run = std::make_shared<Run>();
 		if (!ResolveRunHeaders(*run)) {
+			PrecipitationDraws::Keep(std::move(run->owners));
+			return;
+		}
+		const auto readPhysSky = [](std::string_view a_id, std::uint32_t& a_index, std::string& a_why) {
+			const auto result = PrecipitationDraws::ReadPublished(a_id, a_index);
+			a_why = Family::ReasonOf(result);
+			return result == Family::InputResult::Graph;
+		};
+		if (std::string why; !Integrations::PhysicalSky::ResolveOrgHandles(frame.physSky, run->owners, readPhysSky, why)) {
+			NativeRefusals().Report("a run's Physical Sky resources", why);
 			PrecipitationDraws::Keep(std::move(run->owners));
 			return;
 		}
