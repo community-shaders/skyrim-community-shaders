@@ -5,6 +5,7 @@
 #include "RenderGraph/Native/RenderThread.h"
 
 #include "RenderGraph/Native/SceneClient.h"
+#include "Features/Upscaling.h"
 #include "Features/Upscaling/Streamline.h"
 #include "RenderGraph/Native/EndWaitMover.h"
 #include "RenderGraph/Native/EngineAccess.h"
@@ -16,11 +17,13 @@
 #include "EnginePorts/Targets/EngineTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/PostChain.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Mode.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
 #include "Snapshot/FaceTint.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
@@ -765,6 +768,29 @@ namespace RenderGraph::Engine::Native::RenderThread
 		const auto& snapshot = Snapshot::Current();
 		if (const auto* payload = snapshot ? PayloadOf(*snapshot) : nullptr)
 			sceneClient.expectTicket(payload->prepared.sceneTicket);
+	}
+
+	namespace
+	{
+		/**
+		* @brief Renderer::Begin's jitter call without Upscaling. The render frame's camera is built here, when its jitter is decided:
+		* the world draws at the display's size, with TAA's jitter while the game's setting has TAA on.
+		*/
+		struct FrameJitter
+		{
+			static void thunk(RE::BSGraphics::State* a_state)
+			{
+				func(a_state);
+				Snapshot::FrameCamera::BeginRender(Frame::PostChain::UpdateJitter(a_state), {});
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
+	void InstallFrameCamera()
+	{
+		if (Native::Requested() && !globals::features::upscaling.loaded)
+			stl::write_thunk_call<FrameJitter>(Util::VersionedRelocation::RendererBeginJitterCall());
 	}
 
 	void InstallHooks()

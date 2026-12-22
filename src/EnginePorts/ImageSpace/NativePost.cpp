@@ -8,6 +8,8 @@
 // The globals are SE/AE pairs. SE's were matched statically and are untested at runtime.
 
 #include "EnginePorts/ImageSpace/NativePost.h"
+#include "Features/HDRDisplay.h"
+#include "Features/ScreenshotFeature.h"
 #include "Features/Upscaling/LegacyRenderScale.h"
 #include "Features/PostProcessing.h"
 #include "Features/Upscaling.h"
@@ -1526,8 +1528,17 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto endOfFrame = [&] { Frame::PostChain::RunEndOfFrame(RE::RENDER_TARGET::kMAIN, static_cast<std::int32_t>(a_target)); };
 			if (globals::features::upscaling.loaded)
 				Upscaling::AroundEndOfFrame(endOfFrame);
-			else
+			else {
+				// What Upscaling does around the effects for the rest of the frame: the anchor, HDR Display's target and the clean scene.
+				FrameAnchors::Run(FrameAnchors::Anchor::PostProcessing);
+				auto& hdr = globals::features::hdrDisplay;
+				if (hdr.loaded)
+					hdr.RedirectFramebuffer();
 				endOfFrame();
+				if (hdr.loaded)
+					hdr.RestoreFramebuffer();
+				globals::features::screenshotFeature.SnapshotCleanSceneOnGraph();
+			}
 			++r.native[3];
 		}
 	}

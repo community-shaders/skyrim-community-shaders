@@ -21,6 +21,7 @@
 #include "Menu/ThemeManager.h"
 #include "NativeMenu/NativeMenu.h"
 #include "RenderGraph/Native/Native.h"
+#include "RenderGraph/Native/RenderThread.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Mode.h"
@@ -200,6 +201,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				// Run feature PostPostLoad() first so features can disable themselves if needed
 				Feature::ForEachLoadedFeature("PostPostLoad", [](Feature* feature) { feature->PostPostLoad(); });
+				RenderGraph::Engine::Native::RenderThread::InstallFrameCamera();
 				Compat::ImprovedCamera::Install();
 				// Mods whose scene writes DCLF's mirror would miss, once DCLF subscribed to SceneWriterFramework.
 				if (globals::features::drawcallLimitFix.loaded)

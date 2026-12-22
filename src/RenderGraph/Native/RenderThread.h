@@ -70,6 +70,12 @@ namespace RenderGraph::Engine::Native::RenderThread
 
 	/** @brief Native only: the producers' park hooks (Main::DrawFrame's entry). Snapshot::InstallHooks calls it. */
 	void InstallHooks();
+
+	/**
+	* @brief Native without the Upscaling feature: builds the render frame's camera at Renderer::Begin's jitter call. Goes in with the
+	* features' own hooks, because the legacy adapters check that call site first.
+	*/
+	void InstallFrameCamera();
 	/**
 	 * @brief Game thread, at a routed update's end that the render thread renders: other plugins' hooks on Renderer::End's timer call,
 	 * which the render thread's End does not run (where Main::DrawFrame would have called End).

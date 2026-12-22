@@ -55,6 +55,7 @@
 #include <string>
 #include <tuple>
 #include <vector>
+#include "Features/Upscaling.h"
 
 namespace SceneRenderer
 {
@@ -139,6 +140,7 @@ namespace RenderGraph::Engine::Skeleton
 		};
 		constexpr std::size_t kCopies = static_cast<std::size_t>(CopyKind::Count);
 		constexpr std::array<Anchor, kCopies> kCopyAnchors{ Anchor::EngineDepthCopy, Anchor::EngineCopy };
+		constexpr const char* kDisplayFillId = "cs.engine.skeleton.display-fill";
 		constexpr std::array<const char*, kCopies> kCopyIds{ "cs.engine.skeleton.depth-copy", "cs.engine.skeleton.main-copy" };
 		constexpr std::array<const char*, kCopies> kCopySteps{ "post-zprepass", "main" };
 		constexpr std::array<const char*, kCopies> kCopyNames{ "the depth copy (kMAIN into kPOST_ZPREPASS_COPY)", "the kMAIN copy (kMAIN into kMAIN Copy)" };
@@ -561,6 +563,7 @@ namespace RenderGraph::Engine::Skeleton
 			bool flushing = false;
 			std::array<GroupState, kGroups> groups;
 			std::array<CopyState, kCopies> copies;
+			RF::DeclaredClient displayFill;  // native mode without Upscaling
 			// Keys known at setup join CS's setup batch. A new format is wanted at a frame start, and the revision waits for it.
 			std::unique_ptr<RF::ProgramSet<ProgramKey, RasterProgram>> programs;
 			std::map<Target, std::string> noClearPass;  // why a known view has no clear pass, logged once each
@@ -1979,6 +1982,31 @@ namespace RenderGraph::Engine::Skeleton
 			return client;
 		}
 
+		/**
+		* @brief Native mode without Upscaling: kMAIN and main depth copied into the display pair (Targets::DisplayColour, DisplayDepth),
+		* which everything after the upscale reads. The world is the display's size then. With Upscaling loaded its display client fills
+		* the pair, since the upscaler may write it instead.
+		*/
+		RF::DeclaredClient DeclareDisplayFill()
+		{
+			return RF::DeclareClient<RF::Vars::Extent2D>(
+				kDisplayFillId, RF::DependsOn(RF::Vars::DisplaySize()),
+				[](const RF::Inputs& a_in) -> std::optional<RF::Vars::Extent2D> { return a_in.Get(RF::Vars::DisplaySize()); },
+				[](const RF::Vars::Extent2D&, FrameAnchors::ClientDesc& a_client) {
+					const auto main = Targets::Slot(Targets::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGET::kMAIN)));
+					const auto depth = Targets::Slot(Targets::Depth(static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN)));
+					const auto displayColour = Targets::DisplayColour();
+					const auto displayDepth = Targets::DisplayDepth();
+					if (!main || !depth || !displayColour || !displayDepth)
+						RenderGraph::Fatal("engine skeleton", "the display pair or kMAIN is not declared, so nothing after the upscale has the scene");
+					RenderGraph::AnchorPasses::Builder builder(FrameAnchors::Anchor::Upscale, kDisplayFillId, 0);
+					builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "colour", .source = main, .target = displayColour });
+					builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "depth", .source = depth, .target = displayDepth });
+					a_client.passes = builder.TakeOrFatal("engine skeleton");
+					return true;
+				});
+		}
+
 		/** @brief A native immediate-context clear outside the patched sites, run on the graph now. False lets the context record it. */
 		bool TakeNow(const Target& a_target, ID3D11View* a_view, std::uint32_t a_flags, const Pending& a_pending)
 		{
@@ -2129,6 +2157,8 @@ namespace RenderGraph::Engine::Skeleton
 			}
 			copy.uiClient = DeclareCopy(kind, CopyAt::Ui);
 		}
+		if (Engine::Native::Active() && !globals::features::upscaling.loaded)
+			state.displayFill = DeclareDisplayFill();
 		state.setUp = true;
 		// Native mode answers its own copies before the hook is asked.
 		if (const auto* main = state.copies[static_cast<std::size_t>(CopyKind::Main)].facts->Latest(); main && main->source && main->target)

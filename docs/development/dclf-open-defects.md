@@ -219,10 +219,6 @@ Known gaps in the ORG ports of Community Shaders features.
     texture is refused and logged once (`MenuScenesNative.cpp`).
 -   **After a window drag, the post schedule lacks `cs.upscaling` for tens of frames** (native). Those frames take the
     engine's upsample instead of the SDK upscaler. **Next:** find why the post build without it is taken first.
--   **Turning Color Grading on again in a session is fatal.** It imports its curve ramp again outside a revision start
-    ("the import cs.d3d11.PostProcessing::ColorGrading::CurveRamp took a new texture ... outside the frame's adoption
-    point"), with or without fused Post Processing passes. **Next:** hand the new ramp to the frame at a revision's
-    adoption.
 -   **Short scripted moves slide in native instead of popping.** Presentation interpolation blends a `SetPosition` or
     `MoveTo` of less than 1024 units over one period, since nothing marks it as a jump. **Next:** a discontinuity flag
     from SceneWriterFramework for these writers.
@@ -265,9 +261,6 @@ Known gaps in the ORG ports of Community Shaders features.
     always null in native. Its rooms there gave the same ambient light in both, so no picture that differs is known yet.
     **Next:** find one in a cell whose rooms' templates differ from the cell's (Bleak Falls Barrow, Honningbrew Meadery's
     lower level), then answer that one call with the camera's room from DCLF's own portal walk (`PortalViews`).
--   **Native Vulkan draws a black world with fog when every feature except Drawcall Limit Fix is off.** It needs no plugin
-    and no special scene. Other native modes were not tried. **Next:** turn features back on by halves to find which one the
-    world's lighting depends on, then make DCLF or the native frame do that work itself.
 -   **Hair under an armour spell's shell is darker in native.** With Ebonyflesh on the player in third person, D3D11 shows part
     of the blond hair through the shell, and native Vulkan draws all of it dark. Seen in the `membranes-fp` config's
     `third-flesh` shot. **Next:** compare the hair's membrane pass in both modes: its alpha test, its blend and the order
