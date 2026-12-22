@@ -3045,7 +3045,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Filmic curve by Timothy Lottes, described in his GDC talk \"Advanced Techniques and Optimization of HDR Color Pipelines\". Also known as the \"AMD curve\".",
     "feature.post_processing.color_grading.tonemapper.melon.description": "Tonemapper designed by TripleMelon to fix the ACES issue of intense colour being shifted.",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Neutwo tonemapper by Carlos Lopez, from RenoDX.",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "PsychoV 30 tonemapper by Carlos Lopez, from RenoDX.",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "PsychoV 35 tonemapper by Carlos Lopez, from RenoDX.",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Mapping proposed in \"Photographic Tone Reproduction for Digital Images\" by Reinhard et al. 2002.",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Extended mapping proposed in \"Photographic Tone Reproduction for Digital Images\" by Reinhard et al. 2002. An additional user parameter specifies the smallest luminance that is mapped to 1, which allows high luminances to burn out.",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Filmic curve by Hajime Uchimura, described in his CEDEC talk \"HDR Theory and Practice\". Characterised by its middle linear section. Also known as the \"Gran Turismo curve\".",

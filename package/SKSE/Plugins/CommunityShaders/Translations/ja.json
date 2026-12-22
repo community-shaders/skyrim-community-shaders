@@ -2869,7 +2869,7 @@
     "feature.post_processing.color_grading.tonemapper.lottes_filmic.description": "Timothy Lottes のフィルム調の曲線です。彼の GDC の講演「Advanced Techniques and Optimization of HDR Color Pipelines」で説明されています。「AMD の曲線」とも呼ばれます。",
     "feature.post_processing.color_grading.tonemapper.melon.description": "TripleMelon が、強い色が偏ってしまう ACES の問題を修正するために設計したトーンマッパーです。",
     "feature.post_processing.color_grading.tonemapper.neutwo.description": "Carlos Lopez による Neutwo のトーンマッパーで、RenoDX のものです。",
-    "feature.post_processing.color_grading.tonemapper.psychov.description": "Carlos Lopez による PsychoV 30 のトーンマッパーで、RenoDX のものです。",
+    "feature.post_processing.color_grading.tonemapper.psychov.description": "Carlos Lopez による PsychoV 35 のトーンマッパーで、RenoDX のものです。",
     "feature.post_processing.color_grading.tonemapper.reinhard.description": "Reinhard ら 2002 年の「Photographic Tone Reproduction for Digital Images」で提案されたマッピングです。",
     "feature.post_processing.color_grading.tonemapper.reinhard_extended.description": "Reinhard ら 2002 年の「Photographic Tone Reproduction for Digital Images」で提案された拡張マッピングです。追加のユーザーパラメータで、1 に割り当てられる最小の輝度を指定します。これにより、高い輝度を飛ばすことができます。",
     "feature.post_processing.color_grading.tonemapper.uchimura_filmic.description": "Hajime Uchimura のフィルム調の曲線です。彼の CEDEC の講演「HDR Theory and Practice」で説明されています。中央の線形の区間が特徴です。「Gran Turismo の曲線」とも呼ばれます。",
