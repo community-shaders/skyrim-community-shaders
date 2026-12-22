@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Feature.h"
+#include "SceneRenderer/Api/RayScene.h"
 
 /**
  * @brief Drawcall Limit Fix: draws what the engine would draw per object with GPU-driven indirect draws, run by the render graph.
@@ -206,6 +207,11 @@ struct DrawcallLimitFix : Feature
 	 * buffer (t16 and up). The mirror watches it from here, so it holds the buffer's first write. Immediate-context thread.
 	 */
 	static void MirrorFrameBuffer(ID3D11Buffer* a_buffer);
+	/**
+	 * @brief Render thread. The ray scene, for a pass outside DCLF that traces it (docs/development/ray-scene.md). Ask at setup whether
+	 * there is one, and in the pass's commit whether this frame has built it.
+	 */
+	static SceneRenderer::Api::RaySceneAccess GetRayScene();
 	/** @brief The feature's state for the diagnostic capture. */
 	struct CaptureInfo
 	{

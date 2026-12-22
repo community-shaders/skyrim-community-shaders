@@ -42,6 +42,7 @@
 #include "SceneRenderer/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Features/FeatureList.h"
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
+#include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
@@ -197,6 +198,11 @@ DrawcallLimitFix::PlayPipelineProgress DrawcallLimitFix::GetPlayPipelineProgress
 		return {};
 	const auto progress = SceneRenderer::GetForegroundBuildProgress();
 	return { progress.active, progress.total, progress.finished, progress.seconds };
+}
+
+SceneRenderer::Api::RaySceneAccess DrawcallLimitFix::GetRayScene()
+{
+	return globals::features::drawcallLimitFix.installed ? DCLF::Features::RayScene::Access() : SceneRenderer::Api::RaySceneAccess{};
 }
 
 bool DrawcallLimitFix::WantsWideBackground() const
