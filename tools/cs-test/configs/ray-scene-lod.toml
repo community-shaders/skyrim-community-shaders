@@ -93,7 +93,7 @@ frames = 0
 wait = "signal:11"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -108,7 +108,7 @@ frames = 0
 wait = "signal:12"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -123,7 +123,7 @@ frames = 0
 wait = "signal:13"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -138,7 +138,7 @@ frames = 0
 wait = "signal:14"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -153,7 +153,7 @@ frames = 0
 wait = "signal:15"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -168,7 +168,7 @@ frames = 0
 wait = "signal:16"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -183,7 +183,7 @@ frames = 0
 wait = "signal:17"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -198,7 +198,7 @@ frames = 0
 wait = "signal:18"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -213,7 +213,7 @@ frames = 0
 wait = "signal:19"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -228,7 +228,7 @@ frames = 0
 wait = "signal:20"
 wait_s = 300
 do = "call"
-arg = "rayscene.verify=walk:15"
+arg = "rayscene.verify=walk:75"
 
 [[steps]]
 at = "previous"
@@ -249,7 +249,7 @@ arg = "fly-end"
 at = "previous"
 frames = 240
 do = "call"
-arg = "rayscene.verify=static:25"
+arg = "rayscene.verify=static:80"
 
 [[steps]]
 at = "previous"
