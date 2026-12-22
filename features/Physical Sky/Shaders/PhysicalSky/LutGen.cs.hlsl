@@ -19,6 +19,9 @@ Texture3D<float> TexShadowVolume : register(t112);
 RWTexture3D<float4> RWTexOutput : register(u0);
 #else
 RWTexture2D<float4> RWTexOutput : register(u0);
+#	if LUTGEN == 2 && !defined(SKY_TAIL)
+RWTexture2D<float4> RWTexDirLightTr : register(u1);
+#	endif
 #endif
 
 float TransmittanceRayDistance(float u, float distance, float closest)
@@ -308,6 +311,18 @@ groupshared float3 ApTransmission[128];
 	float3 lum = 0;
 	rayMarch(pos, rayDir, tr, lum);
 	RWTexOutput[tid.xy] = float4(lum, 1.0);
+#	if !defined(SKY_TAIL)
+	if (tid.x == 0u && tid.y == 0u) {
+		float3 dirLightTr = 1.0;
+
+		if (data.directionalLightEnabled && data.trMix >= 1e-8) {
+			const float3 bodyDir = dot(data.dirLightBodyDir, data.dirLightBodyDir) > 1e-6 ? data.dirLightBodyDir : normalize(SharedData::DirLightDirection.xyz);
+			dirLightTr = lerp(1.0, SampleAtmosphereLightTr(TexTrLut, SampTr, float3(0, 0, max(data.zCameraPlanet, data.rPlanet)), bodyDir, data.diskAngularRadius.w), data.trMix);
+		}
+
+		RWTexDirLightTr[uint2(0, 0)] = float4(dirLightTr, 1.0);
+	}
+#	endif
 
 #elif LUTGEN == 3
 float3 lum = 0;

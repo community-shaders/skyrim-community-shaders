@@ -2,6 +2,7 @@
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
 #define LIGHTING
+#define PHYSSKY_CACHED_DIRLIGHT_TR
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
