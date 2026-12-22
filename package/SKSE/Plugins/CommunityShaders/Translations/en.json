@@ -5925,6 +5925,7 @@
     "overlay.effects_failed": "ERROR: {count} effect(s) failed to compile",
     "overlay.feature_shaders_pending": "Some effects (e.g. Physical Sky) stay inactive until this finishes.",
     "overlay.modified_features": "Features that may have modified shaders detected. Check Feature Issues in the Menu.",
+    "overlay.renderdoc_capture_hint": "F12 to capture",
     "overlay.shader_blocking_active": "Shader Blocking Active",
     "overlay.shaders_failed": "ERROR: {count} shaders failed to compile. Check installation and CommunityShaders.log",
     "overlay.skip_compilation": "Press {key} to proceed without completing shader compilation.",

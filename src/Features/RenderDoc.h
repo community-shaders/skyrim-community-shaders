@@ -71,12 +71,6 @@ public:
 	void ApplyAutomaticCommentsToNewCaptures();
 	void ClearFailedDeletions();
 
-	/**
-	 * Gets the warning message to display when RenderDoc capture is active
-	 * @return Formatted warning message for overlay display
-	 */
-	std::string GetOverlayWarningMessage() const;
-
 	/** @brief True when the RenderDoc warning should be drawn in the overlay: RenderDoc is loaded and the user has not hidden it. */
 	bool ShouldShowOverlay() const { return IsAvailable() && !hideOverlay; }
 
