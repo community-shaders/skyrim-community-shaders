@@ -212,6 +212,9 @@ namespace DCLF
 			ankerl::unordered_dense::map<std::uint64_t, std::vector<std::weak_ptr<Entry>>> byCookie;
 			// Imports of engine textures by the graph texture's ID. ORG's moves reach them through FollowMovedTextures.
 			ankerl::unordered_dense::map<std::uint64_t, std::vector<std::weak_ptr<Entry>>> byTexture;
+			// Superseded imports of streamed windows, for DescribeSuperseded. Expired ones go when it doubles.
+			std::vector<std::weak_ptr<Entry>> oldWindows;
+			std::size_t oldWindowsPruneAt = 256;
 			// Superseded views, oldest first, covering [logEnd - log.size(), logEnd).
 			std::deque<ID3D11ShaderResourceView*> log;
 			std::uint64_t logEnd = 0;
@@ -247,7 +250,7 @@ namespace DCLF
 				registration.reset();
 			}
 		};
-		struct Entry
+		struct Entry : std::enable_shared_from_this<Entry>
 		{
 			winrt::com_ptr<ID3D11ShaderResourceView> view;
 			rhi::ResourcePtr image;
@@ -536,6 +539,13 @@ namespace DCLF
 			a_registry.superseded.fetch_add(1, std::memory_order_relaxed);
 			if (const auto found = a_registry.entries.find(a_entry.key); found != a_registry.entries.end() && found->second.serial == a_entry.serial)
 				a_registry.entries.erase(found);
+			if (a_entry.graphWindow) {
+				if (a_registry.oldWindows.size() >= a_registry.oldWindowsPruneAt) {
+					std::erase_if(a_registry.oldWindows, [](const auto& a_old) { return a_old.expired(); });
+					a_registry.oldWindowsPruneAt = std::max<std::size_t>(256, a_registry.oldWindows.size() * 2);
+				}
+				a_registry.oldWindows.push_back(a_entry.weak_from_this());
+			}
 			a_registry.log.push_back(a_entry.key);
 			++a_registry.logEnd;
 			while (a_registry.log.size() > kRelocationLogEntries)
@@ -1199,15 +1209,18 @@ namespace DCLF
 		if (!a_view)
 			return NullBinding();
 		// A frame's resolves mostly repeat (the reflection faces, the sky's layers, a family's shared textures), so a ready binding is
-		// kept for the rest of the frame. An entry holds a reference to its view, so a freed view's address cannot name another texture
-		// within the frame. Entries are per call site, so the undeclared access check still sees each site's first resolve.
+		// kept for the rest of the frame. It is found again only while its import lives, which holds its view, so a freed view's address
+		// cannot name another texture. The cache holds no import itself: a worker thread may not resolve again for a long time, and what
+		// it held would keep replaced textures and their memory blocks. Entries are per call site, so the undeclared access check still
+		// sees each site's first resolve.
 		struct FrameCached
 		{
-			winrt::com_ptr<ID3D11ShaderResourceView> view;
+			const ID3D11ShaderResourceView* view = nullptr;  // an identity
 			const char* file = nullptr;
 			std::uint_least32_t line = 0;
 			bool pinFull = false;
-			Binding binding;
+			std::uint32_t index = kInvalid;
+			std::weak_ptr<const void> owner;
 		};
 		thread_local std::vector<FrameCached> t_frameCache;
 		thread_local std::uint64_t t_cacheFrame = ~0ull;
@@ -1219,9 +1232,9 @@ namespace DCLF
 			t_cacheGeneration = Generation();
 		}
 		for (const auto& entry : t_frameCache)
-			if (entry.view.get() == a_view && entry.line == a_where.line() && entry.file == a_where.file_name() && entry.pinFull == a_pinFull &&
-				!Superseded(entry.binding.owner.get()))
-				return entry.binding;
+			if (entry.view == a_view && entry.line == a_where.line() && entry.file == a_where.file_name() && entry.pinFull == a_pinFull)
+				if (auto owner = entry.owner.lock(); owner && !Superseded(owner.get()))
+					return { entry.index, std::move(owner) };
 		// A cached answer has no zone, so a capture counts only the resolves that do work.
 		DCLF_ZONE("CS.DCLF.Texture.ResolveBinding");
 		// The caller, so a capture shows who resolves: "Grass/GrassTables.cpp" and its line as the zone's value. Not formatted, since
@@ -1237,13 +1250,14 @@ namespace DCLF
 			ZoneValue(a_where.line());
 		}
 		const auto keep = [&](const Binding& a_binding) {
-			if (a_binding.index != kInvalid && !a_binding.pending && t_frameCache.size() < 256) {
+			if (a_binding.index != kInvalid && a_binding.owner && !a_binding.pending && t_frameCache.size() < 256) {
 				auto& entry = t_frameCache.emplace_back();
-				entry.view.copy_from(a_view);
+				entry.view = a_view;
 				entry.file = a_where.file_name();
 				entry.line = a_where.line();
 				entry.pinFull = a_pinFull;
-				entry.binding = a_binding;
+				entry.index = a_binding.index;
+				entry.owner = a_binding.owner;
 			}
 			return a_binding;
 		};
@@ -1670,6 +1684,24 @@ namespace DCLF
 			return {};
 		std::map<std::uint32_t, std::uint32_t> counts;
 		std::uint32_t total = 0;
+		std::map<std::string, std::uint32_t> windows;
+		std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> shells;  // of the replaced windows, a few to name
+		{
+			std::scoped_lock lock(registry->mutex);
+			for (const auto& weak : registry->oldWindows)
+				if (const auto entry = weak.lock()) {
+					++windows[SourceName(entry->sourceTag)];
+					if (shells.size() < 8)
+						shells.push_back(entry->view);
+				}
+		}
+		std::string names;
+		for (const auto& shell : shells) {
+			std::string path;
+			std::uint32_t resident = 0, wanted = 0;
+			TextureStreaming::Describe(shell.get(), path, resident, wanted);
+			names += std::format("\n    {}: {}", path, TextureStreaming::DescribeState(shell.get()));
+		}
 		std::scoped_lock lock(registry->mutex);
 		for (const auto& [cookie, entries] : registry->byCookie) {
 			for (const auto& weak : entries) {
@@ -1682,7 +1714,10 @@ namespace DCLF
 		std::string text = std::format("{} alive, by first requester's tag:", total);
 		for (const auto& [tag, count] : counts)
 			text += std::format(" {}={}", tag, count);
-		return text;
+		text += "; streamed windows replaced and still held:";
+		for (const auto& [name, count] : windows)
+			text += std::format(" {} first asked for by {},", count, name);
+		return text + names;
 	}
 
 	GpuTextures::ImportTimes GpuTextures::TakeImportTimes()
