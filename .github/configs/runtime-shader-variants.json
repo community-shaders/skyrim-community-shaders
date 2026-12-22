@@ -21,6 +21,8 @@
             { "defines": ["SAMPLE_COUNT=184"] },
             { "defines": ["SAMPLE_COUNT=184", "TERRAIN_BLENDING"] }
         ],
+        "Common/HiZ/GrassHiZCS.hlsl": [{ "defines": [] }, { "defines": ["NEAREST_DEPTH"] }],
+        "Common/HiZ/SPD.hlsl": [{ "defines": [] }, { "defines": ["NEAREST_DEPTH"] }],
         "ScreenSpaceShadows/LocalContactCS.hlsl": [
             { "defines": [] },
             { "defines": ["TERRAIN_BLENDING"] },

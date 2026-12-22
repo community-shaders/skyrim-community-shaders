@@ -70,7 +70,7 @@ bool HiZPyramid::CreateTexture(ID3D11Device* device, uint32_t dstW, uint32_t dst
 	textureDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
 
 	try {
-		auto newTexture = std::make_unique<Texture2D>(textureDesc, "HiZPyramid::Texture");
+		auto newTexture = std::make_unique<Texture2D>(textureDesc, nearest ? "HiZPyramid::Nearest" : "HiZPyramid::Texture");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
 		srvDesc.Format = DXGI_FORMAT_R32_FLOAT;
@@ -155,12 +155,16 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 	// Preserve fractional tiles to keep UVs aligned with source depth.
 	uvScale = float2{ (float)srcW / kDownsampleFactor, (float)srcH / kDownsampleFactor };
 
+	std::vector<std::pair<const char*, const char*>> defines;
+	if (nearest)
+		defines.push_back({ "NEAREST_DEPTH", "" });
+
 	if (!baseCS) {
 		if (baseCSFailed)
 			return false;
 
 		baseCS.attach(static_cast<ID3D11ComputeShader*>(
-			Util::CompileShader(L"Data\\Shaders\\Common\\HiZ\\GrassHiZCS.hlsl", {}, "cs_5_0")));
+			Util::CompileShader(L"Data\\Shaders\\Common\\HiZ\\GrassHiZCS.hlsl", defines, "cs_5_0")));
 		if (!baseCS) {
 			baseCSFailed = true;
 			logger::error("[HiZ Pyramid] HiZ CS load failed — occlusion culling disabled");
@@ -170,7 +174,7 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 
 	if (!spdCS && !spdCSFailed) {
 		spdCS.attach(static_cast<ID3D11ComputeShader*>(
-			Util::CompileShader(L"Data\\Shaders\\Common\\HiZ\\SPD.hlsl", {}, "cs_5_0")));
+			Util::CompileShader(L"Data\\Shaders\\Common\\HiZ\\SPD.hlsl", defines, "cs_5_0")));
 		if (!spdCS) {
 			spdCSFailed = true;
 			logger::error("[HiZ Pyramid] SPD load failed — large instances will not be occlusion culled");
@@ -183,7 +187,7 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 	ID3D11ShaderResourceView* nullSRV = nullptr;
 	ctx->CSSetUnorderedAccessViews(0, kOutputMipCount, nullUAVs, nullptr);
 
-	globals::profiler->BeginPass("HiZPyramid::Base");
+	globals::profiler->BeginPass(nearest ? "HiZPyramid::NearestBase" : "HiZPyramid::Base");
 	// Detach kMAIN's DSV before sampling its depth.
 	ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
 	ID3D11DepthStencilView* dsv = nullptr;
@@ -216,7 +220,7 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 
 	// Each group reduces one 64x64 base tile in shared memory.
 	if (spdCS) {
-		globals::profiler->BeginPass("HiZPyramid::Mips");
+		globals::profiler->BeginPass(nearest ? "HiZPyramid::NearestMips" : "HiZPyramid::Mips");
 
 		const uint32_t groupsX = padW / kTileSize;
 		const uint32_t groupsY = padH / kTileSize;

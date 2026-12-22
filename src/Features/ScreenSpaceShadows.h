@@ -4,6 +4,7 @@
 #include <map>
 
 #include "Buffer.h"
+#include "HiZPyramid.h"
 #include "Utils/AsyncShaderSet.h"
 
 struct ScreenSpaceShadows : Feature
@@ -44,7 +45,7 @@ public:
 	struct LocalContactSettings
 	{
 		bool LocalContactEnable = true;           ///< On by default; Quality sets the cost.
-		int LocalContactQuality = 1;              ///< 0 Low (8 steps, strongest lights only), 1 Medium (16), 2 High (24, full resolution).
+		int LocalContactQuality = 1;              ///< 0 Low (fewest samples, strongest lights only), 1 Medium, 2 High (full resolution).
 		float LocalContactLengthScale = 1.0f;     ///< Multiplies the trace length, which is the light radius at 1.
 		float LocalContactThicknessScale = 2.0f;  ///< Multiplies the depth-derived occluder thickness.
 		float LocalContactStrength = 1.0f;
@@ -56,18 +57,21 @@ public:
 	{
 		float FullSize[2];
 		float OutputSize[2];
-		uint32_t StepCount;
+		uint32_t SegmentCount;
 		float LengthScale;
 		float ThicknessScale;
 		float Strength;
 		float TraceShareMin;
-		uint32_t pad[3];
+		uint32_t SegmentSteps;
+		uint32_t NearestDepthMips;
+		uint32_t pad;
 	};
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
 	ConstantBuffer* localContactCB = nullptr;
 	std::unique_ptr<Texture2D> localContactTrace;    ///< Unblurred trace result.
 	std::unique_ptr<Texture2D> localContactBlurred;  ///< Blurred result read by lighting at t46.
+	HiZPyramid nearestDepth{ true };                 ///< Lets the trace skip empty space without missing thin occluders.
 	bool localContactFullRes = false;                ///< Resolution the textures and shaders were created for.
 	uint32_t localContactSize[2] = {};
 	winrt::com_ptr<ID3D11ComputeShader> localContactShader;

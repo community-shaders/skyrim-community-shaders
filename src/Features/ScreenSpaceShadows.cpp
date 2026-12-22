@@ -97,6 +97,7 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 		pendingLocalContactShader.Cancel();
 		localContactShader = nullptr;
 		localContactBlurShader = nullptr;
+		nearestDepth.ClearShaderCache();
 		localContactFailureGeneration = UINT64_MAX;
 	}
 	pendingLocalContactShader.Publish();
@@ -132,13 +133,16 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	auto& llf = globals::features::lightLimitFix;
 	if (!LocalContactShadersReady() || !llf.loaded || !llf.lights || !llf.lightIndexList || !llf.lightGrid)
 		return false;
+	if (!nearestDepth.Build(globals::d3d::device, context) || nearestDepth.GetMipCount() < 2)
+		return false;
 
 	float2 renderSize = Util::ConvertToDynamic(float2{ (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight });
 	const uint32_t divisor = localContactFullRes ? 1u : 2u;
 	const uint32_t sizeX = std::min(((uint32_t)renderSize.x + divisor - 1u) / divisor, localContactSize[0]);
 	const uint32_t sizeY = std::min(((uint32_t)renderSize.y + divisor - 1u) / divisor, localContactSize[1]);
 
-	static constexpr uint32_t steps[3] = { 8, 16, 24 };
+	static constexpr uint32_t segments[3] = { 6, 8, 12 };
+	static constexpr uint32_t segmentSteps[3] = { 4, 8, 8 };
 	static constexpr float traceShareMin[3] = { 0.15f, 0.05f, 0.05f };
 	const int quality = std::clamp(localContact.LocalContactQuality, 0, 2);
 	LocalContactCB data{};
@@ -146,7 +150,9 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	data.FullSize[1] = (float)globals::game::graphicsState->screenHeight;
 	data.OutputSize[0] = (float)sizeX;
 	data.OutputSize[1] = (float)sizeY;
-	data.StepCount = steps[quality];
+	data.SegmentCount = segments[quality];
+	data.SegmentSteps = segmentSteps[quality];
+	data.NearestDepthMips = nearestDepth.GetMipCount();
 	data.LengthScale = localContact.LocalContactLengthScale;
 	data.ThicknessScale = localContact.LocalContactThicknessScale;
 	data.Strength = localContact.LocalContactStrength;
@@ -168,6 +174,8 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	ID3D11ShaderResourceView* nullViews[3]{};
 	auto* depthSRV = Util::GetCurrentSceneDepthSRV(false);
 	context->CSSetShaderResources(0, 1, &depthSRV);
+	auto* nearestSRV = nearestDepth.GetSRV();
+	context->CSSetShaderResources(2, 1, &nearestSRV);
 	ID3D11ShaderResourceView* lightViews[3]{ llf.lights->srv.get(), llf.lightIndexList->srv.get(), llf.lightGrid->srv.get() };
 	context->CSSetShaderResources(35, 3, lightViews);
 	auto* traceUAV = localContactTrace->uav.get();
@@ -182,7 +190,7 @@ bool ScreenSpaceShadows::DrawLocalContactShadows()
 	context->CSSetShaderResources(0, 2, blurViews);
 	context->CSSetShader(localContactBlurShader.get(), nullptr, 0);
 	context->Dispatch(groupsX, groupsY, 1);
-	context->CSSetShaderResources(1, 1, nullViews);
+	context->CSSetShaderResources(1, 2, nullViews);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
 	context->CSSetShader(nullptr, nullptr, 0);
@@ -459,6 +467,7 @@ bool ScreenSpaceShadows::HasShaderDefine(RE::BSShader::Type)
 void ScreenSpaceShadows::SetupResources()
 {
 	raymarchCB = new ConstantBuffer(ConstantBufferDesc<RaymarchCB>(), "SSS::RaymarchCB");
+	nearestDepth.SetupResources();
 	localContactCB = new ConstantBuffer(ConstantBufferDesc<LocalContactCB>(), "SSS::LocalContactCB");
 
 	{

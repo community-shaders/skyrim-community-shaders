@@ -3,7 +3,8 @@
 // main: traces every light with a meaningful share of the pixel's local lighting and stores the contribution-weighted
 // mean occlusion. Penumbra and step offsets come from a 4x4 pattern fixed to the screen.
 // Blur: averages exactly one period of that pattern, so the result is clean within a single frame, without history.
-// FULL_RES (High quality) runs at full instead of half resolution; Low shortens the step count and raises the share.
+// FULL_RES (High quality) runs at full instead of half resolution; Low takes fewer samples and raises the share.
+// Rays skip empty stretches with a nearest-depth pyramid and are sampled finely only where something may block them.
 // Output (R16G16_FLOAT): r = occlusion (-1 = no light reaches the surface), g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
 
@@ -17,21 +18,24 @@ Texture2D<float> DepthTexture : register(t0);
 #else
 Texture2D<unorm float> DepthTexture : register(t0);
 #endif
-Texture2D<float2> Input : register(t1);  // Blur: main's result
+Texture2D<float> NearestDepth : register(t2);  // main: HiZPyramid of the nearest depth, mip 0 = 4x4 pixels
+Texture2D<float2> Input : register(t1);        // Blur: main's result
 RWTexture2D<float2> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
 {
-	float2 FullSize;    // Screen size in pixels, before dynamic resolution
-	float2 OutputSize;  // Dispatched extent: half the render size, or all of it with FULL_RES
-	uint StepCount;
+	float2 FullSize;       // Screen size in pixels, before dynamic resolution
+	float2 OutputSize;     // Dispatched extent: half the render size, or all of it with FULL_RES
+	uint SegmentCount;     // Upper bound on the ray segments tested against NearestDepth
 	float LengthScale;     // Multiplies the light-radius-based trace length
 	float ThicknessScale;  // Multiplies the depth-based occluder thickness
 	float Strength;
 	// A light is traced only above this share of the summed contribution, which bounds the rays per pixel. Its occlusion
 	// fades in up to twice the share so a light crossing the bound does not pop.
 	float TraceShareMin;
-	uint3 pad;
+	uint SegmentSteps;      // Upper bound on the depth samples in a segment that may be blocked
+	uint NearestDepthMips;  // Mip count of NearestDepth
+	uint pad;
 };
 
 // Contact detail is sub-pixel beyond this view depth; the effect fades out over the last quarter.
@@ -41,6 +45,7 @@ static const float FADE_START = 3072.0;
 // depth bias grow with that distance, and at least a few units.
 static const float SHADOW_MAPPED_REACH = 0.1;
 static const float SHADOW_MAPPED_REACH_MIN = 16.0;
+static const float PYRAMID_TEXEL = 4.0;  // Pixels per NearestDepth mip 0 texel; matches HiZPyramid::kDownsampleFactor
 
 float2 RenderSize()
 {
@@ -93,6 +98,32 @@ void ReconstructSurface(int2 pixel, float depth, out float3 position, out float3
 	normal = dot(normal, position) > 0.0 ? -normal : normal;  // face the camera
 }
 
+// Smallest gap behind the visible surface that counts as occluded; grows with view depth, as depth precision drops.
+float MinGap(float viewZ)
+{
+	return max(0.5, 0.002 * viewZ);
+}
+
+// Point on the ray for t in 0-1, in clip space. Mildly packed toward the receiver, where contact detail is.
+float4 RayPoint(float4 clipStart, float4 clipEnd, float t)
+{
+	return lerp(clipStart, clipEnd, t * (0.5 + 0.5 * t));
+}
+
+// Nearest view depth on screen around the centre, covering at least half the extent to every side.
+float NearestSceneZ(float2 center, float extent)
+{
+	// 2x2 texels at least as wide as the extent
+	uint level = min(uint(ceil(log2(max(extent / PYRAMID_TEXEL, 1.0)))), NearestDepthMips - 1u);
+	int2 base = int2(floor(center / (PYRAMID_TEXEL * float(1u << level)) - 0.5));
+	int2 last = int2((uint2(RenderSize()) - 1u) / (uint(PYRAMID_TEXEL) << level));
+	int2 a = clamp(base, 0, last);
+	int2 b = clamp(base + 1, 0, last);
+	float2 nearest = min(float2(NearestDepth.Load(int3(a, level)), NearestDepth.Load(int3(b, level))),
+		float2(NearestDepth.Load(int3(a.x, b.y, level)), NearestDepth.Load(int3(b.x, a.y, level))));
+	return SharedData::GetScreenDepth(min(nearest.x, nearest.y));
+}
+
 // Returns 1 when the ray from origin (already off the surface) to target is blocked.
 float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMapped, float noise)
 {
@@ -109,39 +140,63 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	float4 clipStart = mul(FrameBuffer::CameraViewProj, float4(origin, 1.0));
 	float4 clipEnd = mul(FrameBuffer::CameraViewProj, float4(rayEnd, 1.0));
 
+	uint segments = SegmentCount;
+	// Segments shorter than a pyramid texel would only read the same texels again.
+	if (clipEnd.w > 0.0)
+		segments = clamp(uint(min(length((ClipToUV(clipEnd) - ClipToUV(clipStart)) * RenderSize()), 4096.0) / PYRAMID_TEXEL) + 1u, 2u, SegmentCount);
+
 	// The origin is in front of the receiver, which is the surface under it.
 	float previousDelta = -1.0;
 	float previousSceneZ = clipStart.w;
-	uint steps = StepCount;
-	// The widest step covers about 1.5 / steps of the ray, so more steps than 1.5 times its length in pixels would
-	// only read the same depth texels again.
-	if (clipEnd.w > 0.0)
-		steps = clamp(uint(1.5 * min(length((ClipToUV(clipEnd) - ClipToUV(clipStart)) * RenderSize()), 1024.0)) + 1u, 4u, StepCount);
-	[loop] for (uint i = 0; i < steps; i++)
+	bool skipped = false;
+	float4 segmentStart = clipStart;
+	[loop] for (uint i = 0; i < segments; i++)
 	{
-		float t = (float(i) + noise) / float(steps);
-		// Samples are packed toward the receiver, but only mildly: thin occluders near the light decide the far edge of a
-		// long shadow, and steps wider than them leave it broken into bands.
-		float4 clip = lerp(clipStart, clipEnd, t * (0.5 + 0.5 * t));
-		if (clip.w <= 0.0)
+		float4 segmentEnd = RayPoint(clipStart, clipEnd, float(i + 1u) / float(segments));
+		float2 startUV = ClipToUV(segmentStart);
+		if (segmentEnd.w <= 0.0 || any(startUV < 0.0) || any(startUV > 1.0))
 			break;
-		float2 uv = ClipToUV(clip);
-		if (any(uv < 0.0) || any(uv > 1.0))
-			break;
-		float sceneZ = SharedData::GetScreenDepth(DepthTexture.Load(int3(uv * RenderSize(), 0)));
-		float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
-		// Depth precision drops with range, so both the minimum gap and the occluder thickness grow with view depth
-		// (thickness 64 units at 512); thickness also grows along the ray, which keeps samples near the receiver strict.
-		float minGap = max(0.5, 0.002 * clip.w);
-		float thickness = clamp(0.125 * clip.w, 8.0, 256.0) * ThicknessScale * (0.5 + t);
-		if (delta > minGap && delta < thickness)
-			return 1.0;
-		// Passed from in front of a surface to deep behind it between two samples: a hit when the surface is continuous
-		// there (a solid wall thicker than the tolerance), not when the depth jumps (the ray slipped behind an edge).
-		if (previousDelta <= minGap && delta >= thickness && abs(sceneZ - previousSceneZ) < 0.1 * sceneZ + 8.0)
-			return 1.0;
-		previousDelta = delta;
-		previousSceneZ = sceneZ;
+		float2 startPixel = startUV * RenderSize();
+		float2 endPixel = ClipToUV(segmentEnd) * RenderSize();
+		float2 extent = abs(endPixel - startPixel);
+		float extentPixels = max(extent.x, extent.y);
+
+		// Skip segments that stay in front of everything they cross on screen, so thin occluders cannot fall between samples.
+		if (max(segmentStart.w, segmentEnd.w) - NearestSceneZ(0.5 * (startPixel + endPixel), extentPixels) <= MinGap(segmentEnd.w)) {
+			skipped = true;
+			segmentStart = segmentEnd;
+			continue;
+		}
+		if (skipped) {
+			previousSceneZ = SharedData::GetScreenDepth(DepthTexture.Load(int3(startPixel, 0)));
+			previousDelta = segmentStart.w - previousSceneZ;
+			skipped = false;
+		}
+
+		uint steps = clamp(uint(min(extentPixels, 256.0)) + 1u, 1u, SegmentSteps);
+		[loop] for (uint k = 0; k < steps; k++)
+		{
+			float t = (float(i) + (float(k) + noise) / float(steps)) / float(segments);
+			float4 clip = RayPoint(clipStart, clipEnd, t);
+			float2 uv = ClipToUV(clip);
+			if (any(uv < 0.0) || any(uv > 1.0))
+				return 0.0;
+			float sceneZ = SharedData::GetScreenDepth(DepthTexture.Load(int3(uv * RenderSize(), 0)));
+			float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
+			// Occluder thickness grows with view depth, as depth precision drops (64 units at 512), and along the ray, which
+			// keeps samples near the receiver strict.
+			float thickness = clamp(0.125 * clip.w, 8.0, 256.0) * ThicknessScale * (0.5 + t);
+			float minGap = MinGap(clip.w);
+			if (delta > minGap && delta < thickness)
+				return 1.0;
+			// Passed from in front of a surface to deep behind it between two samples: a hit when the surface is continuous
+			// there (a solid wall thicker than the tolerance), not when the depth jumps (the ray slipped behind an edge).
+			if (previousDelta <= minGap && delta >= thickness && abs(sceneZ - previousSceneZ) < 0.1 * sceneZ + 8.0)
+				return 1.0;
+			previousDelta = delta;
+			previousSceneZ = sceneZ;
+		}
+		segmentStart = segmentEnd;
 	}
 	return 0.0;
 }
