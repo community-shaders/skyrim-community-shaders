@@ -48,6 +48,11 @@ def same_text(one, other):
         return a.read().replace(b"\r\n", b"\n") == b.read().replace(b"\r\n", b"\n")
 
 
+def committed(worktree):
+    """The files of a worktree's commit. A clone that was never checked out has an empty index, so git ls-files names none."""
+    return set(subprocess.check_output(["git", "-C", worktree, "ls-tree", "-r", "-z", "--name-only", "HEAD"]).decode("utf-8").split("\0"))
+
+
 def missing(source, target):
     """Files in submodules that the source has on disk and the target doesn't, as (submodule, number of files)."""
     out = []
@@ -60,9 +65,12 @@ def missing(source, target):
         lost = [file for file in files(theirs) if os.path.isfile(os.path.join(theirs, file)) and not os.path.isfile(os.path.join(ours, file))]
         # Files another commit of the submodule doesn't have are not missing. Without a checkout, all of them are.
         if lost and os.path.exists(os.path.join(ours, ".git")):
-            lost = set(lost) & set(files(ours))
+            lost = set(lost) & committed(ours)
         if lost:
             out.append((name, len(lost)))
+        # The commit names a nested submodule but not its files, so each one is compared by itself.
+        if os.path.exists(os.path.join(ours, ".git")):
+            out += [(f"{name}/{inside}", count) for inside, count in missing(theirs, ours)]
     return out
 
 
