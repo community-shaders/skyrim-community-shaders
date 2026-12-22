@@ -28,6 +28,32 @@ arg = "third"
 at = "previous"
 frames = 10
 do = "capture-cancel"
+arg = "section=frame/"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "capture-cancelled"
+wait_s = 60
+do = "capture-check"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "capture-cancel"
+arg = "section=frame/:2"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "capture-cancelled"
+wait_s = 60
+do = "capture-check"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "capture-cancel"
 arg = "section=screen/"
 
 [[steps]]
@@ -119,6 +145,7 @@ do = "exit"
 reach = "world-ready"
 
 [expect.capture_sections]
+"frame/" = "ok"
 "frames.csv" = "ok"
 "screen/summary.txt" = "ok"
 "mesh/meshes.tsv" = "ok"

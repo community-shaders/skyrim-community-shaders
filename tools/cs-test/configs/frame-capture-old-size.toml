@@ -1,0 +1,85 @@
+# The deferred composite keeps the size of FSR's balanced mode after the change to quality (CS_TEST_PIN_COMPOSITE_SIZE). The capture's
+# frame/ must show it: tools/capture/capture.py summary names cs.deferred.composite. Compose it: native-vulkan+frame-capture-old-size.
+# Balanced, since the performance mode's size is half the display's, and a pass at half the display's size is no fault.
+extends = ["base"]
+
+[env]
+CS_TEST_PIN_COMPOSITE_SIZE = "1"
+
+[run]
+timeout_s = 240
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc Whiterun"
+
+# The coc's world-ready.
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "setting"
+arg = "Upscaling.qualityMode=2"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "setting"
+arg = "Upscaling.qualityMode=1"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "capture"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 10
+wait = "capture-done"
+wait_s = 120
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+[expect.capture_sections]
+"frame/" = "ok"
+"frame/files" = "ok"
