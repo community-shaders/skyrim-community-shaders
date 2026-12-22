@@ -1,7 +1,7 @@
 # The local lights' contact shadows on and off in the Bannered Mare, then projected snow near Winterhold's coast: rocks whose snow is a
-# PBR material object on a mesh that is not PBR (A Cathedralist's PBR Landscape), and a placed glacier slab whose multilayer
-# parallax ice keeps its inner layer under the snow. Compose it with a mode: native-vulkan+lighting-ports, d3d11+lighting-ports.
-# snow-far is the view without the slab. --set 'game.data_files=["mato-red"]' turns the snow of the PBR material objects red.
+# PBR material object on a mesh that is not PBR (A Cathedralist's PBR Landscape), and a placed glacier and iceberg whose
+# multilayer parallax ice keeps its inner layer under the snow. Compose it with a mode: native-vulkan+lighting-ports, d3d11+lighting-ports.
+# snow-far is the view without them. --set 'game.data_files=["mato-red"]' turns the snow of the PBR material objects red.
 extends = ["base"]
 
 [run]
@@ -66,6 +66,37 @@ at = "previous"
 frames = 1
 do = "console"
 arg = "player.unequipall"
+
+# The cell has several arrival points.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 342"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -407"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 68"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 262"
 
 # The free camera with the world paused, so the camera, the flames and the people are the same in the three shots.
 [[steps]]
@@ -194,29 +225,48 @@ arg = "player.setpos z -13050"
 at = "previous"
 frames = 1
 do = "console"
-arg = "player.setangle x 20"
+arg = "player.setangle x 8"
 
 [[steps]]
 at = "previous"
 frames = 240
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 30
 do = "shot"
 arg = "snow-far"
 
 [[steps]]
 at = "previous"
+frames = 10
+do = "console"
+arg = "tfc"
+
+# A glacier wall and an iceberg, both with ice faces under their snow.
+[[steps]]
+at = "previous"
 frames = 1
 do = "console"
-arg = "player.placeatme 020137ea 1 700 0"
+arg = "player.placeatme 0201381a 1 5000 0"
 
 [[steps]]
 at = "previous"
 frames = 5
 do = "console"
-arg = "player.placeatme 0201381b 1 1800 0"
+arg = "player.placeatme 0201381b 1 2500 0"
 
 [[steps]]
 at = "previous"
 frames = 300
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 30
 do = "shot"
 arg = "snow-ice"
 
