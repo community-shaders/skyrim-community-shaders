@@ -74,11 +74,17 @@ bool LodTerrainElevation(float2 world, out float z, out float3 normal)
 // window's edge never move a vertex.
 #define EM_LOD_TERRAIN_SNAP_CELLS 8.0
 #define EM_LOD_TERRAIN_SNAP_FADE_CELLS 2.0
+// A vertex hanging farther than this below the LAND is a block's skirt, not its surface: above the height error of LOD
+// surfaces, below the skirt depth of LOD generators.
+// shortcut: skirts shallower than this still flatten; mark skirt vertices in the mesh if a generator makes them.
+#define EM_LOD_TERRAIN_SKIRT_DEPTH 128.0
 
 /// World-space z offset that moves LOD land vertex `world` (camera-relative) onto the LAND surface, so the LOD edge
 /// meets the loaded land. The weight follows the vertex's distance from the camera, which changes smoothly as the camera
 /// moves: tied to the loaded cells instead, the fade band jumped a whole cell whenever the player crossed a cell border
 /// and the LOD land in it bounced between its own heights and the LAND's.
+/// Skirts keep their depth: they cover the gaps between neighbouring blocks' simplified edges, and pulled up to the LAND
+/// they open those gaps as the camera comes near.
 float LodTerrainSnap(float3 world)
 {
 	const float cells = max(abs(world.x), abs(world.y)) / EM_LOD_TERRAIN_CELL_UNITS;
@@ -88,8 +94,10 @@ float LodTerrainSnap(float3 world)
 	{
 		float landZ;
 		float3 unusedNormal;
-		if (LodTerrainElevation(world.xy + LodTerrainEye.xy, landZ, unusedNormal))
-			offset = (landZ - LodTerrainEye.z - world.z) * weight;
+		if (LodTerrainElevation(world.xy + LodTerrainEye.xy, landZ, unusedNormal)) {
+			const float height = landZ - LodTerrainEye.z - world.z;
+			offset = height < EM_LOD_TERRAIN_SKIRT_DEPTH ? height * weight : 0.0;
+		}
 	}
 	return offset;
 }
