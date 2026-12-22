@@ -100,6 +100,7 @@ namespace DCLF::Diagnostics
 			std::uint32_t frames = 0, framesWithDamage = 0, skipped = 0;
 			std::uint32_t depthOnly = 0, colourOnly = 0, colourUnpublished = 0, memberUndrawn = 0, memberCulled = 0;
 			std::uint32_t colourDrawnTotal = 0, depthDrawnTotal = 0;
+			std::uint64_t judged = 0;  // objects with a GPU verdict of their frame
 			std::uint32_t alphaDepthOnly = 0, alphaColourOnly = 0, alphaMemberUndrawn = 0;
 			// Double draws outside the set, and records whose kObjectMember disagrees with the set.
 			std::uint32_t outsideDrawn = 0, recordDisagrees = 0;

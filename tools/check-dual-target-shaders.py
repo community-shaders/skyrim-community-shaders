@@ -97,6 +97,13 @@ def run(name, command):
     return result
 
 
+def find_shader_check(explicit):
+    if explicit:
+        return Path(explicit)
+    path = ROOT / "build/shader-check/shader-check.exe"
+    return path if path.is_file() else None
+
+
 def push_bytes(dxc, dxil):
     dump = subprocess.run([str(dxc), "-dumpbin", str(dxil)], capture_output=True, text=True).stdout
     match = re.search(r"\}\s*OrgBindings;\s*;\s*Offset:\s*\d+\s+Size:\s*(\d+)", dump)
@@ -109,6 +116,7 @@ def main():
     parser.add_argument("--dxc", help="dxc.exe (default: the Vulkan SDK's)")
     parser.add_argument("--fxc", help="fxc.exe (default: the newest Windows SDK's)")
     parser.add_argument("--spirv-val", help="spirv-val.exe (default: beside dxc.exe, when present)")
+    parser.add_argument("--shader-check", help="shader-check.exe (default: build/shader-check, when built; see tools/shader-check/CMakeLists.txt)")
     parser.add_argument("--entry", default="main")
     parser.add_argument("--stage", choices=["cs", "ps", "vs"],
                         help="The stage of every shader (default: from the file name, *CS/*PS/*VS, else cs)")
@@ -122,6 +130,7 @@ def main():
     dxc = find_dxc(args.dxc)
     fxc = find_fxc(args.fxc)
     spirv_val = Path(args.spirv_val) if args.spirv_val else dxc.with_name("spirv-val.exe")
+    shader_check = find_shader_check(args.shader_check)
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     failed = 0
@@ -143,6 +152,12 @@ def main():
             run("DXC DXIL " + stage + "_6_6", [str(dxc), "-HV", args.hlsl_version, "-T", stage + "_6_6", "-D", "CS_ORG_BINDLESS=1", "-Fo", f"{out}.dxil", *common]),
         ]
         ok = all(r.returncode == 0 for r in results)
+        # Of its own, so a graph shader that FXC can't build is checked too.
+        if shader_check and results[1].returncode == 0:
+            # With debug info, so a finding has its line and an annotation in the source counts.
+            debug = run("SPIR-V with debug info", [str(dxc), "-HV", args.hlsl_version, "-T", stage + "_6_6", *spirv_flags(), "-Zi", "-D", "CS_ORG_BINDLESS=1",
+                                                   "-Fo", f"{out}.debug.spv", *common])
+            ok = debug.returncode == 0 and run("driver hazards", [str(shader_check), f"{out}.debug.spv"]).returncode == 0 and ok
         if ok and spirv_val.is_file():
             ok = run("spirv-val", [str(spirv_val), "--target-env", "vulkan1.3", f"{out}.spv"]).returncode == 0
         if ok:
@@ -156,6 +171,8 @@ def main():
             ok = 0 < size <= MAX_PUSH_BYTES
         failed += 0 if ok else 1
 
+    if not shader_check:
+        print("driver hazards: NOT CHECKED, build/shader-check/shader-check.exe is not built (tools/shader-check/CMakeLists.txt)")
     print("all targets built" if not failed else f"{failed} shader(s) failed")
     return 1 if failed else 0
 
