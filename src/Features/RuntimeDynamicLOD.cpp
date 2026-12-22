@@ -376,7 +376,9 @@ namespace
 	void MakeModFolder(const std::filesystem::path& a_folder)
 	{
 		std::filesystem::create_directories(a_folder);
-		const bool ours = std::filesystem::exists(a_folder / StatePath().filename()) || ReadAll(a_folder / "meta.ini").contains("Runtime Dynamic LOD");
+		// CS-LOD starts its journal before its first file, and lists the files once done.
+		const bool ours = std::filesystem::exists(a_folder / "oculory-lod.json") || std::filesystem::exists(a_folder / "oculory-lod.journal") ||
+		                  ReadAll(a_folder / "meta.ini").contains("Runtime Dynamic LOD");
 		if (!ours && std::ranges::any_of(std::filesystem::directory_iterator(a_folder), [](const auto& a_entry) { return a_entry.path().filename() != "meta.ini"; }))
 			throw std::runtime_error("the output mod's folder has another mod's files; choose another mod name");
 		if (std::filesystem::exists(a_folder / "meta.ini"))
