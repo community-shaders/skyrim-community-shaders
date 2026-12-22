@@ -35,9 +35,13 @@ namespace DCLF::Features::RayScene
 			std::uint32_t objectCount = 0;
 			std::uint32_t stamp = 0;
 			std::uint32_t begin = 0;  // 1: write the frame row, 0: write the instances
-			std::uint32_t pad[2] = {};
+			std::uint32_t meshes = 0, objectsOut = 0;
+			RenderGraph::BufferRef materialRows, animatedRows;
+			std::uint32_t animatedCount = 0;
+			std::uint32_t top = 0, objects = 0;
+			std::uint32_t testFlags = 0;
 		};
-		static_assert(sizeof(InstanceConstants) == 64);
+		static_assert(sizeof(InstanceConstants) == 96);
 
 		const SetupPrograms::Compute kInstanceProgram{ "DCLF ray scene",
 			[] { return ComputeProgram::Desc{ .source = "DrawcallLimitFix/Features/RayScene/RayInstancesCS.hlsl", .constantWords = sizeof(InstanceConstants) / 4 }; }, &Wanted };
@@ -158,7 +162,7 @@ namespace DCLF::Features::RayScene
 
 		struct InstanceBindings
 		{
-			org::DeclaredViewToken rows, addresses, instances, frame;
+			org::DeclaredViewToken rows, addresses, meshes, instances, objects, frame;
 		};
 
 		class InstancePass final : public RunPass<InstancePass, InstanceBindings, false>
@@ -172,6 +176,8 @@ namespace DCLF::Features::RayScene
 				InstanceBindings bindings{};
 				bindings.rows = a_builder.ShaderResource(*resources.rows).View();
 				bindings.addresses = a_builder.ShaderResource(resources.addresses).View();
+				bindings.meshes = a_builder.ShaderResource(resources.meshes).View();
+				bindings.objects = a_builder.UnorderedAccess(*resources.objects).View();
 				bindings.instances = a_builder.UnorderedAccess(*resources.instances).View();
 				bindings.frame = a_builder.UnorderedAccess(resources.frame).View();
 				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements);
@@ -184,8 +190,19 @@ namespace DCLF::Features::RayScene
 				if (!run)
 					return;
 				InstanceConstants constants{ .rows = a_recording.Index(a_bindings.rows), .addresses = a_recording.Index(a_bindings.addresses), .placements = run->placementsIndex, .instances = a_recording.Index(a_bindings.instances), .frame = a_recording.Index(a_bindings.frame), .objectCount = run->objectCount, .stamp = run->stamp, .begin = 1 };
+				constants.meshes = a_recording.Index(a_bindings.meshes);
+				constants.objectsOut = a_recording.Index(a_bindings.objects);
+				constants.materialRows = run->materialRows;
+				constants.animatedRows = run->animatedRows;
+				constants.animatedCount = run->animatedCount;
+				constants.top = run->topIndex;
+				constants.objects = run->objectsIndex;
+				constants.testFlags = run->testFlags;
 				std::copy_n(run->anchor.data(), 3, constants.anchor);
 				std::copy_n(run->instanceAnchor.data(), 3, constants.instanceAnchor);
+				// Consumers of the last run declare only the frame buffer, so this also orders their traces before the writes below, and the
+				// frame's copy of the animated material rows before its reads.
+				Barrier(a_recording.Commands());
 				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, 1);
 				Barrier(a_recording.Commands());
 				constants.begin = 0;
@@ -198,7 +215,10 @@ namespace DCLF::Features::RayScene
 			org::ResourceBindingToken instances, scratch;
 		};
 
-		/** @brief Builds the top level structure anew each frame, from every object slot's instance. */
+		/**
+		 * @brief Builds the top level structure anew each frame, from every object slot's instance. It declares the frame buffer as written
+		 * too: that is all a consumer declares, so the graph orders it after this pass, and the barrier at the end covers the rest.
+		 */
 		class TopPass final : public RunPass<TopPass, TopBindings, false>
 		{
 		public:
@@ -212,6 +232,7 @@ namespace DCLF::Features::RayScene
 				a_builder.AccelerationStructureRead(resources.buildPage);
 				bindings.scratch = a_builder.AccelerationStructureBuildOutput(*resources.topScratch).Resource();
 				a_builder.AccelerationStructureBuild(*resources.top);
+				(void)a_builder.UnorderedAccess(resources.frame);
 				return bindings;
 			}
 
@@ -226,6 +247,7 @@ namespace DCLF::Features::RayScene
 				build.inputs = TopInputs(geometry, a_recording.Resolve(a_bindings.instances).GetHandle(), std::max(run->objectCount, 1u));
 				build.scratch = { a_recording.Resolve(a_bindings.scratch).GetHandle(), 0, run->topScratchBytes };
 				a_recording.Commands().BuildAccelerationStructures(&build, 1);
+				Barrier(a_recording.Commands());
 				run->recorded.store(true, std::memory_order_release);
 			}
 		};

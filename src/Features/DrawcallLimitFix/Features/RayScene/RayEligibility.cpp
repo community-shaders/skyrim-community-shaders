@@ -12,7 +12,7 @@ namespace DCLF::Features::RayScene
 	std::string_view NameOf(Refusal a_refusal)
 	{
 		static constexpr std::array<std::string_view, static_cast<std::size_t>(Refusal::Count)> kNames{ "included", "not in the main view", "draws nothing", "blended",
-			"skinned or particles", "tree animation", "LOD land", "second vertex stream", "not in the geometry pool", "several LOD ranges", "alpha tested",
+			"skinned or particles", "tree animation", "LOD land", "second vertex stream", "not in the geometry pool", "several LOD ranges", "alpha tested effect",
 			"too many geometries" };
 		return kNames[static_cast<std::size_t>(a_refusal)];
 	}
@@ -57,8 +57,8 @@ namespace DCLF::Features::RayScene
 			return Refusal::NotPooled;
 		if ((partitions & kPartitionChain) && (partitions & kPartitionChainCount) != 1)
 			return Refusal::LodRanges;
-		if (flags & kObjectAlphaTest)
-			return Refusal::AlphaTested;
+		if ((flags & kObjectAlphaTest) && (pipeline.rasterFlags & (kRasterEffect | kRasterParticleShader)))
+			return Refusal::EffectCutout;
 		return Refusal::None;
 	}
 

@@ -1,0 +1,10 @@
+# The agreement check must see cutouts. Rays take them as solid here, so the check has to say FAIL. Compose it over a scene with cutouts in
+# view: native-vulkan+ray-scene-alpha+ray-scene-skip-alpha.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_SKIP_ALPHA = "1"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL static"]
+no_log = ["[RayScene] VERIFY PASS"]

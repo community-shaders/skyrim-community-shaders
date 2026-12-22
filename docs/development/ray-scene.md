@@ -1,7 +1,7 @@
 # The ray scene
 
-The ray scene is a ray tracing acceleration structure of the static world that DCLF draws: one bottom level structure per distinct
-mesh, and one top level structure with an instance per object slot. It exists only on the native path, on devices with acceleration
+The ray scene is a ray tracing acceleration structure of the rigid world that DCLF draws: one bottom level structure per distinct
+mesh, and one top level structure with an instance per object slot. Passes inside and outside DCLF can trace it (see Tracing it). It exists only on the native path, on devices with acceleration
 structures and ray queries, and only when switched on (`CS_DCLF_RAY_SCENE`). It lives in
 `src/Features/DrawcallLimitFix/Features/RayScene/`, with its shaders in the matching folder of the feature's shaders.
 
@@ -12,10 +12,22 @@ scene in exactly the state DCLF draws it in.
 
 `RayEligibility.cpp` decides from the tables alone. An object is held when the main view draws it as an opaque mesh whose vertices are
 its own: no decals, blended surfaces or water, no skins, particles, swaying trees or LOD land (their vertex shaders move the
-vertices), no alpha testing, no mesh with several index ranges, and only meshes in the geometry pool. The first rule that refuses an
+vertices), no mesh with several index ranges, and only meshes in the geometry pool. The first rule that refuses an
 object names the reason, which `ray-scene-census` counts.
 
 Water is left out for the same reason as blended surfaces: it shows what is behind it, and the depth pass does not draw it.
+
+**Moving objects** need nothing of their own: the instances are written each frame from the placements the depth pass draws with, so a
+door or a dropped shield is where the raster has it.
+
+**Cutouts** (alpha-tested surfaces: plants, fences, banners) share their mesh's structure with solid objects. The instance says that a
+hit on it is only a candidate, and has mask bit `0x02` where solid objects have `0x01`. The tracing shader looks up the alpha
+(`Common/RayScene.hlsli`). It does the raster's test in a shorter form: the engine scales the alpha reference by the same material alpha
+and fade that the pixel shader multiplies in, so both cancel and the texture's alpha, times the vertices' where the material uses it, is
+compared with the material's threshold. Effects with an alpha test are left out, because their shader mixes the alpha from more than
+the texture. A cutout whose texture is not loaded has an inactive instance and is counted as waiting.
+
+Cutouts are most of the memory where a city has dense plants: `ray-scene-census` prints their share.
 
 An object that is hidden, or whose cell is not shown, stays in the tables with a negative bound radius. Its instance is inactive.
 
@@ -28,8 +40,9 @@ An object that is hidden, or whose cell is not shown, stays in the tables with a
 | Choose this frame's builds and compactions | render, at the depth commit | `RayStructures.cpp`, `Commit` |
 | Build, write the instances, build the top level | GPU, in the depth epoch, before the first draw | `RayPasses.cpp`, `RayInstancesCS.hlsl` |
 
-The registry is a payload product (`Api/Payload.h`): an immutable `Scene` with a row per object slot (the mesh's index plus one, and the
-two-sided bit) and the list of distinct meshes. A mesh is known by the contents ids of its vertex and index ranges, so objects that
+The registry is a payload product (`Api/Payload.h`): an immutable `Scene` with a row per object slot (the mesh's index plus one,
+the two-sided and cutout bits, the material slot and the alpha threshold), the list of distinct meshes, and where each mesh's vertices
+and indices are. A mesh is known by the contents ids of its vertex and index ranges, so objects that
 share a mesh share a structure, and the pool may move the ranges.
 
 ### A structure's life
@@ -61,6 +74,10 @@ Every frame rewrites all instances from the same placements the depth pass draws
 cell), and builds the top level structure from scratch. Instance `i` is object slot `i`. Rays must be given relative to
 `FrameRow::anchor`.
 
+The same dispatch writes `RayScene::Objects`: per object slot, all a hit needs (`ObjectRow`): where the triangles are, their layout, the
+colour texture and sampler, the texture coordinates' offset and scale, and the alpha reference. It reads them from the material rows
+the raster uses, after the frame's texture animations ran.
+
 Rays judge front and back in the mesh's own space, the rasterizer on the screen, so an instance whose world matrix mirrors gets the
 opposite winding flag. Two-sided objects switch culling off.
 
@@ -91,6 +108,35 @@ The world's holder rows (`DCLF.RayScene.*`) drop the whole world's structures an
 next world starts no build until the old one is gone, because they share the build page. After a world's end the top level structure
 still holds that world until the next depth commit, so a consumer must run only in frames whose depth commit had a scene.
 
+## Tracing it
+
+A pass outside DCLF needs three things. `src/Testing/RayProbe.cpp` with `package/Shaders/Testing/RayProbeCS.hlsl` is a small complete
+example.
+
+1. **At setup**, ask `DrawcallLimitFix::GetRayScene()`. When `available` is false there is no ray scene in this session: declare no client.
+2. **In the client's `active` and `commit`**, ask again. Trace only when `built` is true: this frame's depth epoch built the ray scene. In
+   other frames, such as in the main menu or after a world's end, the buffers still name what the last world had.
+3. **In the pass**, bind the published resource `RaySceneAccess::kFrameId` (`Bind::Published`) as a read, on the graphics queue, and give its
+   descriptor index to the shader. That read orders the pass after the build. The buffer holds the indices of the rest, so there is
+   nothing else to declare, and no index to cache: they change when the scene grows.
+
+Every anchor after the depth epoch can trace: the deferred passes, the forward passes and post-processing. The structures, the geometry
+and the textures that a frame's ray scene names stay alive until that frame is done on the GPU, whatever epoch traces them.
+
+In the shader (DXC only, `CS_ORG_BINDLESS`), `Common/RayScene.hlsli` has:
+
+| Function | Use |
+| --- | --- |
+| `RayScene_Load(index)` | the frame's anchor and indices |
+| `RayScene_ToAnchor(scene, world)` | a world position as rays need it |
+| `RayScene_Trace(scene, ray, flags, spread, hit)` | the nearest hit, with the alpha test |
+| `RayScene_Occluded(scene, ray, flags, spread)` | whether anything is in the way, with the alpha test. It stops at the first hit. |
+| `RayScene_TraceOpaque(scene, ray, flags, mask, hit)` | the nearest hit without texture lookups. The mask leaves cutouts out or takes them as solid. |
+| `RayScene_Object`, `RayScene_FetchTriangle`, `RayScene_Interpolate` | what was hit: positions, texture coordinates, material |
+
+`spread` is the ray's width per unit of distance. The alpha test picks the mip whose texels are that wide at the hit. **A ray asks texture
+streaming for nothing**: a surface that only rays see keeps the mips it has, and its cutout edges are as coarse as those.
+
 ## Checking it
 
 With `CS_DCLF_RAY_SCENE_VERIFY`, `rayscene.verify=static:<percent>` waits until every structure is settled, then traces one ray through
@@ -100,13 +146,25 @@ every pixel of one frame's finished opaque depth and prints one `[RayScene] VERI
 - **bvhFront**: the ray hit something the raster doesn't have there. This is always a defect: a wrong transform, a stale instance, or an
   object that should have been left out. The limit is 200 pixels at 1080p. The first eight are logged with their object slot.
 - **edge**: like bvhFront, but a neighbouring pixel has that surface, so the two only disagree about a silhouette.
-- **rasterOnly**: the raster has something the ray scene leaves out, such as actors, foliage and terrain LOD.
+- **alphaEdge**: the two disagree at a cutout, and its alpha within a texel or a mip of there is on both sides of the reference. At most 2% of
+  the surface pixels may be like that.
+- **rasterOnly**: the raster has something the ray scene leaves out, such as actors, trees and terrain LOD.
 
 It also fails when any shown instance has no structure (`missing`), and when any structure is not built or not compacted.
+`rayscene.verify=movers:<percent>` runs in the next frame, settled or not. It also needs moving objects in view, and 99.9% of the pixels where
+a ray hits one, with nothing of the raster in front, must match.
 `rayscene.verify=budget:<percent>` is for runs with a small budget: it expects structures to be left out and checks the match within
 1024 units of the eye instead.
 
 The match share depends on how much of the picture is actors and foliage, so a config's threshold belongs to its place and camera.
 
-The configs are `ray-scene-whiterun`, `ray-scene-dragonsreach`, `ray-scene-trip`, `ray-scene-budget` and `ray-scene-menu`. Compose
-`ray-scene-drop` or `ray-scene-shift` after the first two to see the check fail: they leave out structures and misplace the instances.
+`rayprobe.verify` lets the probe trace one ray per 8x8 tile of a later stage's frame. It must hit as often as the last agreement check did
+for the same tiles, within 2%.
+
+| Config | What it checks | Compose this after it to see it fail |
+| --- | --- | --- |
+| `ray-scene-whiterun`, `ray-scene-dragonsreach` | a city, an interior | `ray-scene-drop`, `ray-scene-shift` |
+| `ray-scene-alpha` | plants close to the camera | `ray-scene-skip-alpha` |
+| `ray-scene-movers` | shields that fall and roll | `ray-scene-late-movers` |
+| `ray-scene-probe` | a consumer outside DCLF | `ray-scene-probe-anchor` |
+| `ray-scene-trip`, `ray-scene-budget`, `ray-scene-menu` | changing worlds, a small budget, the menu | |

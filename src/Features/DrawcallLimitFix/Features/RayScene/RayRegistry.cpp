@@ -3,6 +3,7 @@
 #include "SceneRenderer/Extensions/PayloadProducts.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
+#include "ShaderCache.h"
 #include "Utils/Zones.h"
 
 #include <Resources/RangePool.h>
@@ -16,16 +17,46 @@ namespace DCLF::Features::RayScene
 	{
 		constexpr std::uint8_t kFreeSlot = 0xFF;
 
+		MeshRow MeshRowOf(const GeometryBuffers& a_geometry)
+		{
+			// BSGraphics::VertexDesc: whether the vertex has attribute n is bit 44 + n, and its offset in words the four bits from 4n + 4.
+			const auto offsetOf = [&](std::uint32_t a_attribute) {
+				return (a_geometry.vertexDesc >> (44 + a_attribute)) & 1 ? static_cast<std::uint32_t>((a_geometry.vertexDesc >> (4 * a_attribute + 4)) & 0xF) * 4 : kNoAttribute;
+			};
+			constexpr std::uint32_t kTexcoord = 1, kColour = 5;
+			MeshRow row{ .vertices = a_geometry.vertexRef, .indices = a_geometry.indexRef };
+			row.indices.byteOffset += a_geometry.firstIndex * 2;
+			row.layout = (a_geometry.vertexStride & 0xFF) | (offsetOf(kTexcoord) << 8) | (offsetOf(kColour) << 16);
+			return row;
+		}
+
+		/** @brief What the instances need of a_slot's material: its slot, and how the surface's alpha is tested. */
+		std::uint32_t MaterialOf(const SceneTables& a_tables, std::uint32_t a_slot)
+		{
+			using Technique = SIE::ShaderCache::LightingShaderTechniques;
+			const auto& object = a_tables.objects[a_slot];
+			const auto& pipeline = a_tables.pipelines[object.pipelineIndex];
+			std::uint32_t material = (object.materialIndex & kMaterialSlotMask) | (((object.flags >> kObjectAlphaThresholdShift) & 0xFFu) << kMaterialThresholdShift);
+			// As Lighting.hlsl's TestedAlpha: the object LOD's colour is no opacity.
+			const auto technique = static_cast<Technique>((pipeline.vertexDescriptor >> 24) & 0x3F);
+			const bool lighting = !(pipeline.rasterFlags & (kRasterEffect | kRasterParticleShader));
+			if (lighting && (pipeline.vertexDescriptor & static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC)) && technique != Technique::LODObjects &&
+				technique != Technique::LODObjectHD)
+				material |= kMaterialVertexAlpha;
+			return material;
+		}
+
 		/** @brief The builder's state. Only the snapshot builder touches it, one build at a time. */
 		struct Registry
 		{
 			std::uint64_t world = 0;  // the world it was started in
 			LogCursor changes, geometryChanges;
-			std::vector<std::uint32_t> rows;     // Scene::rows
+			std::vector<SlotRow> rows;           // Scene::rows
 			std::vector<std::uint8_t> verdicts;  // by object slot, or kFreeSlot
 			std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> counts{};
 			std::vector<std::shared_ptr<const Geometry>> geometries;
-			std::vector<std::uint32_t> users;  // by geometry index
+			std::vector<MeshRow> meshes;  // by geometry index, like the next
+			std::vector<std::uint32_t> users;
 			std::vector<std::uint32_t> freeIndices;
 			ankerl::unordered_dense::map<GeometryKey, std::uint32_t, GeometryKeyHash> indexOf;
 			bool changed = false;  // since the last scene
@@ -38,6 +69,7 @@ namespace DCLF::Features::RayScene
 					if (freeIndices.empty()) {
 						at->second = static_cast<std::uint32_t>(geometries.size());
 						geometries.emplace_back();
+						meshes.emplace_back();
 						users.push_back(0);
 					} else {
 						at->second = freeIndices.back();
@@ -54,13 +86,14 @@ namespace DCLF::Features::RayScene
 				return at->second;
 			}
 
-			void Release(std::uint32_t a_row)
+			void Release(const SlotRow& a_row)
 			{
-				const std::uint32_t held = a_row & kRowGeometryMask;
+				const std::uint32_t held = a_row.geometry & kRowGeometryMask;
 				if (!held || --users[held - 1])
 					return;
 				indexOf.erase(geometries[held - 1]->key);
 				geometries[held - 1].reset();
+				meshes[held - 1] = {};
 				freeIndices.push_back(held - 1);
 			}
 
@@ -79,7 +112,7 @@ namespace DCLF::Features::RayScene
 
 			void Evaluate(const SceneTables& a_tables, std::uint32_t a_slot)
 			{
-				std::uint32_t row = 0;
+				SlotRow row;
 				std::uint8_t verdict = kFreeSlot;
 				if (IsLive(a_tables, a_slot)) {
 					auto refusal = Classify(a_tables, a_slot);
@@ -87,13 +120,20 @@ namespace DCLF::Features::RayScene
 						refusal = Refusal::TooManyGeometries;
 					verdict = static_cast<std::uint8_t>(refusal);
 					if (refusal == Refusal::None) {
-						row = Acquire(a_tables, a_slot) + 1;
-						if (a_tables.pipelines[a_tables.objects[a_slot].pipelineIndex].rasterFlags & kRasterTwoSided)
-							row |= kRowTwoSided;
+						const auto& object = a_tables.objects[a_slot];
+						const std::uint32_t index = Acquire(a_tables, a_slot);
+						row.geometry = index + 1;
+						if (a_tables.pipelines[object.pipelineIndex].rasterFlags & kRasterTwoSided)
+							row.geometry |= kRowTwoSided;
+						if (object.flags & kObjectAlphaTest)
+							row.geometry |= kRowCutout;
+						row.material = MaterialOf(a_tables, a_slot);
+						const auto mesh = MeshRowOf(a_tables.geometries[object.geometryIndex]);
+						changed |= std::exchange(meshes[index], mesh) != mesh;
 					}
 				}
 				SetVerdict(a_slot, verdict);
-				const std::uint32_t before = std::exchange(rows[a_slot], row);
+				const SlotRow before = std::exchange(rows[a_slot], row);
 				Release(before);
 				changed |= before != row;
 			}
@@ -102,10 +142,10 @@ namespace DCLF::Features::RayScene
 			{
 				for (std::size_t slot = a_slots; slot < rows.size(); ++slot) {
 					SetVerdict(static_cast<std::uint32_t>(slot), kFreeSlot);
-					Release(std::exchange(rows[slot], 0u));
+					Release(std::exchange(rows[slot], {}));
 				}
 				changed |= rows.size() != a_slots;
-				rows.resize(a_slots, 0u);
+				rows.resize(a_slots);
 				verdicts.resize(a_slots, kFreeSlot);
 			}
 
@@ -162,6 +202,7 @@ namespace DCLF::Features::RayScene
 				return previous;
 			auto scene = std::make_shared<Scene>();
 			scene->rows = registry->rows;
+			scene->meshes = registry->meshes;
 			scene->geometries = registry->geometries;
 			scene->verdicts = registry->counts;
 			scene->geometryCount = static_cast<std::uint32_t>(registry->indexOf.size());

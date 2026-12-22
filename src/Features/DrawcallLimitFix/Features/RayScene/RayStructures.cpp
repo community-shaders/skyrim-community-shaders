@@ -15,16 +15,22 @@
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
 #include "SceneRenderer/Render/Direct/Direct.h"
+#include "SceneRenderer/Render/Epochs/ScheduleExecutor.h"
 #include "SceneRenderer/Render/Payload/Uploads.h"
 #include "SceneRenderer/Render/Resources/SceneBufferSet.h"
 #include "SceneRenderer/Render/Resources/SceneBuffers.h"
+#include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Settings/Switches.h"
 
+#include "Buffer.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/GraphResources.h"
+#include "RenderGraph/PublishedResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Holders.h"
+#include "Snapshot/Retire.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Render/Runtime/ResourceCleanupQueue.h>
@@ -51,8 +57,9 @@ namespace DCLF::Features::RayScene
 		constexpr float kMeasureStep = 1024.0f;
 		constexpr auto kBottomFlags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowCompaction | rhi::RTASBuild_PreferFastTrace);
 
-		Api::SceneResourcesId resourcesId;            // install
-		Api::SwitchId dropSwitch, shiftAnchorSwitch;  // install
+		Api::SceneResourcesId resourcesId;                                               // install
+		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch;  // install
+		constexpr std::uint32_t kTestSkipAlpha = 1u << 0, kTestLateMovers = 1u << 1;     // as RayInstancesCS.hlsl has them
 
 		struct Structure
 		{
@@ -161,7 +168,11 @@ namespace DCLF::Features::RayScene
 			std::shared_ptr<std::atomic<std::uint32_t>> completed = std::make_shared<std::atomic<std::uint32_t>>(0u);
 			std::uint32_t addressesUsed = 0;  // indices whose address may not be 0
 			org::services::FilledVersion rowsFilled;
-			std::shared_ptr<const Scene> rowsScene;  // what the rows buffer holds
+			std::shared_ptr<const Scene> rowsScene;                   // what the rows and the meshes buffer hold
+			std::shared_ptr<Execution> last;                          // the newest run's. The next commit lets go of it (KeepForFrame)
+			std::uint32_t runStep = ~0u;                              // the scene step of the newest run
+			std::unique_ptr<GraphResources::StructuredBuffer> frame;  // RayScene::Frame. Made once.
+			bool published = false;
 			Agreement agreement;
 		};
 		// Never destroyed: the device is gone before static objects are.
@@ -173,6 +184,8 @@ namespace DCLF::Features::RayScene
 			std::shared_ptr<const Run> run;
 			std::shared_ptr<const World> world;
 			std::shared_ptr<const Top> top;
+			std::shared_ptr<const void> objects;  // the ObjectRows' version
+			std::shared_ptr<const void> payload;  // the textures and samplers the rows name
 			std::vector<std::shared_ptr<const GeometryInputs>> inputs;
 			std::shared_ptr<std::atomic<std::uint32_t>> completed;
 			~Execution()
@@ -196,6 +209,28 @@ namespace DCLF::Features::RayScene
 			std::shared_ptr<const Execution> depth;
 			~CheckExecution() { check->ended.store(true, std::memory_order_release); }
 		};
+
+		/**
+		 * @brief Lets go of the newest run once the GPU is done with the current frame. Until this commit, passes of any epoch could
+		 * trace what that run built: those later in its frame, and those of this frame before its depth epoch.
+		 */
+		void KeepForFrame()
+		{
+			if (g.last)
+				::Snapshot::Retire::AfterThisFrame(::Snapshot::Retire::Lane::Render, std::exchange(g.last, nullptr));
+		}
+
+		/** @brief RayScene::Frame, which outlives any scene, so a pass outside DCLF can declare it at its setup. */
+		GraphResources::StructuredBuffer& FrameTwin()
+		{
+			if (!g.frame) {
+				g.frame = std::make_unique<GraphResources::StructuredBuffer>(StructuredBufferDesc<std::uint32_t>(sizeof(FrameRow) / 4), static_cast<UINT>(sizeof(FrameRow) / 4),
+					std::string(Api::RaySceneAccess::kFrameId), GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent });
+				if (!*g.frame)
+					::RenderGraph::Fatal(kOwner, "the frame buffer could not be made");
+			}
+			return *g.frame;
+		}
 
 		bool Completed(std::uint32_t a_stamp) { return g.completed->load(std::memory_order_acquire) >= a_stamp; }
 
@@ -244,7 +279,8 @@ namespace DCLF::Features::RayScene
 			if (rhi::IsOk(device.QueryFeatureInfo(&info.header)))
 				made->scratchAlignment = std::max<std::uint64_t>(info.scratchAlignment, 256);
 			const std::uint32_t slots = a_setup.smallStart ? 1024u : kInitialSlots;
-			made->rows = Draws::MakeVersioned(a_setup.StructuredBuffer(slots, 4, "RayScene::Rows"), { .extent = { 0, 4, 4 } });
+			made->rows = Draws::MakeVersioned(a_setup.StructuredBuffer(slots, sizeof(SlotRow), "RayScene::Rows"), { .extent = { 0, sizeof(SlotRow), sizeof(SlotRow) } });
+			made->objects = Draws::MakeVersioned(a_setup.StructuredBuffer(slots, sizeof(ObjectRow), "RayScene::Objects", true), { .extent = { 0, sizeof(ObjectRow), sizeof(ObjectRow) } });
 			const auto instances = a_setup.StructuredBuffer(slots, sizeof(rhi::PackedRayTracingInstanceDesc), "RayScene::Instances", true);
 			made->instances = Draws::MakeVersioned(instances, { .extent = { 0, sizeof(rhi::PackedRayTracingInstanceDesc), sizeof(rhi::PackedRayTracingInstanceDesc) } });
 			// The driver's sizes grow with the count, not in proportion: a fixed part and the steepest share seen cover every count.
@@ -260,10 +296,11 @@ namespace DCLF::Features::RayScene
 			made->top = bufferFor("RayScene::Tlas", &rhi::AccelerationStructurePrebuildInfo::resultDataMaxSizeInBytes, true);
 			made->topScratch = bufferFor("RayScene::TlasScratch", &rhi::AccelerationStructurePrebuildInfo::scratchDataSizeInBytes, false);
 			made->addresses = a_setup.StructuredBuffer(kMaxGeometries, kAddressBytes, "RayScene::Addresses");
+			made->meshes = a_setup.StructuredBuffer(kMaxGeometries, sizeof(MeshRow), "RayScene::Meshes");
 			made->scratch = MakeBuffer("RayScene::Scratch", kScratchBytes, rhi::HeapType::DeviceLocal, true);
 			made->buildPage = MakeBuffer("RayScene::BuildPage", BuildPageBytes(), rhi::HeapType::DeviceLocal, true, true);
 			made->sizes = a_setup.StructuredBuffer(kMaxBuilds, kSizeBytes, "RayScene::Sizes", true);
-			made->frame = a_setup.StructuredBuffer(sizeof(FrameRow) / 4, 4, "RayScene::Frame", true);
+			made->frame = FrameTwin().Graph();
 			made->addressUpload = MakeBuffer("RayScene::AddressUpload", std::uint64_t(kRegions) * kUploadRegionBytes, rhi::HeapType::Upload, false);
 			made->readback = org::RunReadback::CreateRegions("RayScene::Readback", kReadbackBytes, kRegions, ::RenderGraph::FatalHandler(kOwner));
 			if (Verifying()) {
@@ -278,22 +315,23 @@ namespace DCLF::Features::RayScene
 		void RegisterGraph(const Api::SceneResourcesGraph& a_graph)
 		{
 			const auto& made = a_graph.State<Resources>();
-			for (const auto& buffer : { made.addresses, made.scratch, made.buildPage, made.sizes, made.frame, made.addressUpload, made.agreement })
+			for (const auto& buffer : { made.addresses, made.meshes, made.scratch, made.buildPage, made.sizes, made.addressUpload, made.agreement })
 				if (buffer)
 					Draws::Register(a_graph.graph, org::ResourceIdentifier(buffer->GetName()), buffer);
+			Draws::Register(a_graph.graph, org::ResourceIdentifier(made.frame->GetName()), made.frame);
 		}
 
 		void Require(const Api::SceneResourcesRequirements& a_requirements)
 		{
 			const auto& made = a_requirements.State<Resources>();
-			Draws::UnitGroup{}.Add(made.rows).Add(made.instances).Add(made.top).Add(made.topScratch).Require(a_requirements.build, a_requirements.objectRows);
+			Draws::UnitGroup{}.Add(made.rows).Add(made.objects).Add(made.instances).Add(made.top).Add(made.topScratch).Require(a_requirements.build, a_requirements.objectRows);
 		}
 
 		/** @brief The object slots every buffer of the adopted set holds. */
 		std::uint32_t SlotsOf(const Resources& a_resources, const Draws::NamedVersions& a_adopted)
 		{
-			return static_cast<std::uint32_t>(std::min({ Draws::NamedUnits(a_adopted, a_resources.rows), Draws::NamedUnits(a_adopted, a_resources.instances),
-				Draws::NamedUnits(a_adopted, a_resources.top), Draws::NamedUnits(a_adopted, a_resources.topScratch) }));
+			return static_cast<std::uint32_t>(std::min({ Draws::NamedUnits(a_adopted, a_resources.rows), Draws::NamedUnits(a_adopted, a_resources.objects),
+				Draws::NamedUnits(a_adopted, a_resources.instances), Draws::NamedUnits(a_adopted, a_resources.top), Draws::NamedUnits(a_adopted, a_resources.topScratch) }));
 		}
 
 		rhi::RayTracingGeometryDesc TrianglesOf(const GeometryKey& a_key, const GeometryInputs& a_inputs)
@@ -510,7 +548,7 @@ namespace DCLF::Features::RayScene
 				entry.distance = FLT_MAX;
 			const auto& rows = a_world.scene->rows;
 			for (std::size_t slot = 0; slot < rows.size(); ++slot) {
-				const std::uint32_t held = rows[slot] & kRowGeometryMask;
+				const std::uint32_t held = rows[slot].geometry & kRowGeometryMask;
 				if (!held)
 					continue;
 				auto& entry = a_world.entries[held - 1];
@@ -694,26 +732,33 @@ namespace DCLF::Features::RayScene
 			a_batch = std::move(batch);
 		}
 
-		/** @brief Brings the rows buffer to the adopted scene's rows. */
+		/** @brief Sends the rows of a_now that a_buffer does not hold. a_before is what it holds, null for nothing. */
+		template <class Row, class Target>
+		void SendRows(const Api::CommitContext& a_commit, const Target& a_buffer, const std::vector<Row>& a_now, const std::vector<Row>* a_before, std::uint32_t a_count)
+		{
+			if (!a_before) {
+				a_commit.uploads(a_buffer, a_now.data(), std::size_t(a_count) * sizeof(Row), 0);
+				return;
+			}
+			std::vector<std::uint32_t> changed;
+			for (std::uint32_t i = 0; i < a_count; ++i)
+				if (i >= a_before->size() || !((*a_before)[i] == a_now[i]))
+					changed.push_back(i);
+			Draws::SendWordRuns(changed, [&](std::uint32_t a_first, std::uint32_t a_rows) {
+				a_commit.uploads(a_buffer, a_now.data() + a_first, std::size_t(a_rows) * sizeof(Row), std::uint64_t(a_first) * sizeof(Row));
+			});
+		}
+
+		/** @brief Brings the rows and the meshes buffer to the adopted scene. */
 		void UploadRows(const Api::CommitContext& a_commit, const Resources& a_resources, const std::shared_ptr<const Scene>& a_scene, std::uint32_t a_slots)
 		{
 			const auto& version = a_commit.adopted.Of(a_resources.rows);
 			const bool whole = !g.rowsFilled.Holds(version) || !g.rowsScene;
 			if (!whole && g.rowsScene == a_scene)
 				return;
-			const std::uint32_t slots = std::min<std::uint32_t>(a_slots, static_cast<std::uint32_t>(a_scene->rows.size()));
-			if (whole) {
-				a_commit.uploads(a_resources.rows, a_scene->rows.data(), std::size_t(slots) * 4, 0);
-			} else {
-				const auto& before = g.rowsScene->rows;
-				std::vector<std::uint32_t> changed;
-				for (std::uint32_t slot = 0; slot < slots; ++slot)
-					if (slot >= before.size() || before[slot] != a_scene->rows[slot])
-						changed.push_back(slot);
-				Draws::SendWordRuns(changed, [&](std::uint32_t a_first, std::uint32_t a_count) {
-					a_commit.uploads(a_resources.rows, a_scene->rows.data() + a_first, std::size_t(a_count) * 4, std::uint64_t(a_first) * 4);
-				});
-			}
+			SendRows(a_commit, a_resources.rows, a_scene->rows, whole ? nullptr : &g.rowsScene->rows, std::min<std::uint32_t>(a_slots, static_cast<std::uint32_t>(a_scene->rows.size())));
+			if (!a_scene->meshes.empty())
+				SendRows(a_commit, a_resources.meshes, a_scene->meshes, g.rowsScene ? &g.rowsScene->meshes : nullptr, static_cast<std::uint32_t>(a_scene->meshes.size()));
 			g.rowsFilled.Filled(version);
 			g.rowsScene = a_scene;
 		}
@@ -755,6 +800,7 @@ namespace DCLF::Features::RayScene
 
 		void SetCamera(Check& a_check, const Run& a_run)
 		{
+			a_check.placementsIndex = a_run.placementsIndex;
 			const auto& block = ::Snapshot::FrameCamera::Main();
 			std::array<float, 16> clip{};
 			std::memcpy(clip.data(), &block.GetCameraViewProj(), sizeof(clip));
@@ -814,6 +860,7 @@ namespace DCLF::Features::RayScene
 			Measure(world, eye);
 			TakeTop(a_commit, *resources, slots);
 			UploadRows(a_commit, *resources, world.scene, slots);
+			KeepForFrame();
 
 			auto run = std::make_shared<Run>();
 			auto execution = std::make_shared<Execution>();
@@ -827,6 +874,13 @@ namespace DCLF::Features::RayScene
 			run->top = g.top->structure->GetHandle();
 			run->topIndex = g.top->view.Index();
 			run->topScratchBytes = g.top->scratchBytes;
+			const auto& objects = a_commit.adopted.Of(resources->objects).version;
+			run->objectsIndex = objects->buffer->GetSRVInfo(0).slot.index;
+			run->materialRows = a_commit.materialRows;
+			const auto animated = Draws::PassAnimatedRows();
+			run->animatedRows = animated.ref;
+			run->animatedCount = animated.ref ? animated.count : 0;
+			run->testFlags = (SwitchEnabled(skipAlphaSwitch) ? kTestSkipAlpha : 0) | (SwitchEnabled(lateMoversSwitch) ? kTestLateMovers : 0);
 			std::optional<Batch> batch;
 			Pick(a_commit, *resources, world, *run, execution->inputs, batch);
 			if (batch) {
@@ -836,16 +890,19 @@ namespace DCLF::Features::RayScene
 			execution->run = run;
 			execution->world = g.world;
 			execution->top = g.top;
+			execution->objects = objects;
+			execution->payload = a_commit.payload;
 			execution->completed = g.completed;
 			// A frame whose colour epoch never came is asked again.
 			const bool lost = std::exchange(g.agreement.execution, nullptr) != nullptr;
 			if (std::exchange(g.agreement.asked, false) || lost) {
 				g.agreement.check = std::make_shared<Check>();
 				g.agreement.check->stamp = run->stamp;
-				g.agreement.check->topIndex = run->topIndex;
 				SetCamera(*g.agreement.check, *run);
 				g.agreement.execution = execution;
 			}
+			g.last = execution;
+			g.runStep = a_commit.frame;
 			a_commit.executionOwners.push_back(std::move(execution));
 			resources->runs.Store(org::host::CurrentRun(*host), std::shared_ptr<const Run>(run));
 		}
@@ -862,6 +919,8 @@ namespace DCLF::Features::RayScene
 			g.rowsScene.reset();
 			g.rowsFilled = {};
 			g.agreement = {};
+			g.runStep = ~0u;
+			KeepForFrame();
 			if (g.world)
 				g.ended = g.world;
 			g.world.reset();
@@ -990,10 +1049,29 @@ namespace DCLF::Features::RayScene
 		return std::nullopt;
 	}
 
+	Api::RaySceneAccess Access()
+	{
+		using namespace StructureSet;
+		Api::RaySceneAccess access{};
+		auto* host = RenderGraphRuntime::Get().Host();
+		if (!Wanted() || !host || !Available(org::host::Device(*host)))
+			return access;
+		if (!std::exchange(g.published, true))
+			PublishedResources::Publish(FrameTwin());
+		access.available = true;
+		access.built = g.last && g.runStep == SceneRenderer::Scene::FrameView::Get().SceneStep();
+		const auto tiles = LastTileHits();
+		access.verifiedRays = tiles.rays;
+		access.verifiedHits = tiles.hits;
+		return access;
+	}
+
 	void RegisterStructures(Api::InstallContext& a_context)
 	{
 		StructureSet::dropSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY", .kind = Api::SwitchKind::Test, .description = "N: the ray scene leaves out every Nth geometry's structure, so its agreement check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SMOKE_FLIP" });
 		StructureSet::shiftAnchorSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR", .kind = Api::SwitchKind::Test, .description = "1: the ray scene's instances are placed one anchor cell off, so its agreement check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY" });
+		StructureSet::skipAlphaSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SKIP_ALPHA", .kind = Api::SwitchKind::Test, .description = "1: rays take the ray scene's cutouts as solid, so its agreement check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR" });
+		StructureSet::lateMoversSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has moving objects where they were a frame ago, so its movers check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SKIP_ALPHA" });
 		if (!Wanted())
 			return;
 		RegisterRegistry(a_context, &StructureSet::InstallScene);

@@ -25,7 +25,7 @@ namespace DCLF::Features::RayScene
 		VertexStream,       // its positions are in a second, engine-written stream
 		NotPooled,          // its buffers are not in the geometry pool
 		LodRanges,          // it draws several ranges of its shape
-		AlphaTested,        // its texture cuts holes
+		EffectCutout,       // an effect whose texture cuts holes: its shader mixes the alpha from more than the texture
 		TooManyGeometries,  // the geometry index is out of numbers (kMaxGeometries)
 		Count
 	};

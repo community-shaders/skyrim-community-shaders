@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
 #include "SceneRenderer/Extensions/Commits.h"
 #include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Gpu/SetupPrograms.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
 
@@ -29,13 +30,15 @@ namespace DCLF::Features::RayScene
 		constexpr float kNearDistance = 1024.0f;
 		// At 1920x1080, and in proportion at other sizes.
 		constexpr double kMostFront = 200.0, kFrontPixels = 1920.0 * 1080.0;
+		constexpr double kMostAlphaEdge = 2.0;      // percent of the surface pixels
+		constexpr double kLeastMovingMatch = 99.9;  // percent of the pixels whose ray hits a moving object that nothing hides
 
 		/** @brief RayAgreementCS.hlsl's constants. */
 		struct AgreementConstants
 		{
 			std::array<float, 16> clipToEye{};
 			std::array<float, 3> eye{};
-			std::uint32_t top = 0;
+			std::uint32_t placements = 0;
 			std::uint32_t size[2] = {};
 			std::uint32_t depth = 0, results = 0;
 			std::uint32_t stamp = 0;
@@ -61,16 +64,34 @@ namespace DCLF::Features::RayScene
 			kNearMatch,
 			kSampleTotal,
 			kActiveInstances,
-			kMissingInstances
+			kMissingInstances,
+			kWaitingInstances,
+			kMovingInstances,
+			kAlphaEdge,
+			kCutoutMatch,
+			kMovingPixels,
+			kMovingMatch,
+			kTileRays,
+			kTileHits
 		};
+
+		enum class Kind : std::uint8_t
+		{
+			Static,  // everything the main view has is there
+			Movers,  // moving objects are where the raster has them. The structures need not be settled.
+			Budget   // the nearest objects are there, within the budget
+		};
+		constexpr std::string_view NameOf(Kind a_kind) { return a_kind == Kind::Budget ? "budget" : a_kind == Kind::Movers ? "movers" :
+		                                                                                                                     "static"; }
 
 		struct Ask
 		{
-			bool budget = false;
+			Kind kind = Kind::Static;
 			double leastMatch = 0.0;  // percent of the pixels that are not sky, of the near ones for "budget"
 			bool traced = false;      // its agreement run was asked for
 		};
 		std::optional<Ask> ask;  // render thread
+		TileHits tileHits;       // likewise
 
 		struct State
 		{
@@ -106,6 +127,8 @@ namespace DCLF::Features::RayScene
 				a_builder.AccelerationStructureRead(*state->resources->top);
 				// A trace reads the bottom level structures too, though the shader names only the top level one.
 				a_builder.AccelerationStructureRead(state->resources->buildPage);
+				(void)a_builder.ShaderResource(*state->resources->objects);
+				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements);
 				return { a_builder.ShaderResource(main->nativeDepth).View(), a_builder.UnorderedAccess(state->resources->agreement).View(),
 					a_builder.ShaderResource(state->resources->frame).View() };
 			}
@@ -118,7 +141,7 @@ namespace DCLF::Features::RayScene
 				const auto check = a_frame.state->resources->checks.Find(a_recording.Run());
 				if (!check)
 					return;
-				AgreementConstants constants{ .clipToEye = check->clipToEye, .eye = check->eye, .top = check->topIndex, .size = { static_cast<std::uint32_t>(a_frame.width * check->ratio[0] + 0.5f), static_cast<std::uint32_t>(a_frame.height * check->ratio[1] + 0.5f) }, .depth = a_recording.Index(a_bindings.depth), .results = a_recording.Index(a_bindings.results), .stamp = check->stamp, .begin = 1, .frame = a_recording.Index(a_bindings.frame) };
+				AgreementConstants constants{ .clipToEye = check->clipToEye, .eye = check->eye, .placements = check->placementsIndex, .size = { static_cast<std::uint32_t>(a_frame.width * check->ratio[0] + 0.5f), static_cast<std::uint32_t>(a_frame.height * check->ratio[1] + 0.5f) }, .depth = a_recording.Index(a_bindings.depth), .results = a_recording.Index(a_bindings.results), .stamp = check->stamp, .begin = 1, .frame = a_recording.Index(a_bindings.frame) };
 				const auto dispatch = [&](std::uint32_t a_x, std::uint32_t a_y) {
 					a_frame.state->program->Dispatch(a_recording, std::span(reinterpret_cast<const std::uint32_t*>(&constants), sizeof(constants) / 4), a_x, a_y, 1);
 				};
@@ -177,9 +200,9 @@ namespace DCLF::Features::RayScene
 				const std::uint32_t slot = sample[1];
 				const bool known = slot < a_tables.objects.size() && IsLive(a_tables, slot) && a_tables.objects[slot].pipelineIndex < a_tables.pipelines.size();
 				const auto* pipeline = known ? &a_tables.pipelines[a_tables.objects[slot].pipelineIndex] : nullptr;
-				logger::info("[RayScene] agreement: in front at {},{}: slot {} at {:.1f}, the raster at {:.1f} (flags {:08X}, technique {}, raster {:08X})", sample[0] & 0xFFFF,
+				logger::info("[RayScene] agreement: in front at {},{}: slot {} at {:.1f}, the raster at {:.1f} (flags {:08X}, technique {}, raster {:08X}; a cutout's least alpha margin {:.2f}, mip {:.1f})", sample[0] & 0xFFFF,
 					sample[0] >> 16, slot, std::bit_cast<float>(sample[2]), std::bit_cast<float>(sample[3]), known ? static_cast<std::uint32_t>(a_tables.objects[slot].flags) : 0u,
-					pipeline ? (pipeline->pixelDescriptor >> 24) & 0x3F : 0u, pipeline ? pipeline->rasterFlags : 0u);
+					pipeline ? (pipeline->pixelDescriptor >> 24) & 0x3F : 0u, pipeline ? pipeline->rasterFlags : 0u, (sample[4] & 0xFF) / 255.0f, ((sample[4] >> 8) & 0xFF) / 16.0f);
 			}
 		}
 
@@ -200,7 +223,13 @@ namespace DCLF::Features::RayScene
 			need(eligible > 0 && a_words[kActiveInstances] > 0, "no instances");
 			need(built > 0, "no structures");
 			need(!a_census.refused, "refused");
-			if (a_ask.budget) {
+			need(100.0 * a_words[kAlphaEdge] <= kMostAlphaEdge * surface, "alpha edge");
+			if (a_ask.kind == Kind::Movers) {
+				need(a_words[kMovingInstances] > 0, "nothing moves");
+				need(a_words[kMovingPixels] > 0, "no moving pixels");
+				need(Percent(a_words[kMovingMatch], a_words[kMovingPixels]) >= kLeastMovingMatch, "moving match");
+				need(match >= a_ask.leastMatch, "match");
+			} else if (a_ask.kind == Kind::Budget) {
 				need(a_census.pending > 0, "nothing over the budget");
 				need(a_words[kNearPixels] != 0, "no near pixels");
 				need(nearMatch >= a_ask.leastMatch, "near match");
@@ -213,11 +242,12 @@ namespace DCLF::Features::RayScene
 				need(match >= a_ask.leastMatch, "match");
 			}
 			const auto line = fmt::format(
-				"[RayScene] VERIFY {} {}: match {:.2f}% (least {:.2f}%), near match {:.2f}%, bvhFront {} px, edge {} px, rasterOnly {} px, sky {} px of {}; "
-				"instances {} eligible, {} active, {} missing; blas {} of {} built, {} compacted, {} refused, pendingOverBudget {}; {:.1f} MB built, {:.1f} MB compacted, "
+				"[RayScene] VERIFY {} {}: match {:.2f}% (least {:.2f}%), near match {:.2f}%, bvhFront {} px, edge {} px, alphaEdge {} px, rasterOnly {} px, sky {} px of {}, "
+				"cutouts match {} px, movers match {} of {} px; instances {} eligible, {} active, {} missing, {} without their texture, {} moving; blas {} of {} built, {} compacted, {} refused, pendingOverBudget {}; {:.1f} MB built, {:.1f} MB compacted, "
 				"{:.1f} of {:.1f} MB of pages, {:.1f} MB in the build page{}",
-				failed.empty() ? "PASS" : "FAIL", a_ask.budget ? "budget" : "static", match, a_ask.leastMatch, nearMatch, a_words[kFront], a_words[kEdge], a_words[kRasterOnly],
-				a_words[kSky], a_words[kPixels], eligible, a_words[kActiveInstances], a_words[kMissingInstances], built, a_census.geometries, a_census.ready, a_census.refused, a_census.pending,
+				failed.empty() ? "PASS" : "FAIL", NameOf(a_ask.kind), match, a_ask.leastMatch, nearMatch, a_words[kFront], a_words[kEdge], a_words[kAlphaEdge], a_words[kRasterOnly],
+				a_words[kSky], a_words[kPixels], a_words[kCutoutMatch], a_words[kMovingMatch], a_words[kMovingPixels], eligible, a_words[kActiveInstances], a_words[kMissingInstances],
+				a_words[kWaitingInstances], a_words[kMovingInstances], built, a_census.geometries, a_census.ready, a_census.refused, a_census.pending,
 				a_census.builtBytes / kMB, a_census.compactedBytes / kMB, a_census.arenaUsed / kMB, a_census.arenaBytes / kMB, a_census.buildUsed / kMB, failed);
 			if (failed.empty())
 				logger::info("{}", line);
@@ -232,12 +262,12 @@ namespace DCLF::Features::RayScene
 				return;
 			const auto resources = ResourcesOf(a_commit.scene);
 			if (!resources) {
-				logger::error("[RayScene] VERIFY FAIL {}: the ray scene is unavailable", ask->budget ? "budget" : "static");
+				logger::error("[RayScene] VERIFY FAIL {}: the ray scene is unavailable", NameOf(ask->kind));
 				ask.reset();
 				return;
 			}
 			if (!ask->traced) {
-				if (TakeCensus().settled)
+				if (ask->kind == Kind::Movers || TakeCensus().settled)
 					ask->traced = AskAgreement();
 				return;
 			}
@@ -246,10 +276,11 @@ namespace DCLF::Features::RayScene
 				return;
 			// The scene moved on while the run was out: what it saw was not settled.
 			const auto census = TakeCensus();
-			if (!census.settled) {
+			if (ask->kind != Kind::Movers && !census.settled) {
 				ask->traced = false;
 				return;
 			}
+			tileHits = { (*words)[kTileRays], (*words)[kTileHits] };
 			LogSamples(a_commit.tables, *words);
 			Judge(*ask, census, *words);
 			ask.reset();
@@ -292,9 +323,11 @@ namespace DCLF::Features::RayScene
 	{
 		const auto colon = a_arg.find(':');
 		const auto name = a_arg.substr(0, colon);
-		AgreementCheck::Ask made{ .budget = name == "budget" };
-		if (!made.budget && name != "static") {
-			a_error = fmt::format("'{}' is not a ray scene check: smoke, static[:<least match %>], budget[:<least near match %>]", a_arg);
+		using AgreementCheck::Kind;
+		AgreementCheck::Ask made{ .kind = name == "budget" ? Kind::Budget : name == "movers" ? Kind::Movers :
+		                                                                                       Kind::Static };
+		if (name != AgreementCheck::NameOf(made.kind)) {
+			a_error = fmt::format("'{}' is not a ray scene check: smoke, static[:<least match %>], movers[:<least match %>], budget[:<least near match %>]", a_arg);
 			return false;
 		}
 		if (colon != std::string::npos) {
@@ -308,6 +341,8 @@ namespace DCLF::Features::RayScene
 		AgreementCheck::ask = made;
 		return true;
 	}
+
+	TileHits LastTileHits() { return AgreementCheck::tileHits; }
 
 	bool VerifyAnswered() { return !AgreementCheck::ask; }
 }

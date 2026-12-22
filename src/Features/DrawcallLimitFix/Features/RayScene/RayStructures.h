@@ -5,6 +5,7 @@
 
 #include "Features/DrawcallLimitFix/Features/RayScene/RayRegistry.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
+#include "RenderGraph/BufferRef.h"
 #include "SceneRenderer/Api/SceneResources.h"
 #include "SceneRenderer/Render/Payload/Versioned.h"
 
@@ -29,7 +30,7 @@ namespace SceneRenderer::Api
 
 namespace DCLF::Features::RayScene
 {
-	/** @brief RayScene::Frame, as the shaders read it. RayInstancesCS.hlsl writes it with the instances. */
+	/** @brief RayScene::Frame, as the shaders read it (Common/RayScene.hlsli). RayInstancesCS.hlsl writes it with the instances. */
 	struct FrameRow
 	{
 		float anchor[3] = {};           // the world position the instances are relative to
@@ -37,9 +38,25 @@ namespace DCLF::Features::RayScene
 		std::uint32_t stamp = 0;        // the run's
 		std::uint32_t activeInstances = 0;
 		std::uint32_t missingInstances = 0;  // shown, and without a structure
-		std::uint32_t pad[9] = {};
+		std::uint32_t waitingInstances = 0;  // shown cutouts whose texture is not loaded
+		std::uint32_t topIndex = 0;          // the top level structure's descriptor
+		std::uint32_t objectsIndex = 0;      // the ObjectRows' descriptor
+		std::uint32_t movingInstances = 0;   // placed elsewhere than a frame ago
+		std::uint32_t pad[5] = {};
 	};
 	static_assert(sizeof(FrameRow) == 64);
+
+	/** @brief An object slot's row for the shaders that trace: RaySceneObject in Common/RayScene.hlsli. Only the GPU writes it. */
+	struct ObjectRow
+	{
+		RenderGraph::BufferRef vertices, indices;
+		std::uint32_t layout = 0, flags = 0;
+		std::uint32_t texture = 0, sampler = 0;
+		float texcoord[4] = {};
+		float alphaRef = 0.0f;
+		std::uint32_t geometry = 0, material = 0, pad = 0;
+	};
+	static_assert(sizeof(ObjectRow) == 64);
 
 	inline constexpr std::uint32_t kRegions = 8;            // batches out at a time
 	inline constexpr std::uint32_t kMaxBuilds = 512;        // of one batch
@@ -71,8 +88,12 @@ namespace DCLF::Features::RayScene
 		std::uint32_t placementsIndex = 0;
 		std::array<float, 3> anchor{}, instanceAnchor{};
 		rhi::AccelerationStructureHandle top;
-		std::uint32_t topIndex = 0;  // its descriptor
+		std::uint32_t topIndex = 0;      // its descriptor
+		std::uint32_t objectsIndex = 0;  // the ObjectRows' descriptor
 		std::uint64_t topScratchBytes = 0;
+		RenderGraph::BufferRef materialRows, animatedRows;  // the installed material rows, and the frame's copy of the animated ones
+		std::uint32_t animatedCount = 0;
+		std::uint32_t testFlags = 0;  // kTest*, as RayInstancesCS.hlsl has them
 
 		std::uint32_t region = ~0u;  // the batch's readback and upload region, or ~0 without a batch
 		std::vector<CompactionRecord> compactions;
@@ -87,7 +108,7 @@ namespace DCLF::Features::RayScene
 	struct Check
 	{
 		std::uint32_t stamp = 0;            // the run's
-		std::uint32_t topIndex = 0;         // the run's top level structure
+		std::uint32_t placementsIndex = 0;  // the run's
 		std::array<float, 16> clipToEye{};  // of the depth pass's camera, by rows
 		std::array<float, 3> eye{};         // relative to the run's anchor
 		std::array<float, 2> ratio{ 1.0f, 1.0f };
@@ -100,15 +121,17 @@ namespace DCLF::Features::RayScene
 	{
 		rhi::Device device;
 		std::uint64_t scratchAlignment = 256;
-		Draws::Versioned rows;                       // uint per object slot (Scene::rows)
+		Draws::Versioned rows;                       // SlotRow per object slot
+		Draws::Versioned objects;                    // ObjectRow per object slot
 		Draws::Versioned instances;                  // rhi::PackedRayTracingInstanceDesc per object slot
 		Draws::Versioned top;                        // the top level structure's storage, for as many instances
 		Draws::Versioned topScratch;                 // its build's. AMD's D3D12 driver wants nearly as much as the structure
 		std::shared_ptr<org::Buffer> addresses;      // uint2 per geometry: its structure's address, or 0
+		std::shared_ptr<org::Buffer> meshes;         // MeshRow per geometry
 		std::shared_ptr<org::Buffer> scratch;        // the bottom level builds'
 		std::shared_ptr<org::Buffer> buildPage;      // where structures are built, until they are compacted
 		std::shared_ptr<org::Buffer> sizes;          // the compacted sizes a batch's builds report
-		std::shared_ptr<org::Buffer> frame;          // FrameRow
+		std::shared_ptr<org::Resource> frame;        // FrameRow. The published twin's (Access)
 		std::shared_ptr<org::Buffer> addressUpload;  // host memory, a region per batch
 		std::shared_ptr<org::RunReadback> readback;  // a region per batch: FrameRow, then the sizes
 		std::shared_ptr<org::Buffer> agreement;      // the agreement pass's results. Null without the checks.
@@ -116,6 +139,13 @@ namespace DCLF::Features::RayScene
 		org::RunSlots<Run> runs;
 		org::RunSlots<Check> checks;
 	};
+
+	/** @brief The rays through the 8x8 tiles' centres in the last agreement run, and how many hit. Render thread. */
+	struct TileHits
+	{
+		std::uint32_t rays = 0, hits = 0;
+	};
+	TileHits LastTileHits();
 
 	/** @brief Install. The buffers and the commit hook. */
 	void RegisterStructures(Api::InstallContext& a_context);
@@ -148,11 +178,11 @@ namespace DCLF::Features::RayScene
 	/** @brief Render thread. The words of the agreement run asked for, once the GPU is done with it. One that did not run is asked again. */
 	std::optional<std::vector<std::uint32_t>> TakeAgreement(const Resources& a_resources);
 
-	inline constexpr std::uint32_t kAgreementCounters = 16, kAgreementSamples = 8, kAgreementSampleWords = 4;
+	inline constexpr std::uint32_t kAgreementCounters = 24, kAgreementSamples = 8, kAgreementSampleWords = 5;
 	inline constexpr std::uint32_t kAgreementWords = kAgreementCounters + kAgreementSamples * kAgreementSampleWords;
 	/** @brief Install. The agreement pass, in a schedule that has it only with the checks on. */
 	void RegisterAgreement(Api::InstallContext& a_context);
-	/** @brief Render thread. A test command's "static" or "budget", each with an optional ":<least match share in percent>". */
+	/** @brief Render thread. A test command's "static", "movers" or "budget", each with an optional ":<least match share in percent>". */
 	bool AskVerify(const std::string& a_arg, std::string& a_error);
 	bool VerifyAnswered();
 }
