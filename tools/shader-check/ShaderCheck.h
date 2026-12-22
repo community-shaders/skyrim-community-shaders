@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -59,7 +61,8 @@ namespace ShaderCheck
 		std::string message;
 		/**
 		 * @brief The reason given in the source, when it allows the finding: `// shader-check: allow equality-guard: <reason>` on the
-		 * finding's line or the line above. Read from the text that -Zi embeds, so a module without debug info allows nothing.
+		 * finding's line or the line above. Read from Options::readSource or the text that -Zi embeds. A module without debug info
+		 * names no line, so it allows nothing.
 		 */
 		std::string allowed;
 	};
@@ -68,6 +71,11 @@ namespace ShaderCheck
 	{
 		/** Also report Level::Related. */
 		bool related = false;
+		/**
+		 * @brief The text of a source file the module's debug info names, to look for annotations in. It comes before the embedded
+		 * text, whose lines are not the file's when the source was rewritten before the compile. Empty: only the embedded text.
+		 */
+		std::function<std::optional<std::string>(const std::string& a_path)> readSource;
 	};
 
 	/**

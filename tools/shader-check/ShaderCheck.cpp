@@ -29,7 +29,8 @@ namespace ShaderCheck
 		class Sources
 		{
 		public:
-			explicit Sources(spvtools::opt::IRContext& a_context)
+			Sources(spvtools::opt::IRContext& a_context, const Options& a_options) :
+				options(a_options)
 			{
 				std::string* text = nullptr;
 				for (const auto& inst : a_context.module()->debugs1()) {
@@ -44,13 +45,14 @@ namespace ShaderCheck
 			}
 
 			/** @brief The reason a comment at the line, or the one above, gives for allowing a_hazard there. */
-			std::string Allowance(std::uint32_t a_file, std::uint32_t a_line, std::string_view a_hazard) const
+			std::string Allowance(std::uint32_t a_file, const std::string& a_path, std::uint32_t a_line, std::string_view a_hazard) const
 			{
 				const auto found = files.find(a_file);
-				if (found == files.end())
+				const auto read = a_file && options.readSource ? options.readSource(a_path) : std::nullopt;
+				if (!read && found == files.end())
 					return {};
 				const std::string marker = "shader-check: allow " + std::string(a_hazard) + ":";
-				std::string_view text = found->second;
+				std::string_view text = read ? *read : found->second;
 				for (std::uint32_t line = 1; line <= a_line && !text.empty(); ++line) {
 					const auto end = text.find('\n');
 					const std::string_view current = text.substr(0, end);
@@ -69,6 +71,7 @@ namespace ShaderCheck
 			}
 
 		private:
+			const Options& options;
 			std::unordered_map<std::uint32_t, std::string> files;
 		};
 
@@ -618,18 +621,19 @@ namespace ShaderCheck
 				std::uint32_t file = Locate(*a_use.assumed->test, finding.file, finding.line);
 				if (!file)
 					file = Locate(a_branch, finding.file, finding.line);
-				finding.allowed = sources.Allowance(file, finding.line, Name(finding.hazard));
+				finding.allowed = sources.Allowance(file, finding.file, finding.line, Name(finding.hazard));
 				Locate(*a_use.inst, finding.useFile, finding.useLine);
 				if (a_level == Level::Error) {
 					finding.message = a_use.assumed->whole ? std::string(
-																 "the first test of an `||` is used again past the exit or branch it guards. AMD's RDNA2 compiler takes "
-																 "the wrong result for it there") :
+																 "the first test of an `||` is used again past the exit or branch it guards. This is risky for AMD's RDNA2 "
+																 "compiler, which can take the wrong result for it there") :
 					                                         "a value tested for equality with " + ConstantText(*a_use.assumed->test) +
-					                                             " first in an `||` is used past the exit or branch it guards. AMD's RDNA2 compiler takes it for that constant there";
+					                                             " first in an `||` is used past the exit or branch it guards. This is risky for AMD's RDNA2 compiler, "
+					                                             "which can take it for that constant there";
 					finding.message += ". Use one unsigned compare, or a select in place of the guard (docs/development/shader-rules.md, Early exits)";
 				} else {
 					finding.message = "a value tested for equality with " + ConstantText(*a_use.assumed->test) +
-					                  " together with another test is used past the guard. AMD's RDNA2 compiler fails on a form close to this one";
+					                  " together with another test is used past the guard. This is close to a form that is risky for AMD's RDNA2 compiler";
 				}
 				Add(std::move(finding));
 			}
@@ -699,9 +703,9 @@ namespace ShaderCheck
 							continue;
 						Finding finding{ Hazard::NonUniformStore, early ? Level::Error : Level::Warning, entryPoint, std::string(StageName(model)) };
 						const std::uint32_t file = Locate(inst, finding.file, finding.line);
-						finding.allowed = sources.Allowance(file, finding.line, Name(finding.hazard));
+						finding.allowed = sources.Allowance(file, finding.file, finding.line, Name(finding.hazard));
 						finding.message = std::string(IsAtomic(op) ? "an atomic" : "a store") +
-						                  " in a pixel stage goes through a descriptor marked NonUniform. AMD's GCN compiler (Vega and older) loops over the lanes' descriptors, "
+						                  " in a pixel stage goes through a descriptor marked NonUniform. This is risky for AMD's GCN compiler (Vega and older), which loops over the lanes' descriptors, "
 						                  "endlessly when the first lane is a helper lane" +
 						                  (early ? ", which this stage's early depth tests make common" : "") +
 						                  ". Use a uniform index, such as DeviceStoreUniform (docs/development/shader-rules.md, Store through a shared descriptor)";
@@ -778,7 +782,7 @@ namespace ShaderCheck
 			a_error = messages.empty() ? "the module could not be inlined" : messages;
 			return findings;
 		}
-		const Sources sources(*context);
+		const Sources sources(*context, a_options);
 		for (const Instruction& point : context->module()->entry_points())
 			for (Function& function : *context->module())
 				if (function.result_id() == point.GetSingleWordInOperand(1) && function.begin() != function.end())
