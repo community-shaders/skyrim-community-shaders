@@ -248,13 +248,13 @@ namespace DCLF::Features::RayScene
 	{
 		std::uint32_t stamp = 0;           // the depth run's
 		BodyCensus bodies;                 // as that run had them
-		std::vector<std::uint32_t> words;  // empty: the frame's colour epoch was let go before it was recorded, so there is no picture to compare
+		std::vector<std::uint32_t> words;  // empty: the frame's colour epoch did not reach the GPU, so there is no picture to compare
 	};
 	/** @brief Render thread. Asks the next a_frames frames for the agreement pass. False while one is out. */
 	bool AskAgreement(std::uint32_t a_frames);
 	/**
-	 * @brief Render thread. The results of the runs asked for that the GPU is done with, in order. A frame that never drew its colour is
-	 * asked again. a_done: that was the last.
+	 * @brief Render thread. The results of the runs asked for that the GPU is done with, in order. A frame that never drew its colour
+	 * has one without words. a_done: that was the last.
 	 */
 	std::vector<AgreementResult> TakeAgreements(const Resources& a_resources, bool& a_done);
 

@@ -30,10 +30,11 @@ namespace DCLF::Features::RayScene
 		constexpr float kNearDistance = 1024.0f;
 		// At 1920x1080, and in proportion at other sizes.
 		constexpr double kMostFront = 200.0, kFrontPixels = 1920.0 * 1080.0;
-		constexpr double kMostAlphaEdge = 2.0;      // percent of the surface pixels
-		constexpr double kMostAlphaEdgeWalk = 4.0;  // likewise, with object LOD in view: at its distance a tree's needles are smaller than a pixel
-		constexpr double kLeastSkinShare = 0.002;   // of the pixels: fewer say nothing about a pose
-		constexpr double kLeastMovingMatch = 99.9;  // percent of the pixels whose ray hits a moving object that nothing hides
+		constexpr double kMostAlphaEdge = 2.0;         // percent of the surface pixels
+		constexpr double kMostAlphaEdgeWalk = 4.0;     // likewise, with object LOD in view: at its distance a tree's needles are smaller than a pixel
+		constexpr std::size_t kFramesPerUndrawn = 10;  // at least, for each frame that never reached the GPU
+		constexpr double kLeastSkinShare = 0.002;      // of the pixels: fewer say nothing about a pose
+		constexpr double kLeastMovingMatch = 99.9;     // percent of the pixels whose ray hits a moving object that nothing hides
 
 		/** @brief RayAgreementCS.hlsl's constants. */
 		struct AgreementConstants
@@ -331,9 +332,10 @@ namespace DCLF::Features::RayScene
 				ask->results.push_back(std::move(result));
 			if (!done)
 				return;
-			// The scene moved on while the run was out: what it saw was not settled.
+			// Asked again when no frame was drawn, or when the scene moved on while the run was out: what it saw was not settled.
 			const auto census = TakeCensus();
-			if (NeedsSettled(ask->kind) && !census.settled) {
+			const bool drawn = std::ranges::any_of(ask->results, [](const AgreementResult& a_result) { return !a_result.words.empty(); });
+			if (!drawn || (NeedsSettled(ask->kind) && !census.settled)) {
 				ask->traced = false;
 				ask->results.clear();
 				return;
@@ -344,8 +346,11 @@ namespace DCLF::Features::RayScene
 					failed = fmt::format("; failed: frames left out between runs {} and {}", ask->results[i - 1].stamp, ask->results[i].stamp);
 					break;
 				}
-			if (const auto undrawn = std::erase_if(ask->results, [](const AgreementResult& a_result) { return a_result.words.empty(); }))
-				logger::info("[RayScene] agreement: {} frames between the others were not drawn", undrawn);
+			if (const auto undrawn = std::erase_if(ask->results, [](const AgreementResult& a_result) { return a_result.words.empty(); })) {
+				logger::info("[RayScene] agreement: {} of the frames were not drawn", undrawn);
+				if (undrawn * kFramesPerUndrawn > ask->results.size())
+					failed += fmt::format("{}too many frames not drawn", failed.empty() ? "; failed: " : ", ");
+			}
 			const auto& worst = *std::ranges::min_element(ask->results, {}, [&](const AgreementResult& a_result) { return ask->kind == Kind::Skins ? SkinMatch(a_result.words) : 0.0; });
 			if (ask->kind == Kind::Skins) {
 				LogFrames(ask->results);

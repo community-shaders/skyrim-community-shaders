@@ -1260,13 +1260,11 @@ namespace DCLF::Features::RayScene
 				a_resources.agreementReadback->ReadRegion(check->region, [&](const std::byte* a_bytes) { std::memcpy(result.words.data(), a_bytes, result.words.size() * 4); });
 			}
 			const bool answered = recorded && result.words[0] == check->stamp;
-			// Another frame is asked for each without an answer.
 			if (!answered) {
-				++g.agreement.asked;
-				logger::info("[RayScene] agreement: no answer for run {}: {}", check->stamp, recorded ? fmt::format("its results are of run {}", result.words[0]) : "its colour epoch was let go");
+				logger::info("[RayScene] agreement: no answer for run {}: {}", check->stamp, recorded ? fmt::format("the GPU never wrote it, the last was run {}", result.words[0]) : "its colour epoch was let go");
+				result.words.clear();
 			}
-			if (answered || !recorded)
-				results.push_back(std::move(result));
+			results.push_back(std::move(result));
 		}
 		a_done = out.empty() && !g.agreement.asked && !g.agreement.check;
 		return results;
