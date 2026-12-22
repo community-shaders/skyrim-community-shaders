@@ -186,6 +186,12 @@ namespace
 		return *mods / std::filesystem::u8path(name);
 	}
 
+	/** @brief A texture size as a power of two the game reads, 32 to 4096. */
+	int TextureSize(int a_size)
+	{
+		return static_cast<int>(std::bit_floor(static_cast<unsigned>(std::clamp(a_size, 32, 4096))));
+	}
+
 #ifdef RUNTIME_LOD
 
 	// The LOD's plugins, in the order they load.
@@ -233,12 +239,6 @@ namespace
 	}
 
 	constexpr std::array kTextureFormats{ "bc7", "bc3", "bc1", "rgba8" };
-
-	/** @brief A texture size as a power of two the game reads, 32 to 4096. */
-	int TextureSize(int a_size)
-	{
-		return static_cast<int>(std::bit_floor(static_cast<unsigned>(std::clamp(a_size, 32, 4096))));
-	}
 
 	constexpr std::array kAverageColors{ "off", "create", "force" };
 	constexpr std::array kTreeBillboards{ "missing", "always", "never" };

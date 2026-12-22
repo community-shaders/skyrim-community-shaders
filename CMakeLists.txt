@@ -16,7 +16,8 @@ if(DEVBENCH_BRIDGE)
 endif()
 
 # CS-LOD, which makes the LOD of the Runtime Dynamic LOD feature; before project() for the same reason.
-# Without its submodules, the feature only fixes large references.
+# Without its submodules, the feature only fixes large references. Recursive clones skip it; to get it:
+# git submodule update --init --checkout --recursive extern/CS-LOD
 if(
     EXISTS
         "${CMAKE_CURRENT_LIST_DIR}/extern/CS-LOD/external/tesworld/CMakeLists.txt"

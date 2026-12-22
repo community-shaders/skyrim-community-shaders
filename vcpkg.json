@@ -44,7 +44,11 @@
                 },
                 "flecs",
                 "fmt",
-                "spdlog"
+                {
+                    "name": "spdlog",
+                    "default-features": false,
+                    "features": ["wchar"]
+                }
             ]
         }
     },

@@ -12,3 +12,5 @@
 	path = extern/CS-LOD
 	url = https://github.com/panthuncia/CS-LOD.git
 	branch = dev
+	# Private: recursive clones without access to it, CI's among them, skip it.
+	update = none
