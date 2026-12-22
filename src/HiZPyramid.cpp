@@ -247,7 +247,7 @@ bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forc
 	ctx->CSSetShaderResources(0, 2, baseSRVs);
 	ctx->CSSetUnorderedAccessViews(0, 1, &baseUAV, nullptr);
 	ctx->Dispatch((padW + 7) / 8, (padH + 7) / 8, 1);
-	
+
 	ctx->CSSetUnorderedAccessViews(0, 1, nullUAVs, nullptr);
 	ctx->CSSetShaderResources(0, 2, nullSRVs);
 	ctx->CSSetSamplers(0, 1, &nullSampler);

@@ -57,7 +57,7 @@ float LoadMinDepth(int2 pixel)
 		const float4 q20 = GatherMinDepth((base + float2(3.0, 1.0)) * InvTexSize);
 		const float4 q02 = GatherMinDepth((base + float2(1.0, 3.0)) * InvTexSize);
 		const float4 q22 = GatherMinDepth((base + float2(3.0, 3.0)) * InvTexSize);
-		
+
 		const float4 q = REDUCE(REDUCE(q00, q20), REDUCE(q02, q22));
 		reduced = REDUCE(REDUCE(q.x, q.y), REDUCE(q.z, q.w));
 	}
