@@ -2480,8 +2480,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(CS_HAIR_SHADING)
 	if (SharedData::hairSpecularSettings.Enabled) {
 		material.Shininess = SharedData::hairSpecularSettings.HairGlossiness;
-		// Soft lighting on and rim lighting off opts a mesh in, so the Specular Strength of existing hair changes nothing.
-		if (HasSoftLighting() && !HasRimLighting()) {
+		// Soft lighting on, rim lighting off and Lighting Effect 1 at 0 opt a mesh in, so the Specular Strength of
+		// existing hair changes nothing. The game writes LightingEffectParams for hair only with soft or rim lighting on.
+		if (HasSoftLighting() && !HasRimLighting() && LightingEffectParams.x == 0.0) {
 			const float roughnessScale = Hair::GetMeshRoughnessScale(SpecularColor.xyz, HasSpecular());
 			if (roughnessScale != 1.0)
 				material.Shininess = Hair::ScaleGlossiness(material.Shininess, roughnessScale);
