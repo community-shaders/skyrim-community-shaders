@@ -276,13 +276,13 @@ namespace SceneRenderer
 					}
 					continue;
 				}
-				// A registration without a view reads null.
+				// A registration without a view reads null, also one that names its own id: the faces' graphs do not declare it.
 				auto* const view = t == kCharacterLightRegister ? Scene::FrameView::Get().GetFrameCapture().characterLightView :
 				                   texture && texture->view     ? static_cast<ID3D11ShaderResourceView*>(texture->view()) :
 				                                                  nullptr;
 				std::uint32_t graphIndex = 0;
 				const auto reader = Extensions::GraphTextureReader::Faces;
-				if (texture && Extensions::FrameTextureIndex(reader, t, *texture, view, graphIndex)) {
+				if (texture && texture->view && Extensions::FrameTextureIndex(reader, t, *texture, view, graphIndex)) {
 					// The graph owns the published texture, so there is no import to hold.
 					HoldFrameTexture(a_state.frameTextureViews[t], a_state.frameTextureBindings[t], nullptr, t, 0u, a_owners);
 					a_state.frameTextures[t] = graphIndex;

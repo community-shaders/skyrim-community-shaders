@@ -154,12 +154,15 @@ public:
 		bool shadowMapRendered = false;  // IsShadowMapRendered
 		bool lodFade = false;            // BSLight::lodFade: the light dims with its distance from the eye
 		bool affectWater = true;         // BSLight::affectWater: off, water skips the light
-		bool playerAttached = false;     // under the player's 3D; only read when the engine draws the frame
+		bool playerAttached = false;     // under the player's 3D: a held torch
 		// The capture's presentation clock for the position (Simulation::Publication::Clock): Lane for a scene record of the lane's step,
 		// Main for a light read live on the main pass. kNoClock outside the capture.
 		std::uint8_t clock = kNoClock;
 		std::uint8_t probe = 0;  // with the stall probe: 1 the player carries it, 2 the watched NPC does
 		std::vector<RE::NiNode*> rooms;  // the rooms and portal nodes the light reaches
+		// The sphere of the object the light belongs to (ScreenSpaceShadows::FindLightFixture), from the light's position; radius 0 for none.
+		RE::NiPoint3 fixtureOffset{};
+		float fixtureRadius = 0.0f;
 	};
 
 	/** @brief An actor the local shadow cache's caster tracking weighs lights by: the player or a high process actor with 3D. */
@@ -399,6 +402,8 @@ public:
 	std::uint32_t lightCount = 0;
 	/** @brief Scene lights at the start of the lights buffer, in its order. The entries after them have no NiLight. Valid within the frame; empty when CS draws it. */
 	std::vector<RE::NiLight*> sceneLights;
+	/** @brief Per light of the lights buffer when CS draws the frame: the camera-relative sphere of the object it belongs to, w 0 for none. The entries after the scene lights have none. Render thread. */
+	std::vector<float4> lightFixtures;
 	std::uint32_t particleLightCount = 0;
 	float lightsNear = 1;
 	float lightsFar = 16384;
@@ -458,6 +463,24 @@ public:
 	/** @brief The active lights of a_node as CapturedLights, read now (the capture, or a frame the engine draws). */
 	/** @brief The shadow scene node's lights. a_capture: the native game half's capture, which takes the lights that the simulation's step writes from the scene family. */
 	void ReadLights(RE::ShadowSceneNode* a_node, std::vector<CapturedLight>& a_out, bool a_capture = false);
+
+	/** @brief The object a captured light belongs to, kept between captures. Game thread. */
+	struct CapturedFixture
+	{
+		RE::ObjectRefHandle ref;
+		std::uint32_t searched = 0;  // the attach generation of the last search
+		std::uint64_t seen = 0;      // the capture that last had the light
+	};
+	std::unordered_map<const RE::NiLight*, CapturedFixture> capturedFixtures;
+	std::uint64_t fixtureCapture = 0;
+	std::size_t fixtureCursor = 0;
+	/**
+	 * @brief Fills the lights' fixture spheres for the local contact shadows, in the capture. A new light searches
+	 * its cell at once. One without a fixture searches again only after a reference's 3D was attached, a few of them per capture.
+	 */
+	void CaptureFixtures(std::vector<CapturedLight>& a_lights);
+	/** @brief At Drawcall Limit Fix's install. Follows the attached references CaptureFixtures searches again for. */
+	static void FollowAttachedFixtures();
 	/** @brief The caster tracking's inputs, read now (the capture, or a frame the engine draws): the actors and a_node's active shadow lights. */
 	static void ReadCasterInputs(RE::ShadowSceneNode* a_node, std::vector<CapturedActor>& a_actors, std::vector<CapturedShadowLight>& a_lights);
 	/** @brief Rebuilds the light cluster structure and performs GPU light culling. */

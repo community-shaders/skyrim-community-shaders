@@ -121,6 +121,7 @@ namespace DCLF::Features
 			Integrations::TruePBR::kGlintsNoiseRegister,
 			Integrations::ScreenSpaceShadows::kShadowTextureRegister,
 			Integrations::LightLimitFix::kLocalShadowDataRegister,
+			Integrations::ScreenSpaceShadows::kLocalContactRegister,
 			Integrations::LightLimitFix::kLocalShadowMapsRegister,
 			Integrations::ViewAtmosphere::kLuminanceRegister,
 			Integrations::ViewAtmosphere::kTransmittanceRegister,

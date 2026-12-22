@@ -5,14 +5,15 @@
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 
+#include "EnginePorts/Engine.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LightLimitFix/Common.h"
-#include "EnginePorts/Engine.h"
+#include "Features/ScreenSpaceShadows/ORGLocalContactShadows.h"
 #include "Features/ScreenSpaceShadows/ORGScreenSpaceShadows.h"
 #include "Features/TerrainBlending.h"
 #include "Features/Upscaling.h"
-#include "RenderGraph/Frame/Variables.h"
 #include "I18n/I18n.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/GpuBlock.h"
@@ -38,6 +39,8 @@ ScreenSpaceShadows::ScreenSpaceShadows()
 {
 	bendSettings.Enable.Bind(CS::SettingRegistry::Declare("ScreenSpaceShadows.Enable"));
 	bendSettings.SampleCount.Bind(CS::SettingRegistry::Declare("ScreenSpaceShadows.SampleCount"));
+	localContact.LocalContactEnable.Bind(CS::SettingRegistry::Declare("ScreenSpaceShadows.LocalContactEnable"));
+	localContact.LocalContactStrength.Bind(CS::SettingRegistry::Declare("ScreenSpaceShadows.LocalContactStrength"));
 }
 
 namespace
@@ -86,16 +89,12 @@ void ScreenSpaceShadows::DrawSettings()
 		ImGui::Text("%s", T(TKEY("shadow_contrast_tooltip"), "Contrast boost for the shadow transition. Higher values produce harder shadow edges."));
 
 	ImGui::SeparatorText(T(TKEY("local_contact_header"), "Local Light Contact Shadows"));
-	const bool localContactUnavailable = RenderGraph::Engine::GraphMode();
-	if (localContactUnavailable)
-		Util::Text::WrappedDisabled("%s", T(TKEY("local_contact_unavailable"), "Local light contact shadows are not available in this rendering mode yet."));
-	Util::DisableGuard disableLocalContact(localContactUnavailable);
-	ImGui::Checkbox(T(TKEY("local_contact_enable"), "Enable Local Light Contact Shadows"), &localContact.LocalContactEnable);
+	Util::Checkbox(T(TKEY("local_contact_enable"), "Enable Local Light Contact Shadows"), localContact.LocalContactEnable);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("local_contact_enable_tooltip"), "Traces the depth buffer toward nearby lights to darken them with small contact detail. Needs Light Limit Fix. Costs GPU time."));
 	{
 		Util::DisableGuard disable(!localContact.LocalContactEnable);
-		ImGui::SliderFloat(T(TKEY("local_contact_strength"), "Strength"), &localContact.LocalContactStrength, 0.0f, 1.0f);
+		Util::SliderFloat(T(TKEY("local_contact_strength"), "Strength"), localContact.LocalContactStrength, 0.0f, 1.0f);
 	}
 }
 
@@ -144,15 +143,13 @@ bool ScreenSpaceShadows::LocalContactShadersReady()
 	return false;
 }
 
-/** @brief Bounding sphere of an object that is small next to a light's reach, unlike the room around it. */
-static const RE::NiBound* GetFixtureBound(RE::TESObjectREFR* a_ref, float a_lightRadius)
+const RE::NiBound* ScreenSpaceShadows::GetFixtureBound(RE::TESObjectREFR* a_ref, float a_lightRadius)
 {
 	auto* root = a_ref ? a_ref->Get3D() : nullptr;
 	return root && root->worldBound.radius > 0.0f && root->worldBound.radius < 0.5f * a_lightRadius ? &root->worldBound : nullptr;
 }
 
-/** @brief Finds the largest object whose bounding box contains the light. Most lights are separate references, so nothing else links them. */
-static RE::ObjectRefHandle FindLightFixture(const RE::NiPoint3& a_position, float a_lightRadius)
+RE::ObjectRefHandle ScreenSpaceShadows::FindLightFixture(const RE::NiPoint3& a_position, float a_lightRadius)
 {
 	auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
 	// shortcut: searches only the light's own cell, extend to its neighbours if fixtures on exterior cell borders matter
@@ -547,7 +544,7 @@ void ScreenSpaceShadows::PostPrepass()
 	context->PSSetShaderResources(45, 1, &view);
 
 	// Unbound while off: GetLocalContactShadow sees zero dimensions and skips its loads.
-	const bool localContactDrawn = localContact.LocalContactEnable && !RenderGraph::Engine::GraphMode() && DrawLocalContactShadows();
+	const bool localContactDrawn = localContact.LocalContactEnable && DrawLocalContactShadows();
 	ID3D11ShaderResourceView* localView = localContactDrawn ? localContactBlurred->srv.get() : nullptr;
 	context->PSSetShaderResources(46, 1, &localView);
 }
@@ -557,7 +554,7 @@ void ScreenSpaceShadows::LoadSettings(json& o_json)
 	bendSettings = o_json;
 	localContact = o_json;
 	// Malformed or hand-edited values: keep every setting in its slider range.
-	localContact.LocalContactStrength = std::clamp(localContact.LocalContactStrength, 0.0f, 1.0f);
+	localContact.LocalContactStrength = std::clamp(static_cast<float>(localContact.LocalContactStrength), 0.0f, 1.0f);
 }
 
 void ScreenSpaceShadows::SaveSettings(json& o_json)
@@ -580,7 +577,7 @@ bool ScreenSpaceShadows::HasShaderDefine(RE::BSShader::Type)
 void ScreenSpaceShadows::SetupResources()
 {
 	raymarchCB = new ConstantBuffer(ConstantBufferDesc<RaymarchCB>(), "ScreenSpaceShadows::RaymarchCB");
-	// Local contact shadows are only drawn in the D3D11 mode.
+	// The graph's contact shadows have their own resources (ORGLocalContactShadows).
 	if (!RenderGraph::Engine::GraphMode()) {
 		nearestDepth.SetupResources();
 		localContactCB = new ConstantBuffer(ConstantBufferDesc<LocalContactCB>(), "ScreenSpaceShadows::LocalContactCB");
@@ -638,6 +635,7 @@ void ScreenSpaceShadows::SetupResources()
 
 		// The ORG path's texture has the same description. The D3D11 one is made only when the D3D11 path runs.
 		ORGScreenSpaceShadows::Get().Setup(shadowTextureDesc);
+		ORGLocalContactShadows::Get().Setup();
 		if (!RenderGraph::Engine::GraphMode())
 			CreateLocalContactTextures();
 	}

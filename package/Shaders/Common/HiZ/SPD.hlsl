@@ -21,17 +21,44 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+// Dual-target (Common/OrgResources.hlsli).
+#include "Common/OrgResources.hlsli"
+
 // Hi-Z uses six output mips on D3D11. Extended reductions require more UAVs and a completion counter.
 #ifndef SPD_MAX_MIPS
 #	define SPD_MAX_MIPS 6
 #endif
 
-globallycoherent RWTexture2D<float> SpdMip1 : register(u0);
-globallycoherent RWTexture2D<float> SpdMip2 : register(u1);
-globallycoherent RWTexture2D<float> SpdMip3 : register(u2);
-globallycoherent RWTexture2D<float> SpdMip4 : register(u3);
-globallycoherent RWTexture2D<float> SpdMip5 : register(u4);
-globallycoherent RWTexture2D<float> SpdMip6 : register(u5);
+struct SpdParameters
+{
+	uint2 SourceSize;
+	uint MipCount;       // Output levels, from 1 to SPD_MAX_MIPS.
+	uint NumWorkGroups;  // Group count for tail completion.
+};
+
+#if defined(CS_ORG_BINDLESS) && SPD_MAX_MIPS > 6
+#	error "The render graph's passes bind six output mips"
+#endif
+
+// Only the extended reductions read a mip another group wrote.
+#if !defined(CS_ORG_BINDLESS)
+#	define SPD_OUTPUT globallycoherent RWTexture2D<float>
+#else
+#	define SPD_OUTPUT RWTexture2D<float>
+#endif
+
+// Mip 0 has a dedicated SRV so reads never overlap the output UAVs.
+#define SPD_RESOURCES(X)                       \
+	X(SRV, Texture2D<float>, SpdSource, 0)     \
+	X(UAV, SPD_OUTPUT, SpdMip1, 0)             \
+	X(UAV, SPD_OUTPUT, SpdMip2, 1)             \
+	X(UAV, SPD_OUTPUT, SpdMip3, 2)             \
+	X(UAV, SPD_OUTPUT, SpdMip4, 3)             \
+	X(UAV, SPD_OUTPUT, SpdMip5, 4)             \
+	X(UAV, SPD_OUTPUT, SpdMip6, 5)             \
+	X(LATCH, SpdParameters, SpdParams, 0)
+ORG_PUSH_BLOCK(SPD_RESOURCES(ORG_HANDLE))
+SPD_RESOURCES(ORG_RESOURCE)
 #if SPD_MAX_MIPS > 6
 globallycoherent RWTexture2D<float> SpdMip7 : register(u6);
 globallycoherent RWTexture2D<float> SpdMip8 : register(u7);
@@ -41,16 +68,6 @@ globallycoherent RWTexture2D<float> SpdMip11 : register(u10);
 globallycoherent RWTexture2D<float> SpdMip12 : register(u11);
 globallycoherent RWByteAddressBuffer SpdCounter : register(u12);
 #endif
-
-// Mip 0 has a dedicated SRV so reads never overlap the output UAVs.
-Texture2D<float> SpdSource : register(t0);
-
-cbuffer SpdParams : register(b0)
-{
-	uint2 SpdSourceSize;
-	uint SpdMipCount;       // Output levels, from 1 to SPD_MAX_MIPS.
-	uint SpdNumWorkGroups;  // Group count for tail completion.
-};
 
 groupshared float spdIntermediate[16][16];
 #if SPD_MAX_MIPS > 6
@@ -65,7 +82,7 @@ float SpdLoad(int2 tex)
 
 float SpdLoadSource(int2 tex)
 {
-	return SpdSource.Load(int3(clamp(tex, int2(0, 0), int2(SpdSourceSize) - 1), 0));
+	return SpdSource.Load(int3(clamp(tex, int2(0, 0), int2(SpdParams.SourceSize) - 1), 0));
 }
 
 void SpdStore(int2 pix, float value, uint index)
@@ -360,5 +377,5 @@ void SpdDownsample(uint2 workGroupID, uint localInvocationIndex, uint mips, uint
 }
 
 [numthreads(256, 1, 1)] void main(uint3 WorkGroupId : SV_GroupID, uint LocalThreadIndex : SV_GroupIndex) {
-	SpdDownsample(WorkGroupId.xy, LocalThreadIndex, SpdMipCount, SpdNumWorkGroups);
+	SpdDownsample(WorkGroupId.xy, LocalThreadIndex, SpdParams.MipCount, SpdParams.NumWorkGroups);
 }

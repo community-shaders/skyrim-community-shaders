@@ -65,8 +65,8 @@ public:
 	/** @brief Contact shadows for clustered local lights (the sun stays on Bend), traced for every significant light without accumulation over frames. */
 	struct LocalContactSettings
 	{
-		bool LocalContactEnable = true;  ///< On by default.
-		float LocalContactStrength = 1.0f;
+		CS::Setting<bool> LocalContactEnable = true;  ///< On by default.
+		CS::Setting<float> LocalContactStrength = 1.0f;
 	};
 
 	LocalContactSettings localContact;
@@ -102,6 +102,10 @@ public:
 	std::atomic_bool localContactInvalidateRequested{ false };
 	std::uint64_t localContactFailureGeneration = UINT64_MAX;  ///< Compile failure generation of the last queued compile; UINT64_MAX queues one now.
 
+	/** @brief Bounding sphere of an object that is small next to a light's reach, unlike the room around it; null for others. Game thread. */
+	static const RE::NiBound* GetFixtureBound(RE::TESObjectREFR* a_ref, float a_lightRadius);
+	/** @brief Finds the largest object whose bounding box contains the light. Most lights are separate references, so nothing else links them. Game thread. */
+	static RE::ObjectRefHandle FindLightFixture(const RE::NiPoint3& a_position, float a_lightRadius);
 	/** @brief Uploads the bounding sphere of every light's fixture, looking for missing fixtures about once a second. */
 	void UpdateLightFixtures();
 	/** @brief Creates the half-resolution local contact textures. */
