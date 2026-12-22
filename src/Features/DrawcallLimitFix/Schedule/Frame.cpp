@@ -77,6 +77,8 @@ namespace DCLF::Schedule
 			"ray-scene.tree-lod",
 			"ray-scene.top",
 			"ray-scene.readback",
+			"ray-scene.weights-readback",
+			"ray-scene.pose-check-readback",
 			"main-view.z.depth",
 			"reflection/view.build-draws",
 			"reflection/tree-lod.faces-cull",

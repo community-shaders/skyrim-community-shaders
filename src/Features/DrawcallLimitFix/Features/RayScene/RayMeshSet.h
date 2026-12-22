@@ -51,7 +51,7 @@ namespace DCLF::Features::RayScene
 		{
 			const Api::CommitContext& commit;
 			const Resources& resources;
-			const std::shared_ptr<Run>& run;  // gets the builds, in a wave after its others
+			const std::shared_ptr<Run>& run;  // gets the builds
 			std::uint32_t completed = 0;
 			std::vector<Structure>& released;
 			std::vector<std::shared_ptr<const GeometryInputs>>& inputs;

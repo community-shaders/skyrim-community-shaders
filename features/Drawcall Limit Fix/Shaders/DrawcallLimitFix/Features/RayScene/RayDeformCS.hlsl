@@ -33,13 +33,16 @@ cbuffer DeformJob : register(b0)
 	uint ShadingIndex;  // StructuredBuffer<ShadingRow>, by object slot: the wind of a tree without an entry. 0: it does not sway
 	uint Tree;          // its entry, and the listing the entry must be of
 	uint Generation;
-	uint Flags;  // kDeform*
-	uint Padding;
+	uint Flags;         // kDeform*, and the object's row in the results
+	uint ResultsIndex;  // RWStructuredBuffer<uint>: what is found instead of writing the pose. 0: it is written
 	float4 Lowered;  // the loaded cells' centre and half extents
 }
 
 static const uint kDeformLowers = 1u << 0;
 static const uint kDeformOtherWind = 1u << 1;
+static const uint kDeformClear = 1u << 2;  // the results
+static const uint kDeformWeigh = 1u << 3;  // how far bone weights are from summing to one, and the most of the wind a vertex takes. Else: how far the pose is from the positions
+static const uint kDeformRowShift = 8;
 
 // Must match BindlessShading in LightingConstants.h.
 struct ShadingRow
@@ -74,6 +77,26 @@ float Sway(float3 a_position, float a_weight)
 	const float2 waves = abs(2.0f * frac(0.5f + turns) - 1.0f);
 	const float2 smoothed = waves * waves * (3.0f - 2.0f * waves);
 	return (smoothed.x + 0.1f * smoothed.y) * params.z * a_weight;
+}
+
+// A vertex without weights is at the eye, wherever that goes, so it is no part of a shape.
+static const float kLeastWeight = 0.5f;
+float WeightSum(uint a_vertex)
+{
+	DCLFDrawVertexLayout = Layout;
+	DCLFStream first = { Vertices, Stride };
+	DCLFStream second = first;
+	DCLFStreamsAt(a_vertex, first, second);
+	return dot(DCLFPullHalf4(6, first, second), 1.0f);
+}
+
+float SwayWeight(uint a_vertex)
+{
+	DCLFDrawVertexLayout = Layout;
+	DCLFStream first = { Vertices, Stride };
+	DCLFStream second = first;
+	DCLFStreamsAt(a_vertex, first, second);
+	return DCLFPullUnorm4(5, 0, first, second).w;
 }
 
 float3 Deformed(uint a_vertex)
@@ -117,9 +140,36 @@ float3 Deformed(uint a_vertex)
 [numthreads(64, 1, 1)] void main(uint a_vertex : SV_DispatchThreadID) {
 	if (a_vertex >= VertexCount)
 		return;
+	if (Flags & kDeformClear) {
+		RWStructuredBuffer<uint> results = ResourceDescriptorHeap[ResultsIndex];
+		results[a_vertex] = 0;
+		return;
+	}
+	if (Flags & kDeformWeigh) {
+		RWStructuredBuffer<uint> results = ResourceDescriptorHeap[ResultsIndex];
+		const uint row = Flags >> kDeformRowShift;
+		const float sum = BoneRows ? WeightSum(a_vertex) : 1.0f;
+		if (sum >= kLeastWeight)
+			InterlockedMax(results[row], asuint(abs(1.0f - sum)));
+		if (ShadingIndex != 0)
+			InterlockedMax(results[row + 1], asuint(SwayWeight(a_vertex)));
+		return;
+	}
 	float3 position = Deformed(a_vertex);
 	// A structure may only be refit while the same triangles are valid, and one with a NaN is not. An object scaled to nothing gets here.
 	if (any(isnan(position)) || any(isinf(position)))
 		position = 0.0f;
+	if (ResultsIndex != 0) {
+		if (BoneRows && WeightSum(a_vertex) < kLeastWeight)
+			return;
+		// How far apart they are in the world. The bits of floats that are not negative are in the floats' order.
+		StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
+		const DCLFPlacement placement = placements[Slot];
+		const float3 between = position - asfloat(DeviceLoadUniform(uint3, DeviceRefAdd(Positions, a_vertex * kPositionBytes)));
+		const float off = length(float3(dot(placement.World[0].xyz, between), dot(placement.World[1].xyz, between), dot(placement.World[2].xyz, between)));
+		RWStructuredBuffer<uint> results = ResourceDescriptorHeap[ResultsIndex];
+		InterlockedMax(results[Flags >> kDeformRowShift], asuint(off));
+		return;
+	}
 	DeviceStoreUniform(uint3, DeviceRefAdd(Positions, a_vertex * kPositionBytes), asuint(position));
 }

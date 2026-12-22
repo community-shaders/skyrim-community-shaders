@@ -122,6 +122,8 @@ The shipped configs:
 | `ray-scene-late-movers` | compose after `ray-scene-movers`: the ray scene is a frame behind, which the check must report |
 | `ray-scene-skins` | the guard fight: in 60 frames after each other, rays find actors in the pose the raster drew (`rayscene.verify=skins`), twice |
 | `ray-scene-late-skins` | compose after `ray-scene-skins`: the poses are a frame behind, which the check must report |
+| `ray-scene-poses`, `ray-scene-poses-flight` | which deformed objects the ray scene poses, on the GPU and for every one of them (`rayscene.verify=poses`): a fight, a hall, a forest, the same with the time held; a flight |
+| `ray-scene-keep-poses`, `ray-scene-pose-all` | compose after `ray-scene-poses`: changed objects keep their pose, or all are posed in every run, which the check must report |
 | `ray-scene-alpha` | cutouts (alpha-tested statics) close to the camera: rays go through their holes (`rayscene.verify=static`) |
 | `ray-scene-skip-alpha` | compose after `ray-scene-alpha`: rays take cutouts as solid, which the check must report |
 | `ray-scene-lod` | a flight over cells that load and unload: while the object LOD's ranges change, rays find what the raster drew (`rayscene.verify=walk`), ten times, then the settled scene is checked and counted |

@@ -2,6 +2,7 @@
 // Read on the render thread at frame start, sent by FrameValues' producer, and read by TreeWindCS through the depth commit's frame row.
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
+#include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindScene.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindTables.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/EngineAccess/EngineAccess.h"
@@ -14,8 +15,11 @@
 #include "SceneRenderer/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
+#include <atomic>
 #include <cstring>
+#include <memory>
 #include <utility>
+#include <vector>
 
 namespace DCLF::Features::TreeWind
 {
@@ -90,6 +94,10 @@ namespace DCLF::Features::TreeWind
 
 		// The producers run one at a time in frame order.
 		KeptWholeArray<TreeStatic> seeds;
+		// The producers' too, for StillListings.
+		std::vector<std::uint32_t> still;
+		bool stillChanged = false;
+		std::atomic<std::shared_ptr<const std::vector<std::uint32_t>>> stillShared;
 
 		/**
 		 * Game half, every ticket's start: the seeds the installed publications asked for (the component's listings: FrameView). The
@@ -141,6 +149,11 @@ namespace DCLF::Features::TreeWind
 						continue;
 					trees[at] = row;
 					seeds.Mark(at);
+					still.resize(trees.size());
+					if (const std::uint32_t listing = row.animated ? 0u : row.generation; still[at] != listing) {
+						still[at] = listing;
+						stillChanged = true;
+					}
 					++seeded;
 				}
 			a_producer.NoteSeeded(seeded);
@@ -149,6 +162,8 @@ namespace DCLF::Features::TreeWind
 		void Send(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(seeds);
+			if (std::exchange(stillChanged, false))
+				stillShared.store(std::make_shared<const std::vector<std::uint32_t>>(still), std::memory_order_release);
 		}
 	}
 
@@ -161,6 +176,8 @@ namespace DCLF::Features::TreeWind
 				return 2ull * Extensions::TableFamilyRows(a_requirements.tables.families, TreeFamilyId());
 			} });
 	}
+
+	std::shared_ptr<const std::vector<std::uint32_t>> StillListings() { return stillShared.load(std::memory_order_acquire); }
 
 	std::uint32_t SeedsIndex()
 	{
