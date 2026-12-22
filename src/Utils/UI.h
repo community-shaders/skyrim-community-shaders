@@ -1233,6 +1233,7 @@ namespace Util
 	 * @param cellRender Function to render a cell: (rowIdx, colIdx, const T& row).
 	 * @param footerRows Optional static footer rows (not sorted, rendered after main rows).
 	 * @param outerSize Optional outer size for the table (0,0 = auto-size).
+	 * @param flags Table flags. Keep ImGuiTableFlags_Sortable for the sort to apply.
 	 */
 	template <typename T>
 	void ShowSortedStringTableCustom(
@@ -1244,9 +1245,9 @@ namespace Util
 		const std::vector<std::function<bool(const T&, const T&, bool)>>& customSorts,
 		std::function<void(int, int, const T&)> cellRender,
 		const std::vector<T>& footerRows = {},
-		const ImVec2& outerSize = ImVec2(0, 0))
+		const ImVec2& outerSize = ImVec2(0, 0),
+		ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Sortable | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)
 	{
-		ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Sortable | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
 		ImVec2 tableSize = outerSize;
 		if (outerSize.y == 0.0f) {
 			size_t totalRows = rows.size() + footerRows.size();
@@ -1273,17 +1274,13 @@ namespace Util
 				}
 			}
 
-			// Add separator between main rows and footer rows if there are footer rows
-			if (!footerRows.empty() && !rows.empty()) {
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(0);
-				ImGui::Separator();
-			}
-
-			// Render static footer rows (not sorted)
+			// Render static footer rows (not sorted), tinted like the header so they read as one summary block
+			const ImVec4 headerBg = ImGui::GetStyleColorVec4(ImGuiCol_TableHeaderBg);
+			const ImU32 footerBg = ImGui::GetColorU32(ImVec4(headerBg.x, headerBg.y, headerBg.z, headerBg.w * 0.6f));
 			for (size_t rowIdx = 0; rowIdx < footerRows.size(); ++rowIdx) {
 				const auto& row = footerRows[rowIdx];
 				ImGui::TableNextRow();
+				ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, footerBg);
 				for (size_t col = 0; col < headers.size(); ++col) {
 					ImGui::TableSetColumnIndex(static_cast<int>(col));
 					if (cellRender) {
