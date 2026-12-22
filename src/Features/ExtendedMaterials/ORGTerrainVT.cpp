@@ -24,6 +24,7 @@
 #include "Utils/Switches.h"
 #include "Utils/Zones.h"
 
+#include <OpenRenderGraph/Runtime.h>
 #include <Render/LatchBlock.h>
 #include <Render/PassBuilders.h>
 #include <Render/RunReadback.h>
@@ -694,6 +695,34 @@ void ORGTerrainVT::Writes::WriteLodConstants(std::span<const std::byte> a_bytes)
 	constantsDirty = true;
 }
 
+void ORGTerrainVT::Writes::Reserve(std::uint64_t a_bytes, std::uint32_t a_count)
+{
+	for (std::uint32_t i = 0; i < a_count; ++i)
+		reserved.push_back({ RenderGraph::AcquireStaging("Extended Materials terrain virtual texture", a_bytes), std::make_shared<std::atomic<bool>>(false) });
+}
+
+bool ORGTerrainVT::Writes::CanStage() const
+{
+	return std::ranges::any_of(reserved, [](const Reserved& a_region) { return !a_region.busy->load(std::memory_order_acquire); });
+}
+
+RenderGraph::Staging ORGTerrainVT::Writes::TakeReserved(std::uint64_t a_bytes)
+{
+	for (const auto& [region, busy] : reserved) {
+		if (region->size < a_bytes || busy->load(std::memory_order_acquire))
+			continue;
+		busy->store(true, std::memory_order_relaxed);
+		// Its last holder is the recording that reads it. A submission may still be queued then, so the region is free only once the
+		// arena's GPU frontier has passed, as the arena's own regions are.
+		return { region.get(), [busy](const org::FrameArena::Region*) {
+					std::shared_ptr<const void> done(busy.get(), [busy](const void*) { busy->store(false, std::memory_order_release); });
+					if (auto* runtime = org::Runtime::Current(); runtime && runtime->Arena())
+						runtime->Arena()->ReleaseAfterGpu(std::move(done));
+				} };
+	}
+	return nullptr;
+}
+
 std::shared_ptr<const ORGTerrainVT::Upload> ORGTerrainVT::Writes::Stage()
 {
 	if (pending.empty() && !constantsDirty)
@@ -712,7 +741,9 @@ std::shared_ptr<const ORGTerrainVT::Upload> ORGTerrainVT::Writes::Stage()
 		upload->constantsBytes = static_cast<std::uint32_t>(constants.size());
 		total += constants.size();
 	}
-	upload->staging = RenderGraph::AcquireStaging("Extended Materials terrain virtual texture", total);
+	upload->staging = TakeReserved(total);
+	if (!upload->staging)
+		upload->staging = RenderGraph::AcquireStaging("Extended Materials terrain virtual texture", total);
 	std::byte* mapped = upload->staging->mapped;
 	for (std::size_t i = 0; i < pending.size(); ++i) {
 		const auto& write = pending[i];

@@ -4,6 +4,7 @@
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/Port.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <d3d11.h>
@@ -75,7 +76,14 @@ public:
 		void WriteLodConstants(std::span<const std::byte> a_bytes);
 		/** @brief The next constants are staged even when they equal the last: the GPU's were replaced. */
 		void ForgetConstants() { constants.clear(); }
-		/** @brief The writes since the last call in one staging region, or null without any. May allocate. */
+		/**
+		 * @brief Makes a_count staging regions of a_bytes, which Stage() then reuses. Taking one from the shared arena may make or free
+		 * driver memory, and the driver's lock holds up the render thread's own calls meanwhile.
+		 */
+		void Reserve(std::uint64_t a_bytes, std::uint32_t a_count);
+		/** @brief Whether a reserved region is free: the GPU is done with what it held. */
+		bool CanStage() const;
+		/** @brief The writes since the last call in one staging region, or null without any. Allocates when they don't fit a free reserved one. */
 		std::shared_ptr<const Upload> Stage();
 
 	private:
@@ -85,6 +93,14 @@ public:
 			std::uint32_t mip, slice, x, y, width, height, rows, rowBytes;
 			std::vector<std::byte> bytes;
 		};
+		struct Reserved
+		{
+			RenderGraph::Staging region;
+			std::shared_ptr<std::atomic<bool>> busy;
+		};
+		RenderGraph::Staging TakeReserved(std::uint64_t a_bytes);
+
+		std::vector<Reserved> reserved;
 		std::vector<Pending> pending;
 		std::vector<std::byte> constants;
 		bool constantsDirty = false;

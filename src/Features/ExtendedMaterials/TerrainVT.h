@@ -187,6 +187,7 @@ public:
 				 allEvicted = 0, entriesCleared = 0, finished = 0, incomplete = 0, skipped = 0, cellChanges = 0, lodUploads = 0;
 		uint32_t pending = 0, tilesUsed = 0, tilesReady = 0;  // at the end of the window
 		std::array<uint32_t, 12> requestedPerMip{};           // last readback, ready pages included
+		uint32_t stagingWaits = 0;                            // lane passes that planned nothing: no staging region was free
 		uint32_t firstShown = 0;                              // finished pages that showed nothing before
 		uint32_t blocks = 0, directBlocks = 0, coarseBlocks = 0;  // feedback blocks: all, without a page, with a coarser one
 		// At the end of the window, over its firstShown: from the first request to the bake, milliseconds. And the pool's size.

@@ -12,6 +12,11 @@ namespace
 	// TestMode::Broken: how far off the ground of every fourth page is, in world units.
 	constexpr float kBrokenShift = 1024.0f;
 
+	// A pass's largest upload: kCellUploadsPerFrame cells and kPaletteUploadsPerFrame palette slices, or every mip of the page table and
+	// the window's constants. A plan is staged each frame, and its regions come back once the GPU has finished with it.
+	constexpr std::uint64_t kContentStagingBytes = 1ull << 20, kTableStagingBytes = 256ull << 10;
+	constexpr std::uint32_t kStagingRegions = 6;
+
 	std::atomic<std::uint32_t> g_scenes{ 0 };  // captures queued for the lane or read by it
 
 	[[maybe_unused]] const bool g_sceneHolders = Snapshot::Holders::Register({ .name = "ExtendedMaterials.TerrainPages.Scenes",
@@ -36,6 +41,8 @@ void TerrainPages::Setup()
 		writes.WriteLodConstants(std::as_bytes(std::span(&window, 1)));
 		emptyTable = writes.Stage();
 	}
+	contentWrites.Reserve(kContentStagingBytes, kStagingRegions);
+	tableWrites.Reserve(kTableStagingBytes, kStagingRegions);
 	lane = &RenderGraph::Frame::MakeLane({ .name = "ExtendedMaterials.TerrainPages" }, [this] { Run(); });
 	residency.SetupGraph(tableWrites, ORGTerrainVT::TileRows());
 	lod.SetupGraph(contentWrites, tableWrites, [this] { (void)lane->Notify(); });
@@ -177,6 +184,11 @@ void TerrainPages::Run()
 	Report();
 	if (outstanding)
 		return;
+	// The next frame's pass plans instead.
+	if (!contentWrites.CanStage() || !tableWrites.CanStage()) {
+		++residency.counters.stagingWaits;
+		return;
+	}
 
 	lod.Update(state.view);
 	// A LOD cell that finished loading changes the LOD background of the pages over it.
@@ -217,7 +229,7 @@ void TerrainPages::Report()
 	const auto& k = residency.shown;
 	windows.Post(std::make_unique<TerrainVT::Counters>(k));
 	if (k.finished + k.incomplete)
-		logger::info("[Extended Materials] terrain pages: {} asked for now, {} waiting; {} baked, {} of them again, {} without all their land, over {} passes; first shown after {:.0f} ms (median), {:.0f} ms (95%), {:.0f} ms (longest); {} of {} tiles, {} not found; {:.2f}% of the view blends its layers itself, {:.1f}% shows a coarser page",
+		logger::info("[Extended Materials] terrain pages: {} asked for now, {} waiting; {} baked, {} of them again, {} without all their land, over {} passes; first shown after {:.0f} ms (median), {:.0f} ms (95%), {:.0f} ms (longest); {} of {} tiles, {} not found; {:.2f}% of the view blends its layers itself, {:.1f}% shows a coarser page; {} passes had no free staging",
 			k.requested, k.pending, k.finished + k.incomplete, k.finished + k.incomplete - k.firstShown, k.incomplete, k.frames, k.delayMedian, k.delayP95, k.delayMax, k.tilesUsed, k.tileCount, k.allocFailed,
-			k.blocks ? 100.0 * k.directBlocks / k.blocks : 0.0, k.blocks ? 100.0 * k.coarseBlocks / k.blocks : 0.0);
+			k.blocks ? 100.0 * k.directBlocks / k.blocks : 0.0, k.blocks ? 100.0 * k.coarseBlocks / k.blocks : 0.0, k.stagingWaits);
 }
