@@ -11,6 +11,7 @@
 #include "SceneRenderer/EngineAccess/EngineReleases.h"
 #include "SceneRenderer/Extensions/EngineEvents.h"
 #include "Snapshot/Holders.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <algorithm>
 #include <array>
@@ -159,7 +160,7 @@ namespace DCLF::Features::Lod::Covers
 		void UpdateSegments(RE::BGSTerrainNode* a_node)
 		{
 			using Update = void(RE::BGSTerrainNode*);
-			static const REL::Relocation<Update> update{ RELOCATION_ID(31060, 31847) };
+			static const REL::Relocation<Update> update{ Util::VersionedRelocation::ResolveID(31060, 31847, 523589) };
 			update(a_node);
 			segmentUpdates.fetch_add(1, std::memory_order_relaxed);
 			// The segment writes themselves wake nothing.

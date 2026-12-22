@@ -6,6 +6,8 @@ extends = ["base"]
 timeout_s = 480
 
 [env]
+# Counts the engine's last releases on DCLF's threads; any fails the run (no_log below).
+CS_DCLF_RELEASE_GUARD = "1"
 CS_AB_PROBE = "1"
 
 [cs]
@@ -122,3 +124,4 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
+no_log = ["LANE ENGINE RELEASE"]
