@@ -345,6 +345,7 @@ namespace DCLF::Features::Precipitation
 			rain.rainVisibility = values.RainVisibility;
 			rain.rainRate = values.RainRate;
 			rain.storminess = values.Storminess;
+			rain.eyeHeight = Snapshot::FrameCamera::DrawnEye().z;
 			rain.enable = 1;
 			a_frame.rainBlend = realRain.GetBlendState();
 		}

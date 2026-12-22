@@ -51,7 +51,8 @@ struct ParticleOrgRain
 	uint Enable;
 	uint CopyIndexCount;  // the volume's index count: the draw repeats it once per copy
 	uint RaindropNormals;  // heap index
-	uint2 RainPadding;
+	float EyeHeight;       // the drawn camera's world height
+	uint RainPadding;
 };
 
 struct ParticleOrgDraw
@@ -320,10 +321,12 @@ cbuffer PerGeometry : register(b2)
 static uint IsDropCopy = 0;
 float2 RainProjectionScale() { return ParticleDraw.Rain.ProjectionScale; }
 float2 RainRenderSize() { return ParticleDraw.Rain.RenderSize; }
+float RainEyeHeight() { return ParticleDraw.Rain.EyeHeight; }
 #		else
 #			define RAIN_SETTINGS SharedData::realRainSettings
 float2 RainProjectionScale() { return float2(FrameBuffer::CameraProj[0][0], FrameBuffer::CameraProj[1][1]); }
 float2 RainRenderSize() { return SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy; }
+float RainEyeHeight() { return FrameBuffer::CameraPosAdjust.z; }
 #		endif
 #	endif
 
@@ -357,9 +360,11 @@ VS_OUTPUT main(VS_INPUT input)
 	if (RAIN_SETTINGS.Enable && IsDropCopy)
 		dropOffset = ((Random::pcg3d(uint3(input.InstanceID + 1, 0x5241u, 0x494Eu)) >> 8) / 16777216.0) * fVars2.x;
 	const Raindrop::Variant variant = Raindrop::GetVariant(input.Position.xyz + dropOffset);
-	// Each drop falls at its own terminal velocity: replace the engine's vertical offset with this drop's share of the fall phase
+	// Each drop falls at its own terminal velocity: replace the engine's vertical offset with this drop's share of the fall phase.
+	// The volume is placed at the camera plus its forward offset (fVars1): both come off here, so a drop keeps its height in the
+	// world as the camera rises, falls or tilts
 	if (RAIN_SETTINGS.Enable) {
-		dropOffset.z += variant.speedScale * RAIN_SETTINGS.FallPhase - fVars0.z;
+		dropOffset.z += variant.speedScale * RAIN_SETTINGS.FallPhase - RainEyeHeight() - fVars1.z - fVars0.z;
 		// Wind drift beyond the engine's, plus gust push
 		dropOffset.xy += RAIN_SETTINGS.GustPush.xy;
 	}

@@ -59,7 +59,8 @@ namespace DCLF::Features::Precipitation
 		std::uint32_t enable;
 		std::uint32_t copyIndexCount;   // the volume's index count; the draw repeats it once per copy
 		std::uint32_t raindropNormals;  // the raindrop texture's heap index
-		std::uint32_t padding[2];
+		float eyeHeight;                // the drawn camera's world height
+		std::uint32_t padding;
 	};
 	static_assert(sizeof(RainConstants) == 128, "ParticleOrgRain's layout");
 
