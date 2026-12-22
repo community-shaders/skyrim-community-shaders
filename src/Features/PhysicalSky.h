@@ -325,6 +325,8 @@ struct PhysicalSky final : public Feature
 		float4 dirLightDisc;                 // world direction to that body, and its glow weight fading out and back in across a swap
 		float4 diskBillboardScale;
 		float4 moonDiscRadiance[2];  // Masser, Secunda; w = 0: rgb is radiance per texture colour, 1: rgb is mean * solid angle / light Y for the glare tint, -1: vanilla
+		// xy = sin/cos(diskAngularRadius.w)
+		float4 dirLightDiskSinCos{ 0.f, 1.f, 0.f, 0.f };
 	} cbData;
 	STATIC_ASSERT_ALIGNAS_16(CbData);
 
@@ -339,6 +341,7 @@ struct PhysicalSky final : public Feature
 	std::array<MoonPhotometry, 2> moonPhotometry;  // Masser, Secunda
 
 	eastl::unique_ptr<Texture2D> texTrLut = nullptr;  // transmittance
+	eastl::unique_ptr<Texture2D> texDirLightTr = nullptr;
 	constexpr static uint32_t kDiskPhaseLutSize = 2048;
 	eastl::unique_ptr<Texture2D> texDiskPhaseLut;
 	eastl::unique_ptr<ConstantBuffer> diskPhaseCb;
