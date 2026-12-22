@@ -4,6 +4,7 @@
 // Main/Resources.h first, because volk must precede every Vulkan header.
 #include "SceneRenderer/Render/Main/Resources.h"
 
+#include "Features/DrawcallLimitFix/Features/RayScene/RayPoses.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
 #include "SceneRenderer/Extensions/Commits.h"
@@ -364,12 +365,12 @@ namespace DCLF::Features::RayScene
 			const auto line = fmt::format(
 				"[RayScene] VERIFY {} {}: match {:.2f}% (least {:.2f}%), near match {:.2f}%, bvhFront {} px, edge {} px, alphaEdge {} px, rasterOnly {} px, fading {} px, sky {} px of {}, "
 				"cutouts match {} px, movers match {} of {} px, ranges match {} px, object LOD match {} of {} px; instances {} eligible, {} active, {} missing, {} without their texture, {} moving; blas {} of {} built, {} compacted, {} refused, pendingOverBudget {}; {:.1f} MB built, {:.1f} MB compacted, "
-				"{:.1f} of {:.1f} MB of pages, {:.1f} MB in the build page; skins match {} of {} px ({:.2f}%, the worst of {} frames), skinEdge {} px, {} deformed objects, {} posed, {} with an old pose, {} without a structure, {} vertices, {} triangles, {:.1f} MB of structures, {:.1f} MB of positions; sway match {} of {} px ({:.2f}%), swayEdge {} px, {} rigid trees sway, {} rest; LOD land match {} of {} px; tree LOD match {} of {} px ({:.2f}%), {} px in front, {} of its trees, {} meshes of {} triangles; object LOD {} structures ({} structures of several ranges), {:.1f} MB compacted; {} range changes, {} stand-ins now, {} by runs, {} holes; {} px of surfaces not asked for{}{}",
+				"{:.1f} of {:.1f} MB of pages, {:.1f} MB in the build page; skins match {} of {} px ({:.2f}%, the worst of {} frames), skinEdge {} px, {} deformed objects, {} posed, {} still, {} with an old pose, {} without a structure, {} vertices, {} triangles, {:.1f} MB of structures, {:.1f} MB of positions; sway match {} of {} px ({:.2f}%), swayEdge {} px, {} rigid trees sway, {} rest; LOD land match {} of {} px; tree LOD match {} of {} px ({:.2f}%), {} px in front, {} of its trees, {} meshes of {} triangles; object LOD {} structures ({} structures of several ranges), {:.1f} MB compacted; {} range changes, {} stand-ins now, {} by runs, {} holes; {} px of surfaces not asked for{}{}",
 				failed.empty() ? "PASS" : "FAIL", NameOf(a_ask.kind), match, a_ask.leastMatch, nearMatch, a_words[kFront], a_words[kEdge], a_words[kAlphaEdge], a_words[kRasterOnly],
 				a_words[kFadingPixels], a_words[kSky], a_words[kPixels], a_words[kCutoutMatch], a_words[kMovingMatch], a_words[kMovingPixels], a_words[kRangedMatch], a_words[kLodMatch], a_words[kLodPixels], eligible, a_words[kActiveInstances], a_words[kMissingInstances],
 				a_words[kWaitingInstances], a_words[kMovingInstances], built, a_census.geometries, a_census.ready, a_census.refused, a_census.pending,
 				a_census.builtBytes / kMB, a_census.compactedBytes / kMB, a_census.arenaUsed / kMB, a_census.arenaBytes / kMB, a_census.buildUsed / kMB,
-				a_words[kSkinMatch], a_words[kSkinPixels], SkinMatch(a_words), a_ask.frames, a_words[kSkinEdge], bodies.objects, bodies.posed, bodies.late, bodies.noRoom, bodies.vertices, bodies.triangles,
+				a_words[kSkinMatch], a_words[kSkinPixels], SkinMatch(a_words), a_ask.frames, a_words[kSkinEdge], bodies.objects, bodies.posed, bodies.still, bodies.late, bodies.noRoom, bodies.vertices, bodies.triangles,
 				bodies.structureBytes / kMB, bodies.positionBytes / kMB, a_words[kSwayMatch], a_words[kSwayPixels], SwayMatch(a_words), a_words[kSwayEdge], bodies.swaying, bodies.resting, a_words[kLandMatch], a_words[kLandPixels], a_words[kTreeLodMatch], a_words[kTreeLodPixels], Percent(a_words[kTreeLodMatch], a_words[kTreeLodPixels]), a_words[kTreeLodFront], a_words[kTreeLodActive], a_census.treeLod.meshes, a_census.treeLod.triangles, a_census.objectLods, a_census.severalRanges, a_census.objectLodBytes / kMB, a_census.rangeChanges, a_census.standIns, a_census.standInFrames, a_census.uncoveredFrames, a_words[kForeign], surfaceText, failed);
 			if (failed.empty())
 				logger::info("{}", line);
@@ -482,10 +483,26 @@ namespace DCLF::Features::RayScene
 		const auto colon = a_arg.find(':');
 		const auto name = a_arg.substr(0, colon);
 		using AgreementCheck::Kind;
+		if (name == "poses") {
+			double mostIdle = 1.0;
+			std::uint32_t frames = 60;
+			if (colon != std::string::npos) {
+				const auto* const end = a_arg.data() + a_arg.size();
+				auto [at, error] = std::from_chars(a_arg.data() + colon + 1, end, mostIdle);
+				if (error == std::errc{} && at != end && *at == ':')
+					at = std::from_chars(at + 1, end, frames).ptr;
+				if (error != std::errc{} || at != end || !frames) {
+					a_error = fmt::format("'{}' has no share after its colon", a_arg);
+					return false;
+				}
+			}
+			AskPoseCheck(mostIdle, frames);
+			return true;
+		}
 		const auto kind = std::ranges::find(AgreementCheck::kKindNames, name);
 		AgreementCheck::Ask made{ .kind = static_cast<Kind>(kind - AgreementCheck::kKindNames.begin()) };
 		if (kind == AgreementCheck::kKindNames.end()) {
-			a_error = fmt::format("'{}' is not a ray scene check: smoke, static[:<least match %>], movers[:<least match %>], walk[:<least match %>], skins[:<least match %>[:<frames>]], sway[:<least match %>[:<frames>]], land[:<least match %>], tree-lod[:<least match %>], budget[:<least near match %>], blended, effects, water, shadow-only, first-person or grass[:<least share of the picture in %>]", a_arg);
+			a_error = fmt::format("'{}' is not a ray scene check: smoke, static[:<least match %>], movers[:<least match %>], walk[:<least match %>], skins[:<least match %>[:<frames>]], sway[:<least match %>[:<frames>]], land[:<least match %>], poses[:<most posed for nothing %>[:<frames>]], tree-lod[:<least match %>], budget[:<least near match %>], blended, effects, water, shadow-only, first-person or grass[:<least share of the picture in %>]", a_arg);
 			return false;
 		}
 		if (colon != std::string::npos) {
@@ -505,5 +522,5 @@ namespace DCLF::Features::RayScene
 
 	TileHits LastTileHits() { return AgreementCheck::tileHits; }
 
-	bool VerifyAnswered() { return !AgreementCheck::ask; }
+	bool VerifyAnswered() { return !AgreementCheck::ask && PoseCheckAnswered(); }
 }

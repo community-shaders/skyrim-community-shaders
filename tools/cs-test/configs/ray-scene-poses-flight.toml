@@ -1,0 +1,128 @@
+# Which deformed objects of the ray scene are posed (ray-scene-poses.toml) while the eye moves fast and objects load, leave and change their LOD:
+# a part of the flight of ray-scene-lod.
+# Compose it: native-vulkan+ray-scene-poses-flight, native-d3d12+ray-scene-poses-flight.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[fly]
+from_s = 156
+for_s = 7
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tg"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "fly"
+arg = "1:2500:1500:random:1:6:marks=11@0.5,12@2.5"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:11"
+wait_s = 300
+do = "call"
+arg = "rayscene.verify=poses:5:100"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "rayscene"
+do = "mark"
+arg = "flight-1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:12"
+wait_s = 300
+do = "call"
+arg = "rayscene.verify=poses:5:100"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "rayscene"
+do = "mark"
+arg = "flight-2"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+log = ["[RayScene] VERIFY PASS poses"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

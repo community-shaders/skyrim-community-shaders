@@ -32,7 +32,7 @@ namespace DCLF::Features::RayScene
 		if (meshes.size() < std::min<std::size_t>(a_sources.size(), mostMeshes))
 			meshes.resize(std::min<std::size_t>(a_sources.size(), mostMeshes));
 		std::vector<MeshSetRow> rows(mostMeshes);
-		std::uint32_t wave = run->bodies.empty() ? 0 : run->bodies.back().wave + 1;
+		std::uint32_t wave = run->meshes.empty() ? 0 : run->meshes.back().wave + 1;
 		std::uint64_t scratch = 0;
 		bool building = false;
 		for (std::uint32_t slot = 0; slot < meshes.size(); ++slot) {
@@ -67,11 +67,11 @@ namespace DCLF::Features::RayScene
 				if (inputs->vertices && inputs->indices && key.vertexStride >= 12 && key.vertexStride % 4 == 0)
 					key.vertexCount = static_cast<std::uint32_t>(inputs->vertices->Size() / key.vertexStride);
 				rhi::AccelerationStructurePrebuildInfo sizes{};
-				const auto first = static_cast<std::uint32_t>(run->bodyGeometries.size());
+				const auto first = static_cast<std::uint32_t>(run->meshGeometries.size());
 				if (key.vertexCount && key.indexCount >= 3) {
-					AppendTriangles(run->bodyGeometries, key, { IndexRange{ 0, key.indexCount } }, *inputs);
+					AppendTriangles(run->meshGeometries, key, { IndexRange{ 0, key.indexCount } }, *inputs);
 					auto device = a_planning.resources.device;
-					if (!rhi::IsOk(device.GetAccelerationStructurePrebuildInfo(BodyInputs({ run->bodyGeometries.data() + first, 1 }), sizes)))
+					if (!rhi::IsOk(device.GetAccelerationStructurePrebuildInfo(BodyInputs({ run->meshGeometries.data() + first, 1 }), sizes)))
 						sizes = {};
 				}
 				const std::uint64_t alignment = a_planning.resources.scratchAlignment;
@@ -83,7 +83,7 @@ namespace DCLF::Features::RayScene
 				}
 				if (!mesh.structure.place) {
 					logger::error("[RayScene] refused build in {}: a mesh of {} vertices of {} bytes and {} indices", name, key.vertexCount, key.vertexStride, key.indexCount);
-					run->bodyGeometries.resize(first);
+					run->meshGeometries.resize(first);
 					mesh.refused = true;
 					continue;
 				}
@@ -91,7 +91,7 @@ namespace DCLF::Features::RayScene
 					++wave;
 					scratch = 0;
 				}
-				run->bodies.push_back({ mesh.structure.structure->GetHandle(), first, 1, scratch, bytes, wave, false });
+				run->meshes.push_back({ mesh.structure.structure->GetHandle(), first, 1, scratch, bytes, wave, false });
 				scratch += bytes;
 				a_planning.inputs.push_back(inputs);
 				if (!mesh.evidence)

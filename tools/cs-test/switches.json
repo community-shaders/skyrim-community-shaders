@@ -817,6 +817,16 @@
 			"description": "the most clusters of grass in the ray scene, the nearest first (default 32768)"
 		},
 		{
+			"name": "CS_DCLF_RAY_SCENE_POSED_TRIANGLES",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "other",
+			"family": "dclf",
+			"description": "the most triangles of deformed objects the ray scene poses in a frame; the rest wait, those that look small first (default 4000000)"
+		},
+		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY",
 			"key": "",
 			"type": "string",
@@ -835,6 +845,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "1: the ray scene does not lower LOD land around the loaded cells, so its land check must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_KEEP_POSES",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene never poses a deformed object again once it has a pose, so its poses check must fail"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_KEEP_RANGES",
@@ -875,6 +895,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "1: the ray scene has trees where the wind has them at another moment, so its sway check must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_POSE_ALL",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene poses every deformed object in every run, moved or not, so its poses check must fail"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR",

@@ -2,7 +2,9 @@
 
 #pragma once
 
+#include "SceneRenderer/Gpu/DrawnChanges.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
+#include "SceneRenderer/Runtime/OnceGate.h"
 #include "SceneRenderer/Gpu/MeshDetail.h"
 #include "SceneRenderer/EngineAccess/Lifetime.h"
 #include "SceneRenderer/EngineAccess/LiveReads.h"
@@ -896,7 +898,15 @@ namespace SceneRenderer
 			std::shared_ptr<const Direct::ViewBatchSet> viewBatches;
 			std::shared_ptr<Direct::ForwardRows> forwardRows;  // the frame slot's, let go of once filled
 			std::shared_ptr<const LatePoses::FramePlan> latePlan;
+			std::shared_ptr<OnceGate> changesReady;  // drawnChanges are this upload's. Null while nobody asks for them.
 		};
+		// Which drawn rows the uploads changed. The upload jobs write it. The render thread may read it from the gate's opening to its next Kick.
+		DrawnChanges drawnChanges;
+		bool changesWanted = false;               // render thread
+		std::shared_ptr<OnceGate> changesReady;  // likewise, the last kick's
+		void FollowChanges(const Job& a_job);
+		/** @brief After a failed upload. */
+		void LoseChanges(const Job& a_job);
 		// The late copies' rows and the ranges they overrode in the last send. The next build marks those ranges changed.
 		LatePoses::Rows lateRows;
 		std::vector<std::pair<std::uint32_t, std::uint32_t>> lateDirtyPlacements, lateDirtyPalettes;

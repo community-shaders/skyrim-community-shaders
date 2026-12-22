@@ -1,0 +1,151 @@
+# Which deformed objects of the ray scene are posed: those whose pose changed, and no others. In every one of 60 frames after each other the GPU makes
+# the pose of every one of them, and compares it with what the ray scene has: in the guard fight of shadow-pose, in Dragonsreach, and in a
+# forest beside Riverwood, first in the wind and then while the free camera holds the game's time.
+# Compose it: native-vulkan+ray-scene-poses, native-d3d12+ray-scene-poses.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+# Save95, the guard fight outside Honningbrew Meadery.
+[game]
+save = "Save95_00000000_0_507269736F6E6572_Tamriel_000034_20261126040359_1_1"
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "call"
+arg = "rayscene.verify=poses:3:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "mark"
+arg = "fight"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "call"
+arg = "rayscene.verify=poses:2:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "mark"
+arg = "hall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "call"
+arg = "rayscene.verify=poses:2:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "mark"
+arg = "forest"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc 1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "call"
+arg = "rayscene.verify=poses:2:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "mark"
+arg = "held"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+log = ["[RayScene] VERIFY PASS poses"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

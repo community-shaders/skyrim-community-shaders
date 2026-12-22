@@ -15,6 +15,7 @@
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Extensions/RootStates.h"
 #include "SceneRenderer/Extensions/SceneResources.h"
+#include "SceneRenderer/Gpu/DrawnChanges.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
 #include "SceneRenderer/Render/Direct/Direct.h"
@@ -65,7 +66,7 @@ namespace DCLF::Features::RayScene
 		constexpr auto kBottomFlags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowCompaction | rhi::RTASBuild_PreferFastTrace);
 
 		Api::SceneResourcesId resourcesId;                                                                                 // install
-		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch, skipFadesSwitch, lateSkinsSwitch, otherWindSwitch, highLandSwitch, solidSurfacesSwitch;  // install
+		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch, skipFadesSwitch, lateSkinsSwitch, otherWindSwitch, highLandSwitch, solidSurfacesSwitch, keepPosesSwitch, poseAllSwitch;  // install
 		constexpr std::uint32_t kTestSkipAlpha = 1u << 0, kTestLateMovers = 1u << 1, kTestSkipFades = 1u << 2, kTestSolidSurfaces = 1u << 3;                                    // as RayInstancesCS.hlsl has them
 
 		enum class State : std::uint8_t
@@ -344,9 +345,13 @@ namespace DCLF::Features::RayScene
 			made->frame = FrameTwin().Graph();
 			made->addressUpload = MakeBuffer("RayScene::AddressUpload", std::uint64_t(kRegions) * kUploadRegionBytes, rhi::HeapType::Upload, false);
 			made->readback = org::RunReadback::CreateRegions("RayScene::Readback", kReadbackBytes, kRegions, ::RenderGraph::FatalHandler(kOwner));
+			made->weights = a_setup.StructuredBuffer(kWeightRows, 4, "RayScene::Weights", true);
+			made->weightsReadback = org::RunReadback::CreateRegions("RayScene::WeightsReadback", kWeightRows * 4, kWeightRegions, ::RenderGraph::FatalHandler(kOwner));
 			if (Verifying()) {
 				made->agreement = a_setup.StructuredBuffer(kAgreementWords, 4, "RayScene::Agreement", true);
 				made->agreementReadback = org::RunReadback::CreateRegions("RayScene::AgreementReadback", kAgreementWords * 4, kAgreementRegions, ::RenderGraph::FatalHandler(kOwner));
+				made->poseCheck = a_setup.StructuredBuffer(kPoseCheckRows, 4, "RayScene::PoseCheck", true);
+				made->poseCheckReadback = org::RunReadback::CreateRegions("RayScene::PoseCheckReadback", kPoseCheckRows * 4, kPoseCheckRegions, ::RenderGraph::FatalHandler(kOwner));
 			}
 			logger::info("[RayScene] made for {} object slots: {:.1f} MB of top level structure and {:.1f} MB of its scratch memory, a {} MB build page and up to {} MB of other pages", slots,
 				made->top->Current()->buffer->GetSize() / 1048576.0, made->topScratch->Current()->buffer->GetSize() / 1048576.0, BuildPageBytes() >> 20, ArenaLimit() >> 20);
@@ -356,7 +361,7 @@ namespace DCLF::Features::RayScene
 		void RegisterGraph(const Api::SceneResourcesGraph& a_graph)
 		{
 			const auto& made = a_graph.State<Resources>();
-			for (const auto& buffer : { made.addresses, made.meshes, made.ranges, made.parts, made.scratch, made.buildPage, made.sizes, made.addressUpload, made.treeLodMeshes, made.grassMeshes, made.grassRings, made.agreement })
+			for (const auto& buffer : { made.addresses, made.meshes, made.ranges, made.parts, made.scratch, made.buildPage, made.sizes, made.addressUpload, made.treeLodMeshes, made.grassMeshes, made.grassRings, made.agreement, made.weights, made.poseCheck })
 				if (buffer)
 					Draws::Register(a_graph.graph, org::ResourceIdentifier(buffer->GetName()), buffer);
 			Draws::Register(a_graph.graph, org::ResourceIdentifier(made.frame->GetName()), made.frame);
@@ -1060,7 +1065,11 @@ namespace DCLF::Features::RayScene
 			// The distances are to the objects' bounds, and may be as old as the way to the next measurement.
 			if (World::Release release{ .stamp = g.stamp }; world.bodies.LetRest(*world.scene, wind.rows ? wind.reach + kMeasureStep : 0.0f, release.structures, release.positions, world.addressWrites))
 				world.releases.push_back(std::move(release));
-			world.bodies.Plan({ .device = resources->device, .resources = *resources, .commit = a_commit, .scene = *world.scene, .completed = g.completed->load(std::memory_order_acquire), .latePalettes = SwitchEnabled(lateSkinsSwitch), .dropEvery = DropEvery(), .eye = { eye.x, eye.y, eye.z }, .wind = wind, .otherWind = SwitchEnabled(otherWindSwitch), .lowered = SwitchEnabled(highLandSwitch) ? std::array<float, 4>{} : FrameGlobals::Current().technique.highDetailRange }, run, world.addressWrites);
+			world.bodies.Plan({ .device = resources->device, .resources = *resources, .commit = a_commit, .scene = *world.scene, .completed = g.completed->load(std::memory_order_acquire), .latePalettes = SwitchEnabled(lateSkinsSwitch), .dropEvery = DropEvery(), .eye = { eye.x, eye.y, eye.z }, .wind = wind, .otherWind = SwitchEnabled(otherWindSwitch), .poseAll = SwitchEnabled(poseAllSwitch), .keepPoses = SwitchEnabled(keepPosesSwitch), .lowered = SwitchEnabled(highLandSwitch) ? std::array<float, 4>{} : FrameGlobals::Current().technique.highDetailRange }, run, world.addressWrites);
+			FollowPoseCheck(*resources, g.completed->load(std::memory_order_acquire));
+			PreparePoseCheck(*resources, run);
+			if (run->poses)
+				FrameValues::Get().AfterValues([run](const DrawnChanges& a_changes) { ChoosePoses(a_changes, run, *run->poses); });
 			// The room of the last ones is there once the GPU is done with them.
 			if (Completed(world.bodiesEvicted)) {
 				World::Release release{ .stamp = g.stamp };
@@ -1102,6 +1111,7 @@ namespace DCLF::Features::RayScene
 				g.agreement.check->stamp = run->stamp;
 				g.agreement.check->region = region;
 				g.agreement.check->surface = g.agreement.surface;
+				g.agreement.check->run = run;
 				g.agreement.check->bodies = world.bodies.TakeCensus();
 				SetCamera(*g.agreement.check, *run);
 				g.agreement.execution = execution;
@@ -1127,6 +1137,7 @@ namespace DCLF::Features::RayScene
 			g.standInFrames = g.uncoveredFrames = 0;
 			g.rowsFilled = {};
 			g.agreement = {};
+			DropPoseCheck();
 			g.runStep = ~0u;
 			KeepForFrame();
 			if (g.world)
@@ -1309,7 +1320,7 @@ namespace DCLF::Features::RayScene
 		while (!out.empty() && out.front()->ended.load(std::memory_order_acquire)) {
 			const auto check = std::move(out.front());
 			out.pop_front();
-			AgreementResult result{ check->stamp, check->bodies, {} };
+			AgreementResult result{ check->stamp, WithPoses(check->bodies, *check->run), {} };
 			const bool recorded = check->recorded.load(std::memory_order_acquire);
 			if (recorded) {
 				result.words.resize(kAgreementWords);
@@ -1354,6 +1365,8 @@ namespace DCLF::Features::RayScene
 		StructureSet::otherWindSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_OTHER_WIND", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has trees where the wind has them at another moment, so its sway check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_SKINS" });
 		StructureSet::highLandSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_HIGH_LAND", .kind = Api::SwitchKind::Test, .description = "1: the ray scene does not lower LOD land around the loaded cells, so its land check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_OTHER_WIND" });
 		StructureSet::solidSurfacesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SOLID_SURFACES", .kind = Api::SwitchKind::Test, .description = "1: every ray finds blended surfaces, effects, water and the like, so the ray scene's checks must fail", .after = "CS_DCLF_RAY_SCENE_TEST_HIGH_LAND" });
+		StructureSet::keepPosesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_KEEP_POSES", .kind = Api::SwitchKind::Test, .description = "1: the ray scene never poses a deformed object again once it has a pose, so its poses check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SOLID_SURFACES" });
+		StructureSet::poseAllSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_POSE_ALL", .kind = Api::SwitchKind::Test, .description = "1: the ray scene poses every deformed object in every run, moved or not, so its poses check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_KEEP_POSES" });
 		RegisterRegistry(a_context, &StructureSet::InstallScene);
 		if (!Wanted())
 			return;

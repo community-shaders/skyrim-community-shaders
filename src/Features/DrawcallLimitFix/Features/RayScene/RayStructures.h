@@ -114,17 +114,20 @@ namespace DCLF::Features::RayScene
 		std::uint32_t tree = 0;     // its wind's entry in the rows, and the listing that must be there
 		std::uint32_t generation = 0;
 		std::uint32_t flags = 0;  // kDeform*
-		std::uint32_t pad = 0;
+		std::uint32_t results = 0;  // the pose check's results, or those of the weighing. 0: the job writes the positions.
 		float lowered[4] = {};  // LOD land: the loaded cells' centre and half extents
 	};
 	static_assert(sizeof(DeformJob) == 112);
 	inline constexpr std::uint32_t kDeformLowers = 1u << 0;
 	inline constexpr std::uint32_t kDeformOtherWind = 1u << 1;  // a test's: the wind of another moment
-	/** @brief The build or the refit of a deformed object's structure. Those of one wave share the scratch memory. */
+	inline constexpr std::uint32_t kDeformClear = 1u << 2;      // with results: sets the rows [0, vertexCount) to 0
+	inline constexpr std::uint32_t kDeformWeigh = 1u << 3;      // likewise: finds what PoseRun::weighings are for
+	inline constexpr std::uint32_t kDeformRowShift = 8;         // the object's row in the results
+	/** @brief The build or the refit of a deformed object's structure, or the build of a mesh set's. Those of one wave share the scratch memory. */
 	struct BodyBuild
 	{
 		rhi::AccelerationStructureHandle structure;
-		std::uint32_t firstGeometry = 0, geometryCount = 0;  // in Run::bodyGeometries
+		std::uint32_t firstGeometry = 0, geometryCount = 0;  // in the geometries beside it
 		std::uint64_t scratchOffset = 0, scratchBytes = 0;
 		std::uint32_t wave = 0;
 		bool update = false;
@@ -135,6 +138,8 @@ namespace DCLF::Features::RayScene
 	{
 		std::uint32_t from = 0, to = 0, count = 0;  // from: in the upload region's ranges
 	};
+
+	struct PoseRun;
 
 	/** @brief What one run of the depth epoch does. Its handles stay valid until the run's execution retires. */
 	struct Run
@@ -159,9 +164,9 @@ namespace DCLF::Features::RayScene
 		std::vector<BuildRecord> builds;
 		std::vector<rhi::RayTracingGeometryDesc> geometries;  // of the builds
 		std::vector<RangeRecord> ranges;
-		std::vector<DeformJob> deforms;
-		std::vector<BodyBuild> bodies;  // by wave
-		std::vector<rhi::RayTracingGeometryDesc> bodyGeometries;
+		std::shared_ptr<PoseRun> poses;  // of the deformed objects. Null when there are none.
+		std::vector<BodyBuild> meshes;   // of the mesh sets, by wave
+		std::vector<rhi::RayTracingGeometryDesc> meshGeometries;
 		GrassRun grass;
 		TreeLodRun treeLod;
 		std::vector<std::uint32_t> addressIndices;  // the geometry each of the upload region's addresses is for
@@ -174,15 +179,22 @@ namespace DCLF::Features::RayScene
 	struct BodyCensus
 	{
 		std::uint32_t objects = 0;
-		std::uint32_t posed = 0;                    // that the last run refit or built
+		std::uint32_t posed = 0;                    // that the last run posed anew
+		std::uint32_t still = 0;                    // that had their pose already
 		std::uint32_t late = 0;                     // that keep an older pose, because the run's limit was reached
+		std::uint32_t oldest = 0;                   // the age of the oldest of those poses, in runs
+		std::uint32_t rebuilt = 0;                  // still ones whose structure was built anew
 		std::uint32_t noRoom = 0;                   // that have no structure
 		std::uint32_t proven = 0;                   // whose first build the GPU finished
 		std::uint32_t resting = 0;                  // trees the wind does not reach, which have no structure of their own
 		std::uint32_t swaying = 0;                  // trees that have one because of the wind
 		std::uint64_t vertices = 0, triangles = 0;  // of the posed ones
+		std::uint64_t stillTriangles = 0;
 		std::uint64_t structureBytes = 0, positionBytes = 0, pageBytes = 0;
 	};
+
+	/** @brief a_planned, as Bodies::TakeCensus has it at a_run's commit, with what the choice of the run's poses found, once it was made. */
+	BodyCensus WithPoses(const BodyCensus& a_planned, const Run& a_run);
 
 	/** @brief The agreement pass's work in one colour epoch, over the run of the same frame's depth epoch. */
 	struct Check
@@ -191,7 +203,8 @@ namespace DCLF::Features::RayScene
 		std::uint32_t region = 0;           // of the readback
 		Surface surface = Surface::Solid;   // the one asked for besides
 		float depthRange = 1.0f;            // the largest depth of the camera's viewport
-		BodyCensus bodies;                  // as the run had them
+		std::shared_ptr<const Run> run;     // whose deformed objects the check reports
+		BodyCensus bodies;                  // likewise, but for what the choice of the poses adds (WithPoses)
 		std::uint32_t placementsIndex = 0;  // the run's
 		std::array<float, 16> clipToEye{};  // of the depth pass's camera, by rows
 		std::array<float, 3> eye{};         // relative to the run's anchor
@@ -225,6 +238,10 @@ namespace DCLF::Features::RayScene
 		std::shared_ptr<org::RunReadback> readback;  // a region per batch: FrameRow, then the sizes
 		std::shared_ptr<org::Buffer> agreement;      // the agreement pass's results. Null without the checks.
 		std::shared_ptr<org::RunReadback> agreementReadback;
+		std::shared_ptr<org::Buffer> weights;        // what the runs' weighings found (PoseRun::weighings)
+		std::shared_ptr<org::RunReadback> weightsReadback;
+		std::shared_ptr<org::Buffer> poseCheck;      // the pose check's results, a float per object. Null without the checks.
+		std::shared_ptr<org::RunReadback> poseCheckReadback;
 		org::RunSlots<Run> runs;
 		org::RunSlots<Check> checks;
 	};
@@ -251,6 +268,9 @@ namespace DCLF::Features::RayScene
 	void AppendTriangles(std::vector<rhi::RayTracingGeometryDesc>& a_out, const GeometryKey& a_key, const std::vector<IndexRange>& a_ranges, const GeometryInputs& a_inputs);
 	/** @brief Of the top level structure over a_count instances in a_instances. */
 	rhi::AccelerationStructureBuildInputs TopInputs(rhi::RayTracingGeometryDesc& a_geometry, rhi::ResourceHandle a_instances, std::uint32_t a_count);
+
+	/** @brief Appends a geometry per partition of a_skin, over its positions at a_offset of a_positions. */
+	void AppendBodyParts(std::vector<rhi::RayTracingGeometryDesc>& a_out, const Skin& a_skin, rhi::ResourceHandle a_positions, std::uint64_t a_offset);
 
 	/** @brief The structures' census, as the checks and the holder rows read it. Render thread. */
 	struct Census
