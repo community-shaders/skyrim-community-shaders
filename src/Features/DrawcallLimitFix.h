@@ -76,10 +76,8 @@ struct DrawcallLimitFix : Feature
 	bool DrawsExteriorsOnGpu() const;
 	/** @brief XSE load, before Main's init: the actor, object and scene publishers' hooks on the game's writers. */
 	static void InstallPublishers();
-	/** @brief Boot, before the device exists: the AMD GPU capture's tool listener, whose profile mode sets the debug label switches. */
-	static void LaunchRadeonPanel();
-	/** @brief The diagnostic capture key: records a capture now. */
-	static void RequestCapture();
+	/** @brief PostPostLoad, whether or not the feature loaded: its sections of the diagnostic capture. */
+	static void InstallCaptureSections();
 	/** @brief Whether the load hold keeps Present from showing the world. */
 	static bool PresentsHeld();
 	/** @brief What the load hold waits for, for a screenshot's caption. */

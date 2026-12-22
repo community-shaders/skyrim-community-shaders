@@ -30,6 +30,9 @@ namespace DCLF::Screen
 	/** @brief Ends it and returns what it has, null when none was begun. Render thread. */
 	std::shared_ptr<Recording> Take();
 
+	/** @brief Whether one runs: from Begin until Take or Cancel. Render thread. */
+	bool Active();
+
 	/** @brief Drops it. Render thread. */
 	void Cancel();
 

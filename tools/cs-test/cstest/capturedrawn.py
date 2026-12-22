@@ -1,4 +1,4 @@
-"""expect.capture_drawn: objects a run's DCLF capture shows in view that the GPU-driven depth pass never drew.
+"""expect.capture_drawn: objects a run's capture shows in view that the GPU-driven depth pass never drew.
 
 The capture's mesh folder holds the depth pass's picture (mesh/object-picture.bin: the draw, the triangle and the depth's bits of
 each pixel), its draws (mesh/draws.csv) and every table slot with its world bound and name chain (shadows/slots.txt). A slot whose
@@ -20,7 +20,8 @@ import json
 import re
 import struct
 import zipfile
-from pathlib import Path
+
+from .collect import newest_capture
 
 EXPECT_FIELDS = ("under", "max_missing", "min_open")
 SLOT_LINE = re.compile(r"^(\d+)\tflags \S+\t.*?parent (\S+)\t.*?bound \((\S+) (\S+) (\S+)\) r (\S+)\t.*?((?:'[^']*'(?: < )?)+)")
@@ -38,11 +39,6 @@ def check_expect(expect):
     if expect and "under" not in expect:
         return "expect.capture_drawn needs under: the node name the checked slots hang under"
     return ""
-
-
-def newest_capture(run_dir):
-    captures = sorted(Path(run_dir).glob("DCLF-Capture-*.zip"))
-    return captures[-1] if captures else None
 
 
 def evaluate(capture_zip, under):
@@ -111,7 +107,7 @@ def check_run(harness, run_dir):
         return {"checked": False, "failures": []}
     capture = newest_capture(run_dir)
     if not capture:
-        return {"checked": True, "failures": ["capture_drawn: the run kept no DCLF capture"]}
+        return {"checked": True, "failures": ["capture_drawn: the run kept no capture"]}
     found = evaluate(capture, expect["under"])
     if "error" in found:
         return {"checked": True, **found, "failures": [f"capture_drawn: {found['error']}"]}

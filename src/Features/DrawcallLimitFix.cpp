@@ -1,7 +1,7 @@
 // The feature shell: install, the engine hook thunks and their installation, the menu toggle and the settings UI.
 // Lifecycle points forward to Draws/FrameDriver on the render thread.
 #include "DrawcallLimitFix.h"
-#include "DrawcallLimitFix/Diagnostics/Capture/Capture.h"
+#include "DrawcallLimitFix/Diagnostics/Capture/CaptureSections.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/PrecipitationOcclusion.h"
@@ -12,7 +12,6 @@
 #include "SceneRenderer/EngineAccess/Capture/SceneWriter.h"
 #include "SceneRenderer/Gpu/ScenePublish.h"
 #include "SceneRenderer/Gpu/WriterPublish.h"
-#include "DrawcallLimitFix/Diagnostics/Capture/RadeonPanel.h"
 #include "DrawcallLimitFix/Diagnostics/Scene/FrameAudit.h"
 #include "DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "SceneRenderer/Handoff/EntryOwnership.h"
@@ -51,6 +50,7 @@
 #include "HangWatchdog.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
+#include "Menu/CaptureControls.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/Native/Native.h"
@@ -360,8 +360,6 @@ void DrawcallLimitFix::Reset()
 {
 	// The telemetry profile's frame (with DCLF on or off).
 	DCLF::Diagnostics::TelemetryFrame();
-	// The diagnostic capture's steps (with DCLF on or off: a capture of a session it could not start is the most useful one).
-	DCLF::Capture::OnPresent();
 	// Every Present, menus included. The coordinator's queues hold references to attached subtrees and must not grow while the world is not rendered.
 	if (!installed)
 		return;
@@ -716,13 +714,13 @@ void DrawcallLimitFix::DrawSettings()
 		ImGui::TextUnformatted(T("feature.dclf.not_installed_session", "Not installed this session: everything renders natively."));
 		ImGui::PopStyleColor();
 		ImGui::TextWrapped(T("feature.dclf.not_installed_reason", "Reason: %s"), unavailableReason.c_str());
-		DCLF::Capture::DrawControls();
+		CaptureControls::DrawLink();
 		DrawSceneWriterPanel();
 		return;
 	}
 	if (!installed) {
 		ImGui::TextUnformatted(T("feature.dclf.not_installed_switch", "Not installed (CS_DCLF=0)."));
-		DCLF::Capture::DrawControls();
+		CaptureControls::DrawLink();
 		return;
 	}
 	// Developer tools, under a header a player can leave closed.
@@ -749,8 +747,8 @@ void DrawcallLimitFix::DrawSettings()
 				"Opens VRAM attribution: every D3D11 resource (DXVK's) and render graph resource (DCLF's tables, pools and targets among them) "
 				"with its owner and the size of its allocation, reconciled against the driver's heap usage."));
 	};
-	// The player's capture to send back comes first, because a problem report needs it.
-	DCLF::Capture::DrawControls();
+	// The capture to send back comes first, because a problem report needs it.
+	CaptureControls::DrawLink();
 	DCLF::Diagnostics::PlayerParity::DrawPanel();
 	DrawSceneWriterPanel();
 	// The live toggles, for A/B comparisons without a restart. A copy of the requested set. An edit is committed below to the
@@ -1021,9 +1019,7 @@ void DrawcallLimitFix::InstallPublishers()
 	SceneRenderer::ScenePublish::InstallScene();
 }
 
-void DrawcallLimitFix::LaunchRadeonPanel() { DCLF::Capture::Radeon::Launch(); }
-
-void DrawcallLimitFix::RequestCapture() { DCLF::Capture::RequestNow(); }
+void DrawcallLimitFix::InstallCaptureSections() { DCLF::CaptureSections::Install(); }
 
 bool DrawcallLimitFix::PresentsHeld() { return SceneRenderer::LoadHold::PresentsHeld(); }
 

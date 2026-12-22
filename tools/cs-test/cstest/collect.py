@@ -184,14 +184,20 @@ SKSE_FILES = [
     (re.compile(r"^CommunityShaders-Switches\.json$"), "copy"),
     # The sun trace's rows (CS_DCLF_SHADOW_TRACE=1).
     (re.compile(r"^CommunityShaders-ShadowTrace\.csv$"), "move"),
-    # The DCLF diagnostic capture's zip (the capture step, or a user's capture).
-    (re.compile(r"^DCLF-Capture-[\d-]+\.zip$"), "move"),
+    # The diagnostic capture's zip (the capture step, or a user's capture), and as older builds name it.
+    (re.compile(r"^(?:CS|DCLF)-Capture-[\d-]+\.zip$"), "move"),
     # Crash Logger's report, and the lab helper's log.
     (re.compile(r"^crash-[\d-]+\.log$"), "copy"),
     (re.compile(r"^CSTestLab\.log$"), "copy"),
     (re.compile(r"^CSTestLab-cursor\.jsonl$"), "copy"),
 ]
 BOUNDED_LOGS = [re.compile(r"^CommunityShaders\.log$"), re.compile(r"^SkyrimSE_[a-z0-9]+\.log$")]
+
+
+def newest_capture(run_dir):
+    """The run's last diagnostic capture, or None. Older builds name the zip DCLF-Capture-<time>."""
+    captures = [p for p in Path(run_dir).glob("*-Capture-*.zip") if p.name.startswith(("CS-", "DCLF-"))]
+    return max(captures, key=lambda p: p.name.split("-Capture-")[1], default=None)
 
 
 def collect_mod_logs(skse, run_dir, start_ts, skse_log=None, plugin_dir=None, log=print):

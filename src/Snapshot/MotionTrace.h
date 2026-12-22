@@ -36,6 +36,8 @@ namespace Snapshot::MotionTrace
 	};
 	/** @brief Stops recording and returns it. Any thread. */
 	Trace End();
+	/** @brief Whether a recording runs. Any thread. */
+	bool Recording();
 
 	/** @brief Game thread: the update-rate cap held the update back this long. Counted into the next update's row. */
 	void OnPaced(std::chrono::steady_clock::duration a_wait);
@@ -58,6 +60,7 @@ namespace Snapshot::MotionTrace
 #if defined(CS_NO_DCLF_DIAGNOSTICS)
 	inline void Begin() {}
 	inline Trace End() { return {}; }
+	inline bool Recording() { return false; }
 	inline void OnPaced(std::chrono::steady_clock::duration) {}
 	inline void OnPublish(const FrameSnapshot&, const RE::NiPoint3&) {}
 	inline void OnRender(const FrameSnapshot&, bool, const RE::NiPoint3&) {}

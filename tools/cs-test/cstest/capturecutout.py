@@ -18,7 +18,8 @@ import io
 import json
 import zipfile
 from array import array
-from pathlib import Path
+
+from .collect import newest_capture
 
 EXPECT_FIELDS = ("name", "max_interior", "min_pixels", "min_objects")
 ALPHA_TEST = 1  # Records.h, kObjectAlphaTest
@@ -38,11 +39,6 @@ def check_expect(expect):
     if expect and "name" not in expect:
         return "expect.capture_cutout needs name: the node name of the alpha-tested objects to judge"
     return ""
-
-
-def newest_capture(run_dir):
-    captures = sorted(Path(run_dir).glob("DCLF-Capture-*.zip"))
-    return captures[-1] if captures else None
 
 
 def evaluate(capture_zip, name, min_pixels):
@@ -96,7 +92,7 @@ def check_run(harness, run_dir):
         return {"checked": False, "failures": []}
     capture = newest_capture(run_dir)
     if not capture:
-        return {"checked": True, "failures": ["capture_cutout: the run kept no DCLF capture"]}
+        return {"checked": True, "failures": ["capture_cutout: the run kept no capture"]}
     found = evaluate(capture, expect["name"], expect.get("min_pixels", 2000))
     if "error" in found:
         return {"checked": True, **found, "failures": [f"capture_cutout: {found['error']}"]}

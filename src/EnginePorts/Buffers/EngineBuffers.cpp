@@ -184,18 +184,21 @@ namespace RenderGraph::Engine::Buffers
 				{ "Built dynamic IB", "Built dynamic VB" },
 				{ "Skin IB", "Skin VB" },
 				{ "Shared IB", "Shared VB" },
+				{ "Plugin IB", "Plugin VB" },
 			};
 			return kNames[static_cast<std::size_t>(a_creator)][a_vertex ? 1 : 0];
 		}
 
-		/** @brief DEFAULT, one bind flag, no CPU access, contents given. */
+		/** @brief DEFAULT or IMMUTABLE, one bind flag, no CPU access, contents given. */
 		bool IsStaticGeometry(const D3D11_BUFFER_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data)
 		{
-			return a_data && a_data->pSysMem && a_desc.ByteWidth && a_desc.Usage == D3D11_USAGE_DEFAULT && !a_desc.CPUAccessFlags &&
+			return a_data && a_data->pSysMem && a_desc.ByteWidth &&
+			       (a_desc.Usage == D3D11_USAGE_DEFAULT || a_desc.Usage == D3D11_USAGE_IMMUTABLE) && !a_desc.CPUAccessFlags &&
 			       !a_desc.MiscFlags && (a_desc.BindFlags == D3D11_BIND_VERTEX_BUFFER || a_desc.BindFlags == D3D11_BIND_INDEX_BUFFER);
 		}
 
-		winrt::com_ptr<ID3D11Buffer> MakeStatic(detail::Creator a_creator, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
+		/** @brief A static buffer's object in the geometry pool. Null while the graph has none. */
+		std::shared_ptr<org::RangeItem> MakeItem(detail::Creator a_creator, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
 		{
 			auto& runtime = RenderGraphRuntime::Get();
 			auto* host = runtime.Host();
@@ -223,17 +226,41 @@ namespace RenderGraph::Engine::Buffers
 					logger::warn("[ORG] engine buffers: {} is an index buffer of {} bytes, larger than any the game ships; later ones are not logged", item->Kind(),
 						a_desc.ByteWidth);
 			}
+			return item;
+		}
+
+		void CountServed(detail::Creator a_creator, std::uint32_t a_bytes)
+		{
+			auto& counters = detail::GetCounters();
+			counters.created.fetch_add(1, std::memory_order_relaxed);
+			counters.createdBytes.fetch_add(a_bytes, std::memory_order_relaxed);
+			counters.servedBy[static_cast<std::size_t>(a_creator)].fetch_add(1, std::memory_order_relaxed);
+		}
+
+		winrt::com_ptr<ID3D11Buffer> MakeStatic(detail::Creator a_creator, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
+		{
+			auto item = MakeItem(a_creator, a_desc, a_contents);
+			if (!item)
+				return nullptr;
 			auto view = detail::GeometryView(a_desc, std::move(item));
-			if (view) {
-				auto& counters = detail::GetCounters();
-				counters.created.fetch_add(1, std::memory_order_relaxed);
-				counters.createdBytes.fetch_add(a_desc.ByteWidth, std::memory_order_relaxed);
-				counters.servedBy[static_cast<std::size_t>(a_creator)].fetch_add(1, std::memory_order_relaxed);
-			}
+			if (view)
+				CountServed(a_creator, a_desc.ByteWidth);
 			return view;
 		}
 
-		/** @brief DXVK's CreateBuffer. A geometry creator's VB and IB are made on ORG. */
+		/**
+		* @brief Gives another plugin's static buffer a copy in the geometry pool. Plugins that reshape a mesh (foliage that bends, hair
+		* trimmed under a helmet) make a buffer of their own and store it into the engine's TriShape. The plugin may also draw with the
+		* buffer on its own context, so it keeps the one its device made, and the copy hangs on that one for Resolve to find.
+		*/
+		void AttachPluginCopy(ID3D11Buffer* a_buffer, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
+		{
+			auto item = MakeItem(detail::Creator::Plugin, a_desc, a_contents);
+			if (item && Tripwire::AttachGraphResource(a_buffer, {}, {}, std::move(item)))
+				CountServed(detail::Creator::Plugin, a_desc.ByteWidth);
+		}
+
+		/** @brief DXVK's CreateBuffer. A geometry creator's VB and IB are made on ORG, and a plugin's get a copy there. */
 		struct Device_CreateBuffer
 		{
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const D3D11_BUFFER_DESC* a_desc, const D3D11_SUBRESOURCE_DATA* a_data,
@@ -251,7 +278,11 @@ namespace RenderGraph::Engine::Buffers
 					detail::CensusBuffer(creator, false);
 					detail::GetCounters().fallbacks.fetch_add(1, std::memory_order_relaxed);
 				}
-				return func(a_this, a_desc, a_data, a_buffer);
+				const HRESULT result = func(a_this, a_desc, a_data, a_buffer);
+				if (creator == detail::Creator::kCount && SUCCEEDED(result) && a_buffer && *a_buffer && a_desc && IsStaticGeometry(*a_desc, a_data) &&
+					Tripwire::ForeignDraws::IsForeign(_ReturnAddress()))
+					AttachPluginCopy(*a_buffer, *a_desc, a_data->pSysMem);
+				return result;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

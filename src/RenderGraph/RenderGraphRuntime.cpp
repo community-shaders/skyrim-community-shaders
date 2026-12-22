@@ -8,6 +8,7 @@
 #include <OpenRenderGraph/Host/HostFramePlacement.h>
 #include <OpenRenderGraph/Switches.h>
 #include <OpenRenderGraph/Host/HostOptions.h>
+#include <Render/Capture/CommandLog.h>
 #include <Render/RenderGraph/LateRecording.h>
 #include <Render/RenderGraph/RenderGraphTypes.h>
 
@@ -308,6 +309,11 @@ bool RenderGraphRuntime::Initialize()
 	RenderGraph::Programs::InstallEnvironment();
 	// A kept recording tells its sizes only while it is made.
 	RenderGraph::PassSizes::Install();
+	org::capture::SetLogging(!Switches::Off("ORG_RECORDING_LOG"));
+	org::capture::SetStampSource([]() noexcept {
+		const auto render = RenderGraph::Frame::SizeHistory::Render(), display = RenderGraph::Frame::SizeHistory::Display();
+		return org::capture::Stamp{ globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0, render.width, render.height, display.width, display.height };
+	});
 
 	auto disable = [&](std::string a_reason) {
 		disabledReason = std::move(a_reason);

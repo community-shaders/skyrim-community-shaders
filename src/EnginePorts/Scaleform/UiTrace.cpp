@@ -534,7 +534,7 @@ Tracing a missing element or a white box
 		std::error_code error;
 		std::filesystem::create_directories(a_dir / "textures", error);
 		const auto write = [&](std::string_view a_name, std::string_view a_text) {
-			const bool written = Util::FileHelpers::WriteFileAtomically(a_dir / a_name, a_text, "DCLF capture");
+			const bool written = Util::FileHelpers::WriteFileAtomically(a_dir / a_name, a_text, "capture");
 			notes.emplace_back(fmt::format("ui/{}", a_name), written ? "ok" : "failed: could not write the file");
 		};
 		write("README.txt", kReadme);

@@ -544,11 +544,24 @@ Tested on AE 1.6.1170 with `hdt-smp` in native Vulkan, native D3D12 and guest, a
 |---|---|---|---|
 | Faster HDT-SMP 4.1.1 (KS Hairdos SMP, KS Wigs SMP, Cloaks of Skyrim's HDT-SMP patch) | works | writes its bones' world transforms on the main thread after the actors' world pass | the capture compares every actor's bones with their record and publishes the changed actors again (`WriterPublish.cpp`, `PublishPhysicsActors`) |
 | RaceMenu's hair slot tint (`bEnableTintHairSlot`) | works | stores the hair colour in a worn wig's material, with no engine writer | each actor record keeps its hair and skin tints; a changed one captures the material again (`TintWritten`) |
-| Hair Suppression Fix 1.3.0 | works | replaces the hidden-bit stores in the engine's hair visibility function | the function is wrapped and the changed parts are reported (`HiddenStores.cpp`) |
+| Dynamic Helmet Hair 1.3.8 | hair over the helmet in native; back in full when the helmet comes off | shows hair under a helmet, swaps its buffers and rewrites its positions, from a cull hook native does not run | needs reports from the mod: [external-mod-requirements.md](external-mod-requirements.md#dynamic-helmet-hair) |
+| Hair Suppression Fix 1.3.0 | works | replaces the hidden-bit stores in the engine's hair visibility function | the function is wrapped and every part's hidden bit is reported (`HiddenStores.cpp`) |
 
 - **Cloth lifts further at 60 updates a second.** HDT-SMP's wind depends on its step length, so a cloak can blow aside and clip at
   60 where it hangs at 100 or more. Plain D3D11 limited to 60 does the same. Native mode runs the game at 60 updates a second by
   default (Update Rate Cap), whatever the frame rate.
+
+### Plugins that give a mesh a buffer of their own
+
+A plugin that reshapes a mesh makes a vertex or index buffer with `CreateBuffer` and stores it into the engine's `TriShape`. In native
+mode that buffer belongs to the side device, and the graph cannot read it. So CS copies a static one into the geometry pool when it is
+created and hangs the copy on the plugin's buffer (`EngineBuffers.cpp`, `AttachPluginCopy`). The plugin still has to report the store.
+
+Responsive Foliage 2.1 does this each time a plant bends, and reports nothing, so its plants stand still in the graph modes
+([external-mod-requirements.md](external-mod-requirements.md#responsive-foliage)).
+
+The test command `unreported-writes <frames>,<player|radius>[,report]` finds such stores: it logs each hidden bit, buffer and position
+that changed with no report, and with `report` it also reports them, which shows whether a report is all a mod needs.
 
 ### Render hooks in the graph modes
 

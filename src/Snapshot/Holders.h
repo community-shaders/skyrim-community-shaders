@@ -126,9 +126,10 @@ namespace Snapshot::Holders
 
 	/**
 	* @brief Any thread: counts every row and writes the table to a_file once every side has answered. A side that does not answer
-	* within two seconds is written as unanswered. A request while one is pending replaces its file.
+	* within two seconds is written as unanswered. A request while one is pending replaces its file. a_keep is let go once the file is
+	* written or replaced.
 	*/
-	void RequestCensus(std::filesystem::path a_file);
+	void RequestCensus(std::filesystem::path a_file, std::shared_ptr<const void> a_keep = {});
 
 	/** @brief Whether the last requested census was written. */
 	bool CensusWritten();

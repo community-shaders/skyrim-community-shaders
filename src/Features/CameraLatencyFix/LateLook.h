@@ -200,6 +200,9 @@ namespace CameraLatency::LateLook
 	/** @brief Stops recording and returns it. Any thread. */
 	Trace EndTrace();
 
+	/** @brief Whether a recording runs. Any thread. */
+	bool Recording();
+
 	/**
 	* @brief late-look.txt: the settings as adopted, every counter of late look, the early poll, the input thread and the tap, the game's
 	* look settings, the last snapshot's look state with its lock reasons and, with a_hooks, LookHooks' scan. Any thread.

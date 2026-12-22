@@ -21,7 +21,7 @@ namespace RenderGraph::Engine::Buffers::detail
 	{
 		static constexpr const char* kNames[kCreators] = { "CreateTriShape", "CreateTriShapeFromMemory", "CreateTriShapeWithIndexBuffer",
 			"CreateTriShapeSharedVertices", "CreateDynamicTriShapeData", "CreateDynamicTriShapeDataFromMemory", "CreateSharedVertexBuffer",
-			"CreateIndexBuffer" };
+			"CreateIndexBuffer", "plugin CreateBuffer" };
 		return a_creator < Creator::kCount ? kNames[static_cast<std::size_t>(a_creator)] : "none";
 	}
 

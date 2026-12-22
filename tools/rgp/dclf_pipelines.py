@@ -1,7 +1,7 @@
 """Report on the pipelines a DCLF diagnostic capture lists: the depth-test checks' findings, and each pipeline's driver
 statistics (registers, spills) joined by name.
 
-Inputs, from an unzipped DCLF-Capture-*.zip
+Inputs, from an unzipped CS-Capture-*.zip
   pipelines.csv              every pipeline DCLF created: name, stage module hashes, depth state, the fragment stage's
                              facts and the checks' findings (PipelineCensus)
   stages.csv                 every stage DCLF compiled: module hash, source, target and the -D defines that compile it again

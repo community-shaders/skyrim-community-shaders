@@ -1,0 +1,167 @@
+# Dynamic Helmet Hair (Nexus 201462): the player's hair stays shown under an open helmet, pushed inside its shell. The mod swaps the
+# hair's vertex and index buffers and writes its positions with no engine setter. The helmet goes on and off twice: first the
+# writes are only logged ("[TEST] unreported-writes"), then they are also reported through SceneWriterFramework, as the mod should.
+# All the hair must be back in "helmet-off". In native it shows over the helmet while the mod only pushes it inside in the cull.
+# Compose it with a mode:
+# d3d11+compat-helmet-hair, native-vulkan+compat-helmet-hair.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[game]
+mods_on = ["Compat - Dynamic Helmet Hair"]
+mods_off = ["ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.removeallitems"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "hair"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "unreported-writes"
+arg = "400,player"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "equip"
+arg = "Skyrim.esm|13954"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "helmet"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "equip"
+arg = "Skyrim.esm|13954|off"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "helmet-off"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "mark"
+arg = "half"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "unreported-writes"
+arg = "400,player,report"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "equip"
+arg = "Skyrim.esm|13954"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "helmet-reported"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "equip"
+arg = "Skyrim.esm|13954|off"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "helmet-off-reported"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "mark"
+arg = "half"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["hair", "helmet", "helmet-off", "helmet-reported", "helmet-off-reported"]

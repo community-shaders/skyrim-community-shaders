@@ -173,7 +173,14 @@ The shipped configs:
 | `window-minimize` | the window minimized for 2 s and restored by the game (`window minimize:<ms>`), twice, shots before and after: native presents wait while the window is iconic; compose it, `native-vulkan+window-minimize`, `guest+window-minimize` |
 | `window-tiny` | the client resized to 1280x2, 2x720 and back, a shot after each: one-row targets and the ImageSpace shape; compose it, `native-vulkan+window-tiny`, `guest+window-tiny`, `native-d3d12+window-tiny` |
 | `dragonsreach-portals` | `coc WhiterunDragonsreach` straight after the load, one shot toward the throne, exit after a portal dump: walls under portal shared nodes and in the always-render list; repeat in native (load order varies), add `--set env.CS_DCLF_PORTAL_DUMP=2` for every root's room; `guest+dragonsreach-portals`, `native-vulkan+dragonsreach-portals` |
-| `dragonsreach-capture` | `dragonsreach-portals`' coc and shot, then a 5 s diagnostic capture: the zip (`DCLF-Capture-*.zip` in the log folder) holds `portals.txt` with one portal dump, every root's line and the cell's room placements; `guest+dragonsreach-capture`, `native-vulkan+dragonsreach-capture` |
+| `capture-cancel` | the diagnostic capture cancelled in every phase (armed, priming, recording, finishing, packaging): nothing may stay armed, right after the cancel and once the capture's folder is gone, and a whole capture must still come out after them. With `--set 'env.CS_TEST_CAPTURE_SECTIONS="leak"'` it must fail; compose it, `native-vulkan+capture-cancel`, `d3d11+capture-cancel` |
+| `capture-cancel-contents` | the same while each section that changes the frame is at work (`screen/`, `mesh/`, `pass-stats.csv`, `gpu timing`); graph modes only, `native-vulkan+capture-cancel-contents` |
+| `capture-page` | the menu on its Diagnostic Capture section, before a capture and with its result; compose it, `native-vulkan+capture-page` |
+| `capture-faults` | a diagnostic capture with sections that throw, never finish or pass their size limit: each is noted in the manifest and the zip is written with the others (`expect.capture_sections`); compose it, `native-vulkan+capture-faults`, `d3d11+capture-faults` |
+| `frame-capture` | one second of a diagnostic capture of a standing character in Whiterun with FSR: the zip's `frame/` for `tools/capture/capture.py`, whose `diff` compares the backends; `native-vulkan+frame-capture`, `native-d3d12+frame-capture` |
+| `frame-capture-old-size` | the same with the deferred composite keeping the size of an earlier upscaling quality: `capture.py summary` must name it; `native-vulkan+frame-capture-old-size` |
+| `frame-capture-tour` | five cells, then a diagnostic capture: `frame/frame.json`'s `logs` and the `[ORG native] recording logs` lines say how much memory the logs of kept recordings take |
+| `dragonsreach-capture` | `dragonsreach-portals`' coc and shot, then a 5 s diagnostic capture: the zip (`CS-Capture-*.zip` in the log folder) holds `portals.txt` with one portal dump, every root's line and the cell's room placements; `guest+dragonsreach-capture`, `native-vulkan+dragonsreach-capture` |
 | `dragonsreach-capture-pan` | coc into Dragonsreach, first person, then an 8 s diagnostic capture with slow and fast pans and a flick in its window: the zip's `portals/` folder has a row per frame (walks, drawn views, roots culled in the drawn view, shadow light candidates and their rooms); `native-vulkan+dragonsreach-capture-pan`, `native-d3d12+dragonsreach-capture-pan` |
 | `bink` | BGS_Logo.bik played through the `bink` step in SDR, then again with HDR on: Bink's client declared on its targets' variables; compose it, `native-vulkan+bink` |
 
@@ -224,6 +231,10 @@ The shipped configs:
 | `camfix-turn` | late look while turning: a steady `look` turn with bursts mid-turn and at the stop, third then first person, then pitch steps; look at the bursts (arms locked to the screen, no jitter or snap-back at the stop); compose it, `native-vulkan+camfix-turn+camfix+cap30` |
 | `pan-orbit` | third-person pans at three rates both ways, with the weapon sheathed (the camera orbits a character that keeps its facing) and then drawn, under the stall probe; `boom.py <run>` prints the eye's offset from the orbit's pivot, which a horizontal pan should not change; compose it, `native-vulkan+pan-orbit+camfix` |
 | `water-pitch` | water reflections while pitching: Lake Ilinalta from Bleak Falls Barrow, first person, `mouse rate` sweeps down and up through the lake (late look sees them) with a burst in each; look for reflections that slide on repeats and snap back on fresh renders; compose it, `native-vulkan+water-pitch+cap30+camfix` |
+| `compat-helmet-hair`, `compat-helmet-hair-ks` | Dynamic Helmet Hair: a helmet on and off, the mod's writes logged and then reported through SceneWriterFramework; `-ks` with SMP hair |
+| `compat-foliage`, `compat-foliage-reported` | Responsive Foliage: a shrub placed at the player, its buffer swaps logged, or reported too |
+| `compat-ied-toggle` | Immersive Equipment Displays: a display switched off and made invisible, the stores logged and then reported |
+| `compat-face-push` | the player's hair raised by rewriting its positions in place, unreported and then reported; needs no mod |
 | `water-lod-uwoff` | Unified Water off (vanilla LOD and cell water): above the Guardian Stones, a shot west over the river and Lake Ilinalta and one south, and a DCLF capture of the west view (`water/shapes.txt`); the main-menu boxes of a save with inactive plugins are answered No, then Yes; LOD water that is a BSSubIndexTriShape is drawn over its enabled segments; compose it, `d3d11+water-lod-uwoff` (the reference), `native-vulkan+water-lod-uwoff`, `guest+water-lod-uwoff` |
 | `vale-ice` | the user's Save116 in the Forgotten Vale (Icy Mesh Remaster in the profile): the frozen lake, whose ice sheet is a full-precision static mesh, a shot six seconds after world-ready and a DCLF capture; the ice must cover the water as in D3D11; compose it, `d3d11+vale-ice` (the reference), `native-vulkan+vale-ice`, `native-d3d12+vale-ice`, `guest+vale-ice` |
 | `water-tilt` | water while tilting with snapshots skipped: the riverside save (Save110), third person, the frame rate limited to a quarter of the display's against 60 updates a second, a burst tilting down and up; look for water that smears on two-snapshot steps and sharpens on one-snapshot steps; compose it, `native-vulkan+water-tilt` |
@@ -436,7 +447,7 @@ The thresholds come from 741 good pairs and 525 quarter-frame pairs.
 
 ### Objects in a capture
 
-`expect.capture_drawn` fails a passed run whose newest DCLF capture shows objects in view that the GPU-driven depth pass never
+`expect.capture_drawn` fails a passed run whose newest capture shows objects in view that the GPU-driven depth pass never
 drew (`cstest/capturedrawn.py`). The run needs a `capture` step.
 
 ```toml
@@ -454,7 +465,7 @@ min_open = 50           # the fewest in view, so a camera looking elsewhere fail
 
 ### Cut-out objects in a capture
 
-`expect.capture_cutout` fails a passed run whose newest DCLF capture shows alpha-tested objects drawn as solid cards in the
+`expect.capture_cutout` fails a passed run whose newest capture shows alpha-tested objects drawn as solid cards in the
 GPU-driven depth pass (`cstest/capturecutout.py`). The run needs a `capture` step.
 
 ```toml
@@ -468,6 +479,15 @@ min_objects = 3      # the fewest objects judged, so a camera looking elsewhere 
 - Cut-out leaves leave holes and ragged edges, so their interior share stays low (0.1 to 0.5 at nwl-leaves' spot); a card
   whose alpha test was lost covers whole triangles and measures over 0.9.
 - The summary adds `cut-out: <solid> of <judged> solid, worst interior <share>`.
+
+`expect.capture_sections` fails a passed run whose newest capture's `manifest.json` says something else of a section
+(`cstest/capturesections.py`). Each value is the text the section's state starts with. An empty one means the section must not be there.
+
+```toml
+[expect.capture_sections]
+"frames.csv" = "ok"
+"test never" = "timed out"
+```
 
 ### Bursts and flicker
 
@@ -851,11 +871,12 @@ A first run on a new stage should log "shader cache from stage ...'s shared one"
 
 ```
 cmd //c "<checkout>\tools\lab-build.cmd <worktree>"                               # build\Opt, 4 jobs
-cmd //c "<checkout>\tools\lab-build.cmd --configure <worktree> build\Opt -j 4"     # first time: configure too
+cmd //c "<checkout>\tools\lab-build.cmd --configure <worktree> build\Opt -j 4"     # first time without a seed: configure too
 ```
 
 It sets up the Visual Studio tools, waits while a timing hold is up (`hold wait`, in the queue under the worktree's name), then
-runs `cmake --build <dir> -j N -- -k 0` at below-normal priority and exits with cmake's code. `--configure` first runs
+runs `cmake --build <dir> -j N -- -k 0` at below-normal priority and exits with cmake's code. `--configure` keeps what the folder
+has built, unless it was made at another path or with another compiler; `--fresh` always starts from nothing. It first runs
 `cmake --preset=Dev-Fast -B <dir> -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF`. A build that is already going
 when a hold is taken keeps going, at below-normal priority.
 
@@ -868,7 +889,7 @@ rest ends with it. Don't run ninja or `cmake --build` in the folder by hand.
 
 Before it builds, `lab-build` checks the dependency log. It repairs a damaged one and prints `lab-build: repaired ...`, or deletes
 one it can't repair, and then that build compiles everything once. `seed-build.py` does the same to its copy, and it refuses to
-copy from or to a folder that a build is using.
+copy from or to a folder that a build is using, or to a worktree whose submodules are not fully checked out.
 
 **Timing runs.** A config with `run.timing = true` (perf, pacing, crowd-anim, judder-walk, cadence, stall and census configs;
 `run.census` and `run.presents` imply it) takes the hold for its own length under its stage name (`--hold-owner NAME` or

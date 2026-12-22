@@ -57,6 +57,7 @@ namespace DCLF::Diagnostics::MeshCapture
 			std::uint32_t takes = 0;
 			std::string damage;   // CS_DCLF_MESH_DAMAGE, until it is done
 			std::string damaged;  // what it did
+			std::shared_ptr<const void> keep;  // of dir
 			std::uint64_t askedFrame = 0;
 			std::string screenshot;
 			std::vector<std::pair<std::string, std::string>> notes;
@@ -110,7 +111,7 @@ namespace DCLF::Diagnostics::MeshCapture
 		void TakeScreenshot()
 		{
 			run->screenshot = run->takes > 1 ? fmt::format("screenshot-{}.png", run->takes) : "screenshot.png";
-			globals::features::screenshotFeature.RequestCapture(run->dir / run->screenshot);
+			globals::features::screenshotFeature.RequestCapture(run->dir / run->screenshot, 0, -1, run->keep);
 		}
 
 		void TakePicture()
@@ -135,12 +136,12 @@ namespace DCLF::Diagnostics::MeshCapture
 		{
 			run->stage = Stage::Writing;
 			auto files = std::make_shared<std::vector<File>>(std::move(a_files));
-			const bool posted = ::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Streaming, "DCLF capture meshes", [files, dir = run->dir, written = run->written] {
+			const bool posted = ::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Streaming, "capture meshes", [files, dir = run->dir, keep = run->keep, written = run->written] {
 				bool all = true;
 				try {
 					std::filesystem::create_directories(dir / "bytes");
 					for (const auto& file : *files)
-						all = Util::FileHelpers::WriteFileAtomically(dir / file.name, { reinterpret_cast<const char*>(file.bytes.data()), file.bytes.size() }, "DCLF capture") && all;
+						all = Util::FileHelpers::WriteFileAtomically(dir / file.name, { reinterpret_cast<const char*>(file.bytes.data()), file.bytes.size() }, "capture") && all;
 				} catch (const std::exception&) {
 					all = false;
 				}
@@ -254,11 +255,14 @@ namespace DCLF::Diagnostics::MeshCapture
 		}
 	}
 
-	void Begin(std::filesystem::path a_dir)
+	bool Active() { return run != nullptr; }
+
+	void Begin(std::filesystem::path a_dir, std::shared_ptr<const void> a_keep)
 	{
 		Cancel();
 		run = std::make_unique<Run>();
 		run->dir = std::move(a_dir);
+		run->keep = std::move(a_keep);
 		if (auto damage = ::Switches::Value("CS_DCLF_MESH_DAMAGE"); damage == "index" || damage == "vertex")
 			run->damage = std::move(damage);
 		if (auto* pool = RenderGraphRuntime::Get().GeometryPool())

@@ -1,8 +1,9 @@
 // The actor and object families of the simulation publication. See WriterPublish.h.
 
 #include "SceneRenderer/Gpu/WriterPublish.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Capture/PoseCapture.h"
 #include "PoseWatch.h"
+#include "SceneRenderer/Observe/Policy.h"
+#include "SceneRenderer/Observe/PoseEvents.h"
 
 #include "SceneRenderer/EngineAccess/Lifetime.h"
 #include "SceneRenderer/EngineAccess/LiveReads.h"
@@ -390,7 +391,8 @@ namespace SceneRenderer::WriterPublish
 					return;
 				// A write hook: its reads are on the writer's thread.
 				const Engine::LiveReads::HookScope hook;
-				PoseCapture::BeforeRecord(*a_actor);
+				if (const auto fault = Policy::poseFaults.beforeRecord)
+					fault(*a_actor);
 				static_assert(static_cast<std::size_t>(Times::Hook::Foreign) == static_cast<std::size_t>(ActorSource::Foreign));
 				Times::HookTime time(static_cast<Times::Hook>(a_source));
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
@@ -479,10 +481,10 @@ namespace SceneRenderer::WriterPublish
 							geometry.surface = surface(*const_cast<RE::BSGeometry*>(target), before ? before->surface : none);
 						}
 					}
-					// The capture's poses: the bones just sampled, while the index lock keeps the geometries alive.
-					if (PoseCapture::Recording()) {
+					// The bones just sampled, while the index lock keeps the geometries alive.
+					if (::DCLF::Diagnostics::Armed<::DCLF::Diagnostics::ActorPoseSampled>()) {
 						record->vitals.position = a_actor->GetPosition();
-						PoseCapture::OnRecord(*a_actor, *record);
+						::DCLF::Diagnostics::Notify(::DCLF::Diagnostics::ActorPoseSampled{ *a_actor, *record });
 					}
 				}
 				Vitals(*a_actor, record->vitals);

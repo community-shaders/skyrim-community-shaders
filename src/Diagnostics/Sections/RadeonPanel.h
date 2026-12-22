@@ -14,22 +14,15 @@
 // zip under amd/.
 
 #include <cstdint>
-#include <memory>
-#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
-namespace DCLF::Capture
-{
-	struct Session;
-}
-
-namespace DCLF::Capture::Radeon
+namespace Diagnostics::Sections::Radeon
 {
 	enum class Mode : std::uint8_t
 	{
 		Off,
-		Profile,  // RGP
-		Memory,   // RMV
-		Crash,    // RGD
+		Profile,        // RGP
+		Memory,         // RMV
+		Crash,          // RGD
 		ProfileTraced,  // RGP with instruction tracing
 		Count
 	};
@@ -43,14 +36,8 @@ namespace DCLF::Capture::Radeon
 	 */
 	void Launch();
 
-	/** @brief The capture's window started: the memory trace's start marker, and the profile's timer. Render thread. */
-	void OnWindowStart(const std::shared_ptr<Session>& a_session);
-
-	/** @brief The capture's window ended: the memory trace's end marker and its dump. Render thread. */
-	void OnWindowEnd(Session& a_session);
-
-	/** @brief Waits for the tool's file of this capture and adds it, the crash dumps and the tool's output under amd/. Worker thread. */
-	void Package(Session& a_session);
+	/** @brief Install only: the capture's amd/ folder. */
+	void Register();
 
 	/** @brief The setting and the tool's status line, in the capture's controls. Render thread. */
 	void DrawControls();
