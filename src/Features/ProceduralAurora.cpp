@@ -601,20 +601,20 @@ ProceduralAurora::CommonBufferData ProceduralAurora::PackCommonBufferData()
 	constexpr float kArcSeeds[kMaxCurtains] = { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 7.0f };  // ribbons, then distant arcs
 	for (int j = 0; j < kMaxCurtains; j++) {
 		const float waveSeed = Frac(seed * 0.0713f + kArcSeeds[j] * 0.317f) * 64.0f;
-		data.RibbonMotion[j] = {
+		data.RibbonMotion[j] = float4{
 			(Noise(waveSeed, t * 0.02f) - 0.5f) * 0.25f,
 			1.0f + 0.06f * (Noise(waveSeed + 5.0f, t * 0.015f) * 2.0f - 1.0f),
 			std::lerp(0.8f, 1.2f, Noise(waveSeed + 9.0f, t * 0.05f)),
 			t * 0.03f * (Hash11(waveSeed) > 0.5f ? 1.0f : -1.0f)
 		};
 	}
-	data.CoronaMotion = {
+	data.CoronaMotion = float4{
 		Noise(cseed + 2.0f, t * 0.01f) - 0.5f,
 		Noise(cseed + 4.0f, t * 0.01f) - 0.5f,
 		1.0f + 0.18f * (Noise(cseed + 11.0f, t * 0.03f) * 2.0f - 1.0f) + 0.25f * surge,
 		(Noise(cseed + 13.0f, t * 0.025f) - 0.5f) * 0.2f
 	};
-	data.SkyMotion = { surge, Hash11(cseed + 17.0f) * 6.2832f + (Noise(cseed + 19.0f, t * 0.01f) - 0.5f) * 2.0f, 0.85f + 0.15f * Noise(cseed + 9.0f, t * 0.05f), 0.0f };
+	data.SkyMotion = float4{ surge, Hash11(cseed + 17.0f) * 6.2832f + (Noise(cseed + 19.0f, t * 0.01f) - 0.5f) * 2.0f, 0.85f + 0.15f * Noise(cseed + 9.0f, t * 0.05f), 0.0f };
 	return data;
 }
 

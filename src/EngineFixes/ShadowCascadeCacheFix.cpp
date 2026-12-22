@@ -5,6 +5,8 @@
 #include "Globals.h"
 #include "State.h"
 
+std::array<ShadowCascadeCacheFix::CascadeState, ShadowCascadeCacheFix::kMaxCascades> ShadowCascadeCacheFix::cascades{};
+
 namespace
 {
 	// BSShadowDirectionalLight::UpdateCamera writes each cascade's custom culling planes and enables them.

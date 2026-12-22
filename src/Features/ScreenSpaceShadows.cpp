@@ -213,7 +213,7 @@ void ScreenSpaceShadows::UpdateLightFixtures()
 		}
 		if (bound) {
 			const auto center = bound->center - llf.eyePositionCached;
-			spheres[i] = { center.x, center.y, center.z, bound->radius };
+			spheres[i] = float4{ center.x, center.y, center.z, bound->radius };
 		}
 	}
 	std::erase_if(lightFixtures, [&](const auto& a_item) { return a_item.second.lastSeenFrame != frame; });

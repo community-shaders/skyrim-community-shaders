@@ -583,7 +583,7 @@ void RealRain::UpdateGusts(const Wind& a_wind, float a_gustiness)
 		pushedSheets += (std::min(sheets, 1.0f) - pushedSheets) * (1.0f - std::exp(-seconds / kGustPushResponse));
 	const float sheetDrift = settings.WindSensitivity * kGustPushSpeed * a_gustiness * pushedSheets;
 	const float push = std::isfinite(steadyDrift + sheetDrift) ? (steadyDrift + sheetDrift) / Util::Units::GAME_UNIT_TO_M : 0.0f;
-	gustPushVelocity = { a_wind.direction.x * push, a_wind.direction.y * push };
+	gustPushVelocity = float2{ a_wind.direction.x * push, a_wind.direction.y * push };
 	if (rainCubeSize > 0.0f) {
 		gustPush[0] = std::fmod(gustPush[0] + gustPushVelocity.x * seconds, static_cast<double>(rainCubeSize));
 		gustPush[1] = std::fmod(gustPush[1] + gustPushVelocity.y * seconds, static_cast<double>(rainCubeSize));
@@ -705,17 +705,17 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 
 void RealRain::SetSkyColors(PerFrame& a_data)
 {
-	a_data.SkyUpper = {};
-	a_data.SkyHorizon = {};
-	a_data.CloudColor = {};
+	a_data.SkyUpper = float4{};
+	a_data.SkyHorizon = float4{};
+	a_data.CloudColor = float4{};
 	const auto* sky = globals::game::sky;
 	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull)
 		return;
 	const auto& linearLighting = globals::features::linearLighting;
 	const auto upper = linearLighting.SRGBToWorking(sky->skyColor[(uint)RE::TESWeather::ColorTypes::kSkyUpper]);
 	const auto horizon = linearLighting.SRGBToWorking(sky->skyColor[(uint)RE::TESWeather::ColorTypes::kHorizon]);
-	a_data.SkyUpper = { upper.red, upper.green, upper.blue, 1.0f };
-	a_data.SkyHorizon = { horizon.red, horizon.green, horizon.blue, 0.0f };
+	a_data.SkyUpper = float4{ upper.red, upper.green, upper.blue, 1.0f };
+	a_data.SkyHorizon = float4{ horizon.red, horizon.green, horizon.blue, 0.0f };
 
 	// The cloud layers the vanilla sky draws: colours averaged by layer opacity, and the sky share they cover together
 	const auto* clouds = sky->clouds;
@@ -738,7 +738,7 @@ void RealRain::SetSkyColors(PerFrame& a_data)
 	if (weight <= 0.0f)
 		return;
 	const auto cloud = linearLighting.SRGBToWorking(RE::NiColor{ sum.red / weight, sum.green / weight, sum.blue / weight });
-	a_data.CloudColor = { cloud.red, cloud.green, cloud.blue, 1.0f - clear };
+	a_data.CloudColor = float4{ cloud.red, cloud.green, cloud.blue, 1.0f - clear };
 }
 
 void RealRain::SelectRainLights(PerFrame& a_data, const float4& a_eye)
@@ -880,7 +880,7 @@ void RealRain::MeasureCameraVelocity()
 	// Once per frame. The shells are camera-centred, so they need the drops' motion relative to the camera
 	const float4& position = GetRainCameraPosition();
 	const float seconds = RE::BSTimer::GetSingleton()->realTimeDelta;
-	cameraStep = {};
+	cameraStep = float2{};
 	// The two sources can hold different cameras, so a switch between them starts the measurement afresh
 	const bool fromRain = HasRecentRainCamera();
 	if (fromRain != lastCameraFromRain)
@@ -891,11 +891,11 @@ void RealRain::MeasureCameraVelocity()
 		const float speed = std::sqrt(step.x * step.x + step.y * step.y) * Util::Units::GAME_UNIT_TO_M;
 		if (std::isfinite(speed) && speed <= kMaxCameraSpeed) {
 			const float blend = 1.0f - std::exp(-seconds / kCameraVelocityResponse);
-			cameraVelocity = { std::lerp(cameraVelocity.x, step.x, blend), std::lerp(cameraVelocity.y, step.y, blend) };
-			cameraStep = { position.x - lastCameraPosition.x, position.y - lastCameraPosition.y };
+			cameraVelocity = float2{ std::lerp(cameraVelocity.x, step.x, blend), std::lerp(cameraVelocity.y, step.y, blend) };
+			cameraStep = float2{ position.x - lastCameraPosition.x, position.y - lastCameraPosition.y };
 		} else {
 			// A teleport: the history from before it belongs to another place
-			cameraVelocity = {};
+			cameraVelocity = float2{};
 			motionHistoryReset = true;
 		}
 	}
@@ -938,12 +938,12 @@ void RealRain::UpdateMotionHistory()
 	}
 	motionHistoryAge = std::min(motionHistoryAge, period);
 
-	motionHistoryUpload[0] = {};
+	motionHistoryUpload[0] = float2{};
 	float2 oldest{};
 	for (UINT k = 1; k <= kMotionHistorySize; ++k) {
 		if (k <= motionHistoryCount) {
 			const auto& sample = motionHistory[(motionHistoryHead + kMotionHistorySize - (k - 1)) % kMotionHistorySize];
-			oldest = { static_cast<float>(motionTravel[0] - sample[0]), static_cast<float>(motionTravel[1] - sample[1]) };
+			oldest = float2{ static_cast<float>(motionTravel[0] - sample[0]), static_cast<float>(motionTravel[1] - sample[1]) };
 		}
 		motionHistoryUpload[k] = oldest;
 	}
@@ -969,7 +969,7 @@ void RealRain::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 	lastDriftFrame = frame;
 	if (!emitter || *reinterpret_cast<const std::uintptr_t*>(emitter) != rainVtable) {
 		hasLastDriftOffset = false;
-		dropVelocity = {};
+		dropVelocity = float4{};
 		return;
 	}
 	const auto* cube = static_cast<const RE::BSParticleShaderCubeEmitter*>(emitter);
