@@ -31,17 +31,18 @@ option(
     "Make LOD at the game's start (requires the extern/CS-LOD submodule and its own)"
     ${_cslod_present}
 )
-# CS-LOD's GPU path, several times faster than its CPU one; building it needs the Vulkan SDK.
-if(DEFINED ENV{VULKAN_SDK})
-    set(_cslod_gpu ON)
-else()
-    set(_cslod_gpu OFF)
-endif()
+# CS-LOD's GPU path, several times faster than its CPU one, which it still falls back to without a suitable GPU.
 option(
     RUNTIME_LOD_GPU
     "Make Runtime LOD's textures, billboards and occlusion on the GPU (needs the Vulkan SDK)"
-    ${_cslod_gpu}
+    ON
 )
+if(RUNTIME_LOD AND RUNTIME_LOD_GPU AND NOT DEFINED ENV{VULKAN_SDK})
+    message(
+        FATAL_ERROR
+        "Runtime LOD's GPU path needs the Vulkan SDK (https://vulkan.lunarg.com). Install it, or configure with -DRUNTIME_LOD_GPU=OFF for the much slower CPU path."
+    )
+endif()
 if(RUNTIME_LOD)
     list(APPEND VCPKG_MANIFEST_FEATURES "runtime-lod")
     if(RUNTIME_LOD_GPU)
