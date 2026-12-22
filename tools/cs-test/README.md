@@ -494,7 +494,7 @@ min_open = 50           # the fewest in view, so a camera looking elsewhere fail
 - The summary adds `capture: <missing> of <in view> in view undrawn`, and `result.json`'s `capture_drawn` has the counts and
   up to five missing slots.
 
-### Cut-out objects in a capture
+### Shots that must match
 
 `expect.shot_pairs` fails a passed run when two of its shots that must show the same picture do not: one view drawn two ways,
 switched with a test command in between. The region is cut into 24-pixel cells, and the pair fails when more than `max_off`
@@ -507,6 +507,8 @@ a = "near-pages"
 b = "near-direct"
 region = [0.0, 0.5, 1.0, 1.0]  # left, top, right, bottom as shares of the picture
 ```
+
+### Cut-out objects in a capture
 
 `expect.capture_cutout` fails a passed run whose newest capture shows alpha-tested objects drawn as solid cards in the
 GPU-driven depth pass (`cstest/capturecutout.py`). The run needs a `capture` step.
