@@ -12,10 +12,27 @@ scene in exactly the state DCLF draws it in.
 
 `RayEligibility.cpp` decides from the tables alone. An object is held when the main view draws it as an opaque mesh whose vertices are
 its own: no decals, blended surfaces or water, no skins, particles, swaying trees or LOD land (their vertex shaders move the
-vertices), no mesh with several index ranges, and only meshes in the geometry pool. The first rule that refuses an
+vertices), and only meshes in the geometry pool. The first rule that refuses an
 object names the reason, which `ray-scene-census` counts.
 
 Water is left out for the same reason as blended surfaces: it shows what is behind it, and the depth pass does not draw it.
+
+**Switch nodes** need nothing of their own either. The CPU decides: a child under a switch node is a member of the scene only while every
+switch above it selects it (`Coordinator::SwitchSelects`), so the child that is switched off has no slot.
+
+**Fades.** The instance shader makes the depth pass's decision (`FadedOut` in `RayInstancesCS.hlsl`, `StampFrustum` in `BuildDrawsCS.hlsl`):
+
+1. A fade root that was in view last frame has a verdict from `FadeStateCS`. The object is in the ray scene if the root is drawn.
+2. Out of view nothing steps a root, so its verdict says nothing. A root whose fade amount is 0 is hidden at any distance (object LOD that
+   loaded cells cover). Otherwise the object is in the ray scene up to its own fade-out distance from the main camera.
+
+An object that is partly faded is there whole, because a ray has no partial cover. DCLF gives such an object a blended pipeline while it
+fades, so the registry tells it from a blended surface by a feature bit (`kFeatureFading`). The raster draws it after the opaque depth,
+without writing depth, so the agreement check counts its pixels apart.
+
+**Object LOD** (every `BSSubIndexTriShape`, bit `kFeatureObjectLod`) shapes draw the runs of their index list whose segments are shown. Such a shape has one bottom level structure with one geometry
+per run. The key of a mesh includes its runs, so when a cell loads and a segment goes, the object gets another mesh. See "When an object's
+ranges change". Trees among them sway a little in the raster and stand still in the ray scene.
 
 **Moving objects** need nothing of their own: the instances are written each frame from the placements the depth pass draws with, so a
 door or a dropped shield is where the raster has it.
@@ -27,7 +44,8 @@ and fade that the pixel shader multiplies in, so both cancel and the texture's a
 compared with the material's threshold. Effects with an alpha test are left out, because their shader mixes the alpha from more than
 the texture. A cutout whose texture is not loaded has an inactive instance and is counted as waiting.
 
-Cutouts are most of the memory where a city has dense plants: `ray-scene-census` prints their share.
+The object LOD is most of the memory outdoors, because a LOD generator puts copies of whole trees into it, as cutouts with the technique
+of the full mesh. `ray-scene-census` prints the shares of cutouts and of object LOD, and the checks print what the object LOD's structures take.
 
 An object that is hidden, or whose cell is not shown, stays in the tables with a negative bound radius. Its instance is inactive.
 
@@ -41,7 +59,7 @@ An object that is hidden, or whose cell is not shown, stays in the tables with a
 | Build, write the instances, build the top level | GPU, in the depth epoch, before the first draw | `RayPasses.cpp`, `RayInstancesCS.hlsl` |
 
 The registry is a payload product (`Api/Payload.h`): an immutable `Scene` with a row per object slot (the mesh's index plus one,
-the two-sided and cutout bits, the material slot and the alpha threshold), the list of distinct meshes, and where each mesh's vertices
+the two-sided, cutout and fading bits, the material slot, the alpha threshold, the fade root and the fade-out distance), the list of distinct meshes, and where each mesh's vertices
 and indices are. A mesh is known by the contents ids of its vertex and index ranges, so objects that
 share a mesh share a structure, and the pool may move the ranges.
 
@@ -65,6 +83,18 @@ evicted gets them again from the tables, through the nearest object that uses it
 `RayScene::Addresses`, by mesh index. The instance shader goes slot → row → address, and a zero address makes the instance inactive.
 So a run that is dropped before it executes leaves nothing behind: its meshes go back to the state they had.
 
+**When an object's ranges change**, its new mesh has no structure yet. Until the commit that records the build, the object keeps its old mesh
+as a stand-in, so its address is never 0 in between:
+
+- The registry counts the stand-in as a user of the old mesh (`Registry::Replace`), until the new one is marked `available`. If the ranges
+  change again before that, the oldest stand-in stays.
+- The commit picks builds first and uploads the rows after. A mesh that replaces a stand-in is built before all others. If it finds no place in this
+  commit, the uploaded row names the stand-in.
+- Eviction never takes a stand-in.
+
+The first indices of a mesh's ranges are in `RayScene::Ranges`, written by the pass that builds the structure. A mesh with a single range has
+none there: its index reference starts at the range.
+
 **Results prove themselves.** Every commit has a stamp. The instance shader writes it into `RayScene::Frame`, and the readback carries
 it with the sizes. A batch counts only when its own stamp comes back. Nothing waits for it: up to eight batches are out at a time.
 
@@ -87,7 +117,8 @@ object slots, like the other scene buffers. The driver decides how large the las
 
 ### Budget
 
-`CS_DCLF_RAY_SCENE_BUDGET_MB` (default 512) covers the build page and the arena. When not every structure fits, the nearest meshes are
+`CS_DCLF_RAY_SCENE_BUDGET_MB` (default 2048) covers the build page and the arena. The default is more than any place tested
+needs. When not every structure fits, the nearest meshes are
 held and the far field is missing.
 
 Meshes don't arrive nearest first: a cell's meshes stream in over many frames, and on a slow machine the ones around the player can be the
@@ -132,7 +163,7 @@ In the shader (DXC only, `CS_ORG_BINDLESS`), `Common/RayScene.hlsli` has:
 | `RayScene_Trace(scene, ray, flags, spread, hit)` | the nearest hit, with the alpha test |
 | `RayScene_Occluded(scene, ray, flags, spread)` | whether anything is in the way, with the alpha test. It stops at the first hit. |
 | `RayScene_TraceOpaque(scene, ray, flags, mask, hit)` | the nearest hit without texture lookups. The mask leaves cutouts out or takes them as solid. |
-| `RayScene_Object`, `RayScene_FetchTriangle`, `RayScene_Interpolate` | what was hit: positions, texture coordinates, material |
+| `RayScene_Object`, `RayScene_FetchTriangle`, `RayScene_Interpolate` | what was hit: positions, texture coordinates, material. A triangle is named by the hit's range and primitive. |
 
 `spread` is the ray's width per unit of distance. The alpha test picks the mip whose texels are that wide at the hit. **A ray asks texture
 streaming for nothing**: a surface that only rays see keeps the mips it has, and its cutout edges are as coarse as those.
@@ -148,11 +179,16 @@ every pixel of one frame's finished opaque depth and prints one `[RayScene] VERI
 - **edge**: like bvhFront, but a neighbouring pixel has that surface, so the two only disagree about a silhouette.
 - **alphaEdge**: the two disagree at a cutout, and its alpha within a texel or a mip of there is on both sides of the reference. At most 2% of
   the surface pixels may be like that.
+- **fading**: the ray hit an object that is fading, in front of what the raster drew. The raster blends it in later, so its pixels say nothing.
 - **rasterOnly**: the raster has something the ray scene leaves out, such as actors, trees and terrain LOD.
 
 It also fails when any shown instance has no structure (`missing`), and when any structure is not built or not compacted.
 `rayscene.verify=movers:<percent>` runs in the next frame, settled or not. It also needs moving objects in view, and 99.9% of the pixels where
 a ray hits one, with nothing of the raster in front, must match.
+`rayscene.verify=walk:<percent>` also runs in the next frame, and is for a camera that moves through changing object LOD. It needs object
+LOD in view, shapes with several ranges, and ranges that changed since the world began, and it fails if a change left an object without any
+structure. Its limit for `alphaEdge` is 4%, because at that distance a tree's needles are smaller than a pixel. The match share says little there
+(terrain LOD and swaying trees are left out): what fails with stale ranges is `bvhFront`.
 `rayscene.verify=budget:<percent>` is for runs with a small budget: it expects structures to be left out and checks the match within
 1024 units of the eye instead.
 
@@ -166,5 +202,8 @@ for the same tiles, within 2%.
 | `ray-scene-whiterun`, `ray-scene-dragonsreach` | a city, an interior | `ray-scene-drop`, `ray-scene-shift` |
 | `ray-scene-alpha` | plants close to the camera | `ray-scene-skip-alpha` |
 | `ray-scene-movers` | shields that fall and roll | `ray-scene-late-movers` |
+| `ray-scene-lod` | a flight over cells that load, so the object LOD's ranges change | `ray-scene-keep-ranges` |
+| `ray-scene-switch` | plants before and after they are harvested | |
+| `ray-scene-fades` | a city with short fade-out distances, where half of the objects are gone | `ray-scene-skip-fades` |
 | `ray-scene-probe` | a consumer outside DCLF | `ray-scene-probe-anchor` |
 | `ray-scene-trip`, `ray-scene-budget`, `ray-scene-menu` | changing worlds, a small budget, the menu | |
