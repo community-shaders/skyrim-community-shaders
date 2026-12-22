@@ -57,7 +57,8 @@ namespace DCLF
 		/**
 		 * @brief What the engine's next OnVisible does to a node's fade and faded-in flag: a jump to the target for one last visible
 		 * more than a frame ago, one step for a leaf or tree node, whose LOD step stamps the frame first. The engine updates before it
-		 * draws, so a seed carries the result and a listing's first render draws the fade the engine would. Returns whether it changed.
+		 * draws, so a seed carries the result and a listing's first render draws the fade the engine would. Sets the verdict too: whether
+		 * OnVisible drew the node. Returns whether the fade changed.
 		 */
 		bool FirstUpdate(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame);
 

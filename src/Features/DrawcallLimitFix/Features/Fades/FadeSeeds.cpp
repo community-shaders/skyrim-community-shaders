@@ -37,6 +37,7 @@ namespace DCLF::Features::Fades
 			bool updated = false;
 			float fade = 0.0f;
 			std::uint32_t flags = 0;
+			std::uint32_t verdict = 0;  // whether that OnVisible drew it: a node at fadeAmount 0 fades in unseen
 		};
 
 		/** @brief Copies taken since the last kick, in request order. */
@@ -92,6 +93,7 @@ namespace DCLF::Features::Fades
 						copy.fade = state.currentFade;
 						copy.flags = state.flags;
 					}
+					copy.verdict = state.verdict;
 				}
 				copy.globals = a_start.globals;
 				copy.row = seed.row;
@@ -141,6 +143,7 @@ namespace DCLF::Features::Fades
 						row.initial.currentFade = copy.fade;
 						row.initial.flags = copy.flags;
 					}
+					row.initial.verdict = copy.verdict;
 					if (copy.row < out.size()) {
 						out[copy.row] = row;
 						fadeSeeds.Mark(copy.row);

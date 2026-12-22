@@ -392,7 +392,7 @@ namespace DCLF::FadeState
 		if (!a_frame.fadesOn || a_frame.lodAdjust == 0.0f)
 			return false;
 		FadeNodeState next = a_state;
-		OnVisible(next, a_root, a_centre, a_frame);
+		a_state.verdict = OnVisible(next, a_root, a_centre, a_frame) & (kFadeVerdictServiced | kFadeVerdictDrawn);
 		const bool changed = std::bit_cast<std::uint32_t>(next.currentFade) != std::bit_cast<std::uint32_t>(a_state.currentFade) ||
 		                     ((next.flags ^ a_state.flags) & kFadeFlagFadedIn) != 0;
 		a_state.currentFade = next.currentFade;
