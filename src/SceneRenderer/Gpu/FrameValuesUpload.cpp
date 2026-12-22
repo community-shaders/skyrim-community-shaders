@@ -446,13 +446,16 @@ namespace SceneRenderer
 		} else {
 			step = stagingStep;
 		}
-		a_job.header = AcquireParts("frame values scatter", a_job.layout, step, kStagingMemory, a_job.headerParts);
+		// Only a load's or a burst's uploads need the larger areas, and every frame in flight has one. In video memory they would add a
+		// few hundred MB to a load's peak, for rows the GPU reads once.
+		const auto memoryFor = [](std::uint64_t a_bytes) { return a_bytes > kVideoStagingBytes ? org::FrameArena::OversizeMemory::Host : kStagingMemory; };
+		a_job.header = AcquireParts("frame values scatter", a_job.layout, step, memoryFor(step), a_job.headerParts);
 		// Past three quarters of a split step, half again its parts are made ahead on a background worker, empty. A larger step then
 		// takes parts that exist, and their driver allocations (a few ms each on D3D12) leave this thread.
 		if (step > kStagingPartBytes && a_job.layout.Bytes() * 4 > step * 3 && step != prewarmedStep) {
 			prewarmedStep = step;
 			(void)::RenderGraph::PrewarmStaging("frame values scatter", kStagingPartBytes,
-				static_cast<std::uint32_t>(a_job.headerParts.size() / 2 + 1), kStagingMemory);
+				static_cast<std::uint32_t>(a_job.headerParts.size() / 2 + 1), memoryFor(step + step / 2));
 		}
 		const Header written{ .targets = static_cast<std::uint32_t>(a_job.targets.size()) };
 		std::memcpy(a_job.header->mapped, &written, sizeof(written));

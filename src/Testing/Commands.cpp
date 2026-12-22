@@ -5,6 +5,8 @@
 
 #if !defined(CS_RELEASE_PROFILE)
 
+#	include "EnginePorts/Buffers/GeometryHistory.h"
+#	include "EnginePorts/Textures/GpuTextures.h"
 #	include "Features/CameraLatencyFix/LateLook.h"
 #	include "RenderGraph/RenderGraphRuntime.h"
 #	include <Resources/RangePool.h>
@@ -1039,13 +1041,15 @@ namespace Testing
 				const auto path = Vram::WriteJson(logger::log_directory().value_or(std::filesystem::path{}));
 				logger::info("[TEST] VRAM attribution written to {}", path.string());
 				Vram::BlockTrim::LogCensus("vram-json");
+				logger::info("[TEST] superseded imports: {}", DCLF::GpuTextures::Get().DescribeSuperseded());
 				// The engine's geometry pages: their memory against the bytes the objects in them hold.
 				if (auto* geometry = RenderGraphRuntime::Get().GeometryPool()) {
 					const auto lines = geometry->MakeReport().Lines();
 					for (std::size_t i = 0; i < std::min<std::size_t>(lines.size(), 3); ++i)
 						logger::info("[TEST] geometry pool: {}", lines[i]);
-					for (const auto& kind : geometry->MakeReport().kinds)
-						logger::info("[TEST] geometry pool kind: {} {} ranges, {:.1f} MB", kind.kind, kind.ranges, kind.bytes / 1048576.0);
+					for (const auto& kind : RenderGraph::Engine::Buffers::GeometryHistory::Census())
+						logger::info("[TEST] geometry pool kind: {}: {} buffers, {:.1f} MB; {} of them repeat another's bytes, {:.1f} MB", kind.kind, kind.buffers,
+							kind.bytes / 1048576.0, kind.copies, kind.copyBytes / 1048576.0);
 				}
 				return true;
 			});
@@ -2265,7 +2269,8 @@ namespace Testing
 			// Waits: "shaders" (the compile queue is empty); "capture-done" (the last "capture" is packaged); "signal:<name>" is built in (WaitHolds).
 			RegisterWait("shaders", [] { return !SIE::ShaderCache::Instance().IsCompiling(); });
 			// What keeps to the video memory target has stopped acting: use, the windows' bytes and the pull-back have stayed put for
-			// longer than a cell-unload step and its first hold take.
+			// longer than a cell-unload step and its first hold take, and longer than the wait before a step back from the pull-back. What is
+			// on screen has the windows it asks for, but for a few of what moves.
 			RegisterWait("vram-settled", [] {
 				using Clock = std::chrono::steady_clock;
 				struct Figures
@@ -2274,24 +2279,31 @@ namespace Testing
 					float distance = 0.0f, visible = 0.0f;
 				};
 				static Figures held;
-				static Clock::time_point since{}, next{};
+				static Clock::time_point since{}, next{}, reported{};
 				const auto now = Clock::now();
 				if (now < next)
 					return false;
 				// Not asked for a while: another step's wait.
-				if (now - next > std::chrono::seconds(1))
+				if (now - next > std::chrono::seconds(1)) {
 					since = {};
+					reported = now;
+				}
 				next = now + std::chrono::milliseconds(250);
 				const auto stats = TextureStreaming::GetStats();
 				const Figures figures{ Vram::DeviceLocalUsage(), stats.residentBytes, stats.distancePullback, stats.visiblePullback };
 				const auto apart = [](std::uint64_t a_a, std::uint64_t a_b) { return (a_a > a_b ? a_a - a_b : a_b - a_a) > (32ull << 20); };
 				if (since == Clock::time_point{} || apart(figures.usage, held.usage) || apart(figures.resident, held.resident) || figures.distance != held.distance ||
-					figures.visible != held.visible) {
+					figures.visible != held.visible || stats.behind > 8) {
 					held = figures;
 					since = now;
+					if (now - reported >= std::chrono::seconds(10)) {
+						reported = now;
+						logger::info("[TEST] video memory use is not settled: {} MiB, windows {} MiB, pulled back {:.2f} mips by distance and {:.2f} on screen, {} textures on screen coarser than asked for",
+							figures.usage >> 20, figures.resident >> 20, figures.distance, figures.visible, stats.behind);
+					}
 					return false;
 				}
-				if (now - since < std::chrono::seconds(4))
+				if (now - since < std::chrono::seconds(7))
 					return false;
 				logger::info("[TEST] video memory use is settled at {} MiB, windows {} MiB, pulled back {:.2f} mips by distance and {:.2f} on screen", figures.usage >> 20,
 					figures.resident >> 20, figures.distance, figures.visible);

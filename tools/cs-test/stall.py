@@ -33,7 +33,10 @@ def number(text):
     try:
         return int(text)
     except ValueError:
-        return float(text)
+        try:
+            return float(text)
+        except ValueError:
+            return text  # a name, such as the worst pass's
 
 PARTS_IN_UPDATE = "(in Main::Update)"
 FIXED = 8  # end_ns, dur_us, load_epoch, kind, paused, interior, x, y

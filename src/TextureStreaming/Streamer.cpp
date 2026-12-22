@@ -233,6 +233,7 @@ namespace TextureStreaming
 
 		std::atomic<std::uint64_t> g_cardBytes{ 0 }, g_driverBudgetBytes{ 0 }, g_budgetBytes{ 0 }, g_targetBytes{ 0 }, g_usedBytes{ 0 }, g_overflowBytes{ 0 }, g_otherBytes{ 0 }, g_outsideBytes{ 0 }, g_allowanceBytes{ 0 }, g_visibleBytes{ 0 };
 		std::atomic<float> g_distancePullback{ 0.0f }, g_visiblePullback{ 0.0f };
+		std::atomic<std::uint64_t> g_behind{ 0 };
 		std::atomic<std::uint64_t> g_worldChanges{ 0 };
 		std::mutex g_dumpMutex;
 		std::vector<std::pair<std::filesystem::path, std::function<void(std::size_t)>>> g_dumps;
@@ -1177,7 +1178,7 @@ namespace TextureStreaming
 				std::uint64_t bytes;  // an upgrade's: what it adds. A release's: what it frees.
 				bool visible;
 			};
-			std::uint64_t wantedBytes = 0, visibleBytes = 0;
+			std::uint64_t wantedBytes = 0, visibleBytes = 0, behind = 0;
 			std::uint64_t committed = g_residentBytes.load(std::memory_order_relaxed);  // with what is on its way
 			std::vector<Candidate> upgrades;
 			std::vector<Candidate> downgrades;
@@ -1197,8 +1198,10 @@ namespace TextureStreaming
 				// A pinned texture (a holder that keeps its first import: grass, tree LOD, the engine draw families) counts as on screen: its
 				// upgrade to the full window loads whatever the allowance says, as a visible one's, or the holder would wait for it forever.
 				const bool visible = t.pinned.load(std::memory_order_relaxed) || VisibleTop(t, pullback.visible) <= DistanceTop(t, pullback.distance);
-				if (visible)
+				if (visible) {
 					visibleBytes += t.bytesFrom[wanted];
+					behind += wanted < resident ? 1u : 0u;
+				}
 
 				// What was asked for and not there yet stays asked for, unless it takes too long (the job failed or was replaced).
 				if (t.pendingTop != Policy::kNoWindow) {
@@ -1224,6 +1227,7 @@ namespace TextureStreaming
 			}
 			g_wantedBytes.store(wantedBytes, std::memory_order_relaxed);
 			g_visibleBytes.store(visibleBytes, std::memory_order_relaxed);
+			g_behind.store(behind, std::memory_order_relaxed);
 
 			const auto post = [&](Candidate& a_candidate) {
 				a_candidate.texture->pendingTop = a_candidate.top;
@@ -1625,6 +1629,7 @@ namespace TextureStreaming
 		stats.visibleBytes = g_visibleBytes.load(std::memory_order_relaxed);
 		stats.distancePullback = g_distancePullback.load(std::memory_order_relaxed);
 		stats.visiblePullback = g_visiblePullback.load(std::memory_order_relaxed);
+		stats.behind = g_behind.load(std::memory_order_relaxed);
 		return stats;
 	}
 }

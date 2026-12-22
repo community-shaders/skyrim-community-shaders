@@ -8,6 +8,8 @@
 #include <Resources/RangePool.h>
 
 #include <chrono>
+#include <map>
+#include <set>
 
 #define XXH_INLINE_ALL
 #include <xxhash.h>
@@ -134,6 +136,31 @@ namespace RenderGraph::Engine::Buffers::GeometryHistory
 		auto& ledger = Get();
 		const auto it = ledger.records.find(a_contents);
 		return it == ledger.records.end() ? std::nullopt : std::optional(it->second);
+	}
+
+	std::vector<KindCensus> Census()
+	{
+		std::map<std::string_view, KindCensus> kinds;
+		std::set<std::pair<std::uint64_t, std::uint32_t>> seen;
+		for (const auto& [contents, record] : Get().records) {
+			const auto item = record.item.lock();
+			if (!item)
+				continue;
+			auto& kind = kinds[item->Kind()];
+			++kind.buffers;
+			kind.bytes += record.bytes;
+			if (!seen.emplace(record.checksum, record.bytes).second) {
+				++kind.copies;
+				kind.copyBytes += record.bytes;
+			}
+		}
+		std::vector<KindCensus> result;
+		for (auto& [name, kind] : kinds) {
+			kind.kind = name;
+			result.push_back(std::move(kind));
+		}
+		std::ranges::sort(result, std::greater{}, &KindCensus::bytes);
+		return result;
 	}
 
 	std::vector<Move> Moves(std::uint64_t& a_lost)

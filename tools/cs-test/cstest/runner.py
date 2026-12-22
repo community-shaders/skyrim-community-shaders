@@ -10,7 +10,7 @@ import signal
 import time
 from pathlib import Path
 
-from . import capturecutout, capturedrawn, capturesections, capturetrace, collect, cursor as cursor_mod, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
+from . import capturecutout, capturedrawn, capturesections, capturetrace, collect, cursor as cursor_mod, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref, streaming
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
 from .paths import CONFIG_DIR, DATA_DIR, DXVK_LOG_FILES, LOG_FILE, STATUS_FILE, TEST_FILE
@@ -265,7 +265,7 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
             return final, status
 
 
-def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None, cutout=None, cursor=None, sections=None, trace=None):
+def check_expectations(contract, run_dir, status, final, refs=None, bursts=None, sched=None, cpus=0, scopes=None, drawn=None, held=None, cutout=None, cursor=None, sections=None, trace=None, streamed=None):
     """The harness's own checks, after a passed run: the CPUs CS's scheduler sized itself for (cpus: the run's affinity, else
     the machine's), shots on disk, forbidden and required log lines, the milestone reached, the graph frames, the reference shots (refs,
     from shotref.check_run), the bursts (from flicker.check_run), the capture's drawn objects (drawn, from
@@ -317,6 +317,8 @@ def check_expectations(contract, run_dir, status, final, refs=None, bursts=None,
         return Final("failed", "; ".join(cursor["failures"]) + " (harness)", "harness")
     if held and held.get("failures"):
         return Final("failed", "; ".join(held["failures"]) + " (harness)", "harness")
+    if streamed and streamed.get("failures"):
+        return Final("failed", "; ".join(streamed["failures"]) + " (harness)", "harness")
     if sched and sched.get("failures"):
         outcome = "inconclusive" if sched.get("inconclusive") else "failed"
         return Final(outcome, "; ".join(sched["failures"]) + (" while other processes saturated the CPUs" if outcome == "inconclusive" else "")
@@ -749,6 +751,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             log(text_line)
     drawn = capturedrawn.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     held = holders_mod.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
+    streamed = streaming.check_run(harness, run_dir, LOG_FILE) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     cutout = capturecutout.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     sections = capturesections.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
     trace = capturetrace.check_run(harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False, "failures": []}
@@ -762,7 +765,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     sched = census_result(run_dir, harness, cpu, log) if watch.census else None
     watch.census = None
     if not harness.get("cs_off"):
-        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes, drawn, held, cutout, cursor, sections, trace)
+        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0, scopes, drawn, held, cutout, cursor, sections, trace, streamed)
     scan = collect.scan_log(run_dir / LOG_FILE)
     fault = ((status or {}).get("fault") or {}).get("address") or scan["fault_address"]
     shots = collect.shots_in(run_dir)
@@ -788,6 +791,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         line += f" ({capturecutout.text(cutout)})"
     if holders_mod.text(held):
         line += f" ({holders_mod.text(held)})"
+    if streaming.text(streamed):
+        line += f" ({streaming.text(streamed)})"
     asked = str(contract["env"].get("ORG_GPU_LEDGER", "0")) != "0"
     # A run that ends before the game has a device (list-switches) logs nothing about the ledger, whatever the build.
     had_device = {"main-menu", "world-ready"} & set((status or {}).get("milestones") or {})
@@ -827,6 +832,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "capture_trace": trace,
         "cursor": cursor,
         "holders": held,
+        "streaming": streamed,
         "detectors": detected,
         "gpu_ledger": ledger,
         "first_error": scan["first_error"] or (status or {}).get("last_error", ""),

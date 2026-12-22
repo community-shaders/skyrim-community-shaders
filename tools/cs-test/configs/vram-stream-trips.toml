@@ -1,0 +1,299 @@
+# Texture streaming over a session on a 6 GB card: Whiterun, a short flight away over 60 cells and back by coc, Riverwood,
+# Dragonsreach, the main menu, the save loaded again and Whiterun once more. A sample (dclf:tex-stats) and a texture dump once use has
+# settled at each place. expect.streaming fails the run when use stays over the target at a place, a texture on screen stays
+# coarser than asked for, or the two later visits to Whiterun are drawn coarser than the first. An 8 GB card:
+# --set org.local_budget_mib=7168 --set cs.vram_budget_mib=7168. Compose it with a mode: native-vulkan+vram-stream-trips.
+extends = ["base"]
+
+[run]
+timeout_s = 480
+
+[env]
+CS_AB_PROBE = "1"
+
+[cs]
+vram_debug = true
+vram_budget_mib = 5376
+
+[org]
+vram_source = "org"
+local_budget_mib = 5376
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "whiterun-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=whiterun-1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "whiterun-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "fly-start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fly"
+arg = "1:9000:1500:random:1:1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 120
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+wait = "vram-settled"
+do = "mark"
+arg = "fly-rest"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=fly-rest"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "whiterun-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=whiterun-2"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "whiterun-2"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "riverwood"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=riverwood"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "quit-to-menu"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "mark"
+arg = "menu"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "load"
+arg = "recent"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "whiterun-3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-dump=whiterun-3"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "whiterun-3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["whiterun-1", "whiterun-2", "whiterun-3"]
+
+[expect.streaming]
+settled = [1, 2, 3, 4, 5, 6]
+max_over = 64
+max_spilled = 32
+returns = [[1, 3], [1, 6]]
+max_behind = 16                 # characters come into view and turn around

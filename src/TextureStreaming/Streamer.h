@@ -216,6 +216,7 @@ namespace TextureStreaming
 		std::uint64_t visibleBytes = 0;       // of the wanted bytes, what is on screen asked for
 		float distancePullback = 0.0f;        // in mips
 		float visiblePullback = 0.0f;
+		std::uint64_t behind = 0;  // textures on screen whose window is coarser than the one asked for
 	};
 	Stats GetStats();
 

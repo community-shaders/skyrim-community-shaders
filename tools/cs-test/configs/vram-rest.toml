@@ -1,0 +1,100 @@
+# The free space the allocator's blocks keep after a cell change: Whiterun, then Dragonsreach, which drops most of the streamed
+# windows. A vram-json dump once the windows stay put, and another after the mover (ORG's Mover) had time to empty blocks.
+# tools/cs-test/vramfloor.py --reconciliation prints both; "Allocator slack" should fall from the first to the second.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_AB_PROBE = "1"
+
+[cs]
+vram_debug = true
+
+[org]
+vram_source = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "Whiterun"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "Whiterun"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+wait = "vram-settled"
+do = "mark"
+arg = "settled"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "mark"
+arg = "rested"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "holders-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["Whiterun"]

@@ -119,6 +119,8 @@ namespace SceneRenderer
 		 * reads video memory about three times faster than host memory, and the job writes either equally fast.
 		 */
 		constexpr auto kStagingMemory = org::FrameArena::OversizeMemory::Arena;
+		/** @brief The largest scatter staging area kStagingMemory holds. A larger one is in host memory. */
+		constexpr std::uint64_t kVideoStagingBytes = 4 * FrameValuesScatter::kStagingPartBytes;
 
 		/** @brief A staging area's regions in order (FrameValues::Impl::AcquireParts), kept alive by the area's holder. */
 		using StagingParts = std::vector<const org::FrameArena::Region*>;
