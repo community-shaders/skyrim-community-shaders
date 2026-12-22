@@ -10,6 +10,9 @@
 
 namespace
 {
+	// TestMode::Broken: how far off the ground of every fourth page is, in world units.
+	constexpr float kBrokenShift = 1024.0f;
+
 	std::atomic<std::uint32_t> g_scenes{ 0 };  // captures queued for the lane or read by it
 
 	[[maybe_unused]] const bool g_sceneHolders = Snapshot::Holders::Register({ .name = "ExtendedMaterials.TerrainPages.Scenes",
@@ -63,7 +66,7 @@ void TerrainPages::BeginFrame(const std::vector<std::pair<std::int32_t, std::int
 	// Without land there is nothing to page, and the lane has cleared its state once it saw the change.
 	if (!worldSpace && !changed)
 		return;
-	states.Post(std::make_unique<State>(view, a_landCells, a_contentKey * 31 + resets.load(std::memory_order_relaxed), mode != TestMode::Direct));
+	states.Post(std::make_unique<State>(view, a_landCells, a_contentKey * 31 + resets.load(std::memory_order_relaxed), mode != TestMode::Direct, mode == TestMode::Broken));
 	(void)lane->Notify();
 }
 
@@ -99,14 +102,13 @@ ORGTerrainVT::Work TerrainPages::TakeWork()
 	Done done;
 	if (current) {
 		for (std::uint32_t i = 0; i < plan->pages.size(); ++i) {
-			const auto& [page, land] = plan->pages[i];
+			const auto& [page, rect, land] = plan->pages[i];
 			if (land && !landDrawn)
 				continue;
 			auto* entry = plan->table ? plan->table->TableEntry(page.mip, TerrainVT::EntryX(page), TerrainVT::EntryY(page)) : nullptr;
 			if (!entry)
 				RenderGraph::Fatal(ORGTerrainVT::kName, "a planned page's table slice is not staged");
-			*entry = TerrainVT::Entry(page) ^ (mode == TestMode::Broken && ((page.x + page.y) & 3) == 0 ? 1u : 0u);
-			const auto rect = page.RectWithBorder();
+			*entry = TerrainVT::Entry(page);
 			work.bakes.push_back({ static_cast<float>(rect.minX), static_cast<float>(rect.minY), static_cast<float>(rect.maxX - rect.minX), page.tileX, page.tileY, i, land });
 			done.baked |= 1u << i;
 		}
@@ -132,7 +134,7 @@ void TerrainPages::Finish(const Done& a_done)
 {
 	outstanding = false;
 	for (std::uint32_t i = 0; i < planned.size(); ++i) {
-		const auto& [page, land] = planned[i];
+		const auto& [page, rect, land] = planned[i];
 		if (!((a_done.baked >> i) & 1))
 			continue;
 		// The quads are now those of the scene that drew the land, so land that left it meanwhile makes the page incomplete.
@@ -189,8 +191,14 @@ void TerrainPages::Run()
 	auto next = std::make_unique<Plan>();
 	next->world = laneWorld;
 	if (state.pages && state.view.worldSpace)
-		for (const auto& page : bake.TakeGraphPages(residency, float2(state.view.eye.x, state.view.eye.y), state.landCells, state.contentKey))
-			next->pages.push_back({ page, bake.GraphQuadsUnder(page) });
+		for (const auto& page : bake.TakeGraphPages(residency, float2(state.view.eye.x, state.view.eye.y), state.landCells, state.contentKey)) {
+			auto rect = page.RectWithBorder();
+			if (state.broken && ((page.x + page.y) & 3) == 0) {
+				rect.minX += kBrokenShift;
+				rect.maxX += kBrokenShift;
+			}
+			next->pages.push_back({ page, rect, bake.GraphQuadsUnder(page) });
+		}
 	residency.FlushPageTable();
 	next->content = contentWrites.Stage();
 	next->table = tableWrites.Stage();

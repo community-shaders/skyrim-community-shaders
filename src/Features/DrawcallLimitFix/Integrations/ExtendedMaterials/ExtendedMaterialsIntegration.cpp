@@ -97,9 +97,8 @@ namespace DCLF::Integrations::ExtendedMaterials
 		 * @brief The page's camera: orthographic, straight down, with the page's minimum corner at the tile's first texel in both
 		 * axes, as TerrainVTLodBake.ps.hlsl maps texels.
 		 */
-		ShadowCameras::Camera PageCamera(const TerrainVT::Page& a_page)
+		ShadowCameras::Camera PageCamera(const TerrainVT::WorldRect& rect)
 		{
-			const auto rect = a_page.RectWithBorder();
 			ShadowCameras::Camera camera;
 			auto& view = camera.view;
 			view[0] = view[5] = view[10] = view[15] = 1.0f;
@@ -169,7 +168,7 @@ namespace DCLF::Integrations::ExtendedMaterials
 			for (std::uint32_t i = 0; i < std::min<std::size_t>(plan->pages.size(), kFaces); ++i) {
 				if (!plan->pages[i].land)
 					continue;
-				const auto camera = PageCamera(plan->pages[i].page);
+				const auto camera = PageCamera(plan->pages[i].rect);
 				Draws::PerFrameBlock(camera, Draws::FrameBlockNow(), false, nullptr, blocks[i].data());
 				const auto* floats = reinterpret_cast<const float*>(blocks[i].data());
 				auto& face = faces[i];

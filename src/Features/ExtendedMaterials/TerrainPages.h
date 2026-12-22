@@ -43,6 +43,7 @@ public:
 	struct PlannedPage
 	{
 		TerrainVT::Page page;
+		TerrainVT::WorldRect rect;  // the ground baked into its tile, border included
 		bool land = false;  // loaded land reaches into it
 	};
 	struct Plan
@@ -74,7 +75,7 @@ public:
 	{
 		Pages,
 		Direct,  // no pages: all land blends its layers itself
-		Broken,  // some pages show another page's tile
+		Broken,  // some pages hold other ground
 	};
 	void SetTestMode(TestMode a_mode) { testMode.store(a_mode, std::memory_order_relaxed); }
 
@@ -85,6 +86,7 @@ private:
 		std::vector<std::pair<std::int32_t, std::int32_t>> landCells;
 		std::uint64_t contentKey = 0;
 		bool pages = true;
+		bool broken = false;  // TestMode::Broken
 	};
 	struct Feedback
 	{
