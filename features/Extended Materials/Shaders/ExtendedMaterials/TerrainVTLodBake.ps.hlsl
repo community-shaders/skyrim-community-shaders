@@ -1,5 +1,5 @@
-// Terrain RVT bake of LOD land: blends the LAND layers (C++: LodTerrain) into a page's scratch tile, in the
-// layer diffuse's own encoding. Albedo alpha is coverage: 0 where no LAND data is loaded.
+// Terrain RVT bake of LOD land: blends the LAND layers (C++: LodTerrain) into a page's scratch tile, encoded
+// as loaded land bakes it (TerrainVT::EncodeAlbedo). Albedo alpha is coverage: 0 where no LAND data is loaded.
 // LodTerrainData: ExtendedMaterialsLodTerrain.hlsli. LodTerrainPalette (t28): slice 2p diffuse, 2p + 1 normal (gloss in alpha) of palette entry p.
 // Texel rows grow with world y. Targets as TerrainVTBakePS: a texel with a TruePBR layer (LodTerrainPbr) is encoded as
 // TruePBR land bakes, else as legacy land with RMAOS defaults.
@@ -9,6 +9,7 @@
 #define EM_LOD_TERRAIN_PALETTE_TEXELS 256.0
 #define EM_VT_BAKE_TILE 144.0
 
+#include "Common/ColorManagement.hlsli"
 #include "Common/Random.hlsli"
 #include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
 #include "ExtendedMaterials/ExtendedMaterialsTerrainBlend.hlsli"
@@ -136,6 +137,8 @@ PSOut TerrainVTLodBakePS(VSOut input)
 				// roughness 1 - gloss and no specular.
 				rmaosLayers[layer] = LodTerrainPbr[slice];
 				pbrLayers[layer] = any(rmaosLayers[layer] != 0.0);
+				// Working space, as loaded land blends: the palette holds a TruePBR diffuse display-encoded.
+				diffuse[layer].rgb = pbrLayers[layer] ? Color::LinearSRGBToWorking(TerrainVT::DecodeAlbedo(diffuse[layer].rgb)) : ColorManagement::DiffuseToWorking(diffuse[layer].rgb);
 				if (pbrLayers[layer]) {
 					const float2 xy = normals[layer].xy * 2.0 - 1.0;
 					normals[layer].z = sqrt(saturate(1.0 - dot(xy, xy))) * 0.5 + 0.5;
@@ -176,7 +179,7 @@ PSOut TerrainVTLodBakePS(VSOut input)
 		{
 			// As loaded terrain: the vertex colour normalized by its largest channel.
 			vertexColor /= max(max(max(vertexColor.x, vertexColor.y), vertexColor.z), 1e-6);
-			o.albedo = float4(blended / total * vertexColor, 1);
+			o.albedo = float4(TerrainVT::EncodeAlbedo(blended / total * ColorManagement::SRGBToWorking(vertexColor)), 1);
 			// The layers' heights at HeightScale 1, as the loaded bake stores them (LandscapeHeightWeights).
 			o.height = TerrainVT::EncodeHeight(height / total);
 			// Toksvig, as TerrainVTBakePS: the averaged normal's shortening widens the highlight.
