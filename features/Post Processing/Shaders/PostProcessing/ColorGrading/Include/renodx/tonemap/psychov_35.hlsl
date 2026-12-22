@@ -403,8 +403,9 @@ namespace renodx
 						float target_y = shadows > 1.f ? graded_y * (1.f - anchor_yf * anchor_yf) + anchor_yf * anchor_yf * anchor_yf * pow(ratio, 2.f - shadows) : graded_y * (1.f + anchor_yf * anchor_yf) - anchor_yf * anchor_yf * anchor_yf * pow(ratio, shadows);
 						graded_y = lerp(graded_y, target_y, blend);
 					}
+					// Local change: floor graded_y, shadows < 1 drives deep shadows negative.
 					if (input_yf != 0.f)
-						input_lms *= graded_y / input_yf;
+						input_lms *= max(graded_y, 0.f) / input_yf;
 				}
 				// Purity grading retains adaptation-relative physiological Yf. It is a
 				// user control, not an implicit source-boundary contraction.
