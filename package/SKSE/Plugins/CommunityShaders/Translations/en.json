@@ -1489,7 +1489,6 @@
     "feature.extended_materials.key_feature_5": "Height-based texture blending",
     "feature.extended_materials.name": "Extended Materials",
     "feature.extended_materials.parallax": "Parallax",
-    "feature.extended_materials.projected_multilayer_unavailable": "Multilayer parallax under projected materials such as snow is not available in this rendering mode yet.",
     "feature.extended_materials.terrain_vt": "Terrain Virtual Texture",
     "feature.extended_materials.vt_bakes": "Bakes: %u taken, %u finished, %u incomplete, %u skipped, %u allocation failures",
     "feature.extended_materials.vt_cells": "Loaded-cell changes: %u, LOD cell uploads: %u",

@@ -916,8 +916,9 @@ struct PS_OUTPUT
 
 #ifdef PSHADER
 
-// The graph renderer binds no inner layer beside the projected textures, so it keeps the layer without a projection.
-#	if defined(EXTENDED_MATERIALS) && defined(MULTI_LAYER_PARALLAX) && defined(PROJECTED_UV) && !defined(DCLF_BINDLESS) && !defined(CS_ORG_BINDLESS)
+// The menus' models bind no inner layer beside the projected textures, so they keep the layer without a projection. In the world a
+// material object's projection is a placed static's.
+#	if defined(EXTENDED_MATERIALS) && defined(MULTI_LAYER_PARALLAX) && defined(PROJECTED_UV) && !defined(LIGHTING_ORG)
 #		define PROJECTED_MLP
 #	endif
 
@@ -1288,7 +1289,7 @@ Texture2D<float4> TexRMAOSSampler : register(t5);
 Texture2D<float4> TexGlowSampler : register(t6);
 
 #		if defined(PROJECTED_MLP)
-Texture2D<float4> TexLayerSampler : register(t7);  // ExtendedMaterials::SetupMaterial
+Texture2D<float4> TexLayerSampler : register(t7);  // ExtendedMaterials::SetupMaterial, Integrations/ExtendedMaterials/ProjectedMultilayer.cpp
 Texture2D<float4> TexProjNormalSampler : register(t8);
 #		elif defined(MULTI_LAYER_PARALLAX)
 Texture2D<float4> TexLayerSampler : register(t8);

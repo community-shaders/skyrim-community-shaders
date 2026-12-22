@@ -81,7 +81,7 @@ namespace
 
 void ExtendedMaterials::GenerateShaderPermutations(RE::BSShader* shader)
 {
-	if (shader->shaderType != RE::BSShader::Type::Lighting || RenderGraph::Engine::GraphMode())
+	if (shader->shaderType != RE::BSShader::Type::Lighting)
 		return;
 
 	// Single-pass MATO uses the projected-UV vertex layout, with or without vertex colors.
@@ -153,9 +153,6 @@ void ExtendedMaterials::DrawSettings()
 							  "Enables cheap soft shadows when using parallax. "
 							  "This applies to all directional and point lights. "));
 	}
-
-	if (RenderGraph::Engine::GraphMode())
-		Util::Text::WrappedDisabled("%s", T(TKEY("projected_multilayer_unavailable"), "Multilayer parallax under projected materials such as snow is not available in this rendering mode yet."));
 }
 
 void ExtendedMaterials::DrawDebugSection()
@@ -196,7 +193,7 @@ void ExtendedMaterials::RestoreDefaultSettings()
 
 void ExtendedMaterials::PostPostLoad()
 {
-	// Projected multilayer materials are combined only by the engine's own draws; the graph renderer keeps the layer alone.
+	// The graph renderer binds the layer from its own material records.
 	if (!RenderGraph::Engine::GraphMode()) {
 		stl::write_vfunc<0x2, SetupTechnique>(RE::VTABLE_BSLightingShader[0]);
 		stl::write_vfunc<0x4, SetupMaterial>(RE::VTABLE_BSLightingShader[0]);
