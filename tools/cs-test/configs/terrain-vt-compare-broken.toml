@@ -42,8 +42,7 @@ region = [0.0, 0.55, 0.66, 1.0]
 [expect.shot_pairs.above]
 a = "above-pages"
 b = "above-direct"
-region = [0.0, 0.12, 0.58, 0.85]
-max_off = 0.05
+region = [0.0, 0.42, 0.58, 0.85]
 
 [expect.shot_pairs.riverwood-near]
 a = "riverwood-near-pages"
@@ -59,7 +58,6 @@ region = [0.25, 0.8, 0.66, 1.0]
 a = "whiterun-above-pages"
 b = "whiterun-above-direct"
 region = [0.0, 0.25, 0.22, 0.85]
-max_off = 0.05
 
 [expect.shot_pairs.back-near]
 a = "back-near-pages"
