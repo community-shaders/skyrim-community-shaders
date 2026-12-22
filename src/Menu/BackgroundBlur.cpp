@@ -699,8 +699,8 @@ namespace BackgroundBlur
 				continue;
 			}
 
-			// Skip Performance Overlay window (no blur)
-			if (window->Name && std::string_view(window->Name).ends_with(PerformanceOverlay::kWindowId)) {
+			// Skip the Performance Overlay windows (no blur)
+			if (window->Name && (std::string_view(window->Name).ends_with(PerformanceOverlay::kWindowId) || std::string_view(window->Name).ends_with(PerformanceOverlay::kStyledWindowId))) {
 				continue;
 			}
 

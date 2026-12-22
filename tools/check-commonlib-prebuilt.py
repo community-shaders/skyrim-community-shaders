@@ -55,7 +55,10 @@ def spdlog_mismatch(ours, theirs):
     )
 
 
-GIT_REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+GIT_REPOSITORY_VARIABLES = (
+    "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
 
 
 def git_env():
@@ -69,6 +72,7 @@ def git(*args, cwd=SUBMODULE):
 
 
 UNKNOWN = object()
+NO_HEAD = object()
 RELEASE_TAG = re.compile(r"^v[0-9]")
 
 
@@ -79,13 +83,13 @@ def tree_is_dirty(cwd=SUBMODULE):
 
 
 def release_tag_at_head():
-    """Return a release tag at the submodule's HEAD, None when there is none, or UNKNOWN when it cannot be determined."""
+    """Return a release tag at the submodule's HEAD, None when there is none, NO_HEAD for an invalid checkout or UNKNOWN if offline."""
     code, tag = git("describe", "--tags", "--exact-match")
     if code == 0 and RELEASE_TAG.match(tag):
         return tag
     code, head = git("rev-parse", "HEAD")
     if code != 0:
-        return None
+        return NO_HEAD
     code, refs = git("ls-remote", "--tags", "origin")
     if code != 0:
         return UNKNOWN
@@ -109,6 +113,14 @@ def main():
     if mismatch:
         errors.append(mismatch)
 
+    # A source archive inside another checkout inherits the parent repository.
+    code, prefix = git("rev-parse", "--show-prefix", cwd=SUBMODULE)
+    if code or prefix:
+        errors.append("Cannot verify CommonLib. Initialise extern/CommonLibSSE-NG as a submodule.")
+        for error in errors:
+            print(f"::error::{error}")
+        return 1
+
     dirty = tree_is_dirty()
     if dirty is UNKNOWN:
         errors.append("git status failed in extern/CommonLibSSE-NG, so local changes cannot be ruled out. Run it there to see why.")
@@ -119,7 +131,9 @@ def main():
         )
 
     tag = release_tag_at_head()
-    if tag is UNKNOWN:
+    if tag is NO_HEAD:
+        errors.append("Cannot resolve HEAD in extern/CommonLibSSE-NG. Check the submodule checkout.")
+    elif tag is UNKNOWN:
         print("::warning::Could not determine the CommonLib submodule's release tag (no network?); skipping the tag check.")
     elif tag is None:
         errors.append(
@@ -129,7 +143,7 @@ def main():
 
     for error in errors:
         print(f"::error::{error}")
-    if not errors:
+    if not errors and tag is not UNKNOWN:
         print(f"CommonLib prebuilt prerequisites hold (tag {tag}).")
     return 1 if errors else 0
 

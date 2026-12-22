@@ -142,7 +142,8 @@ void Widget::Delete()
 
 bool Widget::HasSavedFile() const
 {
-	return std::filesystem::exists(GetSaveFilePath());
+	std::error_code ec;
+	return std::filesystem::exists(GetSaveFilePath(), ec);
 }
 
 std::optional<Widget::PackBadge> Widget::GetPackBadge() const
