@@ -103,6 +103,8 @@ namespace DCLF::Features
 			Integrations::ExtendedMaterials::kPageTableRegister,
 			Integrations::ExtendedMaterials::kLodDataRegister,
 			Integrations::ExtendedMaterials::kPoolRegister,
+			Integrations::ExtendedMaterials::kAlbedoRegister,
+			Integrations::ExtendedMaterials::kHeightRegister,
 			Integrations::ExtendedMaterials::kLodConstantsRegister,
 			Integrations::DynamicCubemaps::kReflectionsRegister,
 			Integrations::DynamicCubemaps::kEnvironmentRegister,
@@ -303,6 +305,7 @@ namespace DCLF::Features
 		constexpr std::uint32_t kFeatureObjectBits[] = {
 			Integrations::InteriorSun::kFeaturePane,
 			Integrations::InteriorSun::kFeaturePaneCaster,
+			Integrations::InteriorSun::kFeaturePaneGlow,
 			RayScene::kFeatureFading,
 			RayScene::kFeatureObjectLod,
 		};

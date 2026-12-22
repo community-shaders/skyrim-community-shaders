@@ -271,7 +271,7 @@ namespace SceneRenderer::Extensions
 	/** @brief Most Lighting object flags. Grow it before registering more. */
 	inline constexpr std::size_t kLightingObjectFlagSlots = 2;
 	/** @brief Number of feature object bit registrations. */
-	inline constexpr std::size_t kFeatureObjectBitSlots = 4;
+	inline constexpr std::size_t kFeatureObjectBitSlots = 5;
 	/** @brief Most derivePass callbacks. */
 	inline constexpr std::size_t kLightingPassDeriveSlots = 2;
 	/** @brief Pass descriptor bits 3-8, the light counts, which the engine's GetPixelTechnique drops. */
@@ -319,6 +319,8 @@ namespace SceneRenderer::Extensions
 		std::uint32_t featureBitCount = 0;
 		std::uint32_t featureBitsTaken = 0;
 		std::uint32_t sunCasterExclusions = 0;  // the feature bits that exclude sun casters
+		std::uint32_t emissiveScaleBit = 0;     // the feature bit with an emissiveScale, or 0
+		decltype(Api::FeatureObjectBit::emissiveScale) emissiveScale = nullptr;
 		std::array<Api::LightingKeyBits, kLightingKeyBitsSlots> keyBits{};
 		std::uint32_t keyBitsCount = 0;
 		LightingPassMasks passMasks{};
@@ -340,6 +342,16 @@ namespace SceneRenderer::Extensions
 	std::uint32_t LightingObjectFlagsOf(const Api::LightingJoinView& a_view);
 	/** @brief Per join. The feature object bits whose applies holds for a_view. */
 	std::uint32_t FeatureObjectBitsOf(const Api::LightingJoinView& a_view);
+	/** @brief The feature object bit whose objects' emissive colour is scaled, and its scale now. No bit without a registration. */
+	struct EmissiveScale
+	{
+		std::uint32_t bit = 0;
+		float scale = 1.0f;
+
+		float Of(std::uint32_t a_featureBits) const { return (a_featureBits & bit) ? scale : 1.0f; }
+	};
+	/** @brief Per scene walk. */
+	EmissiveScale CurrentEmissiveScale(bool a_interior);
 	/**
 	 * @brief Render thread, in a shadow commit's hooks: adds a_bits to the feature bits this frame's sun views drop casters by. Each
 	 * shadow commit starts with none.

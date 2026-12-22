@@ -1,0 +1,215 @@
+# What Extended Materials' terrain virtual texture costs and gives: the autoloaded save's meadow held still, the land from above, then
+# a short flight over new land, each with a GPU timer window ("[GpuEvents] graph window") and a telemetry phase (render-thread zones
+# CS.TerrainVT.*). Run it with the texture on, and off with --set env.CS_EMAT_TERRAIN_VT=0. Compose it with a mode:
+# native-vulkan+terrain-vt-cost.
+extends = ["base"]
+
+[run]
+timing = true
+exclusive = true
+timeout_s = 420
+
+[game]
+uncapped = true
+
+[env]
+CS_EMAT_TERRAIN_VT = "1"
+CS_GPU_EVENT_TIMERS = "1000000"
+
+[features]
+ExtendedMaterials = true
+
+[saved_settings."Extended Materials"]
+EnableTerrain = 1
+
+[expect]
+reach = "world-ready"
+
+[[steps]]
+at = "world-ready"
+frames = 5
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 10"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "shot"
+arg = "still"
+wait = "elapsed"
+wait_s = 8
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "telemetry"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "-"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "telemetry"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 6000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 35"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "shot"
+arg = "above"
+wait = "elapsed"
+wait_s = 8
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "telemetry"
+arg = "above"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "above"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "-"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "telemetry"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "telemetry"
+arg = "fly"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "fly"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "fly"
+arg = "1:4000:1200:random:1:2:for=15"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "-"
+wait = "signal:1"
+wait_s = 120
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "telemetry"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "shot"
+arg = "landed"
+
+# What the texture holds: its pool, palette and LOD data by name.
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"

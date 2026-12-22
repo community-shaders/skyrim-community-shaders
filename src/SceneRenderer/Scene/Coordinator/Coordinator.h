@@ -21,6 +21,7 @@
 #include "SceneRenderer/Api/Reports.h"
 #include "SceneRenderer/EngineAccess/Capture/ChangeOrder.h"
 #include "SceneRenderer/Extensions/CoordinatorComponents.h"
+#include "SceneRenderer/Extensions/ObjectContributors.h"
 #include "SceneRenderer/Gpu/MovedBuffers.h"
 #include "SceneRenderer/Scene/Coordinator/MaterialBindings.h"
 #include "SceneRenderer/Scene/Coordinator/RefusedNames.h"

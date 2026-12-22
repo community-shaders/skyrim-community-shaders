@@ -17,10 +17,13 @@ using namespace StreamlineDetail;
 
 namespace
 {
-	bool ReconcileFgFeatureLoad(sl::Feature a_feature, std::atomic<bool>& a_desired, std::atomic<bool>& a_current)
+	bool ReconcileFgFeatureLoad(sl::Feature a_feature, std::atomic<bool>& a_desired, std::atomic<bool>& a_current, bool a_mayLoad)
 	{
 		const bool want = a_desired.load(std::memory_order_acquire);
 		if (want == a_current.load(std::memory_order_acquire))
+			return true;
+		// The next swap chain is not made for this feature. The request that wants it loads it.
+		if (want && !a_mayLoad)
 			return true;
 		if (!g_sl.slSetFeatureLoaded)
 			return false;
@@ -49,7 +52,7 @@ namespace
 	}
 
 	// Runs between the swap chain's destruction and creation.
-	bool SwapchainTornDown()
+	bool SwapchainTornDown(std::optional<FrameGen::Method> a_madeFor)
 	{
 		// Per-swapchain options are invalid after teardown.
 		g_sl.dlssgModeCached = false;
@@ -70,9 +73,9 @@ namespace
 		}
 
 		const bool dlssgReconciled = ReconcileFgFeatureLoad(
-			sl::kFeatureDLSS_G, g_dlssgDesiredLoaded, g_dlssgCurrentlyLoaded);
+			sl::kFeatureDLSS_G, g_dlssgDesiredLoaded, g_dlssgCurrentlyLoaded, a_madeFor.value_or(FrameGen::Method::kDLSSG) == FrameGen::Method::kDLSSG);
 		const bool fsrfgReconciled = ReconcileFgFeatureLoad(
-			sl::kFeatureFSR_G, g_fsrfgDesiredLoaded, g_fsrfgCurrentlyLoaded);
+			sl::kFeatureFSR_G, g_fsrfgDesiredLoaded, g_fsrfgCurrentlyLoaded, a_madeFor.value_or(FrameGen::Method::kFSR) == FrameGen::Method::kFSR);
 		return dlssgReconciled && fsrfgReconciled;
 	}
 }
@@ -854,9 +857,9 @@ bool Streamline::EnsureDLSSGPresentTag()
 	return g_sl.dlssgTaggedThisFrame;
 }
 
-bool Streamline::CompleteSwapchainTeardown()
+bool Streamline::CompleteSwapchainTeardown(std::optional<FrameGen::Method> a_madeFor)
 {
-	return SwapchainTornDown();
+	return SwapchainTornDown(a_madeFor);
 }
 
 void Streamline::TurnDLSSGOffBeforeSwapchainChange()

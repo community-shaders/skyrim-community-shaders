@@ -21,10 +21,10 @@ namespace SceneRenderer
 	/**
 	 * @brief The executor shader compiles and pipeline builds run on. Tasks queue without bound. Stages and pipeline builds run
 	 * on the preparation pool, at most BuildWidth() at once, because a compile can block in DXC for seconds and the frame's jobs
-	 * need the other workers. Every kind also runs on the scheduler's Background jobs, as many at once as it allows less the
-	 * frame-critical jobs' workers: every worker while no world frame renders, while a load hold keeps the world off screen and
-	 * while play's builds are queued (GetForegroundBuildProgress), else a quarter of them. Nothing waits for these tasks. A stale
-	 * result is ignored by its generation.
+	 * need the other workers. Every kind also runs on the scheduler's Background jobs, as many at once as it allows, less the
+	 * frame-critical jobs' workers and the preparation pool's builds: every worker while no world frame renders, while a load
+	 * hold keeps the world off screen and while play's builds are queued (GetForegroundBuildProgress), else a quarter of them.
+	 * Nothing waits for these tasks. A stale result is ignored by its generation.
 	 */
 	std::function<bool(std::function<void()>)> BuildSubmitter(BuildKind a_kind = BuildKind::Pipeline);
 

@@ -28,6 +28,13 @@ namespace FrameGen
 		/** @brief Reconciles the active frame-generation method. */
 		void Reconcile();
 
+		/**
+		 * @brief Native, once at the end of setup: asks for the selected method's presentation before the first frame revision, so that
+		 * revision's one swap chain replacement also carries HDR's colour space and the plugins' load changes. Does nothing when the
+		 * method cannot be known yet; Reconcile then switches in a frame.
+		 */
+		void RequestStartupPresentation();
+
 		/** @brief Enables DLSS-G after its load transition has settled. */
 		void EngageDLSSG();
 		/** @brief Records a present-time fault teardown already requested by the host. */

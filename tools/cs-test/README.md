@@ -150,6 +150,7 @@ The shipped configs:
 | `llf-local-shadows` | Light Limit Fix's local light shadows on (`saved_settings`) in Dragonsreach, then the cache's resolution, slot count and toggle changed mid-session, a shot after each. In graph modes the cache follows DCLF's shadow views, which the caster rotation orders; compose it, `guest+llf-local-shadows`, `native-vulkan+llf-local-shadows`, `d3d11+llf-local-shadows` |
 | `llf-shadow-rotation` | Light Limit Fix's caster rotation with more shadow lights in view than four: Dragonsreach with nine shadow-casting fire lights placed at a light mod's braziers (`player.placeatme 77fce`), a turn across the hall in a DCLF capture (`portals/local-shadows.csv`, `portals/shadow-picks.csv`) and three shots; a light on screen 300 frames with no cached map logs `without a cached map`, which fails the run; compose it, `native-vulkan+llf-shadow-rotation`, `native-d3d12+llf-shadow-rotation`, `guest+llf-shadow-rotation`, `d3d11+llf-shadow-rotation` |
 | `interior-sun-windows` | Interior Sun's sun through mapped windows (`CS_INTERIOR_SUN_WINDOWS=1`, off by default): Dragonsreach at 13:00 in clear weather with a window rule for `wrwindows01.dds` (data folder `isw-dragonsreach`), shots of the hall and of the wall the sun reaches, with their shadow masks, and one outside; fails unless the window entry maps draw on at least 200 frames (`cs.interior-sun.window-entries`); compose it, `native-vulkan+interior-sun-windows`, `native-d3d12+interior-sun-windows`, `guest+interior-sun-windows`, `d3d11+interior-sun-windows` |
+| `interior-sun-windows-cost` | What Interior Sun's mapped windows cost and whether they hold still: GPU timer window and telemetry at the wall the sun lights, a memory dump inside and one outdoors, then pans and a walk under FlickerScope; a timing run. Off: `--set 'env.CS_INTERIOR_SUN_WINDOWS="0"'`, smaller cascades: `--set 'prefs_ini.Display={"iSize W"=1920,"iSize H"=1080,iShadowMapResolution=2048}'` |
 | `llf-slots-live` | Light Limit Fix's local shadow slot count changed live in Dragonsreach (8, 32, then 4 and 24 two frames apart, then 16), a shot when each revision is adopted (`await = "adopted"`) and one later: a new slice count switches in with graphs built for it (ORG array-size versions); compose it, `native-vulkan+llf-slots-live`, `native-d3d12+llf-slots-live`, `guest+llf-slots-live` |
 | `llf-local-shadows-fog` | Exponential Height Fog's volumetric fog with Light Limit Fix's local shadow cache in Dragonsreach, two shots; compose it, `guest+llf-local-shadows-fog`, `native-vulkan+llf-local-shadows-fog` |
 | `llf-parity` | Light Limit Fix's graph culling compared with D3D11's every 300 frames (`[ORG] LLF parity` lines); guest only; compose it, `guest+upscalers+llf-parity` |
@@ -224,6 +225,9 @@ The shipped configs:
 | `gpu-block` | Exponential Height Fog's toggles, View Atmosphere's grid, Terrain Blending's Enabled and Screen Space Shadows' Enable changed mid-session (`setting` steps), a shot on the adopting frame (`await = "adopted"`) and one on the next: the GPU settings blocks read the adopted values, so constants and the frame's shape switch together and each pair of shots agrees; compose it, `native-vulkan+gpu-block` |
 | `volumetric-shadows` | coc into Dragonsreach and back out to Whiterun: Volumetric Shadows' client, registered once by a frame revision, stays as it is across the interior's shut gate; compose it, `native-vulkan+volumetric-shadows` |
 | `emat-terrain-vt` | Extended Materials' terrain virtual texture (`CS_EMAT_TERRAIN_VT=1`, off by default): from above, four headings and the ground at the player's feet, each requesting new pages; the port's health line every 600 frames with land logs an error when no feedback came back, no page baked, none baked with loaded land or no draw sampled the texture, which fails the run; compose it, `native-vulkan+emat-terrain-vt`, `native-d3d12+emat-terrain-vt`, `guest+emat-terrain-vt`, `d3d11+emat-terrain-vt` for the reference shots |
+| `terrain-vt-compare` | The same land drawn through the terrain virtual texture's pages and blended directly, near, flat, from above, after a load of other cells and in Whiterun's own worldspace: each pair must match (`expect.shot_pairs`); compose it, `native-vulkan+terrain-vt-compare` |
+| `terrain-vt-compare-broken` | The same with the wrong ground in every fourth page: it must fail |
+| `terrain-vt-cost` | What the terrain virtual texture costs: GPU timer windows and render-thread zones standing, from above and in a short flight; a timing run. Off: `--set 'env.CS_EMAT_TERRAIN_VT="0"'` |
 | `cloud-shadows` | Cloud Shadows under a forced storm, its opacity changed and back, then a coc into Dragonsreach and back: the occlusion copy's client, registered once by a frame revision, stays as it is; compose it, `native-vulkan+cloud-shadows` |
 | `sky-cold-programs` | the save outside Whiterun with `CS_DCLF_PROGRAM_MANIFEST=0`, so the sky's programs build at their first draws in the load's first world frames; the load hold waits for them, and there is no `frame tap error`; compose it, `native-vulkan+sky-cold-programs` |
 
@@ -494,6 +498,22 @@ min_open = 50           # the fewest in view, so a camera looking elsewhere fail
 - Guest captures have no slot table (`shadows/slots.txt`), so the check is skipped there and the summary says so.
 - The summary adds `capture: <missing> of <in view> in view undrawn`, and `result.json`'s `capture_drawn` has the counts and
   up to five missing slots.
+
+### Shots that must match
+
+`expect.shot_pairs` fails a passed run when two of its shots that must show the same picture do not: one view drawn two ways,
+switched with a test command in between. The region is cut into 24-pixel cells, and the pair fails when more than `max_off`
+of them (default 0.02) moved by more than `cell_off` (default 12, of 255) in a channel's mean, or when the region's mean moved by
+more than `max_mean` (default 4). `min_off` turns it around, for a pair that must differ.
+`exposure = true` first scales each channel of the second shot to the first one's mean in the region, for a pair whose surroundings
+change the eye adaptation:
+
+```toml
+[expect.shot_pairs.near]
+a = "near-pages"
+b = "near-direct"
+region = [0.0, 0.5, 1.0, 1.0]  # left, top, right, bottom as shares of the picture
+```
 
 ### Cut-out objects in a capture
 

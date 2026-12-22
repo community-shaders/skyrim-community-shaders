@@ -1,7 +1,7 @@
 #pragma once
 
-// Interior Sun's window entry maps on the render graph: one R32F map per sun cascade, written in the shadow epoch before the
-// cascades' casters, then read by the colour pass's Lighting as frame textures t34, t40 and t41 (Common/WindowShadow.hlsli). The shadow
+// Interior Sun's window entry maps on the render graph: one map per sun cascade at half its size
+// (R16_UNORM), written in the shadow epoch before the cascades' casters, then read by the colour pass's Lighting as frame textures t34, t40 and t41 (Common/WindowShadow.hlsli). The shadow
 // commit lists the frame's panes and its sun cascade views; two passes draw the panes into each map with its cascade's own view
 // block, then set the cascade's depth from the map, so the casters only add shadow where a window is open. The maps exist only
 // while the cell is an interior with the sun and panes (Vars::InteriorSunWindows); elsewhere they are one texel.

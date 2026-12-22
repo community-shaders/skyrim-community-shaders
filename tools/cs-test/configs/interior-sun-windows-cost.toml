@@ -1,0 +1,263 @@
+# Interior Sun's mapped windows in Dragonsreach (interior-sun-windows' cell and test rule): what they cost and whether they hold still. The wall the
+# sun lights, held still with a GPU timer window ("[GpuEvents] graph window") and a telemetry phase, then a slow and a fast pan
+# and a walk under FlickerScope, a memory dump inside and one outdoors, where the entry maps are gone, with a second timer window there. Compare with the feature off:
+# --set 'env.CS_INTERIOR_SUN_WINDOWS="0"', and with smaller cascades: --set 'prefs_ini.Display={"iSize W"=1920,"iSize H"=1080,iShadowMapResolution=2048}'.
+# Compose it: native-vulkan+interior-sun-windows-cost, native-d3d12+interior-sun-windows-cost.
+extends = ["base"]
+
+[run]
+timing = true
+exclusive = true
+timeout_s = 420
+
+[game]
+uncapped = true
+data_files = ["isw-dragonsreach"]
+
+[env]
+CS_INTERIOR_SUN_WINDOWS = "1"
+CS_GPU_EVENT_TIMERS = "1000000"
+
+[expect]
+reach = "world-ready"
+shots = ["patch", "patch-after", "outside"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 325"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -20"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "patch"
+wait = "elapsed"
+wait_s = 5
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "telemetry"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "-"
+wait = "elapsed"
+wait_s = 6
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "telemetry"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "flicker-scope"
+arg = "windows"
+wait = "elapsed"
+wait_s = 1
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:400"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:-400"
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:3000"
+wait = "elapsed"
+wait_s = 3
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:-3000"
+wait = "elapsed"
+wait_s = 1
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+wait = "elapsed"
+wait_s = 1
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "move"
+arg = "180:1"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "move"
+arg = "180:-1"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "flicker-scope-stop"
+arg = "windows"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 325"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -20"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "patch-after"
+wait = "elapsed"
+wait_s = 2
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "outside"
+
+# Outdoors there is no window: on and off must cost the same.
+[[steps]]
+at = "previous"
+frames = 0
+do = "telemetry"
+arg = "outdoors"
+wait = "elapsed"
+wait_s = 5
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "outdoors"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "-"
+wait = "elapsed"
+wait_s = 5
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "telemetry"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"

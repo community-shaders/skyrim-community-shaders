@@ -15,6 +15,16 @@ namespace RenderGraph::Engine::Native
 		 * The engine reads its size from GetBuffer's description, which is kFRAMEBUFFER's adopted one, so the set writes this instead.
 		 */
 		std::atomic<std::uint64_t> g_engineExtent{ 0 };
+
+		/**
+		 * @brief Whether Discord's overlay is in the game, for the error when no swap chain can be made. Its capture can keep the
+		 * replaced swap chain alive, which still holds the window, and then the window takes no new one.
+		 */
+		std::string_view DiscordOverlayNote()
+		{
+			return ::GetModuleHandleW(L"DiscordHook64.dll") ? "Discord overlay: RUNNING (DiscordHook64.dll is loaded), a known cause of this error; quit Discord and try again" :
+			                                                  "Discord overlay: not running";
+		}
 	}
 
 	namespace detail
@@ -281,17 +291,18 @@ namespace RenderGraph::Engine::Native
 			// BasicRHI picks the first mode from allowTearing.
 			desc.allowTearing = a_config.tearing && !(desc.presentationLayer && a_config.vsync);
 			desc.colorSpace = hdr ? rhi::SwapchainColorSpace::Hdr10St2084 : rhi::SwapchainColorSpace::SrgbNonlinear;
-			// The step stored last, so a feature load change waiting for a replacement goes through whichever request runs.
+			// The step gets this request's method: the render thread may already want a frame generation plugin for a later request, and a
+			// plugin loaded now would wrap a swap chain that BasicRHI was not told has a layer.
 			const auto tornDown = [&] {
 				const auto step = FrameGen::NativePresenter::Get().TornDown();
-				if (step && !step())
+				if (step && !step(a_config.method))
 					RenderGraph::Fatal("native device", fmt::format("the presentation's torn-down step failed for {}", describe()));
 			};
 			// A presentation layer keeps the vsync it was made for in its presents.
 			rhi::Result created = rhi::Result::Ok;
 			const auto replaced = presenter->Replace(desc, desc.presentationLayer ? std::optional<bool>(a_config.vsync) : std::nullopt, tornDown, &created);
 			if (replaced == org::services::Presenter::Outcome::Failed)
-				RenderGraph::Fatal("native device", fmt::format("the swap chain could not be made for {} (BasicRHI result {})", describe(), static_cast<int>(created)));
+				RenderGraph::Fatal("native device", fmt::format("the swap chain could not be made for {} (BasicRHI result {}). {}", describe(), static_cast<int>(created), DiscordOverlayNote()));
 			if (replaced != org::services::Presenter::Outcome::Done)
 				return;
 			if (!SetSwapchainLatency())

@@ -96,7 +96,7 @@ namespace FrameGen::PresentationRevision
 			auto& requests = Requests();
 			std::call_once(requests.registered, [&] {
 				requests.revisions = Revision::RegisterInputProducer("PresentationConfig", &ProducePresentation);
-				// The colour space switch the producer left for the adoption.
+				// The switch the producer left for the adoption.
 				Vars::OnAdopted(Vars::PresentationConfig(),
 					std::function<void(const PresentationConfig&, const PresentationConfig&)>([](const PresentationConfig&, const PresentationConfig& a_now) {
 						auto& state = Requests();

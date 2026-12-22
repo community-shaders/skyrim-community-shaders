@@ -1408,6 +1408,8 @@ namespace SceneRenderer
 					// A shading contribution's derive reads the copy of the fade node the main thread took (CaptureDeriveNodes).
 					const auto* fadeNode = item.fadeNodeCopy ? reinterpret_cast<const RE::BSFadeNode*>(item.fadeNodeCopy->data()) : nullptr;  // lifetime-ok: a CS-owned copy
 					SampleShadingFrom(inputs, property, fadeNode, item.pass, item.member, row);
+					for (float& c : row.shading.emitColor)
+						c *= item.emissiveScale;
 				}
 				// The shading fields come only from the captures below, not from SampleShading.
 				if (std::memcmp(&row, &out[item.slot], sizeof(row)) != 0) {

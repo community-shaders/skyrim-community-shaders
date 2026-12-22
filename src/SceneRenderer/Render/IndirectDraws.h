@@ -432,32 +432,37 @@ namespace SceneRenderer
 			std::uint64_t materialVersion = 0;   // moves with the material's record and with what its textures bind, as when streaming swaps a window
 			std::array<float, 4> bound{};        // the world bound when first visited: centre and radius
 		};
-		/** @brief The scene and shape a visit saw, for the next one to compare, and the bounds it read. */
+		/** @brief One frame's scene and shape of a view's epoch, for a reader on another thread. Defined with the views. */
+		struct ViewDrawsCapture;
+		/** @brief Render thread. What the last CaptureViewDraws saw. */
 		struct ViewDrawsSeen
 		{
 			std::weak_ptr<const void> draws, map;
-			// A visited object's bound, while its slot holds the same geometry with the same vertices.
+			bool rows = false;  // it had the frame's placements
+		};
+		/**
+		 * @brief The installed scene and the shape the view's epoch draws it with, or null when neither moved since a_seen, or no epoch is covered yet.
+		 * One made before the frame's placements are in has none, and the next call makes another. Costs a few pointer copies. Render thread.
+		 * Any thread may drop it: the scene goes back to the snapshot builder, which releases it.
+		 */
+		std::shared_ptr<const ViewDrawsCapture> CaptureViewDraws(Api::ViewSetId a_view, std::uint32_t a_epoch, ViewDrawsSeen& a_seen) const;
+		/** @brief Bounds by object, each kept while the object's slot holds the same geometry with the same vertices. */
+		struct ViewBounds
+		{
 			struct Bound
 			{
 				const void* geometry = nullptr;  // compared, never read
 				std::uint64_t vertices = 0;
 				std::array<float, 4> value{};
 			};
-			std::unordered_map<std::uint32_t, Bound> bounds;
-		};
-		enum class ViewDrawsVisited : std::uint8_t
-		{
-			Same,     // nothing moved since a_seen, so nothing was visited
-			Visited,
-			Unknown,  // no covered epoch, or no placements yet: ask again in a later frame
+			std::unordered_map<std::uint32_t, Bound> byObject;
 		};
 		/**
-		 * @brief Visits the objects with all of a_objectFlags (ObjectFlags) that the view's epoch draws, before culling: a drawable
-		 * input of its view bits whose pipeline slot has a bucket. Scans the whole input list, so only when a_seen moved. Render thread.
-		 * For objects that don't move: a bound is read once. A frame whose placements are not in yet answers Unknown and keeps the bounds seen so far.
+		 * @brief Visits the objects with all of a_objectFlags (ObjectFlags) that the captured epoch draws, before culling: a drawable
+		 * input of its view bits whose pipeline slot has a bucket. Scans the whole input list. Any thread, never the render thread.
+		 * For objects that don't move: a bound is read once and kept in a_bounds. Returns false when a bound is not known, whose object is not visited.
 		 */
-		ViewDrawsVisited VisitViewDraws(Api::ViewSetId a_view, std::uint32_t a_epoch, std::uint32_t a_objectFlags, ViewDrawsSeen& a_seen,
-			const std::function<void(const ViewDraw&)>& a_visit) const;
+		static bool VisitViewDraws(const ViewDrawsCapture& a_draws, std::uint32_t a_objectFlags, ViewBounds& a_bounds, const std::function<void(const ViewDraw&)>& a_visit);
 		/** @brief Any thread. Whether the view's epochs draw its members this frame. */
 		bool ViewCovered(Api::ViewSetId a_view) const;
 		/** @brief Whether the view's phase can be drawn, meaning a feature took the view and its targets are published. */

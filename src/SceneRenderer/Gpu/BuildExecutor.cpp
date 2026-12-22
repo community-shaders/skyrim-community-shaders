@@ -18,10 +18,11 @@ namespace SceneRenderer
 	{
 		/**
 		 * @brief Foreground runners are Preparation jobs, at most BuildWidth() at once. Background runners are Background jobs, at
-		 * most the executor's BackgroundLimit() at once less the frame-critical jobs' workers. The executor widens Background to
-		 * every worker while no world frame renders (the main menu and loading screens), while a load hold keeps the world off
-		 * screen and while play's builds are queued, and narrows it otherwise. So the startup pipeline step builds on every worker
-		 * at the menu, play's builds take every spare worker until they are done, and the idle pump stays out of the frame's way.
+		 * most the executor's BackgroundLimit() at once, less the frame-critical jobs' workers and the foreground runners'. The
+		 * executor widens Background to every worker while no world frame renders (the main menu and loading screens), while a load
+		 * hold keeps the world off screen and while play's builds are queued, and narrows it otherwise. So the startup pipeline step
+		 * builds on every worker at the menu, play's builds take every spare worker until they are done, and the idle pump stays out
+		 * of the frame's way.
 		 * With a cold driver cache the startup pipeline step queues over a thousand builds of 50-300 ms, which is why they are
 		 * background builds.
 		 */
@@ -42,9 +43,11 @@ namespace SceneRenderer
 							return BuildWidth();
 						// A worker moves to a frame-critical job only when its running job ends, and a build runs for hundreds of
 						// milliseconds. With every worker in a build, the frames under a load hold took up to a second each, so the
-						// frame-critical jobs' share of workers stays free.
+						// frame-critical jobs' share of workers stays free. Play's builds run in the foreground pool too, so its runners
+						// count against the same workers.
 						auto& executor = ::RenderGraph::Frame::SharedExecutor();
-						const unsigned spare = executor.Workers() > executor.FrameJobs() ? executor.Workers() - executor.FrameJobs() : 1u;
+						const unsigned kept = executor.FrameJobs() + (GetForegroundBuildProgress().active ? BuildWidth() : 0u);
+						const unsigned spare = executor.Workers() > kept ? executor.Workers() - kept : 1u;
 						return (std::max)(1u, (std::min)(executor.BackgroundLimit(), spare));
 					},
 				.recordStats = [] { return DCLF::Diagnostics::Observe().stats; },

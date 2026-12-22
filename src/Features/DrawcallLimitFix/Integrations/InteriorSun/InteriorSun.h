@@ -19,6 +19,8 @@ namespace DCLF::Integrations::InteriorSun
 	// Its feature object bits: the object is a window pane; the pane is left out of the sun's casters while window shadows draw.
 	inline constexpr std::uint32_t kFeaturePane = 1u << 0;
 	inline constexpr std::uint32_t kFeaturePaneCaster = 1u << 1;
+	// The object is a window whose emissive colour the Window Glow Multiplier scales.
+	inline constexpr std::uint32_t kFeaturePaneGlow = 1u << 4;
 
 	Api::Feature Integration();
 }
