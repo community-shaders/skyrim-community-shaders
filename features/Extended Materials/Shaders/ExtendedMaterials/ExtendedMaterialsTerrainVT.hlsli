@@ -23,6 +23,9 @@
 #define EM_VT_MAX_ANISO 8.0
 
 #include "Common/OrgResources.hlsli"
+#if defined(DCLF_BINDLESS) || defined(CS_ORG_BINDLESS)
+#	include "Common/SharedData.hlsli"
+#endif
 
 ORG_HEADER_SRV(Texture2DArray<uint>, TerrainVTPageTable, 23)
 ORG_HEADER_SRV(Texture2DArray<float4>, TerrainVTPool, 32)
@@ -107,7 +110,13 @@ namespace TerrainVT
 		const float lx = length(dx);
 		const float ly = length(dy);
 		const float footprint = max(max(lx, ly) / EM_VT_MAX_ANISO, min(lx, ly));
-		return clamp(log2(max(footprint, 1e-6) / EM_VT_TEXEL0), 0.0, EM_VT_MIPS - 1.0);
+#if defined(DCLF_BINDLESS) || defined(CS_ORG_BINDLESS)
+		// Finer under a temporal upscaler, as the land's own textures are, so its accumulation gets the same detail.
+		const float bias = SharedData::MipBias;
+#else
+		const float bias = 0.0;  // the D3D11 feedback pass has no SharedData
+#endif
+		return clamp(log2(max(footprint, 1e-6) / EM_VT_TEXEL0) + bias, 0.0, EM_VT_MIPS - 1.0);
 	}
 
 	/// Weight of mip floor(level) + 1 against floor(level): a fade around the half level, so the texel stays

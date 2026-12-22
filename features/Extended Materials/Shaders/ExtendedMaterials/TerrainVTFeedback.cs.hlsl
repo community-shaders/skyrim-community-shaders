@@ -35,6 +35,7 @@
 	X(UNREAD, Texture2DArray<float4>, TerrainVTPool, 32)   \
 	X(UNREAD, Texture2D<float4>, TerrainVTAlbedo, 57)      \
 	X(UNREAD, Texture2D<float>, TerrainVTHeight, 68)       \
+	X(UNREAD, Texture2D<float4>, DepthTexture, 17)           \
 	X(UNREAD, SamplerState, TerrainVTSampler, 7)
 ORG_PUSH_BLOCK(FEEDBACK_RESOURCES(ORG_HANDLE))
 FEEDBACK_UNREAD(ORG_RESOURCE)

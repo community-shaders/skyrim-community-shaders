@@ -43,7 +43,7 @@ public:
 	/// Cells the reading lane has at a time. The rest wait here, so other blocking work gets its turn and a window move drops them.
 	static constexpr uint32_t kLoadsInFlight = 8;
 	/// Camera distance in cells from the window centre that moves the window.
-	static constexpr int32_t kRecentreCells = 4;
+	static constexpr int32_t kRecentreCells = 4;  // With kCells, bounds EM_LOD_TERRAIN_SNAP_CELLS + EM_LOD_TERRAIN_SNAP_FADE_CELLS in ExtendedMaterialsLodTerrain.hlsli
 
 	/** @brief Creates the data texture, the palette, the constant buffer, and starts the reading lane. */
 	void SetupResources();

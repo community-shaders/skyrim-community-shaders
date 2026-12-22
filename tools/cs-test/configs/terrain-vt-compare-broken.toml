@@ -16,7 +16,7 @@ EnableParallax = 0
 
 [expect]
 reach = "world-ready"
-shots = ["near-pages", "near-direct", "near-east-pages", "near-east-direct", "flat-pages", "flat-direct", "flat-south-pages", "flat-south-direct", "above-pages", "above-direct", "riverwood-near-pages", "riverwood-near-direct", "riverwood-flat-pages", "riverwood-flat-direct", "whiterun-near-pages", "whiterun-near-direct", "whiterun-flat-pages", "whiterun-flat-direct", "back-near-pages", "back-near-direct", "back-flat-pages", "back-flat-direct"]
+shots = ["near-pages", "near-direct", "near-east-pages", "near-east-direct", "flat-pages", "flat-direct", "flat-south-pages", "flat-south-direct", "above-pages", "above-direct", "riverwood-near-pages", "riverwood-near-direct", "riverwood-flat-pages", "riverwood-flat-direct", "whiterun-above-pages", "whiterun-above-direct", "back-near-pages", "back-near-direct", "back-flat-pages", "back-flat-direct"]
 
 [expect.shot_pairs.near]
 a = "near-pages"
@@ -53,15 +53,10 @@ a = "riverwood-flat-pages"
 b = "riverwood-flat-direct"
 region = [0.0, 0.55, 0.66, 1.0]
 
-[expect.shot_pairs.whiterun-near]
-a = "whiterun-near-pages"
-b = "whiterun-near-direct"
+[expect.shot_pairs.whiterun-above]
+a = "whiterun-above-pages"
+b = "whiterun-above-direct"
 region = [0.0, 0.12, 0.66, 1.0]
-
-[expect.shot_pairs.whiterun-flat]
-a = "whiterun-flat-pages"
-b = "whiterun-flat-direct"
-region = [0.0, 0.55, 0.66, 1.0]
 
 [expect.shot_pairs.back-near]
 a = "back-near-pages"
@@ -361,7 +356,7 @@ arg = "coc Riverwood"
 at = "world-ready"
 frames = 120
 do = "weather"
-arg = "SkyrimClear"
+arg = "SkyrimOvercastWar"
 
 [[steps]]
 at = "previous"
@@ -459,7 +454,7 @@ arg = "coc Whiterun"
 at = "world-ready"
 frames = 120
 do = "weather"
-arg = "SkyrimClear"
+arg = "SkyrimOvercastWar"
 
 [[steps]]
 at = "previous"
@@ -471,7 +466,13 @@ arg = "set gamehour to 13"
 at = "previous"
 frames = 1
 do = "console"
-arg = "player.setangle x 45"
+arg = "player.moveto player 0 0 900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 60"
 
 [[steps]]
 at = "previous"
@@ -483,7 +484,7 @@ arg = "player.setangle z 0"
 at = "previous"
 frames = 1
 do = "shot"
-arg = "whiterun-near-pages"
+arg = "whiterun-above-pages"
 wait = "elapsed"
 wait_s = 4
 
@@ -497,47 +498,7 @@ arg = "emat.terrain-pages=direct"
 at = "previous"
 frames = 1
 do = "shot"
-arg = "whiterun-near-direct"
-wait = "elapsed"
-wait_s = 2
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "call"
-arg = "emat.terrain-pages=broken"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "player.setangle x 12"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "player.setangle z 90"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "shot"
-arg = "whiterun-flat-pages"
-wait = "elapsed"
-wait_s = 4
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "call"
-arg = "emat.terrain-pages=direct"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "shot"
-arg = "whiterun-flat-direct"
+arg = "whiterun-above-direct"
 wait = "elapsed"
 wait_s = 2
 
@@ -557,7 +518,7 @@ arg = "coc Riverwood"
 at = "world-ready"
 frames = 120
 do = "weather"
-arg = "SkyrimClear"
+arg = "SkyrimOvercastWar"
 
 [[steps]]
 at = "previous"

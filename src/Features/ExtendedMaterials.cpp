@@ -8,6 +8,7 @@
 #include "Snapshot/Publication.h"
 
 #include "Features/LODBlending.h"
+#include "Features/LinearLighting.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -16,6 +17,7 @@
 #include "Testing/Testing.h"
 #include "TruePBR.h"
 #include "Utils/DebugSection.h"
+#include "Utils/Hash.h"
 #include "Utils/Zones.h"
 
 #define I18N_KEY_PREFIX "feature.extended_materials."
@@ -185,10 +187,14 @@ void ExtendedMaterials::SetupResources()
 
 uint64_t ExtendedMaterials::TerrainVTContentKey() const
 {
-	// What a page holds depends on these: the blend, the parallax gate of the height blend, the TruePBR encoding and
-	// whether the land's vertex colours tint it (LOD Blending).
-	return (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull) |
-	       (globals::features::lodBlending.settings.DisableTerrainVertexColors ? 8ull : 0ull);
+	// What a page holds depends on these: the blend, the parallax gate of the height blend, the TruePBR encoding,
+	// whether the land's vertex colours tint it (LOD Blending), and the curve decoding its diffuse (Linear Lighting).
+	size_t contentKey = (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull) |
+	                    (globals::features::lodBlending.settings.DisableTerrainVertexColors ? 8ull : 0ull);
+	const auto& linearLighting = globals::features::linearLighting.settings;
+	for (const float value : { linearLighting.diffuseGamma, linearLighting.diffuseMidReflectance, linearLighting.diffuseWhiteReflectance })
+		Util::CombineHash(contentKey, std::hash<float>{}(value));
+	return contentKey;
 }
 
 void ExtendedMaterials::EarlyPrepass()

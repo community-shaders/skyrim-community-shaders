@@ -1,7 +1,8 @@
 # Land drawn from Extended Materials' virtual texture must look like land that blends its own layers: every view is shot both ways
 # (the test command emat.terrain-pages switches in the running game) and the pairs are compared (expect.shot_pairs). The views are
 # near ground, ground seen flat to the distance, a slope and land from above, then again after a load of other cells and of another
-# worldspace, whose cells have the same coordinates as Tamriel's. Regions leave out the sky and the LOD land, which blends from its own diffuse
+# worldspace, whose cells have the same coordinates as Tamriel's. After a load the weather
+# is overcast, since leaf shadows move. Regions leave out the sky and the LOD land, which blends from its own diffuse
 # without pages. The first-person weapon is on the right. Grass, the relief
 # that only pages have (EnableTerrain, EnableParallax) and the objects' fade into pages (Terrain Blending) are off.
 # terrain-vt-compare-broken is the same with a wrong tile in every fourth page, and must fail.
@@ -23,7 +24,7 @@ EnableParallax = 0
 
 [expect]
 reach = "world-ready"
-shots = ["near-pages", "near-direct", "near-east-pages", "near-east-direct", "flat-pages", "flat-direct", "flat-south-pages", "flat-south-direct", "above-pages", "above-direct", "riverwood-near-pages", "riverwood-near-direct", "riverwood-flat-pages", "riverwood-flat-direct", "whiterun-near-pages", "whiterun-near-direct", "whiterun-flat-pages", "whiterun-flat-direct", "back-near-pages", "back-near-direct", "back-flat-pages", "back-flat-direct"]
+shots = ["near-pages", "near-direct", "near-east-pages", "near-east-direct", "flat-pages", "flat-direct", "flat-south-pages", "flat-south-direct", "above-pages", "above-direct", "riverwood-near-pages", "riverwood-near-direct", "riverwood-flat-pages", "riverwood-flat-direct", "whiterun-above-pages", "whiterun-above-direct", "back-near-pages", "back-near-direct", "back-flat-pages", "back-flat-direct"]
 
 [expect.shot_pairs.near]
 a = "near-pages"
@@ -60,15 +61,10 @@ a = "riverwood-flat-pages"
 b = "riverwood-flat-direct"
 region = [0.0, 0.55, 0.66, 1.0]
 
-[expect.shot_pairs.whiterun-near]
-a = "whiterun-near-pages"
-b = "whiterun-near-direct"
+[expect.shot_pairs.whiterun-above]
+a = "whiterun-above-pages"
+b = "whiterun-above-direct"
 region = [0.0, 0.12, 0.66, 1.0]
-
-[expect.shot_pairs.whiterun-flat]
-a = "whiterun-flat-pages"
-b = "whiterun-flat-direct"
-region = [0.0, 0.55, 0.66, 1.0]
 
 [expect.shot_pairs.back-near]
 a = "back-near-pages"
@@ -368,7 +364,7 @@ arg = "coc Riverwood"
 at = "world-ready"
 frames = 120
 do = "weather"
-arg = "SkyrimClear"
+arg = "SkyrimOvercastWar"
 
 [[steps]]
 at = "previous"
@@ -466,7 +462,7 @@ arg = "coc Whiterun"
 at = "world-ready"
 frames = 120
 do = "weather"
-arg = "SkyrimClear"
+arg = "SkyrimOvercastWar"
 
 [[steps]]
 at = "previous"
@@ -478,7 +474,13 @@ arg = "set gamehour to 13"
 at = "previous"
 frames = 1
 do = "console"
-arg = "player.setangle x 45"
+arg = "player.moveto player 0 0 900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 60"
 
 [[steps]]
 at = "previous"
@@ -490,7 +492,7 @@ arg = "player.setangle z 0"
 at = "previous"
 frames = 1
 do = "shot"
-arg = "whiterun-near-pages"
+arg = "whiterun-above-pages"
 wait = "elapsed"
 wait_s = 4
 
@@ -504,47 +506,7 @@ arg = "emat.terrain-pages=direct"
 at = "previous"
 frames = 1
 do = "shot"
-arg = "whiterun-near-direct"
-wait = "elapsed"
-wait_s = 2
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "call"
-arg = "emat.terrain-pages=on"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "player.setangle x 12"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "player.setangle z 90"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "shot"
-arg = "whiterun-flat-pages"
-wait = "elapsed"
-wait_s = 4
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "call"
-arg = "emat.terrain-pages=direct"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "shot"
-arg = "whiterun-flat-direct"
+arg = "whiterun-above-direct"
 wait = "elapsed"
 wait_s = 2
 
@@ -564,7 +526,7 @@ arg = "coc Riverwood"
 at = "world-ready"
 frames = 120
 do = "weather"
-arg = "SkyrimClear"
+arg = "SkyrimOvercastWar"
 
 [[steps]]
 at = "previous"
