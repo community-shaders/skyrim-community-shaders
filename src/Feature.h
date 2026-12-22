@@ -7,6 +7,7 @@
 #include "Utils/RestartSettings.h"
 
 #include <filesystem>
+#include <map>
 #include <span>
 #include <string_view>
 #ifdef TRACY_ENABLE
@@ -58,6 +59,15 @@ struct Feature
 	virtual std::string GetName() = 0;
 	virtual std::string GetShortName() = 0;
 	virtual std::string GetDisplayName() { return GetName(); }
+
+	/** @brief Names a renamed feature was saved under before, so a user's settings and boot toggle carry over. */
+	struct LegacyNames
+	{
+		std::string name;       ///< Former GetName(): the key of its settings in the user config
+		std::string shortName;  ///< Former GetShortName(): the key of its Disable at Boot toggle
+	};
+	/** @brief The feature's names before a rename; empty when it was never renamed. */
+	virtual LegacyNames GetLegacyNames() const { return {}; }
 	virtual std::string GetFeatureModLink() { return ""; }
 	virtual std::string_view GetShaderDefineName() { return ""; }
 
@@ -292,6 +302,16 @@ public:
 	virtual void LoadSettings(json&) {}
 	/** @brief Entry schema of each map setting whose keys are data, by setting path. */
 	virtual json GetSettingMapEntrySchemas() const { return nullptr; }
+	/**
+	 * @brief Adds the files an exported preset must ship for these settings to work.
+	 * @param a_settings Shaped like SaveSettings output, but may hold only some of the settings.
+	 * @param a_files Filled with path inside the preset -> file to copy there.
+	 */
+	virtual void CollectPresetFiles(const json& a_settings, std::map<std::string, std::filesystem::path>& a_files) const
+	{
+		(void)a_settings;
+		(void)a_files;
+	}
 	virtual void RestoreDefaultSettings() {}
 
 	/** @brief Rewrites defaults that depend on the current settings, so a middle-click reset restores the right value.
@@ -384,6 +404,15 @@ public:
 
 	/** @brief Unlike FindFeatureByShortName, also finds features that are not loaded. */
 	static Feature* FindAnyFeatureByShortName(const std::string& shortName);
+
+	/**
+	 * @brief Maps a renamed feature's former short name to its current one, so files written before the rename (packs,
+	 * Baseline files, saved favourites and boot toggles) still reach it.
+	 *
+	 * @param shortName A short name as stored.
+	 * @return The current short name, or shortName unchanged when no feature was renamed from it.
+	 */
+	static std::string CurrentShortName(const std::string& shortName);
 
 	/**
 	 * @brief Gets sorted short names of all loaded features that appear in the menu.

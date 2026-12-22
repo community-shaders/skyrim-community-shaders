@@ -129,6 +129,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShowBorder,
 	Position,
 	PositionSet,
+	Style,
+	TargetFPS,
+	ColorCodeValues,
+	HighlightStutters,
 	HiddenProfilerGroups)
 
 static const std::unordered_map<RE::BSShader::Type, std::string> kShaderTypeTooltips = {
@@ -162,6 +166,42 @@ void PerformanceOverlay::DrawSettings()
 	if (!IsOverlayVisible()) {
 		weatherPicker();
 		return;
+	}
+
+	{
+		Util::SectionCard card("##OverlayStyle", ICON_TI_CHART_BAR, T(TKEY("style"), "Style"));
+		const std::array<const char*, static_cast<size_t>(PerfOverlayStyle::Count)> styleLabels = {
+			T(TKEY("style_classic"), "Classic"),
+			T(TKEY("style_osd"), "OSD"),
+			T(TKEY("style_compact_bar"), "Compact Bar"),
+			T(TKEY("style_analysis"), "Analysis"),
+			T(TKEY("style_minimal"), "Minimal"),
+		};
+		const std::array<const char*, static_cast<size_t>(PerfOverlayStyle::Count)> styleHints = {
+			T(TKEY("style_classic_hint"), "The original layout, with the draw call table and render pass graph."),
+			T(TKEY("style_osd_hint"), "An on-screen display in the style of hardware monitors: coloured labels, aligned values and a spike-style frametime graph."),
+			T(TKEY("style_compact_bar_hint"), "One slim line of key numbers with a small sparkline. Takes the least room."),
+			T(TKEY("style_analysis_hint"), "Now / Avg / Min / Max for each metric over the last 5 seconds, with a framed graph and a target frametime line."),
+			T(TKEY("style_minimal_hint"), "A single large FPS number with frametime and 1% low beneath it."),
+		};
+		int style = static_cast<int>(GetStyle());
+		if (Util::SegmentedControl("##OverlayStyleSelect", styleLabels.data(), static_cast<int>(styleLabels.size()), style))
+			this->settings.Style = style;
+		Util::SettingHint(styleHints[static_cast<size_t>(style)], false);
+
+		if (GetStyle() != PerfOverlayStyle::Classic) {
+			Util::SettingColumns columns("##OverlayStyleColumns", 3, 9.0f);
+			Util::FitNextItemWithLabel(T(TKEY("target_fps"), "Target FPS"));
+			ImGui::SliderFloat(T(TKEY("target_fps"), "Target FPS"), &this->settings.TargetFPS, Settings::kMinTargetFPS, Settings::kMaxTargetFPS, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted(T(TKEY("target_fps_tooltip"), "The frame rate you aim for. Readouts turn amber below 95% of it and red below 75%, and the graph draws a line at its frametime."));
+			columns.Next();
+			ImGui::Checkbox(T(TKEY("color_code_values"), "Colour-Code Values"), &this->settings.ColorCodeValues);
+			columns.Next();
+			ImGui::Checkbox(T(TKEY("highlight_stutters"), "Highlight Stutters"), &this->settings.HighlightStutters);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted(T(TKEY("highlight_stutters_tooltip"), "Draws graph spikes red when a frame takes more than twice the smoothed frametime."));
+		}
 	}
 
 	{
@@ -329,6 +369,8 @@ void PerformanceOverlay::LoadSettings(json& j)
 		this->settings = PerformanceOverlay::Settings{};
 	}
 	this->settings.FrameHistorySize = std::clamp(this->settings.FrameHistorySize, Settings::kMinFrameHistorySize, Settings::kMaxFrameHistorySize);
+	this->settings.Style = std::clamp(this->settings.Style, 0, static_cast<int>(PerfOverlayStyle::Count) - 1);
+	this->settings.TargetFPS = std::isfinite(this->settings.TargetFPS) ? std::clamp(this->settings.TargetFPS, Settings::kMinTargetFPS, Settings::kMaxTargetFPS) : Settings{}.TargetFPS;
 	this->settings.UpdateInterval = std::isfinite(this->settings.UpdateInterval) ? std::clamp(this->settings.UpdateInterval, 0.001f, Settings::kMaxUpdateInterval) : Settings{}.UpdateInterval;
 	// Hand-edited configs: drop empty and repeated groups
 	auto& hidden = this->settings.HiddenProfilerGroups;
@@ -359,9 +401,6 @@ void PerformanceOverlay::RestoreDefaultSettings()
 
 void PerformanceOverlay::DataLoaded()
 {
-	// Initialize performance overlay state
-	REX::W32::QueryPerformanceFrequency(&this->state.frequency);
-	REX::W32::QueryPerformanceCounter(&this->state.lastFrameCounter);
 	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
 	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
 }
@@ -377,6 +416,11 @@ void PerformanceOverlay::DrawOverlay()
 		return;
 	}
 	if (!IsOverlayVisible()) {
+		return;
+	}
+
+	if (GetStyle() != PerfOverlayStyle::Classic) {
+		DrawStyledOverlay();
 		return;
 	}
 
@@ -2022,6 +2066,8 @@ void PerformanceOverlay::ResetFrameStats()
 	state.statsFrameTimeSumMs = 0.0;
 	state.avgFps = 0.0f;
 	state.onePercentLowFps = 0.0f;
+	state.windowMinFrameTimeMs = 0.0f;
+	state.windowMaxFrameTimeMs = 0.0f;
 }
 
 void PerformanceOverlay::AccumulateFrameStats()
@@ -2062,8 +2108,14 @@ void PerformanceOverlay::UpdateFrameStats()
 	if (state.statsFrameTimes.empty() || state.statsFrameTimeSumMs < Settings::kStatsMinSeconds * 1000.0) {
 		state.avgFps = 0.0f;
 		state.onePercentLowFps = 0.0f;
+		state.windowMinFrameTimeMs = 0.0f;
+		state.windowMaxFrameTimeMs = 0.0f;
 		return;
 	}
+
+	const auto [minIt, maxIt] = std::ranges::minmax_element(state.statsFrameTimes);
+	state.windowMinFrameTimeMs = *minIt;
+	state.windowMaxFrameTimeMs = *maxIt;
 
 	state.avgFps = Util::CalcFPS(static_cast<float>(state.statsFrameTimeSumMs / state.statsFrameTimes.size()));
 
@@ -2077,7 +2129,15 @@ void PerformanceOverlay::UpdateFrameStats()
 void PerformanceOverlay::UpdateGraphValues()
 {
 	// Check if Frame Generation is active
+	const bool wasFrameGenerationActive = state.isFrameGenerationActive;
 	state.isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
+	// A frame gap means the overlay was hidden, so frame generation may have restarted unseen
+	const uint32_t frame = globals::state->frameCount;
+	const bool sawPreviousFrame = frame == state.lastGraphFrame || frame == state.lastGraphFrame + 1;
+	state.lastGraphFrame = frame;
+	// Each frame generation session starts its post-FG graph empty rather than with an earlier session's frames
+	if (state.isFrameGenerationActive && (!wasFrameGenerationActive || !sawPreviousFrame))
+		state.postFGFrameTimeHistory.Clear();
 
 	// Sync frame history buffer size with user settings
 	settings.FrameHistorySize = std::clamp(
@@ -2086,6 +2146,20 @@ void PerformanceOverlay::UpdateGraphValues()
 		settings.kMaxFrameHistorySize);
 	state.frameTimeHistory.Resize(settings.FrameHistorySize);
 	state.postFGFrameTimeHistory.Resize(settings.FrameHistorySize);
+
+	// The overlay draws during startup shader compilation, before DataLoaded runs.
+	// The first update only takes the baseline: an interval measured from a counter
+	// read moments earlier is not a frame, and would inflate FPS, the smoothed stats
+	// and the graph. The draw shows the zero-initialised state until the next update.
+	// The stats and graph frame markers still advance, so the next update counts as
+	// contiguous rather than as a gap that would discard its interval.
+	if (state.frequency == 0) {
+		REX::W32::QueryPerformanceFrequency(&state.frequency);
+		REX::W32::QueryPerformanceCounter(&state.lastFrameCounter);
+		state.lastStatsFrame = globals::state->frameCount;
+		state.graphSampleGate.ShouldSample();
+		return;
+	}
 
 	// Calculate counter deltas
 	REX::W32::QueryPerformanceCounter(&state.currentFrameCounter);

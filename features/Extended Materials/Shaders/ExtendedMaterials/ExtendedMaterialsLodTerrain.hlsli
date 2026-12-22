@@ -68,14 +68,21 @@ bool LodTerrainElevation(float2 world, out float z, out float3 normal)
 	return found;
 }
 
+// LOD land within this many cells of the camera snaps fully; the snap fades out over the next EM_LOD_TERRAIN_SNAP_FADE_CELLS.
+// The LAND window (C++: LodTerrain, kCells and kRecentreCells) recentres once the camera's cell is more than 4 from its
+// centre, so it always holds the cells within 10 of the camera: the snap ends there, and cells streaming in at the
+// window's edge never move a vertex.
+#define EM_LOD_TERRAIN_SNAP_CELLS 8.0
+#define EM_LOD_TERRAIN_SNAP_FADE_CELLS 2.0
+
 /// World-space z offset that moves LOD land vertex `world` (camera-relative) onto the LAND surface, so the LOD edge
-/// meets the loaded land. `highDetailRange` is the loaded cells' centre (xy, camera-relative) and half size (zw), as
-/// LodLandscape takes it. The snap fades out over one cell beyond the loaded area: farther LOD keeps its own heights,
-/// which would otherwise pop as cells stream into and out of the LAND window while the camera moves.
-float LodTerrainSnap(float3 world, float4 highDetailRange)
+/// meets the loaded land. The weight follows the vertex's distance from the camera, which changes smoothly as the camera
+/// moves: tied to the loaded cells instead, the fade band jumped a whole cell whenever the player crossed a cell border
+/// and the LOD land in it bounced between its own heights and the LAND's.
+float LodTerrainSnap(float3 world)
 {
-	const float2 outside = abs(world.xy - highDetailRange.xy) - highDetailRange.zw;
-	const float weight = saturate(1.0 - max(outside.x, outside.y) / EM_LOD_TERRAIN_CELL_UNITS);
+	const float cells = max(abs(world.x), abs(world.y)) / EM_LOD_TERRAIN_CELL_UNITS;
+	const float weight = saturate((EM_LOD_TERRAIN_SNAP_CELLS + EM_LOD_TERRAIN_SNAP_FADE_CELLS - cells) / EM_LOD_TERRAIN_SNAP_FADE_CELLS);
 	float offset = 0.0;
 	[branch] if (weight > 0.0)
 	{
