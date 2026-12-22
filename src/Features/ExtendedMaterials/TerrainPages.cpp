@@ -15,7 +15,7 @@ namespace
 	// A pass's largest upload: kCellUploadsPerFrame cells and kPaletteUploadsPerFrame palette slices, or every mip of the page table and
 	// the window's constants. A plan is staged each frame, and its regions come back once the GPU has finished with it.
 	constexpr std::uint64_t kContentStagingBytes = 1ull << 20, kTableStagingBytes = 256ull << 10;
-	constexpr std::uint32_t kStagingRegions = 6;
+	constexpr std::uint32_t kContentStagingRegions = 10, kTableStagingRegions = 16;  // too few, and pages come late
 
 	std::atomic<std::uint32_t> g_scenes{ 0 };  // captures queued for the lane or read by it
 
@@ -41,8 +41,8 @@ void TerrainPages::Setup()
 		writes.WriteLodConstants(std::as_bytes(std::span(&window, 1)));
 		emptyTable = writes.Stage();
 	}
-	contentWrites.Reserve(kContentStagingBytes, kStagingRegions);
-	tableWrites.Reserve(kTableStagingBytes, kStagingRegions);
+	contentWrites.Reserve(kContentStagingBytes, kContentStagingRegions);
+	tableWrites.Reserve(kTableStagingBytes, kTableStagingRegions);
 	lane = &RenderGraph::Frame::MakeLane({ .name = "ExtendedMaterials.TerrainPages" }, [this] { Run(); });
 	residency.SetupGraph(tableWrites, ORGTerrainVT::TileRows());
 	lod.SetupGraph(contentWrites, tableWrites, [this] { (void)lane->Notify(); });
