@@ -31,6 +31,7 @@ namespace DCLF::Features::RayScene
 		// At 1920x1080, and in proportion at other sizes.
 		constexpr double kMostFront = 200.0, kFrontPixels = 1920.0 * 1080.0;
 		constexpr double kMostAlphaEdge = 2.0;      // percent of the surface pixels
+		constexpr double kMostAlphaEdgeWalk = 4.0;  // likewise, with object LOD in view: at its distance a tree's needles are smaller than a pixel
 		constexpr double kLeastMovingMatch = 99.9;  // percent of the pixels whose ray hits a moving object that nothing hides
 
 		/** @brief RayAgreementCS.hlsl's constants. */
@@ -72,17 +73,24 @@ namespace DCLF::Features::RayScene
 			kMovingPixels,
 			kMovingMatch,
 			kTileRays,
-			kTileHits
+			kTileHits,
+			kFadingPixels,
+			kRangedMatch,
+			kLodPixels,
+			kLodMatch
 		};
 
 		enum class Kind : std::uint8_t
 		{
 			Static,  // everything the main view has is there
 			Movers,  // moving objects are where the raster has them. The structures need not be settled.
+			Walk,    // the parts of the object LOD shapes that are drawn are there, while they change. Likewise not settled.
 			Budget   // the nearest objects are there, within the budget
 		};
-		constexpr std::string_view NameOf(Kind a_kind) { return a_kind == Kind::Budget ? "budget" : a_kind == Kind::Movers ? "movers" :
-		                                                                                                                     "static"; }
+		constexpr std::array<std::string_view, 4> kKindNames{ "static", "movers", "walk", "budget" };  // by Kind
+		constexpr std::string_view NameOf(Kind a_kind) { return kKindNames[static_cast<std::size_t>(a_kind)]; }
+		/** @brief Whether a check holds only for a scene that nothing changes. */
+		constexpr bool NeedsSettled(Kind a_kind) { return a_kind == Kind::Static || a_kind == Kind::Budget; }
 
 		struct Ask
 		{
@@ -223,11 +231,17 @@ namespace DCLF::Features::RayScene
 			need(eligible > 0 && a_words[kActiveInstances] > 0, "no instances");
 			need(built > 0, "no structures");
 			need(!a_census.refused, "refused");
-			need(100.0 * a_words[kAlphaEdge] <= kMostAlphaEdge * surface, "alpha edge");
+			need(100.0 * a_words[kAlphaEdge] <= (a_ask.kind == Kind::Walk ? kMostAlphaEdgeWalk : kMostAlphaEdge) * surface, "alpha edge");
 			if (a_ask.kind == Kind::Movers) {
 				need(a_words[kMovingInstances] > 0, "nothing moves");
 				need(a_words[kMovingPixels] > 0, "no moving pixels");
 				need(Percent(a_words[kMovingMatch], a_words[kMovingPixels]) >= kLeastMovingMatch, "moving match");
+				need(match >= a_ask.leastMatch, "match");
+			} else if (a_ask.kind == Kind::Walk) {
+				need(a_census.severalRanges > 0, "no object of several ranges");
+				need(a_words[kLodMatch] > 0, "no object LOD in view");
+				need(!a_census.uncoveredFrames, "a hole while ranges changed");
+				need(a_census.rangeChanges > 0, "no ranges changed");
 				need(match >= a_ask.leastMatch, "match");
 			} else if (a_ask.kind == Kind::Budget) {
 				need(a_census.pending > 0, "nothing over the budget");
@@ -242,13 +256,14 @@ namespace DCLF::Features::RayScene
 				need(match >= a_ask.leastMatch, "match");
 			}
 			const auto line = fmt::format(
-				"[RayScene] VERIFY {} {}: match {:.2f}% (least {:.2f}%), near match {:.2f}%, bvhFront {} px, edge {} px, alphaEdge {} px, rasterOnly {} px, sky {} px of {}, "
-				"cutouts match {} px, movers match {} of {} px; instances {} eligible, {} active, {} missing, {} without their texture, {} moving; blas {} of {} built, {} compacted, {} refused, pendingOverBudget {}; {:.1f} MB built, {:.1f} MB compacted, "
-				"{:.1f} of {:.1f} MB of pages, {:.1f} MB in the build page{}",
+				"[RayScene] VERIFY {} {}: match {:.2f}% (least {:.2f}%), near match {:.2f}%, bvhFront {} px, edge {} px, alphaEdge {} px, rasterOnly {} px, fading {} px, sky {} px of {}, "
+				"cutouts match {} px, movers match {} of {} px, ranges match {} px, object LOD match {} of {} px; instances {} eligible, {} active, {} missing, {} without their texture, {} moving; blas {} of {} built, {} compacted, {} refused, pendingOverBudget {}; {:.1f} MB built, {:.1f} MB compacted, "
+				"{:.1f} of {:.1f} MB of pages, {:.1f} MB in the build page; object LOD {} structures ({} structures of several ranges), {:.1f} MB compacted; {} range changes, {} stand-ins now, {} by runs, {} holes{}",
 				failed.empty() ? "PASS" : "FAIL", NameOf(a_ask.kind), match, a_ask.leastMatch, nearMatch, a_words[kFront], a_words[kEdge], a_words[kAlphaEdge], a_words[kRasterOnly],
-				a_words[kSky], a_words[kPixels], a_words[kCutoutMatch], a_words[kMovingMatch], a_words[kMovingPixels], eligible, a_words[kActiveInstances], a_words[kMissingInstances],
+				a_words[kFadingPixels], a_words[kSky], a_words[kPixels], a_words[kCutoutMatch], a_words[kMovingMatch], a_words[kMovingPixels], a_words[kRangedMatch], a_words[kLodMatch], a_words[kLodPixels], eligible, a_words[kActiveInstances], a_words[kMissingInstances],
 				a_words[kWaitingInstances], a_words[kMovingInstances], built, a_census.geometries, a_census.ready, a_census.refused, a_census.pending,
-				a_census.builtBytes / kMB, a_census.compactedBytes / kMB, a_census.arenaUsed / kMB, a_census.arenaBytes / kMB, a_census.buildUsed / kMB, failed);
+				a_census.builtBytes / kMB, a_census.compactedBytes / kMB, a_census.arenaUsed / kMB, a_census.arenaBytes / kMB, a_census.buildUsed / kMB,
+				a_census.objectLods, a_census.severalRanges, a_census.objectLodBytes / kMB, a_census.rangeChanges, a_census.standIns, a_census.standInFrames, a_census.uncoveredFrames, failed);
 			if (failed.empty())
 				logger::info("{}", line);
 			else
@@ -267,7 +282,7 @@ namespace DCLF::Features::RayScene
 				return;
 			}
 			if (!ask->traced) {
-				if (ask->kind == Kind::Movers || TakeCensus().settled)
+				if (!NeedsSettled(ask->kind) || TakeCensus().settled)
 					ask->traced = AskAgreement();
 				return;
 			}
@@ -276,7 +291,7 @@ namespace DCLF::Features::RayScene
 				return;
 			// The scene moved on while the run was out: what it saw was not settled.
 			const auto census = TakeCensus();
-			if (ask->kind != Kind::Movers && !census.settled) {
+			if (NeedsSettled(ask->kind) && !census.settled) {
 				ask->traced = false;
 				return;
 			}
@@ -324,10 +339,10 @@ namespace DCLF::Features::RayScene
 		const auto colon = a_arg.find(':');
 		const auto name = a_arg.substr(0, colon);
 		using AgreementCheck::Kind;
-		AgreementCheck::Ask made{ .kind = name == "budget" ? Kind::Budget : name == "movers" ? Kind::Movers :
-		                                                                                       Kind::Static };
-		if (name != AgreementCheck::NameOf(made.kind)) {
-			a_error = fmt::format("'{}' is not a ray scene check: smoke, static[:<least match %>], movers[:<least match %>], budget[:<least near match %>]", a_arg);
+		const auto kind = std::ranges::find(AgreementCheck::kKindNames, name);
+		AgreementCheck::Ask made{ .kind = static_cast<Kind>(kind - AgreementCheck::kKindNames.begin()) };
+		if (kind == AgreementCheck::kKindNames.end()) {
+			a_error = fmt::format("'{}' is not a ray scene check: smoke, static[:<least match %>], movers[:<least match %>], walk[:<least match %>], budget[:<least near match %>]", a_arg);
 			return false;
 		}
 		if (colon != std::string::npos) {

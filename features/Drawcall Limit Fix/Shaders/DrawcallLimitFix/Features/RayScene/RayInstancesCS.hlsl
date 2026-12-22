@@ -2,7 +2,11 @@
 // and the object's row for the shaders that trace (Common/RayScene.hlsli).
 //
 // Instance i is object slot i. A slot the ray scene does not hold, whose structure is not built yet, or that is hidden, gets no bottom
-// level structure, which makes it inactive. So does a cutout whose texture is not loaded, which the depth pass does not draw either.
+// level structure, which makes it inactive. So does one that faded out, and a cutout whose texture is not loaded, which the depth pass does not draw either.
+//
+// Fades follow the depth pass's cull (BuildDrawsCS.hlsl, StampFrustum). For a fade root that was in view last frame, FadeStateCS decided
+// whether it is drawn. Out of view nothing steps the root, so the object's distance decides. A ray has no partial cover: an object that is
+// fading is there whole.
 //
 // Only the native path has ray queries, so this shader builds with DXC alone.
 
@@ -13,7 +17,7 @@
 // Must match InstanceConstants in RayPasses.cpp.
 cbuffer InstanceConstants : register(b0)
 {
-	uint RowsIndex;        // StructuredBuffer<uint2>, by object slot
+	uint RowsIndex;        // StructuredBuffer<Row>, by object slot
 	uint AddressesIndex;   // StructuredBuffer<uint2>, by geometry
 	uint PlacementsIndex;  // StructuredBuffer<DCLFPlacement>, by object slot
 	uint InstancesIndex;   // RWStructuredBuffer<Instance>
@@ -28,10 +32,55 @@ cbuffer InstanceConstants : register(b0)
 	uint2 MaterialRows;    // refs: the installed material rows, and the frame's copy of the animated ones
 	uint2 AnimatedRows;
 	uint AnimatedCount;
-	uint TlasIndex;     // for the frame row
-	uint ObjectsIndex;  // likewise: the objects' SRV
-	uint TestFlags;     // kTest*
+	uint TlasIndex;        // for the frame row
+	uint ObjectsIndex;     // likewise: the objects' SRV
+	uint TestFlags;        // kTest*
+	uint FadeRootsIndex;   // StructuredBuffer<FadeRootStatic>, or 0
+	uint FadeStatesIndex;  // StructuredBuffer<FadeNodeState>, by root: as the last frame left them. Or 0.
+	uint RangesIndex;      // for the frame row
+	uint Padding;
+	float4 FadeEye;  // the camera fades are measured from, and its LOD factor. 0: none was seen yet.
 }
+
+// Must match SlotRow in RayRegistry.h.
+struct Row
+{
+	uint Geometry;       // its geometry's index plus one, or 0, and flags
+	uint Material;       // the material slot, a flag, and the alpha threshold in the top byte
+	uint FadeRoot;       // ~0: none
+	float FadeDistance;  // 0: none. Positive ones scale with the LOD factor, negative ones do not.
+};
+
+// Must match FadeNodeState and FadeRootStatic in Records.h.
+struct FadeNodeState
+{
+	uint Flags;
+	float CurrentFade;
+	float SnapRadius;
+	int LastVisible;
+	float AmountFade;
+	float Metric;
+	float PreviousMetric;
+	float Blend;
+	uint Levels;
+	uint Generation;
+	uint Verdict;
+	uint Frame;
+};
+struct FadeRootStatic
+{
+	FadeNodeState Initial;
+	float Radius;
+	float FadeAmount;
+	float NearDistance;
+	float FarDistance;
+	uint Object;
+	uint Bits;
+	float LodScale;
+	uint Generation;
+};
+static const uint kFadeVerdictServiced = 1u << 2;
+static const uint kFadeVerdictDrawn = 1u << 3;
 
 // The APIs' instance layout.
 struct Instance
@@ -47,12 +96,13 @@ struct Mesh
 {
 	uint2 Vertices, Indices;
 	uint Layout;
-	uint3 Padding;
+	uint Ranges;
+	uint2 Padding;
 };
 
-// A row's first word: its geometry's index plus one, or 0, and flags. Its second: the material slot, a flag, and the alpha threshold in the top
-// byte.
 static const uint kGeometryMask = 0x00FFFFFF;
+static const uint kObjectLod = 1u << 28;
+static const uint kFading = 1u << 29;
 static const uint kCutout = 1u << 30;
 static const uint kTwoSided = 1u << 31;
 static const uint kVertexAlpha = 1u << 23;
@@ -67,12 +117,36 @@ static const uint kMissingInstancesWord = 6;
 static const uint kWaitingInstancesWord = 7;
 static const uint kMovingInstancesWord = 10;
 
-static const uint kTestSkipAlpha = 1u << 0;  // cutouts are solid
+static const uint kTestSkipAlpha = 1u << 0;   // cutouts are solid
 static const uint kTestLateMovers = 1u << 1;  // moving objects are where they were a frame ago
+static const uint kTestSkipFades = 1u << 2;   // objects that faded out stay
 
 static const uint kMaterialRowBytes = 1024;
 static const uint kMaterialRowTexcoord = 32;
 static const uint kMaterialRowHeader = 768;
+
+// Whether an object faded out. a_fading: it is drawn in part, so the depth pass leaves it to the forward pass.
+bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
+{
+	a_fading = (a_row.Geometry & kFading) != 0;
+	if (a_row.FadeRoot != 0xFFFFFFFFu && FadeRootsIndex != 0 && FadeStatesIndex != 0) {
+		StructuredBuffer<FadeRootStatic> roots = ResourceDescriptorHeap[FadeRootsIndex];
+		StructuredBuffer<FadeNodeState> states = ResourceDescriptorHeap[FadeStatesIndex];
+		const FadeRootStatic root = roots[a_row.FadeRoot];
+		const FadeNodeState state = states[a_row.FadeRoot];
+		if (root.Generation != 0) {
+			if (state.Generation == root.Generation && (state.Verdict & kFadeVerdictServiced)) {
+				a_fading = a_fading || state.CurrentFade < 1.0f;
+				return (state.Verdict & kFadeVerdictDrawn) == 0;
+			}
+			// The engine hides a root this way, whatever its distance: object LOD that loaded cells cover.
+			if (root.FadeAmount == 0.0f)
+				return true;
+		}
+	}
+	const float limit = abs(a_row.FadeDistance);
+	return min(limit, FadeEye.w) > 0.0f && length(a_fadeNode - FadeEye.xyz) * (a_row.FadeDistance > 0.0f ? FadeEye.w : 1.0f) > limit;
+}
 
 [numthreads(64, 1, 1)] void main(uint a_slot : SV_DispatchThreadID) {
 	RWStructuredBuffer<uint> frame = ResourceDescriptorHeap[FrameIndex];
@@ -87,25 +161,29 @@ static const uint kMaterialRowHeader = 768;
 			frame[4] = Stamp;
 			frame[8] = TlasIndex;
 			frame[9] = ObjectsIndex;
+			frame[11] = RangesIndex;
 		}
 		return;
 	}
 	if (a_slot >= ObjectCount)
 		return;
-	StructuredBuffer<uint2> rows = ResourceDescriptorHeap[RowsIndex];
+	StructuredBuffer<Row> rows = ResourceDescriptorHeap[RowsIndex];
 	RWStructuredBuffer<Instance> instances = ResourceDescriptorHeap[InstancesIndex];
 	RWStructuredBuffer<RaySceneObject> objects = ResourceDescriptorHeap[ObjectsOutIndex];
 	Instance instance = (Instance)0;
-	const uint2 row = rows[a_slot];
-	if (row.x & kGeometryMask) {
+	const Row row = rows[a_slot];
+	if (row.Geometry & kGeometryMask) {
 		StructuredBuffer<uint2> addresses = ResourceDescriptorHeap[AddressesIndex];
 		StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
 		StructuredBuffer<Mesh> meshes = ResourceDescriptorHeap[MeshesIndex];
-		const uint geometry = (row.x & kGeometryMask) - 1;
+		const uint geometry = (row.Geometry & kGeometryMask) - 1;
 		const uint2 structure = addresses[geometry];
 		const DCLFPlacement placement = placements[a_slot];
-		const bool shown = placement.Bound.w >= 0.0f;
-		const bool cutout = (row.x & kCutout) != 0;
+		bool fading;
+		const bool fadedOut = FadedOut(row, placement.LodFadeNode.xyz, fading);
+		fading = fading && !fadedOut;
+		const bool shown = placement.Bound.w >= 0.0f && (!fadedOut || (TestFlags & kTestSkipFades));
+		const bool cutout = (row.Geometry & kCutout) != 0;
 
 		const Mesh mesh = meshes[geometry];
 		RaySceneObject object;
@@ -113,9 +191,9 @@ static const uint kMaterialRowHeader = 768;
 		object.Indices = mesh.Indices;
 		object.Layout = mesh.Layout;
 		object.Geometry = geometry;
-		object.Material = row.y & kMaterialSlotMask;
-		object.AlphaRef = (row.y >> 24) / 255.0f;
-		object.Padding = 0;
+		object.Material = row.Material & kMaterialSlotMask;
+		object.AlphaRef = (row.Material >> 24) / 255.0f;
+		object.Ranges = mesh.Ranges;
 		// A row a frame patch writes is read from the frame's copy, as the draws do (DCLFObjects.hlsli, DCLFSequenceRows).
 		DeviceRef material = DeviceRefAdd(MaterialRows, object.Material * kMaterialRowBytes);
 		const uint animated = DeviceLoadUniform(uint, DeviceRefAdd(material, kMaterialRowHeader));
@@ -127,7 +205,8 @@ static const uint kMaterialRowHeader = 768;
 		bool moving = false;
 		[unroll] for (uint r = 0; r < 3; ++r)
 			moving = moving || any(placement.World[r] != placement.PreviousWorld[r]);
-		object.Flags = (cutout ? kRaySceneObjectCutout : 0) | ((row.y & kVertexAlpha) ? kRaySceneObjectVertexAlpha : 0) | (moving ? kRaySceneObjectMoving : 0);
+		object.Flags = (cutout ? kRaySceneObjectCutout : 0) | ((row.Material & kVertexAlpha) ? kRaySceneObjectVertexAlpha : 0) | (moving ? kRaySceneObjectMoving : 0) |
+		               (fading ? kRaySceneObjectFading : 0) | ((row.Geometry & kObjectLod) ? kRaySceneObjectLod : 0);
 		objects[a_slot] = object;
 
 		const bool waiting = cutout && object.Texture == 0;
@@ -138,13 +217,14 @@ static const uint kMaterialRowHeader = 768;
 		if (shown && !waiting && any(structure)) {
 			const bool late = moving && (TestFlags & kTestLateMovers);
 			float4 world[3];
-			[unroll] for (uint i = 0; i < 3; ++i) {
+			[unroll] for (uint i = 0; i < 3; ++i)
+			{
 				world[i] = late ? placement.PreviousWorld[i] : placement.World[i];
 				instance.Transform[i] = float4(world[i].xyz, world[i].w - InstanceAnchor[i]);
 			}
 			// Rays tell front from back in the mesh's own space, the rasterizer on the screen: a mirrored object differs.
 			const bool mirrored = dot(world[0].xyz, cross(world[1].xyz, world[2].xyz)) < 0.0f;
-			uint flags = ((row.x & kTwoSided) ? kInstanceCullDisable : 0) | (mirrored ? kInstanceFrontCounterClockwise : 0);
+			uint flags = ((row.Geometry & kTwoSided) ? kInstanceCullDisable : 0) | (mirrored ? kInstanceFrontCounterClockwise : 0);
 			// Structures are built opaque, because objects with and without holes share a mesh's.
 			if (cutout && !(TestFlags & kTestSkipAlpha))
 				flags |= kInstanceForceNonOpaque;

@@ -1,0 +1,10 @@
+# The walk check must be able to fail. The ray scene keeps the ranges an object LOD shape had first. Compose it over the flight:
+# native-vulkan+ray-scene-lod+ray-scene-keep-ranges.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_KEEP_RANGES = "1"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL walk", "failed: front"]
+no_log = ["[RayScene] refused build", "[GPULEDGER] ending the process"]

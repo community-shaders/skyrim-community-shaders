@@ -7,6 +7,7 @@
 
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
+#include "SceneRenderer/Extensions/CullInputs.h"
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Gpu/SetupPrograms.h"
@@ -40,8 +41,10 @@ namespace DCLF::Features::RayScene
 			std::uint32_t animatedCount = 0;
 			std::uint32_t top = 0, objects = 0;
 			std::uint32_t testFlags = 0;
+			std::uint32_t fadeRoots = 0, fadeStates = 0, ranges = 0, pad = 0;
+			float fadeEye[4] = {};
 		};
-		static_assert(sizeof(InstanceConstants) == 96);
+		static_assert(sizeof(InstanceConstants) == 128);
 
 		const SetupPrograms::Compute kInstanceProgram{ "DCLF ray scene",
 			[] { return ComputeProgram::Desc{ .source = "DrawcallLimitFix/Features/RayScene/RayInstancesCS.hlsl", .constantWords = sizeof(InstanceConstants) / 4 }; }, &Wanted };
@@ -50,6 +53,7 @@ namespace DCLF::Features::RayScene
 		{
 			std::shared_ptr<const Resources> resources;
 			std::shared_ptr<const ComputeProgram> instances;
+			std::shared_ptr<org::VersionedBuffer> fadeRoots;  // null when nothing keeps fade rows
 		};
 		struct Frame
 		{
@@ -85,13 +89,13 @@ namespace DCLF::Features::RayScene
 
 		struct BuildBindings
 		{
-			org::ResourceBindingToken addresses, sizes, scratch;
+			org::ResourceBindingToken addresses, ranges, sizes, scratch;
 			org::DeclaredViewToken sizesView;
 		};
 
 		/**
 		 * @brief Compacts and builds the batch's structures and writes their addresses into the table the instances read, so an address is
-		 * there only once the commands that make its structure ran. The compacted structures' pages and the meshes' pages are not declared:
+		 * there only once the commands that make its structure ran. The first indices of its ranges go with it. The compacted structures' pages and the meshes' pages are not declared:
 		 * they come and go without a graph build, and neither has a layout, so the full barriers order every use of them on this queue.
 		 */
 		class BuildPass final : public RunPass<BuildPass, BuildBindings, true>
@@ -110,6 +114,7 @@ namespace DCLF::Features::RayScene
 				bindings.sizesView = sizes.View();
 				a_builder.CopySource(resources.addressUpload);
 				bindings.addresses = a_builder.CopyDestination(resources.addresses);
+				bindings.ranges = a_builder.CopyDestination(resources.ranges);
 				return bindings;
 			}
 
@@ -129,17 +134,13 @@ namespace DCLF::Features::RayScene
 					commands.CopyAccelerationStructure(copy);
 				}
 				if (!run->builds.empty()) {
-					std::vector<rhi::RayTracingGeometryDesc> geometries(run->builds.size());
 					std::vector<rhi::AccelerationStructureBuildDesc> builds(run->builds.size());
 					std::vector<rhi::AccelerationStructureHandle> structures(run->builds.size());
 					const auto scratch = a_recording.Resolve(a_bindings.scratch).GetHandle();
 					for (std::size_t i = 0; i < builds.size(); ++i) {
 						const auto& build = run->builds[i];
-						geometries[i].type = rhi::RayTracingGeometryType::Triangles;
-						geometries[i].flags = rhi::RTGeometry_Opaque;
-						geometries[i].triangles = build.triangles;
 						builds[i].destination = build.structure;
-						builds[i].inputs = BottomInputs(geometries[i]);
+						builds[i].inputs = BottomInputs({ run->geometries.data() + build.firstGeometry, build.geometryCount });
 						builds[i].scratch = { scratch, build.scratchOffset, build.scratchBytes };
 						structures[i] = build.structure;
 					}
@@ -156,13 +157,16 @@ namespace DCLF::Features::RayScene
 				const std::uint64_t first = std::uint64_t(run->region) * kUploadRegionBytes;
 				for (std::size_t i = 0; i < run->addressIndices.size(); ++i)
 					commands.CopyBufferRegion(addresses, std::uint64_t(run->addressIndices[i]) * kAddressBytes, upload, first + i * kAddressBytes, kAddressBytes);
+				const auto ranges = a_recording.Resolve(a_bindings.ranges).GetHandle();
+				for (const auto& range : run->ranges)
+					commands.CopyBufferRegion(ranges, std::uint64_t(range.to) * 4, upload, first + kUploadRangesAt + std::uint64_t(range.from) * 4, std::uint64_t(range.count) * 4);
 				Barrier(commands);
 			}
 		};
 
 		struct InstanceBindings
 		{
-			org::DeclaredViewToken rows, addresses, meshes, instances, objects, frame;
+			org::DeclaredViewToken rows, addresses, meshes, ranges, instances, objects, frame;
 		};
 
 		class InstancePass final : public RunPass<InstancePass, InstanceBindings, false>
@@ -177,6 +181,10 @@ namespace DCLF::Features::RayScene
 				bindings.rows = a_builder.ShaderResource(*resources.rows).View();
 				bindings.addresses = a_builder.ShaderResource(resources.addresses).View();
 				bindings.meshes = a_builder.ShaderResource(resources.meshes).View();
+				bindings.ranges = a_builder.ShaderResource(resources.ranges).View();
+				// The states are the last frame's, which no pass of this frame writes before.
+				if (state->fadeRoots)
+					(void)a_builder.ShaderResource(*state->fadeRoots);
 				bindings.objects = a_builder.UnorderedAccess(*resources.objects).View();
 				bindings.instances = a_builder.UnorderedAccess(*resources.instances).View();
 				bindings.frame = a_builder.UnorderedAccess(resources.frame).View();
@@ -198,6 +206,10 @@ namespace DCLF::Features::RayScene
 				constants.top = run->topIndex;
 				constants.objects = run->objectsIndex;
 				constants.testFlags = run->testFlags;
+				constants.fadeRoots = run->fadeRootsIndex;
+				constants.fadeStates = run->fadeStatesIndex;
+				constants.ranges = a_recording.Index(a_bindings.ranges);
+				std::copy_n(run->fadeEye.data(), 4, constants.fadeEye);
 				std::copy_n(run->anchor.data(), 3, constants.anchor);
 				std::copy_n(run->instanceAnchor.data(), 3, constants.instanceAnchor);
 				// Consumers of the last run declare only the frame buffer, so this also orders their traces before the writes below, and the
@@ -288,6 +300,7 @@ namespace DCLF::Features::RayScene
 			auto state = std::make_shared<State>();
 			state->resources = std::move(resources);
 			state->instances = kInstanceProgram.Get();
+			state->fadeRoots = Extensions::CullBindingBuffer(Api::CullBindingSlot::RootRows, a_setup.scene);
 			return state;
 		}
 

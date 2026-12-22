@@ -6,6 +6,8 @@
 // raster has something nearer, which the ray scene does not hold. alphaEdge: one of the two found a cutout and the other did not, within
 // a texel of the edge of a hole. The raster picks its mip per pixel quad and filters along the slope, a ray does neither.
 //
+// fading: the ray hit an object that is fading, which the raster blends in later without writing depth. It says nothing about either.
+//
 // The rays through the centre of every 8x8 tile are counted apart, for a consumer to compare its own with (Testing/RayProbe.cpp).
 //
 // Only the native path has ray queries, so this shader builds with DXC alone.
@@ -16,15 +18,15 @@
 // Must match AgreementConstants in RayAgreement.cpp.
 cbuffer AgreementConstants : register(b0)
 {
-	float4 ClipToEye[4];  // by rows: clip space to world space around the eye
-	float3 Eye;           // relative to the anchor
+	float4 ClipToEye[4];   // by rows: clip space to world space around the eye
+	float3 Eye;            // relative to the anchor
 	uint PlacementsIndex;  // StructuredBuffer<DCLFPlacement>, by object slot
 	uint2 Size;
 	uint DepthIndex;    // Texture2D<float>
 	uint ResultsIndex;  // RWStructuredBuffer<uint>
 	uint Stamp;
 	float NearDistance;
-	uint Begin;  // 1: clear the results, 0: trace
+	uint Begin;       // 1: clear the results, 0: trace
 	uint FrameIndex;  // RayScene::Frame
 }
 
@@ -49,6 +51,10 @@ static const uint kMovingPixels = 16;
 static const uint kMovingMatch = 17;
 static const uint kTileRays = 18;
 static const uint kTileHits = 19;
+static const uint kFadingPixels = 20;
+static const uint kRangedMatch = 21;
+static const uint kLodPixels = 22;
+static const uint kLodMatch = 23;
 static const uint kCounters = 24;
 static const uint kSampleCount = 8;
 static const uint kSampleWords = 5;
@@ -77,11 +83,12 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 	StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
 	const DCLFPlacement placement = placements[a_hit.Object];
 	const float3x4 toWorld = float3x4(placement.World[0], placement.World[1], placement.World[2]);
-	const RaySceneTriangle triangle_ = RayScene_FetchTriangle(object, a_hit.Primitive);
+	const RaySceneTriangle triangle_ = RayScene_FetchTriangle(a_scene, object, a_hit.Range, a_hit.Primitive);
 	const float2 size = RayScene_TextureSize(object);
 	const float lod = RayScene_Lod(triangle_, toWorld, size, a_width);
 	float least = 1.0f, most = -1.0f;
-	[loop] for (int i = 0; i < 27; ++i) {
+	[loop] for (int i = 0; i < 27; ++i)
+	{
 		const float mip = max(0.0f, lod + i / 9 - 1);
 		const float2 texel = exp2(ceil(mip)) / size;
 		const float margin = RayScene_AlphaMargin(object, triangle_, a_hit.Bary, mip, float2(i % 3 - 1, i / 3 % 3 - 1) * texel);
@@ -147,6 +154,8 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 	// A moving object behind what the raster drew, such as an actor, says nothing about where the raster has the object.
 	if ((flags & kRaySceneObjectMoving) && t <= raster + tolerance)
 		InterlockedAdd(results[kMovingPixels], 1);
+	if ((flags & kRaySceneObjectLod) && t <= raster + tolerance)
+		InterlockedAdd(results[kLodPixels], 1);
 	if (hit && !sky && abs(t - raster) <= tolerance) {
 		InterlockedAdd(results[kMatch], 1);
 		if (isNear)
@@ -155,6 +164,14 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 			InterlockedAdd(results[kCutoutMatch], 1);
 		if (flags & kRaySceneObjectMoving)
 			InterlockedAdd(results[kMovingMatch], 1);
+		if (flags & kRaySceneObjectLod)
+			InterlockedAdd(results[kLodMatch], 1);
+		if (hit && RayScene_Object(scene, found.Object).Ranges)
+			InterlockedAdd(results[kRangedMatch], 1);
+		return;
+	}
+	if ((flags & kRaySceneObjectFading) && t < raster) {
+		InterlockedAdd(results[kFadingPixels], 1);
 		return;
 	}
 	if (!hit || t > raster) {
@@ -167,7 +184,8 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 		InterlockedAdd(results[cutout ? kAlphaEdge : kRasterOnly], 1);
 		return;
 	}
-	[loop] for (int i = 0; i < 9; ++i) {
+	[loop] for (int i = 0; i < 9; ++i)
+	{
 		const int2 offset = int2(i % 3 - 1, i / 3 - 1);
 		const int2 neighbour = int2(a_pixel) + offset;
 		// A read outside the texture gives 0, and the test leaves it out.
