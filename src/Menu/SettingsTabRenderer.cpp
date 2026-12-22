@@ -45,10 +45,10 @@ namespace
 		{ Ids::kShadersCache, "menu.settings.enable_disk_cache", "Enable Disk Cache" },
 		{ Ids::kShadersCache, "menu.settings.enable_async", "Enable Async" },
 		{ Ids::kShadersCache, "menu.settings.skip_clear_cache_dialogue", "Skip Clear Cache Dialogue" },
-		// Keybindings
 		// Diagnostic capture
 		{ Ids::kCapture, "menu.capture.button", "Create diagnostic capture" },
 		{ Ids::kCapture, "menu.capture.amd.label", "AMD GPU capture" },
+		// Keybindings
 		{ Ids::kKeybindings, "menu.settings.toggle_key", "Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.cs_editor_toggle_key", "CS Editor Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.effects11_editor_key", "Effects 11 Editor Key:" },

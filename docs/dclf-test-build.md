@@ -108,6 +108,8 @@ pictures of the game's internal screen buffers and the size each rendering step 
 For a pattern on a surface (stripes or bands across a face or a wall, dots, a grid), put it in the middle of the screen and keep
 it there until the capture ends. The zip's `screen\detail` folder has every pixel of the middle of the screen in each buffer the
 lighting is made from, so the pattern shows in the buffer it starts in.
+`screen\surface` has the lighting, normals and ambient occlusion of the whole picture, so a pattern on a character is caught wherever it
+is on screen. Keep the character still.
 
 For a shadow problem, take the capture outdoors while the wrong shadow is on screen and keep looking at it until the capture
 ends. Shortly after it starts the sunlight looks wrong for under a second: that is the capture photographing the sun's shadow
