@@ -1261,8 +1261,10 @@ namespace DCLF::Features::RayScene
 			}
 			const bool answered = recorded && result.words[0] == check->stamp;
 			// Another frame is asked for each without an answer.
-			if (!answered)
+			if (!answered) {
 				++g.agreement.asked;
+				logger::info("[RayScene] agreement: no answer for run {}: {}", check->stamp, recorded ? fmt::format("its results are of run {}", result.words[0]) : "its colour epoch was let go");
+			}
 			if (answered || !recorded)
 				results.push_back(std::move(result));
 		}

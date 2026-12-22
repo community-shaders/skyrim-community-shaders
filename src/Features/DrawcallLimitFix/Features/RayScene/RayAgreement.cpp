@@ -302,6 +302,12 @@ namespace DCLF::Features::RayScene
 			for (const auto& result : a_results)
 				line += fmt::format(" {:.2f}", SkinMatch(result.words));
 			logger::info("[RayScene] agreement: the skins' match by frame:{}", line);
+			std::string front;
+			for (std::size_t i = 0; i < a_results.size(); ++i)
+				if (a_results[i].words[kFront])
+					front += fmt::format(" {} px in frame {},", a_results[i].words[kFront], i + 1);
+			if (!front.empty())
+				logger::info("[RayScene] agreement: in front of the raster:{} of {}", front, a_results.size());
 		}
 
 		/** @brief Once the structures settled, one frame with the agreement pass answers the check. */
@@ -335,14 +341,18 @@ namespace DCLF::Features::RayScene
 			std::string failed;
 			for (std::size_t i = 1; i < ask->results.size(); ++i)
 				if (ask->results[i].stamp != ask->results[i - 1].stamp + 1) {
-					failed = "; failed: frames left out";
+					failed = fmt::format("; failed: frames left out between runs {} and {}", ask->results[i - 1].stamp, ask->results[i].stamp);
 					break;
 				}
 			if (const auto undrawn = std::erase_if(ask->results, [](const AgreementResult& a_result) { return a_result.words.empty(); }))
 				logger::info("[RayScene] agreement: {} frames between the others were not drawn", undrawn);
 			const auto& worst = *std::ranges::min_element(ask->results, {}, [&](const AgreementResult& a_result) { return ask->kind == Kind::Skins ? SkinMatch(a_result.words) : 0.0; });
-			if (ask->kind == Kind::Skins)
+			if (ask->kind == Kind::Skins) {
 				LogFrames(ask->results);
+				const auto& front = *std::ranges::max_element(ask->results, {}, [](const AgreementResult& a_result) { return a_result.words[kFront]; });
+				if (&front != &worst)
+					LogSamples(a_commit.tables, front.words);
+			}
 			tileHits = { worst.words[kTileRays], worst.words[kTileHits] };
 			LogSamples(a_commit.tables, worst.words);
 			Judge(*ask, census, worst, std::move(failed));
