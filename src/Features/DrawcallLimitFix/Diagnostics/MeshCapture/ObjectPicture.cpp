@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
 #include "SceneRenderer/Render/Main/Resources.h"
+#include "Diagnostics/Sections/Anchor.h"
 
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 #include "SceneRenderer/Extensions/PassContext.h"
