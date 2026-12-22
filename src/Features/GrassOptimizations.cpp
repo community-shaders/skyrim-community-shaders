@@ -544,7 +544,7 @@ RE::BSMultiStreamInstanceTriShape* GrassOptimizations::Hooks::LoadGrassType::thu
 	auto* shape = func(grassManager, a_param, CellXDivided, CellYDivided, typeKey, modelPath);
 
 	if (auto& self = globals::features::grassOptimizations; self.OwnsGrass() && shape && modelPath)
-		self.bucketStore.RegisterModel(shape, modelPath->c_str());
+		self.bucketStore.RegisterModel(shape, modelPath->c_str(), GrassBucketStore::ClassifyWind(a_param, shape));
 
 	return shape;
 }

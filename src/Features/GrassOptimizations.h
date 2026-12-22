@@ -185,7 +185,8 @@ private:
 		float stormTimer = 0.0f;
 		float stormPrevTimer = 0.0f;
 		uint32_t dispatchStart = 0;
-		uint32_t pad1 = 0;
+		// GrassWindClass of the bucket's grass type.
+		uint32_t windClass = 0;
 	};
 	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, stormTimer) == 96 && offsetof(CullBucketEntry, dispatchStart) == 104);
 
@@ -215,7 +216,10 @@ private:
 	struct CullBucketSlot
 	{
 		CullBucketCB cull;
-		std::array<std::byte, 256 - sizeof(CullBucketCB)> cullPadding;
+		// Read only by RunGrass (GrassPinBase, c6), per LOD tier: 1 = cap sway by height so a base with vertex alpha stays planted.
+		std::array<float, kTierCount> pinBase;
+		float drawPad;
+		std::array<std::byte, 256 - sizeof(CullBucketCB) - 16> cullPadding;
 		TruePBR::GrassPBRConstants material;
 		std::array<std::byte, 256 - sizeof(TruePBR::GrassPBRConstants)> materialPadding;
 		GrassPerGeometry geometry;
@@ -403,7 +407,7 @@ private:
 	uint32_t cullBucketCBSlots = 0;
 	inline static constexpr uint32_t kSlotBytes = sizeof(CullBucketSlot);
 	inline static constexpr uint32_t kSlotMaterialOffset = offsetof(CullBucketSlot, material);
-	static_assert(sizeof(CullBucketSlot) == 768 && offsetof(CullBucketSlot, cull) == 0 &&
+	static_assert(sizeof(CullBucketSlot) == 768 && offsetof(CullBucketSlot, cull) == 0 && offsetof(CullBucketSlot, pinBase) == 96 &&
 				  kSlotMaterialOffset == 256 && offsetof(CullBucketSlot, geometry) == 512);
 
 	std::unique_ptr<ConstantBuffer> vanillaDrawCB;

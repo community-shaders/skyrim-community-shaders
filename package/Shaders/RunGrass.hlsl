@@ -118,6 +118,8 @@ cbuffer GrassBucket : register(b13)
 	uint GrassOutputOffset : packoffset(c1.y);
 	float GrassComplexThreshold : packoffset(c3.z);
 	float3 GrassCanopyHeights : packoffset(c5);
+	// Follows CullBucketCB in its slot (CullBucketSlot::pinBase).
+	float3 GrassPinBase : packoffset(c6);
 };
 #	endif
 
@@ -301,7 +303,14 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	}
 #		endif
 
-	const float vertexTerm = WindVector.z * (0.5 * (input.Color.w * input.Color.w));
+	// Vertex alpha squared sets how far each vertex sways. Some meshes leave alpha high down to the ground, which slides the whole plant;
+	// for those (GrassPinBase) the sway is capped by height above the ground so the base stays planted. Other meshes are unchanged.
+	// A negative canopy is the bounds' top for low, wide meshes, which is a fair height scale here too.
+	const uint lodTier = flags >> GrassInstance::FlagTierShift;
+	float swayWeight = input.Color.w * input.Color.w;
+	[branch] if (GrassPinBase[lodTier] > 0.5)
+		swayWeight = min(swayWeight, saturate(input.Position.z / max(abs(GrassCanopyHeights[lodTier]), 1.0)));
+	const float vertexTerm = WindVector.z * (0.5 * swayWeight);
 	msPosition.xyz += float3(WindVector.xy, 0) * (wind.x * vertexTerm);
 	const float3 eyeRel = msPosition.xyz - FrameBuffer::CameraPosAdjust.xyz;
 	const float4 projSpacePosition = mul(FrameBuffer::CameraViewProj, float4(eyeRel, 1.0));
@@ -319,10 +328,10 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	vsout.WorldPosition = eyeRel;
 	vsout.PreviousWorldPosition = previousMsPosition.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz;
 	vsout.IsFar = (flags & GrassInstance::FlagSimpleShading) ? 1.0 : 0.0;
-	vsout.LodTier = (float)(flags >> GrassInstance::FlagTierShift);
+	vsout.LodTier = (float)lodTier;
 #			ifdef GRASS_LIGHTING
 	vsout.VertexNormal.xyz = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
-	const float canopyHeight = GrassCanopyHeights[flags >> GrassInstance::FlagTierShift];
+	const float canopyHeight = GrassCanopyHeights[lodTier];
 	vsout.VertexNormal.w = GetCanopyHeight(input, canopyHeight);
 	vsout.ClumpNormal = GetClumpNormal(input, world3x3, canopyHeight);
 #			endif
