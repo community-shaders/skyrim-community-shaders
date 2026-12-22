@@ -968,7 +968,7 @@ namespace RenderGraph::Engine::Native
 			// accepts as a placed texture's first use when it is neither a render target nor a depth target.
 			// They go in ORG's EngineTextures pool: blocks of their own (sampled textures only, which D3D12 resource heap tier 1
 			// needs), so a placed texture without a relocation record never keeps a shared block from being drained. Up to 16 MB,
-			// a quarter of a block (a 2k BC7 with mips is about 5.6 MB).
+			// half a block (a 2k BC7 with mips is about 5.6 MB).
 			constexpr uint64_t maxBytes = 16ull << 20;
 			if (a_desc.resourceFlags & (rhi::RF_AllowRenderTarget | rhi::RF_AllowDepthStencil))
 				return false;
