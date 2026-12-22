@@ -130,7 +130,7 @@ namespace Hair
 		const float3 facing = V - T * dot(V, T);
 		const float lengthSq = dot(facing, facing);
 		const float3 anyPerpendicular = normalize(cross(T, abs(T.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
-		return lengthSq > EPSILON_DIVISION ? facing * rsqrt(lengthSq) : anyPerpendicular;
+		return lengthSq > EPSILON_LENGTH_SQ ? facing * rsqrt(lengthSq) : anyPerpendicular;
 	}
 
 	float3 GetHairDiffuseAttenuationKajiyaKay(float3 N, float3 V, float3 L, float shadow, float3 baseColor, float2 disk = float2(0.0, 1.0))
