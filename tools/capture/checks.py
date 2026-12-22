@@ -1,5 +1,6 @@
 """summary: what a capture shows to be wrong, and what it could not take."""
 
+import re
 import struct
 
 from frame import Extent, shape
@@ -120,21 +121,28 @@ def timelines(frame):
     return problems
 
 
+# NaN as the processor makes it.
+QUIET = (0x7FC00000, 0xFFC00000)
+
+
+def nan_words_of(words):
+    return [i for i, word in enumerate(words) if word in QUIET]
+
+
 def nan_words(frame):
     """NaN as the processor makes it: in push constants, and in host-written blocks, as texts."""
-    quiet = (0x7FC00000, 0xFFC00000)
     pushed, blocks = [], []
     for run in frame.runs:
         for command in run.commands:
             if command["op"] == "push":
-                pushed += [f"{run.name} in {run.epoch}: word {command['offset'] + i}" for i, word in enumerate(command["words"]) if word in quiet]
+                pushed += [f"{run.name} in {run.epoch}: word {command['offset'] + i}" for i, word in enumerate(command["words"]) if word in QUIET]
     for sequence, ticket in frame.tickets.items():
         for name, data in frame.values(sequence).items():
             words = struct.unpack(f"<{len(data) // 4}I", data[: len(data) // 4 * 4])
             index = 0
             while index < len(words):
                 first = index
-                while index < len(words) and words[index] in quiet:
+                while index < len(words) and words[index] in QUIET:
                     index += 1
                 if index > first:
                     blocks.append(f"{name} of {ticket['name']}: words {first} to {index - 1}" if index - first > 1 else f"{name} of {ticket['name']}: word {first}")
@@ -184,6 +192,7 @@ def summary(capture):
         notes.append(("There is no frame/, so nothing is known of the frame's passes: " + sections.get("frame/", "the capture is from a version without one."), []))
     else:
         frame_summary(frame, findings, notes, about)
+    contents_summary(capture.lines("frame/contents.jsonl"), findings, notes, about)
 
     lines = list(about)
     lines.append("")
@@ -195,6 +204,40 @@ def summary(capture):
         for title, rows in notes:
             lines += [title, *rows]
     return bool(findings), lines
+
+
+def contents_summary(rows, findings, notes, about):
+    """What the copies of the anchor frame say (frame/contents.jsonl)."""
+    epochs, passes, copies, missing, stale, words, changed, nans = [], {}, 0, [], [], [], [], {}
+    for row in rows:
+        if row["kind"] == "epoch":
+            epochs.append(row["name"])
+            commands = row.get("commands", {})
+            if row.get("failed"):
+                missing.append(f"{row['name']}: {row['failed']}")
+            if row.get("otherLists"):
+                stale.append(f"{row['name']}: {row['otherLists']} of {commands.get('lists', '?')} lists")
+            if commands.get("otherWords"):
+                words.append(f"{row['name']}: {commands['otherWords']} of {commands['words']} words")
+            changed += [f"{row['name']}: {re.sub(r'[0-9]+', '*', name)}" for name in commands.get("changedPasses", [])]
+        elif row["kind"] == "pass":
+            passes[row["epoch"], row["batch"], row["pass"]] = row["name"]
+        elif not row.get("input"):
+            copies += 1
+            if row.get("nan"):
+                nans.setdefault(row["name"], f"{row['name']}: first in {passes[row['epoch'], row['batch'], row['pass']]}, {row['nan']} of {row['texels']} texels")
+    if epochs:
+        about.append(f"anchor frame: {copies} copies of what the passes of {len(epochs) - len(missing)} epochs wrote")
+    if missing:
+        findings.append(("Epochs without copies of what they wrote:", grouped(missing)))
+    if stale:
+        findings.append(("Kept recordings with other commands than recording them again gave:", grouped(stale)))
+    if words:
+        notes.append(("Kept recordings whose commands have other numbers than recording them again gave (descriptors made anew have other indices):", grouped(words)))
+    if changed:
+        notes.append((f"{len(changed)} passes of kept recordings have changed since, and their commands have not:" if not stale and not words else f"{len(changed)} passes of kept recordings have changed since:", grouped(changed)))
+    if nans:
+        notes.append(("NaN in what passes wrote ('trace' follows one back):", grouped(nans.values())))
 
 
 def frame_summary(frame, findings, notes, about):

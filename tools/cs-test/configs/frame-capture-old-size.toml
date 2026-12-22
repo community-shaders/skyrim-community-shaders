@@ -83,3 +83,5 @@ reach = "world-ready"
 [expect.capture_sections]
 "frame/" = "ok"
 "frame/files" = "ok"
+"frame/contents" = "ok"
+"frame/contents files" = "ok"

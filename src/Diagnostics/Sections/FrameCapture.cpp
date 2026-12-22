@@ -4,7 +4,7 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "SectionsInternal.h"
+#include "FrameRecords.h"
 
 #include "Globals.h"
 #include "RenderGraph/Async/Lanes.h"
@@ -14,21 +14,10 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
 
-#include <OpenRenderGraph/Capture.h>
-
 namespace Diagnostics::Sections
 {
 	namespace
 	{
-		std::string EpochName(std::uint32_t a_epoch)
-		{
-			using Segment = RenderGraphRuntime::Segment;
-			for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(Segment::Count); ++i)
-				if (RenderGraphRuntime::EpochOf(static_cast<Segment>(i)) == a_epoch)
-					return RenderGraphRuntime::SegmentName(static_cast<Segment>(i));
-			return {};
-		}
-
 		/** @brief sizes.json: the sizes the session rendered at. A pass that kept an older one than the frame's is found with them. */
 		std::string Sizes()
 		{
@@ -50,13 +39,8 @@ namespace Diagnostics::Sections
 		// A dropped capture still holds the graphs' runs. Render thread.
 		bool releasing = false;
 
-		void Drop()
-		{
-			if (auto* host = RenderGraphRuntime::Get().Host()) {
-				org::capture::Cancel(*host);
-				releasing = true;
-			}
-		}
+		// The frame, for the sections that read it, until its files are written.
+		std::weak_ptr<const org::capture::FrameRecord> played;
 
 		class FrameCapture final : public Capture::Contributor
 		{
@@ -75,21 +59,7 @@ namespace Diagnostics::Sections
 				record.reset();
 				failure.clear();
 				const auto keys = a_context.Now();
-				org::capture::Request request{
-					.worker =
-						[](std::function<void()> a_job) {
-							return RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Streaming, "frame capture", std::move(a_job));
-						},
-					.epochName = &EpochName,
-					.backend = RenderGraph::Backend::IsD3D12() ? "d3d12" : "vulkan",
-					.keys = {
-						{ "frame", std::to_string(keys.frame) },
-						{ "renderFrame", std::to_string(keys.renderFrame) },
-						{ "snapshot", std::to_string(keys.snapshot) },
-						{ "qpc", std::to_string(keys.qpc) },
-					},
-				};
-				armed = org::capture::Begin(*RenderGraphRuntime::Get().Host(), std::move(request), failure);
+				armed = org::capture::Begin(*RenderGraphRuntime::Get().Host(), FrameRequest(keys, keys.renderFrame + 1), failure);
 			}
 
 			bool Poll(Capture::Context& a_context) override
@@ -99,14 +69,14 @@ namespace Diagnostics::Sections
 					return true;
 				const auto state = org::capture::Poll(*host);
 				if (state == org::capture::State::Ready)
-					record = org::capture::Take(*host);
+					played = record = org::capture::Take(*host);
 				else if (state == org::capture::State::Failed)
 					failure = org::capture::Failure();
 				else if (state == org::capture::State::Idle)
 					failure = "it was dropped";
 				else if (a_context.LastPoll()) {
 					failure = state == org::capture::State::Taking ? "the frame did not end in time" : "the frame's files were not ready in time";
-					Drop();
+					DropFrameCapture();
 				} else
 					return false;
 				armed = false;
@@ -116,7 +86,7 @@ namespace Diagnostics::Sections
 			void Cancel() override
 			{
 				if (std::exchange(armed, false))
-					Drop();
+					DropFrameCapture();
 				record.reset();
 			}
 
@@ -129,20 +99,9 @@ namespace Diagnostics::Sections
 					a_writer.Note("frame/", fmt::format("failed: {}", failure.empty() ? "nothing was taken" : failure));
 					return;
 				}
-				for (const auto& file : taken->files) {
-					if (a_writer.Cancelled())
-						return;
-					const auto name = "frame/" + file.name;
-					if (file.name.ends_with(".bin"))
-						a_writer.Binary(name, file.bytes, "frame/files");
-					else
-						a_writer.Text(name, file.bytes, "frame/files");
-				}
+				WriteFiles(a_writer, taken->files, "frame/", "frame/files");
 				a_writer.Text("frame/sizes.json", Sizes(), "frame/files");
-				a_writer.Note("frame/", fmt::format("ok, {} submissions, {} lists, {} recordings, {} passes, {} commands, {} opaque{}{}", taken->submissions, taken->lists,
-											taken->recordings, taken->passes, taken->commands, taken->opaque,
-											taken->unlogged ? fmt::format("; {} lists without their commands", taken->unlogged) : "",
-											taken->cut ? fmt::format("; {} recordings over the log's limit", taken->cut) : ""));
+				a_writer.Note("frame/", FrameNote(*taken));
 			}
 
 		private:
@@ -150,6 +109,63 @@ namespace Diagnostics::Sections
 			std::string failure;
 			bool armed = false;
 		};
+	}
+
+	std::string EpochName(std::uint32_t a_epoch)
+	{
+		using Segment = RenderGraphRuntime::Segment;
+		for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(Segment::Count); ++i)
+			if (RenderGraphRuntime::EpochOf(static_cast<Segment>(i)) == a_epoch)
+				return RenderGraphRuntime::SegmentName(static_cast<Segment>(i));
+		return {};
+	}
+
+	org::capture::Request FrameRequest(const Capture::Keys& a_keys, std::uint64_t a_renderFrame)
+	{
+		return {
+			.worker =
+				[](std::function<void()> a_job) {
+					return RenderGraph::Frame::Detach(RenderGraph::Frame::Executor::Streaming, "frame capture", std::move(a_job));
+				},
+			.epochName = &EpochName,
+			.backend = RenderGraph::Backend::IsD3D12() ? "d3d12" : "vulkan",
+			.keys = {
+				{ "frame", std::to_string(a_keys.frame) },
+				{ "renderFrame", std::to_string(a_renderFrame) },
+				{ "snapshot", std::to_string(a_keys.snapshot) },
+				{ "qpc", std::to_string(a_keys.qpc) },
+			},
+		};
+	}
+
+	std::string FrameNote(const org::capture::FrameRecord& a_record)
+	{
+		return fmt::format("ok, {} submissions, {} lists, {} recordings, {} passes, {} commands, {} opaque{}{}", a_record.submissions, a_record.lists, a_record.recordings,
+			a_record.passes, a_record.commands, a_record.opaque, a_record.unlogged ? fmt::format("; {} lists without their commands", a_record.unlogged) : "",
+			a_record.cut ? fmt::format("; {} recordings over the log's limit", a_record.cut) : "");
+	}
+
+	void WriteFiles(Capture::Writer& a_writer, const std::vector<org::capture::FrameRecord::File>& a_files, std::string_view a_folder, std::string_view a_section)
+	{
+		for (const auto& file : a_files) {
+			if (a_writer.Cancelled())
+				return;
+			const auto name = std::string(a_folder) + file.name;
+			if (file.name.ends_with(".bin"))
+				a_writer.Binary(name, file.bytes, a_section);
+			else
+				a_writer.Text(name, file.bytes, a_section);
+		}
+	}
+
+	std::shared_ptr<const org::capture::FrameRecord> PlayedFrame() { return played.lock(); }
+
+	void DropFrameCapture()
+	{
+		if (auto* host = RenderGraphRuntime::Get().Host()) {
+			org::capture::Cancel(*host);
+			releasing = true;
+		}
 	}
 
 	void ReleaseFrameCapture()

@@ -469,6 +469,16 @@
 			"description": "1, or a comma list of up to four bone names: while a diagnostic capture records, hardware data breakpoints on the player's named bones (world translation, then local while slots last) log every write with the writer's code address and callers into poses/poses.bin; 1 watches NPC R Finger21 [RF21] and NPC R Hand [RHnd] (PoseCapture.h)"
 		},
 		{
+			"name": "CS_CAPTURE_BUDGET_MB",
+			"key": "",
+			"type": "string",
+			"default": "1024",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "the host memory a diagnostic capture may use for the copies of what the anchor frame's passes wrote; what has no room is left out and listed in manifest.json"
+		},
+		{
 			"name": "CS_CAPTURE_CONTENTS",
 			"key": "",
 			"type": "string",
@@ -476,7 +486,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "names of render graph epochs, with ; between (as a capture's frame/ names them): a diagnostic capture copies what their passes write in one run of each, into frame/contents.*; full:<part of a texture's name> copies those textures whole, full:* every aliased transient"
+			"description": "0: diagnostic captures take no anchor frame (frame/contents.*, frame/b/, and what screen/ and mesh/ make of it). Else names of render graph epochs, with ; between (as a capture's frame/ names them): only their passes' writes are copied; full:<part of a texture's name> copies those textures whole, full:* every aliased transient. Empty: every epoch"
 		},
 		{
 			"name": "CS_CAPTURE_POSES",
@@ -2321,6 +2331,16 @@
 			"kind": "test",
 			"family": "cs",
 			"description": "1: the ray scene's probe gives rays in the world's coordinates, so its check must fail"
+		},
+		{
+			"name": "CS_TEST_SSGI_FAULT",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "nan or constant: the ambient occlusion's exponent is NaN or 64, the fault capture.py trace must reach from the final image (not in Release)"
 		},
 		{
 			"name": "CS_TEST_UNFOCUSED",

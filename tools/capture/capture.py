@@ -6,16 +6,21 @@
     python tools/capture/capture.py pass <zip> <name>       one pass: its commands and what it reads and writes
     python tools/capture/capture.py resource <zip> <name>   one resource: its memory, its views and who uses it
     python tools/capture/capture.py contents <zip> [name]   what passes wrote: ranges and NaN counts, with --pictures DIR as images too
+    python tools/capture/capture.py pixel <zip> <x> <y>     the object, mesh, draw and material at a pixel of the screenshot, and its trace
+    python tools/capture/capture.py trace <zip> <name> <x> <y>
+                                                            the passes that wrote a texel, back to what they read, with the values
     python tools/capture/capture.py diff <zip> <zip>        the passes and work commands two frames do not share
+    python tools/capture/capture.py diff <zip>              the same for the capture's own two frames: as played, and the anchor
 
-A name is a whole name, a pattern with * or ?, or a part of one. summary and diff end with 1 when they have findings, and any command
-with 2 when it cannot read the capture. Needs Python 3.10 or later and nothing else.
+A name is a whole name, a pattern with * or ?, or a part of one. summary and diff end with 1 when they have findings, trace and pixel
+when they find where a NaN starts, and any command with 2 when it cannot read the capture. Needs Python 3.10 or later and nothing else.
 """
 
 import argparse
 import sys
 
 import checks
+import contents as texels
 import report
 from frame import Capture, CaptureError
 
@@ -43,8 +48,17 @@ def main(argv=None):
     sub = command("contents", "what the passes of the copied epochs wrote", contents)
     sub.add_argument("name", nargs="?", help="only passes of this name")
     sub.add_argument("--pictures", metavar="DIR", help="also write the reduced pictures there, as PNG files")
+    sub = command("trace", "the passes that wrote a texel, back to what they read", trace)
+    sub.add_argument("name")
+    sub.add_argument("x", type=int)
+    sub.add_argument("y", type=int)
+    sub.add_argument("--most", type=int, default=60, metavar="N", help="writes shown (default 60)")
+    sub = command("pixel", "what a pixel of the screenshot shows, and its trace", pixel)
+    sub.add_argument("x", type=int)
+    sub.add_argument("y", type=int)
+    sub.add_argument("--most", type=int, default=60, metavar="N", help="writes shown (default 60)")
     sub = command("diff", "what two frames do not share", diff)
-    sub.add_argument("other", metavar="zip2")
+    sub.add_argument("other", metavar="zip2", nargs="?", help="without it: the capture's frame as played against its anchor frame")
     sub.add_argument("--state", action="store_true", help="also compare areas, viewports, scissors and pipelines")
     sub.add_argument("--known", metavar="FILE", help="patterns of passes to leave out, one a line, # for comments")
     args = parser.parse_args(argv)
@@ -84,12 +98,28 @@ def contents(args):
     return 0
 
 
+def traced(found):
+    print("\n".join(found.lines))
+    return 1 if any(origin.nan for origin in found.origins) else 0
+
+
+def trace(args):
+    found = texels.Contents(Capture.open(args.capture))
+    return traced(texels.trace(found, texels.find(found, args.name), args.x, args.y, args.most))
+
+
+def pixel(args):
+    return traced(texels.pixel(Capture.open(args.capture), args.x, args.y, args.most))
+
+
 def diff(args):
     known = []
     if args.known:
         with open(args.known, encoding="utf-8") as file:
             known = [line.split("#", 1)[0].strip() for line in file]
-    different, lines = report.diff(Capture.open(args.capture).need_frame(), Capture.open(args.other).need_frame(), args.state, [k for k in known if k])
+    first = Capture.open(args.capture)
+    second = Capture.open(args.other).need_frame() if args.other else first.need_frame(anchor=True)
+    different, lines = report.diff(first.need_frame(), second, args.state, [k for k in known if k])
     print("\n".join(lines))
     return 1 if different else 0
 

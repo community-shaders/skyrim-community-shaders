@@ -3,7 +3,9 @@
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshCheck.h"
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/MeshHistory.h"
 
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 #include "SceneRenderer/Gpu/ScenePublish.h"
+#include "SceneRenderer/Render/Main/Resources.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Features/DrawcallLimitFix/SceneRendererNames.h"
@@ -23,47 +25,38 @@ namespace DCLF::Diagnostics::MeshCapture
 		const char* Name(Check a_check) { return a_check == Check::None ? "-" : a_check == Check::Good ? "good" :
 		                                                                                                 "BAD"; }
 
-		std::string Chain(const RE::NiAVObject* a_object)
+		std::string ObjectsText(const FrameScene& a_scene, const DrawnMeshes& a_drawn)
 		{
-			std::string chain;
-			std::uint32_t depth = 0;
-			for (const auto* at = a_object; at && depth < 5; at = at->parent, ++depth)
-				chain += fmt::format("{}'{}'", depth ? " < " : "", at->name.c_str() ? at->name.c_str() : "");
-			std::ranges::replace(chain, '\t', ' ');
-			return chain;
-		}
-
-		std::string ObjectsText(const SceneTables& a_tables, const DrawnMeshes& a_drawn)
-		{
+			const auto& tables = *a_scene.tables;
 			std::map<std::uint32_t, std::vector<std::uint32_t>> objects;
 			for (const auto& mesh : a_drawn.meshes)
 				for (const auto object : mesh.objects)
 					objects[object].push_back(mesh.slot);
-			std::string text = "object\tmeshes\tobject LOD\towner\tname < parents\ttype\tflags\tbound x\tbound y\tbound z\tbound radius\tworld (3 rows)\tdrawn index ranges\n";
+			std::string text = "object\tmeshes\tobject LOD\towner\tname < parents\ttype\tflags\tbound x\tbound y\tbound z\tbound radius\tworld (3 rows)\tdrawn index ranges\tmaterial\n";
 			for (const auto& [object, meshes] : objects) {
 				std::string slots, ranges;
 				for (const auto slot : meshes) {
 					slots += fmt::format("{}{}", slots.empty() ? "" : ",", slot);
-					ranges += fmt::format("{}{}+{}", ranges.empty() ? "" : ",", a_tables.geometries[slot].firstIndex, a_tables.geometries[slot].indexCount);
+					ranges += fmt::format("{}{}+{}", ranges.empty() ? "" : ",", tables.geometries[slot].firstIndex, tables.geometries[slot].indexCount);
 				}
-				const auto* geometry = object < a_tables.objectGeometry.size() ? a_tables.objectGeometry[object] : nullptr;
-				if (!geometry) {
-					text += fmt::format("{}\t{}\t0\t-\t(no shape in the tables)\t-\t-\t0\t0\t0\t0\t-\t{}\n", object, slots, ranges);
+				const auto* shape = object < tables.objectGeometry.size() ? tables.objectGeometry[object] : nullptr;
+				const auto* known = a_scene.FactsOf(object);
+				if (!shape || !known) {
+					text += fmt::format("{}\t{}\t0\t-\t({})\t-\t-\t0\t0\t0\t0\t-\t{}\t-\n", object, slots, shape ? "gone since the frame" : "no shape in the tables", ranges);
 					continue;
 				}
 				ScenePublish::ChainFacts facts;
-				(void)ScenePublish::ChainFactsOf(geometry, facts);
-				const auto& world = geometry->world;
+				(void)ScenePublish::ChainFactsOf(shape, facts);
+				const auto& world = known->world;
 				const float translate[3] = { world.translate.x, world.translate.y, world.translate.z };
 				std::string rows;
 				for (std::uint32_t r = 0; r < 3; ++r)
 					rows += fmt::format("{}{:.6g} {:.6g} {:.6g} {:.6g}", r ? " | " : "", world.rotate.entry[r][0] * world.scale, world.rotate.entry[r][1] * world.scale,
 						world.rotate.entry[r][2] * world.scale, translate[r]);
-				const auto& bound = geometry->worldBound;
-				text += fmt::format("{}\t{}\t{}\t{}\t{}\t{}\t{:#x}\t{:.1f}\t{:.1f}\t{:.1f}\t{:.1f}\t{}\t{}\n", object, slots, IsObjectLod(geometry) ? 1 : 0,
-					facts.ownerID ? fmt::format("{} {:08X}", RE::FormTypeToString(facts.ownerType), facts.ownerID) : std::string("-"), Chain(geometry),
-					static_cast<std::uint32_t>(geometry->GetType().underlying()), a_tables.objects[object].flags, bound.center.x, bound.center.y, bound.center.z, bound.radius, rows,
-					ranges);
+				text += fmt::format("{}\t{}\t{}\t{}\t{}\t{}\t{:#x}\t{:.1f}\t{:.1f}\t{:.1f}\t{:.1f}\t{}\t{}\t{}: {}, pixel descriptor {:08X}\n", object, slots, known->lod ? 1 : 0,
+					facts.ownerID ? fmt::format("{} {:08X}", RE::FormTypeToString(facts.ownerType), facts.ownerID) : std::string("-"), known->chain, known->type,
+					tables.objects[object].flags, known->centre.x, known->centre.y, known->centre.z, known->radius, rows, ranges, tables.objects[object].materialIndex, known->material,
+					tables.objects[object].pipelineIndex < tables.pipelines.size() ? tables.pipelines[tables.objects[object].pipelineIndex].pixelDescriptor : 0u);
 			}
 			return text;
 		}
@@ -188,39 +181,6 @@ namespace DCLF::Diagnostics::MeshCapture
 			}
 			return text;
 		}
-
-		std::string PoolsText(const Draws::IndexPool* a_pool)
-		{
-			std::string text = "[geometry pool]\n";
-			if (const auto* pool = RenderGraphRuntime::Get().GeometryPool())
-				for (const auto& line : pool->MakeReport().Lines())
-					text += line + '\n';
-			text += "\n[index pool]\n";
-			if (a_pool) {
-				std::uint64_t free = 0, largest = 0;
-				for (const auto& [first, count] : a_pool->free) {
-					free += count;
-					largest = std::max<std::uint64_t>(largest, count);
-				}
-				const auto indices = a_pool->indices ? a_pool->indices->Get() : nullptr;
-				text += fmt::format(
-					"slots {}, indices held {}, end {}, free before it {} in {} holes (the largest {}), capacity {}, slots waiting for room {}, found fragmented at version {}, "
-					"places changed at serial {}\n",
-					a_pool->slots.size(), a_pool->indicesHeld, a_pool->end, free, a_pool->free.size(), largest, indices ? indices->GetSize() / 2 : 0, a_pool->waiting.size(),
-					a_pool->fragmentedAt.load(std::memory_order_relaxed), a_pool->firstsSerial);
-			} else
-				text += "not made yet\n";
-			const auto costs = History::GetCosts();
-			const double megabytes = costs.createdBytes / kMB;
-			text += fmt::format(
-				"\n[what the history costs, since the start]\n"
-				"checksums of {} buffers, {:.1f} MB: {:.1f} ms on the threads that loaded them, {:.4f} ms per MB\n"
-				"filing on the render thread: {:.5f} ms a frame over {} frames, the longest {:.3f} ms; the pool's list of moves was read too late {} times\n"
-				"memory: {} buffers and the moves {:.1f} MB, index pool and drawn range events {:.1f} MB\n",
-				costs.created, megabytes, costs.checksumMs, megabytes > 0.0 ? costs.checksumMs / megabytes : 0.0, costs.frames ? costs.frameMs / costs.frames : 0.0, costs.frames,
-				costs.longestFrameMs, costs.movesMissed, costs.records, costs.memoryBytes / kMB, MeshHistory::MemoryBytes() / kMB);
-			return text;
-		}
 	}
 
 	void AddText(std::vector<File>& a_files, std::string a_name, const std::string& a_text)
@@ -229,13 +189,47 @@ namespace DCLF::Diagnostics::MeshCapture
 		a_files.push_back({ std::move(a_name), { bytes.begin(), bytes.end() } });
 	}
 
-	void WriteTables(const SceneTables& a_tables, const Draws::IndexPool* a_pool, const DrawnMeshes& a_drawn, const ObjectPicture::Picture* a_picture, std::vector<File>& a_files)
+	std::string PoolsText()
 	{
-		AddText(a_files, "objects.tsv", ObjectsText(a_tables, a_drawn));
-		AddText(a_files, "meshes.tsv", MeshesText(a_tables, a_drawn));
+		const auto* draws = DrawsView::Find();
+		const auto* indexPool = draws && draws->resources ? draws->resources->pool.get() : nullptr;
+		std::string text = "[geometry pool]\n";
+		if (const auto* pool = RenderGraphRuntime::Get().GeometryPool())
+			for (const auto& line : pool->MakeReport().Lines())
+				text += line + '\n';
+		text += "\n[index pool]\n";
+		if (indexPool) {
+			std::uint64_t free = 0, largest = 0;
+			for (const auto& [first, count] : indexPool->free) {
+				free += count;
+				largest = std::max<std::uint64_t>(largest, count);
+			}
+			const auto indices = indexPool->indices ? indexPool->indices->Get() : nullptr;
+			text += fmt::format(
+				"slots {}, indices held {}, end {}, free before it {} in {} holes (the largest {}), capacity {}, slots waiting for room {}, found fragmented at version {}, "
+				"places changed at serial {}\n",
+				indexPool->slots.size(), indexPool->indicesHeld, indexPool->end, free, indexPool->free.size(), largest, indices ? indices->GetSize() / 2 : 0, indexPool->waiting.size(),
+				indexPool->fragmentedAt.load(std::memory_order_relaxed), indexPool->firstsSerial);
+		} else
+			text += "not made yet\n";
+		const auto costs = History::GetCosts();
+		const double megabytes = costs.createdBytes / kMB;
+		text += fmt::format(
+			"\n[what the history costs, since the start]\n"
+			"checksums of {} buffers, {:.1f} MB: {:.1f} ms on the threads that loaded them, {:.4f} ms per MB\n"
+			"filing on the render thread: {:.5f} ms a frame over {} frames, the longest {:.3f} ms; the pool's list of moves was read too late {} times\n"
+			"memory: {} buffers and the moves {:.1f} MB, index pool and drawn range events {:.1f} MB\n",
+			costs.created, megabytes, costs.checksumMs, megabytes > 0.0 ? costs.checksumMs / megabytes : 0.0, costs.frames ? costs.frameMs / costs.frames : 0.0, costs.frames,
+			costs.longestFrameMs, costs.movesMissed, costs.records, costs.memoryBytes / kMB, MeshHistory::MemoryBytes() / kMB);
+		return text;
+	}
+
+	void WriteTables(const FrameScene& a_scene, const DrawnMeshes& a_drawn, const ObjectPicture::Picture* a_picture, std::vector<File>& a_files)
+	{
+		AddText(a_files, "objects.tsv", ObjectsText(a_scene, a_drawn));
+		AddText(a_files, "meshes.tsv", MeshesText(*a_scene.tables, a_drawn));
 		if (a_picture)
 			AddPicture(*a_picture, a_drawn, a_files);
-		AddText(a_files, "history.txt", HistoryText(a_tables, a_drawn));
-		AddText(a_files, "pools.txt", PoolsText(a_pool));
+		AddText(a_files, "history.txt", HistoryText(*a_scene.tables, a_drawn));
 	}
 }

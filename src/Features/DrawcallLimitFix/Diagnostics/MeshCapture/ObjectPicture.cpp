@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/MeshCapture/ObjectPicture.h"
 #include "SceneRenderer/Render/Main/Resources.h"
 
+#include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 #include "SceneRenderer/Extensions/PassContext.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelines.h"
 #include "SceneRenderer/Gpu/Pipelines/DrawPipelinesRhi.h"
@@ -12,13 +13,11 @@
 #include "SceneRenderer/Render/Passes/DrawHelpers.h"
 #include "SceneRenderer/Render/Resources/IndexPool.h"
 #include "SceneRenderer/Render/Revision/Shapes.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Draws/DrawsView.h"
 
+#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/ShaderTarget.h"
-#include "Utils/Align.h"
-#include "Features/DrawcallLimitFix/SceneRendererNames.h"
 
 #include <ORGModuleServices/ShaderCompiler.h>
 #include <OpenRenderGraph/Host/HostAccess.h>
@@ -27,8 +26,10 @@
 #include <Resources/PixelBuffer.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <fstream>
 
 namespace DCLF::Diagnostics::ObjectPicture
@@ -37,6 +38,7 @@ namespace DCLF::Diagnostics::ObjectPicture
 
 	namespace
 	{
+		constexpr const char *kArgumentsPass = "cs.dclf.object-picture.arguments", *kDrawsPass = "cs.dclf.object-picture.draws";
 		constexpr const char* kPixelShader = "DrawcallLimitFix/ObjectPicturePS.hlsl";
 		// Must match ObjectPictureCS.hlsl.
 		struct PictureConstants
@@ -51,7 +53,6 @@ namespace DCLF::Diagnostics::ObjectPicture
 		constexpr std::uint32_t kPicturePushDraw = 17;
 		static_assert(kPicturePushDraw < kDrawPushInstance);
 
-		constexpr std::uint32_t kPixelBytes = 16;
 		constexpr DXGI_FORMAT kTarget = DXGI_FORMAT_R32G32B32A32_UINT;
 
 		const SetupPrograms::Compute kArgumentsProgram{ "DCLF object picture",
@@ -62,8 +63,7 @@ namespace DCLF::Diagnostics::ObjectPicture
 		{
 			std::shared_ptr<org::PixelBuffer> target;
 			std::shared_ptr<org::Buffer> arguments;  // both phases' slots
-			std::shared_ptr<org::Buffer> pixelsBack, argumentsBack, sequencesBack;
-			std::uint32_t width = 0, height = 0, rowPitch = 0;
+			std::uint32_t width = 0, height = 0;
 			std::uint32_t slots = 0;
 			std::uint32_t phaseSlots = 0;
 
@@ -279,62 +279,6 @@ namespace DCLF::Diagnostics::ObjectPicture
 			bool phaseTwo;
 		};
 
-		struct CopyBindings
-		{
-			org::ResourceBindingToken target, arguments, sequences;
-		};
-
-		/** @brief Copies the picture to the host with the sequences it names, which the colour epoch writes over. */
-		class CopyPass final : public org::TypedRenderGraphPass<CopyPass, Prepared, CopyBindings>
-		{
-		public:
-			CopyPass(std::shared_ptr<Resources> a_resources, std::shared_ptr<Shared> a_shared, bool a_phaseTwo) :
-				resources(std::move(a_resources)), shared(std::move(a_shared)), phaseTwo(a_phaseTwo) {}
-
-			CopyBindings Declare(org::PassBuilder& a_builder)
-			{
-				a_builder.PreferQueue(org::QueueKind::Graphics);
-				CopyBindings bindings{};
-				bindings.target = a_builder.CopySource(shared->target);
-				bindings.arguments = a_builder.CopySource(shared->arguments);
-				bindings.sequences = a_builder.CopySource(*resources->sequences);
-				a_builder.CopyDestination(shared->pixelsBack);
-				a_builder.CopyDestination(shared->argumentsBack);
-				a_builder.CopyDestination(shared->sequencesBack);
-				return bindings;
-			}
-
-			void Revision(std::vector<std::uint64_t>&) const {}
-
-			Prepared Prepare(const CopyBindings&, const org::PassPrepareContext& a_preparation) const
-			{
-				return { .frame = FrameOf(a_preparation, *shared, phaseTwo), .shared = shared, .phaseTwo = phaseTwo };
-			}
-
-			static void Record(const CopyBindings& a_bindings, const Prepared& a_prepared, org::PassRecordContext& a_recording)
-			{
-				if (!a_prepared.frame)
-					return;
-				const auto& shared = *a_prepared.shared;
-				auto& commands = a_recording.Commands();
-				rhi::BufferTextureCopyFootprint copy{};
-				copy.texture = a_recording.Resolve(a_bindings.target).GetHandle();
-				copy.buffer = shared.pixelsBack->GetAPIResource().GetHandle();
-				copy.footprint = { 0, shared.rowPitch, shared.width, shared.height, 1 };
-				commands.CopyTextureToBuffer(copy);
-				commands.CopyBufferRegion(shared.argumentsBack->GetAPIResource().GetHandle(), 0, a_recording.Resolve(a_bindings.arguments).GetHandle(), 0,
-					std::uint64_t(shared.slots) * kArgumentBytes);
-				const std::uint32_t slots = a_prepared.frame->sequenceDraws * (a_prepared.phaseTwo ? 2u : 1u);
-				commands.CopyBufferRegion(shared.sequencesBack->GetAPIResource().GetHandle(), 0, a_recording.Resolve(a_bindings.sequences).GetHandle(), 0,
-					std::uint64_t(slots) * sizeof(DrawSequence));
-			}
-
-		private:
-			std::shared_ptr<Resources> resources;
-			std::shared_ptr<Shared> shared;
-			bool phaseTwo;
-		};
-
 		std::vector<std::byte> CompilePixelStage(std::string& a_error)
 		{
 			const auto path = std::filesystem::path(RenderGraphRuntime::kShaderDirectory) / kPixelShader;
@@ -359,13 +303,6 @@ namespace DCLF::Diagnostics::ObjectPicture
 			return artifact.binary;
 		}
 
-		std::shared_ptr<org::Buffer> HostCopy(std::uint64_t a_bytes, const char* a_name)
-		{
-			auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, a_bytes);
-			buffer->SetName(a_name);
-			return buffer;
-		}
-
 		State Fail(std::string a_why)
 		{
 			why = std::move(a_why);
@@ -387,9 +324,8 @@ namespace DCLF::Diagnostics::ObjectPicture
 		if (!shared || !resources->pool)
 			return;
 		const bool phaseTwo = a_context.PhaseTwo();
-		a_out.Add("cs.dclf.object-picture.arguments", Api::PassKind::Compute, std::make_shared<ArgumentsPass>(resources, shared, phaseTwo));
-		a_out.Add("cs.dclf.object-picture.draws", Api::PassKind::Render, std::make_shared<DrawPass>(resources, shared, phaseTwo));
-		a_out.Add("cs.dclf.object-picture.copy", Api::PassKind::Copy, std::make_shared<CopyPass>(resources, shared, phaseTwo));
+		a_out.Add(kArgumentsPass, Api::PassKind::Compute, std::make_shared<ArgumentsPass>(resources, shared, phaseTwo));
+		a_out.Add(kDrawsPass, Api::PassKind::Render, std::make_shared<DrawPass>(resources, shared, phaseTwo));
 	}
 
 	bool Begin(std::string& a_why)
@@ -414,7 +350,6 @@ namespace DCLF::Diagnostics::ObjectPicture
 		auto shared = std::make_shared<Shared>();
 		shared->width = resources->width;
 		shared->height = resources->height;
-		shared->rowPitch = Util::AlignUp<std::uint32_t>(shared->width * kPixelBytes, 256);
 		// The sequence buffer's size, so a frame that fits it fits here. One that outgrows it meanwhile is left out and noted.
 		const auto sequences = resources->sequences->Get();
 		shared->slots = static_cast<std::uint32_t>(sequences->GetSize() / sizeof(DrawSequence));
@@ -429,9 +364,6 @@ namespace DCLF::Diagnostics::ObjectPicture
 			shared->target = org::PixelBuffer::CreateShared(desc);
 			shared->target->SetName("cs.dclf.object-picture");
 			shared->arguments = CreateWords(std::uint64_t(shared->slots) * kArgumentWords, true, "cs.dclf.object-picture.arguments");
-			shared->pixelsBack = HostCopy(std::uint64_t(shared->rowPitch) * shared->height, "cs.dclf.object-picture.pixels-host");
-			shared->argumentsBack = HostCopy(std::uint64_t(shared->slots) * kArgumentBytes, "cs.dclf.object-picture.arguments-host");
-			shared->sequencesBack = HostCopy(std::uint64_t(shared->slots) * sizeof(DrawSequence), "cs.dclf.object-picture.sequences-host");
 		} catch (const std::exception& e) {
 			a_why = fmt::format("its buffers could not be made: {}", e.what());
 			return false;
@@ -469,72 +401,101 @@ namespace DCLF::Diagnostics::ObjectPicture
 
 	const std::string& Why() { return why; }
 
-	void Clear()
+	std::optional<org::capture::CopyChoice> Choose(const org::capture::WriteInfo& a_info)
 	{
-		if (!current)
-			return;
-		void* data = nullptr;
-		current->argumentsBack->GetAPIResource().Map(&data);
-		if (data) {
-			std::memset(data, 0xFF, kArgumentBytes);
-			current->argumentsBack->GetAPIResource().Unmap(0, kArgumentBytes);
-		}
+		// The sequences are taken where the picture reads them: the colour epoch writes over them.
+		if (a_info.input ? a_info.pass == kDrawsPass && !a_info.texture && a_info.name.starts_with("cs.dclf.sequences") :
+						   (a_info.pass == kDrawsPass && a_info.texture && a_info.format == rhi::helpers::ToRHI(kTarget)) || a_info.pass == kArgumentsPass)
+			return org::capture::CopyChoice{ .full = 1 };
+		return std::nullopt;
 	}
 
-	bool Read(Picture& a_picture, std::string& a_why)
+	bool WantsInputs(std::string_view a_pass) { return a_pass == kDrawsPass; }
+
+	Shot Take()
 	{
-		if (!current) {
+		Shot shot;
+		if (!current)
+			return shot;
+		const auto& s = *current;
+		shot.width = s.width;
+		shot.height = s.height;
+		shot.slots = s.slots;
+		shot.phaseTwoBase = s.phaseTwoBase.load(std::memory_order_relaxed);
+		shot.tooSmall = s.tooSmall.load(std::memory_order_relaxed);
+		shot.pipelines = static_cast<std::uint32_t>(s.pipelines.pipelines.size());
+		shot.pipelinesFailed = s.pipelines.failed;
+		shot.pipelinesMissing = s.missing.load(std::memory_order_relaxed);
+		shot.stageBytes = s.pipelines.stageBytes;
+		shot.pipelineMs = s.pipelineMs;
+		return shot;
+	}
+
+	bool Read(const Shot& a_shot, const org::capture::ContentsRecord& a_contents, Picture& a_picture, std::string& a_why)
+	{
+		using Copy = org::capture::ContentsRecord::Copy;
+		using What = org::capture::ContentsRecord::What;
+		if (!a_shot.slots) {
 			a_why = "it was not asked for";
 			return false;
 		}
-		auto& s = *current;
-		const auto map = [](const std::shared_ptr<org::Buffer>& a_buffer) {
-			void* data = nullptr;
-			a_buffer->GetAPIResource().Map(&data);
-			return static_cast<const std::byte*>(data);
-		};
-		const auto* arguments = reinterpret_cast<const std::uint32_t*>(map(s.argumentsBack));
-		const auto* sequences = reinterpret_cast<const DrawSequence*>(map(s.sequencesBack));
-		const auto* pixels = map(s.pixelsBack);
-		const auto unmap = [&] {
-			for (const auto& buffer : { s.argumentsBack, s.sequencesBack, s.pixelsBack })
-				buffer->GetAPIResource().Unmap(0, 0);
-		};
-		if (!arguments || !sequences || !pixels || arguments[1] == ~0u) {
-			a_why = s.tooSmall.load(std::memory_order_relaxed) ? "the frame's draws outgrew its buffers, or the resolution changed" : "the depth epoch did not run in that frame";
-			unmap();
+		if (a_shot.tooSmall) {
+			a_why = "the frame's draws outgrew its buffers, or the resolution changed";
 			return false;
 		}
-		a_picture.width = s.width;
-		a_picture.height = s.height;
-		a_picture.pipelines = static_cast<std::uint32_t>(s.pipelines.pipelines.size());
-		a_picture.pipelinesFailed = s.pipelines.failed;
-		a_picture.pipelinesMissing = s.missing.load(std::memory_order_relaxed);
-		a_picture.stageBytes = s.pipelines.stageBytes;
-		a_picture.pipelineMs = s.pipelineMs;
-		const std::uint32_t phaseTwoBase = s.phaseTwoBase.load(std::memory_order_relaxed);
-		std::vector<std::uint32_t> at(s.slots, kNone);
-		for (std::uint32_t slot = 0; slot < s.slots; ++slot)
-			if (arguments[std::size_t(slot) * kArgumentWords + 1]) {
-				at[slot] = static_cast<std::uint32_t>(a_picture.draws.size());
-				a_picture.draws.push_back({ slot, slot >= phaseTwoBase, sequences[slot], 0 });
-			}
-		const std::size_t count = std::size_t(s.width) * s.height;
+		const Copy *pixels = nullptr, *arguments = nullptr, *sequences = nullptr;
+		for (const auto& copy : a_contents.index) {
+			if (copy.pass == kArgumentsPass && copy.what == What::Buffer && !copy.input)
+				arguments = &copy;
+			else if (copy.pass == kDrawsPass && copy.what == What::Full && !copy.input && copy.format == rhi::helpers::ToRHI(kTarget))
+				pixels = &copy;
+			else if (copy.pass == kDrawsPass && copy.what == What::Buffer && copy.input)
+				sequences = &copy;
+		}
+		if (!pixels || !arguments || !sequences || arguments->bytes < std::uint64_t(a_shot.slots) * kArgumentBytes) {
+			a_why = "the frame has no copy of it: the depth epoch did not run, or the capture's budget had no room";
+			return false;
+		}
+		const auto bytes = std::ranges::find(a_contents.files, "contents.bin", &org::capture::FrameRecord::File::name);
+		if (bytes == a_contents.files.end()) {
+			a_why = "the frame's copies have no bytes";
+			return false;
+		}
+		// Copied out: the copies follow each other without alignment.
+		const auto words = [&](const Copy& a_copy, void* a_to, std::uint64_t a_offset, std::size_t a_size) {
+			if (a_offset + a_size <= a_copy.bytes)
+				std::memcpy(a_to, bytes->bytes.data() + a_copy.offset + a_offset, a_size);
+			else
+				std::memset(a_to, 0, a_size);
+		};
+		static_cast<Shot&>(a_picture) = a_shot;
+		std::vector<std::uint32_t> at(a_shot.slots, kNone);
+		for (std::uint32_t slot = 0; slot < a_shot.slots; ++slot) {
+			std::uint32_t instances = 0;
+			words(*arguments, &instances, std::uint64_t(slot) * kArgumentBytes + 4, sizeof(instances));
+			if (!instances)
+				continue;
+			at[slot] = static_cast<std::uint32_t>(a_picture.draws.size());
+			auto& draw = a_picture.draws.emplace_back(Draw{ .slot = slot, .phaseTwo = slot >= a_shot.phaseTwoBase });
+			words(*sequences, &draw.sequence, std::uint64_t(slot) * sizeof(DrawSequence), sizeof(DrawSequence));
+		}
+		const std::size_t count = std::size_t(a_shot.width) * a_shot.height;
 		a_picture.draw.resize(count);
 		a_picture.triangle.resize(count);
 		a_picture.depth.resize(count);
-		for (std::uint32_t y = 0; y < s.height; ++y) {
-			const auto* row = reinterpret_cast<const std::uint32_t*>(pixels + std::size_t(y) * s.rowPitch);
-			for (std::uint32_t x = 0; x < s.width; ++x, row += 4) {
-				const std::size_t i = std::size_t(y) * s.width + x;
-				a_picture.draw[i] = row[0] - 1;  // 0, no draw, becomes kNone
-				a_picture.triangle[i] = row[1];
-				a_picture.depth[i] = row[2];
-				if (row[0] && row[0] - 1 < s.slots && at[row[0] - 1] != kNone)
-					++a_picture.draws[at[row[0] - 1]].pixels;
+		std::vector<std::array<std::uint32_t, 4>> row(a_shot.width);
+		for (std::uint32_t y = 0; y < a_shot.height; ++y) {
+			words(*pixels, row.data(), y * pixels->rowPitch, row.size() * sizeof(row[0]));
+			for (std::uint32_t x = 0; x < a_shot.width; ++x) {
+				const std::size_t i = std::size_t(y) * a_shot.width + x;
+				const auto& pixel = row[x];
+				a_picture.draw[i] = pixel[0] - 1;  // 0, no draw, becomes kNone
+				a_picture.triangle[i] = pixel[1];
+				a_picture.depth[i] = pixel[2];
+				if (pixel[0] && pixel[0] - 1 < a_shot.slots && at[pixel[0] - 1] != kNone)
+					++a_picture.draws[at[pixel[0] - 1]].pixels;
 			}
 		}
-		unmap();
 		return true;
 	}
 

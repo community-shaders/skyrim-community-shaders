@@ -56,3 +56,10 @@ timeout_s = 420
 [expect]
 reach = "world-ready"
 shots = ["lod"]
+
+[expect.capture_sections]
+"frame/" = "ok"
+"frame/contents" = "ok"
+"frame/contents files" = "ok"
+"mesh/meshes.tsv" = "ok"
+"mesh/object-picture.bin" = "ok"
