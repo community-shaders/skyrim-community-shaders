@@ -40,22 +40,22 @@ SUFFIX_PROFILES = [
 ]
 
 CALL_RE = re.compile(
-    r'CompileShader\(\s*L"Data\\\\Shaders\\\\([^"]+)"\s*,\s*(\{[^;]*?\}\s*\}|\{\s*\}|[A-Za-z_][\w.()]*)\s*,\s*"(\w+)"(?:\s*,\s*"(\w+)")?'
+    r'CompileShader\s*\(\s*L"Data(?:/|\\\\)Shaders(?:/|\\\\)([^"]+)"\s*,\s*(\{[^;]*?\}\s*\}|\{\s*\}|[A-Za-z_][\w.()]*)\s*,\s*"(\w+)"(?:\s*,\s*"(\w+)")?'
 )
 PAIR_RE = re.compile(r'\{\s*(?:"(\w+)"|[^{},]*\?\s*"(\w+)"\s*:\s*"(\w+)")\s*,\s*(?:nullptr|"([^"]*)")\s*\}')
 # PostProcessFeature::Compile{Compute,Raster}ShadersAsync descriptor lists (std::vector or std::array): each
 # `{ &program, "file.hlsl", { defines }, "Entry" }` entry is one job, its stage taken from the list's element
 # type or the entry's own `XShaderCompileInfo{...}` type, and its directory from the queue call.
 QUEUE_LIST_RE = re.compile(
-    r"std::(?:vector<(Compute|Vertex|Pixel)ShaderCompileInfo>|array(?:<[^>]*>)?)\s+(\w+)\s*=?\s*\{(.*?)\}\s*;", re.S
+    r"std::(?:vector<(Compute|Vertex|Pixel)ShaderCompileInfo>|array(?:<[^>]*>)?)\s+(\w+)\s*(?:=?\s*\{(.*?)\}\s*)?;", re.S
 )
 QUEUE_ENTRY_RE = re.compile(
     r'(?:(Compute|Vertex|Pixel)ShaderCompileInfo\s*)?'
     r'\{\s*&[^,{}]+,\s*"([^"]+\.hlsl)"\s*(?:,\s*(\{(?:\s*\{[^{}]*\}(?:\s*,)?)*\s*\}))?\s*(?:,\s*"(\w+)")?\s*\}'
 )
-QUEUE_CALL_RE = re.compile(r'Compile(Compute|Raster)ShadersAsync\(\s*L"Data\\\\Shaders\\\\([^"]+)"\s*,([^;]*)\);')
+QUEUE_CALL_RE = re.compile(r'Compile(Compute|Raster)ShadersAsync\s*\(\s*L"Data(?:/|\\\\)Shaders(?:/|\\\\)([^"]+)"\s*,([^;]*)\);')
 QUEUE_PROFILES = {"Compute": "cs_5_0", "Vertex": "vs_5_0", "Pixel": "ps_5_0"}
-CS_ENTRY_RE = re.compile(r'\[numthreads[^\]]*\]\s*(?:\[[^\]]*\]\s*)*void\s+(\w+)\s*\(')
+CS_ENTRY_RE = re.compile(r'\[\s*numthreads[^\]]*\]\s*(?:\[[^\]]*\]\s*)*void\s+(\w+)\s*\(')
 PS_ENTRY_RE = re.compile(r'^\s*[\w:]+\s+(\w+)\s*\([^)]*\)\s*:\s*SV_TARGET', re.I | re.M)
 
 
@@ -84,11 +84,9 @@ def parse_literal_defines(text):
     """Returns one define list per ternary branch found in a literal initializer."""
     sets = [[]]
     for name, left, right, value in PAIR_RE.findall(text):
-        if name:
-            for s in sets:
-                s.append(f"{name}={value}" if value else name)
-        else:
-            sets = [s + [left] for s in sets] + [s + [right] for s in sets]
+        names = [name] if name else [left, right]
+        options = [f"{key}={value}" if value else key for key in names]
+        sets = [s + [option] for option in options for s in sets]
     return sets
 
 
@@ -98,9 +96,20 @@ def collect_queued(text, calls):
     Lists filled at runtime (push_back loops) have no initializer; build_jobs still suffix-scans queued
     files so their entries are compiled too.
     """
-    lists = {name: (kind, body) for kind, name, body in QUEUE_LIST_RE.findall(text)}
-    for _, directory, args in QUEUE_CALL_RE.findall(text):
-        directory = directory.replace("\\\\", "/")
+    # Different features in one file can each declare a local shaderInfos.
+    lists = {}
+    declarations = iter(QUEUE_LIST_RE.finditer(text))
+    declaration = next(declarations, None)
+    for call in QUEUE_CALL_RE.finditer(text):
+        while declaration and declaration.start() < call.start():
+            kind, name, body = declaration.groups()
+            if body is None:
+                lists.pop(name, None)
+            else:
+                lists[name] = kind, body
+            declaration = next(declarations, None)
+        _, directory, args = call.groups()
+        directory = directory.replace("\\\\", "/").rstrip("/")
         for arg in (a.strip() for a in args.split(",")):
             if arg not in lists:
                 continue
@@ -109,16 +118,29 @@ def collect_queued(text, calls):
                 kind = entry_kind or list_kind
                 if not kind:
                     continue
+                filename = filename.replace("\\\\", "/")
                 literal = parse_literal_defines(defines) if defines else [[]]
                 for d in literal:
                     calls.setdefault((f"{directory}/{filename}", QUEUE_PROFILES[kind], entry or "main"), set()).add(tuple(d))
+
+
+# Keep quoted paths, character literals and raw strings when stripping comments.
+CPP_TOKENS = re.compile(
+    r'R"(?P<delimiter>[^()\s\\]{0,16})\(.*?\)(?P=delimiter)"'
+    r'|"(?:[^"\\\n]|\\.)*"'
+    r"|'(?:[^'\\\n]|\\.)*'"
+    r"|(?P<comment>//[^\n]*|/\*.*?\*/)",
+    re.S,
+)
 
 
 def source_texts():
     """Yields the text of every C++ source and header under src/."""
     for path in (ROOT / "src").rglob("*"):
         if path.suffix in (".cpp", ".h"):
-            yield path.read_text(encoding="utf-8", errors="ignore")
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            text = text.replace("\\\n", "")
+            yield CPP_TOKENS.sub(lambda m: " " if m.group("comment") else m[0], text)
 
 
 def collect_calls():
@@ -135,10 +157,15 @@ def collect_calls():
 
 
 def discover_entries(source, profile):
+    if profile.startswith("cs"):
+        # A compute shader can expose other kernels alongside main.
+        code = re.sub(r"//[^\n]*|/\*.*?\*/", " ", source, flags=re.S)
+        entries = dict.fromkeys(CS_ENTRY_RE.findall(code))
+        if re.search(r"\bvoid\s+main\s*\(", code):
+            entries["main"] = None
+        return list(entries) or ["main"]
     if re.search(r"\bmain\s*\(", source):
         return ["main"]
-    if profile.startswith("cs"):
-        return CS_ENTRY_RE.findall(source) or ["main"]
     if profile.startswith("ps"):
         return PS_ENTRY_RE.findall(source) or ["main"]
     return ["main"]
@@ -203,7 +230,7 @@ def compile_one(fxc, shader_dir, job):
     if not source.exists():
         return job, False, f"missing source {shader}"
     args = [fxc, "-nologo", "-T", profile, "-E", entry, "-I", str(shader_dir), "-Fo", os.devnull]
-    for d in [STAGE_DEFINES[profile[:2]], *defines, *GLOBAL_VARIANTS[variant]]:
+    for d in dict.fromkeys([STAGE_DEFINES[profile[:2]], *defines, *GLOBAL_VARIANTS[variant]]):
         args.append("-D" + d)
     result = subprocess.run(args + [str(source)], capture_output=True, text=True)
     errors = [line for line in (result.stdout + result.stderr).splitlines() if "error" in line.lower()]
