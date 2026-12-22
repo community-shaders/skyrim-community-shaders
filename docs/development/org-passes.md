@@ -185,7 +185,7 @@ function:
 
 - The key is what the registration depends on: settings and frame variables. Return `std::nullopt` for no client (the feature is
   off). An equal key does nothing. A new key registers the client again at the next revision, and the revision waits for the
-  stage builds that hold it. Never put a per-frame value in a key: a key that changes every frame rebuilds every frame.
+  stage builds that hold it. Never put a per-frame value in a key, nor weather, location or time of day ("Conditions" below).
 - The make fills a `FrameAnchors::ClientDesc` (`src/RenderGraph/FrameAnchors.h`).
 
 `ClientDesc`'s main fields:
@@ -210,13 +210,22 @@ function:
 3. **The order.** Passes that touch the same resource keep their authored order, which is the anchor's steps in recipe order,
    then each step's passes by `order`. `order` only decides between passes with no resource dependency. Independent passes may
    run in any order, so never rely on `order` for correctness.
-4. **Conditions.** Choose by how often the condition changes:
-    - per session or per setting: the client's key (no client, or another set of passes);
-    - per frame: `declared` (read at frame start from settings and scene state);
-    - per run: a run gate. A gated dispatch or draw reads its group or vertex counts from the gate, so a closed gate records
-      nothing and the kept recording stays valid (`RenderGraph::RunGate`, `src/RenderGraph/RunGate.h`).
-      Work that must happen once (a reset, a first fill) is a gate entry the commit opens until `executed` says it ran. It is never
+4. **Conditions.** Choose by what changes, and how often:
+
+    | What changes | Where it goes |
+    |---|---|
+    | A value, every frame | The latch |
+    | Whether a pass has work, with the run or with the game world (weather, location, combat) | A run gate. If memory matters, the texture also exists only while it is needed (`Frame::ExistsWhen`) |
+    | Whether the whole client takes part in a frame | `declared` (read at frame start from settings and scene state) |
+    | Which passes or shaders there are, when the user changes a setting | The client's key |
+
+    - A gated dispatch or draw reads its group or vertex counts from the gate, so a closed gate does no work and the kept recording
+      stays valid (`RenderGraph::RunGate`, `src/RenderGraph/RunGate.h`).
+    - Work that must happen once (a reset, a first fill) is a gate entry the commit opens until `executed` says it ran. It is never
       a pass that leaves the graph.
+    - A new key builds the graphs again off the render thread, often several of them, since they share memory for transients. The old
+      graphs draw until the new ones are ready, so a client needs no transition code of its own, and its change shows a few frames
+      late. When game state may do this is rule 18 in [engine-rules.md](./engine-rules.md).
 
 DCLF's passes are `Api::PassDef`s scheduled by its own table (`Schedule/Frame.cpp`). The rules about declarations, recording and
 threads are the same.

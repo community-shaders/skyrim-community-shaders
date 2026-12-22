@@ -72,8 +72,10 @@ Notes:
 
 16. **Declare every access and let the graph synchronize.** No barrier, delay or `order` value to order one pass after another.
 17. **Recordings are kept.** A pass is recorded once and replayed. Per-frame values go through a latch, work that is on or off through a run gate.
-18. **No rebuilds in play.** Register a client once. A per-frame value in a client's key rebuilds the graph every frame. If a rebuild is unavoidable, it
-    is built off the render thread and adopted with a later revision.
+18. **Rebuilds in play are the exception.** Use gates by default. A per-frame value in a client's key rebuilds the graph every frame. Game state may
+    trigger a rebuild only if it changes rarely and doesn't flip back and forth, the feature can appear a few frames late, and the
+    rebuild removes a large group of passes, or barriers with a measured cost. An effect chain that exists in one worldspace can qualify.
+    Rain that starts doesn't. The build runs off the render thread and a later revision adopts it.
 19. **Work submitted early may read only memory allocated before it was submitted.** A batch can be submitted ahead of the signal it waits for. A chunk
     made after that submission is not visible to it.
 20. **Pipelines live while the scene uses them.** Precompiling only warms the caches. An object's pipelines are a requirement for it to join the scene.

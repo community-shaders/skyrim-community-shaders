@@ -105,7 +105,7 @@ For each dispatch or draw you had, decide:
 | It changes | Put it in |
 |---|---|
 | Every frame | The latch |
-| Between runs, on or off | A run gate |
+| On or off, between runs or with the weather or the place | A run gate |
 | With a setting that picks other shaders or passes | The client's key |
 | With the resolution | A declared texture |
 | Never | The recording: group counts, a mip index |

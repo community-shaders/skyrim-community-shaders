@@ -65,6 +65,7 @@ Set Saturation to 0 and the world turns grey. Now you have a working starting po
 | Use CS's camera and shared data | Add `Bind::Shared()` and set `sharedConstants`. `ORGIBL.cpp` does |
 | Use game data (weather, player, time) | Capture it in a snapshot block (org-passes.md, "Game data for a pass"). Never read engine memory in `commit` |
 | Pick shaders or passes by a setting | Put the setting in `DependsOn` and the client's key. Never put a per-frame value there |
+| Turn passes on and off with the weather or the place | A run gate, not the key (org-passes.md, "Conditions") |
 | Change a value every frame | Add it to the latch struct, in C++ and HLSL |
 | Draw scene objects | A view set ([view-sets.md](../development/view-sets.md)) |
 | Explain it in a bug report | Keep `DescribeState` up to date (below) |
