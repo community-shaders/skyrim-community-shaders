@@ -463,12 +463,13 @@ namespace DCLF::Screen
 				for (const auto& picture : r.surface) {
 					float white = 0.0f;
 					const auto file = fmt::format("surface/{}.png", FileName(picture.texture));
-					auto bytes = EncodeValues(picture, white);
+					std::size_t nonFinite = 0;
+					auto bytes = EncodeValues(picture, white, nonFinite);
 					if (bytes.empty())
 						continue;
 					a_files.emplace_back(file, std::move(bytes));
 					surface["pictures"].push_back({ { "file", file }, { "buffer", picture.texture }, { "before", picture.pass }, { "format", picture.shape.format }, { "width", picture.width },
-						{ "height", picture.height }, { "whiteIs", white }, { "frame", picture.frame } });
+						{ "height", picture.height }, { "whiteIs", white }, { "nonFinite", nonFinite }, { "frame", picture.frame } });
 				}
 				if (!surface.empty()) {
 					for (const auto& camera : r.cameras)

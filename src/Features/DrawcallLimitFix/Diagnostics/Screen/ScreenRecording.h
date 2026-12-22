@@ -98,7 +98,7 @@ namespace DCLF::Screen
 
 	/**
 	* @brief The picture's values as a 16-bit PNG, linear and unsigned, empty when it cannot be made. a_white: the value of 65535, one
-	* unless a value is above it. Needs COM.
+	* unless a finite value is above it. a_nonFinite: how many values are infinite or no number. Needs COM.
 	*/
-	std::string EncodeValues(const ::RenderGraph::ScreenTaps::Picture& a_picture, float& a_white);
+	std::string EncodeValues(const ::RenderGraph::ScreenTaps::Picture& a_picture, float& a_white, std::size_t& a_nonFinite);
 }
