@@ -345,7 +345,7 @@ def contents(capture, name=None):
     """What the passes of the copied epochs wrote (frame/contents.jsonl), pass by pass."""
     rows = capture.lines("frame/contents.jsonl")
     if not rows:
-        why = capture.manifest.get("sections", {}).get("frame/contents", "it was not asked for: CS_CAPTURE_CONTENTS names the epochs")
+        why = capture.manifest.get("sections", {}).get("frame/contents", "the capture is from a version without them, or CS_CAPTURE_CONTENTS turned them off")
         raise CaptureError(f"{capture.path} has no frame/contents ({why})")
     lines, epochs, shown = [], {}, False
     for row in rows:
@@ -360,13 +360,14 @@ def contents(capture, name=None):
                 lines += [f"  {left} is left out: {why}" for left, why in row.get("left", [])]
         elif shown:
             if row["what"] == "buffer":
-                lines.append(f"  {row['name']} buffer, {row['bytes']} of {row['sourceBytes']} bytes")
+                lines.append(f"  {row['name']} buffer, {row['bytes']} of {row['sourceBytes']} bytes" + (", from byte 0" if row["bytes"] < row["sourceBytes"] else ""))
                 continue
-            line = f"  {row['name']} {row['format']} {row['width']}x{row['height']}"
+            line = f"  {'reads ' if row.get('input') else ''}{row['name']} {row['format']} {row['width']}x{row['height']}" + (f"x{row['depth']}" if row.get("depth", 1) > 1 else "")
             if row["mip"] or row["slice"] or row.get("writtenMips") or row.get("writtenSlices"):
                 line += f" mip {row['mip']} slice {row['slice']} (writes {row.get('writtenMips', 1)} mips, {row.get('writtenSlices', 1)} slices)"
             if row["what"] == "full":
-                lines.append(line + ", whole")
+                part = row.get("columns", row["width"]), row.get("rows", row["height"])
+                lines.append(line + (", whole" if part == (row["width"], row["height"]) else f", its part {part[0]}x{part[1]} at {row.get('x', 0)},{row.get('y', 0)}"))
                 continue
             line += "".join(f", {end} {_values(row[end])}" for end in ("min", "max"))
             line += "".join(f", {row[count]} {text} of {row['texels']} texels" for count, text in (("nan", "NaN"), ("inf", "infinite")) if row[count])

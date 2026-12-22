@@ -68,7 +68,9 @@ arg = "3"
 
 [[steps]]
 at = "previous"
-frames = 2400
+frames = 10
+wait = "capture-done"
+wait_s = 120
 do = "console"
 arg = "tws"
 
@@ -80,8 +82,15 @@ arg = "3"
 
 [[steps]]
 at = "previous"
-frames = 2400
+frames = 10
+wait = "capture-done"
+wait_s = 120
 do = "exit"
 
 [expect]
 reach = "world-ready"
+
+[expect.capture_sections]
+"frame/" = "ok"
+"frame/contents" = "ok"
+"frame/contents files" = "ok"

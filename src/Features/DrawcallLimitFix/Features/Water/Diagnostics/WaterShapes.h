@@ -3,7 +3,7 @@
 // The diagnostic capture's water shapes: every water shape DCLF tracks, and why one was not drawn. It answers "this water is missing":
 // - The water census (Scene/WaterSceneCensus.cpp) samples every tracked shape at each walk's end: where it hangs, its nearest
 //   app-culled ancestor, the LOD gate that marks an ancestor, and Core's verdict, slot, veto, wait and residency.
-// - At the window's end the render thread waits for the GPU and reads the main view's visibility words for the shapes' slots. The
+// - At the window's end the main view's visibility words for the shapes' slots are copied to the host. The
 //   colour segment writes a water object's word with the test that dropped it (BuildDrawsCS's deferred range block). The CPU repeats
 //   the frustum test with the colour latch and the frame's placement rows.
 // - The LOD gates' record (Features/Lod/LodGateTrace.h) says whether the gate holding a shape's block was still open.
@@ -63,12 +63,13 @@ namespace DCLF::Features::Water::Shapes
 	/** @brief Scene lane, at the end of a walk: every tracked water shape. */
 	void NoteWalk(std::vector<Sample>& a_samples);
 
-	/**
-	 * @brief Render thread, at the window's end. Stops recording, waits for the GPU and reads the visibility words back, and returns the
-	 * folder's files, (name, text): shapes.txt, shapes.csv and lod-gates.csv. Empty when none ran.
-	 */
-	std::vector<std::pair<std::string, std::string>> End();
+	/** @brief Render thread, at the window's end. Stops recording and submits the copy of the visibility words. */
+	void End();
+	/** @brief Render thread. Whether the words have come, or none will. */
+	bool Read();
+	/** @brief Render thread, after End: the folder's files, (name, text): shapes.txt, shapes.csv and lod-gates.csv. Empty when none ran. */
+	std::vector<std::pair<std::string, std::string>> Files();
 
-	/** @brief Any thread. Stops a recording without writing it. */
+	/** @brief Render thread. Stops a recording without writing it. */
 	void Cancel();
 }

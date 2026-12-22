@@ -762,11 +762,10 @@ Run it with 9.1 and 9.2 on `quick`, `vram-defrag`, the water and flicker scenes,
   - Each frame of a burst is scored for one-frame changes.
   - Run with stress on, a stale or poisoned read shows up as a burst spike at a known frame index.
   - The relocation journal logs moves with their frame index, so a spike can be matched to the moves adopted that frame.
-- **The DCLF capture** (`dclf:capture`, `CS_DCLF_CAPTURE`, D3D12; `ReplayCapture.h`):
-  - It dumps what a pass read, walking every descriptor slot the recording can reach.
-  - Armed on the frame after a stress spike, it shows whether a slot named an old or poisoned range. Recording the
-    capture's backing keys against the relocation journal tells which.
-  - The `menu-capture` work added native tracing that is useful in the same way.
+- **The diagnostic capture** (`frame/b/` and `frame/contents.*`, read with `tools/capture/capture.py`):
+  - It has one frame's commands, the descriptor slots and what every pass wrote.
+  - Taken on the frame after a stress spike, it shows whether a slot named an old or poisoned range. Its resource handles
+    against the relocation journal tell which.
 - **RenderDoc and GPU captures:** every relocation object is named (`" (relocation target)"`, the poison fill and the
   submission), so a capture shows the copy and its barriers.
 

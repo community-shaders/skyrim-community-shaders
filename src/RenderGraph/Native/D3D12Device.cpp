@@ -309,9 +309,6 @@ namespace RenderGraph::Engine
 								  "rhi::CreateD3D12Device failed on the system's D3D12 runtime (see BasicRHI's log lines above; CS_ORG_D3D12_SDK=1 loads the shipped Agility SDK)");
 		if (!DescribeDevice(a_device->Get()))
 			return fail("BasicRHI could not read the device's features");
-		// CS_DCLF_CAPTURE dumps DCLF passes, which needs every view, sampler and pipeline recorded from the start.
-		if (Switches::IsSet("CS_DCLF_CAPTURE"))
-			rhi::dx12::EnableCaptureTables(a_device->Get());
 		logger::info("[ORG] D3D12 device created: debug layer {}, DRED {}, {} frames in flight, on {}", a_options.debug ? "on" : "off",
 			a_options.debug || a_options.crashMarkers ? "on" : "off", a_options.framesInFlight, runtime.description);
 		a_reason.clear();

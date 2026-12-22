@@ -469,6 +469,16 @@
 			"description": "1, or a comma list of up to four bone names: while a diagnostic capture records, hardware data breakpoints on the player's named bones (world translation, then local while slots last) log every write with the writer's code address and callers into poses/poses.bin; 1 watches NPC R Finger21 [RF21] and NPC R Hand [RHnd] (PoseCapture.h)"
 		},
 		{
+			"name": "CS_CAPTURE_BUDGET_MB",
+			"key": "",
+			"type": "string",
+			"default": "1024",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "the host memory a diagnostic capture may use for the copies of what the anchor frame's passes wrote; what has no room is left out and listed in manifest.json"
+		},
+		{
 			"name": "CS_CAPTURE_CONTENTS",
 			"key": "",
 			"type": "string",
@@ -476,7 +486,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "names of render graph epochs, with ; between (as a capture's frame/ names them): a diagnostic capture copies what their passes write in one run of each, into frame/contents.*; full:<part of a texture's name> copies those textures whole, full:* every aliased transient"
+			"description": "0: diagnostic captures take no anchor frame (frame/contents.*, frame/b/, and what screen/ and mesh/ make of it). Else names of render graph epochs, with ; between (as a capture's frame/ names them): only their passes' writes are copied; full:<part of a texture's name> copies those textures whole, full:* every aliased transient. Empty: every epoch"
 		},
 		{
 			"name": "CS_CAPTURE_POSES",
@@ -507,16 +517,6 @@
 			"kind": "feature",
 			"family": "dclf",
 			"description": "0: DCLF does not install"
-		},
-		{
-			"name": "CS_DCLF_CAPTURE",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "<dir>: D3D12 native only. Records every view, sampler and pipeline; the cs-test command dclf:capture then dumps one frame of DCLF's Z-prepass and main opaque passes into <dir>/capture-<frame>/ for pascal-fetch-bench replay"
 		},
 		{
 			"name": "CS_DCLF_COLD_REFRACTION_MS",
@@ -2331,6 +2331,16 @@
 			"kind": "test",
 			"family": "cs",
 			"description": "1: a stand-in for a plugin that draws under a menu's movie: it hooks the main menu's PostDisplay through a stub in no module and draws full-screen magenta before the movie, which must show over it (not in Release)"
+		},
+		{
+			"name": "CS_TEST_PASS_FAULT",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "a wrong constant for one pass, which capture.py trace must reach from the final image: vignette-nan (its power is NaN) or ssgi-constant (its ambient occlusion's exponent is 64). Not in Release"
 		},
 		{
 			"name": "CS_TEST_PIN_COMPOSITE_SIZE",

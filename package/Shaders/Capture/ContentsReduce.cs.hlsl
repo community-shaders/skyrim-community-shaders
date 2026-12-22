@@ -1,6 +1,7 @@
 // The diagnostic capture's reduced picture of what a pass wrote: one mip and slice of a texture on a grid of at most 480 by 270 cells.
 // Every texel is read, so a single NaN shows in the counts. org::capture::ReduceProgram describes the output.
 // INTEGER: for an integer format, whose values are not averaged.
+// VOLUME: one mip of a volume. A cell covers its texels through the whole depth.
 
 #include "Common/OrgResources.hlsli"
 
@@ -10,10 +11,16 @@
 #	define TEXEL float4
 #endif
 
-#define CONTENTS_REDUCE_RESOURCES(X)                \
-	X(SRV, Texture2DArray<TEXEL>, Source, 0)        \
-	X(UAV, RWStructuredBuffer<uint>, Texels, 0)     \
-	X(PUSH, uint, GridWidth, 0)                     \
+#if defined(VOLUME)
+#	define SOURCE Texture3D<TEXEL>
+#else
+#	define SOURCE Texture2DArray<TEXEL>
+#endif
+
+#define CONTENTS_REDUCE_RESOURCES(X)            \
+	X(SRV, SOURCE, Source, 0)                   \
+	X(UAV, RWStructuredBuffer<uint>, Texels, 0) \
+	X(PUSH, uint, GridWidth, 0)                 \
 	X(PUSH, uint, GridHeight, 0)
 ORG_PUSH_BLOCK(CONTENTS_REDUCE_RESOURCES(ORG_HANDLE))
 CONTENTS_REDUCE_RESOURCES(ORG_RESOURCE)
@@ -25,8 +32,7 @@ groupshared TEXEL CellLeast[kGroup * kGroup];
 groupshared TEXEL CellMost[kGroup * kGroup];
 groupshared uint3 CellCounts[kGroup * kGroup];  // NaN, infinite, all
 
-[numthreads(kGroup, kGroup, 1)] void main(uint2 id : SV_DispatchThreadID, uint2 group : SV_GroupID, uint index : SV_GroupIndex)
-{
+[numthreads(kGroup, kGroup, 1)] void main(uint2 id : SV_DispatchThreadID, uint2 group : SV_GroupID, uint index : SV_GroupIndex) {
 	const uint2 grid = uint2(GridWidth, GridHeight);
 	const uint2 groups = (grid + kGroup - 1) / kGroup;
 #if defined(INTEGER)
@@ -44,30 +50,35 @@ groupshared uint3 CellCounts[kGroup * kGroup];  // NaN, infinite, all
 		float4 sum = 0;
 		uint finiteTexels = 0;
 		TEXEL value = 0;
-		for (uint y = first.y; y < end.y; ++y)
-			for (uint x = first.x; x < end.x; ++x) {
-				const TEXEL texel = Source.Load(int4(x, y, 0, 0));
-				++counts.z;
+#if defined(VOLUME)
+		const uint layers = size.z;
+#else
+		const uint layers = 1;
+#endif
+		const uint2 cell = end - first;
+		for (uint i = 0; i < cell.x * cell.y * layers; ++i) {
+			const TEXEL texel = Source.Load(int4(first.x + i % cell.x, first.y + i / cell.x % cell.y, i / (cell.x * cell.y), 0));
+			++counts.z;
 #if defined(INTEGER)
-				if (counts.z == 1)
-					value = texel;
+			if (counts.z == 1)
+				value = texel;
+			least = min(least, texel);
+			most = max(most, texel);
+#else
+			// By the bits: a compiler may assume there is no NaN.
+			const uint4 bits = asuint(texel) & 0x7FFFFFFF;
+			const bool4 nan = bits > 0x7F800000;
+			const bool4 infinite = bits == 0x7F800000;
+			counts.x += any(nan) ? 1 : 0;
+			counts.y += any(infinite) ? 1 : 0;
+			if (!any(nan) && !any(infinite)) {
 				least = min(least, texel);
 				most = max(most, texel);
-#else
-				// By the bits: a compiler may assume there is no NaN.
-				const uint4 bits = asuint(texel) & 0x7FFFFFFF;
-				const bool4 nan = bits > 0x7F800000;
-				const bool4 infinite = bits == 0x7F800000;
-				counts.x += any(nan) ? 1 : 0;
-				counts.y += any(infinite) ? 1 : 0;
-				if (!any(nan) && !any(infinite)) {
-					least = min(least, texel);
-					most = max(most, texel);
-					sum += texel;
-					++finiteTexels;
-				}
-#endif
+				sum += texel;
+				++finiteTexels;
 			}
+#endif
+		}
 #if defined(INTEGER)
 		const uint4 halves = value & 0xFFFF;
 #else
