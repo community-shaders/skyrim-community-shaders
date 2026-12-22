@@ -1,0 +1,53 @@
+# Every feature turned off at boot except Drawcall Limit Fix and the tools (Graphics API, Developer Tools, CS Editor): the world
+# must still be lit, by the engine's own terms. Compose it: native-vulkan+quick+features-none, native-d3d12+quick+features-none,
+# and d3d11+quick+features-none for the picture to compare with. A feature off at boot changes the shader defines, so the first
+# run on a stage compiles its shaders.
+[features]
+AtmosphericOptics = false
+CameraLatencyFix = false
+CloudShadows = false
+DynamicCubemaps = false
+Effects11 = false
+ExponentialHeightFog = false
+ExtendedHorizon = false
+ExtendedMaterials = false
+ExtendedTranslucency = false
+GrassCollision = false
+GrassLighting = false
+GrassOptimizations = false
+HairSpecular = false
+HDRDisplay = false
+ImageBasedLighting = false
+InteriorSun = false
+LightLimitFix = false
+LinearLighting = false
+LODBlending = false
+PerformanceOverlay = false
+PhysicalSky = false
+PostProcessing = false
+ProceduralAurora = false
+ProceduralSun = false
+RainRefraction = false
+Screenshot = false
+ScreenSpaceGI = false
+ScreenSpaceShadows = false
+Skin = false
+Skylighting = false
+SkySync = false
+SubsurfaceScattering = false
+TerrainBlending = false
+TerrainHelper = false
+TerrainShadows = false
+TerrainVariation = false
+TextureStreaming = false
+TreeWind = false
+TruePBR = false
+UnifiedWater = false
+Upscaling = false
+ViewAtmosphere = false
+VolumetricLighting = false
+VolumetricShadows = false
+VRAMBudget = false
+WaterEffects = false
+WetnessEffects = false
+Wind = false

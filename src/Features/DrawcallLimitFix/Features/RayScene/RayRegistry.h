@@ -32,6 +32,12 @@ namespace DCLF::Features::RayScene
 	struct Geometry : ::Snapshot::Holders::Live<Geometry>
 	{
 		GeometryKey key;
+		std::vector<IndexRange> ranges;  // one geometry of the structure each, in draw order
+		std::uint32_t rangeTable = 0;    // where RayScene::Ranges has their first indices, plus one. 0 for a single range.
+		bool objectLod = false;          // for the census
+		// Whether a run builds or built its structure, or none ever will. Until then the registry keeps what its objects had before.
+		// The render thread sets it.
+		mutable std::atomic<bool> available{ false };
 		// The render thread takes them when it first sees the geometry, and lets go once the structure is built. Holding them
 		// longer would keep the pool from emptying their pages.
 		mutable std::atomic<std::shared_ptr<const GeometryInputs>> inputs;
@@ -40,12 +46,16 @@ namespace DCLF::Features::RayScene
 	/** @brief An object slot's row, as RayInstancesCS.hlsl reads it. */
 	struct SlotRow
 	{
-		std::uint32_t geometry = 0;  // the geometry's index plus one, or 0 when the ray scene does not hold the object, and kRow* flags
-		std::uint32_t material = 0;  // DCLF's material slot, kMaterial* flags, and the alpha threshold in the top byte
+		std::uint32_t geometry = 0;    // the geometry's index plus one, or 0 when the ray scene does not hold the object, and kRow* flags
+		std::uint32_t material = 0;    // DCLF's material slot, kMaterial* flags, and the alpha threshold in the top byte
+		std::uint32_t fadeRoot = ~0u;  // the object's root in the fade rows, ~0u for none
+		float fadeDistance = 0.0f;     // where the object is gone (SceneTables::fadeDistance), 0 for nowhere
 		bool operator==(const SlotRow&) const = default;
 	};
-	static_assert(sizeof(SlotRow) == 8);
+	static_assert(sizeof(SlotRow) == 16);
 	inline constexpr std::uint32_t kRowGeometryMask = 0x00FFFFFFu;
+	inline constexpr std::uint32_t kRowObjectLod = 1u << 28;
+	inline constexpr std::uint32_t kRowFading = 1u << 29;  // drawn blended while it fades
 	inline constexpr std::uint32_t kRowCutout = 1u << 30;
 	inline constexpr std::uint32_t kRowTwoSided = 1u << 31;
 	inline constexpr std::uint32_t kMaterialSlotMask = 0x007FFFFFu;
@@ -55,15 +65,24 @@ namespace DCLF::Features::RayScene
 	/** @brief Where a geometry's triangles are now, for shaders that read them. It changes when the pool moves the ranges. */
 	struct MeshRow
 	{
-		RenderGraph::BufferRef vertices, indices;  // of the first index
+		RenderGraph::BufferRef vertices, indices;  // of the first index, or of the whole index buffer when there are several ranges
 		std::uint32_t layout = 0;                  // bytes: the vertex stride, the texture coordinates' offset, the colour's offset, or kNoAttribute
-		std::uint32_t pad[3] = {};
+		std::uint32_t ranges = 0;                  // Geometry::rangeTable
+		std::uint32_t pad[2] = {};
 		bool operator==(const MeshRow&) const = default;
 	};
 	static_assert(sizeof(MeshRow) == 32);
 	inline constexpr std::uint32_t kNoAttribute = 0xFF;
 	/** @brief The most distinct geometries. The address table is made for this many. */
 	inline constexpr std::uint32_t kMaxGeometries = 1u << 17;
+	/** @brief The most ranges of all geometries that have several, and of one. */
+	inline constexpr std::uint32_t kMaxRanges = 1u << 16, kMaxGeometryRanges = 1u << 14;
+
+	/** @brief What an object draws with until its new geometry has a structure. */
+	struct StandIn
+	{
+		std::uint32_t slot = 0, geometry = 0;  // the geometry's index
+	};
 
 	/** @brief What one payload's objects need. Immutable. */
 	struct Scene
@@ -73,6 +92,8 @@ namespace DCLF::Features::RayScene
 		std::vector<std::shared_ptr<const Geometry>> geometries;                         // by geometry index. Null for a free index.
 		std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> verdicts{};  // live objects by Classify's answer
 		std::uint32_t geometryCount = 0;                                                 // those that are not null
+		std::vector<StandIn> standIns;                                                   // of objects that draw another part of their mesh now
+		std::uint32_t rangeChanges = 0;                                                  // objects that did so, since the world began
 		std::shared_ptr<void> registry;                                                  // the builder's own state, which the next build goes on from
 	};
 

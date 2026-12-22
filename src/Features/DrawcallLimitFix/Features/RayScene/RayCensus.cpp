@@ -5,9 +5,9 @@
 
 #include "Features/DrawcallLimitFix/Features/RayScene/RayEligibility.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
+#include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
-#include "ShaderCache.h"
 
 #include <OpenRenderGraph/Host/HostAccess.h>
 #include <Resources/Buffers/Buffer.h>
@@ -28,46 +28,34 @@ namespace DCLF::Features::RayScene
 		bool SizesOf(rhi::Device a_device, const SceneTables& a_tables, std::uint32_t a_slot, const GeometryKey& a_key, rhi::AccelerationStructurePrebuildInfo& a_out)
 		{
 			const auto& import = a_tables.geometryImports[a_tables.objects[a_slot].geometryIndex];
-			const auto vertices = GpuResources::RangeOf(import.vertexOwner), indices = GpuResources::RangeOf(import.indexOwner);
-			rhi::RayTracingGeometryDesc geometry{};
-			geometry.type = rhi::RayTracingGeometryType::Triangles;
-			geometry.flags = rhi::RTGeometry_Opaque;
-			auto& triangles = geometry.triangles;
-			triangles.vertexBuffer = { vertices->Resource()->GetAPIResource().GetHandle(), vertices->Offset(), std::uint64_t(a_key.vertexCount) * a_key.vertexStride };
-			triangles.vertexStride = a_key.vertexStride;
-			triangles.vertexFormat = rhi::Format::R32G32B32_Float;
-			triangles.vertexCount = a_key.vertexCount;
-			triangles.indexBuffer = { indices->Resource()->GetAPIResource().GetHandle(), indices->Offset() + std::uint64_t(a_key.firstIndex) * 2, std::uint64_t(a_key.indexCount) * 2 };
-			triangles.indexFormat = rhi::Format::R16_UInt;
-			triangles.indexCount = a_key.indexCount;
-			rhi::AccelerationStructureBuildInputs inputs{};
-			inputs.type = rhi::RayTracingAccelerationStructureType::BottomLevel;
-			inputs.flags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowCompaction | rhi::RTASBuild_PreferFastTrace);
-			inputs.geometries = { &geometry, 1 };
-			return rhi::IsOk(a_device.GetAccelerationStructurePrebuildInfo(inputs, a_out)) && a_out.resultDataMaxSizeInBytes;
+			std::vector<rhi::RayTracingGeometryDesc> geometries;
+			std::vector<IndexRange> ranges;
+			(void)KeyOf(a_tables, a_slot, ranges);
+			AppendTriangles(geometries, a_key, ranges, { GpuResources::RangeOf(import.vertexOwner), GpuResources::RangeOf(import.indexOwner) });
+			return rhi::IsOk(a_device.GetAccelerationStructurePrebuildInfo(BottomInputs({ geometries.data(), static_cast<std::uint32_t>(geometries.size()) }), a_out)) &&
+			       a_out.resultDataMaxSizeInBytes;
 		}
 
 		void Log(rhi::Device a_device, const SceneTables& a_tables)
 		{
-			using Technique = SIE::ShaderCache::LightingShaderTechniques;
-			std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> counts{};
+			std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> counts{}, lodCounts{};
 			ankerl::unordered_dense::map<GeometryKey, std::uint32_t, GeometryKeyHash> keys;  // and an object that has it
 			ankerl::unordered_dense::set<GeometryKey, GeometryKeyHash> cutouts, lods;        // those a cutout has, and those an object LOD has
 			std::uint32_t live = 0, objectLods = 0, includedLods = 0;
 			std::uint64_t instanceTriangles = 0;
+			std::vector<IndexRange> ranges;
 			for (std::uint32_t slot = 0; slot < a_tables.objects.size(); ++slot) {
 				if (!IsLive(a_tables, slot))
 					continue;
 				++live;
 				const auto refusal = Classify(a_tables, slot);
 				++counts[static_cast<std::size_t>(refusal)];
-				const auto pipeline = a_tables.objects[slot].pipelineIndex;
-				const auto technique = pipeline < a_tables.pipelines.size() ? static_cast<Technique>((a_tables.pipelines[pipeline].pixelDescriptor >> 24) & 0x3F) : Technique::None;
-				const std::uint32_t objectLod = technique == Technique::LODObjects || technique == Technique::LODObjectHD ? 1u : 0u;
+				const std::uint32_t objectLod = IsObjectLod(a_tables, slot) ? 1u : 0u;
+				lodCounts[static_cast<std::size_t>(refusal)] += objectLod;
 				objectLods += objectLod;
 				if (refusal != Refusal::None)
 					continue;
-				const auto key = KeyOf(a_tables, slot);
+				const auto key = KeyOf(a_tables, slot, ranges);
 				keys.try_emplace(key, slot);
 				if (a_tables.objects[slot].flags & kObjectAlphaTest)
 					cutouts.insert(key);
@@ -76,7 +64,7 @@ namespace DCLF::Features::RayScene
 				instanceTriangles += key.indexCount / 3;
 				includedLods += objectLod;
 			}
-			std::uint64_t triangles = 0, result = 0, scratchMax = 0, largest = 0, cutoutTriangles = 0, cutoutResult = 0, lodCutoutResult = 0;
+			std::uint64_t triangles = 0, result = 0, scratchMax = 0, largest = 0, cutoutTriangles = 0, cutoutResult = 0, lodTriangles = 0, lodResult = 0;
 			std::uint32_t refused = 0, floatless = 0;
 			for (const auto& [key, slot] : keys) {
 				triangles += key.indexCount / 3;
@@ -90,7 +78,10 @@ namespace DCLF::Features::RayScene
 				if (cutouts.contains(key)) {
 					cutoutTriangles += key.indexCount / 3;
 					cutoutResult += sizes.resultDataMaxSizeInBytes;
-					lodCutoutResult += lods.contains(key) ? sizes.resultDataMaxSizeInBytes : 0;
+				}
+				if (lods.contains(key)) {
+					lodTriangles += key.indexCount / 3;
+					lodResult += sizes.resultDataMaxSizeInBytes;
 				}
 				largest = std::max(largest, sizes.resultDataMaxSizeInBytes);
 				scratchMax = std::max(scratchMax, sizes.scratchDataSizeInBytes);
@@ -98,10 +89,11 @@ namespace DCLF::Features::RayScene
 			constexpr double kMB = 1024.0 * 1024.0;
 			logger::info("[RayScene] census: {} live objects, {} slots, {} included ({} of the {} object LODs)", live, a_tables.objects.size(), counts[0], includedLods, objectLods);
 			for (std::size_t i = 1; i < counts.size(); ++i)
-				logger::info("[RayScene] census: refused, {}: {}", NameOf(static_cast<Refusal>(i)), counts[i]);
+				logger::info("[RayScene] census: refused, {}: {} ({} object LODs)", NameOf(static_cast<Refusal>(i)), counts[i], lodCounts[i]);
 			logger::info("[RayScene] census: {} bottom level structures of {} triangles ({} over the instances); {} refused by the driver, {} with an unusable stride", keys.size(),
 				triangles, instanceTriangles, refused, floatless);
-			logger::info("[RayScene] census: cutouts have {} of them, of {} triangles and {:.1f} MB before compaction ({:.1f} MB of them object LODs)", cutouts.size(), cutoutTriangles, cutoutResult / kMB, lodCutoutResult / kMB);
+			logger::info("[RayScene] census: cutouts have {} of them, of {} triangles and {:.1f} MB before compaction", cutouts.size(), cutoutTriangles, cutoutResult / kMB);
+			logger::info("[RayScene] census: object LODs have {} of them, of {} triangles and {:.1f} MB before compaction", lods.size(), lodTriangles, lodResult / kMB);
 			logger::info("[RayScene] census: {:.1f} MB before compaction (largest {:.2f} MB, largest scratch {:.2f} MB), {} the budget of {} MB", result / kMB, largest / kMB,
 				scratchMax / kMB, result <= BudgetBytes() ? "within" : "over", BudgetBytes() >> 20);
 		}

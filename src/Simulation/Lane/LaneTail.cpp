@@ -571,6 +571,24 @@ namespace Simulation::Lane
 					// The epilogue's window ends with Main::Update: IED's and SDS's epilogue hooks are done.
 					if (const auto id = std::exchange(g_epilogueWindow, 0u))
 						CloseWindow(id);
+					// The message loop shuts the engine down next when the game is quitting: the world must have no tail beside it.
+					if (a_main->GetRuntimeData().quitGame)
+						Join(JoinReason::Special);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			/**
+			* @brief Main::ResetGame (SE 35593 / AE 36601): the message loop calls it after Main::Update for a quit to the main menu. It
+			* unloads the world, whose portal graphs the tail's actor updates read. The pause menu's quit comes from a paused pass, which
+			* has joined; one from an unpaused menu, a script or the console finds the tail outstanding.
+			*/
+			struct ResetGame
+			{
+				static void thunk(RE::Main* a_main)
+				{
+					Join(JoinReason::Special);
+					func(a_main);
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
 			};
@@ -829,6 +847,7 @@ namespace Simulation::Lane
 				detour(static_cast<WriterJob<1>*>(nullptr), REL::RelocationID(38143, 39100));
 				detour(static_cast<ActorJob*>(nullptr), REL::RelocationID(40430, 41446));
 				detour(static_cast<MainUpdate*>(nullptr), REL::RelocationID(35565, 36564));
+				detour(static_cast<ResetGame*>(nullptr), REL::RelocationID(35593, 36601));
 				detour(static_cast<StageReset*>(nullptr), REL::RelocationID(68163, 69510));
 				detour(static_cast<CellAnimations*>(nullptr), REL::RelocationID(38111, 39067));
 				detour(static_cast<RagdollActor*>(nullptr), REL::RelocationID(40431, 41447));

@@ -713,6 +713,16 @@ namespace SceneRenderer
 		// Batches submitted from here wait for the frame's values. The upload job always signals.
 		host->SetFrameWaitValue(seq);
 		s.kicked = true;
+		// A present may wait only for work whose signal is already submitted, and the job signals from the CPU. So the submission thread
+		// lets the job finish before it presents the frame that waits for it. Guest mode presents through DXVK.
+		if (::RenderGraph::Engine::Native::Active()) {
+			RenderGraphRuntime::Get().WaitBeforePresent([signal = job.timeline, seq] {
+				if ((*signal)->GetCompletedValue() >= seq)
+					return;
+				DCLF_ZONE("CS.DCLF.FrameValues.PresentWaitsSignal");
+				(void)(*signal)->HostWait(seq);
+			});
+		}
 		// From here the job is certain to run, since its dispatch cannot fail quietly.
 		job.cullPromise = Direct::TakeCullPromise();
 		auto upload = std::make_shared<Impl::Job>(std::move(job));

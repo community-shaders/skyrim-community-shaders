@@ -122,6 +122,11 @@ The shipped configs:
 | `ray-scene-late-movers` | compose after `ray-scene-movers`: the ray scene is a frame behind, which the check must report |
 | `ray-scene-alpha` | cutouts (alpha-tested statics) close to the camera: rays go through their holes (`rayscene.verify=static`) |
 | `ray-scene-skip-alpha` | compose after `ray-scene-alpha`: rays take cutouts as solid, which the check must report |
+| `ray-scene-lod` | a flight over cells that load and unload: while the object LOD's ranges change, rays find what the raster drew (`rayscene.verify=walk`), ten times, then the settled scene is checked and counted |
+| `ray-scene-keep-ranges` | compose after `ray-scene-lod`: the ray scene keeps the ranges a shape had first, which the check must report |
+| `ray-scene-switch` | three plants harvested, each a switch to another child, checked before and after (`rayscene.verify=static`), and a view to the horizon |
+| `ray-scene-fades` | Whiterun's city with short fade-out distances (`[prefs_ini.LOD]`): rays agree with the depth pass where half of the objects faded out |
+| `ray-scene-skip-fades` | compose after `ray-scene-fades`: objects that faded out stay in the ray scene, which the check must report |
 | `ray-scene-probe` | a consumer outside Drawcall Limit Fix traces the ray scene and must hit as often as the check did (`rayprobe.verify`) |
 | `ray-scene-probe-anchor` | compose after `ray-scene-probe`: the consumer forgets the anchor, which its check must report |
 | `ray-scene-trip` | the same check in Whiterun, Riverwood and Whiterun again |
@@ -167,6 +172,9 @@ The shipped configs:
 | `fgboot` | FSR-FG saved on from the start, the window focused as it appears, a shot and exit: the FSR-FG startup hang (`dclf-open-defects.md`); run it in the foreground, with `focusflip.py` beside it for a focus change at the recreate; compose it, `guest+fgboot`, `native-vulkan+fgboot` |
 | `post-effects` | the post chain's effects toggled and changed (`setting` steps: COD Bloom's blend factors, DoF's gather, Physical Glare's and Lens Flare's FFT, the effect list), a shot after each. Needs the profile's Post Processing mode switched from Vanilla to Post Processing for the run; compose it, `native-vulkan+post-effects` |
 | `pp-fusion` | Post Processing's fused Composite draws in Dragonsreach held still: a shot with Color Grading on, with Skip LUT, and off; compare them with d3d11's with `shotdiff.py` |
+| `feature-toggles`, `feature-toggles-post` | every feature's (Post Processing effect's) on/off setting turned on, off and on again in one session with the CS menu open, then a shot; compose them, `native-vulkan+feature-toggles`, `native-d3d12+feature-toggles` |
+| `features-none` | every feature off at boot except Drawcall Limit Fix and the tools: the world must still be lit by the engine's own terms. Compose it after a scenario with a shot and compare with the same scenario in `d3d11`, `native-vulkan+quick+features-none` |
+| `quit-cycles` | five times in one session: Whiterun, a VRAM dump, Quit to Main Menu from the running world, the save loaded again; compose it, `native-vulkan+quit-cycles` |
 | `post-lens` | Physical Lens's parts (ImageEffects, Diffraction, ghosts through Intensity) toggled, its lens model changed and Camera FX on and off (`setting` steps), a shot after each. Needs the profile's Post Processing mode switched to Post Processing for the run; compose it, `native-vulkan+post-lens` |
 | `post-programs` | DoF's gather ring count changed and back: the chain's new permutation is built on the programs lane before its revision starts, never on the render thread. Needs the profile's Post Processing mode switched to Post Processing; compose it, `native-vulkan+post-programs` |
 | `terrain-shadows` | coc between worldspaces (the save's, Raven Rock, Riverwood), a shot in each: Terrain Shadows' heightmap and shadow height map switch with a frame revision; compose it, `native-vulkan+terrain-shadows` |

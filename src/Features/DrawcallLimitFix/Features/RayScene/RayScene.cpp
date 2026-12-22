@@ -59,8 +59,12 @@ namespace DCLF::Features::RayScene
 		void Install(Api::InstallContext& a_context)
 		{
 			wantedSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE", .kind = Api::SwitchKind::Feature, .description = "1: keep a ray tracing acceleration structure of the scene (native Vulkan and native D3D12)", .after = "CS_DCLF_VIEW_OCCLUSION" });
-			budgetSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_BUDGET_MB", .kind = Api::SwitchKind::Other, .description = "the most video memory the acceleration structures may take, in MiB (default 512)", .after = "CS_DCLF_RAY_SCENE" });
+			budgetSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_BUDGET_MB", .kind = Api::SwitchKind::Other, .description = "the most video memory the acceleration structures may take, in MiB (default 2048)", .after = "CS_DCLF_RAY_SCENE" });
 			verifySwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_VERIFY", .kind = Api::SwitchKind::Diagnostic, .description = "1: with CS_DCLF_RAY_SCENE, make the ray scene's checks and test commands", .after = "CS_DCLF_RAY_SCENE_BUDGET_MB" });
+			if (Wanted()) {
+				a_context.RegisterFeatureObjectBit({ .bit = kFeatureFading, .applies = &FadesOnly });
+				a_context.RegisterFeatureObjectBit({ .bit = kFeatureObjectLod, .applies = &IsObjectLodShape });
+			}
 			RegisterSmoke(a_context);
 			RegisterStructures(a_context);
 			RegisterPasses(a_context);
@@ -78,7 +82,7 @@ namespace DCLF::Features::RayScene
 	std::uint64_t BudgetBytes()
 	{
 		const auto& value = SwitchValue(budgetSwitch);
-		std::uint64_t megabytes = 512;
+		std::uint64_t megabytes = 2048;
 		if (!value.empty()) {
 			std::uint64_t given = 0;
 			const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), given);

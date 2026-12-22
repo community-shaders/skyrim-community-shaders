@@ -1,8 +1,11 @@
-# OpenRenderGraph on DXVK
+# OpenRenderGraph in Community Shaders
 
 Community Shaders can run GPU work through [OpenRenderGraph](https://github.com/panthuncia/OpenRenderGraph)
-(ORG) on the same Vulkan device that DXVK uses to translate the game's D3D11. Light Limit Fix's clustered
-light culling is the first feature that does this. Its D3D11 path stays in place as the fallback.
+(ORG). In native mode, the default, ORG owns the device and draws the whole frame ([Native mode](#native-mode)). In guest mode it runs on
+the Vulkan device that DXVK uses to translate the game's D3D11. Neither has a D3D11 path to fall back to.
+
+This page is the reference for how the graph runs. The sections up to "External commands" describe guest mode's device sharing and its
+hazards. To write a pass, read [org-passes.md](./org-passes.md) first, then "Frame anchors" below for the list of hooks.
 
 ## Runtime shape
 
@@ -29,8 +32,8 @@ light culling is the first feature that does this. Its D3D11 path stays in place
         alone, DXVK takes descriptor buffers for the graph too, warning that fmask is off. Neither Skyrim
         runtime has an MSAA setting (1.5.97 and 1.6.1170 have only `bUseTAA:Display`), so the game creates
         no MSAA targets and loses nothing.
-    -   **Legacy sets kept.** Pascal and most Intel keep legacy sets, and the graph is off there.
-        `dxvk.enableDescriptorBuffer = False` turns it off too.
+    -   **Legacy sets kept.** Where DXVK keeps legacy sets (Pascal, and most Intel), the graph runs on update-after-bind descriptor sets of
+        its own beside them, if the device has the features for it.
     -   **The grant.** DXVK then grants `descriptorBuffer` + `mutableDescriptorType`, and `Initialize` logs
         the model or disables the graph with the reason (RenderDoc's capture config forces legacy sets).
 -   **Persistent graphs.** An `org::GraphHost` drives a graph per epoch (segment) in persistent mode: each is compiled
@@ -382,7 +385,7 @@ stream order, on its own command buffer, outside any render pass. DCLF's CPU-dri
 
 ## Static geometry
 
-The engine's static vertex and index buffers (`Engine/Buffers/EngineBuffers.h`) lie in one `org::RangePool`,
+The engine's static vertex and index buffers (`EnginePorts/Buffers/EngineBuffers.h`) lie in one `org::RangePool`,
 `RenderGraphRuntime::GeometryPool()`. `MakeGeometryPool` (`RenderGraphRuntime.cpp`) makes it with the graph host and is the only
 place that says how objects are packed:
 
@@ -446,10 +449,11 @@ and never move. A moved object gets another range, with the same bytes.
 // A transient output written at DeferredPasses and bound by engine draws as a PS SRV until P5.
 GraphResources::Texture2D out(desc /* RGBA16F, SRV | UAV */, "MyFeature::Output",
 	{ .lifetime = GraphResources::Lifetime::Transient, .d3d11 = GraphResources::Export::SRV });
-FrameAnchors::Register({ .id = "cs.myfeature",
-	.passes = { { .name = "cs.myfeature.resolve", .anchor = FrameAnchors::Anchor::DeferredPasses, .order = 100,
-		.kind = FrameAnchors::PassKind::Compute, .make = [&] { return std::make_shared<MyPass>(out.Graph(), program); } } },
-	.registerResources = [&](org::RenderGraph& g) { out.Register(g); } });
+// In the make function of the feature's Frame::DeclareClient:
+a_client.id = "cs.myfeature";
+a_client.passes = { { .name = "cs.myfeature.resolve", .anchor = FrameAnchors::Anchor::DeferredPasses, .order = 100,
+	.kind = FrameAnchors::PassKind::Compute, .make = [&] { return std::make_shared<MyPass>(out.Graph(), program); } } };
+a_client.registerResources = [&](org::RenderGraph& g) { out.Register(g); };
 // Later in the frame, the D3D11 reader:
 ID3D11ShaderResourceView* srv = out.SRV();
 context->PSSetShaderResources(45, 1, &srv);
@@ -610,8 +614,8 @@ Each anchor's ordering rule is in [org-extension-api-notes.md](./org-extension-a
 
 1.  Name the client at the step of the stage its work belongs to (`src/RenderGraph/Frame/RecipeTable.h`). Every anchor is a stage's
     step, so nothing is reserved before the graph starts.
-2.  Once the runtime is active (`SetupResources`): make its programs and resources, then `FrameAnchors::Register(client)`. A
-    client is an id, its passes (name, anchor, order key, kind, and a `make` that returns a new `TypedRenderGraphPass` at each
+2.  Once the runtime is active (`SetupResources`): make its programs and resources, then declare the client with `Frame::DeclareClient`.
+    A client is an id, its passes (name, anchor, order key, kind, and a `make` that returns a new `TypedRenderGraphPass` at each
     build), and optional callbacks: `registerResources`, `commit` (latch writes inside the epoch), `active` and
     `executed`, and its run gates (below, "Per-run work").
 3.  The passes declare what they read and write as any graph pass does. There are three import entry points. Engine targets
@@ -647,10 +651,11 @@ class MyPass final : public org::TypedRenderGraphPass<MyPass, Frame, Bindings> {
 };
 
 auto main = FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGET::kMAIN));
-FrameAnchors::Register({ .id = "cs.myfeature",
-	.passes = { { .name = "cs.myfeature.resolve", .anchor = FrameAnchors::Anchor::DeferredPasses, .order = 100,
-		.kind = FrameAnchors::PassKind::Compute, .make = [=] { return std::make_shared<MyPass>(main, out, program); } } },
-	.registerResources = [=](org::RenderGraph& g) { g.RegisterResource(org::ResourceIdentifier("cs.myfeature.out"), out); } });
+// Frame::DeclareClient's make function fills in the registration.
+a_client.id = "cs.myfeature";
+a_client.passes = { { .name = "cs.myfeature.resolve", .anchor = FrameAnchors::Anchor::DeferredPasses, .order = 100,
+	.kind = FrameAnchors::PassKind::Compute, .make = [=] { return std::make_shared<MyPass>(main, out, program); } } };
+a_client.registerResources = [=](org::RenderGraph& g) { g.RegisterResource(org::ResourceIdentifier("cs.myfeature.out"), out); };
 ```
 
 **How anchors map onto epochs.**
@@ -725,13 +730,12 @@ bool ORGFoo::Setup()
 }
 ```
 
--   `Register` may be called before CS's first constant upload, also by a client that reads the shared constants (above).
--   A resize needs no call: the anchors follow the twins' resize generation.
+-   Declare the client in `SetupResources`, also when it reads the shared constants (above).
+-   A resize needs no call: declared textures get a new version.
 
-### Per-run work, one-shot passes and the executed signal
+### Per-run work, one-time work and the executed signal
 
-Three primitives replace the per-port workarounds (mismatch counters pushed into `Revision`, `prepared` atomics set in `Prepare`,
-fill and clear frame counts). A pass's revision stays a function of what it was made with, so its recording is kept.
+Use these instead of counters, flags or frame counts. A pass's revision stays a function of what it was made with, so its recording is kept.
 
 -   **Run gates** (`src/RenderGraph/RunGate.h`, over ORG's `org::RunGate` in `Render/RunGate.h`). A dispatch or draw that runs on some runs of its anchor only records
     `RunGate::Dispatch` (`ComputeProgram::DispatchIndirect`) or a `RasterProgram::DrawDesc` with `indirect` set to the gate's
@@ -740,12 +744,11 @@ fill and clear frame counts). A pass's revision stays a function of what it was 
     does (`OpenDispatch`, `OpenDraw`). An inactive client, or a commit that opens nothing, therefore costs a kept recording with
     no work, and never repeats an older run's counts. A copy has no indirect form: one that runs on some runs only is a raster
     copy through a gate, or a separate one-shot pass.
--   **One-shot passes** (`PassDesc::once`). A clear, an upload or a fill. The pass is in its anchor's graph until one run with it
-    has been submitted, then the graph is built again without it. A new registration of the client has them pending again.
-    A reset is a declared texture's renew count instead (a History version is born cleared). The anchor runs while one is pending, even with no active client. Its
-    work must give the same result if it ran twice. The helpers in "Pass helpers" below make the clear and the upload.
+-   **Work that runs once.** A clear, an upload or a fill is a run gate entry: the commit opens it until `executed` says it ran. The pass
+    never leaves the graph. Its work must give the same result if it ran twice. A reset is a declared texture's renew count instead
+    (a History version is born cleared).
 -   **The executed signal** (`ClientDesc::executed`). Called on the render thread after a run whose epoch was submitted with this
-    registration's passes in its graph (built from this registration, or from a later `Refresh`) and whose commit ran.
+    registration's passes in its graph and whose commit ran.
     What that commit wrote is then in a submitted execution, and every later GPU use of the client's resources is ordered after
     it. Use it for work that counts as done once it ran (a regenerated table, a history reset), instead of counting frames.
 
@@ -802,63 +805,19 @@ functions is a tap error by default; `CS_ORG_ENGINE_CENSUS_TAP=0` logs it instea
 
 ### Rebuilds during play
 
-Every graph build runs on the render thread at a build point, and each epoch's graph builds every extension made into it. A
-rebuild of one epoch therefore costs every one of those extensions' gathers.
+Graph builds run off the render thread. The old graph keeps running until the new one is adopted at a frame's start
+(`src/RenderGraph/BuildManager.h`). A rebuild costs no wait, but it does cost CPU time, and the change it brings arrives some frames
+later. So the first question about a rebuild in play is what triggered it, and how to remove the trigger.
 
-**What the logs showed (2026-11-11, before the fix).** `1111-131713-p35-p5-all-census-misc-fin`: 394 `built again` lines in a
-four-minute tour, 31.6 s of synchronous builds. 332 of them came in 13 bursts that rebuilt every epoch (about 30 graphs each), and
-273 builds took over 50 ms: each one gathered `cs.dclf.main-opaque` and `cs.dclf.shadow` (about 100 ms each in Dev-Fast) although
-only Drawcall Limit Fix's epochs take those passes. `1111-144513-...-nudge3`: the first world frame after `coc Whiterun` built 28
-epochs at about 120 ms each, after five shadow maps were imported. The causes, from the code:
-
--   Drawcall Limit Fix adds its extensions again whenever their resources change: the main resources (`Main-pass graph
-    resources`), the shadow resources, each imported shadow map (`shadow map N imported`), new shadow view slots (`shadow view
-    slots: N grown to M`) and the views' targets. `GraphHost::AddExtension` rebuilt every graph for each.
--   A published resource (`'X' published to every epoch's graph`: 66 in that run, most of them engine targets published on a
-    reader's first request) added `cs.org.published-resources` again: every graph.
--   A frame-anchors import (`cs.d3d11.*`, engine depth) rebuilt every anchor epoch, added or released.
--   Clients registering, refreshing, arming one-shot passes and one-shot passes that ran rebuilt their own anchors' epochs. These
-    are the small bursts (41 bursts, 62 builds).
-
-The buffers Drawcall Limit Fix grows "as graph work" are versioned buffers: a new version needs no rebuild. What rebuilds next to them is the shadow view slots' growth, which makes new per-slot buffers the
-shadow passes declare.
-
-**What changed.**
-
--   Every request names its cause. The log line is `GraphHost: epoch N's graph built again (build B) in T ms; the other epochs'
-    graphs kept; why: <reason> (xcount); ...`, and a build point that builds several graphs adds `GraphHost: K epochs' graphs built
-    at one build point in T ms`. Reasons: `extension 'id' added again`, `frame anchors: client 'id' registered`, `frame anchors:
-    import 'id' added`, `Drawcall Limit Fix's graph conditions changed`, `its alias placements are
-    in a pool another epoch's build grew`, `shader reload: pipelines staged`, and others.
--   Drawcall Limit Fix's extensions are made only into their own epochs' graphs (`AddExtension(id, factory, epochs)`,
-    `Draws::ExtensionEpochs`): main into the main epochs, shadow into the shadow epochs, a view into its epochs and the main epochs
-    hosting them. Adding one again rebuilds only those. In a graph of one epoch they make only that epoch's passes
-    (`GatherScheduled`'s graph epoch), so an epoch's rebuild costs its own passes, not the whole frame's.
--   A new frame-anchors import rebuilds only the graphs that looked its name up (`RenderGraph::LookedUp`,
-    `GraphHost::RequestRebuildFor`); a reader registering with it rebuilds its own epoch anyway.
-
-**What remains, and why it stays synchronous.**
-
--   A replaced published resource or import (a resize, a released engine target) rebuilds every graph that holds it: every graph
-    registers it, and a graph not rebuilt would keep the old resource alive (an import names DXVK's image, which goes with the
-    D3D11 texture).
--   Drawcall Limit Fix's own resource changes rebuild its epochs: new resources need new passes to declare them. Shadow view slots
-    grow to the views counted (not with headroom), since every slot holds the scene's casting bound.
--   Client registrations and one-shot passes rebuild their anchors. A port that registers per event should register once and
-    gate per run.
--   A producer must not replace what it published during play. Terrain Shadows made new textures for each worldspace's
-    heightmap and published them again: `1111-151930-p35-p5-all-census-dclf-take-host` logged 53 rebuilds `published resource
-    'TerrainShadows::ShadowHeight' replaced` and 25 `... added, which a build skipped` (two worldspace changes, every epoch
-    each). It now makes its textures once at the largest installed heightmap's size and copies each heightmap into their
-    corner; the readers scale their UVs (`TerraOccSettings::UVMax`). Size a published resource for the session at setup, and
-    change its contents with a pass.
--   A rebuild in one epoch can grow a shared alias pool, which rebuilds the epochs placed in it (`its alias placements ...`).
--   Builds stay on the render thread. `GraphHost::BuildInstance` changes services every graph shares (descriptor heaps, the alias
-    arena, the upload client) while the host's thread holds still, so building off the render thread needs ORG to make those
-    services safe for a concurrent build first. Drawcall Limit Fix's scene epochs (built asynchronously and switched in at the next
-    snapshot) are scene data, not graph builds; they cannot carry a graph build as they are. Since each rebuild now costs its own
-    epoch's passes, what remains is a few anchor graphs at about 1 to 5 ms and Drawcall Limit Fix's epochs on its own resource
-    changes.
+-   **Ask for a build** with `RenderGraph::Builds::Ask(wanted, why)`, from any thread. The request is kept until the frame's adoption
+    point. Never call the host's `RequestRebuild`. A structural request made on the render thread inside a frame is reported as a late change.
+-   **What needs no build:** a new version of a declared texture or buffer, a setting read in a commit, a gate that opens or closes, a run
+    slot. Prefer these.
+-   **What needs one:** a client whose key changed, a pass list that changed, a shader reload that changes a pass.
+-   **The log names the cause** of each build. Search `CommunityShaders.log` for `built`. A rebuild that repeats every frame almost always
+    comes from a per-frame value in a client's key.
+-   **Published ids are fixed.** Another resource under a published id is fatal. Size what you publish for the session, or publish a
+    declared texture, and change its contents with a pass.
 
 ### Pass helpers
 
@@ -1007,7 +966,7 @@ On the C++ side (`src/RenderGraph/ShaderBindings.h`, over ORG's `Render/ShaderBi
 
 `CS_ORG_NATIVE=1` runs without DXVK. CS creates a BasicRHI Vulkan device
 itself, the engine's device, immediate context and swap chain are tripwire handles over it, the graph host runs natively,
-and ORG presents. A development option: the DXVK build stays the default. The code is in `src/RenderGraph/Native/`.
+and ORG presents. It is the default mode; a cs-test run without a mode switch still uses DXVK. The code is in `src/RenderGraph/Native/`.
 
 ### Startup
 
@@ -1191,13 +1150,10 @@ allocations and sub-allocators' ranges, native D3D12 and guest mode.
 -   **Context work.** The engine's draws and dispatches do nothing. A DYNAMIC buffer is not renamed on
     `WRITE_DISCARD`, because no native GPU work reads a buffer except the context's own copies; the graph does not import
     native buffers yet.
--   **HDR**: HDR Display's output is not shown through the swap chain (no `SetFrameSource` in native mode), and the colour
-    space is not switched.
-    native buffers yet. Copies of a depth-stencil image through staging memory carry the depth aspect only.
+-   **Depth-stencil copies** through staging memory carry the depth aspect only.
 -   **HDR**: the colour space follows HDR Display (`Native::SetSwapChainColorSpace`, through `Engine::ConfigureSwapchain`), and
     the output reaches the swap chain through the back buffer: ORGHDRDisplay copies it there on the graph, and the present copies
     the back buffer. Not checked on an HDR display yet.
--   **Upscaling and frame generation**: off (stage 2).
 
 ## Tripwire handles
 

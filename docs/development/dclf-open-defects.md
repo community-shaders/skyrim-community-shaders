@@ -129,7 +129,7 @@ Known gaps in the ORG ports of Community Shaders features.
     375-400 D3D12 allocators are live (an AMD card removes the device near 2048). **Next:** kept shards hold only about 4
     lists each (kept groups split across shards), and idle allocators are not retired.
 -   **Every engine mesh buffer takes its own buffer view ref pair.** In graph mode each static engine vertex or index
-    buffer is its own ORG buffer (`Engine/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the
+    buffer is its own ORG buffer (`EnginePorts/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the
     buffer. Pairs take slots from ORG's 1,000,000-slot heap like any other descriptor, so descriptor use grows with the
     number of loaded meshes, two slots per buffer. BasicRenderer avoids this by suballocating geometry from a few large
     buffers (`PagePool`). **Next:** suballocate static engine geometry from a few large ORG arena buffers, so a mesh's ref
@@ -219,10 +219,6 @@ Known gaps in the ORG ports of Community Shaders features.
     texture is refused and logged once (`MenuScenesNative.cpp`).
 -   **After a window drag, the post schedule lacks `cs.upscaling` for tens of frames** (native). Those frames take the
     engine's upsample instead of the SDK upscaler. **Next:** find why the post build without it is taken first.
--   **Turning Color Grading on again in a session is fatal.** It imports its curve ramp again outside a revision start
-    ("the import cs.d3d11.PostProcessing::ColorGrading::CurveRamp took a new texture ... outside the frame's adoption
-    point"), with or without fused Post Processing passes. **Next:** hand the new ramp to the frame at a revision's
-    adoption.
 -   **Short scripted moves slide in native instead of popping.** Presentation interpolation blends a `SetPosition` or
     `MoveTo` of less than 1024 units over one period, since nothing marks it as a jump. **Next:** a discontinuity flag
     from SceneWriterFramework for these writers.
@@ -265,9 +261,6 @@ Known gaps in the ORG ports of Community Shaders features.
     always null in native. Its rooms there gave the same ambient light in both, so no picture that differs is known yet.
     **Next:** find one in a cell whose rooms' templates differ from the cell's (Bleak Falls Barrow, Honningbrew Meadery's
     lower level), then answer that one call with the camera's room from DCLF's own portal walk (`PortalViews`).
--   **Native Vulkan draws a black world with fog when every feature except Drawcall Limit Fix is off.** It needs no plugin
-    and no special scene. Other native modes were not tried. **Next:** turn features back on by halves to find which one the
-    world's lighting depends on, then make DCLF or the native frame do that work itself.
 -   **Hair under an armour spell's shell is darker in native.** With Ebonyflesh on the player in third person, D3D11 shows part
     of the blond hair through the shell, and native Vulkan draws all of it dark. Seen in the `membranes-fp` config's
     `third-flesh` shot. **Next:** compare the hair's membrane pass in both modes: its alpha test, its blend and the order
@@ -279,8 +272,9 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
 
 -   **Native, RX 9070 XT: the startup presentation replacement cannot make its swap chain** (user report, AE 1.7.104).
     Vulkan result 13, D3D12 result 16 (`AccessDenied`) after Streamline's "native swap chain still has refcount 3": the
-    old swap chain still holds the window. The lab replaces it fine on NVIDIA. **Next:** on AMD, log the native swap
-    chain's refcount after the release and the raw `VkResult`/`HRESULT`.
+    old swap chain still holds the window. The lab replaces it fine on NVIDIA. **Next:** read a tester's
+    log from that card: BasicRHI logs the references left at the release (D3D12) and the raw `HRESULT`/`VkResult` with
+    the window, size, format and flags of a swap chain it could not make.
 -   **Guest/d3d11: Landscape Seams Fix releases dropped land geometry at Present, beside the frame's jobs.** A last
     release runs engine destructors there, which native's retire queue keeps on the main tick. Not seen to fail. **Next:**
     on a crash in land geometry or the cell lists in guest, move the release (`State::WriteCsEngineState`) to the main

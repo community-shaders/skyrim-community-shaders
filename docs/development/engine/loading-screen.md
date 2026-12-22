@@ -2,8 +2,7 @@
 
 Status: built and run in game (2026-11-11), in the `loading-org1` runs and with every port on (`p5-all.env`, runs
 `1111-063518-p35-p5-all-r1` and `1111-064846-p35-p5-all-w2`): each load logs the serving thread's claim and `the load ended`,
-the main thread takes the frame back after it, and the startup logo is drawn by the graph. Switch: `CS_ORG_LOADING_THREAD=1`
-(default off: anchors run on the main thread only, as before).
+the main thread takes the frame back after it, and the startup logo is drawn by the graph. Active in every graph mode; it has no switch of its own.
 
 ## What the engine does (Ghidra, SE 1.5.97 and AE 1.6.1170)
 

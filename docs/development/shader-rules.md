@@ -54,11 +54,11 @@ for (uint i = 0; i < n; ++i) { ... }
 ```
 
 A loop that waits on a wave-level exit gets the same care: give it a bound, and make its exit one compare
-(`package/Shaders/Effect.hlsl:765`, `package/Shaders/Lighting.hlsl:4396`).
+(`package/Shaders/Effect.hlsl`, `DCLF_KEYED_DRAWS`' loop in `package/Shaders/Lighting.hlsl`).
 
 Where the uniform form of an algorithm is safe and the short-circuit form is not, select it for AMD with `CS_GPU_AMD`. The render
-graph's program service defines it for every ORG program on an AMD adapter (`src/RenderGraph/ProgramService.cpp:48`).
-`features/Drawcall Limit Fix/Shaders/DrawcallLimitFix/PortalPrograms.hlsli:7` uses it to run the portal programs' uniform scan.
+graph's program service defines it for every ORG program on an AMD adapter (`src/RenderGraph/ProgramService.cpp`).
+`features/Drawcall Limit Fix/Shaders/DrawcallLimitFix/PortalPrograms.hlsli` uses it to run the portal programs' uniform scan.
 
 **What was measured.** On an RDNA2 GPU with driver 26.11.2, the failing form was narrower than the rule. A value is compared for
 equality with a constant as the first test of an `||`, DXC emits that test directly as the branch, and the value is used again
@@ -101,14 +101,14 @@ if (DCLFTextureFeedbackPixel(pixel))          // differs per pixel
 	DCLFReportTexture(feedback, slot, dx, dy);  // uses the derivatives taken above
 ```
 
-`package/Shaders/Common/DCLFTextureFeedback.hlsli:12` states this for its callers.
+`package/Shaders/Common/DCLFTextureFeedback.hlsli` states this for its callers.
 
 **Check.** DXC warns about some cases (gradient operations in varying flow control). Treat that warning as an error.
 
 ### Store through a shared descriptor: the GCN helper-lane loop
 
 **Rule.** In a pixel stage, a store, atomic or other write through a buffer that every lane shares goes through a descriptor
-indexed by a uniform value. With device refs, that is `DeviceStoreUniform` (`package/Shaders/Common/DeviceRef.hlsli:57`), not
+indexed by a uniform value. With device refs, that is `DeviceStoreUniform` (`package/Shaders/Common/DeviceRef.hlsli`), not
 `DeviceStore`. A write meant only for real pixels also tests `!IsHelperLane()`.
 
 **Why.** A write through a descriptor whose index is non-uniform becomes a loop over the lanes' distinct descriptors. AMD's GCN
@@ -124,7 +124,7 @@ if ((held >> 16) != epoch || packed < held)
 	DeviceStoreUniform(uint, word, packed);   // indexed by WaveReadLaneFirst, no loop
 ```
 
-`DCLFTextureFeedbackPixel` also excludes helper lanes (`package/Shaders/Common/DCLFTextureFeedback.hlsli:18`). When each lane
+`DCLFTextureFeedbackPixel` also excludes helper lanes (`package/Shaders/Common/DCLFTextureFeedback.hlsli`). When each lane
 really writes a different buffer, keep the write out of pixel stages, or make sure the stage has no early depth test.
 
 **Check.** `shader-check` reports these stores ("Early exits" above): an error with early depth tests, a warning without. On a
@@ -159,13 +159,13 @@ the two exceptions exist.
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 ```
 
-(`package/Shaders/Lighting.hlsl:1951`; grass and water do the same.) A pipeline that writes depth and may discard gets a
-`DCLF_LATE_DEPTH` build instead (`src/SceneRenderer/Gpu/Pipelines/ShaderPrograms.h:50`). Shadow pipelines whose fragment stage
+(`DCLF_EARLY_DEPTH` in `package/Shaders/Lighting.hlsl`; grass and water do the same.) A pipeline that writes depth and may discard gets a
+`DCLF_LATE_DEPTH` build instead (`src/SceneRenderer/Gpu/Pipelines/ShaderPrograms.h`). Shadow pipelines whose fragment stage
 discards or writes depth or memory are drawn in a class of their own, after the others
-(`src/SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h:66`).
+(`src/SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h`).
 
 **Check.** The pipeline census checks every SPIR-V fragment stage against its pipeline's depth state
-(`extern/ORGModuleServices/src/PipelineCensus.cpp:56`). A diagnostic capture writes `pipelines.csv`, `stages.csv` and the
+(`extern/ORGModuleServices/src/PipelineCensus.cpp`). A diagnostic capture writes `pipelines.csv`, `stages.csv` and the
 findings. `late-depth` and `no-early-tests` mean a stage is missing the attribute. `early-depth-write` and `early-depth-export`
 mean it has the attribute where it is unsafe. To see the cost, compare a pass's GPU time with the attribute on and off on an AMD
 card.
@@ -182,12 +182,12 @@ constant buffers one stage reads small: well under 15.
 **Why.**
 
 - **NVIDIA Pascal and Maxwell (GTX 10 and 900 series).** A bound constant buffer's values are free operands. A value read
-  through a heap-indexed constant buffer costs a register each (`package/Shaders/Common/NamespacedCBuffer.hlsli:33`). When a
+  through a heap-indexed constant buffer costs a register each (`package/Shaders/Common/NamespacedCBuffer.hlsli`). When a
   path lost its bound constant buffers, pixel cost about doubled.
 - **Vulkan on those cards** has no mutable descriptors, so BasicRHI uses its descriptor-sets model. Heap CBVs become storage
-  buffers there (`extern/BasicRHI/rhi_vulkan.cpp:12274`). Push-block constant buffers are bound as real uniform buffers through
-  push descriptors, up to the device's per-stage limit (`extern/BasicRHI/rhi_vulkan.cpp:20603`). That limit is 15 on Pascal and
-  Maxwell. ORG builds for such a device define `ORG_BOUND_PUSH_TABLES` (`src/RenderGraph/ProgramService.cpp:53`).
+  buffers there (`extern/BasicRHI/rhi_vulkan.cpp`). Push-block constant buffers are bound as real uniform buffers through
+  push descriptors, up to the device's per-stage limit (`VkInitBoundUniforms` in `extern/BasicRHI/rhi_vulkan.cpp`). That limit is 15 on Pascal and
+  Maxwell. ORG builds for such a device define `ORG_BOUND_PUSH_TABLES` (`src/RenderGraph/ProgramService.cpp`).
 - **AMD.** Values load through the scalar unit only from push constants and from descriptors indexed by a uniform value. Loads
   through a buffer address are always vector loads. On D3D12, heap CBVs are read with vector loads too.
 
@@ -196,7 +196,7 @@ constant buffers one stage reads small: well under 15.
 into locals, not field by field at each use.
 
 Keep push blocks small. BasicRHI pushes a prefix of the push data. The rest spills to a scratch page that shaders read from
-memory (`extern/BasicRHI/rhi_vulkan.cpp:9722`).
+memory (`VkFlushPendingPushData` in `extern/BasicRHI/rhi_vulkan.cpp`).
 
 **Check.** On a Pascal or Maxwell card, the log says `bound uniform buffers on` (bound) or names heap storage buffers (not bound).
 For cost, compare the pass on that card with the constants moved, in the same scene.
@@ -219,8 +219,8 @@ array copies.
 float4 GetOffsetAndWeight(uint index) { return OrgEngineRow(PerGeometryAt, 1 + index); }
 ```
 
-See `package/Shaders/Common/OrgEngineConstants.hlsli:17`, `package/Shaders/ISDownsample.hlsl:33`,
-`package/Shaders/ISVolumetricLightingGenerateCS.hlsl:59` and `package/Shaders/Effect.hlsl:206`. An array whose indices are all
+See `package/Shaders/Common/OrgEngineConstants.hlsli`, `package/Shaders/ISDownsample.hlsl`,
+`package/Shaders/ISVolumetricLightingGenerateCS.hlsl` and `package/Shaders/Effect.hlsl`. An array whose indices are all
 constants is fine.
 
 **Check.** Offline: RGA on the dumped module for an RDNA target (`-c gfx1032`, `-c gfx1103`) reports scratch size. In game: the
@@ -235,7 +235,7 @@ index through `WaveReadLaneFirst`, when the value is uniform: one draw's, one pa
 
 **Why.** Without the mark, a non-uniform index is undefined behaviour: on most hardware a wave reads every lane's resource
 through the first lane's descriptor. With the mark, AMD's Vulkan and D3D12 compilers wrap the access in a loop over the wave's
-distinct indices (`package/Shaders/Lighting.hlsl:4392`, `package/Shaders/Common/DeviceRef.hlsli:35`). A terrain stage has
+distinct indices (`package/Shaders/Lighting.hlsl`, `package/Shaders/Common/DeviceRef.hlsli`). A terrain stage has
 hundreds of such reads. Marks on reads that were in fact uniform made DCLF's colour pass nearly twice as slow on AMD's D3D12
 driver. On NVIDIA the mark costs nothing measurable.
 
@@ -251,8 +251,8 @@ Texture2D t = ResourceDescriptorHeap[NonUniformResourceIndex(index)];
 ByteAddressBuffer b = DeviceRefUniformBuffer(ref);
 ```
 
-DCLF chooses per build: `DCLF_ROW_INDEX` (`package/Shaders/Common/DCLFObjects.hlsli:266`) and `DEVICE_REF_ASSUME_UNIFORM`
-(`src/SceneRenderer/Gpu/Pipelines/ShaderPrograms.cpp:524`). `DCLF_KEYED_DRAWS` shades one draw of the wave at a time so that its
+DCLF chooses per build: `DCLF_ROW_INDEX` (`package/Shaders/Common/DCLFObjects.hlsli`) and `DEVICE_REF_ASSUME_UNIFORM`
+(`src/SceneRenderer/Gpu/Pipelines/ShaderPrograms.cpp`). `DCLF_KEYED_DRAWS` shades one draw of the wave at a time so that its
 indices are uniform.
 
 **Check.** The ISA shows a `readfirstlane` loop around each marked read. A pass far slower on AMD than on NVIDIA at the same
@@ -272,7 +272,7 @@ then reads past the heap. On AMD that is a page fault and a lost device, with no
 uint HeapIndex(uint index) { return max(Descriptor(index), 1u) - 1u; }
 ```
 
-(`package/Shaders/Common/LandscapeSeams.hlsli:34`.)
+(`package/Shaders/Common/LandscapeSeams.hlsli`.)
 
 **Check.** `rx6600-sweep` moves the camera to provoke device losses on the RX 6600. A loss that stops when one draw family is
 skipped points at that family's indices.
@@ -283,15 +283,15 @@ skipped points at that family's indices.
 `DeviceRefIsNull` before loading through it.
 
 **Why.** A null texture descriptor read as a buffer does not return zero on every GPU. RDNA is one that does not
-(`src/EnginePorts/Textures/GpuTextures.h:206`). Nothing makes a load through a null device ref safe
-(`package/Shaders/Common/DeviceRef.hlsli:7`).
+(`src/EnginePorts/Textures/GpuTextures.h`). Nothing makes a load through a null device ref safe
+(`package/Shaders/Common/DeviceRef.hlsli`).
 
 **Check.** `native-census` stops the game on raw bindless indices or buffer refs that no pass declared. Declare accesses as
 [org-passes.md](./org-passes.md) describes.
 
 ### Heap size
 
-D3D12 refuses a shader-visible heap of more than 1,000,000 descriptors (`src/RenderGraph/Native/D3D12Device.cpp:24`). BasicRHI's buffer view refs take slots from the same heap. Allocate views through
+D3D12 refuses a shader-visible heap of more than 1,000,000 descriptors (`src/RenderGraph/Native/D3D12Device.cpp`). BasicRHI's buffer view refs take slots from the same heap. Allocate views through
 ORG and BasicRHI; never assume a fixed heap layout in a shader.
 
 ## Reads of unwritten data
@@ -300,15 +300,15 @@ ORG and BasicRHI; never assume a fixed heap layout in a shader.
 
 - A dispatch rounded up to its group size has lanes past the frame. Clamp reads to the frame and drop stores outside it.
 - A transcribed shader that relies on D3D's out-of-bounds rules uses `ORG_LOAD_OR_ZERO` and `ORG_STORE_INSIDE`
-  (`package/Shaders/Common/OrgTexelBounds.hlsli:4`).
+  (`package/Shaders/Common/OrgTexelBounds.hlsli`).
 - A latch block names what a run reads where nothing was written: `Unwritten::Zero` (the default, cleared before each
-  submission) or `Unwritten::Keep` (the last values written) (`extern/OpenRenderGraph/include/Render/LatchBlock.h:93`).
+  submission) or `Unwritten::Keep` (the last values written) (`extern/OpenRenderGraph/include/Render/LatchBlock.h`).
 - `groupshared` memory starts undefined. Write it before a barrier and read it after.
 
 **Why.** D3D11 reads 0 outside a texture and drops a store there; Vulkan promises neither. The render graph aliases transient
 memory, so a texel no pass wrote holds another pass's data. The result changes with the memory layout: in one case SSGI's
 prefilter read 8 rows past a half-resolution frame and showed Volumetric Lighting's data as green streaks
-(`features/Screen Space GI/Shaders/ScreenSpaceGI/prefilterRadiance.cs.hlsl:49`). Layout-shifting bisects mislead, because each
+(`features/Screen Space GI/Shaders/ScreenSpaceGI/prefilterRadiance.cs.hlsl`). Layout-shifting bisects mislead, because each
 layout puts different stale bytes there.
 
 **How.**
@@ -334,13 +334,13 @@ the largest size, 64.
 
 - NVIDIA runs waves of 32.
 - AMD runs pixel stages in waves of 64 by default. DCLF asks for 32 for its large lighting stages, which branch a lot and run
-  faster that way (`src/SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h:1317`). A driver may change the size when register use
+  faster that way (`preferredWaveSize` in `src/SceneRenderer/Gpu/Pipelines/DrawPipelinesImpl.h`). A driver may change the size when register use
   changes, and a stage that tips into waves of 64 can get much slower.
 - Intel GPUs use other sizes again.
 
 A loop that waits for every lane to take its turn ("waterfall") never ends if its exit is miscompiled or a lane never matches.
 
-**How.** Bound the loop and give its last pass a fallback, as `package/Shaders/Effect.hlsl:765` does:
+**How.** Bound the loop and give its last pass a fallback, as `package/Shaders/Effect.hlsl` does:
 
 ```hlsl
 [loop] for (uint pass = 0; pass < 64; ++pass) {
@@ -365,7 +365,7 @@ stage.
 
 **Why.** AMD's driver culls back-facing, tiny and off-screen triangles before rasterisation (its primitive shader) only when the
 position does not come from a conditional load. A guarded position load made every pulled stage send all its triangles to the
-rasteriser (`package/Shaders/Common/DCLFVertexPull.hlsli:89`).
+rasteriser (`package/Shaders/Common/DCLFVertexPull.hlsli`).
 
 **Check.** Pipeline statistics: primitives in against primitives culled. AMD's GPU counters (`CS_GPA=1`) show it per pass.
 
@@ -377,16 +377,16 @@ rasteriser (`package/Shaders/Common/DCLFVertexPull.hlsli:89`).
 the same source, `precise` on the position math, and exact decodes.
 
 **Why.** EQUAL fails on a difference of one ulp. FXC's outputs happen to match. DXC's match only when the math is `precise`,
-because the driver may contract each module differently (`package/Shaders/Common/LodLandscape.hlsli:4`). A failed EQUAL test
+because the driver may contract each module differently (`package/Shaders/Common/LodLandscape.hlsli`). A failed EQUAL test
 shows the background through the surface, often in stripes or patches that look like fog.
 
 **How.**
 
 - Mark position math `precise` (`DXC_PRECISE` in shared headers).
 - Decode 8-bit UNORM attributes exactly as the input assembler does. A plain `/ 255` is a reciprocal and a multiply, and half the
-  values come out an ulp off (`package/Shaders/Common/DCLFVertexPull.hlsli:64`).
+  values come out an ulp off (`package/Shaders/Common/DCLFVertexPull.hlsli`).
 - Make translations eye-relative before adding model-space offsets, so sums never round at world magnitude
-  (`package/Shaders/DistantTree.hlsl:168`).
+  (`package/Shaders/DistantTree.hlsl`).
 
 **Check.** Freeze animation and compare the pass against its reference side by side, not by one diff number.
 
@@ -404,7 +404,7 @@ path, sometimes on one vendor only.
 const uint value = min(uint(max(footprint + 32.0, 0.0) * 256.0), 0xFFFFu);  // max() also turns NaN into 0
 ```
 
-(`package/Shaders/Common/DCLFTextureFeedback.hlsli:32`.)
+(`package/Shaders/Common/DCLFTextureFeedback.hlsli`.)
 
 ### Half precision
 
@@ -418,13 +418,13 @@ While a feature still has a D3D11 path, its shader builds with FXC for D3D11 and
 FXC differ in ways that compile cleanly and run wrong:
 
 - **Namespaced cbuffers.** FXC scopes a cbuffer's members to its namespace; DXC puts them at global scope. Declare members with
-  `NSCB(ns, name)` and the aliases (`package/Shaders/Common/NamespacedCBuffer.hlsli:4`).
+  `NSCB(ns, name)` and the aliases (`package/Shaders/Common/NamespacedCBuffer.hlsli`).
 - **`bool` in a `ConstantBuffer<T>`.** DXC emits invalid SPIR-V for it. Use `ORG_SHARED_BOOL` (a `uint`)
-  (`package/Shaders/Common/NamespacedCBuffer.hlsli:30`).
+  (`package/Shaders/Common/NamespacedCBuffer.hlsli`).
 - **Matrices in raw loads.** DXIL keeps `row_major` in a templated raw load; DXC's SPIR-V ignores it. Transpose on SPIR-V
-  (`package/Shaders/Common/NamespacedCBuffer.hlsli:51`).
+  (`package/Shaders/Common/NamespacedCBuffer.hlsli`).
 - **Storage image formats.** ORG builds pass `-fspv-use-unknown-image-format`, so a storage image takes its view's format
-  (`extern/ORGModuleServices/src/Programs/ProgramBuild.cpp:97`). Do not depend on DXC's default `Rgba32f` typing.
+  (`extern/ORGModuleServices/src/Programs/ProgramBuild.cpp`). Do not depend on DXC's default `Rgba32f` typing.
 - **Out-of-bounds texel access**, covered above.
 - **Floating-point contraction**, covered above.
 
@@ -445,11 +445,11 @@ changes no bytecode. CI runs the full suite with no warnings allowed.
 Write bindings the D3D12 way: heap indices into `ResourceDescriptorHeap` and `SamplerDescriptorHeap`, and the constant buffers
 and root constants the pass's bindings declare. Do not write per-backend binding code, `[[vk::binding]]` attributes or
 `#ifdef`s for Vulkan. D3D12 runs the DXIL as compiled. For Vulkan, the shader compiler adds the arguments BasicRHI's SPIR-V ABI
-needs (`extern/BasicRHI/rhi_shader_abi.h:31`, added by `extern/ORGModuleServices/src/ShaderCompiler.cpp:174`): D3D buffer
+needs (`extern/BasicRHI/rhi_shader_abi.h`, added by `extern/ORGModuleServices/src/ShaderCompiler.cpp`): D3D buffer
 layout, `SV_Position.w` read as on D3D12, and the two heaps at fixed bindings.
 
 At pipeline creation BasicRHI then fits each stage's SPIR-V to the binding model the device supports
-(`extern/BasicRHI/rhi_vulkan.h:743`):
+(`extern/BasicRHI/rhi_vulkan.h`):
 
 - **Descriptor heap** (`VK_EXT_descriptor_heap`): the shader keeps DXC's bindings; the driver maps them.
 - **Descriptor buffer** (`VK_EXT_descriptor_buffer` with mutable descriptors): one universal pipeline layout, and the shader is
@@ -474,7 +474,7 @@ small, since the spilled part costs a memory read; do not hand-place bindings to
 use another.
 
 **Check.** `BASICRHI_VK_VALIDATE_LOWERING=1` runs the SPIR-V validator on every lowered module and logs failures.
-`BASICRHI_VK_DUMP_LOWERED=<folder>` writes each module before and after lowering (`extern/BasicRHI/rhi_vulkan.cpp:12397`).
+`BASICRHI_VK_DUMP_LOWERED=<folder>` writes each module before and after lowering (`VkCreateBufferModelShaderModule` in `extern/BasicRHI/rhi_vulkan.cpp`).
 `tools/aftermath-decode` reads a GPU crash dump against the lowered modules (`--lowered`). The lowering's unit tests are
 `extern/BasicRHI/tests/SpirvLoweringTests.cpp`.
 
@@ -485,10 +485,10 @@ chase a defect:
 
 - **Read-only buffers on AMD.** DXC marks a read-only buffer by its members; AMD's driver looks only at the variable. BasicRHI
   marks the variable `NonWritable`, so a stage that only reads buffers is not taken for one that writes memory
-  (`extern/BasicRHI/rhi_vulkan_spirv_lowering.cpp:1701`). Older AMD drivers also get a dead storage-buffer read of the heap in
-  fragment stages (`extern/BasicRHI/rhi_vulkan.cpp:20077`).
+  (`extern/BasicRHI/rhi_vulkan_spirv_lowering.cpp`). Older AMD drivers also get a dead storage-buffer read of the heap in
+  fragment stages (`LoweringTarget::fragmentHeapStorageUse` in `extern/BasicRHI/rhi_vulkan.cpp`).
 - **Stale reads after a barrier on NVIDIA.** A Vulkan buffer barrier to shader reads alone left heap reads returning data from
-  before the barrier. BasicRHI adds memory reads to such barriers (`extern/BasicRHI/rhi_vulkan.cpp:9455`). If a read is one frame
+  before the barrier. BasicRHI adds memory reads to such barriers (`extern/BasicRHI/rhi_vulkan.cpp`). If a read is one frame
   old behind a correct-looking barrier, suspect this first, and use the render graph rather than a barrier of your own
   ([org-passes.md](./org-passes.md)).
 - **Bound constant buffers and CBVs as storage buffers** on devices without mutable descriptors, described above.

@@ -40,29 +40,34 @@ struct RaySceneFrame
 	uint Tlas;              // descriptor heap index
 	uint Objects;           // StructuredBuffer<RaySceneObject>, by object slot
 	uint MovingInstances;   // placed elsewhere than a frame ago
+	uint Ranges;            // StructuredBuffer<uint>: the first index of each range of a mesh that has several
 };
 
 // An object slot's row. Must match ObjectRow in RayStructures.h.
 struct RaySceneObject
 {
-	uint2 Vertices, Indices;  // refs (Common/DeviceRef.hlsli). The indices are 16-bit, from the object's first.
+	uint2 Vertices, Indices;  // refs (Common/DeviceRef.hlsli). The indices are 16-bit, from the object's first,
+							  // or from the index buffer's start with several ranges.
 	uint Layout;              // bytes: the vertex stride, the texture coordinates' offset, the colour's offset. 0xFF: it has none.
 	uint Flags;               // kRaySceneObject*
 	uint Texture, Sampler;    // of the colour texture, in the descriptor heaps
 	float4 Texcoord;          // offset, scale
 	float AlphaRef;
-	uint Geometry;            // objects with the same number share a mesh
-	uint Material;            // DCLF's material slot
-	uint Padding;
+	uint Geometry;  // objects with the same number share a mesh
+	uint Material;  // DCLF's material slot
+	uint Ranges;    // where the frame's Ranges have this object's, plus one. 0: its triangles are one range.
 };
 static const uint kRaySceneObjectCutout = 1u << 0;
 static const uint kRaySceneObjectVertexAlpha = 1u << 1;
 static const uint kRaySceneObjectMoving = 1u << 2;
+static const uint kRaySceneObjectFading = 1u << 3;  // the raster draws it blended while it fades. A ray sees it whole.
+static const uint kRaySceneObjectLod = 1u << 4;     // a shape of the object LOD, which stands in for cells that are not loaded
 
 struct RaySceneHit
 {
 	uint Object;     // slot
-	uint Primitive;  // triangle of the object's mesh
+	uint Range;      // of the object's index ranges
+	uint Primitive;  // triangle of that range
 	float2 Bary;     // weights of the triangle's second and third vertex
 	float T;
 	bool FrontFace;
@@ -88,6 +93,7 @@ RaySceneFrame RayScene_Load(uint a_frameIndex)
 	frame.Tlas = words[8];
 	frame.Objects = words[9];
 	frame.MovingInstances = words[10];
+	frame.Ranges = words[11];
 	return frame;
 }
 
@@ -109,12 +115,18 @@ RaySceneObject RayScene_Object(RaySceneFrame a_scene, uint a_slot)
 	return objects[a_slot];
 }
 
-RaySceneTriangle RayScene_FetchTriangle(RaySceneObject a_object, uint a_primitive)
+RaySceneTriangle RayScene_FetchTriangle(RaySceneFrame a_scene, RaySceneObject a_object, uint a_range, uint a_primitive)
 {
+	uint first = a_primitive * 3;
+	if (a_object.Ranges) {
+		StructuredBuffer<uint> ranges = ResourceDescriptorHeap[a_scene.Ranges];
+		first += ranges[a_object.Ranges - 1 + a_range];
+	}
 	const uint stride = a_object.Layout & 0xFF, uvAt = (a_object.Layout >> 8) & 0xFF, colourAt = (a_object.Layout >> 16) & 0xFF;
 	RaySceneTriangle triangle_;
-	[unroll] for (uint i = 0; i < 3; ++i) {
-		const uint at = a_object.Indices.y + (a_primitive * 3 + i) * 2;
+	[unroll] for (uint i = 0; i < 3; ++i)
+	{
+		const uint at = a_object.Indices.y + (first + i) * 2;
 		const uint pair = DeviceLoad(uint, uint2(a_object.Indices.x, at & ~3u));
 		const uint index = (at & 2) ? pair >> 16 : pair & 0xFFFF;
 		const DeviceRef vertex_ = DeviceRefAdd(a_object.Vertices, index * stride);
@@ -163,10 +175,10 @@ float2 RayScene_TextureSize(RaySceneObject a_object)
 	return float2(width, height);
 }
 
-bool RayScene_Covers(RaySceneFrame a_scene, uint a_slot, uint a_primitive, float2 a_bary, float3x4 a_toWorld, float a_width)
+bool RayScene_Covers(RaySceneFrame a_scene, uint a_slot, uint a_range, uint a_primitive, float2 a_bary, float3x4 a_toWorld, float a_width)
 {
 	const RaySceneObject object = RayScene_Object(a_scene, a_slot);
-	const RaySceneTriangle triangle_ = RayScene_FetchTriangle(object, a_primitive);
+	const RaySceneTriangle triangle_ = RayScene_FetchTriangle(a_scene, object, a_range, a_primitive);
 	const float lod = RayScene_Lod(triangle_, a_toWorld, RayScene_TextureSize(object), a_width);
 	return RayScene_AlphaMargin(object, triangle_, a_bary, lod, 0.0f) >= 0.0f;
 }
@@ -180,13 +192,14 @@ bool RayScene_Trace(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, float a_
 	query.TraceRayInline(tlas, a_flags, kRaySceneAll, a_ray);
 	while (query.Proceed())
 		if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-			RayScene_Covers(a_scene, query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
+			RayScene_Covers(a_scene, query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
 				a_spread * query.CandidateTriangleRayT()))
 			query.CommitNonOpaqueTriangleHit();
 	a_hit = (RaySceneHit)0;
 	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 		return false;
 	a_hit.Object = query.CommittedInstanceIndex();
+	a_hit.Range = query.CommittedGeometryIndex();
 	a_hit.Primitive = query.CommittedPrimitiveIndex();
 	a_hit.Bary = query.CommittedTriangleBarycentrics();
 	a_hit.T = query.CommittedRayT();
@@ -206,6 +219,7 @@ bool RayScene_TraceOpaque(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, ui
 	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 		return false;
 	a_hit.Object = query.CommittedInstanceIndex();
+	a_hit.Range = query.CommittedGeometryIndex();
 	a_hit.Primitive = query.CommittedPrimitiveIndex();
 	a_hit.Bary = query.CommittedTriangleBarycentrics();
 	a_hit.T = query.CommittedRayT();
@@ -221,7 +235,7 @@ bool RayScene_Occluded(RaySceneFrame a_scene, RayDesc a_ray, uint a_flags, float
 	query.TraceRayInline(tlas, a_flags, kRaySceneAll, a_ray);
 	while (query.Proceed())
 		if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-			RayScene_Covers(a_scene, query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
+			RayScene_Covers(a_scene, query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateObjectToWorld3x4(),
 				a_spread * query.CandidateTriangleRayT()))
 			query.CommitNonOpaqueTriangleHit();
 	return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;

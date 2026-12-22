@@ -4,8 +4,12 @@ A tutorial for CS developers who know the D3D11-era code and are new to OpenRend
 where it runs in the frame, how it is recorded, and the rules that keep it correct. The code is the reference. Every name here is
 in the headers it cites.
 
+To add a feature, start from [the feature template](../new-feature-template/NewFeatureReadme.md), a small port that compiles. Most features
+need only sections 1, 2, 5 and 7: `AnchorPasses` (section 4) writes the pass classes for you.
+
 Related docs, for detail this one leaves out:
 
+- [engine-rules.md](./engine-rules.md): the threads, the rules every change follows, and which helper to use.
 - [render-graph.md](./render-graph.md): how CS runs the graph, the anchor table, imports, publishing, native mode and switches.
 - [render-graph-schedule.md](./render-graph-schedule.md): how the graph orders passes and places barriers, and the schedule window.
 - [dclf-layout.md](./dclf-layout.md) and [dclf-architecture.md](./dclf-architecture.md): DCLF's own schedule and scene renderer.
@@ -136,19 +140,19 @@ Other builder calls:
 
 `RenderGraph::AnchorPasses` (`src/RenderGraph/AnchorPasses.h`) makes the common passes from plain descriptions: `Draw` (a
 fullscreen pixel stage), `Dispatch`, `Copy`, `Clear`. Its fullscreen pass is a complete example of the contract,
-`src/RenderGraph/AnchorPasses.cpp:246-324`:
+`FullscreenPass` in `src/RenderGraph/AnchorPasses.cpp`:
 
-- `Declare` (252-269) declares the target, one mip of it when asked, extra targets, depth, and the bindings' views.
-- `Revision` (272) is the address of its immutable spec, so the recording is kept for as long as the client's registration.
-- `Prepare` (275) computes the viewport from the size of the version this revision binds (`FrameAnchors::Texture::PreparedSize`),
+- `Declare` declares the target, one mip of it when asked, extra targets, depth, and the bindings' views.
+- `Revision` is the address of its immutable spec, so the recording is kept for as long as the client's registration.
+- `Prepare` computes the viewport from the size of the version this revision binds (`FrameAnchors::Texture::PreparedSize`),
   never from the live texture.
-- `kRecordKeyedBySkip` and `kRecordOnWorker` (279-281) allow late recording on a worker and reuse of the late list.
-- `SkipsAtExecution` (284-288) skips a gated draw whose gate the commit left closed.
-- `Record` (290-320) fills the push block, takes indirect counts from the run gate when gated, and calls `RasterProgram::Draw`.
+- `kRecordKeyedBySkip` and `kRecordOnWorker` allow late recording on a worker and reuse of the late list.
+- `SkipsAtExecution` skips a gated draw whose gate the commit left closed.
+- `Record` fills the push block, takes indirect counts from the run gate when gated, and calls `RasterProgram::Draw`.
 
 Post Processing's chain builds its effects on the same helpers. Its vignette is the whole port in one function,
-`src/Features/PostProcessing/ORG/ORGVignette.cpp:43-59`: create the output image, reserve a latch region for the constants, add
-one draw that reads the chain's current image and writes the new one, and make it current. Its run's `Commit` (27-31) writes
+`src/Features/PostProcessing/ORG/ORGVignette.cpp`: create the output image, reserve a latch region for the constants, add
+one draw that reads the chain's current image and writes the new one, and make it current. Its run's `Commit` writes
 the frame's constants into the latch. Nothing in the recording changes per frame.
 
 ## 5. Scheduling a pass
@@ -170,7 +174,7 @@ bool ORGFoo::Setup()
 }
 ```
 
-`src/Features/LightLimitFix/ORGLightCulling.cpp:455-508` is a full one: it queues its programs, makes its run gate, latch and
+`ORGLightCulling::Setup` (`src/Features/LightLimitFix/ORGLightCulling.cpp`) is a full one: it queues its programs, makes its run gate, latch and
 buffers, declares its client, and publishes the buffers other epochs read.
 
 ### The client
@@ -182,7 +186,7 @@ function:
 - The key is what the registration depends on: settings and frame variables. Return `std::nullopt` for no client (the feature is
   off). An equal key does nothing. A new key registers the client again at the next revision, and the revision waits for the
   stage builds that hold it. Never put a per-frame value in a key: a key that changes every frame rebuilds every frame.
-- The make fills a `FrameAnchors::ClientDesc` (`src/RenderGraph/FrameAnchors.h:240`).
+- The make fills a `FrameAnchors::ClientDesc` (`src/RenderGraph/FrameAnchors.h`).
 
 `ClientDesc`'s main fields:
 
@@ -201,7 +205,8 @@ function:
 
 1. **The anchor.** `PassDesc::anchor` names the hook. render-graph.md, "Frame anchors", lists every anchor and its hook.
 2. **The recipe.** Add the client id to that anchor's step in `RecipeTable.h`. For example, the pre-main stage's `Prepass` step
-   holds `"cs.llf.light-culling"` beside the other Prepass clients.
+   holds `"cs.llf.light-culling"` beside the other Prepass clients. A step holds at most `kMaxNames` clients; raise the constant when
+   one is full.
 3. **The order.** Passes that touch the same resource keep their authored order, which is the anchor's steps in recipe order,
    then each step's passes by `order`. `order` only decides between passes with no resource dependency. Independent passes may
    run in any order, so never rely on `order` for correctness.
@@ -263,8 +268,49 @@ A kept recording points at memory whose contents the commit writes each run:
 - **Shared constants.** Set `ClientDesc::sharedConstants`, declare them with `SharedConstants::Declare` and push
   `SharedConstants::Index` (`src/RenderGraph/SharedConstants.h`).
 
-One writer per run: the commit, on the render owner. Take the run inside the commit (`RenderGraph::RunGate::Current()`), and
+One writer per run: the commit, on the render owner. Read a setting there with `.Adopted()`, the value of the frame being drawn. Take the run inside the commit (`RenderGraph::RunGate::Current()`), and
 never keep it to write later. `ORG_LATCH_OWNER_CHECK` reports a write from the wrong thread.
+
+### Game data for a pass
+
+The render side never reads engine memory, so a pass that needs the weather, the player or the time gets it from the frame snapshot. The
+game thread copies the values into a block once per update, and every render of that snapshot reads the same block.
+
+1. Add an id to `Snapshot::BlockId` (`src/Snapshot/FrameSnapshot.h`).
+2. Declare the block: plain values, no engine pointers.
+
+   ```cpp
+   struct Block
+   {
+   	static constexpr Snapshot::BlockId kId = Snapshot::BlockId::MyFeature;
+   	float cloudiness = 0.0f;
+   	bool operator==(const Block&) const = default;
+   };
+   ```
+
+3. Register a capture in `PostPostLoad`, and read the engine in it through `CS_ENGINE_READ`. It runs on the game thread.
+
+   ```cpp
+   void MyFeature::PostPostLoad() { Snapshot::RegisterCapture(&MyFeature::Capture); }
+
+   void MyFeature::Capture(Snapshot::Builder& a_builder)
+   {
+   	Block block{};
+   	if (const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky))
+   		block.cloudiness = GetCloudiness(*sky);
+   	a_builder.Set(std::move(block));
+   }
+   ```
+
+4. Read it in the client's `commit` and write it to the latch. It is null before the first capture.
+
+   ```cpp
+   const Block* block = Snapshot::CurrentBlock<Block>();
+   latch->WriteValue(RenderGraph::RunGate::Current(), 0, Constants{ .cloudiness = block ? block->cloudiness : 0.0f });
+   ```
+
+A render can repeat a snapshot or skip one. An animation that follows game time uses `GameStep()`, not a count of renders
+([render-thread.md](./render-thread.md), rules 7 to 9). `src/Features/AtmosphericOptics.cpp` is a complete example.
 
 ## 8. Resources
 
@@ -300,8 +346,9 @@ and passes declare `twin.Graph()`. Every twin states its lifetime:
 
 A client's resources are registered with its stage's graph only. To let a pass in another epoch read one, publish it at setup:
 `PublishedResources::Publish(id, twin)` (`src/RenderGraph/PublishedResources.h`). Only a resource the graph never aliases can be
-published. A reader in an epoch earlier in the frame than the writer reads the previous frame's contents. Size a published
-resource for the session; replacing it during play rebuilds every graph.
+published. A reader in an epoch earlier in the frame than the writer reads the previous frame's contents. Publish
+an id once, before the first graph is built: a new id later, or another resource under the same id, is fatal. When its size follows a
+setting, publish a declared texture, whose new versions need no build. An id that is off is one texel, never gone.
 
 ## 9. Shaders and programs
 
@@ -327,12 +374,12 @@ How to write the shaders themselves, and the rules per GPU generation, are in sh
 A pass that works in substeps may synchronize them itself, on resources it declared:
 
 - `a_recording.UavBarrier()` between two dispatches that write and then read the same UAV. Dynamic Cubemaps does this between its
-  mip dispatches (`src/Features/DynamicCubemaps/ORGDynamicCubemaps.cpp:309-310`).
+  mip dispatches (`src/Features/DynamicCubemaps/ORGDynamicCubemaps.cpp`).
 - `a_recording.BufferBarriers({ tokens }, before, after)` for declared buffers.
 - A raw `Commands().Barriers(...)` with `PassBuilder::InternalTransition` when the pass moves a resource between access kinds. The
   Bink pass copies each chunk of a movie into its atlas and then draws from it. It declares the atlas a shader resource, moves it
   to a copy destination and back between chunks, and declares the copy-destination exit state
-  (`src/EnginePorts/Bink/BinkGraph.cpp:254-270, 285-291, 304-344`).
+  (`src/EnginePorts/Bink/BinkGraph.cpp`).
 
 Keep these barriers inside the pass and leave every resource in its declared exit state. A barrier that orders this pass
 against another pass is the graph's job.
@@ -391,36 +438,35 @@ debugging.md picks the tool for each symptom.
 
 `src/Features/LightLimitFix/ORGLightCulling.cpp`
 
-- **Resources** (93-114, 478-484). The lights buffer is a persistent twin of fixed size. The cluster buffers are declared on the
-  display size (`DeclareClusterBuffer`, 423-431), so a new resolution is a new version. Passes declare their slots (`SlotOf`,
-  180-183).
-- **Passes.** `BuildClustersPass` (238-279) declares two UAVs and records one gated dispatch. `CullLightsPass` (287-336) reads the
+- **Resources.** The lights buffer is a persistent twin of fixed size. The cluster buffers are declared on the render size
+  (`DeclareClusterBuffer`), so a new resolution or upscaler quality is a new version. Passes declare their slots (`SlotOf`).
+- **Passes.** `BuildClustersPass` declares two UAVs and records one gated dispatch. `CullLightsPass` reads the
   clusters and lights as shader resources and writes three UAVs. The graph places the UAV-to-SRV barrier on the clusters between
   them. Neither pass has a barrier of its own. Their `Revision` is the program's address: grid sizes and matrices are in the latch,
   and group counts are in the gate.
-- **Record** (267-275, 321-332) fills the push block with `a_recording.Index(token)` per view and dispatches through the gate.
-- **The client** (345-393). Three passes at `Prepass` with rising order keys. `registerResources` registers every buffer. The
+- **Record** fills the push block with `a_recording.Index(token)` per view and dispatches through the gate.
+- **The client** (`MakeCullingClient`). Three passes at `Prepass` with rising order keys. `registerResources` registers every buffer. The
   `commit` writes the run's latch and opens both gate entries with this run's group counts.
-- **Setup** (455-508). `DeclareClient` with an empty key, since the culling always runs. The buffers other epochs read are
+- **Setup.** `DeclareClient` with an empty key, since the culling always runs. The buffers other epochs read are
   published by id.
 
 ### A pass that reads a previous frame's result: Histogram Auto Exposure
 
 `src/Features/PostProcessing/ORG/ORGHistogramAutoExposure.cpp`
 
-- **History buffers** (84-95). The histogram and the adaptation value are declared with `Lifetime::History`: each frame's
+- **History buffers.** The histogram and the adaptation value are declared with `Lifetime::History`: each frame's
   adaptation reads the value the last frame left, so the graph never aliases them.
-- **Passes** (115-153). Three dispatches: a gated reset, the histogram (reads the scene, writes the histogram) and the average
+- **Passes.** Three dispatches: a gated reset, the histogram (reads the scene, writes the histogram) and the average
   (moves the adaptation on from the histogram and the value the last frame left). A readback copy of the histogram sits before
   the average, which clears it, and one of the adaptation after it.
-- **First frame** (204-222). The commit opens the reset gate while the buffers hold nothing. `Executed` closes that state only once
+- **First frame.** The commit opens the reset gate while the buffers hold nothing. `Executed` closes that state only once
   a run with the reset reached submission. No frame counting.
-- **Readback** (172-194). Results arrive some frames later and are taken without waiting.
-- **Publishing** (150-151). The adaptation and the constants are published for later passes in the chain.
+- **Readback.** Results arrive some frames later and are taken without waiting.
+- **Publishing.** The adaptation and the constants are published for later passes in the chain.
 
 ### A fullscreen post pass: Vignette
 
-Section 4 above: `src/Features/PostProcessing/ORG/ORGVignette.cpp:43-59` on top of `src/RenderGraph/AnchorPasses.cpp:246-324`.
+Section 4 above: `src/Features/PostProcessing/ORG/ORGVignette.cpp` on top of `FullscreenPass` in `src/RenderGraph/AnchorPasses.cpp`.
 
 ## 15. Checklist for a new pass
 
