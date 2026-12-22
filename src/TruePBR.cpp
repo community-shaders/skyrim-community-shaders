@@ -171,9 +171,6 @@ void TruePBR::DrawSettings()
 		ImGui::TreePop();
 	}
 
-	if (RenderGraph::Engine::GraphMode())
-		Util::Text::WrappedDisabled("%s", T(TKEY("hybrid_material_objects_unavailable"), "PBR material objects on non-PBR meshes are not available in this rendering mode yet. Those meshes keep the game's own projected material."));
-
 	if (ImGui::TreeNodeEx(T(TKEY("texture_set_settings"), "Texture Set Settings"), ImGuiTreeNodeFlags_DefaultOpen)) {
 		if (Util::SearchableCombo(T(TKEY("texture_set"), "Texture Set"), selectedPbrTextureSetName, pbrTextureSets)) {
 			selectedPbrTextureSet = &pbrTextureSets[selectedPbrTextureSetName];
@@ -632,7 +629,7 @@ bool TruePBR::IsHybridPass(uint32_t technique) const
 
 const RE::BSFixedString& TruePBR::GetMaterialObjectKey() const
 {
-	static const RE::BSFixedString key("CS_PBRMaterialObject");
+	static const RE::BSFixedString key(kMaterialObjectKey);
 	return key;
 }
 
@@ -651,24 +648,17 @@ ID3D11Buffer* TruePBR::GetHybridMaterialBuffer(const RE::BSGeometry* geometry) c
 
 void TruePBR::UpdateMaterialObjectBinding(std::string_view editorId, const PBRMaterialObjectData& data)
 {
-	// The graph renderer has no hybrid shader. Without a buffer no pass is hybrid, so the engine's own projection is drawn.
-	if (RenderGraph::Engine::GraphMode())
-		return;
-
-	struct alignas(16) Constants
-	{
-		std::array<float, 3> colorScale;
-		float roughness;
-		float specularLevel;
-		uint32_t glintEnabled;
-		uint32_t padding[2];
-		std::array<float, 4> glint;
-	};
-	static_assert(offsetof(Constants, glint) == 32);
-	static_assert(sizeof(Constants) == 48);
 	const auto& g = data.glintParameters;
-	const Constants constants{ data.baseColorScale, data.roughness, data.specularLevel, g.enabled, {},
+	const HybridMaterial constants{ data.baseColorScale, data.roughness, data.specularLevel, g.enabled, {},
 		{ g.screenSpaceScale, 40.f - g.logMicrofacetDensity, g.microfacetRoughness, g.densityRandomization } };
+	if (RenderGraph::Engine::GraphMode()) {
+		const auto held = hybridMaterials.load();
+		auto next = held ? std::make_shared<HybridMaterials>(*held) : std::make_shared<HybridMaterials>();
+		next->resize(pbrMaterialObjects.size());
+		(*next)[data.bindingIndex] = constants;
+		hybridMaterials.store(std::move(next));
+		return;
+	}
 	auto& binding = hybridMaterialBuffers[data.bindingIndex];
 	try {
 		if (binding) {
@@ -677,7 +667,7 @@ void TruePBR::UpdateMaterialObjectBinding(std::string_view editorId, const PBRMa
 		}
 
 		// A non-null slot makes the pass eligible for hybrid lighting. Publish only after the first upload.
-		auto buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Constants>(), "TruePBR::HybridMaterialObject");
+		auto buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<HybridMaterial>(), "TruePBR::HybridMaterialObject");
 		buffer->Update(constants);
 		binding = std::move(buffer);
 	} catch (const std::exception& e) {
@@ -783,7 +773,7 @@ namespace Permutations
 		std::unordered_set<uint32_t> result;
 		AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::None, defaultFlagValues, result);
 		AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::None, projectedUvFlagValues, result);
-		if (!globals::features::truePBR.pbrMaterialObjects.empty() && !RenderGraph::Engine::GraphMode()) {
+		if (!globals::features::truePBR.pbrMaterialObjects.empty()) {
 			const auto hybridFlags = GenerateFlagPermutations(std::array{ Deferred, DoAlphaTest, AnisoLighting },
 				static_cast<uint32_t>(PbrMato) | static_cast<uint32_t>(VC) | static_cast<uint32_t>(ProjectedUV));
 			AddLightingShaderDescriptors(SIE::ShaderCache::LightingShaderTechniques::None, hybridFlags, result);

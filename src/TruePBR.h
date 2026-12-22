@@ -276,11 +276,29 @@ public:
 
 	std::vector<std::unique_ptr<ConstantBuffer>> hybridMaterialBuffers;
 
+	/** @brief What Lighting.hlsl's PBR_MATO reads of a material object: its b8 (D3D11), or a row of Drawcall Limit Fix's table. */
+	struct alignas(16) HybridMaterial
+	{
+		std::array<float, 3> colorScale;
+		float roughness;
+		float specularLevel;
+		uint32_t glintEnabled;
+		uint32_t padding[2];
+		std::array<float, 4> glint;
+	};
+	static_assert(offsetof(HybridMaterial, glint) == 32);
+	static_assert(sizeof(HybridMaterial) == 48);
+	using HybridMaterials = std::vector<HybridMaterial>;
+	/** @brief Graph modes: every material object's values by bindingIndex, published whole. Null before the setup. */
+	std::atomic<std::shared_ptr<const HybridMaterials>> hybridMaterials;
+
 	// GetRenderPasses reserves bit 4 for batching. Only the pixel descriptor uses it for deferred rendering.
 	static constexpr uint32_t PassPbrMato = 1u << 4;
 
 	/** @brief Checks whether a raw lighting pass projects a PBR material onto a vanilla mesh. */
 	bool IsHybridPass(uint32_t technique) const;
+	/** @brief The geometry extra data naming a hybrid mesh's material object, its bindingIndex. */
+	static constexpr const char* kMaterialObjectKey = "CS_PBRMaterialObject";
 	/** @brief Returns the geometry extra-data key for the projected material's binding index. */
 	const RE::BSFixedString& GetMaterialObjectKey() const;
 	/** @brief Returns the projection buffer for this geometry, or null if no binding is ready. */

@@ -45,7 +45,6 @@ namespace SceneRenderer::Api
 	public:
 		const SceneCapture::PropertyRecord& property;
 		const SceneCapture::LeafView& leaf;
-		std::int64_t geometryExtra = SceneCapture::GeometryRecord::kNoExtra;  // DeclareGeometryExtra's value, or kNoExtra or kWrongExtra
 		std::uint32_t referenceFacts = 0;  // each ReferenceFactId's bits
 		std::uint8_t contributorBits = 0;
 
@@ -54,6 +53,11 @@ namespace SceneRenderer::Api
 		std::uint32_t FactValue(ReferenceFactId a_fact) const
 		{
 			return a_fact.index < 32 ? (referenceFacts >> a_fact.index) & ((1u << a_fact.width) - 1u) : 0u;
+		}
+		/** @brief A declared geometry extra's value, or GeometryRecord::kNoExtra or kWrongExtra. */
+		std::int64_t Extra(GeometryExtraId a_extra) const
+		{
+			return leaf.geometry && a_extra.index < leaf.geometry->extraValues.size() ? leaf.geometry->extraValues[a_extra.index] : SceneCapture::GeometryRecord::kNoExtra;
 		}
 		bool Skinned() const { return leaf.Skinned(); }
 	};
@@ -300,6 +304,7 @@ namespace SceneRenderer::Extensions
 	struct LightingPassMasks
 	{
 		std::uint32_t pixelKeep = 0;
+		std::uint32_t pixelMoveFrom = 0, pixelMoveTo = 0;
 		std::uint32_t rawWhen = 0, rawSet = 0, rawFlip = 0;
 	};
 	/** @brief Every Lighting join rule. Written only during InstallFeatures and read-only after. */
@@ -309,7 +314,9 @@ namespace SceneRenderer::Extensions
 		std::uint32_t factCount = 0;
 		std::uint32_t factBits = 0;   // node record fact bits taken
 		std::uint32_t factsNone = 0;  // each fact's none value in its bits
-		std::string geometryExtra;    // empty means none
+		std::array<std::string, SceneCapture::kGeometryExtraSlots> geometryExtras{};  // by GeometryExtraId::index
+		std::uint32_t geometryExtraCount = 0;
+		float (*projectedValue)(const Api::LightingJoinView& a_view) = nullptr;  // null means 0
 		std::array<PropertyBitsEntry, kPropertyBitsSlots> propertyBits{};
 		std::uint32_t propertyBitsCount = 0;
 		std::uint8_t propertyBitsTaken = 0;
@@ -334,8 +341,18 @@ namespace SceneRenderer::Extensions
 	std::uint32_t ReferenceFactsOf(const RE::TESObjectREFR* a_reference);
 	/** @brief The facts of a node without a reference. */
 	inline std::uint32_t ReferenceFactsNone() { return RegisteredLightingJoinRules().factsNone; }
-	/** @brief The geometry extra data name the geometry capture reads, or empty for none. */
-	inline std::string_view GeometryExtraName() { return RegisteredLightingJoinRules().geometryExtra; }
+	/** @brief The geometry extra data names the geometry capture reads, by GeometryExtraId::index. */
+	inline std::span<const std::string> GeometryExtraNames()
+	{
+		const auto& rules = RegisteredLightingJoinRules();
+		return { rules.geometryExtras.data(), rules.geometryExtraCount };
+	}
+	/** @brief What the registered projected value gives a_view's ProjectedUV colour row, or 0. */
+	inline float ProjectedValueOf(const Api::LightingJoinView& a_view)
+	{
+		const auto value = RegisteredLightingJoinRules().projectedValue;
+		return value ? value(a_view) : 0.0f;
+	}
 	/** @brief Every property bits capture's bits of a_property. */
 	std::uint8_t CapturePropertyBits(const RE::BSShaderProperty& a_property);
 	/** @brief Per join. The object flags whose applies holds for a_view. */

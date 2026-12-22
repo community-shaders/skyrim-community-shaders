@@ -439,6 +439,13 @@ namespace SceneRenderer::Api
 		explicit operator bool() const { return index != ~0u; }
 	};
 
+	/** @brief A declared geometry extra. LightingJoinView::Extra reads its value by this id. */
+	struct GeometryExtraId
+	{
+		std::uint32_t index = ~0u;
+		explicit operator bool() const { return index != ~0u; }
+	};
+
 	/**
 	 * @brief A per-reference engine fact a join rule reads, captured with the node's record. Either a bit (sample) or a small value
 	 * of width bits (value, which must fit them). Both run per node capture in a copy group member. `none` and `noneValue` are the
@@ -508,12 +515,15 @@ namespace SceneRenderer::Api
 	 * @brief What a feature's Lighting hooks change in the pass descriptor, as TruePBR's do.
 	 *
 	 * - pixelKeep: pixel split bits to keep. ORed across registrations.
+	 * - pixelMoveFrom, pixelMoveTo: a pass descriptor with the one bit pixelMoveFrom gives a pixel descriptor with pixelMoveTo in its place,
+	 *   for a flag whose pixel bit means something else in a pass. One registration only.
 	 * - rawWhen, rawSet, rawFlip: a raw technique with any rawWhen bit gains rawSet, then flips rawFlip. One registration only.
 	 * - derivePass: optional and pure. Returns the pass descriptor as the feature's GetRenderPasses hook would leave it.
 	 */
 	struct LightingPassRules
 	{
 		std::uint32_t pixelKeep = 0;
+		std::uint32_t pixelMoveFrom = 0, pixelMoveTo = 0;
 		std::uint32_t rawWhen = 0, rawSet = 0, rawFlip = 0;
 		std::uint32_t (*derivePass)(std::uint32_t a_pass, const LightingJoinView& a_view) = nullptr;
 	};

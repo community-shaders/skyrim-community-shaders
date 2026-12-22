@@ -22,6 +22,8 @@ namespace DCLF::Integrations::TruePBR
 	inline constexpr std::array<std::uint32_t, 12> kTextureRegisters{ 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91 };
 	// t20: the glints noise.
 	inline constexpr std::uint32_t kGlintsNoiseRegister = 20;
+	// t28: the material objects' values for hybrid passes, a frame binding (Lighting.hlsl, DCLFMaterialObjects).
+	inline constexpr std::uint32_t kMaterialObjectsRegister = 28;
 	// Its contributor bit in the Lighting property record: the material's glint is enabled.
 	inline constexpr std::uint8_t kGlints = 1u << 0;
 	// The property is PBR, and its material is the object or the landscape class.
@@ -40,6 +42,11 @@ namespace DCLF::Integrations::TruePBR
 	bool PBRTakesPass(const Api::MaterialContributorEvaluation& a_evaluation);
 	/** @brief TruePBR::BSLightingShader_SetupMaterial for a pass it takes. Returns Made, Uncovered, or HandBack on CHECK_PBR_TEXTURE. */
 	Api::MaterialOutcome EvaluatePBR(Api::MaterialContributorEvaluation& a_evaluation);
+
+	/** @brief The hybrid material objects: the geometry mark, their table (MaterialObjects.cpp). */
+	void InstallMaterialObjects(Api::InstallContext& a_context);
+	/** @brief The material object a non-PBR mesh's projection takes its values from, a row of the table, or -1. Pure. */
+	std::int64_t MaterialObjectOf(const Api::LightingJoinView& a_view);
 
 	Api::Feature Integration();
 }

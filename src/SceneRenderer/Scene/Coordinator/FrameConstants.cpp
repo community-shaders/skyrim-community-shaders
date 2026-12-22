@@ -522,8 +522,9 @@ namespace SceneRenderer::Scene
 				out[4] = property->projected[4];  // projectedUVColor
 				out[5] = property->projected[5];
 				out[6] = property->projected[6];
-				out[7] = property->projected[7];
 			}
+			// The engine's w is a constant the shaders never read, so a feature's value takes its place.
+			out[7] = Extensions::ProjectedValueOf({ *property, leaf, leaf.node ? leaf.node->facts : Extensions::ReferenceFactsNone(), property->contributorBits });
 		}
 		float* held = &tables.extraRows[std::size_t(tables.extraOffset[a_object]) * 4];
 		if (std::memcmp(held, rows.data(), sizeof(rows)) == 0)

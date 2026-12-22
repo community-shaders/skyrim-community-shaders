@@ -1446,7 +1446,26 @@ cbuffer PerMaterial : register(b1)
 	float4 MaterialObjectRGBScale : packoffset(c17);  // projected material RGB scale, fuzz roughness (negative uses base roughness)
 };
 
-#	if defined(PBR_MATO)
+#	if defined(PBR_MATO) && defined(DCLF_BINDLESS)
+// The draw's material object, a row of Drawcall Limit Fix's table (Integrations/TruePBR/MaterialObjects.cpp), which its projected
+// colour row's w names. Read where used: a pulled draw's object index is set by its main.
+struct DCLFMaterialObject
+{
+	float3 ColorScale;
+	float Roughness;
+	float SpecularLevel;
+	uint GlintEnabled;
+	uint2 Padding;
+	float4 GlintParameters;
+};
+StructuredBuffer<DCLFMaterialObject> DCLFMaterialObjects : register(t28);
+#		define DCLF_MATERIAL_OBJECT DCLFMaterialObjects[uint(ProjectedUVParams2.w)]
+#		define ProjectedColorScale DCLF_MATERIAL_OBJECT.ColorScale
+#		define ProjectedRoughness DCLF_MATERIAL_OBJECT.Roughness
+#		define ProjectedSpecularLevel DCLF_MATERIAL_OBJECT.SpecularLevel
+#		define ProjectedGlintEnabled DCLF_MATERIAL_OBJECT.GlintEnabled
+#		define ProjectedGlintParameters DCLF_MATERIAL_OBJECT.GlintParameters
+#	elif defined(PBR_MATO)
 cbuffer MaterialObject : register(b8)
 {
 	float3 ProjectedColorScale;

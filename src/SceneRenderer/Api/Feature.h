@@ -175,8 +175,10 @@ namespace SceneRenderer::Api
 		virtual void RegisterMaterialContributor(const MaterialContributor& a_contributor) = 0;
 		/** @brief Registers a reference fact. */
 		virtual ReferenceFactId RegisterReferenceFact(const ReferenceFact& a_fact) = 0;
-		/** @brief Declares the geometry record's one extra value. */
-		virtual void DeclareGeometryExtra(std::string_view a_extraName) = 0;
+		/** @brief Declares an integer extra data the geometry record keeps the value of, read with LightingJoinView::Extra. */
+		virtual GeometryExtraId DeclareGeometryExtra(std::string_view a_extraName) = 0;
+		/** @brief Registers what fills the unused w of a ProjectedUV object's colour row (ProjectedUVParams2). One registration only. Pure. */
+		virtual void RegisterProjectedValue(float (*a_value)(const LightingJoinView& a_view)) = 0;
 		/** @brief Registers property bits that no other registration owns. */
 		virtual void RegisterPropertyBits(const PropertyBits& a_bits) = 0;
 		/** @brief Registers a Lighting object flag. The object and record flags must each be a single unclaimed bit. */

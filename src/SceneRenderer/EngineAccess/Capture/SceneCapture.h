@@ -115,6 +115,9 @@ namespace SceneRenderer::SceneCapture
 		void Assign(const NodeRecord& a_from, std::uint32_t a_fields);
 	};
 
+	// The integer extra datas features may have the geometry record keep (Api::InstallContext::DeclareGeometryExtra).
+	inline constexpr std::size_t kGeometryExtraSlots = 2;
+
 	struct GeometryRecord
 	{
 		enum Field : std::uint32_t
@@ -173,7 +176,7 @@ namespace SceneRenderer::SceneCapture
 		winrt::com_ptr<ID3D11Buffer> altIndexHeld;
 		std::uint32_t altPrimCount = 0;
 		static constexpr std::int64_t kNoExtra = -1, kWrongExtra = -2;
-		std::int64_t extraValue = kNoExtra;
+		std::array<std::int64_t, kGeometryExtraSlots> extraValues = { kNoExtra, kNoExtra };  // by GeometryExtraId::index
 		// materialProjection (16), materialParams (4), materialScale, normalDampener.
 		std::array<float, 22> multiParams{};
 		// Compared by triangles, since object LOD's rebuild moves run starts but not triangles.

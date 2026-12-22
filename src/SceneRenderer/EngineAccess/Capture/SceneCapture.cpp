@@ -64,19 +64,23 @@ namespace SceneRenderer::SceneCapture
 			return extra ? static_cast<std::int32_t>(static_cast<const RE::BSXFlags*>(extra)->value) : -1;
 		}
 
-		// The name is built at first use, after install.
-		std::int64_t ExtraValueOf(const RE::BSGeometry& a_geometry)
+		// The names are built at first use, after install.
+		std::array<std::int64_t, kGeometryExtraSlots> ExtraValuesOf(const RE::BSGeometry& a_geometry)
 		{
-			const std::string_view declared = Extensions::GeometryExtraName();
-			if (declared.empty())
-				return GeometryRecord::kNoExtra;
-			static const RE::BSFixedString name{ std::string(declared).c_str() };
-			const auto* extra = const_cast<RE::BSGeometry&>(a_geometry).GetExtraData(name);
-			if (!extra)
-				return GeometryRecord::kNoExtra;
-			if (const_cast<RE::NiExtraData*>(extra)->GetRTTI() != globals::rtti::NiIntegerExtraDataRTTI.get())
-				return GeometryRecord::kWrongExtra;
-			return static_cast<std::uint32_t>(static_cast<const RE::NiIntegerExtraData*>(extra)->value);
+			static const auto names = [] {
+				std::vector<RE::BSFixedString> made;
+				for (const auto& declared : Extensions::GeometryExtraNames())
+					made.emplace_back(declared.c_str());
+				return made;
+			}();
+			std::array<std::int64_t, kGeometryExtraSlots> values;
+			values.fill(GeometryRecord::kNoExtra);
+			for (std::size_t e = 0; e < names.size(); ++e)
+				if (const auto* extra = const_cast<RE::BSGeometry&>(a_geometry).GetExtraData(names[e]))
+					values[e] = const_cast<RE::NiExtraData*>(extra)->GetRTTI() == globals::rtti::NiIntegerExtraDataRTTI.get() ?
+					                static_cast<std::int64_t>(static_cast<std::uint32_t>(static_cast<const RE::NiIntegerExtraData*>(extra)->value)) :
+					                GeometryRecord::kWrongExtra;
+			return values;
 		}
 
 		bool EmittanceOf(const RE::TESObjectREFR& a_reference)
@@ -160,7 +164,7 @@ namespace SceneRenderer::SceneCapture
 		d |= property != a_o.property ? kProperty : 0u;
 		d |= alpha != a_o.alpha ? kAlpha : 0u;
 		d |= (layerProperty != a_o.layerProperty || altIndexList != a_o.altIndexList || altIndexBuffer != a_o.altIndexBuffer || altPrimCount != a_o.altPrimCount) ? kLayer : 0u;
-		d |= extraValue != a_o.extraValue ? kExtra : 0u;
+		d |= extraValues != a_o.extraValues ? kExtra : 0u;
 		d |= std::memcmp(multiParams.data(), a_o.multiParams.data(), sizeof(multiParams)) != 0 ? kMultiParams : 0u;
 		d |= ranges != a_o.ranges ? kRanges : 0u;
 		return d;
@@ -297,7 +301,7 @@ namespace SceneRenderer::SceneCapture
 			altPrimCount = a_o.altPrimCount;
 		}
 		if (a_f & kExtra)
-			extraValue = a_o.extraValue;
+			extraValues = a_o.extraValues;
 		if (a_f & kMultiParams)
 			multiParams = a_o.multiParams;
 		if (a_f & kRanges)
@@ -680,7 +684,7 @@ namespace SceneRenderer::SceneCapture
 			r.multiParams[20] = material.materialScale;
 			r.multiParams[21] = material.normalDampener;
 		}
-		r.extraValue = ExtraValueOf(a_geometry);
+		r.extraValues = ExtraValuesOf(a_geometry);
 		if (const auto ranges = Extensions::GeometryRangesOf(r.type))
 			ranges(&a_geometry, r.ranges);
 		if (const auto copy = a_copy ? Extensions::GeometryTypeContributionOf(r.type).copy : nullptr)
