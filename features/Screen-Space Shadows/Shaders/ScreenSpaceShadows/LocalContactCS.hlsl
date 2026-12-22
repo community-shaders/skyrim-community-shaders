@@ -201,15 +201,15 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 			}
 			float sceneZ = SharedData::GetScreenDepth(DepthTexture.Load(int3(uv * RenderSize(), 0)));
 			float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
-			// Occluder thickness grows with view depth, as depth precision drops (128 units at 512), and along the ray, which
-			// keeps samples near the receiver strict.
-			float thickness = clamp(0.25 * clip.w, 16.0, 512.0) * (0.5 + t);
+			// Depth only shows an occluder's front. Assume it reaches back a fraction of the ray: more would shadow surfaces far
+			// behind it, less would let light through deep ones such as shelves. Shadow-mapped lights need only the contact.
+			float thickness = max((shadowMapped ? 0.25 : 0.5) * rayLength, 2.0 * MinGap(clip.w));
 			float minGap = MinGap(clip.w);
 			if (delta > minGap && delta < thickness)
 				return 1.0;
 			// Passed from in front of a surface to deep behind it between two samples: a hit when the surface is continuous
 			// there (a solid wall thicker than the tolerance), not when the depth jumps (the ray slipped behind an edge).
-			if (previousDelta <= minGap && delta >= thickness && abs(sceneZ - previousSceneZ) < 0.1 * sceneZ + 8.0)
+			if (previousDelta <= minGap && delta >= thickness && abs(sceneZ - previousSceneZ) < thickness)
 				return 1.0;
 			previousDelta = delta;
 			previousSceneZ = sceneZ;
