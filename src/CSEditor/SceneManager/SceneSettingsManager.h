@@ -395,6 +395,9 @@ public:
 	/** @brief Linear progress in 0..1 eased toward smootherstep by the Ease control. */
 	float EaseTransition(float linear) const;
 
+	/// The period at the current game hour, independent of transition length.
+	static TimeOfDayPeriod GetClockPeriod();
+
 	/// Returns the period the time-of-day blend is in: mid-blend, the outgoing one.
 	static TimeOfDayPeriod GetCurrentPeriod();
 
@@ -1058,6 +1061,8 @@ private:
 	using ResolvedSettingMap = std::map<SettingAddress, json>;
 	ResolvedSettingMap baselineSettings;
 	ResolvedSettingMap appliedSettings;
+	/// Pre-map values lifted by a suspend while the map is open; the map cannot re-resolve them on resume.
+	ResolvedSettingMap mapHeldSettings;
 	/// Sketched addresses, each with the base it held before its first sketch. One feature at a time.
 	ResolvedSettingMap sketchOriginals;
 	bool sketchesRetained = false;
@@ -1481,7 +1486,7 @@ private:
 	void FlushDeferredSceneChanges();
 	/** @brief Restores every applied setting and halts resolving; nests, so pair each with a resume. */
 	void SuspendSceneLayer();
-	/** @brief Ends one suspend; the outermost drops the cached feature snapshots and re-resolves. */
+	/** @brief Ends one suspend; the outermost drops the cached feature snapshots and re-resolves, or re-applies the held pre-map values in the map. */
 	void ResumeSceneLayer();
 
 	// --- Overwrite discovery helper ---

@@ -472,12 +472,18 @@ SceneSettingsManager::PeriodLookup SceneSettingsManager::FindBlendPeriod(const B
 	return FindPeriodForHour(blended.starts, hour);
 }
 
+SceneSettingsManager::TimeOfDayPeriod SceneSettingsManager::GetClockPeriod()
+{
+	const auto lookup = FindPeriodForHour(GetPeriodStartHours(), GetCurrentGameHour());
+	return lookup.index < 0 ? TimeOfDayPeriod::Day : static_cast<TimeOfDayPeriod>(lookup.index);
+}
+
 SceneSettingsManager::TimeOfDayPeriod SceneSettingsManager::GetCurrentPeriod()
 {
-	// Read as the blend weights are, so mid-blend the period is the outgoing one and the next is incoming.
 	const auto* manager = GetSingleton();
-	const auto lookup = manager ? FindBlendPeriod(manager->GetBlendedPeriods()) :
-	                              FindPeriodForHour(GetPeriodStartHours(), GetCurrentGameHour());
+	if (!manager)
+		return GetClockPeriod();
+	const auto lookup = FindBlendPeriod(manager->GetBlendedPeriods());
 	return lookup.index < 0 ? TimeOfDayPeriod::Day : static_cast<TimeOfDayPeriod>(lookup.index);
 }
 
@@ -1029,6 +1035,8 @@ void SceneSettingsManager::SuspendSceneLayer()
 		return;
 
 	resolverSuspended = true;
+	if (globals::state && globals::state->isMapMenuOpen)
+		mapHeldSettings = appliedSettings;
 	// The caller reads or writes the base, so a feature backing off its restore must still be tried now.
 	restoreRetryAfter.clear();
 	RestoreAppliedSettings();
@@ -1048,6 +1056,16 @@ void SceneSettingsManager::ResumeSceneLayer()
 	InvalidateFeatureSnapshot();
 	resolverSuspended = false;
 	resolverDirty = true;
+	if (!mapHeldSettings.empty()) {
+		// The suspend's restore dropped these baselines; recapture them while the live values are still base.
+		std::vector<SettingAddress> heldAddresses;
+		heldAddresses.reserve(mapHeldSettings.size());
+		for (const auto& [address, _] : mapHeldSettings)
+			heldAddresses.push_back(address);
+		EnsureBaselines(heldAddresses);
+		ApplyResolvedSettings(std::exchange(mapHeldSettings, {}), true);
+		return;
+	}
 	ResolveAndApply(true);
 }
 

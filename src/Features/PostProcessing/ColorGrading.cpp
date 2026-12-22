@@ -422,7 +422,7 @@ struct TonemapperInfo
 				{ f4{ 1.f, 0.f, 1000.f, 0.f } } },
 
 			{ "PsychoV"sv, "PsychoVTonemap"sv,
-				T(TKEY("tonemapper.psychov.description"), "PsychoV 30 tonemapper by Carlos Lopez, from RenoDX."),
+				T(TKEY("tonemapper.psychov.description"), "PsychoV 35 tonemapper by Carlos Lopez, from RenoDX."),
 				0, 0, true, 0, 0,
 				[](CTP& params) {
 					exposureSlider(&params[0].x);
@@ -917,7 +917,7 @@ void ColorGrading::LoadSettings(json& o_json)
 			tonemapperType = (int)(it - tonemappers.begin());
 			if (it->name == "PsychoV"sv) {
 				auto& params = settings.tonemapParams;
-				// PsychoV 17 saves only carried exposure; PsychoV 30 divides by contrast.
+				// PsychoV 17 saves only carried exposure; PsychoV 35 divides by contrast.
 				if (params[0].w <= 0.f) {
 					const float exposure = params[0].x;
 					params = it->default_settings;
@@ -1529,6 +1529,33 @@ void ColorGrading::OutputTextures(const Texture2D& colorOutput)
 
 	DX::ThrowIfFailed(SaveToDDSFile(lutImage.GetImages(), lutImage.GetImageCount(), lutImage.GetMetadata(), DirectX::DDS_FLAGS::DDS_FLAGS_NONE, lutPath.c_str()));
 	DX::ThrowIfFailed(SaveToDDSFile(colorImage.GetImages(), colorImage.GetImageCount(), colorImage.GetMetadata(), DirectX::DDS_FLAGS::DDS_FLAGS_NONE, colorPath.c_str()));
+}
+
+void ColorGrading::CollectPresetFiles(const json& a_settings, std::map<std::string, std::filesystem::path>& a_files) const
+{
+	const std::filesystem::path lutsDir = Util::PathHelpers::kLutsSubdir;
+	for (const auto* setting : { &kDisplayTransformLutSetting, &kFinishingLutSetting }) {
+		const auto value = a_settings.find(setting->settingKey);
+		if (value == a_settings.end() || !SceneBlend::IsValid(*value))
+			continue;
+		for (const auto& state : (*value)["states"]) {
+			const auto& lut = state["value"];
+			const auto it = lut.find("path");
+			if (it == lut.end() || !it->is_string())
+				continue;
+			const auto relative = NormalizeRelativeLutPath(it->get<std::string>());
+			if (relative.empty())
+				continue;
+			const auto source = ResolveLutFilePath(relative);
+			const auto dest = lutsDir / Util::PathHelpers::FromUtf8(relative);
+			std::error_code ec;
+			if (IsSupportedLutExtension(source) && std::filesystem::is_regular_file(source, ec) &&
+				Util::IsPathWithinDirectory(lutsDir, dest))
+				a_files.emplace(Util::PathHelpers::ToGenericUtf8(dest), source);
+			else
+				logger::warn("ColorGrading LUT '{}' cannot be added to a preset: no usable file in a LUTs folder", relative);
+		}
+	}
 }
 
 void ColorGrading::RefreshDiscoveredLuts()

@@ -32,6 +32,7 @@ HEADER_CALL_RE = re.compile(
     r"\b(?:ImGui|Util)::(?:TreeNode|TreeNodeEx|CollapsingHeader|SeparatorText|DrawSectionHeader|BeginTabItem)\s*\("
 )
 DEBUG_TITLE_RE = re.compile(r'"Debug(?:\s[^"]*)?"|"[^"]*\.debug"')
+SECTION_RE = re.compile(r"\bDebugSection(?:\s+(?:const\s+)?\w+\s*[;{=]|\s*(?:\{\s*\}|\(\s*\)))")
 SHOW_DEBUG_RE = re.compile(r"\bShowDebugSections\s*\(")
 BUFFER_VIEWER_RE = re.compile(r"\bBUFFER_VIEWER_NODE\w*\s*\(")
 
@@ -142,12 +143,13 @@ def scan(path: Path) -> list[str]:
     rel = path.relative_to(ROOT).as_posix()
     raw = path.read_text(encoding="utf-8", errors="replace")
     masked = mask(raw)
+    code = strip_strings(masked)
     problems = []
 
     def line_of(pos: int) -> int:
         return raw.count("\n", 0, pos) + 1
 
-    for call in ([] if rel in ALLOWED_SHOW_DEBUG else HEADER_CALL_RE.finditer(masked)):
+    for call in ([] if rel in ALLOWED_SHOW_DEBUG else HEADER_CALL_RE.finditer(code)):
         depth, i = 0, call.end() - 1
         while i < len(masked):
             if masked[i] == '"':
@@ -167,20 +169,20 @@ def scan(path: Path) -> list[str]:
             )
 
     if rel not in ALLOWED_SHOW_DEBUG:
-        for call in SHOW_DEBUG_RE.finditer(masked):
+        for call in SHOW_DEBUG_RE.finditer(code):
             problems.append(
                 f"{rel}:{line_of(call.start())}: ShowDebugSections() called directly; Util::DebugSection already checks it"
             )
 
     if rel != "src/Utils/UI.h":
         spans = top_level_bodies(masked)
-        for use in BUFFER_VIEWER_RE.finditer(masked):
+        for use in BUFFER_VIEWER_RE.finditer(code):
             func = enclosing_function(spans, masked, use.start())
-            body = masked[func[0] : func[1]] if func else ""
+            body = code[func[0] : func[1]] if func else ""
             header = masked[max(0, func[0] - 200) : func[0]] if func else ""
             # A sub-feature's DrawDebugSection() is drawn inside its owner's Debug section.
             in_debug_draw = re.search(r"DrawDebugSection\s*\([^)]*\)\s*(?:const)?\s*(?:override)?\s*$", header)
-            if "DebugSection" not in body and not in_debug_draw:
+            if not in_debug_draw and not SECTION_RE.search(body):
                 problems.append(
                     f"{rel}:{line_of(use.start())}: buffer viewer outside a Debug section; draw it from DrawDebugSection()"
                 )

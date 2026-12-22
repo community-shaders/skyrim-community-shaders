@@ -1,5 +1,5 @@
-// Terrain RVT bake of LOD land: blends the LAND layers (C++: LodTerrain) into a page's scratch tile, in the
-// layer diffuse's own encoding. Albedo alpha is coverage: 0 where no LAND data is loaded.
+// Terrain RVT bake of LOD land: blends the LAND layers (C++: LodTerrain) into a page's scratch tile, encoded
+// as loaded land bakes it (TerrainVT::EncodeAlbedo). Albedo alpha is coverage: 0 where no LAND data is loaded.
 // LodTerrainData: ExtendedMaterialsLodTerrain.hlsli. LodTerrainPalette (t28): slice 2p diffuse, 2p + 1 normal (gloss in alpha) of palette entry p.
 // Texel rows grow with world y. Targets as TerrainVTBakePS: a texel with a TruePBR layer (LodTerrainPbr) is encoded as
 // TruePBR land bakes, else as legacy land with RMAOS defaults.
@@ -9,6 +9,7 @@
 #define EM_LOD_TERRAIN_PALETTE_TEXELS 256.0
 #define EM_VT_BAKE_TILE 144.0
 
+#include "Common/ColorManagement.hlsli"
 #include "Common/Random.hlsli"
 #include "ExtendedMaterials/ExtendedMaterialsLodTerrain.hlsli"
 #include "ExtendedMaterials/ExtendedMaterialsTerrainBlend.hlsli"
@@ -51,6 +52,13 @@ struct PSOut
 	float4 rmaos: SV_Target2;
 	float4 height: SV_Target3;
 };
+
+/// A palette entry's diffuse as its texture samples on loaded land: the palette holds a TruePBR diffuse display-encoded.
+float4 SamplePaletteDiffuse(float2 uv, uint slice, float lod, bool pbr)
+{
+	const float4 texel = LodTerrainPalette.SampleLevel(BakeSampler, float3(uv, slice * 2), lod);
+	return pbr ? float4(TerrainVT::DecodeAlbedo(texel.rgb), texel.a) : texel;
+}
 
 PSOut TerrainVTLodBakePS(VSOut input)
 {
@@ -122,20 +130,21 @@ PSOut TerrainVTLodBakePS(VSOut input)
 			const uint slice = ((layer < 4 ? slices.x : slices.y) >> ((layer & 3) * 8)) & 0xFF;
 			[branch] if (weights[layer] > (heightBlend ? 1e-3 : 0.5) && slice != 0xFF)
 			{
-#if defined(TERRAIN_VARIATION)
-				const float2 uv1 = frac(uv + variation.offset1);
-				const float2 uv2 = frac(uv + variation.offset2);
-				diffuse[layer] = StochasticBlendColorTaps(LodTerrainPalette.SampleLevel(BakeSampler, float3(uv1, slice * 2), lod), LodTerrainPalette.SampleLevel(BakeSampler, float3(uv2, slice * 2), lod), variation);
-				normals[layer] = StochasticBlendColorTaps(LodTerrainPalette.SampleLevel(BakeSampler, float3(uv1, slice * 2 + 1), lod), LodTerrainPalette.SampleLevel(BakeSampler, float3(uv2, slice * 2 + 1), lod), variation);
-#else
-				diffuse[layer] = LodTerrainPalette.SampleLevel(BakeSampler, float3(frac(uv), slice * 2), lod);
-				normals[layer] = LodTerrainPalette.SampleLevel(BakeSampler, float3(frac(uv), slice * 2 + 1), lod);
-#endif
-				specPowers[layer] = LodTerrainSpecPower[slice >> 2][slice & 3];
 				// As loaded TruePBR land: a TruePBR set's RMAOS, two-channel normal; a legacy set beside one gets
 				// roughness 1 - gloss and no specular.
 				rmaosLayers[layer] = LodTerrainPbr[slice];
 				pbrLayers[layer] = any(rmaosLayers[layer] != 0.0);
+				// Each tap converts to working space before the blend, as loaded land's do.
+#if defined(TERRAIN_VARIATION)
+				const float2 uv1 = frac(uv + variation.offset1);
+				const float2 uv2 = frac(uv + variation.offset2);
+				diffuse[layer] = StochasticBlendColorTaps(SamplePaletteDiffuse(uv1, slice, lod, pbrLayers[layer]), SamplePaletteDiffuse(uv2, slice, lod, pbrLayers[layer]), variation, true, pbrLayers[layer]);
+				normals[layer] = StochasticBlendColorTaps(LodTerrainPalette.SampleLevel(BakeSampler, float3(uv1, slice * 2 + 1), lod), LodTerrainPalette.SampleLevel(BakeSampler, float3(uv2, slice * 2 + 1), lod), variation);
+#else
+				diffuse[layer] = ColorManagement::DiffuseToWorking(SamplePaletteDiffuse(frac(uv), slice, lod, pbrLayers[layer]), pbrLayers[layer]);
+				normals[layer] = LodTerrainPalette.SampleLevel(BakeSampler, float3(frac(uv), slice * 2 + 1), lod);
+#endif
+				specPowers[layer] = LodTerrainSpecPower[slice >> 2][slice & 3];
 				if (pbrLayers[layer]) {
 					const float2 xy = normals[layer].xy * 2.0 - 1.0;
 					normals[layer].z = sqrt(saturate(1.0 - dot(xy, xy))) * 0.5 + 0.5;
@@ -174,9 +183,11 @@ PSOut TerrainVTLodBakePS(VSOut input)
 		}
 		[branch] if (total > 0.0)
 		{
-			// As loaded terrain: the vertex colour normalized by its largest channel.
-			vertexColor /= max(max(max(vertexColor.x, vertexColor.y), vertexColor.z), 1e-6);
-			o.albedo = float4(blended / total * vertexColor, 1);
+			// As loaded terrain: tinted by the vertex colour normalized by its largest channel.
+			float3 albedo = blended / total;
+			if (!SharedData::lodBlendingSettings.DisableTerrainVertexColors)
+				albedo *= ColorManagement::SRGBToWorking(vertexColor / max(max(max(vertexColor.x, vertexColor.y), vertexColor.z), 1e-6));
+			o.albedo = float4(TerrainVT::EncodeAlbedo(albedo), 1);
 			// The layers' heights at HeightScale 1, as the loaded bake stores them (LandscapeHeightWeights).
 			o.height = TerrainVT::EncodeHeight(height / total);
 			// Toksvig, as TerrainVTBakePS: the averaged normal's shortening widens the highlight.

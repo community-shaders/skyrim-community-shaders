@@ -592,15 +592,38 @@ namespace SharedData
 		float4 moonDiscRadiance[2];  // Masser, Secunda; w = 0: rgb is radiance per texture colour, 1: rgb is mean * solid angle / light Y for the glare tint, -1: vanilla
 	};
 
-	struct RainRefractionSettings
+	struct RealRainSettings
 	{
 		uint Enable;
 		float MotionStretch;
 		float MotionTransparency;
-		float pad0;
+		float FallPhase;
 		float4 TextureBounds;
 		float2 TextureRadiusScale;
-		float2 pad1;
+		float RainVisibility;
+		float ShellVisibility;
+		float4 DropVelocity;
+		float RainRate;
+		float ShellDensity;
+		float Storminess;
+		float CurtainChance;      // Share of gust squares whose sheet is a curtain
+		float4 Gust;              // xy: air drift with the wind, m; z: gust time, s; w: gust strength
+		float4 Wind;              // xy: direction the wind blows towards; z: speed, m/s; w: gust at the camera
+		float4 GustPush;          // xy: drop push so far, game units; zw: its velocity, game units/s
+		float4 WindSwing;         // xy: mean wind direction; z: storm swing amplitude, radians; w: unused
+		float4 CameraVelocity;    // xy: eased horizontal camera velocity, game units per real second; zw: unused
+		float4 MotionHistory;     // x: real s since the newest history sample; y: samples per real s; z: samples filled; w: unused
+		float4 SkyUpper;          // rgb: weather's upper sky colour, scene space; w: 1 when set (exteriors)
+		float4 SkyHorizon;        // rgb: weather's horizon colour, scene space; w: unused
+		float4 CloudColor;        // rgb: vanilla cloud layers' mean colour, scene space; w: their cover, 0-1
+		uint LightCount;          // Lights in LightPosition and LightColor
+		float CurtainStrength;    // Times the weather's rain a curtain's core holds
+		float ShellOverlap;       // Streaks a near shell pixel tests per drop size; the far shell tests one fewer
+		float RainContrast;       // Contrast between the ground and sky a near drop shows; 1 is physical
+		float4 ShellClasses[3];   // Rain shells' drop size classes: x: fall speed scale; y: cross-section, m^2/m^3; z: drops per m^3; w: diameter span
+		float4 ShellRain;         // x: drop size distribution slope, 1/mm; y: all shell classes' cross-section, m^2/m^3; zw: unused
+		float4 LightPosition[8];  // xyz: world position, game units; w: falloff softening, game units^2
+		float4 LightColor[8];     // rgb: colour, scene space; w: fade
 	};
 
 	struct ProceduralSunSettings
@@ -626,17 +649,20 @@ namespace SharedData
 		float4 BodyColor;    // xyz: main curtain color, w: storm level of the current night (0..1)
 		float4 CrownColor;   // xyz: top color in display space, w: height where the top color starts
 		float Brightness;
-		float Time;  // animation clock (speed and night strength already applied)
-		float RayDetail;
+		float Time;      // animation clock (speed and night strength already applied)
 		float Softness;  // 0 crisp .. 1 soft and see-through
-		float FoldStrength;
 		float RayStrength;
 		float Seed;
+		float CoronaAmount;  // corona brightness tonight, 0 hides it
 		uint Enabled;
+		float pad0;
 		float3 Atmosphere;        // x: vanilla aurora visibility (0..1), y: haze amount, z: nebula glow
 		float CurtainSize;        // curtain width and height relative to the default
 		float CurtainCount;       // curtains drawn, 1 .. 7; a fraction fades the last one in or out
 		float3 BodyDisplayColor;  // main curtain color in display space
+		float4 RibbonMotion[7];   // per curtain, once a frame: x sway, y breathe, z swell, w ripple angle
+		float4 CoronaMotion;      // xy: drift, z: breath, w: rock angle
+		float4 SkyMotion;         // x: surge, y: corona side angle, z: corona pulse
 	};
 
 	struct AtmosphericOpticsSettings
@@ -672,7 +698,7 @@ namespace SharedData
 		SkinData skinData;
 		ExtendedHorizonSettings extendedHorizonSettings;
 		PhysSkyData physSkyData;
-		RainRefractionSettings rainRefractionSettings;
+		RealRainSettings realRainSettings;
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		ProceduralSunSettings proceduralSunSettings;
 		ProceduralAuroraSettings proceduralAuroraSettings;

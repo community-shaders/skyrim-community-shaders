@@ -1139,7 +1139,7 @@ std::vector<std::string> LightEditor::ScanLPConfigPaths() const
 			if (!rel.empty() && rel.find("..") == std::string::npos)
 				paths.push_back(std::move(rel));
 		}
-	} catch (const std::filesystem::filesystem_error& e) {
+	} catch (const std::exception& e) {
 		logger::warn("[LightEditor] ScanLPConfigPaths error: {}", e.what());
 	}
 	logger::info("[LightEditor] Found {} LP config(s)", paths.size());
@@ -2883,7 +2883,8 @@ void LightEditor::SortLights()
 	switch (sortOption) {
 	case SortOption::Distance:
 		{
-			const auto playerPos = RE::PlayerCharacter::GetSingleton()->GetPosition();
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			const RE::NiPoint3 playerPos = player ? player->GetPosition() : RE::NiPoint3{};
 			sortBy([&](const LightInfo& a, const LightInfo& b) {
 				// Lights without a position always go last.
 				if (a.hasPosition != b.hasPosition)

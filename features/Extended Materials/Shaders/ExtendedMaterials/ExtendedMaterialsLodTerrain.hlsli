@@ -68,21 +68,36 @@ bool LodTerrainElevation(float2 world, out float z, out float3 normal)
 	return found;
 }
 
+// LOD land within this many cells of the camera snaps fully; the snap fades out over the next EM_LOD_TERRAIN_SNAP_FADE_CELLS.
+// The LAND window (C++: LodTerrain, kCells and kRecentreCells) recentres once the camera's cell is more than 4 from its
+// centre, so it always holds the cells within 10 of the camera: the snap ends there, and cells streaming in at the
+// window's edge never move a vertex.
+#define EM_LOD_TERRAIN_SNAP_CELLS 8.0
+#define EM_LOD_TERRAIN_SNAP_FADE_CELLS 2.0
+// A vertex hanging farther than this below the LAND is a block's skirt, not its surface: above the height error of LOD
+// surfaces, below the skirt depth of LOD generators.
+// shortcut: skirts shallower than this still flatten; mark skirt vertices in the mesh if a generator makes them.
+#define EM_LOD_TERRAIN_SKIRT_DEPTH 128.0
+
 /// World-space z offset that moves LOD land vertex `world` (camera-relative) onto the LAND surface, so the LOD edge
-/// meets the loaded land. `highDetailRange` is the loaded cells' centre (xy, camera-relative) and half size (zw), as
-/// LodLandscape takes it. The snap fades out over one cell beyond the loaded area: farther LOD keeps its own heights,
-/// which would otherwise pop as cells stream into and out of the LAND window while the camera moves.
-float LodTerrainSnap(float3 world, float4 highDetailRange)
+/// meets the loaded land. The weight follows the vertex's distance from the camera, which changes smoothly as the camera
+/// moves: tied to the loaded cells instead, the fade band jumped a whole cell whenever the player crossed a cell border
+/// and the LOD land in it bounced between its own heights and the LAND's.
+/// Skirts keep their depth: they cover the gaps between neighbouring blocks' simplified edges, and pulled up to the LAND
+/// they open those gaps as the camera comes near.
+float LodTerrainSnap(float3 world)
 {
-	const float2 outside = abs(world.xy - highDetailRange.xy) - highDetailRange.zw;
-	const float weight = saturate(1.0 - max(outside.x, outside.y) / EM_LOD_TERRAIN_CELL_UNITS);
+	const float cells = max(abs(world.x), abs(world.y)) / EM_LOD_TERRAIN_CELL_UNITS;
+	const float weight = saturate((EM_LOD_TERRAIN_SNAP_CELLS + EM_LOD_TERRAIN_SNAP_FADE_CELLS - cells) / EM_LOD_TERRAIN_SNAP_FADE_CELLS);
 	float offset = 0.0;
 	[branch] if (weight > 0.0)
 	{
 		float landZ;
 		float3 unusedNormal;
-		if (LodTerrainElevation(world.xy + LodTerrainEye.xy, landZ, unusedNormal))
-			offset = (landZ - LodTerrainEye.z - world.z) * weight;
+		if (LodTerrainElevation(world.xy + LodTerrainEye.xy, landZ, unusedNormal)) {
+			const float height = landZ - LodTerrainEye.z - world.z;
+			offset = height < EM_LOD_TERRAIN_SKIRT_DEPTH ? height * weight : 0.0;
+		}
 	}
 	return offset;
 }

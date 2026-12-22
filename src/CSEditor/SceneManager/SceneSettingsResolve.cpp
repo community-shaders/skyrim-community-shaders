@@ -87,7 +87,7 @@ void SceneSettingsManager::ResolveAndApply(bool force, bool allowLocationTransit
 		return;
 	}
 
-	// The map has no weather of its own: keep the pre-map scene settings applied while it is open.
+	// The map may swap in its own weather (WorldMapWeather): keep the pre-map scene settings applied while it is open.
 	if (globals::state && globals::state->isMapMenuOpen)
 		return;
 

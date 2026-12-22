@@ -97,7 +97,7 @@ std::string BaselineManager::ParseBaselineFeatureName(const std::filesystem::pat
 	if (const auto underscore = name.find_last_of('_'); underscore != std::string::npos) {
 		name.erase(0, underscore + 1);
 	}
-	return name;
+	return Feature::CurrentShortName(name);
 }
 
 size_t BaselineManager::DiscoverDirectory(const std::filesystem::path& directory, const std::string& packId)

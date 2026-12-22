@@ -2,12 +2,14 @@
 #include "../I18n/I18n.h"
 
 #include "Features/LODBlending.h"
+#include "Features/LinearLighting.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "TruePBR.h"
 #include "Utils/DebugSection.h"
+#include "Utils/Hash.h"
 
 #define I18N_KEY_PREFIX "feature.extended_materials."
 
@@ -19,6 +21,75 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableHeightBlending,
 	EnableShadows,
 	EnableParallaxWarpingFix)
+
+namespace
+{
+	using LightingFlags = SIE::ShaderCache::LightingShaderFlags;
+	constexpr auto projectedUV = static_cast<uint32_t>(LightingFlags::ProjectedUV);
+	constexpr auto multilayer = SIE::ShaderCache::LightingShaderTechniques::MultilayerParallax;
+
+	bool IsProjectedMultilayer(uint32_t descriptor)
+	{
+		return (descriptor & projectedUV) && SIE::ShaderCache::GetLightingTechnique(descriptor) == multilayer;
+	}
+
+	struct SetupTechnique
+	{
+		static bool thunk(RE::BSLightingShader* shader, uint32_t technique)
+		{
+			if (func(shader, technique))
+				return true;
+
+			// While the combined shaders are unavailable, retry the whole technique so
+			// SetupGeometry also skips the projection and leaves the layer in t8.
+			const auto raw = technique - SIE::ShaderCache::LightingTechniqueStart;
+			return IsProjectedMultilayer(raw) && func(shader, (raw & ~projectedUV) + SIE::ShaderCache::LightingTechniqueStart);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	struct SetupMaterial
+	{
+		static void thunk(RE::BSLightingShader* shader, const RE::BSLightingShaderMaterialBase* material)
+		{
+			if (!material)
+				return;
+
+			func(shader, material);
+			if (!IsProjectedMultilayer(shader->currentRawTechnique) || !globals::state->customPixelShader ||
+				material->GetFeature() != RE::BSShaderMaterial::Feature::kMultilayerParallax)
+				return;
+
+			// SetupGeometry binds the projected normal over the inner layer at t8.
+			// Keep the layer in the free non-landscape slot for the entire material batch.
+			constexpr uint32_t layerSlot = 7;
+			const auto& layer = static_cast<const RE::BSLightingShaderMaterialMultiLayerParallax*>(material)->layerTexture;
+			globals::game::shadowState->SetPSTexture(layerSlot, layer ? layer->rendererTexture : nullptr);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+}
+
+void ExtendedMaterials::GenerateShaderPermutations(RE::BSShader* shader)
+{
+	if (shader->shaderType != RE::BSShader::Type::Lighting)
+		return;
+
+	// Single-pass MATO uses the projected-UV vertex layout, with or without vertex colors.
+	constexpr auto projectedMLP = (static_cast<uint32_t>(multilayer) << 24) | projectedUV;
+	constexpr auto vc = static_cast<uint32_t>(LightingFlags::VC);
+	for (auto vertex : { projectedMLP, projectedMLP | vc })
+		globals::shaderCache->GetVertexShader(*shader, vertex, true);
+
+	// Lighting pixel descriptors always carry VC, even when the vertex shader supplies white.
+	for (auto pixel : { projectedMLP | vc, projectedMLP | vc | static_cast<uint32_t>(LightingFlags::DoAlphaTest) }) {
+		auto vertex = projectedMLP;
+		globals::state->ModifyShaderLookup(*shader, vertex, pixel);
+		globals::shaderCache->GetPixelShader(*shader, pixel, true);
+		globals::state->ModifyShaderLookup(*shader, vertex, pixel, true);
+		globals::shaderCache->GetPixelShader(*shader, pixel, true);
+	}
+}
 
 void ExtendedMaterials::DataLoaded()
 {
@@ -113,6 +184,9 @@ void ExtendedMaterials::RestoreDefaultSettings()
 
 void ExtendedMaterials::PostPostLoad()
 {
+	stl::write_vfunc<0x2, SetupTechnique>(RE::VTABLE_BSLightingShader[0]);
+	stl::write_vfunc<0x4, SetupMaterial>(RE::VTABLE_BSLightingShader[0]);
+
 	// The terrain virtual texture bakes from the terrain passes Terrain Blending's hooks collect.
 	TerrainBlending::Hooks::Install();
 }
@@ -168,9 +242,12 @@ bool ExtendedMaterials::TerrainVTActive() const
 void ExtendedMaterials::BakeTerrainVT(const std::vector<TerrainVTBake::TerrainPass>& passes, const std::function<void(size_t index)>& draw)
 {
 	// What a page holds depends on these: the blend, the parallax gate of the height blend, the TruePBR encoding and
-	// whether the land's vertex colours tint it (LOD Blending).
-	const uint64_t contentKey = (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull) |
-	                            (globals::features::lodBlending.settings.DisableTerrainVertexColors ? 8ull : 0ull);
+	// whether the land's vertex colours tint it (LOD Blending), and the curve decoding its diffuse (Linear Lighting).
+	size_t contentKey = (settings.EnableHeightBlending ? 1ull : 0ull) | (settings.EnableParallax ? 2ull : 0ull) | (settings.EnableTerrain ? 4ull : 0ull) |
+	                    (globals::features::lodBlending.settings.DisableTerrainVertexColors ? 8ull : 0ull);
+	const auto& linearLighting = globals::features::linearLighting.settings;
+	for (const float value : { linearLighting.diffuseGamma, linearLighting.diffuseMidReflectance, linearLighting.diffuseWhiteReflectance })
+		Util::CombineHash(contentKey, std::hash<float>{}(value));
 	terrainVTBake.Bake(terrainVT, lodTerrain, passes, contentKey, draw);
 }
 
