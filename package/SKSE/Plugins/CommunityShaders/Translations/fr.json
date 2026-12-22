@@ -3513,6 +3513,11 @@
     "feature.procedural_sun.key_feature_3": "Indépendant des tables de correspondance atmosphériques et du Ciel physique",
     "feature.procedural_sun.managed_by_physical_sky": "Le Soleil procédural est désactivé tant que le Ciel physique est activé.",
     "feature.procedural_sun.name": "Soleil procédural",
+    "feature.real_rain.enable": "Activer",
+    "feature.real_rain.motion_stretch": "Étirement de mouvement",
+    "feature.real_rain.motion_stretch_tooltip": "Distance d'étirement des gouttes le long de leur vitesse de chute.\nLes valeurs basses donnent des gouttes rondes ; 1 = longueur de traînée vanilla ; des valeurs plus élevées étirent davantage.",
+    "feature.real_rain.motion_transparency": "Transparence du mouvement",
+    "feature.real_rain.motion_transparency_tooltip": "Estompe les gouttes ; des valeurs plus élevées rendent la pluie plus transparente.",
     "feature.remote_control.devbench.bridge_disabled": "Ce build a été compilé sans le pont devbench (DEVBENCH_BRIDGE=OFF). Aucun outil n'est enregistré.",
     "feature.remote_control.devbench.console_note": "Remarque : l'outil de console est fourni par devbench lui-même, et non par ce plug-in.",
     "feature.remote_control.devbench.copy_endpoint": "Copier",
@@ -5576,10 +5581,5 @@
     "ui.table_filter.search_in": "Rechercher dans",
     "ui.worldspace_list.add_current": "Ajouter le monde actuel ({name})",
     "ui.worldspace_list.editor_id": "ID d'éditeur du monde",
-    "ui.worldspace_list.remove_tooltip": "Retirer de la liste",
-    "feature.real_rain.enable": "Activer",
-    "feature.real_rain.motion_stretch": "Étirement de mouvement",
-    "feature.real_rain.motion_stretch_tooltip": "Distance d'étirement des gouttes le long de leur vitesse de chute.\nLes valeurs basses donnent des gouttes rondes ; 1 = longueur de traînée vanilla ; des valeurs plus élevées étirent davantage.",
-    "feature.real_rain.motion_transparency": "Transparence du mouvement",
-    "feature.real_rain.motion_transparency_tooltip": "Estompe les gouttes ; des valeurs plus élevées rendent la pluie plus transparente."
+    "ui.worldspace_list.remove_tooltip": "Retirer de la liste"
 }

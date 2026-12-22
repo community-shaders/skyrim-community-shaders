@@ -3513,6 +3513,11 @@
     "feature.procedural_sun.key_feature_3": "Independiente de las tablas de búsqueda atmosféricas y de Physical Sky",
     "feature.procedural_sun.managed_by_physical_sky": "El Sol procedural está desactivado mientras Physical Sky está activado.",
     "feature.procedural_sun.name": "Sol procedural",
+    "feature.real_rain.enable": "Activar",
+    "feature.real_rain.motion_stretch": "Estiramiento por movimiento",
+    "feature.real_rain.motion_stretch_tooltip": "Cuánto se estiran las gotas en la dirección de su velocidad de caída.\nLos valores bajos dan gotas redondas; 1 = longitud de estría original; los valores más altos las estiran más.",
+    "feature.real_rain.motion_transparency": "Transparencia por movimiento",
+    "feature.real_rain.motion_transparency_tooltip": "Desvanece las gotas; valores más altos hacen la lluvia más transparente.",
     "feature.remote_control.devbench.bridge_disabled": "Esta compilación se creó sin el puente de devbench (DEVBENCH_BRIDGE=OFF). No hay herramientas registradas.",
     "feature.remote_control.devbench.console_note": "Nota: la herramienta de consola la proporciona el propio devbench, no este plug-in.",
     "feature.remote_control.devbench.copy_endpoint": "Copiar",
@@ -5576,10 +5581,5 @@
     "ui.table_filter.search_in": "Buscar en",
     "ui.worldspace_list.add_current": "Añadir mundo actual ({name})",
     "ui.worldspace_list.editor_id": "ID de editor del mundo",
-    "ui.worldspace_list.remove_tooltip": "Quitar de la lista",
-    "feature.real_rain.enable": "Activar",
-    "feature.real_rain.motion_stretch": "Estiramiento por movimiento",
-    "feature.real_rain.motion_stretch_tooltip": "Cuánto se estiran las gotas en la dirección de su velocidad de caída.\nLos valores bajos dan gotas redondas; 1 = longitud de estría original; los valores más altos las estiran más.",
-    "feature.real_rain.motion_transparency": "Transparencia por movimiento",
-    "feature.real_rain.motion_transparency_tooltip": "Desvanece las gotas; valores más altos hacen la lluvia más transparente."
+    "ui.worldspace_list.remove_tooltip": "Quitar de la lista"
 }

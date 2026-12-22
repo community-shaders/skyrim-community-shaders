@@ -3513,6 +3513,11 @@
     "feature.procedural_sun.key_feature_3": "Niezależne od tablic atmosfery i Fizycznego nieba",
     "feature.procedural_sun.managed_by_physical_sky": "Proceduralne słońce jest wyłączone, gdy włączone jest Fizyczne niebo.",
     "feature.procedural_sun.name": "Proceduralne słońce",
+    "feature.real_rain.enable": "Włącz",
+    "feature.real_rain.motion_stretch": "Rozciąganie w ruchu",
+    "feature.real_rain.motion_stretch_tooltip": "Jak daleko krople rozciągają się wzdłuż prędkości opadania.\nNiskie wartości dają okrągłe krople, 1 = długość smugi oryginalnej, wyższe wartości rozciągają dalej.",
+    "feature.real_rain.motion_transparency": "Przezroczystość w ruchu",
+    "feature.real_rain.motion_transparency_tooltip": "Wygasza krople; wyższe wartości sprawiają, że deszcz jest bardziej przezroczysty.",
     "feature.remote_control.devbench.bridge_disabled": "Ta wersja została skompilowana bez mostu devbench (DEVBENCH_BRIDGE=OFF). Nie zarejestrowano żadnych narzędzi.",
     "feature.remote_control.devbench.console_note": "Uwaga: narzędzie konsoli zapewnia sam devbench, a nie ta wtyczka.",
     "feature.remote_control.devbench.copy_endpoint": "Kopiuj",
@@ -5576,10 +5581,5 @@
     "ui.table_filter.search_in": "Szukaj w",
     "ui.worldspace_list.add_current": "Dodaj bieżący świat ({name})",
     "ui.worldspace_list.editor_id": "ID edytora świata",
-    "ui.worldspace_list.remove_tooltip": "Usuń z listy",
-    "feature.real_rain.enable": "Włącz",
-    "feature.real_rain.motion_stretch": "Rozciąganie w ruchu",
-    "feature.real_rain.motion_stretch_tooltip": "Jak daleko krople rozciągają się wzdłuż prędkości opadania.\nNiskie wartości dają okrągłe krople, 1 = długość smugi oryginalnej, wyższe wartości rozciągają dalej.",
-    "feature.real_rain.motion_transparency": "Przezroczystość w ruchu",
-    "feature.real_rain.motion_transparency_tooltip": "Wygasza krople; wyższe wartości sprawiają, że deszcz jest bardziej przezroczysty."
+    "ui.worldspace_list.remove_tooltip": "Usuń z listy"
 }

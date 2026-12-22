@@ -3511,6 +3511,11 @@
     "feature.procedural_sun.key_feature_3": "独立于大气查找表和物理天空",
     "feature.procedural_sun.managed_by_physical_sky": "启用物理天空时，程序太阳会被禁用。",
     "feature.procedural_sun.name": "程序太阳",
+    "feature.real_rain.enable": "启用",
+    "feature.real_rain.motion_stretch": "运动拉伸",
+    "feature.real_rain.motion_stretch_tooltip": "雨滴沿下落速度方向的拉伸程度。\n较低值使雨滴更圆，1 为原版雨丝长度，较高值使雨滴拉伸得更长。",
+    "feature.real_rain.motion_transparency": "运动透明度",
+    "feature.real_rain.motion_transparency_tooltip": "使雨滴淡出；值越高，雨滴越透明。",
     "feature.remote_control.devbench.bridge_disabled": "此版本编译时未包含 devbench 桥接（DEVBENCH_BRIDGE=OFF）。未注册任何工具。",
     "feature.remote_control.devbench.console_note": "注意：控制台工具由 devbench 自身提供，而非本插件。",
     "feature.remote_control.devbench.copy_endpoint": "复制",
@@ -5596,10 +5601,5 @@
     "ui.table_filter.search_in": "搜索范围",
     "ui.worldspace_list.add_current": "添加当前世界空间（{name}）",
     "ui.worldspace_list.editor_id": "世界空间编辑器 ID",
-    "ui.worldspace_list.remove_tooltip": "从列表中移除",
-    "feature.real_rain.enable": "启用",
-    "feature.real_rain.motion_stretch": "运动拉伸",
-    "feature.real_rain.motion_stretch_tooltip": "雨滴沿下落速度方向的拉伸程度。\n较低值使雨滴更圆，1 为原版雨丝长度，较高值使雨滴拉伸得更长。",
-    "feature.real_rain.motion_transparency": "运动透明度",
-    "feature.real_rain.motion_transparency_tooltip": "使雨滴淡出；值越高，雨滴越透明。"
+    "ui.worldspace_list.remove_tooltip": "从列表中移除"
 }

@@ -3513,6 +3513,11 @@
     "feature.procedural_sun.key_feature_3": "Onafhankelijk van atmosferische opzoektabellen en Fysieke lucht",
     "feature.procedural_sun.managed_by_physical_sky": "Procedurele zon is uitgeschakeld zolang Fysieke lucht is ingeschakeld.",
     "feature.procedural_sun.name": "Procedurele zon",
+    "feature.real_rain.enable": "Inschakelen",
+    "feature.real_rain.motion_stretch": "Bewegingsrek",
+    "feature.real_rain.motion_stretch_tooltip": "Hoe ver druppels zich uitrekken langs hun valsnelheid.\nLage waarden geven ronde druppels, 1 = lengte van de vanilla-streep, hogere waarden rekken verder uit.",
+    "feature.real_rain.motion_transparency": "Transparantie bij beweging",
+    "feature.real_rain.motion_transparency_tooltip": "Laat de druppels vervagen; hogere waarden maken de regen transparanter.",
     "feature.remote_control.devbench.bridge_disabled": "Deze build is gecompileerd zonder de devbench-brug (DEVBENCH_BRIDGE=OFF). Er zijn geen hulpmiddelen geregistreerd.",
     "feature.remote_control.devbench.console_note": "Let op: het consolehulpmiddel wordt door devbench zelf geleverd, niet door deze plug-in.",
     "feature.remote_control.devbench.copy_endpoint": "Kopiëren",
@@ -5576,10 +5581,5 @@
     "ui.table_filter.search_in": "Zoeken in",
     "ui.worldspace_list.add_current": "Huidige wereldruimte toevoegen ({name})",
     "ui.worldspace_list.editor_id": "Editor-ID wereldruimte",
-    "ui.worldspace_list.remove_tooltip": "Uit de lijst verwijderen",
-    "feature.real_rain.enable": "Inschakelen",
-    "feature.real_rain.motion_stretch": "Bewegingsrek",
-    "feature.real_rain.motion_stretch_tooltip": "Hoe ver druppels zich uitrekken langs hun valsnelheid.\nLage waarden geven ronde druppels, 1 = lengte van de vanilla-streep, hogere waarden rekken verder uit.",
-    "feature.real_rain.motion_transparency": "Transparantie bij beweging",
-    "feature.real_rain.motion_transparency_tooltip": "Laat de druppels vervagen; hogere waarden maken de regen transparanter."
+    "ui.worldspace_list.remove_tooltip": "Uit de lijst verwijderen"
 }
