@@ -126,6 +126,15 @@ class Copy:
         width, height = max(self.width // across, 1), max(self.height // down, 1)
         return Value(struct.unpack_from("<4H" if self.row.get("integer") else "<4e", self.contents.data, at), f"{width}x{height}" if width * height > 1 else "")
 
+    def nan_place(self):
+        """A texel of a reduced picture's cell with a NaN, or None."""
+        count = self.gridWidth * self.gridHeight * 4
+        for i, half in enumerate(struct.unpack_from(f"<{count}H", self.contents.data, self.offset)) if not self.row.get("integer") else ():
+            if half & 0x7C00 == 0x7C00 and half & 0x3FF:
+                down, across = divmod(i // 4, self.gridWidth)
+                return across * self.width // self.gridWidth << self.mip, down * self.height // self.gridHeight << self.mip
+        return None
+
     @property
     def bad_texels(self):
         return self.row.get("nan", 0) + self.row.get("inf", 0)
@@ -357,13 +366,15 @@ class Trace:
     lines: list
 
 
-def trace(contents, handle, x, y, most=60):
+def trace(contents, handle, x, y, most=200):
     """The Trace of a texel."""
     frame = contents.frame
     size = contents.size(handle)
     if not size or not (0 <= x < size[0] and 0 <= y < size[1]):
         raise CaptureError(f"{frame.name(handle)} is " + (f"{size[0]}x{size[1]}" if size else "no plain 2D texture"))
     lines, origins, passes, earlier = [], [], [], []
+    # Passes with a NaN both in what they read and in a block named like them. The block may be another pass's of the family.
+    shared = []
     # What holds a NaN comes first, then what has one elsewhere, then an infinity, then the rest, nearest passes first.
     seen, queue = set(), [(handle, x, y, len(contents.steps), 0, 3)]
     hidden = 0
@@ -404,11 +415,14 @@ def trace(contents, handle, x, y, most=60):
         inputs = []
         for other in [*step.reads, *([resource] if resource not in step.reads and not contents.clears(step, resource) else [])]:
             place = (at_x, at_y) if other == resource else contents.across(resource, at_x, at_y, other)
+            writer = contents.last_writer(other, step.index)
+            source = contents.reduced(writer, other) if writer else next((c for c in step.inputs if c.resource == other and c.what == "reduced"), None)
+            if not place and bad and source and source.row.get("nan") and contents.size(other):
+                # No picture of the screen, such as a spectrum, has no texel for this one. A NaN in it may reach any.
+                place = source.nan_place()
             if not place:
                 continue
             found = contents.before(step, other, *place)
-            writer = contents.last_writer(other, step.index)
-            source = contents.reduced(writer, other) if writer else next((c for c in step.inputs if c.resource == other and c.what == "reduced"), None)
             rank = 0 if found and found.nan else 1 if source and source.row.get("nan") else 2 if found and found.bad else 3
             inputs.append((other, place, found, bool(found and found.bad), bool(source and source.bad_texels), rank))
         for other, place, found, is_bad, near, _ in inputs:
@@ -421,11 +435,15 @@ def trace(contents, handle, x, y, most=60):
             cpu = contents.cpu_nans(step)
             if cpu:
                 lines.append(f"      the processor gave it NaN: {', '.join(cpu[:8])}")
-            if cpu or not follow:
+            if not follow or any(each.startswith("push") for each in cpu):
                 origins.append(Origin(step, frame.name(resource), cpu, value.nan or bool(cpu)))
+            elif cpu:
+                shared.append(Origin(step, frame.name(resource), cpu, True))
         elif blocks := contents.blocks(step):
             lines.append(f"      host-written blocks named like it: {', '.join(f'{name} ({len(data)} bytes)' for name, data in blocks.items())}")
         queue += [(other, *place, step.index, depth + 1, rank) for other, place, _, _, _, rank in follow]
+    if not any(origin.nan for origin in origins):
+        origins += shared
     if hidden:
         lines.append(f"and {hidden} more writes (--most)")
     if earlier:
@@ -495,7 +513,7 @@ def drawn_at(capture, x, y):
     return out
 
 
-def pixel(capture, x, y, most=60):
+def pixel(capture, x, y, most=200):
     """What is drawn at a pixel of the screenshot, and the trace of its colour, as a Trace with the lines of both."""
     contents = Contents(capture)
     lines = []

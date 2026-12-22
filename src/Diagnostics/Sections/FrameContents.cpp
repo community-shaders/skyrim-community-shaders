@@ -231,19 +231,18 @@ namespace Diagnostics::Sections
 			return a_pass == Anchor::kComposite || a_pass == kScreenshotPass || std::ranges::any_of(Anchor::Clients(), [&](const auto& a_client) { return a_client->WantsInputs(a_pass); });
 		}
 
-		/** @brief A pass's name without its numbers: the halves of a history pair and the instances of a pass take turns. */
+		/** @brief A pass's name with its lone 0s and 1s as one: the halves of a history pair take turns. */
 		std::string FamilyOf(std::string_view a_pass)
 		{
-			std::string family;
-			for (const char c : a_pass)
-				if (c < '0' || c > '9')
-					family += c;
-				else if (!family.ends_with('*'))
-					family += '*';
+			const auto digit = [&](std::size_t a_at) { return a_at < a_pass.size() && a_pass[a_at] >= '0' && a_pass[a_at] <= '9'; };
+			std::string family(a_pass);
+			for (std::size_t i = 0; i < family.size(); ++i)
+				if (family[i] == '1' && !digit(i + 1) && !(i && digit(i - 1)))
+					family[i] = '0';
 			return family;
 		}
 
-		/** @brief Which passes had no pass of their family run in a_played, the frame of frame/. Null without that frame. */
+		/** @brief Which passes did not run in a_played, the frame of frame/, nor the other half of their pair. Null without that frame. */
 		std::function<bool(std::string_view)> IdleSince(const Contents::FrameRecord* a_played)
 		{
 			if (!a_played || a_played->ran.empty())

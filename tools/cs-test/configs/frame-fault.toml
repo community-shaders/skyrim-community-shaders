@@ -1,12 +1,11 @@
-# The capture's reader on a fault put into one pass on purpose: SSGI writes NaN as its ambient occlusion (CS_TEST_SSGI_FAULT), and the
-# trace of the screenshot's middle pixel must end in that pass and nowhere else. With --set env.CS_TEST_SSGI_FAULT=constant
-# --set expect.capture_trace.starts_in= the fault is a wrong constant, which no value gives away: the trace must still pass through SSGI.
+# The capture's reader on a fault put into one pass on purpose: the vignette's power is NaN (CS_TEST_PASS_FAULT). The final image's format
+# holds no NaN, and the trace of the screenshot's middle pixel must end in that pass and nowhere else.
 # Compose it: native-vulkan+frame-fault, native-d3d12+frame-fault.
 extends = ["surface-capture"]
 
 [env]
-CS_TEST_SSGI_FAULT = "nan"
+CS_TEST_PASS_FAULT = "vignette-nan"
 
 [expect.capture_trace]
-through = "cs.ssgi.*"
-starts_in = "cs.ssgi.*"
+through = "cs.pp.vignette.*"
+starts_in = "cs.pp.vignette.*"

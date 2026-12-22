@@ -289,14 +289,17 @@ def test_small_floats():
 NAN = float("nan")
 
 
-def anchor(tmp_path, noise=NAN, light=(NAN, 1.0), push=()):
+def anchor(tmp_path, noise=NAN, light=(NAN, 1.0), push=(), square=False, block=()):
     """An anchor frame of 2x1 textures: cs.noise writes Noise, cs.light reads it and writes Light, cs.blit reads that and writes Final, cs.gate did not run,
-    cs.sprite writes Final and changes nothing, and the screenshot copies it. Everything is copied in full."""
+    cs.sprite writes Final and changes nothing, and the screenshot copies it. Everything is copied in full. square: Noise is 2x2, no picture of the
+    screen, and has a reduced copy with its NaN in the last cell. block: the words of a host-written block named like cs.light."""
     names = ["Noise", "Light", "Final"]
     passes = [("cs.noise", [], [0]), ("cs.light", [0], [1]), ("cs.blit", [1], [2]), ("cs.gate", [1], [2]), ("cs.sprite", [], [2]), ("cs.screenshot.copy", [2], [])]
     data = copy.deepcopy(GOOD)
     data["resources"] = [{"id": f"{i}:1", "name": name, "type": "texture2d", "format": "R32_Float", "width": 2, "height": 1, "depthOrLayers": 1, "mips": 1, "memory": "device"}
         for i, name in enumerate(names)]
+    if square:
+        data["resources"][0]["height"] = 2
     data["recordings"] = [recording(11, [(name, [{"op": "push", "set": 0, "binding": 0, "offset": 0, "words": list(push) if name == "cs.noise" else []}, dispatch(1, 1)])
         for name, _, _ in passes])]
     data["submissions"] = [data["submissions"][0], submit(2, 11, 40)]
@@ -313,9 +316,18 @@ def anchor(tmp_path, noise=NAN, light=(NAN, 1.0), push=()):
             rows.append({"kind": "copy", "epoch": 7, "batch": 0, "pass": index, "what": "full", "resource": f"{resource}:1", "name": names[resource], "format": "R32_Float",
                 "width": 2, "height": 1, "mip": 0, "slice": 0, "rowPitch": 8, "rows": 1, "offset": len(blob), "bytes": 8})
             blob += struct.pack("<2f", *values)
+        if square and resource == 0:
+            rows[-1] = {**rows[-1], "what": "reduced", "height": 2, "gridWidth": 2, "gridHeight": 2, "min": [0, 0, 0, 1], "max": [1, 0, 0, 1], "nan": 1, "inf": 0, "texels": 4,
+                "offset": len(blob), "bytes": 32}
+            blob += struct.pack("<16e", *[0] * 12, noise, 0, 0, 1)
     with zipfile.ZipFile(path, "a") as archive:
         for name in [n for n in archive.namelist() if "/frame/" in n]:
-            archive.writestr(name.replace("/frame/", "/frame/b/"), archive.read(name))
+            text = archive.read(name)
+            if block and name.endswith("values.jsonl"):
+                text = json.dumps({"ticket": 1, "epoch": 7, "block": "cs.light.latch", "stride": 256, "at": 0, "bytes": 4 * len(block)}).encode()
+            if block and name.endswith("values.bin"):
+                text = struct.pack(f"<{len(block)}I", *block)
+            archive.writestr(name.replace("/frame/", "/frame/b/"), text)
         archive.writestr("CS-Capture-1/frame/contents.jsonl", "\n".join(json.dumps(row) for row in rows))
         archive.writestr("CS-Capture-1/frame/contents.bin", blob)
         picture = {"width": 4, "height": 2, "drawnWidth": 1, "drawnHeight": 1}
@@ -352,6 +364,21 @@ def test_trace_ends_where_the_inputs_are_good(tmp_path):
 def test_trace_names_the_processor(tmp_path):
     origins, _ = traced(anchor(tmp_path, push=[0x7FC00000]), "Final", 0)
     assert origins[0].cpu == ["push constant word 0"]
+
+
+def test_trace_follows_a_nan_through_another_shape(tmp_path):
+    origins, lines = traced(anchor(tmp_path, square=True), "Final", 0)
+    assert [o.step.name for o in origins] == ["cs.noise"]
+    assert any("reads Noise at 1,1: nan" in line for line in lines)
+
+
+def test_a_block_of_the_family_is_blamed_only_without_another_origin(tmp_path):
+    nan = [0, 0x7FC00000]
+    for name, options, expected in (("a", {}, "cs.noise"), ("b", {"square": True}, "cs.noise"), ("c", {"noise": 0.5}, "cs.light")):
+        (tmp_path / name).mkdir()
+        origins, lines = traced(anchor(tmp_path / name, block=nan, **options), "Final", 0)
+        assert [o.step.name for o in origins] == [expected]
+        assert any("the processor gave it NaN: cs.light.latch word 1" in line for line in lines)
 
 
 def test_trace_of_a_good_texel_lists_its_values(tmp_path):

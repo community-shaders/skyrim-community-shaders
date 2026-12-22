@@ -824,10 +824,7 @@ ScreenSpaceGI::SSGICB ScreenSpaceGI::BuildConstants(float2 a_texDim, std::option
 		data.GIStrength = settings.GIStrength;
 #if !defined(CS_RELEASE_PROFILE)
 		// What a capture's reader must trace the final image back to.
-		static const auto fault = Switches::Value("CS_TEST_SSGI_FAULT");
-		if (fault == "nan")
-			data.AOPower = std::numeric_limits<float>::quiet_NaN();
-		else if (fault == "constant")
+		if (static const bool fault = Switches::Value("CS_TEST_PASS_FAULT") == "ssgi-constant"; fault)
 			data.AOPower = 64.0f;
 #endif
 

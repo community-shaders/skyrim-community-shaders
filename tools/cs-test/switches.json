@@ -2303,6 +2303,16 @@
 			"description": "1: a stand-in for a plugin that draws under a menu's movie: it hooks the main menu's PostDisplay through a stub in no module and draws full-screen magenta before the movie, which must show over it (not in Release)"
 		},
 		{
+			"name": "CS_TEST_PASS_FAULT",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "a wrong constant for one pass, which capture.py trace must reach from the final image: vignette-nan (its power is NaN) or ssgi-constant (its ambient occlusion's exponent is 64). Not in Release"
+		},
+		{
 			"name": "CS_TEST_PIN_COMPOSITE_SIZE",
 			"key": "",
 			"type": "bool",
@@ -2321,16 +2331,6 @@
 			"kind": "test",
 			"family": "cs",
 			"description": "1: the ray scene's probe gives rays in the world's coordinates, so its check must fail"
-		},
-		{
-			"name": "CS_TEST_SSGI_FAULT",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "nan or constant: the ambient occlusion's exponent is NaN or 64, the fault capture.py trace must reach from the final image (not in Release)"
 		},
 		{
 			"name": "CS_TEST_UNFOCUSED",
