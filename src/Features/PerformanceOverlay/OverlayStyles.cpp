@@ -1,6 +1,6 @@
 /**
  * @file OverlayStyles.cpp
- * @brief The performance overlay's non-Classic visual styles.
+ * @brief The performance overlay's visual styles: the Classic layout's sections and the other presets.
  *
  * Every style reads the metrics PerformanceOverlay::UpdateGraphValues keeps (smoothed FPS and frametime,
  * Avg / 1% low / min / max over the rolling window, frame history) plus VRAM and draw calls; only the
@@ -13,6 +13,7 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Menu/ProfilingRenderer.h"
+#include "Profiler.h"
 #include "State.h"
 #include "Utils/UI.h"
 
@@ -176,8 +177,35 @@ namespace
 		float targetMs = 0.0f;   ///< Horizontal reference line; 0 or out of range hides it
 		float stutterMs = 0.0f;  ///< Columns above this are drawn in the stutter colour; 0 disables
 		float lineThickness = 1.0f;
-		bool filled = true;  ///< Shades the area under the line
+		bool filled = true;      ///< Shades the area under the line
+		bool fpsGuides = false;  ///< Labelled reference lines at kGuideFps that fall inside the range
 	};
+
+	/** @brief Frame rates the graph's reference lines mark when GraphOptions::fpsGuides is set. */
+	constexpr float kGuideFps[] = { 30.0f, 60.0f, 120.0f };
+
+	/** @brief Draws the reference lines for kGuideFps below yMaxMs, each labelled at its right end. */
+	void DrawFpsGuides(ImDrawList* drawList, ImVec2 p0, ImVec2 p1, float yMaxMs)
+	{
+		ImFont* font = ImGui::GetFont();
+		const float labelSize = ImGui::GetFontSize() * 0.75f;
+		const float inset = ImGui::GetFontSize() * 0.25f;
+		const ImU32 lineColor = ImGui::GetColorU32(ImGuiCol_Separator, 0.6f);
+		const ImU32 labelColor = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+		for (const float fps : kGuideFps) {
+			const float ms = 1000.0f / fps;
+			if (ms >= yMaxMs)
+				continue;
+			const float y = std::floor(p1.y - (ms / yMaxMs) * (p1.y - p0.y)) + 0.5f;
+			// Skip a line whose label would not fit above it
+			if (y - labelSize < p0.y)
+				continue;
+			drawList->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), lineColor);
+			const std::string label = std::format("{:.0f} {}", fps, kUnitFps);
+			const ImVec2 labelExtent = font->CalcTextSizeA(labelSize, FLT_MAX, 0.0f, label.c_str());
+			drawList->AddText(font, labelSize, ImVec2(p1.x - labelExtent.x - inset, y - labelExtent.y), labelColor, label.c_str());
+		}
+	}
 
 	/**
 	 * @brief Draws frame history from 0 to yMaxMs, oldest on the left. Each pixel column shows the slowest
@@ -198,6 +226,8 @@ namespace
 		}
 
 		const auto toY = [&](float ms) { return p1.y - std::clamp(ms / yMaxMs, 0.0f, 1.0f) * size.y; };
+		if (options.fpsGuides)
+			DrawFpsGuides(drawList, p0, p1, yMaxMs);
 		if (options.targetMs > 0.0f && options.targetMs < yMaxMs) {
 			const float y = std::floor(toY(options.targetMs)) + 0.5f;
 			drawList->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), ImGui::GetColorU32(options.target));
@@ -257,6 +287,43 @@ namespace
 		const float filled = size.x * std::clamp(fraction, 0.0f, 1.0f);
 		if (filled > 0.0f)
 			drawList->AddRectFilled(p0, ImVec2(p0.x + filled, p1.y), ImGui::GetColorU32(color), rounding);
+	}
+
+	/** @brief Colour of a VRAM bar: the base colour, then warning from 85% of the budget and error from 95%. */
+	ImVec4 VRAMColor(float fraction, const ImVec4& base)
+	{
+		const auto& status = globals::menu->GetTheme().StatusPalette;
+		return fraction >= 0.95f ? status.Error : fraction >= 0.85f ? status.Warning :
+		                                                              base;
+	}
+
+	/**
+	 * @brief Classic section heading: a dim label, a hairline to the right edge of the content width, and an
+	 * optional dim readout right-aligned at the end of the line.
+	 * @param gapAbove Leaves a little room above, for every heading but the first.
+	 */
+	void SectionHeading(const char* label, float width, const std::string& readout, bool gapAbove)
+	{
+		const float fontSize = ImGui::GetFontSize();
+		if (gapAbove)
+			ImGui::Dummy(ImVec2(0.0f, fontSize * 0.3f));
+		const float x0 = ImGui::GetCursorPosX();
+		const ImVec2 start = ImGui::GetCursorScreenPos();
+		ImGui::TextDisabled("%s", label);
+		float lineEnd = start.x + width;
+		if (!readout.empty()) {
+			const float readoutWidth = ImGui::CalcTextSize(readout.c_str()).x;
+			ImGui::SameLine(x0 + width - readoutWidth, 0.0f);
+			ImGui::TextDisabled("%s", readout.c_str());
+			lineEnd -= readoutWidth;
+		}
+		const float gap = fontSize * 0.5f;
+		const float lineStart = start.x + ImGui::CalcTextSize(label).x + gap;
+		lineEnd -= readout.empty() ? 0.0f : gap;
+		if (lineEnd > lineStart) {
+			const float y = std::floor(start.y + ImGui::GetTextLineHeight() * 0.5f) + 0.5f;
+			ImGui::GetWindowDrawList()->AddLine(ImVec2(lineStart, y), ImVec2(lineEnd, y), ImGui::GetColorU32(ImGuiCol_Separator));
+		}
 	}
 
 	/** @brief A frame history to graph, with the smoothed frametime and range that go with it. */
@@ -390,6 +457,125 @@ void PerformanceOverlay::DrawStyledOverlay()
 	ImGui::End();
 	ImGui::PopStyleVar(4);  // WindowMinSize, WindowPadding, WindowRounding, WindowBorderSize
 	ImGui::PopStyleColor();
+}
+
+void PerformanceOverlay::DrawClassicStyle(const std::vector<DrawCallRow>& mainRows, const std::vector<DrawCallRow>& summaryRows)
+{
+	const float scale = Util::GetUIScale();
+	const bool fg = state.isFrameGenerationActive;
+	const ImVec4 textColor = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+	const ImVec4 dimColor = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+	const float fontSize = ImGui::GetFontSize();
+
+	// Fixed content width that every section fills, so changing numbers never resize the window
+	float baseWidth = Settings::kClassicBaseWidth;
+	if (settings.ShowDrawCalls || settings.ShowCSPasses)
+		baseWidth = Settings::kDrawCallsTableWidth;
+	if (settings.ShowDrawCalls && !testData.empty())
+		baseWidth = Settings::kDrawCallsTestTableWidth;
+	const float width = baseWidth * scale * settings.TextSize;
+	const float x0 = ImGui::GetCursorPosX();
+	ImGui::Dummy(ImVec2(width, 0.0f));
+
+	bool firstSection = true;
+	const auto heading = [&](const char* label, const std::string& readout) {
+		SectionHeading(label, width, readout, !firstSection);
+		firstSection = false;
+	};
+
+	if (settings.ShowFPS) {
+		firstSection = false;
+
+		// Large frame rate, right-aligned in a fixed slot so its unit doesn't move as digits change
+		ImGui::SetWindowFontScale(settings.TextSize * 1.9f);
+		const std::string fpsText = std::format("{:.1f}", state.smoothFps);
+		const float slot = ImGui::CalcTextSize("000.0").x;  // i18n-ignore: width template
+		ImGui::SetCursorPosX(x0 + std::max(0.0f, slot - ImGui::CalcTextSize(fpsText.c_str()).x));
+		ImGui::TextColored(textColor, "%s", fpsText.c_str());
+		const float baseline = ImGui::GetItemRectMax().y - ImGui::GetFontSize() * 0.12f;
+		ImGui::SetWindowFontScale(settings.TextSize);
+
+		// Unit after the number and the frametime at the right edge, both on the number's baseline
+		const float smallTop = baseline - ImGui::GetTextLineHeight();
+		ImGui::SameLine(0.0f, fontSize * 0.35f);
+		ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, smallTop));
+		ImGui::TextColored(dimColor, "%s", fg ? T(TKEY("classic_raw_fps"), "Raw FPS") : kUnitFps);
+		const std::string msText = std::format("{:.2f} {}", state.smoothFrameTimeMs, kUnitMs);
+		ImGui::SameLine(x0 + width - ImGui::CalcTextSize(msText.c_str()).x, 0.0f);
+		ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, smallTop));
+		ImGui::TextColored(textColor, "%s", msText.c_str());
+
+		// Avg and 1% low over the rolling window, then the generated frame rate
+		const auto stat = [&](const char* label, const std::string& value, bool first) {
+			if (!first)
+				ImGui::SameLine(0.0f, fontSize);
+			ImGui::TextColored(dimColor, "%s", label);
+			ImGui::SameLine(0.0f, fontSize * 0.3f);
+			ImGui::TextColored(textColor, "%s", value.c_str());
+		};
+		ImGui::BeginGroup();
+		stat(T(TKEY("classic_avg"), "Avg"), FormatOrDash(state.avgFps, 1), true);
+		stat(T(TKEY("classic_one_percent_low"), "1% Low"), FormatOrDash(state.onePercentLowFps, 1), false);
+		ImGui::EndGroup();
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("%s", T(TKEY("avg_fps_tooltip"), "Average FPS (frames / time) and 1% low (FPS of the 99th percentile frame time) over the last 5 seconds."));
+		if (fg) {
+			stat(T(TKEY("classic_post_fg"), "Post-FG"), std::format("{:.1f} {}", state.postFGSmoothFps, kUnitFps), true);
+			ImGui::SameLine(0.0f, fontSize * 0.3f);
+			ImGui::TextColored(dimColor, "%s", std::format("({:.2f} {})", state.postFGSmoothFrameTimeMs, kUnitMs).c_str());
+		}
+
+		for (const GraphSource& source : GetGraphSources(*this, false)) {
+			ImGui::Dummy(ImVec2(0.0f, fontSize * 0.2f));
+			const char* graphLabel = !fg           ? T(TKEY("classic_frametime"), "Frametime") :
+			                         source.postFG ? T(TKEY("classic_frametime_post_fg"), "Post-FG frametime (calculated)") :
+			                                         T(TKEY("classic_frametime_pre_fg"), "Pre-FG frametime");
+			ImGui::TextColored(dimColor, "%s", graphLabel);
+			// Slowest frame of the rolling window, which is what a spike on the graph reads as
+			const float worstMs = state.windowMaxFrameTimeMs / (source.postFG ? Settings::kFrameGenerationMultiplier : 1.0f);
+			if (worstMs > 0.0f) {
+				const std::string worst = I18n::GetSingleton()->Format(TKEY("classic_graph_worst"), { { "ms", std::format("{:.1f}", worstMs) } }, "worst {ms} ms");
+				ImGui::SameLine(x0 + width - ImGui::CalcTextSize(worst.c_str()).x, 0.0f);
+				ImGui::TextColored(dimColor, "%s", worst.c_str());
+			}
+
+			const ImVec4 line = source.postFG ? ImVec4(0.35f, 0.65f, 1.0f, 1.0f) : globals::menu->GetTheme().StatusPalette.SuccessColor;
+			GraphOptions options;
+			options.line = line;
+			options.fill = ImVec4(line.x, line.y, line.z, 0.15f);
+			options.frame = ImGui::GetStyleColorVec4(ImGuiCol_Border);
+			options.lineThickness = std::max(1.0f, 1.25f * scale);
+			options.fpsGuides = true;
+			ImGui::SetCursorPosX(x0);
+			DrawFrameTimeGraph(*source.history, ImVec2(width, fontSize * 3.2f), source.yMaxMs, options);
+		}
+	}
+
+	if (settings.ShowDrawCalls) {
+		heading(T(TKEY("classic_draw_calls"), "Draw Calls"), "");
+		ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(Settings::kClassicCellPadding.x * scale, Settings::kClassicCellPadding.y * scale));
+		DrawDrawCallsTable(mainRows, summaryRows);
+		ImGui::PopStyleVar();  // CellPadding
+	}
+
+	if (settings.ShowCSPasses) {
+		globals::profiler->KeepActive();
+		const float passesMs = globals::profiler->GetTotalTimeMs();
+		heading(T(TKEY("classic_render_passes"), "Render Passes"), passesMs > 0.0f ? std::format("{:.2f} {}", passesMs, kUnitMs) : std::string());
+		ProfilingRenderer::RenderOverlayGraph();
+	}
+
+	if (settings.ShowVRAM && globals::menu->GetDXGIAdapter3()) {
+		if (auto vram = QueryVRAM()) {
+			const float fraction = vram->usedGB / vram->budgetGB;
+			heading(T(TKEY("classic_vram"), "VRAM"), std::format("{:.2f} / {:.2f} {}  ({:.0f}%)", vram->usedGB, vram->budgetGB, kUnitGB, fraction * 100.0f));
+			ImGui::SetCursorPosX(x0);
+			DrawUsageBar(ImVec2(width, std::max(3.0f, fontSize * 0.3f)), fraction, VRAMColor(fraction, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark)));
+		} else {
+			heading(T(TKEY("classic_vram"), "VRAM"), "");
+			ImGui::TextDisabled("%s", T(TKEY("vram_not_available"), "VRAM Usage: Not available"));
+		}
+	}
 }
 
 void PerformanceOverlay::DrawOSDStyle()
