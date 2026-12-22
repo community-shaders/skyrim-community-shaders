@@ -63,6 +63,11 @@ float2 ClipToUV(float4 clip)
 	return float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
 }
 
+bool OffScreen(float2 uv)
+{
+	return any(uv < 0.0) || any(uv > 1.0);
+}
+
 // 4x4 Bayer index, 0-15.
 uint BayerIndex(uint2 pixel)
 {
@@ -154,10 +159,12 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	{
 		float4 segmentEnd = RayPoint(clipStart, clipEnd, float(i + 1u) / float(segments));
 		float2 startUV = ClipToUV(segmentStart);
-		if (segmentEnd.w <= 0.0 || any(startUV < 0.0) || any(startUV > 1.0))
+		float2 endUV = ClipToUV(segmentEnd);
+		// The first segment may start off screen: the origin is in front of the receiver, which moves it outward.
+		if (segmentEnd.w <= 0.0 || (OffScreen(startUV) && (i > 0 || OffScreen(endUV))))
 			break;
 		float2 startPixel = startUV * RenderSize();
-		float2 endPixel = ClipToUV(segmentEnd) * RenderSize();
+		float2 endPixel = endUV * RenderSize();
 		float2 extent = abs(endPixel - startPixel);
 		float extentPixels = max(extent.x, extent.y);
 
@@ -187,8 +194,11 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 			float t = (float(i) + (float(k) + noise) / float(steps)) / float(segments);
 			float4 clip = RayPoint(clipStart, clipEnd, t);
 			float2 uv = ClipToUV(clip);
-			if (any(uv < 0.0) || any(uv > 1.0))
+			if (OffScreen(uv)) {
+				if (i == 0)
+					continue;
 				return 0.0;
+			}
 			float sceneZ = SharedData::GetScreenDepth(DepthTexture.Load(int3(uv * RenderSize(), 0)));
 			float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
 			// Occluder thickness grows with view depth, as depth precision drops (64 units at 512), and along the ray, which
