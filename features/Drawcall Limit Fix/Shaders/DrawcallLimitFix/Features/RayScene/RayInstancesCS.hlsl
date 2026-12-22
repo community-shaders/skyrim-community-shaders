@@ -25,7 +25,7 @@ cbuffer InstanceConstants : register(b0)
 	uint FrameIndex;  // RWStructuredBuffer<uint>: FrameRow in RayStructures.h
 	float3 InstanceAnchor;
 	uint ObjectCount;
-	uint Stamp;
+	uint StampOrSeeds;     // Begin: the run's stamp. Otherwise StructuredBuffer<FadeRootStatic>, two per root, or 0
 	uint Begin;            // 1: write the frame row, 0: write the instances
 	uint MeshesIndex;      // StructuredBuffer<Mesh>, by geometry
 	uint ObjectsOutIndex;  // RWStructuredBuffer<RaySceneObject>, by object slot
@@ -144,22 +144,41 @@ static const uint kMaterialRowHeader = 768;
 static const uint kMaterialRowTextures = kMaterialRowHeader + 16;
 static const uint kMaterialRowSamplers = kMaterialRowHeader + 80;
 
-// Whether an object faded out. a_fading: it is drawn in part, so the depth pass leaves it to the forward pass.
+// A root's state, or the seed that decides its first frame in view (BuildDrawsCS.hlsl, RootState).
+FadeNodeState RootState(uint a_root, FadeRootStatic a_row)
+{
+	StructuredBuffer<FadeNodeState> states = ResourceDescriptorHeap[FadeStatesIndex];
+	const FadeNodeState state = states[a_root];
+	if (state.Generation == a_row.Generation)
+		return state;
+	if (StampOrSeeds != 0) {
+		StructuredBuffer<FadeRootStatic> seeds = ResourceDescriptorHeap[StampOrSeeds];
+		uint count, stride;
+		seeds.GetDimensions(count, stride);
+		const uint at = 2u * a_root + ((a_row.Bits & (1u << 23)) != 0u ? 1u : 0u);
+		if (at < count && seeds[at].Generation == a_row.Generation)
+			return seeds[at].Initial;
+	}
+	return a_row.Initial;
+}
+
+// Whether an object faded out. Mirrors BuildDrawsCS.hlsl's RootDecides, but for one case: a root that was never in view and is at fade 0
+// stays, because it would fade in only when the camera sees it, and a ray may see it before. a_fading: it is drawn in part, so the depth pass leaves it to the forward pass.
 bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 {
 	a_fading = (a_row.Geometry & kFading) != 0;
 	if (a_row.FadeRoot != 0xFFFFFFFFu && FadeRootsIndex != 0 && FadeStatesIndex != 0) {
 		StructuredBuffer<FadeRootStatic> roots = ResourceDescriptorHeap[FadeRootsIndex];
-		StructuredBuffer<FadeNodeState> states = ResourceDescriptorHeap[FadeStatesIndex];
 		const FadeRootStatic root = roots[a_row.FadeRoot];
-		const FadeNodeState state = states[a_row.FadeRoot];
 		if (root.Generation != 0) {
-			if (state.Generation == root.Generation && (state.Verdict & kFadeVerdictServiced)) {
+			const FadeNodeState state = RootState(a_row.FadeRoot, root);
+			if (state.Verdict & kFadeVerdictServiced) {
 				a_fading = a_fading || state.CurrentFade < 1.0f;
 				return (state.Verdict & kFadeVerdictDrawn) == 0;
 			}
-			// The engine hides a root this way, whatever its distance: object LOD that loaded cells cover.
-			if (root.FadeAmount == 0.0f)
+			// The engine hides a root this way, whatever its distance: object LOD that loaded cells cover, and references that wait for their
+			// LOD to go. A root of another class, or of LOD type 6, ignores it.
+			if (root.FadeAmount == 0.0f && (root.Bits & 3u) != 3u && ((state.Levels >> 8) & 0xFu) != 6u)
 				return true;
 		}
 	}
@@ -177,7 +196,7 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 			frame[1] = asuint(Anchor.y);
 			frame[2] = asuint(Anchor.z);
 			frame[3] = ObjectCount;
-			frame[4] = Stamp;
+			frame[4] = StampOrSeeds;
 			frame[8] = TlasOrShading;
 			frame[9] = ObjectsIndex;
 			frame[11] = RangesIndex;

@@ -34,7 +34,7 @@ namespace DCLF::Features::RayScene
 			std::uint32_t frame = 0;
 			float instanceAnchor[3] = {};
 			std::uint32_t objectCount = 0;
-			std::uint32_t stamp = 0;
+			std::uint32_t stampOrSeeds = 0;
 			std::uint32_t begin = 0;  // 1: write the frame row, 0: write the instances
 			std::uint32_t meshes = 0, objectsOut = 0;
 			RenderGraph::BufferRef materialRows, animatedRows;
@@ -289,7 +289,7 @@ namespace DCLF::Features::RayScene
 				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
 				if (!run)
 					return;
-				InstanceConstants constants{ .rows = a_recording.Index(a_bindings.rows), .addresses = a_recording.Index(a_bindings.addresses), .placements = run->placementsIndex, .instances = a_recording.Index(a_bindings.instances), .frame = a_recording.Index(a_bindings.frame), .objectCount = run->objectCount, .stamp = run->stamp, .begin = 1 };
+				InstanceConstants constants{ .rows = a_recording.Index(a_bindings.rows), .addresses = a_recording.Index(a_bindings.addresses), .placements = run->placementsIndex, .instances = a_recording.Index(a_bindings.instances), .frame = a_recording.Index(a_bindings.frame), .objectCount = run->objectCount, .stampOrSeeds = run->stamp, .begin = 1 };
 				constants.meshes = a_recording.Index(a_bindings.meshes);
 				constants.objectsOut = a_recording.Index(a_bindings.objects);
 				constants.materialRows = run->materialRows;
@@ -312,6 +312,7 @@ namespace DCLF::Features::RayScene
 				Barrier(a_recording.Commands());
 				constants.begin = 0;
 				constants.topOrShading = run->shadingIndex;
+				constants.stampOrSeeds = run->fadeSeedsIndex;
 				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, (run->objectCount + kInstanceGroup - 1) / kInstanceGroup);
 			}
 		};

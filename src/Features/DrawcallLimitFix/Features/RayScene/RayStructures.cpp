@@ -975,6 +975,21 @@ namespace DCLF::Features::RayScene
 			resources->checks.Store(org::host::CurrentRun(*host), std::shared_ptr<const Check>(std::move(check)));
 		}
 
+		/** @brief Grass and tree LOD: their structures, and their instances in what a_slots leaves after the object slots. */
+		void PlanMeshSets(const Api::CommitContext& a_commit, const Resources& a_resources, World& a_world, const std::shared_ptr<Run>& a_run, std::uint32_t a_slots, std::vector<std::shared_ptr<const GeometryInputs>>& a_inputs)
+		{
+			World::Release release{ .stamp = g.stamp };
+			const MeshSet::Planning planning{ a_commit, a_resources, a_run, g.completed->load(std::memory_order_acquire), release.structures, a_inputs };
+			std::uint32_t room = a_slots - std::min(a_slots, a_run->objectCount);
+			if (MostGrass()) {
+				PlanGrass(a_world.grass, planning, room);
+				room -= std::max(a_run->grass.most, a_run->grass.buckets);
+			}
+			PlanTreeLod(a_world.treeLod, planning, room);
+			if (!release.structures.empty())
+				a_world.releases.push_back(std::move(release));
+		}
+
 		void Commit(const Api::CommitContext& a_commit)
 		{
 			if (a_commit.kind == Api::CommitKind::Colour)
@@ -1033,6 +1048,7 @@ namespace DCLF::Features::RayScene
 			if (Draws::RootRowsCurrent(a_commit.scene)) {
 				run->fadeRootsIndex = Draws::CullBindingIndex(Api::CullBindingSlot::RootRows, a_commit.scene, a_commit.frame, a_commit.adopted);
 				run->fadeStatesIndex = Draws::CullBindingIndex(Api::CullBindingSlot::RootStates, a_commit.scene, a_commit.frame, a_commit.adopted);
+				run->fadeSeedsIndex = Draws::CullBindingIndex(Api::CullBindingSlot::RootSeeds, a_commit.scene, a_commit.frame, a_commit.adopted);
 			}
 			float fadeEye[4], treeHeight[2];
 			Extensions::RootStatesLatchGlobals(fadeEye, treeHeight);
@@ -1053,18 +1069,7 @@ namespace DCLF::Features::RayScene
 					world.bodiesEvicted = g.stamp;
 				}
 			}
-			{
-				World::Release release{ .stamp = g.stamp };
-				const MeshSet::Planning planning{ a_commit, *resources, run, g.completed->load(std::memory_order_acquire), release.structures, execution->inputs };
-				std::uint32_t room = slots - std::min(slots, run->objectCount);
-				if (MostGrass()) {
-					PlanGrass(world.grass, planning, room);
-					room -= std::max(run->grass.most, run->grass.buckets);
-				}
-				PlanTreeLod(world.treeLod, planning, room);
-				if (!release.structures.empty())
-					world.releases.push_back(std::move(release));
-			}
+			PlanMeshSets(a_commit, *resources, world, run, slots, execution->inputs);
 			world.limit = ArenaLimit() - std::max(world.bodies.PageBytes(), BodyReserve());
 			std::optional<Batch> batch;
 			Pick(a_commit, *resources, world, *run, execution->inputs, batch);

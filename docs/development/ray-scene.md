@@ -42,8 +42,9 @@ switch above it selects it (`Coordinator::SwitchSelects`), so the child that is 
 **Fades.** The instance shader makes the depth pass's decision (`FadedOut` in `RayInstancesCS.hlsl`, `StampFrustum` in `BuildDrawsCS.hlsl`):
 
 1. A fade root that was in view last frame has a verdict from `FadeStateCS`. The object is in the ray scene if the root is drawn.
+   A root that came into view this frame has the verdict of its seed, as in the depth pass.
 2. Out of view nothing steps a root, so its verdict says nothing. A root whose fade amount is 0 is hidden at any distance (object LOD that
-   loaded cells cover). Otherwise the object is in the ray scene up to its own fade-out distance from the main camera.
+   loaded cells cover, references that wait for their LOD to go). Otherwise the object is in the ray scene up to its own fade-out distance from the main camera.
 
 An object that is partly faded is there whole, because a ray has no partial cover. DCLF gives such an object a blended pipeline while it
 fades, so the registry tells it from a blended surface by a feature bit (`kFeatureFading`). The raster draws it after the opaque depth,
