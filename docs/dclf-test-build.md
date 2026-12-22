@@ -46,6 +46,38 @@ Set the mode in `CommunityShaders.env`, a text file next to `CommunityShaders.lo
 The native modes are newer and less tested than the default. If a feature you use does not work in native mode yet, the game
 stops at startup with a message that names it; remove the lines to go back. Please say which mode you used in every report.
 
+## Cards with 8 GB or 6 GB
+
+Keep Texture Streaming and VRAM Budget on, with VRAM Budget's threshold at 80%. They fit the textures to what is left: detail away
+from the camera goes first, and what is on screen stays sharp for as long as it can. Everything else has to fit by itself, so when
+memory is short, turn down what takes the most of it. Close other programs that use the graphics card too (browsers, recorders,
+launchers): the card's memory is shared with them.
+
+Where to start, with every effect on and DLSS Quality. This was measured on a larger card held to 7 GB and 5.25 GB, what an 8 GB and
+a 6 GB card have left beside Windows. 4K was not tried at these sizes:
+
+| Card | 1920x1080 | 2560x1440 |
+| --- | --- | --- |
+| 8 GB | fits | fits |
+| 6 GB | fits | shadow maps at 2048 and Physical Sky off; with everything on it runs 300 to 400 MB above the 80% |
+
+If the Texture Streaming page says "Detail held back" with more than 0 mips on screen, the settings are too high for the card.
+
+Try these from the top. The savings are measured outdoors near Whiterun with DLSS Quality, within about 30 MB:
+
+| Setting | Saves at 1440p | Saves at 1080p | What you lose |
+| --- | ---: | ---: | --- |
+| Upscaling at Quality instead of DLAA or native | 350 MB | 270 MB | some sharpness, and it is faster |
+| Upscaling at Performance instead of Quality | 200 MB | not measured | more sharpness |
+| Shadow map resolution 2048 instead of 4096 (`iShadowMapResolution` in `SkyrimPrefs.ini`) | 240 MB | 190 MB | softer, less exact shadow edges |
+| Physical Sky off | 260 MB | 220 MB | its sky and volumetric clouds |
+| Skylighting off | 140 MB | not measured | sky light and darkening under cover |
+| Dynamic Cubemaps off | 130 MB | not measured | reflections of the surroundings on shiny surfaces |
+| Terrain Shadows off | 110 MB | not measured | shadows of distant mountains |
+| Terrain Blending off | 80 MB | not measured | the soft edge between ground and objects |
+
+Screen Space GI saves nothing worth having: other effects take its memory when it is off.
+
 ## Turning it off
 
 In this build the render graph draws the world through DCLF, so DCLF cannot be switched off while playing. Its switch on the
@@ -67,7 +99,7 @@ Drawcall Limit Fix page applies at the next launch. To see whether DCLF causes a
 - **RaceMenu hand overlays can disappear after you take gloves off.** Put the gloves on and take them off again to bring them back.
 - **The world map behind a local map has no land** when you open the map indoors. The local map itself is right.
 - **Cards with 8 GB of video memory or less can run out of it**, most likely in the native modes; the frame rate then drops sharply.
-  A diagnostic capture taken while it is slow shows what filled the memory.
+  See "Cards with 8 GB or 6 GB" above. A diagnostic capture taken while it is slow shows what filled the memory.
 - **Frame generation (FSR frame generation, DLSS-G) is lightly tested** with DCLF: short runs in Whiterun and an interior, with HDR off. Please mention it in a report if you use it.
 - **Occasional crashes** are under investigation, most often during long walks through busy areas with cells loading, and at
   load. A crash log helps a lot (see below).
