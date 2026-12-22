@@ -243,6 +243,41 @@ namespace
 		Check(CaptureFolders() == 0, std::format("the cancel while {} leaves no files", a_name));
 		Check(lastResult.empty() && logCopies == 0, std::format("the cancel while {} gives no result and ends the log copy", a_name));
 	}
+
+	/** @brief Files that are already there become a zip without a window. */
+	void TestFiles()
+	{
+		lastResult.clear();
+		calls.clear();
+		const auto write = [](Writer& a_writer) { a_writer.Text("faults/crash.log", "it faulted"); };
+		Request(1.0f, true);
+		Check(StepTo(Phase::Recording, false), "a capture runs");
+		Check(!PackageFiles("last session", write), "files are not packaged while a capture runs");
+		Cancel();
+		RunWorker();
+		calls.clear();
+		Check(PackageFiles("last session", write), "files are packaged");
+		// The worker holds the packaging, and no zip shows before it is whole.
+		for (int i = 0; i < 3; ++i)
+			Present(false);
+		Check(CurrentPhase() == Phase::Packaging && lastResult.empty(), "the packaging waits for its worker");
+		for (const auto& entry : std::filesystem::directory_iterator(root))
+			Check(entry.path().extension() != ".zip", "no zip has its name before it is whole");
+		Check(StepTo(Phase::Idle), "the packaging ends");
+		Check(calls.empty(), "no section of a capture ran for the files");
+		Check(lastResult.extension() == ".zip", "the files give a zip");
+		if (lastResult.extension() == ".zip") {
+			const auto files = Unzip(lastResult);
+			Check(files.contains("faults/crash.log") && files.at("faults/crash.log") == "it faulted", "the zip holds the files");
+			Check(files.size() == 2 && files.contains("manifest.json"), "the zip holds nothing else");
+			std::filesystem::remove(lastResult);
+		}
+		Check(PackageFiles("last session", [](Writer&) { throw std::runtime_error("fault"); }), "a failing write is packaged");
+		Check(StepTo(Phase::Idle), "the failing packaging ends");
+		const auto manifest = nlohmann::json::parse(Unzip(lastResult).at("manifest.json"));
+		Check(StartsWith(manifest["sections"], "last session", "failed in Write: fault"), "the failed write is noted under its name");
+		std::filesystem::remove(lastResult);
+	}
 }
 
 int main(int a_argc, char** a_argv)
@@ -331,6 +366,8 @@ int main(int a_argc, char** a_argv)
 	Check(StepTo(Phase::Idle), "the cancel while packaging ends");
 	RunWorker();
 	Check(CaptureFolders() == 0 && lastResult.empty(), "the cancel while packaging leaves no files and no result");
+
+	TestFiles();
 
 	// A capture still works after every cancel.
 	TestFaults();

@@ -1,0 +1,15 @@
+# The first game ends while its capture's files are written: the next start packages the folder it left.
+extends = ["last-session"]
+
+[first.env]
+CS_TEST_CAPTURE_SECTIONS = "cut-write"
+
+[[first.steps]]
+at = "main-menu"
+frames = 60
+do = "capture"
+arg = "1"
+
+[expect.capture_files]
+"manifest.json" = ['"cut-off/CS-Capture-[0-9-]*": "ok']
+"logs/CommunityShaders-Last.log" = ["the game ends now: a capture's files are half written"]

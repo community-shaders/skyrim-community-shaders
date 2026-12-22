@@ -1,0 +1,19 @@
+# The first game crashes (a worker thread's access violation): the next start offers its dump and its log.
+# CrashLogger ends the process before the unhandled exception filter that writes the dump, so the run leaves it out.
+extends = ["last-session"]
+
+[game]
+mods_off = ["Crash Logger SSE AE VR - PDB support"]
+
+[first.env]
+CS_TEST_CRASH = "25"
+
+[expect]
+log = ["the last session's end: crash"]
+
+[expect.capture_sections]
+"faults/CommunityShaders.dmp" = "ok"
+
+[expect.capture_files]
+"manifest.json" = ['"end": "crash"']
+"logs/CommunityShaders-Last.log" = ["first-chance exception 0xc0000005 at .*writing 0x0", "wrote CommunityShaders.dmp"]

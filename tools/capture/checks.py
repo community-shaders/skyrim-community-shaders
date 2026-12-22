@@ -161,6 +161,23 @@ def grouped(rows, most=MOST_NAMED):
     return lines
 
 
+def history(capture, notes):
+    """What history/events.tsv tells of the time before the window and in it: the events by what they are, with their times."""
+    text = capture.bytes("history/events.tsv").decode("utf-8", "replace") if "history/events.tsv" in capture else ""
+    rows = [line.split("\t") for line in text.splitlines() if line and not line.startswith("#")][1:]
+    groups = {}
+    for row in rows:
+        if len(row) >= 5:
+            groups.setdefault((row[2], row[3]), []).append((float(row[0]), row[4]))
+    lines = []
+    for (kind, what), events in sorted(groups.items()):
+        last, detail = events[-1]
+        inside = sum(at >= 0 for at, _ in events)
+        lines.append(f"  {kind} {what}: {len(events)}, {inside} of them in the window. The last at {last:+.1f} s: {detail}")
+    if lines:
+        notes.append(("Before the window (history/events.tsv, seconds from the window's start):", lines))
+
+
 def summary(capture):
     """(whether there are findings, the lines)."""
     findings, notes, about = [], [], []
@@ -168,6 +185,12 @@ def summary(capture):
     sections = manifest.get("sections", {})
 
     about.append(f"{capture.path}: {manifest.get('seconds', '?')} s, {manifest.get('frames', '?')} frames")
+    recovered = manifest.get("recovered")
+    if recovered:
+        about[-1] = f"{capture.path}: what the session of {recovered.get('started', '?')} left, packaged by the next one"
+        rows = [f"  faults/{f['file']} ({f['of']})" for f in recovered.get("faults", [])]
+        rows += [f"  {name}: {state}" for name, state in sections.items() if name.startswith("cut-off/")]
+        findings.append((f"The session ended badly: {recovered.get('end', 'unknown')}. Its last lines are at the end of logs/CommunityShaders-Last.log.", rows))
     if not manifest:
         findings.append(("The capture has no manifest: it was cut short.", []))
 
@@ -177,6 +200,10 @@ def summary(capture):
         findings.append((f"{len(failed)} parts failed or came too late:", grouped(failed, 40)))
     if skipped:
         notes.append((f"{len(skipped)} parts were skipped:", grouped(skipped, 40)))
+
+    history(capture, notes)
+    if recovered:
+        return summary_text(about, findings, notes)
 
     pictures = capture.json("screen/surface/surface.json", {}).get("pictures", [])
     bad = [f"{p['buffer']} before {p['before']}: {p['nonFinite']} texels ({p['file']})" for p in pictures if p.get("nonFinite")]
@@ -193,7 +220,10 @@ def summary(capture):
     else:
         frame_summary(frame, findings, notes, about)
     contents_summary(capture.lines("frame/contents.jsonl"), findings, notes, about)
+    return summary_text(about, findings, notes)
 
+
+def summary_text(about, findings, notes):
     lines = list(about)
     lines.append("")
     lines.append("FINDINGS" if findings else "FINDINGS: none.")

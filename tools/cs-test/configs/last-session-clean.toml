@@ -1,0 +1,33 @@
+# The first game is closed with the console's qqq: the next start has nothing to offer, and takes an ordinary capture.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[[first.steps]]
+at = "main-menu"
+frames = 60
+do = "console"
+arg = "qqq"
+
+[[steps]]
+at = "main-menu"
+frames = 60
+do = "capture"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "capture-done"
+wait_s = 120
+do = "exit"
+
+[expect]
+reach = "main-menu"
+no_log = ["the last session's end"]
+
+[expect.capture_sections]
+"history/events.tsv" = "ok"
+"history/frames.csv" = "ok"
+"history/submissions.csv" = "ok"

@@ -49,6 +49,7 @@ namespace Diagnostics::Capture
 		Keys startKeys, endKeys;
 		bool ended = false;
 		std::vector<Running> sections;  // by stage, then order
+		std::unique_ptr<Entry> own;     // PackageFiles' section, which is not in the registry
 		Notes notes;                    // the manifest's sections; a later note under the same key replaces the earlier one
 		std::function<void()> stopLog;
 

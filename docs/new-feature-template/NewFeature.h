@@ -30,6 +30,11 @@ public:
 	virtual void DrawSettings() override;
 	/** @brief Sets the graph port up. */
 	virtual void SetupResources() override;
+	/** @brief Registers the feature's part of the diagnostic capture. */
+	virtual void PostPostLoad() override;
+
+	/** @brief Why the feature draws or not, for a diagnostic capture. Render thread. */
+	std::string DescribeState() const;
 
 	struct Settings
 	{

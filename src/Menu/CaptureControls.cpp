@@ -2,6 +2,7 @@
 
 #include "Diagnostics/Capture/Capture.h"
 #include "Diagnostics/Sections/RadeonPanel.h"
+#include "Diagnostics/Sections/Recovery.h"
 #include "FeatureListRenderer.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
@@ -20,6 +21,7 @@ namespace CaptureControls
 	namespace
 	{
 		namespace Capture = Diagnostics::Capture;
+		namespace Recovery = Diagnostics::Sections::Recovery;
 
 		int seconds = 10;
 
@@ -28,11 +30,46 @@ namespace CaptureControls
 			if (Util::Button(T("common.cancel", "Cancel")))
 				Capture::Cancel();
 		}
+
+		const char* LastSessionText(Recovery::End a_end)
+		{
+			switch (a_end) {
+			case Recovery::End::DeviceLost:
+				return T(TKEY("last_session_device"), "In the last session the graphics device was lost.");
+			case Recovery::End::Hang:
+				return T(TKEY("last_session_hang"), "In the last session the game stopped responding.");
+			case Recovery::End::Crash:
+				return T(TKEY("last_session_crash"), "The last session crashed.");
+			case Recovery::End::CutOff:
+				return T(TKEY("last_session_cut_off"), "The last session ended before a diagnostic capture was written.");
+			default:
+				return T(TKEY("last_session_unknown"), "The last session did not end normally.");
+			}
+		}
+
+		void DrawLastSession()
+		{
+			const auto end = Recovery::Offered();
+			if (!end)
+				return;
+			ImGui::TextWrapped("%s", LastSessionText(*end));
+			if (Util::Button(T(TKEY("last_session_package"), "Package its logs")))
+				(void)Recovery::Package();
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted(T(TKEY("last_session_tooltip"),
+					"Writes one zip to send to the developer, with that session's logs, crash and hang reports, and a capture that was cut off. "
+					"A crash dump holds small parts of the game's memory."));
+			ImGui::SameLine();
+			if (Util::Button(T(TKEY("last_session_discard"), "Discard")))
+				Recovery::Discard();
+		}
 	}
 
 	void Draw()
 	{
 		const auto status = Capture::GetStatus();
+		if (status.phase == Capture::Phase::Idle)
+			DrawLastSession();
 		switch (status.phase) {
 		case Capture::Phase::Idle:
 			{

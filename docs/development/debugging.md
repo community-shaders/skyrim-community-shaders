@@ -110,7 +110,7 @@ before the game starts. Read a run folder in this order:
 |---|---|
 | A wrong picture that stays | A `shot` step in two modes, then `shotdiff.py`; [Wrong pictures](#wrong-pictures) |
 | Something flashes for a frame or two | [Flicker](#flicker) |
-| Something is missing or wrongly placed in DCLF's drawing | `<mode>+dclf-parity` and a [diagnostic capture](./dclf-validation.md#the-diagnostic-capture) |
+| Something is missing or wrongly placed in DCLF's drawing | `<mode>+dclf-parity` and a [diagnostic capture](./diagnostic-capture.md) |
 | Wrong values on the GPU | [Looking at GPU data](#looking-at-gpu-data) |
 | Wrong order, barriers or waits in the graph | The `graph-trace` step or the [schedule window](./render-graph-schedule.md) |
 | Vulkan or D3D12 misuse suspected | `native-vulkan+core-validation`; [validation](./dclf-validation.md#the-vulkan-validation-layer) |
@@ -201,7 +201,7 @@ script that steers the game from outside races the frames.
 5. **GPU:** [Nsight Perf](./nsight-perf.md) for counters per pass on NVIDIA. On AMD take an RGP profile and read it with
    [tools/rgp](../../tools/rgp/README.md).
 6. **Uneven motion at a good frame rate:** `smooth.py`, `judder.py` and [tools/pacing](../../tools/pacing/README.md).
-   From a user, a diagnostic capture's `motion/` folder ([the bundle](./dclf-validation.md)).
+   From a user, a diagnostic capture's `motion/` folder ([the bundle](./diagnostic-capture.md#the-bundle)).
 
 Report what your change adds or saves in its own passes, hooks or jobs. A whole frame includes the engine and hides it.
 

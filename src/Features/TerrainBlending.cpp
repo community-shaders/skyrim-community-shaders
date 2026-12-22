@@ -7,6 +7,7 @@
 #include <bit>
 
 #include "Deferred.h"
+#include "Diagnostics/Capture/Helpers.h"
 #include "ExtendedMaterials.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
@@ -275,6 +276,24 @@ void TerrainBlending::UseD3D11BlendedDepth()
 void TerrainBlending::PostPostLoad()
 {
 	Hooks::Install();
+	Diagnostics::Capture::RegisterSnapshot("terrain-blending.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::terrainBlending.DescribeState(); });
+}
+
+std::string TerrainBlending::DescribeState() const
+{
+	const auto& graph = ORGTerrainBlending::Get();
+	const auto& extendedMaterials = globals::features::extendedMaterials;
+	json j;
+	j["enabledThisFrame"] = FrameEnabled();
+	j["blendsDepth"] = BlendsDepth();
+	// The terrain virtual texture replaces the depth blend.
+	j["terrainVT"] = { { "used", useTerrainVT }, { "active", extendedMaterials.loaded && extendedMaterials.TerrainVTActive() } };
+	j["onGraph"] = graph.IsActive();
+	j["graphHoldsBlend"] = graph.IsActive() && graph.Holds();
+	j["terrainDepthCleared"] = graph.IsActive() && graph.TerrainDepthCleared();
+	j["eye"] = { eyePosition.x, eyePosition.y, eyePosition.z };
+	return j.dump(1);
 }
 
 void TerrainBlending::DataLoaded()

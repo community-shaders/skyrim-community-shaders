@@ -70,7 +70,7 @@ namespace SceneRenderer::Direct
 		kRootListed = 1u << 0,  // a listed root of a seeded generation
 		kRootFading = 1u << 1,  // not fully faded in, so shadow views drop its casters
 		kRootFadedOutOfOcclusion = 1u << 2,  // the occlusion maps' kCullFadeOnVisible
-		kRootServiced = 1u << 3,  // this frame's OnVisible ran
+		kRootServiced = 1u << 3,  // OnVisible decided on it: this frame's, or its seed's
 		kRootDrawn = 1u << 4,  // ... and went on into the children
 		kRootInView = 1u << 5,  // the root's own cull test passed
 		kRootUpdated = 1u << 6,  // a verdict exists this frame

@@ -154,6 +154,14 @@ namespace DCLF::Features::ShadowMask
 	 * set is being taken. The lighting is wrong on those renders. Render thread, as the mask's draw is built.
 	 */
 	bool SunTraceDebugChannels();
+	/**
+	 * @brief Turns the map watch on or off (the test command "dclf:shadow-map-watch"). While it is on every render's mask shows both
+	 * cascades' whole maps with each flattened caster's object slot (Utility.hlsl), so a burst of kSHADOW_MASK names a caster that is
+	 * drawn wrong for one frame. Needs the sun trace. The lighting is wrong meanwhile. Any thread.
+	 */
+	void SetMapWatch(bool a_on);
+	/** @brief Whether the map watch is on. */
+	bool MapWatchOn();
 
 	/**
 	 * @brief Starts a capture's sun trace: sun.csv and one shot set into a_directory (made if missing). It replaces the switch's

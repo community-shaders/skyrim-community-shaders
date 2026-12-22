@@ -9,6 +9,8 @@
 
 #include "RenderGraphRuntimeInternal.h"
 
+#include "Diagnostics/History/History.h"
+
 const char* RenderGraphRuntime::Impl::SegmentLabel(Segment a_segment)
 {
 	// A fragment source's segment is named by its source.
@@ -315,6 +317,7 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 		// A revision-driven epoch ran more often since Present than it has published copies.
 		// Nothing was submitted or failed, so the caller falls back for this run.
 		closeSkipped();
+		Diagnostics::History::Note(Diagnostics::History::Kind::Skipped, Impl::SegmentLabel(a_segment), "every published copy was busy");
 		if (const std::uint64_t bit = std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_segment); !(impl->copiesBusyLogged & bit)) {
 			impl->copiesBusyLogged |= bit;
 			logger::info("[ORG] {} ran more than its {} published copies in one frame; runs past them fall back until the next Present", Impl::SegmentLabel(a_segment),

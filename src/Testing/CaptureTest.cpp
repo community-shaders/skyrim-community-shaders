@@ -4,6 +4,7 @@
 
 #	include "Diagnostics/Capture/Capture.h"
 #	include "Diagnostics/Capture/Section.h"
+#	include "Diagnostics/Sections/Recovery.h"
 #	include "Testing/Testing.h"
 #	include "Utils/Switches.h"
 
@@ -15,6 +16,7 @@
 #	include <charconv>
 #	include <optional>
 #	include <stdexcept>
+#	include <thread>
 
 namespace Testing::CaptureTest
 {
@@ -30,6 +32,7 @@ namespace Testing::CaptureTest
 			enum class Kind : std::uint8_t
 			{
 				Capture,
+				LastSession,
 				CancelIn,
 				CheckArmed  // the cancelled capture's folder is gone
 			};
@@ -147,11 +150,28 @@ namespace Testing::CaptureTest
 			void Write(Capture::Writer& a_writer) override
 			{
 				ThrowIn("write");
+				if (fault == "cut-write")
+					EndGame("a capture's files are half written");
+				if (fault == "cut-zip")
+					std::thread([zip = Capture::UnfinishedZip(a_writer.Folder())] {
+						std::error_code error;
+						while (std::filesystem::file_size(zip, error) < (1u << 20) || error)
+							std::this_thread::sleep_for(std::chrono::milliseconds(1));
+						EndGame("a capture's zip is half written");
+					}).detach();
 				if (fault == "large")
 					a_writer.Binary("test-large.bin", std::string(4096, 'x'));
 			}
 
 		private:
+			[[noreturn]] static void EndGame(const char* a_when)
+			{
+				logger::info("[TEST] the game ends now: {}", a_when);
+				spdlog::default_logger()->flush();
+				::TerminateProcess(::GetCurrentProcess(), 1);
+				std::abort();  // not reached
+			}
+
 			void ThrowIn(std::string_view a_call) const
 			{
 				if (fault == std::string("throw-").append(a_call))
@@ -183,6 +203,10 @@ namespace Testing::CaptureTest
 			case Order::Kind::Capture:
 				Capture::Request(a_order.seconds, true);
 				break;
+			case Order::Kind::LastSession:
+				if (!Diagnostics::Sections::Recovery::Package())
+					logger::error("[TEST] nothing of the last session to package");
+				break;
 			case Order::Kind::CheckArmed:
 				{
 					const auto left = ArmedNames();
@@ -197,6 +221,7 @@ namespace Testing::CaptureTest
 	}
 
 	void Request(float a_seconds) { Send({ .seconds = a_seconds }); }
+	void RequestLastSession() { Send({ .kind = Order::Kind::LastSession }); }
 
 	bool RequestCancelled(const std::string& a_order, std::string& a_error)
 	{
@@ -243,6 +268,7 @@ namespace Testing::CaptureTest
 	void Install() {}
 	void OnFrameEnd() {}
 	void Request(float) {}
+	void RequestLastSession() {}
 	bool RequestCancelled(const std::string&, std::string&) { return false; }
 	bool Done() { return true; }
 	bool CancelSettled() { return true; }

@@ -36,3 +36,16 @@ def test_a_capture_cut_off_fails(tmp_path):
     (tmp_path / "CS-Capture-20261221-120000.zip").write_bytes(b"PK\x03\x04 cut off")
     failures = capturesections.check_run({"capture_sections": {"frames.csv": "ok"}}, tmp_path)["failures"]
     assert len(failures) == 1 and "not whole" in failures[0]
+
+
+def test_files(tmp_path):
+    with zipfile.ZipFile(tmp_path / "CS-Capture-20261221-120000.zip", "w") as archive:
+        archive.writestr("CS-Capture-20261221-120000/manifest.json", json.dumps({"sections": {}}))
+        archive.writestr("CS-Capture-20261221-120000/history/events.tsv", "seconds\tkind\n-1.5\tbuild\n0.2\tskipped\n")
+    check = lambda files: capturesections.check_run({"capture_files": files}, tmp_path)["failures"]
+    assert check({"history/events.tsv": [r"^-[\d.]+\tbuild$", "!lost"]}) == []
+    assert "does not hold" in check({"history/events.tsv": [r"^-[\d.]+\tskipped$"]})[0]
+    assert "holds 'skipped'" in check({"history/events.tsv": ["!skipped"]})[0]
+    assert "has no" in check({"history/frames.csv": ["x"]})[0]
+    assert capturesections.check_files_expect({"a": "text"}) and capturesections.check_files_expect({"a": ["("]})
+    assert not capturesections.check_files_expect({"a": ["!(x)"]})

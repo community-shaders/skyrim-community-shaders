@@ -85,13 +85,24 @@ namespace Diagnostics::Capture
 			                       dir.filename().wstring() + L"\"";
 			STARTUPINFOW startup{ sizeof(startup) };
 			PROCESS_INFORMATION process{};
-			if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+			if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &process))
 				return std::format("tar.exe did not start (error {})", GetLastError());
+			// It ends with the game, so that nothing holds the folder and the zip at the next start.
+			const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+			JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+			limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+			if (job) {
+				SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+				AssignProcessToJobObject(job, process.hProcess);
+			}
+			ResumeThread(process.hThread);
 			const auto waited = WaitForSingleObject(process.hProcess, 120'000);
 			DWORD exitCode = 1;
 			GetExitCodeProcess(process.hProcess, &exitCode);
 			CloseHandle(process.hThread);
 			CloseHandle(process.hProcess);
+			if (job)
+				CloseHandle(job);
 			if (waited != WAIT_OBJECT_0)
 				return "tar.exe took longer than two minutes";
 			return exitCode == 0 ? std::string{} : std::format("tar.exe failed (exit code {})", exitCode);
@@ -229,6 +240,11 @@ namespace Diagnostics::Capture
 		return a_text;
 	}
 
+	std::filesystem::path UnfinishedZip(const std::filesystem::path& a_folder)
+	{
+		return a_folder.parent_path() / ("unfinished-" + a_folder.filename().string() + ".zip");
+	}
+
 	void Package(Session& a_session)
 	{
 		auto& s = a_session;
@@ -244,12 +260,20 @@ namespace Diagnostics::Capture
 		packager.RedactTheRest();
 		packager.WriteManifest({});
 		const auto zip = std::filesystem::path(s.Dir()).concat(".zip");
-		const auto zipError = Zip(s.Dir(), zip);
+		// It gets its name once it is whole: a game that ends meanwhile leaves the folder and no zip that looks finished.
+		const auto unfinished = UnfinishedZip(s.Dir());
+		auto zipError = Zip(s.Dir(), unfinished);
 		std::error_code error;
 		if (s.Cancelled()) {
-			std::filesystem::remove(zip, error);
+			std::filesystem::remove(unfinished, error);
 			return;
 		}
+		if (zipError.empty()) {
+			std::filesystem::rename(unfinished, zip, error);
+			if (error)
+				zipError = "the zip could not get its name: " + error.message();
+		} else
+			std::filesystem::remove(unfinished, error);
 		if (!zipError.empty()) {
 			s.error = zipError + "; the capture is left as a folder";
 			s.result = s.Dir();

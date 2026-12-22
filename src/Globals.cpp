@@ -8,6 +8,7 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Deferred.h"
+#include "Diagnostics/Sections/Recovery.h"
 #include "Features/AtmosphericOptics.h"
 #include "Features/CSEditor.h"
 #include "Features/CloudShadows.h"
@@ -308,6 +309,7 @@ namespace globals
 	void OnGameWindowClose()
 	{
 		game::quitGame = true;
+		Diagnostics::Sections::Recovery::Closing();
 		RenderGraph::Engine::Tripwire::Stop();
 		RenderGraph::Engine::Native::Shutdown();
 		if (shaderCache)

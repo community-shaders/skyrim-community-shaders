@@ -2,6 +2,7 @@
 
 #include "NewFeature/ORGNewFeature.h"
 
+#include "Diagnostics/Capture/Helpers.h"
 #include "I18n/I18n.h"
 
 #define I18N_KEY_PREFIX "feature.new_feature."
@@ -51,6 +52,23 @@ void NewFeature::DrawSettings()
 void NewFeature::SetupResources()
 {
 	ORGNewFeature::Get().Setup();
+}
+
+void NewFeature::PostPostLoad()
+{
+	// The capture's zip gets start/new-feature.json and end/new-feature.json.
+	Diagnostics::Capture::RegisterSnapshot("new-feature.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::newFeature.DescribeState(); });
+}
+
+std::string NewFeature::DescribeState() const
+{
+	// What the frame runs with, which can differ from the menu's value until a frame revision carries it.
+	json j;
+	j["enabledThisFrame"] = settings.Enabled.Adopted();
+	j["saturation"] = settings.Saturation.Adopted();
+	j["onGraph"] = ORGNewFeature::Get().IsActive();
+	return j.dump(1);
 }
 
 #undef I18N_KEY_PREFIX

@@ -2231,9 +2231,12 @@ namespace Testing
 				}
 				return true;
 			});
-			// "capture": [<seconds>], the menu's diagnostic capture. "telemetry": <label>|off, a BasicTelemetry session for this phase.
+			// "capture": [<seconds>]|last-session, the menu's diagnostic capture, or the last session's files packaged. "telemetry": <label>|off, a BasicTelemetry session for this phase.
 			RegisterCommand("capture", [](const std::string& a_arg, std::string&) {
-				Testing::CaptureTest::Request(a_arg.empty() ? 10.0f : std::strtof(a_arg.c_str(), nullptr));
+				if (a_arg == "last-session")
+					Testing::CaptureTest::RequestLastSession();
+				else
+					Testing::CaptureTest::Request(a_arg.empty() ? 10.0f : std::strtof(a_arg.c_str(), nullptr));
 				return true;
 			});
 			// "capture-cancel": <phase>[:<presents>] or section=<name>[:<presents>], a capture cancelled that long into the phase or the section. "capture-check", after the wait

@@ -1,0 +1,15 @@
+# The first game ends while its capture is zipped: the folder is whole, and the half zip is no zip.
+extends = ["last-session"]
+
+[first.env]
+CS_TEST_CAPTURE_SECTIONS = "cut-zip"
+
+[[first.steps]]
+at = "main-menu"
+frames = 60
+do = "capture"
+arg = "1"
+
+[expect.capture_files]
+"manifest.json" = ['"cut-off/CS-Capture-[0-9-]*": "ok']
+"logs/CommunityShaders-Last.log" = ["the game ends now: a capture's zip is half written"]

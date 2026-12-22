@@ -79,7 +79,7 @@ def write(folder, data):
             put("frame/values.jsonl", lines([{"ticket": 1, "epoch": 7, "block": "gate", "stride": 256, "at": 0, "bytes": len(data["values"])}]))
             put("frame/values.bin", data["values"])
         for name, value in data.get("more", {}).items():
-            put(name, json.dumps(value))
+            put(name, value if isinstance(value, str) else json.dumps(value))
     return path
 
 
@@ -103,6 +103,32 @@ def findings(path):
 def test_good_has_no_findings(made):
     found, text = findings(made())
     assert not found and "FINDINGS: none." in text and "amd: skipped" in text
+
+
+HISTORY = """# 3 older build events were replaced
+seconds\trender_frame\tkind\twhat\tdetail
+-12.5000\t100\tbuild\tasked\ta test: every epoch
+-11.0000\t190\tbuild\tattached\tepoch 7
+0.5000\t900\tbuild\tattached\tepoch 8
+0.7000\t912\tskipped\tscene main pass\tno execution owners
+"""
+
+
+def test_history_is_a_note(made):
+    found, text = findings(made(lambda d: d.setdefault("more", {}).__setitem__("history/events.tsv", HISTORY)))
+    assert not found
+    assert "build asked: 1, 0 of them in the window. The last at -12.5 s: a test: every epoch" in text
+    assert "build attached: 2, 1 of them in the window. The last at +0.5 s: epoch 8" in text
+
+
+def test_a_recovered_session(tmp_path):
+    folder = tmp_path / "r"
+    folder.mkdir()
+    path = write(folder, {"manifest": {"sections": {"faults/a.dmp": "ok", "cut-off/CS-Capture-2": "ok, as far as it was written"},
+        "recovered": {"end": "hang", "started": "2026-12-22 10:00:00 UTC", "faults": [{"file": "a.dmp", "of": "hang"}]}}})
+    found, text = findings(path)
+    assert found and "The session ended badly: hang." in text and "faults/a.dmp (hang)" in text and "cut-off/CS-Capture-2: ok" in text
+    assert "There is no frame/" not in text
 
 
 def test_folder_reads_like_the_zip(made, tmp_path):

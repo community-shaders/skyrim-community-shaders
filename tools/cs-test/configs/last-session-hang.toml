@@ -1,0 +1,15 @@
+# The first game's render thread stops until the watchdog has written its report, and the game is then killed, as a player would.
+extends = ["last-session"]
+
+[first]
+kill_at_log = "[HANG] wrote"
+
+[first.env]
+CS_TEST_HANG = "5"
+
+[expect]
+log = ["the last session's end: hang"]
+
+[expect.capture_files]
+"manifest.json" = ['"end": "hang"', '"faults/CommunityShaders-Hang-.*\.dmp": "ok"', '"faults/CommunityShaders-Hang-.*\.txt": "ok"']
+"logs/CommunityShaders-Last.log" = ["the render thread sleeps now"]

@@ -65,6 +65,16 @@ Set Saturation to 0 and the world turns grey. Now you have a working starting po
 | Pick shaders or passes by a setting | Put the setting in `DependsOn` and the client's key. Never put a per-frame value there |
 | Change a value every frame | Add it to the latch struct, in C++ and HLSL |
 | Draw scene objects | A view set ([view-sets.md](../development/view-sets.md)) |
+| Explain it in a bug report | Keep `DescribeState` up to date (below) |
+
+### Its part of a diagnostic capture
+
+A player's capture zip already has the settings, the log and every frame's passes. `DescribeState` adds what those can't show: the state on
+the CPU that explains what the feature decided. Good entries are why it is off, the mode it chose and what it fell back from, whether its history
+was reset, and the inputs of its constants. Leave out settings, textures and long lists.
+
+`RegisterSnapshot` runs it at the start and the end of the capture's window, on the thread you name: `Thread::Render` for what the port and the
+menu use, `Thread::Game` for engine data and what a game hook writes. It returns text. Don't keep an engine pointer in it, and don't wait.
 
 ## Rules the template already follows
 
@@ -82,4 +92,5 @@ Set Saturation to 0 and the world turns grey. Now you have a working starting po
 - [ ] It works after a resolution or upscaler change, a loading screen and a cell change.
 - [ ] Turning it off in the menu removes its effect. Settings save and load.
 - [ ] A GPU-heavy feature can be switched off by the user.
+- [ ] A diagnostic capture (Advanced, Debug) holds the feature's file, and it says why the feature is off when it is.
 - [ ] The checks in engine-rules.md, "Before you hand over a change", show nothing new.

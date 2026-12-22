@@ -124,6 +124,15 @@ seconds with the default length). In the native renderers the zip then has a `ui
 which texture each one read and whether it reached the GPU, and pictures of the menu's font and image textures. Its
 `README.txt` explains the files.
 
+A problem that lasts one frame is worth a capture too: the zip's `history` folder goes back several minutes before the click.
+
+### After a crash or a freeze
+
+Start the game again. When the last session did not close by itself, Settings, Diagnostic Capture says so and offers to package what it left:
+its logs, the crash dump or the freeze report, and a capture the crash cut off. Press "Package its logs" and send the zip. You can do that at the
+main menu, and the offer stays until you use it or press "Discard".
+A crash dump is a copy of a part of the game's memory, so the paths in it still have your user name.
+
 ## AMD GPU capture
 
 On an AMD graphics card, the "AMD GPU capture" setting under the capture button adds a file from AMD's Radeon Developer Panel to

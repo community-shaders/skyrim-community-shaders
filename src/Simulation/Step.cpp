@@ -2,6 +2,7 @@
 
 #include "Simulation/Step.h"
 
+#include "Diagnostics/Capture/Helpers.h"
 #include "RenderGraph/Fatal.h"
 #include "Simulation/Lane/Lane.h"
 #include "Simulation/Lane/Physics.h"
@@ -85,6 +86,12 @@ namespace Simulation
 		detail::g_realDelta = reinterpret_cast<float*>(REL::RelocationID(523661, 410200).address());
 		g_running = Choose();
 		const bool lane = g_running == Variant::Lane;
+		Diagnostics::Capture::RegisterSnapshot("simulation.json", Diagnostics::Capture::Thread::Game, Diagnostics::Capture::Moment::StartAndEnd,
+			[](std::string_view) {
+				if (g_running == Variant::Lane)
+					return Lane::DescribeState();
+				return json{ { "variant", "engine update" }, { "stepping", detail::UpdateStepping() }, { "seconds", FrameSeconds() }, { "steps", NpcGeneration() } }.dump(1);
+			});
 		// The menu can't be reached from a stop at load, so the message names the setting in the file.
 		const RenderGraph::FatalHint hint(fmt::format("To play {} the simulation lane, set \"Mode\" of \"Simulation Lane\" to \"{}\" under \"Advanced\" in Community Shaders' settings file.",
 			lane ? "without" : "with", lane ? "Off" : "Decoupled"));

@@ -40,6 +40,9 @@ namespace CrashDump
 		// The unhandled exception filter that was installed before ours; ours calls it after the dump.
 		LPTOP_LEVEL_EXCEPTION_FILTER previousFilter = nullptr;
 
+		// The filter that had replaced ours by KeepFilter. It may chain to ours, which then goes on to previousFilter.
+		std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> laterFilter{ nullptr };
+
 		bool IsFault(DWORD a_code)
 		{
 			return a_code == EXCEPTION_ACCESS_VIOLATION || a_code == EXCEPTION_ILLEGAL_INSTRUCTION || a_code == EXCEPTION_STACK_OVERFLOW ||
@@ -60,6 +63,18 @@ namespace CrashDump
 				return false;
 			return module == GetModuleHandleA("dxvk_d3d11.dll") || module == GetModuleHandleA("dxvk_dxgi.dll") || module == GetModuleHandleA("ntdll.dll") ||
 			       module == GetModuleHandleA("EngineFixes.dll");
+		}
+
+		/** @brief The file name of the module an address is in. */
+		std::string ModuleOf(const void* a_address)
+		{
+			HMODULE module = nullptr;
+			char path[MAX_PATH]{};
+			if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(a_address), &module) ||
+				!GetModuleFileNameA(module, path, MAX_PATH))
+				return "no module";
+			const char* slash = std::strrchr(path, '\\');
+			return slash ? slash + 1 : path;
 		}
 
 		/** @brief The faulting code as module+offset, and an access violation's kind and address, for the log. */
@@ -169,6 +184,9 @@ namespace CrashDump
 						WriteCrashDump(a_exception);
 				}
 			}
+			static std::atomic<bool> passedOn{ false };
+			if (const auto later = laterFilter.load(std::memory_order_acquire); later && !passedOn.exchange(true))
+				return later(a_exception);
 			return previousFilter ? previousFilter(a_exception) : EXCEPTION_CONTINUE_SEARCH;
 		}
 
@@ -255,6 +273,16 @@ namespace CrashDump
 		AddVectoredExceptionHandler(1, &OnFirstChance);
 		// A filter installed later (a crash logger) runs instead of this one unless it chains to it, as this one chains.
 		previousFilter = SetUnhandledExceptionFilter(&OnUnhandled);
+	}
+
+	void KeepFilter()
+	{
+		const auto current = SetUnhandledExceptionFilter(&OnUnhandled);
+		if (current == &OnUnhandled)
+			return;
+		laterFilter.store(current, std::memory_order_release);
+		logger::info("[CRASH] {} had replaced the crash handler; it is installed again and runs first",
+			current ? ModuleOf(reinterpret_cast<const void*>(current)) : "something");
 	}
 
 	bool Available() { return helper.shared != nullptr; }

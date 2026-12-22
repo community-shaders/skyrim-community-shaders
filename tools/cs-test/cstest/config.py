@@ -13,7 +13,7 @@ from .flicker import check_expect
 from .flickerscope import check_expect as check_scope_expect
 from .capturecutout import check_expect as check_cutout_expect
 from .capturedrawn import check_expect as check_capture_expect
-from .capturesections import check_expect as check_sections_expect
+from .capturesections import check_expect as check_sections_expect, check_files_expect
 from .capturetrace import check_expect as check_trace_expect
 from .holders import check_expect as check_holders_expect
 from .sched import check_limits
@@ -45,6 +45,9 @@ FIXED = {
     # game.mods_on: MO2 mods the profile leaves disabled, put on top of the enabled ones for the run only. Their plugins go into
     # the slot's plugins.txt after the profile's own, for the run only.
     # game.autoload_save: the save "autoload" loads (empty: the lab character's newest).
+    # first: a session of its own before the run's, in the same slot, for what a game finds of the one before it. It is the same game with
+    # first.env on top and first.steps for steps, and it may end in any way: by itself, or killed once its log holds first.kill_at_log.
+    # The run's checks are the second game's.
     "game": {"save": str, "cell": str, "mods_off": list, "mods_on": list, "autoload_mod": str, "autoload_save": str, "uncapped": bool,
              "data_files": list, "god_mode": bool},
     "timeouts": {"launch": int, "compile": int, "load": int, "step_wait": int},
@@ -52,13 +55,13 @@ FIXED = {
     # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py); expect.flicker_scope: the flicker-scope instances'
     # limits (flickerscope.py); expect.capture_drawn: objects the run's DCLF capture shows in view with no draw (capturedrawn.py);
     # expect.capture_cutout: alpha-tested objects its depth picture shows drawn as solid cards (capturecutout.py);
-    # expect.capture_sections: what the capture's manifest says of its sections (capturesections.py);
+    # expect.capture_sections: what the capture's manifest says of its sections, expect.capture_files: what its files hold (capturesections.py);
     # expect.capture_trace: the pass its reader must find behind a pixel (capturetrace.py);
     # expect.holders: the holder census's limits (holders.py); expect.log: texts that must each be in the run's logs, as no_log's
     # must not (runner.py).
     # All the harness's, not the game's.
     "expect": {"reach": str, "shots": list, "no_log": list, "log": list, "live_frames": int, "graph_frames": dict, "shot_refs": list, "flicker": dict,
-               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "capture_sections": dict, "capture_trace": dict, "holders": dict},
+               "sched": dict, "flicker_scope": dict, "capture_drawn": dict, "capture_cutout": dict, "capture_sections": dict, "capture_files": dict, "capture_trace": dict, "holders": dict},
     # fg.presentmon: the game's presents per second from the PresentMon service, next to the [FGTEST] lines (presentmon.py).
     "fg": {"presentmon": bool},
     # profile: CPU profiles of a window after the step "mark <profile.mark>", profile.seconds long, reduced to the render thread
@@ -86,7 +89,8 @@ WATCH_ARG = re.compile(r"[A-Za-z0-9_-]+(?::(?P<threshold>[0-9]+(?:\.[0-9]+)?))?(
 GRAPH_FRAMES_FIELDS = ("min",)
 # Tables taken as they are. saved_settings goes into the saved settings file for one run, prefs_ini into the profile's
 # SkyrimPrefs.ini and game_ini into its Skyrim.ini (harness part, not the contract).
-RAW_TABLES = ("env", "dclf_ini", "saved_settings", "prefs_ini", "game_ini")
+RAW_TABLES = ("env", "dclf_ini", "saved_settings", "prefs_ini", "game_ini", "first")
+FIRST = {"env": dict, "steps": list, "kill_at_log": str, "timeout_s": int}
 
 
 def parse_value(text):
@@ -209,6 +213,7 @@ def check_fixed(merged):
                      or check_capture_expect(merged.get("expect", {}).get("capture_drawn", {}))
                      or check_cutout_expect(merged.get("expect", {}).get("capture_cutout", {}))
                      or check_sections_expect(merged.get("expect", {}).get("capture_sections", {}))
+                     or check_files_expect(merged.get("expect", {}).get("capture_files", {}))
                      or check_trace_expect(merged.get("expect", {}).get("capture_trace", {}))
                      or check_holders_expect(merged.get("expect", {}).get("holders", {})))
     if flicker_error:
@@ -348,6 +353,24 @@ def check_steps(steps):
                 normal[optional] = step[optional]
         out.append(normal)
     return out
+
+
+def first_session(first, schema):
+    """[first] checked and complete, or {} when the config has none."""
+    if not first:
+        return {}
+    for name, value in first.items():
+        if name not in FIRST:
+            raise ConfigError(f"unknown key 'first.{name}' (known: {', '.join(FIRST)})")
+        if isinstance(value, bool) or not isinstance(value, FIRST[name]):
+            raise ConfigError(f"first.{name} takes a {FIRST[name].__name__}, not {value!r}")
+    env = {}
+    for var, value in first.get("env", {}).items():
+        if not schema.env_allowed(var):
+            raise ConfigError(f"unknown switch [first.env] {var}")
+        env[var] = "1" if value is True else "0" if value is False else str(value)
+    return {"env": env, "steps": check_steps(first.get("steps", [])), "kill_at_log": first.get("kill_at_log", ""),
+            "timeout_s": first.get("timeout_s", 180)}
 
 
 def flatten(merged, schema, name):
@@ -505,8 +528,10 @@ def flatten(merged, schema, name):
         "capture_drawn": dict(expect.get("capture_drawn", {})),
         "capture_cutout": dict(expect.get("capture_cutout", {})),
         "capture_sections": dict(expect.get("capture_sections", {})),
+        "capture_files": dict(expect.get("capture_files", {})),
         "capture_trace": dict(expect.get("capture_trace", {})),
         "holders": dict(expect.get("holders", {})),
+        "first": first_session(merged.get("first", {}), schema),
         "sched": dict(expect.get("sched", {})),
         "origin": dict(sorted(origin.items())),
     }

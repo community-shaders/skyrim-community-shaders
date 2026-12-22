@@ -259,7 +259,7 @@ namespace SceneRenderer
 		// PerTechnique (b0). c2 is unused, since records are absolute and Utility.hlsl subtracts the view's CameraPosAdjust.
 		view.viewBlock[4] = a_parabola[0] != 0.0f ? 1.0f / a_parabola[0] : 0.0f;
 		view.viewBlock[5] = a_parabola[1];
-		// c2.w: the sun trace's slot bits (SetShadowTraceBits), 0 outside a shot set.
+		// c2.w: the sun trace's slot bits (SetShadowTraceBits), 0 outside a shot set and the map watch.
 		view.viewBlock[11] = static_cast<float>(shadowTraceBits);
 		ApplyOwnCamera(view, *camera);
 		// Must come after ApplyOwnCamera.

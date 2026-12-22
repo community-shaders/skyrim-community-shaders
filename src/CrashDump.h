@@ -20,6 +20,12 @@ namespace CrashDump
 	/** @brief SKSEPlugin_Load: starts the helper and installs the crash handler. */
 	void Start();
 
+	/**
+	 * @brief kDataLoaded: installs the crash handler again if the game or another plugin replaced it after Start. The filter that did
+	 * runs after the dump.
+	 */
+	void KeepFilter();
+
 	/** @brief Whether the helper runs (it is missing, or could not start, in a broken install). */
 	bool Available();
 

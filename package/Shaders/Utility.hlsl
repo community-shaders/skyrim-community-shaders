@@ -395,7 +395,14 @@ VS_OUTPUT main(VS_INPUT input)
 	// The sun trace's shot set (SunWatch.cpp; DCLFEyeDelta.w set to 1, 2 or 3): a vertex above the near plane leaves five bits of its
 	// object's slot in its depth in place of 0: bits 0-4, 5-9 or 10-14, in 32 steps of 7/256 across 1/32 of the depth range, offset by a
 	// 32nd per mode. The mask's map thumbnails then show which object a flattened caster is.
-	if (DCLFEyeDelta.w > 0.5 && positionCS.z <= 0) {
+	// At 4 (the map watch) one render names the caster: a flattened vertex takes its whole slot, below half of the depth range, and every
+	// other depth moves to the upper half.
+	if (DCLFEyeDelta.w > 3.5) {
+		if (positionCS.z <= 0)
+			positionCS.z = ((DCLFObjectIndex & 32767) + 0.5) / 65536.0 * positionCS.w;
+		else
+			positionCS.z = 0.5 * (positionCS.z + positionCS.w);
+	} else if (DCLFEyeDelta.w > 0.5 && positionCS.z <= 0) {
 		uint traceMode = uint(DCLFEyeDelta.w + 0.5);
 		uint traceBits = (DCLFObjectIndex >> (5 * (traceMode - 1))) & 31;
 		positionCS.z = ((traceMode - 1) + (traceBits * 7 + 4) / 256.0) / 32.0 * positionCS.w;
@@ -1327,6 +1334,9 @@ PS_OUTPUT main(PS_INPUT input)
 			shadowColor.y = mapDepth;
 			shadowColor.z = saturate(0.5 + (positionLS.z - mapDepth) * 20);
 			shadowColor.w = (cascadeIndex + 1) / 8 + (positionLS.z > 1 ? 0.5 : 0);
+			// The map watch's bursts keep no alpha, and its maps' depths are codes: green takes the alpha's value.
+			if (DebugColor.x < -1.5)
+				shadowColor.y = shadowColor.w;
 		}
 #			endif
 	}
@@ -1339,8 +1349,15 @@ PS_OUTPUT main(PS_INPUT input)
 		uint thumbSlice = input.PositionCS.x >= 360 ? 1 : 0;
 		float2 thumbUv = float2(input.PositionCS.x - 360 * thumbSlice, input.PositionCS.y) / 360;
 		float thumbDepth = TexShadowMapSamplerComp.Load(int4(thumbUv * thumbSize.xy, thumbSlice, 0)).x;
-		shadowColor.y = thumbDepth;
-		shadowColor.z = frac(thumbDepth * 32);
+		if (DebugColor.x < -1.5) {
+			// The map watch: a flattened caster's slot, five bits a channel, low bits in red. Any other texel has red and blue full and
+			// its depth in green.
+			uint thumbSlot = uint(thumbDepth * 65536.0);
+			shadowColor.xyz = thumbDepth < 0.5 ? (float3(thumbSlot & 31, (thumbSlot >> 5) & 31, thumbSlot >> 10) * 8 + 4) / 255.0 : float3(1, thumbDepth * 2 - 1, 1);
+		} else {
+			shadowColor.y = thumbDepth;
+			shadowColor.z = frac(thumbDepth * 32);
+		}
 	}
 #			endif
 #		elif defined(RENDER_SHADOWMASKSPOT)

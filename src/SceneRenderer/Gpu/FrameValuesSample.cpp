@@ -1465,9 +1465,10 @@ namespace SceneRenderer
 			StallProbe::OnGroupPart(StallProbe::GroupPart::SampleJob, a_pending.dispatchNs, StallProbe::ClockNs(), snapshotId,
 				static_cast<std::uint32_t>((startNs - a_pending.dispatchNs) / 1000), 0, nullptr, StallProbe::ThreadCycles() - cycles);
 		}
-		// Engine references go to the render thread, never dropped on a worker.
-		for (auto& item : job.shadingItems)
-			if (item.property)
-				EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(item.property)));
+		// Never dropped on a worker: once the world is gone, these can be the last references, which run the engine's destructors.
+		for (auto& item : job.shadingItems) {
+			EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(item.property)));
+			EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(item.geometry)));
+		}
 	}
 }

@@ -37,6 +37,7 @@
 
 #include "Aftermath.h"
 #include "D3DX9MathUpgrade.h"
+#include "Diagnostics/Sections/Recovery.h"
 #include "DxvkLoader.h"
 #include "EngineFix.h"
 #include "Feature.h"
@@ -1788,17 +1789,21 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-#ifdef TRACY_ENABLE
 	struct Main_Update
 	{
 		static void thunk(RE::Main* a_this, float a2)
 		{
 			func(a_this, a2);
+#ifdef TRACY_ENABLE
 			FrameMark;
+#endif
+			// The main loop ends after this update. A quit from the menu or the console sends no WM_CLOSE, and the process can end without
+			// its exit handlers.
+			if (a_this->GetRuntimeData().quitGame)
+				Diagnostics::Sections::Recovery::Closing();
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
-#endif
 
 	namespace CSShadersSupport
 	{
@@ -2021,9 +2026,7 @@ namespace Hooks
 		stl::write_thunk_call<CreateCubemapRenderTarget_Reflections>(REL::RelocationID(100458, 107175).address() + REL::Relocate(0xA25, 0xA25));
 		stl::write_thunk_call<CreateDepthStencil_Reflections>(REL::RelocationID(100458, 107175).address() + REL::Relocate(0xA59, 0xA59));
 
-#ifdef TRACY_ENABLE
 		stl::write_thunk_call<Main_Update>(REL::RelocationID(35551, 36544).address() + REL::Relocate(0x11F, 0x160));
-#endif
 
 		// The frame snapshot's publication point (and the cadence test mode): Main::Update's call of Main::DrawFrame.
 		Snapshot::InstallHooks();

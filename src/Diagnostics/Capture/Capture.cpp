@@ -266,21 +266,46 @@ namespace Diagnostics::Capture
 			phase.store(Phase::Idle, std::memory_order_release);
 		}
 
-		void Start()
+		/** @brief A new session with its folder made, or null when it was refused. */
+		std::shared_ptr<Session> Open()
 		{
 			const auto root = host.folder();
-			if (root.empty())
-				return Refuse("no log directory");
+			if (root.empty()) {
+				Refuse("no log directory");
+				return nullptr;
+			}
 			auto s = std::make_shared<Session>();
 			s->id = nextId++;
-			s->seconds = armedSeconds;
-			s->fromMenu = !armedImmediate;
 			s->startWall = std::chrono::system_clock::now();
 			s->folder = std::make_shared<FolderHold>(root / ("CS-Capture-" + Stamp(s->startWall)));
 			std::error_code error;
 			std::filesystem::create_directories(s->Dir(), error);
-			if (error)
-				return Refuse(std::format("could not create {}: {}", s->Dir().string(), error.message()));
+			if (error) {
+				Refuse(std::format("could not create {}: {}", s->Dir().string(), error.message()));
+				return nullptr;
+			}
+			return s;
+		}
+
+		/** @brief The one section of PackageFiles. */
+		class FilesSection final : public Contributor
+		{
+		public:
+			explicit FilesSection(std::function<void(Writer&)> a_write) :
+				write(std::move(a_write)) {}
+			void Write(Writer& a_writer) override { write(a_writer); }
+
+		private:
+			const std::function<void(Writer&)> write;
+		};
+
+		void Start()
+		{
+			auto s = Open();
+			if (!s)
+				return;
+			s->seconds = armedSeconds;
+			s->fromMenu = !armedImmediate;
 			// The log first, so that everything a section logs is in it.
 			try {
 				s->stopLog = host.copyLog(s->Dir() / "capture.log");
@@ -417,6 +442,25 @@ namespace Diagnostics::Capture
 		lastError.clear();
 		phase.store(Phase::Armed, std::memory_order_release);
 		Log(std::format("[Capture] armed for {:.0f} s{}", armedSeconds, a_immediate ? "" : "; it starts once the menu is closed"));
+	}
+
+	bool PackageFiles(std::string a_name, std::function<void(Writer&)> a_write)
+	{
+		if (phase.load(std::memory_order_relaxed) != Phase::Idle)
+			return false;
+		lastError.clear();
+		auto s = Open();
+		if (!s)
+			return false;
+		s->seconds = 0.0f;
+		s->start = s->end = Clock::now();
+		s->startKeys = s->endKeys = host.keys();
+		s->ended = true;
+		s->own = std::make_unique<Entry>(Section{ .name = std::move(a_name), .stage = Stage::Finish }, std::make_unique<FilesSection>(std::move(a_write)));
+		s->sections.push_back({ .entry = s->own.get(), .state = Running::State::Ready });
+		session = std::move(s);
+		StartPackaging();
+		return true;
 	}
 
 	void Cancel()

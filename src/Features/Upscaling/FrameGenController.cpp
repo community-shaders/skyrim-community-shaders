@@ -85,6 +85,32 @@ namespace FrameGen
 		}
 	}
 
+	std::string Controller::DescribeState() const
+	{
+		const auto& upscaling = globals::features::upscaling;
+		const auto* streamline = Streamline::GetSingleton();
+		const auto& presenter = ActivePresenter();
+		const auto surface = presenter.Surface();
+		json j;
+		j["setting"] = upscaling.settings.frameGeneration.Get();
+		j["wanted"] = Name(DesiredMethod());
+		j["owner"] = Name(owner);
+		j["switching"] = phase == Phase::kTransitioning;
+		j["active"] = upscaling.IsFrameGenerationActive();
+		j["windowUnusable"] = Upscaling::IsWindowUnusable();
+		j["supported"] = { { "resolved", streamline->IsFeatureSupportResolved() }, { "dlssg", streamline->IsDLSSGSupported() },
+			{ "fsrfg", streamline->IsFSRFGSupported() }, { "presenter", presenter.Available() } };
+		j["loaded"] = { { "dlssg", streamline->IsDLSSGLoaded() }, { "fsrfg", streamline->IsFSRFGLoaded() } };
+		j["dlssgOn"] = dlssgModeOn;
+		j["fsrDelivery"] = fsrDelivered == FSRDeliveryState::kDelivered ? "delivered" : fsrDelivered == FSRDeliveryState::kTornDown ? "torn down" : "never";
+		j["fsrVsyncRebakePending"] = fsrVsyncRebakePending;
+		j["faultRecoveryRequested"] = faultRecoveryRequested;
+		j["surface"] = { { "ready", surface.ready }, { "hdr10", surface.hdr10 }, { "format", static_cast<std::uint32_t>(surface.format) }, { "serial", surface.serial } };
+		j["presentation"] = { { "requested", presenter.RequestedSerial() }, { "adopted", presenter.AdoptedSerial() }, { "pending", PresentationRevision::Pending() },
+			{ "wanted", std::format("{}", Presentation(DesiredMethod())) } };
+		return j.dump(1);
+	}
+
 	void Controller::Reconcile()
 	{
 		// Wait for settings and hardware fallbacks to settle.

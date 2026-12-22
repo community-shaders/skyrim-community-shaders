@@ -171,6 +171,9 @@ public:
 		bool operator==(const Block&) const = default;
 	};
 
+	/** @brief What the feature decided and from what, for a diagnostic capture. Game thread. */
+	std::string DescribeState() const;
+
 	/** @brief Fills the block from Sky Sync's last update and the sky. Registered with Snapshot::RegisterCapture in PostPostLoad. Game thread. */
 	static void Capture(Snapshot::Builder& a_builder);
 

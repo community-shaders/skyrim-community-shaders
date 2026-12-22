@@ -336,6 +336,27 @@ namespace Simulation::Lane
 		return Tail::t_writerDepth != 0;
 	}
 
+	std::string DescribeState()
+	{
+		json j;
+		j["variant"] = "lane";
+		j["rate"] = GetRate();
+		j["pass"] = { { "unpaused", g_pass.active }, { "lane", g_pass.lane }, { "mainSeconds", g_pass.mainGame }, { "laneSeconds", g_pass.laneGame } };
+		j["passes"] = { { "all", g_totalPasses.load() }, { "lane", g_totalLane.load() }, { "mainOnly", g_totalMainOnly.load() } };
+		auto& tail = j["tail"];
+		tail["installed"] = Tail::g_available;
+		tail["running"] = TailOutstanding();
+		tail["steps"] = Tail::g_stats.steps.load();
+		tail["joins"] = Tail::g_stats.joins.load();
+		tail["joinsWaited"] = Tail::g_stats.joinsWaited.load();
+		tail["joinWaitMs"] = Tail::g_stats.joinWaitNs.load() / 1e6;
+		tail["longestMs"] = Tail::g_stats.tailMaxNs.load() / 1e6;
+		tail["readWindows"] = Tail::g_stats.windows.load();
+		tail["readWindowsWaited"] = Tail::g_stats.windowWaits.load();
+		tail["writersInsideAWindow"] = Tail::g_stats.windowBreaches.load();
+		return j.dump(1);
+	}
+
 	std::string StatsLine()
 	{
 		return fmt::format("[Lane] totals: {} passes, {} lane steps, {} main-only; {} lane call sites skipped, {} player parts skipped in the frame jobs, {} texture transform flips undone, {} presents released stage 9 early",

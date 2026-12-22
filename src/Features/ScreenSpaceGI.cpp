@@ -1,12 +1,14 @@
 #include "ScreenSpaceGI.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/Publication.h"
 
 #include <DirectXTex.h>
 
 #include "../I18n/I18n.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "Deferred.h"
+#include "Diagnostics/Capture/Helpers.h"
 #include "ScreenSpaceGI/ORGScreenSpaceGI.h"
 #include "EnginePorts/Engine.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
@@ -427,6 +429,27 @@ bool ScreenSpaceGI::MenuOpenCloseEventHandler::Register()
 void ScreenSpaceGI::PostPostLoad()
 {
 	MenuOpenCloseEventHandler::Register();
+	Diagnostics::Capture::RegisterSnapshot("ssgi.json", Diagnostics::Capture::Thread::Render, Diagnostics::Capture::Moment::StartAndEnd,
+		[](std::string_view) { return globals::features::screenSpaceGI.DescribeState(); });
+}
+
+std::string ScreenSpaceGI::DescribeState() const
+{
+	json j;
+	j["enabled"] = settings.Enabled.Get();
+	j["enabledThisFrame"] = settings.Enabled.Adopted();
+	j["onGraph"] = ORGScreenSpaceGI::Get().IsActive();
+	j["resolutionMode"] = settings.ResolutionMode.Adopted();
+	j["gi"] = settings.EnableGI.Adopted();
+	j["specular"] = FrameSpecularGI();
+	j["temporal"] = settings.EnableTemporalDenoiser.Adopted();
+	j["blur"] = settings.EnableBlur.Adopted();
+	// A flat world map turns the effect off.
+	const auto& snapshot = Snapshot::Current();
+	j["flatWorldMap"] = snapshot && snapshot->menus.map && globals::state->flatWorldMapLoaded;
+	j["historyResets"] = historyResets.Get();
+	j["historyResetQueued"] = queuedResetHistory.load();
+	return j.dump(1);
 }
 
 void ScreenSpaceGI::SetupResources()

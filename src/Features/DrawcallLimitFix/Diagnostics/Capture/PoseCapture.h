@@ -19,7 +19,7 @@
  * It listens to the renderer's pose events (SceneRenderer/Observe/PoseEvents.h) while it records.
  *
  * With CS_CAPTURE_BONE_WATCH set, hardware data breakpoints on the player's named bones log every write to them with the writer's
- * code address and callers. The format is in docs/development/dclf-validation.md.
+ * code address and callers. The format is in docs/development/diagnostic-capture.md.
  */
 namespace PoseCapture
 {
