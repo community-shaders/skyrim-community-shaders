@@ -196,6 +196,18 @@ namespace DCLF::Features::Lod::Covers
 		}
 
 		/**
+		 * @brief Whether a cell's list of large references has an entry without a form: 0, for one whose plugin does not have the reference.
+		 * The engine waits for it forever, so it keeps the cell's LOD beside the references that do load. Nothing says which object is
+		 * missing, and it can be a whole building that only the LOD shows.
+		 */
+		bool HasUnresolvedLarge(const RE::TESWorldSpace& a_world, std::int32_t a_x, std::int32_t a_y)
+		{
+			const auto& cells = a_world.largeRefData.cellFormIDMapFiltered;
+			const auto it = cells.find(RE::CellID(static_cast<std::int16_t>(a_y), static_cast<std::int16_t>(a_x)));
+			return it != cells.end() && it->second && std::ranges::contains(std::span(it->second + 1, it->second[0]), 0u);
+		}
+
+		/**
 		 * @brief The shown large references of a cell that object LOD stands for. Returns whether they are all there.
 		 * The engine's own count of the ones still loading can stay above 0 long after the last one is shown, so it only decides for a cell
 		 * that has none with LOD (a_engineLoaded).
@@ -480,6 +492,11 @@ namespace DCLF::Features::Lod::Covers
 			}
 			for (const auto& [x, y, engineLoaded] : loaded)
 				if (auto* cover = Open(Kind::LargeReferences, x, y, nullptr); !cover->named) {
+					// Its LOD stays, so its references must not wait for the LOD to go.
+					if (HasUnresolvedLarge(data, x, y)) {
+						cover->holds = false;
+						continue;
+					}
 					std::vector<RE::NiPointer<RE::NiAVObject>> roots;
 					const bool all = CollectLarge(data, x, y, engineLoaded, roots);
 					if (cover->holds)

@@ -2877,6 +2877,9 @@ drawn and comes back before the cover detaches (`Features/Lod/LodCovers.{h,cpp}`
 -   **Held.** Outside a load screen, and where the LOD block has objects for the cell, the cover's references are held at fade amount
     0 (`+0x100`) from their attach: loaded and made ready, but not drawn, so a reference that waits for its textures never shows beside
     its LOD. A held reference in the player's own cell is let go at once.
+-   **Unresolved large references.** A cell's list of large references can have entries with form ID 0, for references their plugin does
+    not have. The engine never counts such a cell as loaded and keeps its LOD beside its large references, and so does the cover: the
+    missing object may be a building only the LOD shows (`HasUnresolvedLarge`). Its references are not held.
 -   **The swap** is made in the next terrain manager update. The references' fade-in ends there (`EndFadeIn`) and the cell's segments and
     tree billboards hide in the same update, so one publication carries both.
 -   **The land.** The rectangle in which terrain LOD is lowered (`HighDetailRect`) holds only cells whose land is drawn.
