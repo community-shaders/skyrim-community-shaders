@@ -89,8 +89,9 @@ as a stand-in, so its address is never 0 in between:
 
 - The registry counts the stand-in as a user of the old mesh (`Registry::Replace`), until the new one is marked `available`. If the ranges
   change again before that, the oldest stand-in stays.
-- The commit picks builds first and uploads the rows after. A mesh that replaces a stand-in is built before all others. If it finds no place in this
-  commit, the uploaded row names the stand-in.
+- The commit picks builds first and uploads the rows after. A mesh that replaces a stand-in is built before all others. If it finds no
+  place in this commit, the uploaded row names the stand-in, and the mesh is the first of the next commit. Only when the budget is full does
+  it go back among the others, by distance.
 - Eviction never takes a stand-in.
 
 The first indices of a mesh's ranges are in `RayScene::Ranges`, written by the pass that builds the structure. A mesh with a single range has

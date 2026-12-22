@@ -722,8 +722,10 @@ namespace DCLF::Features::RayScene
 				if (!entry.current.place) {
 					a_run.geometries.resize(firstGeometry);
 					if (fits) {
-						// Its object has the stand-in, so it does not hold up nearer ones that have nothing. They may be given room.
-						demoted = std::exchange(entry.replacing, false);
+						// The build page empties by itself while what is built finds a place in the arena, so the mesh is the next one to go. Without
+						// one it would hold up nearer ones that have nothing, which may be given room. Its object has the stand-in.
+						if (!unfit.empty())
+							demoted = std::exchange(entry.replacing, false);
 						break;
 					}
 					Refuse(entry, sized ? "it is larger than the build page or the scratch memory" : "the driver gives no size for it");
