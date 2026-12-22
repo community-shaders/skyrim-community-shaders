@@ -1,0 +1,293 @@
+# Switch nodes in the ray scene: three plants are harvested (a switch shows another child), and a check before and after each finds
+# what the raster drew. Grass is off: the ray scene has none. Compose it: native-vulkan+ray-scene-switch,
+# native-d3d12+ray-scene-switch.
+extends = ["base"]
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tg"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 31624"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16447"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4452"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "call"
+arg = "rayscene.verify=static:50"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "lavender-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "activate"
+arg = "000D9A27"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "call"
+arg = "rayscene.verify=static:50"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "lavender-after"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "console"
+arg = "player.setpos x 27138"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -19609"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -3834"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "call"
+arg = "rayscene.verify=static:50"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "stump1-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "activate"
+arg = "000EC855"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "call"
+arg = "rayscene.verify=static:50"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "stump1-after"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "console"
+arg = "player.setpos x 23849"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16425"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4411"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "call"
+arg = "rayscene.verify=static:50"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "stump2-before"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "activate"
+arg = "000EC857"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "call"
+arg = "rayscene.verify=static:50"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "stump2-after"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "call"
+arg = "rayscene.verify=static:20"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "horizon"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["lavender-before", "lavender-after", "stump1-before", "stump1-after", "stump2-before", "stump2-after", "horizon"]
+log = ["[RayScene] VERIFY PASS static"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]

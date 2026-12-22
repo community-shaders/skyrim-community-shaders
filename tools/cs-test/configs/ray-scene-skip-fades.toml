@@ -1,0 +1,10 @@
+# The fades must matter to the check. Objects that faded out stay in the ray scene. Compose it over the fades:
+# native-vulkan+ray-scene-fades+ray-scene-skip-fades.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_SKIP_FADES = "1"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL static"]
+no_log = ["[RayScene] refused build", "[GPULEDGER] ending the process"]

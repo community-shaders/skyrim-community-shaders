@@ -784,7 +784,7 @@
 			"choices": [],
 			"kind": "other",
 			"family": "dclf",
-			"description": "the most video memory the acceleration structures may take, in MiB (default 512)"
+			"description": "the most video memory the acceleration structures may take, in MiB (default 2048)"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY",
@@ -795,6 +795,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "N: the ray scene leaves out every Nth geometry's structure, so its agreement check must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_KEEP_RANGES",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene keeps the parts of an object LOD shape it had first, so its walk check must fail"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS",
@@ -825,6 +835,16 @@
 			"kind": "test",
 			"family": "dclf",
 			"description": "1: rays take the ray scene's cutouts as solid, so its agreement check must fail"
+		},
+		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_SKIP_FADES",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: objects that faded out stay in the ray scene, so its agreement check must fail where there are some"
 		},
 		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_SMOKE_FLIP",
