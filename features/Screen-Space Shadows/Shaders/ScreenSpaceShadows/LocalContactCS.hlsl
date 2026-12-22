@@ -42,6 +42,9 @@ static const float REACH = 0.2;  // Trace length as a fraction of the light radi
 // depth bias grow with that distance, and at least a few units.
 static const float SHADOW_MAPPED_REACH = 0.1;
 static const float SHADOW_MAPPED_REACH_MIN = 16.0;
+// How far rays may leave the screen, as a fraction of its size. Out there the depth at the border stands in for what
+// is not rendered, with confidence falling to 0 at this distance.
+static const float OFF_SCREEN_REACH = 0.25;
 static const float PYRAMID_TEXEL = 4.0;  // Pixels per NearestDepth mip 0 texel; matches HiZPyramid::kDownsampleFactor
 static const uint SEGMENTS = 6;          // Upper bound on the ray segments tested against NearestDepth
 static const uint SEGMENT_STEPS = 12;    // Upper bound on the depth samples in a segment that may be blocked
@@ -65,9 +68,11 @@ float2 ClipToUV(float4 clip)
 	return float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
 }
 
-bool OffScreen(float2 uv)
+// Distance outside the screen in UV, 0 inside.
+float OffScreenDistance(float2 uv)
 {
-	return any(uv < 0.0) || any(uv > 1.0);
+	float2 outside = max(-uv, uv - 1.0);
+	return max(max(outside.x, outside.y), 0.0);
 }
 
 // 4x4 Bayer index, 0-15.
@@ -129,8 +134,9 @@ float NearestSceneZ(float2 pixel, uint level)
 	return SharedData::GetScreenDepth(NearestDepth.Load(int3(uint2(clamp(pixel, 0.0, RenderSize() - 1.0)) / (uint(PYRAMID_TEXEL) << level), level)));
 }
 
-// Returns 1 when the ray from origin (already off the surface) to target is blocked by something other than the fixture.
-float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMapped, float4 fixture, float noise)
+// Returns how surely the ray from origin (already off the surface, along normal) to target is blocked by something other
+// than the fixture: 1 on screen, less for occluders assumed beyond its border.
+float TraceLight(float3 origin, float3 normal, float3 target, float lightRadius, bool shadowMapped, float4 fixture, float noise)
 {
 	float3 toTarget = target - origin;
 	float distanceToTarget = length(toTarget);
@@ -162,8 +168,7 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 		float4 segmentEnd = RayPoint(clipStart, clipEnd, float(i + 1u) / float(segments));
 		float2 startUV = ClipToUV(segmentStart);
 		float2 endUV = ClipToUV(segmentEnd);
-		// The first segment may start off screen: the origin is in front of the receiver, which moves it outward.
-		if (segmentEnd.w <= 0.0 || (OffScreen(startUV) && (i > 0 || OffScreen(endUV))))
+		if (segmentEnd.w <= 0.0 || OffScreenDistance(startUV) >= OFF_SCREEN_REACH)
 			break;
 		float2 startPixel = startUV * RenderSize();
 		float2 endPixel = endUV * RenderSize();
@@ -196,11 +201,8 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 			float t = (float(i) + (float(k) + noise) / float(steps)) / float(segments);
 			float4 clip = RayPoint(clipStart, clipEnd, t);
 			float2 uv = ClipToUV(clip);
-			if (OffScreen(uv)) {
-				if (i == 0)
-					continue;
-				return 0.0;
-			}
+			float offScreen = OffScreenDistance(uv);
+			uv = clamp(uv, 0.0, 1.0 - 1.0 / RenderSize());
 			float depth = DepthTexture.Load(int3(uv * RenderSize(), 0));
 			float sceneZ = SharedData::GetScreenDepth(depth);
 			float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
@@ -215,8 +217,11 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 			[branch] if ((delta > minGap && delta < thickness) || crossed)
 			{
 				float4 occluder = mul(FrameBuffer::CameraViewProjInverse, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0));
-				if (distance(occluder.xyz / occluder.w, fixture.xyz) > fixture.w)
-					return 1.0;
+				float3 occluderPosition = occluder.xyz / occluder.w;
+				// At the border the receiver's own surface would block rays that pass behind its last visible point, so there
+				// the occluder has to stand off that surface.
+				if (distance(occluderPosition, fixture.xyz) > fixture.w && (offScreen <= 0.0 || dot(occluderPosition - origin, normal) > 0.0))
+					return saturate(1.0 - offScreen / OFF_SCREEN_REACH);
 			}
 			previousDelta = delta;
 			previousSceneZ = sceneZ;
@@ -257,7 +262,7 @@ float TraceLightDisc(LightLimitFix::Light light, float4 fixture, float3 position
 	float3 origin = position + normal * max(1.0, 0.004 * viewZ);  // off the surface, scaled with depth error
 	bool shadowMapped = (light.lightFlags & LightLimitFix::LightFlags::ShadowMapped) != 0;
 	// A shadow-mapped light's rays are too short to hit its fixture wrongly, and its fixture's contact is wanted.
-	return TraceLight(origin, target, light.radius, shadowMapped, shadowMapped ? 0.0 : fixture, noise);
+	return TraceLight(origin, normal, target, light.radius, shadowMapped, shadowMapped ? 0.0 : fixture, noise);
 }
 
 // Occlusion (r) and depth (g) of a pixel as described for Output, averaged over rayCount rays per light.
