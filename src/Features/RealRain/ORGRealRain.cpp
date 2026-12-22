@@ -47,20 +47,25 @@ namespace
 	constexpr const char* kClientId = "cs.real-rain";
 	constexpr const char* kSkyTableShader = "RealRain/DropSkyLight.hlsl";
 	constexpr const char* kLayersShader = "RealRain/Layers.hlsl";
+	constexpr const char* kCurtainsShader = "RealRain/Curtains.hlsl";
 
-	// Mirrors RainLayers::FieldScale in Layers.hlsl
+	// Mirrors RainLayers::FieldScale in Layers.hlsl and RainCurtains::Scale in Curtains.hlsl
 	constexpr std::uint32_t kQuarter = 4;
 	constexpr std::uint32_t kFieldSlices = 4;         // Mirrors TexShellFields in Layers.hlsl
 	constexpr std::uint32_t kSkyTableWidth = 64;      // Mirrors Raindrop::SkyTableSize in DropLight.hlsli
 	constexpr std::uint32_t kSkyTableHeight = 32;     //
 	constexpr std::uint32_t kShellVertices = 64 * 6;  // RainLayers::Segments quads
 	constexpr std::uint32_t kGroup = 8;               // The dispatches' group size
+	constexpr float kHistoryWeight = 0.9f;            // Share of the history kept at kHistoryRate, as RainCurtains::HistoryWeight
+	constexpr float kHistoryRate = 60.0f;             // Frames per second that share was set for
 
 	// The push blocks of the shaders' resource lists: the shared constants, the sampler, two latches, then one handle an entry
 	constexpr std::uint32_t kCommonWords = 4 + 1 + 2 + 2;
 	constexpr std::uint32_t kSkyTableWords = kCommonWords + 1;
 	constexpr std::uint32_t kFieldsWords = kCommonWords + 2;
 	constexpr std::uint32_t kShellsWords = kCommonWords + 6;
+	constexpr std::uint32_t kTraceWords = kCommonWords + 3;
+	constexpr std::uint32_t kCompositeWords = kCommonWords + 4;
 
 	/** @brief Mirrors RainPassValues in RainOrg.hlsli. */
 	struct PassValues
@@ -76,6 +81,9 @@ namespace
 	enum GateEntry : std::uint32_t
 	{
 		kSkyTableEntry,
+		kTraceEntry,
+		kCompositeEntry,
+		kHistoryEntry,
 		kFieldsEntry,
 		kShellsEntry,
 		kGateEntries
@@ -85,6 +93,7 @@ namespace
 	struct Wanted
 	{
 		bool shells = false;
+		bool curtains = false;
 
 		bool operator==(const Wanted&) const = default;
 	};
@@ -106,6 +115,7 @@ namespace
 	{
 		Wanted wanted;
 		bool raining = false;
+		bool storm = false;  ///< The curtains have rain to show: gusts and thunder
 		Reads reads;
 
 		bool operator==(const Seen&) const = default;
@@ -114,8 +124,8 @@ namespace
 	/** @brief The programs of the wanted parts. The rest are null. */
 	struct Programs
 	{
-		std::shared_ptr<const ComputeProgram> skyTable, fields;
-		std::shared_ptr<const RasterProgram> shells;
+		std::shared_ptr<const ComputeProgram> skyTable, trace, fields;
+		std::shared_ptr<const RasterProgram> composite, shells;
 	};
 
 	/** @brief What the programs are built from. */
@@ -124,8 +134,8 @@ namespace
 		std::uint32_t reloads = 0;
 		Wanted wanted;
 		std::array<DXGI_FORMAT, 2> formats{};
-		ComputeProgram::Desc skyTable, fields;
-		RasterProgram::Desc shells;
+		ComputeProgram::Desc skyTable, trace, fields;
+		RasterProgram::Desc composite, shells;
 
 		bool operator==(const ProgramsKey& a_other) const { return reloads == a_other.reloads && wanted == a_other.wanted && formats == a_other.formats; }
 	};
@@ -229,24 +239,27 @@ struct ORGRealRain::Impl
 	std::uint32_t reloads = 0;
 	Frame::DeclaredProgram<Programs> programs;
 
-	Frame::DeclaredTexture2D skyTable, shellFields;
+	Frame::DeclaredTexture2D skyTable, curtains, curtainHistory, shellFields;
 	Frame::DeclaredClientOf<const ClientKey> client;
 
 	std::optional<PendingRun> pending;
+	// Whether the last drawn frame traced curtains, so this frame's trace can blend with them. A gap leaves a trace made with an
+	// older camera than the one the shaders reproject from.
+	bool tracedLastFrame = false, tracedThisFrame = false;
 
 	/** @brief What a revision that carries a_seen draws: the wanted parts, while it rains. */
 	static Wanted Drawn(const Seen* a_seen)
 	{
 		if (!a_seen || !a_seen->raining)
 			return {};
-		return { .shells = a_seen->wanted.shells };
+		return { .shells = a_seen->wanted.shells, .curtains = a_seen->wanted.curtains && a_seen->storm };
 	}
 
 	Frame::Existence ExistsFor(bool Wanted::* a_part) const
 	{
 		return Frame::ExistsWhen(Frame::DependsOn(seen.Var()), [this, a_part](const Frame::Inputs& a_in) {
 			const Wanted drawn = Drawn(seen.Get(a_in));
-			return a_part ? drawn.*a_part : drawn.shells;
+			return a_part ? drawn.*a_part : drawn.shells || drawn.curtains;
 		});
 	}
 
@@ -259,10 +272,15 @@ struct ORGRealRain::Impl
 		key.wanted = now ? now->wanted : Wanted{};
 		key.formats = { Targets::ViewFormat(Targets::Colour(RE::RENDER_TARGETS::kMAIN, Targets::View::Rtv)),
 			Targets::ViewFormat(Targets::Colour(RE::RENDER_TARGETS::kTEMPORAL_AA_MASK, Targets::View::Rtv)) };
-		if (key.wanted.shells) {
+		if (key.wanted.shells || key.wanted.curtains)
 			key.skyTable = ComputeDesc(kSkyTableShader, kSkyTableWords, nullptr);
+		if (key.wanted.shells) {
 			key.fields = ComputeDesc(kLayersShader, kFieldsWords, "SHELL_FIELDS");
 			key.shells = RasterDesc(kLayersShader, kShellsWords, nullptr, true, key.formats);
+		}
+		if (key.wanted.curtains) {
+			key.trace = ComputeDesc(kCurtainsShader, kTraceWords, "CURTAINS_TRACE");
+			key.composite = RasterDesc(kCurtainsShader, kCompositeWords, "CURTAINS_COMPOSITE", false, key.formats);
 		}
 		return key;
 	}
@@ -276,10 +294,15 @@ struct ORGRealRain::Impl
 			a_out = RenderGraph::Programs::Load(a_desc);
 			ok = ok && a_out;
 		};
-		if (a_key.wanted.shells) {
+		if (a_key.wanted.shells || a_key.wanted.curtains)
 			load(built->skyTable, a_key.skyTable);
+		if (a_key.wanted.shells) {
 			load(built->fields, a_key.fields);
 			load(built->shells, a_key.shells);
+		}
+		if (a_key.wanted.curtains) {
+			load(built->trace, a_key.trace);
+			load(built->composite, a_key.composite);
 		}
 		return ok ? built : nullptr;
 	}
@@ -325,6 +348,15 @@ struct ORGRealRain::Impl
 		};
 		const auto& built = *a_key.programs;
 		dispatch("sky-table", built.skyTable, { Bind::Uav(*skyTable) }, kSkyTableEntry);
+		// The curtains first: they are behind the shells
+		if (a_key.wanted.curtains) {
+			dispatch("curtains.trace", built.trace, { Bind::Srv(depth), Bind::Srv(*curtainHistory), Bind::Uav(*curtains) }, kTraceEntry);
+			draw("curtains.composite", built.composite, { Bind::Srv(depth), Bind::Srv(*curtains), Bind::Srv(underwater), Bind::Srv(*skyTable) }, kCompositeEntry);
+			builder.Add(RenderGraph::AnchorPasses::Copy{ .name = "curtains.history",
+				.source = RenderGraph::AnchorPasses::TextureOf(*curtains),
+				.target = RenderGraph::AnchorPasses::TextureOf(*curtainHistory),
+				.gate = kHistoryEntry });
+		}
 		if (a_key.wanted.shells) {
 			dispatch("shells.fields", built.fields, { Bind::Srv(depth), Bind::UavArray(RenderGraph::AnchorPasses::TextureOf(*shellFields)) }, kFieldsEntry);
 			draw("shells", built.shells,
@@ -338,11 +370,13 @@ struct ORGRealRain::Impl
 		a_client.gates = { gate };
 		a_client.registerResources = [this](org::RenderGraph& a_graph) {
 			skyTable->Register(a_graph);
+			curtains->Register(a_graph);
+			curtainHistory->Register(a_graph);
 			shellFields->Register(a_graph);
 		};
 		a_client.active = [this] { return pending.has_value(); };
 		a_client.commit = [this](const FrameAnchors::Point&) { Commit(); };
-		logger::info("[ORG] Real Rain: shells {} for the next revision (medium {}, fog {}, sky {}, clouds {}, zenith map {})", a_key.wanted.shells,
+		logger::info("[ORG] Real Rain: shells {}, curtains {} for the next revision (medium {}, fog {}, sky {}, clouds {}, zenith map {})", a_key.wanted.shells, a_key.wanted.curtains,
 			a_key.reads.medium, a_key.reads.fog, a_key.reads.sky, a_key.reads.clouds, a_key.reads.zenith);
 	}
 
@@ -356,6 +390,11 @@ struct ORGRealRain::Impl
 		const auto quarter = QuarterOf(Frame::Revision::Adopted().Get(Frame::Vars::RenderSize()));
 		latch->WriteValue(run, 0, pending->values);
 		gate->OpenDispatch(kSkyTableEntry, Groups(kSkyTableWidth), Groups(kSkyTableHeight));
+		if (pending->drawn.curtains) {
+			gate->OpenDispatch(kTraceEntry, Groups(quarter[0]), Groups(quarter[1]));
+			gate->OpenDraw(kCompositeEntry);
+			gate->OpenDispatch(kHistoryEntry, 1);
+		}
 		if (pending->drawn.shells) {
 			latch->Write(run, sizeof(PassValues), std::as_bytes(pending->drift));
 			gate->OpenDispatch(kFieldsEntry, Groups(quarter[0]), Groups(quarter[1]));
@@ -375,8 +414,10 @@ struct ORGRealRain::Impl
 		const auto options = [](GraphResources::Lifetime a_lifetime) { return GraphResources::Options{ .lifetime = a_lifetime, .versioned = true, .birth = Birth::Zero() }; };
 		using enum GraphResources::Lifetime;
 		skyTable = DeclareTexture2D("RealRain::DropSkyTable", Dependencies{}, [](const Inputs&) { return TextureDesc(kSkyTableWidth, kSkyTableHeight); }, options(Persistent), ExistsFor(nullptr));
+		curtains = DeclareTexture2D("RealRain::Curtains", DependsOn(Vars::RenderSize()), quarterSized(1), options(Persistent), ExistsFor(&Wanted::curtains));
+		curtainHistory = DeclareTexture2D("RealRain::CurtainHistory", DependsOn(Vars::RenderSize()), quarterSized(1), options(History), ExistsFor(&Wanted::curtains));
 		shellFields = DeclareTexture2D("RealRain::ShellFields", DependsOn(Vars::RenderSize()), quarterSized(kFieldSlices), options(Persistent), ExistsFor(&Wanted::shells));
-		if (!skyTable || !shellFields)
+		if (!skyTable || !curtains || !curtainHistory || !shellFields)
 			Fatal("its textures could not be declared");
 		programs = DeclareProgram(
 			"RealRain::Layers", DependsOn(seen.Var(), programReloads.Var()), [this](const Inputs& a_in) { return ProgramsKeyAt(a_in); }, [](const ProgramsKey& a_key) { return Build(a_key); });
@@ -384,7 +425,7 @@ struct ORGRealRain::Impl
 			kClientId, DependsOn(seen.Var(), programReloads.Var()),
 			[this](const Inputs& a_in) -> std::optional<ClientKey> {
 				const auto* now = seen.Get(a_in);
-				if (!now || !now->wanted.shells)
+				if (!now || (!now->wanted.shells && !now->wanted.curtains))
 					return std::nullopt;
 				return ClientKey{ programs.For(a_in), now->wanted, now->reads };
 			},
@@ -419,15 +460,18 @@ void ORGRealRain::Prepass()
 {
 	if (!impl)
 		return;
+	impl->tracedLastFrame = std::exchange(impl->tracedThisFrame, false);
+
 	const auto& rain = globals::features::realRain;
 	const auto& frame = rain.GetFrame();
 	const auto* block = Snapshot::CurrentBlock<RealRain::Block>();
 	const auto& sky = globals::features::physicalSky;
 	const auto& skylighting = globals::features::skylighting;
 	Seen seen;
-	seen.wanted = { .shells = frame.Enable && rain.settings.Layers };
+	seen.wanted = { .shells = frame.Enable && rain.settings.Layers, .curtains = frame.Enable && rain.settings.Curtains && rain.settings.Gusts };
 	seen.raining = block && block->raining;
-	if (seen.wanted.shells) {
+	if (seen.wanted.shells || seen.wanted.curtains) {
+		seen.storm = seen.raining && frame.Gust.w > 0.0f && frame.CurtainStrength > 0.0f;
 		seen.reads = { .medium = ORGViewAtmosphere::Get().MediumPublished(),
 			.fog = globals::features::exponentialHeightFog.loaded,
 			.sky = sky.loaded,
@@ -442,24 +486,34 @@ void ORGRealRain::Draw(const Rain& a_rain)
 	if (!impl)
 		return;
 	const Wanted drawn = Impl::Drawn(impl->seen.Adopted());
-	if (!impl->client.Adopted() || !drawn.shells)
+	if (!impl->client.Adopted() || (!drawn.shells && !drawn.curtains))
 		return;
 	auto& rain = globals::features::realRain;
 	PendingRun run{ .drawn = drawn };
 	run.values.occlusion = a_rain.occlusion;
 	run.values.occlusionSize = a_rain.occlusionSize;
 	run.values.cubeSize = a_rain.cubeSize;
+	if (drawn.curtains && impl->tracedLastFrame && Frame::Revision::Adopted().Written(impl->curtainHistory)) {
+		// The same trail in time at any frame rate. A frame that adds no time keeps the share of one at the reference rate
+		const float seconds = rain.GetFrameSeconds();
+		run.values.historyWeight = seconds > 0.0f ? std::pow(kHistoryWeight, std::min(seconds * kHistoryRate, 60.0f)) : kHistoryWeight;
+	}
 	if (drawn.shells)
 		run.drift = rain.BuildDriftTable();
 	impl->pending = run;
+	const auto* history = Frame::Revision::Adopted().Version(impl->curtainHistory);
 	const auto result = FrameAnchors::Run(Anchor::EngineDraws);
 	impl->pending.reset();
 	if (!result) {
-		static Util::ReasonLog s_missed("[ORG] Real Rain: the shells did not run this frame");
+		static Util::ReasonLog s_missed("[ORG] Real Rain: the shells and curtains did not run this frame");
 		s_missed.Report(result.status == FrameAnchors::RunStatus::Idle    ? "idle (the schedule does not hold them)" :
 						result.status == FrameAnchors::RunStatus::Refused ? "refused" :
 																			"their epoch failed");
 		return;
+	}
+	if (drawn.curtains) {
+		Frame::NoteWritten(impl->curtainHistory, history);
+		impl->tracedThisFrame = true;
 	}
 }
 

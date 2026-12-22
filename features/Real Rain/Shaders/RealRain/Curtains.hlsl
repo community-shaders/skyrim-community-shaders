@@ -1,6 +1,32 @@
 // Rain curtains: distant sheets of heavy rain, beyond the rain shells. Traced at quarter resolution (CURTAINS_TRACE),
 // then upsampled over the scene (CURTAINS_COMPOSITE). RealRain::DrawRainCurtains draws both right after the rain,
-// while its targets and samplers are still bound.
+// while its targets and samplers are still bound. On the render graph the trace is a dispatch (CSHADER).
+
+#include "RealRain/RainOrg.hlsli"
+#if defined(CSHADER)
+#	define RAIN_CURTAINS_RESOURCES(X)                 \
+		X(SHARED, ConstantBuffer, Shared, 0)           \
+		X(SAMPLER, SamplerState, SampSourceTexture, 0) \
+		X(LATCH, RainSkyTable, RainSky, 0)             \
+		X(LATCH, RainPassValues, RainPass, 1)          \
+		X(SRV, Texture2D<float>, TexSceneDepth, 4)     \
+		X(SRV, Texture2D<float4>, TexCurtains, 5)      \
+		X(UAV, RWTexture2D<float4>, CurtainsRW, 0)
+#else
+#	define RAIN_CURTAINS_RESOURCES(X)                  \
+		X(SHARED, ConstantBuffer, Shared, 0)            \
+		X(SAMPLER, SamplerState, SampSourceTexture, 0)  \
+		X(LATCH, RainSkyTable, RainSky, 0)              \
+		X(LATCH, RainPassValues, RainPass, 1)           \
+		X(SRV, Texture2D<float>, TexSceneDepth, 4)      \
+		X(SRV, Texture2D<float4>, TexCurtains, 5)       \
+		X(SRV, Texture2D<float4>, TexUnderwaterMask, 3) \
+		X(SRV, Texture2D<float4>, TexDropSkyLight, 7)
+#endif
+#if defined(RAIN_ORG)
+ORG_PUSH_BLOCK(RAIN_CURTAINS_RESOURCES(ORG_HANDLE))
+RAIN_ORG_HEADER_RESOURCES
+#endif
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -64,7 +90,15 @@ VS_OUTPUT main(uint vertexID : SV_VertexID)
 }
 #endif
 
-#ifdef PSHADER
+#if defined(PSHADER) || defined(CSHADER)
+#	if defined(RAIN_ORG)
+RAIN_CURTAINS_RESOURCES(ORG_RAIN_RESOURCE)
+#		define SampUnderwaterMask SampSourceTexture
+#		define SampCurtains SampSourceTexture
+static float3 TextureSize = float3(RainPass.OcclusionSize, SharedData::BufferDim.zw);
+#		define CURTAIN_HISTORY_WEIGHT RainPass.HistoryWeight
+#	else
+#		define CURTAIN_HISTORY_WEIGHT RainCurtains::HistoryWeight
 SamplerState SampSourceTexture : register(s0);
 SamplerState SampUnderwaterMask : register(s3);
 SamplerState SampCurtains : register(s4);  // Linear clamp
@@ -78,6 +112,10 @@ cbuffer PerGeometry : register(b2)
 	float ColorScale : packoffset(c0);
 	float3 TextureSize : packoffset(c1);
 };
+#		if defined(CSHADER)
+RWTexture2D<float4> CurtainsRW : register(u0);
+#		endif
+#	endif
 
 #	define LinearSampler SampSourceTexture
 #	define SampColorSampler SampSourceTexture
@@ -128,9 +166,9 @@ float CloudBaseHeight()
 }
 
 #	if defined(CURTAINS_TRACE)
-float4 main(VS_OUTPUT input) : SV_Target0
+float4 TraceCurtains(float2 position2D)
 {
-	const float2 pixel = min(input.Position.xy * RainCurtains::Scale, SharedData::BufferDim.xy - 1.0);
+	const float2 pixel = min(position2D * RainCurtains::Scale, SharedData::BufferDim.xy - 1.0);
 	const float3 scene = ScenePosition(pixel);
 	const float3 direction = normalize(scene);
 	const float horizontal = length(direction.xy);
@@ -204,11 +242,22 @@ float4 main(VS_OUTPUT input) : SV_Target0
 		const float3 history = TexCurtains.SampleLevel(SampCurtains, FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(previousUV), 0).xyz;
 		if (all(isfinite(history))) {
 			const float sameEnd = exp(-RainCurtains::DepthSharpness * abs(log(max(history.z, 1e-3) / max(farEnd, 1e-3))));
-			traced = lerp(traced, history.xy, RainCurtains::HistoryWeight * sameEnd);
+			traced = lerp(traced, history.xy, CURTAIN_HISTORY_WEIGHT * sameEnd);
 		}
 	}
 	return float4(traced, farEnd, 0.0);
 }
+
+#		ifdef CSHADER
+[numthreads(8, 8, 1)] void main(uint2 texel : SV_DispatchThreadID) {
+	CurtainsRW[texel] = TraceCurtains(float2(texel) + 0.5);
+}
+#		else
+float4 main(VS_OUTPUT input) : SV_Target0
+{
+	return TraceCurtains(input.Position.xy);
+}
+#		endif
 #	endif
 
 #	if defined(CURTAINS_COMPOSITE)
