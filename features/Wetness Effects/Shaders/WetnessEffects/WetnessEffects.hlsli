@@ -655,93 +655,109 @@ namespace WetnessEffects
 		float minWetnessAngle = saturate(max(minWetnessValue, vertexNormal.z));
 		float flatnessAmount = smoothstep(SharedData::wetnessEffectsSettings.PuddleMaxAngle, 1.0, minWetnessAngle);
 
-		float4 raindropInfo = float4(0, 0, 1, 0);
-		bool calculateRipples = enablePuddleEffects && SharedData::wetnessEffectsSettings.EnableRipples;
-		bool calculateSplashes = rainWetnessOverride < 0.0 && SharedData::wetnessEffectsSettings.EnableSplashes;
-		bool wallRainActive = enableRainFlowEffects &&
-		                      SharedData::wetnessEffectsSettings.EnableWetnessEffects &&
-		                      SharedData::wetnessEffectsSettings.EnableRaindropFx &&
-		                      SharedData::wetnessEffectsSettings.EnableWallRain &&
-		                      SharedData::wetnessEffectsSettings.WallRainDensity > 0.0;
-		float impactCoverage = wallRainActive ? smoothstep(0.5, 0.9, vertexNormal.z) : 1.0;
-		const float impactOcclusionCutoff = 0.5;
-		bool shouldCalculateRaindrops = (vertexNormal.z > 0.0) &&
-		                                (impactCoverage > 0.0) &&
-		                                (SharedData::wetnessEffectsSettings.Raining > 0.0) &&
-		                                (SharedData::wetnessEffectsSettings.EnableRaindropFx) &&
-		                                (wetnessOcclusion > impactOcclusionCutoff) && (calculateRipples || calculateSplashes);
-
-		[branch] if (shouldCalculateRaindrops)
-		{
-			float3 impactPosition = enablePuddleEffects ? puddlePosition : ripplePosition;
-			raindropInfo = GetRainDrops(impactPosition, SharedData::wetnessEffectsSettings.Time, float3(0, 0, 1), flatnessAmount, float2(0, 0), calculateRipples, calculateSplashes);
-			raindropInfo.w *= impactCoverage;
-		}
-
-		float rainWetness = SharedData::wetnessEffectsSettings.Wetness * minWetnessAngle * SharedData::wetnessEffectsSettings.MaxRainWetness;
-		rainWetness = max(rainWetness, raindropInfo.w);
+		float dryRainWetness = max(SharedData::wetnessEffectsSettings.Wetness * minWetnessAngle * SharedData::wetnessEffectsSettings.MaxRainWetness, 0.0);
 		if (rainWetnessOverride >= 0.0) {
-			rainWetness = rainWetnessOverride;
+			dryRainWetness = rainWetnessOverride;
 		}
-		rainWetness += rainWetnessAdd;
-
-		float shoreWetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
-		float wetness = max(shoreWetness, rainWetness);
-
-		float puddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
-		float puddle = wetness;
-
-		if (enablePuddleEffects && (wetness > 0.0 || puddleWetness > 0.0)) {
-			float3 puddleCoords = (puddlePosition * 0.5 + 0.5) * 0.01 / SharedData::wetnessEffectsSettings.PuddleRadius;
-			puddle = Random::perlinNoise(puddleCoords) * 0.5 + 0.5;
-			puddle = puddle * ((minWetnessAngle / SharedData::wetnessEffectsSettings.PuddleMaxAngle) * SharedData::wetnessEffectsSettings.MaxPuddleWetness * 0.25) + 0.5;
-			puddle *= lerp(wetness, puddleWetness, saturate(puddle - 0.25));
+		dryRainWetness += rainWetnessAdd;
+		float dryPuddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
+		[branch] if (SharedData::wetnessEffectsSettings.Raining <= 0.0 && SharedData::wetnessEffectsSettings.PuddleMinWetness >= 0.0 && max(shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness, dryRainWetness) == 0.0 && dryPuddleWetness == 0.0)
+		{
+			state.normal = normalize(shadingNormal);
+			state.glossinessAlbedo = max(0.0, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
+			state.glossinessAlbedo *= state.glossinessAlbedo;
 		}
+		else
+		{
 
-		puddle *= saturate(wetnessOcclusion * 2.0) * nearFactor;
+			float4 raindropInfo = float4(0, 0, 1, 0);
+			bool calculateRipples = enablePuddleEffects && SharedData::wetnessEffectsSettings.EnableRipples;
+			bool calculateSplashes = rainWetnessOverride < 0.0 && SharedData::wetnessEffectsSettings.EnableSplashes;
+			bool wallRainActive = enableRainFlowEffects &&
+			                      SharedData::wetnessEffectsSettings.EnableWetnessEffects &&
+			                      SharedData::wetnessEffectsSettings.EnableRaindropFx &&
+			                      SharedData::wetnessEffectsSettings.EnableWallRain &&
+			                      SharedData::wetnessEffectsSettings.WallRainDensity > 0.0;
+			float impactCoverage = wallRainActive ? smoothstep(0.5, 0.9, vertexNormal.z) : 1.0;
+			const float impactOcclusionCutoff = 0.5;
+			bool shouldCalculateRaindrops = (vertexNormal.z > 0.0) &&
+			                                (impactCoverage > 0.0) &&
+			                                (SharedData::wetnessEffectsSettings.Raining > 0.0) &&
+			                                (SharedData::wetnessEffectsSettings.EnableRaindropFx) &&
+			                                (wetnessOcclusion > impactOcclusionCutoff) && (calculateRipples || calculateSplashes);
 
-		state.glossinessAlbedo = max(puddle, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
-		state.glossinessAlbedo *= state.glossinessAlbedo;
-
-		state.glossinessSpecular = puddle;
-		if (worldPosition.z < waterHeight) {
-			state.glossinessSpecular *= shoreFactor;
-		}
-
-		// Rain-flow beads stay off the surface splashes cover, fading back in below the splash occlusion cutoff so
-		// they do not snap there. Ripples need no term: standing water in beadCoverage already removes the beads.
-		bool splashesVisible = calculateSplashes && SharedData::wetnessEffectsSettings.SplashesStrength > 0.0 &&
-		                       SharedData::wetnessEffectsSettings.RaindropChance > 0.0;
-		float splashOcclusionFade = smoothstep(impactOcclusionCutoff * 0.5, impactOcclusionCutoff, wetnessOcclusion);
-		float impactSurfaceCoverage = splashesVisible ? impactCoverage * splashOcclusionFade : 0.0;
-
-		flatnessAmount *= smoothstep(SharedData::wetnessEffectsSettings.PuddleMinWetness, 1.0, state.glossinessSpecular);
-
-		float standingWater = enablePuddleEffects ? flatnessAmount : 0.0;
-		float waterLevel = saturate((state.glossinessSpecular - SharedData::wetnessEffectsSettings.PuddleMinWetness) / max(1.0 - SharedData::wetnessEffectsSettings.PuddleMinWetness, 1e-4));
-		float heightCoverage = smoothstep(0.0, heightEdge, waterLevel - surfaceHeight.x);
-		standingWater *= lerp(1.0, heightCoverage, surfaceHeight.y);
-		float puddleCoverage = smoothstep(0.02, 0.1, standingWater);
-		float beadCoverage = (1.0 - impactSurfaceCoverage) * (1.0 - smoothstep(0.0, 0.02, standingWater));
-		float3 rippleNormal = normalize(lerp(float3(0, 0, 1), raindropInfo.xyz, lerp(flatnessAmount, 1.0, 0.5)));
-		state.normal = normalize(lerp(shadingNormal, rippleNormal, puddleCoverage));
-
-		if (enableRainFlowEffects) {
-			float flowRange = max(SharedData::wetnessEffectsSettings.RaindropFxRange, 1.0);
-			float flowDistanceFade = 1.0 - smoothstep(flowRange * 0.7, flowRange, length(worldPosition));
-			float rainFlowBlend = GetWallRainFlowBlend(wetnessOcclusion, nearFactor) * flowDistanceFade * beadCoverage * rainExposure;
-			[branch] if (rainFlowBlend > 0.0 && worldPosition.z > waterHeight)
+			[branch] if (shouldCalculateRaindrops)
 			{
-				WallRainState flow = GetWallRainState(rainPosition, normalize(vertexNormal), positionDx, positionDy, rainPositionDx, rainPositionDy, attachToModel);
-				state.normal = normalize(state.normal - flow.gradient * rainFlowBlend);
-				float waterCoverage = saturate(flow.water * rainFlowBlend * SharedData::wetnessEffectsSettings.WallRainWetness);
-				float dampCoverage = saturate(flow.damp * rainFlowBlend * SharedData::wetnessEffectsSettings.WallRainDarkening);
-				state.glossinessSpecular = lerp(state.glossinessSpecular, max(state.glossinessSpecular, 0.9), waterCoverage);
-				state.glossinessAlbedo = lerp(state.glossinessAlbedo, max(state.glossinessAlbedo, 1.0), dampCoverage);
+				float3 impactPosition = enablePuddleEffects ? puddlePosition : ripplePosition;
+				raindropInfo = GetRainDrops(impactPosition, SharedData::wetnessEffectsSettings.Time, float3(0, 0, 1), flatnessAmount, float2(0, 0), calculateRipples, calculateSplashes);
+				raindropInfo.w *= impactCoverage;
 			}
-		}
 
-		state.roughness = GetSurfaceWetnessRoughness(state.glossinessSpecular);
+			float rainWetness = SharedData::wetnessEffectsSettings.Wetness * minWetnessAngle * SharedData::wetnessEffectsSettings.MaxRainWetness;
+			rainWetness = max(rainWetness, raindropInfo.w);
+			if (rainWetnessOverride >= 0.0) {
+				rainWetness = rainWetnessOverride;
+			}
+			rainWetness += rainWetnessAdd;
+
+			float shoreWetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
+			float wetness = max(shoreWetness, rainWetness);
+
+			float puddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
+			float puddle = wetness;
+
+			if (enablePuddleEffects && (wetness > 0.0 || puddleWetness > 0.0)) {
+				float3 puddleCoords = (puddlePosition * 0.5 + 0.5) * 0.01 / SharedData::wetnessEffectsSettings.PuddleRadius;
+				puddle = Random::perlinNoise(puddleCoords) * 0.5 + 0.5;
+				puddle = puddle * ((minWetnessAngle / SharedData::wetnessEffectsSettings.PuddleMaxAngle) * SharedData::wetnessEffectsSettings.MaxPuddleWetness * 0.25) + 0.5;
+				puddle *= lerp(wetness, puddleWetness, saturate(puddle - 0.25));
+			}
+
+			puddle *= saturate(wetnessOcclusion * 2.0) * nearFactor;
+
+			state.glossinessAlbedo = max(puddle, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
+			state.glossinessAlbedo *= state.glossinessAlbedo;
+
+			state.glossinessSpecular = puddle;
+			if (worldPosition.z < waterHeight) {
+				state.glossinessSpecular *= shoreFactor;
+			}
+
+			// Rain-flow beads stay off the surface splashes cover, fading back in below the splash occlusion cutoff so
+			// they do not snap there. Ripples need no term: standing water in beadCoverage already removes the beads.
+			bool splashesVisible = calculateSplashes && SharedData::wetnessEffectsSettings.SplashesStrength > 0.0 &&
+			                       SharedData::wetnessEffectsSettings.RaindropChance > 0.0;
+			float splashOcclusionFade = smoothstep(impactOcclusionCutoff * 0.5, impactOcclusionCutoff, wetnessOcclusion);
+			float impactSurfaceCoverage = splashesVisible ? impactCoverage * splashOcclusionFade : 0.0;
+
+			flatnessAmount *= smoothstep(SharedData::wetnessEffectsSettings.PuddleMinWetness, 1.0, state.glossinessSpecular);
+
+			float standingWater = enablePuddleEffects ? flatnessAmount : 0.0;
+			float waterLevel = saturate((state.glossinessSpecular - SharedData::wetnessEffectsSettings.PuddleMinWetness) / max(1.0 - SharedData::wetnessEffectsSettings.PuddleMinWetness, 1e-4));
+			float heightCoverage = smoothstep(0.0, heightEdge, waterLevel - surfaceHeight.x);
+			standingWater *= lerp(1.0, heightCoverage, surfaceHeight.y);
+			float puddleCoverage = smoothstep(0.02, 0.1, standingWater);
+			float beadCoverage = (1.0 - impactSurfaceCoverage) * (1.0 - smoothstep(0.0, 0.02, standingWater));
+			float3 rippleNormal = normalize(lerp(float3(0, 0, 1), raindropInfo.xyz, lerp(flatnessAmount, 1.0, 0.5)));
+			state.normal = normalize(lerp(shadingNormal, rippleNormal, puddleCoverage));
+
+			if (enableRainFlowEffects) {
+				float flowRange = max(SharedData::wetnessEffectsSettings.RaindropFxRange, 1.0);
+				float flowDistanceFade = 1.0 - smoothstep(flowRange * 0.7, flowRange, length(worldPosition));
+				float rainFlowBlend = GetWallRainFlowBlend(wetnessOcclusion, nearFactor) * flowDistanceFade * beadCoverage * rainExposure;
+				[branch] if (rainFlowBlend > 0.0 && worldPosition.z > waterHeight)
+				{
+					WallRainState flow = GetWallRainState(rainPosition, normalize(vertexNormal), positionDx, positionDy, rainPositionDx, rainPositionDy, attachToModel);
+					state.normal = normalize(state.normal - flow.gradient * rainFlowBlend);
+					float waterCoverage = saturate(flow.water * rainFlowBlend * SharedData::wetnessEffectsSettings.WallRainWetness);
+					float dampCoverage = saturate(flow.damp * rainFlowBlend * SharedData::wetnessEffectsSettings.WallRainDarkening);
+					state.glossinessSpecular = lerp(state.glossinessSpecular, max(state.glossinessSpecular, 0.9), waterCoverage);
+					state.glossinessAlbedo = lerp(state.glossinessAlbedo, max(state.glossinessAlbedo, 1.0), dampCoverage);
+				}
+			}
+
+			state.roughness = GetSurfaceWetnessRoughness(state.glossinessSpecular);
+		}
 
 		return state;
 	}

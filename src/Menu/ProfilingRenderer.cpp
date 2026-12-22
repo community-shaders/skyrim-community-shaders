@@ -65,6 +65,8 @@ static constexpr float kFeatureGraphLegendWidth = 200.0f;
 static constexpr float kMinGraphWidth = 100.0f;
 static constexpr float kMainGraphHeight = 180.0f;
 static constexpr float kFeatureGraphHeight = 100.0f;
+static constexpr float kOverlayGraphLegendEms = 15.0f;  // Performance Overlay pass graph legend width, in font sizes
+static constexpr float kOverlayGraphLegendRows = 8.0f;  // Performance Overlay pass graph height, in legend rows
 static constexpr float kMainGraphMinFrameTimeSec = 0.0001f;
 static constexpr float kFeatureGraphMinFrameTimeSec = 0.00001f;
 static constexpr float kTimingTableMetricColumnWidth = 55.0f;
@@ -783,7 +785,11 @@ void ProfilingRenderer::RenderOverlayGraph()
 		ImGui::TextDisabled("%s", T("menu.profiling.all_groups_hidden", "Every render pass is hidden. Pick some in the Performance Overlay settings."));
 		return;
 	}
-	overlayGraph.Render(tasks, kMainGraphLegendWidth, kMainGraphHeight, kMainGraphMinFrameTimeSec);
+	// Sized from the overlay's text size (Render scales by UI scale, so divide it back out): the legend
+	// shows a fixed number of rows and enough of each pass name however large the text is
+	const float uiScale = std::max(Util::GetUIScale(), 0.01f);
+	const float legendRowHeight = ImGui::GetTextLineHeight() + 2.0f * uiScale;
+	overlayGraph.Render(tasks, ImGui::GetFontSize() * kOverlayGraphLegendEms / uiScale, legendRowHeight * kOverlayGraphLegendRows / uiScale, kMainGraphMinFrameTimeSec);
 }
 
 std::vector<std::string> ProfilingRenderer::GetActiveGroups()
