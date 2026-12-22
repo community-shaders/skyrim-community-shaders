@@ -19,6 +19,9 @@ namespace Testing::CaptureTest
 	/** @brief The step thread: starts a capture of a_seconds at the next Present. */
 	void Request(float a_seconds);
 
+	/** @brief The step thread: packages what the last session left (Diagnostics/Sections/Recovery.h). An error in the log when there is nothing. */
+	void RequestLastSession();
+
 	/**
 	 * @brief The step thread: starts a capture and cancels it. a_order is "<phase>[:<presents>]", the phase to cancel in (armed, priming,
 	 * recording, finishing, packaging) and how many Presents after it began, or "section=<name>[:<presents>]", the section that must have

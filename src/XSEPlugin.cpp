@@ -3,6 +3,7 @@
 #include "Compat/SimpleDualSheath.h"
 #include "Deferred.h"
 #include "Diagnostics/Sections/RadeonPanel.h"
+#include "Diagnostics/Sections/Recovery.h"
 #include "Diagnostics/Sections/Sections.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/GraphicsAPI.h"
@@ -88,6 +89,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 #ifndef NDEBUG
 	while (!REX::W32::IsDebuggerPresent()) {};
 #endif
+	Diagnostics::Sections::Recovery::AtLoad();
 	InitializeLog();
 	// SKSE loads plugins on the game's main thread, the one that renders: the render graph's anchors run only there.
 	FrameAnchors::LatchMainThread();

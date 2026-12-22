@@ -1,6 +1,7 @@
 // The run's state, the status file, the final outcomes and the log watcher.
 #include "Testing/Internal.h"
 
+#include "Diagnostics/Sections/Recovery.h"
 #include "Globals.h"
 #include "RenderGraph/Frame/Revision.h"
 #include "ShaderCache.h"
@@ -180,6 +181,8 @@ namespace Testing
 		[[noreturn]] void EndProcess(std::string_view a_outcome)
 		{
 			FlushLogs();
+			if (a_outcome == "passed")
+				Diagnostics::Sections::Recovery::EndedWell();
 			::TerminateProcess(::GetCurrentProcess(), a_outcome == "passed" ? 0u : 1u);
 			for (;;)
 				Sleep(1000);

@@ -2260,7 +2260,7 @@
 			"choices": [],
 			"kind": "test",
 			"family": "cs",
-			"description": "comma list of throw-begin, throw-poll, throw-sample, throw-end, throw-write, never, large, leak: the diagnostic capture has one section with each of these faults; never is never done, large is over its size limit, and leak stays on after a cancel, which the capture-cancel config must report (not in Release)"
+			"description": "comma list of throw-begin, throw-poll, throw-sample, throw-end, throw-write, never, large, leak, cut-write, cut-zip: the diagnostic capture has one section with each of these faults; never is never done, large is over its size limit, the cut ones end the game while the files or the zip are half written, and leak stays on after a cancel, which the capture-cancel config must report (not in Release)"
 		},
 		{
 			"name": "CS_TEST_CHAIN_HOOK",

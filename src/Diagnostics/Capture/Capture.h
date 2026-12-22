@@ -19,11 +19,14 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace Diagnostics::Capture
 {
+	class Writer;
+
 	enum class Phase : std::uint8_t
 	{
 		Idle,       // nothing running
@@ -52,6 +55,15 @@ namespace Diagnostics::Capture
 
 	/** @brief Stops the capture in any phase, turns off what its sections turned on and deletes its files. Render thread. */
 	void Cancel();
+
+	/**
+	 * @brief Packages files there already are as a capture without a window: a_write fills the folder on the packaging worker. a_name is
+	 * the manifest's key when it fails. False when a capture runs. Render thread.
+	 */
+	bool PackageFiles(std::string a_name, std::function<void(Writer&)> a_write);
+
+	/** @brief The name a capture's zip has until it is whole. Any thread. */
+	std::filesystem::path UnfinishedZip(const std::filesystem::path& a_folder);
 
 	/** @brief The capture's state, for the menu. Render thread. */
 	Status GetStatus();

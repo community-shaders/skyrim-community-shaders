@@ -3,6 +3,7 @@
 #include "SectionsInternal.h"
 
 #include "RadeonPanel.h"
+#include "Recovery.h"
 
 #include "Diagnostics/Capture/Capture.h"
 #include "Diagnostics/History/History.h"
@@ -103,6 +104,7 @@ namespace Diagnostics::Sections
 	void Install()
 	{
 		InstallHost();
+		Recovery::LogFound();
 		RegisterTraces();
 		RegisterFrameCapture();
 		RegisterFrameContents();

@@ -6,6 +6,8 @@
 
 #include "Diagnostics/Capture/Helpers.h"
 
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -25,6 +27,9 @@ namespace Diagnostics::Sections
 	nlohmann::json DeviceJson();
 
 	const Scene& TheScene();
+
+	/** @brief A file's text, only its head and tail when it is longer than both. Nothing when it cannot be read. Any thread. */
+	std::optional<std::string> ReadClipped(const std::filesystem::path& a_path);
 
 	void InstallHost();
 	void RegisterEnvironment();
