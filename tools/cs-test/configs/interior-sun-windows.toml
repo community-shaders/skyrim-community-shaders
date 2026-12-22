@@ -18,10 +18,17 @@ timeout_s = 420
 
 [expect]
 reach = "world-ready"
-shots = ["isw-hall", "isw-hall-mask", "isw-hall-vl", "isw-patch", "isw-patch-mask", "isw-patch-vl", "isw-hall-back", "isw-hall-back-mask", "isw-outside"]
+shots = ["isw-hall", "isw-hall-mask", "isw-hall-vl", "isw-patch", "isw-patch-mask", "isw-patch-vl", "isw-patch-glow", "isw-hall-back", "isw-hall-back-mask", "isw-outside"]
 
 [expect.graph_frames]
 min = { "cs.interior-sun.window-entries" = 200 }
+
+# The Window Glow Multiplier brightens the lattice window.
+[expect.shot_pairs.glow]
+a = "isw-patch"
+b = "isw-patch-glow"
+region = [0.2, 0.33, 0.26, 0.75]
+min_off = 0.3
 
 # God mode first: a hostile NPC in the save can kill the player before the shots.
 [[steps]]
@@ -121,6 +128,25 @@ at = "previous"
 frames = 30
 do = "shot"
 arg = "isw-patch-vl@43"
+
+# The lattice window in this view glows with the setting.
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.WindowGlowMultiplier=5.0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "isw-patch-glow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "InteriorSun.WindowGlowMultiplier=1.0"
 
 [[steps]]
 at = "previous"

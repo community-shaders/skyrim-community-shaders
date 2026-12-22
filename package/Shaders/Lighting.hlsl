@@ -1758,6 +1758,10 @@ float3 GetWorldMapBaseColor(float3 sampledBaseColor, float3 workingBaseColor, fl
 // Loaded terrain reads its colour, normal and material from the terrain virtual texture.
 #	if defined(EMAT) && defined(LANDSCAPE) && defined(EM_TERRAIN_VT)
 #		define EM_TERRAIN_VT_LAND
+// Where no page is resident yet the pixel blends the layers itself. Only bindless builds: they take gradients inside a branch.
+#		if defined(DCLF_BINDLESS)
+#			define EM_TERRAIN_VT_DIRECT
+#		endif
 #	endif
 
 // Terrain Blending through the terrain virtual texture: static objects fade into the ground material they stand on.
@@ -2092,7 +2096,7 @@ struct LandscapeBlend
 	float4 glint;
 };
 
-#		if !defined(EM_TERRAIN_VT_LAND)
+#		if !defined(EM_TERRAIN_VT_LAND) || defined(EM_TERRAIN_VT_DIRECT)
 /// Blends the six landscape layers (and the seams' borrowed ones) at `uv` with the weights in `input`.
 LandscapeBlend BlendLandscapeLayers(PS_INPUT input, float2 uv, bool landscapeSeams LANDSCAPE_OFFSET_PARAM)
 {
@@ -2149,7 +2153,7 @@ LandscapeBlend BlendLandscapeLayers(PS_INPUT input, float2 uv, bool landscapeSea
 	result.glint = glintParameters;
 	return result;
 }
-#		endif  // !EM_TERRAIN_VT_LAND
+#		endif  // !EM_TERRAIN_VT_LAND || EM_TERRAIN_VT_DIRECT
 #	endif      // LANDSCAPE
 
 #	if defined(LANDSCAPE) && defined(EMAT)
@@ -2194,7 +2198,7 @@ float LandscapeHeightWeights(PS_INPUT input, float2 coords, float mipLevels[6], 
 }
 #	endif
 
-#	if defined(LANDSCAPE) && defined(EMAT) && defined(EM_VT_BAKE)
+#	if defined(LANDSCAPE) && defined(EMAT) && (defined(EM_VT_BAKE) || defined(EM_TERRAIN_VT_DIRECT))
 struct VTBakeOutput
 {
 	float4 Albedo: SV_Target0;
@@ -2203,33 +2207,15 @@ struct VTBakeOutput
 	float4 Height: SV_Target3;
 };
 
-/// Extended Materials terrain virtual texture bake (ExtendedMaterials TerrainVT, entry point compiled
-/// with EM_VT_BAKE): the landscape material of the page texel with the same layer blend, Terrain
-/// Variation, height blend and landscape seams as shading uses, stored as TerrainVT documents:
+/// The landscape material at `uv`, with the same layer blend, Terrain Variation, height blend and landscape seams as
+/// shading without pages uses, stored as TerrainVT documents:
 /// albedo (TerrainVT::EncodeAlbedo), tangent-space normal xy * 0.5 + 0.5 with specular power (TerrainVT::EncodeSpecPower) and gloss,
 /// TruePBR RMAOS, and the raw blended height the parallax trace reads (TerrainVT::EncodeHeight).
 /// Albedo carries the vertex tint (colour over its brightest channel), as the LOD background and the LOD
 /// diffuse do; shading keeps only the vertex brightness where the page shows.
-VTBakeOutput TerrainVTBakePS(PS_INPUT input)
+/// @param input Its layer weights normalized together with the seams'.
+VTBakeOutput LandscapePageTexel(PS_INPUT input, float2 uv, bool landscapeSeams)
 {
-	const bool landscapeSeams = LandscapeSeams::IsActive();
-	[branch] if (landscapeSeams)
-	{
-		LandscapeSeams::Load(input.WorldPosition.xy + FrameBuffer::CameraPosAdjust.xy, input.LandBlendWeights1, input.LandBlendWeights2);
-	}
-
-	float totalWeight = dot(input.LandBlendWeights1, 1.0) + input.LandBlendWeights2.x + input.LandBlendWeights2.y;
-	if (landscapeSeams) {
-		totalWeight += dot(LandscapeSeams::ExtraWeights, 1.0);
-		if (totalWeight > 0.0)
-			LandscapeSeams::ExtraWeights /= totalWeight;
-	}
-	if (totalWeight > 0.0) {
-		input.LandBlendWeights1 /= totalWeight;
-		input.LandBlendWeights2.xy /= totalWeight;
-	}
-
-	const float2 uv = input.TexCoord0.xy;
 	float mipLevels[6];
 	float maxTexDim;
 	ExtendedMaterials::InitializeTerrainMipLevels(uv, mipLevels, maxTexDim);
@@ -2282,7 +2268,32 @@ VTBakeOutput TerrainVTBakePS(PS_INPUT input)
 	return output;
 }
 
-#		if defined(DCLF_PULLED)
+#		if defined(EM_VT_BAKE)
+/// The terrain virtual texture's bake (ExtendedMaterials TerrainVT, entry point compiled with EM_VT_BAKE).
+VTBakeOutput TerrainVTBakePS(PS_INPUT input)
+{
+	const bool landscapeSeams = LandscapeSeams::IsActive();
+	[branch] if (landscapeSeams)
+	{
+		LandscapeSeams::Load(input.WorldPosition.xy + FrameBuffer::CameraPosAdjust.xy, input.LandBlendWeights1, input.LandBlendWeights2);
+	}
+
+	float totalWeight = dot(input.LandBlendWeights1, 1.0) + input.LandBlendWeights2.x + input.LandBlendWeights2.y;
+	if (landscapeSeams) {
+		totalWeight += dot(LandscapeSeams::ExtraWeights, 1.0);
+		if (totalWeight > 0.0)
+			LandscapeSeams::ExtraWeights /= totalWeight;
+	}
+	if (totalWeight > 0.0) {
+		input.LandBlendWeights1 /= totalWeight;
+		input.LandBlendWeights2.xy /= totalWeight;
+	}
+
+	return LandscapePageTexel(input, input.TexCoord0.xy, landscapeSeams);
+}
+#		endif
+
+#		if defined(DCLF_PULLED) && defined(EM_VT_BAKE)
 uint DCLFPackUnorm(float4 value)
 {
 	const uint4 bytes = uint4(round(saturate(value) * 255.0));
@@ -2819,8 +2830,24 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	{
 		vtWorld = ExtendedMaterials::TerrainParallaxWorld(uv);
 	}
-	const TerrainVT::Result vt = TerrainVT::Sample(vtWorld, vtDX, vtDY);
-	// Nothing resident yet: neutral grey with the vertex normal; vertex colour applies below as always.
+	TerrainVT::Result vt = TerrainVT::Sample(vtWorld, vtDX, vtDY);
+#			if defined(EM_TERRAIN_VT_DIRECT)
+	// Nothing resident yet: the texel a page would hold here. The whole quad takes the branch when one pixel misses, for the samples' gradients.
+	float miss = vt.hit ? 0.0 : 1.0;
+	miss += abs(ddx_fine(miss));
+	miss += abs(ddy_fine(miss));
+	[branch] if (miss > 0.0)
+	{
+		const VTBakeOutput direct = LandscapePageTexel(input, uv, landscapeSeams);
+		if (!vt.hit) {
+			vt.hit = true;
+			vt.albedo = direct.Albedo;
+			vt.normalGloss = direct.Normal;
+			vt.rmaos = direct.Rmaos;
+		}
+	}
+#			endif
+	// Nothing resident without the direct blend: neutral grey with the vertex normal; vertex colour applies below as always.
 	blendedRGB = TerrainVT::DecodeAlbedo(vt.hit ? vt.albedo.rgb + (1.0 - vt.albedo.a) * 0.5 : 0.5);
 	// A baked texel already carries the vertex tint (TerrainVTBakePS): keep only its brightness, the vertex AO.
 	if (vt.hit && vt.albedo.a > 0.5)

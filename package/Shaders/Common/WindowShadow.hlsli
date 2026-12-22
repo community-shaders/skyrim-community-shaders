@@ -68,6 +68,66 @@ namespace WindowShadow
 	Texture2D<float> CasterEntry : register(t108);
 #endif
 
+#if defined(CS_ORG_BINDLESS) || defined(DCLF_BINDLESS)
+	// The graph's entry maps are R16_UNORM, one texel to 2x2 of the cascade's. A texel holds 12 bits of depth over 4 bits of
+	// coverage, so MAX blending keeps the furthest pane with its own coverage. Depth 0 is no pane.
+	static const float EntryMax = 65535.0;
+	static const float DepthCodes = 4095.0;
+	// The first codes order the panes sunward of the cascade's near plane; the rest cover its depth range.
+	static const float SunwardCodes = 63.0;
+	// Coverage codes 0 to 11 are an ordinary pane's, from closed to open. 12 to 15 are a transmit-only pane's, whose own geometry
+	// keeps casting. The upper half of either passes the alpha test.
+	static const uint PlainLevels = 11u;
+	static const uint TransmitOnlyCode = 12u;
+	static const uint TransmitOnlyLevels = 3u;
+
+	/// The depth as a code with its fraction, which entries round up: towards the room, so a wall just behind its pane is cut.
+	float DepthCode(float depth)
+	{
+		return depth < 0 ? SunwardCodes * rcp(1.0 - depth) : SunwardCodes + saturate(depth) * (DepthCodes - SunwardCodes);
+	}
+
+	uint EntryCode(float entry) { return (uint)round(entry * EntryMax); }
+	float EntryDepthCode(float entry) { return float(EntryCode(entry) >> 4u); }
+
+	/// `depth` is the furthest the pane reaches inside the texel.
+	float EncodePane(float depth, float alpha, float threshold, bool transmitOnly = false)
+	{
+		const bool open = alpha < threshold;
+		float coverage = float(open);
+		if (threshold > 0 && threshold < 1)
+			coverage = open ? 1.0 - 0.5 * alpha / threshold : 0.5 * (1.0 - alpha) / (1.0 - threshold);
+		const uint levels = transmitOnly ? TransmitOnlyLevels : PlainLevels;
+		// A level on the alpha test's side of one half, so the level alone tells whether the pane is open.
+		const uint passing = (levels + 1u) / 2u;
+		uint level = (uint)round(saturate(coverage) * levels);
+		level = open ? max(level, passing) : min(level, passing - 1u);
+		const uint code = ((uint)clamp(ceil(DepthCode(depth)), 1.0, DepthCodes) << 4u) | (level + (transmitOnly ? TransmitOnlyCode : 0u));
+		return float(code) / EntryMax;
+	}
+
+	float Coverage(float entry)
+	{
+		const uint code = EntryCode(entry) & 0xFu;
+		return code < TransmitOnlyCode ? float(code) / PlainLevels : float(code - TransmitOnlyCode) / TransmitOnlyLevels;
+	}
+
+	bool Open(float entry)
+	{
+		return Coverage(entry) > 0.5;
+	}
+
+	bool ReachesPane(float depth, float entry)
+	{
+		return DepthCode(depth) >= EntryDepthCode(entry);
+	}
+
+	// A transmit-only pane (a trellis or grate) lets its own geometry keep casting shadows.
+	bool KeepCaster(float depth, float entry)
+	{
+		return (EntryCode(entry) & 0xFu) >= TransmitOnlyCode || ReachesPane(depth, entry);
+	}
+#else
 	static const uint CoverageLevels = 15u;
 	static const uint OpenCoverageMask = (CoverageLevels << 1u) | 1u;
 	static const uint TransmitOnlyBit = OpenCoverageMask + 1u;
@@ -115,6 +175,7 @@ namespace WindowShadow
 	{
 		return (asuint(entry) & TransmitOnlyBit) != 0u || ReachesPane(depth, entry);
 	}
+#endif
 
 #if defined(WINDOW_SHADOW_CASTER_REGISTER)
 	void ClipSunwardCaster(float2 rasterPosition, float casterDepth)
@@ -132,6 +193,34 @@ namespace WindowShadow
 	}
 #endif
 
+#if defined(CS_ORG_BINDLESS) || defined(DCLF_BINDLESS)
+	float TexelVisibility(Texture2D<float> entries, int2 texel, float receiverDepth)
+	{
+		const float entry = entries.Load(int3(texel, 0));
+		return ReachesPane(receiverDepth, entry) ? Coverage(entry) : 0;
+	}
+
+	float ReceiverVisibility(Texture2D<float> entries, float3 positionLS, bool filtered)
+	{
+		uint width, height;
+		entries.GetDimensions(width, height);
+		if (WINDOW_ENTRIES_MISSING(width))
+			return 1;
+		float2 texel = positionLS.xy * float2(width, height);
+		if (!filtered) {
+			const float entry = entries.Load(int3(int2(floor(texel)), 0));
+			return Open(entry) && ReachesPane(positionLS.z, entry);
+		}
+		// Two texels a side span four of the cascade's, the footprint of the 3x3 filter its shadow gets.
+		texel -= 0.5;
+		const int2 base = int2(floor(texel));
+		const float2 fraction = frac(texel);
+		const float2 top = float2(TexelVisibility(entries, base, positionLS.z), TexelVisibility(entries, base + int2(1, 0), positionLS.z));
+		const float2 bottom = float2(TexelVisibility(entries, base + int2(0, 1), positionLS.z), TexelVisibility(entries, base + int2(1, 1), positionLS.z));
+		const float2 rows = lerp(top, bottom, fraction.y);
+		return lerp(rows.x, rows.y, fraction.x);
+	}
+#else
 	float TexelVisibility(Texture2D<float> entries, int2 texel, float receiver)
 	{
 		float entry = entries.Load(int3(texel, 0));
@@ -162,6 +251,7 @@ namespace WindowShadow
 				visibility += weightX[asuint(x)] * weightY[asuint(y)] * TexelVisibility(entries, base + int2(x - 1, y - 1), receiver);
 		return visibility / 9.0;
 	}
+#endif
 
 #if defined(WINDOW_SHADOW_RECEIVERS)
 	float Visibility(uint cascade, float3 positionLS, bool filtered = true)

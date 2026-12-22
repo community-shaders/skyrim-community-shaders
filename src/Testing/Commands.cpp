@@ -2253,7 +2253,9 @@ namespace Testing
 				return true;
 			});
 			RegisterCommand("telemetry", [](const std::string& a_arg, std::string&) {
-				DCLF::Diagnostics::TelemetryPhase(a_arg);
+				// A test run keeps the phase's files with its shots.
+				const auto directory = RunDirectory();
+				DCLF::Diagnostics::TelemetryPhase(a_arg, directory.empty() ? directory : directory / "telemetry");
 				return true;
 			});
 

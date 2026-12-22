@@ -3,9 +3,10 @@
 //
 // t0: scene depth. u0: requests, 32-bit words (a byte-address buffer in D3D11, a uint structured buffer in the
 // graph build), cleared each frame:
-//   byte 0       header uint4 [cameraPageX of mip 0, cameraPageY of mip 0, frame index (0), 0]
-//   byte 16      per mip m (512 bytes each): one bit per wrapped page (p & 63), bit = y * 64 + x
-//   byte 6160    per mip m: the absolute window origin int2 the bits assume, floor(camera / side_m) - 32.
+//   byte 0       header: cameraPageX of mip 0, cameraPageY of mip 0, 0, 0, then counts of blocks: all with a page to ask for,
+//                those without any resident page, those that show a coarser page than they ask for, 0
+//   byte 32      per mip m (512 bytes each): one bit per wrapped page (p & 63), bit = y * 64 + x
+//   byte 6176    per mip m: the absolute window origin int2 the bits assume, floor(camera / side_m) - 32.
 // Each request also sets the same page at mip + 2 (clamped), so a coarse fallback streams in first, and the coarser
 // page TerrainVT::Sample shows until those are baked (t23, the page table), so the LRU never evicts a page on screen.
 // Constant buffer: FrameBuffer::PerFrame (b12).
@@ -32,6 +33,9 @@
 // Header resources this shader never reads.
 #define FEEDBACK_UNREAD(X)                                 \
 	X(UNREAD, Texture2DArray<float4>, TerrainVTPool, 32)   \
+	X(UNREAD, Texture2D<float4>, TerrainVTAlbedo, 57)      \
+	X(UNREAD, Texture2D<float>, TerrainVTHeight, 68)       \
+	X(UNREAD, Texture2D<float4>, DepthTexture, 17)           \
 	X(UNREAD, SamplerState, TerrainVTSampler, 7)
 ORG_PUSH_BLOCK(FEEDBACK_RESOURCES(ORG_HANDLE))
 FEEDBACK_UNREAD(ORG_RESOURCE)
@@ -41,7 +45,8 @@ FEEDBACK_UNREAD(ORG_RESOURCE)
 
 FEEDBACK_RESOURCES(ORG_RESOURCE)
 
-#define REQUEST_BITMAPS 16
+#define REQUEST_BLOCKS 16
+#define REQUEST_BITMAPS 32
 #define REQUEST_ORIGINS (REQUEST_BITMAPS + EM_VT_MIPS * 512)
 #define MAX_DISTANCE 200000.0
 
@@ -61,6 +66,15 @@ void OrWord(uint offset, uint value)
 	InterlockedOr(Requests[offset >> 2], value);
 #else
 	Requests.InterlockedOr(offset, value);
+#endif
+}
+
+void CountBlock(uint offset)
+{
+#if defined(CS_ORG_BINDLESS)
+	InterlockedAdd(Requests[offset >> 2], 1u);
+#else
+	Requests.InterlockedAdd(offset, 1u);
 #endif
 }
 
@@ -140,6 +154,13 @@ void Request(float2 worldXY, uint mip)
 	Request(worldXY, min(mip + 2, EM_VT_MIPS - 1));
 	uint2 tile;
 	uint shown;
-	if (TerrainVT::Lookup(worldXY, w < 1.0 ? mip : min(mip + 1, EM_VT_MIPS - 1), tile, shown) && shown > mip + 2)
-		Request(worldXY, shown);
+	const uint wanted = w < 1.0 ? mip : min(mip + 1, EM_VT_MIPS - 1);
+	CountBlock(REQUEST_BLOCKS);
+	if (!TerrainVT::Lookup(worldXY, wanted, tile, shown))
+		CountBlock(REQUEST_BLOCKS + 4);
+	else if (shown > wanted) {
+		CountBlock(REQUEST_BLOCKS + 8);
+		if (shown > mip + 2)
+			Request(worldXY, shown);
+	}
 }

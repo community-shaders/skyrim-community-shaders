@@ -32,6 +32,8 @@ struct LodBakePage
 #define LOD_BAKE_UNREAD(X)                                     \
 	X(UNREAD, Texture2DArray<uint>, TerrainVTPageTable, 23)    \
 	X(UNREAD, Texture2DArray<float4>, TerrainVTPool, 32)       \
+	X(UNREAD, Texture2D<float4>, TerrainVTAlbedo, 57)      \
+	X(UNREAD, Texture2D<float>, TerrainVTHeight, 68)       \
 	X(UNREAD, SamplerState, TerrainVTSampler, 7)               \
 	X(UNREAD, Texture2D<float4>, DepthTexture, 17)
 ORG_PUSH_BLOCK(LOD_BAKE_RESOURCES(ORG_HANDLE))

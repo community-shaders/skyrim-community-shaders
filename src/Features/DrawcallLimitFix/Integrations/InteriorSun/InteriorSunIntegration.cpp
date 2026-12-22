@@ -41,6 +41,20 @@ namespace DCLF::Integrations::InteriorSun
 
 		bool PaneCaster(const Api::LightingJoinView& a_view) { return !InteriorSunWindows::TransmitOnly(RuleCodeOf(a_view)) && Pane(a_view); }
 
+		// Only a window with External Emittance glows from the sky behind it. One without an emissive colour has none to scale.
+		bool PaneGlows(const Api::LightingJoinView& a_view)
+		{
+			const std::uint32_t code = RuleCodeOf(a_view);
+			return code != 0 && (a_view.PropertyFlags() & static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kExternalEmittance)) != 0 &&
+			       InteriorSunWindows::Passes(code, a_view.FactValue(meshClass));
+		}
+
+		float WindowGlow(bool a_interior)
+		{
+			const auto& sun = globals::features::interiorSun;
+			return a_interior && sun.loaded ? sun.settings.WindowGlowMultiplier : 1.0f;
+		}
+
 		// Game side, once per sun fit.
 		bool HoldCascades()
 		{
@@ -61,6 +75,7 @@ namespace DCLF::Integrations::InteriorSun
 				{ .name = "window mesh class", .width = InteriorSunWindows::kMeshClassBits, .noneValue = 0, .value = &MeshClass });
 			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePane, .applies = &Pane });
 			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePaneCaster, .applies = &PaneCaster, .excludesSunCasters = true });
+			a_context.RegisterFeatureObjectBit({ .bit = kFeaturePaneGlow, .applies = &PaneGlows, .emissiveScale = &WindowGlow });
 			WindowEntries::Install(a_context);
 		}
 	}

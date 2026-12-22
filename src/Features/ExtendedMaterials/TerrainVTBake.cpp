@@ -316,7 +316,7 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 			static_cast<int32_t>(std::floor((static_cast<double>(pass.minY) + pass.maxY) * 0.5 / kQuadUnits))));
 
 	// A page already showing gains nothing from a bake that still misses the same land.
-	const auto pages = terrainVT.TakeBakes([&](const TerrainVT::Page& page) {
+	const auto pages = terrainVT.TakeBakes(float2(Util::GetEyePosition().x, Util::GetEyePosition().y), [&](const TerrainVT::Page& page) {
 		return PassesCoverPage(page, drawnQuads) || (page.mip > kStrictMips && !terrainVT.Published(page));
 	});
 	if (pages.empty())
@@ -350,7 +350,7 @@ void TerrainVTBake::Bake(TerrainVT& terrainVT, LodTerrain& lodTerrain, const std
 	EndBake();
 }
 
-std::vector<TerrainVT::Page> TerrainVTBake::TakeGraphPages(TerrainVT& terrainVT, const std::vector<std::pair<int32_t, int32_t>>& landCells,
+std::vector<TerrainVT::Page> TerrainVTBake::TakeGraphPages(TerrainVT& terrainVT, float2 eye, const std::vector<std::pair<int32_t, int32_t>>& landCells,
 	uint64_t contentKey)
 {
 	if (!terrainVT.Enabled())
@@ -360,7 +360,7 @@ std::vector<TerrainVT::Page> TerrainVTBake::TakeGraphPages(TerrainVT& terrainVT,
 		bakedContentKey = contentKey;
 		terrainVT.InvalidateAll();
 	}
-	return terrainVT.TakeBakes([&](const TerrainVT::Page& page) { return GraphBakeOf(terrainVT, page, true) != GraphBake::Wait; });
+	return terrainVT.TakeBakes(eye, [&](const TerrainVT::Page& page) { return GraphBakeOf(terrainVT, page, true) != GraphBake::Wait; });
 }
 
 void TerrainVTBake::SetGraphQuads(TerrainVT& terrainVT, const std::vector<GraphQuad>& a_quads)
@@ -371,17 +371,17 @@ void TerrainVTBake::SetGraphQuads(TerrainVT& terrainVT, const std::vector<GraphQ
 		const auto y = static_cast<int32_t>(std::floor(quad.y / kQuadUnits));
 		current[CellKey(x, y)] += quad.version;
 	}
-	for (const auto& quad : a_quads) {
-		const auto x = static_cast<int32_t>(std::floor(quad.x / kQuadUnits));
-		const auto y = static_cast<int32_t>(std::floor(quad.y / kQuadUnits));
-		const uint32_t key = CellKey(x, y);
-		const auto last = graphQuads.find(key);
-		if (last == graphQuads.end() || last->second == current[key])
-			continue;
+	const auto stale = [&](uint32_t a_key) {
+		const float x = static_cast<int16_t>(a_key & 0xFFFF), y = static_cast<int16_t>(a_key >> 16);
 		constexpr auto kSide = static_cast<float>(kQuadUnits);
 		terrainVT.InvalidateWorldRect(x * kSide, y * kSide, (x + 1) * kSide, (y + 1) * kSide);
-		graphQuads.erase(last);
-	}
+	};
+	for (const auto& [key, version] : current)
+		if (const auto last = graphQuads.find(key); last == graphQuads.end() || last->second != version)
+			stale(key);
+	for (const auto& [key, version] : graphQuads)
+		if (!current.contains(key))
+			stale(key);
 	graphQuadKeys.clear();
 	for (const auto& [key, version] : current)
 		graphQuadKeys.insert(key);

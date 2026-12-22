@@ -116,6 +116,12 @@ namespace SceneRenderer::Extensions
 		return bits;
 	}
 
+	EmissiveScale CurrentEmissiveScale(bool a_interior)
+	{
+		const auto& rules = RegisteredLightingJoinRules();
+		return rules.emissiveScale ? EmissiveScale{ rules.emissiveScaleBit, rules.emissiveScale(a_interior) } : EmissiveScale{};
+	}
+
 	std::uint32_t LightingKeyBitsOf(const Api::LightingJoinView& a_view)
 	{
 		const auto& rules = RegisteredLightingJoinRules();

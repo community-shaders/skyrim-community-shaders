@@ -1,6 +1,6 @@
 // Drawcall Limit Fix's window entry maps (DCLF::Integrations::InteriorSun, WindowEntries.cpp), the native counterpart of
 // WindowShadow.hlsl and Utility.hlsl's INTERIOR_WINDOW_PANE. Each cascade's entry map is drawn with that cascade's own shadow
-// view: its VS_PerFrame copy in the view block gives the camera, so the entries line up with the casters texel for texel.
+// view: its VS_PerFrame copy in the view block gives the camera, so an entry lines up with 2x2 texels of the cascade.
 // - PaneVS/PanePS: one pane, its vertices pulled from the geometry's buffers, its transform from the frame's placements.
 // - InitializeDepthPS: the cascade's depth before its casters, from the finished entry map: the far plane where a window is open,
 //   the near plane elsewhere, so only light through an opening reaches a receiver.
@@ -45,7 +45,7 @@ WINDOW_ENTRIES_ORG_RESOURCES(ORG_RESOURCE)
 float InitializeDepthPS(float4 a_position: SV_Position) : SV_Depth
 {
 	Texture2D<float> entries = ResourceDescriptorHeap[Init.Entries];
-	return WindowShadow::Open(entries.Load(int3(int2(a_position.xy), 0))) ? 1.0 : 0.0;
+	return WindowShadow::Open(entries.Load(int3(int2(a_position.xy) >> 1, 0))) ? 1.0 : 0.0;
 }
 
 #else
@@ -110,7 +110,9 @@ float PanePS(PaneVertex a_input) : SV_Target0
 	Texture2D<float4> mask = ResourceDescriptorHeap[Pane.Mask];
 	SamplerState maskSampler = SamplerDescriptorHeap[Pane.Sampler];
 	const float alpha = mask.Sample(maskSampler, a_input.DepthUV.zw).w;
-	return WindowShadow::EncodePane(a_input.DepthUV.x / a_input.DepthUV.y, alpha, Pane.AlphaReference, Pane.TransmitOnly != 0);
+	// A slanted pane is deeper at one side of the texel than at its centre, and the casters behind it are cut texel by texel.
+	const float depth = a_input.DepthUV.x / a_input.DepthUV.y;
+	return WindowShadow::EncodePane(depth + 0.5 * fwidth(depth), alpha, Pane.AlphaReference, Pane.TransmitOnly != 0);
 }
 
 #endif

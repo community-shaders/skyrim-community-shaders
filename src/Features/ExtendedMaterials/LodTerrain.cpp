@@ -20,6 +20,11 @@ namespace
 	/// Palette key of the engine's default land texture, which is not a form (its form ID is 0).
 	constexpr RE::FormID kDefaultLandTexture = 0xFFFFFFFF;
 
+	/// Key of a data slot no cell uses: cell (-32768, -32768).
+	constexpr uint32_t kNoCell = 0x80008000;
+	/// Bytes of a layer's mips as RGBA8.
+	constexpr size_t kLayerTexelBytes = static_cast<size_t>(LodTerrain::kPaletteResolution) * LodTerrain::kPaletteResolution * 4 * 4 / 3 + 64;
+
 	constexpr uint32_t Tag(const char (&s)[5])
 	{
 		return static_cast<uint32_t>(s[0]) | (static_cast<uint32_t>(s[1]) << 8) | (static_cast<uint32_t>(s[2]) << 16) | (static_cast<uint32_t>(s[3]) << 24);
@@ -72,7 +77,7 @@ namespace
 		const auto& image = *source.GetImage(mip, 0, 0);
 		const DXGI_FORMAT format = DirectX::IsSRGB(image.format) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
 
-		// Never WIC: it needs COM, which this worker thread does not initialise.
+		// Never WIC: it needs COM, which the lane's threads do not initialise.
 		constexpr auto kFilter = DirectX::TEX_FILTER_DEFAULT | DirectX::TEX_FILTER_FORCE_NON_WIC;
 		DirectX::ScratchImage decoded;
 		const DirectX::Image* top = &image;
@@ -96,6 +101,7 @@ namespace
 			return fail("mip");
 
 		std::vector<uint8_t> pixels;
+		pixels.reserve(kLayerTexelBytes);
 		for (size_t level = 0; level < LodTerrain::kPaletteMips; ++level) {
 			const auto& m = *mips.GetImage(level, 0, 0);
 			const size_t rowBytes = m.width * 4;
@@ -105,9 +111,28 @@ namespace
 		return pixels;
 	}
 
+	/** @brief a_pixels, a layer as DecodeTexture packs it, in kPaletteFormat, its mips' rows of blocks packed. Empty on failure. */
+	std::vector<uint8_t> CompressLayer(const uint8_t* a_pixels)
+	{
+		std::vector<uint8_t> blocks;
+		blocks.reserve(kLayerTexelBytes / 4 + 64);
+		for (uint32_t mip = 0; mip < LodTerrain::kPaletteMips; ++mip) {
+			const size_t side = LodTerrain::kPaletteResolution >> mip;
+			const DirectX::Image image{ side, side, DXGI_FORMAT_R8G8B8A8_UNORM, side * 4, side * side * 4, const_cast<uint8_t*>(a_pixels) };
+			DirectX::ScratchImage compressed;
+			// Uniform weights: a normal map's channels count the same.
+			if (FAILED(DirectX::Compress(image, LodTerrain::kPaletteFormat, DirectX::TEX_COMPRESS_UNIFORM, DirectX::TEX_THRESHOLD_DEFAULT, compressed)))
+				return {};
+			const auto& out = *compressed.GetImage(0, 0, 0);
+			blocks.insert(blocks.end(), out.pixels, out.pixels + out.slicePitch);
+			a_pixels += side * side * 4;
+		}
+		return blocks;
+	}
+
 	/**
 	 * @brief Decodes a layer for the palette: its diffuse, then its normal map (gloss in alpha; flat with no
-	 * gloss when the set has none), as DecodeTexture packs them.
+	 * gloss when the set has none), each as CompressLayer packs it.
 	 * @param specularExponent Receives the layer's specular power, as loaded terrain's IsSpecPower takes it.
 	 * @param pbr Receives a TruePBR set's RMAOS as loaded TruePBR land scales it, (roughness scale, 1, 1, specular
 	 * level) times its RMAOS map's smallest mip (white without one, as the landscape material defaults); 0 for a legacy set.
@@ -154,8 +179,14 @@ namespace
 				normal[i + 3] = 0;
 			}
 		}
-		pixels.insert(pixels.end(), normal.begin(), normal.end());
-		return pixels;
+		auto blocks = CompressLayer(pixels.data());
+		const auto normalBlocks = CompressLayer(normal.data());
+		if (blocks.empty() || normalBlocks.empty()) {
+			logger::warn("[Extended Materials] LOD terrain cannot compress {}; LOD land keeps its LOD diffuse there", diffusePath);
+			return {};
+		}
+		blocks.insert(blocks.end(), normalBlocks.begin(), normalBlocks.end());
+		return blocks;
 	}
 
 	/**
@@ -233,12 +264,6 @@ namespace
 	}
 }
 
-LodTerrain::~LodTerrain()
-{
-	worker.request_stop();
-	wake.notify_all();
-}
-
 void LodTerrain::SetupResources()
 {
 	try {
@@ -264,7 +289,7 @@ void LodTerrain::SetupResources()
 		paletteDesc.Height = kPaletteResolution;
 		paletteDesc.MipLevels = kPaletteMips;
 		paletteDesc.ArraySize = kPaletteSize * kPaletteLayers;
-		paletteDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		paletteDesc.Format = kPaletteFormat;
 		palette = std::make_unique<Texture2D>(paletteDesc, "ExtendedMaterials::LodTerrainPalette");
 		D3D11_SHADER_RESOURCE_VIEW_DESC paletteSRV{};
 		paletteSRV.Format = paletteDesc.Format;
@@ -281,26 +306,34 @@ void LodTerrain::SetupResources()
 		cb.reset();
 		return;
 	}
-	worker = std::jthread([this](std::stop_token stop) { WorkerLoop(stop); });
-	// Below the game's own threads: it is never in a hurry.
-	SetThreadPriority(worker.native_handle(), THREAD_PRIORITY_BELOW_NORMAL);
+	StartLane();
 }
 
-void LodTerrain::SetupGraph()
+void LodTerrain::SetupGraph(ORGTerrainVT::Writes& a_writes, ORGTerrainVT::Writes& a_constants, std::function<void()> a_wake)
 {
 	graph = true;
+	writes = &a_writes;
+	constantWrites = &a_constants;
+	wake = std::move(a_wake);
 	// The data's first contents are unloaded texels (ORGTerrainVT::Setup).
-	worker = std::jthread([this](std::stop_token stop) { WorkerLoop(stop); });
-	SetThreadPriority(worker.native_handle(), THREAD_PRIORITY_BELOW_NORMAL);
+	StartLane();
+}
+
+void LodTerrain::StartLane()
+{
+	lane = std::make_unique<RenderGraph::Frame::JobLane<Request>>(RenderGraph::Frame::LaneDesc{ .name = "ExtendedMaterials.LodTerrain", .taskClass = RenderGraph::Frame::Executor::Streaming },
+		[this](Request& a_request) { Run(a_request); });
+}
+
+LodTerrain::View LodTerrain::CurrentView(uint64_t a_world)
+{
+	const auto eye = Util::GetEyePosition();
+	return { CurrentLandWorldSpace(), a_world, float3(eye.x, eye.y, eye.z), globals::features::extendedMaterials.settings.EnableHeightBlending != 0 };
 }
 
 void LodTerrain::Post(Request request)
 {
-	{
-		std::lock_guard lock(mutex);
-		requests.push_back(std::move(request));
-	}
-	wake.notify_one();
+	lane->Post(std::move(request));
 }
 
 RE::TESWorldSpace* LodTerrain::CurrentLandWorldSpace()
@@ -315,15 +348,17 @@ RE::TESWorldSpace* LodTerrain::CurrentLandWorldSpace()
 std::vector<uint32_t> LodTerrain::UnloadedTexels(size_t texels)
 {
 	std::vector<uint32_t> out(texels * 4, 0u);
-	for (size_t i = 2; i < out.size(); i += 4)
-		out[i] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
+	for (size_t i = 0; i < out.size(); i += 4) {
+		out[i] = kNoCell;
+		out[i + 2] = std::bit_cast<uint32_t>(-std::numeric_limits<float>::max());
+	}
 	return out;
 }
 
 void LodTerrain::WriteData(const D3D11_BOX* a_box, const void* a_bytes, uint32_t a_rowPitch)
 {
 	if (graph)
-		ORGTerrainVT::Get().WriteTexture(ORGTerrainVT::Target::LodData, 0, 0, a_box, a_bytes, a_rowPitch);
+		writes->WriteTexture(ORGTerrainVT::Target::LodData, 0, 0, a_box, a_bytes, a_rowPitch);
 	else
 		globals::d3d::context->UpdateSubresource(data->resource.get(), 0, a_box, a_bytes, a_rowPitch, 0);
 }
@@ -331,39 +366,59 @@ void LodTerrain::WriteData(const D3D11_BOX* a_box, const void* a_bytes, uint32_t
 void LodTerrain::WriteConstants()
 {
 	if (graph)
-		ORGTerrainVT::Get().WriteLodConstants(std::as_bytes(std::span(&cbData, 1)));
+		constantWrites->WriteLodConstants(std::as_bytes(std::span(&cbData, 1)));
 	else
 		cb->Update(cbData);
 }
 
 void LodTerrain::ClearData()
 {
-	constexpr uint32_t width = kCells * kSlotTexels, height = kCells * kSlotTexels + kCells * 2;
-	const auto texels = UnloadedTexels(static_cast<size_t>(width) * height);
-	WriteData(nullptr, texels.data(), width * 16);
+	// The quad texels alone: they hold the keys. The vertices are written with a cell's quads.
+	constexpr uint32_t width = kCells * 4, height = kCells * 2, row = kCells * kSlotTexels;
+	auto texels = UnloadedTexels(static_cast<size_t>(width) * height);
+	const D3D11_BOX box{ 0, row, 0, width, row + height, 1 };
+	WriteData(&box, texels.data(), width * 16);
 }
 
 void LodTerrain::ClearSlot(int32_t x, int32_t y)
 {
 	const uint32_t slot[2] = { static_cast<uint32_t>(x & (kCells - 1)), static_cast<uint32_t>(y & (kCells - 1)) };
-	const auto texels = UnloadedTexels(static_cast<size_t>(kSlotTexels) * kSlotTexels);
-	const D3D11_BOX vertexBox{ slot[0] * kSlotTexels, slot[1] * kSlotTexels, 0, (slot[0] + 1) * kSlotTexels, (slot[1] + 1) * kSlotTexels, 1 };
-	WriteData(&vertexBox, texels.data(), kSlotTexels * 16);
+	const auto texels = UnloadedTexels(4 * 2);
 	const uint32_t quadRow = kCells * kSlotTexels + slot[1] * 2;
 	const D3D11_BOX quadBox{ slot[0] * 4, quadRow, 0, slot[0] * 4 + 4, quadRow + 2, 1 };
 	WriteData(&quadBox, texels.data(), 4 * 16);
 }
 
-void LodTerrain::Update()
+void LodTerrain::Pump()
+{
+	results.Drain([this](Job&& a_job) {
+		inFlight -= std::holds_alternative<CellJob>(a_job) ? 1 : 0;
+		ready.push_back(std::move(a_job));
+	});
+	// Results nobody uploads yet hold the reads back too.
+	while (inFlight < kLoadsInFlight && !waiting.empty() && ready.size() < 4 * kLoadsInFlight) {
+		const LoadRequest request = waiting.front();
+		waiting.pop_front();
+		// Its window moved on.
+		if (const auto found = cells.find(Key(request.x, request.y)); found == cells.end() || found->second.id != request.id)
+			continue;
+		++inFlight;
+		Post(request);
+	}
+}
+
+void LodTerrain::Update(const View& a_view)
 {
 	if (!data && !graph)
 		return;
 
-	RE::TESWorldSpace* current = CurrentLandWorldSpace();
-	if (current != worldSpace) {
-		worldSpace = current;
+	if (a_view.world != world || a_view.worldSpace != worldSpace) {
+		world = a_view.world;
+		worldSpace = a_view.worldSpace;
+		RE::TESWorldSpace* current = worldSpace;
 		placed = false;
 		cells.clear();
+		waiting.clear();
 		// Slots are keyed by cell coordinates only, so the previous world's cells would read as this world's
 		// until replaced, and a cell with no LAND here never replaces its slot.
 		ClearData();
@@ -371,7 +426,7 @@ void LodTerrain::Update()
 	}
 
 	if (worldSpace) {
-		const auto eye = Util::GetEyePosition();
+		const auto& eye = a_view.eye;
 		const int32_t eyeCell[2] = { static_cast<int32_t>(std::floor(eye.x / kCellUnits)), static_cast<int32_t>(std::floor(eye.y / kCellUnits)) };
 		if (!placed || std::abs(eyeCell[0] - (corner[0] + kCells / 2)) > kRecentreCells || std::abs(eyeCell[1] - (corner[1] + kCells / 2)) > kRecentreCells) {
 			corner[0] = eyeCell[0] - kCells / 2;
@@ -404,17 +459,16 @@ void LodTerrain::Update()
 				});
 				return offsets;
 			}();
-			std::vector<Request> batch;
+			// The cells still waiting are asked for again, in the order of the new window.
+			waiting.clear();
 			for (const auto& [ox, oy] : order) {
 				const int32_t x = corner[0] + ox, y = corner[1] + oy;
-				if (cells.try_emplace(Key(x, y), CellEntry{ nextId, CellState::Requested }).second)
-					batch.push_back(LoadRequest{ nextId++, x, y });
+				const auto [cell, added] = cells.try_emplace(Key(x, y), CellEntry{ nextId, CellState::Waiting });
+				if (added)
+					++nextId;
+				if (cell->second.state == CellState::Waiting)
+					waiting.push_back({ cell->second.id, x, y });
 			}
-			{
-				std::lock_guard lock(mutex);
-				requests.insert(requests.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
-			}
-			wake.notify_one();
 		}
 
 		// Absolute: posAdjust here is not the camera the draws use, which the shader adds itself.
@@ -424,28 +478,25 @@ void LodTerrain::Update()
 	} else {
 		cbData.Window.z = 0.0f;
 	}
-	cbData.Window.w = globals::features::extendedMaterials.settings.EnableHeightBlending ? 1.0f : 0.0f;
-	WriteConstants();
+	cbData.Window.w = a_view.heightBlending ? 1.0f : 0.0f;
+	Pump();
 
-	// In order: a cell's palette slices are queued before the cell.
+	// In order: a cell's palette slices come before the cell.
 	uint32_t cellUploads = 0, paletteUploads = 0;
-	while (cellUploads < kCellUploadsPerFrame) {
-		Job job;
-		{
-			std::lock_guard lock(mutex);
-			if (jobs.empty() || (std::holds_alternative<PaletteJob>(jobs.front()) && paletteUploads == kPaletteUploadsPerFrame))
+	while (!ready.empty() && cellUploads < kCellUploadsPerFrame) {
+		if (auto* paletteJob = std::get_if<PaletteJob>(&ready.front())) {
+			if (paletteUploads++ == kPaletteUploadsPerFrame)
 				break;
-			job = std::move(jobs.front());
-			jobs.pop_front();
-		}
-		if (auto* paletteJob = std::get_if<PaletteJob>(&job)) {
 			Upload(*paletteJob);
-			++paletteUploads;
 		} else {
-			Upload(std::get<CellJob>(job));
+			Upload(std::get<CellJob>(ready.front()));
 			++cellUploads;
 		}
+		ready.pop_front();
 	}
+	Pump();
+	// After the uploads, whose specular rows go up with them.
+	WriteConstants();
 }
 
 void LodTerrain::Upload(PaletteJob& job)
@@ -454,13 +505,13 @@ void LodTerrain::Upload(PaletteJob& job)
 	size_t offset = 0;
 	for (uint32_t layer = 0; layer < kPaletteLayers; ++layer) {
 		for (uint32_t mip = 0; mip < kPaletteMips; ++mip) {
-			const uint32_t side = kPaletteResolution >> mip;
+			const uint32_t blocks = std::max((kPaletteResolution >> mip) / 4, 1u);
 			if (graph)
-				ORGTerrainVT::Get().WriteTexture(ORGTerrainVT::Target::LodPalette, mip, job.slice * kPaletteLayers + layer, nullptr, job.pixels.data() + offset, side * 4);
+				writes->WriteTexture(ORGTerrainVT::Target::LodPalette, mip, job.slice * kPaletteLayers + layer, nullptr, job.pixels.data() + offset, blocks * 16);
 			else
 				context->UpdateSubresource(palette->resource.get(), D3D11CalcSubresource(mip, job.slice * kPaletteLayers + layer, kPaletteMips), nullptr,
-					job.pixels.data() + offset, side * 4, 0);
-			offset += static_cast<size_t>(side) * side * 4;
+					job.pixels.data() + offset, blocks * 16, 0);
+			offset += static_cast<size_t>(blocks) * blocks * 16;
 		}
 	}
 	(&cbData.SpecPower[job.slice / 4].x)[job.slice % 4] = job.specularExponent;
@@ -470,7 +521,7 @@ void LodTerrain::Upload(PaletteJob& job)
 void LodTerrain::Upload(CellJob& job)
 {
 	const auto found = cells.find(Key(job.x, job.y));
-	if (found == cells.end() || found->second.id != job.id || found->second.state != CellState::Requested) {
+	if (found == cells.end() || found->second.id != job.id || found->second.state == CellState::Loaded) {
 		// The window left this cell, or it was requested again since.
 		Post(ReleaseRequest{ job.id });
 		return;
@@ -528,37 +579,34 @@ void LodTerrain::BindForBake(ID3D11DeviceContext* context, float2 minimum, float
 	Bind(context);
 }
 
-void LodTerrain::WorkerLoop(std::stop_token stop)
+void LodTerrain::Finish(Job a_job)
 {
-	while (!stop.stop_requested()) {
-		Request request;
-		{
-			std::unique_lock lock(mutex);
-			if (!wake.wait(lock, stop, [this] { return !requests.empty(); }))
-				return;
-			request = std::move(requests.front());
-			requests.pop_front();
-		}
-		std::visit(Overloaded{
-					   [this](const LoadRequest& load) {
-						   LandRecord land;
-						   std::vector<uint8_t> acquired;
-						   CellJob job{ load.id, load.x, load.y };
-						   if (workerWorldSpace && ReadLand(workerWorldSpace, load.x, load.y, land)) {
-							   job = BuildCell(load, land, acquired);
-							   cellRefs[load.id] = std::move(acquired);
-						   }
-						   std::lock_guard lock(mutex);
-						   jobs.push_back(std::move(job));
-					   },
-					   [this](const ReleaseRequest& release) { Release(release.id); },
-					   [this](const ResetRequest& reset) {
-						   workerWorldSpace = reset.worldSpace;
-						   cellRefs.clear();
-						   paletteRefs.fill(0);
-					   } },
-			request);
-	}
+	const bool cell = std::holds_alternative<CellJob>(a_job);
+	results.Push(std::move(a_job));
+	if (cell && wake)
+		wake();
+}
+
+void LodTerrain::Run(Request& a_request)
+{
+	std::visit(Overloaded{
+				   [this](const LoadRequest& load) {
+					   LandRecord land;
+					   std::vector<uint8_t> acquired;
+					   CellJob job{ load.id, load.x, load.y };
+					   if (workerWorldSpace && ReadLand(workerWorldSpace, load.x, load.y, land)) {
+						   job = BuildCell(load, land, acquired);
+						   cellRefs[load.id] = std::move(acquired);
+					   }
+					   Finish(std::move(job));
+				   },
+				   [this](const ReleaseRequest& release) { Release(release.id); },
+				   [this](const ResetRequest& reset) {
+					   workerWorldSpace = reset.worldSpace;
+					   cellRefs.clear();
+					   paletteRefs.fill(0);
+				   } },
+		a_request);
 }
 
 bool LodTerrain::ReadLand(RE::TESWorldSpace* space, int32_t x, int32_t y, LandRecord& out)
@@ -634,8 +682,7 @@ uint8_t LodTerrain::AcquireLayer(RE::FormID landTexture, std::vector<uint8_t>& a
 	paletteSlots[landTexture] = static_cast<uint8_t>(slice);
 	paletteRefs[slice] = 1;
 	acquired.push_back(static_cast<uint8_t>(slice));
-	std::lock_guard lock(mutex);
-	jobs.push_back(PaletteJob{ slice, specularExponent, pbr, std::move(pixels) });
+	Finish(PaletteJob{ slice, specularExponent, pbr, std::move(pixels) });
 	return static_cast<uint8_t>(slice);
 }
 
