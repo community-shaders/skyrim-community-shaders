@@ -75,7 +75,7 @@ namespace Hair
 
 		float cosThetaL = sqrt(max(0, 1 - NdotL * NdotL));
 		float cosThetaV = sqrt(max(0, 1 - NdotV * NdotV));
-		float cosThetaD = sqrt((1 + cosThetaL * cosThetaV + NdotV * NdotL) / 2.0);
+		float cosThetaD = max(sqrt(saturate((1 + cosThetaL * cosThetaV + NdotV * NdotL) * 0.5)), 0.05);
 
 		const float3 Lp = L - NdotL * N;
 		const float3 Vp = V - NdotV * N;
@@ -129,15 +129,23 @@ namespace Hair
 		return max(R + TT + TRT, 0);
 	}
 
+	// Faces the viewer and lies perpendicular to the strand.
+	float3 GetHairFacingNormal(float3 T, float3 V)
+	{
+		const float3 facing = V - T * dot(V, T);
+		const float lengthSq = dot(facing, facing);
+		const float3 anyPerpendicular = normalize(cross(T, abs(T.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
+		return lengthSq > EPSILON_LENGTH_SQ ? facing * rsqrt(lengthSq) : anyPerpendicular;
+	}
+
 	float3 GetHairDiffuseAttenuationKajiyaKay(float3 N, float3 V, float3 L, float shadow, float3 baseColor, float2 disk = float2(0.0, 1.0))
 	{
 		float NdotL = dot(N, L);
-		float NdotV = dot(N, V);
 		float3 S = 0;
 
 		float diffuseKajiya = 1.0 - LightDisk::MeanAbsCosine(NdotL, disk);
 
-		float3 fakeN = normalize(V - N * NdotV);
+		float3 fakeN = GetHairFacingNormal(N, V);
 		const float wrap = 1;
 		float wrappedNdotL = LightDisk::WrappedCosine(dot(fakeN, L), wrap, 0.25, disk);
 		float diffuseScatter = (1 / Math::PI) * lerp(wrappedNdotL, diffuseKajiya, 0.33);
@@ -160,12 +168,6 @@ namespace Hair
 		baseColor = Saturation(baseColor, SharedData::hairSpecularSettings.HairSaturation);
 		baseColor *= SharedData::hairSpecularSettings.BaseColorMult;
 		return SharedData::hairSpecularSettings.HairMode == 1 ? baseColor * baseColor : baseColor;  // To match color for Marschner
-	}
-
-	// Faces the viewer and lies perpendicular to the strand.
-	float3 GetHairFacingNormal(float3 T, float3 V)
-	{
-		return normalize(V - T * dot(V, T));
 	}
 
 	// Marschner lobes and diffuse from one light; T runs along the strand.
