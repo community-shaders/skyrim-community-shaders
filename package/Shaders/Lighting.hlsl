@@ -1933,10 +1933,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif  // CS_SKIN
 
 #	if defined(CS_HAIR_SHADING)
-	// The game writes LightingEffectParams and slot 2 for hair only with one of these flags on; other hair holds
-	// the last draw's. Rim lighting uses Lighting Effect 2 as its power.
-	const bool hairHasMeshOptions = SharedData::hairSpecularSettings.Enabled && HasSoftLighting() && !HasRimLighting();
-	const bool hairWantsStrandMap = hairHasMeshOptions && LightingEffectParams.x == 0.0;
+	// Soft lighting on, rim lighting off and Lighting Effect 1 at 0 opt a mesh in to the strand map and the roughness
+	// scale. The game writes LightingEffectParams and slot 2 for hair only with soft or rim lighting on; other hair
+	// holds the last draw's.
+	const bool hairHasMeshOptions = SharedData::hairSpecularSettings.Enabled && HasSoftLighting() && !HasRimLighting() && LightingEffectParams.x == 0.0;
 	float3 hairTint = 0;
 
 	if (SharedData::hairSpecularSettings.Enabled) {
@@ -2041,7 +2041,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	{
 #		if defined(CS_HAIR_SHADING)
 		// The game sets no filter for slot 12 on hair, so a strand map is read like the diffuse.
-		[branch] if (hairWantsStrandMap)
+		[branch] if (hairHasMeshOptions)
 			rimSoftLightColor = TexRimSoftLightWorldMapOverlaySampler.SampleBias(SampColorSampler, uv, SharedData::MipBias);
 		else
 #		endif
@@ -2057,7 +2057,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float hairStrandShift = 0;
 	bool useHairStrandMap = false;
 	if (SharedData::hairSpecularSettings.Enabled) {
-		if (hairWantsStrandMap) {
+		if (hairHasMeshOptions) {
 			// An empty slot or a missing file binds a small default texture.
 			uint2 strandMapDimensions = uint2(0, 0);
 			TexRimSoftLightWorldMapOverlaySampler.GetDimensions(strandMapDimensions.x, strandMapDimensions.y);
