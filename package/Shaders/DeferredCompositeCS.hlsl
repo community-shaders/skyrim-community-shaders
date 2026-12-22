@@ -46,21 +46,27 @@ Texture2D<float4> SsgiYTexture : register(t11);
 Texture2D<float4> SsgiCoCgTexture : register(t12);
 Texture2D<float4> SsgiSpecularTexture : register(t13);
 
-/** @brief Bounce color from decoded luma; CoCg is stored at the scale of the SH average, so hue and saturation match the source. */
-float3 GetSSGIColor(uint2 pixCoord, float4 ilYSh, float ilY)
+/** @brief Diffuse bounce luma (irradiance / PI) for a normal. */
+float GetSSGIDiffuseY(float4 ilYSh, float3 normalWS)
 {
-	const float averageY = ilYSh.x / SphericalHarmonics::Evaluate(0).x;
-	return max(0, Color::YCoCgToRGB(float3(ilY, SsgiCoCgTexture[pixCoord].xy * (ilY / max(averageY, EPSILON_DIVISION)))));
+	return max(0, SphericalHarmonics::FuncProductIntegral(ilYSh, SphericalHarmonics::EvaluateCosineLobe(normalWS)) / Math::PI);
+}
+
+/** @brief Bounce color from decoded luma; CoCg is stored at the scale of the diffuse luma. */
+float3 GetSSGIColor(uint2 pixCoord, float4 ilYSh, float3 normalWS, float ilY)
+{
+	// Every hit decodes to at least its band 0 share, which bounds the ratio when the normal differs from the GI pass.
+	const float minDiffuseY = max(GetSSGIDiffuseY(ilYSh, 0), EPSILON_DIVISION);
+	const float2 coCg = SsgiCoCgTexture[pixCoord].xy * (ilY / max(GetSSGIDiffuseY(ilYSh, normalWS), minDiffuseY));
+	return max(0, Color::YCoCgToRGB(float3(ilY, coCg)));
 }
 
 void SampleSSGI(uint2 pixCoord, float3 normalWS, out float ao, out float3 il)
 {
 	ao = 1 - SsgiAoTexture[pixCoord];
 	float4 ssgiIlYSh = SsgiYTexture[pixCoord];
-	// without ZH hallucination
-	// float ssgiIlY = SphericalHarmonics::FuncProductIntegral(ssgiIlYSh, SphericalHarmonics::EvaluateCosineLobe(normalWS));
-	float ssgiIlY = SphericalHarmonics::SHHallucinateZH3Irradiance(ssgiIlYSh, normalWS) / Math::PI;
-	il = GetSSGIColor(pixCoord, ssgiIlYSh, ssgiIlY);
+	// Linear decode: the GI pass cancels the cosine lobe per hit, which ZH3's nonlinear term would offset.
+	il = GetSSGIColor(pixCoord, ssgiIlYSh, normalWS, GetSSGIDiffuseY(ssgiIlYSh, normalWS));
 }
 
 void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il, in float3 normal, in float3 view, in float roughness)
@@ -76,7 +82,7 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #	else
 	float4 ssgiIlYSh = SsgiYTexture[pixCoord];
 	float ssgiIlY = SphericalHarmonics::FuncProductIntegral(ssgiIlYSh, lobe);
-	il = GetSSGIColor(pixCoord, ssgiIlYSh, ssgiIlY);
+	il = GetSSGIColor(pixCoord, ssgiIlYSh, normal, ssgiIlY);
 #	endif
 }
 #endif
