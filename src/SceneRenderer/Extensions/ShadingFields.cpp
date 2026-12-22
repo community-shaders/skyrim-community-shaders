@@ -4,6 +4,7 @@
 #include "StallProbe.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/Extensions/ObjectContributors.h"
+#include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Runtime/KeptState.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
@@ -118,11 +119,12 @@ namespace SceneRenderer::Extensions
 		changedObjects.reserve(a_view.ShadingChanges().size());
 		for (const auto& item : a_view.ShadingChanges())
 			changedObjects.push_back(item.slot);
+		const std::uint64_t sample = FrameValues::Get().NextSample(), settled = FrameValues::Get().SettledSample();
 		for (const auto& entry : ShadingFieldsState().fields) {
 			DCLF_ZONE("CS.DCLF.ShadingField");
 			ZoneText(entry.name.data(), entry.name.size());
 			const StallProbe::SlowScope slow(entry.contribution.name.data(), nullptr, 1000);
-			Api::ShadingFieldCapture capture{ entry.contribution.field, geometry, values, changedObjects, freedObjects };
+			Api::ShadingFieldCapture capture{ entry.contribution.field, geometry, values, changedObjects, freedObjects, sample, settled };
 			// Zero slots that left the class first. A slot that left and rejoined then takes its new owner's value from the capture.
 			if (entry.contribution.members != Api::EntryClass::None)
 				for (const auto slot : members[static_cast<std::size_t>(entry.contribution.members)].left)

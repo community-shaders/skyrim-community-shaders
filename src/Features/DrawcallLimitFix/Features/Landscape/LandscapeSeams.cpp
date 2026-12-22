@@ -56,7 +56,7 @@ namespace DCLF::Features::Landscape
 		struct QuadTable
 		{
 			std::vector<QuadRow> rows = std::vector<QuadRow>(1);
-			std::vector<std::uint32_t> freeRows;
+			Api::FreeRows freeRows;
 			std::unordered_map<const LandscapeSeamsFix::Resources*, std::uint32_t> rowOf;
 			// Rows no kick handed over yet.
 			std::vector<std::pair<std::uint32_t, LandscapeSeamsFix::QuadData>> unsent;
@@ -70,9 +70,8 @@ namespace DCLF::Features::Landscape
 				return it->second;
 			}
 			std::uint32_t row;
-			if (!table.freeRows.empty()) {
-				row = table.freeRows.back();
-				table.freeRows.pop_back();
+			if (const auto reused = table.freeRows.Take()) {
+				row = *reused;
 			} else {
 				row = static_cast<std::uint32_t>(table.rows.size());
 				table.rows.emplace_back();
@@ -83,14 +82,14 @@ namespace DCLF::Features::Landscape
 			return row;
 		}
 
-		// No slot names a released row, so its stale bytes are never read. Frames already recorded keep their own table version.
+		// The row keeps its bytes until no render can draw a slot that named it (Api::FreeRows).
 		void ReleaseRow(std::uint32_t a_row)
 		{
 			if (!a_row || --table.rows[a_row].users)
 				return;
 			table.rowOf.erase(table.rows[a_row].source.get());
 			table.rows[a_row].source.reset();
-			table.freeRows.push_back(a_row);
+			table.freeRows.Release(a_row);
 		}
 		using Views = std::array<ID3D11ShaderResourceView*, LandscapeSeamsFix::NumPSTextures>;
 		std::unordered_set<std::uint32_t> candidates;
@@ -314,6 +313,7 @@ namespace DCLF::Features::Landscape
 		void CaptureSeams(Api::ShadingFieldCapture& a_capture)
 		{
 			DCLF_ZONE("CS.DCLF.Landscape.Seams");
+			table.freeRows.Begin(a_capture);
 			reasons = {};
 			heldSources = 0;
 			invalidSlots = {};

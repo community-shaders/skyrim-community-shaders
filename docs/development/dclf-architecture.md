@@ -1079,6 +1079,10 @@ are the scene set's.
     FrameValues. A shading field whose value names another row set's row (`ShadingFieldContribution::rowsOf`, `rowWord`) keeps its
     earlier bytes while the frame's version lacks that row (`HoldFields`), so a draw never reads past a version. The frame values
     report counts both ("held back past the versions").
+-   **Rows a shading value names are reused late.** An upload sends its own ticket's shading rows, but a game-side row set as its newest
+    sampling job left it, which can be a later ticket's: a render repeated over an older snapshot draws that mix. So a row that no
+    value names any more keeps its contents until every upload draws values without it (`Api::FreeRows`, by
+    `FrameValues::SettledSample`). A row set named by a shading field takes its free rows from it.
 -   **GPU-written row sets** (`gpuWritten`: Fades' pixel rows, texture transforms' animated material rows) have no sample or send;
     their pass declares the write (`FrameValues::DeclareRowSetWrite`) and rewrites every row it reads each frame.
 -   **The producer** applies the publication log's placement plans in order onto its kept set, samples movers and roots whose keys

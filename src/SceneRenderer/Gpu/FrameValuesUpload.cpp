@@ -162,6 +162,8 @@ namespace SceneRenderer
 				BuildLateRows(a_job);
 			EndStep(Step::Late);
 			Upload(a_job);
+			if (heldFields.empty())
+				settledSample.store(drawn.applied, std::memory_order_release);
 			EndStep(Step::Write);
 			uploadUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 		} catch (const std::exception& e) {

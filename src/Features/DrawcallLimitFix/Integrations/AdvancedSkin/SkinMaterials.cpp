@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <deque>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -177,10 +176,6 @@ namespace DCLF::Integrations::AdvancedSkin
 		};
 
 		// Render thread only, apart from the replies the import lane pushes.
-		// Captures a freed row waits before it is reused. Renders lag the captures by at most FrameValues' staged tickets (8), so a row
-		// freed this long ago is named by no ticket a render can still draw.
-		constexpr std::uint32_t kRowReuseCaptures = 16;
-
 		struct MaterialState
 		{
 			GpuTextures::Replies replies;
@@ -194,9 +189,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			org::OwnedDescriptorBinding sampler;
 			// Row 0 is the disabled profile, which a slot with no skin surface names. It is never freed.
 			std::vector<MaterialTableEntry> table = std::vector<MaterialTableEntry>(1);
-			// Freed rows and the capture that freed them, oldest first. A render draws its own ticket's shading rows with the table its
-			// upload sends, which can be a later ticket's, so a row is reused only once no render can still draw a ticket that named it.
-			std::deque<std::pair<std::uint32_t, std::uint32_t>> freeRows;
+			Api::FreeRows freeRows;
 			std::unordered_map<MaterialRow, std::uint32_t, MaterialRowHash, MaterialRowEqual> rowIndex;
 			std::vector<MaterialSlotState> slots;
 			std::vector<std::uint32_t> members;
@@ -230,10 +223,10 @@ namespace DCLF::Integrations::AdvancedSkin
 			auto& entry = a_state.table[a_row];
 			if (--entry.users)
 				return;
-			// No slot names it, so its stale bytes are never read. Puts already made keep their owners until the GPU is done.
+			// The row keeps its bytes until no render can draw a slot that named it. Puts already made keep their owners until the GPU is done.
 			a_state.rowIndex.erase(entry.row);
 			entry.owners.reset();
-			a_state.freeRows.emplace_back(a_row, a_state.captures);
+			a_state.freeRows.Release(a_row);
 		}
 
 		void JoinSlot(MaterialState& a_state, std::uint32_t a_slot)
@@ -392,9 +385,8 @@ namespace DCLF::Integrations::AdvancedSkin
 			if (const auto it = a_state.rowIndex.find(a_row); it != a_state.rowIndex.end())
 				return it->second;
 			std::uint32_t index;
-			if (!a_state.freeRows.empty() && a_state.captures - a_state.freeRows.front().second >= kRowReuseCaptures) {
-				index = a_state.freeRows.front().first;
-				a_state.freeRows.pop_front();
+			if (const auto reused = a_state.freeRows.Take()) {
+				index = *reused;
 			} else {
 				index = static_cast<std::uint32_t>(a_state.table.size());
 				a_state.table.emplace_back();
@@ -460,6 +452,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			auto& state = SkinMaterialState();
 			auto& skin = globals::features::skin;
 			++state.captures;
+			state.freeRows.Begin(a_capture);
 			if (const auto generation = GpuTextures::Get().Generation(); generation != state.generation)
 				ResetMaterialDevice(state, generation);
 			DrainMaterialReplies(state);
@@ -627,7 +620,7 @@ namespace DCLF::Integrations::AdvancedSkin
 	{
 		const auto& state = SkinMaterialState();
 		return { fmt::format("advanced skin material members {}", state.members.size()),
-			fmt::format("advanced skin material rows {} ({} free)", state.table.size(), state.freeRows.size()),
+			fmt::format("advanced skin material rows {} ({} free)", state.table.size(), state.freeRows.Size()),
 			fmt::format("advanced skin material views {}", state.views.size()) };
 	}
 }

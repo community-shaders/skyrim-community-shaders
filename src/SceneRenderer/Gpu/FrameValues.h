@@ -129,6 +129,10 @@ namespace SceneRenderer
 		 */
 		std::uint64_t KickSample(std::vector<std::shared_ptr<const PlacementPlan>> a_plans, std::vector<ShadingItem> a_shading,
 			std::vector<ShadingFieldValue> a_fieldValues, std::shared_ptr<const FrameGlobals> a_globals, std::shared_ptr<RootViews> a_rootViews);
+		/** @brief Game half. The sequence of the sampling job that takes the values of a capture made now. */
+		std::uint64_t NextSample() const;
+		/** @brief Any thread. A sampling job whose shading values, or later ones, every upload from now on sends whole. */
+		std::uint64_t SettledSample() const;
 		/**
 		 * @brief Game half, when the world ends. Lets go of what holds the world's objects: the kept movers and roots, the written
 		 * items, the plans whose jobs are done and the first-person members. In the main menu no ticket kicks a sampling job, so no

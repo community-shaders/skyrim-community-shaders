@@ -300,7 +300,7 @@ namespace DCLF::Features::Water::WaterScene
 		{
 			// Row 0 is no material. A slot naming it reads zeros.
 			std::vector<MaterialEntry> rows = std::vector<MaterialEntry>(1);
-			std::vector<std::uint32_t> freeRows;
+			Api::FreeRows freeRows;
 			std::unordered_map<const void*, std::uint32_t> rowOf;
 			std::vector<MemberSlot> slots;      // by slot
 			std::vector<std::uint32_t> members;  // the slots with a row
@@ -322,9 +322,8 @@ namespace DCLF::Features::Water::WaterScene
 				return it->second;
 			}
 			std::uint32_t row;
-			if (!a_state.freeRows.empty()) {
-				row = a_state.freeRows.back();
-				a_state.freeRows.pop_back();
+			if (const auto reused = a_state.freeRows.Take()) {
+				row = *reused;
 			} else {
 				row = static_cast<std::uint32_t>(a_state.rows.size());
 				a_state.rows.emplace_back();
@@ -334,14 +333,14 @@ namespace DCLF::Features::Water::WaterScene
 			return row;
 		}
 
-		// No slot names a released row, so its stale bytes are never read. The pool never shrinks.
+		// The row keeps its bytes until no render can draw a slot that named it (Api::FreeRows). The pool never shrinks.
 		void ReleaseRow(PoolState& a_state, std::uint32_t a_row)
 		{
 			if (!a_row || --a_state.rows[a_row].users)
 				return;
 			a_state.rowOf.erase(a_state.rows[a_row].material);
 			a_state.rows[a_row] = {};
-			a_state.freeRows.push_back(a_row);
+			a_state.freeRows.Release(a_row);
 		}
 
 		/** @brief A property's water material now, or null when it is not a water property. */
@@ -405,6 +404,7 @@ namespace DCLF::Features::Water::WaterScene
 		void CaptureMaterials(Api::ShadingFieldCapture& a_capture)
 		{
 			auto& state = Pool();
+			state.freeRows.Begin(a_capture);
 			state.frame = Port::CaptureGameFrame();
 			state.haveFrame = true;
 			const auto& building = Snapshot::Building();

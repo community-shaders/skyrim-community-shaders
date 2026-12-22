@@ -776,6 +776,9 @@ namespace SceneRenderer
 		std::shared_ptr<org::VersionedBuffer> frameWaitBuffer;
 		std::once_flag frameWaitBufferMade;
 		std::atomic<std::uint64_t> sampledSeq{ 0 };
+		// The newest sampling job applied to the drawn rows by an upload that held no field back (HoldFields). Uploads never go back to
+		// an older ticket's rows.
+		std::atomic<std::uint64_t> settledSample{ 0 };
 		void MarkSampled(std::uint64_t a_seq) { sampledSeq.store(a_seq, std::memory_order_release); }
 
 		// Since the last report.
