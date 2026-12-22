@@ -245,7 +245,7 @@ void CalculateGI(
 #	endif
 
 				if (checkGI) {
-					// 4 * PI / 32 is folded out of the loop; this factor can be negative.
+					// PI / 32 is folded out of the loop; this factor can be negative.
 					float giBoost = 1 + GIDistanceCompensation * smoothstep(0, GICompensationMaxDist, s * EffectRadius);
 
 					// IL
@@ -257,14 +257,16 @@ void CalculateGI(
 					frontBackMult = frontBackMult < 0 ? 0.0 : frontBackMult;  // backface
 
 					if (frontBackMult > 0.f) {
-						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * frontBackMult * giBoost;
-						float3 diffuseRadiance = max(sampleRadiance * countbits(validBits), 0);
+						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * giBoost;
+						// The mask is already cosine-weighted: divide by what the composite's cosine lobe decodes for this direction.
+						float cosineDecode = 0.25 + 0.5 * saturate(dot(viewspaceNormal, sampleHorizonVec));
+						float3 diffuseRadiance = max(sampleRadiance * countbits(validBits), 0) / cosineDecode;
 
 						radianceSum += diffuseRadiance;
 						radianceDirY += Color::RGBToYCoCg(diffuseRadiance).r * sampleHorizonVec;
 
 #	ifdef GI_SPECULAR
-						radianceSpecular += max(sampleRadiance * countbits(overlappedBitsSpecular), 0);
+						radianceSpecular += max(sampleRadiance * frontBackMult * countbits(overlappedBitsSpecular), 0);
 #	endif
 					}
 				}
@@ -293,7 +295,7 @@ void CalculateGI(
 	visibility = lerp(saturate(visibility), 0, depthFade);
 
 #ifdef GI
-	const float radianceScale = 4.0 * Math::PI * 0.03125 * rcpNumSlices;
+	const float radianceScale = Math::PI * 0.03125 * rcpNumSlices;
 
 	float3 radianceDirWS = ViewToWorldVector(radianceDirY, FrameBuffer::CameraViewInverse);
 	radianceY = SphericalHarmonics::Evaluate(radianceDirWS);
@@ -302,6 +304,7 @@ void CalculateGI(
 	radianceY = lerp(radianceY, 0, depthFade);
 
 	radianceCoCg = Color::RGBToYCoCg(radianceSum).gb * (radianceScale * GISaturation);
+	radianceCoCg = lerp(radianceCoCg, 0, depthFade);
 
 #	ifdef GI_SPECULAR
 	// Same estimator as visibilitySpecular; reflectance applies the BRDF.
