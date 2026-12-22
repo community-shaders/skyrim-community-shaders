@@ -2247,7 +2247,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 projectedScale = ProjectedColorScale;
 #				endif
 #				if defined(ENABLE_LL)
-		projBaseColor *= ProjectedUVParams2.xyz * max(0, projectedScale);
+		// baseColorScale is authored as a multiplier on the gamma-encoded color, so decode it like the texture.
+		projBaseColor *= ProjectedUVParams2.xyz * TransferFunctions::Gamma22ToLinear(max(0, projectedScale));
 		projBaseColor = Color::LinearSRGBToWorking(max(0, projBaseColor));
 #				else
 		projBaseColor *= Color::LinearSRGBToWorking(ProjectedUVParams2.xyz);
