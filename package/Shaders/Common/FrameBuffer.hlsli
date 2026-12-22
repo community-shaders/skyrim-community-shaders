@@ -13,8 +13,8 @@ namespace FrameBuffer
 		row_major float4x4 NSCB(FrameBuffer, CameraViewProj) ORG_SHARED_PACKOFFSET(c8);
 		row_major float4x4 NSCB(FrameBuffer, CameraViewProjUnjittered) ORG_SHARED_PACKOFFSET(c12);
 		row_major float4x4 NSCB(FrameBuffer, CameraPreviousViewProjUnjittered) ORG_SHARED_PACKOFFSET(c16);
-		row_major float4x4 NSCB(FrameBuffer, CameraProjUnjittered) ORG_SHARED_PACKOFFSET(c20);
-		row_major float4x4 NSCB(FrameBuffer, CameraProjUnjitteredInverse) ORG_SHARED_PACKOFFSET(c24);
+		row_major float4x4 NSCB(FrameBuffer, CameraProjUnjitteredInverse) ORG_SHARED_PACKOFFSET(c20);
+		row_major float4x4 NSCB(FrameBuffer, CameraProjUnjittered) ORG_SHARED_PACKOFFSET(c24);
 		row_major float4x4 NSCB(FrameBuffer, CameraViewInverse) ORG_SHARED_PACKOFFSET(c28);
 		row_major float4x4 NSCB(FrameBuffer, CameraViewProjInverse) ORG_SHARED_PACKOFFSET(c32);
 		row_major float4x4 NSCB(FrameBuffer, CameraProjInverse) ORG_SHARED_PACKOFFSET(c36);

@@ -69,8 +69,9 @@ by the rule, not by this list.
 **Check.** `shader-check` (`tools/shader-check`) finds the measured form in SPIR-V, and stores through a non-uniform descriptor in
 pixel stages (below). A finding means the code is risky for the driver's compiler. It does not prove a wrong result.
 
-- Development builds (Dev-Fast and Debug) check every SPIR-V module the render graph compiles or reads from the shader store. An
-  error stops the game and names the shader, its entry point and the line. Other builds do not contain the check.
+- Development builds check every SPIR-V module the render graph compiles or reads from the shader store: Dev-Fast, Debug, and the
+  lab's optimized `build/Opt` (the CMake option `CS_SHADER_CHECK`). An error stops the game and names the shader, its entry point
+  and the line. Other builds do not contain the check.
 - `tools/check-dual-target-shaders.py` runs it when it is built, and says so when it is not.
 - To allow a line, write the reason on it or on the line above: `// shader-check: allow equality-guard: <reason>`, or
   `// shader-check: allow nonuniform-store: <reason>`.

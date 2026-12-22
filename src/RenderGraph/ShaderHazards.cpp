@@ -1,6 +1,6 @@
 #include "RenderGraph/ShaderHazards.h"
 
-#if defined(CS_SHADER_DEBUG_BUILD)
+#if defined(CS_SHADER_CHECK)
 
 #	include <ORGModuleServices/ShaderCompiler.h>
 #	include <ORGModuleServices/ShaderStore.h>
