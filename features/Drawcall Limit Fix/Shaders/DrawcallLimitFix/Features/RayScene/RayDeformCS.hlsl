@@ -2,6 +2,9 @@
 // vertex stages blend them (Lighting.hlsl, Effect.hlsl), or the uploaded positions of a face. They are in the space of the object's
 // placement, so its instance places them like any other mesh.
 //
+// A tree's vertices sway as Lighting.hlsl's GetTreeShiftVector has them, before the bones. LOD land is lowered around the loaded cells
+// as LodLandscape.hlsli does it.
+//
 // Only the native path has ray queries, so this shader builds with DXC alone.
 
 #define DCLF_PULLED_VERTICES
@@ -25,9 +28,27 @@ cbuffer DeformJob : register(b0)
 	uint BoneRows;         // 0: no bones
 	uint PlacementsIndex;  // StructuredBuffer<DCLFPlacement>, by object slot
 	uint Slot;
+	uint WindIndex;     // StructuredBuffer<float4>: the trees' wind, three rows an entry. 0: none of its own
+	float3 Eye;         // the drawing camera's
+	uint ShadingIndex;  // StructuredBuffer<ShadingRow>, by object slot: the wind of a tree without an entry. 0: it does not sway
+	uint Tree;          // its entry, and the listing the entry must be of
+	uint Generation;
+	uint Flags;  // kDeform*
 	uint Padding;
-	float3 Eye;  // the drawing camera's
+	float4 Lowered;  // the loaded cells' centre and half extents
 }
+
+static const uint kDeformLowers = 1u << 0;
+static const uint kDeformOtherWind = 1u << 1;
+
+// Must match BindlessShading in LightingConstants.h.
+struct ShadingRow
+{
+	float4 Shading[4];
+	float4 TreeParams;
+	float4 WindTimers;
+	uint4 LandscapeSeams[2];
+};
 
 static StructuredBuffer<float4> DCLFPalettes = ResourceDescriptorHeap[PalettesIndex];
 
@@ -35,6 +56,25 @@ static StructuredBuffer<float4> DCLFPalettes = ResourceDescriptorHeap[PalettesIn
 
 static const uint kPositionBytes = 12;
 static const uint kStreamBytes = 16;
+
+// How far the wind moves a vertex along its normal (Lighting.hlsl, GetTreeShiftVector).
+float Sway(float3 a_position, float a_weight)
+{
+	StructuredBuffer<ShadingRow> shading = ResourceDescriptorHeap[ShadingIndex];
+	float4 params = shading[Slot].TreeParams;
+	float2 timers = shading[Slot].WindTimers.xy;
+	if (WindIndex != 0 && Generation != 0) {
+		StructuredBuffer<float4> wind = ResourceDescriptorHeap[WindIndex];
+		if (asuint(wind[Tree * 3 + 2].x) == Generation) {
+			params = wind[Tree * 3];
+			timers = wind[Tree * 3 + 1].xy;
+		}
+	}
+	const float2 turns = float2(0.1f, 0.25f) * (params.w * params.y * timers.x) + dot(a_position, 1.0f) + ((Flags & kDeformOtherWind) ? 0.37f : 0.0f);
+	const float2 waves = abs(2.0f * frac(0.5f + turns) - 1.0f);
+	const float2 smoothed = waves * waves * (3.0f - 2.0f * waves);
+	return (smoothed.x + 0.1f * smoothed.y) * params.z * a_weight;
+}
 
 float3 Deformed(uint a_vertex)
 {
@@ -46,7 +86,16 @@ float3 Deformed(uint a_vertex)
 		second.stride = kStreamBytes;
 	}
 	DCLFStreamsAt(a_vertex, first, second);
-	const float4 position = float4(DCLFPullPosition(first, second).xyz, 1.0f);
+	float4 position = float4(DCLFPullPosition(first, second).xyz, 1.0f);
+	if (ShadingIndex != 0)
+		position.xyz += (2.0f * DCLFPullUnorm4(3, 0, first, second).xyz - 1.0f) * Sway(position.xyz, DCLFPullUnorm4(5, 0, first, second).w);
+	if (Flags & kDeformLowers) {
+		StructuredBuffer<DCLFPlacement> placed = ResourceDescriptorHeap[PlacementsIndex];
+		const DCLFPlacement land = placed[Slot];
+		const float3 world = float3(dot(land.World[0], position), dot(land.World[1], position), dot(land.World[2], position));
+		if (all(abs(world.xy - Lowered.xy) < Lowered.zw))
+			position.z -= 230.0f + world.z / 1.0e9f;
+	}
 	if (!BoneRows)
 		return position.xyz;
 	const float4 weights = DCLFPullHalf4(6, first, second);

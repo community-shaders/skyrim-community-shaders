@@ -34,12 +34,12 @@ namespace DCLF::Features::RayScene
 			std::uint32_t frame = 0;
 			float instanceAnchor[3] = {};
 			std::uint32_t objectCount = 0;
-			std::uint32_t stamp = 0;
+			std::uint32_t stampOrSeeds = 0;
 			std::uint32_t begin = 0;  // 1: write the frame row, 0: write the instances
 			std::uint32_t meshes = 0, objectsOut = 0;
 			RenderGraph::BufferRef materialRows, animatedRows;
 			std::uint32_t animatedCount = 0;
-			std::uint32_t top = 0, objects = 0;
+			std::uint32_t topOrShading = 0, objects = 0;
 			std::uint32_t testFlags = 0;
 			std::uint32_t fadeRoots = 0, fadeStates = 0, ranges = 0, parts = 0;
 			float fadeEye[4] = {};
@@ -108,7 +108,7 @@ namespace DCLF::Features::RayScene
 				a_builder.AccelerationStructureBuildOutput(state->resources->scratch);
 				if (state->vertexStream)
 					(void)a_builder.ShaderResource(*state->vertexStream, std::span<const org::SrvView>{});  // read through a ref
-				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadPalettes);
+				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadPalettes | FrameValues::kReadShading);
 				return {};
 			}
 			static bool SkipsAtExecution(const DeformBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording) { return !HasBodies(a_frame, a_recording); }
@@ -280,7 +280,7 @@ namespace DCLF::Features::RayScene
 				bindings.objects = a_builder.UnorderedAccess(*resources.objects).View();
 				bindings.instances = a_builder.UnorderedAccess(*resources.instances).View();
 				bindings.frame = a_builder.UnorderedAccess(resources.frame).View();
-				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements);
+				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadShading);
 				return bindings;
 			}
 
@@ -289,13 +289,13 @@ namespace DCLF::Features::RayScene
 				const auto run = a_frame.state->resources->runs.Find(a_recording.Run());
 				if (!run)
 					return;
-				InstanceConstants constants{ .rows = a_recording.Index(a_bindings.rows), .addresses = a_recording.Index(a_bindings.addresses), .placements = run->placementsIndex, .instances = a_recording.Index(a_bindings.instances), .frame = a_recording.Index(a_bindings.frame), .objectCount = run->objectCount, .stamp = run->stamp, .begin = 1 };
+				InstanceConstants constants{ .rows = a_recording.Index(a_bindings.rows), .addresses = a_recording.Index(a_bindings.addresses), .placements = run->placementsIndex, .instances = a_recording.Index(a_bindings.instances), .frame = a_recording.Index(a_bindings.frame), .objectCount = run->objectCount, .stampOrSeeds = run->stamp, .begin = 1 };
 				constants.meshes = a_recording.Index(a_bindings.meshes);
 				constants.objectsOut = a_recording.Index(a_bindings.objects);
 				constants.materialRows = run->materialRows;
 				constants.animatedRows = run->animatedRows;
 				constants.animatedCount = run->animatedCount;
-				constants.top = run->topIndex;
+				constants.topOrShading = run->topIndex;
 				constants.objects = run->objectsIndex;
 				constants.testFlags = run->testFlags;
 				constants.fadeRoots = run->fadeRootsIndex;
@@ -311,6 +311,8 @@ namespace DCLF::Features::RayScene
 				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, 1);
 				Barrier(a_recording.Commands());
 				constants.begin = 0;
+				constants.topOrShading = run->shadingIndex;
+				constants.stampOrSeeds = run->fadeSeedsIndex;
 				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, (run->objectCount + kInstanceGroup - 1) / kInstanceGroup);
 			}
 		};
@@ -349,7 +351,7 @@ namespace DCLF::Features::RayScene
 				rhi::RayTracingGeometryDesc geometry{};
 				rhi::AccelerationStructureBuildDesc build{};
 				build.destination = run->top;
-				build.inputs = TopInputs(geometry, a_recording.Resolve(a_bindings.instances).GetHandle(), std::max(run->objectCount, 1u));
+				build.inputs = TopInputs(geometry, a_recording.Resolve(a_bindings.instances).GetHandle(), std::max(run->objectCount + run->grass.most + run->treeLod.most, 1u));
 				build.scratch = { a_recording.Resolve(a_bindings.scratch).GetHandle(), 0, run->topScratchBytes };
 				a_recording.Commands().BuildAccelerationStructures(&build, 1);
 				Barrier(a_recording.Commands());

@@ -249,6 +249,17 @@ namespace DCLF::Features::TreeWind
 		return Extensions::SharedSceneResourcesOf<TreeWindScene>(a_scene, sceneId);
 	}
 
+	Wind WindOf(const Api::CommitContext& a_commit)
+	{
+		const auto* scene = SceneOf(a_commit.scene);
+		const auto* family = a_commit.tables.families.Find(TreeFamilyId());
+		if (!scene || !scene->treeWind || !scene->trees || !family)
+			return {};
+		const auto render = Scene::FrameView::Get().RenderSerial();
+		const auto carry = scene->WindReadCarry(a_commit.adopted, render);
+		return { carry ? carry : a_commit.adopted.Of(scene->WindReadBuffer(render)).srvIndex, scene->treeInputs.fadeEnd, &family->objectRow, &family->rowTag };
+	}
+
 	void RegisterScene(Api::InstallContext& a_context)
 	{
 		frameSlot = a_context.RegisterFrameGlobals({ .name = "tree-wind-frame", .floats = kFrameFloats, .capture = &CaptureFrameGlobals });
