@@ -1,0 +1,27 @@
+# What the menu offers after a session that ended badly: a first game ends in the config's own way, and the next one packages what it left.
+# The configs that extend this one say how the first game ends. Compose them: native-vulkan+last-session-crash.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+# The first game's end is what these runs test, and its files must not fail them. One capture at the main menu is enough for the second.
+[[steps]]
+at = "main-menu"
+frames = 60
+do = "capture"
+arg = "last-session"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "capture-done"
+wait_s = 60
+do = "exit"
+
+[expect]
+reach = "main-menu"
+no_log = ["nothing of the last session to package"]
+
+[expect.capture_sections]
+"logs/CommunityShaders-Last.log" = "ok"

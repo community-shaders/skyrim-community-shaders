@@ -191,6 +191,10 @@ The shipped configs:
 | `capture-cancel-contents` | the same while each section that changes the frame is at work (`screen/`, `mesh/`, `pass-stats.csv`, `gpu timing`); graph modes only, `native-vulkan+capture-cancel-contents` |
 | `capture-page` | the menu on its Diagnostic Capture section, before a capture and with its result; compose it, `native-vulkan+capture-page` |
 | `capture-faults` | a diagnostic capture with sections that throw, never finish or pass their size limit: each is noted in the manifest and the zip is written with the others (`expect.capture_sections`); compose it, `native-vulkan+capture-faults`, `d3d11+capture-faults` |
+| `capture-history` | a graph rebuild and an upscaler change that were over before a capture's window: the zip's `history/` has both, and the features' snapshots say what the frame ran (`expect.capture_files`); `native-vulkan+capture-history`, `native-d3d12+capture-history` |
+| `last-session-crash`, `last-session-hang` | a first game that crashes, or whose render thread stops and is then killed (`[first]`): the next start packages its dump or report and its logs; compose them, `native-vulkan+last-session-crash` |
+| `last-session-cut-write`, `last-session-cut-zip` | a first game that ends while its capture's files are written, or while they are zipped: the next start packages the folder |
+| `last-session-clean` | a first game closed with `qqq`: the next start has nothing to offer |
 | `frame-capture` | one second of a diagnostic capture of a standing character in Whiterun with FSR: the zip's `frame/` for `tools/capture/capture.py`, whose `diff` compares the backends; `native-vulkan+frame-capture`, `native-d3d12+frame-capture` |
 | `frame-capture-old-size` | the same with the deferred composite keeping the size of an earlier upscaling quality: `capture.py summary` must name it; `native-vulkan+frame-capture-old-size` |
 | `frame-capture-tour` | five cells, then a diagnostic capture: `frame/frame.json`'s `logs` and the `[ORG native] recording logs` lines say how much memory the logs of kept recordings take |
@@ -501,6 +505,29 @@ min_objects = 3      # the fewest objects judged, so a camera looking elsewhere 
 [expect.capture_sections]
 "frames.csv" = "ok"
 "test never" = "timed out"
+```
+
+`expect.capture_files` fails it when a file of that capture does not hold what it should. Each value is a list of regular expressions, `^` and `$`
+match at the file's lines, and one that starts with `!` must not be found.
+
+```toml
+[expect.capture_files]
+"history/events.tsv" = ['^-[\d.]+\t\d+\tbuild\tattached\t', "!refused"]
+```
+
+### A session before the run's own
+
+`[first]` plays another game before the run's, in the same slot and with the same files, for what a game finds of the one before it. It is the
+same game with `first.env` on top and `first.steps` for its steps. It may end in any way: by itself, or killed once its log holds
+`first.kill_at_log`. After `first.timeout_s` (180) without an end the run is `not-run`. Everything the run checks is the second game's; the first
+one's log is kept as `first-CommunityShaders.log`.
+
+```toml
+[first]
+kill_at_log = "[HANG] wrote"
+
+[first.env]
+CS_TEST_HANG = "5"
 ```
 
 ### Bursts and flicker

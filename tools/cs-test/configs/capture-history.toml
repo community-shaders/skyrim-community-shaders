@@ -1,0 +1,56 @@
+# A capture's look back: a graph rebuild and a resize that were over before its window started are in history/, and the features' own
+# snapshots are in start/ and end/. Compose it: native-vulkan+capture-history, native-d3d12+capture-history.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "call"
+arg = "org.rebuild"
+
+[[steps]]
+at = "previous"
+await = "adopted"
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+await = "adopted"
+frames = 60
+do = "capture"
+arg = "2"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "capture-done"
+wait_s = 120
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+[expect.capture_sections]
+"history/events.tsv" = "ok"
+"history/frames.csv" = "ok"
+"history/submissions.csv" = "ok"
+"start/simulation.json" = "ok"
+"end/skysync.json" = "ok"
+
+# Before the window: a time below 0.
+[expect.capture_files]
+"history/events.tsv" = ['^-[\d.]+\t\d+\tbuild\tasked\t.*every epoch', '^-[\d.]+\t\d+\tbuild\tattached\t', '^-[\d.]+\t\d+\tsize\tUpscaler']
+"history/frames.csv" = ['^-[\d.]+,\d+,[\d.]+,[\d.]+,world', '^[\d.]+,\d+,[\d.]+,[\d.]+,world']
+"history/submissions.csv" = ['^-[\d.]+,\d+,\d+,.*,[\d ]*[1-9]\d*[\d -]*$']
+"end/ssgi.json" = ['"onGraph": true']
+"end/upscaling.json" = ['"methodThisFrame": "FSR"', 'evaluate-ready']
+"end/frame-generation.json" = ['"owner": "off"']
+"end/skysync.json" = ['"steersLight": true']
+"end/terrain-shadows.json" = ['"worldspace": "\w+"']
+"end/terrain-blending.json" = ['"blendsDepth"']
+"end/post-processing.json" = ['"tonemapOwner"', '"name": "']
+"end/simulation.json" = ['"variant": "lane"']

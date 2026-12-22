@@ -462,3 +462,75 @@ def test_a_required_line_missing_from_the_logs_fails_the_run(tmp_path):
     final = runner.check_expectations({"expect": {"log": ["VERIFY PASS one", "VERIFY PASS two"]}}, tmp_path, {"milestones": {}}, passed)
     assert final.outcome == "failed"
     assert "not logged: VERIFY PASS two" in final.reason and "VERIFY PASS one" not in final.reason
+
+
+class TwoGames(FakeGame):
+    """The first game leaves a line in its log; it ends by itself or is killed. The second is FakeGame's."""
+
+    def __init__(self, paths, ends=True, **kwargs):
+        super().__init__(paths, **kwargs)
+        self.ends = ends
+        self.contracts = []
+        self.first_left = None
+
+    def launch(self, slot, log=print, affinity=0, env_extra=None):
+        if len(self.contracts) == 1:
+            self.first_left = (slot.skse / "left-by-the-first.txt").exists()
+        # FakeGame puts its shots under the contract's run id.
+        run_id = json.loads((slot.skse / TEST_FILE).read_text())["run_id"]
+        (self.paths.runs / run_id / "shots").mkdir(parents=True, exist_ok=True)
+        super().launch(slot, log, affinity, env_extra)
+        self.contracts.append((self.seen_test_file, dict(env_extra or {})))
+        if len(self.contracts) == 1:
+            (slot.skse / "left-by-the-first.txt").write_text("x")
+            (slot.skse / "CommunityShaders.log").write_text("[HANG] wrote a report\n")
+
+    def pids_of(self, exe):
+        found = super().pids_of(exe)
+        if len(self.contracts) == 1 and self.ends:
+            self.running = False
+        return found
+
+    def wait_gone(self, pids, seconds):
+        self.running = False
+        return True
+
+
+@pytest.fixture
+def two_games(fake, game, monkeypatch):
+    def make(**kwargs):
+        g = TwoGames(fake, **kwargs)
+        for name in ("pids_of", "wait_gone", "stop"):
+            monkeypatch.setattr(procs, name, getattr(g, name))
+        monkeypatch.setattr(lab_mod, "launch", g.launch)
+        return g
+    return make
+
+
+def test_a_first_session_leaves_its_files_for_the_second(fake, two_games):
+    g = two_games()
+    result = runner.run(fake, "native-vulkan+quick", ["first.env={CS_TEST_CRASH=\"5\"}"], stage="p35", log=lambda *_: None)
+    assert result["outcome"] == "passed", result["reason"]
+    (first, first_env), (second, second_env) = g.contracts
+    assert first["env"]["CS_TEST_CRASH"] == "5" and first_env["CS_TEST_CRASH"] == "5"
+    assert first["run_id"] == second["run_id"] + "-first" and not first["steps"] and second["steps"]
+    assert "CS_TEST_CRASH" not in second["env"] and "CS_TEST_CRASH" not in second_env
+    assert g.first_left and "wrote a report" in (fake.runs / result["run_id"] / "first-CommunityShaders.log").read_text()
+
+
+def test_a_first_session_is_killed_once_its_log_says_so(fake, two_games):
+    g = two_games(ends=False)
+    result = runner.run(fake, "native-vulkan+quick", ["first.kill_at_log=[HANG] wrote"], stage="p35", log=lambda *_: None)
+    assert result["outcome"] == "passed", result["reason"]
+    assert g.stopped[:1] == [111] and len(g.contracts) == 2
+
+
+def test_a_first_session_that_does_not_end_is_not_a_run(fake, two_games):
+    g = two_games(ends=False)
+    result = runner.run(fake, "native-vulkan+quick", ["first.timeout_s=0"], stage="p35", log=lambda *_: None)
+    assert result["outcome"] == "not-run" and "first session" in result["reason"] and len(g.contracts) == 1
+
+
+def test_first_takes_known_keys_only(fake):
+    for bad in ("first.when=1", "first.kill_at_log=1", "first.env={NOT_A_SWITCH=1}"):
+        assert runner.run(fake, "native-vulkan+quick", [bad], stage="p35", log=lambda *_: None)["outcome"] == "config-error"

@@ -13,7 +13,7 @@ from pathlib import Path
 from . import capturecutout, capturedrawn, capturesections, capturetrace, collect, cursor as cursor_mod, holders as holders_mod, cpuload, flicker, flickerscope, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
-from .paths import CONFIG_DIR, DATA_DIR, DXVK_LOG_FILES, LOG_FILE, STATUS_FILE
+from .paths import CONFIG_DIR, DATA_DIR, DXVK_LOG_FILES, LOG_FILE, STATUS_FILE, TEST_FILE
 from .schema import ConfigError, load_schema
 from .stage import load_manifest
 
@@ -504,6 +504,58 @@ def take_timing_hold(paths, harness, owner, wait_s, log=print):
     return owner
 
 
+def _log_holds(path, text):
+    try:
+        return text in path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def run_first(lab, slot, contract, harness, command, log=print, sleep=time.sleep, clock=time.monotonic):
+    """[first]: a game before the run's own, in the same slot and home. Returns the PIDs it had, all gone. However it ended, its files
+    stay for the next game to find; a copy of its log is the run's first-CommunityShaders.log."""
+    first = harness["first"]
+    mine = copy.deepcopy(contract)
+    mine["run_id"] += "-first"
+    mine["env"].update(first["env"])
+    mine["steps"] = first["steps"]
+    mine["expect"] = {"reach": "", "shots": [], "no_log": [], "log": [], "live_frames": 0, "graph_frames": {}}
+    test_file = slot.skse / TEST_FILE
+    test_file.write_text(json.dumps(mine, indent=2), encoding="utf-8")
+    gate = lab_mod.LaunchGate(lab, slot, command, log=log)
+    seen = set()
+    try:
+        log(f"{mine['run_id']}: launching slot {slot.number}")
+        lab_mod.launch(slot, log=log, affinity=harness.get("affinity", 0), env_extra=mine["env"])
+        start = clock()
+        while True:
+            sleep(POLL_S)
+            games = procs.pids_of(slot.exe)
+            seen.update(games)
+            gate.check(games, bool(seen))
+            if seen and not games:
+                how = "ended by itself"
+                break
+            if clock() - start > first["timeout_s"]:
+                raise RunError(f"the first session was not over after {first['timeout_s']} s")
+            text = first["kill_at_log"]
+            if games and text and _log_holds(slot.skse / LOG_FILE, text):
+                procs.stop(games, log=log)
+                how = f"was killed: its log holds '{text}'"
+                break
+    finally:
+        gate.release()
+    if not procs.wait_gone(seen, 60):
+        raise RunError("the first session's game is still shutting down after 60 s")
+    log(f"  the first session {how}")
+    if (slot.skse / LOG_FILE).exists():
+        shutil.copy2(slot.skse / LOG_FILE, Path(contract["run_dir"]) / f"first-{LOG_FILE}")
+    (slot.skse / STATUS_FILE).unlink(missing_ok=True)
+    (slot.home / lab_mod.HELPER_MARKER).unlink(missing_ok=True)
+    test_file.write_text(json.dumps(contract, indent=2), encoding="utf-8")
+    return seen
+
+
 def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0, slots=None, log=print, config_dir=CONFIG_DIR,
         hold_owner=None, use_hold=True):
     """One run. Returns its result dict (or the resolved config on a dry run).
@@ -595,8 +647,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             log("CS off: the slot gets only the staged build's plugins (TerrainHelper.esp); the run ends build.cs_off_s after data-loaded")
         prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command, log)
 
-        gate = lab_mod.LaunchGate(lab, slot, command, log=log)
         lab_mod.record_owner(slot, run_id, command)
+        if harness["first"]:
+            launched = True
+            run_first(lab, slot, contract, harness, command, log)
+        gate = lab_mod.LaunchGate(lab, slot, command, log=log)
         started = time.time()
         launched = True
         log(f"{run_id}: launching slot {slot.number}")
