@@ -95,6 +95,16 @@ namespace RenderGraph::Engine::Buffers
 		/** @brief The presenting thread. */
 		std::optional<Record> Find(std::uint64_t a_contents);
 
+		/** @brief The live buffers of one kind (org::RangeItem::Kind), and those of them whose bytes a live one before them has too. */
+		struct KindCensus
+		{
+			std::string kind;
+			std::uint64_t buffers = 0, bytes = 0;
+			std::uint64_t copies = 0, copyBytes = 0;
+		};
+		/** @brief The presenting thread. By size, largest first. It goes through every live buffer, so it is for a request, not for each frame. */
+		std::vector<KindCensus> Census();
+
 		/** @brief Any thread. The kept moves, oldest first. */
 		std::vector<Move> Moves(std::uint64_t& a_lost);
 

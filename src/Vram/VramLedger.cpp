@@ -64,6 +64,7 @@ namespace Vram
 			std::uint64_t ledgerSystemBytes = 0;  // the same ledger's system memory
 			// Device-local memory no vkAllocateMemory shows, by what it is for: the driver's own report. Empty without it.
 			std::vector<std::pair<std::string, std::uint64_t>> driver;
+			std::uint64_t driverDeviceMemory = 0;  // the report's "device memory": every vkAllocateMemory on the device
 		};
 
 		// This DLL's file name, lower case: frames in it are CS's.
@@ -207,7 +208,7 @@ namespace Vram
 			}
 		}
 
-		/** @brief The driver's device memory report without "device memory", which is the ledger's. */
+		/** @brief The driver's device memory report. Its "device memory" is the ledger's and that of others on the device, such as DLSS. */
 		void ReadDriverReport(OrgPart& a_part)
 		{
 			auto* host = RenderGraphRuntime::Get().Host();
@@ -221,8 +222,11 @@ namespace Vram
 			vkGetPhysicalDeviceMemoryProperties(rhi::vulkan::get_physical_device(device), &memory);
 			for (std::uint32_t i = 0; i < objects.reportEntries; ++i) {
 				const auto& entry = objects.report[i];
-				if (entry.heapIndex < memory.memoryHeapCount && (memory.memoryHeaps[entry.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
-					std::string_view(entry.objectType) != "device memory")
+				if (entry.heapIndex >= memory.memoryHeapCount || !(memory.memoryHeaps[entry.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+					continue;
+				if (std::string_view(entry.objectType) == "device memory")
+					a_part.driverDeviceMemory += entry.bytes;
+				else
 					a_part.driver.emplace_back(fmt::format("{} ({})", entry.objectType, entry.count), entry.bytes);
 			}
 		}
@@ -586,6 +590,16 @@ namespace Vram
 								 "swapchain, pipelines, descriptor and query pools, the driver's own, other APIs in the process" });
 				for (const auto& [what, bytes] : a_org.driver)
 					lines.push_back({ "Driver: " + what, bytes, Kind::Opaque, 2, "from the driver's device memory report; part of the line above" });
+				if (a_org.driverDeviceMemory) {
+					std::int64_t rest = opaque;
+					for (const auto& [what, bytes] : a_org.driver)
+						rest -= Signed(bytes);
+					const std::int64_t others = Signed(a_org.driverDeviceMemory) - Signed(orgAllocated);
+					lines.push_back({ "Device memory of others", Clamp(others), Kind::Opaque, 2,
+						"allocations on the device that BasicRHI did not make: the upscaler, frame generation, the swapchain; part of the line above" });
+					lines.push_back({ "Outside the device", Clamp(rest - others), Kind::Opaque, 2,
+						"the kernel counts it for the process and the device reports nothing: other devices in the process, the driver's own; part of the line above" });
+				}
 			}
 			return lines;
 		}
