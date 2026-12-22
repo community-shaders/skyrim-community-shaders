@@ -13,6 +13,8 @@
 namespace PresetActivation
 {
 	using Footprint = std::map<std::string, nlohmann::json>;
+	/// Pack id → the addresses that pack sets.
+	using PackFootprints = std::map<std::string, Footprint>;
 
 	/** @brief Whether both set a scene, record or control address to different values; Baseline values never conflict. */
 	inline bool Conflicts(const Footprint& first, const Footprint& second)

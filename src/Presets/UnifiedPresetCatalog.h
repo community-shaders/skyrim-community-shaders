@@ -2,9 +2,10 @@
 
 #include <d3d11.h>
 #include <filesystem>
-#include <map>
+#include <future>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -120,8 +121,13 @@ public:
 
 	static UnifiedPresetCatalog& GetSingleton();
 
-	/** @brief Rescans every pack and orphan, sorted by name, releasing loaded artwork and reloading the active id. */
+	/** @brief Rescans every pack and orphan, sorted by name, releasing loaded artwork and reloading the active id.
+	 *  What each pack sets is read on a worker thread afterwards (IsConflictScanDone). */
 	void Discover();
+	/** @brief Whether the conflict queries can answer without waiting for the worker; check it before calling them every frame. */
+	bool IsConflictScanDone() const;
+	/** @brief Blocks until the worker has closed every pack file; call before replacing or deleting files of an existing pack. */
+	void WaitForConflictScan() const;
 	/** @brief Packs from the last Discover. */
 	const std::vector<PackInfo>& GetPacks() const { return packs; }
 
@@ -148,10 +154,11 @@ public:
 	/** @brief Whether a pack's scene, form or Effects 11 payload is enabled. */
 	bool IsScenePackEnabled(const std::string& id) const;
 	/** @brief Enabled scene packs, other than the active one, that set an address this pack sets differently.
-	 *  A CS or Effects 11 pack replaces the active pack; a pipeline-neutral one is refused (ConflictsWithActivePack). */
+	 *  A CS or Effects 11 pack replaces the active pack; a pipeline-neutral one is refused (ConflictsWithActivePack).
+	 *  Waits for a running conflict scan. */
 	std::vector<std::string> GetConflictingPacks(const std::string& id) const;
 	/** @brief Whether a pipeline-neutral pack sets an address the active pack sets differently. Applying it is
-	 *  refused, since it must never disable the pack that owns the pipeline. */
+	 *  refused, since it must never disable the pack that owns the pipeline. Waits for a running conflict scan. */
 	bool ConflictsWithActivePack(const std::string& id) const;
 	/** @brief "Applying this preset will disable ...:" followed by one line per pack name, for an apply confirmation. */
 	std::string DescribeConflicts(const std::vector<std::string>& ids) const;
@@ -281,9 +288,14 @@ private:
 	/** @brief Adds the Effects 11 install at the game root or Data folder, when present, and the library presets
 	 *  no unified pack of the same name already covers. */
 	void DiscoverEffects11Presets();
-	/** @brief Records each scene pack's footprint and drops enabled ids that are no longer installed or that would
-	 *  own a pipeline beside the active pack. */
-	void DiscoverSceneActivation();
+	/** @brief Drops enabled ids that are no longer installed or that would own a pipeline beside the active pack. */
+	void PruneEnabledScenePacks();
+	/** @brief Starts reading every scene pack's footprint on a worker thread; no scan may be running. */
+	void StartConflictScan();
+	/** @brief Cancels a running scan and waits for it to stop, which takes at most the file it is reading. */
+	void StopConflictScan();
+	/** @brief The scanned footprints, waiting for a running scan; empty before the first Discover. */
+	const PresetActivation::PackFootprints& GetSceneFootprints() const;
 	/** @brief Makes id the active pack, replacing the previous one among the enabled scene packs; the caller persists. */
 	void SetPipelinePack(const std::string& id);
 	/** @brief Switches to the pipeline a pack chose, recording it as the pack layer's choice; the caller persists.
@@ -297,7 +309,8 @@ private:
 	std::string activePackId;
 	/// Scene packs composed together: activePackId, which owns the pipeline, plus any pipeline-neutral packs.
 	std::vector<std::string> enabledScenePackIds;
-	std::map<std::string, PresetActivation::Footprint> sceneFootprints;
+	std::shared_future<PresetActivation::PackFootprints> conflictScan;
+	std::stop_source conflictScanStop;
 	std::vector<std::string> baselinePackIds;
 	/// Default and Baseline-only packs seen before, so each is auto-enabled at most once.
 	std::vector<std::string> defaultPacksSeen;

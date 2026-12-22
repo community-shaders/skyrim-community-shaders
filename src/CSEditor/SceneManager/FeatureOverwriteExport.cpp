@@ -519,6 +519,8 @@ namespace
 	bool RunExport()
 	{
 		auto* manager = BaselineManager::GetSingleton();
+		auto& catalog = UnifiedPresetCatalog::GetSingleton();
+		catalog.WaitForConflictScan();
 		// One file per feature, so a failure puts the ones already written back as they were.
 		std::vector<std::pair<std::filesystem::path, std::optional<std::string>>> written;
 		const auto rollBack = [&] {
@@ -555,7 +557,6 @@ namespace
 			// The exported value is now the baseline's, so the scene resolves over it as it will after a reopen.
 			SceneSettingsManager::GetSingleton()->ReleaseSketches(entry.shortName);
 		}
-		auto& catalog = UnifiedPresetCatalog::GetSingleton();
 		catalog.Discover();
 		catalog.ReapplyIfInUse(Util::FileHelpers::SanitizeFileName(target.name));
 		return true;
