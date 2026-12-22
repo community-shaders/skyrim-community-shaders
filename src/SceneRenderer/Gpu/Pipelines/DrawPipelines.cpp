@@ -353,6 +353,7 @@ namespace SceneRenderer
 			return;
 		}
 		targets = a_formats;
+		impl->targetsKnown.store(true, std::memory_order_release);
 		logger::info("[DCLF] Main pass target formats: {}", describe(targets));
 		if (Enabled())
 			impl->PostInput(*this);

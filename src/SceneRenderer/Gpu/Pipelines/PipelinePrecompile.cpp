@@ -15,7 +15,10 @@
 #include "SceneRenderer/Extensions/ProgramFamilies.h"
 #include "SceneRenderer/Extensions/Views.h"
 #include "Globals.h"
+#include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/PipelineCache.h"
+#include "SceneRenderer/Runtime/SceneScheduler.h"
+#include "Utils/SharedShaderStore.h"
 #include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
 
@@ -302,6 +305,65 @@ namespace SceneRenderer
 		return { static_cast<std::uint32_t>(a_format), static_cast<std::uint32_t>(a_depthFormat), a_writeMask, a_frontCCW ? 1u : 0u };
 	}
 
+	namespace
+	{
+		/** @brief The keys every source lists: the local manifest, the shipped one, then what the expander adds. */
+		void CollectStartupKeys(PipelineKeySet& a_keys, PipelineCombinationExpander& a_expander)
+		{
+			LocalPipelineManifestSource local;
+			ShippedPipelineManifestSource shipped;
+			for (auto* source : std::array<PipelineKeySource*, 3>{ &local, &shipped, &a_expander })
+				CollectPipelineKeys(*source, a_keys);
+		}
+	}
+
+	void DrawPipelines::PrepareStages()
+	{
+		auto& p = impl->precompile;
+		const auto* lighting = ShaderPrograms::LoadedLightingShader();
+		if (!lighting || !Enabled() || !impl->targetsKnown.load(std::memory_order_acquire) || ::Switches::Value("CS_DCLF_PIPELINE_PRECOMPILE") == "0" ||
+			!ShaderPrograms::Get().CanPrepareStages())
+			return;
+		for (std::size_t f = 0; f < Extensions::kProgramFamilies; ++f)
+			if (Extensions::ProgramFamilies()[f].taken && !ShaderPrograms::FamilyShader(static_cast<Api::ProgramFamily>(f)))
+				return;
+		if (p.stagesAsked.exchange(true, std::memory_order_acq_rel))
+			return;
+		p.stageBase.store(ShaderPrograms::CountStages().finished, std::memory_order_relaxed);
+		(void)::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Background, org::async::TaskDispatch::Cpu,
+			"DCLF startup stages", [this, lighting](const org::async::TaskContext&) {
+				PipelineKeySet keys;
+				PipelineCombinationExpander expander(&Impl::ManifestStateBits);
+				CollectStartupKeys(keys, expander);
+				auto& programs = ShaderPrograms::Get();
+				std::uint32_t asked = 0;
+				for (const auto& [tag, tagLines] : keys.Lines()) {
+					const bool deferred = tag.starts_with(kDeferredPipelineTagPrefix);
+					if (!deferred && !IsMainPipelineTag(tag))
+						continue;
+					for (const auto& [identity, inputs] : tagLines) {
+						PipelineKey key{};
+						TargetFormats lineTargets{};
+						bool frontCCW = false;
+						std::uint32_t bits = 0;
+						Impl::EngineState state{};
+						// The lines the step skips are skipped here too. The step reports the malformed ones.
+						if (deferred ? !Impl::DeferredFromManifest(tag, identity, key, frontCCW) :
+						               !Impl::MainFromManifest(identity, inputs, key, lineTargets, frontCCW, bits, state) || !(lineTargets == Targets()))
+							continue;
+						const auto family = KeyFamily(key.rasterFlags);
+						const auto* shader = family == Api::ProgramFamily::Count ? lighting : ShaderPrograms::FamilyShader(family);
+						if (!shader)
+							continue;
+						programs.PrepareStages(key, family, *shader);
+						++asked;
+					}
+				}
+				const auto counts = ShaderPrograms::CountStages();
+				logger::info("[DCLF] pipeline precompile: the stages of {} listed pipelines asked for ahead, {} to read or compile", asked, counts.requested - counts.finished);
+			});
+	}
+
 	void DrawPipelines::StartPrecompile()
 	{
 		using namespace PipelinePrecompileDetail;
@@ -344,22 +406,8 @@ namespace SceneRenderer
 			input.states = std::make_shared<const decltype(impl->engineStates)>(impl->engineStates);
 
 		PipelineKeySet keys;
-		LocalPipelineManifestSource local;
-		ShippedPipelineManifestSource shipped;
-		// The expander reads the state bits a main line's build reads, as the lane does.
-		PipelineCombinationExpander expander([](const PipelineWords& a_identity) -> std::optional<std::uint32_t> {
-			if (a_identity.size() != kMainManifestIdentityWords)
-				return std::nullopt;
-			PipelineKey key{};
-			key.vertexDescriptor = a_identity[0];
-			key.pixelDescriptor = a_identity[1];
-			key.rasterFlags = a_identity[2];
-			key.passDescriptor = a_identity[3];
-			bool blendOnly = false;
-			return Impl::EngineStateBitsOf(key, blendOnly);
-		});
-		for (auto* source : std::array<PipelineKeySource*, 3>{ &local, &shipped, &expander })
-			CollectPipelineKeys(*source, keys);
+		PipelineCombinationExpander expander(&Impl::ManifestStateBits);
+		CollectStartupKeys(keys, expander);
 
 		auto job = std::make_unique<Impl::PrecompileJob>();
 		std::uint32_t malformed = 0, newRasterStates = 0;
@@ -506,8 +554,15 @@ namespace SceneRenderer
 			job->main.size(), job->expandedMain.size(), job->deferred.size(), job->shadow.size(), job->expandedShadow.size(), job->forward.size(), families, job->refraction ? 1 : 0,
 			job->sources, job->otherTargets ? fmt::format(", {} for other targets or features skipped", job->otherTargets) : std::string(),
 			malformed ? fmt::format(", {} malformed lines skipped", malformed) : std::string());
-		if (!queuedKeys)
+		if (!queuedKeys) {
+			p.ended.store(true, std::memory_order_release);
 			return;
+		}
+		const auto stageCounts = ShaderPrograms::CountStages();
+		if (!p.stagesAsked.exchange(true, std::memory_order_acq_rel))
+			p.stageBase.store(stageCounts.finished, std::memory_order_relaxed);
+		else
+			logger::info("[DCLF] pipeline precompile: {} of the stages asked for ahead are still to come", stageCounts.requested - stageCounts.finished);
 		job->started = startedAt;
 		job->mainInputs = input.lighting && input.frontCCW && input.states;
 		job->shadowInputs = input.utility && input.shadowFormat != DXGI_FORMAT_UNKNOWN && input.shadowStates;
@@ -515,6 +570,19 @@ namespace SceneRenderer
 		p.pending.store(true, std::memory_order_release);
 		impl->precompileSlot.Post(std::move(job));
 		WakePipelineLane();
+	}
+
+	std::optional<std::uint32_t> DrawPipelines::Impl::ManifestStateBits(const PipelineWords& a_identity)
+	{
+		if (a_identity.size() != kMainManifestIdentityWords)
+			return std::nullopt;
+		PipelineKey key{};
+		key.vertexDescriptor = a_identity[0];
+		key.pixelDescriptor = a_identity[1];
+		key.rasterFlags = a_identity[2];
+		key.passDescriptor = a_identity[3];
+		bool blendOnly = false;
+		return EngineStateBitsOf(key, blendOnly);
 	}
 
 	DrawPipelines::PrecompileProgress DrawPipelines::GetPrecompileProgress() const
@@ -525,6 +593,13 @@ namespace SceneRenderer
 		progress.total = p.total.load(std::memory_order_relaxed);
 		progress.failed = p.failed.load(std::memory_order_relaxed);
 		progress.finished = p.built.load(std::memory_order_relaxed) + progress.failed + p.deferred.load(std::memory_order_relaxed);
+		if (p.stagesAsked.load(std::memory_order_acquire) && !p.ended.load(std::memory_order_acquire) && !progress.finished) {
+			const auto counts = ShaderPrograms::CountStages();
+			const auto base = p.stageBase.load(std::memory_order_relaxed);
+			progress.stages = counts.requested - base;
+			progress.stagesFinished = counts.finished - base;
+			progress.preparing = counts.finished < counts.requested;
+		}
 		return progress;
 	}
 
@@ -756,11 +831,16 @@ namespace SceneRenderer
 		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(PipelinePrecompileDetail::Clock::now() - p.startedAt).count();
 		// The pump's busy time over the step's time: how many builds ran at once on average, play's included.
 		const double atOnce = ms > 0 ? static_cast<double>(BuildPumpBusyNanoseconds() - p.pumpBusyAtStart) / 1e6 / static_cast<double>(ms) : 0.0;
-		logger::info("[DCLF] pipeline precompile: done in {} ms ({:.1f} builds at once on average): {} keys ({}{}), {} built, {} failed{}, {} left for play, {} shader stages compiled for them, {} moved ahead when play asked for them", ms, atOnce,
+		logger::info("[DCLF] pipeline precompile: done in {} ms ({:.1f} builds at once on average): {} keys ({}{}), {} built, {} failed{}, {} left for play, {} shader stages no precompile asked for, {} moved ahead when play asked for them", ms, atOnce,
 			p.total.load(std::memory_order_relaxed), p.sources, p.otherTargets ? fmt::format("; {} for other targets or features skipped", p.otherTargets) : std::string(),
 			p.built.load(std::memory_order_relaxed), p.failed.load(std::memory_order_relaxed),
 			p.expandedFailed ? fmt::format(" ({} of them expanded keys, now listed as unbuildable)", p.expandedFailed) : std::string(),
 			p.deferred.load(std::memory_order_relaxed), p.stageCompiles, p.promoted);
+		// Saves the shader store's index with the stages the step compiled, and logs how many it did. A session that crashes later
+		// then does not compile them again. The save writes a large file, so it does not run on the lane.
+		(void)::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Background, org::async::TaskDispatch::Cpu,
+			"DCLF startup stages", [](const org::async::TaskContext&) { Util::FinishShaderStoreBatch("DCLF pipelines"); });
+		p.ended.store(true, std::memory_order_release);
 		p.pending.store(false, std::memory_order_release);
 	}
 

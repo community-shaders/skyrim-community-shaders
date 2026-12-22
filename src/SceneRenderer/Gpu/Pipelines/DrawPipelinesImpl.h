@@ -1208,6 +1208,10 @@ namespace SceneRenderer
 			std::vector<PipelineKey> rebuild;
 			// CS_DCLF_COLD_REFRACTION_MS: refraction Lighting keys left for play, and the delay before their builds.
 			std::uint32_t coldRefractionMs = 0;
+			// The stages finished before PrepareStages or the step asked for its own (ShaderPrograms::CountStages), and whether either did.
+			std::atomic<std::uint32_t> stageBase{ 0 };
+			std::atomic<bool> stagesAsked{ false };
+			std::atomic<bool> ended{ false };
 			std::uint32_t stageCompiles = 0;
 			std::uint32_t otherTargets = 0;
 			std::string sources;
@@ -1222,7 +1226,11 @@ namespace SceneRenderer
 			}
 		};
 		Precompile precompile;
+		// Set once DrawPipelines::targets holds the session's formats, for PrepareStages, which reads them on another thread.
+		std::atomic<bool> targetsKnown{ false };
 
+		/** @brief The state bits a main line's build reads, for the expander. None for another kind of line. */
+		static std::optional<std::uint32_t> ManifestStateBits(const PipelineWords& a_identity);
 		/** @brief The manifest tag of a main key: "lighting", or its program family's key name. */
 		static std::string MainManifestTag(const PipelineKey& a_key);
 		/** @brief A main key's manifest identity: the key's words, the main targets' formats and the winding. */
