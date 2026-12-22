@@ -558,6 +558,15 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 	}
 #		endif
 
+#		if defined(SOFT) && defined(TEXTURE) && !defined(ADDBLEND) && !defined(MULTBLEND) && !defined(MULTBLEND_DECAL) && !defined(MEMBRANE) && !defined(BLOOD) && !defined(PROJECTED_UV)
+	// Plain soft particles (smoke, steam) get no bounce light, so in shade they kept the sky's pure blue while the
+	// surfaces around them read neutral. Use only the ambient's brightness, as the unlit soft particle branch does.
+	{
+		const uint greyscaleFlags = Permutation::EffectFlags::GrayscaleToColor | Permutation::EffectFlags::GrayscaleToAlpha | Permutation::EffectFlags::IgnoreTexAlpha;
+		if ((Permutation::PixelShaderDescriptor & greyscaleFlags) == 0)
+			ambientColor = Color::RGBToLuminance(ambientColor).xxx;
+	}
+#		endif
 	float3 color = dirColor + ambientColor;
 
 #		if defined(LIGHT_LIMIT_FIX)
@@ -775,6 +784,13 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 
 	baseColor = baseColorMul * baseColor;
+#	if defined(LIGHTING) && defined(SOFT) && defined(VC) && defined(TEXTURE) && !defined(ADDBLEND) && !defined(MULTBLEND) && !defined(MULTBLEND_DECAL) && !defined(MEMBRANE) && !defined(BLOOD) && !defined(PROJECTED_UV)
+	// Lit smoke keeps a warm tint (near the fire), but its cool end tint (vanilla smoke ages to pale cyan) reads as
+	// blue in shade, so a cool tint becomes the grey of equal brightness.
+	if ((Permutation::PixelShaderDescriptor & (Permutation::EffectFlags::GrayscaleToColor | Permutation::EffectFlags::GrayscaleToAlpha | Permutation::EffectFlags::IgnoreTexAlpha)) == 0 &&
+		max(baseColor.y, baseColor.z) > baseColor.x)
+		baseColor.xyz = Color::RGBToLuminance(baseColor.xyz).xxx;
+#	endif
 	baseColor.w *= softMul;
 
 #	if defined(SOFT) && !(defined(FALLOFF) && defined(MULTBLEND))
