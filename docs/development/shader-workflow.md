@@ -42,7 +42,7 @@ Until a feature's ORG port replaces its D3D11 path, the same `.hlsl` builds two 
 | Path | Compiler | Profile | Bindings |
 | --- | --- | --- | --- |
 | D3D11 | FXC (`Util::CompileShader`) | `*_5_0` | registers: `t#`, `u#`, `s#`, `b#` |
-| ORG | DXC (`ComputeProgram`, `RasterProgram`) | `*_6_6`: SPIR-V now, DXIL for D3D12 later | handles in a push block; resources from the descriptor heap |
+| ORG | DXC (`ComputeProgram`, `RasterProgram`) | `*_6_6`: SPIR-V for Vulkan, DXIL for D3D12 | handles in a push block; resources from the descriptor heap |
 
 `package/Shaders/Common/OrgResources.hlsli` lets one resource list serve both. Every ORG compile defines
 `CS_ORG_BINDLESS` (`ProgramBuild::MakeRequest`). FXC never does.
@@ -98,8 +98,9 @@ boundary. Put `PUSH` entries last.
   They are recorded with the dispatch, so they cost no upload. Never a value that changes by frame: async epochs prepare and
   record ahead of the frame's values, and kept recordings are submitted again.
 - **`LATCH`**: values that change every frame (a camera, a time, a stripe of a rolling update). The client's `commit` writes
-  them into its `org::LatchBlock` at the host's current frame slot (`GraphHost::CurrentFrameSlot()`), and `Record` names that
-  slot's region with `ShaderBindings::LatchOf(block, a_recording.FrameSlot(), offset)`. The recording stays the same from
+  them into its `org::LatchBlock` for the current run (`latch->WriteValue(RenderGraph::RunGate::Current(), offset, value)`), and
+  `Record` names that run's region with `ShaderBindings::LatchOf(*latch, a_recording.Run(), offset)`. `AnchorPasses`' `Bind::Latch(offset)`
+  does the second half for you. The recording stays the same from
   frame to frame. The struct must have the same layout packed tightly as in cbuffer packing (no member crosses a 16-byte row,
   no gaps), because DXC loads it from a raw buffer.
 - **`CBUFFER`**: constants that change only with the graph's build (settings, sizes), in a graph buffer with a CBV.
@@ -155,8 +156,8 @@ Under `ORG_HEADER_RESOURCES` two headers declare a latch instead of a register-b
 `DirectionalShadowLights[0]`). A shader that reads one lists it as `EXTERN_LATCH`, and its pass writes the latch (the water family
 does both). Every header resource, latch or not, that a shader's headers declare under its defines but its body never reads is an
 `UNREAD` or `UNREAD_LATCH` entry: it costs no push block word, its handle is a constant 0, and DXC drops the declaration. A header
-resource missing from the list is a DXC error (`use of undeclared identifier 'OrgHandle_<name>'`), and the program falls back to
-D3D11, so check the shader with the defines its program really gets: its own, plus every loaded feature's define
+resource missing from the list is a DXC error (`use of undeclared identifier 'OrgHandle_<name>'`), which stops the
+game in a graph mode, so check the shader with the defines its program really gets: its own, plus every loaded feature's define
 (`Util::GetCommonShaderDefines`). With all of them, ShadowSampling also includes Volumetric Shadows (t18) and IBL (t76, t77).
 
 **The shared constant buffers.** `FrameBuffer` (b12), `SharedData` (b5), `FeatureData` (b6) and `Permutation` (b4) are
@@ -197,12 +198,14 @@ struct DiffuseIBLBlock
 };
 
 // Setup: the program, and a sampler kept while the program lives.
-program = ComputeProgram::Load(device, { .source = "IBL/DiffuseIBLCS.hlsl", .constantWords = ShaderBindings::Words<DiffuseIBLBlock>() });
-sampler = ShaderBindings::CreateSampler(linearClampDesc);
+// Queue builds it off the render thread, and a failed build is fatal. A program that follows a setting uses Frame::DeclareProgram.
+program = RenderGraph::Programs::Queue("IBL",
+	ComputeProgram::Desc{ .source = "IBL/DiffuseIBLCS.hlsl", .constantWords = ShaderBindings::Words<DiffuseIBLBlock>() });
+sampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
 
 // Record.
 const DiffuseIBLBlock block{ a_recording.Index(a_bindings.env), a_recording.Index(a_bindings.ibl), sampler.Index() };
-program->Dispatch(a_recording, ShaderBindings::Data(block), 1, 1, 1);
+program.Get()->Dispatch(a_recording, ShaderBindings::Data(block), 1, 1, 1);
 ```
 
 A `LATCH` entry is a `ShaderBindings::Latch` member (two words) in list order. A `PUSH` struct is an `alignas(16)` member

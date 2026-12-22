@@ -31,11 +31,38 @@ When asked to check that a C++ change compiles, use `./BuildDevFast.bat`.
 
 Formatting: `pre-commit run --all-files` (clang-format, prettier, gersemi), or `cmake --build ./build/ALL --target FORMAT_CODE` for C++/HLSL only.
 
+## The render engine: read before writing frame code
+
+Community Shaders draws the game through OpenRenderGraph (ORG). The default mode is native Vulkan: no D3D11 device, and a render thread
+of its own. **Read [docs/development/engine-rules.md](../docs/development/engine-rules.md) before changing code that runs in a frame.** The rules
+that are broken most often:
+
+- **The render thread waits only for the GPU to finish a frame.** No locks, joins, futures or readback waits. If something is not ready, draw with
+  the last complete version. Asynchronous work gates when an object joins the scene, never the frame.
+- **Cross-thread data is lock-free by construction.** One owner writes; others get an immutable value, published whole (`LatestSlot`,
+  `EventQueue`, a snapshot block, a ticket part). No mutex around shared state, no clear and refill, no new threads (use a lane on the shared executor).
+- **Engine memory is read only in write hooks and snapshot captures**, on the game thread. The render side reads the snapshot. Engine
+  state is written only through `GameThread::Write`; the menu runs on the render thread.
+- **No frame counts or time windows as a fix.** Find the hook, event or completion that orders the work.
+- **New GPU work is a render graph pass** (`RenderGraph::Port<T>`, `Frame::DeclareClient`, `AnchorPasses`). No new D3D11 resources, dispatches or
+  fallback paths. Passes are recorded once: per-frame values go in latches and run gates, never in a client's key.
+- **In a graph mode, a setup or shader failure is fatal.** Don't add a fallback, a switch back to an old path, or a check that hides a bad index.
+
+| Task | Read |
+| --- | --- |
+| Add a feature | `docs/new-feature-template/NewFeatureReadme.md`, a small port to copy |
+| Write or schedule a pass, use game data in one | `docs/development/org-passes.md` |
+| Write a shader | `docs/development/shader-rules.md`, `shader-workflow.md` ("Dual-target shaders") |
+| Draw scene objects from your own cameras | `docs/development/view-sets.md` |
+| Touch threads, snapshots or interpolation | `docs/development/render-thread.md` |
+| Read or hold engine objects | `docs/development/engine-mirror.md`, `lifetimes.md` |
+| Change the scene renderer (DCLF) | `docs/development/dclf-architecture.md`, `dclf-layout.md` |
+
 ## Debugging and testing in game
 
 Start with `docs/development/debugging.md`: the workflow, which tool to use for which problem, and how to set up and read automated
 game runs (`tools/cs-test`). Prefer a cs-test run to starting the game by hand, and reproduce a problem in the smallest run that
-shows it before changing code.
+shows it before changing code. Test in a native mode (`native-vulkan+quick`): a run without a mode uses DXVK, which hides races.
 
 ## Shader validation
 
@@ -52,7 +79,9 @@ hlslkit-buffer-scan --features-dir features/
 
 CI validates the full shader suite with `--max-warnings 0 --suppress-warnings X1519`.
 
-Shaders compiled at runtime (`Util::CompileShader`, `CompileComputeShadersAsync`) are not in the hlslkit config, and a failure there only disables the feature. Check them with
+Graph shaders must build for FXC, SPIR-V and DXIL: `python tools/check-dual-target-shaders.py <file>`.
+
+D3D11 shaders compiled at runtime (`Util::CompileShader`, `CompileComputeShadersAsync`) are not in the hlslkit config. In D3D11 mode a failure there only disables the feature. Check them with
 `python tools/validate-runtime-shaders.py --from-source` (Windows, needs fxc). Variants whose defines C++ builds dynamically go in `.github/configs/runtime-shader-variants.json`.
 To validate only what a diff touches: `python tools/validate_changed_shaders.py --base HEAD -- hlslkit-compile ...`.
 
@@ -69,7 +98,7 @@ harness instead: capture one frame, swap just that shader, diff against the ship
 
 - A feature is a `Feature` subclass (`src/Feature.h`) in `src/Features/<Name>.cpp/h`, with shaders in `features/<Name>/Shaders/` and a versioned `features/<Name>/Shaders/Features/<Name>.ini`. A `CORE` marker file in `features/<Name>/` bundles it with the main mod.
 - Features reach each other through `globals::features` (`src/Globals.h`).
-- New features: start from `docs/new-feature-template/`; `NewFeatureReadme.md` there lists the required registration edits. GPU-heavy features need a user toggle.
+- New features: start from `docs/new-feature-template/`, a small working render graph port; `NewFeatureReadme.md` there lists the registration edits. GPU-heavy features need a user toggle.
 - Changing a feature's settings structure requires a version bump in its `.ini`.
 
 ## SE/AE runtime targeting (CommonLibSSE-NG)
@@ -108,7 +137,7 @@ Versioning (enforced by `tools/feature_version_audit.py`):
 
 ## Project conventions
 
-- **D3D11 resource naming**: every D3D11 resource must be named for RenderDoc. After raw `device->Create*` calls use `Util::SetResourceName(ptr, "Feature::ResourceDescription")`. Wrapper types in `src/Buffer.h` (`Texture2D`, `Buffer`, `ConstantBuffer`, ...) take the name in the constructor and name their views automatically (`"Feature::Name SRV"` / `"Feature::Name UAV"`). The single implementation is `Util::SetResourceName` in `src/Utils/D3D.cpp`; never duplicate the GUID or re-implement it inline. Forward-declare in headers and delegate.
+- **Resource naming**: name every resource for RenderDoc. New resources are graph resources (`src/RenderGraph/GraphResources.h`), named `"Feature::Name"` when made. For existing D3D11 code: after raw `device->Create*` calls use `Util::SetResourceName(ptr, "Feature::ResourceDescription")`. Wrapper types in `src/Buffer.h` (`Texture2D`, `Buffer`, `ConstantBuffer`, ...) take the name in the constructor and name their views automatically (`"Feature::Name SRV"` / `"Feature::Name UAV"`). The single implementation is `Util::SetResourceName` in `src/Utils/D3D.cpp`; never duplicate the GUID or re-implement it inline. Forward-declare in headers and delegate.
 - **Feature Debug sections**: opt in with `HasDebugSection()` / `DrawDebugSection()` and open the body with `Util::DebugSection section; if (!section) return;` (`src/Utils/DebugSection.h`). Do not hand-roll a `TreeNode`/`CollapsingHeader` titled "Debug", gate on `ShowDebugSections()` yourself, or draw a `BUFFER_VIEWER_NODE` outside a Debug section (`python tools/check-debug-sections.py` enforces all three in CI). Diagnostics, statistics, visualisations and buffer viewers belong there. The scene settings catalog generator reads `DrawDebugSection` bodies like `DrawSettings`. Large read-only panels go in their own file (`PostProcessing/ImageSpaceDebug.cpp`, `SkySync/SkySyncDebug.cpp`).
 - UI spacing, padding and colors come from `ThemeManager::Constants` (`src/Menu/ThemeManager.h`), not hardcoded values.
 - ImGui: always pair `BeginTable()` / `EndTable()`; use RAII for style changes.
@@ -118,9 +147,9 @@ Versioning (enforced by `tools/feature_version_audit.py`):
 - Comments stand alone and describe the code as it is now. Don't record history (what changed, approaches tried, dates, measurements from a past run) or point at plans, decision numbers, phases, leads or test runs. If a plan or decision holds a reason the reader needs, state the reason. History goes in the commit message. When you change code, rewrite its comment so it describes the new behaviour.
 - `docs/development/plans/` holds only plans for work in progress. When the work lands, move what stays true into a reference doc or a comment and delete the plan. Don't link to a plan from code, tools or reference docs.
 - Document a feature's behaviour in its code comments, and keep `docs/` for guides that stay true as the code evolves.
-- Minimize D3D state changes and restore state after modifying it. Respect the split between Skyrim's rendering thread and game logic thread.
+- Minimize D3D state changes and restore state after modifying it. Respect the split between the game and render threads (engine-rules.md).
 - Validate `.ini` files and user settings: malformed configs can crash Skyrim.
-- Features must disable cleanly on shader compilation failure.
+- D3D11 mode only: features disable cleanly on shader compilation failure. In a graph mode the failure is fatal, with the port's name.
 - No TODO/FIXME placeholders unless explicitly asked for planning.
 
 ## Dear ImGui conventions

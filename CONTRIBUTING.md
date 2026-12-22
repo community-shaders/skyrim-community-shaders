@@ -14,6 +14,12 @@ New features should offer functionality to end-users. Backend systems for other 
 
 All contributions fall under this project's license, GPL-3.0 with the exceptions in EXCEPTIONS.md.
 
+## Where to start
+
+- [Development documentation](docs/development/README.md): the reading order for your first day, and what to read for each task.
+- [Engine rules](docs/development/engine-rules.md): what every change to the renderer must follow.
+- [Making a new feature](docs/new-feature-template/NewFeatureReadme.md): a small working feature to copy.
+
 ## AI Usage
 
 - AI-assisted work is accepted by this project, but vibecoding is not.
