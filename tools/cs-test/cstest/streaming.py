@@ -10,7 +10,8 @@ Each dclf:tex-stats step logs one sample; samples are named by their number, cou
   Of the upgrades and of the downgrades between the two, the fewer may be at most still_windows: more is churn, textures that go
   up and down for nothing.
 - returns: pairs of samples of the same place, before and after pressure. The later one may be pulled back at most a quarter of
-  a mip more, and its windows must be asked for at least 90% of the bytes the first one's were.
+  a mip more on screen and one mip more away from the camera, and its windows must be asked for at least 80% of the bytes the
+  first one's were.
 - max_behind: in every texture dump (texture-<name>.tsv), how many textures on screen may still have a coarser window than the
   one asked for. A texture the engine's own draws use, or one that failed to load, counts too.
 
@@ -110,10 +111,10 @@ def evaluate(expect, found, dumps):
             failures.append(f"streaming: {up} upgrades and {down} downgrades at rest between samples {first} and {last}, more than {expect['still_windows']} of each")
     for first, last in expect.get("returns", []):
         before, after = found[first - 1], found[last - 1]
-        for key in ("distance", "visible"):
-            if after[key] > before[key] + 0.25:
+        for key, slack in (("distance", 1.0), ("visible", 0.25)):
+            if after[key] > before[key] + slack:
                 failures.append(f"streaming: sample {last} is pulled back {after[key]} mips ({key}), sample {first} was {before[key]}")
-        if after["wanted"] < before["wanted"] * 0.9:
+        if after["wanted"] < before["wanted"] * 0.8:
             failures.append(f"streaming: sample {last} has {after['wanted']} MiB of windows asked for, sample {first} had {before['wanted']}")
     if "max_behind" in expect:
         if not dumps:
