@@ -129,4 +129,18 @@ namespace DCLF::Features::RayScene
 		std::uint64_t pageBytes = 0, limit = 0;
 		std::function<std::shared_ptr<org::Buffer>(std::uint64_t)> make;
 	};
+
+	/** @brief A bottom level structure and its place. Its owner frees it once the GPU is done with it. */
+	struct Structure
+	{
+		Arena::Range place;
+		rhi::AccelerationStructurePtr structure;
+		std::uint64_t address = 0;
+	};
+	/** @brief Makes the structure at a_out's place. */
+	bool MakeStructure(rhi::Device a_device, Structure& a_out, std::uint64_t a_bytes, rhi::RayTracingAccelerationStructureBuildFlags a_flags, const char* a_name);
+	/** @brief A buffer of the ray scene's own. a_written: shaders may write it. */
+	std::shared_ptr<org::Buffer> MakeBuffer(const char* a_name, std::uint64_t a_bytes, rhi::HeapType a_heap, bool a_written, bool a_structures = false);
+	/** @brief What an arena makes its pages with. */
+	std::function<std::shared_ptr<org::Buffer>(std::uint64_t)> PagesOf(const char* a_name, bool a_structures);
 }

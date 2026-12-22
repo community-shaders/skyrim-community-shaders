@@ -28,6 +28,41 @@ namespace DCLF::Features::RayScene
 		std::shared_ptr<const org::Range> vertices, indices;
 	};
 
+	/** @brief A vertex buffer of a deformed object. Its vertices' positions follow those of the buffer before it. */
+	struct SkinVertices
+	{
+		RenderGraph::BufferRef vertices;
+		std::uint64_t vertexDesc = 0;
+		std::uint32_t stride = 0, count = 0;
+		std::uint32_t first = 0;  // its first vertex's place among the object's positions
+		std::shared_ptr<const org::Range> range;
+		bool operator==(const SkinVertices&) const = default;
+	};
+	/** @brief A partition of a deformed object: one geometry of its structure. */
+	struct SkinPart
+	{
+		std::uint32_t vertices = 0;  // in Skin::vertices
+		std::uint32_t firstIndex = 0, indexCount = 0;
+		RenderGraph::BufferRef indices;  // of the first index
+		std::shared_ptr<const org::Range> range;
+		bool operator==(const SkinPart&) const = default;
+	};
+	/**
+	 * @brief What the vertices of a deformed object are made from each frame. The ranges are held as long as the scene names them, because
+	 * every frame reads them. The scene's tables hold them as long, so the pool can still move them.
+	 */
+	struct Skin
+	{
+		std::uint32_t slot = 0;
+		std::uint32_t boneOffset = 0, boneRows = 0;     // the palette block (PaletteRowsOf). 0 rows: no bones move it.
+		std::uint32_t streamFirst = 0;                  // its vertices in the second vertex stream
+		std::uint32_t streamCount = 0;                  // 0: the positions are in the vertex buffers
+		std::uint32_t vertexCount = 0, indexCount = 0;  // of all buffers, and of all parts
+		std::vector<SkinVertices> vertices;
+		std::vector<SkinPart> parts;
+		bool operator==(const Skin&) const = default;
+	};
+
 	/** @brief One distinct geometry. Its bottom level structure is made on the render thread. */
 	struct Geometry : ::Snapshot::Holders::Live<Geometry>
 	{
@@ -35,6 +70,7 @@ namespace DCLF::Features::RayScene
 		std::vector<IndexRange> ranges;  // one geometry of the structure each, in draw order
 		std::uint32_t rangeTable = 0;    // where RayScene::Ranges has their first indices, plus one. 0 for a single range.
 		bool objectLod = false;          // for the census
+		bool deformed = false;           // one object's own (Scene::skins), and rangeTable is a place in RayScene::Parts
 		// Whether a run builds or built its structure, or none ever will. Until then the registry keeps what its objects had before.
 		// The render thread sets it.
 		mutable std::atomic<bool> available{ false };
@@ -73,10 +109,26 @@ namespace DCLF::Features::RayScene
 	};
 	static_assert(sizeof(MeshRow) == 32);
 	inline constexpr std::uint32_t kNoAttribute = 0xFF;
+	inline constexpr std::uint32_t kMeshDeformed = 1u << 24;  // in layout: the buffers and the positions are in RayScene::Parts
+	/** @brief MeshRow::layout of a vertex buffer. */
+	std::uint32_t VertexLayoutOf(std::uint64_t a_vertexDesc, std::uint32_t a_stride);
+
+	/** @brief Where the triangles of a deformed object's partition are, for shaders that read them. */
+	struct PartRow
+	{
+		RenderGraph::BufferRef vertices, indices;  // the source vertices, and the first index
+		RenderGraph::BufferRef positions;          // float3 per vertex, as the deform pass last wrote them
+		std::uint32_t layout = 0;                  // as MeshRow's
+		std::uint32_t pad = 0;
+		bool operator==(const PartRow&) const = default;
+	};
+	static_assert(sizeof(PartRow) == 32);
 	/** @brief The most distinct geometries. The address table is made for this many. */
 	inline constexpr std::uint32_t kMaxGeometries = 1u << 17;
 	/** @brief The most ranges of all geometries that have several, and of one. */
 	inline constexpr std::uint32_t kMaxRanges = 1u << 16, kMaxGeometryRanges = 1u << 14;
+	/** @brief The most partitions of all deformed objects. */
+	inline constexpr std::uint32_t kMaxParts = 1u << 16;
 
 	/** @brief What an object draws with until its new geometry has a structure. */
 	struct StandIn
@@ -91,6 +143,7 @@ namespace DCLF::Features::RayScene
 		std::vector<MeshRow> meshes;                                                     // by geometry index
 		std::vector<std::shared_ptr<const Geometry>> geometries;                         // by geometry index. Null for a free index.
 		std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> verdicts{};  // live objects by Classify's answer
+		std::vector<std::shared_ptr<const Skin>> skins;                                  // by geometry index. Null for a rigid one.
 		std::uint32_t geometryCount = 0;                                                 // those that are not null
 		std::vector<StandIn> standIns;                                                   // of objects that draw another part of their mesh now
 		std::uint32_t rangeChanges = 0;                                                  // objects that did so, since the world began

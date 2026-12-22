@@ -827,6 +827,16 @@
 			"description": "1: the ray scene has moving objects where they were a frame ago, so its movers check must fail"
 		},
 		{
+			"name": "CS_DCLF_RAY_SCENE_TEST_LATE_SKINS",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "1: the ray scene has skinned objects in the pose they had a frame ago, so its skins check must fail"
+		},
+		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR",
 			"key": "",
 			"type": "bool",

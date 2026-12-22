@@ -41,6 +41,7 @@ struct RaySceneFrame
 	uint Objects;           // StructuredBuffer<RaySceneObject>, by object slot
 	uint MovingInstances;   // placed elsewhere than a frame ago
 	uint Ranges;            // StructuredBuffer<uint>: the first index of each range of a mesh that has several
+	uint Parts;             // StructuredBuffer<RayScenePart>: the partitions of the deformed objects
 };
 
 // An object slot's row. Must match ObjectRow in RayStructures.h.
@@ -49,6 +50,7 @@ struct RaySceneObject
 	uint2 Vertices, Indices;  // refs (Common/DeviceRef.hlsli). The indices are 16-bit, from the object's first,
 							  // or from the index buffer's start with several ranges.
 	uint Layout;              // bytes: the vertex stride, the texture coordinates' offset, the colour's offset. 0xFF: it has none.
+							  // With kRaySceneLayoutDeformed the refs and the bytes are in the object's parts instead.
 	uint Flags;               // kRaySceneObject*
 	uint Texture, Sampler;    // of the colour texture, in the descriptor heaps
 	float4 Texcoord;          // offset, scale
@@ -56,12 +58,24 @@ struct RaySceneObject
 	uint Geometry;  // objects with the same number share a mesh
 	uint Material;  // DCLF's material slot
 	uint Ranges;    // where the frame's Ranges have this object's, plus one. 0: its triangles are one range.
+					// Of a deformed object, where the frame's Parts have its partitions, plus one.
+};
+static const uint kRaySceneLayoutDeformed = 1u << 24;
+
+// A partition of a deformed object. Must match PartRow in RayRegistry.h.
+struct RayScenePart
+{
+	uint2 Vertices, Indices;  // the source vertices, and the partition's first index
+	uint2 Positions;          // float3 per vertex: this frame's, in the space of the object's instance
+	uint Layout;              // as RaySceneObject's
+	uint Padding;
 };
 static const uint kRaySceneObjectCutout = 1u << 0;
 static const uint kRaySceneObjectVertexAlpha = 1u << 1;
 static const uint kRaySceneObjectMoving = 1u << 2;
-static const uint kRaySceneObjectFading = 1u << 3;  // the raster draws it blended while it fades. A ray sees it whole.
-static const uint kRaySceneObjectLod = 1u << 4;     // a shape of the object LOD, which stands in for cells that are not loaded
+static const uint kRaySceneObjectFading = 1u << 3;    // the raster draws it blended while it fades. A ray sees it whole.
+static const uint kRaySceneObjectLod = 1u << 4;       // a shape of the object LOD, which stands in for cells that are not loaded
+static const uint kRaySceneObjectDeformed = 1u << 5;  // a skin or a face, with a pose of its own
 
 struct RaySceneHit
 {
@@ -94,6 +108,7 @@ RaySceneFrame RayScene_Load(uint a_frameIndex)
 	frame.Objects = words[9];
 	frame.MovingInstances = words[10];
 	frame.Ranges = words[11];
+	frame.Parts = words[12];
 	return frame;
 }
 
@@ -118,7 +133,16 @@ RaySceneObject RayScene_Object(RaySceneFrame a_scene, uint a_slot)
 RaySceneTriangle RayScene_FetchTriangle(RaySceneFrame a_scene, RaySceneObject a_object, uint a_range, uint a_primitive)
 {
 	uint first = a_primitive * 3;
-	if (a_object.Ranges) {
+	uint2 positions = 0;
+	const bool deformed = (a_object.Layout & kRaySceneLayoutDeformed) != 0;
+	if (deformed) {
+		StructuredBuffer<RayScenePart> parts = ResourceDescriptorHeap[a_scene.Parts];
+		const RayScenePart part = parts[a_object.Ranges - 1 + a_range];
+		a_object.Vertices = part.Vertices;
+		a_object.Indices = part.Indices;
+		a_object.Layout = part.Layout;
+		positions = part.Positions;
+	} else if (a_object.Ranges) {
 		StructuredBuffer<uint> ranges = ResourceDescriptorHeap[a_scene.Ranges];
 		first += ranges[a_object.Ranges - 1 + a_range];
 	}
@@ -130,7 +154,10 @@ RaySceneTriangle RayScene_FetchTriangle(RaySceneFrame a_scene, RaySceneObject a_
 		const uint pair = DeviceLoad(uint, uint2(a_object.Indices.x, at & ~3u));
 		const uint index = (at & 2) ? pair >> 16 : pair & 0xFFFF;
 		const DeviceRef vertex_ = DeviceRefAdd(a_object.Vertices, index * stride);
-		triangle_.Position[i] = asfloat(DeviceLoad(uint3, vertex_));
+		DeviceRef position = vertex_;
+		if (deformed)
+			position = DeviceRefAdd(positions, index * 12);
+		triangle_.Position[i] = asfloat(DeviceLoad(uint3, position));
 		float2 uv = 0.0f;
 		if (uvAt != 0xFF) {
 			const uint packed = DeviceLoad(uint, DeviceRefAdd(vertex_, uvAt));

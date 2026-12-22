@@ -1,0 +1,84 @@
+# The poses of the ray scene's deformed objects: the guard fight of shadow-pose, whose actors move all the time. In every one of 60 frames after
+# each other, rays must find skins and faces where the raster drew them. A pose that is a frame off is what this guards against.
+# Compose it: native-vulkan+ray-scene-skins, native-d3d12+ray-scene-skins.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+# Save95, the guard fight outside Honningbrew Meadery.
+[game]
+save = "Save95_00000000_0_507269736F6E6572_Tamriel_000034_20261126040359_1_1"
+
+[env]
+CS_DCLF_RAY_SCENE = "1"
+CS_DCLF_RAY_SCENE_VERIFY = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "call"
+arg = "rayscene.verify=skins:99.7:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "shot"
+arg = "fight"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "call"
+arg = "rayscene.verify=skins:99.7:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "call"
+arg = "rayscene.census"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "rayscene"
+do = "mark"
+arg = "done"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["fight"]
+log = ["[RayScene] VERIFY PASS skins"]
+no_log = ["[RayScene] VERIFY FAIL", "[RayScene] refused build", "[GPULEDGER] ending the process"]
