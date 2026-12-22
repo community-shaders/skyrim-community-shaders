@@ -64,11 +64,11 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(LocalContactCB);
 
 	ConstantBuffer* localContactCB = nullptr;
-	std::unique_ptr<Texture2D> localContactRefined;  ///< Trace result with soft edges refined.
+	std::unique_ptr<Texture2D> localContactFilled;   ///< Half-resolution result before the blur.
 	std::unique_ptr<Texture2D> localContactBlurred;  ///< Blurred result read by lighting at t46.
 	HiZPyramid nearestDepth{ true };                 ///< Lets the trace skip empty space without missing thin occluders.
 	winrt::com_ptr<ID3D11ComputeShader> localContactShader;
-	winrt::com_ptr<ID3D11ComputeShader> localContactRefineShader;
+	winrt::com_ptr<ID3D11ComputeShader> localContactFillShader;
 	winrt::com_ptr<ID3D11ComputeShader> localContactBlurShader;
 	Util::AsyncShaderSet pendingLocalContactShader;
 	std::atomic_bool localContactInvalidateRequested{ false };
@@ -76,7 +76,7 @@ public:
 
 	/** @brief Creates the half-resolution local contact textures. */
 	void CreateLocalContactTextures();
-	/** @brief True once the trace, refine and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
+	/** @brief True once the trace, fill and blur shaders are ready; queues their compile if missing. False while compiling or after a failed compile (the pass then stays off). */
 	bool LocalContactShadersReady();
 	/**
 	 * @brief Traces and blurs local-light contact shadows. Needs Light Limit Fix.

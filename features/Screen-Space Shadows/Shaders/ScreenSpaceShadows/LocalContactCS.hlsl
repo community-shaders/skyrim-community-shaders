@@ -2,9 +2,9 @@
 // way (SHADOW_MAPPED_REACH), which closes the gap their depth bias leaves at contact points (chair legs on a floor).
 // main: traces every light with a meaningful share of the pixel's local lighting and stores the contribution-weighted
 // mean occlusion. Penumbra and step offsets come from a 4x4 pattern fixed to the screen.
-// Refine: traces more rays only inside soft shadow edges.
+// Fill: completes the half-resolution result, tracing again only where the sparse rays disagree.
 // Blur: averages exactly one period of that pattern, so the result is clean within a single frame, without history.
-// All run at half resolution.
+// main runs at a quarter of the render size, the others at half.
 // Rays skip empty stretches with a nearest-depth pyramid and are sampled finely only where something may block them.
 // Output (R16G16_FLOAT): r = occlusion (-1 = no light reaches the surface), g = linear view depth (0 = sky).
 // The sun is covered by Bend (RaymarchCS).
@@ -20,7 +20,7 @@ Texture2D<float> DepthTexture : register(t0);
 Texture2D<unorm float> DepthTexture : register(t0);
 #endif
 Texture2D<float> NearestDepth : register(t2);  // main: HiZPyramid of the nearest depth, mip 0 = 4x4 pixels
-Texture2D<float2> Input : register(t1);        // Refine: main's result; Blur: Refine's
+Texture2D<float2> Input : register(t1);        // Fill: main's result; Blur: Fill's
 RWTexture2D<float2> Output : register(u0);
 
 cbuffer LocalContactCB : register(b1)
@@ -43,7 +43,7 @@ static const float SHADOW_MAPPED_REACH_MIN = 16.0;
 static const float PYRAMID_TEXEL = 4.0;  // Pixels per NearestDepth mip 0 texel; matches HiZPyramid::kDownsampleFactor
 static const uint SEGMENTS = 6;          // Upper bound on the ray segments tested against NearestDepth
 static const uint SEGMENT_STEPS = 12;    // Upper bound on the depth samples in a segment that may be blocked
-static const uint EXTRA_RAYS = 3;        // Rays per light that Refine adds in soft edges; more are not visibly smoother
+static const uint EDGE_RAYS = 2;         // Rays per light in soft edges; more are barely smoother
 // A light is traced only above this share of the summed contribution, which bounds the rays per pixel. Its occlusion
 // fades in up to twice the share so a light crossing the bound does not pop.
 static const float TRACE_SHARE_MIN = 0.1;
@@ -51,6 +51,11 @@ static const float TRACE_SHARE_MIN = 0.1;
 float2 RenderSize()
 {
 	return FullSize * FrameBuffer::DynamicResolutionParams1.xy;
+}
+
+uint2 SparseSize()
+{
+	return (uint2(OutputSize) + 1u) / 2u;
 }
 
 float2 ClipToUV(float4 clip)
@@ -236,11 +241,10 @@ float TraceLightDisc(LightLimitFix::Light light, float3 position, float3 normal,
 	return TraceLight(origin, target, light.radius, (light.lightFlags & LightLimitFix::LightFlags::ShadowMapped) != 0, noise);
 }
 
-// Occlusion (r) and depth (g) as described for Output, averaged over rays firstRay to firstRay + rayCount - 1 per light.
-// Ray 0 of a 4x4 block covers the light's disc with 16 points; each further ray adds 16 more between them.
-float2 TraceTexel(uint2 id, uint firstRay, uint rayCount)
+// Occlusion (r) and depth (g) of a pixel as described for Output, averaged over rayCount rays per light.
+// pattern: index in a 4x4 block of texels, which together cover the light's disc with 16 * rayCount points.
+float2 TracePixel(int2 pixel, uint pattern, uint rayCount)
 {
-	int2 pixel = int2(id * 2);
 	float depth = DepthTexture.Load(int3(pixel, 0));
 	if (depth >= 1.0)  // sky
 		return 0.0;
@@ -262,7 +266,6 @@ float2 TraceTexel(uint2 id, uint firstRay, uint rayCount)
 	if (total <= 0.0)
 		return float2(-1.0, storedDepth);
 
-	uint pattern = BayerIndex(id);
 	float occlusion = 0.0;
 	[loop] for (uint c = 0; c < grid.lightCount; c++)
 	{
@@ -271,10 +274,11 @@ float2 TraceTexel(uint2 id, uint firstRay, uint rayCount)
 		[branch] if (share > TRACE_SHARE_MIN)
 		{
 			float blocked = 0.0;
-			[loop] for (uint ray = firstRay; ray < firstRay + rayCount; ray++)
+			[loop] for (uint ray = 0; ray < rayCount; ray++)
 			{
-				// Golden-angle spiral; the step offset takes the same 16 values in another order.
-				float2 disc = float2((pattern + frac(0.5 + ray * 0.618034)) / 16.0, frac(pattern * 0.618034 + ray * 0.25));
+				// Golden-angle spiral, with a pixel's rays spread evenly around the disc: a pair on opposite sides cancels most
+				// of the error of a straight shadow edge. The step offset takes the same 16 values in another order.
+				float2 disc = float2((pattern + (ray + 0.5) / rayCount) / 16.0, frac(pattern * 0.618034 + float(ray) / rayCount));
 				float noise = frac((((pattern + 3u) & 15u) + 0.5) / 16.0 + ray * 0.618034);
 				blocked += TraceLightDisc(light, position, normal, viewZ, disc, noise);
 			}
@@ -285,36 +289,42 @@ float2 TraceTexel(uint2 id, uint firstRay, uint rayCount)
 	return float2(occlusion * Strength * fade, storedDepth);
 }
 
+// Sparse pass at a quarter of the render size: one ray per light.
 [numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
-	if (all(float2(id) < OutputSize))
-		Output[id] = TraceTexel(id, 0, 1);
+	if (all(id < SparseSize()))
+		Output[id] = TracePixel(int2(id * 4), BayerIndex(id), 1);
 }
 
-	// 16 light samples per block leave visible stair steps in a soft edge, so texels whose block (one pattern period around
-	// them) is neither fully lit nor evenly shadowed trace more.
-	[numthreads(8, 8, 1)] void Refine(uint2 id : SV_DispatchThreadID)
+	// Fills each half-resolution texel from the 4x4 sparse texels around it (one pattern period) when they agree and lie at
+	// its depth, which is most of the screen. Otherwise traces it: with one ray at depth edges, and with more in soft
+	// shadow edges, where 16 light samples per block would show as stair steps.
+	[numthreads(8, 8, 1)] void Fill(uint2 id : SV_DispatchThreadID)
 {
 	if (any(float2(id) >= OutputSize))
 		return;
-	float2 center = Input.Load(int3(id, 0));
-	if (center.y > 0.0 && center.x >= 0.0) {
-		float low = center.x;
-		float high = center.x;
-		[unroll] for (int y = -1; y <= 2; y++)
+	int2 pixel = int2(id * 2);
+	float viewZ = min(SharedData::GetScreenDepth(DepthTexture.Load(int3(pixel, 0))), 60000.0);
+	float low = 1.0;
+	float high = -1.0;
+	float sum = 0.0;
+	float nearest = 1e6;
+	float farthest = 0.0;
+	[unroll] for (int y = -1; y <= 2; y++)
+	{
+		[unroll] for (int x = -1; x <= 2; x++)
 		{
-			[unroll] for (int x = -1; x <= 2; x++)
-			{
-				float2 value = Input.Load(int3(clamp(int2(id) + int2(x, y), 0, int2(OutputSize) - 1), 0));
-				if (value.x >= 0.0 && ScreenSpaceShadows::LocalContactDepthWeight(value.y, center.y) > 0.0) {
-					low = min(low, value.x);
-					high = max(high, value.x);
-				}
-			}
+			float2 value = Input.Load(int3(clamp(int2(id >> 1) + int2(x, y), 0, int2(SparseSize()) - 1), 0));
+			low = min(low, value.x);
+			high = max(high, value.x);
+			sum += value.x;
+			nearest = min(nearest, value.y);
+			farthest = max(farthest, value.y);
 		}
-		[branch] if (high - low > 0.1)
-			center.x = (center.x + TraceTexel(id, 1, EXTRA_RAYS).x * EXTRA_RAYS) / (1.0 + EXTRA_RAYS);
 	}
-	Output[id] = center;
+	bool agree = high - low <= 0.1;
+	[branch] if (agree && min(ScreenSpaceShadows::LocalContactDepthWeight(nearest, viewZ), ScreenSpaceShadows::LocalContactDepthWeight(farthest, viewZ)) > 0.0)
+		Output[id] = float2(sum / 16.0, viewZ);
+	else Output[id] = TracePixel(pixel, BayerIndex(id), agree ? 1 : EDGE_RAYS);
 }
 
 // Depth-aware blur of the result for lighting: 5x5 with half-weight borders, so each axis sums 4 texels and every value
