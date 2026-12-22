@@ -417,9 +417,9 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     mask's frame placement, the skylighting volume. A fix since then (the first cascade face keeps its clear) may have ended
     it. **Next:** on a repeat, turn on `dclf:shadow-map-watch=1` with `CS_DCLF_SHADOW_TRACE=1`, burst `kSHADOW_MASK`, and
     name the caster slots with `dclf:slot-table=<name>`.
--   **Native: a land quad with other layers for one render** at a grid move on a flight (`flickerscope-cellfly`, segment 0,
-    eye y about 28700; about one run in four). Streaming, device-generated commands and the animated material rows are
-    ruled out, and it stays with the held references' first frame fixed. **Next:** colour the land by object slot in
+-   **Native: a land quad with other layers for one render** at a grid move on a flight (`flickerscope-cellfly`, segment 11
+    at eye 40957, 37737; segment 0 at eye y about 28700 in about one run in four). It stays with the material rows' animated
+    copies left out, and with the held references' first frame fixed. **Next:** colour the land by object slot in
     Lighting.hlsl and repeat the segment until it shows: a second land over the first points at `LodCovers.cpp`
     (`Kind::Land`), the same slot at the land's material rows.
 -   **FlickerScope** (`src/FlickerScope/`, steps `flicker-scope`/`flicker-scope-stop`, `cstest.flickerscope`). Injector
