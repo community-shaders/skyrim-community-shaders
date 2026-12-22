@@ -173,8 +173,7 @@ namespace RenderGraph::PassSizes
 
 	void Install()
 	{
-		static auto* observer = new Observer;
-		org::PassNotes::Observer().store(observer, std::memory_order_release);
+		org::PassNotes::Add(new Observer);
 	}
 
 	void Watch(bool a_on)

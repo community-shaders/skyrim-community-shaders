@@ -104,6 +104,7 @@ its shaders and depth state, and flags a pixel shader whose depth test runs afte
 When one part of the screen looks different from the rest along a straight line, take the capture in the same session, without
 changing the upscaling quality or the resolution first: that can make the problem go away. The zip's `screen` folder has small
 pictures of the game's internal screen buffers and the size each rendering step worked at.
+In the native renderers the `frame` folder lists everything one frame gave the graphics card, step by step.
 
 For a pattern on a surface (stripes or bands across a face or a wall, dots, a grid), put it in the middle of the screen and keep
 it there until the capture ends. The zip's `screen\detail` folder has every pixel of the middle of the screen in each buffer the

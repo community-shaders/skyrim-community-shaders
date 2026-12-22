@@ -2791,6 +2791,16 @@
 			"description": "true: writes by command lists that declare nothing are memcheck errors, not warnings"
 		},
 		{
+			"name": "ORG_RECORDING_LOG",
+			"key": "org.recording_log",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "test",
+			"family": "org",
+			"description": "false: kept recordings are made without a log of their commands, to measure what the log costs; a diagnostic capture's frame/ then lacks their commands"
+		},
+		{
 			"name": "ORG_RELOCATION_OVERLAP_CHECK",
 			"key": "org.relocation_overlap_check",
 			"type": "bool",

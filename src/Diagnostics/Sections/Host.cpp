@@ -95,12 +95,14 @@ namespace Diagnostics::Sections
 	{
 		++presents;
 		Capture::OnPresent();
+		ReleaseFrameCapture();
 	}
 
 	void Install()
 	{
 		InstallHost();
 		RegisterTraces();
+		RegisterFrameCapture();
 		RegisterFrames();
 		RegisterMemory();
 		RegisterEnvironment();

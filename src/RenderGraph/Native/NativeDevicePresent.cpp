@@ -3,6 +3,7 @@
 
 #include "RenderGraph/Native/NativeDeviceInternal.h"
 #include "RenderGraph/Native/FreeSlice.h"
+#include <Render/Capture/Journal.h>
 #include "StallProbe.h"
 
 namespace RenderGraph::Engine::Native
@@ -457,6 +458,9 @@ namespace RenderGraph::Engine::Native
 			// frame still ends.
 			(void)presenter->Present(backBuffer && a_source.graph ? a_source.graph.get() : nullptr, a_source.graph, a_source.width, a_source.height,
 				a_syncInterval > 0);
+			// The vendor's present makes and shows frames of its own, on its own queues.
+			if (auto&& chain = presenter->Swapchain(); chain && chain->Caps().presentationLayer)
+				org::capture::NoteOpaque("frame generation", {});
 			return S_OK;
 		}
 

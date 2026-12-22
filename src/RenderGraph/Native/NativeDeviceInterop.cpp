@@ -689,7 +689,7 @@ namespace RenderGraph::Engine::Native
 		return 0;
 	}
 
-	bool DescribeForCommands(rhi::CommandList& a_list, std::span<const rhi::Resource> a_images, void*& a_nativeList, std::vector<ExternalImageInfo>& a_infos,
+	bool DescribeForCommands(rhi::CommandList& a_list, const std::string& a_work, std::span<const rhi::Resource> a_images, void*& a_nativeList, std::vector<ExternalImageInfo>& a_infos,
 		std::shared_ptr<const void>& a_views, std::string& a_why)
 	{
 		if (!RenderGraphRuntime::Get().Host()) {
@@ -700,6 +700,12 @@ namespace RenderGraph::Engine::Native
 		auto views = std::make_shared<ImageViews>();
 		const bool described = DescribeImages(a_list, a_images, states, {}, a_nativeList, a_infos, *views, a_why);
 		a_views = std::move(views);
+		if (described && rhi::notes::For(a_list)) {
+			std::vector<rhi::ResourceHandle> touched;
+			for (const auto& image : a_images)
+				touched.push_back(image.GetHandle());
+			rhi::notes::Opaque(a_list, a_work.c_str(), { touched.data(), static_cast<std::uint32_t>(touched.size()) });
+		}
 		return described;
 	}
 }

@@ -256,9 +256,9 @@ namespace RenderGraph::Engine::Native
 
 	/**
 	 * @brief The native command list and per-image info for vendor SDK commands in a pass's Record. Images are in the common state.
-	 * The pass must retain a_views until the GPU is past them.
+	 * The pass must retain a_views until the GPU is past them. a_work names the commands in a diagnostic capture, which cannot see them.
 	 */
-	bool DescribeForCommands(rhi::CommandList& a_list, std::span<const rhi::Resource> a_images, void*& a_nativeList, std::vector<ExternalImageInfo>& a_infos,
+	bool DescribeForCommands(rhi::CommandList& a_list, const std::string& a_work, std::span<const rhi::Resource> a_images, void*& a_nativeList, std::vector<ExternalImageInfo>& a_infos,
 		std::shared_ptr<const void>& a_views, std::string& a_why);
 
 	/** @brief Runs a_callback now on the graphics queue under the queue lock. Matches dxvkEnqueueQueueCallback. */
