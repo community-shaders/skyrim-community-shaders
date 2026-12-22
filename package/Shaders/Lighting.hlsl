@@ -98,6 +98,10 @@ struct VS_OUTPUT
 	float4 FogParam: COLOR1;
 
 	float3 ModelPosition: TEXCOORD12;
+
+#if defined(EXTENDED_MATERIALS) && defined(EM_TERRAIN_VT) && (defined(LODLANDSCAPE) || defined(LODLANDNOISE)) && !defined(WORLD_MAP)
+	nointerpolation float LodLevel: TEXCOORD13;  // LOD land's 4, 8, 16 or 32
+#endif
 };
 #ifdef VSHADER
 
@@ -324,6 +328,10 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.FogParam.w = fogColorParam;
 
 	vsout.ModelPosition = input.Position.xyz;
+
+#	if defined(EM_LOD_TERRAIN_VS)
+	vsout.LodLevel = World[2][2];  // a LOD land shape is scaled by its level
+#	endif
 
 #	if defined(EM_VT_BAKE)
 	// Extended Materials terrain virtual texture bake: the landscape seen from above, drawn into the
@@ -1949,7 +1957,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			glossiness = lerp(glossiness, pageGloss, coverage);
 			// A legacy page stores its specular power in normalGloss.z; a TruePBR page leaves it 0 (TerrainVT::PbrShare).
 			lodPbrRmaos = lodTerrain.rmaos;
-			lodPbrWeight = TerrainVT::PbrShare(lodTerrain.normalGloss.z) * coverage;
+			// Past LOD4 the land is too far for it to show: those pages keep LegacySpecular's equivalent.
+			lodPbrWeight = input.LodLevel < 6.0 ? TerrainVT::PbrShare(lodTerrain.normalGloss.z) * coverage : 0.0;
 #		endif
 		}
 	}

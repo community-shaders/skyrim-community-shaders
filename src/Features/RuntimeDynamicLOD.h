@@ -35,8 +35,18 @@ struct RuntimeDynamicLOD : Feature
 	virtual const void* GetSettingsBlob() const override { return &settings; }
 	virtual size_t GetSettingsBlobSize() const override { return sizeof(settings); }
 
-	/** @brief Fixes large references, then makes the LOD; the game's start waits for it behind a window with the progress. */
+	/** @brief Fixes large references, has the game choose its LOD4 terrain, then makes the LOD; the game's start waits for it behind a window with the progress. */
 	virtual void PostPostLoad() override;
+
+	bool WantsRenderPassSkipHook() const override { return !REL::Module::IsVR(); }
+	/** @brief Drops LOD that something hides (BlockCulling). */
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* a_pass) override;
+	/** @brief Takes the main view's opaque depth for the next frames' ShouldSkipRenderPass(). */
+	void CaptureOccluders();
+	void ClearShaderCache() override;
+	bool HasDebugSection() const override { return true; }
+	/** @brief Shows how much LOD is skipped. */
+	void DrawDebugSection() override;
 
 	struct Settings
 	{
@@ -70,6 +80,8 @@ struct RuntimeDynamicLOD : Feature
 		bool TerrainVertexColors = true;
 		int TerrainFormat = 0;  ///< textureFormat: bc7, bc3, bc1, rgba8
 
+		bool SkipHidden = true;  ///< LOD behind other things isn't drawn; takes effect at once
+
 		int ObjectAtlasSize = 1024;  ///< objects.lodTileSize
 		int BillboardSize = 256;     ///< trees.billboardSize
 
@@ -92,7 +104,7 @@ struct RuntimeDynamicLOD : Feature
 		int NearGrid = 11;  ///< dynamic LOD's near grid, odd
 		int FarGrid = 21;   ///< dynamic LOD's far grid, odd, at least the near one
 
-		int Threads = 0;                                ///< 0 for every core
+		int Threads = 0;                                ///< 0 to leave a quarter of the cores free
 		bool OutputToMod = false;                       ///< LOD goes into a mod folder of its own instead of Data
 		std::string OutputMod = "Runtime Dynamic LOD";  ///< That mod's folder name
 		std::string ModsFolder;                         ///< The mod manager's mods folder; empty for the one found
@@ -140,6 +152,7 @@ private:
 
 	std::optional<Settings> bootSettings;  ///< What this launch started with
 	bool remakeQueued = false;
-	int selectedLayer = 0;
-	int selectedTerrainLevel = 0;  ///< LOD4, 8, 16 or 32 in the terrain options  ///< the layer card whose options show
+	int selectedLayer = 0;         ///< The layer card whose options show
+	bool lod4Chosen = false;       ///< TerrainLOD4 picks the LOD4 terrain in game, so the generated one goes in a folder of its own
+	int selectedTerrainLevel = 0;  ///< LOD4, 8, 16 or 32 in the terrain options
 };

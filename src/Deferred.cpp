@@ -15,6 +15,7 @@
 #include "Features/ExtendedMaterials.h"
 #include "Features/IBL.h"
 #include "Features/PhysicalSky.h"
+#include "Features/RuntimeDynamicLOD.h"
 #include "Features/ScreenSpaceGI.h"
 #include "Features/Skylighting.h"
 #include "Features/SubsurfaceScattering.h"
@@ -355,6 +356,8 @@ void Deferred::DeferredPasses()
 	// The pages the terrain shaders sample next frame: nothing is bound as a depth target here.
 	if (globals::features::extendedMaterials.loaded)
 		globals::features::extendedMaterials.terrainVT.DispatchFeedback(REX::W32::AsReal(finalDepthCopy.depthSRV));
+	if (globals::features::runtimeDynamicLOD.loaded)
+		globals::features::runtimeDynamicLOD.CaptureOccluders();
 	auto reflectance = renderer->GetRuntimeData().renderTargets[REFLECTANCE];
 
 	auto motionVectors = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];

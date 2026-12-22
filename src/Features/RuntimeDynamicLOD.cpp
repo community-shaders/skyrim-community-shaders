@@ -1,10 +1,16 @@
 #include "RuntimeDynamicLOD.h"
 
+#include "ExtendedMaterials.h"
+#include "I18n/I18n.h"
 #include "IconsTabler.h"
 #include "LinearLighting.h"
 #include "Menu.h"
 #include "Menu/Icons/helpers/IconFonts.h"
+#include "RuntimeDynamicLOD/BlockCulling.h"
 #include "RuntimeDynamicLOD/LargeReferenceFix.h"
+#include "RuntimeDynamicLOD/TerrainLOD4.h"
+#include "State.h"
+#include "Utils/DebugSection.h"
 #include "Utils/FileSystem.h"
 #include "Utils/UI.h"
 
@@ -50,6 +56,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ProtectCellBorders,
 	TerrainVertexColors,
 	TerrainFormat,
+	SkipHidden,
 	ObjectAtlasSize,
 	BillboardSize,
 	SimplifyMissing,
@@ -238,6 +245,13 @@ namespace
 		return names;
 	}
 
+	/** @brief A path as UTF-8 for the log; path::string() throws for what the system's code page can't hold. */
+	std::string PathText(const std::filesystem::path& a_path)
+	{
+		const auto text = a_path.u8string();
+		return { text.begin(), text.end() };
+	}
+
 	constexpr std::array kTextureFormats{ "bc7", "bc3", "bc1", "rgba8" };
 
 	constexpr std::array kAverageColors{ "off", "create", "force" };
@@ -255,11 +269,23 @@ namespace
 		return std::clamp(a_value, a_min, a_max) | 1;
 	}
 
-	std::string MakeRequest(const Settings& a_settings)
+	/** A quarter of the cores, at least one, stay free for the rest of the computer. */
+	int AutoThreads()
+	{
+		const auto cores = static_cast<int>(std::thread::hardware_concurrency());
+		return std::max(1, cores - std::max(1, cores / 4));
+	}
+
+	/** @param a_lod4Chosen Whether TerrainLOD4 picks between the load order's LOD4 terrain and the generated one in game. */
+	std::string MakeRequest(const Settings& a_settings, bool a_lod4Chosen)
 	{
 		json request;
 		auto& terrain = request["terrain"];
 		terrain["enabled"] = a_settings.Terrain;
+		terrain["lod4Apart"] = a_lod4Chosen;
+		// Nothing would keep it from replacing the LOD4 that Extended Materials draws on.
+		if (!a_lod4Chosen && globals::features::extendedMaterials.loaded)
+			terrain["levels"] = { 8, 16, 32 };
 		std::array<int, 4> diffuse{}, normal{};
 		std::ranges::transform(a_settings.TerrainDiffuseSize, diffuse.begin(), TextureSize);
 		std::ranges::transform(a_settings.TerrainNormalSize, normal.begin(), TextureSize);
@@ -280,6 +306,10 @@ namespace
 		auto& objects = request["objects"];
 		objects["enabled"] = a_settings.Objects;
 		objects["lodTileSize"] = TextureSize(a_settings.ObjectAtlasSize);
+		// A dense forest's LOD4 block has over a million triangles; nine in ten blocks have less than about this.
+		objects["blockTriangles"] = 250000;
+		// About a pixel at 1440p where the game's Ultra settings start each level: 35,000 and 70,000 units away.
+		objects["maxError"] = { 0.0f, 24.0f, 48.0f, 96.0f };
 		objects["generateMissing"] = a_settings.SimplifyMissing;
 		objects["preferRecordLod"] = a_settings.PreferPluginLOD;
 		objects["hiddenFaceLevels"] = a_settings.RemoveHiddenFaces ? std::vector<int>{ 4, 8, 16 } : std::vector<int>{};
@@ -295,6 +325,8 @@ namespace
 		trees["billboardSize"] = TextureSize(a_settings.BillboardSize);
 		trees["billboards"] = Pick(kTreeBillboards, a_settings.TreeBillboards);
 		trees["models"] = Pick(kTreeModels, a_settings.TreeModels);
+		// A dense forest's LOD4 block is around 100 MB at the generator's default of 2000, and a third of that at 500.
+		trees["modelTriangles"] = 500;
 		trees["crownBrightness"] = std::clamp(a_settings.TreeCrownBrightness, 0.1f, 3.0f);
 		trees["trunkBrightness"] = std::clamp(a_settings.TreeTrunkBrightness, 0.1f, 3.0f);
 
@@ -314,11 +346,11 @@ namespace
 			if (on)
 				seasons.emplace_back(code);
 		request["seasons"] = seasons;
-		request["threads"] = std::max(a_settings.Threads, 0);
+		request["threads"] = a_settings.Threads > 0 ? a_settings.Threads : AutoThreads();
 
-		// Atlas tiles and HD shapes keep True PBR (TruePBR precompiles the LOD object permutations); what is charted or a
-		// billboard is baked to the legacy diffuse that shows the same colour under the lighting CS draws with now, Linear
-		// Lighting's or the gamma pipeline's.
+		// Objects keep True PBR, on the atlas and off it (TruePBR precompiles the LOD object permutations); a billboard is baked
+		// to the legacy diffuse that shows the same colour under the lighting CS draws with now, Linear Lighting's or the
+		// gamma pipeline's.
 		const auto& linearLighting = globals::features::linearLighting;
 		auto& materials = request["materials"];
 		materials["model"] = "communityShaders";
@@ -331,7 +363,7 @@ namespace
 
 		const auto path = Util::PathHelpers::GetCommunityShaderPath() / kRequestFileName;
 		if (std::ifstream file(path); file) {
-			logger::info("[Runtime Dynamic LOD] Using {}", path.string());
+			logger::info("[Runtime Dynamic LOD] Using {}", PathText(path));
 			request.merge_patch(json::parse(file));
 		}
 		return request.dump();
@@ -385,21 +417,6 @@ namespace
 			return;
 		std::ofstream meta(a_folder / "meta.ini", std::ios::binary);
 		meta << "[General]\r\nmodid=0\r\nversion=\r\ncomments=Made by Community Shaders' Runtime Dynamic LOD\r\n";
-	}
-
-	/**
-	 * @brief Maps a folder into Data for this session through MO2's virtual file system, above every mod, so a new output
-	 * mod works without enabling it in MO2 and restarting. False outside MO2.
-	 */
-	bool MapIntoData(const std::filesystem::path& a_folder, const std::filesystem::path& a_data)
-	{
-		const auto usvfs = GetModuleHandleW(L"usvfs_x64.dll");
-		if (!usvfs)
-			return false;
-		using Link = BOOL(WINAPI*)(LPCWSTR, LPCWSTR, unsigned int);
-		const auto link = reinterpret_cast<Link>(GetProcAddress(usvfs, "usvfsVirtualLinkDirectoryStatic"));
-		constexpr unsigned int kRecursive = 0x8;  // usvfs.h LINKFLAG_RECURSIVE
-		return link && link(a_folder.c_str(), a_data.c_str(), kRecursive);
 	}
 
 	void LogLine(std::string_view a_level, std::string_view a_message)
@@ -469,8 +486,42 @@ void RuntimeDynamicLOD::PostPostLoad()
 			logger::warn("[Runtime Dynamic LOD] Large references not fixed: unexpected code (another mod or an unverified runtime)");
 	}
 
+	lod4Chosen = TerrainLOD4::Install();
+	if (!lod4Chosen)
+		logger::warn("[Runtime Dynamic LOD] LOD4 terrain isn't chosen in game: unexpected code (another mod or an unverified runtime)");
+
 	if (settings.MakeLOD)
 		MakeLOD();
+}
+
+bool RuntimeDynamicLOD::ShouldSkipRenderPass(const RE::BSRenderPass* a_pass)
+{
+	using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+	if (!globals::state->inWorld || !settings.SkipHidden || !a_pass || !a_pass->geometry || !a_pass->shaderProperty)
+		return false;
+	const auto& flags = a_pass->shaderProperty->flags;
+	const bool terrain = flags.any(Flag::kLODLandscape);
+	return (terrain || flags.any(Flag::kLODObjects, Flag::kHDLODObjects)) && BlockCulling::Hidden(*a_pass->geometry, terrain);
+}
+
+void RuntimeDynamicLOD::CaptureOccluders()
+{
+	if (settings.SkipHidden)
+		BlockCulling::Capture();
+}
+
+void RuntimeDynamicLOD::ClearShaderCache()
+{
+	BlockCulling::ClearShaderCache();
+}
+
+void RuntimeDynamicLOD::DrawDebugSection()
+{
+	Util::DebugSection section;
+	if (!section)
+		return;
+	const auto [tested, skipped] = BlockCulling::Counts();
+	ImGui::Text(T(TKEY("debug_hidden"), "LOD draws: %u, skipped as hidden: %u"), tested, skipped);
 }
 
 void RuntimeDynamicLOD::MakeLOD()
@@ -490,9 +541,9 @@ void RuntimeDynamicLOD::MakeLOD()
 			MakeModFolder(paths.output);
 			// Each output keeps its own record of what it was made from, so switching remakes it.
 			paths.state = paths.output / StatePath().filename();
-			logger::info("[Runtime Dynamic LOD] LOD goes into {}", paths.output.string());
+			logger::info("[Runtime Dynamic LOD] LOD goes into {}", PathText(paths.output));
 		}
-		const cslod::ingame::Options options{ .settings = MakeRequest(settings), .dynamic = settings.DynamicLOD };
+		const cslod::ingame::Options options{ .settings = MakeRequest(settings, lod4Chosen), .dynamic = settings.DynamicLOD };
 		cslod::ingame::ProgressWindow window(LogLine, { .title = L"Community Shaders",
 														  .message = Wide(T(TKEY("window_message"), "Making distant LOD for your load order. Skyrim starts when it's done.")),
 														  .skip = Wide(T(TKEY("window_skip"), "Skip this time")),
@@ -504,30 +555,31 @@ void RuntimeDynamicLOD::MakeLOD()
 		                                                                               Outcome::UpToDate;
 		status.detail = prepared.other;
 		status.problem = prepared.problem;
-		// Neither LOD from an earlier launch is shown then.
+		// The last run's plugins still load below: saves need their records.
+		if (prepared.stopped) {
+			status.outcome = Outcome::Stopped;
+			status.detail = std::exchange(status.problem, {});
+		}
+		// The other program's LOD is the one shown, so no plugins of ours load.
 		if (status.outcome == Outcome::OtherLOD)
 			return;
 		if (!paths.output.empty()) {
 			// The virtual file system shows a mod folder in Data only when it's active at launch.
 			const auto list = ReadAll(paths.output / "oculory-lod.json");
-			auto seen = ReadAll(paths.data / "oculory-lod.json");
-			if (!list.empty() && seen != list && MapIntoData(paths.output, paths.data)) {
-				logger::info("[Runtime Dynamic LOD] Mapped {} into Data through MO2's virtual file system", paths.output.filename().string());
-				seen = ReadAll(paths.data / "oculory-lod.json");
-			}
+			const auto seen = ReadAll(paths.data / "oculory-lod.json");
 			status.hidden = !list.empty() && seen.empty();
 			status.shadowed = !list.empty() && !seen.empty() && seen != list;
 			if (status.hidden)
-				logger::warn("[Runtime Dynamic LOD] {} isn't in Data: activate it in the mod manager and restart", paths.output.filename().string());
+				logger::warn("[Runtime Dynamic LOD] {} isn't in Data: activate it in the mod manager and restart", PathText(paths.output.filename()));
 			if (status.shadowed)
-				logger::warn("[Runtime Dynamic LOD] Other LOD in Data, such as in MO2's overwrite, wins over {}", paths.output.filename().string());
+				logger::warn("[Runtime Dynamic LOD] Other LOD in Data, such as in MO2's overwrite, wins over {}", PathText(paths.output.filename()));
 			// A plugin of the same name from elsewhere, such as an older run's in the overwrite, isn't this LOD's.
 			const auto isOurs = [&](const std::string& a_name) {
 				std::error_code error;
 				return std::filesystem::equivalent(paths.data / a_name, paths.output / a_name, error);
 			};
 			if (status.hidden || !std::ranges::all_of(prepared.plugins, isOurs)) {
-				logger::warn("[Runtime Dynamic LOD] The LOD's plugins in Data aren't those in {}, so they aren't loaded last", paths.output.filename().string());
+				logger::warn("[Runtime Dynamic LOD] The LOD's plugins in Data aren't those in {}, so they aren't loaded last", PathText(paths.output.filename()));
 				return;
 			}
 		}
@@ -564,13 +616,23 @@ namespace
 		Tooltip(a_tooltip);
 	}
 
-	/** @brief A Tabler icon in the icon font, then text on the same line, both in a_color. */
+	/** @brief Whether DynDOLOD NG's runtime, which shows dynamic LOD, is installed. */
+	bool HasDynDOLOD()
+	{
+		return GetModuleHandleW(L"DynDOLOD.dll") != nullptr;
+	}
+
+	/** @brief A Tabler icon in the icon font. */
+	void Icon(const char* a_icon, const ImVec4& a_color)
+	{
+		Icons::FontGuard font(Icons::TI(a_icon));
+		ImGui::TextColored(a_color, "%s", a_icon);
+	}
+
+	/** @brief An icon, then text on the same line, both in a_color. */
 	void IconText(const char* a_icon, const ImVec4& a_color, const char* a_text)
 	{
-		{
-			Icons::FontGuard font(Icons::TI(a_icon));
-			ImGui::TextColored(a_color, "%s", a_icon);
-		}
+		Icon(a_icon, a_color);
 		ImGui::SameLine();
 		ImGui::TextColored(a_color, "%s", a_text);
 	}
@@ -607,6 +669,22 @@ namespace
 		if (ImGui::Combo(a_label, &index, kTextureSizeNames.data(), static_cast<int>(kTextureSizeNames.size())))
 			a_value = kTextureSizes[static_cast<std::size_t>(index)];
 		Tooltip(a_tooltip);
+	}
+
+	/**
+	 * @brief About how much disk a level's terrain textures take, in GB.
+	 *
+	 * shortcut: the block counts are those of the vanilla worldspaces with a large mod list's; count the load order's if
+	 * the estimate has to be closer.
+	 */
+	float TerrainGigabytes(const Settings& a_settings, std::size_t a_level)
+	{
+		constexpr std::array<float, 4> kBlocks{ 3000, 510, 175, 75 };
+		constexpr std::array<float, kTextureFormats.size()> kTexelBytes{ 1.0f, 1.0f, 0.5f, 4.0f };
+		constexpr float kMips = 4.0f / 3.0f;
+		const auto diffuse = static_cast<float>(TextureSize(a_settings.TerrainDiffuseSize[a_level])), normal = static_cast<float>(TextureSize(a_settings.TerrainNormalSize[a_level]));
+		const auto format = static_cast<std::size_t>(std::clamp(a_settings.TerrainFormat, 0, static_cast<int>(kTexelBytes.size()) - 1));
+		return kBlocks[a_level] * (diffuse * diffuse + normal * normal) * kTexelBytes[format] * kMips / (1024.0f * 1024.0f * 1024.0f);
 	}
 
 	/** @brief An odd-only grid size slider, as DynDOLOD's grids are. */
@@ -708,17 +786,18 @@ void RuntimeDynamicLOD::DrawStatusCard()
 			"Only runs when the load order, its files or these settings change; otherwise the check takes under a second.\n"
 			"Replaces running DynDOLOD, TexGen and xLODGen yourself."));
 	ImGui::SameLine();
-	ImGui::BeginDisabled(remakeQueued || !settings.MakeLOD);
-	if (Util::LabeledButton("##RuntimeLODRemake", Icons::TI(ICON_TI_REFRESH), T(TKEY("remake"), "Rebuild Next Launch"))) {
-		try {
-			const auto output = OutputFolder(settings);
-			std::filesystem::remove(output.empty() ? StatePath() : output / StatePath().filename());
-			remakeQueued = true;
-		} catch (const std::exception& error) {
-			logger::error("[Runtime Dynamic LOD] Can't queue a rebuild: {}", error.what());
+	{
+		Util::DisableGuard disabled(remakeQueued || !settings.MakeLOD);
+		if (Util::LabeledButton("##RuntimeLODRemake", Icons::TI(ICON_TI_REFRESH), T(TKEY("remake"), "Rebuild Next Launch"))) {
+			try {
+				const auto output = OutputFolder(settings);
+				std::filesystem::remove(output.empty() ? StatePath() : output / StatePath().filename());
+				remakeQueued = true;
+			} catch (const std::exception& error) {
+				logger::error("[Runtime Dynamic LOD] Can't queue a rebuild: {}", error.what());
+			}
 		}
 	}
-	ImGui::EndDisabled();
 	Tooltip(T(TKEY("remake_tooltip"), "Rebuilds all LOD at the next start. Use it if distant LOD looks wrong after editing mods by hand."));
 	ImGui::SameLine();
 	ImGui::TextColored(palette.RestartNeeded, "%s", T(TKEY("restart"), "Changes apply on restart."));
@@ -806,7 +885,7 @@ void RuntimeDynamicLOD::DrawLayers()
 		{ ICON_TI_TREES, T(TKEY("trees"), "Trees"), &settings.Trees, treeMode },
 		{ ICON_TI_PLANT_2, T(TKEY("grass"), "Grass"), &settings.Grass, nullptr },
 		{ ICON_TI_WINDMILL, T(TKEY("dynamic_lod"), "Dynamic"), &settings.DynamicLOD,
-			GetModuleHandleW(L"DynDOLOD.dll") ? nullptr : T(TKEY("layer_dynamic_needs"), "Needs DynDOLOD NG") },
+			HasDynDOLOD() ? nullptr : T(TKEY("layer_dynamic_needs"), "Needs DynDOLOD NG") },
 		{ ICON_TI_EYE_OFF, T(TKEY("occlusion"), "Occlusion"), &settings.Occlusion, nullptr },
 	} };
 
@@ -833,7 +912,7 @@ void RuntimeDynamicLOD::DrawLayers()
 
 	selectedLayer = std::clamp(selectedLayer, 0, 5);
 	ImGui::Spacing();
-	ImGui::BeginDisabled(!*layers[selectedLayer].enabled);
+	Util::DisableGuard disabled(!*layers[selectedLayer].enabled);
 	switch (selectedLayer) {
 	case 0:
 		DrawTerrain();
@@ -854,7 +933,6 @@ void RuntimeDynamicLOD::DrawLayers()
 		DrawOcclusion();
 		break;
 	}
-	ImGui::EndDisabled();
 }
 
 void RuntimeDynamicLOD::DrawTerrain()
@@ -893,16 +971,27 @@ void RuntimeDynamicLOD::DrawTerrain()
 	if (const int clicked = Util::SegmentedControl("##RuntimeLODTerrainLevel", levels, selectedTerrainLevel); clicked >= 0)
 		selectedTerrainLevel = clicked;
 	const auto level = static_cast<std::size_t>(selectedTerrainLevel);
-	Util::SettingColumns columns("##RuntimeLODTerrainLevelOptions", 3, 12.0f);
-	SizeChoice(T(TKEY("diffuse_size"), "Diffuse Size"), settings.TerrainDiffuseSize[level],
-		T(TKEY("diffuse_size_tooltip"), "Colour texture size of each terrain block at this level. LOD32 is also the world map."));
-	columns.Next();
-	SizeChoice(T(TKEY("normal_size"), "Normal Size"), settings.TerrainNormalSize[level], T(TKEY("normal_size_tooltip"), "Normal map size of each terrain block at this level."));
-	columns.Next();
-	SliderFloat(T(TKEY("mesh_error"), "Mesh Error"), settings.TerrainMeshError[level], 8.0f, 1024.0f, "%.0f",
-		T(TKEY("mesh_error_tooltip"),
-			"How far simplified terrain may stray from the real heights at this level, in game units. xLODGen's Quality.\n"
-			"Lower keeps more detail and makes bigger meshes. Defaults 64, 128, 256, 512."));
+	if (level == 0 && globals::features::extendedMaterials.loaded)
+		ImGui::TextWrapped("%s", T(TKEY("terrain_lod4_rvt"), "Extended Materials draws LOD4 from the real landscape. The LOD4 made here is used only without it, or where a worldspace has none of its own."));
+	{
+		Util::SettingColumns columns("##RuntimeLODTerrainLevelOptions", 3, 12.0f);
+		SizeChoice(T(TKEY("diffuse_size"), "Diffuse Size"), settings.TerrainDiffuseSize[level],
+			T(TKEY("diffuse_size_tooltip"), "Colour texture size of each terrain block at this level. LOD32 is also the world map."));
+		columns.Next();
+		SizeChoice(T(TKEY("normal_size"), "Normal Size"), settings.TerrainNormalSize[level], T(TKEY("normal_size_tooltip"), "Normal map size of each terrain block at this level."));
+		columns.Next();
+		SliderFloat(T(TKEY("mesh_error"), "Mesh Error"), settings.TerrainMeshError[level], 8.0f, 1024.0f, "%.0f",
+			T(TKEY("mesh_error_tooltip"),
+				"How far simplified terrain may stray from the real heights at this level, in game units. xLODGen's Quality.\n"
+				"Lower keeps more detail and makes bigger meshes. Defaults 64, 128, 256, 512."));
+	}
+
+	constexpr float kLargeGigabytes = 20.0f;
+	const float gigabytes = TerrainGigabytes(settings, level);
+	const auto& palette = globals::menu->GetTheme().StatusPalette;
+	const auto size = I18n::GetSingleton()->Format("feature.runtime_dynamic_lod.terrain_size", { { "size", std::format("{:.1f}", gigabytes) } },
+		"About {size} GB of textures for this level with every worldspace.");
+	ImGui::TextColored(gigabytes >= kLargeGigabytes ? palette.Warning : palette.Disable, "%s", size.c_str());
 }
 
 void RuntimeDynamicLOD::DrawObjects()
@@ -955,17 +1044,15 @@ void RuntimeDynamicLOD::DrawTrees()
 			T(TKEY("trunk_brightness_tooltip"), "Brightness of trunks and branches in tree LOD."));
 	}
 	Util::SettingColumns columns("##RuntimeLODLargeTrees", 2, 14.0f);
-	ImGui::BeginDisabled(!settings.Objects || !settings.DynamicLOD);
+	Util::DisableGuard noLargeTrees(!settings.Objects || !settings.DynamicLOD);
 	Checkbox(T(TKEY("large_trees"), "Full Trees Further Out"), settings.LargeTrees,
 		T(TKEY("large_trees_tooltip"),
 			"Big trees keep their full model out to uLargeRefLODGridSize (DynDOLOD's Large option).\n"
 			"Needs Objects and Dynamic. Costs performance."));
 	columns.Next();
-	ImGui::BeginDisabled(!settings.LargeTrees);
+	Util::DisableGuard noTreeSize(!settings.LargeTrees);
 	SliderFloat(T(TKEY("large_tree_size"), "Min Tree Size"), settings.LargeTreeSize, 100.0f, 2000.0f, "%.0f",
 		T(TKEY("large_tree_size_tooltip"), "Trees at least this large (radius in units) keep their full model. Lower means more trees. Default 400."));
-	ImGui::EndDisabled();
-	ImGui::EndDisabled();
 }
 
 void RuntimeDynamicLOD::DrawGrass()
@@ -986,7 +1073,7 @@ void RuntimeDynamicLOD::DrawGrass()
 void RuntimeDynamicLOD::DrawDynamic()
 {
 	const auto& palette = globals::menu->GetTheme().StatusPalette;
-	if (!GetModuleHandleW(L"DynDOLOD.dll"))
+	if (!HasDynDOLOD())
 		IconText(ICON_TI_ALERT_TRIANGLE, palette.Warning, T(TKEY("dyndolod_runtime_missing"), "DynDOLOD NG isn't installed, so only static LOD is made."));
 	Util::SettingColumns columns("##RuntimeLODDynamic", 3, 10.0f);
 	Checkbox(T(TKEY("fake_lights"), "Fake Lights"), settings.FakeLights,
@@ -1013,31 +1100,37 @@ void RuntimeDynamicLOD::DrawOcclusion()
 void RuntimeDynamicLOD::DrawGeneral()
 {
 	Util::SectionCard card("##RuntimeLODGeneral", ICON_TI_SETTINGS, T(TKEY("general_card"), "General"));
-	ImGui::BeginDisabled(!settings.MakeLOD);
 	{
-		Util::SettingColumns columns("##RuntimeLODGeneralColumns", 2, 12.0f);
-		Util::FitNextItemWithLabel(T(TKEY("worldspaces"), "Worldspaces"));
-		ImGui::InputTextWithHint(T(TKEY("worldspaces"), "Worldspaces"), T(TKEY("worldspaces_all"), "All"), &settings.Worldspaces);
-		Tooltip(T(TKEY("worldspaces_tooltip"), "Comma-separated EditorIDs, such as Tamriel, DLC2SolstheimWorld. Empty builds every worldspace with LOD."));
-		columns.Next();
-		Util::FitNextItemWithLabel(T(TKEY("threads"), "Threads"));
-		ImGui::SliderInt(T(TKEY("threads"), "Threads"), &settings.Threads, 0, static_cast<int>(std::max(1u, std::thread::hardware_concurrency())), "%d", ImGuiSliderFlags_AlwaysClamp);
-		Tooltip(T(TKEY("threads_tooltip"), "CPU threads for the build. 0 uses all cores."));
-	}
+		Util::DisableGuard disabled(!settings.MakeLOD);
+		{
+			Util::SettingColumns columns("##RuntimeLODGeneralColumns", 2, 12.0f);
+			Util::FitNextItemWithLabel(T(TKEY("worldspaces"), "Worldspaces"));
+			ImGui::InputTextWithHint(T(TKEY("worldspaces"), "Worldspaces"), T(TKEY("worldspaces_all"), "All"), &settings.Worldspaces);
+			Tooltip(T(TKEY("worldspaces_tooltip"), "Comma-separated EditorIDs, such as Tamriel, DLC2SolstheimWorld. Empty builds every worldspace with LOD."));
+			columns.Next();
+			Util::FitNextItemWithLabel(T(TKEY("threads"), "Threads"));
+			ImGui::SliderInt(T(TKEY("threads"), "Threads"), &settings.Threads, 0, static_cast<int>(std::max(1u, std::thread::hardware_concurrency())),
+				settings.Threads > 0 ? "%d" : T(TKEY("threads_auto"), "Auto"), ImGuiSliderFlags_AlwaysClamp);
+			Tooltip(T(TKEY("threads_tooltip"), "CPU threads for the build. Auto leaves a quarter of them free, so the computer stays responsive."));
+		}
 
-	ImGui::AlignTextToFramePadding();
-	ImGui::TextUnformatted(T(TKEY("seasons"), "Seasons"));
-	Tooltip(T(TKEY("seasons_tooltip"), "Extra object and tree LOD for Seasons of Skyrim. Tick only the seasons your mods cover; each adds build time and disk space."));
-	for (auto [label, value] : { std::pair{ T(TKEY("season_winter"), "Winter"), &settings.SeasonWinter }, std::pair{ T(TKEY("season_spring"), "Spring"), &settings.SeasonSpring },
-			 std::pair{ T(TKEY("season_summer"), "Summer"), &settings.SeasonSummer }, std::pair{ T(TKEY("season_autumn"), "Autumn"), &settings.SeasonAutumn } }) {
-		ImGui::SameLine();
-		ImGui::Checkbox(label, value);
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(T(TKEY("seasons"), "Seasons"));
+		Tooltip(T(TKEY("seasons_tooltip"), "Extra object and tree LOD for Seasons of Skyrim. Tick only the seasons your mods cover; each adds build time and disk space."));
+		for (auto [label, value] : { std::pair{ T(TKEY("season_winter"), "Winter"), &settings.SeasonWinter }, std::pair{ T(TKEY("season_spring"), "Spring"), &settings.SeasonSpring },
+				 std::pair{ T(TKEY("season_summer"), "Summer"), &settings.SeasonSummer }, std::pair{ T(TKEY("season_autumn"), "Autumn"), &settings.SeasonAutumn } }) {
+			ImGui::SameLine();
+			ImGui::Checkbox(label, value);
+		}
 	}
-	ImGui::EndDisabled();
 	Checkbox(T(TKEY("fix_large_references"), "Fix Large References"), settings.FixLargeReferences,
 		T(TKEY("fix_large_references_tooltip"),
 			"Hides a large reference's LOD once its full model has loaded, where the game leaves both visible and they flicker.\n"
 			"Works with any LOD, including DynDOLOD's."));
+	Checkbox(T(TKEY("skip_hidden"), "Skip Hidden LOD"), settings.SkipHidden,
+		T(TKEY("skip_hidden_tooltip"),
+			"Doesn't draw distant objects and land that mountains or buildings hide. Works with any LOD and takes effect at once.\n"
+			"Turn it off if parts of the distance disappear."));
 }
 
 void RuntimeDynamicLOD::DrawOutput()
@@ -1048,7 +1141,7 @@ void RuntimeDynamicLOD::DrawOutput()
 		T(TKEY("output_to_mod_tooltip"),
 			"Writes LOD into its own folder in MO2's mods folder, listed like any other mod.\n"
 			"Off writes into Data: MO2's overwrite, or the game's Data folder with Vortex or a manual install.\n"
-			"The mod loads at once, even while it's disabled in MO2."));
+			"A new LOD mod needs enabling in MO2, then a restart."));
 	if (!settings.OutputToMod)
 		return;
 
@@ -1085,7 +1178,7 @@ void RuntimeDynamicLOD::DrawOtherLODTools()
 	Util::SectionCard card("##RuntimeLODOtherTools", ICON_TI_INFO_CIRCLE, T(TKEY("other_tools"), "With DynDOLOD or xLODGen"));
 	const auto& palette = globals::menu->GetTheme().StatusPalette;
 	const bool otherActive = status.outcome == Outcome::OtherLOD;
-	const bool runtime = GetModuleHandleW(L"DynDOLOD.dll") != nullptr;
+	const bool runtime = HasDynDOLOD();
 	struct Row
 	{
 		const char* icon;
@@ -1107,10 +1200,7 @@ void RuntimeDynamicLOD::DrawOtherLODTools()
 	for (const auto& row : rows) {
 		ImGui::TableNextRow();
 		ImGui::TableNextColumn();
-		{
-			Icons::FontGuard font(Icons::TI(row.icon));
-			ImGui::TextColored(row.color, "%s", row.icon);
-		}
+		Icon(row.icon, row.color);
 		ImGui::TableNextColumn();
 		ImGui::TextWrapped("%s", row.text);
 	}

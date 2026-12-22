@@ -40,6 +40,9 @@ public:
 	/** @brief Clears shaders and compilation failures for a retry on next use. */
 	void ClearShaderCache();
 
+	/** @brief Returns the original prepass depth copy, which holds the opaque depth once Deferred publishes it. */
+	static ID3D11ShaderResourceView* GetSourceDepthSRV();
+
 private:
 	static constexpr uint32_t kDownsampleFactor = 4;
 	// Padding to 64x64 preserves every texel through six reductions.
@@ -63,9 +66,6 @@ private:
 		uint32_t totalGroups;
 	};
 	STATIC_ASSERT_ALIGNAS_16(SPDParams);
-
-	/** @brief Returns the prepass depth copy used when main depth is unavailable. */
-	static ID3D11ShaderResourceView* GetSourceDepthSRV();
 
 	/** @brief Returns the original main-depth SRV, or nullptr. */
 	static ID3D11ShaderResourceView* GetLiveDepthSRV();

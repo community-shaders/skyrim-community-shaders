@@ -54,11 +54,11 @@ namespace
 	void Remove(RE::BSTHashMap<RE::CellID, RE::FormID*>& a_cells, RE::FormID a_id)
 	{
 		for (auto& cell : a_cells) {
-			const auto kept = std::ranges::remove(References(cell.second), a_id);
-			if (kept.empty())
+			const auto removed = std::ranges::remove(References(cell.second), a_id);
+			if (removed.empty())
 				continue;
-			std::ranges::fill(kept, 0);
-			cell.second[0] -= static_cast<RE::FormID>(kept.size());
+			std::ranges::fill(removed, 0);
+			cell.second[0] -= static_cast<RE::FormID>(removed.size());
 		}
 	}
 
@@ -93,6 +93,28 @@ namespace
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	// BGSTerrainNode::nodeState: the node has no object LOD file. CommonLib has no name for it.
+	constexpr std::uint32_t kNoObjects = 0x100;
+	constexpr std::uint32_t kInLargeRefGrid = static_cast<std::uint32_t>(RE::BGSTerrainNode::Flag::kInLargeRefGrid);
+	constexpr std::uint32_t kMaxObjectLevel = 32;
+
+	// The world map loads object LOD of its own level (uLockedObjectMapLOD, 32) and marks the nodes that have none. The update
+	// that hides LOD under loaded cells goes no further down than a marked node, which would freeze the LOD of every block
+	// below. It goes on through those the game always splits, as it does through them unmarked: they show no objects anyway.
+	struct UpdateObjectLayer
+	{
+		static bool thunk(RE::BGSTerrainNode* a_node, const RE::NiPoint3& a_viewPos, bool a_centerVisible, bool a_visible, bool a_load, bool a_segments)
+		{
+			const bool split = func(a_node, a_viewPos, a_centerVisible, a_visible, a_load, a_segments);
+			if (split || !a_load || (a_node->nodeState.underlying() & kNoObjects) == 0)
+				return split;
+			const auto level = a_node->GetLODLevel();
+			return level == kMaxObjectLevel ||
+			       (level > a_node->manager->segmentedBlockLevel && (a_node->nodeState.underlying() & kInLargeRefGrid) != 0);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	// Calls NeverLoads with the reference, and leaves the zero flag as the test it replaces does.
 	struct NeverLoadsTest : Xbyak::CodeGenerator
 	{
@@ -107,27 +129,6 @@ namespace
 			ret();
 		}
 	};
-
-	/** @brief Detours both functions or neither: with only one, the references would be on neither list. */
-	bool DetourBoth(std::uintptr_t a_add, std::uintptr_t a_remove)
-	{
-		AddReference::func = a_add;
-		RemoveReference::func = a_remove;
-		LONG result = DetourTransactionBegin();
-		if (result == NO_ERROR)
-			result = DetourUpdateThread(GetCurrentThread());
-		if (result == NO_ERROR)
-			result = DetourAttach(reinterpret_cast<PVOID*>(&AddReference::func), reinterpret_cast<PVOID>(AddReference::thunk));
-		if (result == NO_ERROR)
-			result = DetourAttach(reinterpret_cast<PVOID*>(&RemoveReference::func), reinterpret_cast<PVOID>(RemoveReference::thunk));
-		if (result == NO_ERROR)
-			result = DetourTransactionCommit();
-		else
-			DetourTransactionAbort();
-		if (result != NO_ERROR)
-			logger::error("[Runtime Dynamic LOD] Detouring large references failed (error {})", result);
-		return result == NO_ERROR;
-	}
 
 	/** @brief The address of the code in a function, or 0 unless it's there exactly once. */
 	template <class Pattern>
@@ -152,6 +153,7 @@ bool LargeReferenceFix::Install()
 	const auto promote = REL::RelocationID(17865, 18269).address();
 	const auto remove = REL::RelocationID(17804, 18216).address();
 	const auto add = REL::RelocationID(17806, 18218).address();
+	const auto updateObjects = REL::RelocationID(31050, 31837).address();
 
 	const auto count = ae ? FindOnce(loadCell, kLoadCellSize, CountAE) : FindOnce(loadCell, kLoadCellSize, CountSE);
 	const auto test = ae ? FindOnce(promote, kPromoteSize, TestAE) : FindOnce(promote, kPromoteSize, TestSE);
@@ -159,8 +161,9 @@ bool LargeReferenceFix::Install()
 		!REL::verify_code(REL::RelocationID(17807, 18219).address(), QualifiesPrologue))
 		return false;
 
-	// Before the patches below, which can't fail, so that a failure leaves the game's code as it was.
-	if (!DetourBoth(add, remove))
+	// Before the patches below, which can't fail, so that a failure leaves the game's code as it was. All or none: with only
+	// one of the first two, the references would be on neither list.
+	if (!stl::detour_thunks<AddReference, RemoveReference, UpdateObjectLayer>({ add, remove, updateObjects }))
 		return false;
 
 	// Room for the test's code and both calls' jumps, apart from the trampoline the hooks share.

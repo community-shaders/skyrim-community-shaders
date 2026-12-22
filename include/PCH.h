@@ -84,7 +84,8 @@ namespace stl
 		write_vfunc<F, 0, T>();
 	}
 
-	inline LONG detour_attach(PVOID* a_target, PVOID a_thunk)
+	/** @brief Attaches every {target, thunk} pair in one transaction: all of them, or none when it returns an error. */
+	inline LONG detour_attach_all(std::initializer_list<std::pair<PVOID*, PVOID>> a_detours)
 	{
 		LONG result = DetourTransactionBegin();
 		if (result != NO_ERROR) {
@@ -94,13 +95,33 @@ namespace stl
 		}
 		// A failed thread update must abort too, or the transaction commits and skips the fallback.
 		result = DetourUpdateThread(GetCurrentThread());
-		if (result == NO_ERROR)
-			result = DetourAttach(a_target, a_thunk);
+		for (const auto& [target, thunk] : a_detours)
+			if (result == NO_ERROR)
+				result = DetourAttach(target, thunk);
 		if (result == NO_ERROR)
 			result = DetourTransactionCommit();
 		else
 			DetourTransactionAbort();
 		return result;
+	}
+
+	inline LONG detour_attach(PVOID* a_target, PVOID a_thunk)
+	{
+		return detour_attach_all({ std::pair{ a_target, a_thunk } });
+	}
+
+	/** @brief Detours the functions at a_addresses to the hooks T, in order: all of them, or none when it returns false. */
+	template <class... T>
+	bool detour_thunks(const std::array<std::uintptr_t, sizeof...(T)>& a_addresses)
+	{
+		std::size_t next = 0;
+		((T::func = a_addresses[next++]), ...);
+		const auto result = detour_attach_all({ std::pair{ reinterpret_cast<PVOID*>(&T::func), reinterpret_cast<PVOID>(T::thunk) }... });
+		if (result == NO_ERROR)
+			return true;
+		SKSE::log::error("Detour attach failed for {} functions from 0x{:X} (error {})", a_addresses.size(), a_addresses.front(), result);
+		((T::func = 0), ...);
+		return false;
 	}
 
 	template <class T>
