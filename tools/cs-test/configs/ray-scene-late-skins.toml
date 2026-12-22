@@ -1,0 +1,10 @@
+# The skins check must be able to fail. The ray scene has skinned objects in the pose they had a frame ago. Compose it over the skins:
+# native-vulkan+ray-scene-skins+ray-scene-late-skins.
+extends = ["base"]
+
+[env]
+CS_DCLF_RAY_SCENE_TEST_LATE_SKINS = "1"
+
+[expect]
+log = ["[RayScene] VERIFY FAIL skins"]
+no_log = ["[RayScene] VERIFY PASS skins"]

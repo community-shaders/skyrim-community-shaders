@@ -6,6 +6,8 @@
 // raster has something nearer, which the ray scene does not hold. alphaEdge: one of the two found a cutout and the other did not, within
 // a texel of the edge of a hole. The raster picks its mip per pixel quad and filters along the slope, a ray does neither.
 //
+// skinEdge: an edge pixel whose ray hit a deformed object. A pose that is a frame off shows there first.
+//
 // fading: the ray hit an object that is fading, which the raster blends in later without writing depth. It says nothing about either.
 //
 // The rays through the centre of every 8x8 tile are counted apart, for a consumer to compare its own with (Testing/RayProbe.cpp).
@@ -55,7 +57,10 @@ static const uint kFadingPixels = 20;
 static const uint kRangedMatch = 21;
 static const uint kLodPixels = 22;
 static const uint kLodMatch = 23;
-static const uint kCounters = 24;
+static const uint kSkinPixels = 24;
+static const uint kSkinMatch = 25;
+static const uint kSkinEdge = 26;
+static const uint kCounters = 32;
 static const uint kSampleCount = 8;
 static const uint kSampleWords = 5;
 
@@ -103,7 +108,7 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 [numthreads(8, 8, 1)] void main(uint2 a_pixel : SV_DispatchThreadID) {
 	RWStructuredBuffer<uint> results = ResourceDescriptorHeap[ResultsIndex];
 	if (Begin) {
-		const uint word = a_pixel.y * 8 + a_pixel.x;
+		const uint word = a_pixel.x / 8 * 64 + a_pixel.y * 8 + a_pixel.x % 8;
 		if (word < kCounters + kSampleCount * kSampleWords)
 			results[word] = word == kStamp ? Stamp : 0;
 		const RaySceneFrame frame = RayScene_Load(FrameIndex);
@@ -156,6 +161,10 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 		InterlockedAdd(results[kMovingPixels], 1);
 	if ((flags & kRaySceneObjectLod) && t <= raster + tolerance)
 		InterlockedAdd(results[kLodPixels], 1);
+	const bool skin = (flags & kRaySceneObjectDeformed) != 0;
+	// One that fades in is blended over what the depth has, which says nothing about its pose.
+	if (skin && t <= raster + tolerance && !((flags & kRaySceneObjectFading) && t < raster - tolerance))
+		InterlockedAdd(results[kSkinPixels], 1);
 	if (hit && !sky && abs(t - raster) <= tolerance) {
 		InterlockedAdd(results[kMatch], 1);
 		if (isNear)
@@ -166,6 +175,8 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 			InterlockedAdd(results[kMovingMatch], 1);
 		if (flags & kRaySceneObjectLod)
 			InterlockedAdd(results[kLodMatch], 1);
+		if (skin)
+			InterlockedAdd(results[kSkinMatch], 1);
 		if (hit && RayScene_Object(scene, found.Object).Ranges)
 			InterlockedAdd(results[kRangedMatch], 1);
 		return;
@@ -192,6 +203,8 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 		const float other = depths[neighbour];
 		if (any(offset != 0) && all(neighbour >= 0) && all(neighbour < int2(Size)) && other < 1.0f && abs(length(EyeRelative(NdcOf(neighbour), other)) - t) <= 1.0f + 0.02f * t) {
 			InterlockedAdd(results[kEdge], 1);
+			if (skin)
+				InterlockedAdd(results[kSkinEdge], 1);
 			return;
 		}
 	}
@@ -201,12 +214,13 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 		return;
 	}
 	InterlockedAdd(results[kFront], 1);
-	uint index;
-	InterlockedAdd(results[kSamples], 1, index);
-	if (index < kSampleCount) {
-		const uint base = kCounters + index * kSampleWords;
+	// A sample per object, not eight pixels of the same one.
+	const uint base = kCounters + found.Object % kSampleCount * kSampleWords;
+	uint held;
+	InterlockedCompareExchange(results[base + 1], 0, found.Object + 1, held);
+	if (held == 0) {
+		InterlockedAdd(results[kSamples], 1);
 		results[base] = a_pixel.x | (a_pixel.y << 16);
-		results[base + 1] = found.Object;
 		results[base + 2] = asuint(t);
 		results[base + 3] = asuint(sky ? -1.0f : raster);
 		results[base + 4] = details;

@@ -1,7 +1,7 @@
 # The ray scene
 
-The ray scene is a ray tracing acceleration structure of the rigid world that DCLF draws: one bottom level structure per distinct
-mesh, and one top level structure with an instance per object slot. Passes inside and outside DCLF can trace it (see Tracing it). It exists only on the native path, on devices with acceleration
+The ray scene is a ray tracing acceleration structure of the opaque world that DCLF draws: one bottom level structure per distinct
+mesh and per deformed object (a skin or a face), and one top level structure with an instance per object slot. Passes inside and outside DCLF can trace it (see Tracing it). It exists only on the native path, on devices with acceleration
 structures and ray queries, and only when switched on (`CS_DCLF_RAY_SCENE`). It lives in
 `src/Features/DrawcallLimitFix/Features/RayScene/`, with its shaders in the matching folder of the feature's shaders.
 
@@ -10,8 +10,8 @@ scene in exactly the state DCLF draws it in.
 
 ## What is in it
 
-`RayEligibility.cpp` decides from the tables alone. An object is held when the main view draws it as an opaque mesh whose vertices are
-its own: no decals, blended surfaces or water, no skins, particles, swaying trees or LOD land (their vertex shaders move the
+`RayEligibility.cpp` decides from the tables alone. An object is held when the main view draws it as an opaque mesh: no
+decals, blended surfaces or water, no particles, swaying trees or LOD land (their vertex shaders move the
 vertices), and only meshes in the geometry pool. The first rule that refuses an
 object names the reason, which `ray-scene-census` counts.
 
@@ -45,6 +45,10 @@ and fade that the pixel shader multiplies in, so both cancel and the texture's a
 compared with the material's threshold. Effects with an alpha test are left out, because their shader mixes the alpha from more than
 the texture. A cutout whose texture is not loaded has an inactive instance and is counted as waiting.
 
+**Deformed objects** are skins, and faces and other dynamic shapes whose positions DCLF uploads to its second vertex stream. Each has a
+structure of its own. See Deformed objects below. The mesh's own vertices still give the texture coordinates, so skinned cutouts work like others.
+A dynamic shape that DCLF does not upload is refused as `second vertex stream`.
+
 The object LOD is most of the memory outdoors, because a LOD generator puts copies of whole trees into it, as cutouts with the technique
 of the full mesh. `ray-scene-census` prints the shares of cutouts and of object LOD, and the checks print what the object LOD's structures take.
 
@@ -68,11 +72,13 @@ share a mesh share a structure, and the pool may move the ranges.
 
 `Pending` → `Building` → `Built` → `Compacting` → `Ready`.
 
-- **Build.** A structure is built in the build page, a fixed buffer of a quarter of the budget (8 to 32 MB). One commit takes up to
+- **Build.** A structure is built at its full size in the build page, a fixed buffer of a quarter of the budget (8 to 32 MB), and beside it
+  in 64 MB pages for full-size structures, while the budget leaves as much room again for what they compact to. One commit takes up to
   512 meshes, 400,000 triangles and 32 MB of scratch memory, nearest first. The distances come from the frame values' placements,
-  asked for whenever the scene changes while meshes wait.
+  asked for whenever the scene changes while meshes wait. A place comes back only after two trips to the GPU (the size, then the
+  compaction), so with the build page alone a slow frame rate would limit how many meshes are built a second.
 - **Compaction.** The build reports its compacted size. Once that is back, a later commit copies the structure into the arena's 64 MB
-  pages and frees its place in the build page. Until then rays use the uncompacted one.
+  pages and frees its first place. The two kinds never share a page: the full-size pages empty and go, and leave no holes. Until then rays use the uncompacted one.
 - **Eviction.** When the budget is full, a nearer mesh takes a farther one's place (see Budget). The farther one goes back to `Pending`.
 - **Release.** A mesh that no object uses any more leaves the registry. Its structure is freed when the first run without it is
   done on the GPU.
@@ -100,6 +106,31 @@ none there: its index reference starts at the range.
 **Results prove themselves.** Every commit has a stamp. The instance shader writes it into `RayScene::Frame`, and the readback carries
 it with the sizes. A batch counts only when its own stamp comes back. Nothing waits for it: up to eight batches are out at a time.
 
+### Deformed objects
+
+`RayBodies.cpp` keeps them. Every frame, before the other builds:
+
+1. `ray-scene.deform` (`RayDeformCS.hlsl`) writes the object's positions into its range of the `RayScene::Deformed` pages. It uses the rows and the
+   blend the vertex shaders use: this frame's palette, the bones taken around the drawing camera (bone weights don't always sum to one, so
+   the origin of the blend counts), or the uploaded positions of a face. The positions are in the space of the object's placement, so the
+   instance is like any other, and an old pose still goes where the object goes.
+2. `ray-scene.refit` refits the structures in place, which are built for updates and never compacted. A refit keeps the tree of the
+   pose it was built in, so each run also builds one of them anew, in turn.
+
+A structure has one geometry per partition, for the partitions of every LOD level: which level the raster draws is decided on the GPU. When the set of
+partitions changes, the object gets a new structure in the same frame. `RayScene::Parts` says where each partition's vertices, indices and positions are,
+and `RayScene_FetchTriangle` reads it.
+
+A structure must be whole before its first refit. So every run builds a new one again, and sends its address again, until the GPU finished a run that
+did. A run that is dropped leaves nothing to clean up.
+
+One run takes up to 4 million triangles: those without a structure first, then the nearest. The rest keep their last pose and are counted as late.
+Deformed objects have their own pages. A quarter of the budget is kept for them, and they get up to half where the other structures leave room. When their
+pages are full, the farthest give way to nearer ones that wait. Only one that would take a quarter of the budget alone is left out.
+
+**The pose is as fresh as the palette.** The engine animates the actors that DCLF's views see, so an actor that none of them sees can be in an old pose, in
+the ray scene as in the frame values.
+
 ### Instances and the top level structure
 
 Every frame rewrites all instances from the same placements the depth pass draws with, relative to an anchor (the eye's 4096-unit
@@ -119,7 +150,7 @@ object slots, like the other scene buffers. The driver decides how large the las
 
 ### Budget
 
-`CS_DCLF_RAY_SCENE_BUDGET_MB` (default 2048) covers the build page and the arena. The default is more than any place tested
+`CS_DCLF_RAY_SCENE_BUDGET_MB` (default 2048) covers the build page, the full-size pages and the arena. The default is more than any place tested
 needs. When not every structure fits, the nearest meshes are held and the far field is missing.
 
 Meshes don't arrive nearest first: a cell's meshes stream in over many frames, and on a slow machine the ones around the player can be the
@@ -128,7 +159,7 @@ last. The player also moves. So the order in which meshes wait is not enough, an
 
 - Built structures are compacted nearest first. One that has no room in the arena takes the room of compacted structures that are farther
   away. Those are freed when the first run without them is done on the GPU.
-- Structures that find no room that way stay in the build page and are traced there. When the build page is full too, a waiting mesh
+- Structures that find no room that way stay where they were built and are traced there, and no full-size page is added meanwhile. When the build page is full too, a waiting mesh
   replaces a farther one of them.
 - The distances are measured again when the scene changes, and when the eye has moved 1024 units.
 
@@ -181,7 +212,8 @@ every pixel of one frame's finished opaque depth and prints one `[RayScene] VERI
 - **alphaEdge**: the two disagree at a cutout, and its alpha within a texel or a mip of there is on both sides of the reference. At most 2% of
   the surface pixels may be like that.
 - **fading**: the ray hit an object that is fading, in front of what the raster drew. The raster blends it in later, so its pixels say nothing.
-- **rasterOnly**: the raster has something the ray scene leaves out, such as actors, trees and terrain LOD.
+- **rasterOnly**: the raster has something the ray scene leaves out, such as trees, terrain LOD and blended hair.
+- **skinEdge**: the edge pixels whose ray hit a deformed object.
 
 It also fails when any shown instance has no structure (`missing`), and when any structure is not built or not compacted.
 `rayscene.verify=movers:<percent>` runs in the next frame, settled or not. It also needs moving objects in view, and 99.9% of the pixels where
@@ -190,10 +222,13 @@ a ray hits one, with nothing of the raster in front, must match.
 LOD in view, shapes with several ranges, and ranges that changed since the world began, and it fails if a change left an object without any
 structure. Its limit for `alphaEdge` is 4%, because at that distance a tree's needles are smaller than a pixel. The match share says little there
 (terrain LOD and swaying trees are left out): what fails with stale ranges is `bvhFront`.
+`rayscene.verify=skins:<percent>:<frames>` checks that many frames after each other, without a gap, and prints the worst: of the pixels where a ray hits a
+deformed object, with nothing of the raster in front, the share must match. `fading` pixels don't count. It also fails when an object has an old pose or no structure. The share of
+every frame is logged. A frame that never reached the GPU has no picture to compare; the log counts them, and more than one in ten fail the check.
 `rayscene.verify=budget:<percent>` is for runs with a small budget: it expects structures to be left out and checks the match within
 1024 units of the eye instead.
 
-The match share depends on how much of the picture is actors and foliage, so a config's threshold belongs to its place and camera.
+The match share depends on how much of the picture is trees and foliage, so a config's threshold belongs to its place and camera.
 
 `rayprobe.verify` lets the probe trace one ray per 8x8 tile of a later stage's frame. It must hit as often as the last agreement check did
 for the same tiles, within 2%.
@@ -203,6 +238,7 @@ for the same tiles, within 2%.
 | `ray-scene-whiterun`, `ray-scene-dragonsreach` | a city, an interior | `ray-scene-drop`, `ray-scene-shift` |
 | `ray-scene-alpha` | plants close to the camera | `ray-scene-skip-alpha` |
 | `ray-scene-movers` | shields that fall and roll | `ray-scene-late-movers` |
+| `ray-scene-skins` | a fight, 60 frames after each other | `ray-scene-late-skins` |
 | `ray-scene-lod` | a flight over cells that load, so the object LOD's ranges change | `ray-scene-keep-ranges` |
 | `ray-scene-switch` | plants before and after they are harvested | |
 | `ray-scene-fades` | a city with short fade-out distances, where half of the objects are gone | `ray-scene-skip-fades` |

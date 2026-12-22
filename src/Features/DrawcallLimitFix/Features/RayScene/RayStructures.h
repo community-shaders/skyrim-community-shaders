@@ -48,7 +48,8 @@ namespace DCLF::Features::RayScene
 		std::uint32_t objectsIndex = 0;      // the ObjectRows' descriptor
 		std::uint32_t movingInstances = 0;   // placed elsewhere than a frame ago
 		std::uint32_t rangesIndex = 0;       // RayScene::Ranges' descriptor
-		std::uint32_t pad[4] = {};
+		std::uint32_t partsIndex = 0;        // RayScene::Parts'
+		std::uint32_t pad[3] = {};
 	};
 	static_assert(sizeof(FrameRow) == 64);
 
@@ -89,6 +90,31 @@ namespace DCLF::Features::RayScene
 		rhi::AccelerationStructureHandle from, to;
 	};
 
+	/** @brief One dispatch that writes the positions of a deformed object's vertex buffer: RayDeformCS.hlsl's constants. */
+	struct DeformJob
+	{
+		RenderGraph::BufferRef vertices;
+		RenderGraph::BufferRef stream;     // the object's rows in the second vertex stream, or null
+		RenderGraph::BufferRef positions;  // where they go
+		std::uint32_t layout[2] = {};      // BSGraphics::VertexDesc
+		std::uint32_t stride = 0, vertexCount = 0;
+		std::uint32_t palettes = 0, boneFirst = 0, boneRows = 0;
+		std::uint32_t placements = 0, slot = 0;
+		std::uint32_t pad = 0;
+		float eye[3] = {};  // the drawing camera's, which the vertex stages blend bones around
+		std::uint32_t pad2 = 0;
+	};
+	static_assert(sizeof(DeformJob) == 80);
+	/** @brief The build or the refit of a deformed object's structure. Those of one wave share the scratch memory. */
+	struct BodyBuild
+	{
+		rhi::AccelerationStructureHandle structure;
+		std::uint32_t firstGeometry = 0, geometryCount = 0;  // in Run::bodyGeometries
+		std::uint64_t scratchOffset = 0, scratchBytes = 0;
+		std::uint32_t wave = 0;
+		bool update = false;
+	};
+
 	/** @brief A copy of a geometry's first indices into RayScene::Ranges, in 32-bit words. */
 	struct RangeRecord
 	{
@@ -117,16 +143,33 @@ namespace DCLF::Features::RayScene
 		std::vector<BuildRecord> builds;
 		std::vector<rhi::RayTracingGeometryDesc> geometries;  // of the builds
 		std::vector<RangeRecord> ranges;
+		std::vector<DeformJob> deforms;
+		std::vector<BodyBuild> bodies;  // by wave
+		std::vector<rhi::RayTracingGeometryDesc> bodyGeometries;
 		std::vector<std::uint32_t> addressIndices;  // the geometry each of the upload region's addresses is for
 
 		mutable std::atomic<bool> recorded{ false };  // the top level build was recorded, so the run's work is submitted whole
 		mutable std::atomic<bool> dropped{ false };   // the run was let go without it
 	};
 
+	/** @brief The deformed objects' census. */
+	struct BodyCensus
+	{
+		std::uint32_t objects = 0;
+		std::uint32_t posed = 0;                    // that the last run refit or built
+		std::uint32_t late = 0;                     // that keep an older pose, because the run's limit was reached
+		std::uint32_t noRoom = 0;                   // that have no structure
+		std::uint32_t proven = 0;                   // whose first build the GPU finished
+		std::uint64_t vertices = 0, triangles = 0;  // of the posed ones
+		std::uint64_t structureBytes = 0, positionBytes = 0, pageBytes = 0;
+	};
+
 	/** @brief The agreement pass's work in one colour epoch, over the run of the same frame's depth epoch. */
 	struct Check
 	{
 		std::uint32_t stamp = 0;            // the run's
+		std::uint32_t region = 0;           // of the readback
+		BodyCensus bodies;                  // as the run had them
 		std::uint32_t placementsIndex = 0;  // the run's
 		std::array<float, 16> clipToEye{};  // of the depth pass's camera, by rows
 		std::array<float, 3> eye{};         // relative to the run's anchor
@@ -148,6 +191,7 @@ namespace DCLF::Features::RayScene
 		std::shared_ptr<org::Buffer> addresses;      // uint2 per geometry: its structure's address, or 0
 		std::shared_ptr<org::Buffer> meshes;         // MeshRow per geometry
 		std::shared_ptr<org::Buffer> ranges;         // the first index of each range of the geometries that have several
+		std::shared_ptr<org::Buffer> parts;          // PartRow per partition of the deformed objects
 		std::shared_ptr<org::Buffer> scratch;        // the bottom level builds'
 		std::shared_ptr<org::Buffer> buildPage;      // where structures are built, until they are compacted
 		std::shared_ptr<org::Buffer> sizes;          // the compacted sizes a batch's builds report
@@ -174,6 +218,8 @@ namespace DCLF::Features::RayScene
 	/** @brief Install. The build, instance, top level and readback passes. */
 	void RegisterPasses(Api::InstallContext& a_context);
 
+	/** @brief Likewise, of a deformed object's. */
+	rhi::AccelerationStructureBuildInputs BodyInputs(rhi::Span<rhi::RayTracingGeometryDesc> a_geometries);
 	/** @brief The build inputs of a bottom level structure over a_geometries. */
 	rhi::AccelerationStructureBuildInputs BottomInputs(rhi::Span<rhi::RayTracingGeometryDesc> a_geometries);
 	/** @brief Appends the triangles of each of a_ranges. */
@@ -198,15 +244,27 @@ namespace DCLF::Features::RayScene
 		std::uint64_t standInFrames = 0;                  // stand-ins since the world began, by the runs they were in
 		std::uint64_t uncoveredFrames = 0;                // likewise: ranges changed, and neither mesh had a structure
 		std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> verdicts{};
+		BodyCensus bodies;
 	};
 	Census TakeCensus();
 
-	/** @brief Render thread. Asks the next frame for the agreement pass. False while one is out. */
-	bool AskAgreement();
-	/** @brief Render thread. The words of the agreement run asked for, once the GPU is done with it. One that did not run is asked again. */
-	std::optional<std::vector<std::uint32_t>> TakeAgreement(const Resources& a_resources);
+	/** @brief The words of an agreement run. */
+	struct AgreementResult
+	{
+		std::uint32_t stamp = 0;           // the depth run's
+		BodyCensus bodies;                 // as that run had them
+		std::vector<std::uint32_t> words;  // empty: the frame's colour epoch did not reach the GPU, so there is no picture to compare
+	};
+	/** @brief Render thread. Asks the next a_frames frames for the agreement pass. False while one is out. */
+	bool AskAgreement(std::uint32_t a_frames);
+	/**
+	 * @brief Render thread. The results of the runs asked for that the GPU is done with, in order. A frame that never drew its colour
+	 * has one without words. a_done: that was the last.
+	 */
+	std::vector<AgreementResult> TakeAgreements(const Resources& a_resources, bool& a_done);
 
-	inline constexpr std::uint32_t kAgreementCounters = 24, kAgreementSamples = 8, kAgreementSampleWords = 5;
+	inline constexpr std::uint32_t kAgreementRegions = 64;  // checked frames out at a time: a whole burst, however many frames the results take
+	inline constexpr std::uint32_t kAgreementCounters = 32, kAgreementSamples = 8, kAgreementSampleWords = 5;
 	inline constexpr std::uint32_t kAgreementWords = kAgreementCounters + kAgreementSamples * kAgreementSampleWords;
 	/** @brief Install. The agreement pass, in a schedule that has it only with the checks on. */
 	void RegisterAgreement(Api::InstallContext& a_context);

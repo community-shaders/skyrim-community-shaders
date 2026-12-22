@@ -42,7 +42,8 @@ namespace DCLF::Features::RayScene
 			ankerl::unordered_dense::map<GeometryKey, std::uint32_t, GeometryKeyHash> keys;  // and an object that has it
 			ankerl::unordered_dense::set<GeometryKey, GeometryKeyHash> cutouts, lods;        // those a cutout has, and those an object LOD has
 			std::uint32_t live = 0, objectLods = 0, includedLods = 0;
-			std::uint64_t instanceTriangles = 0;
+			std::uint64_t instanceTriangles = 0, deformedTriangles = 0, deformedVertices = 0, deformedParts = 0;
+			std::uint32_t deformed = 0, blendedCutouts = 0;
 			std::vector<IndexRange> ranges;
 			for (std::uint32_t slot = 0; slot < a_tables.objects.size(); ++slot) {
 				if (!IsLive(a_tables, slot))
@@ -53,9 +54,18 @@ namespace DCLF::Features::RayScene
 				const std::uint32_t objectLod = IsObjectLod(a_tables, slot) ? 1u : 0u;
 				lodCounts[static_cast<std::size_t>(refusal)] += objectLod;
 				objectLods += objectLod;
+				if (refusal == Refusal::Blended && IsDeformed(a_tables, slot) && (a_tables.objects[slot].flags & kObjectAlphaBlended))
+					++blendedCutouts;
 				if (refusal != Refusal::None)
 					continue;
 				const auto key = KeyOf(a_tables, slot, ranges);
+				if (key.owner) {
+					++deformed;
+					deformedParts += ranges.size();
+					deformedTriangles += key.indexCount / 3;
+					deformedVertices += key.vertexCount;
+					continue;
+				}
 				keys.try_emplace(key, slot);
 				if (a_tables.objects[slot].flags & kObjectAlphaTest)
 					cutouts.insert(key);
@@ -90,6 +100,8 @@ namespace DCLF::Features::RayScene
 			logger::info("[RayScene] census: {} live objects, {} slots, {} included ({} of the {} object LODs)", live, a_tables.objects.size(), counts[0], includedLods, objectLods);
 			for (std::size_t i = 1; i < counts.size(); ++i)
 				logger::info("[RayScene] census: refused, {}: {} ({} object LODs)", NameOf(static_cast<Refusal>(i)), counts[i], lodCounts[i]);
+			logger::info("[RayScene] census: {} deformed objects of {} partitions, {} triangles and {} vertices; {} more are alpha tested and blended (hair)", deformed, deformedParts,
+				deformedTriangles, deformedVertices, blendedCutouts);
 			logger::info("[RayScene] census: {} bottom level structures of {} triangles ({} over the instances); {} refused by the driver, {} with an unusable stride", keys.size(),
 				triangles, instanceTriangles, refused, floatless);
 			logger::info("[RayScene] census: cutouts have {} of them, of {} triangles and {:.1f} MB before compaction", cutouts.size(), cutoutTriangles, cutoutResult / kMB);

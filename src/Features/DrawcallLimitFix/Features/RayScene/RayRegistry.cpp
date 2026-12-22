@@ -24,19 +24,51 @@ namespace DCLF::Features::RayScene
 
 		Api::SwitchId keepRangesSwitch;  // install
 
+		/** @brief How a_slot's vertices are made. Its partitions of the same vertex buffer share the positions. */
+		Skin SkinOf(const SceneTables& a_tables, std::uint32_t a_slot)
+		{
+			Skin skin{ .slot = a_slot };
+			if (BlendsBones(a_tables, a_slot)) {
+				skin.boneOffset = a_tables.boneOffset[a_slot];
+				skin.boneRows = a_tables.boneRows[a_slot];
+			}
+			if (const std::uint32_t row = a_tables.streamRow[a_slot]; row != kNoStreamRow) {
+				skin.streamFirst = a_tables.streamRows[row].first;
+				skin.streamCount = a_tables.streamRows[row].count;
+			}
+			ForEachRange(a_tables, a_slot, [&](std::uint32_t a_geometry) {
+				const auto& drawn = a_tables.geometries[a_geometry];
+				if (drawn.indexCount < 3)
+					return;
+				const auto& import = a_tables.geometryImports[a_geometry];
+				std::shared_ptr<const org::Range> range = GpuResources::RangeOf(import.vertexOwner);
+				auto at = std::ranges::find(skin.vertices, range, &SkinVertices::range);
+				if (at == skin.vertices.end()) {
+					skin.vertices.push_back({ drawn.vertexRef, drawn.vertexDesc, drawn.vertexStride, VerticesOf(drawn), 0, range });
+					at = skin.vertices.end() - 1;
+				}
+				at->count = std::max(at->count, VerticesOf(drawn));
+				skin.parts.push_back({ static_cast<std::uint32_t>(at - skin.vertices.begin()), drawn.firstIndex, drawn.indexCount,
+					drawn.indexRef + std::uint64_t(drawn.firstIndex) * 2, GpuResources::RangeOf(import.indexOwner) });
+				skin.indexCount += drawn.indexCount;
+			});
+			for (auto& vertices : skin.vertices) {
+				vertices.first = skin.vertexCount;
+				skin.vertexCount += vertices.count;
+			}
+			return skin;
+		}
+
 		/** @brief a_geometry: any of the shape's geometry slots, which all name the same buffers. */
 		MeshRow MeshRowOf(const GeometryBuffers& a_geometry, const Geometry& a_held)
 		{
-			// BSGraphics::VertexDesc: whether the vertex has attribute n is bit 44 + n, and its offset in words the four bits from 4n + 4.
-			const auto offsetOf = [&](std::uint32_t a_attribute) {
-				return (a_geometry.vertexDesc >> (44 + a_attribute)) & 1 ? static_cast<std::uint32_t>((a_geometry.vertexDesc >> (4 * a_attribute + 4)) & 0xF) * 4 : kNoAttribute;
-			};
-			constexpr std::uint32_t kTexcoord = 1, kColour = 5;
+			if (a_held.deformed)
+				return { .layout = kMeshDeformed, .ranges = a_held.rangeTable };
 			MeshRow row{ .vertices = a_geometry.vertexRef, .indices = a_geometry.indexRef };
 			if (!a_held.rangeTable)
 				row.indices.byteOffset += a_held.key.firstIndex * 2;
 			row.ranges = a_held.rangeTable;
-			row.layout = (a_geometry.vertexStride & 0xFF) | (offsetOf(kTexcoord) << 8) | (offsetOf(kColour) << 16);
+			row.layout = VertexLayoutOf(a_geometry.vertexDesc, a_geometry.vertexStride);
 			return row;
 		}
 
@@ -56,10 +88,13 @@ namespace DCLF::Features::RayScene
 			return material;
 		}
 
-		/** @brief Places in RayScene::Ranges. */
+		/** @brief Places in RayScene::Ranges or RayScene::Parts. */
 		class RangeTable
 		{
 		public:
+			explicit RangeTable(std::uint32_t a_size) :
+				free{ { 0, a_size } } {}
+
 			std::optional<std::uint32_t> Take(std::uint32_t a_count)
 			{
 				const auto at = std::find_if(free.begin(), free.end(), [&](const IndexRange& a_run) { return a_run.count >= a_count; });
@@ -89,7 +124,7 @@ namespace DCLF::Features::RayScene
 			}
 
 		private:
-			std::vector<IndexRange> free{ { 0, kMaxRanges } };  // in order, none beside another
+			std::vector<IndexRange> free;  // in order, none beside another
 		};
 
 		/** @brief The builder's state. Only the snapshot builder touches it, one build at a time. */
@@ -102,10 +137,11 @@ namespace DCLF::Features::RayScene
 			std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> counts{};
 			std::vector<std::shared_ptr<const Geometry>> geometries;
 			std::vector<MeshRow> meshes;  // by geometry index, like the next
+			std::vector<std::shared_ptr<const Skin>> skins;
 			std::vector<std::uint32_t> users;
 			std::vector<std::uint32_t> freeIndices;
 			ankerl::unordered_dense::map<GeometryKey, std::uint32_t, GeometryKeyHash> indexOf;
-			RangeTable rangeTable;
+			RangeTable rangeTable{ kMaxRanges }, partTable{ kMaxParts };
 			ankerl::unordered_dense::map<std::uint32_t, std::uint32_t> standIns;  // by object slot: a geometry's index, which counts it as a user
 			std::uint32_t rangeChanges = 0;
 			std::vector<IndexRange> ranges;  // KeyOf's, reused
@@ -128,8 +164,10 @@ namespace DCLF::Features::RayScene
 				if (freeIndices.empty() && geometries.size() >= kMaxGeometries)
 					return std::nullopt;
 				auto geometry = std::make_shared<Geometry>();
-				if (ranges.size() > 1) {
-					const auto place = ranges.size() <= kMaxGeometryRanges ? rangeTable.Take(static_cast<std::uint32_t>(ranges.size())) : std::nullopt;
+				geometry->deformed = key.owner != 0;
+				if (geometry->deformed || ranges.size() > 1) {
+					auto& table = geometry->deformed ? partTable : rangeTable;
+					const auto place = ranges.size() <= kMaxGeometryRanges ? table.Take(static_cast<std::uint32_t>(ranges.size())) : std::nullopt;
 					if (!place)
 						return std::nullopt;
 					geometry->rangeTable = *place + 1;
@@ -139,6 +177,7 @@ namespace DCLF::Features::RayScene
 					index = static_cast<std::uint32_t>(geometries.size());
 					geometries.emplace_back();
 					meshes.emplace_back();
+					skins.emplace_back();
 					users.push_back(0);
 				} else {
 					index = freeIndices.back();
@@ -148,8 +187,9 @@ namespace DCLF::Features::RayScene
 				geometry->key = key;
 				geometry->ranges = ranges;
 				geometry->objectLod = IsObjectLod(a_tables, a_slot);
-				geometry->inputs.store(std::make_shared<const GeometryInputs>(GpuResources::RangeOf(import.vertexOwner), GpuResources::RangeOf(import.indexOwner)),
-					std::memory_order_relaxed);
+				if (!geometry->deformed)
+					geometry->inputs.store(std::make_shared<const GeometryInputs>(GpuResources::RangeOf(import.vertexOwner), GpuResources::RangeOf(import.indexOwner)),
+						std::memory_order_relaxed);
 				geometries[index] = std::move(geometry);
 				indexOf.emplace(key, index);
 				users[index] = 1;
@@ -162,10 +202,11 @@ namespace DCLF::Features::RayScene
 					return;
 				const auto& geometry = *geometries[a_index];
 				if (geometry.rangeTable)
-					rangeTable.Give(geometry.rangeTable - 1, static_cast<std::uint32_t>(geometry.ranges.size()));
+					(geometry.deformed ? partTable : rangeTable).Give(geometry.rangeTable - 1, static_cast<std::uint32_t>(geometry.ranges.size()));
 				indexOf.erase(geometry.key);
 				geometries[a_index].reset();
 				meshes[a_index] = {};
+				skins[a_index].reset();
 				freeIndices.push_back(a_index);
 			}
 
@@ -226,6 +267,16 @@ namespace DCLF::Features::RayScene
 				changed = true;
 			}
 
+			/** @brief Brings a deformed object's skin to its tables: the pool moves its buffers, and its palette block and stream rows move too. */
+			void FollowSkin(const SceneTables& a_tables, std::uint32_t a_slot, std::uint32_t a_index)
+			{
+				auto skin = SkinOf(a_tables, a_slot);
+				if (skins[a_index] && *skins[a_index] == skin)
+					return;
+				skins[a_index] = std::make_shared<const Skin>(std::move(skin));
+				changed = true;
+			}
+
 			void Evaluate(const SceneTables& a_tables, std::span<const std::uint32_t> a_objectRoots, std::uint32_t a_slot)
 			{
 				SlotRow row;
@@ -257,6 +308,8 @@ namespace DCLF::Features::RayScene
 							changed |= std::exchange(meshes[a_index], mesh) != mesh;
 						};
 						place(*index);
+						if (geometries[*index]->deformed)
+							FollowSkin(a_tables, a_slot, *index);
 						// The pool moves a stand-in's buffers with the object's: they are the same.
 						if (const auto at = standIns.find(a_slot); at != standIns.end() && geometries[at->second]->key.SameBuffers(geometries[*index]->key))
 							place(at->second);
@@ -312,6 +365,10 @@ namespace DCLF::Features::RayScene
 							if (IsLive(a_tables, slot) && DrawsAnyOf(a_tables, slot, written))
 								Evaluate(a_tables, objectRoots, slot);
 				}
+				// The places of a stream's rows are not in the logs.
+				for (std::uint32_t index = 0; index < skins.size(); ++index)
+					if (skins[index] && skins[index]->streamCount && a_tables.streamRow[skins[index]->slot] != kNoStreamRow)
+						FollowSkin(a_tables, skins[index]->slot, index);
 				SweepStandIns();
 				changes.Advance(a_tables.changeLog);
 				geometryChanges.Advance(a_tables.geometryLog);
@@ -337,6 +394,7 @@ namespace DCLF::Features::RayScene
 			scene->rows = registry->rows;
 			scene->meshes = registry->meshes;
 			scene->geometries = registry->geometries;
+			scene->skins = registry->skins;
 			scene->verdicts = registry->counts;
 			scene->geometryCount = static_cast<std::uint32_t>(registry->indexOf.size());
 			scene->standIns.reserve(registry->standIns.size());
@@ -348,9 +406,19 @@ namespace DCLF::Features::RayScene
 		}
 	}
 
+	std::uint32_t VertexLayoutOf(std::uint64_t a_vertexDesc, std::uint32_t a_stride)
+	{
+		// BSGraphics::VertexDesc: whether the vertex has attribute n is bit 44 + n, and its offset in words the four bits from 4n + 4.
+		const auto offsetOf = [&](std::uint32_t a_attribute) {
+			return (a_vertexDesc >> (44 + a_attribute)) & 1 ? static_cast<std::uint32_t>((a_vertexDesc >> (4 * a_attribute + 4)) & 0xF) * 4 : kNoAttribute;
+		};
+		constexpr std::uint32_t kTexcoord = 1, kColour = 5;
+		return (a_stride & 0xFF) | (offsetOf(kTexcoord) << 8) | (offsetOf(kColour) << 16);
+	}
+
 	void RegisterRegistry(Api::InstallContext& a_context, void (*a_install)(std::shared_ptr<const void> a_scene))
 	{
-		RegistryState::keepRangesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_KEEP_RANGES", .kind = Api::SwitchKind::Test, .description = "1: the ray scene keeps the parts of an object LOD shape it had first, so its walk check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SKIP_FADES" });
+		RegistryState::keepRangesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_KEEP_RANGES", .kind = Api::SwitchKind::Test, .description = "1: the ray scene keeps the parts of an object LOD shape it had first, so its walk check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_SKINS" });
 		if (!Wanted())
 			return;
 		a_context.RegisterPayloadProduct({ .name = "ray-scene", .build = &RegistryState::Build, .install = a_install });

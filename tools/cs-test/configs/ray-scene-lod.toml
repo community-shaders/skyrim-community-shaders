@@ -1,6 +1,6 @@
 # The ray scene while the object LOD changes: a part of cellfly's flight towards the mountains south of Whiterun, whose object
-# LOD is in view and gives way to the cells that load. Grass is off: the ray scene has none. Agreement checks all along it find in
-# the rays what the raster drew. Once the flight is over, the settled scene is checked and counted, for what the object LOD takes.
+# LOD is in view and gives way to the cells that load. Grass is off: the ray scene has none. Agreement checks at ten places along it
+# find in the rays what the raster drew, the same places on any card. Once the flight is over, the settled scene is checked and counted, for what the object LOD takes.
 # Compose it: native-vulkan+ray-scene-lod, native-d3d12+ray-scene-lod.
 extends = ["base"]
 
@@ -8,7 +8,7 @@ extends = ["base"]
 timeout_s = 420
 
 [fly]
-from_s = 160
+from_s = 156
 for_s = 10
 
 [env]
@@ -85,76 +85,148 @@ arg = "tcl"
 at = "previous"
 frames = 60
 do = "fly"
-arg = "1:2500:1500:random:1:6:start=2"
+arg = "1:2500:1500:random:1:6:marks=11@0.5,12@1.0,13@1.5,14@2.0,15@2.5,16@3.0,17@3.5,18@4.0,19@4.5,20@5.0"
 
 [[steps]]
 at = "previous"
 frames = 0
-wait = "signal:2"
+wait = "signal:11"
 wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:12"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:13"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-3"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:14"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-4"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:15"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-5"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:16"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-6"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:17"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-7"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:18"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-8"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:19"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 
 [[steps]]
 at = "previous"
-frames = 40
+frames = 0
 wait = "rayscene"
+do = "mark"
+arg = "walk-9"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:20"
+wait_s = 300
 do = "call"
 arg = "rayscene.verify=walk:15"
 

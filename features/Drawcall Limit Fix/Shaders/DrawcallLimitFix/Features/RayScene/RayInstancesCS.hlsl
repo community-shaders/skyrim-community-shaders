@@ -38,8 +38,8 @@ cbuffer InstanceConstants : register(b0)
 	uint FadeRootsIndex;   // StructuredBuffer<FadeRootStatic>, or 0
 	uint FadeStatesIndex;  // StructuredBuffer<FadeNodeState>, by root: as the last frame left them. Or 0.
 	uint RangesIndex;      // for the frame row
-	uint Padding;
-	float4 FadeEye;  // the camera fades are measured from, and its LOD factor. 0: none was seen yet.
+	uint PartsIndex;       // likewise
+	float4 FadeEye;        // the camera fades are measured from, and its LOD factor. 0: none was seen yet.
 }
 
 // Must match SlotRow in RayRegistry.h.
@@ -162,6 +162,7 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 			frame[8] = TlasIndex;
 			frame[9] = ObjectsIndex;
 			frame[11] = RangesIndex;
+			frame[12] = PartsIndex;
 		}
 		return;
 	}
@@ -206,7 +207,8 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		[unroll] for (uint r = 0; r < 3; ++r)
 			moving = moving || any(placement.World[r] != placement.PreviousWorld[r]);
 		object.Flags = (cutout ? kRaySceneObjectCutout : 0) | ((row.Material & kVertexAlpha) ? kRaySceneObjectVertexAlpha : 0) | (moving ? kRaySceneObjectMoving : 0) |
-		               (fading ? kRaySceneObjectFading : 0) | ((row.Geometry & kObjectLod) ? kRaySceneObjectLod : 0);
+		               (fading ? kRaySceneObjectFading : 0) | ((row.Geometry & kObjectLod) ? kRaySceneObjectLod : 0) |
+		               ((mesh.Layout & kRaySceneLayoutDeformed) ? kRaySceneObjectDeformed : 0);
 		objects[a_slot] = object;
 
 		const bool waiting = cutout && object.Texture == 0;

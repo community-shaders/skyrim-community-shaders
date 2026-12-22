@@ -21,11 +21,11 @@ namespace DCLF::Features::RayScene
 		NotMainView,        // only other views draw it: shadow casters, first person, the volumetric copy
 		NoDraw,             // it has no geometry, or its level draws none of its ranges
 		Blended,            // a decal, a blended or a refracting surface, or water
-		PaletteVertices,    // a skin's bones or a particle system's quads place its vertices
+		Particles,          // a particle system's quads: the vertex stage makes them
 		TreeAnimation,      // its vertex stage sways it
 		LodLand,            // its vertex stage lowers it around the loaded cells
-		VertexStream,       // its positions are in a second, engine-written stream
-		NotPooled,          // its buffers are not in the geometry pool
+		VertexStream,       // its positions are in a second stream that does not hold all of them
+		NotPooled,          // its buffers are not in the geometry pool, or a rigid object's ranges name several
 		EffectCutout,       // an effect whose texture cuts holes: its shader mixes the alpha from more than the texture
 		TooManyGeometries,  // the geometry index is out of numbers (kMaxGeometries)
 		Count
@@ -49,6 +49,19 @@ namespace DCLF::Features::RayScene
 	inline constexpr std::uint32_t kFeatureObjectLod = 1u << 3;
 	bool IsObjectLodShape(const Api::LightingJoinView& a_view);
 
+	/**
+	 * @brief Whether a_slot's vertices move in its own space: a skin, or a shape whose positions DCLF uploads (a face). Such an object has
+	 * a structure of its own, over positions a pass writes each frame.
+	 */
+	bool IsDeformed(const SceneTables& a_tables, std::uint32_t a_slot);
+	/** @brief Whether a deformed object's vertex stage blends bones. One without keeps its positions as they are uploaded. */
+	bool BlendsBones(const SceneTables& a_tables, std::uint32_t a_slot);
+	/** @brief The vertices of a geometry's buffer. A skin partition counts its own, and indexes the whole skin's. */
+	inline std::uint32_t VerticesOf(const GeometryBuffers& a_geometry)
+	{
+		return a_geometry.vertexStride ? static_cast<std::uint32_t>(a_geometry.vertexBytes / a_geometry.vertexStride) : 0;
+	}
+
 	/** @brief A part of a shape's index list that is drawn. An object LOD shape has one per run of its shown segments, others have one. */
 	struct IndexRange
 	{
@@ -66,6 +79,7 @@ namespace DCLF::Features::RayScene
 		std::uint32_t firstIndex = 0, indexCount = 0;  // the first range's first, and all ranges' count
 		std::uint32_t vertexCount = 0, vertexStride = 0;
 		std::uint64_t rangesHash = 0;  // of the ranges, 0 for a single one
+		std::uint64_t owner = 0;       // a deformed object's identity: nothing shares its structure. 0 for a rigid one.
 		bool SameBuffers(const GeometryKey& a_other) const { return vertexContents == a_other.vertexContents && indexContents == a_other.indexContents; }
 		bool operator==(const GeometryKey&) const = default;
 	};
@@ -75,8 +89,24 @@ namespace DCLF::Features::RayScene
 		using is_avalanching = void;
 		std::uint64_t operator()(const GeometryKey& a_key) const noexcept { return ankerl::unordered_dense::detail::wyhash::hash(&a_key, sizeof(a_key)); }
 	};
-	/** @brief The key of an object Classify takes, and its ranges in draw order. */
+	/** @brief The key of an object Classify takes, and its ranges in draw order. A deformed one's ranges may be in several index buffers. */
 	GeometryKey KeyOf(const SceneTables& a_tables, std::uint32_t a_slot, std::vector<IndexRange>& a_ranges);
+	/** @brief The geometry slots a_slot draws, in draw order: its own, a skin's partitions of any level, or an object LOD shape's shown ranges. */
+	template <class F>
+	void ForEachRange(const SceneTables& a_tables, std::uint32_t a_slot, F&& a_visit)
+	{
+		const std::uint32_t partitions = a_tables.skinPartitions[a_slot];
+		if (partitions == kNoPartitions)
+			return;
+		const bool chain = (partitions & kPartitionChain) != 0;
+		std::uint32_t geometry = a_tables.objects[a_slot].geometryIndex;
+		const std::uint32_t links = chain ? partitions & kPartitionChainCount : DecalSpanOf(partitions);
+		for (std::uint32_t link = 0; link < links && geometry < a_tables.geometries.size(); ++link) {
+			if (chain || !partitions || ((partitions >> link) & 1))
+				a_visit(geometry);
+			geometry = a_tables.geometries[geometry].nextPartition;
+		}
+	}
 	/** @brief Whether a_slot draws one of the geometry slots marked in a_written. */
 	bool DrawsAnyOf(const SceneTables& a_tables, std::uint32_t a_slot, const std::vector<std::uint8_t>& a_written);
 	/** @brief Whether a_slot is a shape of the object LOD. */

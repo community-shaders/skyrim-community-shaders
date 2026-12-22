@@ -69,6 +69,8 @@ namespace DCLF::Schedule
 			"ray-scene.smoke-top",
 			"ray-scene.smoke-trace",
 			"ray-scene.smoke-readback",
+			"ray-scene.deform",
+			"ray-scene.refit",
 			"ray-scene.build",
 			"ray-scene.instances",
 			"ray-scene.top",
