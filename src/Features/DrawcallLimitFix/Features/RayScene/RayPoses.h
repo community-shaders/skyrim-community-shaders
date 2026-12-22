@@ -7,6 +7,7 @@
 // structures and lists the objects, and the choice comes later: on the values' job, or at the commit when that is done. The passes that
 // pose and refit are recorded after it.
 
+#include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
 #include "SceneRenderer/Runtime/OnceGate.h"
 
@@ -24,9 +25,6 @@ namespace SceneRenderer
 
 namespace DCLF::Features::RayScene
 {
-	/** @brief The most triangles of the structures one run refits or builds. */
-	inline constexpr std::uint32_t kBodyTriangles = 4'000'000;
-
 	/** @brief What an object's positions are made from, but for the rows that DrawnChanges follows. Equal keys and unchanged rows give the same positions. */
 	struct PoseKey
 	{
@@ -98,12 +96,13 @@ namespace DCLF::Features::RayScene
 	/** @brief One run's poses: the candidates from the commit to the choice, and then the work. */
 	struct PoseRun
 	{
-		std::vector<PoseCandidate> candidates;  // those whose structure has to be built, then the nearest
+		std::vector<PoseCandidate> candidates;  // those whose structure has to be built come first
 		std::array<float, 3> eye{};
 		std::array<float, 3> windEye{};  // that the wind of the trees fades around, up to windReach
 		float windReach = 0.0f, windFadeStart = 0.0f;
 		std::uint64_t windFades = 0;  // the count for trees whose clocks stand
 		std::uint32_t stamp = 0;
+		std::uint32_t mostTriangles = kBodyTriangles;
 		bool poseAll = false, keepAll = false;  // tests': every object counts as changed, or as unchanged once it has a pose
 
 		// The objects whose vertices' weights this run looks at, which needs no choice. ~0: no region of the readback, and none.

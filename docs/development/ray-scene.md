@@ -158,7 +158,8 @@ A pose is compared with the one the positions really have. An object that was la
 
 **The choice is made after the commit.** The upload job computes the frame's rows after the commit, on a worker. So the commit lists the candidates, and the choice runs on the
 upload job's thread once it knows the changes, or in the commit when it knows them already (`FrameValues::AfterValues`). The two passes are recorded when it is made, as the draws are that
-wait for the same job's culls. Nothing waits for it on the render thread. When the upload fails, everything counts as changed.
+wait for the same job's culls. Nothing waits for it on the render thread. Most often the job knows the changes before the commit asks, so the choice (about 0.13 ms) is made there. It cannot
+go to a worker: the next upload writes over the changes it reads, and nothing would hold that upload back. When the upload fails, everything counts as changed.
 
 A structure has one geometry per partition, for the partitions of every LOD level: which level the raster draws is decided on the GPU. When the set of
 partitions changes, the object gets a new structure in the same frame. `RayScene::Parts` says where each partition's vertices, indices and positions are,
@@ -167,7 +168,8 @@ and `RayScene_FetchTriangle` reads it.
 A structure must be whole before its first refit. So every run builds a new one again, and sends its address again, until the GPU finished a run that
 did. A run that is dropped leaves nothing to clean up.
 
-One run takes up to 4 million triangles: those without a structure first, then the nearest that changed. The rest keep their last pose and are counted as late.
+One run takes up to 4 million triangles, or `CS_DCLF_RAY_SCENE_POSED_TRIANGLES`: those without a structure first, then those that changed. When there are more, the ones that look largest and
+waited longest go first. The rest keep their last pose, stay due and are counted as late.
 Deformed objects have their own pages. A quarter of the budget is kept for them, and they get up to half where the other structures leave room. When their
 pages are full, the farthest give way to nearer ones that wait. Only one that would take a quarter of the budget alone is left out.
 

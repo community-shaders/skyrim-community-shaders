@@ -19,7 +19,7 @@ namespace DCLF::Features::RayScene
 {
 	namespace
 	{
-		Api::SwitchId wantedSwitch, verifySwitch, budgetSwitch;  // install
+		Api::SwitchId wantedSwitch, verifySwitch, budgetSwitch, posedSwitch;  // install
 
 		/** @brief Why the device or the mode has no ray scene. Empty when it can have one. */
 		std::string WhyUnavailable(rhi::Device a_device)
@@ -60,6 +60,7 @@ namespace DCLF::Features::RayScene
 		{
 			wantedSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE", .kind = Api::SwitchKind::Feature, .description = "1: keep a ray tracing acceleration structure of the scene (native Vulkan and native D3D12)", .after = "CS_DCLF_VIEW_OCCLUSION" });
 			budgetSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_BUDGET_MB", .kind = Api::SwitchKind::Other, .description = "the most video memory the acceleration structures may take, in MiB (default 2048)", .after = "CS_DCLF_RAY_SCENE" });
+			posedSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_POSED_TRIANGLES", .kind = Api::SwitchKind::Other, .description = "the most triangles of deformed objects the ray scene poses in a frame; the rest wait, those that look small first (default 4000000)", .after = "CS_DCLF_RAY_SCENE_BUDGET_MB" });
 			verifySwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_VERIFY", .kind = Api::SwitchKind::Diagnostic, .description = "1: with CS_DCLF_RAY_SCENE, make the ray scene's checks and test commands", .after = "CS_DCLF_RAY_SCENE_BUDGET_MB" });
 			if (Wanted()) {
 				a_context.RegisterFeatureObjectBit({ .bit = kFeatureFading, .applies = &FadesOnly });
@@ -81,18 +82,23 @@ namespace DCLF::Features::RayScene
 	bool Wanted() { return SwitchEnabled(wantedSwitch); }
 	bool Verifying() { return Wanted() && SwitchEnabled(verifySwitch); }
 
-	std::uint64_t BudgetBytes()
+	namespace
 	{
-		const auto& value = SwitchValue(budgetSwitch);
-		std::uint64_t megabytes = 2048;
-		if (!value.empty()) {
+		std::uint64_t NumberOf(Api::SwitchId a_switch, std::uint64_t a_default)
+		{
+			const auto& value = SwitchValue(a_switch);
 			std::uint64_t given = 0;
 			const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), given);
-			if (error == std::errc{} && end == value.data() + value.size())
-				megabytes = given;
+			return !value.empty() && error == std::errc{} && end == value.data() + value.size() ? given : a_default;
 		}
-		return megabytes << 20;
 	}
+
+	std::uint64_t BudgetBytes()
+	{
+		return NumberOf(budgetSwitch, 2048) << 20;
+	}
+
+	std::uint32_t MostPosedTriangles() { return static_cast<std::uint32_t>(std::min<std::uint64_t>(NumberOf(posedSwitch, kBodyTriangles), kBodyTriangles)); }
 
 	bool Available(rhi::Device a_device)
 	{

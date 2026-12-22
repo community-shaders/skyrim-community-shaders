@@ -108,6 +108,14 @@ namespace DCLF::Features::RayScene
 			return skin.boneRows && (a_changes.PalettesSince(a_body.job.boneFirst, skin.boneRows, pose.values) || EyeLeft(a_changes, a_poses, a_body));
 		}
 
+		/** @brief How large a_body looks, times the runs since its pose was made. */
+		float Urgency(const DrawnChanges& a_changes, const PoseRun& a_poses, const PoseCandidate& a_body)
+		{
+			const auto* placement = a_changes.Placement(a_body.key.skin->slot);
+			const float radius = placement && placement->bound[3] >= 0.0f && placement->bound[3] < FLT_MAX ? placement->bound[3] : 0.0f;
+			return (radius + 1.0f) / (NearestOf(a_changes, a_poses, a_body) + 1.0f) * static_cast<float>(a_poses.stamp - a_body.pose->posed);
+		}
+
 		/** @brief Adds the build or the refit of a_body's structure to the run, in the last wave or a new one. */
 		void AppendBuild(PoseRun& a_poses, const PoseCandidate& a_body, bool a_update, std::uint64_t& a_scratch, std::uint32_t& a_wave)
 		{
@@ -184,18 +192,43 @@ namespace DCLF::Features::RayScene
 			if (body.proven && pose.refit && (!oldest || pose.built < oldest->pose->built))
 				oldest = &body;
 		}
+		// Those with a pose wait when there are more than the run takes: the ones that look smallest and waited least. What waits grows more
+		// urgent with every run, so none waits forever.
+		std::vector<std::pair<float, std::uint32_t>> due;
+		std::vector<std::uint8_t> late(a_poses.candidates.size()), changed(a_poses.candidates.size());
+		std::uint64_t wanted = 0;
+		for (std::uint32_t i = 0; i < a_poses.candidates.size(); ++i) {
+			const auto& body = a_poses.candidates[i];
+			changed[i] = !body.proven || Changed(a_changes, a_poses, body);
+			if (!changed[i])
+				continue;
+			wanted += body.key.skin->indexCount / 3;
+			due.emplace_back(FLT_MAX, i);
+		}
+		if (wanted > a_poses.mostTriangles) {
+			for (auto& [urgency, i] : due)
+				if (a_poses.candidates[i].proven)
+					urgency = Urgency(a_changes, a_poses, a_poses.candidates[i]);
+			std::sort(due.begin(), due.end(), [](const auto& a_left, const auto& a_right) { return a_left.first != a_right.first ? a_left.first > a_right.first : a_left.second < a_right.second; });
+			std::uint64_t taken = 0;
+			for (const auto& [urgency, i] : due) {
+				taken += a_poses.candidates[i].key.skin->indexCount / 3;
+				late[i] = a_poses.candidates[i].proven && taken > a_poses.mostTriangles && &due.front().second != &i;
+			}
+		}
 		std::uint64_t scratch = 0;
 		std::uint32_t wave = 0;
-		for (const auto& body : a_poses.candidates) {
+		for (std::uint32_t i = 0; i < a_poses.candidates.size(); ++i) {
+			const auto& body = a_poses.candidates[i];
 			auto& pose = *body.pose;
 			const auto& skin = *body.key.skin;
 			const std::uint32_t triangles = skin.indexCount / 3;
 			const bool had = pose.held;
 			const std::uint32_t age = a_poses.stamp - pose.posed;
 			auto what = PoseVerdict::What::Still;
-			if (!body.proven || Changed(a_changes, a_poses, body))
-				what = body.proven && census.triangles && census.triangles + triangles > kBodyTriangles ? PoseVerdict::What::Late : had ? PoseVerdict::What::Posed :
-				                                                                                                                          PoseVerdict::What::New;
+			if (changed[i])
+				what = late[i] ? PoseVerdict::What::Late : had ? PoseVerdict::What::Posed :
+				                                                 PoseVerdict::What::New;
 			if (a_poses.checkRegion != ~0u && a_poses.verdicts.size() < kPoseCheckRows) {
 				const auto row = static_cast<std::uint32_t>(a_poses.verdicts.size());
 				a_poses.verdicts.push_back({ .what = what, .compared = pose.written && had, .slot = skin.slot, .triangles = triangles, .age = age, .bones = skin.boneRows, .sways = skin.sways, .lowers = skin.lowers, .face = skin.streamCount != 0, .distance = NearestOf(a_changes, a_poses, body) });

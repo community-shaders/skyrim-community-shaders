@@ -188,6 +188,10 @@ namespace DCLF::Features::RayScene
 
 	void Bodies::SendParts(const BodyFrame& a_frame, Body& a_body)
 	{
+		if (a_body.partsSkin == a_body.skin && a_body.partsPositions == a_body.positionsRef)
+			return;
+		a_body.partsSkin = a_body.skin;
+		a_body.partsPositions = a_body.positionsRef;
 		std::vector<PartRow> rows;
 		for (const auto& part : a_body.skin->parts) {
 			const auto& vertices = a_body.skin->vertices[part.vertices];
@@ -272,12 +276,14 @@ namespace DCLF::Features::RayScene
 			}
 			order.push_back(&item);
 		}
-		std::sort(order.begin(), order.end(), [](const auto* a_left, const auto* a_right) {
-			const auto& left = a_left->second;
-			const auto& right = a_right->second;
-			return left.proven != right.proven ? !left.proven : left.distance != right.distance ? left.distance < right.distance :
-			                                                                                      a_left->first < a_right->first;
-		});
+		// The order only says which ones get a structure first. ChoosePoses has its own for those that changed.
+		if (std::ranges::any_of(order, [](const auto* a_item) { return !a_item->second.proven; }))
+			std::sort(order.begin(), order.end(), [](const auto* a_left, const auto* a_right) {
+				const auto& left = a_left->second;
+				const auto& right = a_right->second;
+				return left.proven != right.proven ? !left.proven : left.distance != right.distance ? left.distance < right.distance :
+				                                                                                      a_left->first < a_right->first;
+			});
 		const auto& stream = a_frame.commit.scene.vertexStream;
 		const std::uint64_t streamVertices = stream ? a_frame.commit.adopted.Of(stream).bytes / kStreamVertexBytes : 0;
 		const auto streamRef = stream ? RenderGraph::DeclaredRefOf(a_frame.device, *a_frame.commit.adopted.Of(stream).version->buffer) : RenderGraph::BufferRef{};
@@ -288,6 +294,7 @@ namespace DCLF::Features::RayScene
 		run->windFadeStart = a_frame.wind.fadeStart;
 		run->windFades = a_frame.wind.fades;
 		run->stamp = a_run->stamp;
+		run->mostTriangles = MostPosedTriangles();
 		// The bones of the last frame are a new pose in the frame after they moved too.
 		run->poseAll = a_frame.poseAll || a_frame.latePalettes;
 		run->keepAll = a_frame.keepPoses;

@@ -146,9 +146,18 @@ namespace DCLF::Features::RayScene
 			static void Record(const DeformBindings&, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
 				const auto* poses = ChosenPosesOf(a_frame, a_recording);
-				if (!poses || (poses->deforms.empty() && poses->checkRegion == ~0u && poses->weighings.empty()))
+				if (!poses || (poses->deforms.empty() && poses->builds.empty() && poses->checkRegion == ~0u && poses->weighings.empty()))
 					return;
-				const auto dispatch = [&](const DeformJob& a_job) { Draws::RecordDispatch(a_recording, *a_frame.state->deform, a_job, (a_job.vertexCount + kInstanceGroup - 1) / kInstanceGroup); };
+				// Bound once: D3D12 takes about a microsecond for each layout and pipeline that is set, which is longer than most of these jobs. This
+				// function records the whole pass, and neither push constants nor barriers change what is bound.
+				auto& commands = a_recording.Commands();
+				const auto& program = *a_frame.state->deform;
+				commands.BindLayout(program.layout->GetHandle());
+				commands.BindPipeline(program.Pipeline(a_recording));
+				const auto dispatch = [&](const DeformJob& a_job) {
+					commands.PushConstants(rhi::ShaderStage::Compute, 0, 0, 0, sizeof(a_job) / 4, reinterpret_cast<const std::uint32_t*>(&a_job));
+					commands.Dispatch((a_job.vertexCount + kInstanceGroup - 1) / kInstanceGroup, 1, 1);
+				};
 				// The last frame's traces read what this one writes.
 				Barrier(a_recording.Commands());
 				if (!poses->weighings.empty()) {

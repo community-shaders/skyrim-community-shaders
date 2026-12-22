@@ -35,9 +35,9 @@ namespace DCLF::Features::RayScene
 		std::uint32_t dropEvery = 0;  // likewise: the address of every Nth geometry stays 0
 		std::array<float, 3> eye{};
 		TreeWind::Wind wind;
-		bool otherWind = false;          // a test's: the wind of another moment
+		bool otherWind = false;                   // a test's: the wind of another moment
 		bool poseAll = false, keepPoses = false;  // tests' (PoseRun)
-		std::array<float, 4> lowered{};  // the loaded cells' centre and half extents, which LOD land is lowered in
+		std::array<float, 4> lowered{};           // the loaded cells' centre and half extents, which LOD land is lowered in
 	};
 
 	/**
@@ -90,7 +90,9 @@ namespace DCLF::Features::RayScene
 			Structure structure;
 			RenderGraph::BufferRef positionsRef;
 			std::uint64_t buildScratch = 0, updateScratch = 0;
-			std::vector<PartRow> parts;           // as they were last sent
+			std::vector<PartRow> parts;             // as they were last sent
+			std::shared_ptr<const Skin> partsSkin;  // what they were made from, and where its positions were
+			RenderGraph::BufferRef partsPositions;
 			std::shared_ptr<const Run> evidence;  // the run whose build is waited for
 			bool proven = false;                  // one was finished
 			std::shared_ptr<BodyPose> pose;       // made with the structure
@@ -117,10 +119,10 @@ namespace DCLF::Features::RayScene
 		Arena structures, positions;
 		std::map<std::uint32_t, Body> bodies;  // by geometry index
 		bool rigidTrees = false;
-		const Body* waiting = nullptr;         // the nearest one the last Plan found no room for
-		BodyCensus census;                     // of the last Plan
-		std::shared_ptr<const PoseRun> poses;  // likewise
-		mutable bool late = false;             // the last answer of Late
+		const Body* waiting = nullptr;                    // the nearest one the last Plan found no room for
+		BodyCensus census;                                // of the last Plan
+		std::shared_ptr<const PoseRun> poses;             // likewise
+		mutable bool late = false;                        // the last answer of Late
 		std::deque<std::shared_ptr<const Run>> weighing;  // the runs that weigh skins, oldest first
 	};
 }

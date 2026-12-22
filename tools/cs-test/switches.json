@@ -817,6 +817,16 @@
 			"description": "the most clusters of grass in the ray scene, the nearest first (default 32768)"
 		},
 		{
+			"name": "CS_DCLF_RAY_SCENE_POSED_TRIANGLES",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "other",
+			"family": "dclf",
+			"description": "the most triangles of deformed objects the ray scene poses in a frame; the rest wait, those that look small first (default 4000000)"
+		},
+		{
 			"name": "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY",
 			"key": "",
 			"type": "string",
