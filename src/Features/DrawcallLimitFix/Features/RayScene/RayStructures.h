@@ -42,7 +42,8 @@ namespace DCLF::Features::RayScene
 		std::uint32_t topIndex = 0;          // the top level structure's descriptor
 		std::uint32_t objectsIndex = 0;      // the ObjectRows' descriptor
 		std::uint32_t movingInstances = 0;   // placed elsewhere than a frame ago
-		std::uint32_t pad[5] = {};
+		std::uint32_t rangesIndex = 0;       // RayScene::Ranges' descriptor
+		std::uint32_t pad[4] = {};
 	};
 	static_assert(sizeof(FrameRow) == 64);
 
@@ -54,7 +55,8 @@ namespace DCLF::Features::RayScene
 		std::uint32_t texture = 0, sampler = 0;
 		float texcoord[4] = {};
 		float alphaRef = 0.0f;
-		std::uint32_t geometry = 0, material = 0, pad = 0;
+		std::uint32_t geometry = 0, material = 0;
+		std::uint32_t ranges = 0;  // MeshRow::ranges
 	};
 	static_assert(sizeof(ObjectRow) == 64);
 
@@ -65,19 +67,27 @@ namespace DCLF::Features::RayScene
 	inline constexpr std::uint64_t kScratchBytes = 32ull << 20;
 	inline constexpr std::uint32_t kAddressBytes = 8;
 	inline constexpr std::uint32_t kSizeBytes = 8;
-	inline constexpr std::uint32_t kUploadRegionBytes = (kMaxBuilds + kMaxCompactions) * kAddressBytes;
+	inline constexpr std::uint32_t kMaxBatchRanges = kMaxGeometryRanges;                              // of a batch's builds with several
+	inline constexpr std::uint32_t kUploadRangesAt = (kMaxBuilds + kMaxCompactions) * kAddressBytes;  // their first indices, after the addresses
+	inline constexpr std::uint32_t kUploadRegionBytes = kUploadRangesAt + kMaxBatchRanges * 4;
 	inline constexpr std::uint32_t kReadbackBytes = sizeof(FrameRow) + kMaxBuilds * kSizeBytes;
 
 	/** @brief One acceleration structure build as a pass records it. */
 	struct BuildRecord
 	{
 		rhi::AccelerationStructureHandle structure;
-		rhi::RayTracingTriangleGeometryDesc triangles;
+		std::uint32_t firstGeometry = 0, geometryCount = 0;  // in Run::geometries: a geometry per range
 		std::uint64_t scratchOffset = 0, scratchBytes = 0;
 	};
 	struct CompactionRecord
 	{
 		rhi::AccelerationStructureHandle from, to;
+	};
+
+	/** @brief A copy of a geometry's first indices into RayScene::Ranges, in 32-bit words. */
+	struct RangeRecord
+	{
+		std::uint32_t from = 0, to = 0, count = 0;  // from: in the upload region's ranges
 	};
 
 	/** @brief What one run of the depth epoch does. Its handles stay valid until the run's execution retires. */
@@ -93,11 +103,15 @@ namespace DCLF::Features::RayScene
 		std::uint64_t topScratchBytes = 0;
 		RenderGraph::BufferRef materialRows, animatedRows;  // the installed material rows, and the frame's copy of the animated ones
 		std::uint32_t animatedCount = 0;
-		std::uint32_t testFlags = 0;  // kTest*, as RayInstancesCS.hlsl has them
+		std::uint32_t testFlags = 0;                            // kTest*, as RayInstancesCS.hlsl has them
+		std::uint32_t fadeRootsIndex = 0, fadeStatesIndex = 0;  // the roots' rows, and their states as the last frame left them. 0: none.
+		std::array<float, 4> fadeEye{};                         // the camera fades are measured from, and its LOD factor
 
 		std::uint32_t region = ~0u;  // the batch's readback and upload region, or ~0 without a batch
 		std::vector<CompactionRecord> compactions;
 		std::vector<BuildRecord> builds;
+		std::vector<rhi::RayTracingGeometryDesc> geometries;  // of the builds
+		std::vector<RangeRecord> ranges;
 		std::vector<std::uint32_t> addressIndices;  // the geometry each of the upload region's addresses is for
 
 		mutable std::atomic<bool> recorded{ false };  // the top level build was recorded, so the run's work is submitted whole
@@ -128,6 +142,7 @@ namespace DCLF::Features::RayScene
 		Draws::Versioned topScratch;                 // its build's. AMD's D3D12 driver wants nearly as much as the structure
 		std::shared_ptr<org::Buffer> addresses;      // uint2 per geometry: its structure's address, or 0
 		std::shared_ptr<org::Buffer> meshes;         // MeshRow per geometry
+		std::shared_ptr<org::Buffer> ranges;         // the first index of each range of the geometries that have several
 		std::shared_ptr<org::Buffer> scratch;        // the bottom level builds'
 		std::shared_ptr<org::Buffer> buildPage;      // where structures are built, until they are compacted
 		std::shared_ptr<org::Buffer> sizes;          // the compacted sizes a batch's builds report
@@ -154,8 +169,10 @@ namespace DCLF::Features::RayScene
 	/** @brief Install. The build, instance, top level and readback passes. */
 	void RegisterPasses(Api::InstallContext& a_context);
 
-	/** @brief The build inputs of a bottom level structure over a_geometry. */
-	rhi::AccelerationStructureBuildInputs BottomInputs(rhi::RayTracingGeometryDesc& a_geometry);
+	/** @brief The build inputs of a bottom level structure over a_geometries. */
+	rhi::AccelerationStructureBuildInputs BottomInputs(rhi::Span<rhi::RayTracingGeometryDesc> a_geometries);
+	/** @brief Appends the triangles of each of a_ranges. */
+	void AppendTriangles(std::vector<rhi::RayTracingGeometryDesc>& a_out, const GeometryKey& a_key, const std::vector<IndexRange>& a_ranges, const GeometryInputs& a_inputs);
 	/** @brief Of the top level structure over a_count instances in a_instances. */
 	rhi::AccelerationStructureBuildInputs TopInputs(rhi::RayTracingGeometryDesc& a_geometry, rhi::ResourceHandle a_instances, std::uint32_t a_count);
 
@@ -169,6 +186,12 @@ namespace DCLF::Features::RayScene
 		std::uint64_t builtBytes = 0, compactedBytes = 0;  // of the structures that are Ready
 		std::uint64_t arenaUsed = 0, arenaBytes = 0, buildUsed = 0;
 		std::uint32_t releasing = 0;
+		std::uint32_t objectLods = 0, severalRanges = 0;  // structures of object LOD shapes, and those of several ranges
+		std::uint64_t objectLodBytes = 0;                 // compacted, of the ones that are Ready
+		std::uint32_t standIns = 0;                       // objects still drawn with the ranges they had before
+		std::uint32_t rangeChanges = 0;                   // Scene::rangeChanges
+		std::uint64_t standInFrames = 0;                  // stand-ins since the world began, by the runs they were in
+		std::uint64_t uncoveredFrames = 0;                // likewise: ranges changed, and neither mesh had a structure
 		std::array<std::uint32_t, static_cast<std::size_t>(Refusal::Count)> verdicts{};
 	};
 	Census TakeCensus();
@@ -182,7 +205,7 @@ namespace DCLF::Features::RayScene
 	inline constexpr std::uint32_t kAgreementWords = kAgreementCounters + kAgreementSamples * kAgreementSampleWords;
 	/** @brief Install. The agreement pass, in a schedule that has it only with the checks on. */
 	void RegisterAgreement(Api::InstallContext& a_context);
-	/** @brief Render thread. A test command's "static", "movers" or "budget", each with an optional ":<least match share in percent>". */
+	/** @brief Render thread. A test command's "static", "movers", "walk" or "budget", each with an optional ":<least match share in percent>". */
 	bool AskVerify(const std::string& a_arg, std::string& a_error);
 	bool VerifyAnswered();
 }

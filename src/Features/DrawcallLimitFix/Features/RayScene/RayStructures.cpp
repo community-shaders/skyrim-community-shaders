@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "SceneRenderer/Extensions/Commits.h"
 #include "SceneRenderer/Extensions/PassContext.h"
+#include "SceneRenderer/Extensions/RootStates.h"
 #include "SceneRenderer/Extensions/SceneResources.h"
 #include "SceneRenderer/Gpu/FrameValues.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
@@ -57,9 +58,9 @@ namespace DCLF::Features::RayScene
 		constexpr float kMeasureStep = 1024.0f;
 		constexpr auto kBottomFlags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowCompaction | rhi::RTASBuild_PreferFastTrace);
 
-		Api::SceneResourcesId resourcesId;                                               // install
-		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch;  // install
-		constexpr std::uint32_t kTestSkipAlpha = 1u << 0, kTestLateMovers = 1u << 1;     // as RayInstancesCS.hlsl has them
+		Api::SceneResourcesId resourcesId;                                                                      // install
+		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch, skipFadesSwitch;        // install
+		constexpr std::uint32_t kTestSkipAlpha = 1u << 0, kTestLateMovers = 1u << 1, kTestSkipFades = 1u << 2;  // as RayInstancesCS.hlsl has them
 
 		struct Structure
 		{
@@ -87,6 +88,8 @@ namespace DCLF::Features::RayScene
 			std::uint64_t builtBytes = 0, compactedBytes = 0;
 			float distance = FLT_MAX;  // from the eye to the nearest object with it, as last measured
 			std::uint32_t slot = 0;    // that object's
+			bool replacing = false;    // an object has a stand-in until this is built
+			bool standIn = false;      // an object's stand-in
 		};
 
 		struct Batch
@@ -168,7 +171,11 @@ namespace DCLF::Features::RayScene
 			std::shared_ptr<std::atomic<std::uint32_t>> completed = std::make_shared<std::atomic<std::uint32_t>>(0u);
 			std::uint32_t addressesUsed = 0;  // indices whose address may not be 0
 			org::services::FilledVersion rowsFilled;
-			std::shared_ptr<const Scene> rowsScene;                   // what the rows and the meshes buffer hold
+			std::shared_ptr<const Scene> rowsScene;                   // the scene the rows and the meshes buffer hold
+			std::shared_ptr<const std::vector<SlotRow>> rowsSent;     // the rows it holds: the scene's, or a copy with stand-ins
+			std::uint32_t rowsStandIns = 0;                           // the stand-ins in them
+			std::uint64_t standInFrames = 0;                          // of this world: stand-ins by the runs they were in
+			std::uint64_t uncoveredFrames = 0;                        // likewise, objects whose ranges changed and that had no structure at all
 			std::shared_ptr<Execution> last;                          // the newest run's. The next commit lets go of it (KeepForFrame)
 			std::uint32_t runStep = ~0u;                              // the scene step of the newest run
 			std::unique_ptr<GraphResources::StructuredBuffer> frame;  // RayScene::Frame. Made once.
@@ -297,6 +304,7 @@ namespace DCLF::Features::RayScene
 			made->topScratch = bufferFor("RayScene::TlasScratch", &rhi::AccelerationStructurePrebuildInfo::scratchDataSizeInBytes, false);
 			made->addresses = a_setup.StructuredBuffer(kMaxGeometries, kAddressBytes, "RayScene::Addresses");
 			made->meshes = a_setup.StructuredBuffer(kMaxGeometries, sizeof(MeshRow), "RayScene::Meshes");
+			made->ranges = a_setup.StructuredBuffer(kMaxRanges, 4, "RayScene::Ranges");
 			made->scratch = MakeBuffer("RayScene::Scratch", kScratchBytes, rhi::HeapType::DeviceLocal, true);
 			made->buildPage = MakeBuffer("RayScene::BuildPage", BuildPageBytes(), rhi::HeapType::DeviceLocal, true, true);
 			made->sizes = a_setup.StructuredBuffer(kMaxBuilds, kSizeBytes, "RayScene::Sizes", true);
@@ -315,7 +323,7 @@ namespace DCLF::Features::RayScene
 		void RegisterGraph(const Api::SceneResourcesGraph& a_graph)
 		{
 			const auto& made = a_graph.State<Resources>();
-			for (const auto& buffer : { made.addresses, made.meshes, made.scratch, made.buildPage, made.sizes, made.addressUpload, made.agreement })
+			for (const auto& buffer : { made.addresses, made.meshes, made.ranges, made.scratch, made.buildPage, made.sizes, made.addressUpload, made.agreement })
 				if (buffer)
 					Draws::Register(a_graph.graph, org::ResourceIdentifier(buffer->GetName()), buffer);
 			Draws::Register(a_graph.graph, org::ResourceIdentifier(made.frame->GetName()), made.frame);
@@ -332,23 +340,6 @@ namespace DCLF::Features::RayScene
 		{
 			return static_cast<std::uint32_t>(std::min({ Draws::NamedUnits(a_adopted, a_resources.rows), Draws::NamedUnits(a_adopted, a_resources.objects),
 				Draws::NamedUnits(a_adopted, a_resources.instances), Draws::NamedUnits(a_adopted, a_resources.top), Draws::NamedUnits(a_adopted, a_resources.topScratch) }));
-		}
-
-		rhi::RayTracingGeometryDesc TrianglesOf(const GeometryKey& a_key, const GeometryInputs& a_inputs)
-		{
-			rhi::RayTracingGeometryDesc geometry{};
-			geometry.type = rhi::RayTracingGeometryType::Triangles;
-			geometry.flags = rhi::RTGeometry_Opaque;
-			auto& triangles = geometry.triangles;
-			triangles.vertexBuffer = { a_inputs.vertices->Resource()->GetAPIResource().GetHandle(), a_inputs.vertices->Offset(), std::uint64_t(a_key.vertexCount) * a_key.vertexStride };
-			triangles.vertexStride = a_key.vertexStride;
-			triangles.vertexFormat = rhi::Format::R32G32B32_Float;
-			triangles.vertexCount = a_key.vertexCount;
-			triangles.indexBuffer = { a_inputs.indices->Resource()->GetAPIResource().GetHandle(), a_inputs.indices->Offset() + std::uint64_t(a_key.firstIndex) * 2,
-				std::uint64_t(a_key.indexCount) * 2 };
-			triangles.indexFormat = rhi::Format::R16_UInt;
-			triangles.indexCount = a_key.indexCount;
-			return geometry;
 		}
 
 		bool MakeStructure(rhi::Device a_device, Structure& a_out, std::uint64_t a_bytes, const char* a_name)
@@ -370,6 +361,7 @@ namespace DCLF::Features::RayScene
 		{
 			a_entry.state = State::Refused;
 			a_entry.inputs.reset();
+			a_entry.geometry->available.store(true, std::memory_order_release);
 			const auto& key = a_entry.geometry->key;
 			logger::error("[RayScene] refused build: {} ({} indices, {} vertices of {} bytes)", a_why, key.indexCount, key.vertexCount, key.vertexStride);
 		}
@@ -393,6 +385,21 @@ namespace DCLF::Features::RayScene
 					++i;
 				a_commit.uploads(a_resources.addresses, kZeros.data(), (i - first) * kAddressBytes, std::uint64_t(a_indices[first]) * kAddressBytes);
 			}
+		}
+
+		void SortByDistance(const World& a_world, std::vector<std::uint32_t>& a_indices)
+		{
+			std::sort(a_indices.begin(), a_indices.end(), [&](std::uint32_t a_left, std::uint32_t a_right) {
+				const float left = a_world.entries[a_left].distance, right = a_world.entries[a_right].distance;
+				return left != right ? left < right : a_left < a_right;
+			});
+		}
+
+		/** @brief The order the waiting geometries are built in: those an object has a stand-in for, then the nearest. */
+		void SortPending(World& a_world)
+		{
+			SortByDistance(a_world, a_world.pending);
+			std::stable_partition(a_world.pending.begin(), a_world.pending.end(), [&](std::uint32_t a_index) { return a_world.entries[a_index].replacing; });
 		}
 
 		/** @brief Follows the adopted scene: new geometries wait for a build, and those that left are released once this run replaced them. */
@@ -440,6 +447,13 @@ namespace DCLF::Features::RayScene
 			}
 			if (!release.structures.empty())
 				a_world.releases.push_back(std::move(release));
+			for (auto& entry : a_world.entries)
+				entry.replacing = entry.standIn = false;
+			for (const auto& standIn : a_world.scene->standIns) {
+				a_world.entries[standIn.geometry].standIn = true;
+				a_world.entries[(a_world.scene->rows[standIn.slot].geometry & kRowGeometryMask) - 1].replacing = true;
+			}
+			SortPending(a_world);
 			// Objects that came or went change how near a mesh is, even one that was there before.
 			if (came || !a_world.pending.empty())
 				AskMeasure(a_world);
@@ -485,6 +499,7 @@ namespace DCLF::Features::RayScene
 					if (!ran) {
 						FreeStructure(a_world, entry->current);
 						entry->state = State::Pending;
+						entry->geometry->available.store(false, std::memory_order_release);
 						a_world.pending.push_back(batch->builds[i].index);
 						again = true;
 						continue;
@@ -522,14 +537,6 @@ namespace DCLF::Features::RayScene
 			}
 		}
 
-		void SortByDistance(const World& a_world, std::vector<std::uint32_t>& a_indices)
-		{
-			std::sort(a_indices.begin(), a_indices.end(), [&](std::uint32_t a_left, std::uint32_t a_right) {
-				const float left = a_world.entries[a_left].distance, right = a_world.entries[a_right].distance;
-				return left != right ? left < right : a_left < a_right;
-			});
-		}
-
 		/** @brief Finds how near the eye every geometry's nearest object is, once the bounds asked for are here, and sorts the waiting ones by it. */
 		void Measure(World& a_world, const RE::NiPoint3& a_eye)
 		{
@@ -563,7 +570,7 @@ namespace DCLF::Features::RayScene
 					entry.slot = static_cast<std::uint32_t>(slot);
 				}
 			}
-			SortByDistance(a_world, a_world.pending);
+			SortPending(a_world);
 		}
 
 		/**
@@ -583,7 +590,7 @@ namespace DCLF::Features::RayScene
 			std::vector<std::uint32_t> evicted;
 			std::vector<std::uint32_t> compacted;  // nearest first, like the others
 			for (std::uint32_t i = 0; i < a_world.entries.size(); ++i)
-				if (const auto& entry = a_world.entries[i]; entry.state == State::Ready && entry.distance > a_world.entries[a_unfit.front()].distance)
+				if (const auto& entry = a_world.entries[i]; entry.state == State::Ready && !entry.standIn && entry.distance > a_world.entries[a_unfit.front()].distance)
 					compacted.push_back(i);
 			SortByDistance(a_world, compacted);
 			std::size_t served = 0;
@@ -600,6 +607,11 @@ namespace DCLF::Features::RayScene
 			}
 			std::size_t last = a_unfit.size();
 			for (const std::uint32_t index : a_world.pending) {
+				if (a_world.entries[index].replacing)
+					continue;
+				// A stand-in goes with its object's new geometry, not to make room.
+				while (last > served && a_world.entries[a_unfit[last - 1]].standIn)
+					--last;
 				if (!a_buildPageFull || last == served || a_world.entries[a_unfit[last - 1]].distance <= a_world.entries[index].distance)
 					break;
 				evicted.push_back(a_unfit[--last]);
@@ -612,10 +624,11 @@ namespace DCLF::Features::RayScene
 				auto& entry = a_world.entries[index];
 				release.structures.push_back(std::exchange(entry.current, {}));
 				entry.state = State::Pending;
+				entry.geometry->available.store(false, std::memory_order_release);
 				a_world.pending.push_back(index);
 			}
 			std::erase_if(a_world.uncompacted, [&](std::uint32_t a_index) { return a_world.entries[a_index].state != State::Built; });
-			SortByDistance(a_world, a_world.pending);
+			SortPending(a_world);
 			ClearAddresses(a_commit, a_resources, evicted);
 			a_world.releases.push_back(std::move(release));
 			a_world.evicted = g.stamp;
@@ -624,7 +637,8 @@ namespace DCLF::Features::RayScene
 		/** @brief The ranges of a geometry whose structure was taken away, from the nearest object that has it. */
 		std::shared_ptr<const GeometryInputs> InputsOf(const SceneTables& a_tables, const Entry& a_entry)
 		{
-			if (a_entry.slot >= a_tables.objects.size() || !IsLive(a_tables, a_entry.slot) || KeyOf(a_tables, a_entry.slot) != a_entry.geometry->key)
+			std::vector<IndexRange> ranges;
+			if (a_entry.slot >= a_tables.objects.size() || !IsLive(a_tables, a_entry.slot) || KeyOf(a_tables, a_entry.slot, ranges) != a_entry.geometry->key)
 				return nullptr;
 			const auto& import = a_tables.geometryImports[a_tables.objects[a_entry.slot].geometryIndex];
 			return std::make_shared<const GeometryInputs>(GpuResources::RangeOf(import.vertexOwner), GpuResources::RangeOf(import.indexOwner));
@@ -642,6 +656,7 @@ namespace DCLF::Features::RayScene
 			auto device = a_resources.device;
 			Batch batch;
 			std::vector<std::uint64_t> addresses;
+			std::vector<std::uint32_t> rangeStarts;
 			const std::uint32_t dropEvery = DropEvery();
 			const auto write = [&](std::uint32_t a_index, std::uint64_t a_address) {
 				a_run.addressIndices.push_back(a_index);
@@ -672,49 +687,68 @@ namespace DCLF::Features::RayScene
 			std::uint64_t scratch = 0;
 			std::uint32_t triangles = 0;
 			std::size_t taken = 0;
-			if (a_world.measured == a_world.measureAsked)
-				for (; taken < a_world.pending.size() && batch.builds.size() < kMaxBuilds; ++taken) {
-					const std::uint32_t index = a_world.pending[taken];
-					auto& entry = a_world.entries[index];
-					const auto& key = entry.geometry->key;
-					if (triangles && triangles + key.indexCount / 3 > kBatchTriangles)
-						break;
-					if (!entry.inputs && !(entry.inputs = InputsOf(a_commit.tables, entry))) {
-						Refuse(entry, "its inputs are gone");
-						continue;
-					}
-					if (key.vertexStride < 12 || key.vertexStride % 4) {
-						Refuse(entry, "its stride cannot hold positions");
-						continue;
-					}
-					auto geometry = TrianglesOf(key, *entry.inputs);
-					rhi::AccelerationStructurePrebuildInfo sizes{};
-					if (!rhi::IsOk(device.GetAccelerationStructurePrebuildInfo(BottomInputs(geometry), sizes)) || !sizes.resultDataMaxSizeInBytes) {
-						Refuse(entry, "the driver gives no size for it");
-						continue;
-					}
-					if (sizes.resultDataMaxSizeInBytes > a_resources.buildPage->GetSize() || sizes.scratchDataSizeInBytes > kScratchBytes) {
-						Refuse(entry, "it is larger than the build page or the scratch memory");
-						continue;
-					}
-					const std::uint64_t scratchBytes = (sizes.scratchDataSizeInBytes + a_resources.scratchAlignment - 1) & ~(a_resources.scratchAlignment - 1);
-					if (scratch + scratchBytes > kScratchBytes)
-						break;
-					entry.current.place = a_world.buildArena.Allocate(sizes.resultDataMaxSizeInBytes);
-					if (!entry.current.place)
-						break;
-					entry.builtBytes = sizes.resultDataMaxSizeInBytes;
-					if (!MakeStructure(device, entry.current, sizes.resultDataMaxSizeInBytes, "RayScene::Blas (built)"))
-						::RenderGraph::Fatal(kOwner, "a structure could not be made");
-					a_run.builds.push_back({ entry.current.structure->GetHandle(), geometry.triangles, scratch, scratchBytes });
-					write(index, entry.current.address);
-					batch.builds.push_back({ index, entry.geometry, entry.inputs });
-					a_inputs.push_back(entry.inputs);
-					entry.state = State::Building;
-					scratch += scratchBytes;
-					triangles += key.indexCount / 3;
+			bool demoted = false;
+			// Without the distances only those that replace a stand-in go. They are first, and their object is there already.
+			const bool measured = a_world.measured == a_world.measureAsked;
+			for (; taken < a_world.pending.size() && batch.builds.size() < kMaxBuilds; ++taken) {
+				const std::uint32_t index = a_world.pending[taken];
+				auto& entry = a_world.entries[index];
+				const auto& key = entry.geometry->key;
+				const auto& ranges = entry.geometry->ranges;
+				if (!measured && !entry.replacing)
+					break;
+				if (triangles && triangles + key.indexCount / 3 > kBatchTriangles)
+					break;
+				if (ranges.size() > 1 && rangeStarts.size() + ranges.size() > kMaxBatchRanges)
+					break;
+				if (!entry.inputs && !(entry.inputs = InputsOf(a_commit.tables, entry))) {
+					Refuse(entry, "its inputs are gone");
+					continue;
 				}
+				if (key.vertexStride < 12 || key.vertexStride % 4) {
+					Refuse(entry, "its stride cannot hold positions");
+					continue;
+				}
+				const auto firstGeometry = static_cast<std::uint32_t>(a_run.geometries.size());
+				AppendTriangles(a_run.geometries, key, ranges, *entry.inputs);
+				const auto geometryCount = static_cast<std::uint32_t>(a_run.geometries.size()) - firstGeometry;
+				rhi::AccelerationStructurePrebuildInfo sizes{};
+				const bool sized = rhi::IsOk(device.GetAccelerationStructurePrebuildInfo(BottomInputs({ a_run.geometries.data() + firstGeometry, geometryCount }), sizes)) && sizes.resultDataMaxSizeInBytes;
+				const bool fits = sized && sizes.resultDataMaxSizeInBytes <= a_resources.buildPage->GetSize() && sizes.scratchDataSizeInBytes <= kScratchBytes;
+				const std::uint64_t scratchBytes = (sizes.scratchDataSizeInBytes + a_resources.scratchAlignment - 1) & ~(a_resources.scratchAlignment - 1);
+				const bool room = fits && scratch + scratchBytes <= kScratchBytes;
+				if (room)
+					entry.current.place = a_world.buildArena.Allocate(sizes.resultDataMaxSizeInBytes);
+				if (!entry.current.place) {
+					a_run.geometries.resize(firstGeometry);
+					if (fits) {
+						// Its object has the stand-in, so it does not hold up nearer ones that have nothing. They may be given room.
+						demoted = std::exchange(entry.replacing, false);
+						break;
+					}
+					Refuse(entry, sized ? "it is larger than the build page or the scratch memory" : "the driver gives no size for it");
+					continue;
+				}
+				entry.builtBytes = sizes.resultDataMaxSizeInBytes;
+				if (!MakeStructure(device, entry.current, sizes.resultDataMaxSizeInBytes, "RayScene::Blas (built)"))
+					::RenderGraph::Fatal(kOwner, "a structure could not be made");
+				a_run.builds.push_back({ entry.current.structure->GetHandle(), firstGeometry, geometryCount, scratch, scratchBytes });
+				if (ranges.size() > 1) {
+					a_run.ranges.push_back({ static_cast<std::uint32_t>(rangeStarts.size()), entry.geometry->rangeTable - 1, geometryCount });
+					for (const auto& range : ranges)
+						rangeStarts.push_back(range.first);
+				}
+				write(index, entry.current.address);
+				batch.builds.push_back({ index, entry.geometry, entry.inputs });
+				a_inputs.push_back(entry.inputs);
+				entry.state = State::Building;
+				entry.geometry->available.store(true, std::memory_order_release);
+				scratch += scratchBytes;
+				triangles += key.indexCount / 3;
+			}
 			a_world.pending.erase(a_world.pending.begin(), a_world.pending.begin() + static_cast<std::ptrdiff_t>(taken));
+			if (demoted)
+				SortPending(a_world);
 			MakeRoom(a_commit, a_resources, a_world, unfit, batch.builds.empty());
 			if (a_run.addressIndices.empty())
 				return;
@@ -728,7 +762,9 @@ namespace DCLF::Features::RayScene
 				::RenderGraph::Fatal(kOwner, "the address upload buffer could not be mapped");
 			const std::uint64_t offset = std::uint64_t(a_run.region) * kUploadRegionBytes;
 			std::memcpy(static_cast<std::byte*>(mapped) + offset, addresses.data(), addresses.size() * kAddressBytes);
-			upload.Unmap(offset, addresses.size() * kAddressBytes);
+			if (!rangeStarts.empty())
+				std::memcpy(static_cast<std::byte*>(mapped) + offset + kUploadRangesAt, rangeStarts.data(), rangeStarts.size() * 4);
+			upload.Unmap(offset, kUploadRegionBytes);
 			a_batch = std::move(batch);
 		}
 
@@ -749,18 +785,45 @@ namespace DCLF::Features::RayScene
 			});
 		}
 
-		/** @brief Brings the rows and the meshes buffer to the adopted scene. */
-		void UploadRows(const Api::CommitContext& a_commit, const Resources& a_resources, const std::shared_ptr<const Scene>& a_scene, std::uint32_t a_slots)
+		/**
+		 * @brief Brings the rows and the meshes buffer to the adopted scene. An object whose new geometry has no structure in this run
+		 * yet keeps the row of its stand-in, so it is never without one while its ranges change.
+		 */
+		void UploadRows(const Api::CommitContext& a_commit, const Resources& a_resources, const World& a_world, std::uint32_t a_slots)
 		{
+			const auto& scene = a_world.scene;
+			std::vector<StandIn> standIns;
+			for (const auto& standIn : scene->standIns) {
+				const auto& successor = a_world.entries[(scene->rows[standIn.slot].geometry & kRowGeometryMask) - 1];
+				const auto state = a_world.entries[standIn.geometry].state;
+				if (successor.state != State::Pending)
+					continue;
+				if (state != State::Pending && state != State::Refused)
+					standIns.push_back(standIn);
+				else
+					++g.uncoveredFrames;
+			}
 			const auto& version = a_commit.adopted.Of(a_resources.rows);
 			const bool whole = !g.rowsFilled.Holds(version) || !g.rowsScene;
-			if (!whole && g.rowsScene == a_scene)
+			if (!whole && g.rowsScene == scene && standIns.empty() && !g.rowsStandIns)
 				return;
-			SendRows(a_commit, a_resources.rows, a_scene->rows, whole ? nullptr : &g.rowsScene->rows, std::min<std::uint32_t>(a_slots, static_cast<std::uint32_t>(a_scene->rows.size())));
-			if (!a_scene->meshes.empty())
-				SendRows(a_commit, a_resources.meshes, a_scene->meshes, g.rowsScene ? &g.rowsScene->meshes : nullptr, static_cast<std::uint32_t>(a_scene->meshes.size()));
+			std::shared_ptr<const std::vector<SlotRow>> rows(scene, &scene->rows);
+			if (!standIns.empty()) {
+				auto replaced = std::make_shared<std::vector<SlotRow>>(scene->rows);
+				for (const auto& standIn : standIns) {
+					auto& row = (*replaced)[standIn.slot];
+					row.geometry = (row.geometry & ~kRowGeometryMask) | (standIn.geometry + 1);
+				}
+				rows = std::move(replaced);
+			}
+			SendRows(a_commit, a_resources.rows, *rows, whole ? nullptr : g.rowsSent.get(), std::min<std::uint32_t>(a_slots, static_cast<std::uint32_t>(rows->size())));
+			if (!scene->meshes.empty() && g.rowsScene != scene)
+				SendRows(a_commit, a_resources.meshes, scene->meshes, g.rowsScene ? &g.rowsScene->meshes : nullptr, static_cast<std::uint32_t>(scene->meshes.size()));
 			g.rowsFilled.Filled(version);
-			g.rowsScene = a_scene;
+			g.rowsScene = scene;
+			g.rowsSent = std::move(rows);
+			g.rowsStandIns = static_cast<std::uint32_t>(standIns.size());
+			g.standInFrames += standIns.size();
 		}
 
 		/** @brief The top level structure over the adopted storage. A new version of the storage, made as the scene grows, gets a new one. */
@@ -859,7 +922,6 @@ namespace DCLF::Features::RayScene
 			const auto eye = ::Snapshot::FrameCamera::DrawnEye();
 			Measure(world, eye);
 			TakeTop(a_commit, *resources, slots);
-			UploadRows(a_commit, *resources, world.scene, slots);
 			KeepForFrame();
 
 			auto run = std::make_shared<Run>();
@@ -880,9 +942,18 @@ namespace DCLF::Features::RayScene
 			const auto animated = Draws::PassAnimatedRows();
 			run->animatedRows = animated.ref;
 			run->animatedCount = animated.ref ? animated.count : 0;
-			run->testFlags = (SwitchEnabled(skipAlphaSwitch) ? kTestSkipAlpha : 0) | (SwitchEnabled(lateMoversSwitch) ? kTestLateMovers : 0);
+			run->testFlags = (SwitchEnabled(skipAlphaSwitch) ? kTestSkipAlpha : 0) | (SwitchEnabled(lateMoversSwitch) ? kTestLateMovers : 0) | (SwitchEnabled(skipFadesSwitch) ? kTestSkipFades : 0);
+			// As the depth pass culls: by what the last frame decided for the roots it had in view (RayInstancesCS.hlsl).
+			if (Draws::RootRowsCurrent(a_commit.scene)) {
+				run->fadeRootsIndex = Draws::CullBindingIndex(Api::CullBindingSlot::RootRows, a_commit.scene, a_commit.frame, a_commit.adopted);
+				run->fadeStatesIndex = Draws::CullBindingIndex(Api::CullBindingSlot::RootStates, a_commit.scene, a_commit.frame, a_commit.adopted);
+			}
+			float fadeEye[4], treeHeight[2];
+			Extensions::RootStatesLatchGlobals(fadeEye, treeHeight);
+			std::copy_n(fadeEye, 4, run->fadeEye.begin());
 			std::optional<Batch> batch;
 			Pick(a_commit, *resources, world, *run, execution->inputs, batch);
+			UploadRows(a_commit, *resources, world, slots);
 			if (batch) {
 				batch->run = run;
 				world.batches[run->region] = std::move(batch);
@@ -917,6 +988,9 @@ namespace DCLF::Features::RayScene
 		{
 			g.adopted.reset();
 			g.rowsScene.reset();
+			g.rowsSent.reset();
+			g.rowsStandIns = 0;
+			g.standInFrames = g.uncoveredFrames = 0;
 			g.rowsFilled = {};
 			g.agreement = {};
 			g.runStep = ~0u;
@@ -946,13 +1020,29 @@ namespace DCLF::Features::RayScene
 			.order = H::EndOrder::IndirectDraws });
 	}
 
-	rhi::AccelerationStructureBuildInputs BottomInputs(rhi::RayTracingGeometryDesc& a_geometry)
+	void AppendTriangles(std::vector<rhi::RayTracingGeometryDesc>& a_out, const GeometryKey& a_key, const std::vector<IndexRange>& a_ranges, const GeometryInputs& a_inputs)
 	{
-		using namespace StructureSet;
+		for (const auto& range : a_ranges) {
+			auto& geometry = a_out.emplace_back();
+			geometry.type = rhi::RayTracingGeometryType::Triangles;
+			geometry.flags = rhi::RTGeometry_Opaque;
+			auto& triangles = geometry.triangles;
+			triangles.vertexBuffer = { a_inputs.vertices->Resource()->GetAPIResource().GetHandle(), a_inputs.vertices->Offset(), std::uint64_t(a_key.vertexCount) * a_key.vertexStride };
+			triangles.vertexStride = a_key.vertexStride;
+			triangles.vertexFormat = rhi::Format::R32G32B32_Float;
+			triangles.vertexCount = a_key.vertexCount;
+			triangles.indexBuffer = { a_inputs.indices->Resource()->GetAPIResource().GetHandle(), a_inputs.indices->Offset() + std::uint64_t(range.first) * 2, std::uint64_t(range.count) * 2 };
+			triangles.indexFormat = rhi::Format::R16_UInt;
+			triangles.indexCount = range.count;
+		}
+	}
+
+	rhi::AccelerationStructureBuildInputs BottomInputs(rhi::Span<rhi::RayTracingGeometryDesc> a_geometries)
+	{
 		rhi::AccelerationStructureBuildInputs inputs{};
 		inputs.type = rhi::RayTracingAccelerationStructureType::BottomLevel;
-		inputs.flags = kBottomFlags;
-		inputs.geometries = { &a_geometry, 1 };
+		inputs.flags = StructureSet::kBottomFlags;
+		inputs.geometries = a_geometries;
 		return inputs;
 	}
 
@@ -986,6 +1076,8 @@ namespace DCLF::Features::RayScene
 			if (!entry.geometry)
 				continue;
 			++census.geometries;
+			census.objectLods += entry.geometry->objectLod ? 1 : 0;
+			census.severalRanges += entry.geometry->ranges.size() > 1 ? 1 : 0;
 			switch (entry.state) {
 			case State::Pending:
 				++census.pending;
@@ -1006,11 +1098,17 @@ namespace DCLF::Features::RayScene
 				++census.ready;
 				census.builtBytes += entry.builtBytes;
 				census.compactedBytes += entry.compactedBytes;
+				census.objectLodBytes += entry.geometry->objectLod ? entry.compactedBytes : 0;
 				break;
 			}
 		}
-		if (world.scene)
+		if (world.scene) {
 			census.verdicts = world.scene->verdicts;
+			census.rangeChanges = world.scene->rangeChanges;
+		}
+		census.standIns = g.rowsStandIns;
+		census.standInFrames = g.standInFrames;
+		census.uncoveredFrames = g.uncoveredFrames;
 		census.overBudget = world.overBudget;
 		census.arenaUsed = world.arena.Used();
 		census.arenaBytes = world.arena.Bytes();
@@ -1072,9 +1170,10 @@ namespace DCLF::Features::RayScene
 		StructureSet::shiftAnchorSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR", .kind = Api::SwitchKind::Test, .description = "1: the ray scene's instances are placed one anchor cell off, so its agreement check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_DROP_EVERY" });
 		StructureSet::skipAlphaSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SKIP_ALPHA", .kind = Api::SwitchKind::Test, .description = "1: rays take the ray scene's cutouts as solid, so its agreement check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SHIFT_ANCHOR" });
 		StructureSet::lateMoversSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has moving objects where they were a frame ago, so its movers check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SKIP_ALPHA" });
+		StructureSet::skipFadesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SKIP_FADES", .kind = Api::SwitchKind::Test, .description = "1: objects that faded out stay in the ray scene, so its agreement check must fail where there are some", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS" });
+		RegisterRegistry(a_context, &StructureSet::InstallScene);
 		if (!Wanted())
 			return;
-		RegisterRegistry(a_context, &StructureSet::InstallScene);
 		StructureSet::resourcesId = a_context.RegisterSceneResources({ .name = "ray scene", .setup = &StructureSet::Setup, .registerGraph = &StructureSet::RegisterGraph, .require = &StructureSet::Require });
 		a_context.RegisterCommitHook({ .name = "ray scene", .commit = &StructureSet::Commit });
 	}

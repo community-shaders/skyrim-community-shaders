@@ -24,6 +24,7 @@
 #include "Features/DrawcallLimitFix/Features/Landscape/Landscape.h"
 #include "Features/DrawcallLimitFix/Features/Lod/Lod.h"
 #include "Features/DrawcallLimitFix/Features/OcclusionMaps/OcclusionMaps.h"
+#include "Features/DrawcallLimitFix/Features/RayScene/RayEligibility.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/Reflection.h"
 #include "Features/DrawcallLimitFix/Features/TreeLod/TreeLod.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
@@ -302,6 +303,8 @@ namespace DCLF::Features
 		constexpr std::uint32_t kFeatureObjectBits[] = {
 			Integrations::InteriorSun::kFeaturePane,
 			Integrations::InteriorSun::kFeaturePaneCaster,
+			RayScene::kFeatureFading,
+			RayScene::kFeatureObjectLod,
 		};
 
 		// Every Lighting object flag's record bit. One bit each, none Core's or another's.

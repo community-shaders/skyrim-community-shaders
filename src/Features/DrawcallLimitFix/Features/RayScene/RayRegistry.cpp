@@ -1,14 +1,19 @@
 #include "Features/DrawcallLimitFix/Features/RayScene/RayRegistry.h"
 
+#include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
 #include "SceneRenderer/Extensions/PayloadProducts.h"
+#include "SceneRenderer/Extensions/RootStates.h"
 #include "SceneRenderer/Gpu/GpuResources.h"
 #include "SceneRenderer/Scene/Model/Tables.h"
+#include "SceneRenderer/Settings/Switches.h"
 #include "ShaderCache.h"
 #include "Utils/Zones.h"
 
 #include <Resources/RangePool.h>
 
 #include <algorithm>
+#include <optional>
+#include <span>
 
 namespace DCLF::Features::RayScene
 {
@@ -17,7 +22,10 @@ namespace DCLF::Features::RayScene
 	{
 		constexpr std::uint8_t kFreeSlot = 0xFF;
 
-		MeshRow MeshRowOf(const GeometryBuffers& a_geometry)
+		Api::SwitchId keepRangesSwitch;  // install
+
+		/** @brief a_geometry: any of the shape's geometry slots, which all name the same buffers. */
+		MeshRow MeshRowOf(const GeometryBuffers& a_geometry, const Geometry& a_held)
 		{
 			// BSGraphics::VertexDesc: whether the vertex has attribute n is bit 44 + n, and its offset in words the four bits from 4n + 4.
 			const auto offsetOf = [&](std::uint32_t a_attribute) {
@@ -25,7 +33,9 @@ namespace DCLF::Features::RayScene
 			};
 			constexpr std::uint32_t kTexcoord = 1, kColour = 5;
 			MeshRow row{ .vertices = a_geometry.vertexRef, .indices = a_geometry.indexRef };
-			row.indices.byteOffset += a_geometry.firstIndex * 2;
+			if (!a_held.rangeTable)
+				row.indices.byteOffset += a_held.key.firstIndex * 2;
+			row.ranges = a_held.rangeTable;
 			row.layout = (a_geometry.vertexStride & 0xFF) | (offsetOf(kTexcoord) << 8) | (offsetOf(kColour) << 16);
 			return row;
 		}
@@ -46,6 +56,42 @@ namespace DCLF::Features::RayScene
 			return material;
 		}
 
+		/** @brief Places in RayScene::Ranges. */
+		class RangeTable
+		{
+		public:
+			std::optional<std::uint32_t> Take(std::uint32_t a_count)
+			{
+				const auto at = std::find_if(free.begin(), free.end(), [&](const IndexRange& a_run) { return a_run.count >= a_count; });
+				if (at == free.end())
+					return std::nullopt;
+				const std::uint32_t first = at->first;
+				at->first += a_count;
+				at->count -= a_count;
+				if (!at->count)
+					free.erase(at);
+				return first;
+			}
+
+			void Give(std::uint32_t a_first, std::uint32_t a_count)
+			{
+				auto at = std::lower_bound(free.begin(), free.end(), a_first, [](const IndexRange& a_run, std::uint32_t a_place) { return a_run.first < a_place; });
+				at = free.insert(at, { a_first, a_count });
+				if (const auto next = at + 1; next != free.end() && at->first + at->count == next->first) {
+					at->count += next->count;
+					free.erase(next);
+				}
+				if (at != free.begin())
+					if (const auto before = at - 1; before->first + before->count == at->first) {
+						before->count += at->count;
+						free.erase(at);
+					}
+			}
+
+		private:
+			std::vector<IndexRange> free{ { 0, kMaxRanges } };  // in order, none beside another
+		};
+
 		/** @brief The builder's state. Only the snapshot builder touches it, one build at a time. */
 		struct Registry
 		{
@@ -59,42 +105,112 @@ namespace DCLF::Features::RayScene
 			std::vector<std::uint32_t> users;
 			std::vector<std::uint32_t> freeIndices;
 			ankerl::unordered_dense::map<GeometryKey, std::uint32_t, GeometryKeyHash> indexOf;
-			bool changed = false;  // since the last scene
+			RangeTable rangeTable;
+			ankerl::unordered_dense::map<std::uint32_t, std::uint32_t> standIns;  // by object slot: a geometry's index, which counts it as a user
+			std::uint32_t rangeChanges = 0;
+			std::vector<IndexRange> ranges;  // KeyOf's, reused
+			bool changed = false;            // since the last scene
 
-			std::uint32_t Acquire(const SceneTables& a_tables, std::uint32_t a_slot)
+			/** @brief The index of a_slot's geometry, with a_slot as a user. None when there is no number or no place for its ranges. */
+			std::optional<std::uint32_t> Acquire(const SceneTables& a_tables, std::uint32_t a_slot)
 			{
-				const auto key = KeyOf(a_tables, a_slot);
-				const auto [at, added] = indexOf.try_emplace(key, 0u);
-				if (added) {
-					if (freeIndices.empty()) {
-						at->second = static_cast<std::uint32_t>(geometries.size());
-						geometries.emplace_back();
-						meshes.emplace_back();
-						users.push_back(0);
-					} else {
-						at->second = freeIndices.back();
-						freeIndices.pop_back();
+				const auto key = KeyOf(a_tables, a_slot, ranges);
+				if (SwitchEnabled(keepRangesSwitch))
+					if (const std::uint32_t held = rows[a_slot].geometry & kRowGeometryMask; held && geometries[held - 1]->key.SameBuffers(key)) {
+						rangeChanges += geometries[held - 1]->key != key ? 1 : 0;
+						++users[held - 1];
+						return held - 1;
 					}
-					const auto& import = a_tables.geometryImports[a_tables.objects[a_slot].geometryIndex];
-					auto geometry = std::make_shared<Geometry>();
-					geometry->key = key;
-					geometry->inputs.store(std::make_shared<const GeometryInputs>(GpuResources::RangeOf(import.vertexOwner), GpuResources::RangeOf(import.indexOwner)),
-						std::memory_order_relaxed);
-					geometries[at->second] = std::move(geometry);
+				if (const auto at = indexOf.find(key); at != indexOf.end()) {
+					++users[at->second];
+					return at->second;
 				}
-				++users[at->second];
-				return at->second;
+				if (freeIndices.empty() && geometries.size() >= kMaxGeometries)
+					return std::nullopt;
+				auto geometry = std::make_shared<Geometry>();
+				if (ranges.size() > 1) {
+					const auto place = ranges.size() <= kMaxGeometryRanges ? rangeTable.Take(static_cast<std::uint32_t>(ranges.size())) : std::nullopt;
+					if (!place)
+						return std::nullopt;
+					geometry->rangeTable = *place + 1;
+				}
+				std::uint32_t index;
+				if (freeIndices.empty()) {
+					index = static_cast<std::uint32_t>(geometries.size());
+					geometries.emplace_back();
+					meshes.emplace_back();
+					users.push_back(0);
+				} else {
+					index = freeIndices.back();
+					freeIndices.pop_back();
+				}
+				const auto& import = a_tables.geometryImports[a_tables.objects[a_slot].geometryIndex];
+				geometry->key = key;
+				geometry->ranges = ranges;
+				geometry->objectLod = IsObjectLod(a_tables, a_slot);
+				geometry->inputs.store(std::make_shared<const GeometryInputs>(GpuResources::RangeOf(import.vertexOwner), GpuResources::RangeOf(import.indexOwner)),
+					std::memory_order_relaxed);
+				geometries[index] = std::move(geometry);
+				indexOf.emplace(key, index);
+				users[index] = 1;
+				return index;
 			}
 
-			void Release(const SlotRow& a_row)
+			void Release(std::uint32_t a_index)
 			{
-				const std::uint32_t held = a_row.geometry & kRowGeometryMask;
-				if (!held || --users[held - 1])
+				if (--users[a_index])
 					return;
-				indexOf.erase(geometries[held - 1]->key);
-				geometries[held - 1].reset();
-				meshes[held - 1] = {};
-				freeIndices.push_back(held - 1);
+				const auto& geometry = *geometries[a_index];
+				if (geometry.rangeTable)
+					rangeTable.Give(geometry.rangeTable - 1, static_cast<std::uint32_t>(geometry.ranges.size()));
+				indexOf.erase(geometry.key);
+				geometries[a_index].reset();
+				meshes[a_index] = {};
+				freeIndices.push_back(a_index);
+			}
+
+			void DropStandIn(std::uint32_t a_slot)
+			{
+				const auto at = standIns.find(a_slot);
+				if (at == standIns.end())
+					return;
+				const std::uint32_t index = at->second;
+				standIns.erase(at);
+				Release(index);
+				changed = true;
+			}
+
+			/** @brief Lets go of a slot's geometry, or keeps it in place of the next one while that has no structure. */
+			void Replace(std::uint32_t a_slot, const SlotRow& a_before, const SlotRow& a_now)
+			{
+				const std::uint32_t before = a_before.geometry & kRowGeometryMask, now = a_now.geometry & kRowGeometryMask;
+				const bool otherRanges = before && now && before != now && geometries[before - 1]->key.SameBuffers(geometries[now - 1]->key);
+				if (otherRanges) {
+					++rangeChanges;
+					// One that never had a structure leaves the place to the one before it.
+					if (geometries[before - 1]->available.load(std::memory_order_acquire)) {
+						DropStandIn(a_slot);
+						standIns.emplace(a_slot, before - 1);
+						return;
+					}
+				}
+				if (before != now && !otherRanges)
+					DropStandIn(a_slot);
+				if (const auto at = standIns.find(a_slot); at != standIns.end() && at->second + 1 == now)
+					DropStandIn(a_slot);
+				if (before)
+					Release(before - 1);
+			}
+
+			/** @brief Lets go of the stand-ins whose successor has a structure. */
+			void SweepStandIns()
+			{
+				std::vector<std::uint32_t> done;
+				for (const auto& [slot, geometry] : standIns)
+					if (const std::uint32_t held = rows[slot].geometry & kRowGeometryMask; !held || geometries[held - 1]->available.load(std::memory_order_acquire))
+						done.push_back(slot);
+				for (const std::uint32_t slot : done)
+					DropStandIn(slot);
 			}
 
 			void SetVerdict(std::uint32_t a_slot, std::uint8_t a_verdict)
@@ -110,31 +226,45 @@ namespace DCLF::Features::RayScene
 				changed = true;
 			}
 
-			void Evaluate(const SceneTables& a_tables, std::uint32_t a_slot)
+			void Evaluate(const SceneTables& a_tables, std::span<const std::uint32_t> a_objectRoots, std::uint32_t a_slot)
 			{
 				SlotRow row;
 				std::uint8_t verdict = kFreeSlot;
 				if (IsLive(a_tables, a_slot)) {
 					auto refusal = Classify(a_tables, a_slot);
-					if (refusal == Refusal::None && freeIndices.empty() && geometries.size() >= kMaxGeometries && !indexOf.contains(KeyOf(a_tables, a_slot)))
+					const auto index = refusal == Refusal::None ? Acquire(a_tables, a_slot) : std::nullopt;
+					if (refusal == Refusal::None && !index)
 						refusal = Refusal::TooManyGeometries;
 					verdict = static_cast<std::uint8_t>(refusal);
-					if (refusal == Refusal::None) {
+					if (index) {
 						const auto& object = a_tables.objects[a_slot];
-						const std::uint32_t index = Acquire(a_tables, a_slot);
-						row.geometry = index + 1;
+						row.geometry = *index + 1;
 						if (a_tables.pipelines[object.pipelineIndex].rasterFlags & kRasterTwoSided)
 							row.geometry |= kRowTwoSided;
 						if (object.flags & kObjectAlphaTest)
 							row.geometry |= kRowCutout;
 						row.material = MaterialOf(a_tables, a_slot);
-						const auto mesh = MeshRowOf(a_tables.geometries[object.geometryIndex]);
-						changed |= std::exchange(meshes[index], mesh) != mesh;
+						if (a_tables.featureBits[a_slot] & kFeatureFading)
+							row.geometry |= kRowFading;
+						if (IsObjectLod(a_tables, a_slot))
+							row.geometry |= kRowObjectLod;
+						row.fadeRoot = a_slot < a_objectRoots.size() ? a_objectRoots[a_slot] : ~0u;
+						if ((object.flags & kObjectFadeTest) && a_tables.hasFadeNode[a_slot])
+							row.fadeDistance = a_tables.fadeDistance[a_slot];
+						const auto& buffers = a_tables.geometries[object.geometryIndex];
+						const auto place = [&](std::uint32_t a_index) {
+							const auto mesh = MeshRowOf(buffers, *geometries[a_index]);
+							changed |= std::exchange(meshes[a_index], mesh) != mesh;
+						};
+						place(*index);
+						// The pool moves a stand-in's buffers with the object's: they are the same.
+						if (const auto at = standIns.find(a_slot); at != standIns.end() && geometries[at->second]->key.SameBuffers(geometries[*index]->key))
+							place(at->second);
 					}
 				}
 				SetVerdict(a_slot, verdict);
 				const SlotRow before = std::exchange(rows[a_slot], row);
-				Release(before);
+				Replace(a_slot, before, row);
 				changed |= before != row;
 			}
 
@@ -142,7 +272,7 @@ namespace DCLF::Features::RayScene
 			{
 				for (std::size_t slot = a_slots; slot < rows.size(); ++slot) {
 					SetVerdict(static_cast<std::uint32_t>(slot), kFreeSlot);
-					Release(std::exchange(rows[slot], {}));
+					Replace(static_cast<std::uint32_t>(slot), std::exchange(rows[slot], {}), {});
 				}
 				changed |= rows.size() != a_slots;
 				rows.resize(a_slots);
@@ -157,15 +287,17 @@ namespace DCLF::Features::RayScene
 				const std::size_t slots = a_tables.objects.size();
 				const bool every = !changes.Continues(a_tables.changeLog, a_generation) || !geometryChanges.Continues(a_tables.geometryLog, a_generation) || rows.size() > slots;
 				Resize(slots);
+				const auto* roots = a_tables.families.Find(Extensions::RootStatesFamily());
+				const auto objectRoots = roots ? std::span<const std::uint32_t>(roots->objectRow) : std::span<const std::uint32_t>();
 				if (every) {
 					for (std::uint32_t slot = 0; slot < slots; ++slot)
-						Evaluate(a_tables, slot);
+						Evaluate(a_tables, objectRoots, slot);
 					changes.Restart(a_generation);
 					geometryChanges.Restart(a_generation);
 				} else {
 					for (const auto& change : changes.Unread(a_tables.changeLog))
 						if ((change.causes & kCauses) && change.slot < slots)
-							Evaluate(a_tables, change.slot);
+							Evaluate(a_tables, objectRoots, change.slot);
 					// A geometry slot written again under the same objects gives them another key.
 					std::vector<std::uint8_t> written;
 					for (const std::uint32_t geometry : geometryChanges.Unread(a_tables.geometryLog)) {
@@ -177,9 +309,10 @@ namespace DCLF::Features::RayScene
 					}
 					if (!written.empty())
 						for (std::uint32_t slot = 0; slot < slots; ++slot)
-							if (const std::uint32_t geometry = a_tables.objects[slot].geometryIndex; geometry < written.size() && written[geometry])
-								Evaluate(a_tables, slot);
+							if (IsLive(a_tables, slot) && DrawsAnyOf(a_tables, slot, written))
+								Evaluate(a_tables, objectRoots, slot);
 				}
+				SweepStandIns();
 				changes.Advance(a_tables.changeLog);
 				geometryChanges.Advance(a_tables.geometryLog);
 			}
@@ -206,6 +339,10 @@ namespace DCLF::Features::RayScene
 			scene->geometries = registry->geometries;
 			scene->verdicts = registry->counts;
 			scene->geometryCount = static_cast<std::uint32_t>(registry->indexOf.size());
+			scene->standIns.reserve(registry->standIns.size());
+			for (const auto& [slot, geometry] : registry->standIns)
+				scene->standIns.push_back({ slot, geometry });
+			scene->rangeChanges = registry->rangeChanges;
 			scene->registry = std::move(registry);
 			return scene;
 		}
@@ -213,6 +350,9 @@ namespace DCLF::Features::RayScene
 
 	void RegisterRegistry(Api::InstallContext& a_context, void (*a_install)(std::shared_ptr<const void> a_scene))
 	{
+		RegistryState::keepRangesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_KEEP_RANGES", .kind = Api::SwitchKind::Test, .description = "1: the ray scene keeps the parts of an object LOD shape it had first, so its walk check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SKIP_FADES" });
+		if (!Wanted())
+			return;
 		a_context.RegisterPayloadProduct({ .name = "ray-scene", .build = &RegistryState::Build, .install = a_install });
 	}
 }
