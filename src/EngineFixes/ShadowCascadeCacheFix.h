@@ -52,6 +52,9 @@ struct ShadowCascadeCacheFix : EngineFix
 	 */
 	static bool SkipsTerrain(const RE::BSShaderAccumulator* accumulator);
 
+	/** @brief Whether the sun cascade at this descriptor index keeps its earlier shadow map this frame. */
+	static bool IsReused(size_t index) { return index < kMaxCascades && cascades[index].reused; }
+
 	/** @brief Drops every cached cascade so the next frame draws them all again. */
 	static void Invalidate()
 	{

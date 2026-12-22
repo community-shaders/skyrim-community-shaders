@@ -2,6 +2,7 @@
 #include "InteriorSunOpenings.h"
 
 #include "Buffer.h"
+#include "EngineFixes/ShadowCascadeCacheFix.h"
 #include "I18n/I18n.h"
 #include "Profiler.h"
 #include "State.h"
@@ -71,6 +72,7 @@ namespace
 		winrt::com_ptr<ID3D11ShaderResourceView> srv;
 		UINT width{}, height{};
 		bool written{};
+		bool held{};  // the entries match the depth the shadow map slice currently holds
 		bool detectOpenings{};
 		InteriorSunOpenings::Projection openings;
 	};
@@ -404,7 +406,7 @@ namespace
 			cascade.rtv = nullptr;
 			cascade.srv = nullptr;
 			cascade.width = cascade.height = 0;
-			cascade.written = false;
+			cascade.written = cascade.held = false;
 		};
 		for (auto& cascade : windows.cascades)
 			release(cascade);
@@ -806,9 +808,13 @@ bool InteriorSun::ShouldSkipRenderPass(const RE::BSRenderPass* pass)
 void InteriorSun::PostShadowMaps()
 {
 	auto* preview = windows.preview.get();
-	if (preview)
-		for (auto& cascade : preview->cascades)
-			cascade.drawn = false;
+	for (size_t i = 0; i < kCascadeCount; ++i) {
+		auto& cascade = windows.cascades[i];
+		// A reused cascade is not drawn, so its entries and preview stay valid along with its depth.
+		cascade.held = cascade.held && windows.shadowPhase && !cascade.written && ShadowCascadeCacheFix::IsReused(i);
+		if (preview && !cascade.held)
+			preview->cascades[i].drawn = false;
+	}
 	if (!windows.shadowPhase) {
 		constexpr uint32_t kIdleReleaseFrames = 600;
 		if (++windows.idleFrames == kIdleReleaseFrames)
@@ -850,6 +856,9 @@ void InteriorSun::PostShadowMaps()
 			}
 			if (preview && !cascade.detectOpenings)
 				preview->Draw(i, cascade.openings, cascade.srv.get(), windows.pipeline.fullscreenVS.get(), windows.pipeline.raster.get());
+			cascade.held = true;
+		}
+		if (cascade.held) {
 			entries[i] = cascade.srv.get();
 			windows.receiverBound = true;
 		}
