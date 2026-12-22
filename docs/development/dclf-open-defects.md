@@ -279,8 +279,9 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
 
 -   **Native, RX 9070 XT: the startup presentation replacement cannot make its swap chain** (user report, AE 1.7.104).
     Vulkan result 13, D3D12 result 16 (`AccessDenied`) after Streamline's "native swap chain still has refcount 3": the
-    old swap chain still holds the window. The lab replaces it fine on NVIDIA. **Next:** on AMD, log the native swap
-    chain's refcount after the release and the raw `VkResult`/`HRESULT`.
+    old swap chain still holds the window. The lab replaces it fine on NVIDIA. **Next:** read a tester's
+    log from that card: BasicRHI logs the references left at the release (D3D12) and the raw `HRESULT`/`VkResult` with
+    the window, size, format and flags of a swap chain it could not make.
 -   **Guest/d3d11: Landscape Seams Fix releases dropped land geometry at Present, beside the frame's jobs.** A last
     release runs engine destructors there, which native's retire queue keeps on the main tick. Not seen to fail. **Next:**
     on a crash in land geometry or the cell lists in guest, move the release (`State::WriteCsEngineState`) to the main
