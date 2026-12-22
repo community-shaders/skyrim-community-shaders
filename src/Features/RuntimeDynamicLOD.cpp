@@ -404,6 +404,24 @@ namespace
 		return { std::istreambuf_iterator<char>(file), {} };
 	}
 
+	/** @brief A mesh and a texture of each worldspace's LOD in a_folder, by their paths in it. */
+	std::vector<std::filesystem::path> SampleFiles(const std::filesystem::path& a_folder)
+	{
+		std::vector<std::filesystem::path> files;
+		std::error_code error;
+		for (const auto* kind : { "meshes", "textures" }) {
+			for (const auto& world : std::filesystem::directory_iterator(a_folder / kind / "terrain", error)) {
+				for (const auto& file : std::filesystem::directory_iterator(world.path(), error)) {
+					if (!file.is_regular_file(error))
+						continue;
+					files.push_back(file.path().lexically_relative(a_folder));
+					break;
+				}
+			}
+		}
+		return files;
+	}
+
 	/** @brief Makes the output mod's folder, with a meta.ini so that MO2 lists it as a mod. Throws when it's another mod's. */
 	void MakeModFolder(const std::filesystem::path& a_folder)
 	{
@@ -568,16 +586,16 @@ void RuntimeDynamicLOD::MakeLOD()
 			const auto list = ReadAll(paths.output / "oculory-lod.json");
 			const auto seen = ReadAll(paths.data / "oculory-lod.json");
 			status.hidden = !list.empty() && seen.empty();
-			status.shadowed = !list.empty() && !seen.empty() && seen != list;
+			// A plugin or file of the same name from elsewhere, such as an older run's in the overwrite, isn't this LOD's.
+			const auto isOurs = [&](const std::filesystem::path& a_file) {
+				std::error_code error;
+				return std::filesystem::equivalent(paths.data / a_file, paths.output / a_file, error);
+			};
+			status.shadowed = !list.empty() && !seen.empty() && (seen != list || !std::ranges::all_of(SampleFiles(paths.output), isOurs));
 			if (status.hidden)
 				logger::warn("[Runtime Dynamic LOD] {} isn't in Data: activate it in the mod manager and restart", PathText(paths.output.filename()));
 			if (status.shadowed)
 				logger::warn("[Runtime Dynamic LOD] Other LOD in Data, such as in MO2's overwrite, wins over {}", PathText(paths.output.filename()));
-			// A plugin of the same name from elsewhere, such as an older run's in the overwrite, isn't this LOD's.
-			const auto isOurs = [&](const std::string& a_name) {
-				std::error_code error;
-				return std::filesystem::equivalent(paths.data / a_name, paths.output / a_name, error);
-			};
 			if (status.hidden || !std::ranges::all_of(prepared.plugins, isOurs)) {
 				logger::warn("[Runtime Dynamic LOD] The LOD's plugins in Data aren't those in {}, so they aren't loaded last", PathText(paths.output.filename()));
 				return;
