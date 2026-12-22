@@ -21,6 +21,9 @@ namespace Diagnostics::Anchor
 	/** @brief What tells a pattern in a surface's normals from one in its light or its ambient occlusion. Taken first of the full textures. */
 	inline constexpr std::array<std::string_view, 3> kSurface{ "Engine::kMAIN", "Engine::kRAWINDIRECT_DOWNSCALED", "SSGI::AO" };
 
+	/** @brief The mesh check's target: per pixel the draw, the triangle and the depth. */
+	inline constexpr const char* kObjectPicture = "cs.dclf.object-picture";
+
 	/** @brief One frame's camera. The matrices take a column vector relative to the eye, as mesh/frame.json's do. */
 	struct CameraNote
 	{

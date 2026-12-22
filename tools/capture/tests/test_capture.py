@@ -422,11 +422,40 @@ def test_reduced_cells():
     width, across = 1129, 480
     row = {"what": "reduced", "slice": 0, "mip": 0, "width": width, "height": 1, "gridWidth": across, "gridHeight": 1, "offset": 0}
     cells = b"".join(struct.pack("<4e", i, 0, 0, 0) for i in range(across))
-    holder = type("Holder", (), {"data": cells})()
-    taken = texels.Copy(holder, row)
+    taken = texels.Copy(None, row)
+    taken.data = cells
     for x in range(width):
         cell = int(taken.at(x, 0).channels[0])
         assert cell * width // across <= x < max((cell + 1) * width // across, cell * width // across + 1)
+
+
+def test_packed_bytes_come_back(tmp_path):
+    noise = bytes((i * i * 31 + (i >> 3)) & 0xFF for i in range(5 * 24 + 7))
+    for size, texel, length in ((24, 8, 120), (24, 4, 120), (24, 2, 48), (24, 4, 127), (24, 1, 24)):
+        data, rows, texels_of = noise[:length], length // size, size // texel
+        packed = bytes((data[y * size + x * texel + place] - (data[(y - 1) * size + x * texel + place] if y else 0)) & 0xFF
+            for place in range(texel) for y in range(rows) for x in range(texels_of)) + data[rows * size:]
+        path = tmp_path / f"CS-Capture-{texel}-{length}.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("CS-Capture-1/manifest.json", "{}")
+            archive.writestr("CS-Capture-1/frame/contents.bin", b"head" + packed)
+        row = {"offset": 4, "bytes": length, "packed": [size, texel]}
+        assert Capture.open(path).copied(row) == data
+        assert Capture.open(path).copied({"offset": 4, "bytes": length}) == packed
+
+
+def test_a_copy_in_another_file_is_named(tmp_path):
+    path = anchor(tmp_path)
+    with zipfile.ZipFile(path) as archive:
+        kept = {name: archive.read(name) for name in archive.namelist()}
+    rows = [json.loads(line) for line in kept["CS-Capture-1/frame/contents.jsonl"].decode().splitlines()]
+    rows = [{**row, "kind": "elsewhere", "file": "screen/surface"} if row["kind"] == "copy" and row["name"] == "Light" else row for row in rows]
+    kept["CS-Capture-1/frame/contents.jsonl"] = "\n".join(json.dumps(row) for row in rows).encode()
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in kept.items():
+            archive.writestr(name, data)
+    _, lines = traced(path, "Final", 0)
+    assert any("Light at 0,0: no copy has it: whole in screen/surface" in line for line in lines)
 
 
 def test_diff_of_the_two_stages(tmp_path):

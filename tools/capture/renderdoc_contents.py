@@ -217,11 +217,11 @@ def different_bytes(ours, theirs):
     return f"{len(at)} of {len(theirs)} bytes, the first at {at[0]}"
 
 
-def tight(row, blob):
+def tight(row, data):
     """A full copy's rows without the padding between them."""
     texel = row["bytesPerTexel"]
-    line, starts = row["width"] * texel, (row["offset"] + y * row["rowPitch"] for y in range(row["rows"]))
-    return b"".join(blob[at:at + line] for at in starts)
+    line, starts = row["width"] * texel, (y * row["rowPitch"] for y in range(row["rows"]))
+    return b"".join(data[at:at + line] for at in starts)
 
 
 def main():
@@ -239,7 +239,6 @@ def main():
     try:
         capture = Capture.open(args.capture)
         rows = [r for r in capture.lines("frame/contents.jsonl") if r["kind"] == "copy"]
-        blob = capture.bytes("frame/contents.bin")
     except CaptureError as error:
         print(error, file=sys.stderr)
         return 2
@@ -274,7 +273,7 @@ def main():
             continue
         theirs_bytes = (work / theirs["file"]).read_bytes()
         row["bytesPerTexel"] = max(1, len(theirs_bytes) // (row["width"] * row["height"]))
-        ours = tight(row, blob)
+        ours = tight(row, capture.copied(row))
         name = f"{row['name']} {row['format']} {row['width']}x{row['height']} after event {theirs['after']}"
         aliased += bool(row.get("aliasBytes"))
         if not theirs["exact"]:

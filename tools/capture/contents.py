@@ -100,6 +100,10 @@ class Copy:
         except KeyError:
             raise AttributeError(name) from None
 
+    @functools.cached_property
+    def data(self):
+        return self.contents.capture.copied(self.row)
+
     @property
     def is_input(self):
         return self.row.get("input", False)
@@ -117,19 +121,19 @@ class Copy:
             if not known or not (0 <= column < self.row.get("columns", self.width) and 0 <= line < self.rows):
                 return None
             size, decode = known
-            at = self.offset + line * self.rowPitch + column * size
-            return Value(decode(self.contents.data[at:at + size]))
+            at = line * self.rowPitch + column * size
+            return Value(decode(self.data[at:at + size]))
         across, down = self.gridWidth, self.gridHeight
         # The cell whose texels, as the reduce shader takes them, have this one.
         cell_x, cell_y = min(((x + 1) * across - 1) // self.width, across - 1), min(((y + 1) * down - 1) // self.height, down - 1)
-        at = self.offset + (cell_y * across + cell_x) * 8
+        at = (cell_y * across + cell_x) * 8
         width, height = max(self.width // across, 1), max(self.height // down, 1)
-        return Value(struct.unpack_from("<4H" if self.row.get("integer") else "<4e", self.contents.data, at), f"{width}x{height}" if width * height > 1 else "")
+        return Value(struct.unpack_from("<4H" if self.row.get("integer") else "<4e", self.data, at), f"{width}x{height}" if width * height > 1 else "")
 
     def nan_place(self):
         """A texel of a reduced picture's cell with a NaN, or None."""
         count = self.gridWidth * self.gridHeight * 4
-        for i, half in enumerate(struct.unpack_from(f"<{count}H", self.contents.data, self.offset)) if not self.row.get("integer") else ():
+        for i, half in enumerate(struct.unpack_from(f"<{count}H", self.data)) if not self.row.get("integer") else ():
             if half & 0x7C00 == 0x7C00 and half & 0x3FF:
                 down, across = divmod(i // 4, self.gridWidth)
                 return across * self.width // self.gridWidth << self.mip, down * self.height // self.gridHeight << self.mip
@@ -175,17 +179,15 @@ class Contents:
             for handle in step.writes if step.ran else ():
                 self.writers.setdefault(handle, []).append(step.index)
 
-    @functools.cached_property
-    def data(self):
-        return self.capture.bytes("frame/contents.bin")
-
     def _steps(self):
-        rows, copies = {}, {}
+        rows, copies, elsewhere = {}, {}, {}
         for row in self.rows:
             if row["kind"] == "pass":
                 rows[row["epoch"], row["batch"], row["pass"]] = row
             elif row["kind"] == "copy":
                 copies.setdefault((row["epoch"], row["batch"], row["pass"]), []).append(Copy(self, row))
+            elif row["kind"] == "elsewhere":
+                elsewhere.setdefault((row["epoch"], row["batch"], row["pass"]), {})[row["name"]] = f"whole in {row['file']}"
         ran = {(run.ticket, run.name) for run in self.frame.runs if run.name and not run.skipped}
         steps, taken = [], set()
         for sequence, ticket in sorted(self.frame.tickets.items()):
@@ -209,7 +211,7 @@ class Contents:
                     row = rows.get(place) if first else None
                     if row and row["name"] == each["name"]:
                         step.ran = row["ran"]
-                        step.left = dict(map(tuple, row.get("left", [])))
+                        step.left = {**elsewhere.get(place, {}), **dict(map(tuple, row.get("left", [])))}
                         for copy in copies.get(place, ()):
                             (step.inputs if copy.is_input else step.copies).append(copy)
                             # A pass may write what only its barriers say.

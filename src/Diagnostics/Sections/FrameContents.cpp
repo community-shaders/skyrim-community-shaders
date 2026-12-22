@@ -5,6 +5,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Anchor.h"
+#include "ContentsFile.h"
 #include "FrameRecords.h"
 
 #include "Features/RenderDoc.h"
@@ -57,16 +58,15 @@ namespace Diagnostics::Sections
 		// For the clients, and then for every epoch's recording with copies. An epoch without one by then is reported.
 		constexpr std::chrono::milliseconds kClientPatience{ 20000 }, kPatience{ 8000 };
 		constexpr std::uint64_t kMegabyte = 1ull << 20;
-		// Of the host memory for the copies. A 4K frame's reduced pictures and chosen textures fit in it.
-		constexpr std::uint64_t kBudget = 1024 * kMegabyte;
+		// Of the host memory for the copies: a picture for each pass that runs and of what each epoch leaves, and some buffers. A tester uploads
+		// what it leaves in the zip, and more of it goes to whole textures and to the later pictures of passes that write several.
+		constexpr std::uint64_t kBudget = 512 * kMegabyte;
 		// A buffer up to this size is taken whole, when there is room.
 		constexpr std::uint64_t kWholeBuffer = 4 * kMegabyte;
 
 		// The order of the full copies (org::capture::CopyChoice). The first number comes before the reduced pictures.
-		constexpr std::uint8_t kFirst = 1, kNamed = 2, kPart = 3, kBuffers = 4;
+		constexpr std::uint8_t kFirst = 1, kInputs = 2, kNamed = 3, kPart = 4, kBuffers = 5;
 
-		// What it reads is the frame's final image, whichever of the many passes that may write it was the last to run.
-		constexpr std::string_view kScreenshotPass = "cs.screenshot.copy";
 		// The frame's depth, motion and final image after their last writes. The composite's inputs have the rest that is wanted whole.
 		constexpr std::array<std::string_view, 4> kNamedTextures{ "Engine::Depth::kMAIN", "Engine::kMOTION_VECTOR", "HDR::OutputTexture", "Engine::kFRAMEBUFFER" };
 
@@ -183,6 +183,8 @@ namespace Diagnostics::Sections
 			Chosen chosen;
 			std::set<std::string, std::less<>> feeds;
 			std::uint32_t displayWidth = 0, displayHeight = 0;
+			// Whole textures around the composite, not only their middle: with more room than the default gives.
+			bool whole = false;
 
 			/** @brief A reduced grid's worth of display pixels at the middle of the screen, in a_info's texels. */
 			Contents::CopyChoice::Part Middle(const Contents::WriteInfo& a_info) const
@@ -205,6 +207,11 @@ namespace Diagnostics::Sections
 					if (const auto choice = client->Choose(a_info))
 						return *choice;
 				Contents::CopyChoice choice;
+				const auto take = [&](std::uint8_t a_order) {
+					choice.full = whole ? a_order : kPart;
+					if (!whole)
+						choice.part = Middle(a_info);
+				};
 				if (!a_info.texture) {
 					choice.full = !a_info.input && a_info.bytes <= kWholeBuffer ? kBuffers : 0;
 					return choice;
@@ -212,13 +219,16 @@ namespace Diagnostics::Sections
 				if ((chosen.fullAliased && a_info.aliased && !a_info.input) ||
 					std::ranges::any_of(chosen.full, [&](const std::string& a_part) { return !a_info.input && a_info.name.find(a_part) != std::string_view::npos; })) {
 					choice.full = kFirst;
-				} else if (a_info.pass == kScreenshotPass) {
-					choice.full = a_info.input ? kFirst : 0;
 				} else if (a_info.pass == Anchor::kComposite) {
-					choice.full = a_info.input && std::ranges::find(Anchor::kSurface, a_info.name) != Anchor::kSurface.end() ? kFirst : kNamed;
+					if (a_info.input && std::ranges::find(Anchor::kSurface, a_info.name) != Anchor::kSurface.end())
+						choice.full = kFirst;
+					else
+						take(kInputs);
 				} else if (!a_info.input && a_info.last && std::ranges::find(kNamedTextures, a_info.name) != kNamedTextures.end()) {
-					choice.full = kNamed;
-				} else if (!a_info.input && a_info.last && feeds.contains(a_info.name)) {
+					take(kNamed);
+				} else if (!a_info.input && a_info.last && feeds.contains(a_info.name) &&
+						   (whole || std::uint64_t{ a_info.width } * a_info.height <= std::uint64_t{ displayWidth } * displayHeight)) {
+					// Of a depth texture D3D12 copies no part, so a shadow map would come whole.
 					choice.full = kPart;
 					choice.part = Middle(a_info);
 				}
@@ -228,7 +238,7 @@ namespace Diagnostics::Sections
 
 		bool TakesInputs(std::string_view a_pass)
 		{
-			return a_pass == Anchor::kComposite || a_pass == kScreenshotPass || std::ranges::any_of(Anchor::Clients(), [&](const auto& a_client) { return a_client->WantsInputs(a_pass); });
+			return a_pass == Anchor::kComposite || std::ranges::any_of(Anchor::Clients(), [&](const auto& a_client) { return a_client->WantsInputs(a_pass); });
 		}
 
 		/** @brief A pass's name with its lone 0s and 1s as one: the halves of a history pair take turns. */
@@ -419,8 +429,9 @@ namespace Diagnostics::Sections
 					return;
 				}
 				const auto& contents = *taken->contents;
-				WriteFiles(a_writer, contents.files, "frame/", "frame/contents files");
-				a_writer.Manifest("contents", { { "budgetBytes", budget }, { "hostBytes", contents.hostBytes }, { "deviceBytes", contents.deviceBytes }, { "overBudget", contents.overBudget } });
+				const auto packed = PackContents(contents);
+				WriteFiles(a_writer, packed.files, "frame/", "frame/contents files");
+				a_writer.Manifest("contents", { { "budgetBytes", budget }, { "hostBytes", contents.hostBytes }, { "deviceBytes", contents.deviceBytes }, { "repeats", packed.repeats }, { "elsewhere", packed.elsewhere }, { "overBudget", contents.overBudget } });
 				std::string left = unknown.empty() ? "" : fmt::format("; no epoch {}", unknown);
 				if (!contents.overBudget.empty())
 					left += fmt::format("; {} copies over the budget of {} MB", contents.overBudget.size(), budget / kMegabyte);
@@ -454,6 +465,7 @@ namespace Diagnostics::Sections
 				policy->displayWidth = display.width;
 				policy->displayHeight = display.height;
 				budget = Budget();
+				policy->whole = budget > kBudget;
 				Contents::ContentsRequest request{
 					.worker = &OnWorker,
 					.epochName = &EpochName,
