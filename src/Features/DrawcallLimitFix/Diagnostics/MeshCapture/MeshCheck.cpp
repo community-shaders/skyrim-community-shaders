@@ -477,7 +477,7 @@ namespace DCLF::Diagnostics::MeshCapture
 	{
 		const Mesh* target = nullptr;
 		for (const auto& mesh : a_drawn.meshes)
-			if (mesh.lod && mesh.pixels && mesh.vertexRange && mesh.pool.first != Draws::IndexRanges::kNoRange && (!target || mesh.pixels > target->pixels))
+			if (mesh.lod && mesh.vertexRange && mesh.pool.first != Draws::IndexRanges::kNoRange && (!target || mesh.pixels > target->pixels))
 				target = &mesh;
 		if (!target) {
 			what = "nothing: no object LOD is drawn here";

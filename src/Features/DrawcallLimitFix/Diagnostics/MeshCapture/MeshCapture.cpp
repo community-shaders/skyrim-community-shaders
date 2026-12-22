@@ -229,8 +229,10 @@ namespace DCLF::Diagnostics::MeshCapture
 			for (const auto& mesh : run->drawn.meshes)
 				if (mesh.Failed() && failed.size() < 2000)
 					failed += fmt::format("\n  mesh {} of object {} ({} pixels{}): {}: {}", mesh.slot, mesh.objects[0], mesh.pixels, mesh.lod ? ", object LOD" : "", mesh.step, mesh.detail);
-			run->notes.emplace_back("mesh/meshes.tsv", fmt::format("ok: {} meshes checked, {} failed", run->drawn.meshes.size(), run->totals.failed));
+			run->notes.emplace_back("mesh/meshes.tsv", fmt::format("ok: {} failed of {} meshes", run->totals.failed, run->drawn.meshes.size()));
 			run->notes.emplace_back("mesh/object-picture.bin", run->picture ? std::string("ok") : "skipped: " + run->noPicture);
+			if (!run->damageWish.empty())
+				run->notes.emplace_back("mesh/damage", (run->damage.read && run->totals.failed ? "ok: " : "failed: ") + run->damage.what);
 			logger::info("[DCLF] capture: checked {} drawn meshes ({:.0f} MB, {:.0f} ms from the frame to the files): {} failed{}{}{}", run->drawn.meshes.size(), run->totals.bytes / 1048576.0,
 				std::chrono::duration<double, std::milli>(Clock::now() - run->start).count(), run->totals.failed, run->picture ? "" : "; no object picture: ", run->picture ? "" : run->noPicture, failed);
 			run->stage = Stage::Done;

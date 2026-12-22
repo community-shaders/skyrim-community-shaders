@@ -162,7 +162,7 @@ namespace DCLF::Diagnostics::MeshCapture
 
 	/**
 	 * @brief CS_DCLF_MESH_DAMAGE, for tests of the capture: shuffles the drawn indices ("index") or the vertices ("vertex") of the object
-	 * LOD mesh with the most pixels. Render thread.
+	 * LOD mesh with the most pixels, or of one that only other views draw. Render thread.
 	 */
 	struct Damage
 	{

@@ -34,7 +34,9 @@ arg = "5"
 
 [[steps]]
 at = "previous"
-frames = 2400
+frames = 10
+wait = "capture-done"
+wait_s = 120
 do = "exit"
 
 [expect]

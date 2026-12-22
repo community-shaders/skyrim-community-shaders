@@ -235,6 +235,9 @@ namespace DCLF::CaptureSections
 				for (const auto& [name, bytes] : Screen::Files(*taken, std::move(history))) {
 					const bool picture = name.ends_with(".png") || name.ends_with(".jpg");
 					picture ? a_writer.Binary("screen/" + name, bytes) : a_writer.Text("screen/" + name, bytes);
+					// Its first line is the number of findings.
+					if (name == "summary.txt")
+						a_writer.Note("screen/findings", "ok: " + bytes.substr(0, bytes.find('\n')));
 				}
 			}
 

@@ -30,3 +30,9 @@ def test_newest_capture_takes_both_names(tmp_path):
     write_capture(tmp_path, "DCLF-Capture-20261222-120000", {})
     assert collect.newest_capture(tmp_path).name.startswith("DCLF-")
     assert all(any(pattern.match(zip.name) for pattern, _ in collect.SKSE_FILES) for zip in tmp_path.glob("*.zip"))
+
+
+def test_a_capture_cut_off_fails(tmp_path):
+    (tmp_path / "CS-Capture-20261221-120000.zip").write_bytes(b"PK\x03\x04 cut off")
+    failures = capturesections.check_run({"capture_sections": {"frames.csv": "ok"}}, tmp_path)["failures"]
+    assert len(failures) == 1 and "not whole" in failures[0]

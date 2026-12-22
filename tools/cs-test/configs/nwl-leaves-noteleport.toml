@@ -117,7 +117,9 @@ arg = "3"
 
 [[steps]]
 at = "previous"
-frames = 1800
+frames = 10
+wait = "capture-done"
+wait_s = 120
 do = "exit"
 
 [expect]
