@@ -58,9 +58,9 @@ namespace FrameGen
 				device->framePresentation = AdoptedPresentation(*device);
 			return;
 		}
-		// A colour space change asked for inside the adoption point: the submission thread replaces the swap chain after the presents
+		// A change without a presentation layer asked for inside the adoption point: the submission thread replaces the swap chain after the presents
 		// queued so far, so earlier frames present into the old swap chain and the frames of the adopted revision into the new one.
-		RequestConfig(a_config, "the colour space, at the frame revision's adoption");
+		RequestConfig(a_config, "at the frame revision's adoption");
 		if (!::FrameAnchors::IsRenderOwner())
 			return;
 		auto state = AdoptedPresentation(*device);
@@ -96,9 +96,9 @@ namespace FrameGen
 		return NativeDevice::g_device ? RequestedSerial() : 0;
 	}
 
-	void NativePresenter::SetTornDown(std::function<bool()> a_tornDown)
+	void NativePresenter::SetTornDown(TornDownStep a_tornDown)
 	{
-		// Also for replacements other callers ask for (HDR's colour space), so a pending feature load change goes through them.
+		// Also for replacements other callers ask for (HDR's colour space), so a pending unload goes through them. A load waits for its own request.
 		StoreTornDown(std::move(a_tornDown));
 		auto* device = NativeDevice::g_device;
 		if (!device)

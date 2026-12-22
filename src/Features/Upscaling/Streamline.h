@@ -1,7 +1,10 @@
 #pragma once
 
+#include "Features/Upscaling/PresentationConfig.h"
+
 #include <cstdint>
 #include <d3d11.h>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -218,9 +221,10 @@ public:
 
 	/**
 	 * @brief The presenter's torn-down step, between the swap chain's destruction and creation: FFX's swap chain teardown and
-	 * the frame generation features' load changes, which Streamline allows only while no swap chain exists.
+	 * the frame generation features' load changes, which Streamline allows only while no swap chain exists. A feature loads only for
+	 * a swap chain made for its method, a_madeFor. Without a_madeFor, every wanted load runs.
 	 */
-	static bool CompleteSwapchainTeardown();
+	static bool CompleteSwapchainTeardown(std::optional<FrameGen::Method> a_madeFor);
 
 private:
 	Streamline() = default;

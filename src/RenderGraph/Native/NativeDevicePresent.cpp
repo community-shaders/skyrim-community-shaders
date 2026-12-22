@@ -281,10 +281,11 @@ namespace RenderGraph::Engine::Native
 			// BasicRHI picks the first mode from allowTearing.
 			desc.allowTearing = a_config.tearing && !(desc.presentationLayer && a_config.vsync);
 			desc.colorSpace = hdr ? rhi::SwapchainColorSpace::Hdr10St2084 : rhi::SwapchainColorSpace::SrgbNonlinear;
-			// The step stored last, so a feature load change waiting for a replacement goes through whichever request runs.
+			// The step gets this request's method: the render thread may already want a frame generation plugin for a later request, and a
+			// plugin loaded now would wrap a swap chain that BasicRHI was not told has a layer.
 			const auto tornDown = [&] {
 				const auto step = FrameGen::NativePresenter::Get().TornDown();
-				if (step && !step())
+				if (step && !step(a_config.method))
 					RenderGraph::Fatal("native device", fmt::format("the presentation's torn-down step failed for {}", describe()));
 			};
 			// A presentation layer keeps the vsync it was made for in its presents.

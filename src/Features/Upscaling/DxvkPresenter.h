@@ -25,7 +25,7 @@ namespace FrameGen
 		/** @brief Pushes the config's knobs, starts the colour space transition and asks DXVK to recreate its swap chain. */
 		void RequestConfig(const PresentationConfig& a_config, const char* a_reason) override;
 		/** @brief Registers DXVK's torn-down callback on first use. */
-		void SetTornDown(std::function<bool()> a_tornDown) override;
+		void SetTornDown(TornDownStep a_tornDown) override;
 		void Settled(Method a_owner) override;
 		void BeforePresent(Method) override;
 		bool Quiesce(Method a_leaving) override;

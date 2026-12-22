@@ -15,7 +15,8 @@ namespace FrameGen
 
 	PresentationChange PresenterBase::Prepare(const PresentationConfig& a_wanted, const PresentationConfig& a_asked, const char* a_reason)
 	{
-		if (OnlyHdrDiffers(a_wanted, a_asked) && (a_wanted.method == Method::kNone || !LayerRemadeForColourSpace()))
+		const bool noLayer = a_wanted.method == Method::kNone && a_asked.method == Method::kNone;
+		if ((noLayer && ReplacesAtAdoption()) || (OnlyHdrDiffers(a_wanted, a_asked) && (a_wanted.method == Method::kNone || !LayerRemadeForColourSpace())))
 			return { 0, true };
 		const uint64_t serial = Replace(a_wanted, a_reason);
 		if (!serial)
@@ -29,13 +30,13 @@ namespace FrameGen
 		while (current < a_serial && !adopted.compare_exchange_weak(current, a_serial, std::memory_order_acq_rel)) {}
 	}
 
-	void PresenterBase::StoreTornDown(std::function<bool()> a_tornDown)
+	void PresenterBase::StoreTornDown(TornDownStep a_tornDown)
 	{
 		std::lock_guard guard(lock);
 		tornDown = std::move(a_tornDown);
 	}
 
-	std::function<bool()> PresenterBase::TornDown() const
+	TornDownStep PresenterBase::TornDown() const
 	{
 		std::lock_guard guard(lock);
 		return tornDown;

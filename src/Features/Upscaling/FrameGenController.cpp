@@ -8,6 +8,7 @@
 #include "Streamline.h"
 
 #include "../../Globals.h"
+#include "../../RenderGraph/Frame/Variables.h"
 #include "../../RenderGraph/Native/Native.h"
 #include "../../Utils/Game.h"
 
@@ -148,6 +149,38 @@ namespace FrameGen
 		StepLoadState(target);
 		StepFSRDelivery(target);
 		StepDLSSGVsync(target);
+	}
+
+	void Controller::RequestStartupPresentation()
+	{
+		auto& upscaling = globals::features::upscaling;
+		auto* sl = Streamline::GetSingleton();
+		if (!RenderGraph::Engine::Native::Active() || !upscaling.loaded || !sl->IsFeatureSupportResolved() ||
+			phase != Phase::kIdle || awaitedRequest)
+			return;
+
+		// The window's state does not matter here: during setup it is not in the foreground yet.
+		// An overlay that hooks the window's swap chain can miss the second of two replacements close together and keep the window, and
+		// then no swap chain can be made for it. So startup asks for everything it knows at once.
+		const Method target = DesiredMethod();
+		if (target != Method::kFSR || !sl->IsFSRFGLoaded()) {
+			StepLoadState(target);
+			return;
+		}
+
+		// sl.fsr_g wraps the swap chain made after its options are set. They take the colour space of the revision that swap chain is
+		// made for, which no frame has adopted yet.
+		namespace Vars = RenderGraph::Frame::Vars;
+		const bool hdr = globals::features::hdrDisplay.loaded && Vars::Written(Vars::HdrEnabled());
+		const auto& s = upscaling.settings;
+		if (!sl->SetFSRFrameGen(true, hdr, s.fgDebugView, s.fgDebugTearLines, s.fgDebugPacingLines, s.fgShowOnlyGenerated))
+			return;
+		fsrDelivered = FSRDeliveryState::kDelivered;
+		fsrDebugSigDelivered = FSRDebugSignature(s);
+		fsrHDRDelivered = hdr;
+		fsrWrapVsync = s.vsync;
+		RequestPresentation(target, "FSR-FG wrap at startup");
+		phase = Phase::kTransitioning;
 	}
 
 	void Controller::StepDLSSGVsync(Method a_target)

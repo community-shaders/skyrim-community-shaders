@@ -900,6 +900,11 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 	}
 }
 
+void Upscaling::PostSetupResources()
+{
+	FrameGen::Controller::GetSingleton()->RequestStartupPresentation();
+}
+
 void Upscaling::SetupResources()
 {
 	auto renderer = CS_ENGINE_READ(Renderer, Other, globals::game::renderer);
