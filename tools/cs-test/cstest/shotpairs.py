@@ -3,7 +3,7 @@
 For one view drawn two ways, such as land through its virtual texture and land that blends its layers itself. The shots are taken seconds
 apart with the time, weather and AI held, so what is left is wind, particles and TAA. Each shot becomes a grid of cells with their mean
 colour. A cell is off when a channel's mean moved more than cell_off (8-bit). Too many off cells in the region fail the pair, and so does a
-region whose mean colour moved.
+region whose mean colour moved. A pair with exposure set may differ in the whole region's brightness and tint.
 """
 
 from pathlib import Path
@@ -13,7 +13,7 @@ import shotdiff  # tools/cs-test, beside cs_test.py: the standard library PNG re
 from .collect import shots_in
 
 CELL = 24  # pixels a side
-FIELDS = {"a": str, "b": str, "region": list, "cell_off": (int, float), "max_off": (int, float), "max_mean": (int, float), "min_off": (int, float)}
+FIELDS = {"a": str, "b": str, "region": list, "cell_off": (int, float), "max_off": (int, float), "max_mean": (int, float), "min_off": (int, float), "exposure": bool}
 
 
 def check_expect(pairs):
@@ -24,7 +24,7 @@ def check_expect(pairs):
         for key, value in pair.items():
             if key not in FIELDS:
                 return f"unknown key 'expect.shot_pairs.{name}.{key}' (known: {', '.join(FIELDS)})"
-            if not isinstance(value, FIELDS[key]) or isinstance(value, bool):
+            if not isinstance(value, FIELDS[key]) or (isinstance(value, bool) and FIELDS[key] is not bool):
                 return f"expect.shot_pairs.{name}.{key} does not take {value!r}"
         if "a" not in pair or "b" not in pair:
             return f"expect.shot_pairs.{name} needs a and b: the names of its two shots"
@@ -52,11 +52,22 @@ def _cells(path, region):
     return out
 
 
-def evaluate(a, b, region, cell_off):
+def _match_exposure(reference, cells):
+    """cells with each channel scaled so that its mean is the reference's."""
+    scale = []
+    for c in range(3):
+        wanted, has = (sum(cell[c] for row in grid for cell in row) for grid in (reference, cells))
+        scale.append(wanted / has if has else 1.0)
+    return [[[value * k for value, k in zip(cell, scale)] for cell in row] for row in cells]
+
+
+def evaluate(a, b, region, cell_off, exposure=False):
     """The share of cells that are off, the largest channel difference of the region's mean, and the worst cell's difference and place."""
     left, right = _cells(a, region), _cells(b, region)
     if len(left) != len(right) or not left or len(left[0]) != len(right[0]):
         raise ValueError("the shots differ in size")
+    if exposure:
+        right = _match_exposure(left, right)
     off, count, worst, at, means = 0, 0, 0.0, (0, 0), [0.0, 0.0, 0.0]
     for y, (la, lb) in enumerate(zip(left, right)):
         for x, (ca, cb) in enumerate(zip(la, lb)):
@@ -83,7 +94,7 @@ def check_run(harness, run_dir):
             failures.append(f"shot_pairs: {name} has no shot {', '.join(missing)}")
             continue
         try:
-            result = evaluate(shots[pair["a"]], shots[pair["b"]], pair.get("region", [0, 0, 1, 1]), pair.get("cell_off", 12))
+            result = evaluate(shots[pair["a"]], shots[pair["b"]], pair.get("region", [0, 0, 1, 1]), pair.get("cell_off", 12), pair.get("exposure", False))
         except ValueError as error:
             failures.append(f"shot_pairs: {name}: {error}")
             continue

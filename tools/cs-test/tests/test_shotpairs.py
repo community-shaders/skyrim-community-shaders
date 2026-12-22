@@ -36,6 +36,13 @@ class ShotPairs(unittest.TestCase):
     def test_same_picture_passes(self):
         self.assertEqual(self.run_pair(lambda x, y: (90, 80, 70), lambda x, y: (92, 80, 70))["failures"], [])
 
+    def test_exposure_leaves_out_the_region_s_brightness_only(self):
+        dimmer = lambda x, y: (72, 64, 56)
+        tile = lambda x, y: (150, 80, 70) if x < SIZE // 2 and y < SIZE // 2 else (72, 64, 56)
+        self.assertTrue(self.run_pair(lambda x, y: (90, 80, 70), dimmer)["failures"])
+        self.assertEqual(self.run_pair(lambda x, y: (90, 80, 70), dimmer, exposure=True)["failures"], [])
+        self.assertTrue(self.run_pair(lambda x, y: (90, 80, 70), tile, exposure=True)["failures"])
+
     def test_wrong_tile_fails(self):
         wrong = lambda x, y: (150, 80, 70) if x < SIZE // 2 and y < SIZE // 2 else (90, 80, 70)
         self.assertTrue(self.run_pair(lambda x, y: (90, 80, 70), wrong)["failures"])

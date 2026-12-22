@@ -203,6 +203,12 @@ frames = 2
 do = "shot"
 arg = "landed"
 
+# What the texture holds: its pool, palette and LOD data by name.
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
 [[steps]]
 at = "previous"
 frames = 60

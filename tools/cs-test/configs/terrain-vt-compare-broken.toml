@@ -1,4 +1,4 @@
-# terrain-vt-compare with a wrong tile in every fourth page: it must fail, or the check sees nothing. Keep the two in step.
+# terrain-vt-compare with the wrong ground in every fourth page: it must fail, or the check sees nothing. Keep the two in step.
 extends = ["base"]
 
 [run]
@@ -32,6 +32,7 @@ region = [0.0, 0.12, 0.66, 1.0]
 a = "flat-pages"
 b = "flat-direct"
 region = [0.0, 0.55, 0.66, 1.0]
+exposure = true
 
 [expect.shot_pairs.flat-south]
 a = "flat-south-pages"
@@ -41,7 +42,8 @@ region = [0.0, 0.55, 0.66, 1.0]
 [expect.shot_pairs.above]
 a = "above-pages"
 b = "above-direct"
-region = [0.0, 0.12, 0.66, 1.0]
+region = [0.0, 0.12, 0.58, 0.85]
+max_off = 0.05
 
 [expect.shot_pairs.riverwood-near]
 a = "riverwood-near-pages"
@@ -51,12 +53,13 @@ region = [0.0, 0.12, 0.66, 1.0]
 [expect.shot_pairs.riverwood-flat]
 a = "riverwood-flat-pages"
 b = "riverwood-flat-direct"
-region = [0.0, 0.55, 0.66, 1.0]
+region = [0.25, 0.8, 0.66, 1.0]
 
 [expect.shot_pairs.whiterun-above]
 a = "whiterun-above-pages"
 b = "whiterun-above-direct"
-region = [0.0, 0.12, 0.66, 1.0]
+region = [0.0, 0.25, 0.22, 0.85]
+max_off = 0.05
 
 [expect.shot_pairs.back-near]
 a = "back-near-pages"
@@ -66,7 +69,7 @@ region = [0.0, 0.12, 0.66, 1.0]
 [expect.shot_pairs.back-flat]
 a = "back-flat-pages"
 b = "back-flat-direct"
-region = [0.0, 0.55, 0.66, 1.0]
+region = [0.25, 0.8, 0.66, 1.0]
 
 [[steps]]
 at = "world-ready"

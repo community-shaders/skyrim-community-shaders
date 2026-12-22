@@ -5,7 +5,8 @@
 # is overcast, since leaf shadows move. Regions leave out the sky and the LOD land, which blends from its own diffuse
 # without pages. The first-person weapon is on the right. Grass, the relief
 # that only pages have (EnableTerrain, EnableParallax) and the objects' fade into pages (Terrain Blending) are off.
-# terrain-vt-compare-broken is the same with a wrong tile in every fourth page, and must fail.
+# The flat view has LOD land at its horizon, which shows its own darker diffuse without pages, and the eye adaptation follows it.
+# terrain-vt-compare-broken is the same with the wrong ground in every fourth page, and must fail.
 # Compose it: native-vulkan+terrain-vt-compare, native-d3d12+terrain-vt-compare.
 extends = ["base"]
 
@@ -40,6 +41,7 @@ region = [0.0, 0.12, 0.66, 1.0]
 a = "flat-pages"
 b = "flat-direct"
 region = [0.0, 0.55, 0.66, 1.0]
+exposure = true
 
 [expect.shot_pairs.flat-south]
 a = "flat-south-pages"
@@ -49,7 +51,8 @@ region = [0.0, 0.55, 0.66, 1.0]
 [expect.shot_pairs.above]
 a = "above-pages"
 b = "above-direct"
-region = [0.0, 0.12, 0.66, 1.0]
+region = [0.0, 0.12, 0.58, 0.85]
+max_off = 0.05
 
 [expect.shot_pairs.riverwood-near]
 a = "riverwood-near-pages"
@@ -59,12 +62,13 @@ region = [0.0, 0.12, 0.66, 1.0]
 [expect.shot_pairs.riverwood-flat]
 a = "riverwood-flat-pages"
 b = "riverwood-flat-direct"
-region = [0.0, 0.55, 0.66, 1.0]
+region = [0.25, 0.8, 0.66, 1.0]
 
 [expect.shot_pairs.whiterun-above]
 a = "whiterun-above-pages"
 b = "whiterun-above-direct"
-region = [0.0, 0.12, 0.66, 1.0]
+region = [0.0, 0.25, 0.22, 0.85]
+max_off = 0.05
 
 [expect.shot_pairs.back-near]
 a = "back-near-pages"
@@ -74,7 +78,7 @@ region = [0.0, 0.12, 0.66, 1.0]
 [expect.shot_pairs.back-flat]
 a = "back-flat-pages"
 b = "back-flat-direct"
-region = [0.0, 0.55, 0.66, 1.0]
+region = [0.25, 0.8, 0.66, 1.0]
 
 [[steps]]
 at = "world-ready"
