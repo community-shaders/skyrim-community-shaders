@@ -338,6 +338,8 @@ namespace DCLF::Features::RayScene
 					failed = "; failed: frames left out";
 					break;
 				}
+			if (const auto undrawn = std::erase_if(ask->results, [](const AgreementResult& a_result) { return a_result.words.empty(); }))
+				logger::info("[RayScene] agreement: {} frames between the others were not drawn", undrawn);
 			const auto& worst = *std::ranges::min_element(ask->results, {}, [&](const AgreementResult& a_result) { return ask->kind == Kind::Skins ? SkinMatch(a_result.words) : 0.0; });
 			if (ask->kind == Kind::Skins)
 				LogFrames(ask->results);

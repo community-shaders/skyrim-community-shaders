@@ -246,9 +246,9 @@ namespace DCLF::Features::RayScene
 	/** @brief The words of an agreement run. */
 	struct AgreementResult
 	{
-		std::uint32_t stamp = 0;  // the depth run's
-		BodyCensus bodies;        // as that run had them
-		std::vector<std::uint32_t> words;
+		std::uint32_t stamp = 0;           // the depth run's
+		BodyCensus bodies;                 // as that run had them
+		std::vector<std::uint32_t> words;  // empty: the frame's colour epoch was let go before it was recorded, so there is no picture to compare
 	};
 	/** @brief Render thread. Asks the next a_frames frames for the agreement pass. False while one is out. */
 	bool AskAgreement(std::uint32_t a_frames);

@@ -41,7 +41,11 @@ namespace DCLF::Features::RayScene
 	class Bodies
 	{
 	public:
-		explicit Bodies(std::uint64_t a_limit);
+		/** @brief a_most: what the pages may ever take. */
+		explicit Bodies(std::uint64_t a_most);
+
+		/** @brief What new pages have to fit. Pages that are there stay. */
+		void SetLimit(std::uint64_t a_limit) { limit = a_limit; }
 
 		void Add(std::uint32_t a_index, std::shared_ptr<const Geometry> a_geometry);
 		/** @brief Hands over what the object has, to free once the GPU is done with it. */
@@ -84,7 +88,7 @@ namespace DCLF::Features::RayScene
 		bool Make(const BodyFrame& a_frame, Body& a_body);
 		void SendParts(const BodyFrame& a_frame, Body& a_body);
 
-		std::uint64_t limit = 0;
+		std::uint64_t most = 0, limit = 0;
 		Arena structures, positions;
 		std::map<std::uint32_t, Body> bodies;  // by geometry index
 		const Body* waiting = nullptr;         // the nearest one the last Plan found no room for

@@ -54,9 +54,9 @@ namespace DCLF::Features::RayScene
 		return inputs;
 	}
 
-	Bodies::Bodies(std::uint64_t a_limit) :
-		limit(a_limit), structures(std::min(BodyBuilds::kStructurePage, a_limit / 4), a_limit, PagesOf("RayScene::BodyArena", true)),
-		positions(std::min(BodyBuilds::kPositionPage, a_limit / 8), a_limit, PagesOf("RayScene::Deformed", false))
+	Bodies::Bodies(std::uint64_t a_most) :
+		most(a_most), limit(a_most), structures(std::min(BodyBuilds::kStructurePage, a_most / 4), a_most, PagesOf("RayScene::BodyArena", true)),
+		positions(std::min(BodyBuilds::kPositionPage, a_most / 8), a_most, PagesOf("RayScene::Deformed", false))
 	{}
 
 	void Bodies::Add(std::uint32_t a_index, std::shared_ptr<const Geometry> a_geometry) { bodies[a_index] = { .geometry = std::move(a_geometry) }; }
@@ -127,7 +127,7 @@ namespace DCLF::Features::RayScene
 		a_body.updateScratch = (sizes.updateScratchDataSizeInBytes + alignment - 1) & ~(alignment - 1);
 		const bool built = sized && std::max(a_body.buildScratch, a_body.updateScratch) <= kScratchBytes;
 		// One that takes most of a small budget would send all others away.
-		if (!built || sizes.resultDataMaxSizeInBytes + a_body.positions.bytes > limit / 2) {
+		if (!built || sizes.resultDataMaxSizeInBytes + a_body.positions.bytes > most / 2) {
 			a_body.refused = true;
 			positions.Free(std::exchange(a_body.positions, {}));
 			if (built)

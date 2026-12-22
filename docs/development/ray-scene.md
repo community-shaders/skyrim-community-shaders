@@ -125,9 +125,8 @@ A structure must be whole before its first refit. So every run builds a new one 
 did. A run that is dropped leaves nothing to clean up.
 
 One run takes up to 4 million triangles: those without a structure first, then the nearest. The rest keep their last pose and are counted as late.
-Deformed objects have their own pages, up to half of the budget. The rest of the budget is smaller by what they take, and by at least 128 MB (less with a
-small budget). Pages that are there stay, so many actors who come late can take the whole over the budget. When their half is full, the farthest give way
-to nearer ones that wait. Only one that would take half of it alone is left out.
+Deformed objects have their own pages. A quarter of the budget is kept for them, and they get up to half where the other structures leave room. When their
+pages are full, the farthest give way to nearer ones that wait. Only one that would take a quarter of the budget alone is left out.
 
 **The pose is as fresh as the palette.** The engine animates the actors that DCLF's views see, so an actor that none of them sees can be in an old pose, in
 the ray scene as in the frame values.

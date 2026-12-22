@@ -281,8 +281,8 @@ namespace DCLF::Features::RayScene
 		/** @brief Where structures are built: a share of the budget, and room for the largest meshes. */
 		std::uint64_t BuildPageBytes() { return std::clamp<std::uint64_t>(BudgetBytes() / 4, 8ull << 20, 32ull << 20); }
 		std::uint64_t ArenaLimit() { return BudgetBytes() > BuildPageBytes() ? BudgetBytes() - BuildPageBytes() : 0; }
-		/** @brief What is kept for the deformed objects' pages. They may take more, up to half. */
-		std::uint64_t BodyReserve() { return std::min<std::uint64_t>(ArenaLimit() / 4, 128ull << 20); }
+		/** @brief What is kept for the deformed objects' pages. They may take more where the others leave room, up to half. */
+		std::uint64_t BodyReserve() { return ArenaLimit() / 4; }
 
 		rhi::AccelerationStructurePrebuildInfo TopSizes(rhi::Device a_device, rhi::ResourceHandle a_instances, std::uint32_t a_count)
 		{
@@ -1007,7 +1007,9 @@ namespace DCLF::Features::RayScene
 			float fadeEye[4], treeHeight[2];
 			Extensions::RootStatesLatchGlobals(fadeEye, treeHeight);
 			std::copy_n(fadeEye, 4, run->fadeEye.begin());
-			world.limit = ArenaLimit() - std::min(ArenaLimit(), std::max(world.bodies.PageBytes(), BodyReserve()));
+			// Neither side takes what the other has.
+			const std::uint64_t others = world.arena.Bytes() + world.fullSize.Bytes();
+			world.bodies.SetLimit(std::min(ArenaLimit() / 2, ArenaLimit() - std::min(ArenaLimit(), others)));
 			world.bodies.Plan({ .device = resources->device, .resources = *resources, .commit = a_commit, .scene = *world.scene, .completed = g.completed->load(std::memory_order_acquire), .latePalettes = SwitchEnabled(lateSkinsSwitch), .dropEvery = DropEvery(), .eye = { eye.x, eye.y, eye.z } }, run, world.addressWrites);
 			// The room of the last ones is there once the GPU is done with them.
 			if (Completed(world.bodiesEvicted)) {
@@ -1017,6 +1019,7 @@ namespace DCLF::Features::RayScene
 					world.bodiesEvicted = g.stamp;
 				}
 			}
+			world.limit = ArenaLimit() - std::max(world.bodies.PageBytes(), BodyReserve());
 			std::optional<Batch> batch;
 			Pick(a_commit, *resources, world, *run, execution->inputs, batch);
 			SendAddresses(a_commit, *resources, world);
@@ -1033,9 +1036,11 @@ namespace DCLF::Features::RayScene
 			execution->scene = world.scene;
 			execution->payload = a_commit.payload;
 			execution->completed = g.completed;
-			// A frame whose colour epoch never came is asked again.
-			if (std::exchange(g.agreement.execution, nullptr))
-				++g.agreement.asked;
+			// The last frame's colour epoch never came.
+			if (std::exchange(g.agreement.execution, nullptr)) {
+				g.agreement.check->ended.store(true, std::memory_order_release);
+				g.agreement.out.push_back(std::exchange(g.agreement.check, nullptr));
+			}
 			const auto regionFree = [&](std::uint32_t a_region) { return std::ranges::none_of(g.agreement.out, [&](const auto& a_check) { return a_check->region == a_region; }); };
 			std::uint32_t region = 0;
 			while (region < kAgreementRegions && !regionFree(region))
@@ -1248,14 +1253,18 @@ namespace DCLF::Features::RayScene
 		while (!out.empty() && out.front()->ended.load(std::memory_order_acquire)) {
 			const auto check = std::move(out.front());
 			out.pop_front();
-			AgreementResult result{ check->stamp, check->bodies, std::vector<std::uint32_t>(kAgreementWords, 0) };
+			AgreementResult result{ check->stamp, check->bodies, {} };
 			const bool recorded = check->recorded.load(std::memory_order_acquire);
-			if (recorded)
+			if (recorded) {
+				result.words.resize(kAgreementWords);
 				a_resources.agreementReadback->ReadRegion(check->region, [&](const std::byte* a_bytes) { std::memcpy(result.words.data(), a_bytes, result.words.size() * 4); });
-			if (recorded && result.words[0] == check->stamp)
-				results.push_back(std::move(result));
-			else
+			}
+			const bool answered = recorded && result.words[0] == check->stamp;
+			// Another frame is asked for each without an answer.
+			if (!answered)
 				++g.agreement.asked;
+			if (answered || !recorded)
+				results.push_back(std::move(result));
 		}
 		a_done = out.empty() && !g.agreement.asked && !g.agreement.check;
 		return results;
