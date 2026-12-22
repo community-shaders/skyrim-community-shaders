@@ -82,7 +82,7 @@ include("${CMAKE_SOURCE_DIR}/cmake/TreeSitter.cmake")
 set(ORG_MODULE_SERVICES_FLICKER_SCOPE ON CACHE BOOL "" FORCE)
 add_subdirectory("${CS_ORG_ROOT}/ORGModuleServices" "${CMAKE_BINARY_DIR}/extern/ORGModuleServices" EXCLUDE_FROM_ALL)
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::ORGModuleServices ORGModuleServices::Host ORGModuleServices::Fx ORGModuleServices::FlickerScope)
-# The shader hazard check (src/RenderGraph/ShaderHazards.cpp), in the builds with CS_SHADER_DEBUG_BUILD only. Its version is its
+# The shader hazard check (src/RenderGraph/ShaderHazards.cpp), in the builds with CS_SHADER_CHECK only. Its version is its
 # source's hash, so results of another version are not reused.
 add_subdirectory("${CMAKE_SOURCE_DIR}/tools/shader-check" "${CMAKE_BINARY_DIR}/tools/shader-check" EXCLUDE_FROM_ALL)
 set(_shader_check_sources "${CMAKE_SOURCE_DIR}/tools/shader-check/ShaderCheck.cpp" "${CMAKE_SOURCE_DIR}/tools/shader-check/ShaderCheck.h")
@@ -98,7 +98,7 @@ string(SUBSTRING "${_shader_check_version}" 0 16 _shader_check_version)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cmake/ShaderCheckVersion.h"
     CONTENT "#pragma once\n#define CS_SHADER_CHECK_VERSION \"${_shader_check_version}\"\n")
 set_source_files_properties("${CMAKE_SOURCE_DIR}/src/RenderGraph/ShaderHazards.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
-set(_shader_check_build "$<OR:$<BOOL:${SC_DEVFAST_OPTS}>,$<CONFIG:Debug>>")
+set(_shader_check_build "$<OR:$<BOOL:${CS_SHADER_CHECK}>,$<CONFIG:Debug>>")
 target_link_libraries(${PROJECT_NAME} PRIVATE "$<${_shader_check_build}:ShaderCheck>")
 # Optimized in Dev-Fast too, since it runs on every shader compile.
 if(SC_DEVFAST_OPTS)
