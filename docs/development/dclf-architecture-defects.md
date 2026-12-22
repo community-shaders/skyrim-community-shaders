@@ -95,3 +95,31 @@ about 130 MiB that per-setting existence rules would still free, at 3440x1440 (0
 **What would remove it.** Frame placement adopted whole at a frame revision, so shared transients alias safely; a lifetime
 and an existence condition stated for every texture a feature declares, with transient the default; and each candidate in
 screen-textures.md checked and changed on its own.
+
+## A rebuilt graph places its transients in the first frame that uses it
+
+**What.** A graph is built off the render thread and attached in well under a millisecond, but the build leaves one step out: where its
+transient resources go in shared memory. The graph's first preparation does that (`RenderGraph::Impl::PlaceDeferredPersistentAliases`
+in OpenRenderGraph). With async epochs it runs on the graph host's thread, in the frame that needs the epoch, so the render thread waits for it.
+
+**Why it exists.** Placing gives transients new memory and binds their views again. Those resource objects are shared with the graph
+the epoch still runs, and with other builds in flight, whose bindings would move under them. The layout of the whole frame's
+transients and the pools they live in are shared too. `GraphHost::PlaceEpochGraphs` can place on the building thread, and refuses when
+that would move something a running graph binds. But it does nothing while async epochs are on, and nothing calls it.
+
+**What it costs.** One late frame at each rebuild that changes a graph with transients: a setting that adds or removes passes, a
+resize, a world change. For the post and UI epoch, about 1000 passes, that is an estimated 6 to 8 ms: 3 to 5 for the plan and about 3 for the
+rebuilt schedule. It grows with the graph. It also breaks the rule that frames never wait for asynchronous work
+([engine-rules.md](./engine-rules.md)), and is a reason to avoid rebuilds in play that are otherwise fine.
+
+The plan also holds the alias arena's lock while it allocates pools and gives resources their memory. The render thread takes the same
+lock at each poll of the build manager (`StaleAliasPlacementEpochs`), so it can wait for a plan even in a frame that doesn't use the new graph.
+
+**What would remove it.** Placing on the building thread with async epochs too, before the graph is staged. New memory is allocated
+before any shared lock is taken, and a resource gets its place only while no other graph uses it. A plan that would move something in use
+is refused before it changes anything, and the first preparation places as it does now. A staged graph that is dropped or superseded
+gives its placements back in order with the host thread's other work. What has to be settled is who owns a transient's memory between the
+build and the attach, and what a graph does that starts to use a resource while a build is switching its memory: the host thread
+may not wait there for more than one resource's descriptor writes. On Vulkan, a render target or depth view makes a driver object
+there, which is more than that. The arena's and the frame placement's locks must not be held over an allocation. Refusals look rare
+for a settings switch (about 1 build in 18, estimated from logs) and more common while resizing (1 in 5 to 1 in 10).
