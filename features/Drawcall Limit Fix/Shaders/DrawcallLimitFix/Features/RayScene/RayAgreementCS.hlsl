@@ -6,9 +6,16 @@
 // raster has something nearer, which the ray scene does not hold. alphaEdge: one of the two found a cutout and the other did not, within
 // a texel of the edge of a hole. The raster picks its mip per pixel quad and filters along the slope, a ray does neither.
 //
-// skinEdge: an edge pixel whose ray hit a deformed object. A pose that is a frame off shows there first.
+// skinEdge: an edge pixel whose ray hit a skin or a face. A pose that is a frame off shows there first. swayEdge: likewise, or an
+// alphaEdge pixel, of a tree.
 //
 // fading: the ray hit an object that is fading, which the raster blends in later without writing depth. It says nothing about either.
+//
+// foreign: the hit is on a kind of surface a ray must ask for (kRaySceneSurface*), which this ray did not.
+//
+// With a kind of surface asked for, each pixel has a second ray that looks for it alone. The hits nothing hides are counted, and those at
+// the place the object's row gives the triangle they name: the draws of every kind use the same rows and vertices. The first person's
+// arms are in the depth, so their hits are also compared with it.
 //
 // The rays through the centre of every 8x8 tile are counted apart, for a consumer to compare its own with (Testing/RayProbe.cpp).
 //
@@ -30,6 +37,9 @@ cbuffer AgreementConstants : register(b0)
 	float NearDistance;
 	uint Begin;       // 1: clear the results, 0: trace
 	uint FrameIndex;  // RayScene::Frame
+	uint Surface;     // kRaySceneSurface*, or 0 for no second ray. The first person's rays are from its own camera, and have no first ray.
+	float DepthRange; // the largest depth of the camera's viewport. The main one's is a little less than 1.
+	uint2 Padding;
 }
 
 // Words of the results. Must match RayAgreement.cpp.
@@ -60,13 +70,28 @@ static const uint kLodMatch = 23;
 static const uint kSkinPixels = 24;
 static const uint kSkinMatch = 25;
 static const uint kSkinEdge = 26;
-static const uint kCounters = 32;
+static const uint kSwayPixels = 27;
+static const uint kSwayMatch = 28;
+static const uint kSwayEdge = 29;
+static const uint kLandPixels = 30;
+static const uint kLandMatch = 31;
+static const uint kForeign = 32;
+static const uint kSurfacePixels = 33;
+static const uint kSurfacePlaced = 34;
+static const uint kSurfaceMatch = 35;
+static const uint kSurfaceNormals = 36;
+static const uint kSurfaceOpacity = 37;
+static const uint kSurfaceRaster = 38;
+static const uint kSurfaceActive = 39;
+static const uint kSurfaceMissing = 40;
+static const uint kCounters = 48;
 static const uint kSampleCount = 8;
 static const uint kSampleWords = 5;
 
+// a_depth: as the depth buffer has it, between 0 and DepthRange.
 float3 EyeRelative(float2 a_ndc, float a_depth)
 {
-	const float4 clip = float4(a_ndc, a_depth, 1.0f);
+	const float4 clip = float4(a_ndc, a_depth / DepthRange, 1.0f);
 	const float4 position = float4(dot(ClipToEye[0], clip), dot(ClipToEye[1], clip), dot(ClipToEye[2], clip), dot(ClipToEye[3], clip));
 	return position.xyz / position.w;
 }
@@ -105,6 +130,35 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 	return least < 0.0f && most >= 0.0f;
 }
 
+void FollowSurface(RaySceneFrame a_scene, float2 a_ndc, float a_depth, RayDesc a_ray, float a_spread, RWStructuredBuffer<uint> a_results)
+{
+	const bool inRange = a_depth < 1.0f && (Surface != kRaySceneSurfaceFirstPerson || a_depth <= DepthRange);
+	const float raster = inRange ? dot(EyeRelative(a_ndc, a_depth), a_ray.Direction) : 1.0e30f;
+	const float tolerance = inRange ? 0.5f + 0.001f * raster : 0.0f;
+	if (inRange)
+		InterlockedAdd(a_results[kSurfaceRaster], 1);
+	RaySceneHit found;
+	if (!RayScene_Trace(a_scene, a_ray, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, RayScene_MaskOf(Surface), a_spread, found) || found.T > raster + tolerance)
+		return;
+	InterlockedAdd(a_results[kSurfacePixels], 1);
+	if (found.T >= raster - tolerance)
+		InterlockedAdd(a_results[kSurfaceMatch], 1);
+	const RaySceneObject object = RayScene_Object(a_scene, found.Object);
+	const RaySceneTriangle triangle_ = RayScene_FetchTriangle(a_scene, object, found.Range, found.Primitive);
+	StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
+	const DCLFPlacement placement = placements[found.Object];
+	const float3 local = triangle_.Position[0] * (1.0f - found.Bary.x - found.Bary.y) + triangle_.Position[1] * found.Bary.x + triangle_.Position[2] * found.Bary.y;
+	float3 placed;
+	[unroll] for (uint i = 0; i < 3; ++i)
+		placed[i] = dot(placement.World[i].xyz, local) + (placement.World[i].w - a_scene.Anchor[i]);
+	if (RayScene_SurfaceKind(object) == Surface && length(placed - (a_ray.Origin + a_ray.Direction * found.T)) <= 0.1f + 1.0e-4f * found.T)
+		InterlockedAdd(a_results[kSurfacePlaced], 1);
+	const RaySceneSurface surface = RayScene_SurfaceAt(a_scene, a_ray, found, a_spread * found.T);
+	if (dot(surface.Normal, surface.TriangleNormal) > 0.0f)
+		InterlockedAdd(a_results[kSurfaceNormals], 1);
+	InterlockedAdd(a_results[kSurfaceOpacity], uint(saturate(surface.Opacity) * 255.0f));
+}
+
 [numthreads(8, 8, 1)] void main(uint2 a_pixel : SV_DispatchThreadID) {
 	RWStructuredBuffer<uint> results = ResourceDescriptorHeap[ResultsIndex];
 	if (Begin) {
@@ -120,6 +174,11 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 			results[word] = frame.WaitingInstances;
 		if (word == kMovingInstances)
 			results[word] = frame.MovingInstances;
+		StructuredBuffer<uint> frameWords = ResourceDescriptorHeap[FrameIndex];
+		if (word == kSurfaceActive)
+			results[word] = frameWords[16 + Surface];
+		if (word == kSurfaceMissing)
+			results[word] = frameWords[24 + Surface];
 		return;
 	}
 	if (any(a_pixel >= Size))
@@ -128,17 +187,21 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 	const RaySceneFrame scene = RayScene_Load(FrameIndex);
 	const float depth = depths[a_pixel];
 	const float2 ndc = NdcOf(a_pixel);
-	// The raster clips at the near plane, so the ray starts there.
+	// The raster clips at the near and the far plane.
 	const float3 start = EyeRelative(ndc, 0.0f);
 	const float3 direction = normalize(start);
-	const float nearest = length(start);
+	const float nearest = length(start), farthest = min(length(EyeRelative(ndc, DepthRange)), 1.0e6f);
 	const float spread = length(EyeRelative(NdcOf(int2(a_pixel) + int2(1, 0)), 0.0f) - start) / nearest;
+	InterlockedAdd(results[kPixels], 1);
+	if (Surface != 0)
+		FollowSurface(scene, ndc, depth, RayScene_Ray(Eye, direction, nearest, farthest), spread, results);
+	if (Surface == kRaySceneSurfaceFirstPerson)
+		return;
 	RaySceneHit found;
-	const bool hit = RayScene_Trace(scene, RayScene_Ray(Eye, direction, nearest, 1.0e6f), RAY_FLAG_CULL_BACK_FACING_TRIANGLES, spread, found);
+	const bool hit = RayScene_Trace(scene, RayScene_Ray(Eye, direction, nearest, farthest), RAY_FLAG_CULL_BACK_FACING_TRIANGLES, spread, found);
 	const float t = found.T;
 	const bool sky = depth >= 1.0f;
 
-	InterlockedAdd(results[kPixels], 1);
 	if (all((a_pixel & 7) == 4)) {
 		InterlockedAdd(results[kTileRays], 1);
 		if (hit)
@@ -148,20 +211,41 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 		InterlockedAdd(results[kSky], 1);
 		return;
 	}
-	const float raster = sky ? 1.0e30f : dot(EyeRelative(ndc, depth), direction);
+	const uint flags = hit ? RayScene_Object(scene, found.Object).Flags : 0;
+	if (sky && (flags & kRaySceneObjectLodLand)) {
+		// Drawn a little behind itself (below), its farthest part is behind the far plane.
+		const float nearPlane = length(EyeRelative(0.0f, 0.0f)), farPlane = length(EyeRelative(0.0f, DepthRange));
+		if (t * dot(direction, normalize(EyeRelative(0.0f, 0.0f))) > farPlane * (1.0f - 0.5f / nearPlane)) {
+			InterlockedAdd(results[kSky], 1);
+			return;
+		}
+	}
+	if ((flags >> kRaySceneObjectSurfaceShift) & 7)
+		InterlockedAdd(results[kForeign], 1);
+	float drawn = depth;
+	if (flags & kRaySceneObjectLodLand) {
+		// Far LOD land is drawn a little behind itself (LodLandscape.hlsli, AdjustLodLandscapeVertexPositionCS).
+		const float ahead = t * dot(direction, normalize(EyeRelative(0.0f, 0.0f)));
+		drawn -= min(1.0f, 1.0e-4f * max(0.0f, ahead - 70000.0f)) * 0.5f / ahead;
+	}
+	const float raster = sky ? 1.0e30f : dot(EyeRelative(ndc, drawn), direction);
 	// What a step of a 24-bit depth is worth at this distance, and the transforms' rounding.
 	const float kStep = 2.0f / 16777216.0f;
-	const float tolerance = sky ? 0.0f : 0.5f + 0.001f * raster + abs(dot(EyeRelative(ndc, min(depth + kStep, 1.0f)), direction) - dot(EyeRelative(ndc, max(depth - kStep, 0.0f)), direction));
+	const float tolerance = sky ? 0.0f : 0.5f + 0.001f * raster + abs(dot(EyeRelative(ndc, min(drawn + kStep, DepthRange)), direction) - dot(EyeRelative(ndc, max(drawn - kStep, 0.0f)), direction));
 	const bool isNear = raster < NearDistance;
 	if (isNear)
 		InterlockedAdd(results[kNearPixels], 1);
-	const uint flags = hit ? RayScene_Object(scene, found.Object).Flags : 0;
 	// A moving object behind what the raster drew, such as an actor, says nothing about where the raster has the object.
 	if ((flags & kRaySceneObjectMoving) && t <= raster + tolerance)
 		InterlockedAdd(results[kMovingPixels], 1);
 	if ((flags & kRaySceneObjectLod) && t <= raster + tolerance)
 		InterlockedAdd(results[kLodPixels], 1);
-	const bool skin = (flags & kRaySceneObjectDeformed) != 0;
+	const bool sways = (flags & kRaySceneObjectSways) != 0, land = (flags & kRaySceneObjectLodLand) != 0;
+	const bool skin = (flags & kRaySceneObjectDeformed) != 0 && !sways && !land;
+	if (sways && t <= raster + tolerance && !((flags & kRaySceneObjectFading) && t < raster - tolerance))
+		InterlockedAdd(results[kSwayPixels], 1);
+	if (land && t <= raster + tolerance)
+		InterlockedAdd(results[kLandPixels], 1);
 	// One that fades in is blended over what the depth has, which says nothing about its pose.
 	if (skin && t <= raster + tolerance && !((flags & kRaySceneObjectFading) && t < raster - tolerance))
 		InterlockedAdd(results[kSkinPixels], 1);
@@ -177,6 +261,10 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 			InterlockedAdd(results[kLodMatch], 1);
 		if (skin)
 			InterlockedAdd(results[kSkinMatch], 1);
+		if (sways)
+			InterlockedAdd(results[kSwayMatch], 1);
+		if (land)
+			InterlockedAdd(results[kLandMatch], 1);
 		if (hit && RayScene_Object(scene, found.Object).Ranges)
 			InterlockedAdd(results[kRangedMatch], 1);
 		return;
@@ -205,12 +293,16 @@ bool AtHoleEdge(RaySceneFrame a_scene, RaySceneHit a_hit, float a_width, out uin
 			InterlockedAdd(results[kEdge], 1);
 			if (skin)
 				InterlockedAdd(results[kSkinEdge], 1);
+			if (sways)
+				InterlockedAdd(results[kSwayEdge], 1);
 			return;
 		}
 	}
 	uint details;
 	if (AtHoleEdge(scene, found, spread * t, details)) {
 		InterlockedAdd(results[kAlphaEdge], 1);
+		if (sways)
+			InterlockedAdd(results[kSwayEdge], 1);
 		return;
 	}
 	InterlockedAdd(results[kFront], 1);

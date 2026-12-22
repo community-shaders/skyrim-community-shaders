@@ -68,7 +68,7 @@ DEPENDS = {
     "Effects": {"Skins"},
     "Fades": {"Portals"},
     "MainView": set(),
-    "RayScene": {"TreeWind"},
+    "RayScene": {"Effects", "FirstPerson", "TreeWind"},
     "MenuViews": {"FirstPerson"},
     "Actors": {"Shadows/Sun", "Shadows/Local"},
 }

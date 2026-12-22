@@ -45,8 +45,10 @@ namespace DCLF::Features::RayScene
 		std::uint32_t rangesIndex = 0;       // RayScene::Ranges' descriptor
 		std::uint32_t partsIndex = 0;        // RayScene::Parts'
 		std::uint32_t pad[3] = {};
+		std::uint32_t surfacesActive[8] = {};  // of activeInstances and missingInstances, by Surface
+		std::uint32_t surfacesMissing[8] = {};
 	};
-	static_assert(sizeof(FrameRow) == 64);
+	static_assert(sizeof(FrameRow) == 128 && static_cast<std::size_t>(Surface::Count) <= 8);
 
 	/** @brief An object slot's row for the shaders that trace: RaySceneObject in Common/RayScene.hlsli. Only the GPU writes it. */
 	struct ObjectRow
@@ -58,8 +60,11 @@ namespace DCLF::Features::RayScene
 		float alphaRef = 0.0f;
 		std::uint32_t geometry = 0, material = 0;
 		std::uint32_t ranges = 0;  // MeshRow::ranges
+		float opacity = 0.0f;
+		std::uint32_t normal = 0, normalSampler = 0;
+		std::uint32_t pad = 0;
 	};
-	static_assert(sizeof(ObjectRow) == 64);
+	static_assert(sizeof(ObjectRow) == 80);
 
 	inline constexpr std::uint32_t kRegions = 8;            // batches out at a time
 	inline constexpr std::uint32_t kMaxBuilds = 512;        // of one batch
@@ -95,11 +100,18 @@ namespace DCLF::Features::RayScene
 		std::uint32_t stride = 0, vertexCount = 0;
 		std::uint32_t palettes = 0, boneFirst = 0, boneRows = 0;
 		std::uint32_t placements = 0, slot = 0;
+		std::uint32_t wind = 0;     // the trees' wind rows' descriptor. 0: nothing sways it.
+		float eye[3] = {};          // the drawing camera's, which the vertex stages blend bones around
+		std::uint32_t shading = 0;  // the shading rows' descriptor, for a tree without wind of its own yet
+		std::uint32_t tree = 0;     // its wind's entry in the rows, and the listing that must be there
+		std::uint32_t generation = 0;
+		std::uint32_t flags = 0;  // kDeform*
 		std::uint32_t pad = 0;
-		float eye[3] = {};  // the drawing camera's, which the vertex stages blend bones around
-		std::uint32_t pad2 = 0;
+		float lowered[4] = {};  // LOD land: the loaded cells' centre and half extents
 	};
-	static_assert(sizeof(DeformJob) == 80);
+	static_assert(sizeof(DeformJob) == 112);
+	inline constexpr std::uint32_t kDeformLowers = 1u << 0;
+	inline constexpr std::uint32_t kDeformLateSway = 1u << 1;  // a test's: the wind of a frame ago
 	/** @brief The build or the refit of a deformed object's structure. Those of one wave share the scratch memory. */
 	struct BodyBuild
 	{
@@ -126,6 +138,7 @@ namespace DCLF::Features::RayScene
 		rhi::AccelerationStructureHandle top;
 		std::uint32_t topIndex = 0;      // its descriptor
 		std::uint32_t objectsIndex = 0;  // the ObjectRows' descriptor
+		std::uint32_t shadingIndex = 0;  // the shading rows' descriptor
 		std::uint64_t topScratchBytes = 0;
 		RenderGraph::BufferRef materialRows, animatedRows;  // the installed material rows, and the frame's copy of the animated ones
 		std::uint32_t animatedCount = 0;
@@ -155,6 +168,8 @@ namespace DCLF::Features::RayScene
 		std::uint32_t late = 0;                     // that keep an older pose, because the run's limit was reached
 		std::uint32_t noRoom = 0;                   // that have no structure
 		std::uint32_t proven = 0;                   // whose first build the GPU finished
+		std::uint32_t resting = 0;                  // trees the wind does not reach, which have no structure of their own
+		std::uint32_t swaying = 0;                  // trees that have one because of the wind
 		std::uint64_t vertices = 0, triangles = 0;  // of the posed ones
 		std::uint64_t structureBytes = 0, positionBytes = 0, pageBytes = 0;
 	};
@@ -164,6 +179,8 @@ namespace DCLF::Features::RayScene
 	{
 		std::uint32_t stamp = 0;            // the run's
 		std::uint32_t region = 0;           // of the readback
+		Surface surface = Surface::Solid;   // the one asked for besides
+		float depthRange = 1.0f;            // the largest depth of the camera's viewport
 		BodyCensus bodies;                  // as the run had them
 		std::uint32_t placementsIndex = 0;  // the run's
 		std::array<float, 16> clipToEye{};  // of the depth pass's camera, by rows
@@ -250,8 +267,11 @@ namespace DCLF::Features::RayScene
 		BodyCensus bodies;                 // as that run had them
 		std::vector<std::uint32_t> words;  // empty: the frame's colour epoch did not reach the GPU, so there is no picture to compare
 	};
-	/** @brief Render thread. Asks the next a_frames frames for the agreement pass. False while one is out. */
-	bool AskAgreement(std::uint32_t a_frames);
+	/**
+	 * @brief Render thread. Asks the next a_frames frames for the agreement pass. False while one is out. a_surface: its rays also look for
+	 * that kind. The first person's look from the first-person camera.
+	 */
+	bool AskAgreement(std::uint32_t a_frames, Surface a_surface);
 	/**
 	 * @brief Render thread. The results of the runs asked for that the GPU is done with, in order. A frame that never drew its colour
 	 * has one without words. a_done: that was the last.
@@ -259,11 +279,11 @@ namespace DCLF::Features::RayScene
 	std::vector<AgreementResult> TakeAgreements(const Resources& a_resources, bool& a_done);
 
 	inline constexpr std::uint32_t kAgreementRegions = 64;  // checked frames out at a time: a whole burst, however many frames the results take
-	inline constexpr std::uint32_t kAgreementCounters = 32, kAgreementSamples = 8, kAgreementSampleWords = 5;
+	inline constexpr std::uint32_t kAgreementCounters = 48, kAgreementSamples = 8, kAgreementSampleWords = 5;
 	inline constexpr std::uint32_t kAgreementWords = kAgreementCounters + kAgreementSamples * kAgreementSampleWords;
 	/** @brief Install. The agreement pass, in a schedule that has it only with the checks on. */
 	void RegisterAgreement(Api::InstallContext& a_context);
-	/** @brief Render thread. A test command's "static", "movers", "walk" or "budget", each with an optional ":<least match share in percent>". */
+	/** @brief Render thread. A test command's "static", "movers", "walk", "skins", "sway", "land", "budget" or a kind of surface, each with an optional ":<least share in percent>". */
 	bool AskVerify(const std::string& a_arg, std::string& a_error);
 	bool VerifyAnswered();
 }

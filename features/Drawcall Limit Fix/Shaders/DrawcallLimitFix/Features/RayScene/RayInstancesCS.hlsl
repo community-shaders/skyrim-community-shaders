@@ -32,7 +32,7 @@ cbuffer InstanceConstants : register(b0)
 	uint2 MaterialRows;    // refs: the installed material rows, and the frame's copy of the animated ones
 	uint2 AnimatedRows;
 	uint AnimatedCount;
-	uint TlasIndex;        // for the frame row
+	uint TlasOrShading;    // Begin: the structure's descriptor, for the frame row. Otherwise StructuredBuffer<ShadingRow>, by object slot
 	uint ObjectsIndex;     // likewise: the objects' SRV
 	uint TestFlags;        // kTest*
 	uint FadeRootsIndex;   // StructuredBuffer<FadeRootStatic>, or 0
@@ -49,6 +49,7 @@ struct Row
 	uint Material;       // the material slot, a flag, and the alpha threshold in the top byte
 	uint FadeRoot;       // ~0: none
 	float FadeDistance;  // 0: none. Positive ones scale with the LOD factor, negative ones do not.
+	uint Swaying;        // the geometry's index plus one of a rigid tree's own mesh, or 0
 };
 
 // Must match FadeNodeState and FadeRootStatic in Records.h.
@@ -100,7 +101,20 @@ struct Mesh
 	uint2 Padding;
 };
 
-static const uint kGeometryMask = 0x00FFFFFF;
+// Must match BindlessShading in LightingConstants.h.
+struct ShadingRow
+{
+	float4 MaterialData;  // the material's alpha in z
+	float4 Rest[7];
+};
+
+static const uint kGeometryMask = 0x000FFFFF;
+static const uint kSurfaceShift = 20;
+static const uint kEffect = 1u << 23;
+static const uint kSeeThrough = 1u << 24;
+static const uint kAdds = 1u << 25;
+static const uint kLodLand = 1u << 26;
+static const uint kSways = 1u << 27;
 static const uint kObjectLod = 1u << 28;
 static const uint kFading = 1u << 29;
 static const uint kCutout = 1u << 30;
@@ -116,14 +130,19 @@ static const uint kActiveInstancesWord = 5;
 static const uint kMissingInstancesWord = 6;
 static const uint kWaitingInstancesWord = 7;
 static const uint kMovingInstancesWord = 10;
+static const uint kSurfacesActiveWord = 16;
+static const uint kSurfacesMissingWord = 24;
 
 static const uint kTestSkipAlpha = 1u << 0;   // cutouts are solid
 static const uint kTestLateMovers = 1u << 1;  // moving objects are where they were a frame ago
 static const uint kTestSkipFades = 1u << 2;   // objects that faded out stay
+static const uint kTestSolidSurfaces = 1u << 3;  // every kind of surface has the solid ones' mask too
 
 static const uint kMaterialRowBytes = 1024;
 static const uint kMaterialRowTexcoord = 32;
 static const uint kMaterialRowHeader = 768;
+static const uint kMaterialRowTextures = kMaterialRowHeader + 16;
+static const uint kMaterialRowSamplers = kMaterialRowHeader + 80;
 
 // Whether an object faded out. a_fading: it is drawn in part, so the depth pass leaves it to the forward pass.
 bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
@@ -151,7 +170,7 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 [numthreads(64, 1, 1)] void main(uint a_slot : SV_DispatchThreadID) {
 	RWStructuredBuffer<uint> frame = ResourceDescriptorHeap[FrameIndex];
 	if (Begin) {
-		if (a_slot < 16)
+		if (a_slot < 32)
 			frame[a_slot] = 0;
 		if (a_slot == 0) {
 			frame[0] = asuint(Anchor.x);
@@ -159,7 +178,7 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 			frame[2] = asuint(Anchor.z);
 			frame[3] = ObjectCount;
 			frame[4] = Stamp;
-			frame[8] = TlasIndex;
+			frame[8] = TlasOrShading;
 			frame[9] = ObjectsIndex;
 			frame[11] = RangesIndex;
 			frame[12] = PartsIndex;
@@ -177,14 +196,20 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		StructuredBuffer<uint2> addresses = ResourceDescriptorHeap[AddressesIndex];
 		StructuredBuffer<DCLFPlacement> placements = ResourceDescriptorHeap[PlacementsIndex];
 		StructuredBuffer<Mesh> meshes = ResourceDescriptorHeap[MeshesIndex];
-		const uint geometry = (row.Geometry & kGeometryMask) - 1;
-		const uint2 structure = addresses[geometry];
+		uint geometry = (row.Geometry & kGeometryMask) - 1;
+		uint2 structure = addresses[geometry];
+		// While the wind reaches a tree, it has a mesh of its own.
+		if (row.Swaying && any(addresses[row.Swaying - 1])) {
+			geometry = row.Swaying - 1;
+			structure = addresses[geometry];
+		}
 		const DCLFPlacement placement = placements[a_slot];
 		bool fading;
 		const bool fadedOut = FadedOut(row, placement.LodFadeNode.xyz, fading);
 		fading = fading && !fadedOut;
 		const bool shown = placement.Bound.w >= 0.0f && (!fadedOut || (TestFlags & kTestSkipFades));
-		const bool cutout = (row.Geometry & kCutout) != 0;
+		const bool cutout = (row.Geometry & kCutout) != 0, seeThrough = (row.Geometry & kSeeThrough) != 0;
+		const uint surface = (row.Geometry >> kSurfaceShift) & 7;
 
 		const Mesh mesh = meshes[geometry];
 		RaySceneObject object;
@@ -196,26 +221,46 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 		object.AlphaRef = (row.Material >> 24) / 255.0f;
 		object.Ranges = mesh.Ranges;
 		// A row a frame patch writes is read from the frame's copy, as the draws do (DCLFObjects.hlsli, DCLFSequenceRows).
-		DeviceRef material = DeviceRefAdd(MaterialRows, object.Material * kMaterialRowBytes);
-		const uint animated = DeviceLoadUniform(uint, DeviceRefAdd(material, kMaterialRowHeader));
-		if (animated < AnimatedCount)
-			material = DeviceRefAdd(AnimatedRows, animated * kMaterialRowBytes);
-		object.Texcoord = asfloat(DeviceLoad(uint4, DeviceRefAdd(material, kMaterialRowTexcoord)));
-		object.Texture = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowHeader + 16));
-		object.Sampler = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowHeader + 80));
+		object.Texcoord = float4(0.0f, 0.0f, 1.0f, 1.0f);
+		object.Texture = object.Sampler = object.Normal = object.NormalSampler = object.Padding = 0;
+		object.Opacity = 1.0f;
+		// A shadow caster has no material.
+		if (surface != kRaySceneSurfaceShadowOnly) {
+			DeviceRef material = DeviceRefAdd(MaterialRows, object.Material * kMaterialRowBytes);
+			const uint animated = DeviceLoadUniform(uint, DeviceRefAdd(material, kMaterialRowHeader));
+			if (animated < AnimatedCount)
+				material = DeviceRefAdd(AnimatedRows, animated * kMaterialRowBytes);
+			object.Texture = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowTextures));
+			object.Sampler = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowSamplers));
+			// PerMaterial of Lighting.hlsl and of Effect.hlsl.
+			if (surface != kRaySceneSurfaceWater)
+				object.Texcoord = asfloat(DeviceLoad(uint4, DeviceRefAdd(material, (row.Geometry & kEffect) ? 0 : kMaterialRowTexcoord)));
+			if (!(row.Geometry & kEffect) && surface != kRaySceneSurfaceWater) {
+				object.Normal = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowTextures + 4));
+				object.NormalSampler = DeviceLoad(uint, DeviceRefAdd(material, kMaterialRowSamplers + 4));
+			}
+			if (seeThrough) {
+				StructuredBuffer<ShadingRow> shading = ResourceDescriptorHeap[TlasOrShading];
+				object.Opacity = saturate(shading[a_slot].MaterialData.z);
+			}
+		}
 		bool moving = false;
 		[unroll] for (uint r = 0; r < 3; ++r)
 			moving = moving || any(placement.World[r] != placement.PreviousWorld[r]);
 		object.Flags = (cutout ? kRaySceneObjectCutout : 0) | ((row.Material & kVertexAlpha) ? kRaySceneObjectVertexAlpha : 0) | (moving ? kRaySceneObjectMoving : 0) |
 		               (fading ? kRaySceneObjectFading : 0) | ((row.Geometry & kObjectLod) ? kRaySceneObjectLod : 0) |
-		               ((mesh.Layout & kRaySceneLayoutDeformed) ? kRaySceneObjectDeformed : 0);
+		               ((mesh.Layout & kRaySceneLayoutDeformed) ? kRaySceneObjectDeformed : 0) | ((row.Geometry & kSways) ? kRaySceneObjectSways : 0) |
+		               ((row.Geometry & kLodLand) ? kRaySceneObjectLodLand : 0) | (seeThrough ? kRaySceneObjectSeeThrough : 0) |
+		               ((row.Geometry & kAdds) ? kRaySceneObjectAdds : 0) | (surface << kRaySceneObjectSurfaceShift);
 		objects[a_slot] = object;
 
 		const bool waiting = cutout && object.Texture == 0;
 		if (shown && waiting)
 			InterlockedAdd(frame[kWaitingInstancesWord], 1);
-		if (shown && !waiting && !any(structure))
+		if (shown && !waiting && !any(structure)) {
 			InterlockedAdd(frame[kMissingInstancesWord], 1);
+			InterlockedAdd(frame[kSurfacesMissingWord + surface], 1);
+		}
 		if (shown && !waiting && any(structure)) {
 			const bool late = moving && (TestFlags & kTestLateMovers);
 			float4 world[3];
@@ -228,12 +273,16 @@ bool FadedOut(Row a_row, float3 a_fadeNode, out bool a_fading)
 			const bool mirrored = dot(world[0].xyz, cross(world[1].xyz, world[2].xyz)) < 0.0f;
 			uint flags = ((row.Geometry & kTwoSided) ? kInstanceCullDisable : 0) | (mirrored ? kInstanceFrontCounterClockwise : 0);
 			// Structures are built opaque, because objects with and without holes share a mesh's.
-			if (cutout && !(TestFlags & kTestSkipAlpha))
+			if ((cutout || (seeThrough && object.Texture != 0)) && !(TestFlags & kTestSkipAlpha))
 				flags |= kInstanceForceNonOpaque;
-			instance.IdAndMask = (cutout ? kRaySceneCutout : kRaySceneOpaque) << 24;
+			uint mask = surface != kRaySceneSurfaceSolid ? RayScene_MaskOf(surface) : cutout ? kRaySceneCutout : kRaySceneOpaque;
+			if (TestFlags & kTestSolidSurfaces)
+				mask |= kRaySceneOpaque;
+			instance.IdAndMask = mask << 24;
 			instance.ContributionAndFlags = flags << 24;
 			instance.Structure = structure;
 			InterlockedAdd(frame[kActiveInstancesWord], 1);
+			InterlockedAdd(frame[kSurfacesActiveWord + surface], 1);
 			if (moving)
 				InterlockedAdd(frame[kMovingInstancesWord], 1);
 		}

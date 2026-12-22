@@ -7,6 +7,7 @@
 
 #include "Features/DrawcallLimitFix/Features/RayScene/RayStructures.h"
 
+#include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayArena.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayBodies.h"
 #include "Features/DrawcallLimitFix/Features/RayScene/RayScene.h"
@@ -23,10 +24,12 @@
 #include "SceneRenderer/Render/Resources/SceneBuffers.h"
 #include "SceneRenderer/Scene/FrameView/FrameView.h"
 #include "SceneRenderer/Settings/Switches.h"
+#include "SceneRenderer/Shading/FrameGlobals.h"
 
 #include "Buffer.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/GraphResources.h"
+#include "RenderGraph/Native/WorldPass.h"
 #include "RenderGraph/PublishedResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/ShaderBindings.h"
@@ -57,13 +60,13 @@ namespace DCLF::Features::RayScene
 		constexpr std::uint32_t kInitialSlots = 65'536;
 		constexpr std::uint64_t kPageBytes = 64ull << 20;
 		constexpr float kAnchorCell = 4096.0f;
-		// How far the eye goes before the meshes are measured again, while there is no room for all of them.
+		// How far the eye goes before the meshes are measured again, while there is no room for all of them, or trees that rest far away.
 		constexpr float kMeasureStep = 1024.0f;
 		constexpr auto kBottomFlags = static_cast<rhi::RayTracingAccelerationStructureBuildFlags>(rhi::RTASBuild_AllowCompaction | rhi::RTASBuild_PreferFastTrace);
 
 		Api::SceneResourcesId resourcesId;                                                                                 // install
-		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch, skipFadesSwitch, lateSkinsSwitch;  // install
-		constexpr std::uint32_t kTestSkipAlpha = 1u << 0, kTestLateMovers = 1u << 1, kTestSkipFades = 1u << 2;             // as RayInstancesCS.hlsl has them
+		Api::SwitchId dropSwitch, shiftAnchorSwitch, skipAlphaSwitch, lateMoversSwitch, skipFadesSwitch, lateSkinsSwitch, lateSwaySwitch, highLandSwitch, solidSurfacesSwitch;  // install
+		constexpr std::uint32_t kTestSkipAlpha = 1u << 0, kTestLateMovers = 1u << 1, kTestSkipFades = 1u << 2, kTestSolidSurfaces = 1u << 3;                                    // as RayInstancesCS.hlsl has them
 
 		enum class State : std::uint8_t
 		{
@@ -182,6 +185,7 @@ namespace DCLF::Features::RayScene
 		struct Agreement
 		{
 			std::uint32_t asked = 0;                     // frames that still get one
+			Surface surface = Surface::Solid;            // Check::surface of those
 			std::shared_ptr<const Execution> execution;  // the depth epoch's, from its commit to the colour epoch's
 			std::shared_ptr<Check> check;                // likewise
 			std::deque<std::shared_ptr<Check>> out;      // those whose results are waited for, oldest first
@@ -559,7 +563,7 @@ namespace DCLF::Features::RayScene
 		void Measure(World& a_world, const RE::NiPoint3& a_eye)
 		{
 			if (a_world.measured == a_world.measureAsked) {
-				if ((a_world.overBudget || a_world.bodies.Late()) && a_eye.GetDistance(a_world.measuredFrom) > kMeasureStep)
+				if ((a_world.overBudget || a_world.bodies.FollowDistances()) && a_eye.GetDistance(a_world.measuredFrom) > kMeasureStep)
 					AskMeasure(a_world);
 				return;
 			}
@@ -576,13 +580,15 @@ namespace DCLF::Features::RayScene
 				const std::uint32_t held = rows[slot].geometry & kRowGeometryMask;
 				if (!held)
 					continue;
-				auto& entry = a_world.entries[held - 1];
 				float distance = FLT_MAX;
 				if (slot < spheres->sphere.size()) {
 					const auto& sphere = spheres->sphere[slot];
 					const float dx = sphere[0] - a_eye.x, dy = sphere[1] - a_eye.y, dz = sphere[2] - a_eye.z;
 					distance = std::max(0.0f, std::sqrt(dx * dx + dy * dy + dz * dz) - std::fabs(sphere[3]));
 				}
+				if (rows[slot].swaying)
+					a_world.entries[rows[slot].swaying - 1].distance = distance;
+				auto& entry = a_world.entries[held - 1];
 				if (distance <= entry.distance) {
 					entry.distance = distance;
 					entry.slot = static_cast<std::uint32_t>(slot);
@@ -917,6 +923,17 @@ namespace DCLF::Features::RayScene
 			g.top = std::move(top);
 		}
 
+		/** @brief The first-person camera, which the frame's first-person depth was drawn with. The objects must be in view, or nothing is asked of the check. */
+		void SetFirstPersonCamera(Check& a_check, const Run& a_run)
+		{
+			std::array<float, 16> clip{};
+			RE::NiPoint3 eye;
+			if (!FirstPerson::DrawnCamera(clip, eye, a_check.depthRange))
+				return;
+			a_check.clipToEye = ::Snapshot::FrameCamera::Inverse(clip);
+			a_check.eye = { eye.x - a_run.anchor[0], eye.y - a_run.anchor[1], eye.z - a_run.anchor[2] };
+		}
+
 		void SetCamera(Check& a_check, const Run& a_run)
 		{
 			a_check.placementsIndex = a_run.placementsIndex;
@@ -928,6 +945,8 @@ namespace DCLF::Features::RayScene
 			a_check.eye = { eye.x - a_run.anchor[0], eye.y - a_run.anchor[1], eye.z - a_run.anchor[2] };
 			const auto& ratio = block.GetDynamicResolutionParams1();
 			a_check.ratio = { ratio.x, ratio.y };
+			// As the main draws take it.
+			a_check.depthRange = ::RenderGraph::Engine::Native::WorldPass::DepthRange(true)[1];
 		}
 
 		/** @brief The colour epoch's commit gives the asked check its epoch. */
@@ -940,6 +959,8 @@ namespace DCLF::Features::RayScene
 				return;
 			auto execution = std::make_shared<CheckExecution>();
 			auto check = std::exchange(g.agreement.check, nullptr);
+			if (check->surface == Surface::FirstPerson)
+				SetFirstPersonCamera(*check, *depth->run);
 			g.agreement.out.push_back(check);
 			execution->check = check;
 			execution->depth = std::move(depth);
@@ -994,11 +1015,13 @@ namespace DCLF::Features::RayScene
 			run->topScratchBytes = g.top->scratchBytes;
 			const auto& objects = a_commit.adopted.Of(resources->objects).version;
 			run->objectsIndex = objects->buffer->GetSRVInfo(0).slot.index;
+			run->shadingIndex = FrameValues::Get().ShadingIndex();
 			run->materialRows = a_commit.materialRows;
 			const auto animated = Draws::PassAnimatedRows();
 			run->animatedRows = animated.ref;
 			run->animatedCount = animated.ref ? animated.count : 0;
-			run->testFlags = (SwitchEnabled(skipAlphaSwitch) ? kTestSkipAlpha : 0) | (SwitchEnabled(lateMoversSwitch) ? kTestLateMovers : 0) | (SwitchEnabled(skipFadesSwitch) ? kTestSkipFades : 0);
+			run->testFlags = (SwitchEnabled(skipAlphaSwitch) ? kTestSkipAlpha : 0) | (SwitchEnabled(lateMoversSwitch) ? kTestLateMovers : 0) | (SwitchEnabled(skipFadesSwitch) ? kTestSkipFades : 0) |
+			                 (SwitchEnabled(solidSurfacesSwitch) ? kTestSolidSurfaces : 0);
 			// As the depth pass culls: by what the last frame decided for the roots it had in view (RayInstancesCS.hlsl).
 			if (Draws::RootRowsCurrent(a_commit.scene)) {
 				run->fadeRootsIndex = Draws::CullBindingIndex(Api::CullBindingSlot::RootRows, a_commit.scene, a_commit.frame, a_commit.adopted);
@@ -1010,7 +1033,11 @@ namespace DCLF::Features::RayScene
 			// Neither side takes what the other has.
 			const std::uint64_t others = world.arena.Bytes() + world.fullSize.Bytes();
 			world.bodies.SetLimit(std::min(ArenaLimit() / 2, ArenaLimit() - std::min(ArenaLimit(), others)));
-			world.bodies.Plan({ .device = resources->device, .resources = *resources, .commit = a_commit, .scene = *world.scene, .completed = g.completed->load(std::memory_order_acquire), .latePalettes = SwitchEnabled(lateSkinsSwitch), .dropEvery = DropEvery(), .eye = { eye.x, eye.y, eye.z } }, run, world.addressWrites);
+			const auto wind = TreeWind::WindOf(a_commit);
+			// The distances are to the objects' bounds, and may be as old as the way to the next measurement.
+			if (World::Release release{ .stamp = g.stamp }; world.bodies.LetRest(*world.scene, wind.rows ? wind.reach + kMeasureStep : 0.0f, release.structures, release.positions, world.addressWrites))
+				world.releases.push_back(std::move(release));
+			world.bodies.Plan({ .device = resources->device, .resources = *resources, .commit = a_commit, .scene = *world.scene, .completed = g.completed->load(std::memory_order_acquire), .latePalettes = SwitchEnabled(lateSkinsSwitch), .dropEvery = DropEvery(), .eye = { eye.x, eye.y, eye.z }, .wind = wind, .lateSway = SwitchEnabled(lateSwaySwitch), .lowered = SwitchEnabled(highLandSwitch) ? std::array<float, 4>{} : FrameGlobals::Current().technique.highDetailRange }, run, world.addressWrites);
 			// The room of the last ones is there once the GPU is done with them.
 			if (Completed(world.bodiesEvicted)) {
 				World::Release release{ .stamp = g.stamp };
@@ -1050,6 +1077,7 @@ namespace DCLF::Features::RayScene
 				g.agreement.check = std::make_shared<Check>();
 				g.agreement.check->stamp = run->stamp;
 				g.agreement.check->region = region;
+				g.agreement.check->surface = g.agreement.surface;
 				g.agreement.check->bodies = world.bodies.TakeCensus();
 				SetCamera(*g.agreement.check, *run);
 				g.agreement.execution = execution;
@@ -1236,12 +1264,13 @@ namespace DCLF::Features::RayScene
 		return census;
 	}
 
-	bool AskAgreement(std::uint32_t a_frames)
+	bool AskAgreement(std::uint32_t a_frames, Surface a_surface)
 	{
 		using namespace StructureSet;
 		if (g.agreement.asked || g.agreement.check || !g.agreement.out.empty())
 			return false;
 		g.agreement.asked = a_frames;
+		g.agreement.surface = a_surface;
 		return true;
 	}
 
@@ -1295,6 +1324,9 @@ namespace DCLF::Features::RayScene
 		StructureSet::lateMoversSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has moving objects where they were a frame ago, so its movers check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SKIP_ALPHA" });
 		StructureSet::skipFadesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SKIP_FADES", .kind = Api::SwitchKind::Test, .description = "1: objects that faded out stay in the ray scene, so its agreement check must fail where there are some", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_MOVERS" });
 		StructureSet::lateSkinsSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_LATE_SKINS", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has skinned objects in the pose they had a frame ago, so its skins check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_SKIP_FADES" });
+		StructureSet::lateSwaySwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_LATE_SWAY", .kind = Api::SwitchKind::Test, .description = "1: the ray scene has trees where the wind had them a frame ago, so its sway check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_SKINS" });
+		StructureSet::highLandSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_HIGH_LAND", .kind = Api::SwitchKind::Test, .description = "1: the ray scene does not lower LOD land around the loaded cells, so its land check must fail", .after = "CS_DCLF_RAY_SCENE_TEST_LATE_SWAY" });
+		StructureSet::solidSurfacesSwitch = a_context.RegisterSwitch({ .name = "CS_DCLF_RAY_SCENE_TEST_SOLID_SURFACES", .kind = Api::SwitchKind::Test, .description = "1: every ray finds blended surfaces, effects, water and the like, so the ray scene's checks must fail", .after = "CS_DCLF_RAY_SCENE_TEST_HIGH_LAND" });
 		RegisterRegistry(a_context, &StructureSet::InstallScene);
 		if (!Wanted())
 			return;

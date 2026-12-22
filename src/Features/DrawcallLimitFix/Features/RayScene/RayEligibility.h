@@ -18,19 +18,38 @@ namespace DCLF::Features::RayScene
 	enum class Refusal : std::uint8_t
 	{
 		None,               // the ray scene holds it
-		NotMainView,        // only other views draw it: shadow casters, first person, the volumetric copy
+		NotDrawn,           // no view a ray stands for draws it: the volumetric copy, or an object that has no part in the main view yet
 		NoDraw,             // it has no geometry, or its level draws none of its ranges
-		Blended,            // a decal, a blended or a refracting surface, or water
+		Decal,              // it lies on another surface, which the ray scene has
+		BlendedHands,       // a blended surface of the first person: the glow of a spell
 		Particles,          // a particle system's quads: the vertex stage makes them
-		TreeAnimation,      // its vertex stage sways it
-		LodLand,            // its vertex stage lowers it around the loaded cells
 		VertexStream,       // its positions are in a second stream that does not hold all of them
 		NotPooled,          // its buffers are not in the geometry pool, or a rigid object's ranges name several
-		EffectCutout,       // an effect whose texture cuts holes: its shader mixes the alpha from more than the texture
+		ShadowCutout,       // a shadow caster with holes that nothing else draws: the scene has no texture for it
 		TooManyGeometries,  // the geometry index is out of numbers (kMaxGeometries)
 		Count
 	};
 	std::string_view NameOf(Refusal a_refusal);
+
+	/**
+	 * @brief What kind of surface an object is. Every kind but Solid has an instance mask of its own, which a ray asks for
+	 * (Common/RayScene.hlsli, kRaySceneSurface*). Three bits of SlotRow::geometry.
+	 */
+	enum class Surface : std::uint8_t
+	{
+		Solid,    // an opaque mesh of the main view, with or without holes
+		Blended,  // a Lighting surface that is blended or refracts: glass, ice, hair, a ghost
+		Effect,   // an effect that is blended, or that has holes: a glow, a light beam, a web, mist
+		Water,
+		ShadowOnly,   // drawn only into shadow maps: the player's body in first person
+		FirstPerson,  // the arms and what they hold, which only the first-person camera draws
+		Count
+	};
+	std::string_view NameOf(Surface a_surface);
+	/** @brief Of an object Classify takes. */
+	Surface SurfaceOf(const SceneTables& a_tables, std::uint32_t a_slot);
+	/** @brief Whether an object Classify takes blends what is behind it. */
+	bool SeeThrough(const SceneTables& a_tables, std::uint32_t a_slot);
 
 	/** @brief a_slot's verdict. A free slot has none, so ask only for live ones (IsLive). */
 	Refusal Classify(const SceneTables& a_tables, std::uint32_t a_slot);
@@ -49,9 +68,13 @@ namespace DCLF::Features::RayScene
 	inline constexpr std::uint32_t kFeatureObjectLod = 1u << 3;
 	bool IsObjectLodShape(const Api::LightingJoinView& a_view);
 
+	/** @brief Whether a_slot is one of the main view's objects whose vertex stage sways it in the wind: a tree or a plant. */
+	bool Sways(const SceneTables& a_tables, std::uint32_t a_slot);
+	/** @brief Whether a_slot is LOD land, which its vertex stage lowers around the loaded cells. */
+	bool IsLodLand(const SceneTables& a_tables, std::uint32_t a_slot);
 	/**
-	 * @brief Whether a_slot's vertices move in its own space: a skin, or a shape whose positions DCLF uploads (a face). Such an object has
-	 * a structure of its own, over positions a pass writes each frame.
+	 * @brief Whether a_slot's vertices move in its own space: a skin, a shape whose positions DCLF uploads (a face), or LOD land. Such an
+	 * object has a structure of its own, over positions a pass writes. A rigid tree is none: it has one only while the wind moves it.
 	 */
 	bool IsDeformed(const SceneTables& a_tables, std::uint32_t a_slot);
 	/** @brief Whether a deformed object's vertex stage blends bones. One without keeps its positions as they are uploaded. */
@@ -91,6 +114,8 @@ namespace DCLF::Features::RayScene
 	};
 	/** @brief The key of an object Classify takes, and its ranges in draw order. A deformed one's ranges may be in several index buffers. */
 	GeometryKey KeyOf(const SceneTables& a_tables, std::uint32_t a_slot, std::vector<IndexRange>& a_ranges);
+	/** @brief The key of a structure that is a_slot's alone, whether or not its mesh could be shared. */
+	GeometryKey OwnKeyOf(const SceneTables& a_tables, std::uint32_t a_slot, std::vector<IndexRange>& a_ranges);
 	/** @brief The geometry slots a_slot draws, in draw order: its own, a skin's partitions of any level, or an object LOD shape's shown ranges. */
 	template <class F>
 	void ForEachRange(const SceneTables& a_tables, std::uint32_t a_slot, F&& a_visit)

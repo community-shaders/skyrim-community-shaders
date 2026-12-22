@@ -39,7 +39,7 @@ namespace DCLF::Features::RayScene
 			std::uint32_t meshes = 0, objectsOut = 0;
 			RenderGraph::BufferRef materialRows, animatedRows;
 			std::uint32_t animatedCount = 0;
-			std::uint32_t top = 0, objects = 0;
+			std::uint32_t topOrShading = 0, objects = 0;
 			std::uint32_t testFlags = 0;
 			std::uint32_t fadeRoots = 0, fadeStates = 0, ranges = 0, parts = 0;
 			float fadeEye[4] = {};
@@ -108,7 +108,7 @@ namespace DCLF::Features::RayScene
 				a_builder.AccelerationStructureBuildOutput(state->resources->scratch);
 				if (state->vertexStream)
 					(void)a_builder.ShaderResource(*state->vertexStream, std::span<const org::SrvView>{});  // read through a ref
-				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadPalettes);
+				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadPalettes | FrameValues::kReadShading);
 				return {};
 			}
 			static bool SkipsAtExecution(const DeformBindings&, const Frame& a_frame, const org::PassRecordContext& a_recording) { return !HasBodies(a_frame, a_recording); }
@@ -280,7 +280,7 @@ namespace DCLF::Features::RayScene
 				bindings.objects = a_builder.UnorderedAccess(*resources.objects).View();
 				bindings.instances = a_builder.UnorderedAccess(*resources.instances).View();
 				bindings.frame = a_builder.UnorderedAccess(resources.frame).View();
-				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements);
+				FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadShading);
 				return bindings;
 			}
 
@@ -295,7 +295,7 @@ namespace DCLF::Features::RayScene
 				constants.materialRows = run->materialRows;
 				constants.animatedRows = run->animatedRows;
 				constants.animatedCount = run->animatedCount;
-				constants.top = run->topIndex;
+				constants.topOrShading = run->topIndex;
 				constants.objects = run->objectsIndex;
 				constants.testFlags = run->testFlags;
 				constants.fadeRoots = run->fadeRootsIndex;
@@ -311,6 +311,7 @@ namespace DCLF::Features::RayScene
 				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, 1);
 				Barrier(a_recording.Commands());
 				constants.begin = 0;
+				constants.topOrShading = run->shadingIndex;
 				Draws::RecordDispatch(a_recording, *a_frame.state->instances, constants, (run->objectCount + kInstanceGroup - 1) / kInstanceGroup);
 			}
 		};

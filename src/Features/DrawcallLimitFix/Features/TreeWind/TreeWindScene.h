@@ -19,6 +19,10 @@ namespace SceneRenderer::Draws
 {
 	struct SceneBuffers;
 }
+namespace SceneRenderer::Api
+{
+	class CommitContext;
+}
 
 namespace DCLF::Features::TreeWind
 {
@@ -73,6 +77,16 @@ namespace DCLF::Features::TreeWind
 
 	/** @brief The trees' GPU state in a_scene, or null before it is made. */
 	TreeWindScene* SceneOf(const Draws::SceneBuffers& a_scene);
+	/** @brief What sways the trees of a commit's draws, for a pass that moves their vertices itself. */
+	struct Wind
+	{
+		std::uint32_t rows = 0;                                // the wind rows' descriptor (t124's), 0 for none
+		float reach = 0.0f;                                    // how far from the eye a tree sways
+		const std::vector<std::uint32_t>* objects = nullptr;   // the tree slot, kNodelessTree or kNoTree by object slot
+		const std::vector<std::uint32_t>* listings = nullptr;  // the generation by tree slot
+	};
+	/** @brief Render thread, in a commit after the scene's. */
+	Wind WindOf(const Api::CommitContext& a_commit);
 	/** @brief SceneOf, sharing ownership. */
 	std::shared_ptr<TreeWindScene> SharedSceneOf(const Draws::SceneBuffers& a_scene);
 }

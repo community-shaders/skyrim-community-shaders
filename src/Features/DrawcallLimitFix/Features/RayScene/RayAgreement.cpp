@@ -31,9 +31,13 @@ namespace DCLF::Features::RayScene
 		// At 1920x1080, and in proportion at other sizes.
 		constexpr double kMostFront = 200.0, kFrontPixels = 1920.0 * 1080.0;
 		constexpr double kMostAlphaEdge = 2.0;         // percent of the surface pixels
-		constexpr double kMostAlphaEdgeWalk = 4.0;     // likewise, with object LOD in view: at its distance a tree's needles are smaller than a pixel
+		constexpr double kMostAlphaEdgeLod = 4.0;      // likewise, with object LOD in view: at its distance a tree's needles are smaller than a pixel
+		constexpr double kMostAlphaEdgeTrees = 5.0;    // percent of the pixels of trees and plants, on top of the others' share
 		constexpr std::size_t kFramesPerUndrawn = 10;  // at least, for each frame that never reached the GPU
 		constexpr double kLeastSkinShare = 0.002;      // of the pixels: fewer say nothing about a pose
+		constexpr double kLeastLandShare = 0.05;       // likewise
+		constexpr double kLeastPlaced = 99.9;          // percent of a kind of surface's pixels
+		constexpr double kLeastFirstPersonMatch = 99.0;  // likewise
 		constexpr double kLeastMovingMatch = 99.9;     // percent of the pixels whose ray hits a moving object that nothing hides
 
 		/** @brief RayAgreementCS.hlsl's constants. */
@@ -47,8 +51,11 @@ namespace DCLF::Features::RayScene
 			std::uint32_t stamp = 0;
 			float nearDistance = kNearDistance;
 			std::uint32_t begin = 0, frame = 0;
+			std::uint32_t surface = 0;
+			float depthRange = 1.0f;
+			std::uint32_t pad[2] = {};
 		};
-		static_assert(sizeof(AgreementConstants) == 112);
+		static_assert(sizeof(AgreementConstants) == 128);
 
 		const SetupPrograms::Compute kProgram{ "DCLF ray scene",
 			[] { return ComputeProgram::Desc{ .source = "DrawcallLimitFix/Features/RayScene/RayAgreementCS.hlsl", .constantWords = sizeof(AgreementConstants) / 4 }; }, &Verifying };
@@ -82,7 +89,21 @@ namespace DCLF::Features::RayScene
 			kLodMatch,
 			kSkinPixels,
 			kSkinMatch,
-			kSkinEdge
+			kSkinEdge,
+			kSwayPixels,
+			kSwayMatch,
+			kSwayEdge,
+			kLandPixels,
+			kLandMatch,
+			kForeign,         // the rays that ask for solid surfaces, and hit another kind
+			kSurfacePixels,   // those of the kind asked for, whose ray nothing solid stops first
+			kSurfacePlaced,   // where the object's row puts the triangle
+			kSurfaceMatch,    // where the depth is
+			kSurfaceNormals,  // with a normal on the triangle's side
+			kSurfaceOpacity,  // the sum, in 1 / 255
+			kSurfaceRaster,   // pixels with a depth of the camera's viewport
+			kSurfaceActive,
+			kSurfaceMissing
 		};
 
 		enum class Kind : std::uint8_t
@@ -90,19 +111,32 @@ namespace DCLF::Features::RayScene
 			Static,  // everything the main view has is there
 			Movers,  // moving objects are where the raster has them. The structures need not be settled.
 			Walk,    // the parts of the object LOD shapes that are drawn are there, while they change. Likewise not settled.
-			Skins,   // deformed objects have the pose the raster drew, in every one of the frames. Not settled either.
-			Budget   // the nearest objects are there, within the budget
+			Skins,   // skins and faces have the pose the raster drew, in every one of the frames. Not settled either.
+			Sway,    // likewise trees and plants, in the wind
+			Land,    // LOD land is lowered where the raster lowers it
+			Budget,  // the nearest objects are there, within the budget
+			// One kind of surface that a ray must ask for (Surface): it is in view, where its rows put it, and other rays do not find it.
+			Blended,
+			Effects,
+			Water,
+			ShadowOnly,
+			FirstPerson  // and it is where the depth has it
 		};
-		constexpr std::array<std::string_view, 5> kKindNames{ "static", "movers", "walk", "skins", "budget" };  // by Kind
+		constexpr std::array<std::string_view, 12> kKindNames{ "static", "movers", "walk", "skins", "sway", "land", "budget", "blended", "effects", "water", "shadow-only", "first-person" };  // by Kind
+		constexpr Surface SurfaceOf(Kind a_kind) { return a_kind < Kind::Blended ? Surface::Solid : static_cast<Surface>(static_cast<std::uint32_t>(a_kind) - static_cast<std::uint32_t>(Kind::Blended) + 1); }
+		static_assert(SurfaceOf(Kind::Effects) == Surface::Effect && SurfaceOf(Kind::FirstPerson) == Surface::FirstPerson);
 		constexpr std::string_view NameOf(Kind a_kind) { return kKindNames[static_cast<std::size_t>(a_kind)]; }
 		/** @brief Whether a check holds only for a scene that nothing changes. */
-		constexpr bool NeedsSettled(Kind a_kind) { return a_kind == Kind::Static || a_kind == Kind::Budget; }
+		constexpr bool NeedsSettled(Kind a_kind) { return a_kind == Kind::Static || a_kind == Kind::Land || a_kind >= Kind::Budget; }
+		/** @brief Whether a check judges the worst of several frames. */
+		constexpr bool TakesFrames(Kind a_kind) { return a_kind == Kind::Skins || a_kind == Kind::Sway; }
 
 		struct Ask
 		{
 			Kind kind = Kind::Static;
 			double leastMatch = 0.0;   // percent of the pixels that are not sky, of the near ones for "budget", of the
-									   // pixels whose ray hits a deformed object that nothing hides for "skins"
+									   // pixels whose ray hits a skin that nothing hides for "skins", and likewise for "sway" and "land". For a kind
+									   // of surface, percent of all pixels that show it
 			std::uint32_t frames = 1;  // one after the other
 			std::vector<AgreementResult> results;
 			bool traced = false;  // its agreement run was asked for
@@ -158,7 +192,7 @@ namespace DCLF::Features::RayScene
 				const auto check = a_frame.state->resources->checks.Find(a_recording.Run());
 				if (!check)
 					return;
-				AgreementConstants constants{ .clipToEye = check->clipToEye, .eye = check->eye, .placements = check->placementsIndex, .size = { static_cast<std::uint32_t>(a_frame.width * check->ratio[0] + 0.5f), static_cast<std::uint32_t>(a_frame.height * check->ratio[1] + 0.5f) }, .depth = a_recording.Index(a_bindings.depth), .results = a_recording.Index(a_bindings.results), .stamp = check->stamp, .begin = 1, .frame = a_recording.Index(a_bindings.frame) };
+				AgreementConstants constants{ .clipToEye = check->clipToEye, .eye = check->eye, .placements = check->placementsIndex, .size = { static_cast<std::uint32_t>(a_frame.width * check->ratio[0] + 0.5f), static_cast<std::uint32_t>(a_frame.height * check->ratio[1] + 0.5f) }, .depth = a_recording.Index(a_bindings.depth), .results = a_recording.Index(a_bindings.results), .stamp = check->stamp, .begin = 1, .frame = a_recording.Index(a_bindings.frame), .surface = static_cast<std::uint32_t>(check->surface), .depthRange = check->depthRange };
 				const auto dispatch = [&](std::uint32_t a_x, std::uint32_t a_y) {
 					a_frame.state->program->Dispatch(a_recording, std::span(reinterpret_cast<const std::uint32_t*>(&constants), sizeof(constants) / 4), a_x, a_y, 1);
 				};
@@ -230,8 +264,11 @@ namespace DCLF::Features::RayScene
 			}
 		}
 
-		/** @brief Percent of the pixels whose ray hits a deformed object that nothing hides. */
+		/** @brief Percent of the pixels whose ray hits a skin, or a tree, that nothing hides. */
 		double SkinMatch(const std::vector<std::uint32_t>& a_words) { return Percent(a_words[kSkinMatch], a_words[kSkinPixels]); }
+		double SwayMatch(const std::vector<std::uint32_t>& a_words) { return Percent(a_words[kSwayMatch], a_words[kSwayPixels]); }
+		double FrameMatch(Kind a_kind, const std::vector<std::uint32_t>& a_words) { return a_kind == Kind::Skins ? SkinMatch(a_words) : a_kind == Kind::Sway ? SwayMatch(a_words) :
+		                                                                                                                                                       0.0; }
 
 		void Judge(const Ask& a_ask, const Census& a_census, const AgreementResult& a_result, std::string a_failed)
 		{
@@ -248,11 +285,12 @@ namespace DCLF::Features::RayScene
 					failed += fmt::format("{}{}", failed.empty() ? "; failed: " : ", ", a_what);
 			};
 			need(a_words[kPixels] != 0, "no pixels");
+			need(!a_words[kForeign], "a surface that was not asked for");
 			need(a_words[kFront] <= kMostFront * a_words[kPixels] / kFrontPixels, "front");
 			need(eligible > 0 && a_words[kActiveInstances] > 0, "no instances");
 			need(built > 0, "no structures");
 			need(!a_census.refused, "refused");
-			need(100.0 * a_words[kAlphaEdge] <= (a_ask.kind == Kind::Walk ? kMostAlphaEdgeWalk : kMostAlphaEdge) * surface, "alpha edge");
+			need(100.0 * a_words[kAlphaEdge] <= (a_ask.kind == Kind::Walk || a_ask.kind == Kind::Land ? kMostAlphaEdgeLod : kMostAlphaEdge) * surface + kMostAlphaEdgeTrees * a_words[kSwayPixels], "alpha edge");
 			if (a_ask.kind == Kind::Movers) {
 				need(a_words[kMovingInstances] > 0, "nothing moves");
 				need(a_words[kMovingPixels] > 0, "no moving pixels");
@@ -269,11 +307,26 @@ namespace DCLF::Features::RayScene
 				need(SkinMatch(a_words) >= a_ask.leastMatch, "skin match");
 				need(!bodies.late, "an old pose");
 				need(!bodies.noRoom, "a deformed object without a structure");
+			} else if (a_ask.kind == Kind::Sway) {
+				need(a_words[kSwayPixels] >= kLeastSkinShare * a_words[kPixels], "too few pixels of trees");
+				need(bodies.swaying > 0, "no tree has a structure of its own");
+				// A forest has more triangles than a run poses. The farthest trees keep an old pose, and the match says what that does.
+				need(SwayMatch(a_words) >= a_ask.leastMatch, "sway match");
+				need(!bodies.noRoom, "a deformed object without a structure");
+			} else if (a_ask.kind == Kind::Land) {
+				need(a_words[kLandPixels] >= kLeastLandShare * a_words[kPixels], "too few pixels of LOD land");
+				need(Percent(a_words[kLandMatch], a_words[kLandPixels]) >= a_ask.leastMatch, "land match");
 			} else if (a_ask.kind == Kind::Budget) {
 				need(a_census.pending > 0, "nothing over the budget");
 				need(a_words[kNearPixels] != 0, "no near pixels");
 				need(nearMatch >= a_ask.leastMatch, "near match");
 				need(a_census.arenaBytes + a_census.buildUsed <= BudgetBytes(), "budget");
+			} else if (SurfaceOf(a_ask.kind) != Surface::Solid) {
+				need(a_words[kSurfacePixels] && Percent(a_words[kSurfacePixels], a_words[kPixels]) >= a_ask.leastMatch, "too few pixels of the surface");
+				need(!a_words[kSurfaceMissing], "missing");
+				need(Percent(a_words[kSurfacePlaced], a_words[kSurfacePixels]) >= kLeastPlaced, "placed");
+				if (a_ask.kind == Kind::FirstPerson)
+					need(Percent(a_words[kSurfaceMatch], a_words[kSurfacePixels]) >= kLeastFirstPersonMatch, "at the depth");
 			} else {
 				need(built == a_census.geometries, "built");
 				need(!a_words[kMissingInstances], "missing");
@@ -281,28 +334,37 @@ namespace DCLF::Features::RayScene
 				need(!a_census.pending, "pending");
 				need(match >= a_ask.leastMatch, "match");
 			}
+			std::string surfaceText;
+			if (const auto asked = SurfaceOf(a_ask.kind); asked != Surface::Solid) {
+				const std::uint32_t pixels = a_words[kSurfacePixels];
+				surfaceText = fmt::format("; {}: {} px of the picture, {} placed ({:.2f}%), {} at the depth ({:.2f}%), normals {:.2f}%, mean opacity {:.2f}, {} active, {} missing", RayScene::NameOf(asked), pixels,
+					a_words[kSurfacePlaced], Percent(a_words[kSurfacePlaced], pixels), a_words[kSurfaceMatch], Percent(a_words[kSurfaceMatch], pixels), Percent(a_words[kSurfaceNormals], pixels),
+					pixels ? a_words[kSurfaceOpacity] / 255.0 / pixels : 0.0, a_words[kSurfaceActive], a_words[kSurfaceMissing]);
+				if (asked == Surface::FirstPerson)
+					surfaceText += fmt::format(", {} px with a depth of the first person", a_words[kSurfaceRaster]);
+			}
 			const auto line = fmt::format(
 				"[RayScene] VERIFY {} {}: match {:.2f}% (least {:.2f}%), near match {:.2f}%, bvhFront {} px, edge {} px, alphaEdge {} px, rasterOnly {} px, fading {} px, sky {} px of {}, "
 				"cutouts match {} px, movers match {} of {} px, ranges match {} px, object LOD match {} of {} px; instances {} eligible, {} active, {} missing, {} without their texture, {} moving; blas {} of {} built, {} compacted, {} refused, pendingOverBudget {}; {:.1f} MB built, {:.1f} MB compacted, "
-				"{:.1f} of {:.1f} MB of pages, {:.1f} MB in the build page; skins match {} of {} px ({:.2f}%, the worst of {} frames), skinEdge {} px, {} deformed objects, {} posed, {} with an old pose, {} without a structure, {} vertices, {} triangles, {:.1f} MB of structures, {:.1f} MB of positions; object LOD {} structures ({} structures of several ranges), {:.1f} MB compacted; {} range changes, {} stand-ins now, {} by runs, {} holes{}",
+				"{:.1f} of {:.1f} MB of pages, {:.1f} MB in the build page; skins match {} of {} px ({:.2f}%, the worst of {} frames), skinEdge {} px, {} deformed objects, {} posed, {} with an old pose, {} without a structure, {} vertices, {} triangles, {:.1f} MB of structures, {:.1f} MB of positions; sway match {} of {} px ({:.2f}%), swayEdge {} px, {} rigid trees sway, {} rest; LOD land match {} of {} px; object LOD {} structures ({} structures of several ranges), {:.1f} MB compacted; {} range changes, {} stand-ins now, {} by runs, {} holes; {} px of surfaces not asked for{}{}",
 				failed.empty() ? "PASS" : "FAIL", NameOf(a_ask.kind), match, a_ask.leastMatch, nearMatch, a_words[kFront], a_words[kEdge], a_words[kAlphaEdge], a_words[kRasterOnly],
 				a_words[kFadingPixels], a_words[kSky], a_words[kPixels], a_words[kCutoutMatch], a_words[kMovingMatch], a_words[kMovingPixels], a_words[kRangedMatch], a_words[kLodMatch], a_words[kLodPixels], eligible, a_words[kActiveInstances], a_words[kMissingInstances],
 				a_words[kWaitingInstances], a_words[kMovingInstances], built, a_census.geometries, a_census.ready, a_census.refused, a_census.pending,
 				a_census.builtBytes / kMB, a_census.compactedBytes / kMB, a_census.arenaUsed / kMB, a_census.arenaBytes / kMB, a_census.buildUsed / kMB,
 				a_words[kSkinMatch], a_words[kSkinPixels], SkinMatch(a_words), a_ask.frames, a_words[kSkinEdge], bodies.objects, bodies.posed, bodies.late, bodies.noRoom, bodies.vertices, bodies.triangles,
-				bodies.structureBytes / kMB, bodies.positionBytes / kMB, a_census.objectLods, a_census.severalRanges, a_census.objectLodBytes / kMB, a_census.rangeChanges, a_census.standIns, a_census.standInFrames, a_census.uncoveredFrames, failed);
+				bodies.structureBytes / kMB, bodies.positionBytes / kMB, a_words[kSwayMatch], a_words[kSwayPixels], SwayMatch(a_words), a_words[kSwayEdge], bodies.swaying, bodies.resting, a_words[kLandMatch], a_words[kLandPixels], a_census.objectLods, a_census.severalRanges, a_census.objectLodBytes / kMB, a_census.rangeChanges, a_census.standIns, a_census.standInFrames, a_census.uncoveredFrames, a_words[kForeign], surfaceText, failed);
 			if (failed.empty())
 				logger::info("{}", line);
 			else
 				logger::error("{}", line);
 		}
 
-		void LogFrames(const std::vector<AgreementResult>& a_results)
+		void LogFrames(Kind a_kind, const std::vector<AgreementResult>& a_results)
 		{
 			std::string line;
 			for (const auto& result : a_results)
-				line += fmt::format(" {:.2f}", SkinMatch(result.words));
-			logger::info("[RayScene] agreement: the skins' match by frame:{}", line);
+				line += fmt::format(" {:.2f}", FrameMatch(a_kind, result.words));
+			logger::info("[RayScene] agreement: {} match by frame:{}", NameOf(a_kind), line);
 			std::string front;
 			for (std::size_t i = 0; i < a_results.size(); ++i)
 				if (a_results[i].words[kFront])
@@ -324,7 +386,7 @@ namespace DCLF::Features::RayScene
 			}
 			if (!ask->traced) {
 				if (!NeedsSettled(ask->kind) || TakeCensus().settled)
-					ask->traced = AskAgreement(ask->frames);
+					ask->traced = AskAgreement(ask->frames, SurfaceOf(ask->kind));
 				return;
 			}
 			bool done = false;
@@ -351,9 +413,9 @@ namespace DCLF::Features::RayScene
 				if (undrawn * kFramesPerUndrawn > ask->results.size())
 					failed += fmt::format("{}too many frames not drawn", failed.empty() ? "; failed: " : ", ");
 			}
-			const auto& worst = *std::ranges::min_element(ask->results, {}, [&](const AgreementResult& a_result) { return ask->kind == Kind::Skins ? SkinMatch(a_result.words) : 0.0; });
-			if (ask->kind == Kind::Skins) {
-				LogFrames(ask->results);
+			const auto& worst = *std::ranges::min_element(ask->results, {}, [&](const AgreementResult& a_result) { return FrameMatch(ask->kind, a_result.words); });
+			if (TakesFrames(ask->kind)) {
+				LogFrames(ask->kind, ask->results);
 				const auto& front = *std::ranges::max_element(ask->results, {}, [](const AgreementResult& a_result) { return a_result.words[kFront]; });
 				if (&front != &worst)
 					LogSamples(a_commit.tables, front.words);
@@ -405,14 +467,14 @@ namespace DCLF::Features::RayScene
 		const auto kind = std::ranges::find(AgreementCheck::kKindNames, name);
 		AgreementCheck::Ask made{ .kind = static_cast<Kind>(kind - AgreementCheck::kKindNames.begin()) };
 		if (kind == AgreementCheck::kKindNames.end()) {
-			a_error = fmt::format("'{}' is not a ray scene check: smoke, static[:<least match %>], movers[:<least match %>], walk[:<least match %>], skins[:<least match %>[:<frames>]], budget[:<least near match %>]", a_arg);
+			a_error = fmt::format("'{}' is not a ray scene check: smoke, static[:<least match %>], movers[:<least match %>], walk[:<least match %>], skins[:<least match %>[:<frames>]], sway[:<least match %>[:<frames>]], land[:<least match %>], budget[:<least near match %>], blended, effects, water, shadow-only or first-person[:<least share of the picture in %>]", a_arg);
 			return false;
 		}
 		if (colon != std::string::npos) {
 			const auto* const end = a_arg.data() + a_arg.size();
 			const auto [at, error] = std::from_chars(a_arg.data() + colon + 1, end, made.leastMatch);
 			const char* last = at;
-			if (error == std::errc{} && at != end && *at == ':' && made.kind == Kind::Skins)
+			if (error == std::errc{} && at != end && *at == ':' && AgreementCheck::TakesFrames(made.kind))
 				last = std::from_chars(at + 1, end, made.frames).ptr;
 			if (error != std::errc{} || last != end || !made.frames) {
 				a_error = fmt::format("'{}' has no share after its colon", a_arg);
