@@ -6092,6 +6092,8 @@
     "ui.fatal.replaced_advice": "Turn off that mod or overlay. ReShade, frame rate counters and recording tools are common ones.",
     "ui.fatal.replaced_by": "Another mod or overlay changed how Skyrim draws to the screen, which the native graphics mode cannot work with. It looks like this file did it: {file}",
     "ui.fatal.report": "If you report this, please attach the log file:\n{log}\n\nTechnical details:\n{details}",
+    "ui.fatal.shader_hazard": "A shader contains code that is risky for a graphics driver's compiler. Only development builds check this.",
+    "ui.fatal.shader_hazard_advice": "Change the shader at the line below. docs/development/shader-rules.md shows safe forms, and how to allow a line with a reason.",
     "ui.fatal.try": "What you can try:",
     "ui.game_setting.copy_tooltip": "Copy {collection} '{name}' to clipboard.",
     "ui.gpu_features.advice": "Update the GPU driver. If that does not help, choose another graphics API, such as {fallback}: in the Community Shaders menu (Graphics API), or with these lines in {ini}:\n\n[Override]\nMode = {key}",
