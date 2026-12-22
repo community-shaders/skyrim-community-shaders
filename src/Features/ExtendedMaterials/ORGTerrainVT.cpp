@@ -5,6 +5,7 @@
 
 #include "Features/ExtendedMaterials/LodTerrain.h"
 #include "Features/ExtendedMaterials/TerrainVT.h"
+#include "Features/TerrainVariation.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Fatal.h"
@@ -580,6 +581,9 @@ void ORGTerrainVT::Setup()
 		.constantWords = ShaderBindings::Words<LodBakeBlock>() };
 	for (std::uint32_t slice = 0; slice < kSlices; ++slice)
 		lodBake.targets.push_back({ .format = rhi::Format::R8G8B8A8_UNorm });
+	// As loaded land samples its layers, so LOD land does not show their tiling.
+	if (globals::features::terrainVariation.loaded)
+		lodBake.defines = { { L"TERRAIN_VARIATION", L"" } };
 	next->lodBake = RenderGraph::Programs::Queue("ExtendedMaterials", std::move(lodBake));
 	next->compress = RenderGraph::Programs::Queue("ExtendedMaterials", ComputeProgram::Desc{ .source = kCompressShader, .constantWords = ShaderBindings::Words<CompressBlock>() });
 	next->feedback = RenderGraph::Programs::Queue("ExtendedMaterials", ComputeProgram::Desc{ .source = kFeedbackShader, .constantWords = ShaderBindings::Words<FeedbackBlock>() });
