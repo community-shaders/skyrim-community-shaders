@@ -12,11 +12,14 @@
 // Needs no Lighting.hlsl types, so any lighting pass can use it.
 namespace Hair
 {
+	// Lays the strand direction flat on the surface. When nothing is left of it, or it is NaN (a zero mesh tangent, or a
+	// normal tilted onto the strand), any direction on the surface stands in instead of normalising zero.
 	float3 ReorientTangent(float3 T, float3 N)
 	{
-		// Reorient tangent to be orthogonal to normal
-		float3 T_reoriented = normalize(T - N * dot(T, N));
-		return T_reoriented;
+		const float3 onSurface = T - N * dot(T, N);
+		const float lengthSq = dot(onSurface, onSurface);
+		const float3 anySurfaceDirection = normalize(cross(N, abs(N.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
+		return lengthSq > EPSILON_DIVISION ? onSurface * rsqrt(lengthSq) : anySurfaceDirection;
 	}
 
 	// [Kajiya et al. 1989, "Rendering fur with three dimensional textures."]
