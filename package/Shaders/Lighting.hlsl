@@ -2976,6 +2976,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// Filtered moments mix window bars with deeper casters and can leak light through both.
 	dirSoftShadow = min(dirSoftShadow * softWindowWeight, hasWindowShadows ? min(shadowMapDetailedShadow * detailedWindowWeight, windowVisibility) : windowVisibility);
 
+#	if defined(CS_PAINT_SHADING)
+	Skin::ResolvePaint(material, uvOriginal, baseColor.a, input.Color.xyz, SampColorSampler, HasSpecular() ? MaterialData.y : 1.0);
+#	endif
 	float3 diffuseColor = 0.0.xxx;
 	float3 specularColor = 0.0.xxx;
 	float3 transmissionColor = 0.0.xxx;
@@ -3084,7 +3087,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		dirLightOutput.transmission *= dirTransmissionContactShadow;
 #	if defined(WETNESS_EFFECTS)
 		if (waterRoughnessSpecular < 1)
-			EvaluateWetnessLighting(wetnessNormal, dirLightContext, waterRoughnessSpecular, dirLightOutput);
+			EvaluateWetnessLighting(wetnessNormal, dirLightContext, waterRoughnessSpecular, material, dirLightOutput);
 #	endif
 	}
 
@@ -3159,7 +3162,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
 #			if defined(WETNESS_EFFECTS)
 			if (waterRoughnessSpecular < 1)
-				EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, pointLightOutput);
+				EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, material, pointLightOutput);
 #			endif
 		}
 		lightsDiffuseColor += pointLightOutput.diffuse;
@@ -3316,7 +3319,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
 #			if defined(WETNESS_EFFECTS)
 			if (waterRoughnessSpecular < 1)
-				EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, pointLightOutput);
+				EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, material, pointLightOutput);
 #			endif
 		}
 
@@ -3488,13 +3491,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 #	endif
 #	if defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE)
-	indirectLobeWeights.specular *= envMask;
+	ApplyEnvironmentMask(indirectLobeWeights, envMask);
 #	endif
 
 #	if !defined(TRUE_PBR) && !defined(EM_LOD_TERRAIN)  // LOD land leaves MaterialData at the previous draw's
 	if (HasSpecular()) {
-		indirectLobeWeights.specular *= MaterialData.yyy;
-		specularColor *= MaterialData.yyy;
+		const float specularScale = GetMaterialSpecularScale(material, MaterialData.y);
+		indirectLobeWeights.specular *= specularScale;
+		specularColor *= specularScale;
 	}
 #	endif
 
@@ -3573,6 +3577,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float3 outputAlbedo = indirectLobeWeights.diffuse * vertexColor.xyz;
 
+#	if defined(CS_PAINT_AMBIENT)
+	const float3 ambientIrradiance = directionalAmbientColor;
+#		if !defined(SKYLIGHTING)
+	const float skylightingDiffuse = 1.0;
+#		endif
+#	endif
 	directionalAmbientColor *= outputAlbedo;
 
 #	if defined(SKYLIGHTING)
@@ -3610,12 +3620,16 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	)
 #		if defined(DYNAMIC_CUBEMAPS)
 #			if defined(SKYLIGHTING)
-		color.xyz += indirectLobeWeights.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(specularNormal, viewDirection, material.Roughness, input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
+		color.xyz += indirectLobeWeights.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(specularNormal, viewDirection, GetEffectiveRoughness(material), input.WorldPosition.xyz, skylightingSpecularSH, skylightingSpecularFadeOut);
 #			else
-		color.xyz += indirectLobeWeights.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(specularNormal, viewDirection, material.Roughness, input.WorldPosition.xyz);
+		color.xyz += indirectLobeWeights.specular * DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(specularNormal, viewDirection, GetEffectiveRoughness(material), input.WorldPosition.xyz);
 #			endif
 #		else
+#			if defined(CS_PAINT_AMBIENT)
+		color.xyz += GetAmbientSpecular(indirectLobeWeights, directionalAmbientColor, ambientIrradiance, skylightingDiffuse);
+#			else
 		color.xyz += indirectLobeWeights.specular * directionalAmbientColor;
+#			endif
 #		endif
 #	endif
 
@@ -3910,18 +3924,19 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.MotionVectors.zw = float2(0.0, psout.Diffuse.w);
 	psout.Specular = float4(specularColor, psout.Diffuse.w);
 	psout.Albedo = float4(outputAlbedo, psout.Diffuse.w);
+	float reflectionRoughness = GetEffectiveRoughness(material);
 
 #		if defined(WETNESS_EFFECTS)
 	indirectLobeWeights.specular += wetnessReflectance;
 	// The G-buffer holds one reflection lobe, so only let the water film take over when it is the smoother surface.
-	if (waterRoughnessSpecular < material.Roughness) {
+	if (waterRoughnessSpecular < reflectionRoughness) {
 		screenSpaceNormal = normalize(FrameBuffer::WorldToView(wetnessNormal, false));
-		material.Roughness = waterRoughnessSpecular;
+		reflectionRoughness = waterRoughnessSpecular;
 	}
 #		endif
 
 	psout.Reflectance = float4(indirectLobeWeights.specular, psout.Diffuse.w);
-	psout.NormalGlossiness = float4(GBuffer::EncodeNormal(screenSpaceNormal), saturate(1.0 - material.Roughness), psout.Diffuse.w);
+	psout.NormalGlossiness = float4(GBuffer::EncodeNormal(screenSpaceNormal), saturate(1.0 - reflectionRoughness), psout.Diffuse.w);
 
 #		if defined(TRUE_PBR)
 	float masksZ = Color::RGBToYCoCg(directionalAmbientColor + transmittedAmbientColor).x;
@@ -3935,6 +3950,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			if defined(CS_SKIN_SHADING)
 	if (skinEnabled)
 		skinSSSAmount *= skinData.sssParams.z;
+#			endif
+#			if defined(CS_PAINT_SHADING)
+	skinSSSAmount = GetSkinScatteringMask(skinSSSAmount, material);
 #			endif
 	// Smallest normal R11G11B10_FLOAT value.
 	skinSSSAmount = skinSSSAmount < 6.103515625e-5 ? 0.0 : saturate(skinSSSAmount);

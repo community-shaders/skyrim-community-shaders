@@ -10,6 +10,7 @@
 #include "Menu/ThemeManager.h"
 #include "NativeMenu/NativeMenu.h"
 #include "Presets/UnifiedPresetCatalog.h"
+#include "Serialization.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/EditorIDCache.h"
@@ -83,6 +84,9 @@ SKSE_PLUGIN_QUERY(const SKSE::QueryInterface*, SKSE::PluginInfo* pluginInfo)
 void MessageHandler(SKSE::MessagingInterface::Message* message)
 {
 	switch (message->type) {
+	case SKSE::MessagingInterface::kSaveGame:
+		Serialization::PrepareSave();
+		break;
 	case SKSE::MessagingInterface::kPreLoadGame:
 	case SKSE::MessagingInterface::kNewGame:
 		{
@@ -150,6 +154,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				Feature::ForEachLoadedFeature("DataLoaded", [](Feature* feature) { feature->DataLoaded(); });
 
+				Serialization::Install();
 				NativeMenu::Register();
 			}
 

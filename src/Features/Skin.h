@@ -22,6 +22,13 @@ struct Skin : Feature
 	std::string GetDisplayName() override { return T("feature.skin.name", "Advanced Skin"); }
 	std::string GetShortName() override { return "Skin"; }
 	std::string_view GetShaderDefineName() override { return "CS_SKIN"; }
+	// The shader must not read the tail of b7 when compiled by a pre-paint DLL.
+	std::vector<std::pair<std::string_view, std::string_view>> GetShaderDefineOptions() override
+	{
+		if (!paintSupported)
+			return {};
+		return { { "CS_SKIN_PAINT", "1" } };
+	}
 	std::string_view GetCategory() const override { return FeatureCategories::kCharacters; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
@@ -41,6 +48,7 @@ struct Skin : Feature
 	void SetupResources() override;
 	void DataLoaded() override;
 	void GameReset() override;
+	void ClearShaderCache() override;
 	void DrawMaterialEditor();
 	/// Page header subtitle and right-aligned page actions, drawn by the CS Editor beside the page title.
 	std::string GetEditorSubtitle();
@@ -78,9 +86,11 @@ struct Skin : Feature
 		float4 skinPerGeometry;
 		float4 materialFlags;
 		SkinData profile;
+		float4 paint;
 	};
 	static_assert(sizeof(SkinData) == 112);
-	static_assert(sizeof(PerGeometryData) == 144);
+	static_assert(offsetof(PerGeometryData, profile) == 32);
+	static_assert(sizeof(PerGeometryData) == 160);
 	SkinData GetCommonBufferData();
 
 	enum class Layer
@@ -194,9 +204,12 @@ private:
 	std::unordered_map<std::string, SkinLibrary::Pointer> library;
 	std::unordered_map<uint32_t, ActorWetnessCacheEntry> actorWetnessMap;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, SkinMaterials::TextureCount> pendingViews;
+	winrt::com_ptr<ID3D11ShaderResourceView> paintMask;
 	winrt::com_ptr<ID3D11SamplerState> detailSampler;
 	winrt::com_ptr<ID3D11SamplerState> savedSampler;
 	bool samplerBound = false;
+	bool paintMaskBound = false;
+	bool paintSupported = false;
 	eastl::unique_ptr<ConstantBuffer> PerGeometryCB;
 	PerGeometryData uploadedPerGeometryData{};
 	bool perGeometryUploaded = false;

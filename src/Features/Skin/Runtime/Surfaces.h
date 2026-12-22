@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Material/Material.h"
+#include "../Paint/LayerID.h"
 
 // What a loaded skin shape is: which texture it shows and whose body it belongs to.
 namespace SkinSurfaces
@@ -29,7 +30,7 @@ namespace SkinSurfaces
 	std::string NormalKey(RE::BSShaderProperty* a_property);
 	/// Whether the shape has a native skin (subsurface) texture, which drives transmission thickness.
 	bool HasThickness(RE::BSShaderProperty* a_property);
-	bool IsRaceMenuOverlay(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty* a_property);
+	std::optional<SkinPaint::LayerID> RaceMenuOverlay(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty* a_property);
 	bool IsHead(RE::BSGeometry* a_geometry);
 	bool Belongs(RE::BSGeometry* a_geometry, RE::Actor* a_actor);
 	RE::Actor* Owner(RE::BSGeometry* a_geometry);
