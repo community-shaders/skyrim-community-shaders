@@ -77,6 +77,9 @@ namespace PresetActivation
 			}
 	}
 
+	/// Stands in for a resolved key's plugin. No folder name can contain it, so an unresolved key never shares a resolved form's address.
+	constexpr auto kResolvedPlugin = "*";
+
 	/** @brief The full form ID a form key names, so spellings scene discovery resolves to one form share addresses. */
 	inline std::string CanonicalFormKey(const std::string& formKey)
 	{
@@ -86,7 +89,7 @@ namespace PresetActivation
 		// Reads only the load order, never a form, since the conflict scan's worker can overlap a save load.
 		auto* handler = RE::TESDataHandler::GetSingleton();
 		if (const auto formId = handler && !components.pluginName.empty() ? handler->LookupFormID(components.localFormId, components.pluginName) : 0)
-			return Util::FormatSpid(formId, {});
+			return Util::FormatSpid(formId, kResolvedPlugin);
 		return Util::FormatSpid(components.localFormId, components.pluginName);
 	}
 
