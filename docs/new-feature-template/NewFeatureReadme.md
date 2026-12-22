@@ -3,6 +3,8 @@
 This folder is a small feature that works: it scales the saturation of the world with one compute pass on the render graph. Copy it, make sure
 it runs, then change it into yours.
 
+If you already have a feature that works in D3D11, read [porting-features.md](../development/porting-features.md) as well.
+
 Read [engine-rules.md](../development/engine-rules.md) first. [org-passes.md](../development/org-passes.md) explains every graph type used here.
 
 ## What is in it
