@@ -19,9 +19,11 @@
 #include "Features/RenderDoc.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
+#include "IconsTabler.h"
 #include "Menu.h"
 #include "Menu/CursorLoader.h"
 #include "Menu/FontAtlasState.h"
+#include "Menu/Icons/helpers/IconFonts.h"
 #include "Menu/SettingsTabRenderer.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "ShaderCache.h"
@@ -85,22 +87,23 @@ namespace
 	}
 
 	/**
-	 * @brief Begins the top-left status window in the toast card style: themed WindowBg at OVERLAP_MIN_ALPHA,
-	 * no frame, with the accent border and left stripe drawn by EndOverlayCard.
-	 * @return False when the window is collapsed or clipped; EndOverlayCard must still be called.
+	 * @brief Begins an auto-sized status window on the themed OverlayCard surface, kept behind the main menu.
+	 * @param name ImGui window name.
+	 * @param position Screen position of the pivot point.
+	 * @param pivot Window anchor: (0, 0) is its top-left corner, (1, 0) its top-right.
+	 * @param padding Window padding in pixels, already scaled.
+	 * @return False when the window is collapsed or clipped; EndOverlaySurface must still be called.
 	 */
-	bool BeginOverlayCard(const ImVec2& position)
+	bool BeginOverlaySurface(const char* name, const ImVec2& position, const ImVec2& pivot, const ImVec2& padding, ImGuiWindowFlags extraFlags = 0)
 	{
 		using Constants = ThemeManager::Constants;
-		const float scale = Util::GetUIScale();
-		ImGui::SetNextWindowPos(position);
-		ImGui::SetNextWindowBgAlpha(0.0f);  // The surface is drawn by EndOverlayCard
+		ImGui::SetNextWindowPos(position, ImGuiCond_Always, pivot);
+		ImGui::SetNextWindowBgAlpha(0.0f);  // The surface is drawn below
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ImGui::GetStyle().FrameRounding * Constants::TOAST_ROUNDING_SCALE);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-			ImVec2((Constants::TOAST_PADDING_X + Constants::TOAST_STRIPE_WIDTH) * scale, Constants::TOAST_PADDING_Y * scale));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-		const bool visible = ImGui::Begin("ShaderCompilationInfo", nullptr,
-			ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+		const bool visible = ImGui::Begin(name, nullptr,
+			ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | extraFlags);
 		KeepBehindMainWindow(ImGui::GetCurrentWindow());
 		if (visible) {
 			// Surface backing, drawn before the content. The card auto-sizes, so it uses last frame's rect.
@@ -112,6 +115,25 @@ namespace
 				Util::Surface::Role::OverlayCard, surface);
 		}
 		return visible;
+	}
+
+	/** @brief Ends the window begun by BeginOverlaySurface. */
+	void EndOverlaySurface()
+	{
+		ImGui::End();
+		ImGui::PopStyleVar(3);
+	}
+
+	/**
+	 * @brief Begins the top-left status card, whose accent border and left stripe are drawn by EndOverlayCard.
+	 * @return False when the window is collapsed or clipped; EndOverlayCard must still be called.
+	 */
+	bool BeginOverlayCard(const ImVec2& position)
+	{
+		using Constants = ThemeManager::Constants;
+		const float scale = Util::GetUIScale();
+		return BeginOverlaySurface("ShaderCompilationInfo", position, ImVec2(0.0f, 0.0f),
+			ImVec2((Constants::TOAST_PADDING_X + Constants::TOAST_STRIPE_WIDTH) * scale, Constants::TOAST_PADDING_Y * scale));
 	}
 
 	/** @brief Draws the card's thin accent border and left stripe, then ends the window begun by BeginOverlayCard. */
@@ -126,8 +148,34 @@ namespace
 		const float rounding = ImGui::GetStyle().WindowRounding;
 		const ImU32 accent = ImGui::ColorConvertFloat4ToU32(ImVec4(accentColor.x, accentColor.y, accentColor.z, Constants::TOAST_ACCENT_ALPHA));
 		Util::Surface::DrawAccentFrame(draw, p0, p1, accent, rounding, Constants::TOAST_BORDER_THICKNESS * scale, Constants::TOAST_STRIPE_WIDTH * scale);
-		ImGui::End();
-		ImGui::PopStyleVar(3);
+		EndOverlaySurface();
+	}
+
+	/** @brief One-line chip in the top-right corner, shown while RenderDoc is attached and its overlay is not hidden. */
+	void DrawRenderDocChip()
+	{
+		if (!RenderDoc::GetSingleton()->ShouldShowOverlay())
+			return;
+
+		using Constants = ThemeManager::Constants;
+		const float scale = Util::GetUIScale();
+		const float margin = Constants::OVERLAY_WINDOW_POSITION * scale;
+		const ImGuiViewport* viewport = ImGui::GetMainViewport();
+		const ImVec2 topRight(viewport->WorkPos.x + viewport->WorkSize.x - margin, viewport->WorkPos.y + margin);
+		const ImVec2 padding(Constants::OVERLAY_CHIP_PADDING_X * scale, Constants::OVERLAY_CHIP_PADDING_Y * scale);
+
+		if (BeginOverlaySurface("RenderDocInfo", topRight, ImVec2(1.0f, 0.0f), padding,
+				ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing)) {
+			const float gap = Constants::ICON_LABEL_GAP * scale;
+			ImGui::PushStyleColor(ImGuiCol_Text, Menu::GetSingleton()->GetTheme().StatusPalette.Warning);
+			Icons::Text(Icons::TI(ICON_TI_APERTURE));
+			ImGui::PopStyleColor();
+			ImGui::SameLine(0.0f, gap);
+			ImGui::TextUnformatted(T("feature.developer_tools.renderdoc", "RenderDoc"));
+			ImGui::SameLine(0.0f, gap);
+			ImGui::TextDisabled("%s", T("overlay.renderdoc_capture_hint", "F12 to capture"));
+		}
+		EndOverlaySurface();
 	}
 
 	/** @brief Effects 11 effects that failed to compile, or 0 while the effect manager is not up. */
@@ -302,6 +350,7 @@ void OverlayRenderer::RenderOverlay(
 
 	RenderShaderCompilationStatus(keyIdToString);
 	RenderShaderBlockingStatus();
+	DrawRenderDocChip();
 
 	// The Effects 11 editor and the Community Shaders menu are exclusive; the CS Editor hosts it.
 	auto& effects11Editor = Effects11Editor::GetSingleton();
@@ -431,21 +480,15 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 
 	auto state = globals::state;
 	auto& themeSettings = Menu::GetSingleton()->GetTheme();
-	auto* renderDoc = RenderDoc::GetSingleton();
-	bool renderDocAvailable = renderDoc->ShouldShowOverlay();
-	// Runs every frame, so only build the strings a visible card shows
-	const auto renderDocInformation = renderDocAvailable ? renderDoc->GetOverlayWarningMessage() : std::string();
 
 	const uint32_t effectFailed = GetFailedEffectCount();
 	const bool showFailures = (failed && !hide) || effectFailed;
 	const bool compiling = shaderCache->IsCompiling();
-	if (!compiling && !s_featureShadersPending && !showFailures && !renderDocAvailable)
+	if (!compiling && !s_featureShadersPending && !showFailures)
 		return;
 
-	// Card accent: errors win, then the RenderDoc warning, else plain progress
-	const ImVec4 accent = showFailures       ? themeSettings.StatusPalette.Error :
-	                      renderDocAvailable ? themeSettings.StatusPalette.Warning :
-	                                           themeSettings.StatusPalette.InfoColor;
+	// Card accent: errors win, else plain progress
+	const ImVec4 accent = showFailures ? themeSettings.StatusPalette.Error : themeSettings.StatusPalette.InfoColor;
 
 	if (!BeginOverlayCard(ImVec2(pos, pos))) {
 		EndOverlayCard(accent);
@@ -495,9 +538,6 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 		DrawShaderCompilationFailures(hide ? 0 : failed, themeSettings);
 		DrawEffects11Errors(themeSettings);
 	}
-
-	if (renderDocAvailable)
-		ImGui::TextColored(themeSettings.StatusPalette.Warning, "%s", renderDocInformation.c_str());
 
 	EndOverlayCard(accent);
 }

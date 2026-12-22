@@ -17,7 +17,7 @@ namespace Util::Surface
 	{
 		HomeCard,      /**< @brief Cards on the Home page. */
 		Toast,         /**< @brief Notification toast cards. */
-		OverlayCard,   /**< @brief The shader compilation status card. */
+		OverlayCard,   /**< @brief The shader compilation status card and the RenderDoc chip. */
 		Palette,       /**< @brief The Ctrl+K go-to palette. */
 		ListHighlight, /**< @brief The highlight behind hovered and selected list rows. */
 		OptionCard,    /**< @brief Clickable cards that pick one option and open it below (Util::OptionCard). */
