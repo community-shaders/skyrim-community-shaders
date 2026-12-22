@@ -137,6 +137,9 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 	float rayLength = min(0.9 * distanceToTarget, lightRadius * REACH);
 	if (shadowMapped)
 		rayLength = min(rayLength, max(SHADOW_MAPPED_REACH * distanceToTarget, SHADOW_MAPPED_REACH_MIN));
+	// What stands this close to a light is taken for its fixture (a chandelier), which would shadow the ceiling it hangs from.
+	// Shadow-mapped lights are traced too short a way to need this.
+	float fixtureRadius = shadowMapped ? 0.0 : min(0.33 * lightRadius, 80.0);
 	float3 rayEnd = origin + toTarget * (rayLength / max(distanceToTarget, 1e-4));
 
 	// Clip space is linear in position, so the ray is projected once and samples are interpolated.
@@ -199,18 +202,23 @@ float TraceLight(float3 origin, float3 target, float lightRadius, bool shadowMap
 					continue;
 				return 0.0;
 			}
-			float sceneZ = SharedData::GetScreenDepth(DepthTexture.Load(int3(uv * RenderSize(), 0)));
+			float depth = DepthTexture.Load(int3(uv * RenderSize(), 0));
+			float sceneZ = SharedData::GetScreenDepth(depth);
 			float delta = clip.w - sceneZ;  // > 0: the ray is behind the visible surface
 			// Depth only shows an occluder's front. Assume it reaches back a fraction of the ray: more would shadow surfaces far
-			// behind it, less would let light through deep ones such as shelves. Shadow-mapped lights need only the contact.
-			float thickness = max((shadowMapped ? 0.25 : 0.5) * rayLength, 2.0 * MinGap(clip.w));
+			// behind it, less would leave holes in the shadows of deep ones such as shelves. Shadow-mapped lights need only the
+			// contact.
+			float thickness = max((shadowMapped ? 0.25 : 0.8) * rayLength, 2.0 * MinGap(clip.w));
 			float minGap = MinGap(clip.w);
-			if (delta > minGap && delta < thickness)
-				return 1.0;
-			// Passed from in front of a surface to deep behind it between two samples: a hit when the surface is continuous
+			// Or passed from in front of a surface to deep behind it between two samples: a hit when the surface is continuous
 			// there (a solid wall thicker than the tolerance), not when the depth jumps (the ray slipped behind an edge).
-			if (previousDelta <= minGap && delta >= thickness && abs(sceneZ - previousSceneZ) < thickness)
-				return 1.0;
+			bool crossed = previousDelta <= minGap && delta >= thickness && abs(sceneZ - previousSceneZ) < thickness;
+			[branch] if ((delta > minGap && delta < thickness) || crossed)
+			{
+				float4 occluder = mul(FrameBuffer::CameraViewProjInverse, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0));
+				if (distance(occluder.xyz / occluder.w, target) > fixtureRadius)
+					return 1.0;
+			}
 			previousDelta = delta;
 			previousSceneZ = sceneZ;
 		}
