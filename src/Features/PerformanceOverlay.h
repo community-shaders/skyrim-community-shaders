@@ -206,15 +206,20 @@ struct PerformanceOverlay : OverlayFeature
 
 	/** @brief Recomputes Avg and 1% low FPS from the rolling window. */
 	void UpdateFrameStats();
-	void DrawFPS();
-	void DrawVRAM();
-	void DrawPostFGFrameTimeGraph();
 
 	// ============================================================================
 	// STYLED LAYOUTS (PerformanceOverlay/OverlayStyles.cpp)
 	// ============================================================================
 	/** @brief Draws the overlay window in one of the non-Classic styles. */
 	void DrawStyledOverlay();
+
+	/**
+	 * @brief Draws the Classic layout's sections into the open overlay window: the FPS readout, frametime
+	 * graphs, draw calls table, render pass graph and VRAM, each under a heading, at a fixed content width.
+	 * @param mainRows Per shader type draw call rows.
+	 * @param summaryRows CS passes, Present, Other and Total rows.
+	 */
+	void DrawClassicStyle(const std::vector<DrawCallRow>& mainRows, const std::vector<DrawCallRow>& summaryRows);
 	void DrawOSDStyle();
 	void DrawCompactBarStyle();
 	void DrawAnalysisStyle();
@@ -322,31 +327,32 @@ struct PerformanceOverlay : OverlayFeature
 	struct Settings
 	{
 		// Performance threshold constants
-		static constexpr float kSmoothingFactor = 0.15f;             // Smoothing factor: 0.1f = slow, 0.3f = fast.
-		static constexpr float kFrameTimeGoodThreshold = 2.0f;       // ms - Good performance threshold
-		static constexpr float kFrameTimeWarningThreshold = 5.0f;    // ms - Warning performance threshold
-		static constexpr float kCostPerCallGoodThreshold = 0.05f;    // ms/call - Good cost per call threshold
-		static constexpr float kCostPerCallWarningThreshold = 0.2f;  // ms/call - Warning cost per call threshold
-		static constexpr float kMicrosecondThreshold = 0.01f;        // ms - Threshold for showing microseconds
-		static constexpr float kPercentDisplayThreshold = 0.01f;     // Minimum percent difference to display
-		static constexpr float kGraphSpreadMultiplier = 2.0f;        // Standard deviation multiplier for graph range
-		static constexpr float kGraphMinSpread = 2.0f;               // ms - Minimum graph spread
-		static constexpr float kGraphMaxSpread = 20.0f;              // ms - Maximum graph spread
-		static constexpr float kFrameGenerationMultiplier = 2.0f;    // Frame generation doubles frame rate
-		static constexpr float kMaxUpdateInterval = 2.0f;            // seconds - Maximum update interval
-		static constexpr float kDefaultWindowPadding = 10.0f;        // pixels - Default window padding
-		static constexpr float kLabelPadding = 100.0f;               // pixels - Padding for labels
-		static constexpr float kDrawCallsTableWidth = 600.0f;        // pixels - Draw calls table width
-		static constexpr float kVRAMSectionWidth = 300.0f;           // pixels - VRAM section width
-		static constexpr float kWindowBorderPadding = 20.0f;         // pixels - Window border padding
-		static constexpr float kDefaultFrameTimeMs = 16.67f;         // ms - Default frame time (60 FPS)
-		static constexpr float kStatsWindowSeconds = 5.0f;           // seconds - Rolling window for Avg / 1% low
-		static constexpr float kStatsMinSeconds = 1.0f;              // seconds - Minimum window before Avg / 1% low are shown
-		static constexpr float kMinSmoothingSeconds = 0.01f;         // seconds - Shortest FPS smoothing time constant
-		static constexpr float kMinStatsRefreshSeconds = 0.25f;      // seconds - Fastest Avg / 1% low refresh
-		static constexpr int kMinFrameHistorySize = 120;             // 2s @ 60fps, 0.5s @ 240fps
-		static constexpr int kMaxFrameHistorySize = 1800;            // 30s @ 60fps, 7.5s @ 240fps
-		static constexpr float kMinTargetFPS = 30.0f;                // Target FPS slider range
+		static constexpr float kSmoothingFactor = 0.15f;                  // Smoothing factor: 0.1f = slow, 0.3f = fast.
+		static constexpr float kFrameTimeGoodThreshold = 2.0f;            // ms - Good performance threshold
+		static constexpr float kFrameTimeWarningThreshold = 5.0f;         // ms - Warning performance threshold
+		static constexpr float kCostPerCallGoodThreshold = 0.05f;         // ms/call - Good cost per call threshold
+		static constexpr float kCostPerCallWarningThreshold = 0.2f;       // ms/call - Warning cost per call threshold
+		static constexpr float kMicrosecondThreshold = 0.01f;             // ms - Threshold for showing microseconds
+		static constexpr float kPercentDisplayThreshold = 0.01f;          // Minimum percent difference to display
+		static constexpr float kGraphSpreadMultiplier = 2.0f;             // Standard deviation multiplier for graph range
+		static constexpr float kGraphMinSpread = 2.0f;                    // ms - Minimum graph spread
+		static constexpr float kGraphMaxSpread = 20.0f;                   // ms - Maximum graph spread
+		static constexpr float kFrameGenerationMultiplier = 2.0f;         // Frame generation doubles frame rate
+		static constexpr float kMaxUpdateInterval = 2.0f;                 // seconds - Maximum update interval
+		static constexpr float kDefaultWindowPadding = 10.0f;             // pixels - Default window padding
+		static constexpr float kClassicBaseWidth = 320.0f;                // pixels - Classic content width for FPS, graphs and VRAM
+		static constexpr float kDrawCallsTableWidth = 460.0f;             // pixels - Classic content width with the draw calls table or pass graph
+		static constexpr float kDrawCallsTestTableWidth = 620.0f;         // pixels - Classic content width while the table shows test columns
+		static constexpr ImVec2 kClassicWindowPadding = { 10.0f, 8.0f };  // pixels - Classic window padding
+		static constexpr ImVec2 kClassicCellPadding = { 6.0f, 2.0f };     // pixels - Classic draw calls table cell padding
+		static constexpr float kDefaultFrameTimeMs = 16.67f;              // ms - Default frame time (60 FPS)
+		static constexpr float kStatsWindowSeconds = 5.0f;                // seconds - Rolling window for Avg / 1% low
+		static constexpr float kStatsMinSeconds = 1.0f;                   // seconds - Minimum window before Avg / 1% low are shown
+		static constexpr float kMinSmoothingSeconds = 0.01f;              // seconds - Shortest FPS smoothing time constant
+		static constexpr float kMinStatsRefreshSeconds = 0.25f;           // seconds - Fastest Avg / 1% low refresh
+		static constexpr int kMinFrameHistorySize = 120;                  // 2s @ 60fps, 0.5s @ 240fps
+		static constexpr int kMaxFrameHistorySize = 1800;                 // 30s @ 60fps, 7.5s @ 240fps
+		static constexpr float kMinTargetFPS = 30.0f;                     // Target FPS slider range
 		static constexpr float kMaxTargetFPS = 360.0f;
 		static constexpr float kStutterRatio = 2.0f;  // A frame this many times the smoothed frametime counts as a stutter
 
