@@ -14,7 +14,8 @@ namespace ScreenSpaceShadows
 	// of the clustered lights not in LightFlags::ContactShadowExcluded, g = linear view depth; r is -1 where no light
 	// reaches the surface. Apply it to those lights only.
 	// While the pass is off GetDimensions reports 0 (nothing bound) or, in the graph modes, one texel.
-#	if defined(CS_ORG_BINDLESS)
+	// DCLF_ORG: every scene draw of Drawcall Limit Fix. Its grass undefines DCLF_BINDLESS.
+#	if defined(CS_ORG_BINDLESS) || defined(DCLF_ORG)
 	Texture2D<float2> LocalContactShadowTexture : register(t21);  // t46 is the graph water's refraction
 #	else
 	Texture2D<float2> LocalContactShadowTexture : register(t46);
