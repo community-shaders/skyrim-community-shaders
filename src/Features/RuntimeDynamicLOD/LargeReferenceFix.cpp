@@ -108,6 +108,27 @@ namespace
 		}
 	};
 
+	/** @brief Detours both functions or neither: with only one, the references would be on neither list. */
+	bool DetourBoth(std::uintptr_t a_add, std::uintptr_t a_remove)
+	{
+		AddReference::func = a_add;
+		RemoveReference::func = a_remove;
+		LONG result = DetourTransactionBegin();
+		if (result == NO_ERROR)
+			result = DetourUpdateThread(GetCurrentThread());
+		if (result == NO_ERROR)
+			result = DetourAttach(reinterpret_cast<PVOID*>(&AddReference::func), reinterpret_cast<PVOID>(AddReference::thunk));
+		if (result == NO_ERROR)
+			result = DetourAttach(reinterpret_cast<PVOID*>(&RemoveReference::func), reinterpret_cast<PVOID>(RemoveReference::thunk));
+		if (result == NO_ERROR)
+			result = DetourTransactionCommit();
+		else
+			DetourTransactionAbort();
+		if (result != NO_ERROR)
+			logger::error("[Runtime Dynamic LOD] Detouring large references failed (error {})", result);
+		return result == NO_ERROR;
+	}
+
 	/** @brief The address of the code in a function, or 0 unless it's there exactly once. */
 	template <class Pattern>
 	std::uintptr_t FindOnce(std::uintptr_t a_function, std::size_t a_size, const Pattern& a_pattern)
@@ -138,6 +159,10 @@ bool LargeReferenceFix::Install()
 		!REL::verify_code(REL::RelocationID(17807, 18219).address(), QualifiesPrologue))
 		return false;
 
+	// Before the patches below, which can't fail, so that a failure leaves the game's code as it was.
+	if (!DetourBoth(add, remove))
+		return false;
+
 	// Room for the test's code and both calls' jumps, apart from the trampoline the hooks share.
 	static SKSE::Trampoline trampoline("Runtime Dynamic LOD"sv);
 	trampoline.create(128);
@@ -153,10 +178,5 @@ bool LargeReferenceFix::Install()
 	NeverLoadsTest code(ae ? Xbyak::util::rdi : Xbyak::util::rbx);
 	REL::safe_fill(test, REL::NOP, kTestSize);
 	trampoline.write_call<kCallSize>(test, reinterpret_cast<std::uintptr_t>(trampoline.allocate(code)));
-
-	stl::detour_thunk<AddReference>(add);
-	// With only one of the two in place, the references would be on neither list.
-	if (AddReference::func.address())
-		stl::detour_thunk<RemoveReference>(remove);
-	return AddReference::func.address() && RemoveReference::func.address();
+	return true;
 }

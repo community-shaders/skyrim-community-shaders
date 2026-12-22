@@ -31,6 +31,9 @@ struct RuntimeDynamicLOD : Feature
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
 	virtual std::span<const Util::Settings::RestartFieldInfo> GetRestartRequiredFields() const override;
+	virtual const void* GetBootValue(std::string_view a_jsonKey) const override;
+	virtual const void* GetSettingsBlob() const override { return &settings; }
+	virtual size_t GetSettingsBlobSize() const override { return sizeof(settings); }
 
 	/** @brief Fixes large references, then makes the LOD; the game's start waits for it behind a window with the progress. */
 	virtual void PostPostLoad() override;
@@ -135,6 +138,7 @@ private:
 		bool shadowed = false;  ///< Other LOD in Data, such as an older run's in MO2's overwrite, wins over the output mod's
 	} status;
 
+	std::optional<Settings> bootSettings;  ///< What this launch started with
 	bool remakeQueued = false;
 	int selectedLayer = 0;
 	int selectedTerrainLevel = 0;  ///< LOD4, 8, 16 or 32 in the terrain options  ///< the layer card whose options show

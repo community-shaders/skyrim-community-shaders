@@ -366,10 +366,19 @@ namespace
 		};
 	}
 
-	/** @brief Makes the output mod's folder, with a meta.ini so that MO2 lists it as a mod. */
+	std::string ReadAll(const std::filesystem::path& a_path)
+	{
+		std::ifstream file(a_path, std::ios::binary);
+		return { std::istreambuf_iterator<char>(file), {} };
+	}
+
+	/** @brief Makes the output mod's folder, with a meta.ini so that MO2 lists it as a mod. Throws when it's another mod's. */
 	void MakeModFolder(const std::filesystem::path& a_folder)
 	{
 		std::filesystem::create_directories(a_folder);
+		const bool ours = std::filesystem::exists(a_folder / StatePath().filename()) || ReadAll(a_folder / "meta.ini").contains("Runtime Dynamic LOD");
+		if (!ours && std::ranges::any_of(std::filesystem::directory_iterator(a_folder), [](const auto& a_entry) { return a_entry.path().filename() != "meta.ini"; }))
+			throw std::runtime_error("the output mod's folder has another mod's files; choose another mod name");
 		if (std::filesystem::exists(a_folder / "meta.ini"))
 			return;
 		std::ofstream meta(a_folder / "meta.ini", std::ios::binary);
@@ -389,12 +398,6 @@ namespace
 		const auto link = reinterpret_cast<Link>(GetProcAddress(usvfs, "usvfsVirtualLinkDirectoryStatic"));
 		constexpr unsigned int kRecursive = 0x8;  // usvfs.h LINKFLAG_RECURSIVE
 		return link && link(a_folder.c_str(), a_data.c_str(), kRecursive);
-	}
-
-	std::string ReadAll(const std::filesystem::path& a_path)
-	{
-		std::ifstream file(a_path, std::ios::binary);
-		return { std::istreambuf_iterator<char>(file), {} };
 	}
 
 	void LogLine(std::string_view a_level, std::string_view a_message)
@@ -434,8 +437,23 @@ std::span<const Util::Settings::RestartFieldInfo> RuntimeDynamicLOD::GetRestartR
 	return kRestartFields;
 }
 
+const void* RuntimeDynamicLOD::GetBootValue(std::string_view a_jsonKey) const
+{
+	const auto field = std::ranges::find_if(kRestartFields, [&](const auto& a_field) { return a_field.jsonKey == a_jsonKey; });
+	if (!bootSettings || field == kRestartFields.end())
+		return nullptr;
+	// Callers compare the bytes, which differ between equal strings: those are answered with the live one.
+	const auto* live = reinterpret_cast<const std::byte*>(&settings) + field->offset;
+	for (const auto text : { &Settings::Worldspaces, &Settings::OutputMod, &Settings::ModsFolder })
+		if (live == reinterpret_cast<const std::byte*>(&(settings.*text)) && settings.*text == (*bootSettings).*text)
+			return live;
+	return reinterpret_cast<const std::byte*>(&*bootSettings) + field->offset;
+}
+
 void RuntimeDynamicLOD::PostPostLoad()
 {
+	bootSettings = settings;
+
 	if (REL::Module::IsVR()) {
 		logger::warn("[Runtime Dynamic LOD] Skyrim VR isn't supported");
 		return;
@@ -484,6 +502,9 @@ void RuntimeDynamicLOD::MakeLOD()
 		                                                                               Outcome::UpToDate;
 		status.detail = prepared.other;
 		status.problem = prepared.problem;
+		// Neither LOD from an earlier launch is shown then.
+		if (status.outcome == Outcome::OtherLOD)
+			return;
 		if (!paths.output.empty()) {
 			// The virtual file system shows a mod folder in Data only when it's active at launch.
 			const auto list = ReadAll(paths.output / "oculory-lod.json");
@@ -498,8 +519,15 @@ void RuntimeDynamicLOD::MakeLOD()
 				logger::warn("[Runtime Dynamic LOD] {} isn't in Data: activate it in the mod manager and restart", paths.output.filename().string());
 			if (status.shadowed)
 				logger::warn("[Runtime Dynamic LOD] Other LOD in Data, such as in MO2's overwrite, wins over {}", paths.output.filename().string());
-			if (status.hidden || std::ranges::any_of(prepared.plugins, [&](const std::string& a_name) { return !std::filesystem::exists(paths.data / a_name); }))
+			// A plugin of the same name from elsewhere, such as an older run's in the overwrite, isn't this LOD's.
+			const auto isOurs = [&](const std::string& a_name) {
+				std::error_code error;
+				return std::filesystem::equivalent(paths.data / a_name, paths.output / a_name, error);
+			};
+			if (status.hidden || !std::ranges::all_of(prepared.plugins, isOurs)) {
+				logger::warn("[Runtime Dynamic LOD] The LOD's plugins in Data aren't those in {}, so they aren't loaded last", paths.output.filename().string());
 				return;
+			}
 		}
 		if (prepared.plugins.empty())
 			return;
@@ -545,13 +573,14 @@ namespace
 		ImGui::TextColored(a_color, "%s", a_text);
 	}
 
-	/** @brief A combo over translated item names; a_tooltip explains every choice. */
-	void Choice(const char* a_label, int& a_value, std::initializer_list<const char*> a_items, const char* a_tooltip)
+	/** @brief A combo over translated item names, the first of which is a_first; a_tooltip explains every choice. */
+	void Choice(const char* a_label, int& a_value, std::initializer_list<const char*> a_items, const char* a_tooltip, int a_first = 0)
 	{
 		const std::vector<const char*> items(a_items);
-		a_value = std::clamp(a_value, 0, static_cast<int>(items.size()) - 1);
+		int index = std::clamp(a_value - a_first, 0, static_cast<int>(items.size()) - 1);
 		Util::FitNextItemWithLabel(a_label);
-		ImGui::Combo(a_label, &a_value, items.data(), static_cast<int>(items.size()));
+		ImGui::Combo(a_label, &index, items.data(), static_cast<int>(items.size()));
+		a_value = index + a_first;
 		Tooltip(a_tooltip);
 	}
 
@@ -679,17 +708,13 @@ void RuntimeDynamicLOD::DrawStatusCard()
 	ImGui::SameLine();
 	ImGui::BeginDisabled(remakeQueued || !settings.MakeLOD);
 	if (Util::LabeledButton("##RuntimeLODRemake", Icons::TI(ICON_TI_REFRESH), T(TKEY("remake"), "Rebuild Next Launch"))) {
-		std::error_code error;
-		std::filesystem::path state = StatePath();
 		try {
-			if (const auto output = OutputFolder(settings); !output.empty())
-				state = output / state.filename();
-		} catch (const std::exception&) {
+			const auto output = OutputFolder(settings);
+			std::filesystem::remove(output.empty() ? StatePath() : output / StatePath().filename());
+			remakeQueued = true;
+		} catch (const std::exception& error) {
+			logger::error("[Runtime Dynamic LOD] Can't queue a rebuild: {}", error.what());
 		}
-		std::filesystem::remove(state, error);
-		remakeQueued = !error;
-		if (error)
-			logger::error("[Runtime Dynamic LOD] Can't remove {}: {}", state.string(), error.message());
 	}
 	ImGui::EndDisabled();
 	Tooltip(T(TKEY("remake_tooltip"), "Rebuilds all LOD at the next start. Use it if distant LOD looks wrong after editing mods by hand."));
@@ -952,7 +977,8 @@ void RuntimeDynamicLOD::DrawGrass()
 	Choice(T(TKEY("grass_mode"), "Starts At"), settings.GrassMode, { T(TKEY("grass_mode_1"), "Loaded Cells"), T(TKEY("grass_mode_2"), "Large Ref Grid") },
 		T(TKEY("grass_mode_tooltip"),
 			"Where grass LOD takes over from real grass. Loaded Cells is faster; Large Ref Grid looks better.\n"
-			"Must match DynDOLODGrassMode in No Grass In Objects' settings."));
+			"Must match DynDOLODGrassMode in No Grass In Objects' settings."),
+		1);
 }
 
 void RuntimeDynamicLOD::DrawDynamic()
@@ -978,12 +1004,14 @@ void RuntimeDynamicLOD::DrawOcclusion()
 		{ T(TKEY("occlusion_quality_1"), "Low"), T(TKEY("occlusion_quality_2"), "Medium"), T(TKEY("occlusion_quality_3"), "High") },
 		T(TKEY("occlusion_quality_tooltip"),
 			"Viewpoints tested per cell: Low 1, Medium 5, High 16.\n"
-			"High hides more LOD but can make the run many times longer. Medium is DynDOLOD's default."));
+			"High hides more LOD but can make the run many times longer. Medium is DynDOLOD's default."),
+		1);
 }
 
 void RuntimeDynamicLOD::DrawGeneral()
 {
 	Util::SectionCard card("##RuntimeLODGeneral", ICON_TI_SETTINGS, T(TKEY("general_card"), "General"));
+	ImGui::BeginDisabled(!settings.MakeLOD);
 	{
 		Util::SettingColumns columns("##RuntimeLODGeneralColumns", 2, 12.0f);
 		Util::FitNextItemWithLabel(T(TKEY("worldspaces"), "Worldspaces"));
@@ -1003,6 +1031,7 @@ void RuntimeDynamicLOD::DrawGeneral()
 		ImGui::SameLine();
 		ImGui::Checkbox(label, value);
 	}
+	ImGui::EndDisabled();
 	Checkbox(T(TKEY("fix_large_references"), "Fix Large References"), settings.FixLargeReferences,
 		T(TKEY("fix_large_references_tooltip"),
 			"Hides a large reference's LOD once its full model has loaded, where the game leaves both visible and they flicker.\n"
@@ -1096,7 +1125,10 @@ void RuntimeDynamicLOD::DrawSettings()
 			DrawPresets();
 			DrawLayers();
 		}
-		DrawGeneral();
+	}
+	DrawGeneral();
+	{
+		Util::DisableGuard disabled(!settings.MakeLOD);
 		DrawOutput();
 	}
 	DrawOtherLODTools();
