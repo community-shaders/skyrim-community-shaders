@@ -1870,7 +1870,6 @@
     "feature.perf_overlay.update_interval": "Lissage des IPS",
     "feature.perf_overlay.update_interval_tooltip": "Durée sur laquelle l'affichage des IPS est moyenné. Il se met à jour à chaque image ; des valeurs plus élevées le stabilisent, des valeurs plus basses suivent les changements plus vite. Les valeurs moyenne et 1 % bas se rafraîchissent aussi à ce rythme (4 fois par seconde au maximum).",
     "feature.perf_overlay.vram_not_available": "Utilisation de la VRAM : non disponible",
-    "feature.perf_overlay.vram_usage": "Utilisation de la VRAM :",
     "feature.performance_overlay.description": "Système de surveillance des performances en temps réel qui affiche les IPS, les temps d'image, les appels de dessin, l'utilisation de la VRAM et une analyse détaillée des performances des shaders.",
     "feature.performance_overlay.key_feature_1": "Surveillance en temps réel des IPS et des temps d'image avec intervalles de mise à jour configurables",
     "feature.performance_overlay.key_feature_2": "Analyse interactive des appels de dessin avec répartition des performances par type de shader",

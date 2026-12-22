@@ -1870,7 +1870,6 @@
     "feature.perf_overlay.update_interval": "FPS-afvlakking",
     "feature.perf_overlay.update_interval_tooltip": "Over hoeveel tijd de FPS-weergave gemiddeld wordt. Die wordt elk frame bijgewerkt; hogere waarden maken hem stabieler, lagere waarden volgen veranderingen sneller. Gem. en 1% laag worden ook met dit tempo ververst (hooguit 4 keer per seconde).",
     "feature.perf_overlay.vram_not_available": "VRAM-gebruik: niet beschikbaar",
-    "feature.perf_overlay.vram_usage": "VRAM-gebruik:",
     "feature.performance_overlay.description": "Systeem voor prestatiebewaking in realtime dat FPS, frametijden, draw calls, VRAM-gebruik en gedetailleerde shaderprestatieanalyse toont.",
     "feature.performance_overlay.key_feature_1": "FPS- en frametijdbewaking in realtime met instelbare updateintervallen",
     "feature.performance_overlay.key_feature_2": "Interactieve analyse van draw calls met uitsplitsing van de prestaties per shadertype",

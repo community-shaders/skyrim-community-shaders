@@ -1870,7 +1870,6 @@
     "feature.perf_overlay.update_interval": "Suavizado de FPS",
     "feature.perf_overlay.update_interval_tooltip": "Durante cuánto tiempo promedia la lectura de FPS. Se actualiza en cada fotograma; valores más altos la estabilizan, valores más bajos siguen los cambios más rápido. La media y el mínimo del 1% también se actualizan a este ritmo (como máximo 4 veces por segundo).",
     "feature.perf_overlay.vram_not_available": "Uso de VRAM: no disponible",
-    "feature.perf_overlay.vram_usage": "Uso de VRAM:",
     "feature.performance_overlay.description": "Sistema de monitorización del rendimiento en tiempo real que muestra FPS, tiempos de fotograma, llamadas de dibujo, uso de VRAM y un análisis detallado del rendimiento de los shaders.",
     "feature.performance_overlay.key_feature_1": "Monitorización de FPS y tiempo de fotograma en tiempo real, con intervalos de actualización configurables",
     "feature.performance_overlay.key_feature_2": "Análisis interactivo de llamadas de dibujo, con desglose del rendimiento por tipo de shader",

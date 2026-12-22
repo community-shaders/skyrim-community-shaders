@@ -1870,7 +1870,6 @@
     "feature.perf_overlay.update_interval": "FPS-Glättung",
     "feature.perf_overlay.update_interval_tooltip": "Über welchen Zeitraum die FPS-Anzeige mittelt. Sie aktualisiert sich jeden Frame; höhere Werte beruhigen sie, niedrigere folgen Änderungen schneller. Mittel und 1-Prozent-Tiefstwert werden ebenfalls in diesem Takt aktualisiert (höchstens viermal pro Sekunde).",
     "feature.perf_overlay.vram_not_available": "VRAM-Nutzung: Nicht verfügbar",
-    "feature.perf_overlay.vram_usage": "VRAM-Nutzung:",
     "feature.performance_overlay.description": "Echtzeit-Leistungsüberwachung, die FPS, Frametimes, Draw-Calls, VRAM-Nutzung und eine detaillierte Analyse der Shader-Leistung anzeigt.",
     "feature.performance_overlay.key_feature_1": "Echtzeitüberwachung von FPS und Frametime mit einstellbaren Aktualisierungsintervallen",
     "feature.performance_overlay.key_feature_2": "Interaktive Draw-Call-Analyse mit Aufschlüsselung der Leistung je Shadertyp",

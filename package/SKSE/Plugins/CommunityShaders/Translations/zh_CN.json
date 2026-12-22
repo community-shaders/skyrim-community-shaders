@@ -1868,7 +1868,6 @@
     "feature.perf_overlay.update_interval": "更新间隔",
     "feature.perf_overlay.update_interval_tooltip": "FPS 读数的平均时长。它每帧更新；数值越高越平稳，数值越低越能快速跟随变化。平均值和 1% 低帧也按此频率刷新（每秒最多 4 次）。",
     "feature.perf_overlay.vram_not_available": "VRAM使用量：不可用",
-    "feature.perf_overlay.vram_usage": "VRAM使用量：",
     "feature.performance_overlay.description": "实时性能监控系统，显示FPS、帧时间、绘制调用、显存使用量以及详细的着色器性能分析。",
     "feature.performance_overlay.key_feature_1": "实时FPS和帧时间监控，可配置更新间隔",
     "feature.performance_overlay.key_feature_2": "交互式绘制调用分析，按着色器类型展示性能细分",

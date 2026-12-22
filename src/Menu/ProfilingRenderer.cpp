@@ -65,6 +65,8 @@ static constexpr float kFeatureGraphLegendWidth = 200.0f;
 static constexpr float kMinGraphWidth = 100.0f;
 static constexpr float kMainGraphHeight = 180.0f;
 static constexpr float kFeatureGraphHeight = 100.0f;
+static constexpr float kOverlayGraphLegendWidth = 180.0f;  // Performance Overlay pass graph: kept small so it does not dominate the overlay
+static constexpr float kOverlayGraphHeight = 90.0f;
 static constexpr float kMainGraphMinFrameTimeSec = 0.0001f;
 static constexpr float kFeatureGraphMinFrameTimeSec = 0.00001f;
 static constexpr float kTimingTableMetricColumnWidth = 55.0f;
@@ -783,7 +785,7 @@ void ProfilingRenderer::RenderOverlayGraph()
 		ImGui::TextDisabled("%s", T("menu.profiling.all_groups_hidden", "Every render pass is hidden. Pick some in the Performance Overlay settings."));
 		return;
 	}
-	overlayGraph.Render(tasks, kMainGraphLegendWidth, kMainGraphHeight, kMainGraphMinFrameTimeSec);
+	overlayGraph.Render(tasks, kOverlayGraphLegendWidth, kOverlayGraphHeight, kMainGraphMinFrameTimeSec);
 }
 
 std::vector<std::string> ProfilingRenderer::GetActiveGroups()

@@ -1868,7 +1868,6 @@
     "feature.perf_overlay.update_interval": "FPS の平滑化",
     "feature.perf_overlay.update_interval_tooltip": "FPS の表示を何秒間で平均するかです。毎フレーム更新されます。値を大きくすると安定し、小さくすると変化により速く追従します。平均と 1% 最低値もこの間隔で更新されます (最大で毎秒 4 回)。",
     "feature.perf_overlay.vram_not_available": "VRAM 使用量: 利用できません",
-    "feature.perf_overlay.vram_usage": "VRAM 使用量:",
     "feature.performance_overlay.description": "FPS、フレーム時間、描画呼び出し、VRAM 使用量、詳細なシェーダーのパフォーマンス分析を表示する、リアルタイムのパフォーマンス監視システムです。",
     "feature.performance_overlay.key_feature_1": "設定可能な更新間隔でのリアルタイムの FPS とフレーム時間の監視",
     "feature.performance_overlay.key_feature_2": "シェーダーの種類ごとのパフォーマンスの内訳を伴う、対話的な描画呼び出しの分析",
