@@ -368,6 +368,7 @@ namespace SceneRenderer::Scene
 		item.slot = a_slot;
 		item.pass = tables.pipelines[tables.objects[a_slot].pipelineIndex].passDescriptor;
 		item.member = a_member;
+		item.emissiveScale = shadingEmissive.Of(tables.featureBits[a_slot]);
 	}
 
 	void Coordinator::NameShadingKeys(const std::vector<const void*>& a_keys, std::vector<std::uint32_t>* a_slots)
@@ -427,6 +428,7 @@ namespace SceneRenderer::Scene
 					item.slot = slot;
 					item.pass = named.pass;
 					item.member = named.member;
+					item.emissiveScale = shadingEmissive.Of(tables.featureBits[slot]);
 				}
 				if ((tables.objects[slot].flags & (kObjectProjectedUV | kObjectLandBlend)) && WriteObjectExtras(slot))
 					tables.NoteChange(slot, kChangeExtras);
@@ -446,6 +448,8 @@ namespace SceneRenderer::Scene
 		DrainEmittanceEvents(lodFadeChanged);
 		shadingStats.emittanceEvents += lodFadeChanged.size() - lodFades;
 		MaterialWrites::DrainShadingChanges(lodFadeChanged);
+		const auto emissive = Extensions::CurrentEmissiveScale(frameInterior);
+		const bool rescaled = emissive.scale != std::exchange(shadingEmissive, emissive).scale;
 		if (!shadingNamedAll) {
 			// The events name changes only, so the first walk names every slot.
 			shadingNamedAll = true;
@@ -457,6 +461,13 @@ namespace SceneRenderer::Scene
 			shadingStats.resampled += tables.objects.size();
 			return;
 		}
+		// No event names a change of the scale itself.
+		if (rescaled)
+			for (std::uint32_t o = 0; o < tables.objects.size() && o < tables.objectGeometry.size(); ++o)
+				if (tables.featureBits[o] & shadingEmissive.bit) {
+					NameShading(o, IsResidentSlot(o));
+					++shadingStats.resampled;
+				}
 		std::sort(lodFadeChanged.begin(), lodFadeChanged.end());
 		lodFadeChanged.erase(std::unique(lodFadeChanged.begin(), lodFadeChanged.end()), lodFadeChanged.end());
 		shadingStats.lodFadeEvents += lodFadeChanged.size();

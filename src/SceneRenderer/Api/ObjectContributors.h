@@ -482,12 +482,15 @@ namespace SceneRenderer::Api
 	 *
 	 * - excludesSunCasters: shadow inputs carry the bit (DrawInput::SunCasterExclusion), so a sun view whose frame turns it on
 	 *   (BuildDrawsLatch::viewExcludedFeatureBits, CullView::excludedFeatureBits) drops the object from its casters.
+	 * - emissiveScale: what the emissive colour of the bit's objects is multiplied by, given whether the scene is an interior. Read once a
+	 *   scene walk. The objects' shading is sampled again when it changes.
 	 */
 	struct FeatureObjectBit
 	{
 		std::uint32_t bit = 0;
 		bool (*applies)(const LightingJoinView& a_view) = nullptr;
 		bool excludesSunCasters = false;
+		float (*emissiveScale)(bool a_interior) = nullptr;
 	};
 
 	/**

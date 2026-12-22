@@ -305,6 +305,7 @@ namespace DCLF::Features
 		constexpr std::uint32_t kFeatureObjectBits[] = {
 			Integrations::InteriorSun::kFeaturePane,
 			Integrations::InteriorSun::kFeaturePaneCaster,
+			Integrations::InteriorSun::kFeaturePaneGlow,
 			RayScene::kFeatureFading,
 			RayScene::kFeatureObjectLod,
 		};

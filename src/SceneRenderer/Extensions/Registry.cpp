@@ -535,6 +535,12 @@ namespace SceneRenderer::Extensions
 			rules.featureBitsTaken |= a_bit.bit;
 			if (a_bit.excludesSunCasters)
 				rules.sunCasterExclusions |= a_bit.bit;
+			if (a_bit.emissiveScale) {
+				if (rules.emissiveScale)
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered a second emissive scale", a_who));
+				rules.emissiveScale = a_bit.emissiveScale;
+				rules.emissiveScaleBit = a_bit.bit;
+			}
 		}
 
 		/** @brief Adds a_rules' masks and derivePass. */

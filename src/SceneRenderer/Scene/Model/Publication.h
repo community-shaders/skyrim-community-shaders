@@ -177,6 +177,7 @@ namespace SceneRenderer
 		std::uint32_t slot = kNoObjectSlot;
 		std::uint32_t pass = 0;   // its pipeline's pass descriptor
 		bool member = false;      // a resident record's (SampleShading's a_member)
+		float emissiveScale = 1.0f;  // Extensions::EmissiveScale of the slot's feature bits
 		// A shading contribution's derive input: a copy of the property's fade node, taken on the main thread (FrameValues::
 		// CaptureDeriveNodes). Null when its flags have no contribution or it has no fade node.
 		std::shared_ptr<const std::array<std::byte, kDeriveNodeBytes>> fadeNodeCopy;
