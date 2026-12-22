@@ -519,16 +519,6 @@
 			"description": "0: DCLF does not install"
 		},
 		{
-			"name": "CS_DCLF_CAPTURE",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "<dir>: D3D12 native only. Records every view, sampler and pipeline; the cs-test command dclf:capture then dumps one frame of DCLF's Z-prepass and main opaque passes into <dir>/capture-<frame>/ for pascal-fetch-bench replay"
-		},
-		{
 			"name": "CS_DCLF_COLD_REFRACTION_MS",
 			"key": "dclf.cold_refraction_ms",
 			"type": "int",

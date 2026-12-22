@@ -8,7 +8,6 @@
 #include "SceneRenderer/Gpu/Pipelines/PipelineCensus.h"
 #include "Utils/Zones.h"
 #include "SceneRenderer/Gpu/Pipelines/PulledSource.h"
-#include "SceneRenderer/Observe/ReplayNotes.h"
 #include "SceneRenderer/Render/Resources/GpuLayouts.h"
 #include "SceneRenderer/Render/Shadow/ShadowTechniques.h"
 
@@ -337,15 +336,13 @@ namespace SceneRenderer
 		const auto& dependencies = RenderGraphRuntime::ShaderSourceFiles();
 		const auto eager = PulledSource::EagerRowNames(dependencies);
 		const auto pulledOptions = PulledOptions(&eager);
-		if (!SwitchValue(Switch::StageDump).empty() || DCLF::ReplayCapture::Enabled()) {
+		if (!SwitchValue(Switch::StageDump).empty()) {
 			std::string textures;
 			for (std::size_t r = 0; r < pulledOptions.materialTexture.size(); ++r)
 				if (pulledOptions.materialTexture[r])
 					textures += fmt::format("{}{}", textures.empty() ? "" : ",", r);
-			auto line = fmt::format(R"({{"kind":"options","generation":{},"materialTextures":[{}],"shadowMaskSlot":{},"samplerSlots":{},"lazyRows":true}})", a_generation,
-				textures, pulledOptions.shadowMaskSlot, pulledOptions.samplerSlots);
-			DumpStageLine(line);
-			DCLF::ReplayCapture::NoteStageLine({}, std::move(line));
+			DumpStageLine(fmt::format(R"({{"kind":"options","generation":{},"materialTextures":[{}],"shadowMaskSlot":{},"samplerSlots":{},"lazyRows":true}})", a_generation,
+				textures, pulledOptions.shadowMaskSlot, pulledOptions.samplerSlots));
 		}
 		pulledSource = PulledLightingSource(source, pulledOptions);
 		utilitySource = ReadShaderFile(kUtilitySourcePath);
@@ -574,19 +571,14 @@ namespace SceneRenderer
 				shift(L"-fvk-s-shift", kBindingShiftS);
 				shift(L"-fvk-u-shift", kBindingShiftU);
 			}
-			if (!SwitchValue(Switch::StageDump).empty() || DCLF::ReplayCapture::Enabled()) {
+			if (!SwitchValue(Switch::StageDump).empty()) {
 				std::string arguments = "[";
 				for (std::size_t i = 0; i < request.arguments.size(); ++i)
 					arguments += (i ? "," : "") + JsonString(Util::WStringToString(request.arguments[i]));
 				const std::span<const org::services::ShaderDefine> defines(request.defines);
-				auto line = fmt::format(R"({{"kind":"stage","source":{},"pixel":{},"depth":{},"pulled":{},"family":{},"descriptor":"{:08X}","target":{},"cs":{},"dclf":{},"arguments":{}]}})",
+				DumpStageLine(fmt::format(R"({{"kind":"stage","source":{},"pixel":{},"depth":{},"pulled":{},"family":{},"descriptor":"{:08X}","target":{},"cs":{},"dclf":{},"arguments":{}]}})",
 					JsonString(a_sourceName), a_pixel, a_depthOnly, a_pulled, a_family, a_descriptor, JsonString(Util::WStringToString(request.target)),
-					JsonDefines(defines.first(communityShadersDefines)), JsonDefines(defines.subspan(communityShadersDefines)), arguments);
-				DumpStageLine(line);
-				DCLF::ReplayCapture::NoteStageLine(DCLF::ReplayCapture::StageKey(a_pixel, a_depthOnly, a_pulled, a_family, a_descriptor, a_pulled ? a_stage.literals : std::uint8_t(0),
-												 a_stage.runtimeVertex, a_stage.runtimePixel, a_pulled && a_stage.depthTex, a_pixel && !a_depthOnly && a_stage.lateDepth,
-												 a_pulled && a_stage.depthAlpha, a_pixel ? a_stage.pixelView : std::uint8_t(0)),
-					std::move(line));
+					JsonDefines(defines.first(communityShadersDefines)), JsonDefines(defines.subspan(communityShadersDefines)), arguments));
 			}
 			return request;
 		}
