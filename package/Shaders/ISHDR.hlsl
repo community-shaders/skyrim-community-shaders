@@ -98,6 +98,20 @@ float3 GetTonemapFactorHejlBurgessDawson(float3 luminance, bool isHDR = false)
 
 #	include "Common/DisplayMapping.hlsli"
 
+#	if defined(BLEND)
+// The blend adds saturate(Param.x - color) * bloom, so bloom above 1 makes dark pixels brighter than lit ones.
+static const float VANILLA_BLOOM_CEILING = 0.5;
+
+/** @brief Soft-limits bloom luminance to the ceiling, then scales it so that no channel exceeds 1. */
+float3 CompressBloom(float3 bloom)
+{
+	float luminance = Color::RGBToLuminance(bloom);
+	float compressedLuminance = luminance / (1.0 + luminance / VANILLA_BLOOM_CEILING);
+	bloom *= compressedLuminance / max(luminance, EPSILON_DIVISION);
+	return bloom / max(1.0, max(bloom.r, max(bloom.g, bloom.b)));
+}
+#	endif
+
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
@@ -182,6 +196,7 @@ PS_OUTPUT main(PS_INPUT input)
 		} else {
 			bloomColor = ImageTex.Sample(ImageSampler, input.TexCoord.xy).xyz;
 		}
+		bloomColor = CompressBloom(bloomColor);
 	}
 
 	float2 avgValue = AvgTex.Sample(AvgSampler, input.TexCoord.xy).xy;
