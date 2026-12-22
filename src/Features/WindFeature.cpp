@@ -109,17 +109,15 @@ float WindFeature::GetPrecipitationGust() const
 	return loaded && settings.Enabled ? std::clamp(settings.PrecipitationGust, 0.0f, 4.0f) : 0.0f;
 }
 
-void WindFeature::DriftPrecipitation(bool a_rain, const RE::NiPoint3& a_windVelocity, float a_cubeSize, RE::NiPoint3& a_compositeOffset, RE::NiPoint3& a_frameVelocity)
+float2 WindFeature::StepPrecipitationDrift(bool a_rain, const RE::NiPoint3& a_windVelocity)
 {
-	DCLF_ZONE("CS.Wind.DriftPrecipitation");
 	constexpr double kPrecipGustSpeed = 1500.0;  // world units per second at a full gust and setting 1
 	auto& drift = drifts[a_rain ? 1 : 0];
-	const auto& snapshot = Snapshot::Current();
-	if (const std::uint64_t id = snapshot ? snapshot->id : 0; id != drift.snapshot) {
-		drift.snapshot = id;
-		Wind::Update();
-		// The pause-aware clock, so snow and rain stop in menus, the console and the map like the engine's own.
-		const double now = Wind::GetSeconds();
+	Wind::Update();
+	// The pause-aware clock, so snow and rain stop in menus, the console and the map like the engine's own. It moves on every
+	// render, also between two game updates.
+	const double now = Wind::GetSeconds();
+	if (now != drift.time) {
 		const double dt = drift.time < 0.0 ? 0.0 : std::clamp(now - drift.time, 0.0, 0.1);
 		drift.time = now;
 		const auto& wind = Wind::Get();
@@ -145,12 +143,21 @@ void WindFeature::DriftPrecipitation(bool a_rain, const RE::NiPoint3& a_windVelo
 			vx = vy = 0.0;  // with both settings off, keep the built-up offset but add nothing to it
 		else
 			hasDrift = true;
-		drift.step[0] = vx * dt;
-		drift.step[1] = vy * dt;
+		drift.velocity = float2{ static_cast<float>(vx), static_cast<float>(vy) };
 		// Kept unwrapped: two emitters of a type (outgoing and incoming weather) can share it with different cube sizes.
-		drift.total[0] += drift.step[0];
-		drift.total[1] += drift.step[1];
+		drift.total[0] += vx * dt;
+		drift.total[1] += vy * dt;
 	}
+	return drift.velocity;
+}
+
+void WindFeature::DriftPrecipitation(bool a_rain, const RE::NiPoint3& a_windVelocity, float a_cubeSize, RE::NiPoint3& a_compositeOffset, RE::NiPoint3& a_frameVelocity)
+{
+	DCLF_ZONE("CS.Wind.DriftPrecipitation");
+	// Seconds of the drift's movement a streak shows
+	constexpr float kStreakSeconds = 1.0f / 60.0f;
+	const float2 velocity = StepPrecipitationDrift(a_rain, a_windVelocity);
+	const auto& drift = drifts[a_rain ? 1 : 0];
 	// The shader wraps each axis with a signed fmod over the cube size, so the added offset must keep the sign of the
 	// engine's offset on that axis. Shifting by whole cubes is invisible.
 	const double cubeSize = std::max(static_cast<double>(a_cubeSize), 1.0);
@@ -162,8 +169,8 @@ void WindFeature::DriftPrecipitation(bool a_rain, const RE::NiPoint3& a_windVelo
 	};
 	a_compositeOffset.x += wrapped(drift.total[0], a_compositeOffset.x);
 	a_compositeOffset.y += wrapped(drift.total[1], a_compositeOffset.y);
-	a_frameVelocity.x += static_cast<float>(drift.step[0]);
-	a_frameVelocity.y += static_cast<float>(drift.step[1]);
+	a_frameVelocity.x += velocity.x * kStreakSeconds;
+	a_frameVelocity.y += velocity.y * kStreakSeconds;
 }
 
 void WindFeature::ApplySettings()

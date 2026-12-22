@@ -57,7 +57,7 @@ struct WindFeature : Feature
 
 	/**
 	 * @brief Adds the shared wind's drift to a snow or rain emitter's values: the difference between our wind and the engine's, plus
-	 * the gust push, integrated over game time. The step is taken once per new frame snapshot and emitter type. Render thread.
+	 * the gust push, integrated over game time. Render thread.
 	 * @param a_rain True for rain, false for snow.
 	 * @param a_windVelocity The emitter's own wind, as the engine set it.
 	 * @param a_compositeOffset The emitter's scroll offset. Wraps at a_cubeSize.
@@ -65,15 +65,22 @@ struct WindFeature : Feature
 	 */
 	void DriftPrecipitation(bool a_rain, const RE::NiPoint3& a_windVelocity, float a_cubeSize, RE::NiPoint3& a_compositeOffset, RE::NiPoint3& a_frameVelocity);
 
+	/**
+	 * @brief Advances the drift of the snow or rain to this render's game time and returns its velocity, world units per game second.
+	 * More calls at one time change nothing. Render thread.
+	 * @param a_rain True for rain, false for snow.
+	 * @param a_windVelocity The emitter's own wind, as the engine set it.
+	 */
+	float2 StepPrecipitationDrift(bool a_rain, const RE::NiPoint3& a_windVelocity);
+
 private:
 	void ApplySettings();
 	[[nodiscard]] bool PrecipitationActive() const { return GetPrecipitationGust() > 0.0f || ShiftsActive(); }
 
 	struct Drift
 	{
-		std::uint64_t snapshot = UINT64_MAX;  // the snapshot step was taken for
-		double time = -1.0;                   // Wind::GetSeconds() then
-		double step[2]{};                     // added in that snapshot, x and y
+		double time = -1.0;  // Wind::GetSeconds() at the last step
+		float2 velocity{};   // world units per game second, x and y
 		double total[2]{};
 	};
 	Drift drifts[2];  // snow, rain

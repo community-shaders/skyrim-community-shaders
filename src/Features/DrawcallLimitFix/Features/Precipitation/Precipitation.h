@@ -47,7 +47,23 @@ namespace DCLF::Features::Precipitation
 	/** @brief The rows of each of Particle.hlsl's constant groups: VS b0 (ScaleAdjust), VS b2 (ENVCUBE's 23), PS b2 (2). */
 	inline constexpr std::uint32_t kVSTechniqueRows = 1, kVSGeometryRows = 23, kPSGeometryRows = 2;
 
-	/** @brief ParticleOrgDraw in Particle.hlsl, 512 bytes. */
+	/** @brief ParticleOrgRain in Particle.hlsl: Real Rain's values of a rain draw, zero for snow. */
+	struct RainConstants
+	{
+		float4 textureBounds, dropVelocity, gustPush, cameraVelocity;
+		float2 textureRadiusScale;
+		float projectionScale[2];
+		float renderSize[2];
+		float fallPhase, motionStretch;
+		float rainVisibility, rainRate, storminess;
+		std::uint32_t enable;
+		std::uint32_t copyIndexCount;   // the volume's index count; the draw repeats it once per copy
+		std::uint32_t raindropNormals;  // the raindrop texture's heap index
+		std::uint32_t padding[2];
+	};
+	static_assert(sizeof(RainConstants) == 128, "ParticleOrgRain's layout");
+
+	/** @brief ParticleOrgDraw in Particle.hlsl, 736 bytes. */
 	struct DrawConstants
 	{
 		float vsTechnique[kVSTechniqueRows][4];
@@ -65,8 +81,9 @@ namespace DCLF::Features::Precipitation
 		std::uint32_t vertexLayout[2];  // the draw's VertexDesc
 		std::uint32_t padding[2];
 		Integrations::PhysicalSky::OrgHandles physSky;  // the same for every draw of a run
+		RainConstants rain;
 	};
-	static_assert(sizeof(DrawConstants) == 608, "ParticleOrgDraw's layout");
+	static_assert(sizeof(DrawConstants) == 736, "ParticleOrgDraw's layout");
 
 	/** @brief One draw's latch region: values, strict lights, then the directional shadow record, as the water's. */
 	struct DrawLatch
