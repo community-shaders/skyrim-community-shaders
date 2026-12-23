@@ -168,7 +168,7 @@ namespace SceneRenderer::LoadHold
 		 */
 		std::uint32_t ActorsWithout3D()
 		{
-			auto* lists = CS_ENGINE_READ(Data, RecordTime, RE::ProcessLists::GetSingleton());
+			auto* lists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton());
 			if (!lists)
 				return 0;
 			std::uint32_t count = 0;
@@ -264,12 +264,10 @@ namespace SceneRenderer::LoadHold
 				hold.waitedMissing, hold.peakMissing, hold.waitedPrecompile, hold.waitedWindowCasters);
 		}
 
-		/** @brief A geometry the scene does not hold, for the logs. Reads its name, which the tree's reference allows. */
+		/** @brief A geometry the scene does not hold, for the logs. */
 		std::string MissingText(const SceneCoverage::Missing& a_missing)
 		{
-			const Snapshot::EngineReads::CaptureScope capture;
-			const auto* geometry = static_cast<const RE::NiAVObject*>(a_missing.geometry);
-			return fmt::format("'{}' ({:08X})", geometry->name.c_str() ? geometry->name.c_str() : "", a_missing.formID);
+			return fmt::format("'{}' ({:08X})", a_missing.name, a_missing.formID);
 		}
 
 		std::string Joined(const std::vector<std::string>& a_texts)
@@ -487,7 +485,7 @@ namespace SceneRenderer::LoadHold
 		 */
 		void WatchMapStart()
 		{
-			auto* ui = CS_ENGINE_READ(UI, RecordTime, RE::UI::GetSingleton());
+			auto* ui = CS_ENGINE_READ(UI, CapturePoint, RE::UI::GetSingleton());
 			const bool now = ui && ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
 			if (now == mapOpen)
 				return;
@@ -498,7 +496,7 @@ namespace SceneRenderer::LoadHold
 					BeginReentry("the map menu closed (a camera cut back: the world is not in the set culled with the map camera)", Snapshot::Building().get());
 				return;
 			}
-			const auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
+			const auto* tes = CS_ENGINE_READ(TES, CapturePoint, RE::TES::GetSingleton());
 			mapWorld = tes && !tes->interiorCell;
 			if (mapWorld)
 				BeginReentry("the map menu opened (a camera cut: the map's LOD is not in the set culled with the world camera)", Snapshot::Building().get());

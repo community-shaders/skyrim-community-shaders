@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
@@ -24,9 +25,10 @@ namespace SceneRenderer::SceneCoverage
 
 	struct Missing
 	{
-		const void* geometry = nullptr;  // the tree holds it for a minute after it left the world
+		const void* geometry = nullptr;  // a key, never dereferenced: nothing holds the object once Compare returns
 		std::uint32_t formID = 0;        // its owner's
 		std::uint64_t attached = 0;      // its newest attach's number (SceneCapture::NextSequence)
+		std::string name;                // read while Compare's tree reader held the object
 	};
 	struct Result
 	{

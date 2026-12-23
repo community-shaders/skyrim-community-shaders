@@ -1,6 +1,7 @@
 #include "SceneRenderer/Render/SceneCoverage.h"
 
 #include "SceneRenderer/Gpu/SceneTreeLane.h"
+#include "Snapshot/EngineReads.h"
 #include "Utils/Zones.h"
 
 #include <atomic>
@@ -13,6 +14,14 @@ namespace SceneRenderer::SceneCoverage
 	{
 		std::atomic<bool> wanted{ false };
 		org::async::PublishedValue<const std::vector<const void*>> categories;
+
+		/** @brief The name of a geometry in the tree version being read, whose reader keeps the object alive. */
+		std::string NameOf(const void* a_geometry)
+		{
+			const Snapshot::EngineReads::CaptureScope capture;
+			const char* name = static_cast<const RE::NiAVObject*>(a_geometry)->name.c_str();  // lifetime-ok: the tree version being read holds it
+			return name ? name : "";
+		}
 	}
 
 	void Want(bool a_wanted) { wanted.store(a_wanted, std::memory_order_release); }
@@ -47,7 +56,7 @@ namespace SceneRenderer::SceneCoverage
 				} else if (entry.link >= a_before) {
 					++result.later;
 				} else if (result.missing++ < a_samples) {
-					result.first.push_back({ entry.key, tree->OwnerOf(entry).formID, entry.link });
+					result.first.push_back({ entry.key, tree->OwnerOf(entry).formID, entry.link, NameOf(entry.key) });
 				}
 			}
 			// A category can hang under another one.
