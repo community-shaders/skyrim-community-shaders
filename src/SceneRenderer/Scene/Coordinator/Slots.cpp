@@ -37,9 +37,8 @@ namespace SceneRenderer::Scene
 
 	void Coordinator::InvalidateVerdicts()
 	{
-		// The caches witness the object, not the toggles, so a toggle the classification reads leaves all of them stale.
+		// Classifications and derivations follow the object's events, not the toggles, so a toggle they read leaves all of them stale.
 		for (auto& [geometry, entry] : tracked) {
-			entry.verdict.cached = false;
 			entry.candidateFrame = 0;
 			entry.derived.valid = false;
 		}

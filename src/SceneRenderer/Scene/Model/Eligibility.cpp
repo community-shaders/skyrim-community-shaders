@@ -14,21 +14,6 @@
 
 namespace SceneRenderer::Eligibility
 {
-	bool Cacheable(Ineligible a_reason)
-	{
-		// Only verdicts from the geometry's own shape are cacheable, since the pointer witnesses cover exactly those.
-		// Alpha and property flags can change behind an unchanged pointer. Community Shaders' features set flags in place.
-		switch (a_reason) {
-		case Ineligible::NotTriShape:
-		case Ineligible::Skinned:
-		case Ineligible::NoRendererData:
-		case Ineligible::NotLightingShader:
-			return true;
-		default:
-			return false;
-		}
-	}
-
 	namespace
 	{
 		/** @brief None when the buffers are drawable. */

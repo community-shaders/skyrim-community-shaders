@@ -503,7 +503,7 @@ namespace SceneRenderer
 		// The update's copy group collects the game half's engine reads from here. They run from the render-safe barrier to the seal.
 		Snapshot::CopyGroup::Open();
 		scene.SetScenePassMode(true);
-		// A classify input change drops the cached verdicts, because the caches witness the objects, not the inputs.
+		// A classify input change drops every classification, because they follow the objects' events, not the inputs.
 		static Extensions::ClassifyInputSet inputsSeen = Extensions::SampleClassifyInputs();
 		if (const auto inputs = Extensions::SampleClassifyInputs(); inputs != std::exchange(inputsSeen, inputs))
 			view.RequestVerdictsInvalidated();

@@ -79,7 +79,6 @@ namespace SceneRenderer::Eligibility
 		return reject == ShadowReject::None || reject == ShadowReject::VolumetricOnly;
 	}
 
-	bool Cacheable(Ineligible a_reason);
 	/**
 	 * @brief Static eligibility of a geometry, without the per-frame checks. a_rootAdmitted: its geometry type's contribution takes it
 	 * without the property flags, as it hangs under the contribution's class root (Coordinator::RootAdmitted).

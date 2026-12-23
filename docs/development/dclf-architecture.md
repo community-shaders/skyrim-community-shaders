@@ -757,9 +757,9 @@ missing events before.
 -   **The derivation cache** (`Tracked::Derived`): an object's positive derivation (descriptors, static flags, pipeline key,
     geometry, pipeline and material slots), valid while its witnesses hold (TriShape, property and material pointers, fade state,
     interior, alpha below one, technique, sub-pass, hint, decal bias, the slot tables' generation). A slot is checked against its
-    key before it is served. `Tracked::StaticVerdict` caches negative verdicts against the same witnesses (rendererData included:
-    a stale negative would leave an object native for good). A classification stands until an event takes it again; a full
-    evaluation (`BuildFullOrder`) runs only after a reset, a load or a live toggle that enters the classification.
+    key before it is served. A classification (`Tracked::candidateReason`), a refusal too, stands until an event takes it again,
+    and is then made anew from the records: nothing of an earlier refusal is reused. A full evaluation (`BuildFullOrder`) runs
+    only after a reset, a load or a live toggle that enters the classification.
 -   **Two phases.** The scene phase (`BuildFrame(Phase::Scene)`) writes the records; the accumulate phase
     (`BuildFrame(Phase::Accumulate)`) joins them to their membership passes. The scene phase decides nothing that needs the pass:
     `Eligibility::DeferredToAccumulate` defers `Ineligible::Decal` to the join (rejecting decals early dropped 452 accumulated
@@ -2514,7 +2514,8 @@ epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census
     It also keeps Core's capture current. Core captures the property at attach, before `TESEffectShader`'s first update sets its
     textures, technique and blend flags, so the writer pushes a property and alpha recapture the first time it sees them and when
     they change. A geometry attached before its property is set has no property in Core's capture and is never followed, so the
-    writer pushes a leaf update for it; a leaf update whose property differs from the cached verdict's reschedules it.
+    writer pushes a leaf update for it; a leaf update whose property differs from the one a refusal read
+    (`Tracked::candidateProperty`) reschedules it.
 -   **Rows.** The palette rows class writes a 12-row header (`SetupGeometry`'s fVars0-4, Color1-3, Velocity, Acceleration, Wind, then
     ScaleAdjust and the quad count) and the quads, three rows a vertex. ScaleAdjust and VParams are frame globals (`particle-shader`).
 -   **Draw.** `ProgramFamily::ParticleShader` (raster bit 19) builds Particle.hlsl's `DCLF_BINDLESS` build: techniques 0-3, no vertex

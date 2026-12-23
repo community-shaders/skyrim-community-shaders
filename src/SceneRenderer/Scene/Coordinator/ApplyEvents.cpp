@@ -407,9 +407,9 @@ namespace SceneRenderer::Scene
 					++attachStats.leafHolds;
 					HoldProperties(it->second);
 					// Written while the mirror had no record, or classified from another property than the leaf has now: a property set
-					// after the attach, as an effect sets its particle shader geometry's. The cached verdict names the old property.
-					const auto& verdict = it->second.verdict;
-					const bool swapped = verdict.cached && verdict.property != geometry.property;
+					// after the attach, as an effect sets its particle shader geometry's. A refusal stands on the property it read.
+					const auto& entry = it->second;
+					const bool swapped = entry.candidateFrame != 0 && entry.candidateReason != Ineligible::None && entry.candidateProperty != geometry.property;
 					if (std::exchange(it->second.leafWaiting, false) || swapped) {
 						it->second.candidateFrame = 0;
 						pendingEvaluation.push_back(it->first);

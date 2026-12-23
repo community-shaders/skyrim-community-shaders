@@ -30,21 +30,6 @@ namespace SceneRenderer::Scene
 			RE::NiNode* categoryNode = nullptr;
 			Ineligible parentReason = Ineligible::None;
 
-			/**
-			 * @brief A cached negative verdict, checked in full against its witnesses each evaluation. A stale negative would leave an object
-			 * native forever. ValidateSlice covers what has no cheap witness.
-			 */
-			struct StaticVerdict
-			{
-				bool cached = false;
-				Ineligible reason = Ineligible::None;
-				const RE::BSGraphics::TriShape* rendererData = nullptr;
-				const RE::BSShaderProperty* property = nullptr;
-				const RE::BSShaderMaterial* material = nullptr;
-				std::uint8_t fadeState = 0;
-			};
-			StaticVerdict verdict;
-
 			/** @brief The cached positive derivation. Slots are checked against their keys before use, so a reused slot is never handed back. */
 			struct Derived
 			{
@@ -76,6 +61,7 @@ namespace SceneRenderer::Scene
 			/** @brief The cull-only verdict. It stands until a delta walk event retakes it. */
 			std::uint32_t candidateFrame = 0;  // the pass that classified it (PassStamp); 0: never classified
 			Ineligible candidateReason = Ineligible::None;
+			const void* candidateProperty = nullptr;  // the leaf's property that classification read, an identity only
 			// Resolved once by the walk.
 			Api::EntryClass entryClass = Api::EntryClass::None;
 			bool entryClassResolved = false;
@@ -140,7 +126,7 @@ namespace SceneRenderer::Scene
 		struct OrderEntry
 		{
 			RE::BSGeometry* geometry;
-			Tracked* tracked;  // mutable: BuildFrame updates the cached verdict through it
+			Tracked* tracked;  // mutable: BuildFrame writes the classification through it
 			const AccumulatedPass* accumulated;
 			bool layer = false;  // the joins': the entry's layer (Tracked::layerSlot) rather than its base
 		};
