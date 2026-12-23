@@ -44,6 +44,12 @@ namespace Simulation::Lane
 	bool TailOutstanding() noexcept;
 
 	/**
+	* @brief Main thread: an overlapped lane step has begun and its sync point has not run. What its writers have written so far is
+	* that step's, and the publication's newest seal is the step before it.
+	*/
+	bool StepUnsealed() noexcept;
+
+	/**
 	* @brief How many tails have been joined. A reader that a running tail may still use stays alive until this moves past the
 	* value seen while TailOutstanding() held. Any thread.
 	*/

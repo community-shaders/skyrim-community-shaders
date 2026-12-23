@@ -381,6 +381,24 @@ namespace SceneRenderer::WriterPublish
 					MaterialWrites::NoteWritten(material);
 			}
 
+			bool SameGeometries(const ActorRecord& a_a, const ActorRecord& a_b)
+			{
+				return std::ranges::equal(a_a.geometries, a_b.geometries, std::equal_to{}, &ActorGeometry::geometry, &ActorGeometry::geometry);
+			}
+
+			/**
+			* @brief Main thread: a_record holds a lane actor's pose of a step that is not sealed. A take before the seal would show it at the time of
+			* the step before, so it waits for the seal as the step's own records do. Not when the actor's drawn geometries changed: those
+			* have no earlier values to show meanwhile.
+			*/
+			bool OfUnsealedStep(const ActorRecord& a_record)
+			{
+				if (a_record.clock != Simulation::Publication::Clock::Lane || !Simulation::Lane::StepUnsealed())
+					return false;
+				const auto* shown = g_table ? g_table->Record(a_record.actor) : nullptr;
+				return shown && SameGeometries(*shown, a_record);
+			}
+
 			/**
 			* @brief a_actor's record: every geometry FrameValues draws of it (the move key index under the actor), sampled now. On the
 			* thread that just wrote it, after the write.
@@ -498,6 +516,7 @@ namespace SceneRenderer::WriterPublish
 				if (PoseWatch::On() && previous)
 					NoteMixed(*record, *previous);
 				std::shared_ptr<const ActorRecord> published = std::move(record);
+				const bool main = FrameAnchors::IsMainThread() && !OfUnsealedStep(*published);
 				{
 					auto& shard = NewestOf(a_actor);
 					std::scoped_lock guard(shard.lock);
@@ -507,13 +526,8 @@ namespace SceneRenderer::WriterPublish
 				}
 				{
 					const auto guard = Times::Locked(Times::Lock::ActorsPending, [] { return std::unique_lock(g_pending.lock); });
-					(FrameAnchors::IsMainThread() ? g_pending.main : g_pending.lane).push_back(std::move(published));
+					(main ? g_pending.main : g_pending.lane).push_back(std::move(published));
 				}
-			}
-
-			bool SameGeometries(const ActorRecord& a_a, const ActorRecord& a_b)
-			{
-				return std::ranges::equal(a_a.geometries, a_b.geometries, std::equal_to{}, &ActorGeometry::geometry, &ActorGeometry::geometry);
 			}
 
 			/**
