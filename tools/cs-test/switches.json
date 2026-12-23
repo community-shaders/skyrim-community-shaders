@@ -1607,6 +1607,16 @@
 			"description": "0: a frame-rate limiter another plugin runs inside Renderer::End (SSE Display Tweaks) holds native's recorded frames there, instead of the render thread sleeping that long before the next frame"
 		},
 		{
+			"name": "CS_NATIVE_PRESENT_HOOKS",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: other plugins' hooks on the swap chain's Present run on native's render thread at each of its presents, instead of on the game thread once at each routed update's end (RenderGraph/Native/PluginPresents.h)"
+		},
+		{
 			"name": "CS_NVPERF_BASELINE",
 			"key": "",
 			"type": "string",

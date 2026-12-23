@@ -100,6 +100,7 @@ The shipped configs:
 | `compat-overlaymods` | mods that draw simple things over the frame: Custom Markers (minimap, loot beams on steel swords placed in front of the player), Apocrypha Menu Framework (F1), SkyLine and Magelight UI (PageUp), with shots and presented shots; compose it, `native-vulkan+compat-overlaymods` |
 | `compat-foreignscene` | a local map scene the game thread submits through the engine in each HUD display, as a minimap plugin does (`foreignscene <displays>`), while the render thread draws the world: CS's main pass points must run only on the thread that draws the world; compose it, `native-vulkan+compat-foreignscene`, `d3d11+compat-foreignscene` |
 | `compat-localmap-plugin` | a minimap plugin that calls `LocalMapRenderer::Render` from the HUD's PreDisplay (`localmapplugin <maps>`), one map alone and then one in each display, and reads the map and the main depth back: fails when a map is missing or empty, or when the depth is not the scene's; the log has a map's cost on each thread; native modes only, `native-vulkan+compat-localmap-plugin` |
+| `compat-presenthook`, `compat-presenthook-sleep`, `compat-presenthook-off` | the lab helper's hooks on the swap chain's Present (`presenthook set`, `sleep=<ms>`, `start`, `check`): once a game update on the main thread and one real present a render; with a hook that sleeps 40 ms, the same present rate as without; with `CS_NATIVE_PRESENT_HOOKS=0`, once a real present on the render thread. Native modes only, `native-vulkan+compat-presenthook`; the helper must be built |
 | `d3d11` | plain D3D11 mode, the render graph off (`CS_ORG=0`); compose it, `d3d11+quick` |
 | `quick` | god mode, AI and combat off (`tai`, `tcai`) and time held, a shot 6 s after world-ready (past the fade-in), then exit; compose it, `native-vulkan+quick`, `d3d11+quick` |
 | `compat-render` | mod compatibility (rendering and HUD; `docs/development/mod-compatibility.md`): its mods on (`game.mods_on`), bandits placed, an iron sword swung, a bow drawn, aimed and shot (`attack` steps), a coc into Dragonsreach; compose it with a mode, `guest+compat-render`; `--set build.cs_off=true` for the load check without CS |
@@ -934,6 +935,7 @@ goes into every slot's `SKSE\Plugins`. It loads first, since SKSE loads plugins 
   loads, so they still go to the user's Documents.
 - Without `CS_TEST_LAB_HOME` it stops the game and writes `CSTestLab-error.txt` beside itself; the run's reason quotes it.
 - It records what the game does to the cursor and the focus (see "The cursor and the focus").
+- It has a plugin's hooks on the swap chain's Present, which only the `presenthook` command turns on (`PresentHook.h`).
 - It writes `home\cs-test-lab.json` when it loads, at kPostLoad and at kDataLoaded.
 
 It is not part of Community Shaders: a run may stage another branch or an old revision, and those would lack it.

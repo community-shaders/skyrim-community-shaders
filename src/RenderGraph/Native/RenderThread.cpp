@@ -11,6 +11,7 @@
 #include "RenderGraph/Native/EngineAccess.h"
 #include "RenderGraph/Native/FreeSlice.h"
 #include "RenderGraph/Native/Native.h"
+#include "RenderGraph/Native/PluginPresents.h"
 #include "EnginePorts/Tripwire/ForeignDraws.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "EnginePorts/Scaleform/Scaleform.h"
@@ -482,6 +483,17 @@ namespace RenderGraph::Engine::Native::RenderThread
 		}
 	}
 
+	namespace
+	{
+		/** @brief Before a routed render's End: other plugins' hooks on its timer call and on the present go to the game thread. */
+		void AdoptPluginHooks()
+		{
+			PresentHooks::Adopt();
+			if (t_renderThread)
+				PluginPresents::Adopt();
+		}
+	}
+
 	bool InInterfaceRedirect()
 	{
 		return t_interfaceRedirect;
@@ -586,6 +598,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		ZoneScopedN("CS.Native.RenderHalf");
 		const UProfWindow::Scope uprofWindow("CS.Native.RenderHalf");
 		const bool outer = std::exchange(t_routedRender, true);
+		PluginPresents::BeginRender();
 		auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
 		using Lock = void (*)(RE::BSGraphics::Renderer*);
 		static REL::Relocation<Lock> engineLock{ REL::RelocationID(75458, 77243) };
@@ -709,14 +722,14 @@ namespace RenderGraph::Engine::Native::RenderThread
 			} else
 				Scaleform::ReplaySnapshotUi(*snapshot, uiTarget);
 			part.emplace(StallProbe::RenderPart::End);
-			PresentHooks::Adopt();
+			AdoptPluginHooks();
 			EndWait::Entered();
 			end(renderer);
 			release(renderer);
 		} else {
 			Scaleform::ReplaySnapshotUi(*snapshot, uiTarget);
 			part.emplace(StallProbe::RenderPart::End);
-			PresentHooks::Adopt();
+			AdoptPluginHooks();
 			// Renderer::End without the lock. Its body touches only render-owned memory: its frame timer, bLockFramerate's wait, the
 			// present through CS's Present hook and the frame flag Begin set. The frame counter's increment is removed (SideEffects).
 			// It is always the engine's own, so other plugins' hooks anywhere in it run. EndWait moves what they wait there.
@@ -724,6 +737,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 			end(renderer);
 		}
 		part.reset();
+		PluginPresents::EndRender();
 		const auto ended = std::chrono::steady_clock::now();
 		g_stats.renderUs.fetch_add(Micros(ended - start), std::memory_order_relaxed);
 		if (fresh)

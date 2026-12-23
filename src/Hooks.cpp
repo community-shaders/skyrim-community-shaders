@@ -48,6 +48,7 @@
 #include "Menu/HardwareCursor.h"
 #include "RenderGraph/Native/FreeSlice.h"
 #include "RenderGraph/Native/Native.h"
+#include "RenderGraph/Native/PluginPresents.h"
 #include "RenderGraph/Native/RenderThread.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -643,13 +644,19 @@ struct IDXGISwapChain_Present
 {
 	static HRESULT WINAPI thunk(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 	{
+		namespace PluginPresents = RenderGraph::Engine::Native::PluginPresents;
+		// The game thread's call of other plugins' hooks: it ends no frame and shows none.
+		if (PluginPresents::Running())
+			return PluginPresents::Continue(This, SyncInterval, Flags);
 		if (RenderGraph::Engine::Native::RenderThread::IsForeignPresent()) {
 			RenderGraph::Engine::Native::RenderThread::ServeForeignPresent();
 			return S_OK;
 		}
 		// A Present on the main thread is in Main::Update's render half, with the frame's jobs beside it: game writes post.
 		const GameThread::BesideJobsScope besideJobs;
+		PluginPresents::NoteEntry(SyncInterval, Flags, _ReturnAddress());
 		const HRESULT retval = RenderFrameEnd(This, SyncInterval, Flags);
+		PluginPresents::NoteResult(retval);
 		RenderGraph::Engine::Native::RenderThread::NotePresented();
 		// The game side of the Present point: the test runner's milestones and steps read and queue game work. A routed update runs it at
 		// its publish, so a routed render's Present has none.
@@ -1423,8 +1430,10 @@ namespace Hooks
 			logger::info("Detouring virtual function tables");
 			// InstallSwapChainPresentHooks installs SwapChainPresentBottom (suppression) and OMSetBlendState first.
 			// IDXGISwapChain_Present is installed last so it sits above SwapChainPresentBottom and fires first of the two.
+			RenderGraph::Engine::Native::PluginPresents::BeforeHook(originalPresent);
 			HDRDisplay::InstallSwapChainPresentHooks(globals::d3d::swapChain, originalPresent);
 			stl::detour_vfunc<8, IDXGISwapChain_Present>(globals::d3d::swapChain, originalPresent);
+			RenderGraph::Engine::Native::PluginPresents::Install(globals::d3d::swapChain, originalPresent, &IDXGISwapChain_Present::thunk, &HDRDisplay::PresentBelowHooks);
 			RenderGraph::Engine::Tripwire::InstallGuestSwapChain(globals::d3d::swapChain);
 
 			auto shaderCache = globals::shaderCache;

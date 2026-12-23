@@ -150,6 +150,9 @@ public:
 	 * @param originalPresent Present before other plugins patched its vtable slot.
 	 */
 	static void InstallSwapChainPresentHooks(IDXGISwapChain* swapChain, std::uintptr_t originalPresent);
+
+	/** @brief Calls what CS's Present hooks lie on: the hooks other plugins set before them, then the swap chain's own Present. */
+	static HRESULT WINAPI PresentBelowHooks(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags);
 	/**
 	 * @brief Handles the swap chain Present call, drawing ImGui overlay and running HDR compositing.
 	 * @param swapChain The DXGI swap chain.

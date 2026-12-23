@@ -2,6 +2,7 @@
 // swap chain entry, the device handle's IDXGIDevice1, the queue lock, and the device's lifetime (g_device, Shutdown).
 
 #include "RenderGraph/Native/NativeDeviceInternal.h"
+#include "RenderGraph/Native/PluginPresents.h"
 #include "Features/RemoteControl/GpuCounters.h"
 #include "RenderGraph/DeviceFeatures.h"
 #include "RenderGraph/OrgSwitches.h"
@@ -700,6 +701,7 @@ namespace RenderGraph::Engine::Native
 		state->deviceHandle = device.get();
 		Tripwire::InstallNativeDevice(device.get(), context.get());
 		Tripwire::KeepEngineObject(swapChain.get());
+		PluginPresents::NoteMade(swapChain.get());
 
 		g_given = { device.get(), context.get(), swapChain.get() };
 		*a_device = device.detach();

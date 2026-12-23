@@ -1,0 +1,75 @@
+# compat-presenthook, then the same with a hook that sleeps 40 ms in each call. The game updates at 25 a second at most, and the render
+# thread must go on presenting as often as before: the check fails under 85% of the rate without the sleep. For each present's interval
+# add --set run.presents=true and read the run with tools/cs-test/pacing.py.
+# Compose it with a native mode: native-vulkan+compat-presenthook-sleep, native-d3d12+compat-presenthook-sleep.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "presenthook"
+arg = "set"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "presenthook"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presenthook"
+arg = "check"
+wait = "elapsed"
+wait_s = 10
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presenthook"
+arg = "sleep=40"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "presenthook"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presenthook"
+arg = "check"
+wait = "elapsed"
+wait_s = 10
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+no_log = ["\\[TEST\\] presenthook: FAIL"]

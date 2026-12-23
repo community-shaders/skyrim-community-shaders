@@ -11,6 +11,7 @@
 #	include "Testing/ForeignCompute.h"
 #	include "Testing/ForeignDepth.h"
 #	include "Testing/ForeignLocalMap.h"
+#	include "Testing/PresentHooks.h"
 #	include "Testing/ForeignScene.h"
 #	include "Testing/Internal.h"
 #	include "Utils/GameThread.h"
@@ -446,6 +447,7 @@ namespace Testing
 		ForeignCompute::OnGameUpdate();
 		ForeignScene::OnGameUpdate();
 		ForeignLocalMap::OnGameUpdate();
+		PresentHooks::OnGameUpdate();
 		stepClock.fetch_add(1, std::memory_order_relaxed);
 		updatedSincePresent.store(true, std::memory_order_relaxed);
 		stepsDue.store(true, std::memory_order_relaxed);

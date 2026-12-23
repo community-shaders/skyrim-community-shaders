@@ -19,6 +19,8 @@
 #include "EnginePorts/Targets/EngineTargets.h"
 #include "EnginePorts/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Variables.h"
+#include "RenderGraph/Native/Native.h"
+#include "RenderGraph/Native/PluginPresents.h"
 #include "ScreenshotFeature.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -1158,7 +1160,11 @@ namespace
 			QueryPerformanceFrequency(&frequency);
 			QueryPerformanceCounter(&presentStart);
 			HRESULT presentResult;
-			{
+			if (RenderGraph::Engine::Native::PluginPresents::PassesHooks()) {
+				// Other plugins' hooks run on the game thread, so this present goes past them.
+				RenderGraph::Engine::Native::PluginPresents::NotePresent();
+				presentResult = RenderGraph::Engine::Native::Present(syncInterval, flags);
+			} else {
 				// In native mode, a plugin's Present hook may also draw from its PostDisplay hooks, which run on the main thread.
 				const auto serial = RenderGraph::Engine::Tripwire::ForeignDraws::SerializeForeignHook(reinterpret_cast<const void*>(func.address()));
 				presentResult = func(swapChain, syncInterval, flags);
@@ -1204,6 +1210,11 @@ void HDRDisplay::InstallSwapChainPresentHooks(IDXGISwapChain* swapChain, std::ui
 {
 	stl::detour_vfunc<8, SwapChainPresentBottom>(swapChain, originalPresent);
 	stl::detour_vfunc<35, ID3D11DeviceContext_OMSetBlendState>(globals::d3d::context);
+}
+
+HRESULT WINAPI HDRDisplay::PresentBelowHooks(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags)
+{
+	return SwapChainPresentBottom::func(swapChain, syncInterval, flags);
 }
 
 bool HDRDisplay::IsUICoverageTargetBound() const

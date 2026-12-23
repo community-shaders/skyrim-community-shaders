@@ -21,6 +21,7 @@
 #include "RenderGraph/Frame/BoundaryCheck.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/Native/PluginPresents.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <algorithm>
@@ -892,6 +893,10 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE SwapChainHandle::Present(UINT a_syncInterval, UINT a_flags)
 	{
 		TW_SWAP_CHAIN_SITE(Present);
+		if (Native::PluginPresents::Running())
+			return Native::PluginPresents::Answer();
+		if (twNative)
+			Native::PluginPresents::NotePresent();
 		if (twNative && twNative->present)
 			return twNative->present(a_syncInterval, a_flags);
 		if (core.Enter(twSlot, "Present", twCaller))
@@ -916,6 +921,15 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE SwapChainHandle::ResizeBuffers(UINT a_count, UINT a_width, UINT a_height, DXGI_FORMAT a_format, UINT a_flags)
 	{
 		TW_SWAP_CHAIN_SITE(ResizeBuffers);
+		// The render thread draws beside the game thread's call of plugins' Present hooks, and the swap chain follows the window by itself.
+		// Only the size it has already is accepted.
+		if (twNative && twNative->getDesc && Native::PluginPresents::Running()) {
+			DXGI_SWAP_CHAIN_DESC current{};
+			if (SUCCEEDED(twNative->getDesc(&current)) && ((!a_width && !a_height) || (a_width == current.BufferDesc.Width && a_height == current.BufferDesc.Height)))
+				return S_OK;
+			PluginGaps::Note(twCaller, "IDXGISwapChain", "ResizeBuffers", "from a Present hook, where the swap chain keeps the window's size");
+			return DXGI_ERROR_INVALID_CALL;
+		}
 		if (twNative && twNative->resizeBuffers)
 			return twNative->resizeBuffers(a_count, a_width, a_height, a_format, a_flags);
 		if (core.Enter(twSlot, "ResizeBuffers", twCaller))
