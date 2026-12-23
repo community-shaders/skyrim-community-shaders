@@ -51,6 +51,7 @@ namespace RenderGraph::Engine::Native::Scene
 		// A routed update's DCLF frame ticket (a SceneRenderer::FrameTicket): its render renders it. Null when both halves run at once.
 		std::shared_ptr<const void> sceneTicket;
 		bool firstPerson = false;    // the first-person view is drawn
+		bool firstPersonNode = false;  // with it: the first-person 3D is a node, which RenderDepth's first-person block asks for
 		bool controlDriven = false;  // the movement controller's vfunc +0x78: RenderDepth's and RenderFirstPersonView's second argument
 		bool menuMode = false;       // UI +0x160 above 0: RenderWorld's and RenderFirstPersonView's first argument
 		// The clears before RenderWorld: the normals target's (c, c, 0, 0) and kMAIN's colour.
